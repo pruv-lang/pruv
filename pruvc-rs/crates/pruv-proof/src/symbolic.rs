@@ -3785,7 +3785,8 @@ impl<'a> FnVerifier<'a> {
                 }
                 // LG7-5 (R-6e-22b): a row of `Vec<Vec<T>>` is its length-carrying buffer with the facts vec_get gives
                 // (length range), guarded by the index bound (quantified under a forall, as the text cells above)
-                if Model::is_buf(&arr.elem_ty()) {
+                // Fixed tuple cells also carry their component widths whenever the index is in bounds.
+                if Model::is_buf(&arr.elem_ty()) || (arr.fix.is_some() && arr.ety.as_ref().is_some_and(GType::is_scalar_tuple)) {
                     let ty = arr.elem_ty();
                     let row = self.field_val(&ty, v, &arr.name)?;
                     if let Some(wf) = self.wf_of_val(&ty, &row)? {

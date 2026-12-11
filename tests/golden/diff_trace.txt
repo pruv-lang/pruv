@@ -1213,7 +1213,10 @@ must_reject|tests/must_reject/lang38_ceil_reserved.pruv	1 case: obl=0 1	default=
 must_reject|tests/must_reject/lang38_ceil_type.pruv	1 case: obl=0 1	default=fc484e134f36
 must_reject|tests/must_reject/lang38_tuple_false_contract.pruv	1 case: obl=2 1	default=e89d10135a7d
 must_reject|tests/must_reject/lang38_tuple_oob.pruv	1 case: obl=1 1	default=335da5d2a884
+must_reject|tests/must_reject/lang38_tuple_read_negative.pruv	1 case: obl=1 1	default=ca34c66a1f78
 must_reject|tests/must_reject/lang38_tuple_size.pruv	1 case: obl=0 1	default=3b623a3f5b60
+must_reject|tests/must_reject/lang38_tuple_size_padded.pruv	1 case: obl=0 1	default=71ea912070d7
+must_reject|tests/must_reject/lang38_tuple_write_negative.pruv	1 case: obl=2 1	default=fba5e61f803c
 must_reject|tests/must_reject/lg10_err_binder.pruv	1 case: obl=0 1	default=5f8757ac4ade
 must_reject|tests/must_reject/lg10_err_buffer_record.pruv	1 case: obl=0 1	default=1827c097935d
 must_reject|tests/must_reject/lg10_err_ctor_payload.pruv	1 case: obl=0 1	default=ae6b1074cf99

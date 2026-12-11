@@ -226,6 +226,12 @@ pub struct G4 {
 
 
 impl G4 {
+    /// Written and inferred tuple types both use private, module-independent identities.
+    pub(crate) fn register_tuple(&mut self, index: usize, name: String) {
+        self.ty_meta.push(ItemMeta { module: 0, src_name: name, is_pub: false, host_entry: false, pkg: None });
+        self.items.push(Item::Ty(index));
+    }
+
     /// Keep item indices aligned with the checked program after predicate expansion.
     /// `opaque`: also remove opaque preds (R-6o-5: they stay through verification and go in check::opaque_inline).
     pub(crate) fn remove_preds(&mut self, functions: &[Function], opaque: bool) {
@@ -1038,8 +1044,7 @@ fn run(prog: &mut Program, g4: &mut G4) -> Res<()> {
         let i = prog.types.len();
         prog.types.push(TypeDecl::Struct(StructDecl { sealed: false, line, col, name: name.clone(), fields,
             invariants: vec![], invariant_lines: vec![], tparams: vec![], host: None }));
-        g4.ty_meta.push(ItemMeta { module: 0, src_name: name, is_pub: false, host_entry: false, pkg: None });
-        g4.items.push(Item::Ty(i));
+        g4.register_tuple(i, name);
     }
     // one visited set for the whole program: the first leak aborts the check, so every public declaration visited by an
     // earlier item has a closure without private declarations and need not be walked again

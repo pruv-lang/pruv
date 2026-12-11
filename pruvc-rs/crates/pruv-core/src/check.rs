@@ -696,6 +696,9 @@ pub fn check_explicit(
     c.sort_host_entries.extend(prog.functions.iter().zip(&hosts)
         .filter(|(_, host)| **host).map(|(f, _)| f.name.clone()));
     c.run(prog)?;
+    for (i, decl) in prog.types.iter().enumerate().skip(g4.ty_meta.len()) {
+        g4.register_tuple(i, decl.name().to_owned());
+    }
     crate::borrowed::check(prog, &c.place_functions)?;
     if let Some(e) = c.deferred_view_alias { return Err(e); }
     prog.contract_vec_slice = c.contract_vec_slice;
@@ -2090,6 +2093,8 @@ impl Checker {
                     "copy into a `let mut` local `[T]` (copy), or keep the callee from resizing the parameter"));
             }
         }
+        // A fixed literal can infer a scalar tuple that has no written type declaration.
+        prog.types.extend_from_slice(&self.tt.decls[prog.types.len()..]);
         self.check_fn_sccs(&prog.functions)?; // G9 A0: measures and stable type parameters of recursive call SCCs
         self.check_par_eligibility(&prog.functions)?; // G7 A0: effects, foreign calls, then nested groups
         self.check_costs(prog)?;
@@ -8457,6 +8462,23 @@ impl Checker {
             Some(w) => w.clone(),
             None => match call.args.iter_mut().find(|a| !bare_lit(a)) {
                 Some(Expr::StrLit(lit)) if !lit.empty => strt(),
+                Some(Expr::StructLit(lit)) if lit.name == crate::gtype::TUPLE_PENDING && !self.ctx_generic => {
+                    let comps = lit.fields.iter_mut().map(|f| self.expr(&mut f.value, scope, c)).collect::<Res<Vec<_>>>()?;
+                    let name = crate::gtype::tuple_name(&comps);
+                    let ty = GType::new(&name, Vec::new());
+                    if ty.is_scalar_tuple() && !self.decls.contains_key(&name) {
+                        let fields = lit.fields.iter().zip(comps).map(|(f, t)| FieldDecl {
+                            borrowed: false, line: f.line, col: f.col, name: f.name.clone(), ty: t.to_key(),
+                        }).collect();
+                        let decl = TypeDecl::Struct(StructDecl { sealed: false, line: lit.line, col: lit.col,
+                            name: name.clone(), fields, tparams: Vec::new(), invariants: Vec::new(),
+                            invariant_lines: Vec::new(), host: None });
+                        self.arg_decls.insert(name.clone(), 0);
+                        self.decls.insert(name, decl.clone());
+                        self.tt.insert_scalar_tuple(decl);
+                    }
+                    ty
+                }
                 Some(a) => self.expr(a, scope, c)?,
                 None => i64t(),
             },

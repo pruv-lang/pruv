@@ -1,4 +1,15 @@
 // spec: R-6t-4 accept
+type Byte = u8;
+type Row = (f64, f64);
+fn nonnegative(a: [(crate::Byte, bool); 1]) -> bool ensures result {
+  return a[0].0 >= u8(0);
+}
+fn bounded(a: [(Byte, bool); 1]) -> i64 ensures result <= 255 {
+  return i64(a[0].0);
+}
+fn row_value(a: [Row; 2]) -> f64 {
+  return a[1].1;
+}
 fn second(a: [(u8, i64, bool); 2]) -> i64
   requires a[1].2
   ensures result == a[1].1
@@ -6,13 +17,43 @@ fn second(a: [(u8, i64, bool); 2]) -> i64
   return a[1].1;
 }
 
+struct PairTable { rows: [(i64, bool); 2] }
+
+fn make_rows() -> [(i64, bool); 2]
+  ensures result[0].0 == 1 && result[1].0 == 2 && !result[1].1
+{
+  return [(1, false), (2, false)];
+}
+
+fn update(inout a: [(i64, bool); 2]) -> i64
+  requires a[0].0 == 1
+  ensures result == 10
+{
+  a[1] = (9, true);
+  return a[0].0 + a[1].0;
+}
+
 pub fn run() -> i64 {
   let table: [(f64, f64); 2] = [(50.0, 150000.0), (70.0, 250000.0)];
+  let bytes: [(u8, bool); 1] = [(u8(255), true)];
+  if !nonnegative(bytes) || bounded(bytes) != 255 || row_value(table) != 250000.0 { return 0; }
   let mut total: f64 = 0.0;
   for row in table.iter() invariant true {
     total = total + row.1;
   }
   if total != 400000.0 || table[0].0 != 50.0 { return 0; }
   let mixed: [(u8, i64, bool); 2] = [(u8(1), 42, false), (u8(2), 17, true)];
+  let record: PairTable = PairTable { rows: make_rows() };
+  let mut copied: [(i64, bool); 2] = record.rows;
+  if update(inout copied) != 10 { return 0; }
+  if !copied[1].1 || copied[1].0 != 9 || record.rows[1].1 || record.rows[1].0 != 2 { return 0; }
+  let filled: [(u8, f64); 3] = [(u8(7), -0.0); 3];
+  if filled[2].0 != u8(7) || f64_to_bits(filled[2].1) != f64_to_bits(-0.0) { return 0; }
+  let b: [(u8, i8); 1] = [(200, -5)];
+  if i64(b[0].0) != 200 || i64(b[0].1) != -5 { return 0; }
+  let chars: [(i8, char, u16); 2] = [(i8(-128), 'A', u16(1)), (i8(127), '🦀', u16(65535))];
+  if i64(chars[0].0) != -128 || chars[1].1 != '🦀' || i64(chars[1].2) != 65535 { return 0; }
+  let limit: [(f64, u8); 4096] = [(1.5, u8(7)); 4096];
+  if limit[4095].0 != 1.5 || limit[4095].1 != u8(7) { return 0; }
   return second(mixed);
 }

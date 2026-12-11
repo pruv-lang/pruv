@@ -2853,6 +2853,7 @@ impl Parser<'_> {
                 let inner = self.peek(0).clone();
                 let (elem, _) = self.type_g(false)?;
                 if self.at(";", 0) {
+                    let elem = self.shape(elem, inner.line, inner.col)?;
                     if elem.is_scalar_tuple() {
                         return Ok((self.fixed_array_tail(&open, &inner, elem, fixed_ok)?, None));
                     }
@@ -2870,6 +2871,7 @@ impl Parser<'_> {
                     e.val = g.name;
                 } else {
                     if self.at(";", 0) && !self.at("<=", 1) {
+                        let g = self.shape(g, e.line, e.col)?;
                         if g.is_scalar_tuple() {
                             return Ok((self.fixed_array_tail(&open, &e, g, fixed_ok)?, None));
                         }

@@ -16,12 +16,17 @@ fn scaled(x: f64, ratio: f64) -> f64
 pub fn enclosing(x: f64) -> f64
   ensures f64_is_nan(x) || result >= x
   ensures x == 0.25 ==> result == 1.0
+  ensures x == 4503599627370495.5 ==> result == 4503599627370496.0
+  ensures x == 4503599627370497.0 ==> result == x
+  ensures x == -0.5 ==> f64_to_bits(result) == f64_to_bits(-0.0)
+  ensures f64_is_nan(x) ==> f64_is_nan(result)
 {
   return f64_ceil(x);
 }
 
 pub fn run() -> i64 {
   let z: f64 = 0.0;
+  if enclosing(4503599627370495.5) != 4503599627370496.0 || enclosing(4503599627370497.0) != 4503599627370497.0 { return 0; }
   if enclosing(1.1) != 2.0 || enclosing(-1.9) != -1.0 { return 0; }
   if f64_to_bits(enclosing(-0.5)) != f64_to_bits(-0.0) || f64_to_bits(enclosing(-0.0)) != f64_to_bits(-0.0) || f64_to_bits(enclosing(z)) != f64_to_bits(z) { return 0; }
   if !f64_is_nan(enclosing(z / z)) || enclosing(1.0 / z) != 1.0 / z || enclosing(-1.0 / z) != -1.0 / z { return 0; }
