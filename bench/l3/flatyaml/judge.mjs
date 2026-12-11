@@ -1,6 +1,6 @@
 // LMAP-BF output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<kd1>\t<kd12>\t<spec>` line
-// per case. run.py's lair copy holds lair.ts (the exact source lines of src/backend/migrate/other-tool-rules.ts at
-// 7afd7290, asserted line by line, plus one appended line exporting the private pieces), kd1.ts (README KD-1: `trim()`,
+// per case. run.py's lair copy holds lair.ts (the judged line ranges of src/backend/migrate/other-tool-rules.ts at
+// 7afd7290, each asserted by number and sha256, plus one appended line exporting the private pieces), kd1.ts (README KD-1: `trim()`,
 // `trimStart()` and `\s` of ASCII white space only), kd12.ts (kd1.ts and KD-2: ASCII `toLowerCase()`) and spec.ts
 // (kd12.ts and KD-3: `values` has no prototype, so `__proto__` is a plain key). Node strips the types and runs the lines
 // as written.

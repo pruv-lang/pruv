@@ -1,136 +1,172 @@
-// LMAP-BF: Lair 7afd7290 src/backend/migrate/other-tool-rules.ts (the path and shape columns of RULE_PLACES, lowerLast,
-// RULE_FILE_NAMES, RULE_FILE_PREFIXES, RULE_DIR_FRAGMENTS, RULE_DIR_PREFIXES, pointsAtToolRule, splitInline,
-// stripComment, scalar, parseFlatYaml, splitFrontmatter, textOf, listOf, flagOf, DETAIL_LIMIT, detailOf, aiderReads),
-// ported from hand/flatyaml.rs with the same structure. classify, triggerClass, the collect / walk / addFile readers and
-// userBase are not ported. Constants and the derived tables are fns (LMAPAL-G2). Text is UTF-8 (`str`); every JS test
+// LMAP-BF / ADS: Lair 7afd7290 src/backend/migrate/other-tool-rules.ts (RULE_PLACES path and shape columns, lowerLast,
+// the four derived rule tables, pointsAtToolRule, splitInline, stripComment, scalar, parseFlatYaml, splitFrontmatter,
+// textOf, listOf, flagOf, DETAIL_LIMIT, detailOf, aiderReads), ported from hand/flatyaml.rs fn by fn. classify,
+// triggerClass, the collect / walk / addFile readers and userBase are not ported. Text is UTF-8 (`str`); every JS test
 // in these pieces is on ASCII chars, so a byte walk gives the same cuts. `trim()`, `trimStart()` and `\s` are ASCII
-// here (KD-1), `toLowerCase()` is ASCII (KD-2) and `__proto__` is a plain key (KD-3). A front value is (kind, text,
-// items): kind -1 undefined, 0 text, 1 list. README.md has the structure table and the known differences.
+// here (KD-1), `toLowerCase()` is ASCII (KD-2) and `__proto__` is a plain key (KD-3). One difference from the hand's
+// types: `FrontValue` is a record with a `ValueKind` tag (a payload enum cannot hold `Vec<String>`, LMAPPLAN212-G1).
 
-// Texts shorter than this (vec_push / string_push_str room).
-pub const LIST_LIMIT: i64 = 1073741824;
+// Texts shorter than this (vec_push / string_push_str room); only the list join checks it.
+pub const LIST_LIMIT: usize = 1073741824;
 
 // ---------------------------------------------------------------- RULE_PLACES (path and shape columns)
-// shape codes: 0 file, 1 tree, 2 file-or-tree, 3 mode-tree, 4 mode-file, 5 aider
-pub fn place_count() -> i64
-  ensures result == 30
+pub enum RuleShape { File, Tree, FileOrTree, ModeTree, ModeFile, Aider }
+
+pub struct RulePlace { path: String, shape: RuleShape }
+
+fn add_place(take out: Vec<RulePlace>, path: str, shape: RuleShape) -> Vec<RulePlace> ! alloc
+  requires len(out) < 64 && len(path) <= 64
+  requires forall k in 0..len(out): len(out[k].path) <= 64
+  ensures len(result) == len(out) + 1
+  ensures forall k in 0..len(result): len(result[k].path) <= 64
 {
-  return 30;
+  let mut res: Vec<RulePlace> = move out;
+  res = vec_push::<RulePlace>(move res, RulePlace { path: string_from(path), shape: shape });
+  return move res;
 }
 
-pub fn place_path(k: i64) -> String ! alloc
-  ensures len(result) >= 6 && len(result) <= 64
+pub fn rule_places() -> Vec<RulePlace> ! alloc
+  ensures len(result) == 30
+  ensures forall k in 0..len(result): len(result[k].path) <= 64
 {
-  if k == 0 { return string_from(".cursor/rules"); }
-  if k == 1 { return string_from(".cursorrules"); }
-  if k == 2 { return string_from(".cursor/rules"); }
-  if k == 3 { return string_from(".windsurf/rules"); }
-  if k == 4 { return string_from(".windsurfrules"); }
-  if k == 5 { return string_from(".codeium/windsurf/memories/global_rules.md"); }
-  if k == 6 { return string_from(".devin/rules"); }
-  if k == 7 { return string_from(".devin/global_rules.md"); }
-  if k == 8 { return string_from(".devin/rules"); }
-  if k == 9 { return string_from(".devin/global_rules.md"); }
-  if k == 10 { return string_from("AGENTS.md"); }
-  if k == 11 { return string_from("GEMINI.md"); }
-  if k == 12 { return string_from(".gemini/GEMINI.md"); }
-  if k == 13 { return string_from(".github/copilot-instructions.md"); }
-  if k == 14 { return string_from(".github/instructions"); }
-  if k == 15 { return string_from("copilot-instructions.md"); }
-  if k == 16 { return string_from("instructions"); }
-  if k == 17 { return string_from(".aider.conf.yml"); }
-  if k == 18 { return string_from(".aider.conf.yml"); }
-  if k == 19 { return string_from(".clinerules"); }
-  if k == 20 { return string_from(".cline/rules"); }
-  if k == 21 { return string_from("Documents/Cline/Rules"); }
-  if k == 22 { return string_from(".cline/rules"); }
-  if k == 23 { return string_from("Cline/Rules"); }
-  if k == 24 { return string_from(".roo/rules"); }
-  if k == 25 { return string_from(".roorules"); }
-  if k == 26 { return string_from(".roo/rules-"); }
-  if k == 27 { return string_from(".roorules-"); }
-  if k == 28 { return string_from(".roo/rules"); }
-  return string_from(".roo/rules-");
+  let mut out: Vec<RulePlace> = vec_new::<RulePlace>();
+  vec_reserve::<RulePlace>(inout out, 30);
+  out = add_place(move out, ".cursor/rules", RuleShape::Tree);
+  out = add_place(move out, ".cursorrules", RuleShape::File);
+  out = add_place(move out, ".cursor/rules", RuleShape::Tree);
+  out = add_place(move out, ".windsurf/rules", RuleShape::Tree);
+  out = add_place(move out, ".windsurfrules", RuleShape::File);
+  out = add_place(move out, ".codeium/windsurf/memories/global_rules.md", RuleShape::File);
+  out = add_place(move out, ".devin/rules", RuleShape::Tree);
+  out = add_place(move out, ".devin/global_rules.md", RuleShape::File);
+  out = add_place(move out, ".devin/rules", RuleShape::Tree);
+  out = add_place(move out, ".devin/global_rules.md", RuleShape::File);
+  out = add_place(move out, "AGENTS.md", RuleShape::File);
+  out = add_place(move out, "GEMINI.md", RuleShape::File);
+  out = add_place(move out, ".gemini/GEMINI.md", RuleShape::File);
+  out = add_place(move out, ".github/copilot-instructions.md", RuleShape::File);
+  out = add_place(move out, ".github/instructions", RuleShape::Tree);
+  out = add_place(move out, "copilot-instructions.md", RuleShape::File);
+  out = add_place(move out, "instructions", RuleShape::Tree);
+  out = add_place(move out, ".aider.conf.yml", RuleShape::Aider);
+  out = add_place(move out, ".aider.conf.yml", RuleShape::Aider);
+  out = add_place(move out, ".clinerules", RuleShape::FileOrTree);
+  out = add_place(move out, ".cline/rules", RuleShape::Tree);
+  out = add_place(move out, "Documents/Cline/Rules", RuleShape::Tree);
+  out = add_place(move out, ".cline/rules", RuleShape::Tree);
+  out = add_place(move out, "Cline/Rules", RuleShape::Tree);
+  out = add_place(move out, ".roo/rules", RuleShape::Tree);
+  out = add_place(move out, ".roorules", RuleShape::File);
+  out = add_place(move out, ".roo/rules-", RuleShape::ModeTree);
+  out = add_place(move out, ".roorules-", RuleShape::ModeFile);
+  out = add_place(move out, ".roo/rules", RuleShape::Tree);
+  out = add_place(move out, ".roo/rules-", RuleShape::ModeTree);
+  return move out;
 }
 
-pub fn place_shape(k: i64) -> i64
-  ensures 0 <= result && result <= 5
-{
-  if k == 1 || k == 4 || k == 5 || k == 7 || k == 9 || k == 10 || k == 11 || k == 12 || k == 13 || k == 15 || k == 25 {
-    return 0;
+// shape 'file' | 'file-or-tree' | 'mode-file'
+fn is_named_file(shape: RuleShape) -> bool {
+  match shape {
+    RuleShape::File => { return true; }
+    RuleShape::FileOrTree => { return true; }
+    RuleShape::ModeFile => { return true; }
+    RuleShape::Tree => { return false; }
+    RuleShape::ModeTree => { return false; }
+    RuleShape::Aider => { return false; }
   }
-  if k == 17 || k == 18 {
-    return 5;
+}
+
+fn is_mode_file(shape: RuleShape) -> bool {
+  match shape {
+    RuleShape::ModeFile => { return true; }
+    RuleShape::File => { return false; }
+    RuleShape::Tree => { return false; }
+    RuleShape::FileOrTree => { return false; }
+    RuleShape::ModeTree => { return false; }
+    RuleShape::Aider => { return false; }
   }
-  if k == 19 {
-    return 2;
+}
+
+// shape 'tree' | 'file-or-tree'
+fn is_tree(shape: RuleShape) -> bool {
+  match shape {
+    RuleShape::Tree => { return true; }
+    RuleShape::FileOrTree => { return true; }
+    RuleShape::File => { return false; }
+    RuleShape::ModeTree => { return false; }
+    RuleShape::ModeFile => { return false; }
+    RuleShape::Aider => { return false; }
   }
-  if k == 26 || k == 29 {
-    return 3;
+}
+
+fn is_mode_tree(shape: RuleShape) -> bool {
+  match shape {
+    RuleShape::ModeTree => { return true; }
+    RuleShape::File => { return false; }
+    RuleShape::Tree => { return false; }
+    RuleShape::FileOrTree => { return false; }
+    RuleShape::ModeFile => { return false; }
+    RuleShape::Aider => { return false; }
   }
-  if k == 27 {
-    return 4;
-  }
-  return 1;
 }
 
 // ---------------------------------------------------------------- path pieces
-fn is_upper(b: i64) -> bool
+fn is_upper(b: u8) -> bool
   ensures result == (b >= 65 && b <= 90)
 {
   return b >= 65 && b <= 90;
 }
 
-// out + t[lo..hi] with ASCII upper case lowered (KD-2)
-fn push_lower(take out: String, t: str, lo: i64, hi: i64) -> String ! alloc
-  requires 0 <= lo && lo <= hi && hi <= len(t) && is_char_boundary(t, lo) && is_char_boundary(t, hi)
-  requires len(out) + hi - lo < LIST_LIMIT
-  ensures len(result) == len(out) + hi - lo
+// out + t with ASCII upper case lowered (KD-2)
+fn push_lower(take out: String, t: str) -> String ! alloc
+  requires len(out) + len(t) <= LIST_LIMIT
+  ensures len(result) == len(out) + len(t)
 {
   let mut res: String = move out;
-  let base: i64 = len(res);
-  let mut a: i64 = lo;
-  let mut k: i64 = lo;
-  while k < hi
-    invariant lo <= a && a <= k && k <= hi && is_char_boundary(t, a)
-    invariant len(res) == base + a - lo
-    decreases hi - k
+  let base: i64 = i64(len(res));
+  let mut a: usize = 0;
+  let mut k: usize = 0;
+  while k < len(t)
+    invariant a <= k && k <= len(t) && is_char_boundary(t, i64(a))
+    invariant i64(len(res)) == base + i64(a)
+    decreases len(t) - k
   {
     if is_upper(t[k]) {
-      res = string_push_str(move res, subview(t, a, k));
-      res = string_push_char(move res, t[k] + 32);
+      assert is_char_boundary(t, i64(k));
+      assert is_char_boundary(t, i64(k) + 1);
+      res = string_push_str(move res, subview(t, i64(a), i64(k)));
+      res = string_push_char(move res, i64(t[k]) + 32);
       a = k + 1;
     }
     k = k + 1;
   }
-  return string_push_str(move res, subview(t, a, hi));
+  return string_push_str(move res, subview(t, i64(a), i64(len(t))));
 }
 
 // path.split('/').pop()!.toLowerCase()
 fn lower_last(path: str) -> String ! alloc
-  requires len(path) < LIST_LIMIT
+  requires len(path) <= LIST_LIMIT
   ensures len(result) <= len(path)
 {
-  let n: i64 = len(path);
-  let mut k: i64 = n;
+  let mut k: usize = len(path);
   while k > 0 && path[k - 1] != 47
-    invariant 0 <= k && k <= n
+    invariant k <= len(path)
     decreases k
   {
     k = k - 1;
   }
-  assert k == 0 || path[k - 1] == 47;
-  return push_lower(string_with_capacity(n - k), path, k, n);
+  assert is_char_boundary(path, i64(k));
+  return push_lower(string_with_capacity(i64(len(path) - k)), subview(path, i64(k), i64(len(path))));
 }
 
 // a Set: a Vec and a linear find
 fn has_text(v: Vec<String>, s: str) -> bool {
-  let mut q: i64 = 0;
+  let mut q: usize = 0;
   while q < len(v)
-    invariant 0 <= q && q <= len(v)
+    invariant q <= len(v)
     decreases len(v) - q
   {
-    if string_eq(vec_get::<String>(v, q), s) {
+    if string_eq(vec_get::<String>(v, i64(q)), s) {
       return true;
     }
     q = q + 1;
@@ -141,16 +177,16 @@ fn has_text(v: Vec<String>, s: str) -> bool {
 pub fn rule_file_names() -> Vec<String> ! alloc
   ensures len(result) <= 30
 {
+  let places: Vec<RulePlace> = rule_places();
   let mut out: Vec<String> = vec_new::<String>();
-  let mut k: i64 = 0;
-  while k < place_count()
-    invariant 0 <= k && k <= 30 && len(out) <= k
-    decreases 30 - k
+  let mut k: usize = 0;
+  while k < len(places)
+    invariant k <= len(places) && len(out) <= k
+    decreases len(places) - k
   {
-    let shape: i64 = place_shape(k);
-    let path: String = place_path(k);
-    if (shape == 0 || shape == 2 || shape == 4) && !(len(path) == 9 && starts_at(path, 0, "AGENTS.md")) {
-      let name: String = lower_last(path);
+    let p: ref RulePlace = vec_get::<RulePlace>(places, i64(k));
+    if is_named_file(p.shape) && !string_eq(p.path, "AGENTS.md") {
+      let name: String = lower_last(p.path);
       if !has_text(out, name) {
         out = vec_push::<String>(move out, move name);
       }
@@ -163,15 +199,16 @@ pub fn rule_file_names() -> Vec<String> ! alloc
 pub fn rule_file_prefixes() -> Vec<String> ! alloc
   ensures len(result) <= 30
 {
+  let places: Vec<RulePlace> = rule_places();
   let mut out: Vec<String> = vec_new::<String>();
-  let mut k: i64 = 0;
-  while k < place_count()
-    invariant 0 <= k && k <= 30 && len(out) <= k
-    decreases 30 - k
+  let mut k: usize = 0;
+  while k < len(places)
+    invariant k <= len(places) && len(out) <= k
+    decreases len(places) - k
   {
-    if place_shape(k) == 4 {
-      let path: String = place_path(k);
-      out = vec_push::<String>(move out, lower_last(path));
+    let p: ref RulePlace = vec_get::<RulePlace>(places, i64(k));
+    if is_mode_file(p.shape) {
+      out = vec_push::<String>(move out, lower_last(p.path));
     }
     k = k + 1;
   }
@@ -180,11 +217,11 @@ pub fn rule_file_prefixes() -> Vec<String> ! alloc
 
 // `/${place.path.toLowerCase()}/` (tree, file-or-tree) and `/${place.path.toLowerCase()}` (mode-tree), dot paths only
 fn dir_piece(path: str, close: bool) -> String ! alloc
-  requires len(path) + 2 < LIST_LIMIT
+  requires len(path) + 2 <= LIST_LIMIT
 {
-  let mut out: String = string_with_capacity(len(path) + 2);
+  let mut out: String = string_with_capacity(i64(len(path) + 2));
   out = string_push_char(move out, 47);
-  out = push_lower(move out, path, 0, len(path));
+  out = push_lower(move out, path);
   if close {
     out = string_push_char(move out, 47);
   }
@@ -194,16 +231,16 @@ fn dir_piece(path: str, close: bool) -> String ! alloc
 pub fn rule_dir_fragments() -> Vec<String> ! alloc
   ensures len(result) <= 30
 {
+  let places: Vec<RulePlace> = rule_places();
   let mut out: Vec<String> = vec_new::<String>();
-  let mut k: i64 = 0;
-  while k < place_count()
-    invariant 0 <= k && k <= 30 && len(out) <= k
-    decreases 30 - k
+  let mut k: usize = 0;
+  while k < len(places)
+    invariant k <= len(places) && len(out) <= k
+    decreases len(places) - k
   {
-    let shape: i64 = place_shape(k);
-    let path: String = place_path(k);
-    if (shape == 1 || shape == 2) && starts_at(path, 0, ".") {
-      out = vec_push::<String>(move out, dir_piece(path, true));
+    let p: ref RulePlace = vec_get::<RulePlace>(places, i64(k));
+    if is_tree(p.shape) && starts_at(p.path, 0, ".") {
+      out = vec_push::<String>(move out, dir_piece(p.path, true));
     }
     k = k + 1;
   }
@@ -213,15 +250,16 @@ pub fn rule_dir_fragments() -> Vec<String> ! alloc
 pub fn rule_dir_prefixes() -> Vec<String> ! alloc
   ensures len(result) <= 30
 {
+  let places: Vec<RulePlace> = rule_places();
   let mut out: Vec<String> = vec_new::<String>();
-  let mut k: i64 = 0;
-  while k < place_count()
-    invariant 0 <= k && k <= 30 && len(out) <= k
-    decreases 30 - k
+  let mut k: usize = 0;
+  while k < len(places)
+    invariant k <= len(places) && len(out) <= k
+    decreases len(places) - k
   {
-    let path: String = place_path(k);
-    if place_shape(k) == 3 && starts_at(path, 0, ".") {
-      out = vec_push::<String>(move out, dir_piece(path, false));
+    let p: ref RulePlace = vec_get::<RulePlace>(places, i64(k));
+    if is_mode_tree(p.shape) && starts_at(p.path, 0, ".") {
+      out = vec_push::<String>(move out, dir_piece(p.path, false));
     }
     k = k + 1;
   }
@@ -229,15 +267,15 @@ pub fn rule_dir_prefixes() -> Vec<String> ! alloc
 }
 
 // t[at..] starts with p
-fn starts_at(t: str, at: i64, p: str) -> bool
-  requires 0 <= at && at <= len(t)
+fn starts_at(t: str, at: usize, p: str) -> bool
+  requires at <= len(t)
 {
-  if at + len(p) > len(t) {
+  if len(p) > len(t) - at {
     return false;
   }
-  let mut q: i64 = 0;
+  let mut q: usize = 0;
   while q < len(p)
-    invariant 0 <= q && q <= len(p)
+    invariant q <= len(p) && at + len(p) <= len(t)
     decreases len(p) - q
   {
     if t[at + q] != p[q] {
@@ -250,10 +288,10 @@ fn starts_at(t: str, at: i64, p: str) -> bool
 
 // t.includes(p)
 fn includes(t: str, p: str) -> bool {
-  let mut at: i64 = 0;
-  while at + len(p) <= len(t)
-    invariant 0 <= at && at <= len(t) + 1
-    decreases len(t) + 1 - at
+  let mut at: usize = 0;
+  while at <= len(t)
+    invariant at <= len(t) + 1
+    decreases i64(len(t)) + 1 - i64(at)
   {
     if starts_at(t, at, p) {
       return true;
@@ -266,36 +304,37 @@ fn includes(t: str, p: str) -> bool {
 pub fn points_at_tool_rule(real_path: str) -> bool ! alloc
   requires len(real_path) + 1 < LIST_LIMIT
 {
-  let n: i64 = len(real_path);
-  let mut path: String = string_with_capacity(n + 1);
+  let mut path: String = string_with_capacity(i64(len(real_path) + 1));
   path = string_push_char(move path, 47);
-  let mut a: i64 = 0;
-  let mut k: i64 = 0;
-  while k < n
-    invariant 0 <= a && a <= k && k <= n && is_char_boundary(real_path, a)
+  let mut a: usize = 0;
+  let mut k: usize = 0;
+  while k < len(real_path)
+    invariant a <= k && k <= len(real_path) && is_char_boundary(real_path, i64(a))
     invariant len(path) == 1 + a
-    decreases n - k
+    decreases len(real_path) - k
   {
     if real_path[k] == 92 {
-      path = push_lower(move path, real_path, a, k);
+      assert is_char_boundary(real_path, i64(k));
+      assert is_char_boundary(real_path, i64(k) + 1);
+      path = push_lower(move path, subview(real_path, i64(a), i64(k)));
       path = string_push_char(move path, 47);
       a = k + 1;
     }
     k = k + 1;
   }
-  path = push_lower(move path, real_path, a, n);
+  path = push_lower(move path, subview(real_path, i64(a), i64(len(real_path))));
   let name: String = lower_last(path);
   let names: Vec<String> = rule_file_names();
   if has_text(names, name) {
     return true;
   }
   let prefixes: Vec<String> = rule_file_prefixes();
-  let mut q: i64 = 0;
+  let mut q: usize = 0;
   while q < len(prefixes)
-    invariant 0 <= q && q <= len(prefixes)
+    invariant q <= len(prefixes)
     decreases len(prefixes) - q
   {
-    if starts_at(name, 0, vec_get::<String>(prefixes, q)) {
+    if starts_at(name, 0, vec_get::<String>(prefixes, i64(q))) {
       return true;
     }
     q = q + 1;
@@ -303,10 +342,10 @@ pub fn points_at_tool_rule(real_path: str) -> bool ! alloc
   let fragments: Vec<String> = rule_dir_fragments();
   q = 0;
   while q < len(fragments)
-    invariant 0 <= q && q <= len(fragments)
+    invariant q <= len(fragments)
     decreases len(fragments) - q
   {
-    if includes(path, vec_get::<String>(fragments, q)) {
+    if includes(path, vec_get::<String>(fragments, i64(q))) {
       return true;
     }
     q = q + 1;
@@ -314,10 +353,10 @@ pub fn points_at_tool_rule(real_path: str) -> bool ! alloc
   let dirs: Vec<String> = rule_dir_prefixes();
   q = 0;
   while q < len(dirs)
-    invariant 0 <= q && q <= len(dirs)
+    invariant q <= len(dirs)
     decreases len(dirs) - q
   {
-    if includes(path, vec_get::<String>(dirs, q)) {
+    if includes(path, vec_get::<String>(dirs, i64(q))) {
       return true;
     }
     q = q + 1;
@@ -327,52 +366,60 @@ pub fn points_at_tool_rule(real_path: str) -> bool ! alloc
 
 // ---------------------------------------------------------------- text helpers
 // the ASCII part of the JS `trim()` / `\s` set (KD-1)
-fn is_space(b: i64) -> bool
+fn is_space(b: u8) -> bool
   ensures result == (b == 32 || (b >= 9 && b <= 13))
 {
   return b == 32 || (b >= 9 && b <= 13);
 }
 
-fn trim_start(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t) && is_char_boundary(t, lo) && is_char_boundary(t, hi)
-  ensures lo <= result && result <= hi && is_char_boundary(t, result)
-  ensures result == hi || !is_space(t[result])
+// the length of the leading white space
+fn trim_start(s: str) -> usize
+  ensures result <= len(s) && is_char_boundary(s, i64(result))
+  ensures result < len(s) ==> !is_space(u8(s[result]))
 {
-  let mut k: i64 = lo;
-  while k < hi && is_space(t[k])
-    invariant lo <= k && k <= hi && is_char_boundary(t, k)
-    decreases hi - k
+  let mut k: usize = 0;
+  while k < len(s) && is_space(s[k])
+    invariant k <= len(s) && is_char_boundary(s, i64(k))
+    decreases len(s) - k
   {
+    assert is_char_boundary(s, i64(k) + 1);
     k = k + 1;
   }
   return k;
 }
 
-fn trim_end(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t) && is_char_boundary(t, lo) && is_char_boundary(t, hi)
-  ensures lo <= result && result <= hi && is_char_boundary(t, result)
-  ensures result == lo || !is_space(t[result - 1])
+// the end of s[lo..] without its trailing white space
+fn trim_end(s: str, lo: usize) -> usize
+  requires lo <= len(s) && is_char_boundary(s, i64(lo))
+  ensures lo <= result && result <= len(s) && is_char_boundary(s, i64(result))
 {
-  let mut k: i64 = hi;
-  while k > lo && is_space(t[k - 1])
-    invariant lo <= k && k <= hi && is_char_boundary(t, k)
+  let mut k: usize = len(s);
+  while k > lo && is_space(s[k - 1])
+    invariant lo <= k && k <= len(s) && is_char_boundary(s, i64(k))
     decreases k - lo
   {
+    assert is_char_boundary(s, i64(k) - 1);
     k = k - 1;
   }
   return k;
 }
 
-// JS `.` does not match U+2028 / U+2029 (E2 80 A8 / A9), so `(.*)$` fails on a line holding one
-fn has_line_sep(t: str, lo: i64, hi: i64) -> bool
-  requires 0 <= lo && lo <= hi && hi <= len(t)
+fn trim_copy(s: str) -> String ! alloc
+  ensures len(result) <= len(s)
 {
-  let mut k: i64 = lo;
-  while k + 2 < hi
-    invariant lo <= k && k <= hi
-    decreases hi - k
+  let a: usize = trim_start(s);
+  let e: usize = trim_end(s, a);
+  return string_from(subview(s, i64(a), i64(e)));
+}
+
+// JS `.` does not match U+2028 / U+2029 (E2 80 A8 / A9), so `(.*)$` fails on a line holding one
+fn has_line_sep(s: str) -> bool {
+  let mut k: usize = 0;
+  while k + 2 < len(s)
+    invariant k <= len(s)
+    decreases len(s) - k
   {
-    if t[k] == 226 && t[k + 1] == 128 && (t[k + 2] == 168 || t[k + 2] == 169) {
+    if s[k] == 226 && s[k + 1] == 128 && (s[k + 2] == 168 || s[k + 2] == 169) {
       return true;
     }
     k = k + 1;
@@ -388,7 +435,7 @@ fn copy_text(s: str) -> String ! alloc
 }
 
 // the byte length of a `Vec<String>` element (same rule)
-fn text_len(s: str) -> i64
+fn text_len(s: str) -> usize
   ensures result == len(s)
 {
   return len(s);
@@ -396,33 +443,38 @@ fn text_len(s: str) -> i64
 
 // append a `Vec<String>` element to an owned text (same rule)
 fn push_text(take out: String, s: str) -> String ! alloc
-  requires len(out) + len(s) <= 1099511627776
+  requires len(out) + len(s) <= LIST_LIMIT
   ensures len(result) == len(out) + len(s)
 {
   return string_push_str(move out, s);
 }
 
-// ---------------------------------------------------------------- splitInline, stripComment, scalar
-// splitInline(t[lo..hi]): the end of each piece (a piece starts one past the end before it)
-fn split_inline(t: str, lo: i64, hi: i64) -> Vec<i64> ! alloc
-  requires 0 <= lo && lo <= hi && hi <= len(t) && is_char_boundary(t, lo) && is_char_boundary(t, hi)
-  requires hi < LIST_LIMIT
-  ensures 1 <= len(result) && len(result) <= hi - lo + 1
-  ensures result[len(result) - 1] == hi
-  ensures forall q in 0..len(result): lo + q <= result[q] && result[q] <= hi && is_char_boundary(t, result[q])
-  ensures forall q in 0..len(result) - 1: t[result[q]] == 44 && result[q] < hi
-  ensures forall q in 1..len(result): result[q - 1] < result[q]
+// the length of a leading byte order mark (U+FEFF, EF BB BF)
+fn bom_len(s: str) -> usize
+  ensures result <= len(s) && is_char_boundary(s, i64(result))
 {
-  let mut ends: Vec<i64> = vec_new::<i64>();
-  let mut quote: i64 = 0;
-  let mut k: i64 = lo;
-  while k < hi
-    invariant lo <= k && k <= hi && len(ends) <= k - lo
-    invariant forall q in 0..len(ends): lo + q <= ends[q] && ends[q] < k && t[ends[q]] == 44 && is_char_boundary(t, ends[q])
-    invariant forall q in 1..len(ends): ends[q - 1] < ends[q]
-    decreases hi - k
+  if len(s) >= 3 && s[0] == 239 && s[1] == 187 && s[2] == 191 {
+    // EF BB BF is one whole char (U+FEFF), so the byte after it starts a char (R-6b-5a)
+    assert is_char_boundary(s, 3);
+    return 3;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- splitInline, stripComment, scalar
+pub fn split_inline(text: str) -> Vec<String> ! alloc
+  requires len(text) < LIST_LIMIT
+  ensures len(result) <= len(text) + 1
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut quote: u8 = 0;
+  let mut start: usize = 0;
+  let mut k: usize = 0;
+  while k < len(text)
+    invariant start <= k && k <= len(text) && is_char_boundary(text, i64(start)) && len(out) <= start
+    decreases len(text) - k
   {
-    let c: i64 = t[k];
+    let c: u8 = text[k];
     if quote != 0 {
       if c == quote {
         quote = 0;
@@ -430,27 +482,29 @@ fn split_inline(t: str, lo: i64, hi: i64) -> Vec<i64> ! alloc
     } else if c == 34 || c == 39 {
       quote = c;
     } else if c == 44 {
-      ends = vec_push::<i64>(move ends, k);
+      assert is_char_boundary(text, i64(k));
+      assert is_char_boundary(text, i64(k) + 1);
+      out = vec_push::<String>(move out, string_from(subview(text, i64(start), i64(k))));
+      start = k + 1;
     }
     k = k + 1;
   }
-  ends = vec_push::<i64>(move ends, hi);
-  return move ends;
+  out = vec_push::<String>(move out, string_from(subview(text, i64(start), i64(len(text)))));
+  return move out;
 }
 
-// stripComment(t[lo..hi]): the new end
-fn strip_comment(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t) && is_char_boundary(t, lo) && is_char_boundary(t, hi)
-  ensures lo <= result && result <= hi && is_char_boundary(t, result)
+// stripComment(raw): the text before the comment, a view of raw
+pub fn strip_comment(raw: str) -> ref str from(raw)
+  ensures len(result) <= len(raw)
 {
-  let mut quote: i64 = 0;
-  let mut last: i64 = 0;
-  let mut k: i64 = lo;
-  while k < hi
-    invariant lo <= k && k <= hi + 1
-    decreases hi + 1 - k
+  let mut quote: u8 = 0;
+  let mut last: u8 = 0;
+  let mut k: usize = 0;
+  while k < len(raw)
+    invariant k <= len(raw) + 1
+    decreases i64(len(raw)) + 1 - i64(k)
   {
-    let c: i64 = t[k];
+    let c: u8 = raw[k];
     if quote != 0 {
       if c == 92 && quote == 34 {
         k = k + 1;
@@ -459,854 +513,669 @@ fn strip_comment(t: str, lo: i64, hi: i64) -> i64
       }
     } else if (c == 34 || c == 39) && (last == 0 || last == 91 || last == 44) {
       quote = c;
-    } else if c == 35 && (k == lo || is_space(t[k - 1])) {
-      return k;
+    } else if c == 35 && (k == 0 || is_space(raw[k - 1])) {
+      assert is_char_boundary(raw, i64(k));
+      return subview(raw, 0, i64(k));
     }
     if !is_space(c) {
       last = c;
     }
     k = k + 1;
   }
-  return hi;
+  return raw;
 }
 
-// scalar(t[lo..hi]). The `"` case's `.replace(/\\"/g, '"')` never finds a `"` (the slice ends at the first one), so it
-// is the plain slice (README).
-fn scalar(t: str, lo: i64, hi: i64) -> String ! alloc
-  requires 0 <= lo && lo <= hi && hi <= len(t) && is_char_boundary(t, lo) && is_char_boundary(t, hi)
-  ensures len(result) <= hi - lo
+// The `"` case's `.replace(/\\"/g, '"')` never finds a `"` (the slice ends at the first one), so it is the plain slice
+// (README).
+pub fn scalar(raw: str) -> String ! alloc
+  ensures len(result) <= len(raw)
 {
-  let a: i64 = trim_start(t, lo, hi);
-  let mut e: i64 = trim_end(t, a, hi);
-  if a < e && (t[a] == 34 || t[a] == 39) {
-    let mut k: i64 = a + 1;
-    while k < e && t[k] != t[a]
-      invariant a + 1 <= k && k <= e
-      decreases e - k
+  let a: usize = trim_start(raw);
+  let value: ref str = subview(raw, i64(a), i64(trim_end(raw, a)));
+  if len(value) > 0 && (value[0] == 34 || value[0] == 39) {
+    let first: usize = 0;
+    let quote: u8 = value[first];
+    let mut k: usize = 1;
+    while k < len(value) && value[k] != quote
+      invariant 1 <= k && k <= len(value)
+      decreases len(value) - k
     {
       k = k + 1;
     }
-    if k < e {
-      return string_from(subview(t, a + 1, k));
+    if k < len(value) {
+      assert is_char_boundary(value, 1);
+      assert is_char_boundary(value, i64(k));
+      return string_from(subview(value, 1, i64(k)));
     }
   }
-  let mut k: i64 = a;
-  while k + 1 < e
-    invariant a <= k && k <= e && a <= e && e <= hi && is_char_boundary(t, e)
-    decreases e - k
+  let mut e: usize = len(value);
+  let mut k: usize = 0;
+  while k + 1 < len(value)
+    invariant k <= len(value) && e <= len(value) && is_char_boundary(value, i64(e))
+    decreases len(value) - k
   {
-    if is_space(t[k]) && t[k + 1] == 35 {
-      e = trim_end(t, a, k);
+    if is_space(value[k]) && value[k + 1] == 35 {
+      assert is_char_boundary(value, i64(k));
+      e = trim_end(subview(value, 0, i64(k)), 0);
       break;
     }
     k = k + 1;
   }
-  return string_from(subview(t, a, e));
-}
-
-pub fn split_inline_texts(text: str) -> Vec<String> ! alloc
-  requires len(text) < LIST_LIMIT
-{
-  let ends: Vec<i64> = split_inline(text, 0, len(text));
-  let mut out: Vec<String> = vec_new::<String>();
-  vec_reserve::<String>(inout out, len(ends));
-  let mut start: i64 = 0;
-  let mut q: i64 = 0;
-  while q < len(ends)
-    invariant 0 <= q && q <= len(ends) && len(out) == q
-    invariant q < len(ends) ==> (0 <= start && start <= ends[q] && is_char_boundary(text, start))
-    decreases len(ends) - q
-  {
-    out = vec_push::<String>(move out, string_from(subview(text, start, vec_get::<i64>(ends, q))));
-    start = vec_get::<i64>(ends, q) + 1;
-    q = q + 1;
-  }
-  return move out;
-}
-
-pub fn strip_comment_text(raw: str) -> String ! alloc {
-  return string_from(subview(raw, 0, strip_comment(raw, 0, len(raw))));
-}
-
-pub fn scalar_text(raw: str) -> String ! alloc {
-  return scalar(raw, 0, len(raw));
+  return string_from(subview(value, 0, i64(e)));
 }
 
 // ---------------------------------------------------------------- parseFlatYaml
-// Frontmatter.values in insertion order: the keys, their values (kind 0 text / 1 list, text '' for a list), the list
-// items with the index of the key that owns them (-1 once the key is given a new value), dead once a list key is given
-// a new value.
-pub struct Value { kind: i64, text: String }
+// the hand's `enum FrontValue { Text(String), List(Vec<String>) }` (LMAPPLAN212-G1): text is '' for a list, items
+// empty for a text
+pub enum ValueKind { Text, List }
 
-pub struct Front { keys: Vec<String>, values: Vec<Value>, items: Vec<String>, owners: Vec<i64>, dead: bool, broken: bool }
+pub struct FrontValue { kind: ValueKind, text: String, items: Vec<String> }
 
-// the items owned by key k lose their owner
-fn drop_owner(inout owners: Vec<i64>, k: i64) -> ()
+pub struct Entry { key: String, value: FrontValue }
+
+pub struct Frontmatter { values: Vec<Entry>, broken: bool }
+
+fn find_key(values: Vec<Entry>, key: str) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(values)
 {
-  let mut q: i64 = 0;
-  while q < len(owners)
-    invariant 0 <= q && q <= len(owners)
-    decreases len(owners) - q
+  let mut k: usize = 0;
+  while k < len(values)
+    invariant k <= len(values)
+    decreases len(values) - k
   {
-    if vec_get::<i64>(owners, q) == k {
-      owners[q] = -1;
-    }
-    q = q + 1;
-  }
-}
-
-// `values[key] = ...`: a JS object keeps the first insertion position and the last value; the old list items go
-fn slot(inout f: Front, key: str) -> i64 ! alloc
-  requires len(f.values) == len(f.keys) && len(f.owners) == len(f.items)
-  requires len(f.keys) < LIST_LIMIT
-  ensures len(f.values) == len(f.keys) && len(f.owners) == len(f.items)
-  ensures len(old(f.keys)) <= len(f.keys) && len(f.keys) <= len(old(f.keys)) + 1 && len(f.items) == len(old(f.items))
-  ensures 0 <= result && result < len(f.keys)
-{
-  let mut k: i64 = 0;
-  while k < len(f.keys)
-    invariant 0 <= k && k <= len(f.keys)
-    decreases len(f.keys) - k
-  {
-    if string_eq(vec_get::<String>(f.keys, k), key) {
-      break;
+    let e: ref Entry = vec_get::<Entry>(values, i64(k));
+    if string_eq(e.key, key) {
+      return Some(k);
     }
     k = k + 1;
   }
-  if k < len(f.keys) {
-    if vec_get::<Value>(f.values, k).kind == 1 {
-      drop_owner(inout f.owners, k);
-      f.dead = true;
+  return None;
+}
+
+// `values[key] = value`: a JS object keeps the first insertion position and the last value
+fn set_value(inout f: Frontmatter, key: str, take value: FrontValue) -> () ! alloc
+  requires len(f.values) <= LIST_LIMIT
+  ensures len(old(f.values)) <= len(f.values) && len(f.values) <= len(old(f.values)) + 1
+{
+  match find_key(f.values, key) {
+    Some(at) => {
+      match vec_at_mut::<Entry>(inout f.values, i64(at)) {
+        Some(slot) => { slot.value = move value; }
+        None => {}
+      }
     }
-    return k;
+    None => {
+      f.values = vec_push::<Entry>(move f.values, Entry { key: string_from(key), value: move value });
+    }
   }
-  f.keys = vec_push::<String>(move f.keys, string_from(key));
-  f.values = vec_push::<Value>(move f.values, Value { kind: 0, text: string_new() });
+}
+
+// `\r\n|\n|\r` at k: its end
+fn newline_end(t: str, k: usize) -> Option<usize>
+  ensures is_some(result) ==> (k < some_val(result) && some_val(result) <= len(t) && is_char_boundary(t, i64(some_val(result))))
+  ensures is_some(result) ==> is_char_boundary(t, i64(k))
+{
+  if k >= len(t) {
+    return None;
+  }
+  if t[k] == 13 {
+    assert is_char_boundary(t, i64(k));
+    assert is_char_boundary(t, i64(k) + 1);
+    if k + 1 < len(t) && t[k + 1] == 10 {
+      assert is_char_boundary(t, i64(k) + 2);
+      return Some(k + 2);
+    }
+    return Some(k + 1);
+  }
+  if t[k] == 10 {
+    assert is_char_boundary(t, i64(k));
+    assert is_char_boundary(t, i64(k) + 1);
+    return Some(k + 1);
+  }
+  return None;
+}
+
+// the end of the line of `split(/\r\n|\n|\r/)` that starts at `from`
+fn line_end(t: str, from: usize) -> usize
+  requires from <= len(t) && is_char_boundary(t, i64(from))
+  ensures from <= result && result <= len(t) && is_char_boundary(t, i64(result))
+{
+  let mut k: usize = from;
+  while k < len(t) && t[k] != 10 && t[k] != 13
+    invariant from <= k && k <= len(t)
+    decreases len(t) - k
+  {
+    k = k + 1;
+  }
+  assert is_char_boundary(t, i64(k));
   return k;
 }
 
-// `values[key] = value` once the slot is known
-fn set_value(inout f: Front, k: i64, kind: i64, take text: String) -> () ! alloc
-  requires 0 <= k && k < len(f.keys)
-  requires len(f.values) == len(f.keys) && len(f.owners) == len(f.items)
-  ensures len(f.values) == len(f.keys) && len(f.owners) == len(f.items)
-  ensures len(f.keys) == len(old(f.keys)) && len(f.items) == len(old(f.items))
+// the start of the line after the one ending at `end`; len + 1 after the last line
+fn next_line(t: str, end: usize) -> usize
+  requires end <= len(t)
+  ensures end < result && result <= len(t) + 1
+  ensures result <= len(t) ==> is_char_boundary(t, i64(result))
 {
-  match vec_at_mut::<Value>(inout f.values, k) {
-    Some(c) => {
-      c.kind = kind;
-      c.text = move text;
-    }
-    None => {}
+  match newline_end(t, end) {
+    Some(next) => { return next; }
+    None => { let n: usize = len(t); return n + 1; }
   }
-}
-
-// the lines of t[lo..n] split on `\r\n|\n|\r`: starts and ends
-pub struct Lines { starts: Vec<i64>, ends: Vec<i64> }
-
-fn split_lines(t: str, lo: i64, n: i64) -> Lines ! alloc
-  requires 0 <= lo && lo <= n && n <= len(t) && is_char_boundary(t, lo) && is_char_boundary(t, n)
-  requires n < LIST_LIMIT
-  ensures len(result.starts) == len(result.ends) && 1 <= len(result.starts) && len(result.starts) <= n - lo + 1
-  ensures forall q in 0..len(result.starts): lo <= result.starts[q] && result.starts[q] <= result.ends[q] && result.ends[q] <= n
-  ensures forall q in 0..len(result.starts): is_char_boundary(t, result.starts[q]) && is_char_boundary(t, result.ends[q])
-  ensures forall q in 1..len(result.starts): result.ends[q - 1] < result.starts[q]
-{
-  let mut starts: Vec<i64> = vec_new::<i64>();
-  let mut ends: Vec<i64> = vec_new::<i64>();
-  let mut start: i64 = lo;
-  let mut k: i64 = lo;
-  while k < n
-    invariant lo <= start && start <= k && k <= n && is_char_boundary(t, start)
-    invariant len(starts) == len(ends) && len(starts) <= start - lo
-    invariant forall q in 0..len(starts): lo <= starts[q] && starts[q] <= ends[q] && ends[q] < start
-    invariant forall q in 0..len(starts): is_char_boundary(t, starts[q]) && is_char_boundary(t, ends[q])
-    invariant forall q in 1..len(starts): ends[q - 1] < starts[q]
-    decreases n - k
-  {
-    let c: i64 = t[k];
-    if c == 10 || c == 13 {
-      starts = vec_push::<i64>(move starts, start);
-      ends = vec_push::<i64>(move ends, k);
-      if c == 13 && k + 1 < n && t[k + 1] == 10 {
-        k = k + 1;
-      }
-      start = k + 1;
-    }
-    k = k + 1;
-  }
-  starts = vec_push::<i64>(move starts, start);
-  ends = vec_push::<i64>(move ends, n);
-  return Lines { starts: move starts, ends: move ends };
 }
 
 // `!line.trim() || line.trimStart().startsWith('#')`
-fn skip_line(t: str, a: i64, b: i64) -> bool
-  requires 0 <= a && a <= b && b <= len(t) && is_char_boundary(t, a) && is_char_boundary(t, b)
-{
-  let s: i64 = trim_start(t, a, b);
-  return s == b || t[s] == 35;
+fn skip_line(line: str) -> bool {
+  let s: usize = trim_start(line);
+  return s == len(line) || line[s] == 35;
 }
 
-fn is_key_first(c: i64) -> bool {
+fn is_key_first(c: u8) -> bool {
   return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
 }
 
-fn is_key_char(c: i64) -> bool {
+fn is_key_char(c: u8) -> bool {
   return is_key_first(c) || (c >= 48 && c <= 57) || c == 46 || c == 45 || c == 32;
 }
 
-// /^([A-Za-z_][\w.\- ]*?)\s*:/ over t[a..b]: the key end, or -1. The key cannot hold `:`, so the colon is the first
-// one; the lazy key leaves the trailing white space to `\s*`.
-fn key_end(t: str, a: i64, b: i64) -> i64
-  requires 0 <= a && a <= b && b <= len(t) && is_char_boundary(t, a) && is_char_boundary(t, b)
-  ensures result == -1 || (a < result && result <= b && is_char_boundary(t, result))
+// the first `:` at or after `from`
+fn find_colon(line: str, from: usize) -> Option<usize>
+  ensures is_some(result) ==> (from <= some_val(result) && some_val(result) < len(line) && u8(line[some_val(result)]) == 58)
 {
-  let mut c: i64 = a;
-  while c < b && t[c] != 58
-    invariant a <= c && c <= b
-    decreases b - c
+  let mut c: usize = from;
+  while c < len(line)
+    invariant from <= c
+    decreases len(line) - c
   {
-    c = c + 1;
-  }
-  if c >= b {
-    return -1;
-  }
-  let e: i64 = trim_end(t, a, c);
-  if e == a || !is_key_first(t[a]) {
-    return -1;
-  }
-  let mut k: i64 = a + 1;
-  while k < e
-    invariant a + 1 <= k && k <= e
-    decreases e - k
-  {
-    if !is_key_char(t[k]) {
-      return -1;
+    if line[c] == 58 {
+      return Some(c);
     }
-    k = k + 1;
-  }
-  return e;
-}
-
-// the rest of that match, `:(?:[ \t]+(.*))?$`: the start of group 2 (b when it is absent or empty), or -1
-fn value_start(t: str, e: i64, b: i64) -> i64
-  requires 0 <= e && e <= b && b <= len(t) && is_char_boundary(t, b)
-  ensures result == -1 || (e < result && result <= b && is_char_boundary(t, result))
-{
-  let mut c: i64 = e;
-  while c < b && t[c] != 58
-    invariant e <= c && c <= b
-    decreases b - c
-  {
     c = c + 1;
   }
-  if c >= b {
-    return -1;
-  }
-  let mut v: i64 = c + 1;
-  if v == b {
-    return b;
-  }
-  if t[v] != 32 && t[v] != 9 {
-    return -1;
-  }
-  while v < b && (t[v] == 32 || t[v] == 9)
-    invariant c + 1 <= v && v <= b && t[v - 1] < 128
-    decreases b - v
-  {
-    v = v + 1;
-  }
-  if has_line_sep(t, v, b) {
-    return -1;
-  }
-  return v;
+  return None;
 }
 
-// /^\s*-(?:\s+(.*))?$/ over t[a..b]: the start of group 1 (b when absent or empty), or -1
-fn item_start(t: str, a: i64, b: i64) -> i64
-  requires 0 <= a && a <= b && b <= len(t) && is_char_boundary(t, a) && is_char_boundary(t, b)
-  ensures result == -1 || (a < result && result <= b && is_char_boundary(t, result))
+// /^([A-Za-z_][\w.\- ]*?)\s*:/: the key end. The key cannot hold `:`, so the colon is the first one; the lazy key
+// leaves the trailing white space to `\s*`.
+fn key_end(line: str) -> Option<usize>
+  ensures is_some(result) ==> (some_val(result) <= len(line) && is_char_boundary(line, i64(some_val(result))))
 {
-  let m: i64 = trim_start(t, a, b);
-  if m >= b || t[m] != 45 {
-    return -1;
+  match find_colon(line, 0) {
+    None => { return None; }
+    Some(c) => {
+      assert is_char_boundary(line, i64(c));
+      let e: usize = trim_end(subview(line, 0, i64(c)), 0);
+      if e == 0 || !is_key_first(u8(line[0])) {
+        return None;
+      }
+      let mut k: usize = 1;
+      while k < e
+        invariant 1 <= k && k <= e && e <= c && c < len(line)
+        decreases e - k
+      {
+        if !is_key_char(line[k]) {
+          return None;
+        }
+        k = k + 1;
+      }
+      return Some(e);
+    }
   }
-  if m + 1 == b {
-    return b;
-  }
-  if !is_space(t[m + 1]) {
-    return -1;
-  }
-  let v: i64 = trim_start(t, m + 1, b);
-  if has_line_sep(t, v, b) {
-    return -1;
-  }
-  return v;
 }
 
-// /^[|>][+-]?\d?$/ over t[lo..hi]
-fn is_block_head(t: str, lo: i64, hi: i64) -> bool
-  requires 0 <= lo && lo <= hi && hi <= len(t)
+// the rest of that match, `:(?:[ \t]+(.*))?$`: the start of group 2 (the line end when it is absent or empty)
+fn value_start(line: str, e: usize) -> Option<usize>
+  ensures is_some(result) ==> (some_val(result) <= len(line) && is_char_boundary(line, i64(some_val(result))))
 {
-  if lo >= hi || (t[lo] != 124 && t[lo] != 62) {
+  match find_colon(line, e) {
+    None => { return None; }
+    Some(c) => {
+      assert is_char_boundary(line, i64(c) + 1);
+      let mut v: usize = c + 1;
+      if v == len(line) {
+        return Some(v);
+      }
+      if line[v] != 32 && line[v] != 9 {
+        return None;
+      }
+      while v < len(line) && (line[v] == 32 || line[v] == 9)
+        invariant v <= len(line) && is_char_boundary(line, i64(v))
+        decreases len(line) - v
+      {
+        assert is_char_boundary(line, i64(v) + 1);
+        v = v + 1;
+      }
+      if has_line_sep(subview(line, i64(v), i64(len(line)))) {
+        return None;
+      }
+      return Some(v);
+    }
+  }
+}
+
+// /^\s*-(?:\s+(.*))?$/: the start of group 1 (the line end when absent or empty)
+fn item_start(line: str) -> Option<usize>
+  ensures is_some(result) ==> (some_val(result) <= len(line) && is_char_boundary(line, i64(some_val(result))))
+{
+  let m: usize = trim_start(line);
+  if m >= len(line) || line[m] != 45 {
+    return None;
+  }
+  assert is_char_boundary(line, i64(m) + 1);
+  if m + 1 == len(line) {
+    return Some(len(line));
+  }
+  if !is_space(line[m + 1]) {
+    return None;
+  }
+  let tail: ref str = subview(line, i64(m + 1), i64(len(line)));
+  let v: usize = m + 1 + trim_start(tail);
+  assert is_char_boundary(line, i64(v));
+  if has_line_sep(subview(line, i64(v), i64(len(line)))) {
+    return None;
+  }
+  return Some(v);
+}
+
+// /^[|>][+-]?\d?$/
+fn is_block_head(head: str) -> bool {
+  if len(head) == 0 || (head[0] != 124 && head[0] != 62) {
     return false;
   }
-  let mut p: i64 = lo + 1;
-  if p < hi && (t[p] == 43 || t[p] == 45) {
+  let mut p: usize = 1;
+  if p < len(head) && (head[p] == 43 || head[p] == 45) {
     p = p + 1;
   }
-  if p < hi && t[p] >= 48 && t[p] <= 57 {
+  if p < len(head) && head[p] >= 48 && head[p] <= 57 {
     p = p + 1;
   }
-  return p == hi;
+  return p == len(head);
 }
 
-// parseFlatYaml(t[lo..hi]) (a front block is a cut of the raw text)
-fn parse_flat_yaml(t: str, lo: i64, hi: i64) -> Front ! alloc
-  requires 0 <= lo && lo <= hi && hi <= len(t) && is_char_boundary(t, lo) && is_char_boundary(t, hi)
-  requires len(t) < LIST_LIMIT
-  ensures len(result.values) == len(result.keys) && len(result.keys) <= len(t) + 1
-  ensures len(result.owners) == len(result.items)
+// an empty value: the `- item` lines that follow are a list; none makes it ''. Returns where the next key line is read.
+fn block_list(inout f: Frontmatter, text: str, key: str, from: usize) -> usize ! alloc
+  requires len(text) < LIST_LIMIT && len(f.values) <= LIST_LIMIT
+  requires from <= len(text) + 1 && (from <= len(text) ==> is_char_boundary(text, i64(from)))
+  ensures len(old(f.values)) <= len(f.values) && len(f.values) <= len(old(f.values)) + 1
+  ensures from <= result && result <= len(text) + 1 && (result <= len(text) ==> is_char_boundary(text, i64(result)))
 {
-  let mut f: Front = Front { keys: vec_new::<String>(), values: vec_new::<Value>(), items: vec_new::<String>(), owners: vec_new::<i64>(), dead: false, broken: false };
-  let mut from: i64 = lo;
-  if hi - lo >= 3 && t[lo] == 239 && t[lo + 1] == 187 && t[lo + 2] == 191 {
-    // EF BB BF is one whole char (U+FEFF), so the byte after it starts a char (R-6b-5a)
-    assert is_char_boundary(t, lo + 3);
-    from = lo + 3;
-  }
-  let lines: Lines = split_lines(t, from, hi);
-  let count: i64 = len(lines.starts);
-  let mut index: i64 = 0;
-  while index < count
-    invariant 0 <= index && index <= count
-    invariant len(f.values) == len(f.keys) && len(f.owners) == len(f.items)
-    invariant len(f.keys) <= index
-    invariant index < count ==> len(f.items) <= lines.starts[index]
-    decreases count - index
+  let mut items: Vec<String> = vec_new::<String>();
+  let mut cursor: usize = from;
+  while cursor <= len(text)
+    invariant from <= cursor && cursor <= len(text) + 1 && (cursor <= len(text) ==> is_char_boundary(text, i64(cursor)))
+    invariant len(items) <= cursor
+    decreases i64(len(text)) + 1 - i64(cursor)
   {
-    let a: i64 = vec_get::<i64>(lines.starts, index);
-    let b: i64 = vec_get::<i64>(lines.ends, index);
-    assert len(f.items) <= a && a <= b;
-    assert index + 1 < count ==> b < lines.starts[index + 1];
-    if skip_line(t, a, b) {
-      index = index + 1;
-      assert index < count ==> len(f.items) <= lines.starts[index];
+    let end: usize = line_end(text, cursor);
+    let line: ref str = subview(text, i64(cursor), i64(end));
+    let next: usize = next_line(text, end);
+    if skip_line(line) {
+      cursor = next;
       continue;
     }
-    let e: i64 = key_end(t, a, b);
-    let mut v: i64 = -1;
-    if e >= 0 {
-      v = value_start(t, e, b);
+    match item_start(line) {
+      None => {
+        break;
+      }
+      Some(v) => {
+        items = vec_push::<String>(move items, scalar(subview(line, i64(v), i64(len(line)))));
+        cursor = next;
+      }
     }
-    if v < 0 {
-      f.broken = true;
-      index = index + 1;
-      assert index < count ==> len(f.items) <= lines.starts[index];
-      continue;
+  }
+  if len(items) > 0 {
+    set_value(inout f, key, FrontValue { kind: ValueKind::List, text: string_new(), items: move items });
+    return cursor;
+  }
+  set_value(inout f, key, FrontValue { kind: ValueKind::Text, text: string_new(), items: vec_new::<String>() });
+  return from;
+}
+
+// `|` / `>`: the indented lines that follow, trimmed and joined by '\n' (leading and trailing blank lines dropped)
+fn block_text(inout f: Frontmatter, text: str, key: str, from: usize) -> usize ! alloc
+  requires len(text) < LIST_LIMIT && len(f.values) <= LIST_LIMIT
+  requires from <= len(text) + 1 && (from <= len(text) ==> is_char_boundary(text, i64(from)))
+  ensures len(old(f.values)) <= len(f.values) && len(f.values) <= len(old(f.values)) + 1
+  ensures from <= result && result <= len(text) + 1 && (result <= len(text) ==> is_char_boundary(text, i64(result)))
+{
+  let mut out: String = string_new();
+  let mut pending: usize = 0;
+  let mut cursor: usize = from;
+  while cursor <= len(text)
+    invariant from <= cursor && cursor <= len(text) + 1 && (cursor <= len(text) ==> is_char_boundary(text, i64(cursor)))
+    invariant len(out) + pending <= cursor
+    decreases i64(len(text)) + 1 - i64(cursor)
+  {
+    let end: usize = line_end(text, cursor);
+    let line: ref str = subview(text, i64(cursor), i64(end));
+    let a: usize = trim_start(line);
+    if a < len(line) && !is_space(u8(line[0])) {
+      break;
     }
-    let rest_end: i64 = strip_comment(t, v, b);
-    let lo2: i64 = trim_start(t, v, rest_end);
-    let hi2: i64 = trim_end(t, lo2, rest_end);
-    if lo2 == hi2 || t[lo2] == 35 {
-      let k: i64 = slot(inout f, subview(t, a, e));
-      let mut found: i64 = 0;
-      let mut cursor: i64 = index + 1;
-      while cursor < count
-        invariant index < cursor && cursor <= count && 0 <= found && found < cursor
-        invariant len(f.values) == len(f.keys) && len(f.owners) == len(f.items)
-        invariant len(f.keys) <= index + 1 && 0 <= k && k < len(f.keys)
-        invariant cursor < count ==> len(f.items) <= lines.starts[cursor]
-        invariant len(f.items) <= hi + 1 && len(f.items) <= a + found
-        decreases count - cursor
+    let e: usize = trim_end(line, a);
+    if a < e {
+      if len(out) > 0 {
+        pending = pending + 1;
+      }
+      let total: usize = len(out) + pending;
+      while pending > 0
+        invariant len(out) + pending == total
+        decreases pending
       {
-        let ca: i64 = vec_get::<i64>(lines.starts, cursor);
-        let cb: i64 = vec_get::<i64>(lines.ends, cursor);
-        if skip_line(t, ca, cb) {
-          cursor = cursor + 1;
-          continue;
-        }
-        let is: i64 = item_start(t, ca, cb);
-        if is < 0 {
-          break;
-        }
-        f.items = vec_push::<String>(move f.items, scalar(t, is, cb));
-        f.owners = vec_push::<i64>(move f.owners, k);
-        found = found + 1;
-        cursor = cursor + 1;
+        out = string_push_char(move out, 10);
+        pending = pending - 1;
       }
-      if found > 0 {
-        set_value(inout f, k, 1, string_new());
-        index = cursor - 1;
-      } else {
-        set_value(inout f, k, 0, string_new());
-      }
-      index = index + 1;
-      assert index < count ==> len(f.items) <= lines.starts[index];
-      continue;
+      out = string_push_str(move out, subview(line, i64(a), i64(e)));
+    } else if len(out) > 0 {
+      pending = pending + 1;
     }
-    if is_block_head(t, lo2, hi2) {
-      let mut text: String = string_new();
-      let mut pending: i64 = 0;
-      let mut cursor: i64 = index + 1;
-      while cursor < count
-        invariant index < cursor && cursor <= count && 0 <= pending
-        invariant cursor < count ==> len(text) + pending <= lines.starts[cursor]
-        invariant len(text) + pending <= hi + 1
-        invariant cursor < count ==> len(f.items) <= lines.starts[cursor]
-        decreases count - cursor
-      {
-        let ca: i64 = vec_get::<i64>(lines.starts, cursor);
-        let cb: i64 = vec_get::<i64>(lines.ends, cursor);
-        let pa: i64 = trim_start(t, ca, cb);
-        if pa < cb && !is_space(t[ca]) {
-          break;
-        }
-        let pb: i64 = trim_end(t, pa, cb);
-        if pa < pb {
-          if len(text) > 0 {
-            pending = pending + 1;
-          }
-          let total: i64 = len(text) + pending;
-          while pending > 0
-            invariant 0 <= pending && len(text) + pending == total
-            decreases pending
-          {
-            text = string_push_char(move text, 10);
-            pending = pending - 1;
-          }
-          text = string_push_str(move text, subview(t, pa, pb));
-        } else if len(text) > 0 {
-          pending = pending + 1;
-        }
-        cursor = cursor + 1;
+    cursor = next_line(text, end);
+  }
+  set_value(inout f, key, FrontValue { kind: ValueKind::Text, text: move out, items: vec_new::<String>() });
+  return cursor;
+}
+
+// `[a, b]`; without the closing `]` the front is broken and the value ''
+fn inline_list(inout f: Frontmatter, key: str, head: str) -> () ! alloc
+  requires len(head) < LIST_LIMIT && len(f.values) <= LIST_LIMIT
+  ensures len(old(f.values)) <= len(f.values) && len(f.values) <= len(old(f.values)) + 1
+{
+  if len(head) < 2 || head[0] != 91 || head[len(head) - 1] != 93 {
+    f.broken = true;
+    set_value(inout f, key, FrontValue { kind: ValueKind::Text, text: string_new(), items: vec_new::<String>() });
+    return;
+  }
+  assert is_char_boundary(head, 1);
+  assert is_char_boundary(head, i64(len(head)) - 1);
+  let inner: ref str = subview(head, 1, i64(len(head) - 1));
+  let mut items: Vec<String> = vec_new::<String>();
+  if trim_start(inner) < len(inner) {
+    let pieces: Vec<String> = split_inline(inner);
+    let mut q: usize = 0;
+    while q < len(pieces)
+      invariant q <= len(pieces) && len(items) <= q
+      decreases len(pieces) - q
+    {
+      let item: String = scalar(vec_get::<String>(pieces, i64(q)));
+      if len(item) > 0 {
+        items = vec_push::<String>(move items, move item);
       }
-      let k: i64 = slot(inout f, subview(t, a, e));
-      set_value(inout f, k, 0, move text);
-      index = cursor;
-      assert index < count ==> len(f.items) <= lines.starts[index];
-      continue;
+      q = q + 1;
     }
-    if t[lo2] == 91 {
-      if t[hi2 - 1] != 93 {
-        f.broken = true;
-        let k: i64 = slot(inout f, subview(t, a, e));
-        set_value(inout f, k, 0, string_new());
-        index = index + 1;
-        continue;
-      }
-      let k: i64 = slot(inout f, subview(t, a, e));
-      set_value(inout f, k, 1, string_new());
-      let ia: i64 = lo2 + 1;
-      let ib: i64 = hi2 - 1;
-      if trim_start(t, ia, ib) < ib {
-        let ends: Vec<i64> = split_inline(t, ia, ib);
-        let before: i64 = len(f.items);
-        let mut start: i64 = ia;
-        let mut q: i64 = 0;
-        while q < len(ends)
-          invariant 0 <= q && q <= len(ends)
-          invariant len(f.values) == len(f.keys) && len(f.owners) == len(f.items)
-          invariant len(f.items) <= before + q && len(f.keys) <= index + 1
-          invariant q < len(ends) ==> (ia <= start && start <= ends[q] && is_char_boundary(t, start))
-          decreases len(ends) - q
-        {
-          let item: String = scalar(t, start, vec_get::<i64>(ends, q));
-          if len(item) > 0 {
-            f.items = vec_push::<String>(move f.items, move item);
-            f.owners = vec_push::<i64>(move f.owners, k);
-          }
-          start = vec_get::<i64>(ends, q) + 1;
-          q = q + 1;
+  }
+  set_value(inout f, key, FrontValue { kind: ValueKind::List, text: string_new(), items: move items });
+}
+
+// one `key: raw` line whose following lines start at `next`; returns where the next key line is read
+fn parse_entry(inout f: Frontmatter, text: str, key: str, raw: str, next: usize) -> usize ! alloc
+  requires len(text) < LIST_LIMIT && len(raw) < LIST_LIMIT && len(f.values) <= LIST_LIMIT
+  requires next <= len(text) + 1 && (next <= len(text) ==> is_char_boundary(text, i64(next)))
+  ensures len(old(f.values)) <= len(f.values) && len(f.values) <= len(old(f.values)) + 1
+  ensures next <= result && result <= len(text) + 1 && (result <= len(text) ==> is_char_boundary(text, i64(result)))
+{
+  let rest: ref str = strip_comment(raw);
+  let a: usize = trim_start(rest);
+  let head: ref str = subview(rest, i64(a), i64(trim_end(rest, a)));
+  if len(head) == 0 || head[0] == 35 {
+    return block_list(inout f, text, key, next);
+  }
+  if is_block_head(head) {
+    return block_text(inout f, text, key, next);
+  }
+  if head[0] == 91 {
+    inline_list(inout f, key, head);
+    return next;
+  }
+  set_value(inout f, key, FrontValue { kind: ValueKind::Text, text: scalar(head), items: vec_new::<String>() });
+  return next;
+}
+
+pub fn parse_flat_yaml(text: str) -> Frontmatter ! alloc
+  requires len(text) < LIST_LIMIT
+{
+  let mut f: Frontmatter = Frontmatter { values: vec_new::<Entry>(), broken: false };
+  let mut at: usize = bom_len(text);
+  while at <= len(text)
+    invariant at <= len(text) + 1 && (at <= len(text) ==> is_char_boundary(text, i64(at)))
+    invariant len(f.values) <= at
+    decreases i64(len(text)) + 1 - i64(at)
+  {
+    let end: usize = line_end(text, at);
+    let line: ref str = subview(text, i64(at), i64(end));
+    let mut next: usize = next_line(text, end);
+    if !skip_line(line) {
+      match key_end(line) {
+        None => {
+          f.broken = true;
         }
-        assert len(f.items) <= b;
+        Some(e) => {
+          match value_start(line, e) {
+            None => {
+              f.broken = true;
+            }
+            Some(v) => {
+              next = parse_entry(inout f, text, subview(line, 0, i64(e)), subview(line, i64(v), i64(len(line))), next);
+            }
+          }
+        }
       }
-      index = index + 1;
-      assert index < count ==> len(f.items) <= lines.starts[index];
-      continue;
     }
-    let k: i64 = slot(inout f, subview(t, a, e));
-    set_value(inout f, k, 0, scalar(t, lo2, hi2));
-    index = index + 1;
-    assert index < count ==> len(f.items) <= lines.starts[index];
+    at = next;
   }
   return move f;
 }
 
-// the items still owned by a key (and their owners), in order
-fn live_items(take f: Front) -> Vec<String> ! alloc
-  requires len(f.owners) == len(f.items)
-{
-  if !f.dead {
-    return move f.items;
-  }
-  let mut out: Vec<String> = vec_new::<String>();
-  vec_reserve::<String>(inout out, len(f.items));
-  let mut q: i64 = 0;
-  while q < len(f.items)
-    invariant 0 <= q && q <= len(f.items) && len(out) <= q
-    decreases len(f.items) - q
-  {
-    if vec_get::<i64>(f.owners, q) >= 0 {
-      out = vec_push::<String>(move out, copy_text(vec_get::<String>(f.items, q)));
-    }
-    q = q + 1;
-  }
-  return move out;
-}
-
-fn live_owners(take f: Front) -> Vec<i64> ! alloc
-  requires len(f.owners) == len(f.items)
-{
-  if !f.dead {
-    return move f.owners;
-  }
-  let mut out: Vec<i64> = vec_new::<i64>();
-  vec_reserve::<i64>(inout out, len(f.owners));
-  let mut q: i64 = 0;
-  while q < len(f.owners)
-    invariant 0 <= q && q <= len(f.owners) && len(out) <= q
-    decreases len(f.owners) - q
-  {
-    if vec_get::<i64>(f.owners, q) >= 0 {
-      out = vec_push::<i64>(move out, vec_get::<i64>(f.owners, q));
-    }
-    q = q + 1;
-  }
-  return move out;
-}
-
-// the value columns
-fn value_kinds(values: Vec<Value>) -> Vec<i64> ! alloc
-  requires len(values) <= LIST_LIMIT
-{
-  let mut out: Vec<i64> = vec_new::<i64>();
-  vec_reserve::<i64>(inout out, len(values));
-  let mut q: i64 = 0;
-  while q < len(values)
-    invariant 0 <= q && q <= len(values) && len(out) == q
-    decreases len(values) - q
-  {
-    out = vec_push::<i64>(move out, vec_get::<Value>(values, q).kind);
-    q = q + 1;
-  }
-  return move out;
-}
-
-fn value_texts(values: Vec<Value>) -> Vec<String> ! alloc
-  requires len(values) <= LIST_LIMIT
-{
-  let mut out: Vec<String> = vec_new::<String>();
-  vec_reserve::<String>(inout out, len(values));
-  let mut q: i64 = 0;
-  while q < len(values)
-    invariant 0 <= q && q <= len(values) && len(out) == q
-    decreases len(values) - q
-  {
-    out = vec_push::<String>(move out, copy_text(vec_get::<Value>(values, q).text));
-    q = q + 1;
-  }
-  return move out;
-}
-
-// parseFlatYaml(text) as one entry per field (LMAPAH-G1)
-pub fn parse_flat_yaml_keys(text: str) -> Vec<String> ! alloc
-  requires len(text) < LIST_LIMIT
-{
-  let f: Front = parse_flat_yaml(text, 0, len(text));
-  return move f.keys;
-}
-
-pub fn parse_flat_yaml_kinds(text: str) -> Vec<i64> ! alloc
-  requires len(text) < LIST_LIMIT
-{
-  let f: Front = parse_flat_yaml(text, 0, len(text));
-  return value_kinds(f.values);
-}
-
-pub fn parse_flat_yaml_texts(text: str) -> Vec<String> ! alloc
-  requires len(text) < LIST_LIMIT
-{
-  let f: Front = parse_flat_yaml(text, 0, len(text));
-  return value_texts(f.values);
-}
-
-pub fn parse_flat_yaml_items(text: str) -> Vec<String> ! alloc
-  requires len(text) < LIST_LIMIT
-{
-  return live_items(parse_flat_yaml(text, 0, len(text)));
-}
-
-pub fn parse_flat_yaml_owners(text: str) -> Vec<i64> ! alloc
-  requires len(text) < LIST_LIMIT
-{
-  return live_owners(parse_flat_yaml(text, 0, len(text)));
-}
-
-pub fn parse_flat_yaml_broken(text: str) -> bool ! alloc
-  requires len(text) < LIST_LIMIT
-{
-  let f: Front = parse_flat_yaml(text, 0, len(text));
-  return f.broken;
-}
-
 // ---------------------------------------------------------------- splitFrontmatter
-// has: a front block t[lo..hi] was found; body: where the body starts (the text after a leading BOM when there is none)
-pub struct Span { has: bool, lo: i64, hi: i64, body: i64 }
+pub struct SplitFront { front: Option<Frontmatter>, body: String }
 
-// `\r\n|\n|\r` at k: its length, or 0
-fn newline_at(t: str, k: i64) -> i64
-  requires 0 <= k
-  ensures 0 <= result && result <= 2 && (result > 0 ==> (k + result <= len(t) && t[k] < 128))
-  ensures result > 0 ==> is_char_boundary(t, k + result)
-{
-  let n: i64 = len(t);
-  if k >= n {
-    return 0;
-  }
-  if t[k] == 13 {
-    if k + 1 < n && t[k + 1] == 10 {
-      assert is_char_boundary(t, k + 2);
-      return 2;
-    }
-    return 1;
-  }
-  if t[k] == 10 {
-    return 1;
-  }
-  return 0;
-}
+// a front block raw[open_end..close_at]; the body starts at body_at
+struct Cut { open_end: usize, close_at: usize, body_at: usize }
 
-// (?:---|\.\.\.)[ \t]*(?:\r\n|\n|\r|$) at k: the end, or -1
-fn close_tail(t: str, k: i64) -> i64
-  requires 0 <= k && k <= len(t)
-  ensures result == -1 || (k + 3 <= result && result <= len(t) && is_char_boundary(t, result))
+// (?:---|\.\.\.)[ \t]*(?:\r\n|\n|\r|$) at k: the end
+fn close_tail(t: str, k: usize) -> Option<usize>
+  requires k <= len(t)
+  ensures is_some(result) ==> (k < some_val(result) && some_val(result) <= len(t) && is_char_boundary(t, i64(some_val(result))))
 {
-  let n: i64 = len(t);
-  if k + 3 > n {
-    return -1;
+  if len(t) - k < 3 {
+    return None;
   }
-  let c: i64 = t[k];
+  let c: u8 = t[k];
   if !((c == 45 || c == 46) && t[k + 1] == c && t[k + 2] == c) {
-    return -1;
+    return None;
   }
-  let mut m: i64 = k + 3;
-  while m < n && (t[m] == 32 || t[m] == 9)
-    invariant k + 3 <= m && m <= n && t[m - 1] < 128
-    decreases n - m
+  assert is_char_boundary(t, i64(k) + 3);
+  let mut m: usize = k + 3;
+  while m < len(t) && (t[m] == 32 || t[m] == 9)
+    invariant k + 3 <= m && m <= len(t) && is_char_boundary(t, i64(m))
+    decreases len(t) - m
   {
+    assert is_char_boundary(t, i64(m) + 1);
     m = m + 1;
   }
-  if m == n {
-    return m;
+  if m == len(t) {
+    return Some(m);
   }
-  let nl: i64 = newline_at(t, m);
-  if nl == 0 {
-    return -1;
-  }
-  return m + nl;
+  return newline_end(t, m);
 }
 
-fn split_span(raw: str) -> Span
-  ensures 0 <= result.lo && result.lo <= result.hi && result.hi <= len(raw)
-  ensures is_char_boundary(raw, result.lo) && is_char_boundary(raw, result.hi)
-  ensures 0 <= result.body && result.body <= len(raw) && is_char_boundary(raw, result.body)
+fn front_cut(raw: str, from: usize) -> Option<Cut>
+  requires from <= len(raw)
+  ensures is_some(result) ==> (some_val(result).open_end <= some_val(result).close_at && some_val(result).close_at <= len(raw))
+  ensures is_some(result) ==> (is_char_boundary(raw, i64(some_val(result).open_end)) && is_char_boundary(raw, i64(some_val(result).close_at)))
+  ensures is_some(result) ==> (some_val(result).body_at <= len(raw) && is_char_boundary(raw, i64(some_val(result).body_at)))
 {
-  let n: i64 = len(raw);
-  let mut from: i64 = 0;
-  if n >= 3 && raw[0] == 239 && raw[1] == 187 && raw[2] == 191 {
-    assert is_char_boundary(raw, 3);
-    from = 3;
-  }
   // /^---[ \t]*(?:\r\n|\n|\r)/
-  if !(n - from >= 3 && raw[from] == 45 && raw[from + 1] == 45 && raw[from + 2] == 45) {
-    return Span { has: false, lo: 0, hi: 0, body: from };
+  if !(len(raw) - from >= 3 && raw[from] == 45 && raw[from + 1] == 45 && raw[from + 2] == 45) {
+    return None;
   }
-  let mut m: i64 = from + 3;
-  while m < n && (raw[m] == 32 || raw[m] == 9)
-    invariant from + 3 <= m && m <= n
-    decreases n - m
+  let mut m: usize = from + 3;
+  while m < len(raw) && (raw[m] == 32 || raw[m] == 9)
+    invariant from + 3 <= m && m <= len(raw)
+    decreases len(raw) - m
   {
     m = m + 1;
   }
-  let nl: i64 = newline_at(raw, m);
-  if nl == 0 {
-    return Span { has: false, lo: 0, hi: 0, body: from };
-  }
-  let rest: i64 = m + nl;
-  assert is_char_boundary(raw, rest);
-  // /(?:^|\r\n|\n|\r)(?:---|\.\.\.)[ \t]*(?:\r\n|\n|\r|$)/ on raw[rest..], leftmost
-  let mut p: i64 = rest;
-  while p <= n
-    invariant rest <= p && p <= n + 1
-    decreases n + 1 - p
-  {
-    if p == rest {
-      let e: i64 = close_tail(raw, p);
-      if e >= 0 {
-        return Span { has: true, lo: rest, hi: p, body: e };
+  match newline_end(raw, m) {
+    None => { return None; }
+    Some(rest) => {
+      // /(?:^|\r\n|\n|\r)(?:---|\.\.\.)[ \t]*(?:\r\n|\n|\r|$)/ on raw[rest..], leftmost
+      let mut p: usize = rest;
+      while p <= len(raw)
+        invariant rest <= p && p <= len(raw) + 1 && rest <= len(raw) && is_char_boundary(raw, i64(rest))
+        decreases i64(len(raw)) + 1 - i64(p)
+      {
+        if p == rest {
+          match close_tail(raw, p) {
+            Some(e) => {
+              return Some(Cut { open_end: rest, close_at: p, body_at: e });
+            }
+            None => {}
+          }
+        }
+        match newline_end(raw, p) {
+          Some(q) => {
+            match close_tail(raw, q) {
+              Some(e) => {
+                assert is_char_boundary(raw, i64(p));
+                return Some(Cut { open_end: rest, close_at: p, body_at: e });
+              }
+              None => {}
+            }
+          }
+          None => {}
+        }
+        p = p + 1;
       }
+      return None;
     }
-    let nl2: i64 = newline_at(raw, p);
-    if nl2 > 0 {
-      assert is_char_boundary(raw, p);
-      let e: i64 = close_tail(raw, p + nl2);
-      if e >= 0 {
-        return Span { has: true, lo: rest, hi: p, body: e };
-      }
-    }
-    p = p + 1;
   }
-  return Span { has: false, lo: 0, hi: 0, body: from };
 }
 
-// splitFrontmatter(raw) as one entry per field: `front` present, `body`, and the front's parseFlatYaml fields (empty
-// when there is no front)
-pub fn split_frontmatter_has_front(raw: str) -> bool {
-  let sp: Span = split_span(raw);
-  return sp.has;
-}
-
-pub fn split_frontmatter_body(raw: str) -> String ! alloc {
-  let sp: Span = split_span(raw);
-  return string_from(subview(raw, sp.body, len(raw)));
-}
-
-pub fn split_frontmatter_keys(raw: str) -> Vec<String> ! alloc
+pub fn split_frontmatter(raw: str) -> SplitFront ! alloc
   requires len(raw) < LIST_LIMIT
 {
-  let sp: Span = split_span(raw);
-  let f: Front = parse_flat_yaml(raw, sp.lo, sp.hi);
-  return move f.keys;
-}
-
-pub fn split_frontmatter_kinds(raw: str) -> Vec<i64> ! alloc
-  requires len(raw) < LIST_LIMIT
-{
-  let sp: Span = split_span(raw);
-  let f: Front = parse_flat_yaml(raw, sp.lo, sp.hi);
-  return value_kinds(f.values);
-}
-
-pub fn split_frontmatter_texts(raw: str) -> Vec<String> ! alloc
-  requires len(raw) < LIST_LIMIT
-{
-  let sp: Span = split_span(raw);
-  let f: Front = parse_flat_yaml(raw, sp.lo, sp.hi);
-  return value_texts(f.values);
-}
-
-pub fn split_frontmatter_items(raw: str) -> Vec<String> ! alloc
-  requires len(raw) < LIST_LIMIT
-{
-  let sp: Span = split_span(raw);
-  return live_items(parse_flat_yaml(raw, sp.lo, sp.hi));
-}
-
-pub fn split_frontmatter_owners(raw: str) -> Vec<i64> ! alloc
-  requires len(raw) < LIST_LIMIT
-{
-  let sp: Span = split_span(raw);
-  return live_owners(parse_flat_yaml(raw, sp.lo, sp.hi));
-}
-
-pub fn split_frontmatter_broken(raw: str) -> bool ! alloc
-  requires len(raw) < LIST_LIMIT
-{
-  let sp: Span = split_span(raw);
-  let f: Front = parse_flat_yaml(raw, sp.lo, sp.hi);
-  return f.broken;
+  let from: usize = bom_len(raw);
+  match front_cut(raw, from) {
+    None => {
+      return SplitFront { front: None, body: string_from(subview(raw, i64(from), i64(len(raw)))) };
+    }
+    Some(cut) => {
+      return SplitFront {
+        front: Some(parse_flat_yaml(subview(raw, i64(cut.open_end), i64(cut.close_at)))),
+        body: string_from(subview(raw, i64(cut.body_at), i64(len(raw)))),
+      };
+    }
+  }
 }
 
 // ---------------------------------------------------------------- textOf, listOf, flagOf, detailOf
-// value = (kind, text, items): kind -1 undefined, 0 text, 1 list
-pub fn text_of(kind: i64, text: str) -> String ! alloc
-  ensures len(result) <= len(text)
+pub fn text_of(value: Option<FrontValue>) -> String ! alloc
 {
-  if kind == 0 {
-    let a: i64 = trim_start(text, 0, len(text));
-    let e: i64 = trim_end(text, a, len(text));
-    return string_from(subview(text, a, e));
+  match value {
+    Some(v) => {
+      match v.kind {
+        ValueKind::Text => { return trim_copy(v.text); }
+        ValueKind::List => { return string_new(); }
+      }
+    }
+    None => { return string_new(); }
   }
-  return string_new();
 }
 
-pub fn list_of(kind: i64, text: str, items: Vec<String>) -> Vec<String> ! alloc
-  requires len(items) < LIST_LIMIT
+// the non-empty items, in order
+fn kept_items(items: Vec<String>) -> Vec<String> ! alloc
 {
   let mut out: Vec<String> = vec_new::<String>();
-  if kind == 1 {
-    let mut q: i64 = 0;
-    while q < len(items)
-      invariant 0 <= q && q <= len(items) && len(out) <= q
-      decreases len(items) - q
-    {
-      if text_len(vec_get::<String>(items, q)) > 0 {
-        out = vec_push::<String>(move out, copy_text(vec_get::<String>(items, q)));
-      }
-      q = q + 1;
+  let mut q: usize = 0;
+  while q < len(items)
+    invariant q <= len(items) && len(out) <= q
+    decreases len(items) - q
+  {
+    if text_len(vec_get::<String>(items, i64(q))) > 0 {
+      out = vec_push::<String>(move out, copy_text(vec_get::<String>(items, i64(q))));
     }
-    return move out;
-  }
-  let t: String = text_of(kind, text);
-  if len(t) > 0 {
-    out = vec_push::<String>(move out, move t);
+    q = q + 1;
   }
   return move out;
 }
 
-// textOf(value).toLowerCase() === 'true' over the trimmed text: no non-ASCII char lowers to t, r, u or e (README KD-2)
-pub fn flag_of(kind: i64, text: str) -> bool {
-  if kind != 0 {
-    return false;
+// a list of one text, or none for ''
+fn one_text(take text: String) -> Vec<String> ! alloc
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  if len(text) > 0 {
+    out = vec_push::<String>(move out, move text);
   }
-  let a: i64 = trim_start(text, 0, len(text));
-  let e: i64 = trim_end(text, a, len(text));
-  return e - a == 4 && (text[a] == 116 || text[a] == 84) && (text[a + 1] == 114 || text[a + 1] == 82)
-    && (text[a + 2] == 117 || text[a + 2] == 85) && (text[a + 3] == 101 || text[a + 3] == 69);
+  return move out;
 }
 
-pub fn detail_limit() -> i64
+pub fn list_of(value: Option<FrontValue>) -> Vec<String> ! alloc
+{
+  match value {
+    Some(v) => {
+      match v.kind {
+        ValueKind::Text => { return one_text(trim_copy(v.text)); }
+        ValueKind::List => { return kept_items(v.items); }
+      }
+    }
+    None => { return vec_new::<String>(); }
+  }
+}
+
+// `.trim().toLowerCase() === 'true'`: no non-ASCII char lowers to t, r, u or e (README KD-2)
+fn is_true_word(text: str) -> bool {
+  let a: usize = trim_start(text);
+  let b: ref str = subview(text, i64(a), i64(trim_end(text, a)));
+  return len(b) == 4 && (b[0] == 116 || b[0] == 84) && (b[1] == 114 || b[1] == 82) && (b[2] == 117 || b[2] == 85)
+    && (b[3] == 101 || b[3] == 69);
+}
+
+pub fn flag_of(value: Option<FrontValue>) -> bool
+{
+  match value {
+    Some(v) => {
+      match v.kind {
+        ValueKind::Text => { return is_true_word(v.text); }
+        ValueKind::List => { return false; }
+      }
+    }
+    None => { return false; }
+  }
+}
+
+pub fn detail_limit() -> usize
   ensures result == 200
 {
   return 200;
 }
 
-fn is_control(c: i64) -> bool
+fn is_control(c: u8) -> bool
   ensures result == (c < 32 || c == 127)
 {
   return c < 32 || c == 127;
 }
 
-// `Array.isArray(value) ? value.join(', ') : value ?? ''`. The 2^40 guard never fires (no input that long), it only
-// keeps `string_push_str` in range (README).
-fn joined_of(kind: i64, text: str, items: Vec<String>) -> String ! alloc
-  requires len(text) < LIST_LIMIT
+// `value.join(', ')`. The size guard never fires (no input that long), it only keeps `string_push_str` in range.
+fn join_items(items: Vec<String>) -> String ! alloc
   ensures len(result) < LIST_LIMIT
 {
-  if kind == 1 {
-    let mut out: String = string_new();
-    let mut q: i64 = 0;
-    while q < len(items)
-      invariant 0 <= q && q <= len(items) && len(out) < LIST_LIMIT
-      decreases len(items) - q
-    {
-      if len(out) + 2 + text_len(vec_get::<String>(items, q)) >= LIST_LIMIT {
-        return move out;
-      }
-      if q > 0 {
-        out = string_push_str(move out, ", ");
-      }
-      out = push_text(move out, vec_get::<String>(items, q));
-      q = q + 1;
+  let mut out: String = string_new();
+  let mut q: usize = 0;
+  while q < len(items)
+    invariant q <= len(items) && len(out) < LIST_LIMIT
+    decreases len(items) - q
+  {
+    let size: usize = text_len(vec_get::<String>(items, i64(q)));
+    let have: usize = len(out);
+    if size >= LIST_LIMIT || have + 2 + size >= LIST_LIMIT {
+      return move out;
     }
-    return move out;
+    if q > 0 {
+      out = string_push_str(move out, ", ");
+    }
+    out = push_text(move out, vec_get::<String>(items, i64(q)));
+    q = q + 1;
   }
-  if kind == 0 {
-    return copy_text(text);
-  }
-  return string_new();
+  return move out;
 }
 
 // .replace(/[\u0000-\u001f\u007f]+/g, ' ')
@@ -1314,24 +1183,25 @@ fn clean_controls(t: str) -> String ! alloc
   requires len(t) < LIST_LIMIT
   ensures len(result) <= len(t)
 {
-  let n: i64 = len(t);
-  let mut out: String = string_with_capacity(n);
-  let mut a: i64 = 0;
-  let mut k: i64 = 0;
-  while k < n
-    invariant 0 <= a && a <= k && k <= n && is_char_boundary(t, a) && len(out) <= a
-    decreases n - k
+  let mut out: String = string_with_capacity(i64(len(t)));
+  let mut a: usize = 0;
+  let mut k: usize = 0;
+  while k < len(t)
+    invariant a <= k && k <= len(t) && is_char_boundary(t, i64(a)) && len(out) <= a
+    decreases len(t) - k
   {
     if is_control(t[k]) {
-      assert is_char_boundary(t, k);
-      out = string_push_str(move out, subview(t, a, k));
+      assert is_char_boundary(t, i64(k));
+      assert is_char_boundary(t, i64(k) + 1);
+      out = string_push_str(move out, subview(t, i64(a), i64(k)));
       out = string_push_char(move out, 32);
+      let first: usize = k;
       k = k + 1;
-      a = k;
-      while k < n && is_control(t[k])
-        invariant a <= k && k <= n && len(out) <= a && is_char_boundary(t, k)
-        decreases n - k
+      while k < len(t) && is_control(t[k])
+        invariant a <= first && first < k && k <= len(t) && len(out) <= k && is_char_boundary(t, i64(k))
+        decreases len(t) - k
       {
+        assert is_char_boundary(t, i64(k) + 1);
         k = k + 1;
       }
       a = k;
@@ -1339,20 +1209,20 @@ fn clean_controls(t: str) -> String ! alloc
       k = k + 1;
     }
   }
-  return string_push_str(move out, subview(t, a, n));
+  return string_push_str(move out, subview(t, i64(a), i64(len(t))));
 }
 
 // [...clean.trim()].slice(0, DETAIL_LIMIT).join(''): code points
 fn cut_points(clean: str) -> String ! alloc {
-  let a: i64 = trim_start(clean, 0, len(clean));
-  let e: i64 = trim_end(clean, a, len(clean));
-  let mut points: i64 = 0;
-  let mut k: i64 = a;
-  while k < e
-    invariant a <= k && k <= e && 0 <= points && points <= detail_limit() && is_char_boundary(clean, a)
-    decreases e - k
+  let a: usize = trim_start(clean);
+  let value: ref str = subview(clean, i64(a), i64(trim_end(clean, a)));
+  let mut points: usize = 0;
+  let mut k: usize = 0;
+  while k < len(value)
+    invariant k <= len(value) && points <= detail_limit()
+    decreases len(value) - k
   {
-    if clean[k] < 128 || clean[k] >= 192 {
+    if value[k] < 128 || value[k] >= 192 {
       if points == detail_limit() {
         break;
       }
@@ -1360,52 +1230,64 @@ fn cut_points(clean: str) -> String ! alloc {
     }
     k = k + 1;
   }
-  return string_from(subview(clean, a, k));
+  assert is_char_boundary(value, i64(k));
+  return string_from(subview(value, 0, i64(k)));
 }
 
-// detailOf(value): '' for undefined (a defined detail is never empty)
-pub fn detail_of(kind: i64, text: str, items: Vec<String>) -> String ! alloc
-  requires len(text) < LIST_LIMIT
+// `clean ? ... : undefined` over the joined text
+fn detail_text(joined: str) -> Option<String> ! alloc
+  requires len(joined) < LIST_LIMIT
 {
-  let joined: String = joined_of(kind, text, items);
   let clean: String = clean_controls(joined);
-  return cut_points(clean);
+  let cut: String = cut_points(clean);
+  if len(cut) > 0 {
+    return Some(move cut);
+  }
+  return None;
+}
+
+// The size guard never fires (a runtime requires on the argument is not generated for this shape).
+pub fn detail_of(value: Option<FrontValue>) -> Option<String> ! alloc
+{
+  match value {
+    Some(v) => {
+      match v.kind {
+        ValueKind::Text => {
+          if len(v.text) >= LIST_LIMIT {
+            return None;
+          }
+          return detail_text(v.text);
+        }
+        ValueKind::List => {
+          let joined: String = join_items(v.items);
+          return detail_text(joined);
+        }
+      }
+    }
+    None => { return None; }
+  }
 }
 
 // ---------------------------------------------------------------- aiderReads
 pub fn aider_reads(text: str) -> Vec<String> ! alloc
   requires len(text) < LIST_LIMIT
 {
-  let f: Front = parse_flat_yaml(text, 0, len(text));
-  let mut out: Vec<String> = vec_new::<String>();
-  let mut k: i64 = 0;
-  while k < len(f.keys)
-    invariant 0 <= k && k <= len(f.keys)
-    decreases len(f.keys) - k
-  {
-    if string_eq(vec_get::<String>(f.keys, k), "read") {
-      break;
-    }
-    k = k + 1;
-  }
-  if k == len(f.keys) {
-    return move out;
-  }
-  if vec_get::<Value>(f.values, k).kind == 1 {
-    let mut q: i64 = 0;
-    while q < len(f.items)
-      invariant 0 <= q && q <= len(f.items) && len(out) <= q && len(f.owners) == len(f.items)
-      decreases len(f.items) - q
-    {
-      if vec_get::<i64>(f.owners, q) == k && text_len(vec_get::<String>(f.items, q)) > 0 {
-        out = vec_push::<String>(move out, copy_text(vec_get::<String>(f.items, q)));
+  let mut f: Frontmatter = parse_flat_yaml(text);
+  match find_key(f.values, "read") {
+    None => { return vec_new::<String>(); }
+    Some(at) => {
+      match vec_at_mut::<Entry>(inout f.values, i64(at)) {
+        Some(slot) => {
+          match slot.value.kind {
+            ValueKind::Text => { return one_text(replace(inout slot.value.text, string_new())); }
+            ValueKind::List => {
+              let taken: Vec<String> = replace(inout slot.value.items, vec_new::<String>());
+              return kept_items(taken);
+            }
+          }
+        }
+        None => { return vec_new::<String>(); }
       }
-      q = q + 1;
     }
-    return move out;
   }
-  if len(vec_get::<Value>(f.values, k).text) > 0 {
-    out = vec_push::<String>(move out, copy_text(vec_get::<Value>(f.values, k).text));
-  }
-  return move out;
 }
