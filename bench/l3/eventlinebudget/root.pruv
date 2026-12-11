@@ -1,0 +1,8 @@
+// The drain must account for the separator before each event line.
+pub fn projected_bytes(used: usize, line_bytes: usize) -> usize
+    requires used < 18446744073709551615
+    requires line_bytes < 18446744073709551615 - used
+    ensures result == used + line_bytes + 1
+{
+    return used + line_bytes + 1;
+}
