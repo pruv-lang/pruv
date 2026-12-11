@@ -1,0 +1,14 @@
+// R-6d-4: this allowed scalar host record still needs the Rust backend.
+trusted rust struct ScalarService {
+    recorded_pid: i64,
+} = "::agy_probe::ScalarService";
+
+trusted rust fn observes(service: ScalarService, pid: i64) -> bool
+  ensures result == (service.recorded_pid == pid)
+  = "::agy_probe::observes";
+
+fn main() -> () {
+    let service: ScalarService = ScalarService { recorded_pid: 12 };
+    let seen: bool = observes(service, 12);
+    assert seen;
+}
