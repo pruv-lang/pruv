@@ -42,7 +42,7 @@ pub fn topic_count(v: View) -> usize {
     return len(v.topics.ids);
 }
 
-pub struct OptionalView { topics: Option<Topics>, extras: Vec<String> }
+pub struct OptionalView { topics: Option<Topics>, extras: Vec<String>, counts: Counts }
 pub fn optional_count(v: OptionalView) -> usize {
     match v.topics {
         Some(t) => { return len(t.ids); }

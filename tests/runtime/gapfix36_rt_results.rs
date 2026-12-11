@@ -23,7 +23,7 @@ fn main() {
         extras: vec!["other".into()],
     };
     assert_eq!(sol::topic_count(&view), 2);
-    let mut optional = sol::OptionalView { topics: None, extras: vec!["fallback".into()] };
+    let mut optional = sol::OptionalView { topics: None, extras: vec!["fallback".into()], counts: sol::Counts { pass: 1, fail: 0, pending: 0 } };
     assert_eq!(sol::optional_count(&optional), 1);
     optional.topics = Some(sol::Topics { ids: vec!["a".into(), "b".into()], tail: 5 });
     assert_eq!(sol::optional_count(&optional), 2);

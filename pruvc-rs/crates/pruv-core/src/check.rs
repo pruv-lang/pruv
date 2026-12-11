@@ -4124,6 +4124,7 @@ impl Checker {
             && matches!(self.decls.get(&e.name), Some(TypeDecl::Enum(d)) if d.tparams.is_empty()
                 && d.variants.iter().all(|v| v.fields.is_empty()));
         ((ty.name == "option" || ty.name == "result" && ty.result_error().is_none_or(fieldless_error))
+            && !self.holder_records.contains(&payload.name)
             && !crate::gtype::is_tuple_name(&payload.name) && self.is_result_record(payload)
             && !crate::llvmgen::nested_owning_record(&self.tt, &payload.name)).then_some(payload)
     }
