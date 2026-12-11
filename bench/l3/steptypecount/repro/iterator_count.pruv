@@ -1,0 +1,7 @@
+// The hand Rust expression, for the R-6q-6 structural comparison.
+pub fn scalar_count(text: str) -> usize
+  ensures result <= usize(len(text))
+  ensures (result == 0) == (len(text) == 0)
+{
+    return text.chars().count();
+}
