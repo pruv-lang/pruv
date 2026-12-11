@@ -1,7 +1,7 @@
-// LMAP-UM: Lair e462eb0f9 src/backend/run-record.ts, the pure decisions, ported from hand/runrec.rs with the same shape:
+// LMAP-UM: Lair fc7754176 src/backend/run-record.ts, the pure decisions, ported from hand/runrec.rs with the same shape:
 // holdAbove, markDelivered / markChildDelivered / attemptExtra / the delivery attempt cap, storedReceiptMatchesSend,
 // receivedRequest, judgeSendBeforeRun, pruneChildResults, mergeCrossEdits, the per-item decisions of noteCrossEdits and
-// the text parts of mentionedFiles. The host keeps statSync, structuredClone, the store callbacks, JSON.parse, the writes
+// mentionedFiles discovery. The host keeps statSync, structuredClone, the store callbacks, JSON.parse, the writes
 // and every message (README.md "Not ported"). form.pruv is bench/l3/pathcmp/form.pruv unchanged (via wsfolder).
 // Platform codes as pathcmp: 0 win32, 1 darwin, anything else other.
 mod form;
@@ -848,6 +848,7 @@ pub fn decoded_verdict(found: Stat) -> Decoded
 // the paths of `](path)`, `](<path>)` and backtick spans, `:line:col` stripped, first-seen order, each once
 pub fn link_paths(reply: str) -> Vec<String> ! alloc
   requires len(reply) <= 1073741824
+  ensures len(result) <= len(reply)
 {
   let n: i64 = len(reply);
   let mut out: Vec<String> = vec_new::<String>();
@@ -1013,6 +1014,7 @@ fn punct_end(t: str, s: i64, e: i64) -> i64
 // punctuation cut, first-seen order, each once
 pub fn plain_paths(reply: str) -> Vec<String> ! alloc
   requires len(reply) <= 1073741824
+  ensures len(result) <= len(reply)
 {
   let n: i64 = len(reply);
   let mut out: Vec<String> = vec_new::<String>();
@@ -1098,4 +1100,149 @@ pub fn hangul_stripped(raw: str) -> Option<String> ! alloc
     return None;
   }
   return Some(own(subview(raw, 0, e)));
+}
+
+// ---------------------------------------------------------------- discovery
+trusted rust fn discovery_stat(path: str) -> (u8, bool, u64) ! io
+  ensures true = "::discovery_host::stat";
+trusted rust fn discovery_decode(path: str) -> String ! alloc
+  ensures true = "::discovery_host::decode";
+trusted rust fn discovery_same(path: str, work: str) -> bool
+  ensures true = "::discovery_host::same";
+trusted rust fn discovery_within(work: str, path: str) -> bool
+  ensures true = "::discovery_host::within";
+trusted rust fn discovery_viewable(path: str) -> bool
+  ensures true = "::discovery_host::viewable";
+
+pub enum Source { Mentioned, Changed }
+
+pub struct MentionedFile { path: String, source: Source }
+
+fn probe(path: str) -> (Stat, bool, f64) ! io
+{
+  let observation: (u8, bool, u64) = discovery_stat(path);
+  let kind: u8 = observation.0;
+  let mut verdict: Stat = Stat::Unknown;
+  if kind == 0 { verdict = Stat::Folder; }
+  else if kind == 1 { verdict = Stat::File; }
+  else if kind == 2 { verdict = Stat::Missing; }
+  return (verdict, observation.1, f64_from_bits(observation.2));
+}
+
+fn contains_path(files: Vec<String>, path: str) -> bool
+{
+  let mut i: usize = 0;
+  while i < len(files)
+    invariant i <= len(files)
+    decreases len(files) - i
+  {
+    if string_eq(vec_get::<String>(files, i), path) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn changed_outside(path: str, work: str, started_at: f64, no_folder: bool) -> bool ! io
+{
+  if len(work) == 0 || !f64_is_finite(started_at) { return false; }
+  let observation: (Stat, bool, f64) = probe(path);
+  return observation.1 && (no_folder || !discovery_within(work, path)) && observation.2 >= started_at;
+}
+
+fn viewable_candidates(raw: str, stripped: Option<String>) -> bool
+{
+  return match stripped {
+    Some(path) => discovery_viewable(raw) || discovery_viewable(path),
+    None => discovery_viewable(raw),
+  };
+}
+
+pub fn mentioned_files(reply: str, windows: bool, work: str, started_at: f64, no_folder: bool) -> Vec<MentionedFile> ! alloc, io
+  requires len(reply) <= 1073741824
+{
+  let links: Vec<String> = link_paths(reply);
+  let mut files: Vec<String> = vec_new::<String>();
+  let mut extra: usize = 0;
+  let mut i: usize = 0;
+  while i < len(links)
+    invariant i <= len(links) && extra <= i && len(files) <= i
+    decreases len(links) - i
+  {
+    let path: ref str = vec_get::<String>(links, i);
+    i = i + 1;
+    if len(files) >= 100 {
+      if !(discovery_viewable(path) || find_byte(path, 37, 0, len(path)) < len(path)) { continue; }
+      extra = extra + 1;
+      if extra > 100 { continue; }
+    }
+    if !path_shaped(path, windows) || (len(work) != 0 && discovery_same(path, work)) { continue; }
+    let found: Stat = probe(path).0;
+    if found == Stat::Missing && !is_network(path) {
+      let decoded: String = discovery_decode(path);
+      if len(decoded) != 0 && path_shaped(decoded, windows) && !is_network(decoded)
+        && (len(work) == 0 || !discovery_same(decoded, work))
+      {
+        let decoded_found: Stat = probe(decoded).0;
+        match decoded_verdict(decoded_found) {
+          Decoded::Skip => { continue; },
+          Decoded::Use => {
+            if !contains_path(files, decoded) { files = vec_push::<String>(move files, move decoded); }
+            continue;
+          },
+          Decoded::Fallback => {},
+        }
+      }
+    }
+    if keep_found(found, has_extension(path)) && !contains_path(files, path) {
+      files = vec_push::<String>(move files, own(path));
+    }
+  }
+  let plain: Vec<String> = plain_paths(reply);
+  let mut seen: HashSet<String> = set_new::<String>();
+  let mut j: usize = 0;
+  while j < len(files)
+    invariant j <= len(files) && len(seen) <= j
+    decreases len(files) - j
+  {
+    let _added: bool = set_insert::<String>(inout seen, own(vec_get::<String>(files, j)));
+    j = j + 1;
+  }
+  j = 0;
+  while j < len(plain)
+    invariant j <= len(plain) && extra <= len(links) + j && len(files) <= len(links) + j && len(seen) <= len(links) + j
+    decreases len(plain) - j
+  {
+    let raw: ref str = vec_get::<String>(plain, j);
+    j = j + 1;
+    let stripped: Option<String> = hangul_stripped(raw);
+    if len(files) >= 100 {
+      if !viewable_candidates(raw, stripped) { continue; }
+      extra = extra + 1;
+      if extra > 200 { continue; }
+    }
+    if path_shaped(raw, windows) && probe(raw).1 {
+      if set_insert::<String>(inout seen, own(raw)) { files = vec_push::<String>(move files, own(raw)); }
+    } else {
+      match stripped {
+        Some(path) => {
+          if path_shaped(path, windows) && probe(path).1 {
+            if set_insert::<String>(inout seen, own(path)) { files = vec_push::<String>(move files, move path); }
+          }
+        },
+        None => {},
+      }
+    }
+  }
+  let mut out: Vec<MentionedFile> = vec_new::<MentionedFile>();
+  let mut k: usize = 0;
+  while k < len(files)
+    invariant k <= len(files) && len(out) == k
+    decreases len(files) - k
+  {
+    let path: ref str = vec_get::<String>(files, k);
+    let source: Source = if changed_outside(path, work, started_at, no_folder) { Source::Changed } else { Source::Mentioned };
+    out = vec_push::<MentionedFile>(move out, MentionedFile { path: own(path), source: source });
+    k = k + 1;
+  }
+  return move out;
 }

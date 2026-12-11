@@ -1,5 +1,5 @@
 // LMAP-UM output judge. Usage: node judge.mjs <lair copy dir> <cases.json> [--print-cuts]
-// Runs the exact Lair lines of src/backend/run-record.ts at e462eb0f9 (run.py checks that every cut is a run of lines of the
+// Runs the exact Lair lines of src/backend/run-record.ts at fc7754176 (run.py checks that every cut is a run of lines of the
 // copy) with the types stripped, plus the real withinPath / insideKey of src/backend/path-compare.ts. Per case it prints
 // `<answer>\t<harness line>`; the ports must equal the answer, there is no known difference column.
 // Cut pieces: holdAbove, DELIVERY_ATTEMPTS_KEPT, recordDeliveryAttempt, attemptExtra, markDelivered, markChildDelivered,
@@ -14,8 +14,10 @@ import { join, posix, win32 } from 'node:path';
 import { stripTypeScriptTypes } from 'node:module';
 
 const [lairDir, casesPath] = process.argv.slice(2);
-const src = readFileSync(join(lairDir, 'src/backend/run-record.ts'), 'utf8');
-const pcSrc = readFileSync(join(lairDir, 'src/backend/path-compare.ts'), 'utf8');
+const runRecord = 'src/backend/run-record.ts';
+const read = name => readFileSync(join(lairDir, name), 'utf8');
+const src = read(runRecord);
+const pcSrc = read('src/backend/path-compare.ts');
 
 function cut(text, re, what) {
   const m = text.match(re);
@@ -40,6 +42,7 @@ const parts = {
   prune: block('export function pruneChildResults\\(', 'pruneChildResults'),
   merge: block('export function mergeCrossEdits\\(', 'mergeCrossEdits'),
   note: block('export function noteCrossEdits\\(', 'noteCrossEdits'),
+  viewable: line('const viewableResult = ', 'viewableResult'),
   mention: block('export function mentionedFiles\\(', 'mentionedFiles'),
   linkRe: cut(src, /^ {2}const paths = \[\.\.\.reply\.matchAll\([^\n]*\n[^\n]*$/m, 'link paths'),
   shaped: cut(src, /^ {2}const pathShaped = [^\n]*\n[^\n]*$/m, 'pathShaped'),
@@ -50,20 +53,29 @@ const parts = {
   keep: cut(src, /^ {4}if \(found === 'folder' \|\| [^\n]*$/m, 'keep test'),
   decoded: cut(src, /^ {8}if \(decodedFound === 'folder'\) continue;\n[^]*?^ {8}\}$/m, 'decoded verdict'),
 };
+const dependencies = [
+  ['src/backend/files.ts', /^export function percentDecodedPath\([^]*?^\}$/m],
+  ['src/backend/requests/common.ts', /^export const identifier = .*$/m],
+  ['src/backend/workspace.ts', /^export function within\([^]*?^\}$/m],
+  ['src/shared/file-types.ts', /^const KIND_BY_EXT: [^]*?^\};$/m],
+  ['src/shared/file-types.ts', /^export function fileExt\([^]*?^\}$/m],
+  ['src/shared/file-types.ts', /^export function fileKind\([^]*?^\}$/m],
+  ['src/shared/session-run.ts', /^export const RESULT_PRIORITY_KINDS: .*$/m],
+].map(([name, re]) => [name, cut(read(name), re, re.source)]);
 if (process.argv[4] === '--print-cuts') {
-  process.stdout.write(JSON.stringify(Object.values(parts)));
+  process.stdout.write(JSON.stringify([...Object.values(parts).map(piece => [runRecord, piece]), ...dependencies]));
   process.exit(0);
 }
 
+const dependencyBody = dependencies.map(([, piece]) => piece).join('\n');
 // ---- stubs and the real path-compare
 const pc = await import('data:text/javascript,' + encodeURIComponent(stripTypeScriptTypes(pcSrc)));
 const hex = s => Buffer.from(s, 'utf8').toString('hex');
 const x = s => 'x' + hex(s);
-const cur = { plat: 'linux', win: false, salt: 0, mix: [4, 4, 1, 1], stat: new Map(), dec: new Map() };
+const cur = { plat: 'linux', win: false, salt: 0, mix: [4, 4, 1, 1], stat: new Map(), dec: new Map(), probes: [], defaultMtime: 0 };
 const nodePlat = code => (code === 0 ? 'win32' : code === 1 ? 'darwin' : 'linux');
 class WireError extends Error { constructor(text, message) { super(message); this.text = text; } }
 const wire = key => ({ key });
-const identifier = /^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i;
 const hashOf = s => { let h = 2166136261 ^ cur.salt; for (const ch of s) { h = Math.imul(h ^ ch.codePointAt(0), 16777619) >>> 0; } return h; };
 function kindOf(path) {
   if (cur.stat.has(path)) return cur.stat.get(path);
@@ -76,27 +88,23 @@ function kindOf(path) {
   return kinds[k];
 }
 const statSync = path => {
-  const k = kindOf(path);
+  cur.probes.push(path);
+  const obs = kindOf(path);
+  const [k, mtimeMs] = Array.isArray(obs) ? obs : [obs, cur.defaultMtime];
   if (k === 'D') return { isDirectory: () => true, isFile: () => false };
-  if (k === 'F') return { isDirectory: () => false, isFile: () => true };
-  const error = new Error('stat'); error.code = k === 'M' ? 'ENOENT' : 'EACCES'; throw error;
+  if (k === 'F' || k === 'O') return { isDirectory: () => false, isFile: () => k === 'F', mtimeMs };
+  const error = new Error('stat'); error.code = k === 'M' ? 'ENOENT' : k === 'N' ? 'ENOTDIR' : 'EACCES'; throw error;
 };
-const percentDecodedPath = path => {
-  if (cur.dec.has(path)) return cur.dec.get(path) ?? undefined;
-  let d;
-  try { d = decodeURIComponent(path); } catch { d = null; }
-  const got = d === null || d === path ? null : d;
-  cur.dec.set(path, got);
-  return got ?? undefined;
-};
+const scriptedDecode = (path, decode) => cur.dec.has(path) ? cur.dec.get(path) ?? undefined : decode(path);
 const isAbsolute = path => (cur.win ? win32.isAbsolute(path) : posix.isAbsolute(path));
 globalThis.__rr = {
-  statSync, isAbsolute, wire, WireError, identifier, percentDecodedPath, samePath: (a, b) => a === b,
+  statSync, isAbsolute, wire, WireError, scriptedDecode, samePath: (a, b) => pc.samePath(a, b, cur.plat),
   withinPath: (r, p, same = true) => pc.withinPath(r, p, same, cur.plat),
-  within: (r, c) => pc.withinPath(r, c, true, cur.plat),
 };
 
-const body = `const { statSync, isAbsolute, wire, WireError, identifier, percentDecodedPath, samePath, withinPath, within } = globalThis.__rr;
+const body = `const { statSync, isAbsolute, wire, WireError, scriptedDecode, samePath, withinPath } = globalThis.__rr;
+${dependencyBody.replace('export function percentDecodedPath', 'export function pinnedDecode')}
+const percentDecodedPath = (path: string) => scriptedDecode(path, pinnedDecode);
 ${parts.holdAbove}
 ${parts.attemptsKept}
 ${parts.recordAttempt}
@@ -110,6 +118,7 @@ ${parts.keptResults}
 ${parts.prune}
 ${parts.merge}
 ${parts.note}
+${parts.viewable}
 ${parts.mention}
 export const idsOf = payload => { ${parts.idsFilter} return ids; };
 export const linkPaths = reply => { ${parts.linkRe} return [...new Set(paths)]; };
@@ -123,7 +132,7 @@ export const decodedVerdict = decodedFound => { const files = []; const decoded 
 ${parts.decoded}
   return 'F'; } return files.length ? 'U' : 'S'; };
 `;
-const M = await import('data:text/javascript,' + encodeURIComponent(stripTypeScriptTypes(body.replace(/^export function /gm, 'function ') + '\nexport { holdAbove, recordDeliveryAttempt, attemptExtra, markDelivered, markChildDelivered, storedReceiptMatchesSend, receivedRequest, judgeSendBeforeRun, pruneChildResults, mergeCrossEdits, noteCrossEdits, mentionedFiles };\n')));
+const M = await import('data:text/javascript,' + encodeURIComponent(stripTypeScriptTypes(body.replace(/^export function /gm, 'function ') + '\nexport { holdAbove, recordDeliveryAttempt, attemptExtra, markDelivered, markChildDelivered, storedReceiptMatchesSend, receivedRequest, judgeSendBeforeRun, pruneChildResults, mergeCrossEdits, noteCrossEdits, mentionedFiles, pinnedDecode };\n')));
 
 // ---- text helpers shared with the harness line
 const o = v => (v === null || v === undefined ? '-' : x(v));
@@ -252,18 +261,35 @@ function crossFlow(c) {
   return { answer, line };
 }
 
-// ---- mentionedFiles scenario (the full function, startedAt NaN so every file is `mentioned`)
+// ---- Discovery: make a host world before the oracle executes. Its answers carry
+// the observed probes, while runner input carries all potential host observations.
 function mentionCase(c) {
   cur.win = !!c.win;
+  cur.plat = c.win ? 'win32' : nodePlat(c.plat ?? 2);
   cur.salt = c.salt;
   cur.mix = c.mix;
-  cur.stat = new Map();
-  cur.dec = new Map();
-  const files = M.mentionedFiles(c.reply, c.work === '' ? undefined : c.work, NaN);
-  if (files.some(file => file.source !== 'mentioned')) throw new Error('judge: unexpected source');
-  const stat = [...cur.stat].map(([p, k]) => `${x(p)} ${k}`);
-  const dec = [...cur.dec].map(([p, d]) => `${x(p)} ${o(d)}`);
-  return { answer: listAnswer(files.map(file => file.path)), line: `W ${f(c.win)} ${x(c.work)} ${x(c.reply)} ${stat.length}${stat.map(s => ' ' + s).join('')} ${dec.length}${dec.map(s => ' ' + s).join('')}` };
+  cur.stat = new Map(Object.entries(c.stat ?? {}));
+  cur.dec = new Map(Object.entries(c.decode ?? {}));
+  cur.defaultMtime = c.mtime ?? 0;
+  const start = Number(c.start ?? 'NaN');
+  const paths = new Set(M.linkPaths(c.reply));
+  for (const raw of M.plainPaths(c.reply)) for (const path of M.candidatesOf(raw)) paths.add(path);
+  const decoded = new Map();
+  for (const path of [...paths]) {
+    const alias = scriptedDecode(path, M.pinnedDecode);
+    if (alias !== undefined) { decoded.set(path, alias); paths.add(alias); }
+  }
+  const world = [...paths].map(path => {
+    const obs = kindOf(path);
+    const [kind, mtime] = Array.isArray(obs) ? obs : [obs, cur.defaultMtime];
+    const same = c.work && pc.samePath(c.work, path, cur.plat);
+    const inside = c.work && pc.withinPath(c.work, path, true, cur.plat);
+    return `${x(path)} ${kind} ${mtime} ${f(same)} ${f(inside)} ${o(decoded.get(path))}`;
+  });
+  cur.probes = [];
+  const files = M.mentionedFiles(c.reply, c.work || undefined, start, c.noFolder);
+  const answer = `${files.map(({ path, source }) => `${hex(path)}:${source}`).join(',')}#${cur.probes.map(hex).join(',')}`;
+  return { answer, line: `W ${f(c.win)} ${x(c.work)} ${x(c.reply)} ${start} ${f(c.noFolder)} ${world.length} ${world.join(' ')}` };
 }
 
 const FOUND = ['folder', 'file', 'missing', 'unknown'];
@@ -301,7 +327,7 @@ function answer(c) {
       return { answer: r === false ? 'T' : 'F', line: `Z ${texts(c.a)} ${texts(c.b)}` };
     }
     case 'R': return receiptCase(c);
-    case 'I': return { answer: identifier.test(c.s) ? 'T' : 'F', line: `I ${x(c.s)}` };
+    case 'I': return { answer: M.identifier.test(c.s) ? 'T' : 'F', line: `I ${x(c.s)}` };
     case 'Q': {
       let flat = 0;
       const turns = c.turns.map((t, i) => {
