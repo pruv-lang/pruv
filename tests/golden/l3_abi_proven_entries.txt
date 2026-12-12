@@ -1,17 +1,17 @@
 # golden l3_abi_proven_entries.txt: check_proven_entries: generated Rust text per case
-proven_entries|app --no-verify	2 cases: rust-plain 1, rust-proven 1	rust-plain=f52ba6868faf	rust-proven=3055fe6358a0
-proven_entries|app --trust-callers	2 cases: rust-plain 1, rust-proven 1	rust-plain=2f04a1790346	rust-proven=5b171b4de7bd
-proven_entries|app default	2 cases: rust-plain 1, rust-proven 1	rust-plain=6faab83eab12	rust-proven=7ac0236ae6f3
-proven_entries|attrs	1 case: rust-proven 1	rust-proven=c2fe07aa4ca0
-proven_entries|clash	2 cases: diagnostic 1, rust-plain 1	diagnostic=028129dbb122	rust-plain=a8ae709ecbb9
-proven_entries|fp --no-verify	2 cases: rust-plain 1, rust-proven 1	rust-plain=57c86476b37d	rust-proven=e5f7732f12ea
-proven_entries|fp --trust-callers	2 cases: rust-plain 1, rust-proven 1	rust-plain=4b8e67a06753	rust-proven=4cfeece0c21b
-proven_entries|fp default	2 cases: rust-plain 1, rust-proven 1	rust-plain=4b8e67a06753	rust-proven=4cfeece0c21b
-proven_entries|fp-print --trust-callers --foreign-checks all	1 case: rust-proven 1	rust-proven=5aa3137a5986
-proven_entries|fp-print --trust-callers --foreign-checks off	1 case: rust-proven 1	rust-proven=f80672d9b473
-proven_entries|fp-print --trust-callers --foreign-checks requires	1 case: rust-proven 1	rust-proven=f80672d9b473
-proven_entries|fp-print default --foreign-checks all	1 case: rust-proven 1	rust-proven=5aa3137a5986
-proven_entries|fp-print default --foreign-checks off	1 case: rust-proven 1	rust-proven=f80672d9b473
-proven_entries|fp-print default --foreign-checks requires	1 case: rust-proven 1	rust-proven=f80672d9b473
-proven_entries|manifest crate	2 cases: rust-plain 1, rust-proven 1	rust-plain=98b9e0424dd4	rust-proven=98b9e0424dd4
-proven_entries|manifest unsafe	2 cases: rust-plain 1, rust-proven 1	rust-plain=532d90406647	rust-proven=9f21bb9beb70
+proven_entries|app --no-verify	2 cases: rust-plain 1, rust-proven 1	rust-plain=772554d7dde7	rust-proven=da1053a62795
+proven_entries|app --trust-callers	2 cases: rust-plain 1, rust-proven 1	rust-plain=6627897fbadc	rust-proven=5117299741fc
+proven_entries|app default	2 cases: rust-plain 1, rust-proven 1	rust-plain=f2580e5de134	rust-proven=871b54d4c55f
+proven_entries|attrs	1 case: rust-proven 1	rust-proven=35e5b89b8b6e
+proven_entries|clash	2 cases: diagnostic 1, rust-plain 1	diagnostic=028129dbb122	rust-plain=518aa82e1d59
+proven_entries|fp --no-verify	2 cases: rust-plain 1, rust-proven 1	rust-plain=44226a78fb2b	rust-proven=6c8a6f06ffef
+proven_entries|fp --trust-callers	2 cases: rust-plain 1, rust-proven 1	rust-plain=d9ff4bd371b1	rust-proven=bf5908128eed
+proven_entries|fp default	2 cases: rust-plain 1, rust-proven 1	rust-plain=d9ff4bd371b1	rust-proven=bf5908128eed
+proven_entries|fp-print --trust-callers --foreign-checks all	1 case: rust-proven 1	rust-proven=b0540a08ef07
+proven_entries|fp-print --trust-callers --foreign-checks off	1 case: rust-proven 1	rust-proven=ed66f7286967
+proven_entries|fp-print --trust-callers --foreign-checks requires	1 case: rust-proven 1	rust-proven=ed66f7286967
+proven_entries|fp-print default --foreign-checks all	1 case: rust-proven 1	rust-proven=b0540a08ef07
+proven_entries|fp-print default --foreign-checks off	1 case: rust-proven 1	rust-proven=ed66f7286967
+proven_entries|fp-print default --foreign-checks requires	1 case: rust-proven 1	rust-proven=ed66f7286967
+proven_entries|manifest crate	2 cases: rust-plain 1, rust-proven 1	rust-plain=641a5645adff	rust-proven=641a5645adff
+proven_entries|manifest unsafe	2 cases: rust-plain 1, rust-proven 1	rust-plain=de3549b56827	rust-proven=bc3d248ef397

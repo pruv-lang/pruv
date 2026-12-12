@@ -457,11 +457,11 @@ start:
 define i64 @pruv_abi_read(ptr %a.st, ptr %a.b.a, i64 %a.b.n) {
 entry:
   %ln.p0 = icmp ugt i64 %a.b.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+  br i1 %ln.p0, label %len.bad.0, label %len.ok
 len.bad.0:
   call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.10)
   unreachable
-len.ok.0:
+len.ok:
   %null.st = icmp eq ptr %a.st, null
   br i1 %null.st, label %null.st.bad, label %null.st.ok
 null.st.bad:
@@ -507,11 +507,11 @@ ovl.ok:
 define i64 @pruv_abi_read__typed(ptr %a.st, ptr %a.b.a, i64 %a.b.n) alwaysinline {
 entry:
   %ln.p0 = icmp ugt i64 %a.b.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+  br i1 %ln.p0, label %len.bad.0, label %len.ok
 len.bad.0:
   call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.10)
   unreachable
-len.ok.0:
+len.ok:
   %null.st = icmp eq ptr %a.st, null
   br i1 %null.st, label %null.st.bad, label %null.st.ok
 null.st.bad:
@@ -547,11 +547,11 @@ start:
 define i64 @pruv_abi_other(ptr %a.st, ptr %a.b.a, i64 %a.b.n) {
 entry:
   %ln.p0 = icmp ugt i64 %a.b.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+  br i1 %ln.p0, label %len.bad.0, label %len.ok
 len.bad.0:
   call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.10)
   unreachable
-len.ok.0:
+len.ok:
   %null.st = icmp eq ptr %a.st, null
   br i1 %null.st, label %null.st.bad, label %null.st.ok
 null.st.bad:
@@ -597,11 +597,11 @@ ovl.ok:
 define i64 @pruv_abi_other__typed(ptr %a.st, ptr %a.b.a, i64 %a.b.n) alwaysinline {
 entry:
   %ln.p0 = icmp ugt i64 %a.b.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+  br i1 %ln.p0, label %len.bad.0, label %len.ok
 len.bad.0:
   call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.10)
   unreachable
-len.ok.0:
+len.ok:
   %null.st = icmp eq ptr %a.st, null
   br i1 %null.st, label %null.st.bad, label %null.st.ok
 null.st.bad:
@@ -671,11 +671,11 @@ ok.1:
 define i64 @pruv_abi_checked(ptr %a.st, ptr %a.v, ptr %a.b.a, i64 %a.b.n) {
 entry:
   %ln.p0 = icmp ugt i64 %a.b.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+  br i1 %ln.p0, label %len.bad.0, label %len.ok
 len.bad.0:
   call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.10)
   unreachable
-len.ok.0:
+len.ok:
   %null.st = icmp eq ptr %a.st, null
   br i1 %null.st, label %null.st.bad, label %null.st.ok
 null.st.bad:
@@ -748,11 +748,11 @@ ovl.ok:
 define i64 @pruv_abi_checked__typed(ptr %a.st, ptr %a.v, ptr %a.b.a, i64 %a.b.n) alwaysinline {
 entry:
   %ln.p0 = icmp ugt i64 %a.b.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+  br i1 %ln.p0, label %len.bad.0, label %len.ok
 len.bad.0:
   call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.10)
   unreachable
-len.ok.0:
+len.ok:
   %null.st = icmp eq ptr %a.st, null
   br i1 %null.st, label %null.st.bad, label %null.st.ok
 null.st.bad:

@@ -188,22 +188,21 @@ entry:
   %req.budget = alloca i64
   br label %start
 start:
-  %t1 = sext i64 %p.x to i128
   store i64 1073741824, ptr %req.budget
-  %t2 = icmp sge i128 %t1, -1000000
-  br i1 %t2, label %rhs.1, label %endsc.2
+  %t1 = icmp sge i64 %p.x, -1000000
+  br i1 %t1, label %rhs.1, label %endsc.2
 rhs.1:
-  %t3 = icmp sle i128 %t1, 1000000
+  %t2 = icmp sle i64 %p.x, 1000000
   br label %endsc.2
 endsc.2:
-  %t4 = phi i1 [ false, %start ], [ %t3, %rhs.1 ]
-  br i1 %t4, label %ok.3, label %fail.4
+  %t3 = phi i1 [ false, %start ], [ %t2, %rhs.1 ]
+  br i1 %t3, label %ok.3, label %fail.4
 fail.4:
   call void @pruv_panic_requires(ptr @.str.4, ptr @.str.5)
   unreachable
 ok.3:
-  %t5 = call i64 @twice__pruv_body(i64 %p.x)
-  ret i64 %t5
+  %t4 = call i64 @twice__pruv_body(i64 %p.x)
+  ret i64 %t4
 }
 
 define i64 @pruv_abi_twice(i64 %a.x) {

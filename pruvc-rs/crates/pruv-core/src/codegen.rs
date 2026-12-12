@@ -1756,6 +1756,106 @@ fn loop_exits(w: &While, out: &mut HashSet<usize>) {
     }
 }
 
+/// R-6rq-1. Both emitters use the same range proof. Only pure leaves can be
+/// evaluated here, never a quantifier binder, conversion, or fallible call.
+pub(crate) enum EntryLeaf<'a> {
+    Lit(i128),
+    Param(&'a str, &'static crate::intwidth::IntWidth),
+    Len(&'a str),
+}
+
+pub(crate) struct EntryOperand<'a> {
+    pub first: EntryLeaf<'a>,
+    // (addition, right operand, detect unsigned overflow)
+    pub steps: Vec<(bool, EntryLeaf<'a>, bool)>,
+}
+
+pub(crate) struct EntryCmp<'a> {
+    pub left: EntryOperand<'a>,
+    pub right: EntryOperand<'a>,
+    pub signed: bool,
+    pub on_overflow: Option<bool>,
+}
+
+pub(crate) fn entry_cmp<'a>(x: &'a Binary, param: impl Fn(&str) -> bool) -> Option<EntryCmp<'a>> {
+    fn literal(e: &Expr) -> Option<i128> {
+        match e {
+            Expr::IntLit(l) if l.kind != LitKind::Float && l.ty.as_deref() != Some("f64") => l.value.replace('_', "").parse().ok(),
+            Expr::Unary(u) if u.op == "-" => literal(&u.operand)?.checked_neg(),
+            _ => None,
+        }
+    }
+    fn leaf<'a>(e: &'a Expr, param: &impl Fn(&str) -> bool) -> Option<(EntryLeaf<'a>, i128, i128)> {
+        match e {
+            Expr::Var(v) if param(&v.name) => {
+                let w = crate::intwidth::of(v.ty.as_deref()?)?;
+                Some((EntryLeaf::Param(&v.name, w), w.min, w.max))
+            }
+            Expr::Call(c) if c.name == "len" && c.args.len() == 1 => {
+                let Expr::Var(v) = &c.args[0] else { return None };
+                let t = v.ty.as_deref()?;
+                if !param(&v.name) || !(is_array_name(t) || t == "str") { return None; }
+                Some((EntryLeaf::Len(&v.name), 0, i64::MAX as i128))
+            }
+            _ => {
+                let n = literal(e)?;
+                Some((EntryLeaf::Lit(n), n, n))
+            }
+        }
+    }
+    let mut signed = true;
+    let mut unsigned = true;
+    let mut on_overflow = None;
+    let mut operand = |mut e: &'a Expr, left: bool| {
+        let mut steps = Vec::new();
+        while let Expr::Binary(b) = e {
+            if !matches!(b.op.as_str(), "+" | "-") { return None; }
+            steps.push((b.op == "+", &*b.right));
+            e = &b.left;
+        }
+        let (first, mut lo, mut hi) = leaf(e, &param)?;
+        let fits = |lo, hi| lo >= i64::MIN as i128 && hi <= i64::MAX as i128;
+        let nonnegative = |lo, hi| lo >= 0 && hi <= u64::MAX as i128;
+        signed &= fits(lo, hi);
+        unsigned &= nonnegative(lo, hi);
+        let mut result = EntryOperand { first, steps: Vec::new() };
+        let mut overflow = None;
+        for (add, rhs) in steps.into_iter().rev() {
+            let (term, a, b) = leaf(rhs, &param)?;
+            signed &= fits(a, b);
+            unsigned &= nonnegative(a, b);
+            (lo, hi) = if add { (lo.checked_add(a)?, hi.checked_add(b)?) } else { (lo.checked_sub(b)?, hi.checked_sub(a)?) };
+            signed &= fits(lo, hi);
+            // A carry (borrow) puts this side above (below) every u64.
+            // Only further additions (subtractions) preserve that fact.
+            unsigned &= overflow.is_none_or(|prev| prev == add);
+            let check = unsigned && !nonnegative(lo, hi);
+            if check { overflow = Some(add); }
+            result.steps.push((add, term, check));
+        }
+        if let Some(add) = overflow {
+            unsigned &= on_overflow.is_none();
+            let greater = left == add;
+            on_overflow = Some(match x.op.as_str() {
+                "<" | "<=" => !greater,
+                ">" | ">=" => greater,
+                "==" => false,
+                "!=" => true,
+                _ => return None,
+            });
+        }
+        Some(result)
+    };
+    let mut left = operand(&x.left, true)?;
+    let mut right = operand(&x.right, false)?;
+    if !signed && !unsigned { return None; }
+    if signed && on_overflow.take().is_some() {
+        // A difference of small unsigned values may be negative but still fit i64.
+        for (_, _, check) in left.steps.iter_mut().chain(&mut right.steps) { *check = false; }
+    }
+    Some(EntryCmp { left, right, signed, on_overflow })
+}
+
 struct ProductInput<'a> {
     value: &'a Expr,
     ty: &'a str,
@@ -3709,35 +3809,42 @@ impl<'a> Gen<'a> {
         self.c(e)
     }
 
-    /// GAPFIX-14b S7 (R-6rq-1): the i64 text of an operand that is an integer parameter of at most 64 signed bits
-    /// (i8..i64, u8..u32) or an integer literal inside i64; None otherwise (bound variables, u64, arithmetic)
-    fn c_i64_leaf(&self, e: &Expr) -> Option<String> {
-        match e {
-            Expr::IntLit(x) if x.kind != crate::ast::LitKind::Float => {
-                // audit C7: a typed literal (a `const` use) of a type outside the leaf widths keeps i128
-                if let Some(t) = x.ty.as_deref() {
-                    let w = crate::intwidth::of(key_name(t))?;
-                    if !(w.signed && w.bits <= 64 || !w.signed && w.bits < 64) || matches!(key_name(t), "char" | "isize" | "usize") {
-                        return None;
-                    }
-                }
-                let v: i64 = x.value.replace('_', "").parse().ok()?;
-                Some(if v < 0 { format!("({}i64)", v) } else { format!("{}i64", v) })
+    fn entry_cmp(&self, x: &Binary) -> Option<String> {
+        let plan = entry_cmp(x, |n| self.params.contains(n) && !self.bound.iter().any(|b| b == n))?;
+        let ty = if plan.signed { "i64" } else { "u64" };
+        let leaf = |v: EntryLeaf| match v {
+            EntryLeaf::Lit(n) if n < 0 => format!("({n}{ty})"),
+            EntryLeaf::Lit(n) => format!("{n}{ty}"),
+            EntryLeaf::Len(n) => format!("({n}.len() as {ty})"),
+            EntryLeaf::Param(n, w) => {
+                let name = if self.inouts.contains(n) { format!("(*{n})") } else { n.to_string() };
+                if w.name == ty { name } else { format!("({name} as {ty})") }
             }
-            Expr::Var(x) => {
-                if self.bound.iter().any(|b| b == &x.name) || !self.params.contains(&x.name) {
-                    return None;
+        };
+        let mut prefix = String::new();
+        let mut flags = Vec::new();
+        let mut operand = |v: EntryOperand| {
+            let mut value = leaf(v.first);
+            for (add, rhs, check) in v.steps {
+                let rhs = leaf(rhs);
+                if check {
+                    let op = if add { "overflowing_add" } else { "overflowing_sub" };
+                    let i = flags.len();
+                    prefix.push_str(&format!("let (pruv_v{i}, pruv_o{i}) = {value}.{op}({rhs}); "));
+                    flags.push(format!("pruv_o{i}"));
+                    value = format!("pruv_v{i}");
+                } else {
+                    value = format!("({value} {} {rhs})", if add { "+" } else { "-" });
                 }
-                let t = x.ty.as_deref()?;
-                let w = crate::intwidth::of(key_name(t))?;
-                if !(w.signed && w.bits <= 64 || !w.signed && w.bits < 64) || matches!(key_name(t), "char" | "isize" | "usize") {
-                    return None;
-                }
-                let name = if self.inouts.contains(&x.name) { format!("(*{})", x.name) } else { x.name.clone() };
-                Some(if key_name(t) == "i64" { name } else { format!("({} as i64)", name) })
             }
-            _ => None,
-        }
+            value
+        };
+        let cmp = format!("({} {} {})", operand(plan.left), x.op, operand(plan.right));
+        Some(match plan.on_overflow {
+            None => cmp,
+            Some(true) => format!("({{ {prefix}{} || {cmp} }})", flags.join(" || ")),
+            Some(false) => format!("({{ {prefix}!({}) && {cmp} }})", flags.join(" || ")),
+        })
     }
 
     fn c(&mut self, e: &Expr) -> R<String> {
@@ -3818,9 +3925,8 @@ impl<'a> Gen<'a> {
                     return Ok(if op == "==" { code } else { format!("(!{})", code) });
                 }
                 if matches!(op, "<" | "<=" | ">" | ">=" | "==" | "!=") && self.cp.is_some() {
-                    // GAPFIX-14b S7: a host-entry check comparing two i64-representable leaves stays in i64
-                    if let (Some(l), Some(r)) = (self.c_i64_leaf(&x.left), self.c_i64_leaf(&x.right)) {
-                        return Ok(format!("({} {} {})", l, op, r));
+                    if let Some(cmp) = self.entry_cmp(x) {
+                        return Ok(cmp);
                     }
                 }
                 if op == "==>" {
@@ -9964,31 +10070,33 @@ fn len_guard(f: &Function, host_entry: bool) -> Vec<String> {
     if ps.is_empty() {
         return Vec::new();
     }
-    let checks: Vec<String> = ps
-        .iter()
-        .map(|p| {
-            format!(
-                "if ({n} as u64) > (1u64 << 40) {{ panic!(\"pruv: invalid representation: {{}} ({k})\", {n}) }}",
-                n = p.name,
-                k = if matches!(p.ty.as_str(), "str" | "string") { "str length" } else { "array length" }
-            )
-        })
-        .collect();
-    let big = ps
-        .iter()
-        .map(|p| format!("(({}.len() as u64) > (1u64 << 40))", p.name))
-        .collect::<Vec<String>>()
-        .join(" | ");
-    let decl: Vec<String> = ps.iter().map(|p| format!("{}: usize", p.name)).collect();
-    let args: Vec<String> = ps.iter().map(|p| format!("{}.len()", p.name)).collect();
-    vec![
-        format!(
-            "#[cold] #[inline(never)] fn pruv_len_slow({}) -> ! {{ {} unreachable!() }}",
-            decl.join(", "),
-            checks.join(" ")
-        ),
-        format!("if {} {{ pruv_len_slow({}) }}", big, args.join(", ")),
-    ]
+    // Pass the comparison bits to the cold path. If all earlier bits
+    // are clear the last descriptor must be the offending one.
+    let mut lines = Vec::new();
+    let mut decl = Vec::new();
+    let mut args = Vec::new();
+    let mut flags = Vec::new();
+    let mut checks = Vec::new();
+    for (i, p) in ps.iter().enumerate() {
+        let n = &p.name;
+        let kind = if matches!(p.ty.as_str(), "str" | "string") { "str" } else { "array" };
+        let flag = format!("pruv_big_{i}");
+        lines.push(format!("let {flag} = ({n}.len() as u64) > (1u64 << 40);"));
+        decl.push(format!("{n}: usize"));
+        args.push(format!("{n}.len()"));
+        let panic = format!("panic!(\"pruv: invalid representation: {{}} ({kind} length)\", {n})");
+        if i + 1 == ps.len() {
+            checks.push(panic);
+        } else {
+            decl.push(format!("{flag}: bool"));
+            args.push(flag.clone());
+            checks.push(format!("if {flag} {{ {panic} }}"));
+        }
+        flags.push(flag);
+    }
+    lines.push(format!("#[cold] #[inline(never)] fn pruv_len_slow({}) -> ! {{ {} }}", decl.join(", "), checks.join(" ")));
+    lines.push(format!("if {} {{ pruv_len_slow({}) }}", flags.join(" | "), args.join(", ")));
+    lines
 }
 
 /// `e` denotes a fresh constructor value, or a field / variant_field part of one (Python `Gen.g9_owned`)
@@ -10259,6 +10367,44 @@ mod tests {
             cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, ens_sym: false, attribute: None,
         };
         Program { traits: Default::default(), functions: vec![f], types: vec![], refined: false, g9: None, explicit: None, uses_inout: None, contract_vec_slice: None, raw_entries: None, pkg_name: None, consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(), closures: Default::default() }
+    }
+
+    #[test]
+    fn native_entry_comparisons_and_single_length_guards() {
+        let mut p = crate::parse("
+            pub fn diff(n: usize, b: usize) -> usize requires n >= b { return n - b; }
+            pub fn relay(n: usize, b: usize) -> usize requires n >= b { return diff(n, b); }
+            pub fn count(a: [u16], b: [u16], n: usize) -> usize
+              requires n <= len(a) && len(b) == n { return n; }
+            pub fn signed(x: i64, y: i64) -> i64 requires -42 <= x && x < y { return x; }
+            pub fn wide(x: i64, y: i64) -> i64 requires x + y > 0 { return x; }
+        ").unwrap();
+        crate::check::check(&mut p).unwrap();
+        p.explicit = Some(Explicit {
+            fns: p.functions.iter().map(|f| FnMark { is_pub: true, host_entry: true, disp: f.name.clone() }).collect(),
+            ..Explicit::default()
+        });
+        let rust = gen_rust(&p, true, false, 100).unwrap();
+        let ir = crate::llvmgen::gen_llvm(&p, true, false, 100).unwrap().0;
+        let body = |name: &str| ir.split_once(&format!("@{name}(")).unwrap_or_else(|| panic!("missing {name}")).1.split_once("\n}").unwrap().0;
+        for name in ["diff", "relay", "count", "signed"] {
+            let wrapper = rust.split_once(&format!("pub fn {name}(")).unwrap().1.split_once("\n}").unwrap().0;
+            assert!(!wrapper.contains("i128"), "{wrapper}");
+            let entry = body(&format!("{name}__pruv_entry"));
+            assert!(!entry.contains("i128"), "{entry}");
+        }
+        assert!(body("diff__pruv_entry").contains("icmp uge i64"));
+        assert!(body("signed__pruv_entry").contains("icmp slt i64"));
+        assert!(body("wide__pruv_entry").contains("icmp sgt i128"));
+        assert!(rust.contains("pruv_cadd((x as i128), (y as i128))"));
+        assert!(rust.contains("return diff__pruv_body(n, b);"));
+        assert!(body("relay__pruv_body").contains("@diff__pruv_body("));
+        assert_eq!(rust.matches("1u64 << 40").count(), 2);
+        for suffix in ["", "__typed"] {
+            let abi = body(&format!("pruv_abi_count{suffix}"));
+            assert_eq!(abi.matches("1099511627776").count(), 2, "{abi}");
+        }
+        assert!(!body("count__pruv_body").contains("1099511627776"));
     }
 
     // L3-10: eq_range

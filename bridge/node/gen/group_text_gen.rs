@@ -313,10 +313,12 @@ fn group_bounds__pruv_body(s: &str, ends: &[i64], max: i64) -> ::std::vec::Vec<i
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline]
 pub fn group_bounds(s: &str, ends: &[i64], max: i64) -> ::std::vec::Vec<i64> {
-    #[cold] #[inline(never)] fn pruv_len_slow(s: usize, ends: usize) -> ! { if (s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", s) } if (ends as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", ends) } unreachable!() }
-    if ((s.len() as u64) > (1u64 << 40)) | ((ends.len() as u64) > (1u64 << 40)) { pruv_len_slow(s.len(), ends.len()) }
+    let pruv_big_0 = (s.len() as u64) > (1u64 << 40);
+    let pruv_big_1 = (ends.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(s: usize, pruv_big_0: bool, ends: usize) -> ! { if pruv_big_0 { panic!("pruv: invalid representation: {} (str length)", s) } panic!("pruv: invalid representation: {} (array length)", ends) }
+    if pruv_big_0 | pruv_big_1 { pruv_len_slow(s.len(), pruv_big_0, ends.len()) }
     if !(((2i64 <= max) && (max <= 1099511627776i64))) { panic!("{}", "pruv: requires violated: crate::group_bounds: ((2 <= max) && (max <= 1099511627776))"); }
-    if !(((s.len() as i128) <= 250000000000i128)) { panic!("{}", "pruv: requires violated: crate::group_bounds: (len(s) <= 250000000000)"); }
+    if !(((s.len() as i64) <= 250000000000i64)) { panic!("{}", "pruv: requires violated: crate::group_bounds: (len(s) <= 250000000000)"); }
     group_bounds__pruv_body(s, ends, max)
 }
 

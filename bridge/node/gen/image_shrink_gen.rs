@@ -144,8 +144,9 @@ fn jpeg_orientation__pruv_body(b: &[u8]) -> i64 {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline]
 pub fn jpeg_orientation(b: &[u8]) -> i64 {
-    #[cold] #[inline(never)] fn pruv_len_slow(b: usize) -> ! { if (b as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", b) } unreachable!() }
-    if ((b.len() as u64) > (1u64 << 40)) { pruv_len_slow(b.len()) }
+    let pruv_big_0 = (b.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(b: usize) -> ! { panic!("pruv: invalid representation: {} (array length)", b) }
+    if pruv_big_0 { pruv_len_slow(b.len()) }
     jpeg_orientation__pruv_body(b)
 }
 
@@ -362,8 +363,9 @@ fn shrink_pixels__pruv_body(data: &[u8], width: i64, height: i64, orientation: i
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline]
 pub fn shrink_pixels(data: &[u8], width: i64, height: i64, orientation: i64) -> ::std::vec::Vec<u8> {
-    #[cold] #[inline(never)] fn pruv_len_slow(data: usize) -> ! { if (data as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", data) } unreachable!() }
-    if ((data.len() as u64) > (1u64 << 40)) { pruv_len_slow(data.len()) }
+    let pruv_big_0 = (data.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(data: usize) -> ! { panic!("pruv: invalid representation: {} (array length)", data) }
+    if pruv_big_0 { pruv_len_slow(data.len()) }
     if !(((((1i64 <= width) && (width <= 65535i64)) && (1i64 <= height)) && (height <= 65535i64))) { panic!("{}", "pruv: requires violated: crate::shrink_pixels: ((((1 <= width) && (width <= 65535)) && (1 <= height)) && (height <= 65535))"); }
     if !(((1i64 <= orientation) && (orientation <= 8i64))) { panic!("{}", "pruv: requires violated: crate::shrink_pixels: ((1 <= orientation) && (orientation <= 8))"); }
     shrink_pixels__pruv_body(data, width, height, orientation)

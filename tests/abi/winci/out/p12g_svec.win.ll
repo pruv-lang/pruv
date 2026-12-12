@@ -462,15 +462,15 @@ entry:
   %req.budget = alloca i64
   br label %start
 start:
-  %t1 = sext i64 %p.i to i128
   store i64 1073741824, ptr %req.budget
-  %t2 = icmp sle i128 0, %t1
-  br i1 %t2, label %rhs.1, label %endsc.2
+  %t1 = icmp sle i64 0, %p.i
+  br i1 %t1, label %rhs.1, label %endsc.2
 rhs.1:
+  %t2 = sext i64 %p.i to i128
   %t3 = getelementptr inbounds { ptr, i64, i64 }, ptr %p.v, i32 0, i32 1
   %t4 = load i64, ptr %t3
   %t5 = zext i64 %t4 to i128
-  %t6 = icmp slt i128 %t1, %t5
+  %t6 = icmp slt i128 %t2, %t5
   br label %endsc.2
 endsc.2:
   %t7 = phi i1 [ false, %start ], [ %t6, %rhs.1 ]
@@ -510,15 +510,15 @@ entry:
   %req.budget = alloca i64
   br label %start
 start:
-  %t1 = sext i64 %p.i to i128
   store i64 1073741824, ptr %req.budget
-  %t2 = icmp sle i128 0, %t1
-  br i1 %t2, label %rhs.1, label %endsc.2
+  %t1 = icmp sle i64 0, %p.i
+  br i1 %t1, label %rhs.1, label %endsc.2
 rhs.1:
+  %t2 = sext i64 %p.i to i128
   %t3 = getelementptr inbounds { ptr, i64, i64 }, ptr %p.v, i32 0, i32 1
   %t4 = load i64, ptr %t3
   %t5 = zext i64 %t4 to i128
-  %t6 = icmp slt i128 %t1, %t5
+  %t6 = icmp slt i128 %t2, %t5
   br label %endsc.2
 endsc.2:
   %t7 = phi i1 [ false, %start ], [ %t6, %rhs.1 ]
@@ -588,15 +588,15 @@ entry:
   %req.budget = alloca i64
   br label %start
 start:
-  %t1 = sext i64 %p.i to i128
   store i64 1073741824, ptr %req.budget
-  %t2 = icmp sle i128 0, %t1
-  br i1 %t2, label %rhs.1, label %endsc.2
+  %t1 = icmp sle i64 0, %p.i
+  br i1 %t1, label %rhs.1, label %endsc.2
 rhs.1:
+  %t2 = sext i64 %p.i to i128
   %t3 = getelementptr inbounds { ptr, i64, i64 }, ptr %p.v, i32 0, i32 1
   %t4 = load i64, ptr %t3
   %t5 = zext i64 %t4 to i128
-  %t6 = icmp slt i128 %t1, %t5
+  %t6 = icmp slt i128 %t2, %t5
   br label %endsc.2
 endsc.2:
   %t7 = phi i1 [ false, %start ], [ %t6, %rhs.1 ]
@@ -636,15 +636,15 @@ entry:
   %req.budget = alloca i64
   br label %start
 start:
-  %t1 = sext i64 %p.i to i128
   store i64 1073741824, ptr %req.budget
-  %t2 = icmp sle i128 0, %t1
-  br i1 %t2, label %rhs.1, label %endsc.2
+  %t1 = icmp sle i64 0, %p.i
+  br i1 %t1, label %rhs.1, label %endsc.2
 rhs.1:
+  %t2 = sext i64 %p.i to i128
   %t3 = getelementptr inbounds { ptr, i64, i64 }, ptr %p.v, i32 0, i32 1
   %t4 = load i64, ptr %t3
   %t5 = zext i64 %t4 to i128
-  %t6 = icmp slt i128 %t1, %t5
+  %t6 = icmp slt i128 %t2, %t5
   br label %endsc.2
 endsc.2:
   %t7 = phi i1 [ false, %start ], [ %t6, %rhs.1 ]
@@ -728,15 +728,15 @@ entry:
   %req.budget = alloca i64
   br label %start
 start:
-  %t1 = sext i64 %p.i to i128
   store i64 1073741824, ptr %req.budget
-  %t2 = icmp sle i128 0, %t1
-  br i1 %t2, label %rhs.1, label %endsc.2
+  %t1 = icmp sle i64 0, %p.i
+  br i1 %t1, label %rhs.1, label %endsc.2
 rhs.1:
+  %t2 = sext i64 %p.i to i128
   %t3 = getelementptr inbounds { ptr, i64, i64 }, ptr %p.v, i32 0, i32 1
   %t4 = load i64, ptr %t3
   %t5 = zext i64 %t4 to i128
-  %t6 = icmp slt i128 %t1, %t5
+  %t6 = icmp slt i128 %t2, %t5
   br label %endsc.2
 endsc.2:
   %t7 = phi i1 [ false, %start ], [ %t6, %rhs.1 ]
@@ -788,15 +788,15 @@ entry:
   %req.budget = alloca i64
   br label %start
 start:
-  %t1 = sext i64 %p.i to i128
   store i64 1073741824, ptr %req.budget
-  %t2 = icmp sle i128 0, %t1
-  br i1 %t2, label %rhs.1, label %endsc.2
+  %t1 = icmp sle i64 0, %p.i
+  br i1 %t1, label %rhs.1, label %endsc.2
 rhs.1:
+  %t2 = sext i64 %p.i to i128
   %t3 = getelementptr inbounds { ptr, i64, i64 }, ptr %p.v, i32 0, i32 1
   %t4 = load i64, ptr %t3
   %t5 = zext i64 %t4 to i128
-  %t6 = icmp slt i128 %t1, %t5
+  %t6 = icmp slt i128 %t2, %t5
   br label %endsc.2
 endsc.2:
   %t7 = phi i1 [ false, %start ], [ %t6, %rhs.1 ]
@@ -887,15 +887,15 @@ entry:
   %req.budget = alloca i64
   br label %start
 start:
-  %t1 = sext i64 %p.i to i128
   store i64 1073741824, ptr %req.budget
-  %t2 = icmp sle i128 0, %t1
-  br i1 %t2, label %rhs.1, label %endsc.2
+  %t1 = icmp sle i64 0, %p.i
+  br i1 %t1, label %rhs.1, label %endsc.2
 rhs.1:
+  %t2 = sext i64 %p.i to i128
   %t3 = getelementptr inbounds { ptr, i64, i64 }, ptr %p.v, i32 0, i32 1
   %t4 = load i64, ptr %t3
   %t5 = zext i64 %t4 to i128
-  %t6 = icmp slt i128 %t1, %t5
+  %t6 = icmp slt i128 %t2, %t5
   br label %endsc.2
 endsc.2:
   %t7 = phi i1 [ false, %start ], [ %t6, %rhs.1 ]
@@ -939,15 +939,15 @@ entry:
   %req.budget = alloca i64
   br label %start
 start:
-  %t1 = sext i64 %p.i to i128
   store i64 1073741824, ptr %req.budget
-  %t2 = icmp sle i128 0, %t1
-  br i1 %t2, label %rhs.1, label %endsc.2
+  %t1 = icmp sle i64 0, %p.i
+  br i1 %t1, label %rhs.1, label %endsc.2
 rhs.1:
+  %t2 = sext i64 %p.i to i128
   %t3 = getelementptr inbounds { ptr, i64, i64 }, ptr %p.v, i32 0, i32 1
   %t4 = load i64, ptr %t3
   %t5 = zext i64 %t4 to i128
-  %t6 = icmp slt i128 %t1, %t5
+  %t6 = icmp slt i128 %t2, %t5
   br label %endsc.2
 endsc.2:
   %t7 = phi i1 [ false, %start ], [ %t6, %rhs.1 ]

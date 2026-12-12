@@ -184,9 +184,10 @@ fn one_line__pruv_body(s: &str, max: i64) -> ::std::string::String {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline]
 pub fn one_line(s: &str, max: i64) -> ::std::string::String {
-    #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { if (s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", s) } unreachable!() }
-    if ((s.len() as u64) > (1u64 << 40)) { pruv_len_slow(s.len()) }
-    if !(((s.len() as i128) <= 100000000000i128)) { panic!("{}", "pruv: requires violated: crate::one_line: (len(s) <= 100000000000)"); }
+    let pruv_big_0 = (s.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { panic!("pruv: invalid representation: {} (str length)", s) }
+    if pruv_big_0 { pruv_len_slow(s.len()) }
+    if !(((s.len() as i64) <= 100000000000i64)) { panic!("{}", "pruv: requires violated: crate::one_line: (len(s) <= 100000000000)"); }
     if !(((0i64 <= max) && (max <= 100000000000i64))) { panic!("{}", "pruv: requires violated: crate::one_line: ((0 <= max) && (max <= 100000000000))"); }
     one_line__pruv_body(s, max)
 }

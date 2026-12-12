@@ -79,9 +79,11 @@ fn host_within__pruv_body(host: &str, site: &str) -> bool {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline]
 pub fn host_within(host: &str, site: &str) -> bool {
-    #[cold] #[inline(never)] fn pruv_len_slow(host: usize, site: usize) -> ! { if (host as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", host) } if (site as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", site) } unreachable!() }
-    if ((host.len() as u64) > (1u64 << 40)) | ((site.len() as u64) > (1u64 << 40)) { pruv_len_slow(host.len(), site.len()) }
-    if !((((host.len() as i128) <= 4096i128) && ((site.len() as i128) <= 4096i128))) { panic!("{}", "pruv: requires violated: host_within: ((len(host) <= 4096) && (len(site) <= 4096))"); }
+    let pruv_big_0 = (host.len() as u64) > (1u64 << 40);
+    let pruv_big_1 = (site.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(host: usize, pruv_big_0: bool, site: usize) -> ! { if pruv_big_0 { panic!("pruv: invalid representation: {} (str length)", host) } panic!("pruv: invalid representation: {} (str length)", site) }
+    if pruv_big_0 | pruv_big_1 { pruv_len_slow(host.len(), pruv_big_0, site.len()) }
+    if !((((host.len() as i64) <= 4096i64) && ((site.len() as i64) <= 4096i64))) { panic!("{}", "pruv: requires violated: host_within: ((len(host) <= 4096) && (len(site) <= 4096))"); }
     host_within__pruv_body(host, site)
 }
 

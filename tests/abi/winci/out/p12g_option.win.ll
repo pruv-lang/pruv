@@ -4097,11 +4097,11 @@ start:
 define i64 @pruv_abi_overlap(ptr %a.b.a, i64 %a.b.n, ptr %a.e) {
 entry:
   %ln.p0 = icmp ugt i64 %a.b.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+  br i1 %ln.p0, label %len.bad.0, label %len.ok
 len.bad.0:
   call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.10)
   unreachable
-len.ok.0:
+len.ok:
   %record.1 = icmp ne ptr %a.e, null
   %record.2 = ptrtoint ptr %a.e to i64
   %record.3 = and i64 %record.2, 7
@@ -4797,11 +4797,11 @@ record.443.ok:
 define i64 @pruv_abi_overlap__typed(ptr %a.b.a, i64 %a.b.n, ptr %a.e) alwaysinline {
 entry:
   %ln.p0 = icmp ugt i64 %a.b.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+  br i1 %ln.p0, label %len.bad.0, label %len.ok
 len.bad.0:
   call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.10)
   unreachable
-len.ok.0:
+len.ok:
   %r = call i64 @overlap__pruv_body(ptr %a.b.a, i64 %a.b.n, ptr %a.e)
   ret i64 %r
 }

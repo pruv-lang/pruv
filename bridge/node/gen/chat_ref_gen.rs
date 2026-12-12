@@ -192,10 +192,12 @@ fn chat_ref_text__pruv_body(title: &str, id: &str) -> ::std::string::String {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline]
 pub fn chat_ref_text(title: &str, id: &str) -> ::std::string::String {
-    #[cold] #[inline(never)] fn pruv_len_slow(title: usize, id: usize) -> ! { if (title as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", title) } if (id as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", id) } unreachable!() }
-    if ((title.len() as u64) > (1u64 << 40)) | ((id.len() as u64) > (1u64 << 40)) { pruv_len_slow(title.len(), id.len()) }
-    if !(((title.len() as i128) <= 100000000000i128)) { panic!("{}", "pruv: requires violated: crate::chat_ref_text: (len(title) <= 100000000000)"); }
-    if !(((id.len() as i128) <= 100000000000i128)) { panic!("{}", "pruv: requires violated: crate::chat_ref_text: (len(id) <= 100000000000)"); }
+    let pruv_big_0 = (title.len() as u64) > (1u64 << 40);
+    let pruv_big_1 = (id.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(title: usize, pruv_big_0: bool, id: usize) -> ! { if pruv_big_0 { panic!("pruv: invalid representation: {} (str length)", title) } panic!("pruv: invalid representation: {} (str length)", id) }
+    if pruv_big_0 | pruv_big_1 { pruv_len_slow(title.len(), pruv_big_0, id.len()) }
+    if !(((title.len() as i64) <= 100000000000i64)) { panic!("{}", "pruv: requires violated: crate::chat_ref_text: (len(title) <= 100000000000)"); }
+    if !(((id.len() as i64) <= 100000000000i64)) { panic!("{}", "pruv: requires violated: crate::chat_ref_text: (len(id) <= 100000000000)"); }
     chat_ref_text__pruv_body(title, id)
 }
 

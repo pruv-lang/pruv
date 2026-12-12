@@ -1289,11 +1289,11 @@ start:
 define i64 @pruv_abi_overlap(ptr %a.b.a, i64 %a.b.n, ptr %a.p) {
 entry:
   %ln.p0 = icmp ugt i64 %a.b.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+  br i1 %ln.p0, label %len.bad.0, label %len.ok
 len.bad.0:
   call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.13)
   unreachable
-len.ok.0:
+len.ok:
   %a.tuple$002ep$002e0 = getelementptr i64, ptr %a.p, i64 0
   %a.tuple$002ep$002e3 = getelementptr i64, ptr %a.p, i64 3
   call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e0, i64 1, i64 1)
@@ -1329,11 +1329,11 @@ ovl.ok:
 define i64 @pruv_abi_overlap__typed(ptr %a.b.a, i64 %a.b.n, ptr %a.p) alwaysinline {
 entry:
   %ln.p0 = icmp ugt i64 %a.b.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+  br i1 %ln.p0, label %len.bad.0, label %len.ok
 len.bad.0:
   call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.13)
   unreachable
-len.ok.0:
+len.ok:
   %a.tuple$002ep$002e0 = getelementptr i64, ptr %a.p, i64 0
   %a.tuple$002ep$002e3 = getelementptr i64, ptr %a.p, i64 3
   call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e0, i64 1, i64 1)

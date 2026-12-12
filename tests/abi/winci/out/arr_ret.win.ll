@@ -181,25 +181,24 @@ entry:
   br label %start
 start:
   store i64 1073741824, ptr %req.budget
-  %t1 = zext i64 %p.a.n to i128
-  %t2 = icmp sle i128 %t1, 1000000
-  br i1 %t2, label %ok.1, label %fail.2
+  %t1 = icmp sle i64 %p.a.n, 1000000
+  br i1 %t1, label %ok.1, label %fail.2
 fail.2:
   call void @pruv_panic_requires(ptr @.str.4, ptr @.str.5)
   unreachable
 ok.1:
-  %t3 = call { ptr, i64, i64 } @arr__pruv_body(ptr %p.a.a, i64 %p.a.n)
-  ret { ptr, i64, i64 } %t3
+  %t2 = call { ptr, i64, i64 } @arr__pruv_body(ptr %p.a.a, i64 %p.a.n)
+  ret { ptr, i64, i64 } %t2
 }
 
 define void @pruv_abi_arr(ptr %a.a.a, i64 %a.a.n, ptr %out) {
 entry:
   %ln.p0 = icmp ugt i64 %a.a.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+  br i1 %ln.p0, label %len.bad.0, label %len.ok
 len.bad.0:
   call void @pruv_panic_repr(i64 %a.a.n, ptr @.str.6)
   unreachable
-len.ok.0:
+len.ok:
   %r = call { ptr, i64, i64 } @arr__pruv_entry(ptr %a.a.a, i64 %a.a.n)
   %x0r = extractvalue { ptr, i64, i64 } %r, 0
   %x1 = extractvalue { ptr, i64, i64 } %r, 1
@@ -221,11 +220,11 @@ shr.same:
 define void @pruv_abi_arr__typed(ptr %a.a.a, i64 %a.a.n, ptr %out) alwaysinline {
 entry:
   %ln.p0 = icmp ugt i64 %a.a.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+  br i1 %ln.p0, label %len.bad.0, label %len.ok
 len.bad.0:
   call void @pruv_panic_repr(i64 %a.a.n, ptr @.str.6)
   unreachable
-len.ok.0:
+len.ok:
   %r = call { ptr, i64, i64 } @arr__pruv_entry(ptr %a.a.a, i64 %a.a.n)
   %x0r = extractvalue { ptr, i64, i64 } %r, 0
   %x1 = extractvalue { ptr, i64, i64 } %r, 1

@@ -179,36 +179,35 @@ start:
   %t8 = extractvalue %pruv_t_Cell %p.c, 1
   %t9 = sext i64 %t8 to i128
   %t10 = insertvalue %pruv_c_Cell %t7, i128 %t9, 1
-  %t11 = sext i64 %p.d to i128
   store i64 1073741824, ptr %req.budget
-  %t12 = icmp sge i128 %t11, 0
-  br i1 %t12, label %rhs.1, label %endsc.2
+  %t11 = icmp sge i64 %p.d, 0
+  br i1 %t11, label %rhs.1, label %endsc.2
 rhs.1:
-  %t13 = icmp sle i128 %t11, 1000
+  %t12 = icmp sle i64 %p.d, 1000
   br label %endsc.2
 endsc.2:
-  %t14 = phi i1 [ false, %start ], [ %t13, %rhs.1 ]
-  br i1 %t14, label %ok.3, label %fail.4
+  %t13 = phi i1 [ false, %start ], [ %t12, %rhs.1 ]
+  br i1 %t13, label %ok.3, label %fail.4
 fail.4:
   call void @pruv_panic_requires(ptr @.str.4, ptr @.str.5)
   unreachable
 ok.3:
-  %t15 = extractvalue %pruv_c_Cell %t10, 1
-  %t16 = icmp sge i128 %t15, 0
-  br i1 %t16, label %rhs.5, label %endsc.6
+  %t14 = extractvalue %pruv_c_Cell %t10, 1
+  %t15 = icmp sge i128 %t14, 0
+  br i1 %t15, label %rhs.5, label %endsc.6
 rhs.5:
-  %t17 = extractvalue %pruv_c_Cell %t10, 1
-  %t18 = icmp sle i128 %t17, 1000
+  %t16 = extractvalue %pruv_c_Cell %t10, 1
+  %t17 = icmp sle i128 %t16, 1000
   br label %endsc.6
 endsc.6:
-  %t19 = phi i1 [ false, %ok.3 ], [ %t18, %rhs.5 ]
-  br i1 %t19, label %ok.7, label %fail.8
+  %t18 = phi i1 [ false, %ok.3 ], [ %t17, %rhs.5 ]
+  br i1 %t18, label %ok.7, label %fail.8
 fail.8:
   call void @pruv_panic_requires(ptr @.str.4, ptr @.str.6)
   unreachable
 ok.7:
-  %t20 = call %pruv_t_Cell @bump__pruv_body(%pruv_t_Cell %p.c, i64 %p.d)
-  ret %pruv_t_Cell %t20
+  %t19 = call %pruv_t_Cell @bump__pruv_body(%pruv_t_Cell %p.c, i64 %p.d)
+  ret %pruv_t_Cell %t19
 }
 
 define void @pruv_abi_bump(ptr %a.c, i64 %a.d, ptr %out) {

@@ -306,9 +306,10 @@ fn sha256_hex__pruv_body(s: &str) -> ::std::string::String {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline(always)]
 pub fn sha256_hex(s: &str) -> ::std::string::String {
-    #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { if (s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", s) } unreachable!() }
-    if ((s.len() as u64) > (1u64 << 40)) { pruv_len_slow(s.len()) }
-    if !(((s.len() as i128) <= 536870912i128)) { panic!("{}", "pruv: requires violated: crate::sha256_hex: (len(s) <= 536870912)"); }
+    let pruv_big_0 = (s.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { panic!("pruv: invalid representation: {} (str length)", s) }
+    if pruv_big_0 { pruv_len_slow(s.len()) }
+    if !(((s.len() as i64) <= 536870912i64)) { panic!("{}", "pruv: requires violated: crate::sha256_hex: (len(s) <= 536870912)"); }
     sha256_hex__pruv_body(s)
 }
 
@@ -329,9 +330,12 @@ fn extract_version_of__pruv_body(source: &str, kind: &str, variant: &str) -> ::s
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline]
 pub fn extract_version_of(source: &str, kind: &str, variant: &str) -> ::std::string::String {
-    #[cold] #[inline(never)] fn pruv_len_slow(source: usize, kind: usize, variant: usize) -> ! { if (source as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", source) } if (kind as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", kind) } if (variant as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", variant) } unreachable!() }
-    if ((source.len() as u64) > (1u64 << 40)) | ((kind.len() as u64) > (1u64 << 40)) | ((variant.len() as u64) > (1u64 << 40)) { pruv_len_slow(source.len(), kind.len(), variant.len()) }
-    if !(((((source.len() as i128) <= 134217728i128) && ((kind.len() as i128) <= 134217728i128)) && ((variant.len() as i128) <= 134217728i128))) { panic!("{}", "pruv: requires violated: crate::extract_version_of: (((len(source) <= 134217728) && (len(kind) <= 134217728)) && (len(variant) <= 134217728))"); }
+    let pruv_big_0 = (source.len() as u64) > (1u64 << 40);
+    let pruv_big_1 = (kind.len() as u64) > (1u64 << 40);
+    let pruv_big_2 = (variant.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(source: usize, pruv_big_0: bool, kind: usize, pruv_big_1: bool, variant: usize) -> ! { if pruv_big_0 { panic!("pruv: invalid representation: {} (str length)", source) } if pruv_big_1 { panic!("pruv: invalid representation: {} (str length)", kind) } panic!("pruv: invalid representation: {} (str length)", variant) }
+    if pruv_big_0 | pruv_big_1 | pruv_big_2 { pruv_len_slow(source.len(), pruv_big_0, kind.len(), pruv_big_1, variant.len()) }
+    if !(((((source.len() as i64) <= 134217728i64) && ((kind.len() as i64) <= 134217728i64)) && ((variant.len() as i64) <= 134217728i64))) { panic!("{}", "pruv: requires violated: crate::extract_version_of: (((len(source) <= 134217728) && (len(kind) <= 134217728)) && (len(variant) <= 134217728))"); }
     extract_version_of__pruv_body(source, kind, variant)
 }
 

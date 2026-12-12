@@ -107,9 +107,10 @@ fn extension_at__pruv_body(name: &str) -> i64 {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline]
 pub fn extension_at(name: &str) -> i64 {
-    #[cold] #[inline(never)] fn pruv_len_slow(name: usize) -> ! { if (name as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", name) } unreachable!() }
-    if ((name.len() as u64) > (1u64 << 40)) { pruv_len_slow(name.len()) }
-    if !(((name.len() as i128) <= 1000000000000i128)) { panic!("{}", "pruv: requires violated: crate::extension_at: (len(name) <= 1000000000000)"); }
+    let pruv_big_0 = (name.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(name: usize) -> ! { panic!("pruv: invalid representation: {} (str length)", name) }
+    if pruv_big_0 { pruv_len_slow(name.len()) }
+    if !(((name.len() as i64) <= 1000000000000i64)) { panic!("{}", "pruv: requires violated: crate::extension_at: (len(name) <= 1000000000000)"); }
     extension_at__pruv_body(name)
 }
 
@@ -218,9 +219,10 @@ fn kind_of__pruv_body(name: &str) -> i64 {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline]
 pub fn kind_of(name: &str) -> i64 {
-    #[cold] #[inline(never)] fn pruv_len_slow(name: usize) -> ! { if (name as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", name) } unreachable!() }
-    if ((name.len() as u64) > (1u64 << 40)) { pruv_len_slow(name.len()) }
-    if !(((name.len() as i128) <= 1000000000000i128)) { panic!("{}", "pruv: requires violated: crate::kind_of: (len(name) <= 1000000000000)"); }
+    let pruv_big_0 = (name.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(name: usize) -> ! { panic!("pruv: invalid representation: {} (str length)", name) }
+    if pruv_big_0 { pruv_len_slow(name.len()) }
+    if !(((name.len() as i64) <= 1000000000000i64)) { panic!("{}", "pruv: requires violated: crate::kind_of: (len(name) <= 1000000000000)"); }
     kind_of__pruv_body(name)
 }
 

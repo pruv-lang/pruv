@@ -1,0 +1,51 @@
+// GAPFIX-40: checked host entries and calls whose preconditions are proved.
+const LIMIT: i64 = 42;
+
+pub fn offset(number: usize, base: usize) -> usize
+  requires number >= base
+{
+  return number - base;
+}
+
+pub fn relay(number: usize, base: usize) -> usize
+  requires number >= base
+{
+  return offset(number, base);
+}
+
+pub fn remaining(a: [u16], pos: usize) -> usize
+  requires pos <= len(a)
+{
+  return len(a) - pos;
+}
+
+pub fn signed(x: i64, y: i64) -> i64
+  requires -LIMIT <= x && x <= y
+{
+  return x;
+}
+
+pub fn fits(a: usize, b: usize) -> usize
+  requires a + b + 1 <= 18446744073709551615
+{
+  return a + b + 1;
+}
+
+pub fn past_limit(a: usize, b: usize) -> usize
+  requires !(a + b + 1 <= 18446744073709551615)
+  requires b > 18446744073709551615 - a || b == 18446744073709551615 - a
+{
+  return a;
+}
+
+pub fn difference(a: usize, b: usize) -> usize
+  requires a - b < 18446744073709551615
+{
+  return b;
+}
+
+pub fn wide(x: i64, y: i64) -> i64
+  requires x + y > 0
+{
+  return x;
+}

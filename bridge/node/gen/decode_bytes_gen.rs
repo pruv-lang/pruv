@@ -202,9 +202,10 @@ fn utf8_ok__pruv_body(a: &[u8]) -> bool {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline(always)]
 pub fn utf8_ok(a: &[u8]) -> bool {
-    #[cold] #[inline(never)] fn pruv_len_slow(a: usize) -> ! { if (a as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", a) } unreachable!() }
-    if ((a.len() as u64) > (1u64 << 40)) { pruv_len_slow(a.len()) }
-    if !(((a.len() as i128) <= 1000000000000i128)) { panic!("{}", "pruv: requires violated: utf8_ok: (len(a) <= 1000000000000)"); }
+    let pruv_big_0 = (a.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(a: usize) -> ! { panic!("pruv: invalid representation: {} (array length)", a) }
+    if pruv_big_0 { pruv_len_slow(a.len()) }
+    if !(((a.len() as i64) <= 1000000000000i64)) { panic!("{}", "pruv: requires violated: utf8_ok: (len(a) <= 1000000000000)"); }
     utf8_ok__pruv_body(a)
 }
 
@@ -229,9 +230,10 @@ fn decode_kind__pruv_body(data: &[u8]) -> i64 {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline(always)]
 pub fn decode_kind(data: &[u8]) -> i64 {
-    #[cold] #[inline(never)] fn pruv_len_slow(data: usize) -> ! { if (data as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", data) } unreachable!() }
-    if ((data.len() as u64) > (1u64 << 40)) { pruv_len_slow(data.len()) }
-    if !(((data.len() as i128) <= 1000000000000i128)) { panic!("{}", "pruv: requires violated: decode_kind: (len(data) <= 1000000000000)"); }
+    let pruv_big_0 = (data.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(data: usize) -> ! { panic!("pruv: invalid representation: {} (array length)", data) }
+    if pruv_big_0 { pruv_len_slow(data.len()) }
+    if !(((data.len() as i64) <= 1000000000000i64)) { panic!("{}", "pruv: requires violated: decode_kind: (len(data) <= 1000000000000)"); }
     decode_kind__pruv_body(data)
 }
 
@@ -258,9 +260,10 @@ fn decode_text__pruv_body(data: &[u8]) -> ::std::string::String {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline]
 pub fn decode_text(data: &[u8]) -> ::std::string::String {
-    #[cold] #[inline(never)] fn pruv_len_slow(data: usize) -> ! { if (data as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", data) } unreachable!() }
-    if ((data.len() as u64) > (1u64 << 40)) { pruv_len_slow(data.len()) }
-    if !(((data.len() as i128) <= 1000000000000i128)) { panic!("{}", "pruv: requires violated: decode_text: (len(data) <= 1000000000000)"); }
+    let pruv_big_0 = (data.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(data: usize) -> ! { panic!("pruv: invalid representation: {} (array length)", data) }
+    if pruv_big_0 { pruv_len_slow(data.len()) }
+    if !(((data.len() as i64) <= 1000000000000i64)) { panic!("{}", "pruv: requires violated: decode_text: (len(data) <= 1000000000000)"); }
     decode_text__pruv_body(data)
 }
 
@@ -280,9 +283,10 @@ fn looks_binary__pruv_body(data: &[u8]) -> bool {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline]
 pub fn looks_binary(data: &[u8]) -> bool {
-    #[cold] #[inline(never)] fn pruv_len_slow(data: usize) -> ! { if (data as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", data) } unreachable!() }
-    if ((data.len() as u64) > (1u64 << 40)) { pruv_len_slow(data.len()) }
-    if !(((data.len() as i128) <= 1000000000000i128)) { panic!("{}", "pruv: requires violated: looks_binary: (len(data) <= 1000000000000)"); }
+    let pruv_big_0 = (data.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(data: usize) -> ! { panic!("pruv: invalid representation: {} (array length)", data) }
+    if pruv_big_0 { pruv_len_slow(data.len()) }
+    if !(((data.len() as i64) <= 1000000000000i64)) { panic!("{}", "pruv: requires violated: looks_binary: (len(data) <= 1000000000000)"); }
     looks_binary__pruv_body(data)
 }
 

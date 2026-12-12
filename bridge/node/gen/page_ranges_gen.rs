@@ -151,10 +151,11 @@ fn page_ranges__pruv_body(pages: &[i64]) -> ::std::string::String {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline]
 pub fn page_ranges(pages: &[i64]) -> ::std::string::String {
-    #[cold] #[inline(never)] fn pruv_len_slow(pages: usize) -> ! { if (pages as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", pages) } unreachable!() }
-    if ((pages.len() as u64) > (1u64 << 40)) { pruv_len_slow(pages.len()) }
+    let pruv_big_0 = (pages.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(pages: usize) -> ! { panic!("pruv: invalid representation: {} (array length)", pages) }
+    if pruv_big_0 { pruv_len_slow(pages.len()) }
     let mut pruv_budget: i64 = 1_073_741_824;
-    if !(((pages.len() as i128) <= 10000000i128)) { panic!("{}", "pruv: requires violated: crate::page_ranges: (len(pages) <= 10000000)"); }
+    if !(((pages.len() as i64) <= 10000000i64)) { panic!("{}", "pruv: requires violated: crate::page_ranges: (len(pages) <= 10000000)"); }
     if !({ let pruv_lo1: i128 = 0i128; let pruv_hi1: i128 = (pages.len() as i128); let mut pruv_k1: i128 = pruv_lo1; let mut pruv_r1 = true; if !(pruv_lo1 >= pruv_hi1 || (pruv_lo1 >= -9223372036854775808i128 && pruv_hi1 <= 9223372036854775807i128 && pruv_hi1 - pruv_lo1 <= (pruv_budget as i128) && pruv_lo1 >= 0i128 && pruv_hi1 <= (pages.len() as i128) && { let mut pruv_a1 = true; let mut pruv_j1: i64 = pruv_lo1 as i64; let pruv_e1: i64 = pruv_hi1 as i64; while pruv_j1 < pruv_e1 { let k: i128 = pruv_j1 as i128; pruv_a1 &= (((-1000000000000000i128) <= ((unsafe { *pages.get_unchecked(pruv_j1 as usize) }) as i128)) & (((unsafe { *pages.get_unchecked(pruv_j1 as usize) }) as i128) <= 1000000000000000i128)); pruv_j1 += 1; } pruv_a1 })) { while pruv_k1 < pruv_hi1 { pruv_budget -= 1; if pruv_budget < 0 { pruv_ud("contract iteration budget exceeded"); } let k: i128 = pruv_k1; if !((((-1000000000000000i128) <= pruv_cidx(pages, k)) && (pruv_cidx(pages, k) <= 1000000000000000i128))) { pruv_r1 = false; break; } pruv_k1 += 1; } } else if pruv_hi1 > pruv_lo1 { let pruv_b = &mut pruv_budget; *pruv_b -= (pruv_hi1 - pruv_lo1) as i64; } pruv_r1 }) { panic!("{}", "pruv: requires violated: crate::page_ranges: forall k in 0..len(pages): ((-1000000000000000 <= pages[k]) && (pages[k] <= 1000000000000000))"); }
     page_ranges__pruv_body(pages)
 }
