@@ -1,0 +1,1 @@
+fn f(s: str) -> i64 { for c in s.char_indices() { return 1; } return 0; }

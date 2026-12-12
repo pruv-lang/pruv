@@ -2751,6 +2751,8 @@ pub struct Mod {
     float_intrinsics: bool,
     float_minmax: bool,
     pow_used: bool,
+    log_used: bool,
+    unicode_ops: BTreeSet<String>,
     sqrt_used: bool,
     ceil_used: bool,
     floor_used: bool,
@@ -2861,6 +2863,8 @@ impl Mod {
             float_intrinsics: false,
             float_minmax: false,
             pow_used: false,
+            log_used: false,
+            unicode_ops: BTreeSet::new(),
             sqrt_used: false,
             ceil_used: false,
             floor_used: false,
@@ -9302,7 +9306,7 @@ impl<'a> FnGen<'a> {
     fn float_call(&mut self, call: &Call, contract: bool) -> R<Option<V>> {
         let name = call.name.as_str();
         if !matches!(name, "f64" | "f64_from_bits" | "f64_to_bits" | "f64_abs" | "f64_fract"
-            | "f64_is_nan" | "f64_is_infinite" | "f64_is_finite" | "f64_min" | "f64_max" | "f64_clamp" | "f64_floor" | "f64_ceil" | "f64_round" | "pruv_round_away" | "f64_pow" | "f64_sqrt") {
+            | "f64_is_nan" | "f64_is_infinite" | "f64_is_finite" | "f64_min" | "f64_max" | "f64_clamp" | "f64_floor" | "f64_ceil" | "f64_round" | "pruv_round_away" | "f64_pow" | "f64_ln" | "f64_sqrt") {
             return Ok(None);
         }
         let args = call.args.iter().map(|e| if contract { self.cev(e) } else { self.ev(e, false) })
@@ -9337,6 +9341,10 @@ impl<'a> FnGen<'a> {
             "f64_pow" => {
                 self.m.pow_used = true;
                 format!("call double @llvm.pow.f64(double {x}, double {})", args[1].a)
+            }
+            "f64_ln" => {
+                self.m.log_used = true;
+                format!("call double @llvm.log.f64(double {x})")
             }
             "f64_sqrt" => {
                 self.m.sqrt_used = true;
@@ -9500,6 +9508,29 @@ impl<'a> FnGen<'a> {
         if let Some(target) = crate::intwidth::of(n) {
             return self.ev_cast(arg(a, 0)?, target);
         }
+        if let Some(method) = n.strip_prefix("pruv_unicode_") {
+            let c = self.ev(&a[0], false)?.a;
+            self.m.unicode_ops.insert(method.into());
+            let sym = format!("{}{n}", self.m.sym_pre);
+            if method == "lower_at" {
+                let i = self.ev(&a[1], false)?.a;
+                return Ok(V::new(vkind("char"), self.op(format!("call i32 @{sym}(i32 {c}, i64 {i})"))?));
+            }
+            let value = self.op(format!("call i32 @{sym}(i32 {c})"))?;
+            if method == "lower_count" {
+                return Ok(V::new(Kind::I64, self.op(format!("zext i32 {value} to i64"))?));
+            }
+            return Ok(V::new(Kind::I1, self.op(format!("icmp ne i32 {value}, 0"))?));
+        }
+        if n == "pruv_int_min" {
+            let lhs = self.ev(&a[0], false)?;
+            let rhs = self.ev(&a[1], false)?;
+            let ty = lhs.k.name();
+            let cmp = if lhs.k.int_width().is_some_and(|w| !w.signed) { "ult" } else { "slt" };
+            let less = self.op(format!("icmp {cmp} {ty} {}, {}", lhs.a, rhs.a))?;
+            let result = self.op(format!("select i1 {less}, {ty} {}, {ty} {}", lhs.a, rhs.a))?;
+            return Ok(V::new(lhs.k, result));
+        }
         if n == "pruv_div_ceil" {
             let lhs = self.ev(&a[0], false)?;
             let rhs = self.ev(&a[1], false)?;
@@ -9573,16 +9604,22 @@ impl<'a> FnGen<'a> {
             let result = self.op(format!("phi i1 [{empty}, %{start}], [{same}, %{bytes}]"))?;
             return Ok(V::new(Kind::I1, result));
         }
-        if matches!(n, "pruv_matches_count" | "pruv_rfind_char") {
+        if matches!(n, "pruv_find" | "pruv_matches_count" | "pruv_rfind_char") {
             let text = self.ev(&a[0], false)?;
             let (data, len) = self.string_bytes(text)?;
-            let scalar = self.ev(&a[1], false)?;
-            let wide = self.op(format!("zext i32 {} to i64", scalar.a))?;
-            let pat = self.g6_out("[4 x i8]");
-            self.encode_char(&wide, &pat)?;
-            let width = self.utf8_char(&pat, true)?.a;
-            let op = n.trim_start_matches("pruv_");
-            let result = self.op(format!("call i64 @pruv_text_{op}(ptr {data}, i64 {len}, ptr {pat}, i64 {width})"))?;
+            let result = if n == "pruv_find" {
+                let pattern = self.ev(&a[1], false)?;
+                let (pat, width) = self.string_bytes(pattern)?;
+                self.op(format!("call i64 @pruv_text_find(ptr {data}, i64 {len}, ptr {pat}, i64 {width}, i64 0)"))?
+            } else {
+                let scalar = self.ev(&a[1], false)?;
+                let wide = self.op(format!("zext i32 {} to i64", scalar.a))?;
+                let pat = self.g6_out("[4 x i8]");
+                self.encode_char(&wide, &pat)?;
+                let width = self.utf8_char(&pat, true)?.a;
+                let op = n.trim_start_matches("pruv_");
+                self.op(format!("call i64 @pruv_text_{op}(ptr {data}, i64 {len}, ptr {pat}, i64 {width})"))?
+            };
             if n == "pruv_matches_count" { return Ok(V::new(Kind::Narrow(&crate::intwidth::USIZE), result)); }
             let ty = need_ty(&e.ty)?;
             let tag = self.op(format!("icmp sge i64 {result}, 0"))?;
@@ -10791,6 +10828,16 @@ impl<'a> FnGen<'a> {
 
     fn native_string(&mut self, e: &Call, owned: bool) -> R<V> {
         let n = e.name.as_str();
+        if n == "string_lowercase" {
+            self.m.g6_v2 = true;
+            self.m.vec_elems.insert(("u8".into(), false));
+            self.m.unicode_ops.insert("string".into());
+            let text = self.ev_text_view(arg(&e.args, 0)?)?;
+            let slot = self.g6_out(ARR);
+            self.ins(format!("call void @{}pruv_unicode_string(ptr {}, i64 {}, ptr {slot})", self.m.sym_pre, text.a, text.b))?;
+            let header = self.op(format!("load {ARR}, ptr {slot}"))?;
+            return self.fresh(V::agg(header, "string"), owned);
+        }
         if matches!(n, "string_replace" | "string_contains_text" | "string_contains_char" | "string_trim_char") {
             let text = self.ev_text_view(arg(&e.args, 0)?)?;
             let (p, nbytes) = (text.a, text.b);
@@ -18197,6 +18244,9 @@ fn gen_llvm_body(
     if m.pow_used {
         chunks.push("declare double @llvm.pow.f64(double, double)".into());
     }
+    if m.log_used {
+        chunks.push("declare double @llvm.log.f64(double)".into());
+    }
     if m.sqrt_used {
         chunks.push("declare double @llvm.sqrt.f64(double)".into());
     }
@@ -18373,6 +18423,13 @@ pub extern "C" fn pruv_panic_cost() -> ! {
     }
     let mut bindings = crate::bindings::gen_bindings_with(prog, shim.as_deref(), verified)?;
     bindings.push_str(&float_bindings);
+    if m.unicode_ops.iter().any(|op| crate::unicode::ranges(op).is_some()) {
+        bindings.push_str(&format!("\n{}\n", crate::unicode::NOTICE));
+    }
+    for method in &m.unicode_ops {
+        let sym = format!("{}pruv_unicode_{method}", m.sym_pre);
+        crate::unicode::emit_binding(&mut ir, &mut bindings, &sym, method);
+    }
     Ok((crate::llvm_inline::llvm_inline(ir), bindings))
 }
 

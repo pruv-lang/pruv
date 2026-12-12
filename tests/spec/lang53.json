@@ -1,0 +1,8 @@
+{
+  "gen_contains": [".char_indices()", ".find(", ".ln()", "::core::cmp::min(", "pruv_range_1"],
+  "run": {
+    "backends": ["rust", "llvm"],
+    "exit": 0,
+    "ll_contains": ["call double @llvm.log.f64(", "call i64 @pruv_text_find(", "ranges_failed"]
+  }
+}

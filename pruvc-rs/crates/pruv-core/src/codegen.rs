@@ -1200,7 +1200,7 @@ pub(crate) fn static_str_locals_with(f: &Function, fmap: &HashMap<String, &Funct
                 }
                 Expr::Call(c) => {
                     let n = c.name.as_str();
-                    let flags: Vec<bool> = if (matches!(n, "len" | "str_bytes") && c.args.len() == 1) || (matches!(n, "subview" | "substr" | "pruv_rfind_char" | "pruv_matches_count") && !c.args.is_empty()) {
+                    let flags: Vec<bool> = if n == "pruv_find" { vec![true; 2] } else if (matches!(n, "len" | "str_bytes") && c.args.len() == 1) || (matches!(n, "subview" | "substr" | "pruv_rfind_char" | "pruv_matches_count") && !c.args.is_empty()) {
                         (0..c.args.len()).map(|i| i == 0).collect()
                     } else if let Some(g) = self.fmap.get(n) {
                         (0..c.args.len())
@@ -1560,6 +1560,7 @@ fn f64_method(n: &str, a: &[String]) -> Option<String> {
 let pruv_rv = if pruv_rx - pruv_rr >= 0.5 {{ pruv_rr + 1.0 }} else {{ pruv_rr }}; \
 if pruv_rv == 0.0 {{ pruv_rv.copysign(pruv_rx) }} else {{ pruv_rv }} }}", at(0)),
         "f64_pow" => format!("({}).powf({})", at(0), at(1)),
+        "f64_ln" => format!("({}).ln()", at(0)),
         "f64_sqrt" => format!("({}).sqrt()", at(0)),
         "f64_min" => format!("({}).min({})", at(0), at(1)),
         "f64_max" => format!("({}).max({})", at(0), at(1)),
@@ -1822,7 +1823,7 @@ pub(crate) fn float_entry_range(e: &Expr, next: &[Expr]) -> Option<(Option<Expr>
     collect(e, &mut bounds, &mut finite)?;
     if finite.is_empty() { return None; }
     let mut count = 0;
-    if bounds.is_empty() {
+    if !finite.iter().any(|v| bounds.get(v) == Some(&3)) {
         // Never eagerly evaluate a tail of unrelated comparisons. Each clause
         // must contribute a new side of a range for a tested parameter.
         for r in next {
@@ -2078,6 +2079,7 @@ struct Gen<'a> {
     need_bits: HashSet<String>,
     /// P2 batch 2: shifts used in code under --no-verify (pruv_shl / pruv_ushr helpers)
     need_shift: HashSet<String>,
+    unicode_tables: std::collections::BTreeSet<String>,
     small_int_helpers: std::collections::BTreeSet<(&'static str, &'static str, &'static str)>,
     /// P16: the live `iter_mut` slots: (place key `root.f..`, binder, stored element type, binder type). Inside
     /// the body the rewritten `P[K]` reads `*x` and `P[K] = e` stores `*x = e`.
@@ -2353,6 +2355,7 @@ impl<'a> Gen<'a> {
             need_eq: HashSet::new(),
             need_bits: HashSet::new(),
             need_shift: HashSet::new(),
+            unicode_tables: Default::default(),
             small_int_helpers: Default::default(),
             mut_slots: Vec::new(),
             printed: false,
@@ -5246,15 +5249,27 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             self.vars.insert(head.var.clone(), "str".into());
             self.refs.insert(head.var.clone());
             (format!("for {} in ({text}).{iter} {{", head.var), &w.body[3..w.body.len()-1], None)
-        } else if matches!(head.kind, ForKind::Chars | ForKind::Utf16) {
+        } else if head.kind == ForKind::Lowercase {
+            let Stmt::Let(copy) = &x.then[0] else { unreachable!("copied scalar") };
+            let scalar = self.e(&copy.value)?;
+            self.vars.insert(head.var.clone(), "char".into());
+            (format!("for {} in ({scalar}).to_lowercase() {{", head.var), &w.body[1..w.body.len()-1], None)
+        } else if matches!(head.kind, ForKind::Chars | ForKind::CharIndices | ForKind::Utf16) {
             // R-6q-6: `for c in P.chars()` (R-6q-6c: `for u in P.encode_utf16()`); the hidden offset lets and step
             // only feed the proof
             let (place, _) = crate::check::for_element_read_at(&w.body, 0);
             let Stmt::Let(binder) = &w.body[0] else { unreachable!("lowered for element binder") };
             let p = self.e(place)?;
             self.vars.insert(binder.name.clone(), binder.ty.clone());
-            let method = if head.kind == ForKind::Utf16 { "encode_utf16" } else { "chars" };
-            (format!("for {} in {}.{}() {{", binder.name, p, method), &w.body[1..w.body.len() - 1], None)
+            if head.kind == ForKind::CharIndices {
+                let Stmt::Let(i) = &w.body[1] else { unreachable!("lowered byte offset") };
+                self.vars.insert(i.name.clone(), i.ty.clone());
+                (format!("for ({}, {}) in {}.char_indices() {{", i.name, binder.name, p),
+                 &w.body[2..w.body.len() - 1], Some(format!("let {} = {} as i64;", i.name, i.name)))
+            } else {
+                let method = if head.kind == ForKind::Utf16 { "encode_utf16" } else { "chars" };
+                (format!("for {} in {}.{}() {{", binder.name, p, method), &w.body[1..w.body.len() - 1], None)
+            }
         } else if head.slice {
             // P15: one iterated place per element let (`zip` has two); the header is the iterator chain hand Rust
             // writes, so the element reads carry no index or bound check
@@ -5304,7 +5319,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     format!("for ({}, {}) in {}.enumerate() {{", i.name, iters[0].0, iters[0].1)
                 }
                 ForKind::Zip => format!("for ({}, {}) in {}.zip({}) {{", iters[0].0, iters[1].0, iters[0].1, iters[1].1),
-                ForKind::Chars | ForKind::Utf16 | ForKind::Split => unreachable!("text loop handled above"),
+                ForKind::Chars | ForKind::CharIndices | ForKind::Utf16 | ForKind::Split | ForKind::Lowercase => unreachable!("text loop handled above"),
             };
             let cast = (!casts.is_empty()).then(|| casts.join(" "));
             (header, &w.body[head.kind.binder_lets()..w.body.len() - 1], cast)
@@ -5381,6 +5396,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             SubPat::Wild => "_".into(),
             SubPat::Bool(b) => b.to_string(),
             SubPat::Int(n) => n.clone(),
+            SubPat::Range(lo, hi) => format!("{lo}..={hi}"),
             SubPat::Str(bytes) => lit_str(bytes),
             SubPat::Bind(n) => {
                 if let Some(base) = ty.view_base() {
@@ -7320,10 +7336,13 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 ));
             }
         }
-        if matches!(x.name.as_str(), "string_replace" | "string_contains_char" | "string_contains_text" | "string_trim_char") {
+        if matches!(x.name.as_str(), "string_lowercase" | "string_replace" | "string_contains_char" | "string_contains_text" | "string_trim_char") {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let text = self.arr_ref(&x.args[0])?;
             let method = match x.name.as_str() {
+                "string_lowercase" => {
+                    return Ok(format!(r#"{{ let pruv_out = ({text}).to_lowercase(); if pruv_out.len() as u64 > (1u64 << 40) {{ panic!("pruv: invalid representation: string length exceeds 2^40") }} pruv_out }}"#));
+                }
                 "string_replace" => {
                     let is_char = expr_ty(&x.args[1]).as_deref() == Some("char");
                     let (pat, ty, width) = if is_char {
@@ -8612,6 +8631,17 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     }
                     return Ok(format!("{{ let pruv_v: {vty} = {value}; {check}{place}.push({elem}) }}"));
                 }
+                if let Some(method) = n.strip_prefix("pruv_unicode_") {
+                    let c = self.e(&a[0])?;
+                    if crate::unicode::ranges(method).is_some() {
+                        self.unicode_tables.insert(method.to_string());
+                        return Ok(format!("{n}({c})"));
+                    }
+                    return Ok(format!("({c}).{method}()"));
+                }
+                if n == "pruv_int_min" {
+                    return Ok(format!("::core::cmp::min({}, {})", self.e(&a[0])?, self.e(&a[1])?));
+                }
                 if n == "pruv_div_ceil" {
                     let ty = x.ty.as_deref().ok_or("missing div_ceil type")?;
                     let (lhs, rhs) = (self.e(&a[0])?, self.e(&a[1])?);
@@ -8630,7 +8660,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     }
                     return Ok(format!("({place}).iter().sum::<i64>()"));
                 }
-                if matches!(n, "pruv_starts_with" | "pruv_ends_with") {
+                if matches!(n, "pruv_find" | "pruv_starts_with" | "pruv_ends_with") {
                     let op = n.trim_start_matches("pruv_");
                     let text = self.borrowed_value(&a[0])?;
                     let pattern = self.borrowed_value(&a[1])?;
@@ -9484,6 +9514,11 @@ fn gen_rust_concrete_core(
         .map(|k| contract_op_helper(k))
         .collect();
     drop(g.out.splice(mark..mark, op_bit_texts));
+    if !g.unicode_tables.is_empty() { g.out.insert(mark, crate::unicode::NOTICE.to_string()); }
+    for method in &g.unicode_tables {
+        let ranges = crate::unicode::ranges(method).unwrap();
+        g.out.insert(mark, format!("#[inline] fn pruv_unicode_{method}(c: char) -> bool {{ matches!(c as u32, {ranges}) }}"));
+    }
     drop(g.out.splice(mark..mark, std::mem::take(&mut g.small_int_helpers).into_iter()
         .map(|(method, ty, message)| safe_small_int_helper(ty, method, message))));
     // P2 batch 4: the load_be contract helper, when a runtime contract used it

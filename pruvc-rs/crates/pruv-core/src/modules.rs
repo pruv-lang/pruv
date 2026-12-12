@@ -45,7 +45,7 @@ const BUILTIN_FNS: &[&str] = &[
     "arr_sort",          // P19
     "arr_binary_search", // P19
     "f64", "f64_is_nan", "f64_is_finite", "f64_is_infinite", "f64_abs", "f64_fract",
-    "f64_floor", "f64_ceil", "f64_round", "f64_pow", "f64_sqrt", "f64_min", "f64_max", "f64_clamp", "f64_from_bits", "f64_to_bits",
+    "f64_floor", "f64_ceil", "f64_round", "f64_pow", "f64_ln", "f64_sqrt", "f64_min", "f64_max", "f64_clamp", "f64_from_bits", "f64_to_bits",
 ];
 
 /// Display form of a module path: crate, crate::a, crate::a::b.

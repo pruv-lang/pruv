@@ -201,7 +201,7 @@ fn nested(s: &mut Stmt) -> Vec<(Vec<String>, &mut Vec<Stmt>)> {
             let mut binders: Vec<String> = w.for_head.iter().map(|h|h.var.clone()).collect();
             // GAPFIX-32: the `enumerate` index and the second `zip` binder are the parser's second prefix `let`;
             // they are `for` binders too (untyped for captures), like the element binder
-            if w.for_head.as_ref().is_some_and(|h| matches!(h.kind, ForKind::Enumerate | ForKind::Zip)) {
+            if w.for_head.as_ref().is_some_and(|h| matches!(h.kind, ForKind::CharIndices | ForKind::Enumerate | ForKind::Zip)) {
                 if let Some(Stmt::Let(a)) = w.body.get(1) { binders.push(a.name.clone()); }
             }
             vec![(binders, &mut w.body)]

@@ -4256,6 +4256,11 @@ impl<'a> FnVerifier<'a> {
                 let pow = z.func_decl("builtin!f64_pow", &[sort.clone(), sort.clone()], &sort);
                 Val::Fp(pow.apply(&[fp(0)?, fp(1)?]))
             }
+            "f64_ln" => {
+                let sort = z.fp_sort();
+                let ln = z.func_decl("builtin!f64_ln", std::slice::from_ref(&sort), &sort);
+                Val::Fp(ln.apply1(&fp(0)?))
+            }
             "f64_sqrt" => Val::Fp(fp(0)?.fp_sqrt(&rne)),
             "f64_abs" => Val::Fp(fp(0)?.fp_abs()),
             "f64_fract" => {
@@ -4523,6 +4528,26 @@ impl<'a> FnVerifier<'a> {
                 let lam = self.z.lambda(&[k], &body);
                 return Ok(Val::Arr(av.like(lam, m, "resize")));
             }
+            name if name.starts_with("pruv_unicode_") => {
+                let z = self.z.clone();
+                let c = arg(0)?.try_ast()?.clone();
+                if name == "pruv_unicode_lower_count" {
+                    let count = z.func_decl(name, &[z.int_sort()], &z.int_sort()).apply(&[c]);
+                    self.assume(st, g, z.and(&[count.ge_i(1), count.le_i(3)]));
+                    return Ok(Val::Int(count));
+                }
+                if name == "pruv_unicode_lower_at" {
+                    let i = arg(1)?.try_ast()?.clone();
+                    let ch = z.func_decl(name, &[z.int_sort(), z.int_sort()], &z.int_sort()).apply(&[c, i]);
+                    self.assume(st, g, in_int_range(&z, &ch, &intwidth::CHAR));
+                    return Ok(Val::Int(ch));
+                }
+                return Ok(Val::Bool(z.func_decl(name, &[z.int_sort()], &z.bool_sort()).apply(&[c])));
+            }
+            "pruv_int_min" => {
+                let (a, b) = (arg(0)?.try_ast()?, arg(1)?.try_ast()?);
+                return Ok(Val::Int(self.z.ite(&a.le(b), a, b)));
+            }
             "pruv_div_ceil" => {
                 let (a, b) = (arg(0)?.try_ast()?, arg(1)?.try_ast()?);
                 self.prove_core(st, g, &b.gt_i(0), pos(e), "div", "divisor > 0", None);
@@ -4542,6 +4567,26 @@ impl<'a> FnVerifier<'a> {
                 self.prove_core(st, g, &total.le(&z.int(i64::MAX)), pos(e), "overflow", "sum fits i64", None);
                 self.assume(st, g, total.ge_i(0));
                 return Ok(Val::Int(total));
+            }
+            "pruv_find" => {
+                let text = arg(0)?.try_arr()?;
+                let pat = arg(1)?.try_arr()?;
+                let z = &self.z;
+                let matches_at = |at: &Ast| {
+                    let k = z.fresh_int_const("find_byte");
+                    let same = text.a.select(&at.add(&k)).eq(&pat.a.select(&k));
+                    let part = z.and(&[k.ge_i(0), k.lt(&pat.n)]).implies(&same);
+                    z.and(&[at.ge_i(0), at.add(&pat.n).le(&text.n), z.forall(&[k], &part, &[])])
+                };
+                let first = z.fresh_int_const("first_match");
+                let k = z.fresh_int_const("candidate");
+                let found = first.ge_i(0);
+                self.assume(st, g, z.and(&[found.implies(&matches_at(&first)),
+                    found.implies(&self.str_boundary(text, &first)),
+                    z.forall(std::slice::from_ref(&k), &matches_at(&k).implies(&z.and(&[found.clone(), first.le(&k)])), &[])]));
+                let ty = self.t(x.ty.as_deref()).ok_or("missing find result type")?;
+                let opt = self.model.opt(Some(&ty))?;
+                return Ok(Val::Dt(z.ite(&found, &opt.some.apply1(&first), &opt.none), ty));
             }
             "pruv_starts_with" | "pruv_ends_with" => {
                 let text = arg(0)?.try_arr()?;
@@ -7182,6 +7227,16 @@ impl<'a> FnVerifier<'a> {
                 let body = aft.d.select(&j).implies(&aft.a.select(&j).eq(&bef.a.store(&k, &xv).select(&j)));
                 let c3 = z.forall(std::slice::from_ref(&j), &body, &[]);
                 Ok(Val::Bool(z.and(&[c1, c2, c3])))
+            }
+            "string_lowercase" => {
+                let text = argv(0)?.try_arr()?;
+                let result = self.try_fresh(n, &Ty::User("string".into()))?;
+                let bytes = result.try_arr()?;
+                // Both targets check the representation limit on the expanded output.
+                self.assume(st, g, z.and(&[bytes.n.ge_i(0), bytes.n.le_i(MAX_LEN),
+                    bytes.n.eq(&z.int(0)).eq(&text.n.eq(&z.int(0)))]));
+                self.assume_str_utf8(st, g, &Ty::Str, &result);
+                Ok(result)
             }
             "string_replace" => {
                 let text = argv(0)?.try_arr()?;

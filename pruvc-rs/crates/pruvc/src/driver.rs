@@ -160,6 +160,21 @@ fn generate(a: &Args, prog: &Program, g4: Option<&pruv_core::modules::G4>, plan:
 
 /// G6_SPEC 13.1: `--emit exe|obj` of a G6 program needs the Rust host build (the shim lives in the generated bindings).
 fn foreign_target_error(prog: &Program, g4: Option<&pruv_core::modules::G4>) -> Option<PruvError> {
+    for f in &prog.functions {
+        let mut location = None;
+        pruv_core::foreign_shim::walk_stmts(&f.body, &mut |node| {
+            if let pruv_core::foreign_shim::Node::Expr(pruv_core::ast::Expr::Call(call)) = node {
+                if call.name.starts_with("pruv_unicode_") || call.name == "string_lowercase" {
+                    location.get_or_insert((call.line, call.col));
+                }
+            }
+        });
+        if let Some((line, col)) = location {
+            return Some(PruvError::new("codegen", line, col, "foreign_target",
+                "Unicode methods on LLVM require the generated Rust bindings",
+                "use --backend llvm --rust-bindings PATH and compile the bindings with rustc"));
+        }
+    }
     if let Some(e) = pruv_core::bindings::owned_collection_abi_error(prog, g4) {
         return Some(e);
     }

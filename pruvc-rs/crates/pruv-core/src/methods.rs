@@ -276,7 +276,7 @@ impl Resolver<'_> {
                 sc.insert(n.clone(), ty.clone());
                 self.bind_sub(q, ty, sc);
             }
-            SubPat::Wild | SubPat::Int(_) | SubPat::Bool(_) | SubPat::Str(_) => {}
+            SubPat::Wild | SubPat::Range(..) | SubPat::Int(_) | SubPat::Bool(_) | SubPat::Str(_) => {}
         }
     }
 
@@ -304,9 +304,10 @@ impl Resolver<'_> {
     fn value_type(&self, e: &Expr, scopes: &Scopes) -> Option<String> {
         match e {
             Expr::Var(v) => Self::lookup(scopes, &v.name).flatten(),
+            Expr::IntLit(l) if l.kind == LitKind::Char => Some("char".into()),
             Expr::StrLit(l) if !l.empty => Some("str".into()),
             Expr::Call(c) if c.name == "string_trim_char" => Some("str".into()),
-            Expr::Call(c) if c.name == "string_replace" => Some("string".into()),
+            Expr::Call(c) if matches!(c.name.as_str(), "string_replace" | "string_lowercase") => Some("string".into()),
             Expr::FieldAccess(fa) => {
                 let base = GType::from_key(&self.value_type(&fa.base, scopes)?);
                 let f = self.fields.get(&base.name).and_then(|fs| fs.get(&fa.field))?;
@@ -449,6 +450,16 @@ impl Resolver<'_> {
                         return Ok(());
                     }
                     let owner = GType::from_key(&ty);
+                    if owner.name == "char" && matches!(m.as_str(),
+                        "is_alphabetic" | "is_numeric" | "is_alphanumeric" | "is_whitespace" |
+                        "is_lowercase" | "is_uppercase" | "is_letter" | "is_hangul" | "is_han" |
+                        "is_hiragana" | "is_katakana") {
+                        if c.targs.is_some() {
+                            return Err(terr(c.line, c.col, "type_arity", format!(".{m} takes no type arguments"), ""));
+                        }
+                        c.name = format!("pruv_unicode_{m}");
+                        return Ok(());
+                    }
                     if m == "round" && owner == GType::f64() && c.targs.is_none() {
                         c.name = "pruv_round_away".into();
                         return Ok(());
@@ -460,6 +471,8 @@ impl Resolver<'_> {
                     if matches!(owner.name.as_str(), "str" | "String" | "string") || owner.view_base() == Some(&GType::str()) {
                         let op = match m.as_str() {
                             "replace" => Some("string_replace"),
+                            "to_lowercase" => Some("string_lowercase"),
+                            "find" => Some("pruv_find"),
                             "rfind" => Some("pruv_rfind_char"),
                             "contains" => Some("string_contains_text"),
                             "starts_with" => Some("pruv_starts_with"),

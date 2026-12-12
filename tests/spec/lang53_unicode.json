@@ -1,0 +1,8 @@
+{
+  "gen_contains": [".is_alphabetic()", ".is_numeric()", ".is_alphanumeric()", ".is_whitespace()", ".is_lowercase()", ".is_uppercase()", "for d in (c).to_lowercase()", "pruv_unicode_is_hangul"],
+  "run": {
+    "backends": ["rust", "llvm"],
+    "exit": 0,
+    "ll_contains": ["call i32 @pruv_unicode_is_letter(", "call i32 @pruv_unicode_lower_at(", "call void @pruv_unicode_string("]
+  }
+}

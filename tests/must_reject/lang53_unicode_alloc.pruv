@@ -1,0 +1,1 @@
+fn bad(s: str) -> String { return s.to_lowercase(); }

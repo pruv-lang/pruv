@@ -230,7 +230,7 @@ fn arm_names(a: &MatchArm) -> std::collections::BTreeSet<String> {
             SubPat::Bind(n) => { out.insert(n.clone()); }
             SubPat::At(n, q) => { out.insert(n.clone()); sub(q, out); }
             SubPat::Variant(_, _, subs) => subs.iter().for_each(|q| sub(q, out)),
-            SubPat::Wild | SubPat::Int(_) | SubPat::Bool(_) | SubPat::Str(_) => {}
+            SubPat::Wild | SubPat::Range(..) | SubPat::Int(_) | SubPat::Bool(_) | SubPat::Str(_) => {}
         }
     }
     fn tup(p: &TuplePat, out: &mut std::collections::BTreeSet<String>) {
@@ -1599,7 +1599,20 @@ impl Parser<'_> {
         {
             // P9a-6 (row VP): a literal arm `0 =>`, `-1 =>`, `true =>` over an integer or `bool` scrutinee; the ctor
             // holds the encoded literal (`#0`) and the checker lowers the match to one `if` chain
-            let lit = self.sub_pattern()?.expect("a literal sub-pattern");
+            let mut lit = self.sub_pattern()?.expect("a literal sub-pattern");
+            if let SubPat::Int(lo) = &lit {
+                if self.at("..", 0) {
+                    self.bump();
+                    self.expect("=")?;
+                    let end = self.peek(0).clone();
+                    if end.kind != Kind::Int && !(self.at("-", 0) && self.peek(1).kind == Kind::Int) {
+                        return Err(PruvError::new("parse", end.line, end.col, "syntax",
+                            "expected an integer literal after `..=`", ""));
+                    }
+                    let Some(SubPat::Int(hi)) = self.sub_pattern()? else { unreachable!() };
+                    lit = SubPat::Range(lo.clone(), hi);
+                }
+            }
             return Ok(arm(&lt, None, lit.encode(), (Vec::new(), Vec::new())));
         }
         let ct = self.next();
@@ -4268,7 +4281,7 @@ impl Parser<'_> {
                 return Some(k);
             }
             if self.at(".", b + k) && (self.at_ident("iter", b + k + 1) || self.at_ident("iter_mut", b + k + 1)
-                    || self.at_ident("chars", b + k + 1) || self.at_ident("encode_utf16", b + k + 1))
+                    || self.at_ident("chars", b + k + 1) || self.at_ident("char_indices", b + k + 1) || self.at_ident("to_lowercase", b + k + 1) || self.at_ident("encode_utf16", b + k + 1))
                 && self.at("(", b + k + 2) && self.at(")", b + k + 3) {
                 return Some(k);
             }
@@ -4331,8 +4344,8 @@ impl Parser<'_> {
             return self.for_split(l, c, binders, p, method == "lines");
         }
         let mutable = method == "iter_mut";
-        if method == "chars" {
-            return self.for_chars(l, c, binders, p);
+        if matches!(method.as_str(), "chars" | "char_indices" | "to_lowercase") {
+            return self.for_chars(l, c, binders, p, &method);
         }
         if method == "encode_utf16" {
             return self.for_utf16(l, c, binders, p);
@@ -4348,7 +4361,7 @@ impl Parser<'_> {
             (0..3).for_each(|_| self.bump());
             let (tl, tc) = (self.peek(0).line, self.peek(0).col);
             let (qp, qmethod) = self.iter_place()?;
-            if qmethod == "chars" || qmethod == "encode_utf16" {
+            if matches!(qmethod.as_str(), "chars" | "char_indices" | "to_lowercase" | "encode_utf16") {
                 return Err(PruvError::new("parse", tl, tc, "for_iterable",
                     "`zip` takes a slice or Vec place iterator `Q.iter()`",
                     "iterate `s.chars()` in its own loop"));
@@ -4504,14 +4517,24 @@ impl Parser<'_> {
     /// `pruv_str_char` / `pruv_str_char_width` are hidden builtins (a user name cannot start with `pruv_`): the
     /// scalar value and the UTF-8 width (1..=4, `K + w <= E`) of the character at byte offset `K`. Rust emits
     /// `for c in P.chars()`.
-    fn for_chars(&mut self, l: i64, c: i64, binders: Vec<Tok>, p: Expr) -> R<Stmt> {
+    fn for_chars(&mut self, l: i64, c: i64, binders: Vec<Tok>, p: Expr, method: &str) -> R<Stmt> {
+        let indexed = method == "char_indices";
+        let lower = method == "to_lowercase";
+        if lower && (binders.len() != 1 || self.at(".", 0)) {
+            return Err(PruvError::new("parse", l, c, "for_iterable",
+                "write `for d in c.to_lowercase()` without adapters", ""));
+        }
+        if indexed && (binders.len() != 2 || self.at(".", 0)) {
+            return Err(PruvError::new("parse", l, c, "for_iterable",
+                "write `for (i, c) in s.char_indices()` without adapters", ""));
+        }
         if self.at(".", 0) {
             let t = self.peek(0);
             return Err(PruvError::new("parse", t.line, t.col, "for_iterable",
                 "a for loop over `s.chars()` takes no adapter",
                 "count with a local, or iterate `s.chars()` and track the index yourself"));
         }
-        if binders.len() != 1 {
+        if !indexed && binders.len() != 1 {
             return Err(PruvError::new("parse", l, c, "for_iterable",
                 "`s.chars()` binds one character: write `for c in s.chars()`", ""));
         }
@@ -4543,30 +4566,40 @@ impl Parser<'_> {
         });
         let counter = format!("__pruv_for_i_{l}_{c}");
         let end = format!("__pruv_for_end_{l}_{c}");
-        let x = &binders[0];
-        let lets = vec![
-            let_(&end, false, "i64", call("len", vec![p.clone()]), l, c),
-            let_(&counter, true, "i64", lit("0"), l, c),
-        ];
-        body.insert(0, let_(&x.val, false, "char", call("pruv_str_char", vec![p.clone(), var_(&counter)]), x.line, x.col));
+        let x = &binders[usize::from(indexed)];
+        let mut lets = Vec::new();
+        let p = if lower {
+            let copy = format!("__pruv_for_char_{l}_{c}");
+            lets.push(let_(&copy, false, "char", p, l, c));
+            var_(&copy)
+        } else { p };
+        let count = if lower { "pruv_unicode_lower_count" } else { "len" };
+        let read = if lower { "pruv_unicode_lower_at" } else { "pruv_str_char" };
+        let step = if lower { lit("1") } else { call("pruv_str_char_width", vec![p.clone(), var_(&counter)]) };
+        lets.push(let_(&end, false, "i64", call(count, vec![p.clone()]), l, c));
+        lets.push(let_(&counter, true, "i64", lit("0"), l, c));
+        if indexed {
+            let i = &binders[0];
+            body.insert(0, let_(&i.val, false, "i64", var_(&counter), i.line, i.col));
+        }
+        body.insert(0, let_(&x.val, false, "char", call(read, vec![p.clone(), var_(&counter)]), x.line, x.col));
         body.push(Stmt::Assign(Assign {
             line: l, col: c, name: counter.clone(),
-            value: bin("+", var_(&counter), call("pruv_str_char_width", vec![p.clone(), var_(&counter)])), deref: false,
+            value: bin("+", var_(&counter), step), deref: false,
         }));
         let k = || var_(&counter);
         let mut invariants = vec![
             bin("&&", bin("<=", lit("0"), k()), bin("<=", k(), var_(&end))),
-            bin("==", call("len", vec![p.clone()]), var_(&end)),
         ];
-        // `index(c)` in an invariant is the byte offset of the next character (the bytes already visited)
+        if !lower { invariants.push(bin("==", call("len", vec![p]), var_(&end))); }
+        // index(c) is a byte offset for text and an ordinal for a scalar expansion.
         for mut e in invariants_user {
             for_index_rewrite(&mut e, &x.val, &counter);
             invariants.push(e);
         }
-        let mut lets = lets;
         lets.push(Stmt::While(While {
             line: l, col: c, cond: bin("<", k(), var_(&end)), invariants, decreases: bin("-", var_(&end), k()), body,
-            for_head: Some(ForHead { var: x.val.clone(), counter, slice: true, rev: false, kind: ForKind::Chars, mutable: false }),
+            for_head: Some(ForHead { var: x.val.clone(), counter, slice: true, rev: false, kind: if lower { ForKind::Lowercase } else if indexed { ForKind::CharIndices } else { ForKind::Chars }, mutable: false }),
             label: None, bare: false,
         }));
         Ok(Stmt::If(If { line: l, col: c, cond: Expr::BoolLit(BoolLit { line: l, col: c, value: true, ty: None }),

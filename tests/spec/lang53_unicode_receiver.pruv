@@ -1,0 +1,2 @@
+// spec: R-6q-6d reject
+fn bad(s: str) -> bool { return s.is_alphabetic(); }

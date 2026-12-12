@@ -216,6 +216,7 @@ pub enum SubPat {
     Bind(String),
     Wild,
     Int(String),
+    Range(String, String),
     Str(Vec<u8>),
     Bool(bool),
     Variant(Option<String>, String, Vec<SubPat>),
@@ -240,7 +241,10 @@ impl SubPat {
                 // Hex keeps arbitrary UTF-8 and punctuation out of ValueMatch's delimiters.
                 _ if l.starts_with('s') => SubPat::Str(l.as_bytes()[1..].chunks_exact(2)
                     .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap()).collect()),
-                _ => SubPat::Int(l.to_string()),
+                _ => match l.split_once("..=") {
+                    Some((lo, hi)) => SubPat::Range(lo.into(), hi.into()),
+                    None => SubPat::Int(l.to_string()),
+                },
             };
         }
         if let Some(inner) = slot.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
@@ -262,6 +266,7 @@ impl SubPat {
             SubPat::Bind(n) => n.clone(),
             SubPat::Wild => "_".into(),
             SubPat::Int(v) => format!("#{v}"),
+            SubPat::Range(lo, hi) => format!("#{lo}..={hi}"),
             SubPat::Str(bytes) => {
                 use std::fmt::Write;
                 let mut out = String::from("#s");
@@ -736,6 +741,10 @@ pub enum ForKind {
     /// R-6q-6: `P.chars()` over a `str` / `String`; the counter is a byte offset and the element let is
     /// `c: char = pruv_str_char(P, K)`.
     Chars,
+    /// As Chars, binding the current byte offset after the scalar let.
+    CharIndices,
+    /// Lowercase expansion of a copied scalar. No collection to hold.
+    Lowercase,
     /// R-6q-6c (SD-LANG-30): `P.encode_utf16()` over a `str` / `String`; the counter is a byte offset, two more
     /// hidden lets hold one pending low surrogate, and the element let is `u: u16 = pruv_str_utf16(P, K, H, L)`.
     Utf16,
@@ -743,11 +752,11 @@ pub enum ForKind {
 impl ForKind {
     /// the number of leading body lets the header binds (element reads and the enumerate index)
     pub fn binder_lets(self) -> usize {
-        match self { ForKind::Plain | ForKind::Shared | ForKind::Rev | ForKind::Chars | ForKind::Utf16 => 1, ForKind::Enumerate | ForKind::Zip | ForKind::Split => 2 }
+        match self { ForKind::Plain | ForKind::Shared | ForKind::Rev | ForKind::Chars | ForKind::Lowercase | ForKind::Utf16 => 1, ForKind::CharIndices | ForKind::Enumerate | ForKind::Zip | ForKind::Split => 2 }
     }
     /// the number of leading body lets that read an element (typed by the checker)
     pub fn element_lets(self) -> usize {
-        if self == ForKind::Zip { 2 } else { 1 }
+        match self { ForKind::Zip => 2, ForKind::Lowercase => 0, _ => 1 }
     }
 }
 #[derive(Debug, Clone, PartialEq)]
