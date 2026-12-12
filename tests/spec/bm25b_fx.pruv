@@ -17,3 +17,4 @@ pub fn has_text(q: str, n: usize) -> bool ! alloc requires n <= 128 {
 }
 struct Wide { keys: HashMap<[u16], i64> }
 struct Scores { data: HashMap<i64, f64, Fx> }
+struct Fx<T> { x: T }

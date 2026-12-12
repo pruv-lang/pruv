@@ -1664,10 +1664,15 @@ impl Analysis<'_> {
                     out.insert(0, n);
                     out
                 }
-                Stmt::ForMap(ForMap { body, .. }) => {
+                Stmt::ForMap(ForMap { body, place, key, val, .. }) => {
+                    let before = self.visible.borrow().len();
+                    if matches!(place, Expr::Move(_)) {
+                        self.visible.borrow_mut().extend([key.clone(), val.clone()]);
+                    }
                     for p in self.build(f, body, vec![n], locals, scope, graph) {
                         graph.points[p].succ.push(n);
                     }
+                    self.visible.borrow_mut().truncate(before);
                     vec![n]
                 }
                 Stmt::Break(j) | Stmt::Continue(j) => {

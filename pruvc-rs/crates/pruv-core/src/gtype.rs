@@ -849,7 +849,7 @@ pub fn check_arity(ty: &GType, decls: Decls) -> Result<(), TypeArityError> {
             }
         }
     }
-    for a in &ty.args {
+    for a in &ty.args[..ty.args.len() - usize::from(ty.is_fx_map())] {
         check_arity(a, decls)?;
     }
     Ok(())
@@ -928,7 +928,7 @@ pub fn dependencies(ty: &GType) -> Vec<String> {
         if is_nominal(t) && !out.contains(&t.name) {
             out.push(t.name.clone());
         }
-        for a in &t.args {
+        for a in &t.args[..t.args.len() - usize::from(t.is_fx_map())] {
             walk(a, out);
         }
     }

@@ -1759,7 +1759,7 @@ impl<'a> Ownership<'a> {
             // LG8: a record or enum root consumed by a field or binder move is checked too
             if v.ty.as_deref().is_some_and(|t| key_is_array(t) || t == "str")
                 || (st.contains(&v.name)
-                    && v.ty.as_ref().is_some_and(|t| self.enums.contains(t) || t.starts_with("hashmap<") || GType::from_key(t).owns_string()))
+                    && v.ty.as_ref().is_some_and(|t| self.enums.contains(t) || t == "string" || t.starts_with("hashmap<") || GType::from_key(t).owns_string()))
             {
                 self.use_(&v.name, v.line, v.col, st)?;
             }
