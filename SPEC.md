@@ -1212,8 +1212,9 @@ fn tree_count(t: Tree) -> i64
   `[bool]` (`str` fields are `type/immutable_string`). The obligations and codes are those of `x[i] = v`
   (`verify/index_oob`, `verify/elem_range` for `[u8]`); the length and the other fields are unchanged. With a
   proved index both backends write without a runtime check; `--no-verify` keeps the bounds and byte guards.
-- R-6e-1 **Owned collection fields.** Non-generic structs and enum payloads may have `Vec<i64>`, `Vec<bool>`
-  and `String` fields. Other collection fields are `type/foreign_owned_type` except as provided in
+- R-6e-1 **Owned collection fields.** Non-generic structs and enum payloads may have scalar vector fields
+  (including `Vec<i64>`, `Vec<bool>` and `Vec<u32>`) and `String` fields. A non-recursive enum
+  may also hold a vector of R-6e-3 owned aggregates in a variant. Other collection fields are `type/foreign_owned_type` except as provided in
   R-6e-3, R-6e-5 and R-6e-6. An enum with the field types allowed by R-6p-16 may also hold
   `Vec<S>` outside host entries, including in private enums with private record elements ([runtime example](tests/spec/r6p_16_local_vec.pruv)). Generic structs and enums cannot have collection fields.
   These aggregates are extended types and follow the buffer-field rules for copying and type positions.
@@ -1239,8 +1240,11 @@ fn tree_count(t: Tree) -> i64
   The callee takes the old field value and the assignment stores its result.
   Rust passes it with `::std::mem::take(&mut p.f)` without cloning. An active
   match borrow of `p` still makes the assignment `type/recursive_borrow`.
-- R-6e-3 **Collections of owned aggregates.** An owned aggregate is a non-generic, non-recursive struct whose
-  fields are scalars, plain value types, R-6e-1 owned fields or `[u8]`, `[u16]` or `[i64]` buffer fields. A buffer
+- R-6e-3 **Collections of owned aggregates.** For internal vectors and map values an owned aggregate is a
+  non-generic, non-recursive struct or enum whose fields are scalars, plain value types, R-6e-1 owned fields or
+  `[u8]`, `[u16]` or `[i64]` buffer fields. Enum payloads must own their storage. R-6e-20 separately covers
+  recursive vector edges. The enum extension applies to vector elements and map values. Entry signatures,
+  deque elements and the iteration rules of R-6e-13 and R-6e-13a keep their existing type restrictions. A buffer
   field keeps the §6e buffer rules (a fresh buffer or `copy(view)` to build it, reads by index and `len`, no
   element store) and is `Vec<u8>`, `Vec<u16>` or `Vec<i64>` in Rust, so session bytes stay bytes and are not
   widened to `Vec<i64>`. The owner may be a child or package module (4.4w-VD, L-gaps 13: a JSON document of
@@ -1251,6 +1255,17 @@ fn tree_count(t: Tree) -> i64
   R-6p-21 (GAPFIX-3) admits an owned aggregate that holds a `Vec` of another owned aggregate (`Vec<Shelf>` where `Shelf`
   has `Vec<Record>` and `Record` has `Vec<i64>`) as a vector element and entry parameter on both backends; it no longer is `type/foreign_owned_type`
   ([accept](tests/spec/r6e_3_nested_payload.pruv), [`[bool]` field reject](tests/spec/r6e_3_reject_bool_buffer_field.pruv)).
+  For an owned enum `E`, `match vec_get::<E>(v, i)` borrows the element and its payloads until the arm ends.
+  Rust matches a reference to the vector slot. A statement match on the `Some(slot)` binder of `vec_at_mut` or
+  `map_get_mut` can replace the whole element with `*slot = E::Many(move items);` in an arm binding only
+  integer or boolean copies, or after the inner match. A variant with a single scalar vector field lends it
+  as an `inout` vector for that arm. Element stores and `items = vec_push::<u32>(move items, x);` update the
+  vector in place. The slot stays inaccessible while its vector is lent (`type/recursive_borrow`).
+  The verifier writes the vector back into its variant before writing the slot back, including on return.
+  Tests: [postings](tests/spec/bm25c.pruv), [map](tests/spec/bm25c_map.pruv), [write-back](tests/spec/bm25c_proof.pruv),
+  [stale length](tests/spec/bm25c_stale.pruv), [generic](tests/spec/bm25c_generic.pruv),
+  [recursive](tests/spec/bm25c_recursive.pruv), [view](tests/spec/bm25c_view.pruv),
+  [alias](tests/spec/bm25c_alias.pruv), [slot in use](tests/spec/bm25c_reborrow.pruv).
   A `vec_get::<S>(v, i).f` read of a collection or buffer field borrows it (Rust `&v[i].f`), and
   `vec_get::<S>(v, i)` or a field path of it is also a read-only call argument (borrowed in place, Rust `&v[i]` or
   `&(*v.get_unchecked(i)).f`; the R-6e-20 argument rule). In an unverified build, a range check that fails in a
@@ -1273,13 +1288,13 @@ fn tree_count(t: Tree) -> i64
   `Vec<S>` and `HashMap<i64, S>` with an owned
   aggregate `S` are allowed wherever a collection type is allowed, including catalog type arguments. A state
   struct is a non-generic struct that may also have fields of these two types. Nesting stops there: an owned
-  aggregate may not hold such fields and a state struct is not a payload (`type/foreign_owned_type`).
+  aggregate may hold such fields only as specified above and a state struct is not a payload (`type/foreign_owned_type`).
   A zero-sized struct (no fields, or only zero-sized struct fields) is not a `Vec` element or `HashMap`
   value either (`type/foreign_owned_type`), because the verifier bounds collection lengths by memory.
   `vec_push::<S>` and `map_insert::<i64, S>` move the element in without cloning. The element must be a
   constructor, a call result or `move y`; anything else is `type/foreign_move`. When `S` has owned fields,
   `vec_get::<S>(v, i)` is allowed only as the receiver of a field access (`vec_get::<S>(v, i).f`, Rust
-  `v[i as usize].f`, or `get_unchecked` under R-6d-2) or as a read-only call argument (above), and `map_get::<i64, S>(m, k)` only as a direct `match`
+  `v[i as usize].f`, or `get_unchecked` under R-6d-2), as a read-only call argument or as an enum match scrutinee (above), and `map_get::<i64, S>(m, k)` only as a direct `match`
   scrutinee whose `Some(r)` binds a borrowed view (Rust `match m.get(&k)`). Other uses of those reads are
   `type/foreign_owned_type`. A plain `S` keeps the copying reads.
 - R-6e-4 **In-place map element update.** `map_get_mut::<K, V>(inout P, k)` is allowed only as the direct
@@ -1449,7 +1464,7 @@ fn tree_count(t: Tree) -> i64
   the presence bit and subtracts one from the length only when the key was present.
   `vec_at_mut::<S>(inout P, i)` on `Vec<S>` for an owned aggregate uses the direct match and
   arm rules of R-6e-4. Non-entry functions may take `inout` map and vector parameters whose value or
-  element type is an owned aggregate struct; R-6e-10 extends this to every supported vector element type.
+  element type is an owned aggregate struct or enum; R-6e-10 extends this to every supported vector element type.
   Other collection types stay `type/inout_type`. Rust emits `match P.get_mut(<usize as ::std::convert::TryFrom<i64>>::try_from(i).unwrap_or(usize::MAX))`, so no target truncates `i` (the qualified `TryFrom` path compiles in every Rust edition). The verifier selects `Some` when
   `0 <= i < len(P)` and writes the final binder back to that index with unchanged length.
   `map_remove` and the new map types require the Rust backend; `vec_at_mut` and `Vec<S>` run on LLVM for the
@@ -1682,8 +1697,9 @@ fn tree_count(t: Tree) -> i64
   `sdlang_5_move_borrowed`, `sdlang_5_no_move`.
 - R-6e-13 **Read-only text-keyed map iteration.** The statement
   `for (k, v) in P invariant <bool>* { body }` iterates over a binding or field path `P` of type
-  `HashMap<String, V>`, with `V` equal to `i64`, `bool` or an owned aggregate (including R-6e-6
-  records). Here `for` is contextual at the start of a statement and must be followed by `(`.
+  `HashMap<String, V>`, with `V` equal to `i64`, `bool` or an owned aggregate struct (including R-6e-6
+  records). Maps with owned enum values support lookup and mutation under R-6e-3, but both read-only and
+  consuming iteration reject them with `type/foreign_owned_type`. Here `for` is contextual at the start of a statement and must be followed by `(`.
   A non-place expression is `type/foreign_contract` and an unsupported place type is
   `type/foreign_owned_type`; an array, view or `Vec` place is `type/for_enumerate` (R-6q-3). The loop may have zero or more invariants and has no `decreases` clause.
   Invariants are checked in the enclosing scope. In the body, fresh names `k` and `v` bind a borrowed
@@ -2658,11 +2674,13 @@ fn tree_count(t: Tree) -> i64
   Tests: [accept LLVM tree](tests/spec/r6e_21_llvm_tree.pruv),
   [reject host entry](tests/spec/r6e_21_host_entry.pruv); measurements and the test table in
   L3_LB3 (`pruv-internal/notes/docs/L3_LB3.md`).
-- R-6e-22 **Vectors of plain structs on LLVM (L-gaps VL).** The native vector of R-6e-21 also holds a declared
+- R-6e-22 **Vectors of declared aggregates on LLVM (L-gaps VL).** The native vector of R-6e-21 also holds a declared
   non-recursive struct or enum `S`, wherever `Vec<S>` occurs: a struct field, a parameter (including `inout`), a
   result, a `let`, or a `vec_new` / `vec_push` / `vec_get` / `vec_at_mut` call, for every element type the checker
   admits as a vector element (a plain value, or an owned aggregate with `[u8]`, `[u16]` or `[i64]` buffers or `Vec<i64>` / `Vec<bool>`
-  handles); each element is dropped with its owned fields when the vector
+  handles, including the [owned enum payloads](tests/spec/bm25c_payload.pruv) of R-6e-3). Replacing a slot drops
+  the old variant’s owned fields. Growing a borrowed vector updates its header in the active variant.
+  Each element is dropped with its owned fields when the vector
   is dropped or replaced, and a field assignment through `vec_at_mut` drops the old field value. Output and the
   allocation balance match the Rust backend. An internal vector element can own a native String field. A root host entry with a nominal vector element accepts R-6p-14 and R-6p-21 records and the value enums specified in R-6p-21; `Vec<Vec<i64>>` is internal only (R-6e-22b) and stays `type/entry_signature` at a host entry except as a bare result (R-6f-12a) or bare read parameter (R-6f-12b, [accept](tests/spec/r6f_12a_nested_vec_result.pruv)) ([accept owned vector of aggregates](tests/spec/r6p_9_owned_vec.pruv)). Tests: [accept field, inout and vec_at_mut](tests/spec/r6e_22_vl_struct.pruv),
   [accept handle field, plain enum and copy struct](tests/spec/r6e_22_vl_plain.pruv),

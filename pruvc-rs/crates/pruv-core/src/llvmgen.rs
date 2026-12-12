@@ -7605,7 +7605,7 @@ impl<'a> FnGen<'a> {
                     && crate::emit_common::exact_bool_map(self.f, self.tt, |n| self.funcs.contains_key(n)).is_some();
                 let inout_push = match (&x.value, sl.ty.as_deref().and_then(native_vec_elem)) {
                     (Expr::Call(call), Some(elem)) if call.name == "vec_push" && !self.funcs.contains_key(&call.name)
-                        && (exact || self.f.params.iter().any(|p| p.name == x.name && p.mode_pos.is_some()))
+                        && (exact || !self.owned_slot(&sl) && matches!(binding, Bind::Slot(_)))
                         && matches!(call.args.first(), Some(Expr::Move(m)) if m.name == x.name && m.fields.is_empty()) =>
                             Some((call, elem)),
                     _ => None,
@@ -8163,6 +8163,14 @@ impl<'a> FnGen<'a> {
             let mut bind: Vec<(String, Bind)> = Vec::new();
             let fds = t_fields(tt, &ty, Some(&a.ctor))?;
             for (i, (name, fd)) in a.binders.iter().zip(fds.iter()).enumerate() {
+                if crate::check::mutable_variant_vector(st, a, &fd.ty) {
+                    // Reallocation must update the header inside the active variant, not a spilled copy.
+                    let Expr::Var(root) = &st.scrutinee else { return Err(IDX_ERR.into()) };
+                    let base = self.lookup(&root.name)?.val().a.clone();
+                    let p = g9_field_gep(self, &ty, &base, Some(&a.ctor), i)?;
+                    bind.push((name.clone(), Bind::Slot(V::agg(p, &fd.ty))));
+                    continue;
+                }
                 let mut v = self.getf(sv, &ty, i, fd, Some(&a.ctor), false)?;
                 if let Some(o) = &own {
                     if (self.is_ext(&fd.ty) || is_arr_name(&fd.ty) || is_collection(&fd.ty)) && !self.fb(&ty, Some(&a.ctor), &fd.name) {

@@ -28,6 +28,7 @@ pub(crate) fn match_moves_binder(x: &Match) -> bool {
 /// match_moves_binder, where a bare `Some(b)` of a binder `b` whose type `owns` (a record holding buffers) also moves
 /// it (SD-LANG-17, b18: Rust moves the binder out of a by-value match, as for `Some(move b)`)
 pub(crate) fn match_moves_binder_with(x: &Match, owns: &dyn Fn(&str) -> bool) -> bool {
+    if x.borrow { return false; }
     x.arms.iter().any(|a| {
         let mut found = false;
         if a.enum_name.is_some() && !a.binders.is_empty() {
@@ -5891,7 +5892,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         let sty = key_name(expr_ty(&x.scrutinee).as_deref().unwrap_or("")).to_string();
         // Consuming match: a match on an owned local that no arm and no later statement names again (dead_after) is
         // that local's last use, so it is matched by value and payloads bind as owned values a return or copy moves.
-        let mut consume = match &x.scrutinee {
+        let mut consume = !x.borrow && match &x.scrutinee {
             // G-DB16-1: an arm that moves an array binder consumes the scrutinee, also under cost metering
             Expr::Var(v) => match_moves_binder_with(x, &|t| self.is_ext(Some(t))) || (!self.cost && !self.view_wrappers && !self.value_view && self.dead_after(&v.name)),
             _ => false,
@@ -5927,7 +5928,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             let root = match root {
                 Expr::Var(v) => Some(v.name.as_str()),
                 Expr::Call(call) if call.name == "vec_get" && !self.fmap.contains_key(&call.name)
-                    && call.ty.as_deref().is_some_and(|ty| self.is_recursive(ty)) => {
+                    && call.ty.as_deref().is_some_and(|ty| self.is_recursive(ty) || self.is_ext(Some(ty))) => {
                     crate::check::place_root(&call.args[0])
                 }
                 _ => None,
@@ -5938,7 +5939,10 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             let fields: Vec<FieldDecl> = k_variant(&self.table, &sty, &a.ctor)?.fields.clone();
             for (b, fd) in a.binders.iter().zip(fields.iter()) {
                 let ft = fd.ty.as_str();
-                if self.is_ext(Some(ft)) && consume {
+                if crate::check::mutable_variant_vector(x, a, ft) {
+                    self.refs.insert(b.clone());
+                    self.inouts.insert(b.clone());
+                } else if self.is_ext(Some(ft)) && consume {
                     let boxed = self.boxed.contains(&format!("{}::{}.{}", sty, a.ctor, fd.name));
                     // P8a: a tuple key spells as a native Rust tuple, a user type as its name (rty covers both)
                     self.emit(ind + 2, &format!("let {}: {} = {}{};", b, rty(ft, false), if boxed { "*" } else { "" }, b));
@@ -5966,6 +5970,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 self.vars.insert(b.clone(), fd.ty.clone());
             }
             self.block_in(&a.body, ind + 2, &a.binders, false)?;
+            if x.borrow { for b in &a.binders { self.inouts.remove(b); } }
             self.vars = saved_vars;
             self.refs = saved_refs;
             self.pinned = saved_pinned;

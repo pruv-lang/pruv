@@ -1715,7 +1715,12 @@ impl<'a> Ownership<'a> {
                         arm_state.set(binder, V::Live);
                         self.string_error_binders.insert(binder.clone());
                     }
+                    let payload = a.enum_name.as_ref().and_then(|en| self.variants.get(&(en.clone(), a.ctor.clone())))
+                        .and_then(|fs| fs.first()).filter(|ft| crate::check::mutable_variant_vector(m, a, ft))
+                        .map(|_| &a.binders[0]);
+                    if let Some(b) = payload { self.inout_vecs.insert(b.clone()); }
                     let r = self.block(&a.body, arm_state);
+                    if let Some(b) = payload { self.inout_vecs.remove(b); }
                     if let Some(binder) = string_error {
                         self.string_error_binders.remove(binder);
                     }

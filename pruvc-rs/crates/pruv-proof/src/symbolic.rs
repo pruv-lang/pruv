@@ -495,6 +495,9 @@ pub fn assigned(stmts: &[Stmt], out: &mut BTreeSet<String>) {
             Stmt::While(w) => assigned(&w.body, out),
             Stmt::ForMap(w) => assigned(&w.body, out),
             Stmt::Match(m) => {
+                if m.borrow && m.arms.iter().any(|a| a.enum_name.is_some()) {
+                    if let Expr::Var(v) = &m.scrutinee { out.insert(v.name.clone()); }
+                }
                 for a in &m.arms {
                     assigned(&a.body, out);
                 }
@@ -1239,6 +1242,12 @@ fn strided_index_point(index: &Ast) -> Option<Ast> {
     }
 }
 
+#[derive(Clone)]
+enum WriteBack {
+    Collection(Expr, Val, Ast, String),
+    Variant(String, Ty, String, String, Ty),
+}
+
 /// verify.py `FnVerifier` (line 189). One per function; `k`/`seen`/`aggs`/`lemmas` are per function.
 pub struct FnVerifier<'a> {
     utf8_aware: bool,
@@ -1351,7 +1360,7 @@ pub struct FnVerifier<'a> {
     /// LG15 (LG-4zb-RA): the enclosing `map_get_mut` / `vec_at_mut` `Some` arms (place, collection before the arm,
     /// key, binder), outermost first; a `return` inside them writes the binders back, innermost first, before the
     /// postcondition is proved (the Rust `&mut` borrow ends at the return).
-    mut_arms: Vec<(Expr, Val, Ast, String)>,
+    mut_arms: Vec<WriteBack>,
     /// P5: one frame per enclosing while loop: (label, break states, continue states).
     jumps: Vec<(Option<String>, Vec<State>, Vec<State>)>,
     /// R-6o-8: per frame of `jumps`, the `reveal .. in { }` scopes already open when its loop body began; a jump closes
@@ -7786,7 +7795,16 @@ impl<'a> FnVerifier<'a> {
 
     /// R-6e-4/R-6e-7: the write-back of a mutable collection `Some` arm's binder `name` into `place` (whose value
     /// before the arm is `before`) at `key`, at the end of the arm or (LG15) at a `return` inside it.
-    fn write_back(&mut self, end: &mut State, place: &Expr, before: &Val, key: &Ast, name: &str) -> R<()> {
+    fn write_back(&mut self, end: &mut State, update: &WriteBack) -> R<()> {
+        let (place, before, key, name) = match update {
+            WriteBack::Variant(root, ty, ctor, binder, field) => {
+                let arg = self.field_put(field, end.env.get(binder), &mut end.pc)?;
+                let value = self.model.variant_fns(ty, ctor)?.ctor.apply(&[arg]);
+                self.observe(end, &value, Some(ty), false)?;
+                return self.store(end, root, Val::Dt(value, ty.clone()), &[]);
+            }
+            WriteBack::Collection(p, v, k, n) => (p, v, k, n),
+        };
         let model: &'a Model = self.model;
         let value = end.env.get(name).try_ast()?.clone();
         let after = match before {
@@ -8924,7 +8942,12 @@ impl<'a> FnVerifier<'a> {
                         self.spend(&mut b, &[], self.z.int(1));
                     }
                     let arm_update = match (&collection_update, a.binders.first()) {
-                        (Some((place, before, key)), Some(name)) => Some(((*place).clone(), before.clone(), key.clone(), name.clone())),
+                        (Some((place, before, key)), Some(name)) => Some(WriteBack::Collection((*place).clone(), before.clone(), key.clone(), name.clone())),
+                        (None, Some(name)) if s.borrow && a.enum_name.is_some() && ftys.first()
+                            .is_some_and(|t| pruv_core::check::mutable_variant_vector(s, a, &t.to_gtype().to_key())) => {
+                            let Expr::Var(root) = &s.scrutinee else { return Err("missing element place".into()) };
+                            Some(WriteBack::Variant(root.name.clone(), sty.clone().unwrap(), a.ctor.clone(), name.clone(), ftys[0].clone()))
+                        }
                         _ => None,
                     };
                     let pushed = arm_update.is_some();
@@ -8934,8 +8957,8 @@ impl<'a> FnVerifier<'a> {
                     let ends = self.exec_block(&a.body, b);
                     let arm_update = if pushed { self.mut_arms.pop() } else { None };
                     for mut end in ends? {
-                        if let Some((place, before, key, name)) = &arm_update {
-                            self.write_back(&mut end, place, before, key, name)?;
+                        if let Some(update) = &arm_update {
+                            self.write_back(&mut end, update)?;
                         }
                         // The binder and the arm's local variables end with the arm; only updates to outer variables remain
                         let drop_keys: Vec<String> =
@@ -8969,8 +8992,8 @@ impl<'a> FnVerifier<'a> {
                 };
                 // LG15 (LG-4zb-RA): the borrowed elements go back into their collections before the caller sees them
                 let arms = self.mut_arms.clone();
-                for (place, before, key, name) in arms.iter().rev() {
-                    self.write_back(&mut st, place, before, key, name)?;
+                for update in arms.iter().rev() {
+                    self.write_back(&mut st, update)?;
                 }
                 self.ensures_ok(&mut st, v, spos)?;
                 Ok(Vec::new())

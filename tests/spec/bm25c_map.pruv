@@ -1,0 +1,29 @@
+// spec: R-6e-3 accept
+enum Entry { Missing, Many(items: Vec<i64>) }
+
+pub fn check() -> i64 ! alloc {
+  let mut m: HashMap<String, Entry> = map_new::<String, Entry>();
+  let mut xs: Vec<i64> = vec_new::<i64>();
+  xs = vec_push::<i64>(move xs, 4);
+  m = map_insert::<String, Entry>(move m, string_from("doc"), Entry::Many(move xs));
+  match map_get_mut::<String, Entry>(inout m, "doc") {
+    Some(slot) => {
+      match slot {
+        Entry::Missing => {}
+        Entry::Many(items) => {
+          if len(items) < 1099511627776 { items = vec_push::<i64>(move items, 3); }
+        }
+      }
+    }
+    None => {}
+  }
+  match map_get::<String, Entry>(m, "doc") {
+    Some(found) => {
+      match found {
+        Entry::Missing => { return -1; }
+        Entry::Many(items) => { return len(items); }
+      }
+    }
+    None => { return -2; }
+  }
+}
