@@ -634,9 +634,11 @@ def run_mutants(cases, expect):
 
 # ---------------------------------------------------------------- perf (smoke; one process per lane so RSS is per lane)
 def run_perf():
+    failed = False
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
+            failed = True
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
         rows = {}
         reps = {}
@@ -646,7 +648,8 @@ def run_perf():
                 for lane in (('hand', 'pruv') if k % 2 == 0 else ('pruv', 'hand')):
                     p = subprocess.run([str(exe), 'perf', str(args.rounds), n, lane], capture_output=True, text=True, timeout=3000)
                     if p.returncode:
-                        print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
+                        print(f'rs/{backend}: perf failed {p.stderr[-500:]}')
+                        return True
                     for line in p.stdout.splitlines():
                         j = json.loads(line)
                         reps.setdefault((j['cell'], j['n'], j['lane']), []).append(j)
@@ -664,9 +667,12 @@ def run_perf():
             if cell == '_rss':
                 print(f"  rss      n={n:<8} pruv {j['max_rss_raw']:>12} hand {h['max_rss_raw']:>12} ratio {j['max_rss_raw'] / max(h['max_rss_raw'], 1):6.3f}")
                 continue
+            mismatch = any(r['check'] != h['check'] for side in ('hand', 'pruv') for r in reps[(cell, n, side)])
+            failed |= mismatch
             print(f"  {cell:<12} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} "
                   f"allocs {j['allocs_per_round']}/{h['allocs_per_round']} heap {j['peak_heap_bytes']}/{h['peak_heap_bytes']}"
-                  f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
+                  f"{'  CHECK MISMATCH' if mismatch else ''}")
+    return failed
 
 
 failed = check_limits() if args.only != 'perf' else False
@@ -677,5 +683,5 @@ if args.only in (None, 'cases', 'mutants'):
     if args.only in (None, 'mutants'):
         failed |= run_mutants(cases, expect)
 if args.only in (None, 'perf'):
-    run_perf()
+    failed |= run_perf()
 sys.exit(1 if failed else 0)
