@@ -3789,10 +3789,10 @@ runtime|runtime/lang49_unused [--no-verify]	2 cases: exit 2	llvm=eb5abbeadc96	ru
 runtime|runtime/lang49_unused [default]	2 cases: exit 2	llvm=47ea9675f008	rust=cf504b6fcc13
 runtime|runtime/lang49_utf8	2 cases: exit 2	llvm=4df7e809a72a	rust=194d01e03ee3
 runtime|runtime/lang50_bound	2 cases: exit 2	llvm=90bd6d5d5390	rust=fe1d3b21aa42
-runtime|runtime/lang50_byte [--no-verify]	2 cases: exit 2	llvm=ba3743273c93	rust=43dd4e263abc
-runtime|runtime/lang50_byte [default]	2 cases: exit 2	llvm=2b8ad2b02f56	rust=20014cead049
-runtime|runtime/lang50_option [--no-verify]	2 cases: exit 2	llvm=d3b261d39485	rust=4afd39aae14e
-runtime|runtime/lang50_option [default]	2 cases: exit 2	llvm=d3b261d39485	rust=ea717dc33fe2
+runtime|runtime/lang50_byte [--no-verify]	2 cases: exit 2	llvm=b604fb37d4aa	rust=43dd4e263abc
+runtime|runtime/lang50_byte [default]	2 cases: exit 2	llvm=26ff619dcaac	rust=20014cead049
+runtime|runtime/lang50_option [--no-verify]	2 cases: exit 2	llvm=667f66f5613c	rust=4afd39aae14e
+runtime|runtime/lang50_option [default]	2 cases: exit 2	llvm=667f66f5613c	rust=ea717dc33fe2
 runtime|runtime/lg10_e1_bool_err [--no-verify --trust-callers]	2 cases: exit 2	llvm=42624ef1de4e	rust=2fa53d51f46a
 runtime|runtime/lg10_e1_bool_err [--no-verify]	2 cases: exit 2	llvm=42624ef1de4e	rust=2fa53d51f46a
 runtime|runtime/lg10_e1_bool_err [--trust-callers]	2 cases: exit 2	llvm=c7eea5824321	rust=72aecf4528c6
