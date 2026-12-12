@@ -8309,6 +8309,7 @@ impl Checker {
                 if x.args.len() != 3 {
                     return Err(terr(x.line, x.col, "arity", format!("subview takes 3 argument(s), got {}", x.args.len()), ""));
                 }
+                if let Expr::FieldAccess(field) = &mut x.args[0] { self.slice_index(&mut field.base, scope); }
                 // GAPFIX-14a S1: a String field of `vec_get::<S>(v, i)` is a place source too
                 let source_is_place = place_root(&x.args[0]).is_some() || string_view && self.string_place_view && vec_elem_field(&x.args[0]);
                 let string_element = string_view && matches!(&x.args[0], Expr::Call(call)
@@ -11554,6 +11555,12 @@ impl Checker {
         }
         let n = e.name.clone();
         if let Some(names) = self.nominal_slices.get(&self.cur_name) {
+            // Text arguments are classified as places before their types are checked.
+            if !c {
+                for arg in &mut e.args {
+                    if let Expr::FieldAccess(field) = arg { self.slice_index(&mut field.base, scope); }
+                }
+            }
             if let Some(callee) = self.funcs.get(&n) {
                 for (arg, param) in e.args.iter().zip(&callee.pnames) {
                     if matches!(arg, Expr::Var(v) if names.contains(&v.name))

@@ -3763,9 +3763,9 @@ runtime|runtime/lang49_field [default]	2 cases: exit 2	llvm=86611d39b982	rust=4d
 runtime|runtime/lang49_owned [--no-verify]	2 cases: exit 2	llvm=670163fd0bbd	rust=f4bffecdbfb7
 runtime|runtime/lang49_owned [--trust-callers]	2 cases: exit 2	llvm=a2fd1b440503	rust=564aabe01008
 runtime|runtime/lang49_owned [default]	2 cases: exit 2	llvm=57df4972a44e	rust=2a3b21d4f9df
-runtime|runtime/lang49_slices [--no-verify]	2 cases: exit 2	llvm=ada8a2ffe490	rust=53e3cd2c8dfe
-runtime|runtime/lang49_slices [--trust-callers]	2 cases: exit 2	llvm=49a8f1a0e374	rust=3df6eeeab489
-runtime|runtime/lang49_slices [default]	2 cases: exit 2	llvm=e3db1fe27887	rust=e109e8922bfa
+runtime|runtime/lang49_slices [--no-verify]	2 cases: exit 2	llvm=eb7244618e42	rust=d10fed94c60a
+runtime|runtime/lang49_slices [--trust-callers]	2 cases: exit 2	llvm=ba9533b30afe	rust=879905ca4224
+runtime|runtime/lang49_slices [default]	2 cases: exit 2	llvm=3be145afba74	rust=582399e3953c
 runtime|runtime/lang49_tag	2 cases: exit 2	llvm=e89f14ce4a63	rust=22faeb1fcde6
 runtime|runtime/lang49_unused [--no-verify]	2 cases: exit 2	llvm=eb5abbeadc96	rust=7da23d9084ce
 runtime|runtime/lang49_unused [default]	2 cases: exit 2	llvm=47ea9675f008	rust=cf504b6fcc13

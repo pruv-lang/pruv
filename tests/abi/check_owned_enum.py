@@ -59,6 +59,23 @@ fn main() {
             "-C", f"link-arg={work / 'runtime.o'}")
         # GAPFIX-14c6: make()'s 7 buffers are adopted by the hand Packet and freed by Rust
         check_process([exe], 0, "", "7 0")
+    # A record's Vec<S> owns both its buffer and the active text payloads.
+    run(compiler, ROOT / "tests/runtime/lang49_field.pruv", "--emit", "ll", "-o", ll,
+        "--owned-header", work / "field.h")
+    caller = work / "field.c"
+    caller.write_text("""#include "field.h"
+int main(void) {
+    S *items = pruv_owned_alloc_v1(3, sizeof(S), _Alignof(S));
+    items[0] = (S){.tag = S_N};
+    items[1] = (S){.tag = S_T, .payload.T.f_key = {pruv_owned_alloc_v1(1, 1, 1), 1, 1}};
+    items[2] = (S){.tag = S_B};
+    pruv_element_R r = {.f_xs = {items, 3, 3}};
+    pruv_element_R_free_fields(&r);
+    return r.f_xs.data != NULL;
+}
+""")
+    run("clang", "-O2", "-DPRUV_COUNT_ALLOCS", "-I", RUNTIME.parent, caller, RUNTIME, "-o", exe)
+    check_process([exe], 0, "", "2 2")
     raw = work / "raw.pruv"
     raw.write_text("pub enum E { Text(s: String), Empty }\npub fn made() -> E { return E::Empty; }\n")
     manifest = work / "pruv.json"

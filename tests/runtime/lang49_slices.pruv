@@ -13,4 +13,16 @@ pub fn marked(rows: [Row]) -> bool {
   if len(rows) == 0 { return false; }
   return rows[0].state == State::B;
 }
-pub fn number(xs: [Peer]) -> i64 requires len(xs) > 0 { return xs[0].n; }
+pub fn number(xs: [Peer]) -> i64 requires len(xs) > 0 ensures result == xs[0].n { return xs[0].n; }
+pub fn borrowed_number(xs: [Peer]) -> i64 requires len(xs) > 0 {
+  let p: ref Peer = xs[0];
+  return p.n;
+}
+pub fn empty_name_view(xs: [Peer]) -> i64 requires len(xs) > 0 {
+  let s: ref str = subview(xs[0].name, 0, 0);
+  return len(s);
+}
+pub fn copied_len(xs: [Peer]) -> i64 ! alloc requires len(xs) > 0 {
+  let s: String = string_from(xs[0].name);
+  return len(s);
+}

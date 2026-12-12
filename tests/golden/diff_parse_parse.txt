@@ -5627,7 +5627,7 @@ mutate|tests/runtime/lang48_text.pruv	6 cases: error parse/syntax 4, error parse
 mutate|tests/runtime/lang49_empty.pruv	6 cases: error parse/syntax 6	0/parse=786c00cf9e80	1/parse=1a6afaac9a9c	2/parse=f6e6666514bf	3/parse=e733d29facd3	4/parse=a56baca12bef	5/parse=87a6c030681a
 mutate|tests/runtime/lang49_field.pruv	6 cases: error parse/syntax 3, ok 2, error parse/reserved_name 1	0/parse=dce7e9daa0b9	1/parse=aaab0e25e927	2/parse=f909628821da	3/parse=20526a219880	4/parse=2d1860e0248a	5/parse=8d963a955d44
 mutate|tests/runtime/lang49_owned.pruv	6 cases: error parse/reserved_name 3, error parse/syntax 2, ok 1	0/parse=12bdeb8655c1	1/parse=f2a518ed919d	2/parse=bc96d0ec67f4	3/parse=520c7e4f1bb5	4/parse=d18b0e313e4f	5/parse=cba2651a1149
-mutate|tests/runtime/lang49_slices.pruv	6 cases: error parse/syntax 3, ok 2, error parse/reserved_name 1	0/parse=1d29e0e3ca73	1/parse=19855bd30ce3	2/parse=83e5abecd0de	3/parse=d961a08985ff	4/parse=51de319b02ea	5/parse=f20d8dc9be31
+mutate|tests/runtime/lang49_slices.pruv	6 cases: error parse/syntax 3, ok 2, error parse/reserved_name 1	0/parse=1371a26b4b27	1/parse=2e26004be068	2/parse=83e5abecd0de	3/parse=229da02e77f3	4/parse=ab52cc536bde	5/parse=665451fd61cd
 mutate|tests/runtime/lang49_tag.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, ok 1	0/parse=c7e83d7bfeb3	1/parse=b6d094817305	2/parse=006f7a00655a	3/parse=ee2352f9fd2c	4/parse=4ceb43f24c5e	5/parse=990d5cd458e6
 mutate|tests/runtime/lang49_unused.pruv	6 cases: error parse/reserved_name 3, error parse/syntax 2, ok 1	0/parse=16147699859a	1/parse=3f10f5e003ea	2/parse=95999f00beda	3/parse=e14f478c6362	4/parse=148649e7fa88	5/parse=ee2352f9fd2c
 mutate|tests/runtime/lang49_utf8.pruv	6 cases: error parse/syntax 5, ok 1	0/parse=55f0254d7f71	1/parse=f20fff2da463	2/parse=04128bfa68f0	3/parse=2a2a4bf1a853	4/parse=c08e3c3a533b	5/parse=2735dc5b9824
@@ -6636,7 +6636,7 @@ runtime|tests/runtime/lang48_text.pruv	1 case: ok 1	parse=07b7a59500d1
 runtime|tests/runtime/lang49_empty.pruv	1 case: ok 1	parse=c24f60542768
 runtime|tests/runtime/lang49_field.pruv	1 case: ok 1	parse=c924083c29c5
 runtime|tests/runtime/lang49_owned.pruv	1 case: ok 1	parse=6fbffb60c938
-runtime|tests/runtime/lang49_slices.pruv	1 case: ok 1	parse=2104669e8eb0
+runtime|tests/runtime/lang49_slices.pruv	1 case: ok 1	parse=b86911d1b85b
 runtime|tests/runtime/lang49_tag.pruv	1 case: ok 1	parse=eac408d1c02f
 runtime|tests/runtime/lang49_unused.pruv	1 case: ok 1	parse=a7e21120a7d8
 runtime|tests/runtime/lang49_utf8.pruv	1 case: ok 1	parse=442d6e5def38

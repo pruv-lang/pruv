@@ -1216,6 +1216,9 @@ fn abi_c_free(out: &mut String, tt: &TypeTable, ty: &str, field: &str, indent: &
         let (size, align) = crate::abi::owned_layout(ty, tt);
         if ty == "vec<string>" {
             out.push_str(&format!("{indent}for (int64_t i = 0; i < {field}.len; ++i) {{\n{indent}    pruv_owned_v1 *item = (pruv_owned_v1 *){field}.data + i;\n{indent}    pruv_owned_free_v1(item->data, item->cap, 1, 1);\n{indent}}}\n"));
+        } else if let Some(e) = crate::llvmgen::native_vec_elem(ty).and_then(|t| crate::llvmgen::text_enum(tt, t)) {
+            let name = &e.name;
+            out.push_str(&format!("{indent}for (int64_t i = 0; i < {field}.len; ++i) {{\n{indent}    {name}_free(({name} *){field}.data + i);\n{indent}}}\n"));
         }
         out.push_str(&format!("{indent}pruv_owned_free_v1({field}.data, {field}.cap, {size}, {align});\n{indent}{field} = (pruv_owned_v1){{0}};\n"));
     }

@@ -2995,7 +2995,7 @@ runtime|tests/runtime/lang48_text.pruv	1 case: obl=26 1	--infer=42a40d70358b
 runtime|tests/runtime/lang49_empty.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/lang49_field.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/lang49_owned.pruv	1 case: obl=6 1	--infer=4bab64618615
-runtime|tests/runtime/lang49_slices.pruv	1 case: obl=5 1	--infer=6ce3ea8b6961
+runtime|tests/runtime/lang49_slices.pruv	1 case: obl=13 1	--infer=707d40507c17
 runtime|tests/runtime/lang49_tag.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/lang49_unused.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/lang49_utf8.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
