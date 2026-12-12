@@ -1,1 +1,1 @@
-{"gen_regex": ["as u8\\)"]}
+{"gen_regex": ["let x: u8 = \\(unsafe \\{ \\*s\\.get_unchecked", "let y: u16 = \\(unsafe \\{ \\*s\\.get_unchecked"]}
