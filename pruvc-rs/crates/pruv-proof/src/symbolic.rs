@@ -4008,6 +4008,10 @@ impl<'a> FnVerifier<'a> {
                 let b = self.ev(els, st, &g2, code, env)?;
                 self.place_ite(&c, &a, &b)
             }
+            Expr::Call(x) if x.name == ast::CONST_VALUE => {
+                let len = gtype::substitute(&x.targs.as_ref().unwrap()[0], &self.theta);
+                Ok(Val::Int(self.length_term(&len)))
+            }
             Expr::Call(x) if ast::ValueMatch::matches(x) => self.value_match(x, st, g, code, env),
             Expr::Call(x) => self.call(e, x, st, g, code, env),
             Expr::StructLit(x) => {

@@ -64,6 +64,8 @@ pub(crate) fn parse_with_shapes(src: &str, tag: usize, shapes: Option<&ResolveSh
     let traits = crate::traits::desugar(&mut toks)?;
     let mut p = Parser {
         closure_param_type: false,
+        in_closure: false,
+        closure_consts: Default::default(),
         closures: Default::default(),
         shapes,
         positions: vec![],
@@ -228,7 +230,7 @@ fn arm_names(a: &MatchArm) -> std::collections::BTreeSet<String> {
             SubPat::Bind(n) => { out.insert(n.clone()); }
             SubPat::At(n, q) => { out.insert(n.clone()); sub(q, out); }
             SubPat::Variant(_, _, subs) => subs.iter().for_each(|q| sub(q, out)),
-            SubPat::Wild | SubPat::Int(_) | SubPat::Bool(_) => {}
+            SubPat::Wild | SubPat::Int(_) | SubPat::Bool(_) | SubPat::Str(_) => {}
         }
     }
     fn tup(p: &TuplePat, out: &mut std::collections::BTreeSet<String>) {
@@ -483,6 +485,33 @@ impl IterMut<'_> {
     }
 }
 
+impl ConstItem {
+    /// Resolve the index in the closed integer language before either backend sees it.
+    pub(crate) fn cell(&self, index: &Expr) -> R<Expr> {
+        let mut ev = ConstEval { decls: &[], vals: HashMap::new(), busy: Vec::new() };
+        let width = ev.ty_of(index).unwrap_or(&intwidth::I64);
+        if width.is_char() {
+            return Err(ConstEval::fail(index, "const_type", "expected an integer index".into(), ""));
+        }
+        let i = ev.eval(index, width)?;
+        let cells = self.cells.as_ref().expect("table constant");
+        let ty = GType::from_key(&self.ty);
+        let (elem, len) = ty.fixed_parts().unwrap();
+        if i < 0 || i >= i128::from(len) {
+            return Err(ConstEval::fail(index, "const_range", format!("index {i} outside array of length {len}"), ""));
+        }
+        // A repeat keeps a single cell, even for a long UTF-8 literal.
+        let value = &cells[if cells.len() == 1 { 0 } else { i as usize }];
+        let (line, col) = (index.line(), index.col());
+        Ok(if *elem == GType::str() {
+            Expr::StrLit(StrLit { line, col, value: value.as_bytes().to_vec(), ty: None, empty: false })
+        } else {
+            Expr::IntLit(IntLit { line, col, value: value.clone(), ty: Some(elem.to_key()),
+                kind: LitKind::Const(format!("{}[{i}]", self.name)) })
+        })
+    }
+}
+
 /// P7: the closed evaluator of module constants.
 struct ConstEval<'a> {
     decls: &'a [(Tok, String, Expr)],
@@ -679,6 +708,8 @@ const SELF_TARGS: i64 = -2;
 
 struct Parser<'a> {
     closure_param_type: bool,
+    in_closure: bool,
+    closure_consts: std::collections::BTreeMap<usize, Stmt>,
     closures: crate::closures::Closures,
     positions: Vec<AliasPosition>,
     shapes: Option<&'a ResolveShape<'a>>,
@@ -705,7 +736,7 @@ struct Parser<'a> {
     pending: Vec<Stmt>,
     // ---- P7 constants ----
     /// evaluated module constants: name -> (type name, value); a use of the name parses as that literal
-    consts: HashMap<String, (String, String)>,
+    consts: HashMap<String, ConstItem>,
     /// P12b: inside an if/while head an all-caps module path before `{}` is a constant, not an empty struct literal
     in_head: bool,
     /// P7-1: the next `type_g` may read a fixed-length array (only a local `let` annotation for now, P7-1 A)
@@ -869,7 +900,7 @@ impl Parser<'_> {
             // P9b: `self` (an identifier token only inside impl blocks) names the receiver, never a declared binding
             return Err(self.reserved_name(&t.clone()));
         }
-        if self.consts.contains_key(&t.val) {
+        if self.consts.contains_key(&t.val) || self.scope.get(&t.val).is_some_and(GType::is_const_arg) {
             // P7: Rust reads a binder named like a constant as a pattern; a declared name never reuses a constant's.
             return Err(PruvError::new("parse", t.line, t.col, "const_shadow",
                 format!("{} is a constant and cannot be declared again here", repr_str(&t.val)),
@@ -883,6 +914,7 @@ impl Parser<'_> {
     fn const_prepass(&mut self) -> R<Vec<ConstItem>> {
         let mut public = std::collections::HashSet::new();
         let mut decls: Vec<(Tok, String, Expr)> = Vec::new();
+        let mut tables = Vec::new();
         let mut j = 0;
         while j < self.t.len() {
             if !(self.t[j].kind == Kind::Kw && self.t[j].val == "const") {
@@ -902,6 +934,12 @@ impl Parser<'_> {
                     "rename it with capital letters, digits and _"));
             }
             self.expect(":")?;
+            if self.at("[", 0) {
+                // Read tables after scalar evaluation, including forward references in lengths.
+                tables.push((n, self.i, j > 0 && self.t[j-1].val == "pub"));
+                j = self.i;
+                continue;
+            }
             let mut tt = self.peek(0).clone();
             if self.closure_type_start() { return Err(crate::closures::position(tt.line,tt.col)); }
             if self.at("crate", 0) || self.at_alias(0) {
@@ -916,7 +954,7 @@ impl Parser<'_> {
                 _ => {
                     return Err(PruvError::new("type", tt.line, tt.col, "const_type",
                         format!("a constant has an integer width, char or f64 type, found {}", tt.repr()),
-                        "bool and compound constants are not available yet (parity row P7-4); write the value inline"));
+                        "use an integer, char, f64 or fixed integer or str table"));
                 }
             };
             self.expect("=")?;
@@ -936,11 +974,50 @@ impl Parser<'_> {
         for k in 0..decls.len() {
             let v = ev.value_of(k)?;
             out.push(ConstItem { is_pub: public.contains(&decls[k].0.val), line: decls[k].0.line, col: decls[k].0.col, name: decls[k].0.val.clone(),
-                ty: decls[k].1.clone(), value: v });
+                ty: decls[k].1.clone(), value: v, cells: None });
         }
         for c in &out {
-            self.consts.insert(c.name.clone(), (c.ty.clone(), c.value.clone()));
+            self.consts.insert(c.name.clone(), c.clone());
         }
+        for (name, start, is_pub) in tables {
+            if self.consts.contains_key(&name.val) {
+                return Err(PruvError::new("parse", name.line, name.col, "const_shadow",
+                    format!("constant {} is declared twice", repr_str(&name.val)), "remove one declaration"));
+            }
+            self.i = start;
+            self.fixed_ok = true;
+            let (ty, _) = self.type_g(false)?;
+            let (elem, len) = ty.fixed_parts().filter(|(e, _)| **e == GType::str()
+                || e.int_width().is_some_and(|w| !w.is_char())).ok_or_else(||
+                PruvError::new("type", name.line, name.col, "const_type", "expected a fixed integer or str array", ""))?;
+            self.expect("=")?;
+            let init = self.expr()?;
+            self.expect(";")?;
+            let call = match &init {
+                Expr::Call(c) if is_array_lit(&c.name) => c,
+                _ => return Err(ConstEval::fail(&init, "const_expr", "expected an array literal".into(), "")),
+            };
+            let repeat = array_repeat_len(&call.name);
+            if repeat.unwrap_or(call.args.len() as u64) != len {
+                return Err(ConstEval::fail(&init, "fixed_array_length", format!("expected {len} elements"), ""));
+            }
+            let mut cells = Vec::new();
+            for arg in &call.args {
+                cells.push(if let Some(w) = elem.int_width() {
+                    ev.eval(arg, w)?.to_string()
+                } else if let Expr::StrLit(s) = arg {
+                    if s.empty { return Err(ConstEval::fail(arg, "const_type", "expected a string literal".into(), "")); }
+                    String::from_utf8(s.value.clone()).expect("UTF-8 literal")
+                } else {
+                    return Err(ConstEval::fail(arg, "const_type", "expected a string literal".into(), ""));
+                });
+            }
+            let item = ConstItem { is_pub, line: name.line, col: name.col, name: name.val,
+                ty: ty.to_key(), value: String::new(), cells: Some(cells) };
+            self.consts.insert(item.name.clone(), item.clone());
+            out.push(item);
+        }
+        self.i = 0;
         Ok(out)
     }
 
@@ -1234,7 +1311,7 @@ impl Parser<'_> {
         let t = self.peek(0).clone();
         if t.kind == Kind::Id && self.at("@", 1) {
             // P9a-7: `name @ p` binds the payload and tests it against the sub-pattern `p`
-            self.bump();
+            self.ident()?;
             self.bump();
             let Some(p) = self.sub_pattern()? else {
                 let n = self.peek(0).clone();
@@ -1513,6 +1590,10 @@ impl Parser<'_> {
             return Ok(arm(&ct, None, "_".to_string(), (Vec::new(), Vec::new())));
         }
         let lt = self.peek(0).clone();
+        if lt.kind == Kind::Str {
+            self.bump();
+            return Ok(arm(&lt, None, SubPat::Str(decode_str_lit(&lt.val)).encode(), (Vec::new(), Vec::new())));
+        }
         if lt.kind == Kind::Int || (lt.kind == Kind::Op && lt.val == "-" && self.peek(1).kind == Kind::Int)
             || self.at("true", 0) || self.at("false", 0)
         {
@@ -1952,21 +2033,8 @@ impl Parser<'_> {
                 pub_tok = Some(pt);
             }
             let is_pub = pub_tok.is_some();
-            if self.at("const", 0) {
-                let ct = self.next();
-                self.has_pub |= is_pub;
-                // already parsed and evaluated by const_prepass: skip to the closing `;`
-                while !self.at(";", 0) {
-                    if self.peek(0).kind == Kind::Eof {
-                        return Err(self.err("expected ';' after a constant", "", Some(&ct)));
-                    }
-                    self.bump();
-                }
-                self.bump();
-                continue;
-            }
-            if self.at("type", 0) {
-                // P9: already read by alias_prepass: skip to the closing `;` (a `;` inside `[T; N]` is nested)
+            if self.at("const", 0) || self.at("type", 0) {
+                // Already read by the prepass. A type or repeat length has a nested semicolon.
                 let mut depth = 0i64;
                 self.bump();
                 while !(depth == 0 && self.at(";", 0)) && self.peek(0).kind != Kind::Eof {
@@ -3215,7 +3283,7 @@ impl Parser<'_> {
             return Err(cost_syntax(t));
         }
         let mut info: Option<ForeignInfo> = None;
-        let body;
+        let mut body;
         if foreign.is_some() {
             if self.at("{", 0) {
                 let t = self.peek(0).clone();
@@ -3241,6 +3309,9 @@ impl Parser<'_> {
             body = Vec::new();
         } else {
             body = self.block()?;
+        }
+        if !self.closure_consts.is_empty() {
+            body.splice(..0, std::mem::take(&mut self.closure_consts).into_values());
         }
         self.scope = HashMap::new();
         Ok(Function { products: Vec::new(), borrow_from, borrowed_result: false,
@@ -3409,7 +3480,7 @@ impl Parser<'_> {
         (p.kind == Kind::Kw && matches!(p.val.as_str(), "Some" | "None" | "Ok" | "Err" | "crate"))
             || (p.kind == Kind::Id && (self.at("(", 2) || self.at("::", 2)))
             // P9a-7: a literal, slice or nested pattern (R-6u-8, R-6u-9)
-            || p.kind == Kind::Int
+            || matches!(p.kind, Kind::Int | Kind::Str)
             || (p.kind == Kind::Op && p.val == "[")
             || (p.kind == Kind::Op && p.val == "-" && self.peek(2).kind == Kind::Int)
             || self.at("true", 1)
@@ -5058,7 +5129,9 @@ impl Parser<'_> {
                 self.expect("|")?;
             }
             let ret = self.closure_ret()?;
+            let outer = std::mem::replace(&mut self.in_closure, true);
             let body = self.block()?;
+            self.in_closure = outer;
             let index = self.closures.literals.len();
             self.closures.literals.push((params,ret,body));
             return Ok(crate::closures::call(t.line,t.col,"@closure",vec![Expr::IntLit(IntLit {
@@ -5283,10 +5356,37 @@ impl Parser<'_> {
         }
         if t.kind == Kind::Id {
             self.bump();
-            if let Some((ty, v)) = self.consts.get(&t.val) {
+            if let Some(len) = self.scope.get(&t.val).filter(|n| n.is_const_arg()) {
                 if !self.at("(", 0) && !self.at("::", 0) {
-                    // P7: a constant use is its evaluated literal; codegen spells it by name
-                    return Ok(Expr::IntLit(IntLit { line, col, value: v.to_string(), ty: Some(ty.clone()),
+                    let value = Expr::Call(Call { line, col, name: CONST_VALUE.into(), args: vec![], ty: None,
+                        targs: Some(vec![len.clone()]), inst: None, old: None, opaque_c: false, ens_c: false });
+                    if self.in_closure {
+                        // A lifted callback has no type parameters. Capture the specialized caller's value.
+                        let name = format!("pruv_clconst_{}", len.index);
+                        self.closure_consts.entry(len.index).or_insert_with(|| Stmt::Let(Let {
+                            line, col, name: name.clone(), ty: "i64".into(), mutable: false,
+                            ghost: false, borrowed: false, refine: None, value,
+                        }));
+                        return Ok(Expr::Var(Var { line, col, name, ty: None }));
+                    }
+                    return Ok(value);
+                }
+            }
+            if self.consts.contains_key(&t.val) && !self.at("(", 0) && !self.at("::", 0) {
+                if self.consts[&t.val].cells.is_some() {
+                    self.expect("[")?;
+                    let start = self.i;
+                    let index = self.expr()?;
+                    self.expect("]")?;
+                    // Qualified operands need module resolution before constant evaluation.
+                    if self.t[start..self.i].iter().any(|tok| tok.val == "crate") {
+                        let array = Expr::Var(Var { line, col, name: t.val, ty: None });
+                        return Ok(Expr::Index(Index { line, col, array: Box::new(array), index: Box::new(index), ty: None }));
+                    }
+                    return self.consts[&t.val].cell(&index);
+                } else {
+                    let item = &self.consts[&t.val];
+                    return Ok(Expr::IntLit(IntLit { line, col, value: item.value.clone(), ty: Some(item.ty.clone()),
                         kind: LitKind::Const(t.val.clone()) }));
                 }
             }
@@ -5427,6 +5527,21 @@ mod tests {
         match e {
             Expr::IntLit(i) => (i.value.clone(), i.col),
             other => panic!("not an IntLit: {:?}", other),
+        }
+    }
+
+    #[test]
+    fn lang48_at_binders_cannot_shadow_constants() {
+        for src in [
+            "fn f<const N: i64>(x: Option<i64>) -> i64 {
+                match x { Some(N @ _) => { return N; } None => { return 0; } }
+            }",
+            "const T: [i64; 1] = [7];
+             fn f(x: Option<i64>) -> i64 {
+                match x { Some(T @ _) => { return 1; } None => { return 0; } }
+             }",
+        ] {
+            assert_eq!(parse_source(src).unwrap_err().code, "const_shadow");
         }
     }
 

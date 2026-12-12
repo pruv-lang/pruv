@@ -10,6 +10,7 @@ pub const ARRAY_LIST: &str = "@array";
 pub const METHOD_CALL: &str = "@method|";
 /// P7-1: `[x; N]` is a `Call` named `@repeat:<N>` with the one argument `x`.
 pub const ARRAY_REPEAT: &str = "@repeat:";
+pub const CONST_VALUE: &str = "@const_value";
 pub const SYMBOLIC_REPEAT: &str = "@repeat:param";
 
 /// P7-1: the length of a `[x; N]` literal call name.
@@ -215,6 +216,7 @@ pub enum SubPat {
     Bind(String),
     Wild,
     Int(String),
+    Str(Vec<u8>),
     Bool(bool),
     Variant(Option<String>, String, Vec<SubPat>),
     /// P9a-7: `name @ p`: binds the matched value to `name` and tests it against `p` (encoded `{@name;p}`).
@@ -235,6 +237,9 @@ impl SubPat {
             return match l {
                 "true" => SubPat::Bool(true),
                 "false" => SubPat::Bool(false),
+                // Hex keeps arbitrary UTF-8 and punctuation out of ValueMatch's delimiters.
+                _ if l.starts_with('s') => SubPat::Str(l.as_bytes()[1..].chunks_exact(2)
+                    .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap()).collect()),
                 _ => SubPat::Int(l.to_string()),
             };
         }
@@ -257,6 +262,12 @@ impl SubPat {
             SubPat::Bind(n) => n.clone(),
             SubPat::Wild => "_".into(),
             SubPat::Int(v) => format!("#{v}"),
+            SubPat::Str(bytes) => {
+                use std::fmt::Write;
+                let mut out = String::from("#s");
+                for b in bytes { write!(out, "{b:02x}").unwrap(); }
+                out
+            }
             SubPat::Bool(b) => format!("#{b}"),
             SubPat::Variant(en, ctor, subs) => format!("{{{};{};{}}}", en.as_deref().unwrap_or(""), ctor,
                 subs.iter().map(SubPat::encode).collect::<Vec<_>>().join(",")),
@@ -1048,4 +1059,6 @@ pub struct ConstItem {
     pub name: String,
     pub ty: String,
     pub value: String,
+    /// Evaluated integer spellings or decoded static UTF-8 cells for fixed tables.
+    pub cells: Option<Vec<String>>,
 }

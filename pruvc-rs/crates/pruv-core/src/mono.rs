@@ -593,6 +593,11 @@ impl<'a> Mono<'a> {
                 let right = self.bx(&x.right)?;
                 Expr::Binary(Binary { line: x.line, col: x.col, op: x.op.clone(), left, right, ty: self.ty_opt(&x.ty)? })
             }
+            Expr::Call(x) if x.name == CONST_VALUE => {
+                let len = substitute(&x.targs.as_ref().unwrap()[0], &self.map).const_value()
+                    .ok_or_else(|| MonoError::Internal("specialization: unresolved const value".into()))?;
+                Expr::IntLit(IntLit { line: x.line, col: x.col, value: len.to_string(), ty: Some("i64".into()), kind: LitKind::Int })
+            }
             Expr::Call(x) => {
                 let mut args = self.cp_es(&x.args)?;
                 if crate::foreign::is_vec_sort(&x.name) {

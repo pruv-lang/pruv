@@ -1171,10 +1171,15 @@ pub(crate) fn static_str_locals_with(f: &Function, fmap: &HashMap<String, &Funct
                     }
                     self.hidden.pop();
                 }
+                // Text tests borrow both operands, even before lowering to string_eq.
+                Expr::Binary(x) if matches!(x.op.as_str(), "==" | "!=") => {
+                    self.visit(&x.left, true);
+                    self.visit(&x.right, true);
+                }
                 Expr::Call(c) if crate::ast::ValueMatch::matches(c) => {
                     // LG7-12: the pattern binders of a value match arm hide outer locals of the same name in its guard
                     // and value
-                    self.visit(&c.args[0], false);
+                    self.visit(&c.args[0], true);
                     for (a, v) in crate::ast::ValueMatch::arms(c).iter().zip(&c.args[1..]) {
                         let mut names = HashSet::new();
                         a.binders.iter().for_each(|b| crate::check::pat_slot_names(b, &mut names));
@@ -1289,11 +1294,12 @@ pub(crate) fn static_str_locals_with(f: &Function, fmap: &HashMap<String, &Funct
                         }
                     }
                     Stmt::Match(x) => {
-                        self.visit(&x.scrutinee, false);
+                        self.visit(&x.scrutinee, true);
                         for arm in &x.arms {
                             self.binders.extend(arm.binders.iter().cloned());
                             self.block(&arm.body);
                         }
+                        self.block(&x.els);
                     }
                 }
             }
@@ -5255,6 +5261,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             SubPat::Wild => "_".into(),
             SubPat::Bool(b) => b.to_string(),
             SubPat::Int(n) => n.clone(),
+            SubPat::Str(bytes) => lit_str(bytes),
             SubPat::Bind(n) => {
                 if let Some(base) = ty.view_base() {
                     self.vars.insert(n.clone(), base.to_key());
@@ -9256,6 +9263,16 @@ fn gen_rust_concrete_core(
             g.out.push(String::new());
         }
         for c in &prog.consts {
+            if let Some(cells) = &c.cells {
+                let ty = GType::from_key(&c.ty);
+                let (elem, len) = ty.fixed_parts().unwrap();
+                let (item, values) = if *elem == GType::str() {
+                    ("&str", cells.iter().map(|s| lit_str(s.as_bytes())).collect::<Vec<_>>().join(", "))
+                } else { (elem.name.as_str(), cells.join(", ")) };
+                let values = if cells.len() == 1 && len != 1 { format!("{values}; {len}") } else { values };
+                g.out.push(format!("#[allow(dead_code)]\nconst {}: [{item}; {len}] = [{values}];", c.name));
+                continue;
+            }
             let v = match (c.ty.as_str(), c.value.as_str()) {
                 ("char", v) => rust_char_lit(v, false),
                 ("f64", "-NaN") => "(-f64::NAN)".into(),

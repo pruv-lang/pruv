@@ -1541,7 +1541,27 @@ impl<'a> Rs<'a> {
     fn rexpr(&self, e: &mut Expr) -> Res<()> {
         if let Expr::IntLit(lit) = e {
             if let LitKind::Const(name) = &mut lit.kind {
-                if let Some(c) = self.module(self.cur).consts.get(name) { *name = c.name.clone(); }
+                let base = name.split('[').next().unwrap();
+                if let Some(c) = self.module(self.cur).consts.get(base) { *name = format!("{}{}", c.name, &name[base.len()..]); }
+            }
+        }
+        if let Expr::Index(x) = e {
+            if let Expr::Var(v) = &*x.array {
+                let table = if v.name.starts_with("crate::") {
+                    let (m, rest) = self.walk(&v.name);
+                    if let [name] = rest.as_slice() {
+                        let item = self.module(m).consts.get(name).filter(|c| c.cells.is_some());
+                        if let Some(c) = item { self.access(c.is_pub, m, v.line, v.col, &v.name)?; }
+                        item
+                    } else { None }
+                } else {
+                    self.module(self.cur).consts.get(&v.name).filter(|c| c.cells.is_some())
+                };
+                if let Some(c) = table {
+                    self.rexpr(&mut x.index)?;
+                    *e = c.cell(&x.index)?;
+                    return Ok(());
+                }
             }
         }
         if let Expr::Var(v) = e {
@@ -1551,6 +1571,9 @@ impl<'a> Rs<'a> {
                 let c = self.module(m).consts.get(&rest[0]).ok_or_else(|| err(v.line, v.col, "unknown_name",
                     format!("unknown constant {}", v.name), "declare the constant in that module"))?;
                 self.access(c.is_pub, m, v.line, v.col, &v.name)?;
+                if c.cells.is_some() {
+                    return Err(err(v.line, v.col, "const_expr", "a constant table needs an index", "use a constant index"));
+                }
                 *e = Expr::IntLit(IntLit { line: v.line, col: v.col, value: c.value.to_string(), ty: Some(c.ty.clone()), kind: LitKind::Const(c.name.clone()) });
                 return Ok(());
             }
@@ -1991,6 +2014,26 @@ mod lib_tests {
             Err(LoadError::Lang(e)) => Err(e),
             Err(_) => panic!("unexpected io/decode error"),
         }
+    }
+
+    #[test]
+    fn lang48_qualified_table_indices() {
+        let dir = project("indices", &[
+            ("main.pruv", "mod m; const I: i64 = 0; const T: [i64; 1] = [7];
+             pub fn f() -> i64 { return T[crate::I] + crate::T[crate::I] + T[crate::m::I] + crate::m::T[I]; }"),
+            ("m.pruv", "pub const I: i64 = 0; pub const T: [i64; 1] = [9];"),
+        ]);
+        let result = load_program(&dir.join("main.pruv"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let Ok(mut loaded) = result else { panic!("failed to load table module") };
+        crate::check::check_explicit(&mut loaded.prog, loaded.g4.as_mut().unwrap(), &[]).unwrap();
+        let mut cells = Vec::new();
+        crate::foreign_shim::walk_stmts(&loaded.prog.functions[0].body, &mut |node| {
+            if let crate::foreign_shim::Node::Expr(Expr::IntLit(lit)) = node {
+                cells.push(lit.value.clone());
+            }
+        });
+        assert_eq!(cells, ["7", "7", "7", "9"]);
     }
 
     #[test]
