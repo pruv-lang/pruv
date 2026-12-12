@@ -1,0 +1,2 @@
+pub enum State { A, B }
+pub fn edit(inout rows: [State]) -> () { rows[0] = State::A; }

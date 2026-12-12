@@ -1,1 +1,1 @@
-{"stage": "type", "code": "type_argument", "line": 3, "col": 1, "message": "crate::E cannot be a type argument or an Option/Result payload: it is an enum with an owned payload, which is a direct Option<E> payload or a record field only"}
+{"stage": "type", "code": "type_argument", "line": 3, "col": 1, "message": "crate::E cannot be a type argument or an Option/Result payload: it is an enum with an owned payload, which needs a supported direct container"}

@@ -412,7 +412,7 @@ impl Lower<'_> {
                                 mode == 1 && sig.kind == "Fn" {
                             return Err(kind())
                         }
-                        caps.push(Param { proof_read: false, borrowed_keys: false, by_ref: false,
+                        caps.push(Param { nominal_slice: false, proof_read: false, borrowed_keys: false, by_ref: false,
                                 name,
                                 ty,
                                 mode_pos: (mode == 1).then_some((l, c)),
@@ -551,7 +551,7 @@ impl Lower<'_> {
             if sorted.as_deref() == Some(name.as_str()) {
                 return Err(err(l, c, "inout_alias", "a comparator sort closure cannot capture the vector it sorts"))
             }
-            caps.push(Param { proof_read: false, borrowed_keys: false, by_ref: false, name, ty,
+            caps.push(Param { nominal_slice: false, proof_read: false, borrowed_keys: false, by_ref: false, name, ty,
                 mode_pos: None, take: false, refine: None });
         }
         let target = format!("pruv_cls{}_{}", self.sorts, caller.name);

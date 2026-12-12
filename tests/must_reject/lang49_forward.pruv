@@ -1,0 +1,3 @@
+pub struct Row { id: i64 }
+fn read(v: Vec<Row>) -> i64 { return len(v); }
+pub fn forward(xs: [Row]) -> i64 { return read(xs); }

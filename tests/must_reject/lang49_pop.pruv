@@ -1,0 +1,10 @@
+pub enum E { A, B(s: String) }
+pub fn dup(take v: Vec<E>) -> Vec<E> ! alloc {
+ let mut a: Vec<E> = vec_new::<E>();
+ let mut b: Vec<E> = move v;
+ match vec_pop::<E>(inout b) {
+   Some(t) => { a = vec_push::<E>(move a, move t); a = vec_push::<E>(move a, move t); }
+   None => {}
+ }
+ return move a;
+}

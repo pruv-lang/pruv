@@ -934,7 +934,7 @@ impl<'a> Mono<'a> {
         let mut params = Vec::with_capacity(f.params.len());
         for p in &f.params {
             // G5 A0: the mode survives specialization
-            params.push(Param { proof_read: p.proof_read, borrowed_keys: p.borrowed_keys, by_ref: p.by_ref, name: p.name.clone(), ty: self.ty_key(&p.ty)?, refine: p.refine.clone(), take: p.take, mode_pos: p.mode_pos });
+            params.push(Param { nominal_slice: p.nominal_slice, proof_read: p.proof_read, borrowed_keys: p.borrowed_keys, by_ref: p.by_ref, name: p.name.clone(), ty: self.ty_key(&p.ty)?, refine: p.refine.clone(), take: p.take, mode_pos: p.mode_pos });
         }
         let ret = self.ty_key(&f.ret)?;
         let requires = self.cp_es(&f.requires)?;

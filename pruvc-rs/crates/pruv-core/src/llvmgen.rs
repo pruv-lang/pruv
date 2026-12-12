@@ -162,7 +162,32 @@ pub(crate) fn fieldless_enum(tt: &TypeTable, ty: &str) -> bool {
 }
 
 pub(crate) fn host_vec_enum<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a EnumDecl> {
-    value_enum(tt, ty.strip_prefix("vec<")?.strip_suffix('>')?)
+    let elem = ty.strip_prefix("vec<")?.strip_suffix('>')?;
+    value_enum(tt, elem).or_else(|| text_enum(tt, elem))
+}
+
+/// LANG-49: native vector elements with a String payload, directly or in a
+/// flat record. Do not recurse into vectors while classifying record fields.
+pub(crate) fn text_enum<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a EnumDecl> {
+    let TypeDecl::Enum(e) = tt.decl(ty)? else { return None };
+    if e.borrowing || ty.starts_with(G3_TYPE_PREFIX) || !e.tparams.is_empty() { return None; }
+    let mut text = false;
+    let valid = e.variants.iter().flat_map(|v| &v.fields).all(|f| {
+        if f.borrowed { return false; }
+        match f.ty.as_str() {
+            "i64" | "bool" | "u64" | "usize" => true,
+            "string" => { text = true; true }
+            t => matches!(tt.decl(t), Some(TypeDecl::Struct(s)) if !s.sealed && s.host.is_none()
+                && s.tparams.is_empty() && s.invariants.is_empty() && !crate::gtype::is_tuple_name(t)
+                && s.fields.iter().any(|fd| matches!(fd.ty.as_str(), "string" | "option<string>"))
+                && s.fields.iter().all(|fd| !fd.borrowed && match fd.ty.as_str() {
+                    "string" | "option<string>" => { text = true; true }
+                    "i64" | "bool" => true,
+                    _ => false,
+                })),
+        }
+    });
+    (valid && text).then_some(e)
 }
 
 pub(crate) fn host_descriptor_any(tt: &TypeTable, ty: &str) -> bool {
@@ -1813,7 +1838,7 @@ pub fn new_tt(prog: &Program) -> TypeTable {
         }
     }
     for ty in native_values {
-        let e = value_enum(&tt, &ty).unwrap();
+        let e = host_field_enum(&tt, &ty).unwrap();
         if e.variants.iter().any(|v| !v.fields.is_empty()) {
             tt.union_words.insert(ty, crate::abi::enum_size(&tt, e) / 8 - 1);
         }

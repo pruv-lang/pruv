@@ -1,5 +1,0 @@
-// LMAPPLAN117-G2 / GAPFIX11-D2 (GAPFIX-19, still open): `Vec<S>` of an enum with an owned payload is no Vec element,
-// also as a record field.
-pub enum S { N, T(key: String), B }
-pub struct R { id: String, xs: Vec<S> }
-pub fn f(r: R) -> i64 { return 1; }

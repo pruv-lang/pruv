@@ -615,9 +615,9 @@ must_reject|tests/must_reject/g16_option_enum_double_move.pruv	1 case: obl=0 1	-
 must_reject|tests/must_reject/g16_result_elem_view_cause.pruv	1 case: obl=0 1	--infer=0268116e1421
 must_reject|tests/must_reject/g17_f64_enum_vec_cause.pruv	1 case: obl=0 1	--infer=5440c7678ccb
 must_reject|tests/must_reject/g17_option_enum_contract.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
-must_reject|tests/must_reject/g17_option_option_enum_cause.pruv	1 case: obl=0 1	--infer=ccee52d26309
+must_reject|tests/must_reject/g17_option_option_enum_cause.pruv	1 case: obl=0 1	--infer=48a1b9a6382d
 must_reject|tests/must_reject/g17_option_record_vec_result.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
-must_reject|tests/must_reject/g17_vec_option_enum_cause.pruv	1 case: obl=0 1	--infer=1829d8eb0f61
+must_reject|tests/must_reject/g17_vec_option_enum_cause.pruv	1 case: obl=0 1	--infer=ebacaf24708c
 must_reject|tests/must_reject/g17_word_native_enum_nested.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/g17_word_native_enum_option.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/g17_word_native_enum_record.pruv	1 case: obl=1 1	--infer=ab92139b734d
@@ -626,7 +626,6 @@ must_reject|tests/must_reject/g18_option_record_contract.pruv	1 case: obl=0 1	--
 must_reject|tests/must_reject/g19_native_holder_in_record.pruv	1 case: obl=0 1	--infer=23cf8ed1dc2e
 must_reject|tests/must_reject/g19_native_holder_option_result.pruv	1 case: obl=0 1	--infer=d4a8dcd240fc
 must_reject|tests/must_reject/g19_vec_option_record_field.pruv	1 case: obl=0 1	--infer=4cb0ba815304
-must_reject|tests/must_reject/g19_vec_owning_enum_field.pruv	1 case: obl=0 1	--infer=a120bef1f3c7
 must_reject|tests/must_reject/g1_array_of_struct.pruv	1 case: obl=0 1	--infer=65e84f23888f
 must_reject|tests/must_reject/g1_bad_variant_contract.pruv	1 case: obl=2 1	--infer=4fb057557b11
 must_reject|tests/must_reject/g1_call_requires.pruv	1 case: obl=2 1	--infer=6dabab4a8c26
@@ -1266,6 +1265,13 @@ must_reject|tests/must_reject/lang48_match_integer.pruv	1 case: obl=0 1	--infer=
 must_reject|tests/must_reject/lang48_match_kind.pruv	1 case: obl=0 1	--infer=f6a97b9ad4ee
 must_reject|tests/must_reject/lang48_requires.pruv	1 case: obl=1 1	--infer=730a38536f03
 must_reject|tests/must_reject/lang48_unknown.pruv	1 case: obl=0 1	--infer=8cd1ca65bdbe
+must_reject|tests/must_reject/lang49_copy.pruv	1 case: obl=0 1	--infer=313fe6ea162e
+must_reject|tests/must_reject/lang49_forward.pruv	1 case: obl=0 1	--infer=68a27645f981
+must_reject|tests/must_reject/lang49_index.pruv	1 case: obl=1 1	--infer=12c8e73ee919
+must_reject|tests/must_reject/lang49_lifetime.pruv	1 case: obl=0 1	--infer=6bbd02572dce
+must_reject|tests/must_reject/lang49_move.pruv	1 case: obl=0 1	--infer=ceb179a75249
+must_reject|tests/must_reject/lang49_mut.pruv	1 case: obl=0 1	--infer=53fff13555c5
+must_reject|tests/must_reject/lang49_pop.pruv	1 case: obl=0 1	--infer=d4aab459621f
 must_reject|tests/must_reject/lg10_err_binder.pruv	1 case: obl=0 1	--infer=3450678d6a6d
 must_reject|tests/must_reject/lg10_err_buffer_record.pruv	1 case: obl=0 1	--infer=42755673a64b
 must_reject|tests/must_reject/lg10_err_ctor_payload.pruv	1 case: obl=0 1	--infer=3f49fa8f428b
@@ -2986,6 +2992,13 @@ runtime|tests/runtime/lang43_checked.pruv	1 case: obl=16 1	--infer=ff21b9cd186c
 runtime|tests/runtime/lang47_record_iter.pruv	1 case: obl=22 1	--infer=e2cd35e696a2
 runtime|tests/runtime/lang48_const.pruv	1 case: obl=13 1	--infer=3c5a925a420d
 runtime|tests/runtime/lang48_text.pruv	1 case: obl=26 1	--infer=42a40d70358b
+runtime|tests/runtime/lang49_empty.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+runtime|tests/runtime/lang49_field.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+runtime|tests/runtime/lang49_owned.pruv	1 case: obl=6 1	--infer=4bab64618615
+runtime|tests/runtime/lang49_slices.pruv	1 case: obl=5 1	--infer=6ce3ea8b6961
+runtime|tests/runtime/lang49_tag.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+runtime|tests/runtime/lang49_unused.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+runtime|tests/runtime/lang49_utf8.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/lg10_e1_bool_err.pruv	1 case: obl=2 1	--infer=b32dca76baae
 runtime|tests/runtime/lg10_e1_enum_err.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/lg10_e1_i64_same.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
