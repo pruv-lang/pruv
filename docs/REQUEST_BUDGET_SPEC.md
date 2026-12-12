@@ -841,11 +841,12 @@ keyed-map operations are linear in key length, nothing scans or copies the whole
 
 The host owns the buffer's memory and nothing else. It does not inspect, edit or interpret its words; it only
 allocates a zeroed larger buffer on `Grow` (at least `max(N, 2·len)` words, `docs/RESIDENT_STATE_SPEC.md`), passes
-the old one to `grow` and drops it afterwards. Pruv re-validates the header (O(1)) on every entry and treats every
-index it reads as untrusted: all accesses are total, and an inconsistent header is `InvalidInput` with no write.
-Removed entries go to a free list and keep their key/blob regions for reuse; removing an entry also frees its
-children at once (e.g. `forgetTurn` frees its activities, O(children + key length)). Arena records outgrown by a
-longer key or blob are reclaimed by the next `grow`.
+the old one to `grow` and drops it afterwards. Validate the header at admission and reject invalid inputs before
+mutation. M4 relies on proved preservation under exclusive ownership instead of checking the header
+at every entry. Accesses must remain total under the admitted invariants.
+Removed entries go to a free list. `forgetTurn` invalidates activities by changing the turn generation.
+Allocation reclaims dead children lazily from the preserved list (P21b). The next `grow` reclaims
+arena records outgrown by longer keys or blobs.
 
 ### 8.3 Test adapter (not product)
 
@@ -894,7 +895,7 @@ Keyed-map operations are linear in key length in expectation with the open-addre
 | Rejected charge | halt bound |
 | noteFailure | `O(key length)` |
 | noteTool | `O(turnId + activityId + ref key lengths)`; no scan of A |
-| forgetTurn | `O(turnId length + A of that turn)`: the turn and its activities are freed at once |
+| forgetTurn | Expected `O(turnId length + 1)` for lookup and generation invalidation, independent of activity count. Account for deferred reclamation at allocation. |
 | runStarted/runWaiting/runEnded | `O(R + key lengths)` when REFRESH is reached |
 | REFRESH | `O(R + key lengths)` |
 | BEGIN/ARM/SETTLE/DROP/CLOSE | `O(key lengths + U)` absent synchronous FIRE |
@@ -1023,7 +1024,7 @@ authentication to attack. What is tested is that malformed or stale input cannot
 | F02 | Truncated, overlong or inconsistent length fields | `InvalidInput`, state unchanged |
 | F03 | String slot outside the text pool, lone surrogate where not admitted | `InvalidInput` |
 | F04 | Async adapter only: resume with a mismatched pending query kind | `InvalidInput`, no effect |
-| F05 | Wrong answer type (non-boolean isQuiet/releaseHeld, non-string delegation id) | `InvalidInput`, no effect |
+| F05 | Wrong answer type (non-boolean isQuiet/releaseHeld, non-string delegation id) | Reject the answer. For invalid delegation IDs after SETTLE, return status 2, retain settled state and apply its effects once. No further mutation or retry. |
 | F06 | `fire(budgetId)` for an unknown, closed or already-fired budget | Pruv no-op, no effect |
 | F07 | `now` going backwards between calls | Settled time never negative (`max(0, …)`) |
 | F08 | Duplicate UUID supplied for a second open | Pruv refuses with `InvalidInput` (budget ids must be unique) |

@@ -395,9 +395,10 @@ IDs and messages are kept as UTF-16. OS paths stay within the existing POSIX ada
 
 ### 7.2 Resource bounds
 
-Keep the 32-active-request boundary explicit in the scenario comparison (P08). Require the declared
-refusal and cleanup. Packet size and sequence probes cannot establish limits on the synchronous entries.
-A release check must cover actual resource bounds and avoid silent truncation.
+P08 exercises 33 requests. The synchronous runner uses `sync_policies` without the default P6
+limit policy. All 33 can succeed and compare as exact. This fixture does not prove refusal at 32 or
+cleanup after refusal. Check actual resource bounds and cleanup separately before claiming coverage.
+Packet size and sequence probes cannot establish limits on the synchronous entries.
 
 The 50-item list, 200-turn and 2 MiB text limits belong to the readers. The handler adds no
 `slice(0,50)` or `slice(0,200)`. A fake returning one more valid row than a limit detects such a cut.
@@ -427,8 +428,9 @@ difference.
   setup and cleanup. On pre-aborted Grok verification, skip the aborted load check, retain timer cleanup,
   report copy abort and let the copy side remove the path instead of a second handler removal.
 - REQ-M: an explicit undefined model becomes the empty string only in the corresponding create call and seed.
-- REQ-L: accept only UTF-16 replacement of lone units in projected list titles, created titles and turn
-  prompts/replies. No other field may change under this projection.
+- REQ-L: accept only UTF-16 replacement of lone units in list titles where the oracle item has a
+  `boundSessionId` field, created titles and turn prompts/replies. Titles of items without that field
+  and all other fields must remain unchanged.
 
 P5 never applies to fixed WireError messages or script-given Error.message; an empty synthetic
 `checkFolder` message is exact. In common Q both sides get the same engine results, so engine-policy
@@ -502,7 +504,7 @@ then Fisher–Yates shuffle. The same JSONL feeds the synchronous rs/rust produc
 | Q5 Grok | 250 | stage-wise success/failure of target/copy/verify/rollback |
 | Q6 errors/cancel | 250 | class/name/code combos, reason identity, deadline, cancel during cleanup |
 | Q7 concurrency | 250 | 2–4 requests, same/other key, session mutation, retry |
-| Q8 protocol/domain | 250 | completion corruption, limits, explicit excluded values |
+| Q8 protocol/domain | 250 | limits and explicit excluded values. The synchronous host ignores generated `corrupt` directives, so this count provides no completion-corruption coverage. |
 | Total | **2,000** | |
 
 On failure save seed, case, family, input, script, both results and the first trace difference.

@@ -3,7 +3,7 @@
 P0 has not measured these jobs inside Lair yet. The numbers identify candidates, not ranks.
 Measure elapsed time and peak memory on representative inputs in the current app. Record the input, platform,
 observed result and workload boundary with each measurement, then fix the ranking. Include chat import in that
-ranking and wire its completed pieces first. The whole backend and UI come later. Renderer work (including
+ranking and wire its completed pieces first in P1. The whole backend and UI come later. Renderer work (including
 `marked` and `highlight.js`) is out of scope.
 
 | ID | Whole job | Current Lair source and dependencies | Pruv implementation options via G6b trusted adapters | Status |

@@ -79,10 +79,11 @@ Each claimed win must show an assembly or instruction diff naming the check that
 ## 6. Correspondence
 
 Use the [job queue](L3_RESTRUCTURE_SPEC.md) for scheduling. Existing correspondence IDs identify modules:
-step 2 covers shared packages. Step 3 labels the shared library boundaries: 3.1 ent_u16, 3.2 ent_path and
-ent_packet, 3.3 ent_value and ent_state, 3.4 ent_accounts and ent_dispatch, 3.5 ent_bound and ent_canon,
-3.6 ent_sources, 3.7 entry_api, 3.8 entry/root then req. Step 4 labels pieces: 4.1 MCP, 4.2 supervisor,
-4.3 Grok, 4.3f Codex, 4.3h Claude, 4.4 Qwen/Codex/OpenCode, 4.5 entry/req, 4.6 budget. In step 4.3h each hand function
+step 2 covers shared packages. Step 3 labels the hand implementations: 3.1 ent_u16 and ent_path,
+3.2 ent_wire and ent_packet, 3.3 ent_value, 3.4 ent_state and ent_dispatch, 3.5 ent_bound and ent_canon,
+3.6 ent_sources, 3.7 entry_api, 3.8 ent_accounts and entry/root. Step 4 labels pieces: 4.1 MCP,
+4.2 supervisor, 4.3 Grok, 4.3d/e Qwen, 4.3f Codex, 4.3g OpenCode, 4.3h Claude and 4.4 entry/req.
+In step 4.3h each hand function
 names its Pruv counterpart with `// Pruv: module::fn`. These IDs impose no release order.
 
 ## 7. Done criteria for the language track
