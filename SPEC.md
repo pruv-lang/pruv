@@ -6331,6 +6331,7 @@ read by the checker, the verifier and both backends.
   selects None (0) or Some (1). Only Some has an active vector descriptor at offset 8 (32 bytes total,
   alignment 8). A present empty vector differs from None. Rust callers use native `Option<Vec<T>>`;
   a returned Some transfers ownership of the backing allocation exactly once.
+  An optional result of a record with such a field uses the native outer tag and record payload.
   Tests: [optional scalar vector](tests/spec/r6p_21_entry_option_vec.pruv), [entry records](tests/spec/r6p_21_entry_record.pruv), [C and Rust ownership](tests/abi/check_owned_option.py). GAPFIX-7b: [enum options](tests/spec/r6p_21_option_enum.pruv), [String and byte buffers](tests/spec/r6p_21_flat_buffers.pruv),
   [nested record](tests/spec/r6p_21_nested_record.pruv), [owned fields runtime](tests/runtime/r6p_21_owned_fields.pruv),
   [enum options in `Vec<S>` elements](tests/runtime/r6p_21_vec_option_enum.pruv), [depth 2 reject](tests/must_reject/r6p_21_deep_entry.pruv),

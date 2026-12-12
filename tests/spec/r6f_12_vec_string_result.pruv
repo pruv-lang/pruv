@@ -27,3 +27,9 @@ pub fn again(take words: Vec<String>) -> Vec<String> ! alloc
 pub fn none() -> Vec<String> ! alloc {
   return vec_new::<String>();
 }
+
+pub fn echo(take v: Vec<String>) -> Vec<String> ! alloc
+  ensures forall i in 0..len(result): 0 <= len(result[i])
+{
+  return move v;
+}

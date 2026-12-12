@@ -237,7 +237,8 @@ pub(crate) fn native_option_result(tt: &TypeTable, ty: &str) -> bool {
         || opt_vec_elem_option(tt, ty).is_none() && !host_owned_result_record(tt, ty)
             && host_option_payload(ty).and_then(|t| host_record_any(tt, t)).is_some_and(|s|
                 field_owns_storage(tt, &s.name) && !word_value_enum_record(tt, s)
-                && s.fields.iter().any(|f| host_vec_struct_any(tt, &f.ty).is_some() || host_vec_enum(tt, &f.ty).is_some())
+                && s.fields.iter().any(|f| host_vec_struct_any(tt, &f.ty).is_some() || host_vec_enum(tt, &f.ty).is_some()
+                    || matches!(f.ty.as_str(), "option<vec<i64>>" | "option<vec<bool>>"))
                 && s.fields.iter().all(|f| host_option_payload(&f.ty).is_none_or(|p| tt.decl(p).is_none())))
 }
 
@@ -7575,6 +7576,8 @@ impl<'a> FnGen<'a> {
                     _ => None,
                 };
                 if let Some((call, elem)) = inout_push {
+                    // This path bypasses the ordinary push that registers the allocation helpers.
+                    self.m.vec_elems.insert((elem.to_string(), false));
                     let new = self.ev(arg(&call.args, 1)?, true)?;
                     let pending = self.temps.last().map_or(0, Vec::len);
                     if self.vec_slot_owner(&new) {

@@ -34,7 +34,10 @@ def check(compiler, work):
 
 
 def check_growth_and_payloads(compiler, work):
-    source = ROOT / "tests/spec/r6f_21_inout_vec_param.pruv"
+    growth = ROOT / "tests/spec/r6f_21_inout_vec_param.pruv"
+    payloads = ROOT / "tests/spec/r6p_21_entry_option_vec.pruv"
+    source = work / "both.pruv"
+    source.write_text(growth.read_text() + payloads.read_text())
     main, sol, exe = work / "main.rs", work / "sol.rs", work / "caller"
     ll, obj, rt = work / "host.ll", work / "host.o", work / "rt.o"
     main.write_text("""mod sol;
@@ -54,14 +57,32 @@ fn main() {
             if spare { assert_eq!(before, (v.as_ptr(), v.capacity())); }
         }
     }
+    let mut v = Vec::new();
+    assert_eq!(sol::push_error(&mut v), Err(-1));
+    assert_eq!(v, [42]);
     for present in [true, false] {
         let card = sol::card(-7, present);
         assert_eq!(card.verify, present.then(|| vec![-7]));
         assert_eq!(card.flags, present.then(Vec::new));
+        let mut ids = Vec::with_capacity(7);
+        ids.push(-3);
+        let before = (ids.as_ptr(), ids.capacity());
+        let e = sol::Event { key: "entry".into(), ids: Some(ids), vec_in: Some(vec![true, false]) };
+        let out = sol::maybe(e, present);
+        assert_eq!(out.is_some(), present);
+        if let Some(out) = out {
+            let ids = out.ids.unwrap();
+            assert_eq!(before, (ids.as_ptr(), ids.capacity()));
+            assert_eq!(ids, [-3]);
+            assert_eq!(out.vec_in, Some(vec![true, false]));
+            assert_eq!(out.key, "entry");
+        }
     }
     for n in [0, 1u64 << 63, u64::MAX] {
         assert!(matches!(sol::status(n, false), Ok(x) if x == n));
         assert!(matches!(sol::status(n, true), Err(sol::Probe::Missing)));
+        assert!(matches!(sol::propagate(Ok(n)), Ok(1)));
+        assert!(matches!(sol::propagate(Err(sol::Probe::Failed)), Err(sol::Probe::Failed)));
         let map = std::collections::HashMap::from([(String::from("k"), n as usize)]);
         assert_eq!(sol::lookup(n as usize), map["k"]);
     }
@@ -72,6 +93,9 @@ fn main() {
         if backend == "rust":
             subprocess.run([compiler, source, "--emit", "rs", "-o", sol], check=True)
         else:
+            # A second vector function must not supply missing declarations for grow.
+            subprocess.run([compiler, growth, "--backend", backend, "--emit", "ll", "-o", ll], check=True)
+            subprocess.run(["clang", "-c", ll, "-o", obj], check=True)
             subprocess.run([compiler, source, "--backend", backend, "--emit", "ll", "-o", ll,
                             "--rust-bindings", sol], check=True)
             assert "@pruv_abi_grow(" not in ll.read_text()

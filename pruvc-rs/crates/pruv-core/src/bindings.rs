@@ -1584,10 +1584,10 @@ fn conv_module(tt: &TypeTable, shared: &std::collections::HashSet<&str>, records
         if shared.contains(name) { continue; }
         let Some(TypeDecl::Struct(s)) = tt.decl(name) else { continue };
         let views: Vec<_> = s.fields.iter().map(|f| format!("{}: {}", f.name, conv_view(tt, shared, &f.ty, &format!("(&x.{})", f.name)))).collect();
-        let names: Vec<_> = s.fields.iter().map(|f| f.name.clone()).collect();
-        let moves: Vec<_> = s.fields.iter().map(|f| format!("{}: {}", f.name, conv_move(tt, shared, &f.ty, &f.name))).collect();
+        // Field projections cannot shadow a conversion helper such as vec_in.
+        let moves: Vec<_> = s.fields.iter().map(|f| format!("{}: {}", f.name, conv_move(tt, shared, &f.ty, &format!("x.{}", f.name)))).collect();
         o.push_str(&format!("    pub unsafe fn view_{name}(x: &super::{name}, k: &mut Keep) -> pe::{name} {{ pe::{name} {{ {} }} }}\n", views.join(", ")));
-        o.push_str(&format!("    pub fn move_{name}(x: super::{name}) -> pe::{name} {{ let super::{name} {{ {} }} = x; pe::{name} {{ {} }} }}\n", names.join(", "), moves.join(", ")));
+        o.push_str(&format!("    pub fn move_{name}(x: super::{name}) -> pe::{name} {{ pe::{name} {{ {} }} }}\n", moves.join(", ")));
     }
     for e in enums {
         let name = &e.name;

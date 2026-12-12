@@ -2981,6 +2981,11 @@ impl Checker {
         Ok(())
     }
 
+    // A fieldless error and a u64 both copy without introducing a drop before '?'.
+    fn try_value(&self, ty: &GType) -> bool {
+        self.u64_result(ty) || is_value(ty, &|n| self.value_decl(n))
+    }
+
     fn u64_result(&self, ty: &GType) -> bool {
         ty.name == "result" && matches!(ty.args.as_slice(), [ok, err]
             if ok.to_key() == "u64" && crate::llvmgen::fieldless_enum(&self.tt, &err.to_key()))
@@ -5224,7 +5229,7 @@ impl Checker {
                 let names: Vec<&str> = inside
                     .iter()
                     .filter_map(|(x, _)| named(x))
-                    .filter(|n| scope.get(*n).is_some_and(|e| !is_value(&e.ty, &|d| self.value_decl(d))))
+                    .filter(|n| scope.get(*n).is_some_and(|e| !self.try_value(&e.ty)))
                     .collect();
                 for (c, _) in &all {
                     if !matches!(c, Expr::Call(_)) {
@@ -5291,7 +5296,7 @@ impl Checker {
                 return Err(Self::try_position_error(line, col));
             }
             let mut take = false;
-            if !is_value(&t, &|n| self.value_decl(n)) {
+            if !self.try_value(&t) {
                 // LG18 (G-LG14-1): an operand of an owned type (Vec, HashMap, String) may be bound only when it is a
                 // call result (not subview) or a plain move passed directly as an argument of a non-foreign user
                 // function to a take parameter of exactly its type: the temporary is moved into the same call, so it
@@ -5356,7 +5361,7 @@ impl Checker {
             Expr::Unary(_) | Expr::Binary(_) | Expr::Index(_) => kids_plain(),
             _ => match expr_ty(a) {
                 Some(k) => {
-                    GType::try_from_key(k).is_ok_and(|t| is_value(&t, &|d| self.value_decl(d))) && kids_plain()
+                    GType::try_from_key(k).is_ok_and(|t| self.try_value(&t)) && kids_plain()
                 }
                 None => false,
             },
@@ -5394,7 +5399,7 @@ impl Checker {
         names(&root, &mut all);
         for n in used {
             if let Some(entry) = scope.get(&n) {
-                if all.iter().filter(|x| **x == n).count() > 1 && !is_value(&entry.ty, &|d| self.value_decl(d)) {
+                if all.iter().filter(|x| **x == n).count() > 1 && !self.try_value(&entry.ty) {
                     return Err(Self::try_position_error(line, col));
                 }
             }
