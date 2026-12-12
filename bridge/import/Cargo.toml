@@ -22,3 +22,7 @@ napi-build = "2"
 lto = true
 codegen-units = 1
 strip = "symbols"
+
+# Unit tests run outside Node and have no host symbols at link time.
+[dev-dependencies]
+napi = { version = "3", default-features = false, features = ["dyn-symbols"] }

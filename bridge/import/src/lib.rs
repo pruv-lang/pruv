@@ -64,6 +64,20 @@ impl Packet {
         Ok(Self { slots, text })
     }
 
+    // C1 owns calendar conversion. Check the wire shape before publishing.
+    fn timestamp(&self, index: usize) -> Result<Option<String>> {
+        let value = self.field(index)?;
+        if let Some(stamp) = &value {
+            const FORMAT: &[u8] = b"dddd-dd-ddTdd:dd:dd.dddZ";
+            if stamp.len() != FORMAT.len() || !stamp.bytes().zip(FORMAT).all(|(c, &expected)| {
+                if expected == b'd' { c.is_ascii_digit() } else { c == expected }
+            }) {
+                return Err(invalid());
+            }
+        }
+        Ok(value)
+    }
+
     fn field(&self, index: usize) -> Result<Option<String>> {
         let offset = self.slots[index];
         let size = self.slots[index + 1];
@@ -82,7 +96,7 @@ pub fn list_external(files: Vec<Edge>) -> Result<Vec<Tail>> {
     if files.len() > 50 { return Err(invalid()); }
     files.into_iter().map(|edge| {
         let p = Packet::decode(claude::tail_packet(&edge.data, edge.cut.into()), 1)?;
-        Ok(Tail { title: p.field(8)?, last_at: p.field(14)? })
+        Ok(Tail { title: p.field(8)?, last_at: p.timestamp(14)? })
     }).collect()
 }
 
@@ -94,11 +108,25 @@ pub fn read_external(data: Uint8Array, cut: bool) -> Result<Record> {
         turns.push(Turn {
             prompt: p.field(i)?.ok_or_else(invalid)?,
             reply: p.field(i + 2)?.ok_or_else(invalid)?,
-            created_at: p.field(i + 4)?,
-            completed_at: p.field(i + 6)?,
+            created_at: p.timestamp(i + 4)?,
+            completed_at: p.timestamp(i + 6)?,
             tools: p.slots[i + 8].try_into().map_err(|_| invalid())?,
             clipped: match p.slots[i + 9] { 0 => None, 1 => Some(true), _ => return Err(invalid()) },
         });
     }
     Ok(Record { turns, omitted_before: p.slots[6] == 1, title: p.field(8)?, model: p.field(16)? })
+}
+
+#[test]
+fn reject_failure_and_invalid_timestamp_packets() {
+    assert!(Packet::decode(vec![2, 0], 2).is_err());
+    let mut packet = Packet::decode(claude::tail_packet(b"", 0), 1).unwrap();
+    assert_eq!(packet.timestamp(14).unwrap(), None);
+    packet.slots[14] = 0;
+    assert!(packet.timestamp(14).is_err());
+    packet.slots[15] = 24;
+    packet.text = vec![b'0'; 24];
+    assert!(packet.timestamp(14).is_err());
+    packet.text = b"2025-02-03T04:05:06.007Z".to_vec();
+    assert!(packet.timestamp(14).unwrap().is_some());
 }
