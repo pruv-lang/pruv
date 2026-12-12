@@ -24,3 +24,25 @@ pub fn remain(d: Option<i64>, n: i64) -> Countdown {
         }
     }
 }
+pub fn consume(take v: Vec<String>) -> Code {
+    if len(v) == 0 { return Code::A; }
+    return Code::B;
+}
+pub fn lookup(m: HashMap<String, i64>) -> Code {
+    if len(m) == 0 { return Code::A; }
+    return Code::C;
+}
+pub struct Taken { tag: Code, x: i64, maybe: Option<Code> }
+pub fn taken(take r: Taken) -> Code {
+    match r.maybe {
+        Some(c) => { return c; }
+        None => { return r.tag; }
+    }
+}
+pub enum Counts { Empty, Pair(a: u64, b: usize) }
+pub fn counts(a: u64, b: usize) -> Counts { return Counts::Pair(a, b); }
+pub struct Wide {
+    a: bool, b: bool, c: bool, d: bool, e: bool, f: bool, g: bool, h: bool,
+    i: bool, j: bool, k: bool, l: bool, m: bool, n: bool, o: bool, p: bool, q: bool
+}
+pub fn wide(w: Wide) -> Wide { return w; }

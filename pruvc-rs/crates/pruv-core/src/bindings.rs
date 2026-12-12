@@ -1831,7 +1831,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             .map(|(_, f)| f.ret.as_str());
         let native = prog.functions.iter().enumerate()
             .filter(|(i, f)| f.foreign.is_none() && prog.explicit.as_ref().is_none_or(|e| e.fns[*i].host_entry))
-            .flat_map(|(_, f)| f.params.iter().filter(|p| !p.take && p.mode_pos.is_none()
+            .flat_map(|(_, f)| f.params.iter().filter(|p| p.mode_pos.is_none()
                 && crate::llvmgen::host_record_param(&tt, p).is_none()
                 && crate::llvmgen::typed_record(&tt, &p.ty).is_some()).map(|p| p.ty.as_str())
                 .chain(crate::llvmgen::typed_large_result(&tt, f).then_some(f.ret.as_str())))

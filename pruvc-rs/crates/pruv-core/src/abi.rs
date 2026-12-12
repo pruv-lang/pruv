@@ -47,13 +47,13 @@ impl<'a> Words<'a> {
         r
     }
 
-    /// Whether a G3 application or tuple below this type needs the active-payload flag.
+    /// Whether a G3 application, tuple or compact tag below this type needs the active-payload flag.
     fn has_new(&mut self, ty: &str) -> bool {
         if let Some(&r) = self.hn.get(ty) {
             return r;
         }
         let tt = self.tt;
-        let r = if is_new_app(ty) || crate::gtype::is_tuple_name(ty) {
+        let r = if tt.byte_enums.contains(ty) || is_new_app(ty) || crate::gtype::is_tuple_name(ty) {
             true
         } else if !is_user_type(ty) {
             false
@@ -2285,8 +2285,8 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
         for x in &w.lines {
             body.push(format!("  {}", x));
         }
-        body.push("  ret void".to_string());
         if byte_result { body.push(TYPED_END.into()); }
+        body.push("  ret void".to_string());
         ret = "void";
     } else if rt == "unit" {
         body.push(format!("  call void {}({})", entry, argl));
@@ -2317,7 +2317,7 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
     if !views.is_empty() {
         let mut k = 0;
         for line in &mut body {
-            if line.starts_with("  ret ") {
+            if line.lines().next_back().is_some_and(|s| s.starts_with("  ret ")) {
                 let mut drop = String::new();
                 for (q, words) in &views {
                     drop.push_str(&format!(concat!(
@@ -2553,8 +2553,10 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
         ("void", ext, tb)
     } else if byte_result {
         ext.pop();
-        tb.push(format!("  %byte = extractvalue {} %r, 0", lty(rt)));
-        tb.push("  ret i8 %byte".into());
+        // Keep any handoff restoration and view cleanup attached to the return.
+        let end = tb.last_mut().unwrap();
+        let cleanup = end.strip_suffix("  ret void").unwrap();
+        *end = format!("{cleanup}  %byte = extractvalue {} %r, 0\n  ret i8 %byte", lty(rt));
         (if byte_ext.is_empty() { "i8" } else { "zeroext i8" }, ext, tb)
     } else if rt == "bool" {
         tb.retain(|line| line.trim() != "%rz = zext i1 %r to i64");

@@ -2,3 +2,12 @@
 pub enum Code { A, B, C }
 pub struct Info { code: Code, n: i64, m: Option<Code> }
 pub fn echo(i: Info) -> Info { return i; }
+pub struct Inner { c: Code }
+pub struct Outer { r: Inner }
+pub enum Wrap { Empty, Full(x: Outer) }
+pub fn wrapped(w: Wrap) -> i64 {
+    match w {
+        Wrap::Empty => { return 0; }
+        Wrap::Full(x) => { return 1; }
+    }
+}

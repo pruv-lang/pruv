@@ -3710,9 +3710,9 @@ runtime|runtime/gapfix41_entry [--no-verify]	2 cases: exit 2	llvm=17efbd5abd5f	r
 runtime|runtime/gapfix41_entry [default]	2 cases: exit 2	llvm=82b263e49aea	rust=3805114482d7
 runtime|runtime/gapfix42_entry [--no-verify]	2 cases: exit 2	llvm=2e3beaa7186a	rust=24614f2760cd
 runtime|runtime/gapfix42_entry [default]	2 cases: exit 2	llvm=8cf659f193ee	rust=6057603026ba
-runtime|runtime/gapfix43_entry [--no-verify]	2 cases: exit 2	llvm=387664482218	rust=a3ea60f39a11
-runtime|runtime/gapfix43_entry [default]	2 cases: exit 2	llvm=1cbe907797f2	rust=ce2ff1fe0e9a
-runtime|runtime/gapfix43_tag	2 cases: exit 2	llvm=c57755371a96	rust=d4e2b10e3dd0
+runtime|runtime/gapfix43_entry [--no-verify]	2 cases: exit 2	llvm=25b00e720f20	rust=a70ea7f5686c
+runtime|runtime/gapfix43_entry [default]	2 cases: exit 2	llvm=56d457e4a84b	rust=4a94248fd504
+runtime|runtime/gapfix43_tag	2 cases: exit 2	llvm=7c60b87b189e	rust=32990c1f22ac
 runtime|runtime/gapfix5b2_insert_temps [--no-verify]	2 cases: exit 2	llvm=7f0158853905	rust=741390791cf7
 runtime|runtime/gapfix5b2_insert_temps [default]	2 cases: exit 2	llvm=879969d973d9	rust=7684d746a057
 runtime|runtime/gapfix5b2_pop_enum [--no-verify]	2 cases: exit 2	llvm=8c63da295607	rust=2f72859f3950
