@@ -3747,9 +3747,9 @@ runtime|runtime/lang47_record_iter [default]	2 cases: exit 2	llvm=ba13b2a0b3f6	r
 runtime|runtime/lang48_const [--no-verify]	2 cases: exit 2	llvm=1cea055692d0	rust=15e77a01328d
 runtime|runtime/lang48_const [--trust-callers]	2 cases: exit 2	llvm=f6629c39d2c2	rust=6a1846a4c1c4
 runtime|runtime/lang48_const [default]	2 cases: exit 2	llvm=f6629c39d2c2	rust=6a1846a4c1c4
-runtime|runtime/lang48_text [--no-verify]	2 cases: exit 2	llvm=f84513c3cff0	rust=8667763710c5
-runtime|runtime/lang48_text [--trust-callers]	2 cases: exit 2	llvm=fd13c26b4b3e	rust=82d1324bd72b
-runtime|runtime/lang48_text [default]	2 cases: exit 2	llvm=18818cc22f4a	rust=246715d0b837
+runtime|runtime/lang48_text [--no-verify]	2 cases: exit 2	llvm=d552d3c8917a	rust=de27a56de171
+runtime|runtime/lang48_text [--trust-callers]	2 cases: exit 2	llvm=461d57cb9a8d	rust=4acbaea853d5
+runtime|runtime/lang48_text [default]	2 cases: exit 2	llvm=5bfa73fea29b	rust=66388d84ebf0
 runtime|runtime/lg10_e1_bool_err [--no-verify --trust-callers]	2 cases: exit 2	llvm=42624ef1de4e	rust=2fa53d51f46a
 runtime|runtime/lg10_e1_bool_err [--no-verify]	2 cases: exit 2	llvm=42624ef1de4e	rust=2fa53d51f46a
 runtime|runtime/lg10_e1_bool_err [--trust-callers]	2 cases: exit 2	llvm=c7eea5824321	rust=72aecf4528c6
