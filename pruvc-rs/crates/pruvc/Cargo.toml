@@ -7,6 +7,10 @@ description = "Pruv compiler (Rust port): LLVM object/link layer and dev-only pr
 autobins = false
 build = "build.rs"
 
+[features]
+default = ["llvm"]
+llvm = ["dep:llvm-sys", "dep:tempfile"]
+
 [lib]
 name = "pruvc"
 path = "src/lib.rs"
@@ -19,12 +23,13 @@ path = "src/main.rs"
 [[bin]]
 name = "pruvc-ir-tool"
 path = "src/bin/pruvc-ir-tool.rs"
+required-features = ["llvm"]
 
 [dependencies]
 pruv-core = { path = "../pruv-core" }
 pruv-proof = { path = "../pruv-proof" }
-llvm-sys = { version = "=221.1.2", features = ["force-static"] }
-tempfile = "=3.27.0"
+llvm-sys = { version = "=221.1.2", optional = true, features = ["force-static"] }
+tempfile = { version = "=3.27.0", optional = true }
 sha2 = "=0.10.9"
 
 [build-dependencies]

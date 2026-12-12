@@ -75,6 +75,7 @@ pub struct Args {
     pub also_llvm: Option<(String, String)>,
     /// obj/exe are always Some (default host). rs/ll only when --target was given (validated but not used).
     pub target: Option<Target>,
+    #[cfg_attr(not(feature = "llvm"), allow(dead_code))]
     pub cpu: Cpu,
 }
 

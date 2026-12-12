@@ -1,0 +1,70 @@
+name: Build pruvc without LLVM
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["pruvc-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            ext: .exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+        working-directory: pruvc-rs
+    env:
+      BIN: pruvc${{ matrix.ext }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Limit nested MSBuild and Z3 compiler parallelism
+        if: runner.os == 'Windows'
+        run: |
+          echo '_CL_=-MP4' >> "$GITHUB_ENV"
+          echo 'CMAKE_BUILD_PARALLEL_LEVEL=2' >> "$GITHUB_ENV"
+          echo 'CARGO_BUILD_JOBS=4' >> "$GITHUB_ENV"
+      - name: Build with the pinned Rust toolchain
+        run: |
+          rustc -vV | grep -Fx 'host: ${{ matrix.target }}'
+          cargo build --release --locked --no-default-features -p pruvc --bin pruvc
+      - name: Check source output and native diagnostics
+        run: |
+          python - <<'PY'
+          import json, os, pathlib, subprocess
+          for kind in ("rs", "obj", "exe"):
+              out = pathlib.Path("sum." + kind)
+              run = subprocess.run(["target/release/" + os.environ["BIN"], "../examples/sum.pruv",
+                                    "--emit", kind, "-o", str(out)], stdout=subprocess.PIPE)
+              result = json.loads(run.stdout)
+              if kind == "rs":
+                  assert run.returncode == 0 and result["ok"] and out.stat().st_size
+              else:
+                  assert run.returncode == 1 and not out.exists()
+                  assert (result["stage"], result["code"]) == ("codegen", "llvm_disabled")
+          PY
+      - name: Package executable and Z3 notice
+        run: |
+          cp "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/z3-src-*/z3/LICENSE.txt Z3-LICENSE.txt
+          tar -czf pruvc.tar.gz Z3-LICENSE.txt -C target/release "$BIN"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pruvc-${{ matrix.target }}
+          path: pruvc-rs/pruvc.tar.gz
+          if-no-files-found: error

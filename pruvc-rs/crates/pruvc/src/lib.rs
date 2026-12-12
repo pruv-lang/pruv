@@ -1,8 +1,11 @@
 //! pruvc: LLVM object / link / embedded-runtime layer (shared by the `pruvc`
 //! CLI and the dev-only `pruvc-ir-tool`).
 
+#[cfg(feature = "llvm")]
 pub mod link;
+#[cfg(feature = "llvm")]
 pub mod llvm;
+#[cfg(feature = "llvm")]
 pub mod runtime;
 pub mod target;
 

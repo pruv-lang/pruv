@@ -138,6 +138,7 @@ impl Cpu {
     }
 
     /// (cpu name, feature string) for LLVMCreateTargetMachine.
+    #[cfg(feature = "llvm")]
     pub fn resolve(&self, target: &Target) -> Result<(String, String)> {
         match self {
             Cpu::Generic => Ok(("generic".into(), String::new())),
