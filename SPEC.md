@@ -6890,7 +6890,7 @@ variants (R-6u-5).
   (`d[i] = s[i]` on `[u8; N]` / `[u16; N]`) or of a `let` declared `u8` / `u16`, the checker rewrites it to the
   cast `u8(s[i])` / `u16(s[i])` (R-6t-3). The cast range follows from the element facts, so the verified program
   needs no extra `requires` (the `verify/cast_range` obligation of the cast is discharged by those facts); under `--no-verify` both backends keep the checked cast (`try_from`, panic "cast out
-  of range"). Rust emits `(... as i64) as u8`; LLVM a `trunc`. Unchanged: any other expression (`s[i] + 1`), an
+  of range"). Verified Rust and LLVM load the stored width directly, including for an explicit matching cast. Unchanged: any other expression (`s[i] + 1`), an
   `[i64]` source and a `u8` field place stay `type/type_mismatch`; binding a fixed `[u8; N]` result as a `[u8]`
   local directly stays as it is (`copy` it, R-6t-4e); lending a fixed place as a mutable `[u8]` parameter is R-6t-4d. Tests:
   [accept](tests/spec/r6t_4c_narrow_elem.pruv), [reject i64 source](tests/spec/r6t_4c_narrow_i64.pruv),
@@ -7680,8 +7680,8 @@ and R-6z1-7.
   proved `i64(f)` as `(f as i64)`. rustc does not contract `a * b + c` into a fused multiply-add and has no
   fast-math, so the program computes the modelled values. The LLVM back end (SD-LANG-33) lowers `f64` as `double`:
   `fadd`/`fsub`/`fmul`/`fdiv` with no fast-math flags and no `llvm.fmuladd` (so no contraction), `fcmp olt/ole/ogt/oge/oeq`
-  and `une` for `!=`, `llvm.fabs`, `f64_min`/`f64_max` as `fcmp` + `select` chains with Rust's NaN rules (not bare
-  `llvm.minnum`), `f64_clamp` with a runtime bounds check, `sitofp` for `f64(i)` and `fptosi` for `i64(f)` only after the
+  and `une` for `!=`, `llvm.fabs`, `f64_min`/`f64_max` as `llvm.minimumnum`/`llvm.maximumnum`
+  (a number wins even against a signaling NaN, and opposite zeros give −0 for min and +0 for max), `f64_clamp` with a runtime bounds check, `sitofp` for `f64(i)` and `fptosi` for `i64(f)` only after the
   proved range (in `--no-verify` code a runtime range check against `[-2^63, 2^63)` runs first and stops the program);
   a payload is the 8-byte bit pattern in the existing i64 slot. `str_parse_f64` and `string_push_f64` are the internal
   routines of pruvc-rs/crates/pruv-core/src/f64_text.ll (C reference f64_text.c): parse first matches Rust's `f64`

@@ -1,0 +1,28 @@
+pub fn bounded(x: f64) -> f64
+  requires f64_is_finite(x) && 0.0 <= x && x <= 1000.0
+{ return x; }
+
+pub fn lower(x: f64) -> f64
+  requires f64_is_finite(x) && x >= 0.0
+{ return x; }
+
+pub fn split(x: f64, y: f64, z: f64) -> f64
+  requires f64_is_finite(x) && f64_is_finite(y) && f64_is_finite(z)
+  requires -10.0 <= x && x <= 10.0
+  requires y > -20.0 && 20.0 > y
+{ return x; }
+
+pub fn minimum(x: f64, y: f64) -> f64 { return f64_min(x, y); }
+pub fn maximum(x: f64, y: f64) -> f64 { return f64_max(x, y); }
+
+pub fn diff(a: [u8], b: [u8]) -> i32
+  requires len(a) > 0 && len(b) > 0
+{
+  let x: u8 = a[0];
+  let y: u8 = b[0];
+  return i32(x) - i32(y);
+}
+
+pub fn unit(a: [u16]) -> u16
+  requires len(a) > 0
+{ return u16(a[0]); }

@@ -2605,6 +2605,7 @@ pub struct Mod {
     /// LG-25: some `string_push_int` / `_pad` calls @pruv_i64_text (DECLS_INT_TEXT, defined only then)
     int_text: bool,
     float_intrinsics: bool,
+    float_minmax: bool,
     pow_used: bool,
     sqrt_used: bool,
     ceil_used: bool,
@@ -2714,6 +2715,7 @@ impl Mod {
             parse_i64: false,
             int_text: false,
             float_intrinsics: false,
+            float_minmax: false,
             pow_used: false,
             sqrt_used: false,
             ceil_used: false,
@@ -9223,13 +9225,10 @@ impl<'a> FnGen<'a> {
             }
             "f64_min" | "f64_max" => {
                 let y = &args[1].a;
-                let cmp = if name == "f64_min" { "olt" } else { "ogt" };
-                let ordered = self.op(format!("fcmp {cmp} double {x}, {y}"))?;
-                let best = self.op(format!("select i1 {ordered}, double {x}, double {y}"))?;
-                let y_nan = self.op(format!("fcmp uno double {y}, {y}"))?;
-                let best = self.op(format!("select i1 {y_nan}, double {x}, double {best}"))?;
-                let x_nan = self.op(format!("fcmp uno double {x}, {x}"))?;
-                format!("select i1 {x_nan}, double {y}, double {best}")
+                // IEEE 754-2019 minimumNumber ignores even a signaling NaN opposite a number.
+                self.m.float_minmax = true;
+                let op = if name == "f64_min" { "minimumnum" } else { "maximumnum" };
+                format!("call double @llvm.{op}.f64(double {x}, double {y})")
             }
             "f64_clamp" => {
                 let (lo, hi) = (&args[1].a, &args[2].a);
@@ -9248,6 +9247,14 @@ impl<'a> FnGen<'a> {
     }
 
     fn ev_cast(&mut self, input: &Expr, target: &crate::intwidth::IntWidth) -> R<V> {
+        if self.verified {
+            if let Some(ix) = crate::codegen::stored_index(input, target.name) {
+                let a = self.ev(&ix.array, false)?;
+                let i = self.ev(&ix.index, false)?;
+                let ptr = self.index_ptr(&a, &i)?;
+                return Ok(V::new(vkind(target.name), self.op(format!("load {}, ptr {ptr}", target.llvm()))?));
+            }
+        }
         let value = self.ev(input, false)?;
         if value.k == Kind::F64 {
             let x = &value.a;
@@ -14273,18 +14280,45 @@ pub fn entry_of(
         g.ins(format!("store i64 {}, ptr {}", budget, bname))?;
         // P3-F1: verified checked entries
         let plan = if verified && !trust && !cost { fuse_plan_ll(&*g.m, f) } else { None };
+        let mut checked_until = 0;
         for (k, r) in f.requires.iter().enumerate().filter(|_| !trust) {
             if let Some(p) = &plan {
                 if k == p.start {
                     fuse_ll(&mut g, f, p)?;
                 }
             }
-            let c = g.cregion(&|g2| g2.cev(r))?;
+            if k < checked_until { continue; }
             // G4: the source-qualified identity, not the stem
-            let disp = g.m.fn_disp.get(&f.name).cloned().unwrap_or_else(|| f.name.clone());
-            let msg_fn = g.m.string(&disp);
-            let msg_ex = g.m.string(&crate::emit_common::show(r));
-            g.guard(&c.a, Fail::Requires(msg_fn, msg_ex), false)?;
+            let guard = |g: &mut FnGen, pred: &str, clause: &Expr| {
+                let disp = g.m.fn_disp.get(&f.name).cloned().unwrap_or_else(|| f.name.clone());
+                let msg_fn = g.m.string(&disp);
+                let msg_ex = g.m.string(&crate::emit_common::show(clause));
+                g.guard(pred, Fail::Requires(msg_fn, msg_ex), false)
+            };
+            let range = crate::codegen::float_entry_range(r, &f.requires[k + 1..]);
+            let (pred, n) = range.as_ref().map_or((Some(r), 0), |(p, n)| (p.as_ref(), *n));
+            if let Some(pred) = pred {
+                let c = g.cregion(&|g2| g2.cev(pred))?;
+                guard(&mut g, &c.a, r)?;
+            }
+            if n != 0 {
+                checked_until = k + 1 + n;
+                let mut flags = Vec::new();
+                for bound in &f.requires[k + 1..checked_until] {
+                    flags.push((g.cregion(&|g2| g2.cev(bound))?.a, bound));
+                }
+                let mut all = flags[0].0.clone();
+                for (flag, _) in &flags[1..] { all = g.op(format!("and i1 {all}, {flag}"))?; }
+                let ok = g.label("ranges_ok");
+                let bad = g.label("ranges_failed");
+                g.condbr(&all, &ok, &bad)?;
+                g.place(&bad);
+                let c = g.cregion(&|g2| g2.cev(r))?;
+                guard(&mut g, &c.a, r)?;
+                for (flag, bound) in flags { guard(&mut g, &flag, bound)?; }
+                g.br(&ok)?;
+                g.place(&ok);
+            }
         }
     }
     if cost {
@@ -18008,6 +18042,9 @@ fn gen_llvm_body(
     }
     if m.copysign_used {
         chunks.push("declare double @llvm.copysign.f64(double, double)".into());
+    }
+    if m.float_minmax {
+        chunks.push("declare double @llvm.minimumnum.f64(double, double)\ndeclare double @llvm.maximumnum.f64(double, double)".into());
     }
     if m.float_intrinsics {
         chunks.push("declare double @llvm.fabs.f64(double)\ndeclare double @llvm.trunc.f64(double)".into());

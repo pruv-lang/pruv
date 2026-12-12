@@ -1762,6 +1762,90 @@ fn loop_exits(w: &While, out: &mut HashSet<usize>) {
     }
 }
 
+/// Two ordered bounds against finite literals exclude NaN and both infinities.
+/// Only look ahead through total comparisons. If a later bound fails, the
+/// caller checks the original finite clause first to preserve diagnostic order.
+pub(crate) fn float_entry_range(e: &Expr, next: &[Expr]) -> Option<(Option<Expr>, usize)> {
+    fn literal(e: &Expr) -> bool {
+        match e {
+            Expr::Unary(u) if u.op == "-" => literal(&u.operand),
+            Expr::IntLit(x) if x.ty.as_deref() == Some("f64") =>
+                x.value.parse::<f64>().is_ok_and(f64::is_finite),
+            _ => false,
+        }
+    }
+    fn collect<'a>(e: &'a Expr, bounds: &mut HashMap<&'a str, u8>, finite: &mut HashSet<&'a str>) -> Option<()> {
+        match e {
+            Expr::Binary(b) if b.op == "&&" => {
+                collect(&b.left, bounds, finite)?;
+                collect(&b.right, bounds, finite)
+            }
+            Expr::Call(c) if c.name == "f64_is_finite" => {
+                let [Expr::Var(v)] = c.args.as_slice() else { return None };
+                finite.insert(&v.name);
+                Some(())
+            }
+            Expr::Binary(b) => {
+                let (lo, hi) = match b.op.as_str() {
+                    "<" | "<=" => (&*b.left, &*b.right),
+                    ">" | ">=" => (&*b.right, &*b.left),
+                    _ => return None,
+                };
+                let (v, side) = match (lo, hi) {
+                    (Expr::Var(v), n) if literal(n) => (v, 1),
+                    (n, Expr::Var(v)) if literal(n) => (v, 2),
+                    _ => return None,
+                };
+                *bounds.entry(&v.name).or_default() |= side;
+                Some(())
+            }
+            _ => None,
+        }
+    }
+    fn prune(e: &Expr, bounds: &HashMap<&str, u8>) -> Option<Expr> {
+        match e {
+            Expr::Binary(b) if b.op == "&&" => match (prune(&b.left, bounds), prune(&b.right, bounds)) {
+                (Some(l), Some(r)) => Some(Expr::Binary(Binary {
+                    line: b.line, col: b.col, op: b.op.clone(), ty: b.ty.clone(), left: Box::new(l), right: Box::new(r),
+                })),
+                (l, r) => l.or(r),
+            },
+            Expr::Call(c) if matches!(&c.args[0], Expr::Var(v) if bounds.get(v.name.as_str()) == Some(&3)) => None,
+            _ => Some(e.clone()),
+        }
+    }
+    if !matches!(e, Expr::Binary(b) if b.op == "&&") && !matches!(e, Expr::Call(c) if c.name == "f64_is_finite") {
+        return None;
+    }
+    let mut bounds = HashMap::new();
+    let mut finite = HashSet::new();
+    collect(e, &mut bounds, &mut finite)?;
+    if finite.is_empty() { return None; }
+    let mut count = 0;
+    if bounds.is_empty() {
+        // Never eagerly evaluate a tail of unrelated comparisons. Each clause
+        // must contribute a new side of a range for a tested parameter.
+        for r in next {
+            let mut more = HashMap::new();
+            let mut calls = HashSet::new();
+            if collect(r, &mut more, &mut calls).is_none() || !calls.is_empty() { break; }
+            if more.iter().any(|(v, side)| !finite.contains(v) || bounds.get(v).is_some_and(|old| old & side != 0)) {
+                break;
+            }
+            for (v, side) in more { *bounds.entry(v).or_default() |= side; }
+            count += 1;
+        }
+    }
+    if !finite.iter().any(|v| bounds.get(v) == Some(&3)) { return None; }
+    Some((prune(e, &bounds), count))
+}
+
+/// R-6t-4c: the checker inserts a cast back to the element type for narrow bindings.
+pub(crate) fn stored_index<'a>(src: &'a Expr, target: &str) -> Option<&'a Index> {
+    let Expr::Index(ix) = src else { return None };
+    (matches!(target, "u8" | "u16") && elem_of(&ix.array) == target).then_some(ix)
+}
+
 /// R-6rq-1. Both emitters use the same range proof. Only pure leaves can be
 /// evaluated here, never a quantifier binder, conversion, or fallible call.
 pub(crate) enum EntryLeaf<'a> {
@@ -3116,13 +3200,36 @@ impl<'a> Gen<'a> {
     fn entry_checks(&mut self, f: &Function) -> R<Vec<String>> {
         let mut checks: Vec<String> = Vec::new();
         let disp = self.disp_of(&f.name);
+        let guard = |code: &str, r: &Expr| {
+            let msg = format!("pruv: requires violated: {}: {}", disp, show(r));
+            format!("if !({}) {{ panic!(\"{{}}\", {}); }}", code, rstr(&msg))
+        };
+        let mut checked_until = 0;
         for (i, r) in f.requires.iter().enumerate() {
             if self.req_skip.get(i) == Some(&true) {
                 continue; // LMAPI-N2 (R-6f-13): implied by the entry's typed inputs
             }
-            let msg = format!("pruv: requires violated: {}: {}", disp, show(r));
-            let code = self.c(r)?;
-            checks.push(format!("if !({}) {{ panic!(\"{{}}\", {}); }}", code, rstr(&msg)));
+            if i < checked_until {
+                checks.push(String::new()); // Keep the fused suffix at its original offset.
+                continue;
+            }
+            let range = float_entry_range(r, &f.requires[i + 1..]);
+            let (pred, n) = range.as_ref().map_or((Some(r), 0), |(p, n)| (p.as_ref(), *n));
+            let mut check = String::new();
+            if let Some(pred) = pred { check = guard(&self.c(pred)?, r); }
+            if n != 0 {
+                checked_until = i + 1 + n;
+                let mut flags = Vec::new();
+                let mut failure = guard(&self.c(r)?, r);
+                for j in i + 1..checked_until {
+                    let flag = format!("pruv_range_{j}");
+                    check.push_str(&format!(" let {flag} = {};", self.c(&f.requires[j])?));
+                    failure.push_str(&guard(&flag, &f.requires[j]));
+                    flags.push(flag);
+                }
+                check.push_str(&format!(" if !({}) {{ {failure} }}", flags.join(" && ")));
+            }
+            checks.push(check);
         }
         Ok(checks)
     }
@@ -7575,7 +7682,8 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         let mut checks = 0usize;
         if req {
             for r in &f.requires {
-                let code = self.c(r)?;
+                let range = float_entry_range(r, &[]).and_then(|(e, _)| e);
+                let code = self.c(range.as_ref().unwrap_or(r))?;
                 body.push(format!("if !({}) {{ pruv_g6_req({}, {}); }}", code, rstr(&disp), rstr(&show(r))));
                 checks += 1;
             }
@@ -8159,6 +8267,18 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 }
                 if let Some(target) = crate::intwidth::of(n) {
                     let src = arg(a, 0)?;
+                    if self.verified {
+                        if let Some(ix) = stored_index(src, n) {
+                            if !self.mut_slots.is_empty() {
+                                if let Some((binder, stored, _)) = self.mut_slot(&place_key(&ix.array)) {
+                                    if stored == n { return Ok(format!("(*{binder})")); }
+                                }
+                            }
+                            let a = self.e(&ix.array)?;
+                            let i = self.idx_usize(&ix.index)?;
+                            return Ok(format!("(unsafe {{ *{a}.get_unchecked({i}) }})"));
+                        }
+                    }
                     let source = expr_ty(src).as_deref().and_then(crate::intwidth::of).unwrap_or(&crate::intwidth::I64);
                     let value = self.e(src)?;
                     return if target.name == "usize" && matches!(src, Expr::Call(c) if c.name == "len" && source == target) {
@@ -10384,6 +10504,52 @@ mod tests {
             cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, ens_sym: false, attribute: None,
         };
         Program { traits: Default::default(), functions: vec![f], types: vec![], refined: false, g9: None, explicit: None, uses_inout: None, contract_vec_slice: None, raw_entries: None, pkg_name: None, consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(), closures: Default::default() }
+    }
+
+    #[test]
+    fn bounded_float_and_stored_element_emission() {
+        let mut p = crate::parse("
+            pub fn bounded(x: f64) -> f64
+              requires f64_is_finite(x) && 0.0 <= x && x <= 1000.0 { return x; }
+            pub fn lower(x: f64) -> f64
+              requires f64_is_finite(x) && x >= 0.0 { return x; }
+            pub fn apart(x: f64, y: f64) -> f64
+              requires f64_is_finite(x)
+              requires 0.0 <= x
+              requires x <= 10.0
+              requires y > 0.0
+              requires y <= 42.0 { return x; }
+            pub fn extremes(x: f64, y: f64) -> f64 { return f64_min(x, f64_max(x, y)); }
+            pub fn byte(a: [u8]) -> u8 requires len(a) > 0 { let b: u8 = a[0]; return b; }
+            pub fn unit(a: [u16]) -> u16 requires len(a) > 0 { return u16(a[0]); }
+        ").unwrap();
+        crate::check::check(&mut p).unwrap();
+        p.explicit = Some(Explicit {
+            fns: p.functions.iter().map(|f| FnMark { is_pub: true, host_entry: true, disp: f.name.clone() }).collect(),
+            ..Explicit::default()
+        });
+        let rust = gen_rust(&p, true, false, 100).unwrap();
+        let ir = crate::llvmgen::gen_llvm(&p, true, false, 100).unwrap().0;
+        let body = |name: &str| ir.split_once(&format!("@{name}(")).unwrap().1.split_once("\n}").unwrap().0;
+        let apart = body("apart__pruv_entry");
+        let hot = apart.split_once("label %ranges_failed").unwrap().0;
+        assert_eq!(hot.matches("fcmp ").count(), 2, "{hot}");
+        assert!(!hot.contains("@llvm.fabs.f64"));
+        let wrapper = rust.split_once("pub fn apart(").unwrap().1.split_once("\n}").unwrap().0;
+        assert_eq!(wrapper.matches("let pruv_range_").count(), 2, "{wrapper}");
+        assert_eq!(rust.matches(".is_finite()").count(), 2);
+        let bounded = body("bounded__pruv_entry");
+        assert_eq!(bounded.matches("fcmp ").count(), 2, "{bounded}");
+        assert!(body("lower__pruv_entry").contains("@llvm.fabs.f64"));
+        let extrema = body("extremes__pruv_body");
+        assert!(extrema.contains("@llvm.minimumnum.f64") && extrema.contains("@llvm.maximumnum.f64"));
+        assert!(!extrema.contains("fcmp uno"));
+        for (name, ty) in [("byte", "i8"), ("unit", "i16")] {
+            let code = body(&format!("{name}__pruv_body"));
+            assert!(code.contains(&format!("load {ty},")) && !code.contains("zext") && !code.contains("trunc"), "{code}");
+            let code = rust.split_once(&format!("fn {name}__pruv_body(")).unwrap().1.split_once("\n}").unwrap().0;
+            assert!(code.contains("get_unchecked") && !code.contains("as i64"), "{code}");
+        }
     }
 
     #[test]
