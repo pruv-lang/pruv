@@ -5874,7 +5874,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 } else if is_array_name(ft) || ft == "str" {
                     self.emit(ind + 2, &format!("let {}: {} = {};", b, rty(ft, true), b));
                     self.refs.insert(b.clone());
-                } else if key_is_collection(ft) && !consume {
+                } else if !consume && key_is_collection_owner(ft) {
                     self.emit(ind + 2, &format!("let {}: {} = {};", b, rty(ft, true), b));
                     self.refs.insert(b.clone());
                 } else if consume {

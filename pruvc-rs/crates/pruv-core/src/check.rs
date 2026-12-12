@@ -7727,7 +7727,7 @@ impl Checker {
                 // G9 A0: a buffer payload is a read view (like a parameter): returning it needs copy()
                 let kind = if a.ctor != "Err" && t.view_payload().is_some() || view { "ref_local" }
                     else if map_mut { "map_inout" } else if map_borrow { "map_view" }
-                    else if bt.is_array() || *bt == strt() { "param" } else { "local" };
+                    else if bt.is_array() || *bt == strt() || (user && bt.name == "option" && bt.has_string_value()) { "param" } else { "local" };
                 sc.insert(b.clone(), Entry { ty: bt.clone(), mutable: map_take, kind });
             }
             let open_scrut = match &m.scrutinee {
