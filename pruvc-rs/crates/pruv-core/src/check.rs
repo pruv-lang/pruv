@@ -11975,6 +11975,10 @@ impl Checker {
                 arity(2)?;
                 if c { return Err(terr(line, col, "contract_call", "text affix methods are code expressions", "")); }
                 for operand in &mut e.args {
+                    if n == "pruv_find" && matches!(operand, Expr::Call(call) if call.name == "string_trim_char") {
+                        self.string_place_view_value(operand, &strt(), scope, false)?;
+                        continue;
+                    }
                     if matches!(operand, Expr::StrLit(_)) { self.static_lit = true; }
                     let ty = self.text_expr(operand, scope, false)?;
                     let base = ty.view_base().unwrap_or(&ty);

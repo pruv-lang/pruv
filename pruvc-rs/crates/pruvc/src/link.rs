@@ -127,6 +127,10 @@ pub fn link(objs: &[PathBuf], exe: &Path, target: &Target, rt: RuntimeChoice) ->
             args.push(a);
         }
     }
+    // LLVM can lower floating-point intrinsics such as llvm.log.f64 to libm calls.
+    if target.public.contains("-linux-") {
+        args.push("-lm".into());
+    }
     args.push("-o".into());
     args.push(exe.as_os_str().to_owned());
 

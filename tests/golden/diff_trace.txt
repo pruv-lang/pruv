@@ -2328,7 +2328,7 @@ must_reject|tests/must_reject/sdl14_value_view_param_move.pruv	1 case: obl=0 1	d
 must_reject|tests/must_reject/sdl14_value_view_vec_mutate.pruv	1 case: obl=0 1	default=2f1c4185a251
 must_reject|tests/must_reject/sdl14_vec_view_inout.pruv	1 case: obl=0 1	default=3cebbd801825
 must_reject|tests/must_reject/sdl14_vec_view_move.pruv	1 case: obl=0 1	default=6fdb05af05c4
-must_reject|tests/must_reject/sdl15_chars_push_twice.pruv	1 case: obl=15 1	default=2a83ada6dfdd
+must_reject|tests/must_reject/sdl15_chars_push_twice.pruv	1 case: obl=15 1	default=8f9aa11edf4e
 must_reject|tests/must_reject/sdl15_return_option_clone.pruv	1 case: obl=0 1	default=dd85a9562e4e
 must_reject|tests/must_reject/sdl15_str_into_string_param.pruv	1 case: obl=0 1	default=3f923f513a19
 must_reject|tests/must_reject/sdl15_str_into_string_use.pruv	1 case: obl=0 1	default=a8fbf9a95512
@@ -2489,13 +2489,13 @@ must_reject|tests/must_reject/sdl5_string_inout_vec_alias.pruv	1 case: obl=0 1	d
 must_reject|tests/must_reject/sdl5_string_inout_wrong.pruv	1 case: obl=2 1	default=22cf4daa8f48
 must_reject|tests/must_reject/sdl5_value_if_result_string.pruv	1 case: obl=0 1	default=3e37d543e9cc
 must_reject|tests/must_reject/sdl5_value_if_result_wrong.pruv	1 case: obl=3 1	default=b7ebf4694f57
-must_reject|tests/must_reject/sdl6_chars_overflow.pruv	1 case: obl=13 1	default=1e60f1a4ffaf
+must_reject|tests/must_reject/sdl6_chars_overflow.pruv	1 case: obl=13 1	default=d736a3819bcf
 must_reject|tests/must_reject/sdl6_chars_zip.pruv	1 case: obl=0 1	default=de701f370a97
 must_reject|tests/must_reject/sdl6_option_buffer_oob.pruv	1 case: obl=1 1	default=9d9912ab1c40
 must_reject|tests/must_reject/sdl6_option_buffer_wrong.pruv	1 case: obl=1 1	default=cd76061b3f2e
 must_reject|tests/must_reject/sdl7_option_buffer_requires.pruv	1 case: obl=3 1	default=0844f56dfc96
 must_reject|tests/must_reject/sdl7_option_u16_oob.pruv	1 case: obl=1 1	default=909dfd343d02
-must_reject|tests/must_reject/sdl7_tuple_chars_count.pruv	1 case: obl=12 1	default=49934100678f
+must_reject|tests/must_reject/sdl7_tuple_chars_count.pruv	1 case: obl=12 1	default=93a4b57c32fd
 must_reject|tests/must_reject/sdl8_entry_result_struct.pruv	1 case: obl=0 1	default=3dfd25f50d99
 must_reject|tests/must_reject/sdl8_entry_struct_option.pruv	1 case: obl=0 1	default=70382d14fc04
 must_reject|tests/must_reject/sdl8_field_match_inout.pruv	1 case: obl=0 1	default=41afbae5546e
@@ -3423,8 +3423,8 @@ runtime|tests/runtime/r6p_5d_option_u16_enum.pruv	1 case: obl=0 1	default=c0f616
 runtime|tests/runtime/r6p_5e_prepend_char_u8_guard.pruv	1 case: obl=2 1	default=5234dff1a81b
 runtime|tests/runtime/r6p_5e_push_char_u8_guard.pruv	1 case: obl=2 1	default=413b86de9824
 runtime|tests/runtime/r6p_5e_usize_str.pruv	1 case: obl=11 1	default=f56d0eb53239
-runtime|tests/runtime/r6q_6_chars.pruv	1 case: obl=70 1	default=f91e3cec7d6f
-runtime|tests/runtime/r6q_6a_tuple_chars.pruv	1 case: obl=23 1	default=135e03da2459
+runtime|tests/runtime/r6q_6_chars.pruv	1 case: obl=70 1	default=412f4f896d6d
+runtime|tests/runtime/r6q_6a_tuple_chars.pruv	1 case: obl=23 1	default=1415102c48d6
 runtime|tests/runtime/r6q_7_vec_struct.pruv	1 case: obl=77 1	default=741d7ce39683
 runtime|tests/runtime/r6t_4c_narrow_elem.pruv	1 case: obl=16 1	default=a8c8de8c4ec4
 runtime|tests/runtime/r6t_4d_fixed_inout.pruv	1 case: obl=17 1	default=0599b5eeaae2
@@ -3471,9 +3471,9 @@ runtime|tests/runtime/sdl11_reveal_let_else.pruv	1 case: obl=7 1	default=101a997
 runtime|tests/runtime/sdl12_opt_borrowed_payload.pruv	1 case: obl=60 1	default=aab4120e6b4b
 runtime|tests/runtime/sdl12_opt_borrowed_str_arg.pruv	1 case: obl=17 1	default=49d255dcbcfc
 runtime|tests/runtime/sdl12_opt_borrowed_str_use.pruv	1 case: obl=34 1	default=7025d4ee76c1
-runtime|tests/runtime/sdl12_push_char.pruv	1 case: obl=57 1	default=421a1d1b6d17
-runtime|tests/runtime/sdl12_push_char_all.pruv	1 case: obl=57 1	default=768286fc3d67
-runtime|tests/runtime/sdl13_push_char_field.pruv	1 case: obl=124 1	default=cff6a0ba175e
+runtime|tests/runtime/sdl12_push_char.pruv	1 case: obl=57 1	default=4368cdb9e253
+runtime|tests/runtime/sdl12_push_char_all.pruv	1 case: obl=57 1	default=b5354b628314
+runtime|tests/runtime/sdl13_push_char_field.pruv	1 case: obl=124 1	default=da612e697795
 runtime|tests/runtime/sdl13_take_opt_struct.pruv	1 case: obl=9 1	default=5d0bf888674b
 runtime|tests/runtime/sdl13_turns_shape.pruv	1 case: obl=39 1	default=a6f9f8670626
 runtime|tests/runtime/sdl13_vec_drain.pruv	1 case: obl=38 1	default=1941a175de0c
@@ -3485,7 +3485,7 @@ runtime|tests/runtime/sdl14_some_take_content.pruv	1 case: obl=9 1	default=4bd94
 runtime|tests/runtime/sdl14_take_opt_shapes.pruv	1 case: obl=10 1	default=cac0b40d4841
 runtime|tests/runtime/sdl15_opt_move_binder.pruv	1 case: obl=4 1	default=0e973e99652f
 runtime|tests/runtime/sdl15_opt_move_cost.pruv	1 case: obl=7 1	default=6fe7f8ceb4fa
-runtime|tests/runtime/sdl15_push_width.pruv	1 case: obl=13 1	default=bf533066074c
+runtime|tests/runtime/sdl15_push_width.pruv	1 case: obl=13 1	default=6e041a64322b
 runtime|tests/runtime/sdl15_some_binder_move.pruv	1 case: obl=9 1	default=0ae74692cc04
 runtime|tests/runtime/sdl15_str_field_move.pruv	1 case: obl=3 1	default=ee8d65860205
 runtime|tests/runtime/sdl15_str_into_string.pruv	1 case: obl=9 1	default=e0189224e350

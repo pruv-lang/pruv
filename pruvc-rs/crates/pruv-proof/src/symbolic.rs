@@ -4719,6 +4719,8 @@ impl<'a> FnVerifier<'a> {
                 let at = self.z.func_decl("str_char_at!", &[sv.a.sort(), self.z.int_sort()], &self.z.int_sort());
                 let c = at.apply(&[sv.a.clone(), k.clone()]);
                 if n == "pruv_str_char" {
+                    // The hidden loop read starts at zero and advances by a complete UTF-8 scalar.
+                    self.assume(st, g, self.str_boundary(&sv, &k));
                     self.assume(st, g, in_int_range(&self.z, &c, &intwidth::CHAR));
                     self.assume(st, g, ascii.eq(&c.lt_i(0x80)));
                     self.assume(st, g, ascii.implies(&c.eq(&b0)));

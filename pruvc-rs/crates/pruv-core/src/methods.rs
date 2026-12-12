@@ -304,7 +304,8 @@ impl Resolver<'_> {
     fn value_type(&self, e: &Expr, scopes: &Scopes) -> Option<String> {
         match e {
             Expr::Var(v) => Self::lookup(scopes, &v.name).flatten(),
-            Expr::IntLit(l) if l.kind == LitKind::Char => Some("char".into()),
+            Expr::IntLit(l) if l.ty.as_deref() == Some("char") => Some("char".into()),
+            Expr::Call(c) if c.name == "char" => Some("char".into()),
             Expr::StrLit(l) if !l.empty => Some("str".into()),
             Expr::Call(c) if c.name == "string_trim_char" => Some("str".into()),
             Expr::Call(c) if matches!(c.name.as_str(), "string_replace" | "string_lowercase") => Some("string".into()),
@@ -316,7 +317,9 @@ impl Resolver<'_> {
             Expr::Index(x) => {
                 // P9b-3: also an element of a `Vec<T>` (and so the binder of `for x in v` over a Vec)
                 let a = GType::from_key(&self.value_type(&x.array, scopes)?);
-                if a.name == "vec" || a.name == "Vec" { a.args.first().map(GType::to_key) } else { a.array_elem().map(|t| t.to_key()) }
+                if a.name == "vec" || a.name == "Vec" { a.args.first().map(GType::to_key) }
+                else if let Some((elem, _)) = a.fixed_shape() { Some(elem.to_key()) }
+                else { a.array_elem().map(|t| t.to_key()) }
             }
             Expr::Call(c) if c.name == "vec_new" && !self.fn_ret.contains_key(&c.name) => {
                 c.targs.as_ref().map(|args| GType::new("Vec", args.clone()).to_key())
@@ -468,7 +471,8 @@ impl Resolver<'_> {
                         c.name = "pruv_div_ceil".into();
                         return Ok(());
                     }
-                    if matches!(owner.name.as_str(), "str" | "String" | "string") || owner.view_base() == Some(&GType::str()) {
+                    if matches!(owner.name.as_str(), "str" | "string") || owner.view_base() == Some(&GType::str())
+                        || (owner.name == "String" && !self.types.contains_key("String")) {
                         let op = match m.as_str() {
                             "replace" => Some("string_replace"),
                             "to_lowercase" => Some("string_lowercase"),

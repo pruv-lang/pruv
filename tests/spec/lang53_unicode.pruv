@@ -40,3 +40,14 @@ pub fn owned(s: str) -> String ! alloc {
 }
 
 pub fn literal() -> bool { return '한'.is_hangul(); }
+
+const LETTER: char = '한';
+
+pub fn receivers() -> bool {
+  let a: [char; 1] = ['한'];
+  if !LETTER.is_hangul() || !char(b'A').is_uppercase() || !a[0].is_hangul() { return false; }
+  for c in a {
+    if c.is_letter() { return true; }
+  }
+  return false;
+}

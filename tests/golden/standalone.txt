@@ -24,5 +24,6 @@ standalone|tests/standalone/s13_churn_alloc.pruv	2 cases: run 2	run --no-verify=
 standalone|tests/standalone/s14_churn_copy.pruv	2 cases: run 2	run --no-verify=347f3d0afa6f	run default=347f3d0afa6f
 standalone|tests/standalone/s15_nested_calls.pruv	3 cases: run 3	run --no-verify=07b9104ca766	run --trust-callers=07b9104ca766	run default=07b9104ca766
 standalone|tests/standalone/s16_div_mod_loop.pruv	2 cases: run 2	run --no-verify=163518eda326	run default=163518eda326
+standalone|tests/standalone/s17_lang53_ln.pruv	1 case: run 1	run default=c156a3fa0d72
 standalone|tests/standalone/x01_reject_overflow.pruv	1 case: reject 1	reject default=546b33ca0ad4
 standalone|tests/standalone/x02_reject_effect.pruv	2 cases: reject 2	reject --no-verify=bd855d85b945	reject default=bd855d85b945

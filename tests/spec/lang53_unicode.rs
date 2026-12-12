@@ -1,5 +1,6 @@
 fn main() {
     assert!(sol::literal());
+    assert!(sol::receivers());
     assert_eq!(sol::flags(""), 0);
     for (c, letter, script) in [
         ('한', true, 128), ('힣', true, 128), ('ᄀ', true, 128), ('ㄱ', true, 128),

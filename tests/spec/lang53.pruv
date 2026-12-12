@@ -3,6 +3,7 @@ pub fn offset(s: str, scalar: i64) -> i64
   ensures result == -1 || (0 <= result && result < len(s))
 {
   for (i, c) in s.char_indices() {
+    assert is_char_boundary(s, i);
     if i64(c) == scalar { return i; }
   }
   return -1;
@@ -15,6 +16,10 @@ pub fn search(s: str, pat: str) -> Option<usize> {
     assert i <= usize(len(s));
   }
   return at;
+}
+
+pub fn trimmed_search(s: str, pat: str) -> Option<usize> {
+  return s.trim_matches(' ').find(pat.trim_matches(' '));
 }
 
 pub fn lesser(a: i64, b: i64) -> i64

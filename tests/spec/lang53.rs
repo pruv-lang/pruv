@@ -19,6 +19,9 @@ fn main() {
             assert_eq!(sol::search(text, pat), text.find(pat));
         }
     }
+    for (s, pat) in [("  é한  ", " 한 "), ("  x  ", " "), (" y ", " z ")] {
+        assert_eq!(sol::trimmed_search(s, pat), s.trim_matches(' ').find(pat.trim_matches(' ')));
+    }
     for (a, b) in [(i64::MIN, 1), (i64::MAX, -3), (0, 0)] {
         assert_eq!(sol::lesser(a, b), a.min(b));
         assert_eq!(sol::smaller(a as u64, b as u64), (a as u64).min(b as u64));
@@ -33,6 +36,8 @@ fn main() {
     for x in [0.0_f64, -0.0, 1000.0] { assert_eq!(sol::bounded(x).to_bits(), x.to_bits()); }
     for case in ["nan", "below", "above", "pos", "neg", "one-sided"] {
         let output = std::process::Command::new(std::env::current_exe().unwrap()).arg(case).output().unwrap();
-        assert!(!output.status.success() && String::from_utf8_lossy(&output.stderr).contains("requires"), "{case}: {output:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        let clause = if case == "above" { "x <= 1000.0" } else { "f64_is_finite(x)" };
+        assert!(!output.status.success() && error.contains("requires") && error.contains(clause), "{case}: {output:?}");
     }
 }
