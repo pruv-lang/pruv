@@ -24,3 +24,22 @@ for (const b of [Buffer.from([0, 255]), new Uint8Array([0, 255])]) {
   assert.deepEqual(m.roundTrip(b), Buffer.from([0, 255]));
 }
 assert.equal(m.hidden, undefined);
+assert.equal(m.totalBytes([]), 0);
+assert.equal(m.totalBytes(['가', 'A\0', '', '🎶']), 9);
+assert.equal(m.atText(['a', '🎶'], 1), 4);
+assert.throws(() => m.totalBytes(['ok', 4]), invalid);
+assert.throws(() => m.totalBytes(Array(1)), invalid);
+const reads = [];
+const words = [0, 1, 2];
+for (const i of words.slice()) {
+  Object.defineProperty(words, i, { get() { reads.push(i); return 'x'.repeat(i); } });
+}
+assert.equal(m.totalBytes(words), 3);
+assert.deepEqual(reads, [0, 1, 2]);
+const tooMany = Array(1000001);
+Object.defineProperty(tooMany, 0, { get() { throw Error('read before requires'); } });
+assert.throws(() => m.totalBytes(tooMany), { ...invalid, message: /requires/ });
+const badGetter = Error('bad getter');
+const throwing = ['ok', ''];
+Object.defineProperty(throwing, 1, { get() { throw badGetter; } });
+assert.throws(() => m.totalBytes(throwing), e => e === badGetter);

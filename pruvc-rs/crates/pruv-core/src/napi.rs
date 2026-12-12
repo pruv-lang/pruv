@@ -148,9 +148,20 @@ impl Emitter<'_> {
         let mut params = Vec::new();
         let mut args = Vec::new();
         let mut bindings = String::new();
+        let mut ts = "";
         for (i, (_, raw)) in h.params.iter().enumerate() {
             let ty = normalize(raw);
             let n = format!("a{i}");
+            if ty == STRINGS {
+                if self.emitted.insert(STRINGS.into()) {
+                    self.records.push_str("    use napi::bindgen_prelude::Array;\n");
+                    self.records.push_str(STREAM);
+                }
+                ts = ", ts_args_type = \"a0: string[]\"";
+                params.push(format!("{n}: Array<'_>"));
+                args.push(format!("&Strings({n})"));
+                continue;
+            }
             let m = self.map(ty.trim_start_matches('&'), &n, true)?;
             params.push(format!("{n}: {}", m.js));
             if m.expr != n {
@@ -165,7 +176,7 @@ impl Emitter<'_> {
         };
         let m = self.map(ty, "answer", false)?;
         let name = &h.name;
-        Ok(format!("    #[napi(js_name = {js:?})]\n    pub fn export_{name}({}) -> napi::Result<{}> {{\n{bindings}        let answer = checked(|| super::pruv_impl::{name}({}))?{unwrap};\n        Ok({})\n    }}\n", params.join(", "), m.js, args.join(", "), m.expr))
+        Ok(format!("    #[napi(js_name = {js:?}{ts})]\n    pub fn export_{name}({}) -> napi::Result<{}> {{\n{bindings}        let answer = checked(|| super::pruv_impl::{name}({}))?{unwrap};\n        Ok({})\n    }}\n", params.join(", "), m.js, args.join(", "), m.expr))
     }
 }
 
@@ -206,3 +217,101 @@ pub fn glue(rs: &str, program: &Program) -> Result<String, PruvError> {
     }
     Ok(format!("{PRELUDE}{}{wrappers}}}\n", emitter.records))
 }
+
+// Use the same checked entry and the same lazy element-length checks as Rust.
+// A JS getter can run arbitrary code. Only fetch each index once, and never
+// stream alongside a second argument (which might borrow mutable JS storage).
+pub(crate) fn streams(
+    program: &Program,
+    lazy: &HashSet<(String, String)>,
+) -> HashMap<String, String> {
+    use crate::ast::{Expr, Stmt};
+    use crate::foreign_shim::{walk_expr, walk_stmts, Node};
+
+    let mut candidates = HashMap::new();
+    for f in &program.functions {
+        let [p] = f.params.as_slice() else { continue };
+        let key = (f.name.clone(), p.name.clone());
+        if p.ty != "vec<string>" || !lazy.contains(&key) || f.borrow_from.is_some() {
+            continue;
+        }
+        let input = |e: &Expr| matches!(e, Expr::Var(v) if v.name == p.name);
+        // Count every occurrence, including contracts and loop annotations.
+        // Only len(input) and one executable vec_get(input, i) may mention it.
+        let (mut uses, mut lengths) = (0, 0);
+        let mut visit = |n: Node<'_>| {
+            if let Node::Expr(e) = n {
+                uses += usize::from(input(e));
+                if matches!(e, Expr::Call(c) if c.name == "len" && c.args.first().is_some_and(input)) {
+                    lengths += 1;
+                }
+            }
+        };
+        for e in f.requires.iter().chain(&f.ensures) {
+            walk_expr(e, &mut visit);
+        }
+        walk_stmts(&f.body, &mut visit);
+        if uses != lengths + 1 {
+            continue;
+        }
+        // Straight-line setup, then a complete ascending range. The read's
+        // temporary lives through its consuming call, never beyond the let.
+        let Some(Stmt::If(i)) = f.body.iter().find(|s| !matches!(s, Stmt::Let(_) | Stmt::Assign(_) | Stmt::ExprStmt(_))) else { continue };
+        let Some(w) = crate::check::for_loop_of(i) else { continue };
+        let Some(head) = &w.for_head else { continue };
+        let [Stmt::Let(lo), Stmt::Let(hi), Stmt::Let(_), Stmt::While(_)] = i.then.as_slice() else { continue };
+        if head.slice || head.rev || !matches!(&lo.value, Expr::IntLit(n) if n.value == "0")
+            || !matches!(&hi.value, Expr::Call(c) if c.name == "len" && c.args.first().is_some_and(input))
+            || !w.body.iter().all(|s| matches!(s, Stmt::Let(_) | Stmt::Assign(_) | Stmt::ExprStmt(_)))
+        {
+            continue;
+        }
+        let Some(Stmt::Let(first)) = w.body.first() else { continue };
+        let Expr::Call(call) = &first.value else { continue };
+        if first.ghost || first.borrowed || crate::intwidth::of(&first.ty).is_none()
+            || (call.name != "len" && !program.functions.iter().any(|callee| callee.name == call.name))
+        {
+            continue;
+        }
+        if call.args.iter().any(|a| matches!(a, Expr::Call(get) if get.name == "vec_get"
+            && get.ty.as_deref() == Some("str")
+            && matches!(get.args.as_slice(), [v, Expr::Var(index)] if input(v) && index.name == head.var)))
+        {
+            candidates.insert(key.0, key.1);
+        }
+    }
+    // Internal calls still pass native Vecs, including calls from other entries.
+    if !candidates.is_empty() {
+        let mut remove = |n: Node<'_>| {
+            if let Node::Expr(Expr::Call(c)) = n {
+                candidates.remove(&c.name);
+            }
+        };
+        for f in &program.functions {
+            walk_stmts(&f.body, &mut remove);
+            for e in f.requires.iter().chain(&f.ensures) {
+                walk_expr(e, &mut remove);
+            }
+        }
+    }
+    candidates
+}
+
+pub(crate) const STRINGS: &str = "&super::pruv_node::Strings<'_>";
+const STREAM: &str = r#"
+    pub struct Strings<'a>(Array<'a>);
+
+    impl Strings<'_> {
+        pub fn len(&self) -> usize { self.0.len() as usize }
+
+        #[inline]
+        pub fn read(&self, i: u32) -> String {
+            match self.0.get::<String>(i) {
+                Ok(Some(s)) => s,
+                // Unwind to checked() without running the host's panic hook.
+                _ => std::panic::resume_unwind(Box::new(format!(
+                    "pruv: invalid representation: expected string at index {i}"))),
+            }
+        }
+    }
+"#;

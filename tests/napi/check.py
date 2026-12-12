@@ -28,6 +28,10 @@ def check(work):
                    'napi::Result<Option<f64>>', 'napi::Status::GenericFailure'):
         assert marker in text, marker
     assert "export_hidden" not in text
+    assert "fn export_total_bytes(a0: Array<'_>)" in text
+    assert "texts.read(i as u32).as_str()" in text
+    assert "fn export_at_text(a0: Vec<String>" in text
+    assert "fn export_names(a0: Vec<String>" in text
     for flag in ("--trust-callers", "--proven-entries", "--backend=llvm"):
         result = compile_entry(src, flag)
         assert result.returncode == 2, result

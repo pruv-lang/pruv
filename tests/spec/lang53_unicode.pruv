@@ -51,3 +51,8 @@ pub fn receivers() -> bool {
   }
   return false;
 }
+
+pub fn hangul_boundaries() -> bool {
+  return '\u{FFA0}'.is_hangul() && '\u{FFA1}'.is_hangul() && '\u{FFDC}'.is_hangul()
+    && !'\u{FFDD}'.is_hangul() && '\u{3200}'.is_hangul() && !'\u{321F}'.is_hangul();
+}

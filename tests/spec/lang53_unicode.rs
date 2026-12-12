@@ -1,11 +1,18 @@
 fn main() {
     assert!(sol::literal());
+    assert!(sol::hangul_boundaries());
     assert!(sol::receivers());
     assert_eq!(sol::flags(""), 0);
     for (c, letter, script) in [
         ('한', true, 128), ('힣', true, 128), ('ᄀ', true, 128), ('ㄱ', true, 128),
         ('\u{a960}', true, 128), ('\u{d7b0}', true, 128),
-        ('\u{3130}', false, 128), ('\u{d7a4}', false, 0), ('\u{d7ff}', false, 128),
+        ('\u{3130}', false, 0), ('\u{d7a4}', false, 0), ('\u{d7ff}', false, 0),
+        ('\u{302e}', false, 128), ('\u{302f}', false, 128), ('\u{318f}', false, 0),
+        ('\u{321e}', false, 128), ('\u{3260}', false, 128), ('\u{327e}', false, 128),
+        ('\u{a97c}', true, 128), ('\u{a97d}', false, 0), ('\u{d7c6}', true, 128),
+        ('\u{d7c7}', false, 0), ('\u{d7cb}', true, 128), ('\u{d7fb}', true, 128),
+        ('\u{ffbe}', true, 128), ('\u{ffbf}', false, 0), ('\u{ffc2}', true, 128),
+        ('\u{ffc8}', false, 0), ('\u{ffd0}', false, 0), ('\u{ffd8}', false, 0),
         ('水', true, 256), ('𠀀', true, 256), ('\u{33479}', true, 256),
         ('\u{3347a}', false, 0), ('々', true, 256), ('〇', false, 256),
         ('あ', true, 512), ('\u{1b001}', true, 512), ('カ', true, 1024),
