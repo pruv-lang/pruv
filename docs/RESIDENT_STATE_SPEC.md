@@ -34,8 +34,7 @@ So this batch has two goals, and §6 bounds both:
 
 1. **Residency removes round trips.** Data that Pruv decides on (the session list, per-session flags) is ingested
    into resident state once and walked inside one Pruv call. The host is asked only for side effects and for facts
-   it alone owns, never once per item. The language feature makes that possible; the slice rewrites that use it
-   belong to the later L3 structure batch.
+   it alone owns, including per-item observations when fresh data is required. Apply residency where the job permits reuse.
 2. **The remaining boundary call has a small fixed cost.** Crossing the boundary with resident buffers allocates,
    copies, digests and encodes nothing. Its fixed cost must be in the Node range (a few µs or less); §8 measures it.
 

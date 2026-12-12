@@ -427,8 +427,7 @@ Implementation decisions fixed in G4b-3:
 ### 7.8 Module proof records (`--module-cache DIR`, PR1)
 
 `--module-cache DIR` (off by default, independent of `--proof-cache`) lets a module proved once be skipped by any
-later compile, of any root, that loads it with the same inputs. Design and measurements: docs/L3_RESTRUCTURE_SPEC.md
-appendix PR1.
+later compile, of any root, that loads it with the same inputs. The cache contract below specifies when a proof may be reused.
 
 1. Unit: one module (a `.pruv` file of the program, std included). A record says "every function of this module
    verified with no error under exactly the inputs in the key". Used only in explicit-module mode, with verification

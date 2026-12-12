@@ -1,7 +1,8 @@
 # T1 tidy package: keep the compilers, the spec and the tests in step
 
-Status: draft (2026-11-18). Adversarial review verdict: accept with changes. §4 lists the changes and
-overrides §2 and §3 where they differ.
+Compiler scope follows PF (README.md). Python is a frozen reference. Existing two-compiler
+comparisons document the baseline, not a requirement to modify Python. Apply current changes
+to Rust with golden and independent expected-result checks.
 
 ## 0. Why
 
@@ -31,11 +32,8 @@ The package does not change what any accepted program means, except step T0 (the
 - Each step is one commit-sized change with its own tests, at most about one hour of work.
 - Pure moves and dead-code removal must leave generated output byte-identical: `tests/g8` frozen hashes,
   `tests/diff_compilers.py`, `tests/diff_rust.py --fuzz-count 20`, and the groups the moved code serves.
-- Python change and its Rust twin go in the same commit.
-- Shared data is limited to declarations and tables (names, signatures, op names, limits). Proof rules stay
-  written twice; two independent encodings of the semantics are what diff testing checks.
-- No step depends on the budget package files (bench/l3/budget), so this package can run beside the budget
-  lanes P18–P27. P16 and P17a touch the same compiler files as T5; run them after T5, or before T5 starts.
+- Change only the Rust compiler. Preserve independent proof expectations and limit shared data
+  to declarations and tables (names, signatures, op names, limits).
 
 ## 2. Steps
 
@@ -133,9 +131,7 @@ write their measurements as `perf_cells.json` (a list of cells `name`, `axis` ti
 
 ### Not in this package
 
-- Freezing the Python compiler. Criteria (from TypeScript 7 and rustc NLL practice): every required case
-  passes in Rust, every remaining difference has a spec reason, and an independent expected-result set
-  exists for wrong proof acceptance (T0.2, T0.3, T1.3). Decide at R12/P36 close, not here.
+- Python compiler changes. Python is frozen under PF (README.md). Use the Rust compiler and golden outputs.
 - Proof-cost recording per obligation (Dafny/Verus style) and small differential execution of Rust vs LLVM
   backends (Csmith/YARPGen style): queued as T7/T8 after this package.
 
@@ -180,23 +176,14 @@ by byte-identical output and run by group, with the full test suite once before 
    an LLVM link test. Keep written twice: bit-name to Z3/Rust/LLVM operator maps, the contract observer
    classes, and the catalog `take`/effect/generic constraints. The 95 declarations are shared only after
    ownership, effect and type expectations are fixed independently.
-7. **P16 and P17a run before T5. Python is not frozen.** Freezing now would lose the positive/negative
-   proof comparison and LLVM output comparison for exactly those two features and would change P36's
-   four-combination done condition; the cost of waiting is two Python changes and their tests. In T5 do
-   the inline-policy extraction first; graph split only if both users gain; proof trace, symbolic catalog
-   I/O and LLVM G9 moves are re-judged after the feature work.
+7. **Compiler scope.** Apply active compiler changes to Rust only. Preserve independent proof and runtime expectations.
 8. **One-hour steps are cut by checkable result.** T0: ① C slices and batch items ② create/rebuild
    ③ direct LLVM ABI and typed ④ Rust public entries and raw contract ⑤ boundary perf measurement
    ⑥ reachability set and the `old` pair. T0 is done only after ①–⑤. Then T1 one rule group per step,
    T2 three to five operations sharing a precondition per step, T4 one table per step; T3 can merge alone.
 9. T6 output includes the last three CI runs and the `work/` size and backup state.
-10. **T0 follow-ups (queued at the T0 merge, 417dd56).** (a) Budget bench: the M4 bench adapter's allocations
-    have no `2^40` bound, and m4 sessions are 1-2% slower than before T0; both go to L3_RESTRUCTURE_SPEC row
-    P13f. (b) T0.4 (new meaning, audited): widen the verifier's `[i64]` length assumption from `2^40` to
-    `2^60 - 1` so the host check can match `isize::MAX / 8`; T0 found `root_m4` then fails at `lit`,
-    `tail_word` and `arena_put`, so this needs proof work in the budget sources first. (c) Two-compiler
-    scope review: decide how much of the Python compiler to keep (reference, test oracle, or frozen), with
-    an adversarial debate, before the R12/P36 freeze decision in "Not in this package".
+10. Keep host length checks consistent with the verifier assumptions. For the M4 adapter see
+    L3_RESTRUCTURE_SPEC Appendix P13f.
 
 11. **T2 follow-up (queued at the T2 merge, 95f734b).** The 13 total-operation rejects (`cd20`-`cd22`,
     `cd24`, `cd25`, `cd27`, `cd30`, `cd32`-`cd34`, `cd38`-`cd40`) compare an operation result with the same
@@ -217,7 +204,7 @@ by byte-identical output and run by group, with the full test suite once before 
 12. **T4 follow-up (queued at the T4 merge, 4b8be7f).** T4 shared four tables (`pruvc/data/`: inline policy,
     monomorphization limits, builtin type names, G6 shim edges) and derived the Python bit tables from
     `check.BIT_BUILTINS`. Not yet shared across the two compilers: bit/word builtins, contract-only and
-    observer classes, and the 95-entry foreign catalog declarations (open; touches both compilers). Boundary
+    observer classes, and the 95-entry foreign catalog declarations (outside the active Rust-only scope). Boundary
     tests for the shared values: done. Group `codegen_boundaries` (`tests/check_codegen_boundaries.py`, both
     compilers, `--no-verify` Rust output) compiles generated sources at each edge with the spec numbers
     hard-coded: `probe` gets `#[inline(always)]` at 8 lines (189 sites, so only `INLINE_SMALL` applies) and
@@ -255,23 +242,9 @@ by byte-identical output and run by group, with the full test suite once before 
     instructions and peak RSS distributions overlap on all three axes, `__text` the same size (the bytes
     differ by layout). The LLVM backend was already closed (`define internal` bodies).
     `bench/s5/perf/*_rust_*.rs` are frozen S5 records and were not regenerated.
-14. **Item 10(c) decision (two-compiler scope, adversarial debate 2026-11-19).** Decision: option ② (Rust
-    compiler first; Python kept as the reference and proof-differential oracle), effective only after the
-    R12/P36 close. Until then option ① stays: both compilers are full peers and every change is ported in the
-    same package. Evidence: 17 of the last 20 compiler-touching commits changed both compilers; `diff_rust`
-    caught a real G6 false reject; both verifiers shared the 2^40 assumption, so differential testing alone
-    misses shared mistakes. Follow-up rows:
-    (a) Before R12: make the Rust verifier judge independent expected results directly (g3_proof on Rust,
-        `spec_trace --only-rs`, `vacuity --compiler rs`, the 19 assert-false points, 3 contradictions, old
-        pairs), reporting false reject, false accept, wrong location and timeout separately.
-    (b) Before R12: fill the independent-expectation gaps (item 11 style accept twins) and measure the porting
-        cost per change.
-    (c) At the R12/P36 close, the ①→② gate: all required cases pass on Rust, every remaining difference has a
-        SPEC basis, an expected-result set exists that alone catches false proof acceptance, and the 4 combos
-        x 2000 baseline is recorded. Otherwise keep ①.
-    (d) After the gate: change the README policy and the CI compare scope together. New proof rules are still
-        written in both compilers; output/linker features close through spec execution values and perf. Keep
-        the corpus, the shared JSON (`pruvc/data/`) and `pruvc/runtime.c`.
+14. **PF compiler policy.** Preserve independent expected results, rejection locations and runtime checks.
+    Record false rejection, false acceptance, wrong location and timeout separately. Keep the shared
+    corpus, `pruvc/data/` and `pruvc/runtime.c`. Earlier paired runs below are reference evidence.
 
     **Result of (a) (2026-11-19, tests only, no compiler change).** Switches added: `g3_proof` with
     `--compiler rs` now compiles each file with the selected Rust compiler (verification on, `--backend rust`;

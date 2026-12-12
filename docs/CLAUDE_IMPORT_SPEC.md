@@ -1,6 +1,11 @@
 # Claude transcript import design
 
-Status: proposed design (2026-11-14), track L3-1. Implementation belongs in `bench/l3/claude/`, built on the completed L3-0 modules in `bench/l3/json/`.
+Status: implemented piece L3-1. Code lives in `bench/l3/claude/`, built on the completed L3-0 modules in `bench/l3/json/`.
+
+> **Whole-job release.** The [porting track](LAIR_PORT_MAP.md) requires faster execution than current
+> Lair JS/TS on C1 and oracle semantic equality. List known differences with their triggers and expected
+> results. Piece fixtures and compiler comparisons test this implementation separately from release.
+> Policies (TS divergences) covers parser limits, surrogate handling, clipping and timestamps.
 
 ## Goal
 
@@ -48,8 +53,8 @@ All TS paths in this table are relative to `.lair-src-l3-1/`; new Pruv paths are
 | `claude.ts::droppedUser` | `text.pruv::dropped_user` | Same four raw-prefix pattern tests; not JSON interpretation. |
 | `claude.ts::engineLine` | `text.pruv::engine_line` | Whole trimmed interrupt/notification matching. |
 | `claude.ts::humanText` | `entry.pruv::human_text` | User flags, content extraction, any-block tool-result veto and engine-line filtering. |
-| `tail.ts::oneLine` | `text.pruv::one_line` | Local module copy of L2 `bench/l0/one_line.pruv::one_line`, with its scalar-safe cut policy. |
-| `tail.ts::clipBytes` | `text.pruv::clip_bytes` | L2 longest UTF-8 prefix algorithm; widen its 1,000,000-byte input precondition for import temporaries. Preserve genuine U+FFFD. |
+| `tail.ts::oneLine` | `text.pruv::one_line` | Local module copy of `bench/l0/one_line.pruv::one_line`, with its scalar-safe cut policy. |
+| `tail.ts::clipBytes` | `text.pruv::clip_bytes` | `bench/l0/` longest UTF-8 prefix algorithm; widen its 1,000,000-byte input precondition for import temporaries. Preserve genuine U+FFFD. |
 | `claude.ts::titleOf` (including local `pick`) | `entry.pruv::title_of`, `pick_title` | Field priority, ranks 1–3 and nonblank tests. |
 | `claude.ts::readHead` | `import.pruv::read_head` | First defined cwd/entrypoint and first human title; early stop when all three exist. |
 | `tail.ts::isoOf` | `time.pruv::iso_of`, `integer_time`, `canonical_iso`, `format_iso` | Narrowed domain; no native `Date` calls. |
@@ -63,7 +68,7 @@ All TS paths in this table are relative to `.lair-src-l3-1/`; new Pruv paths are
 
 `boundary.pruv` defines limits, flat-output types, checked packing and `check_output`. `root.pruv` supplies the plain-array host entry points described below. All new names are ordinary module functions; no `const` syntax or variants named reserved `Ok`/`Err` are required.
 
-`bench/l0/valid_thread.pruv::valid_thread` already implements `tail.ts::validThread`. It remains available to the path-owning host but is not called by this byte-only API. `clip_chars.pruv::clip_chars` is also available; it is not a replacement for TS plan `slice`, which can split a surrogate pair. No L2 source modification or common-library refactor is required here.
+`bench/l0/valid_thread.pruv::valid_thread` already implements `tail.ts::validThread`. It remains available to the path-owning host but is not called by this byte-only API. `clip_chars.pruv::clip_chars` is also available; it is not a replacement for TS plan `slice`, which can split a surrogate pair. No `bench/l0/` source modification or common-library refactor is required here.
 
 ### Classification and metadata semantics
 
@@ -146,7 +151,7 @@ Use separate mutable arrays passed through G5 `inout`; never mutate aggregate ar
 
 ### Collector state and transitions
 
-Keep a scalar `begun` counter, a ring of at most 200 draft records, current-slot presence, `lost_before`, and per-slot prompt/reply bytes, timestamp refs, tools and `reply_budget_used`. Timestamp storage can reserve two 24-byte cells per slot. Per-line extraction scratch is bounded by decoded selected strings and separators: at most `5 * line_limit` bytes suffices using L3-0's conservative decoding bound and at most one two-byte separator per tape record. Guard allocation arithmetic; do not apply the L2 clip helper's smaller original input precondition to these temporaries.
+Keep a scalar `begun` counter, a ring of at most 200 draft records, current-slot presence, `lost_before`, and per-slot prompt/reply bytes, timestamp refs, tools and `reply_budget_used`. Timestamp storage can reserve two 24-byte cells per slot. Per-line extraction scratch is bounded by decoded selected strings and separators: at most `5 * line_limit` bytes suffices using L3-0's conservative decoding bound and at most one two-byte separator per tape record. Guard allocation arithmetic; do not apply the `bench/l0/` clip helper's smaller original input precondition to these temporaries.
 
 - `begin`: start a new slot, evicting the oldest if full; clip prompt to 32,768 bytes. Set clipped if its original UTF-8 length exceeded the cap or `lost_before` was set. Clear `lost_before`; reset reply, budget, tools and completedAt. Preserve optional createdAt.
 - `skip_user`: clear current-slot presence, set `lost_before`; keep the earlier draft in the ring. Replies/tools until the next `begin` are ignored. A skipped user is not a draft and does not itself imply `trimmed`.
@@ -168,7 +173,7 @@ L3-0's input limit 16,777,216, record limit 1,048,576 and container depth 128 ap
 
 Decode escaped pairs normally; replace each lone surrogate in **values** with U+FFFD before filtering, joining, length calculation or clipping. TS can retain such units in uncut strings. Output is always UTF-8; keys still use exact UTF-16 lookup and duplicate keys remain last-wins. No Unicode normalization or case folding occurs.
 
-ECMAScript whitespace for trim/`\s` is TAB, LF, VT, FF, CR, SPACE, U+00A0, U+1680, U+2000–U+200A, U+2028, U+2029, U+202F, U+205F, U+3000 and U+FEFF. Do not use Python's broader `isspace` or ASCII-only trim. `one_line` collapses runs to one ASCII space, trims, then budgets 120 UTF-16 units; when a cut splits a supplementary scalar, omit that scalar instead of returning TS's lone high surrogate. Preserve the L2 behavior even when it leaves a final separator space at the cut.
+ECMAScript whitespace for trim/`\s` is TAB, LF, VT, FF, CR, SPACE, U+00A0, U+1680, U+2000–U+200A, U+2028, U+2029, U+202F, U+205F, U+3000 and U+FEFF. Do not use Python's broader `isspace` or ASCII-only trim. `one_line` collapses runs to one ASCII space, trims, then budgets 120 UTF-16 units; when a cut splits a supplementary scalar, omit that scalar instead of returning TS's lone high surrogate. Preserve the `bench/l0/` behavior even when it leaves a final separator space at the cut.
 
 ### P3 — byte clipping preserves genuine replacement characters
 
@@ -219,7 +224,7 @@ Compiler correctness, z3, runtime/allocation support, G6 catalog operations and 
 
 ## Batches
 
-Five implementation batches A0–A4, then Q. Paths below are relative to `bench/l3/claude/` unless qualified. Each batch adds only its fixture root and narrow test driver; workers run those fixtures, not repository-wide suites. All production additions remain under this directory and reuse existing JSON modules/adapters without changing their contracts. Module/test assembly can follow the L3-0/L2 harness pattern; no new package framework is needed.
+Five implementation batches A0–A4, then Q. Paths below are relative to `bench/l3/claude/` unless qualified. Each batch adds only its fixture root and narrow test driver; workers run those fixtures, not repository-wide suites. All production additions remain under this directory and reuse existing JSON modules/adapters without changing their contracts. Module/test assembly can follow the L3-0 and `bench/l0/` harness pattern; no new package framework is needed.
 
 | Batch | Files and functions | Tests | Checkable done criterion |
 |---|---|---|---|
@@ -240,7 +245,7 @@ For `readClaude`, plan may execute unchanged but comparison projects only turns,
 
 **Independent Python oracle:** use Python's strict UTF-8 decoder and JSON parser with ordered object pairs, last-wins UTF-16 key equality, and distinct raw-number wrappers (`parse_int`/`parse_float` callbacks) rather than Python float coercion. Reject non-JSON constants. Apply L3-0 resource limits independently, including object-key records. Do not import generated Pruv code, call TS for expected values or copy the implementation's ring/packet algorithm. Model drafts as an ordinary list and select its suffix from the end. Use explicit ECMAScript whitespace and surrogate-to-scalar conversion, not Python defaults. Calendar expectations use independent proleptic-Gregorian day arithmetic (including year zero) rather than reusing Pruv's civil-from-days formula; ordinary `datetime` alone cannot represent the full accepted domain.
 
-Run two comparisons: exact TS agreement on the shared domain and exact Python-policy agreement on all inputs. For policy cases, preserve the raw TS result and attach specific P1–P5 reasons with the affected input/fields and an independently computed expected effect. A transcript merely containing a lone surrogate or unsupported timestamp is not a blanket mismatch exemption. Recompute downstream attachment, byte totals and suffix selection when policies change earlier data. Runtime differences in native `Date.parse` outside P4 are recorded; differences inside the supported domain fail Q.
+Run two comparisons: semantic TS agreement on the shared domain and exact Python-policy agreement on all inputs. For policy cases, preserve the raw TS result and attach specific P1–P5 reasons with the affected input/fields and an independently computed expected effect. A transcript merely containing a lone surrogate or unsupported timestamp is not a blanket mismatch exemption. Recompute downstream attachment, byte totals and suffix selection when policies change earlier data. Runtime differences in native `Date.parse` outside P4 are recorded; differences inside the supported domain fail Q.
 
 ### Q — corpus, mutants and measurement
 

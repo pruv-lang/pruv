@@ -1,6 +1,6 @@
 # JSON parser design
 
-Status: design fixed (2026-11-14), track L3-0 first feature. Code lives in `bench/l3/json/`. Batches A0–A5 and Q are done; results are in RESULTS.md section 115.
+Status: design fixed (2026-11-14), piece L3-0. Code lives in `bench/l3/json/`. Batches A0–A5 and Q are done; results are in RESULTS.md section 115.
 
 ## Goal
 
@@ -305,7 +305,7 @@ This feature does not claim a proof of wall-clock complexity, peak memory or all
 
 ## Cross-check
 
-Reuse the L2 harness pattern: an independent Python oracle, an unmodified native `JSON.parse` call, and Python/Rust compiler × Rust/LLVM backend.
+Reuse the `bench/l0/` harness pattern: an independent Python oracle, an unmodified native `JSON.parse` call, and Python/Rust compiler × Rust/LLVM backend.
 
 ### Python oracle
 
