@@ -215,7 +215,7 @@ mod pruv_node {
     }
     #[napi(js_name = "cellStr")]
     pub fn export_cell_str(a0: String) -> napi::Result<String> {
-        let answer = checked(|| super::cell_str(&a0))?;
+        let answer = checked(|| super::pruv_impl::cell_str(&a0))?;
         Ok(answer)
     }
 }

@@ -95,7 +95,7 @@ mod pruv_node {
     }
     #[napi(js_name = "checkedHostWithin")]
     pub fn export_checked_host_within(a0: String, a1: String) -> napi::Result<bool> {
-        let answer = checked(|| super::checked_host_within(&a0, &a1))?.map_err(|e| napi::Error::new(napi::Status::GenericFailure, format!("Pruv Err: {:?}", e)))?;
+        let answer = checked(|| super::pruv_impl::checked_host_within(&a0, &a1))?.map_err(|e| napi::Error::new(napi::Status::GenericFailure, format!("Pruv Err: {:?}", e)))?;
         Ok(answer)
     }
 }

@@ -15,8 +15,8 @@ def check(work):
     out = work / "src/lib.rs"
     out.parent.mkdir()
 
-    def compile_entry(src, *flags):
-        return subprocess.run([sys.argv[1], str(src), "-o", str(out), "--emit", "napi", *flags],
+    def compile_entry(src, *flags, dest=out):
+        return subprocess.run([sys.argv[1], str(src), "-o", str(dest), "--emit", "napi", *flags],
                               capture_output=True, text=True)
 
     src = HERE / "entries.pruv"
@@ -24,7 +24,7 @@ def check(work):
     assert result.returncode == 0, result
     text = out.read_text(encoding="utf-8")
     for marker in ('#[napi(object)]', 'js_name = "leftX"', 'js_name = "tryValues"',
-                   'checked(|| super::next_value(', 'napi::Result<Buffer>', 'napi::Result<Vec<String>>',
+                   'checked(|| super::pruv_impl::next_value(', 'napi::Result<Buffer>', 'napi::Result<Vec<String>>',
                    'napi::Result<Option<f64>>', 'napi::Status::GenericFailure'):
         assert marker in text, marker
     assert "export_hidden" not in text
@@ -34,6 +34,7 @@ def check(work):
     bad = work / "bad.pruv"
     for body, reason in [
         ("pub enum Mode { A, B }\npub fn read_mode(m: Mode) -> bool { return true; }", "Mode"),
+        ("pub enum String { A, B }\npub fn read(s: String) -> bool { return true; }", "String"),
         ("pub fn get_id() -> bool { return true; }\npub fn getId() -> bool { return false; }", "getId"),
     ]:
         bad.write_text(body, encoding="utf-8")
@@ -42,7 +43,20 @@ def check(work):
         diag = json.loads(result.stdout)
         assert diag["code"] == "napi_glue" and reason in diag["message"], diag
     assert out.read_text(encoding="utf-8") == text
+    counter = out.with_name("counter.rs")
+    result = compile_entry(HERE.parent / "runtime/p9b_rt_counter.pruv", dest=counter)
+    assert result.returncode == 0, result
+    legacy = counter.read_text(encoding="utf-8")
+    assert 'fn export_run(' in legacy and legacy.count("fn export_") == 1
+    record = work / "record.pruv"
+    record.write_text("pub struct String { n: i64 }\npub fn read(s: String) -> i64 { return s.n; }", encoding="utf-8")
+    result = compile_entry(record, dest=out.with_name("record.rs"))
+    assert result.returncode == 0, result
+    assert "super::pruv_impl::String" in out.with_name("record.rs").read_text(encoding="utf-8")
     if "--node" in sys.argv:
+        # A host item can shadow the Rust backend's glob re-export, but not the checked call.
+        with out.open("a", encoding="utf-8") as host:
+            host.write("\nfn next_value(_: i64) -> i64 { 7 }\nmod counter;\nmod record;\n")
         for name in ("build.rs", "Cargo.lock", "build.mjs"):
             shutil.copy(BRIDGE / name, work)
         manifest = (BRIDGE / "Cargo.toml").read_text(encoding="utf-8")

@@ -1,6 +1,8 @@
 const assert = require('node:assert/strict');
 const m = require(process.argv[2]);
 const invalid = { code: 'InvalidArg' };
+assert.equal(m.run(3), 12);
+assert.equal(m.read({ n: 42 }), 42);
 const point = { leftX: -2147483648, right: 4294967295, scale: 0.75, active: true };
 assert.deepEqual(m.echoPoint(point), point);
 assert.throws(() => m.echoPoint({ ...point, right: -1 }), invalid);

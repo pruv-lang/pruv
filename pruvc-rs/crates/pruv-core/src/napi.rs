@@ -75,7 +75,9 @@ impl Emitter<'_> {
         let inner = |prefix| ty.strip_prefix(prefix).and_then(|s| s.strip_suffix('>'));
         match ty {
             "" | "()" if !input => return make("()", value.into()),
-            "bool" | "f64" | "String" => return make(ty, value.into()),
+            "bool" | "f64" => return make(ty, value.into()),
+            // Rust emission qualifies the standard string. A bare String can be a Pruv record.
+            "::std::string::String" => return make("String", value.into()),
             "str" if input => return make("String", value.into()),
             "&str" if !input => return make("String", format!("{value}.to_owned()")),
             "Vec<u8>" if input => return make("Uint8Array", format!("{value}.to_vec()")),
@@ -135,7 +137,7 @@ impl Emitter<'_> {
                 writeln!(fields, "        #[napi(js_name = {js:?})]\n        pub {key}: {},", m.js).unwrap();
                 writeln!(init, "            {key}: {},", m.expr).unwrap();
             }
-            let native = format!("super::{ty}");
+            let native = format!("super::pruv_impl::{ty}");
             let (from,to) = if input { (&name,&native) } else { (&native,&name) };
             writeln!(self.records, "    #[napi(object)]\n    pub struct {name} {{\n{fields}    }}\n    fn convert_{name}(v: {from}) -> napi::Result<{to}> {{\n        Ok({to} {{\n{init}        }})\n    }}").unwrap();
         }
@@ -163,18 +165,20 @@ impl Emitter<'_> {
         };
         let m = self.map(ty, "answer", false)?;
         let name = &h.name;
-        Ok(format!("    #[napi(js_name = {js:?})]\n    pub fn export_{name}({}) -> napi::Result<{}> {{\n{bindings}        let answer = checked(|| super::{name}({}))?{unwrap};\n        Ok({})\n    }}\n", params.join(", "), m.js, args.join(", "), m.expr))
+        Ok(format!("    #[napi(js_name = {js:?})]\n    pub fn export_{name}({}) -> napi::Result<{}> {{\n{bindings}        let answer = checked(|| super::pruv_impl::{name}({}))?{unwrap};\n        Ok({})\n    }}\n", params.join(", "), m.js, args.join(", "), m.expr))
     }
 }
 
 fn normalize(ty: &str) -> String {
     ty.replace("&'a ", "&").replace("&'static ", "&")
-        .replace("::std::string::", "").replace("::std::vec::", "")
+        .replace("::std::vec::", "")
         .replace("::std::option::", "").replace("::std::result::", "")
 }
 
 pub fn glue(rs: &str, program: &Program) -> Result<String, PruvError> {
     let headers: HashMap<_, _> = rs.lines().filter_map(parse_header).map(|h| (h.name.clone(), h)).collect();
+    // Legacy impl members are lowered into functions, then moved back into impl blocks.
+    let methods: HashSet<_> = program.methods.iter().map(|m| m.func.as_str()).collect();
     let mut emitter = Emitter { program, records: String::new(), emitted: HashSet::new() };
     let mut names = HashSet::new();
     let mut wrappers = String::new();
@@ -184,7 +188,9 @@ pub fn glue(rs: &str, program: &Program) -> Result<String, PruvError> {
             if !x.fns[i].host_entry || !x.fns[i].is_pub {
                 continue;
             }
-        } else if f.pred || f.lemma || f.trusted() || crate::emit_common::is_spec_fn(name) {
+        } else if f.pred || f.lemma || f.trusted() || crate::emit_common::is_spec_fn(name)
+            || methods.contains(name.as_str())
+        {
             continue;
         }
         let error = |detail: String| PruvError::new("codegen", f.line, f.col, "napi_glue",

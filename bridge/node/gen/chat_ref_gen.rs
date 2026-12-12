@@ -234,7 +234,7 @@ mod pruv_node {
     }
     #[napi(js_name = "chatRefText")]
     pub fn export_chat_ref_text(a0: String, a1: String) -> napi::Result<String> {
-        let answer = checked(|| super::chat_ref_text(&a0, &a1))?;
+        let answer = checked(|| super::pruv_impl::chat_ref_text(&a0, &a1))?;
         Ok(answer)
     }
 }

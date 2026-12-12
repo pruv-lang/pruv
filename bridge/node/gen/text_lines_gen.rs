@@ -158,7 +158,7 @@ mod pruv_node {
     #[napi(js_name = "textLines")]
     pub fn export_text_lines(a0: String, a1: f64) -> napi::Result<Vec<f64>> {
         let a1 = integer(a1, -9007199254740991.0, 9007199254740991.0)? as i64;
-        let answer = checked(|| super::text_lines(&a0, a1))?;
+        let answer = checked(|| super::pruv_impl::text_lines(&a0, a1))?;
         Ok(answer.into_iter().map(|v| -> napi::Result<_> { Ok(integer(v as f64, -9007199254740991.0, 9007199254740991.0)?) }).collect::<napi::Result<Vec<_>>>()?)
     }
 }

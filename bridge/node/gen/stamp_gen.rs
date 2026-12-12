@@ -172,7 +172,7 @@ mod pruv_node {
     #[napi(js_name = "stamp")]
     pub fn export_stamp(a0: f64) -> napi::Result<String> {
         let a0 = integer(a0, -9007199254740991.0, 9007199254740991.0)? as i64;
-        let answer = checked(|| super::stamp(a0))?;
+        let answer = checked(|| super::pruv_impl::stamp(a0))?;
         Ok(answer)
     }
 }

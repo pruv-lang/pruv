@@ -20,7 +20,18 @@ function loadNative() {
     `Build one with node bridge/node/build.mjs or download the pruv_bridge-${tag}.node CI artifact.`);
 }
 export const clipBytes = native.clipBytes;
-export const hostWithin = native.checkedHostWithin;
+export function hostWithin(host, site) {
+  try {
+    return native.checkedHostWithin(host, site);
+  } catch (error) {
+    // Preserve the public error for the adapter's length-limit Err(1).
+    if (error.code === 'GenericFailure' && error.message === 'Pruv Err: 1') {
+      error.code = 'InvalidArg';
+      error.message = 'hostWithin: host and site must be at most 4096 UTF-8 bytes each';
+    }
+    throw error;
+  }
+}
 export const versionAtLeast = native.versionAtLeast;
 export const colLetters = native.colLetters;
 export const termPlain = native.termPlain;

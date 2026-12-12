@@ -110,7 +110,8 @@ can log the diagnostic to stderr. An unlowerable precondition fails Rust generat
 (native textLines), hostWithin and zipUncompressedTotal. The last two concatenate
 [host_within.pruv](host_within.pruv) and [zip_total.pruv](zip_total.pruv) respectively
 to their legacy bench sources before verification. These public entries expose
-Result and Option. The JS layer translates the ZIP64 marker to Infinity.
+Result and Option. The JS layer translates the ZIP64 marker to Infinity and
+maps the host length error back to the public `InvalidArg` code.
 Run `python3 tests/napi/check.py pruvc-rs/target/release/pruvc --node` for the
 standalone type and error tests.
 
@@ -217,7 +218,7 @@ length rows of those functions are defensive limits of the native entry.
 | --- | --- | --- |
 | `clipBytes` | `max` outside 0..=1000000 | `clipBytes: max must be in 0..=1000000` |
 | `clipBytes` | text > 1000000 UTF-8 bytes | `clipBytes: text must be at most 1000000 UTF-8 bytes` |
-| `hostWithin` | host or site > 4096 UTF-8 bytes | `GenericFailure` (Pruv Err: 1) |
+| `hostWithin` | host or site > 4096 UTF-8 bytes | `InvalidArg` |
 | `versionAtLeast` | a or b > 4096 UTF-8 bytes | `versionAtLeast: a and b must be at most 4096 UTF-8 bytes each` |
 | `colLetters` | nonfinite, fractional, negative or > 1e15 number | `colLetters: col must be an integer in 0..=1000000000000000` |
 | `termPlain` / `termState` | state not an integer in 0..=11 | `termPlain: state must be an integer in 0..=11` (or `termState: ...`) |

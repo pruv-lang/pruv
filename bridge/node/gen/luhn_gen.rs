@@ -170,7 +170,7 @@ mod pruv_node {
     }
     #[napi(js_name = "luhn")]
     pub fn export_luhn(a0: String) -> napi::Result<bool> {
-        let answer = checked(|| super::luhn(&a0))?;
+        let answer = checked(|| super::pruv_impl::luhn(&a0))?;
         Ok(answer)
     }
 }

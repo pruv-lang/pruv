@@ -167,7 +167,7 @@ mod pruv_node {
     }
     #[napi(js_name = "zipSize")]
     pub fn export_zip_size(a0: Uint8Array) -> napi::Result<Option<f64>> {
-        let answer = checked(|| super::zip_size(&a0))?;
+        let answer = checked(|| super::pruv_impl::zip_size(&a0))?;
         Ok(answer.map(|v| -> napi::Result<_> { Ok(integer(v as f64, -9007199254740991.0, 9007199254740991.0)?) }).transpose()?)
     }
 }
