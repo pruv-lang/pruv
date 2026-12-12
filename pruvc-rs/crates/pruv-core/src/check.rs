@@ -11744,12 +11744,13 @@ impl Checker {
             self.used_effects.insert("alloc".into());
             return Ok(GType::from_key("string"));
         }
-        if n.starts_with("vec_") {
-            // R-6g9-10: a local view list cannot use an owned operation or a user function.
+        if n.starts_with("vec_") && !self.funcs.contains_key(&n) {
+            // R-6g9-10: a local view list cannot use an owned operation. Passing it to a program's own
+            // `vec_*` function is an argument escape (R-6g9-16), handled with other arguments.
             let list = e.args.first().map(|a| match a { Expr::InoutArg(x) => &*x.expr, a => a });
             if let Some(Expr::Var(v)) = list {
                 if let Some(entry) = scope.get(&v.name).filter(|entry| matches!(entry.kind, "view_list" | "view_list_u8" | "record_list")) {
-                    if entry.kind == "record_list" || self.funcs.contains_key(&n) {
+                    if entry.kind == "record_list" {
                         return Err(terr(v.line, v.col, "borrow_signature", "use the matching borrowed vector operation", ""));
                     }
                     let t = if entry.kind == "view_list_u8" { "ref [u8]" } else { "ref str" };
