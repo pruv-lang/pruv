@@ -1,0 +1,2 @@
+pub struct Unit { n: u16 }
+pub fn unit(x: u32) -> Option<Unit> { return Some(Unit { n: u16(x) }); }

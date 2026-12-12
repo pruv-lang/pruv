@@ -216,6 +216,75 @@ pub(crate) fn native_option_result(tt: &TypeTable, ty: &str) -> bool {
                 && s.fields.iter().all(|f| host_option_payload(&f.ty).is_none_or(|p| tt.decl(p).is_none())))
 }
 
+/// Private binding ABI for copy-only returns. Raw callers keep the original out pointer.
+/// Restrict inputs to the ordinary read path without ownership, overlap or record walks.
+pub(crate) fn direct_typed_words(tt: &TypeTable, f: &Function) -> Option<usize> {
+    let n = if f.ret == "option<usize>" {
+        2
+    } else {
+        let TypeDecl::Struct(s) = tt.decl(&f.ret)? else { return None };
+        if s.sealed || s.host.is_some() || crate::gtype::is_tuple_name(&s.name)
+            || !(2..=3).contains(&s.fields.len())
+            || !s.fields.iter().all(|field| !field.borrowed && matches!(field.ty.as_str(), "i64" | "usize" | "u64" | "isize")) {
+            return None;
+        }
+        s.fields.len()
+    };
+    f.params.iter().all(|p| !p.take && p.mode_pos.is_none() &&
+        (matches!(p.ty.as_str(), "bool" | "str" | "option<usize>") || is_array_name(&p.ty)
+            || crate::intwidth::of(&p.ty).is_some() || fieldless_enum(tt, &p.ty))).then_some(n)
+}
+
+/// Finish the typed twin after the common checks. The C ABI returns two words
+/// in registers on SysV, and uses a hidden first result pointer for larger
+/// records and on Win64. Never expose an inactive Option payload to Rust.
+pub(crate) fn direct_typed_return(
+    f: &Function, n: usize, target: AbiTarget, entry: &str, args: &str,
+    mut ext: Vec<String>, mut body: Vec<String>,
+) -> (&'static str, Vec<String>, Vec<String>) {
+    ext.pop(); // raw output
+    let mut slots = ext.iter_mut();
+    for p in f.params.iter().filter(|p| p.ty == "option<usize>") {
+        let q = mangle(&p.name);
+        let ptr = format!("ptr %a.{q}");
+        let slot = slots.find(|arg| **arg == ptr).expect("raw option parameter");
+        *slot = format!("i64 %a.{q}.tag, i64 %a.{q}.value");
+        body.push(format!("  %direct.{q}.t = icmp ne i64 %a.{q}.tag, 0"));
+        body.push(format!("  %direct.{q}.o = insertvalue {{ i1, i64 }} poison, i1 %direct.{q}.t, 0"));
+        body.push(format!("  %record.arg.{q} = insertvalue {{ i1, i64 }} %direct.{q}.o, i64 %a.{q}.value, 1"));
+    }
+    let ty = lty(&f.ret);
+    body.push(format!("  %direct = call {ty} {entry}({args})"));
+    let pair = "{ i64, i64 }";
+    let indirect = n > 2 || target == AbiTarget::WinX64;
+    let (result_ty, value) = if f.ret == "option<usize>" {
+        body.push(format!("  %present = extractvalue {ty} %direct, 0"));
+        body.push("  %tag = zext i1 %present to i64".into());
+        body.push(format!("  %payload = extractvalue {ty} %direct, 1"));
+        body.push("  %value = select i1 %present, i64 %payload, i64 0".into());
+        body.push(format!("  %first = insertvalue {pair} poison, i64 %tag, 0"));
+        body.push(format!("  %pair = insertvalue {pair} %first, i64 %value, 1"));
+        (pair, "%pair")
+    } else if indirect {
+        (ty.as_str(), "%direct")
+    } else {
+        body.push(format!("  %lo = extractvalue {ty} %direct, 0"));
+        body.push(format!("  %hi = extractvalue {ty} %direct, 1"));
+        body.push(format!("  %first = insertvalue {pair} poison, i64 %lo, 0"));
+        body.push(format!("  %pair = insertvalue {pair} %first, i64 %hi, 1"));
+        (pair, "%pair")
+    };
+    if indirect {
+        ext.insert(0, format!("ptr sret({result_ty}) align 8 %sret"));
+        body.push(format!("  store {result_ty} {value}, ptr %sret, align 8"));
+        body.push("  ret void".into());
+        ("void", ext, body)
+    } else {
+        body.push(format!("  ret {pair} {value}"));
+        (pair, ext, body)
+    }
+}
+
 pub(crate) fn wide_option(ty: &str) -> bool {
     // GAPFIX-16 (LMAPPLAN103-G1): `Option<f64>` takes the same native tag + slot form (`PruvOption<f64>`)
     // LG7-11 R-6p-5g: `Option<u8>` too (`PruvOption<u8>`: tag byte at 0, payload byte at 1, size 2, align 1)
@@ -18288,6 +18357,35 @@ mod tests {
             raw_entries: None,
             pkg_name: None,
             consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(), closures: Default::default(),
+        }
+    }
+
+    #[test]
+    fn direct_typed_word_results_keep_raw_layout() {
+        let mut prog = crate::parser::parse_source("
+            pub struct Pair { a: i64, b: i64 }
+            pub struct Span { a: usize, b: usize, c: usize }
+            pub fn choose(x: Option<usize>) -> Option<usize> { return x; }
+            pub fn pair() -> Pair { return Pair { a: 1, b: 2 }; }
+            pub fn span() -> Span { return Span { a: 1, b: 2, c: 3 }; }
+        ").unwrap();
+        crate::check::check(&mut prog).unwrap();
+        let tt = new_tt(&prog);
+        for target in [AbiTarget::SysV, AbiTarget::WinX64] {
+            for f in &prog.functions {
+                let ir = crate::abi::abi_of(f, &tt, target, &mut Mod::new()).unwrap();
+                let (raw, typed) = ir.split_once("\n\ndefine ").unwrap();
+                assert!(raw.contains("ptr %out") && !typed.contains("%out"), "{ir}");
+                if f.name == "choose" {
+                    assert!(raw.contains("@pruv_panic_repr") && raw.contains("load i8"));
+                    assert!(typed.contains("i64 %a.x.tag, i64 %a.x.value") && !typed.contains(" = load "));
+                }
+                if target == AbiTarget::WinX64 || f.name == "span" {
+                    assert!(typed.starts_with("void ") && typed.contains("__typed(ptr sret("));
+                } else {
+                    assert!(typed.starts_with("{ i64, i64 } ") && !typed.contains("store "));
+                }
+            }
         }
     }
 

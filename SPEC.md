@@ -2411,13 +2411,24 @@ fn tree_count(t: Tree) -> i64
   [cast above i64::MAX](tests/must_reject/m12_09_cast.pruv), [u8 payload](tests/must_reject/m12_09_u8_payload.pruv).
   The same full-word reading holds for the `u64` / `usize` fields of a record that is the payload of an `Option<S>` entry
   result on LLVM (GAPFIX-12 item 5, GAPFIX11-D5: `-> Option<AB{ahead: u64, behind: u64}>` takes the `Option<AB{i64, i64}>`
-  word layout and the binding converts with `as`); any other narrow field still stops with `codegen/small_int_unsupported`.
+  word layout and the binding converts with `as`).
   GAPFIX-13 (LMAPUQ-G1): the same holds for the record as a read `Option<S>` entry *parameter* (hand Rust
   `copy: Option<CopyCounts>`, `CopyCounts { included: usize, excluded: usize }`): the binding writes the fields as
   words with `as`, every bit pattern is a valid `u64` / `usize`, so the raw entry adds no field check; the verifier
-  models the fields with the range `0 ..= 2^64-1` as everywhere else. A `u32` / `i32` field still stops.
-  Tests: [accept, u64 top bit](tests/spec/g12_5_opt_wide_record_result.pruv), [u32 field, llvm](tests/spec/g12_5_opt_u32_record_reject.pruv),
-  [Option<S> parameter, usize::MAX and u64 top bit](tests/spec/g13_3_opt_wide_record_param.pruv), [u32 field parameter, llvm](tests/spec/g13_3_opt_u32_record_param_reject.pruv).
+  models the fields with the range `0 ..= 2^64-1` as everywhere else.
+  GAPFIX-42 extends the word form to `Option<S>` read parameters and results and to the Ok payload of
+  `Result<S, i64>` results when S is a plain, unsealed value record of integer and bool fields (no host alias,
+  tuple, borrowed field or nested record). Each integer has its declared range, including negative signed
+  values and the full unsigned high bit. R-6p-9 applies to each field. The first word is the tag (zero for
+  None or Err, one for Some or Ok on write, nonzero means present on read). The S words follow in declaration
+  order, then the i64 error word for Result. Inactive words are zero on write and ignored on read. All values
+  are Copy. None and Err require no payload construction, allocation or drop. Conversions in source still
+  require range proofs. Direct scalar Result type arguments keep R-6p-3.
+  Tests: [round trip and failure cases](tests/runtime/gapfix42_entry.pruv), rejected
+  [Option input](tests/must_reject/gapfix42_input.pruv), [Option output](tests/must_reject/gapfix42_option.pruv),
+  [Result output](tests/must_reject/gapfix42_result.pruv).
+  Tests: [accept, u64 top bit](tests/spec/g12_5_opt_wide_record_result.pruv), [nested u32 field, llvm](tests/spec/g12_5_opt_u32_record_reject.pruv),
+  [Option<S> parameter, usize::MAX and u64 top bit](tests/spec/g13_3_opt_wide_record_param.pruv), [nested u32 field parameter, llvm](tests/spec/g13_3_opt_u32_record_param_reject.pruv).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks
   `len(t) <= 2^40` and establishes that the fresh result has length `len(t)` and matches every byte
@@ -5808,6 +5819,17 @@ read by the checker, the verifier and both backends.
   (`type/fixed_array_position`); scalar `inout` (`type/entry_signature`); tuples other than the value tuples of
   R-6p-10. Direct String entries follow R-6p-13. Cost: scalars, slice borrows and the result handoff O(1), no input element copied; struct conversion linear
   in its words; at most one O(output) copy when the shrink reallocates.
+  GAPFIX-42: for a read-only entry returning `Option<usize>` or a plain, unsealed, non-host record of two
+  or three full-width integers (`i64 u64 isize usize`), the private LLVM typed twin returns by value. This
+  applies with zero or more integer, bool, fieldless enum, read slice, str or `Option<usize>` parameters
+  and no take or inout. The Rust binding returns the record itself (`repr(C)` in that binding) without a word
+  array. A top-level `Option<usize>` argument becomes two scalar arguments (presence, index or zero).
+  An optional result uses a two-word tag/value return, zeroing the inactive index. The safe Rust API uses
+  ordinary Option throughout. No Rust enum layout is assumed across C linkage. Two words return in registers
+  on SysV. Three words, and both sizes on Windows x64, use the platform's implicit result pointer.
+  There is no allocation, drop or error conversion. Length and requires failures retain their existing order.
+  Raw entry layouts and representation checks are unchanged. Tests: [values](tests/runtime/gapfix42_entry.pruv),
+  rejected [index](tests/must_reject/gapfix42_index.pruv), [record](tests/must_reject/gapfix42_flat.pruv).
   R-6p-23 adds native optional payloads and vector elements of size and alignment (8,8) for
   u64/usize or (4,4) for u32/i32; R-6p-5g adds the `Option<u8>` payload (size 2, alignment 1).
   Tests: [accept](tests/spec/r6p_9_narrow.pruv), [legacy entry](tests/spec/r6p_9_legacy.pruv),
@@ -6252,7 +6274,7 @@ read by the checker, the verifier and both backends.
   with `pruv: invalid representation` and exit 101. The naturally aligned `value` field is
   `uint64_t` for u64/usize (offset 8, total size 16), `uint32_t` for u32 or `int32_t` for i32
   (offset 4, total size 8). An entry record with such a field uses the R-6p-21 native layout.
-  Rust bindings use `#[repr(C, u8)] PruvOption<w>`. Vectors use the R-6p-12 descriptor, element
+  Rust bindings use `#[repr(C, u8)] PruvOption<w>` except for the direct typed `usize` case of R-6p-9. Vectors use the R-6p-12 descriptor, element
   size and alignment, and `PruvOwned<w>` bindings. Every bit pattern represents a valid element.
   Raw entries check the descriptor in constant time and transfer or borrow the buffer in place.
   Typed entries retain the R-6p-12 and R-6p-21 validation and overlap exemptions.

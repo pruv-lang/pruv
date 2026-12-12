@@ -97,11 +97,16 @@ pub(crate) fn has_llvm_unsupported_int_sig(f: &Function, tt: &TypeTable) -> bool
             return e.variants.iter().flat_map(|v| &v.fields)
                 .any(|field| !matches!(field.ty.as_str(), "u64" | "usize") && has_narrow(tt, &field.ty, &mut Default::default(), true));
         }
-        // GAPFIX-12 item 5 (GAPFIX11-D5): u64 / usize fields of an `Option<S>` record payload are full words, like
-        // the enum payloads above; any other narrow field still needs P11
-        // (GAPFIX-13, LMAPUQ-G1: also an `Option<S>` entry parameter, SPEC R-6e-33a; before, the result only)
-        // (LMAPPLAN132-G1: so is an `Option<E>` value enum, whose payloads are only i64 / bool / u64 / usize / fieldless
-        // enum words: the word ABI of E under the Option tag word; an `Option<E>` with any other payload still scans)
+        // R-6p-9: the word codec sign/zero extends integer fields on output and
+        // truncates on input. Only plain value records have this new sum form.
+        if (ty.starts_with("option<") || ret && ty.starts_with("result<") && crate::llvmgen::g_error(ty) == "i64")
+            && matches!(tt.decl(crate::llvmgen::g_arg(ty)), Some(TypeDecl::Struct(s))
+                if !s.sealed && s.host.is_none() && !crate::gtype::is_tuple_name(&s.name)
+                    && s.fields.iter().all(|f| !f.borrowed && (f.ty == "bool"
+                        || crate::intwidth::of(&f.ty).is_some_and(|w| !w.is_char())))) {
+            return false;
+        }
+        // Preserve the earlier full-word exceptions for enums and mixed records.
         let payload = ty.strip_prefix("option<").and_then(|r| r.strip_suffix('>'));
         if payload.is_some_and(|p| crate::llvmgen::value_enum(tt, p).is_some()) {
             return false;

@@ -1,0 +1,2 @@
+pub struct Span { start: usize, end: usize }
+pub fn span(x: i64) -> Span { return Span { start: 0, end: usize(x) }; }

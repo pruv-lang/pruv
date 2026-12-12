@@ -1169,6 +1169,7 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
     let mut enum_regions = Vec::new();
     let mixed = f.params.iter().any(|p| crate::llvmgen::mixed_vec_string(tt, f, p));
     let (record_descriptors, record_contents, record_overlap) = scan_entry_records(f, tt, m, mixed)?;
+    let direct = crate::llvmgen::direct_typed_words(tt, f);
     // A standalone scalar option only needs a valid pointer and a byte tag.
     // The record walker already checks these roots when it scans a compound entry.
     if record_descriptors.is_empty() && f.params.iter().any(|p| wide_option(&p.ty)) {
@@ -1179,7 +1180,9 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
             scan.aligned_pointer(&ptr, field_layout(tt, &p.ty).1);
             scan.tag(&ptr, 2, RecordCheck::Tags, true);
         }
+        if direct.is_some() { tags.push(TYPED_BEGIN.into()); }
         tags.extend(scan.lines);
+        if direct.is_some() { tags.push(TYPED_END.into()); }
     }
     let take_bytes = |p: &Param| p.take && p.ty == "array_u8";
     let multiple_takes = f.params.iter().filter(|p| p.take && (crate::llvmgen::host_descriptor(tt, &p.ty) || is_array_name(&p.ty) || p.ty == "str")).count() > 1;
@@ -1329,7 +1332,9 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
                 args.push(format!("ptr %a.{q}"));
             } else {
                 let lt = lty(&p.ty);
+                if direct.is_some() { pre.push(TYPED_BEGIN.into()); }
                 pre.push(format!("%record.arg.{q} = load {lt}, ptr %a.{q}"));
+                if direct.is_some() { pre.push(TYPED_END.into()); }
                 args.push(format!("{lt} %record.arg.{q}"));
             }
         } else if let Some(state) = crate::llvmgen::host_state(tt, p) {
@@ -2004,6 +2009,8 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
             body.push(format!("  call void @pruv_handoff_begin(ptr %handoff.slot.{q}, ptr %a.{q}, i64 {size})"));
         }
     }
+    // A direct typed result shares every preceding check with the raw entry.
+    if direct.is_some() { body.push(TYPED_BEGIN.into()); }
     let scalar_ret;
     let ret: &str;
     if let Some(kind) = crate::llvmgen::host_map_ret(f) {
@@ -2295,6 +2302,7 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
             }
         }
     }
+    if direct.is_some() { body.push(TYPED_END.into()); }
     // RGN: `__typed` takes the body without the overlap blocks (OVL_BEGIN), the raw entry keeps them without the markers
     let mut depth = 0usize;
     let mut typed_body: Vec<String> = Vec::with_capacity(body.len());
@@ -2464,7 +2472,9 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
     // LG4b: a tagged pair (Option/Result of a scalar) leaves `__typed` through a trailing `ptr %out` (tag at offset 0,
     // value at 8) on every target. A `{ i64, i64 }` return is `[2 x i64]` in rustc's aarch64 declaration (and sret on
     // Windows), and a call whose type differs from the define is never inlined; the raw C entry keeps its form.
-    let (ret, ext, tb): (&str, Vec<String>, Vec<String>) = if rt == "option" || rt == "result" {
+    let (ret, ext, tb): (&str, Vec<String>, Vec<String>) = if let Some(n) = direct {
+        crate::llvmgen::direct_typed_return(f, n, target, &entry, &argl, ext, tb)
+    } else if rt == "option" || rt == "result" {
         let mut te: Vec<String> = ext.iter().filter(|x| !x.starts_with("ptr sret(")).cloned().collect();
         te.push("ptr %out".into());
         let lines = tb.iter().map(|x| match x.trim() {

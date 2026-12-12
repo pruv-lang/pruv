@@ -1083,6 +1083,11 @@ must_reject|tests/must_reject/gapfix34_audit_enum_payload_vec_enum.pruv	1 case: 
 must_reject|tests/must_reject/gapfix34_enum_vec_string_payload.pruv	1 case: obl=0 1	default=f86355e2a0b2
 must_reject|tests/must_reject/gapfix34_inout_option_string.pruv	1 case: obl=1 1	default=0ad7fb804a7d
 must_reject|tests/must_reject/gapfix37_map_capacity.pruv	1 case: obl=1 1	default=a143ce0489d4
+must_reject|tests/must_reject/gapfix42_flat.pruv	1 case: obl=1 1	default=f081e6d0c3e0
+must_reject|tests/must_reject/gapfix42_index.pruv	1 case: obl=2 1	default=69f4972322b6
+must_reject|tests/must_reject/gapfix42_input.pruv	1 case: obl=1 1	default=3d58c40cd416
+must_reject|tests/must_reject/gapfix42_option.pruv	1 case: obl=1 1	default=a7ecafac1885
+must_reject|tests/must_reject/gapfix42_result.pruv	1 case: obl=1 1	default=3e1232f7d2e0
 must_reject|tests/must_reject/gapfix5b2_insert_invariant.pruv	1 case: obl=4 1	default=49ecf28a6bef
 must_reject|tests/must_reject/gapfix5b2_pop_view.pruv	1 case: obl=0 1	default=dd43a2c9db5a
 must_reject|tests/must_reject/gapfix5b2_reassign_view.pruv	1 case: obl=0 1	default=dd43a2c9db5a
@@ -2951,6 +2956,7 @@ runtime|tests/runtime/gapfix34_rt_vec_requires_bad.pruv	1 case: obl=4 1	default=
 runtime|tests/runtime/gapfix36_rt_results.pruv	1 case: obl=7 1	default=495ed25b35b9
 runtime|tests/runtime/gapfix40_entry.pruv	1 case: obl=6 1	default=4fae19e045b2
 runtime|tests/runtime/gapfix41_entry.pruv	1 case: obl=7 1	default=2da843684131
+runtime|tests/runtime/gapfix42_entry.pruv	1 case: obl=1 1	default=3428c1ec2ab6
 runtime|tests/runtime/gapfix5b2_insert_temps.pruv	1 case: obl=43 1	default=bfaeec40500b
 runtime|tests/runtime/gapfix5b2_pop_enum.pruv	1 case: obl=32 1	default=6eb8f957485e
 runtime|tests/runtime/gapfix5b2_swap_same.pruv	1 case: obl=5 1	default=06a7c0ff2648
