@@ -8888,6 +8888,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `codegen/tuple_host_unsupported` | codegen | a tuple with a component outside the value set (`char`, enum, `Option`, `Result`) in a host-facing signature sent to the LLVM backend (R-6p-7, R-6p-10) |
 | `codegen/small_int_unsupported` | codegen | an integer type other than `i64`, or `[u16]`, in a type-checked signature outside the host positions supported by LLVM or its Rust bindings under R-6p-9 and R-6p-14 through R-6p-17 (R-6p-6, later P12 bundle) |
 | `codegen/tuple_llvm_owned` | codegen | a tuple with a `String` or owned-collection component outside the supported LLVM positions (R-6s-3, R-6p-17) |
+| `codegen/llvm_disabled` | codegen | `--emit obj` or `--emit exe` requested from pruvc built without the `llvm` feature (exit 1) |
 | `codegen/llvm_emit` | codegen | LLVM could not emit the object file (Rust compiler) |
 | `codegen/llvm_target` | codegen | LLVM has no target machine for the target (Rust compiler) |
 | `codegen/parallel_target` | codegen | native `--emit obj/exe` of a program with `par` |

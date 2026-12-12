@@ -4,18 +4,23 @@
 use crate::cli::{Args, Kind};
 use pruv_core::ast::Program;
 use pruv_core::diagnostic::PruvError;
-use pruvc::link::{self, RuntimeChoice};
-use pruvc::runtime::{self, Variant};
-use pruvc::target::Target;
+#[cfg(feature = "llvm")]
+use pruvc::{
+    link::{self, RuntimeChoice},
+    runtime::{self, Variant},
+    target::Target,
+};
 use std::io::Write;
 use std::path::Path;
 
 /// The C entry shim of exe. `main__pruv_entry` is the `define internal void` emitted by llvmgen::entry_of (a unit main with no arguments).
+#[cfg(feature = "llvm")]
 const MAIN_SHIM: &str = "define i32 @main() {\n  call void @main__pruv_entry()\n  ret i32 0\n}\n";
 
 /// G4 A3: the C entry shim of an explicit-mode program. The root `pub fn main` is a host entry, so `pruv_abi_main` (an
 /// external wrapper that calls the checked entry or the body as the build mode requires) exists for it and for no child
 /// module's `main` (those carry resolved stems and no ABI symbol).
+#[cfg(feature = "llvm")]
 const MAIN_SHIM_G4: &str = "define i32 @main() {\n  call void @pruv_abi_main()\n  ret i32 0\n}\n";
 
 enum Fail {
@@ -176,11 +181,13 @@ fn foreign_target_error(prog: &Program, g4: Option<&pruv_core::modules::G4>) -> 
     ))
 }
 
+#[cfg(feature = "llvm")]
 fn need_target(a: &Args) -> Result<&Target, Fail> {
     a.target.as_ref().ok_or_else(|| Fail::Internal("target was not resolved".to_string()))
 }
 
 /// Errors of compile_ir_to_object: target and emission problems become a codegen diagnostic (exit 1), defects in the IR itself become an internal error.
+#[cfg(feature = "llvm")]
 fn codegen_fail(e: pruvc::Error) -> Fail {
     match e.code {
         "llvm_target" | "llvm_emit" | "target_mismatch" | "unsupported" | "unsupported_target" => {
@@ -191,6 +198,7 @@ fn codegen_fail(e: pruvc::Error) -> Fail {
 }
 
 /// Turns an error of link::link into the link diagnostic of design §3.
+#[cfg(feature = "llvm")]
 fn link_fail(e: pruvc::Error) -> Fail {
     match e.code {
         "io" | "no_main" | "invalid_argument" | "object_read" | "llvm_error" => Fail::Internal(e.to_string()),
@@ -212,6 +220,7 @@ fn link_fail(e: pruvc::Error) -> Fail {
 
 /// The exe entry point: must be `fn main() -> ()` with no parameters.
 /// `name` is the program-level name of the entry: "main" for a legacy program, the root module's resolved identity (G4).
+#[cfg(feature = "llvm")]
 fn check_entry(prog: &Program, name: &str) -> Result<(), Fail> {
     let m = prog.functions.iter().find(|f| f.name == name);
     if m.map_or(false, |f| f.params.is_empty() && f.ret == "unit") {
@@ -232,6 +241,7 @@ fn check_entry(prog: &Program, name: &str) -> Result<(), Fail> {
 }
 
 /// target_runtime_missing if the target is not the host or has no built-in runtime.
+#[cfg(feature = "llvm")]
 fn check_runtime(target: &Target) -> Result<(), Fail> {
     let msg = if !target.is_host() {
         Some(format!(
@@ -290,6 +300,20 @@ fn write_trust_report(
 }
 
 fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), Fail> {
+    #[cfg(not(feature = "llvm"))]
+    if matches!(a.kind, Kind::Obj | Kind::Exe) {
+        return Err(Fail::Build(
+            PruvError::new(
+                "codegen",
+                0,
+                0,
+                "llvm_disabled",
+                "--emit obj and --emit exe require a compiler built with LLVM",
+                "use --emit rs or rebuild pruvc with the default llvm feature",
+            ),
+            None,
+        ));
+    }
     // G4: the root file plus its declared module files (a legacy root is the plain parse). A read failure or UTF-8 decode
     // failure of the root is an internal error (handled like Python open().read()).
     // Exceeding the depth limit is reported by the parser as stage "internal" (exit 3, like Python RecursionError).
@@ -480,6 +504,9 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
                 None => Err(Fail::Internal("missing bindings path".to_string())),
             }
         }
+        #[cfg(not(feature = "llvm"))]
+        Kind::Obj | Kind::Exe => unreachable!("native output rejected before loading"),
+        #[cfg(feature = "llvm")]
         Kind::Obj => {
             let target = need_target(a)?;
             let (ir, bindings) = generate(a, &prog, g4.as_ref(), plan.as_ref())?;
@@ -498,6 +525,7 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
                 None => Ok(()),
             }
         }
+        #[cfg(feature = "llvm")]
         Kind::Exe => {
             let target = need_target(a)?;
             // G4 A3: in explicit mode the program main is the root module's `pub fn main` only (its resolved identity,

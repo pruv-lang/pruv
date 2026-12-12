@@ -38,8 +38,11 @@ fn build_variant(out: &PathBuf, name: &str, defines: &[&str]) {
 }
 
 fn main() {
-    println!("cargo:rerun-if-changed={RUNTIME_C}");
     println!("cargo:rerun-if-changed=build.rs");
+    if !cfg!(feature = "llvm") {
+        return;
+    }
+    println!("cargo:rerun-if-changed={RUNTIME_C}");
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
     let target = env::var("TARGET").expect("TARGET");
     println!("cargo:rustc-env=PRUVC_RT_TARGET={target}");
