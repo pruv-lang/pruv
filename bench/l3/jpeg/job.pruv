@@ -1,0 +1,206 @@
+// Lair shrinkJpeg. Reuse the verified APP1/TIFF reader from bench/l0.
+mod image_shrink;
+
+// The adapter lends decoded RGB to decoded() and keeps the encoded bytes
+// until the outer call returns. G6b cannot return an owned byte slice.
+trusted rust fn decode(data: [u8], orientation: i64) -> i64 ! io, alloc
+  requires 1 <= orientation && orientation <= 8
+  ensures 0 <= result && result <= 5
+  = "::jpeg_host::decode";
+
+trusted rust fn encode(rgb: [u8], w: i64, h: i64, quality: i64) -> bool ! io, alloc
+  requires 1 <= w && w <= 2000 && 1 <= h && h <= 2000
+  requires len(rgb) == 3 * w * h && quality == 85
+  ensures true
+  = "::jpeg_host::encode";
+
+// Strict zune can still accept the last scan without its end marker.
+// Skip embedded thumbnails in header segments and allow data after EOI.
+fn has_end(data: [u8]) -> bool
+  requires len(data) <= 1099511627776
+{
+  let mut pos: i64 = 2;
+  while pos + 4 <= len(data)
+    invariant 2 <= pos && pos <= len(data) + 65537
+    decreases len(data) - pos
+  {
+    if data[pos] != 255 { return false; }
+    let marker: i64 = data[pos + 1];
+    if marker == 255 {
+      pos = pos + 1;
+    } else if marker == 216 || marker == 1 || (marker >= 208 && marker <= 215) {
+      pos = pos + 2;
+    } else {
+      let size: i64 = data[pos + 2] * 256 + data[pos + 3];
+      if size < 2 || marker == 217 { return false; }
+      pos = pos + 2 + size;
+      if marker == 218 {
+        let mut end: i64 = len(data);
+        while end >= pos + 2
+          invariant 0 <= end && end <= len(data)
+          decreases end
+        {
+          if data[end - 2] == 255 && data[end - 1] == 217 { return true; }
+          end = end - 1;
+        }
+        return false;
+      }
+    }
+  }
+  return false;
+}
+
+// 0 encoded, 1 unchanged, 2 not JPEG, 3 decode failed, 4 encode failed, 5 too large.
+pub fn shrink_jpeg(data: [u8]) -> i64 ! io, alloc
+  requires len(data) <= 1099511627776
+  ensures 0 <= result && result <= 5
+{
+  if len(data) < 4 || data[0] != 255 || data[1] != 216 || data[2] != 255 { return 2; }
+  if !has_end(data) { return 3; }
+  return decode(data, crate::image_shrink::jpeg_orientation(data));
+}
+
+// jpeg-js maxResolutionInMP, checked before allocating the decoded buffer.
+pub fn allowed(w: i64, h: i64) -> bool
+  requires 0 <= w && w <= 65535 && 0 <= h && h <= 65535
+  ensures result == (w > 0 && h > 0 && w * h <= 100000000)
+{
+  return w > 0 && h > 0 && w * h <= 100000000;
+}
+
+// Exact positive Math.round, with a one-pixel floor.
+fn scale(side: i64, long: i64) -> i64
+  requires 1 <= side && side <= long && long <= 65535
+  ensures 1 <= result && result <= 2000
+  ensures long <= 2000 ==> result == side
+  ensures long > 2000 ==> (result == 1 || result == (4000 * side + long) / (2 * long))
+  ensures long > 2000 && result == 1 ==> (4000 * side + long) / (2 * long) <= 1
+{
+  if long <= 2000 { return side; }
+  let v: i64 = (4000 * side + long) / (2 * long);
+  if v < 1 { return 1; }
+  return v;
+}
+
+fn edge(i: i64, size: i64, count: i64) -> i64
+  requires 0 <= i && i <= count && 1 <= count && count <= 2000 && 1 <= size && size <= 65535
+  ensures 0 <= result && result <= size
+  ensures i < count ==> result < size
+  ensures result == i * size / count
+{
+  return i * size / count;
+}
+
+// Offset in the upright image. Scatter averaged pixels directly, including
+// transposes, so no second output-sized allocation is needed.
+fn offset(x: i64, y: i64, w: i64, h: i64, o: i64) -> i64
+  requires 0 <= x && x < w && w <= 2000 && 0 <= y && y < h && h <= 2000
+  requires 1 <= o && o <= 8
+  ensures 0 <= result && result + 2 < 3 * w * h
+{
+  let mut a: i64 = x;
+  let mut b: i64 = y;
+  if o == 2 || o == 3 || o == 7 || o == 8 { a = w - 1 - x; }
+  if o == 3 || o == 4 || o == 6 || o == 7 { b = h - 1 - y; }
+  if o >= 5 { return (a * h + b) * 3; }
+  return (b * w + a) * 3;
+}
+
+fn average(sum: i64, n: i64) -> i64
+  requires 1 <= n && n <= 4294967296 && 0 <= sum && sum <= 255 * n
+  ensures 0 <= result && result <= 255
+  ensures result == (sum + n / 2) / n
+{
+  return (sum + n / 2) / n;
+}
+
+fn shrink(src: [u8], w: i64, h: i64, sw: i64, sh: i64, o: i64) -> [u8] ! alloc
+  requires 1 <= w && w <= 65535 && 1 <= h && h <= 65535 && len(src) == 3 * w * h
+  requires 1 <= sw && sw <= 2000 && 1 <= sh && sh <= 2000 && 1 <= o && o <= 8
+  ensures len(result) == 3 * sw * sh
+{
+  let mut dst: [u8] = alloc(3 * sw * sh, 0);
+  let mut edges: [i64] = alloc(sw + 1, 0);
+  let mut i: i64 = 0;
+  while i <= sw
+    invariant 0 <= i && i <= sw + 1 && len(edges) == sw + 1
+    invariant forall k in 0..i: 0 <= edges[k] && edges[k] <= w && (k < sw ==> edges[k] < w)
+    decreases sw + 1 - i
+  {
+    edges[i] = edge(i, w, sw);
+    i = i + 1;
+  }
+  let mut y: i64 = 0;
+  while y < sh
+    invariant 0 <= y && y <= sh && len(dst) == 3 * sw * sh
+    decreases sh - y
+  {
+    let top: i64 = edge(y, h, sh);
+    let mut bottom: i64 = edge(y + 1, h, sh);
+    if bottom <= top { bottom = top + 1; }
+    let mut x: i64 = 0;
+    while x < sw
+      invariant 0 <= x && x <= sw && len(dst) == 3 * sw * sh
+      decreases sw - x
+    {
+      let left: i64 = edges[x];
+      let mut right: i64 = edges[x + 1];
+      if right <= left { right = left + 1; }
+      let span: i64 = right - left;
+      let mut r: i64 = 0;
+      let mut g: i64 = 0;
+      let mut b: i64 = 0;
+      let mut row: i64 = top;
+      while row < bottom
+        invariant top <= row && row <= bottom
+        invariant 0 <= r && r <= 255 * span * (row - top)
+        invariant 0 <= g && g <= 255 * span * (row - top)
+        invariant 0 <= b && b <= 255 * span * (row - top)
+        decreases bottom - row
+      {
+        let mut col: i64 = left;
+        while col < right
+          invariant left <= col && col <= right
+          invariant 0 <= r && r <= 255 * (span * (row - top) + col - left)
+          invariant 0 <= g && g <= 255 * (span * (row - top) + col - left)
+          invariant 0 <= b && b <= 255 * (span * (row - top) + col - left)
+          decreases right - col
+        {
+          let p: i64 = 3 * (row * w + col);
+          r = r + src[p];
+          g = g + src[p + 1];
+          b = b + src[p + 2];
+          col = col + 1;
+        }
+        row = row + 1;
+      }
+      let n: i64 = span * (bottom - top);
+      let t: i64 = offset(x, y, sw, sh, o);
+      dst[t] = average(r, n);
+      dst[t + 1] = average(g, n);
+      dst[t + 2] = average(b, n);
+      x = x + 1;
+    }
+    y = y + 1;
+  }
+  return dst;
+}
+
+pub fn decoded(src: [u8], w: i64, h: i64, o: i64) -> i64 ! io, alloc
+  requires 1 <= w && w <= 65535 && 1 <= h && h <= 65535 && w * h <= 100000000
+  requires len(src) == 3 * w * h && 1 <= o && o <= 8
+  ensures 0 <= result && result <= 4
+{
+  let mut long: i64 = w;
+  if h > w { long = h; }
+  if long <= 2000 && o == 1 { return 1; }
+  let sw: i64 = scale(w, long);
+  let sh: i64 = scale(h, long);
+  let dst: [u8] = shrink(src, w, h, sw, sh, o);
+  if o >= 5 {
+    if encode(dst, sh, sw, 85) { return 0; }
+  } else {
+    if encode(dst, sw, sh, 85) { return 0; }
+  }
+  return 4;
+}
