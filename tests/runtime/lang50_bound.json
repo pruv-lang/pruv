@@ -1,0 +1,7 @@
+{
+  "exit": 101,
+  "stderr_contains": "pruv: requires violated: crate::bound",
+  "gen_contains": ["return bound__pruv_body(4194304i64);", "p <= 4194304i64"],
+  "llvm_fn_contains": {"caller": ["call i64 @bound__pruv_body(i64 4194304)"]},
+  "llvm_fn_absent": {"caller": ["__pruv_entry", "pruv_panic_requires"], "bound": ["pruv_panic_requires"]}
+}

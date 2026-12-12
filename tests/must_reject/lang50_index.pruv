@@ -1,0 +1,2 @@
+fn byte(c: u8) -> u8 { return c; }
+pub fn f(a: [u8]) -> u8 { return byte(a[0]); }

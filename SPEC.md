@@ -256,9 +256,15 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
   replaces the call by the function's body, so the contract means exactly what the body computes:
   - The function is not generic, has no `inout` parameter, no `decreases` or `cost`, takes only `i64` (or another
     scalar integer width, R-6p-5f), `bool`, `[i64]`, `[u8]`, `[bool]`, `str` (R-6-2c), a user enum or `Vec<String>`
-    (R-6-2g) and returns `bool` or `i64`.
+    (R-6-2g) and returns `bool` or `i64`. A non-opaque boolean predicate may also take `Option<i64>`
+    or `Option<E>` for a non-generic fieldless enum. A plain exhaustive `Some(n)` / `None` match on
+    an `Option<i64>` parameter with returning arms, or a directly returned value match of this form, expands to a
+    choice on `is_some`. Only the present branch reads `some_val`, irrespective of arm order. A predicate
+    can compare an enum option with a constant `Some(E::Variant)`. The usual argument and payload
+    domain obligations remain in force. See [both forms](tests/runtime/lang50_option.pruv) and
+    [out-of-range payload](tests/must_reject/lang50_option.pruv).
     A `requires` is allowed and becomes a domain obligation at each use (R-6-2e).
-  - Its body has only immutable `i64`/`bool` lets (no refinement), `if`, a `match` on a user enum (R-6-2g) and
+  - Its body has only immutable `i64`/`bool` lets (no refinement), `if`, a `match` on a user enum (R-6-2g) or option as above and
     `return`; every branch ends in `return`
     (an `i64` function may branch too, R-6-2b). Expressions are literals, names, operators, `a[i]`, and calls of
     `len`, the bit builtins, `load_be`, `load_le`, `utf8_valid`, `string_eq` and `str_cmp` (R-6-2c), string literals,
@@ -593,7 +599,7 @@ match e {                                  // statement; every variant exactly o
   keep such functions, write the program in explicit mode, where unmarked functions are private.
 
 ## 6b. Byte arrays, bool arrays and strings (G2)
-Full contract: `docs/G2_SPEC.md`. Reading `[u8]` gives an `i64` and reading `[bool]` gives a `bool`.
+Full contract: `docs/G2_SPEC.md`. By default reading `[u8]` gives an `i64` and reading `[bool]` gives a `bool`.
 In code, reading `str` gives a `u8` with an unsigned index and an `i64` with an `i64` index (R-6p-5e).
 
 **Arrays `[u8]` and `[bool]`.** Same positions and rules as `[i64]` (parameters read-only, `let mut` locals mutable,
@@ -5641,7 +5647,11 @@ read by the checker, the verifier and both backends.
   `String`, the bounds of a string `subview`, the index of `vec_get(v, i)` and `v[i]` in a contract accept
   `i64` or `u8 u16 u32 u64 usize`. A string read in code returns `u8` for an unsigned index and `i64` for
   an `i64` index; contracts observe the same unbounded byte integer. The verifier uses the existing index
-  bounds and scalar ranges, including 0..=255 for the byte. A direct `len(x)` takes `usize` when expected or
+  bounds and scalar ranges, including 0..=255 for the byte. In code and contracts, a direct index
+  of `[u8]`, `str` or `String` passed to a user function's `u8` parameter reads the stored byte at
+  its native width even with an `i64` index. This does not narrow an `i64` variable or arithmetic
+  expression, relax index bounds or change the default read type. See [byte calls](tests/runtime/lang50_byte.pruv)
+  and [invalid width](tests/must_reject/lang50_mix.pruv). A direct `len(x)` takes `usize` when expected or
   when compared, added or subtracted with a `usize` operand. Multiplication or remainder with a `usize` operand
   keeps `len(x)` as `i64` and fails with `type/type_mismatch`. `usize(len(x))` also uses the native length word.
   Rust emits `x.len()` and proven `get_unchecked(i)` for a `usize` index. Two `u8` operands, or a byte and a bare
@@ -8108,7 +8118,12 @@ It never skips the length bound below.
 run-time `requires` checks above; a larger value never makes a false `requires` pass.
 
 - R-6rq-1 **Cheap entry checks (GAPFIX-14b S7).** The run-time `requires` of a host entry gives the same results,
-  messages and stops as above on both back ends. Both emitters compare integer parameters, integer literals
+  messages and stops as above on both back ends. For an ordinary scalar function with a range
+  precondition, the public entry checks the range once. A verified Pruv caller proves the same bound
+  and calls the body directly, without repeating the comparison or panic path. An unproved call fails
+  with `verify/call_requires`. Under `--no-verify` internal calls retain the check. See
+  [boundary and generated calls](tests/runtime/lang50_bound.pruv) and [past the bound](tests/must_reject/lang50_bound.pruv).
+  Both emitters compare integer parameters, integer literals
   (including named and negated constants), and array or `str` parameter lengths in i64 or u64 when both sides fit
   the same width and signedness. Each side may also be a left-associated chain of additions and subtractions
   of these operands if all intermediates fit. A nested right operand such as `a + (b + c)` retains the general

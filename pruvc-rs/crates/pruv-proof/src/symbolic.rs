@@ -9540,6 +9540,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn lang50_option_expansion_and_symbol_fallback() {
+        let mut program = pruv_core::parse(r#"
+            enum Route { X, Y }
+            pred fn routed(r: Option<Route>) -> bool { return r == Some(Route::X); }
+            fn route(i: i64) -> Option<Route> ensures routed(result) == (i == 0) {
+                if i == 0 { return Some(Route::X); }
+                if i == 1 { return Some(Route::Y); }
+                return None;
+            }
+            fn id(x: i64) -> i64 ensures result == x {
+                match Some::<Route>(Route::X) {
+                    Some(v) => { return x; }
+                    None => { return x; }
+                }
+            }
+            fn use_id(x: i64) -> i64 ensures result == id(x) { return x; }
+        "#).unwrap();
+        let tt = pruv_core::check::check(&mut program).unwrap();
+        let errors = crate::verify_program(&program, &tt, None).unwrap();
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn lang50_byte_call_requires() {
+        let mut program = pruv_core::parse(r#"
+            fn next(c: u8) -> u8 requires c < 255 { return c + 1; }
+            fn text(s: str) -> u8 ! alloc requires len(s) > 0 && s[0] < 255 {
+                let t: String = string_from(s);
+                return next(t[0]);
+            }
+            fn bad(b: [u8]) -> u8 requires len(b) > 0 && b[0] == 255 {
+                return next(b[0]);
+            }
+        "#).unwrap();
+        let tt = pruv_core::check::check(&mut program).unwrap();
+        let errors = crate::verify_program(&program, &tt, None).unwrap();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!((errors[0].code.as_str(), errors[0].line), ("call_requires", 8));
+    }
+
+    #[test]
     fn reflected_and_literal_comparisons() {
         let z = Z3::new();
         let x = z.int_const("x");

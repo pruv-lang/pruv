@@ -1277,6 +1277,10 @@ must_reject|tests/must_reject/lang49_lifetime.pruv	1 case: obl=0 1	--infer=6bbd0
 must_reject|tests/must_reject/lang49_move.pruv	1 case: obl=0 1	--infer=ceb179a75249
 must_reject|tests/must_reject/lang49_mut.pruv	1 case: obl=0 1	--infer=53fff13555c5
 must_reject|tests/must_reject/lang49_pop.pruv	1 case: obl=0 1	--infer=d4aab459621f
+must_reject|tests/must_reject/lang50_bound.pruv	1 case: obl=1 1	--infer=4cc023c5a839
+must_reject|tests/must_reject/lang50_index.pruv	1 case: obl=1 1	--infer=99afac01daf3
+must_reject|tests/must_reject/lang50_mix.pruv	1 case: obl=0 1	--infer=4977e4b77da6
+must_reject|tests/must_reject/lang50_option.pruv	1 case: obl=2 1	--infer=d9833829fd1e
 must_reject|tests/must_reject/lg10_err_binder.pruv	1 case: obl=0 1	--infer=3450678d6a6d
 must_reject|tests/must_reject/lg10_err_buffer_record.pruv	1 case: obl=0 1	--infer=42755673a64b
 must_reject|tests/must_reject/lg10_err_ctor_payload.pruv	1 case: obl=0 1	--infer=3f49fa8f428b
@@ -3005,6 +3009,9 @@ runtime|tests/runtime/lang49_slices.pruv	1 case: obl=13 1	--infer=707d40507c17
 runtime|tests/runtime/lang49_tag.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/lang49_unused.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/lang49_utf8.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+runtime|tests/runtime/lang50_bound.pruv	1 case: obl=1 1	--infer=3d31ab7925d4
+runtime|tests/runtime/lang50_byte.pruv	1 case: obl=7 1	--infer=2bc00de22d72
+runtime|tests/runtime/lang50_option.pruv	1 case: obl=7 1	--infer=5b8151471815
 runtime|tests/runtime/lg10_e1_bool_err.pruv	1 case: obl=2 1	--infer=b32dca76baae
 runtime|tests/runtime/lg10_e1_enum_err.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/lg10_e1_i64_same.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
