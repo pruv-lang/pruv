@@ -213,9 +213,10 @@ fn class__pruv_body(s: &str, i: i64) -> i64 {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline(always)]
 pub fn class(s: &str, i: i64) -> i64 {
-    #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { if (s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", s) } unreachable!() }
-    if ((s.len() as u64) > (1u64 << 40)) { pruv_len_slow(s.len()) }
-    if !(((0i64 <= i) && ((i as i128) < (s.len() as i128)))) { panic!("{}", "pruv: requires violated: class: ((0 <= i) && (i < len(s)))"); }
+    let pruv_big_0 = (s.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { panic!("pruv: invalid representation: {} (str length)", s) }
+    if pruv_big_0 { pruv_len_slow(s.len()) }
+    if !(((0i64 <= i) && (i < (s.len() as i64)))) { panic!("{}", "pruv: requires violated: class: ((0 <= i) && (i < len(s)))"); }
     class__pruv_body(s, i)
 }
 
@@ -232,9 +233,10 @@ fn next__pruv_body(s: &str, i: i64) -> i64 {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline]
 pub fn next(s: &str, i: i64) -> i64 {
-    #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { if (s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", s) } unreachable!() }
-    if ((s.len() as u64) > (1u64 << 40)) { pruv_len_slow(s.len()) }
-    if !(((0i64 <= i) && ((i as i128) < (s.len() as i128)))) { panic!("{}", "pruv: requires violated: next: ((0 <= i) && (i < len(s)))"); }
+    let pruv_big_0 = (s.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { panic!("pruv: invalid representation: {} (str length)", s) }
+    if pruv_big_0 { pruv_len_slow(s.len()) }
+    if !(((0i64 <= i) && (i < (s.len() as i64)))) { panic!("{}", "pruv: requires violated: next: ((0 <= i) && (i < len(s)))"); }
     next__pruv_body(s, i)
 }
 
@@ -263,10 +265,11 @@ fn term_plain__pruv_body(state: i64, data: &str) -> ::std::string::String {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline]
 pub fn term_plain(state: i64, data: &str) -> ::std::string::String {
-    #[cold] #[inline(never)] fn pruv_len_slow(data: usize) -> ! { if (data as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", data) } unreachable!() }
-    if ((data.len() as u64) > (1u64 << 40)) { pruv_len_slow(data.len()) }
+    let pruv_big_0 = (data.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(data: usize) -> ! { panic!("pruv: invalid representation: {} (str length)", data) }
+    if pruv_big_0 { pruv_len_slow(data.len()) }
     if !(((0i64 <= state) && (state < 12i64))) { panic!("{}", "pruv: requires violated: term_plain: ((0 <= state) && (state < 12))"); }
-    if !(((data.len() as i128) <= 1000000000000i128)) { panic!("{}", "pruv: requires violated: term_plain: (len(data) <= 1000000000000)"); }
+    if !(((data.len() as i64) <= 1000000000000i64)) { panic!("{}", "pruv: requires violated: term_plain: (len(data) <= 1000000000000)"); }
     term_plain__pruv_body(state, data)
 }
 
@@ -285,10 +288,11 @@ fn term_state__pruv_body(state: i64, data: &str) -> i64 {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline]
 pub fn term_state(state: i64, data: &str) -> i64 {
-    #[cold] #[inline(never)] fn pruv_len_slow(data: usize) -> ! { if (data as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", data) } unreachable!() }
-    if ((data.len() as u64) > (1u64 << 40)) { pruv_len_slow(data.len()) }
+    let pruv_big_0 = (data.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(data: usize) -> ! { panic!("pruv: invalid representation: {} (str length)", data) }
+    if pruv_big_0 { pruv_len_slow(data.len()) }
     if !(((0i64 <= state) && (state < 12i64))) { panic!("{}", "pruv: requires violated: term_state: ((0 <= state) && (state < 12))"); }
-    if !(((data.len() as i128) <= 1000000000000i128)) { panic!("{}", "pruv: requires violated: term_state: (len(data) <= 1000000000000)"); }
+    if !(((data.len() as i64) <= 1000000000000i64)) { panic!("{}", "pruv: requires violated: term_state: (len(data) <= 1000000000000)"); }
     term_state__pruv_body(state, data)
 }
 

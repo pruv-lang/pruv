@@ -78,9 +78,11 @@ fn under__pruv_body(path: &str, root: &str, sep: i64) -> bool {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline]
 pub fn under(path: &str, root: &str, sep: i64) -> bool {
-    #[cold] #[inline(never)] fn pruv_len_slow(path: usize, root: usize) -> ! { if (path as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", path) } if (root as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", root) } unreachable!() }
-    if ((path.len() as u64) > (1u64 << 40)) | ((root.len() as u64) > (1u64 << 40)) { pruv_len_slow(path.len(), root.len()) }
-    if !((((((path.len() as i128) <= 1000000000000i128) && ((root.len() as i128) <= 1000000000000i128)) && (0i64 <= sep)) && (sep <= 127i64))) { panic!("{}", "pruv: requires violated: crate::under: ((((len(path) <= 1000000000000) && (len(root) <= 1000000000000)) && (0 <= sep)) && (sep <= 127))"); }
+    let pruv_big_0 = (path.len() as u64) > (1u64 << 40);
+    let pruv_big_1 = (root.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(path: usize, pruv_big_0: bool, root: usize) -> ! { if pruv_big_0 { panic!("pruv: invalid representation: {} (str length)", path) } panic!("pruv: invalid representation: {} (str length)", root) }
+    if pruv_big_0 | pruv_big_1 { pruv_len_slow(path.len(), pruv_big_0, root.len()) }
+    if !((((((path.len() as i64) <= 1000000000000i64) && ((root.len() as i64) <= 1000000000000i64)) && (0i64 <= sep)) && (sep <= 127i64))) { panic!("{}", "pruv: requires violated: crate::under: ((((len(path) <= 1000000000000) && (len(root) <= 1000000000000)) && (0 <= sep)) && (sep <= 127))"); }
     under__pruv_body(path, root, sep)
 }
 

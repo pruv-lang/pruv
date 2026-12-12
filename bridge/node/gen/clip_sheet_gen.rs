@@ -438,12 +438,16 @@ fn clip_sheet_cell__pruv_body(sheet: &[u8], index: i64, data: &[u8], width: i64,
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline]
 pub fn clip_sheet_cell(sheet: &[u8], index: i64, data: &[u8], width: i64, height: i64, out_w: i64, out_h: i64, label: &str, number: &str) -> ::std::vec::Vec<u8> {
-    #[cold] #[inline(never)] fn pruv_len_slow(sheet: usize, data: usize, label: usize, number: usize) -> ! { if (sheet as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", sheet) } if (data as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", data) } if (label as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", label) } if (number as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", number) } unreachable!() }
-    if ((sheet.len() as u64) > (1u64 << 40)) | ((data.len() as u64) > (1u64 << 40)) | ((label.len() as u64) > (1u64 << 40)) | ((number.len() as u64) > (1u64 << 40)) { pruv_len_slow(sheet.len(), data.len(), label.len(), number.len()) }
-    if !(((((sheet.len() as i128) == 5740800i128) && (0i64 <= index)) && (index <= 3i64))) { panic!("{}", "pruv: requires violated: crate::clip_sheet_cell: (((len(sheet) == 5740800) && (0 <= index)) && (index <= 3))"); }
+    let pruv_big_0 = (sheet.len() as u64) > (1u64 << 40);
+    let pruv_big_1 = (data.len() as u64) > (1u64 << 40);
+    let pruv_big_2 = (label.len() as u64) > (1u64 << 40);
+    let pruv_big_3 = (number.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(sheet: usize, pruv_big_0: bool, data: usize, pruv_big_1: bool, label: usize, pruv_big_2: bool, number: usize) -> ! { if pruv_big_0 { panic!("pruv: invalid representation: {} (array length)", sheet) } if pruv_big_1 { panic!("pruv: invalid representation: {} (array length)", data) } if pruv_big_2 { panic!("pruv: invalid representation: {} (str length)", label) } panic!("pruv: invalid representation: {} (str length)", number) }
+    if pruv_big_0 | pruv_big_1 | pruv_big_2 | pruv_big_3 { pruv_len_slow(sheet.len(), pruv_big_0, data.len(), pruv_big_1, label.len(), pruv_big_2, number.len()) }
+    if !(((((sheet.len() as i64) == 5740800i64) && (0i64 <= index)) && (index <= 3i64))) { panic!("{}", "pruv: requires violated: crate::clip_sheet_cell: (((len(sheet) == 5740800) && (0 <= index)) && (index <= 3))"); }
     if !(((((1i64 <= width) && (width <= 65535i64)) && (1i64 <= height)) && (height <= 65535i64))) { panic!("{}", "pruv: requires violated: crate::clip_sheet_cell: ((((1 <= width) && (width <= 65535)) && (1 <= height)) && (height <= 65535))"); }
     if !(((((1i64 <= out_w) && (out_w <= 768i64)) && (1i64 <= out_h)) && (out_h <= 432i64))) { panic!("{}", "pruv: requires violated: crate::clip_sheet_cell: ((((1 <= out_w) && (out_w <= 768)) && (1 <= out_h)) && (out_h <= 432))"); }
-    if !((((label.len() as i128) <= 1000000i128) && ((number.len() as i128) <= 4096i128))) { panic!("{}", "pruv: requires violated: crate::clip_sheet_cell: ((len(label) <= 1000000) && (len(number) <= 4096))"); }
+    if !((((label.len() as i64) <= 1000000i64) && ((number.len() as i64) <= 4096i64))) { panic!("{}", "pruv: requires violated: crate::clip_sheet_cell: ((len(label) <= 1000000) && (len(number) <= 4096))"); }
     clip_sheet_cell__pruv_body(sheet, index, data, width, height, out_w, out_h, label, number)
 }
 

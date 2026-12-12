@@ -12425,7 +12425,6 @@ impl<'a> FnGen<'a> {
                 self.cenv.insert(p.name.clone(), v);
             } else if p.mode_pos.is_some() && (matches!(p.ty.as_str(), "bool" | "f64") || crate::intwidth::of(&p.ty).is_some()) {
                 let v = self.load(&V::new(vkind(&p.ty), format!("%p.{n}")))?;
-                let v = self.to_c(&v, &p.ty)?;
                 self.cenv.insert(p.name.clone(), v);
             } else if is_arr_name(&p.ty) {
                 let mut av = V::with_b(Kind::Arr, format!("%p.{}.a", n), format!("%p.{}.n", n));
@@ -12439,8 +12438,7 @@ impl<'a> FnGen<'a> {
                 self.cenv.insert(p.name.clone(), V::new(Kind::I1, format!("%p.{}", n)));
             } else if p.ty == "f64" || crate::intwidth::of(&p.ty).is_some() {
                 let param = V::new(vkind(&p.ty), format!("%p.{n}"));
-                let v = self.to_c(&param, &p.ty)?;
-                self.cenv.insert(p.name.clone(), v);
+                self.cenv.insert(p.name.clone(), param);
             } else if is_collection(&p.ty) {
                 // G6 A3: only len(c) is evaluable in a requires on LLVM
                 self.cenv.insert(
@@ -12827,6 +12825,53 @@ impl<'a> FnGen<'a> {
         self.to_c(&u, &t)
     }
 
+    fn entry_cmp(&mut self, x: &Binary) -> R<Option<String>> {
+        use crate::codegen::{entry_cmp, EntryLeaf, EntryOperand};
+        // Quantifiers replace the binding with an i128 even if a parameter has the same name.
+        let Some(plan) = entry_cmp(x, |n| self.cenv.get(n).is_some_and(|v| matches!(v.k, Kind::I64 | Kind::Narrow(_) | Kind::Arr))) else {
+            return Ok(None);
+        };
+        fn leaf(g: &mut FnGen, v: EntryLeaf) -> R<String> {
+            match v {
+                EntryLeaf::Lit(n) => Ok(n.to_string()),
+                EntryLeaf::Len(n) => Ok(g.cenv[n].b.clone()),
+                EntryLeaf::Param(n, w) => {
+                    let value = g.cenv[n].a.clone();
+                    if w.bits == 64 { return Ok(value); }
+                    let ext = if w.signed { "sext" } else { "zext" };
+                    g.op(format!("{ext} {} {value} to i64", w.llvm()))
+                }
+            }
+        }
+        let mut overflow = None;
+        let mut operand = |v: EntryOperand| -> R<String> {
+            let mut value = leaf(self, v.first)?;
+            for (add, rhs, check) in v.steps {
+                let rhs = leaf(self, rhs)?;
+                let op = if add { "add" } else { "sub" };
+                let next = self.op(format!("{op} i64 {value}, {rhs}"))?;
+                if check {
+                    let flag = if add { self.op(format!("icmp ult i64 {next}, {value}"))? }
+                               else { self.op(format!("icmp ult i64 {value}, {rhs}"))? };
+                    overflow = Some(match overflow.take() {
+                        None => flag,
+                        Some(prev) => self.op(format!("or i1 {prev}, {flag}"))?,
+                    });
+                }
+                value = next;
+            }
+            Ok(value)
+        };
+        let l = operand(plan.left)?;
+        let r = operand(plan.right)?;
+        let pred = cmp_name(&x.op, plan.signed)?;
+        let cmp = self.op(format!("icmp {pred} i64 {l}, {r}"))?;
+        Ok(Some(match (overflow, plan.on_overflow) {
+            (Some(flag), Some(result)) => self.op(format!("select i1 {flag}, i1 {result}, i1 {cmp}"))?,
+            _ => cmp,
+        }))
+    }
+
     pub fn cev(&mut self, e: &Expr) -> R<V> {
         let und = |msg: String| Fail::Panic1("pruv_panic_undefined", msg);
         let tt = self.tt;
@@ -12844,6 +12889,8 @@ impl<'a> FnGen<'a> {
                 Ok(V { layout: "i64", rng: None, k: Kind::Arr, a: g, b: x.value.len().to_string(), ty: x.ty.clone(), p: None, mv: None, c: None })
             }
             Expr::Var(x) => match self.cenv.get(&x.name) {
+                // Preserve the native SSA parameter until a wide expression actually reads it.
+                Some(v) if matches!(v.k, Kind::I64 | Kind::Narrow(_)) => self.to_c(&v.clone(), need_ty(&x.ty)?),
                 Some(v) => Ok(v.clone()),
                 None if x.ty.as_deref().is_some_and(|t| self.record_option(t)) => {
                     let what = if x.ty.as_deref().and_then(host_option_payload).is_some_and(|e| host_enum(tt, e).is_some()) { "E" } else { "R" };
@@ -12876,6 +12923,9 @@ impl<'a> FnGen<'a> {
                     let right = &x.right;
                     let r = self.shortcircuit(&l.a, op != "&&", &|g| Ok(g.cregion(&|g2| g2.cev(right))?.a))?;
                     return Ok(V::new(Kind::I1, r));
+                }
+                if matches!(op, "<" | "<=" | ">" | ">=" | "==" | "!=") {
+                    if let Some(cmp) = self.entry_cmp(x)? { return Ok(V::new(Kind::I1, cmp)); }
                 }
                 if (op == "==" || op == "!=") && self.is_ext_opt(expr_ty(&x.left)) {
                     // G9 A3: structural equality of buffer-free extended aggregates, visited lazily on the real values:

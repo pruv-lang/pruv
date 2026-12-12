@@ -255,44 +255,43 @@ entry:
   %req.budget = alloca i64
   br label %start
 start:
-  %t1 = sext i64 %p.i to i128
   store i64 1073741824, ptr %req.budget
-  %t2 = icmp sle i128 0, %t1
-  br i1 %t2, label %rhs.1, label %endsc.2
+  %t1 = icmp sle i64 0, %p.i
+  br i1 %t1, label %rhs.1, label %endsc.2
 rhs.1:
-  %t3 = zext i64 %p.s.n to i128
-  %t4 = icmp sle i128 %t1, %t3
+  %t2 = icmp sle i64 %p.i, %p.s.n
   br label %endsc.2
 endsc.2:
-  %t5 = phi i1 [ false, %start ], [ %t4, %rhs.1 ]
-  br i1 %t5, label %ok.3, label %fail.4
+  %t3 = phi i1 [ false, %start ], [ %t2, %rhs.1 ]
+  br i1 %t3, label %ok.3, label %fail.4
 fail.4:
   call void @pruv_panic_requires(ptr @.str.4, ptr @.str.5)
   unreachable
 ok.3:
-  %t6 = zext i64 %p.s.n to i128
-  %t7 = icmp ule i128 %t1, %t6
-  %t8 = trunc i128 %t1 to i64
-  %t9 = select i1 %t7, i64 %t8, i64 -1
-  %t10 = call i32 @pruv_str_boundary(ptr %p.s.a, i64 %p.s.n, i64 %t9)
-  %t11 = icmp ne i32 %t10, 0
-  br i1 %t11, label %ok.5, label %fail.6
+  %t4 = sext i64 %p.i to i128
+  %t5 = zext i64 %p.s.n to i128
+  %t6 = icmp ule i128 %t4, %t5
+  %t7 = trunc i128 %t4 to i64
+  %t8 = select i1 %t6, i64 %t7, i64 -1
+  %t9 = call i32 @pruv_str_boundary(ptr %p.s.a, i64 %p.s.n, i64 %t8)
+  %t10 = icmp ne i32 %t9, 0
+  br i1 %t10, label %ok.5, label %fail.6
 fail.6:
   call void @pruv_panic_requires(ptr @.str.4, ptr @.str.6)
   unreachable
 ok.5:
-  %t12 = call { ptr, i64, i64 } @cut__pruv_body(ptr %p.s.a, i64 %p.s.n, i64 %p.i)
-  ret { ptr, i64, i64 } %t12
+  %t11 = call { ptr, i64, i64 } @cut__pruv_body(ptr %p.s.a, i64 %p.s.n, i64 %p.i)
+  ret { ptr, i64, i64 } %t11
 }
 
 define void @pruv_abi_cut(ptr %a.s.a, i64 %a.s.n, i64 %a.i, ptr %out) {
 entry:
   %ln.p0 = icmp ugt i64 %a.s.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+  br i1 %ln.p0, label %len.bad.0, label %len.ok
 len.bad.0:
   call void @pruv_panic_repr(i64 %a.s.n, ptr @.str.7)
   unreachable
-len.ok.0:
+len.ok:
   call void @pruv_check_utf8(ptr %a.s.a, i64 %a.s.n)
   %r = call { ptr, i64, i64 } @cut__pruv_entry(ptr %a.s.a, i64 %a.s.n, i64 %a.i)
   %x0r = extractvalue { ptr, i64, i64 } %r, 0
@@ -315,11 +314,11 @@ shr.same:
 define void @pruv_abi_cut__typed(ptr %a.s.a, i64 %a.s.n, i64 %a.i, ptr %out) alwaysinline {
 entry:
   %ln.p0 = icmp ugt i64 %a.s.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+  br i1 %ln.p0, label %len.bad.0, label %len.ok
 len.bad.0:
   call void @pruv_panic_repr(i64 %a.s.n, ptr @.str.7)
   unreachable
-len.ok.0:
+len.ok:
   %r = call { ptr, i64, i64 } @cut__pruv_entry(ptr %a.s.a, i64 %a.s.n, i64 %a.i)
   %x0r = extractvalue { ptr, i64, i64 } %r, 0
   %x1 = extractvalue { ptr, i64, i64 } %r, 1

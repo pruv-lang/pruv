@@ -433,16 +433,15 @@ entry:
   %req.budget = alloca i64
   br label %start
 start:
-  %t1 = zext i64 %p.x to i128
   store i64 1073741824, ptr %req.budget
-  %t2 = icmp sgt i128 %t1, 0
-  br i1 %t2, label %ok.1, label %fail.2
+  %t1 = icmp ugt i64 %p.x, 0
+  br i1 %t1, label %ok.1, label %fail.2
 fail.2:
   call void @pruv_panic_requires(ptr @.str.4, ptr @.str.5)
   unreachable
 ok.1:
-  %t3 = call i64 @positive__pruv_body(i64 %p.x)
-  ret i64 %t3
+  %t2 = call i64 @positive__pruv_body(i64 %p.x)
+  ret i64 %t2
 }
 
 define i64 @pruv_abi_positive(i64 %a.x) {
@@ -530,11 +529,11 @@ start:
 define i64 @pruv_abi_length(ptr %a.sid.a, i64 %a.sid.n) {
 entry:
   %ln.p0 = icmp ugt i64 %a.sid.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+  br i1 %ln.p0, label %len.bad.0, label %len.ok
 len.bad.0:
   call void @pruv_panic_repr(i64 %a.sid.n, ptr @.str.6)
   unreachable
-len.ok.0:
+len.ok:
   %r = call i64 @length__pruv_body(ptr %a.sid.a, i64 %a.sid.n)
   ret i64 %r
 }
@@ -542,11 +541,11 @@ len.ok.0:
 define i64 @pruv_abi_length__typed(ptr %a.sid.a, i64 %a.sid.n) alwaysinline {
 entry:
   %ln.p0 = icmp ugt i64 %a.sid.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+  br i1 %ln.p0, label %len.bad.0, label %len.ok
 len.bad.0:
   call void @pruv_panic_repr(i64 %a.sid.n, ptr @.str.6)
   unreachable
-len.ok.0:
+len.ok:
   %r = call i64 @length__pruv_body(ptr %a.sid.a, i64 %a.sid.n)
   ret i64 %r
 }
@@ -595,11 +594,11 @@ grown.2:
 define void @pruv_abi_units(i8 %a.a, i16 %a.b, i64 %a.c, ptr %a.sid.a, i64 %a.sid.n, ptr %out) {
 entry:
   %ln.p0 = icmp ugt i64 %a.sid.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+  br i1 %ln.p0, label %len.bad.0, label %len.ok
 len.bad.0:
   call void @pruv_panic_repr(i64 %a.sid.n, ptr @.str.6)
   unreachable
-len.ok.0:
+len.ok:
   %r = call { ptr, i64, i64 } @units__pruv_body(i8 %a.a, i16 %a.b, i64 %a.c, ptr %a.sid.a, i64 %a.sid.n)
   %x0r = extractvalue { ptr, i64, i64 } %r, 0
   %x1 = extractvalue { ptr, i64, i64 } %r, 1
@@ -621,11 +620,11 @@ shr.same:
 define void @pruv_abi_units__typed(i8 %a.a, i16 %a.b, i64 %a.c, ptr %a.sid.a, i64 %a.sid.n, ptr %out) alwaysinline {
 entry:
   %ln.p0 = icmp ugt i64 %a.sid.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+  br i1 %ln.p0, label %len.bad.0, label %len.ok
 len.bad.0:
   call void @pruv_panic_repr(i64 %a.sid.n, ptr @.str.6)
   unreachable
-len.ok.0:
+len.ok:
   %r = call { ptr, i64, i64 } @units__pruv_body(i8 %a.a, i16 %a.b, i64 %a.c, ptr %a.sid.a, i64 %a.sid.n)
   %x0r = extractvalue { ptr, i64, i64 } %r, 0
   %x1 = extractvalue { ptr, i64, i64 } %r, 1
@@ -658,53 +657,47 @@ entry:
   br label %start
 start:
   store i64 1073741824, ptr %req.budget
-  %t1 = zext i64 %p.sid.n to i128
-  %t2 = icmp sgt i128 %t1, 0
-  br i1 %t2, label %rhs.1, label %endsc.2
+  %t1 = icmp sgt i64 %p.sid.n, 0
+  br i1 %t1, label %rhs.1, label %endsc.2
 rhs.1:
-  %t3 = zext i64 %p.sid.n to i128
-  %t4 = icmp ult i128 0, %t3
-  br i1 %t4, label %ok.3, label %fail.4
+  %t2 = zext i64 %p.sid.n to i128
+  %t3 = icmp ult i128 0, %t2
+  br i1 %t3, label %ok.3, label %fail.4
 fail.4:
   call void @pruv_panic_undefined(ptr @.str.7)
   unreachable
 ok.3:
-  %t5 = trunc i128 0 to i64
-  %t6 = getelementptr inbounds i16, ptr %p.sid.a, i64 %t5
-  %t7 = load i16, ptr %t6
-  %t8 = zext i16 %t7 to i128
-  %t9 = icmp sgt i128 %t8, 0
+  %t4 = trunc i128 0 to i64
+  %t5 = getelementptr inbounds i16, ptr %p.sid.a, i64 %t4
+  %t6 = load i16, ptr %t5
+  %t7 = zext i16 %t6 to i128
+  %t8 = icmp sgt i128 %t7, 0
   br label %endsc.2
 endsc.2:
-  %t10 = phi i1 [ false, %start ], [ %t9, %ok.3 ]
-  br i1 %t10, label %ok.5, label %fail.6
+  %t9 = phi i1 [ false, %start ], [ %t8, %ok.3 ]
+  br i1 %t9, label %ok.5, label %fail.6
 fail.6:
   call void @pruv_panic_requires(ptr @.str.8, ptr @.str.9)
   unreachable
 ok.5:
-  %t11 = call i64 @checked_length__pruv_body(ptr %p.bytes.a, i64 %p.bytes.n, ptr %p.sid.a, i64 %p.sid.n)
-  ret i64 %t11
+  %t10 = call i64 @checked_length__pruv_body(ptr %p.bytes.a, i64 %p.bytes.n, ptr %p.sid.a, i64 %p.sid.n)
+  ret i64 %t10
 }
 
 define i64 @pruv_abi_checked_length(ptr %a.bytes.a, i64 %a.bytes.n, ptr %a.sid.a, i64 %a.sid.n) {
 entry:
-  %ln.or.0 = or i64 %a.bytes.n, %a.sid.n
-  %ln.any = icmp ugt i64 %ln.or.0, 1099511627776
-  br i1 %ln.any, label %len.slow, label %len.ok
-len.slow:
   %ln.p0 = icmp ugt i64 %a.bytes.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+  %ln.p1 = icmp ugt i64 %a.sid.n, 1099511627776
+  %ln.or.1 = or i1 %ln.p0, %ln.p1
+  br i1 %ln.or.1, label %len.bad.0, label %len.ok
 len.bad.0:
+  br i1 %ln.p0, label %len.fail.0, label %len.bad.1
+len.fail.0:
   call void @pruv_panic_repr(i64 %a.bytes.n, ptr @.str.6)
   unreachable
-len.ok.0:
-  %ln.p1 = icmp ugt i64 %a.sid.n, 1099511627776
-  br i1 %ln.p1, label %len.bad.1, label %len.ok.1
 len.bad.1:
   call void @pruv_panic_repr(i64 %a.sid.n, ptr @.str.6)
   unreachable
-len.ok.1:
-  br label %len.ok
 len.ok:
   %ov.0 = call i1 @pruv_overlap(ptr %a.bytes.a, i64 %a.bytes.n, i64 1, ptr %a.sid.a, i64 %a.sid.n, i64 2)
   br i1 %ov.0, label %ovl.bad, label %ovl.ok
@@ -718,23 +711,18 @@ ovl.ok:
 
 define i64 @pruv_abi_checked_length__typed(ptr %a.bytes.a, i64 %a.bytes.n, ptr %a.sid.a, i64 %a.sid.n) alwaysinline {
 entry:
-  %ln.or.0 = or i64 %a.bytes.n, %a.sid.n
-  %ln.any = icmp ugt i64 %ln.or.0, 1099511627776
-  br i1 %ln.any, label %len.slow, label %len.ok
-len.slow:
   %ln.p0 = icmp ugt i64 %a.bytes.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+  %ln.p1 = icmp ugt i64 %a.sid.n, 1099511627776
+  %ln.or.1 = or i1 %ln.p0, %ln.p1
+  br i1 %ln.or.1, label %len.bad.0, label %len.ok
 len.bad.0:
+  br i1 %ln.p0, label %len.fail.0, label %len.bad.1
+len.fail.0:
   call void @pruv_panic_repr(i64 %a.bytes.n, ptr @.str.6)
   unreachable
-len.ok.0:
-  %ln.p1 = icmp ugt i64 %a.sid.n, 1099511627776
-  br i1 %ln.p1, label %len.bad.1, label %len.ok.1
 len.bad.1:
   call void @pruv_panic_repr(i64 %a.sid.n, ptr @.str.6)
   unreachable
-len.ok.1:
-  br label %len.ok
 len.ok:
   %r = call i64 @checked_length__pruv_entry(ptr %a.bytes.a, i64 %a.bytes.n, ptr %a.sid.a, i64 %a.sid.n)
   ret i64 %r

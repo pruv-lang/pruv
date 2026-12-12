@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 101, "stdout_lines": ["accepted"], "stderr_contains": "pruv: requires violated: crate::offset: (number >= base)"}

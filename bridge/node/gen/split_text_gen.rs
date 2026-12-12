@@ -113,10 +113,11 @@ fn split_bounds__pruv_body(s: &[u16], max: i64) -> ::std::vec::Vec<i64> {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline]
 pub fn split_bounds(s: &[u16], max: i64) -> ::std::vec::Vec<i64> {
-    #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { if (s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", s) } unreachable!() }
-    if ((s.len() as u64) > (1u64 << 40)) { pruv_len_slow(s.len()) }
+    let pruv_big_0 = (s.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { panic!("pruv: invalid representation: {} (array length)", s) }
+    if pruv_big_0 { pruv_len_slow(s.len()) }
     if !(((2i64 <= max) && (max <= 1099511627776i64))) { panic!("{}", "pruv: requires violated: crate::split_bounds: ((2 <= max) && (max <= 1099511627776))"); }
-    if !(((s.len() as i128) <= 500000000000i128)) { panic!("{}", "pruv: requires violated: crate::split_bounds: (len(s) <= 500000000000)"); }
+    if !(((s.len() as i64) <= 500000000000i64)) { panic!("{}", "pruv: requires violated: crate::split_bounds: (len(s) <= 500000000000)"); }
     split_bounds__pruv_body(s, max)
 }
 

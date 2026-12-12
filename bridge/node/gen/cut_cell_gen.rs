@@ -147,9 +147,10 @@ fn cut_cell__pruv_body(text: &str) -> ::std::string::String {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline]
 pub fn cut_cell(text: &str) -> ::std::string::String {
-    #[cold] #[inline(never)] fn pruv_len_slow(text: usize) -> ! { if (text as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", text) } unreachable!() }
-    if ((text.len() as u64) > (1u64 << 40)) { pruv_len_slow(text.len()) }
-    if !(((text.len() as i128) <= 1000000000000i128)) { panic!("{}", "pruv: requires violated: crate::cut_cell: (len(text) <= 1000000000000)"); }
+    let pruv_big_0 = (text.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(text: usize) -> ! { panic!("pruv: invalid representation: {} (str length)", text) }
+    if pruv_big_0 { pruv_len_slow(text.len()) }
+    if !(((text.len() as i64) <= 1000000000000i64)) { panic!("{}", "pruv: requires violated: crate::cut_cell: (len(text) <= 1000000000000)"); }
     cut_cell__pruv_body(text)
 }
 

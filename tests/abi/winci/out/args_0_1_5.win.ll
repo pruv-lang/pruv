@@ -214,22 +214,21 @@ entry:
   %req.budget = alloca i64
   br label %start
 start:
-  %t1 = sext i64 %p.a to i128
   store i64 1073741824, ptr %req.budget
-  %t2 = icmp sge i128 %t1, -1000000
-  br i1 %t2, label %rhs.1, label %endsc.2
+  %t1 = icmp sge i64 %p.a, -1000000
+  br i1 %t1, label %rhs.1, label %endsc.2
 rhs.1:
-  %t3 = icmp sle i128 %t1, 1000000
+  %t2 = icmp sle i64 %p.a, 1000000
   br label %endsc.2
 endsc.2:
-  %t4 = phi i1 [ false, %start ], [ %t3, %rhs.1 ]
-  br i1 %t4, label %ok.3, label %fail.4
+  %t3 = phi i1 [ false, %start ], [ %t2, %rhs.1 ]
+  br i1 %t3, label %ok.3, label %fail.4
 fail.4:
   call void @pruv_panic_requires(ptr @.str.4, ptr @.str.5)
   unreachable
 ok.3:
-  %t5 = call { i1, i64 } @f1__pruv_body(i64 %p.a)
-  ret { i1, i64 } %t5
+  %t4 = call { i1, i64 } @f1__pruv_body(i64 %p.a)
+  ret { i1, i64 } %t4
 }
 
 define void @pruv_abi_f1(ptr sret({ i64, i64 }) align 8 %sret, i64 %a.a) {
@@ -287,74 +286,69 @@ entry:
   %req.budget = alloca i64
   br label %start
 start:
-  %t1 = sext i64 %p.a to i128
-  %t2 = sext i64 %p.b to i128
-  %t3 = sext i64 %p.c to i128
-  %t4 = sext i64 %p.d to i128
-  %t5 = sext i64 %p.e to i128
   store i64 1073741824, ptr %req.budget
-  %t6 = icmp sge i128 %t1, -1000000
-  br i1 %t6, label %rhs.1, label %endsc.2
+  %t1 = icmp sge i64 %p.a, -1000000
+  br i1 %t1, label %rhs.1, label %endsc.2
 rhs.1:
-  %t7 = icmp sle i128 %t1, 1000000
+  %t2 = icmp sle i64 %p.a, 1000000
   br label %endsc.2
 endsc.2:
-  %t8 = phi i1 [ false, %start ], [ %t7, %rhs.1 ]
-  br i1 %t8, label %ok.3, label %fail.4
+  %t3 = phi i1 [ false, %start ], [ %t2, %rhs.1 ]
+  br i1 %t3, label %ok.3, label %fail.4
 fail.4:
   call void @pruv_panic_requires(ptr @.str.6, ptr @.str.5)
   unreachable
 ok.3:
-  %t9 = icmp sge i128 %t2, -1000000
-  br i1 %t9, label %rhs.5, label %endsc.6
+  %t4 = icmp sge i64 %p.b, -1000000
+  br i1 %t4, label %rhs.5, label %endsc.6
 rhs.5:
-  %t10 = icmp sle i128 %t2, 1000000
+  %t5 = icmp sle i64 %p.b, 1000000
   br label %endsc.6
 endsc.6:
-  %t11 = phi i1 [ false, %ok.3 ], [ %t10, %rhs.5 ]
-  br i1 %t11, label %ok.7, label %fail.8
+  %t6 = phi i1 [ false, %ok.3 ], [ %t5, %rhs.5 ]
+  br i1 %t6, label %ok.7, label %fail.8
 fail.8:
   call void @pruv_panic_requires(ptr @.str.6, ptr @.str.7)
   unreachable
 ok.7:
-  %t12 = icmp sge i128 %t3, -1000000
-  br i1 %t12, label %rhs.9, label %endsc.10
+  %t7 = icmp sge i64 %p.c, -1000000
+  br i1 %t7, label %rhs.9, label %endsc.10
 rhs.9:
-  %t13 = icmp sle i128 %t3, 1000000
+  %t8 = icmp sle i64 %p.c, 1000000
   br label %endsc.10
 endsc.10:
-  %t14 = phi i1 [ false, %ok.7 ], [ %t13, %rhs.9 ]
-  br i1 %t14, label %ok.11, label %fail.12
+  %t9 = phi i1 [ false, %ok.7 ], [ %t8, %rhs.9 ]
+  br i1 %t9, label %ok.11, label %fail.12
 fail.12:
   call void @pruv_panic_requires(ptr @.str.6, ptr @.str.8)
   unreachable
 ok.11:
-  %t15 = icmp sge i128 %t4, -1000000
-  br i1 %t15, label %rhs.13, label %endsc.14
+  %t10 = icmp sge i64 %p.d, -1000000
+  br i1 %t10, label %rhs.13, label %endsc.14
 rhs.13:
-  %t16 = icmp sle i128 %t4, 1000000
+  %t11 = icmp sle i64 %p.d, 1000000
   br label %endsc.14
 endsc.14:
-  %t17 = phi i1 [ false, %ok.11 ], [ %t16, %rhs.13 ]
-  br i1 %t17, label %ok.15, label %fail.16
+  %t12 = phi i1 [ false, %ok.11 ], [ %t11, %rhs.13 ]
+  br i1 %t12, label %ok.15, label %fail.16
 fail.16:
   call void @pruv_panic_requires(ptr @.str.6, ptr @.str.9)
   unreachable
 ok.15:
-  %t18 = icmp sge i128 %t5, -1000000
-  br i1 %t18, label %rhs.17, label %endsc.18
+  %t13 = icmp sge i64 %p.e, -1000000
+  br i1 %t13, label %rhs.17, label %endsc.18
 rhs.17:
-  %t19 = icmp sle i128 %t5, 1000000
+  %t14 = icmp sle i64 %p.e, 1000000
   br label %endsc.18
 endsc.18:
-  %t20 = phi i1 [ false, %ok.15 ], [ %t19, %rhs.17 ]
-  br i1 %t20, label %ok.19, label %fail.20
+  %t15 = phi i1 [ false, %ok.15 ], [ %t14, %rhs.17 ]
+  br i1 %t15, label %ok.19, label %fail.20
 fail.20:
   call void @pruv_panic_requires(ptr @.str.6, ptr @.str.10)
   unreachable
 ok.19:
-  %t21 = call { i1, i64 } @f5__pruv_body(i64 %p.a, i64 %p.b, i64 %p.c, i64 %p.d, i64 %p.e)
-  ret { i1, i64 } %t21
+  %t16 = call { i1, i64 } @f5__pruv_body(i64 %p.a, i64 %p.b, i64 %p.c, i64 %p.d, i64 %p.e)
+  ret { i1, i64 } %t16
 }
 
 define void @pruv_abi_f5(ptr sret({ i64, i64 }) align 8 %sret, i64 %a.a, i64 %a.b, i64 %a.c, i64 %a.d, i64 %a.e) {

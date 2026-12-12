@@ -173,64 +173,60 @@ entry:
   %req.budget = alloca i64
   br label %start
 start:
-  %t1 = sext i64 %p.a to i128
-  %t2 = extractvalue { i1, i64 } %p.o, 0
-  %t3 = extractvalue { i1, i64 } %p.o, 1
-  %t4 = sext i64 %t3 to i128
-  %t5 = sext i64 %p.b to i128
-  %t6 = sext i64 %p.c to i128
-  %t7 = sext i64 %p.d to i128
+  %t1 = extractvalue { i1, i64 } %p.o, 0
+  %t2 = extractvalue { i1, i64 } %p.o, 1
+  %t3 = sext i64 %t2 to i128
   store i64 1073741824, ptr %req.budget
-  %t8 = icmp sge i128 %t1, -1000000
-  br i1 %t8, label %rhs.1, label %endsc.2
+  %t4 = icmp sge i64 %p.a, -1000000
+  br i1 %t4, label %rhs.1, label %endsc.2
 rhs.1:
-  %t9 = icmp sle i128 %t1, 1000000
+  %t5 = icmp sle i64 %p.a, 1000000
   br label %endsc.2
 endsc.2:
-  %t10 = phi i1 [ false, %start ], [ %t9, %rhs.1 ]
-  br i1 %t10, label %ok.3, label %fail.4
+  %t6 = phi i1 [ false, %start ], [ %t5, %rhs.1 ]
+  br i1 %t6, label %ok.3, label %fail.4
 fail.4:
   call void @pruv_panic_requires(ptr @.str.4, ptr @.str.5)
   unreachable
 ok.3:
-  %t11 = icmp sge i128 %t5, -1000000
-  br i1 %t11, label %rhs.5, label %endsc.6
+  %t7 = icmp sge i64 %p.b, -1000000
+  br i1 %t7, label %rhs.5, label %endsc.6
 rhs.5:
-  %t12 = icmp sle i128 %t5, 1000000
+  %t8 = icmp sle i64 %p.b, 1000000
   br label %endsc.6
 endsc.6:
-  %t13 = phi i1 [ false, %ok.3 ], [ %t12, %rhs.5 ]
-  br i1 %t13, label %ok.7, label %fail.8
+  %t9 = phi i1 [ false, %ok.3 ], [ %t8, %rhs.5 ]
+  br i1 %t9, label %ok.7, label %fail.8
 fail.8:
   call void @pruv_panic_requires(ptr @.str.4, ptr @.str.6)
   unreachable
 ok.7:
-  %t14 = icmp sge i128 %t6, -1000000
-  br i1 %t14, label %rhs.9, label %endsc.10
+  %t10 = icmp sge i64 %p.c, -1000000
+  br i1 %t10, label %rhs.9, label %endsc.10
 rhs.9:
-  %t15 = icmp sle i128 %t6, 1000000
+  %t11 = icmp sle i64 %p.c, 1000000
   br label %endsc.10
 endsc.10:
-  %t16 = phi i1 [ false, %ok.7 ], [ %t15, %rhs.9 ]
-  br i1 %t16, label %ok.11, label %fail.12
+  %t12 = phi i1 [ false, %ok.7 ], [ %t11, %rhs.9 ]
+  br i1 %t12, label %ok.11, label %fail.12
 fail.12:
   call void @pruv_panic_requires(ptr @.str.4, ptr @.str.7)
   unreachable
 ok.11:
-  %t17 = icmp sge i128 %t7, -1000000
-  br i1 %t17, label %rhs.13, label %endsc.14
+  %t13 = icmp sge i64 %p.d, -1000000
+  br i1 %t13, label %rhs.13, label %endsc.14
 rhs.13:
-  %t18 = icmp sle i128 %t7, 1000000
+  %t14 = icmp sle i64 %p.d, 1000000
   br label %endsc.14
 endsc.14:
-  %t19 = phi i1 [ false, %ok.11 ], [ %t18, %rhs.13 ]
-  br i1 %t19, label %ok.15, label %fail.16
+  %t15 = phi i1 [ false, %ok.11 ], [ %t14, %rhs.13 ]
+  br i1 %t15, label %ok.15, label %fail.16
 fail.16:
   call void @pruv_panic_requires(ptr @.str.4, ptr @.str.8)
   unreachable
 ok.15:
-  %t20 = call { i1, i64 } @mix__pruv_body(i64 %p.a, { i1, i64 } %p.o, i64 %p.b, i64 %p.c, i64 %p.d)
-  ret { i1, i64 } %t20
+  %t16 = call { i1, i64 } @mix__pruv_body(i64 %p.a, { i1, i64 } %p.o, i64 %p.b, i64 %p.c, i64 %p.d)
+  ret { i1, i64 } %t16
 }
 
 define void @pruv_abi_mix(ptr sret({ i64, i64 }) align 8 %sret, i64 %a.a, i64 %a.o.t, i64 %a.o.v, i64 %a.b, i64 %a.c, i64 %a.d) {

@@ -212,8 +212,9 @@ fn png_scanlines__pruv_body(data: &[u8], width: i64, height: i64, kind: i64, max
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline]
 pub fn png_scanlines(data: &[u8], width: i64, height: i64, kind: i64, max_pixels: i64) -> ::std::vec::Vec<u8> {
-    #[cold] #[inline(never)] fn pruv_len_slow(data: usize) -> ! { if (data as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", data) } unreachable!() }
-    if ((data.len() as u64) > (1u64 << 40)) { pruv_len_slow(data.len()) }
+    let pruv_big_0 = (data.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(data: usize) -> ! { panic!("pruv: invalid representation: {} (array length)", data) }
+    if pruv_big_0 { pruv_len_slow(data.len()) }
     if !(((((1i64 <= width) && (1i64 <= height)) && (width <= 1099511627776i64)) && (height <= 1099511627776i64))) { panic!("{}", "pruv: requires violated: crate::png_scanlines: ((((1 <= width) && (1 <= height)) && (width <= 1099511627776)) && (height <= 1099511627776))"); }
     if !((pruv_cmul((width as i128), (height as i128)) <= 1099511627776i128)) { panic!("{}", "pruv: requires violated: crate::png_scanlines: ((width * height) <= 1099511627776)"); }
     if !(((1i64 <= max_pixels) && (max_pixels <= 1099511627776i64))) { panic!("{}", "pruv: requires violated: crate::png_scanlines: ((1 <= max_pixels) && (max_pixels <= 1099511627776))"); }

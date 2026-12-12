@@ -188,13 +188,15 @@ fn join_ranges__pruv_body(text: &str, ends: &[i64]) -> ::std::string::String {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline]
 pub fn join_ranges(text: &str, ends: &[i64]) -> ::std::string::String {
-    #[cold] #[inline(never)] fn pruv_len_slow(text: usize, ends: usize) -> ! { if (text as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", text) } if (ends as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", ends) } unreachable!() }
-    if ((text.len() as u64) > (1u64 << 40)) | ((ends.len() as u64) > (1u64 << 40)) { pruv_len_slow(text.len(), ends.len()) }
+    let pruv_big_0 = (text.len() as u64) > (1u64 << 40);
+    let pruv_big_1 = (ends.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(text: usize, pruv_big_0: bool, ends: usize) -> ! { if pruv_big_0 { panic!("pruv: invalid representation: {} (str length)", text) } panic!("pruv: invalid representation: {} (array length)", ends) }
+    if pruv_big_0 | pruv_big_1 { pruv_len_slow(text.len(), pruv_big_0, ends.len()) }
     let mut pruv_budget: i64 = 1_073_741_824;
-    if !(((text.len() as i128) <= 1000000000000i128)) { panic!("{}", "pruv: requires violated: crate::join_ranges: (len(text) <= 1000000000000)"); }
+    if !(((text.len() as i64) <= 1000000000000i64)) { panic!("{}", "pruv: requires violated: crate::join_ranges: (len(text) <= 1000000000000)"); }
     if !({ let pruv_lo1: i128 = 0i128; let pruv_hi1: i128 = (ends.len() as i128); let mut pruv_k1: i128 = pruv_lo1; let mut pruv_r1 = true; while pruv_k1 < pruv_hi1 { pruv_budget -= 1; if pruv_budget < 0 { pruv_ud("contract iteration budget exceeded"); } let k: i128 = pruv_k1; if !((((0i128 <= pruv_cidx(ends, k)) && (pruv_cidx(ends, k) <= (text.len() as i128))) && pruv_cboundary(&(text), pruv_cidx(ends, k)))) { pruv_r1 = false; break; } pruv_k1 += 1; } pruv_r1 }) { panic!("{}", "pruv: requires violated: crate::join_ranges: forall k in 0..len(ends): (((0 <= ends[k]) && (ends[k] <= len(text))) && is_char_boundary(text, ends[k]))"); }
     if !({ let pruv_lo2: i128 = 0i128; let pruv_hi2: i128 = (ends.len() as i128); let mut pruv_k2: i128 = pruv_lo2; let mut pruv_r2 = true; while pruv_k2 < pruv_hi2 { pruv_budget -= 1; if pruv_budget < 0 { pruv_ud("contract iteration budget exceeded"); } let k: i128 = pruv_k2; if !(((pruv_cadd(k, 1i128) >= (ends.len() as i128)) || (pruv_cidx(ends, k) <= pruv_cidx(ends, pruv_cadd(k, 1i128))))) { pruv_r2 = false; break; } pruv_k2 += 1; } pruv_r2 }) { panic!("{}", "pruv: requires violated: crate::join_ranges: forall k in 0..len(ends): (((k + 1) >= len(ends)) || (ends[k] <= ends[(k + 1)]))"); }
-    if !((((ends.len() as i128) == 0i128) || (pruv_cidx(ends, pruv_csub((ends.len() as i128), 1i128)) == (text.len() as i128)))) { panic!("{}", "pruv: requires violated: crate::join_ranges: ((len(ends) == 0) || (ends[(len(ends) - 1)] == len(text)))"); }
+    if !((((ends.len() as i64) == 0i64) || (pruv_cidx(ends, pruv_csub((ends.len() as i128), 1i128)) == (text.len() as i128)))) { panic!("{}", "pruv: requires violated: crate::join_ranges: ((len(ends) == 0) || (ends[(len(ends) - 1)] == len(text)))"); }
     join_ranges__pruv_body(text, ends)
 }
 

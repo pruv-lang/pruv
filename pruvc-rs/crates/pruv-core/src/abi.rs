@@ -1019,13 +1019,10 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod, mixed: bool) ->
             typed_roots.push(crate::llvmgen::host_vec_enum(tt, &p.ty).is_some() || m.host_views.contains(&(f.name.clone(), p.name.clone())));
         } else if p.mode_pos.is_some() && is_array_name(&p.ty) {
             let size = match p.ty.as_str() { "array" => 8, "array_u16" => 2, _ => 1 };
-            if mixed {
-                let valid = scan.op(format!("icmp ule i64 {ptr}.n, {}", 1u64 << 40));
-                let msg = m.string("array length");
-                scan.require(&valid, format!("call void @pruv_panic_repr(i64 {ptr}.n, ptr {msg})"));
-                if p.ty == "array_bool" {
-                    scan.line(format!("call void @pruv_check_bool(ptr {ptr}.a, i64 {ptr}.n)"));
-                }
+            // The direct array guard precedes the entire record scan, including
+            // mixed entries. Keep the bool content check in argument order.
+            if mixed && p.ty == "array_bool" {
+                scan.line(format!("call void @pruv_check_bool(ptr {ptr}.a, i64 {ptr}.n)"));
             }
             inouts.push((format!("{ptr}.a"), format!("{ptr}.n"), size));
         } else if p.mode_pos.is_some() {
@@ -1930,39 +1927,34 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
             }
         }
     }
-    // T0: every array/str parameter (both pruv_abi_* and __typed) is rejected unless its length is in 0..=2^40 (the
-    // verifier's array bound, SPEC section 7 item 6), before the representation checks (which read the buffer), requires
-    // and the body; one unsigned compare covers a negative length. With two or more such parameters the fast path is
-    // one compare on the OR of the lengths (a negative length sets the top bit); only when it fails are the lengths
-    // checked one by one, in parameter order, and a slow path that finds none above 2^40 (one is exactly 2^40) goes on.
-    // `str length` keeps the old negative-length text.
+    // T0: compare each length once, before any buffer read. Reuse the
+    // unsigned comparison bits on the error path to name the first bad
+    // parameter. ORing lengths instead can flag valid (2^40, 1) pairs.
     // GAPFIX-14c4 (audit): the overlap check always runs after every length, shape and content check
     let overlap = std::mem::take(&mut body);
     let lps: Vec<&Param> = f.params.iter().filter(|p| !take_bytes(p) && (is_array_name(&p.ty) || p.ty == "str")).collect();
-    if lps.len() > 1 {
-        let mut acc = format!("%a.{}.n", mangle(&lps[0].name));
-        for (k, p) in lps[1..].iter().enumerate() {
-            body.push(format!("  %ln.or.{} = or i64 {}, %a.{}.n", k, acc, mangle(&p.name)));
-            acc = format!("%ln.or.{}", k);
-        }
-        body.push(format!("  %ln.any = icmp ugt i64 {}, {}", acc, 1u64 << 40));
-        body.push("  br i1 %ln.any, label %len.slow, label %len.ok".to_string());
-        body.push("len.slow:".to_string());
-    }
-    // names use the parameter's position, not its name: a parameter called `any` or `or` must not collide
     for (i, p) in lps.iter().enumerate() {
-        let q = mangle(&p.name);
-        let msg = m.string(if p.ty == "str" { "str length" } else { "array length" });
-        m.uses_repr = true;
-        body.push(format!("  %ln.p{} = icmp ugt i64 %a.{}.n, {}", i, q, 1u64 << 40));
-        body.push(format!("  br i1 %ln.p{}, label %len.bad.{}, label %len.ok.{}", i, i, i));
-        body.push(format!("len.bad.{}:", i));
-        body.push(format!("  call void @pruv_panic_repr(i64 %a.{}.n, ptr {})", q, msg));
-        body.push("  unreachable".to_string());
-        body.push(format!("len.ok.{}:", i));
+        body.push(format!("  %ln.p{i} = icmp ugt i64 %a.{}.n, {}", mangle(&p.name), 1u64 << 40));
     }
-    if lps.len() > 1 {
-        body.push("  br label %len.ok".to_string());
+    if !lps.is_empty() {
+        let mut any = "%ln.p0".to_string();
+        for i in 1..lps.len() {
+            body.push(format!("  %ln.or.{i} = or i1 {any}, %ln.p{i}"));
+            any = format!("%ln.or.{i}");
+        }
+        body.push(format!("  br i1 {any}, label %len.bad.0, label %len.ok"));
+        for (i, p) in lps.iter().enumerate() {
+            let q = mangle(&p.name);
+            let msg = m.string(if p.ty == "str" { "str length" } else { "array length" });
+            m.uses_repr = true;
+            body.push(format!("len.bad.{i}:"));
+            if i + 1 < lps.len() {
+                body.push(format!("  br i1 %ln.p{i}, label %len.fail.{i}, label %len.bad.{}", i + 1));
+                body.push(format!("len.fail.{i}:"));
+            }
+            body.push(format!("  call void @pruv_panic_repr(i64 %a.{q}.n, ptr {msg})"));
+            body.push("  unreachable".to_string());
+        }
         body.push("len.ok:".to_string());
     }
     // GAPFIX14C3-B1: every array length (also an `Option<str>` / `Option<[u16]>` one) is checked before any tag,

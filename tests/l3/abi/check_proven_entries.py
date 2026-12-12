@@ -146,6 +146,16 @@ fn main() {
     {
         // A zero-sized slice can exercise the boundary without a large allocation.
         let slice = |n| unsafe { std::slice::from_raw_parts(std::ptr::NonNull::<()>::dangling().as_ptr(), n) };
+        // The generated two-buffer guard can run on zero-sized slices without
+        // constructing an invalid reference or allocating a terabyte.
+        let max = 1usize << 40;
+        check_lengths(slice(0), slice(0));
+        check_lengths(slice(max), slice(1));
+        for (a, b, first) in [(max + 1, max + 2, max + 1), (0, max + 2, max + 2)] {
+            let err = std::panic::catch_unwind(|| check_lengths(slice(a), slice(b))).unwrap_err();
+            assert_eq!(err.downcast_ref::<String>().unwrap(),
+                       &format!("pruv: invalid representation: {} (array length)", first));
+        }
         assert_eq!(PruvArr::new(slice(1usize << 40)).get().len(), 1usize << 40);
         let err = std::panic::catch_unwind(|| {
             let _ = PruvArr::new(slice((1usize << 40) + 1));
@@ -545,10 +555,18 @@ def main(work, rs, py, vs_py=False, gargs=None):
             assert b"fn " + name + b"<" not in twins, name
         for name in (b"copy_first", b"text_len", b"array_len"):
             assert inline_attr(plain[0], name) == inline_attr(twins, name), name
-        if flags == ("--trust-callers",):
+        trusted = flags == ("--trust-callers",)
+        end = b"    copy_first__pruv_body(" if trusted else b"    if !("
+        guard = plain[0].split(b"pub fn copy_first(", 1)[1].split(b"{", 1)[1].split(end, 1)[0]
+        assert b"pruv_len_slow" in guard and b"copy_first__pruv_body" not in guard
+        if not flags:
+            default_guard = guard
+        if trusted:
             assert b"pruv: requires violated" not in twins
+            assert guard == default_guard, "trust-callers changed the tested descriptor checks"
             continue
-        (work / "main.rs").write_text(HOST, encoding="utf-8")
+        probe = "fn check_lengths(src: &[()], dst: &[()]) {" + guard.decode() + "}\n"
+        (work / "main.rs").write_text(HOST + probe, encoding="utf-8")
         binary = work / "host"
         # The default build uses rustc's default edition (as README's direct compile does).
         edition = () if not flags else ("--edition", "2021")

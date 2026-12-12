@@ -8038,14 +8038,18 @@ It never skips the length bound below.
 run-time `requires` checks above; a larger value never makes a false `requires` pass.
 
 - R-6rq-1 **Cheap entry checks (GAPFIX-14b S7).** The run-time `requires` of a host entry gives the same results,
-  messages and stops as above on both back ends; on rs/rust its generated code is shaped as follows (rs/llvm keeps its
-  i128 evaluation and its own budget slot, with equal results): a comparison whose two operands are each
-  an integer parameter of at most 64 signed bits (`i8`..`i64`, `u8`..`u32`) or an integer literal inside i64 is
-  evaluated in i64 (no i128 widening: no arithmetic happens; `char`, `isize`, `usize` and typed constants of other
-  types keep i128); `is_some(o)`, `is_ok(o)` and the `String` payload of
-  `some_val(o)` / `ok_val(o)` read an owned `Option<String>` / `Result<String, E>` parameter in place (no copy, any `E`); the
-  iteration budget exists only when a generated check reads it (quantifiers, aggregates, structural `==`, sizes).
-  Any arithmetic, `u64` operand or bound variable keeps the i128 evaluation. Tests:
+  messages and stops as above on both back ends. Both emitters compare integer parameters, integer literals
+  (including named and negated constants), and array or `str` parameter lengths in i64 or u64 when both sides fit
+  the same width and signedness. Each side may also be a left-associated chain of additions and subtractions
+  of these operands if all intermediates fit. A nested right operand such as `a + (b + c)` retains the general
+  evaluation. For a chain of unsigned additions or subtractions on one side,
+  a carry or borrow can also decide the comparison when every remaining operation preserves the direction
+  of overflow and the other side fits u64. Otherwise the general i128 evaluation remains, including for bound
+  variables and signed arithmetic that can overflow i64. In generated Rust, `is_some(o)`, `is_ok(o)` and the
+  `String` payload of `some_val(o)` / `ok_val(o)` read an owned `Option<String>` / `Result<String, E>` parameter
+  in place (no copy, any `E`). Rust emits the iteration budget only when a generated check reads it
+  (quantifiers, aggregates, structural `==`, sizes). LLVM retains its own budget slot. Tests include
+  [native comparisons and wide arithmetic](tests/runtime/gapfix40_entry.pruv),
   [i64 range](tests/runtime/g14b_rt_entry_i64_range.pruv), [Option<String>](tests/runtime/g14b_rt_entry_i64_checks.pruv).
 
 ### Length bound at host boundaries

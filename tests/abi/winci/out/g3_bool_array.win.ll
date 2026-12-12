@@ -223,15 +223,14 @@ entry:
   br label %start
 start:
   store i64 1073741824, ptr %req.budget
-  %t1 = zext i64 %p.a.n to i128
-  %t2 = icmp sgt i128 %t1, 0
-  br i1 %t2, label %ok.1, label %fail.2
+  %t1 = icmp sgt i64 %p.a.n, 0
+  br i1 %t1, label %ok.1, label %fail.2
 fail.2:
   call void @pruv_panic_requires(ptr @.str.4, ptr @.str.5)
   unreachable
 ok.1:
-  %t3 = call i1 @pruv_g3_f_5_first_1_b__pruv_body(ptr %p.a.a, i64 %p.a.n)
-  ret i1 %t3
+  %t2 = call i1 @pruv_g3_f_5_first_1_b__pruv_body(ptr %p.a.a, i64 %p.a.n)
+  ret i1 %t2
 }
 
 define internal i1 @first_bool__pruv_body(ptr noundef noalias nocapture readonly %p.a.a, i64 noundef %p.a.n) alwaysinline {
@@ -248,25 +247,24 @@ entry:
   br label %start
 start:
   store i64 1073741824, ptr %req.budget
-  %t1 = zext i64 %p.a.n to i128
-  %t2 = icmp sgt i128 %t1, 0
-  br i1 %t2, label %ok.1, label %fail.2
+  %t1 = icmp sgt i64 %p.a.n, 0
+  br i1 %t1, label %ok.1, label %fail.2
 fail.2:
   call void @pruv_panic_requires(ptr @.str.6, ptr @.str.5)
   unreachable
 ok.1:
-  %t3 = call i1 @first_bool__pruv_body(ptr %p.a.a, i64 %p.a.n)
-  ret i1 %t3
+  %t2 = call i1 @first_bool__pruv_body(ptr %p.a.a, i64 %p.a.n)
+  ret i1 %t2
 }
 
 define i64 @pruv_abi_first_bool(ptr %a.a.a, i64 %a.a.n) {
 entry:
   %ln.p0 = icmp ugt i64 %a.a.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+  br i1 %ln.p0, label %len.bad.0, label %len.ok
 len.bad.0:
   call void @pruv_panic_repr(i64 %a.a.n, ptr @.str.7)
   unreachable
-len.ok.0:
+len.ok:
   call void @pruv_check_bool(ptr %a.a.a, i64 %a.a.n)
   %r = call i1 @first_bool__pruv_entry(ptr %a.a.a, i64 %a.a.n)
   %rz = zext i1 %r to i64
@@ -276,11 +274,11 @@ len.ok.0:
 define i64 @pruv_abi_first_bool__typed(ptr %a.a.a, i64 %a.a.n) alwaysinline {
 entry:
   %ln.p0 = icmp ugt i64 %a.a.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+  br i1 %ln.p0, label %len.bad.0, label %len.ok
 len.bad.0:
   call void @pruv_panic_repr(i64 %a.a.n, ptr @.str.7)
   unreachable
-len.ok.0:
+len.ok:
   %r = call i1 @first_bool__pruv_entry(ptr %a.a.a, i64 %a.a.n)
   %rz = zext i1 %r to i64
   ret i64 %rz
@@ -314,11 +312,11 @@ start:
 define void @pruv_abi_head_opt(ptr %a.a.a, i64 %a.a.n, ptr %out) {
 entry:
   %ln.p0 = icmp ugt i64 %a.a.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+  br i1 %ln.p0, label %len.bad.0, label %len.ok
 len.bad.0:
   call void @pruv_panic_repr(i64 %a.a.n, ptr @.str.7)
   unreachable
-len.ok.0:
+len.ok:
   call void @pruv_check_bool(ptr %a.a.a, i64 %a.a.n)
   %r = call { i1, i1 } @head_opt__pruv_entry(ptr %a.a.a, i64 %a.a.n)
   %w.1 = extractvalue { i1, i1 } %r, 0
@@ -336,11 +334,11 @@ len.ok.0:
 define void @pruv_abi_head_opt__typed(ptr %a.a.a, i64 %a.a.n, ptr %out) alwaysinline {
 entry:
   %ln.p0 = icmp ugt i64 %a.a.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+  br i1 %ln.p0, label %len.bad.0, label %len.ok
 len.bad.0:
   call void @pruv_panic_repr(i64 %a.a.n, ptr @.str.7)
   unreachable
-len.ok.0:
+len.ok:
   %r = call { i1, i1 } @head_opt__pruv_entry(ptr %a.a.a, i64 %a.a.n)
   %w.1 = extractvalue { i1, i1 } %r, 0
   %w.2 = zext i1 %w.1 to i64
@@ -407,22 +405,21 @@ entry:
   %req.budget = alloca i64
   br label %start
 start:
-  %t1 = sext i64 %p.n to i128
   store i64 1073741824, ptr %req.budget
-  %t2 = icmp sle i128 0, %t1
-  br i1 %t2, label %rhs.1, label %endsc.2
+  %t1 = icmp sle i64 0, %p.n
+  br i1 %t1, label %rhs.1, label %endsc.2
 rhs.1:
-  %t3 = icmp sle i128 %t1, 100
+  %t2 = icmp sle i64 %p.n, 100
   br label %endsc.2
 endsc.2:
-  %t4 = phi i1 [ false, %start ], [ %t3, %rhs.1 ]
-  br i1 %t4, label %ok.3, label %fail.4
+  %t3 = phi i1 [ false, %start ], [ %t2, %rhs.1 ]
+  br i1 %t3, label %ok.3, label %fail.4
 fail.4:
   call void @pruv_panic_requires(ptr @.str.8, ptr @.str.9)
   unreachable
 ok.3:
-  %t5 = call { ptr, i64, i64 } @pruv_g3_f_4_fill_1_b__pruv_body(i64 %p.n, i1 %p.v)
-  ret { ptr, i64, i64 } %t5
+  %t4 = call { ptr, i64, i64 } @pruv_g3_f_4_fill_1_b__pruv_body(i64 %p.n, i1 %p.v)
+  ret { ptr, i64, i64 } %t4
 }
 
 define internal { ptr, i64, i64 } @fill_bool__pruv_body(i64 noundef %p.n, i1 noundef %p.v) alwaysinline {
@@ -460,22 +457,21 @@ entry:
   %req.budget = alloca i64
   br label %start
 start:
-  %t1 = sext i64 %p.n to i128
   store i64 1073741824, ptr %req.budget
-  %t2 = icmp sle i128 0, %t1
-  br i1 %t2, label %rhs.1, label %endsc.2
+  %t1 = icmp sle i64 0, %p.n
+  br i1 %t1, label %rhs.1, label %endsc.2
 rhs.1:
-  %t3 = icmp sle i128 %t1, 100
+  %t2 = icmp sle i64 %p.n, 100
   br label %endsc.2
 endsc.2:
-  %t4 = phi i1 [ false, %start ], [ %t3, %rhs.1 ]
-  br i1 %t4, label %ok.3, label %fail.4
+  %t3 = phi i1 [ false, %start ], [ %t2, %rhs.1 ]
+  br i1 %t3, label %ok.3, label %fail.4
 fail.4:
   call void @pruv_panic_requires(ptr @.str.10, ptr @.str.9)
   unreachable
 ok.3:
-  %t5 = call { ptr, i64, i64 } @fill_bool__pruv_body(i64 %p.n, i1 %p.v)
-  ret { ptr, i64, i64 } %t5
+  %t4 = call { ptr, i64, i64 } @fill_bool__pruv_body(i64 %p.n, i1 %p.v)
+  ret { ptr, i64, i64 } %t4
 }
 
 define void @pruv_abi_fill_bool(i64 %a.n, i64 %a.v, ptr %out) {

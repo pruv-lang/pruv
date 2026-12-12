@@ -805,23 +805,18 @@ start:
 
 define i64 @pruv_abi_same_units(ptr %a.a.a, i64 %a.a.n, ptr %a.b.a, i64 %a.b.n) {
 entry:
-  %ln.or.0 = or i64 %a.a.n, %a.b.n
-  %ln.any = icmp ugt i64 %ln.or.0, 1099511627776
-  br i1 %ln.any, label %len.slow, label %len.ok
-len.slow:
   %ln.p0 = icmp ugt i64 %a.a.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+  %ln.p1 = icmp ugt i64 %a.b.n, 1099511627776
+  %ln.or.1 = or i1 %ln.p0, %ln.p1
+  br i1 %ln.or.1, label %len.bad.0, label %len.ok
 len.bad.0:
+  br i1 %ln.p0, label %len.fail.0, label %len.bad.1
+len.fail.0:
   call void @pruv_panic_repr(i64 %a.a.n, ptr @.str.1)
   unreachable
-len.ok.0:
-  %ln.p1 = icmp ugt i64 %a.b.n, 1099511627776
-  br i1 %ln.p1, label %len.bad.1, label %len.ok.1
 len.bad.1:
   call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.1)
   unreachable
-len.ok.1:
-  br label %len.ok
 len.ok:
   %r = call i1 @same_units__pruv_body(ptr %a.a.a, i64 %a.a.n, ptr %a.b.a, i64 %a.b.n)
   %rz = zext i1 %r to i64
@@ -830,23 +825,18 @@ len.ok:
 
 define i64 @pruv_abi_same_units__typed(ptr %a.a.a, i64 %a.a.n, ptr %a.b.a, i64 %a.b.n) alwaysinline {
 entry:
-  %ln.or.0 = or i64 %a.a.n, %a.b.n
-  %ln.any = icmp ugt i64 %ln.or.0, 1099511627776
-  br i1 %ln.any, label %len.slow, label %len.ok
-len.slow:
   %ln.p0 = icmp ugt i64 %a.a.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+  %ln.p1 = icmp ugt i64 %a.b.n, 1099511627776
+  %ln.or.1 = or i1 %ln.p0, %ln.p1
+  br i1 %ln.or.1, label %len.bad.0, label %len.ok
 len.bad.0:
+  br i1 %ln.p0, label %len.fail.0, label %len.bad.1
+len.fail.0:
   call void @pruv_panic_repr(i64 %a.a.n, ptr @.str.1)
   unreachable
-len.ok.0:
-  %ln.p1 = icmp ugt i64 %a.b.n, 1099511627776
-  br i1 %ln.p1, label %len.bad.1, label %len.ok.1
 len.bad.1:
   call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.1)
   unreachable
-len.ok.1:
-  br label %len.ok
 len.ok:
   %r = call i1 @same_units__pruv_body(ptr %a.a.a, i64 %a.a.n, ptr %a.b.a, i64 %a.b.n)
   %rz = zext i1 %r to i64
