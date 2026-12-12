@@ -114,7 +114,7 @@ pub(crate) fn native_vec_elem(t: &str) -> Option<&str> {
     if t == "string" { return Some("u8"); }
     if t == "vec<string>" { return Some("string"); }
     let elem = t.strip_prefix("vec<").or_else(|| t.strip_prefix("vecdeque<"))?.strip_suffix('>')?;
-    ((crate::emit_common::is_user_key(elem) && !elem.contains('<')) || elem == VIEW_ELEM || crate::gtype::key_is_scalar_vec(t)
+    ((crate::emit_common::is_user_key(elem) && !elem.contains('<')) || matches!(elem, VIEW_ELEM | RECORD_REF) || crate::gtype::key_is_scalar_vec(t)
         || scalar_option_elem(elem) || t.starts_with("vec<") && nested_row_elem(elem).is_some()).then_some(elem)
 }
 
@@ -624,6 +624,9 @@ fn native_vec_tag(deque: bool) -> &'static str {
 /// cannot spell (an owned `Vec<str>` is rejected), so it is a native vector of `{ ptr, i64, i64 }` views.
 const VIEW_ELEM: &str = "str";
 const VIEW_LIST: &str = "vec<str>";
+// Private to the LLVM copy. A slot points directly into an immutable record buffer.
+const RECORD_REF: &str = "@record_ref";
+const RECORD_LIST: &str = "vec<@record_ref>";
 
 /// Rewrite borrowed view lists to `vec<str>` for LLVM, or hide native maps from bridge helper discovery.
 /// Return None when lowering LLVM without any view lists.
@@ -632,7 +635,7 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
         let mut found = false;
         crate::foreign_shim::walk_stmts(stmts, &mut |n| {
             if let crate::foreign_shim::Node::Let(l) = n {
-                found |= crate::borrowed::is_view_list(l);
+                found |= crate::borrowed::is_view_list(l) || crate::borrowed::is_record_view_list(l);
             }
         });
         found
@@ -642,7 +645,7 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
     }
     fn is_view(e: &Expr, names: &BTreeSet<String>) -> bool {
         match e {
-            Expr::Var(v) => names.contains(&v.name) && v.ty.as_deref() == Some("vec<string>"),
+            Expr::Var(v) => names.contains(&v.name) && v.ty.as_deref().is_some_and(|t| t.starts_with("vec<")),
             Expr::InoutArg(a) => is_view(&a.expr, names),
             _ => false,
         }
@@ -650,6 +653,8 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
     fn retype(t: &mut Ty) {
         if t.as_deref() == Some("vec<string>") {
             *t = Some(VIEW_LIST.to_string());
+        } else if t.as_deref().is_some_and(|ty| ty.starts_with("vec<")) {
+            *t = Some(RECORD_LIST.into());
         }
     }
     // The shim generator scans the Rust bodies for bridge helpers and discards
@@ -732,9 +737,9 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
                 Stmt::Par(p) => p.calls.iter_mut().for_each(|c| expr(c, names, shim)),
                 Stmt::Let(l) => {
                     if shim { shim_map_ty(&mut l.ty); }
-                    if !shim && crate::borrowed::is_view_list(l) {
+                    if !shim && (crate::borrowed::is_view_list(l) || crate::borrowed::is_record_view_list(l)) {
                         names.insert(l.name.clone());
-                        l.ty = VIEW_LIST.to_string();
+                        l.ty = if crate::borrowed::is_record_view_list(l) { RECORD_LIST.into() } else { VIEW_LIST.into() };
                         if let Expr::Call(c) = &mut l.value {
                             if c.name == "vec_new" {
                                 retype(&mut c.ty);
@@ -1727,6 +1732,7 @@ fn fixed_elem_ir(e: &crate::gtype::GType) -> String {
 
 /// The internal SSA type of a Pruv type
 pub fn lty(t: &str) -> String {
+    if t == RECORD_REF { return "ptr".into(); }
     if let Some(f) = fixed_key(t) {
         // P7-1: `[T; N]` is `[N x E]` in memory (bool is i8, char i32)
         let (e, n) = f.fixed_parts().unwrap();
@@ -2711,6 +2717,7 @@ pub struct Mod {
     used_literal_tables: BTreeSet<String>,
     string_failure: bool,
     vec_get_checked: bool,
+    proved_growth: bool,
     verified: bool,
     vec_get_used: bool,
     pub(crate) storage: StoragePlan, // pub(crate): abi.rs reads the return layout for the shrink size
@@ -2833,6 +2840,7 @@ impl Mod {
             used_literal_tables: BTreeSet::new(),
             string_failure: false,
             vec_get_checked: false,
+            proved_growth: false,
             verified: false,
             vec_get_used: false,
             storage: StoragePlan::default(),
@@ -2917,7 +2925,7 @@ impl Mod {
         n
     }
 
-    /// LG-LLVM-7: a private constant holding a fixed-array literal of integer constants (`body` is the full
+    /// LG-LLVM-7: a private constant holding a fixed-array literal of constants (`body` is the full
     /// `[N x E] [E c0, ...]` initializer); equal bodies share one global.
     pub fn const_array(&mut self, body: String) -> String {
         if let Some((_, n)) = self.const_arrays.iter().find(|(b, _)| *b == body) {
@@ -5021,6 +5029,22 @@ impl<'a> FnGen<'a> {
     fn sort_callback(&mut self, s: &SortCb, slots: &[&str]) -> R<String> {
         let mut args = s.extra.clone();
         for (p, slot) in s.f.params[s.caps..].iter().zip(slots) {
+            if s.elem == VIEW_ELEM {
+                let view = self.op(format!("load {ARR}, ptr {slot}"))?;
+                args.push(format!("ptr {}", self.op(format!("extractvalue {ARR} {view}, 0"))?));
+                args.push(format!("i64 {}", self.op(format!("extractvalue {ARR} {view}, 1"))?));
+                continue;
+            }
+            if s.elem == RECORD_REF {
+                let ptr = self.op(format!("load ptr, ptr {slot}"))?;
+                if self.is_ext(&p.ty) {
+                    args.push(format!("ptr {ptr}"));
+                } else {
+                    let lt = lty(&p.ty);
+                    args.push(format!("{lt} {}", self.op(format!("load {lt}, ptr {ptr}"))?));
+                }
+                continue;
+            }
             if self.is_ext(&p.ty) {
                 args.push(format!("ptr {slot}"));
                 continue;
@@ -7337,8 +7361,13 @@ impl<'a> FnGen<'a> {
             Stmt::Let(x) if fixed_key(&x.ty).is_some() => {
                 // P7-1: a fixed array lives in its own `[N x E]` slot; copies are memcpy
                 self.begin_temps();
-                let sl = self.new_slot(&x.name, &x.ty)?;
-                self.fixed_fill(&sl.a, &x.value)?;
+                let sl = if let Some(global) = self.fixed_str_table(x) {
+                    V::agg(global, &x.ty)
+                } else {
+                    let sl = self.new_slot(&x.name, &x.ty)?;
+                    self.fixed_fill(&sl.a, &x.value)?;
+                    sl
+                };
                 let sc = self.scopes.last_mut().ok_or_else(|| IDX_ERR.to_string())?;
                 sc.names.insert(x.name.clone(), Bind::Slot(sl));
                 self.end_temps()
@@ -7567,9 +7596,11 @@ impl<'a> FnGen<'a> {
                         "replacing a fixed-length array place needs a resizable inout parameter"));
                 }
                 let sl = binding.val().clone();
+                let exact = sl.ty.as_deref() == Some("vec<bool>") && self.m.proved_growth
+                    && crate::emit_common::exact_bool_map(self.f, self.tt, |n| self.funcs.contains_key(n)).is_some();
                 let inout_push = match (&x.value, sl.ty.as_deref().and_then(native_vec_elem)) {
                     (Expr::Call(call), Some(elem)) if call.name == "vec_push" && !self.funcs.contains_key(&call.name)
-                        && self.f.params.iter().any(|p| p.name == x.name && p.mode_pos.is_some())
+                        && (exact || self.f.params.iter().any(|p| p.name == x.name && p.mode_pos.is_some()))
                         && matches!(call.args.first(), Some(Expr::Move(m)) if m.name == x.name && m.fields.is_empty()) =>
                             Some((call, elem)),
                     _ => None,
@@ -7589,8 +7620,11 @@ impl<'a> FnGen<'a> {
                     self.string_charge("vec_push", &vec.len)?;
                     let lt = if elem == "bool" { "i8".into() } else { lty(elem) };
                     let raw = self.vec_slot_value(elem, &new)?;
-                    let grown = self.vec_grow(&vec, &sl.a, elem, &lt,
-                        Fail::Panic1("pruv_panic_arith", "allocation size overflow".into()), false)?;
+                    // The existing reserve checked the allocation. Publish each length only after its store.
+                    let grown = if exact { vec } else {
+                        self.vec_grow(&vec, &sl.a, elem, &lt,
+                            Fail::Panic1("pruv_panic_arith", "allocation size overflow".into()), false)?
+                    };
                     let slot = grown.slot(self, &lt, &grown.len)?;
                     self.ins(format!("store {lt} {raw}, ptr {slot}"))?;
                     let len = self.op(format!("add i64 {}, 1", grown.len))?;
@@ -8260,6 +8294,37 @@ impl<'a> FnGen<'a> {
             vs.push(self.cev(a)?);
         }
         Ok(vs)
+    }
+
+    /// Only direct subscripts and lengths may see the table. In particular, keep
+    /// private storage if the array itself is copied or passed to another function.
+    fn fixed_str_table(&mut self, x: &Let) -> Option<String> {
+        let Expr::Call(c) = &x.value else { return None };
+        if x.mutable || c.name != ARRAY_LIST || c.args.is_empty()
+            || !c.args.iter().all(|a| matches!(a, Expr::StrLit(_))) { return None; }
+        let fixed = fixed_key(&x.ty)?;
+        if fixed.fixed_parts()?.0.name != "str" { return None; }
+        let mut uses = 0;
+        let mut reads = 0;
+        let local = |e: &Expr| matches!(e, Expr::Var(v) if v.name == x.name);
+        crate::foreign_shim::walk_stmts(&self.f.body, &mut |n| {
+            if let crate::foreign_shim::Node::Expr(e) = n {
+                match e {
+                    Expr::Index(i) if local(&i.array) => reads += 1,
+                    Expr::Call(c) if c.name == "len" && c.args.len() == 1 && local(&c.args[0]) => reads += 1,
+                    _ if local(e) => uses += 1,
+                    _ => {}
+                }
+            }
+        });
+        if reads != uses { return None; }
+        let mut items = Vec::new();
+        for a in &c.args {
+            let Expr::StrLit(l) = a else { return None };
+            let p = self.str_global(&l.value);
+            items.push(format!("{STR_CELL} {{ ptr {p}, i64 {} }}", l.value.len()));
+        }
+        Some(self.m.const_array(format!("{} [{}]", lty(&x.ty), items.join(", "))))
     }
 
     /// P7-1: write the value of fixed-array expression `e` into `dst`. Every element is computed before the first
@@ -11041,8 +11106,11 @@ impl<'a> FnGen<'a> {
                 let ok = self.op(format!("and i1 {unicode}, {scalar}"))?;
                 self.string_guard(&ok, n, "c is a Unicode scalar value")?;
             }
-            let ok = self.op(format!("icmp ule i64 {len}, 1099511627772"))?;
-            self.string_guard(&ok, n, "len(s) + 4 <= 2^40")?;
+            // R-6d-2: the proof checks four bytes of room even for a one-byte scalar.
+            if !typed_char || !self.m.proved_growth {
+                let ok = self.op(format!("icmp ule i64 {len}, 1099511627772"))?;
+                self.string_guard(&ok, n, "len(s) + 4 <= 2^40")?;
+            }
             // LMAPAH-G2: the UTF-8 width first; the bytes are stored straight into the buffer below (no stack copy
             // and no variable-length memcpy), as Rust's `push` / `insert` encode in place
             let w2 = self.op(format!("icmp ult i64 {}, 65536", y.a))?;
@@ -11202,7 +11270,7 @@ impl<'a> FnGen<'a> {
     }
 
     fn native_vec_call(&mut self, e: &Call, elem: &str, owned: bool, field: Option<usize>) -> R<V> {
-        if elem == VIEW_ELEM || matches!(e.name.as_str(), "pruv_vec_join" | "vec_join") || e.name == "vec_reserve" || e.name == "vec_extend_from_slice" || (vec_scalar(elem) && e.name == "vec_clear") {
+        if matches!(elem, VIEW_ELEM | RECORD_REF) || matches!(e.name.as_str(), "pruv_vec_join" | "vec_join") || e.name == "vec_reserve" || e.name == "vec_extend_from_slice" || (vec_scalar(elem) && e.name == "vec_clear") {
             if let Some(v) = self.view_list_call(e, elem, owned)? {
                 return Ok(v);
             }
@@ -11612,6 +11680,15 @@ impl<'a> FnGen<'a> {
             "vec_push" if matches!(arg(&e.args, 0)?, Expr::InoutArg(_)) => {
                 // `vec_push(inout parts, x)`: push into the list's own slot
                 let p = self.inout_place_ptr(&place(e)?)?;
+                if elem == RECORD_REF {
+                    let row = self.ev(&e.args[1], false)?;
+                    let addr = row.p.ok_or("record view requires stable element storage")?;
+                    let slot = self.new_out(RECORD_REF);
+                    self.ins(format!("store ptr {addr}, ptr {slot}"))?;
+                    self.m.vec_elems.insert((elem.to_string(), false));
+                    self.ins(format!("call void @pruv_vpush__{}(ptr {p}, ptr {slot})", mangle(elem)))?;
+                    return Ok(Some(V::unit()));
+                }
                 let x = self.ev_text_view(arg(&e.args, 1)?)?;
                 let a = self.op(format!("insertvalue {ARR} zeroinitializer, ptr {}, 0", x.a))?;
                 let view = self.op(format!("insertvalue {ARR} {a}, i64 {}, 1", x.b))?;
@@ -11647,6 +11724,11 @@ impl<'a> FnGen<'a> {
                     self.guard(&ok, Fail::VecGet, false)?;
                 }
                 let data = self.op(format!("extractvalue {ARR} {}, 0", v.a))?;
+                if elem == RECORD_REF {
+                    let slot = self.op(format!("getelementptr inbounds ptr, ptr {data}, i64 {}", i.a))?;
+                    let ptr = self.op(format!("load ptr, ptr {slot}"))?;
+                    return self.load_vec_record(need_ty(&e.ty)?, ptr, None).map(Some);
+                }
                 let p = self.op(format!("getelementptr inbounds {ARR}, ptr {data}, i64 {}", i.a))?;
                 let value = self.op(format!("load {ARR}, ptr {p}"))?;
                 let ptr = self.op(format!("extractvalue {ARR} {value}, 0"))?;
@@ -13001,6 +13083,16 @@ impl<'a> FnGen<'a> {
 
     fn entry_cmp(&mut self, x: &Binary) -> R<Option<String>> {
         use crate::codegen::{entry_cmp, EntryLeaf, EntryOperand};
+        if let Some((base, _, w, n, reverse)) = crate::codegen::entry_field_cmp(x) {
+            if self.cparams.contains(base) && self.cenv.get(base).is_some_and(|v| matches!(v.k, Kind::Agg | Kind::Ref)) {
+                let ptr = self.cx(if reverse { &x.right } else { &x.left })?;
+                let ty = w.llvm();
+                let field = self.op(format!("load {ty}, ptr {ptr}"))?;
+                let pred = cmp_name(&x.op, true)?;
+                let args = if reverse { format!("{n}, {field}") } else { format!("{field}, {n}") };
+                return self.op(format!("icmp {pred} {ty} {args}")).map(Some);
+            }
+        }
         // Quantifiers replace the binding with an i128 even if a parameter has the same name.
         let Some(plan) = entry_cmp(x, |n| self.cenv.get(n).is_some_and(|v| matches!(v.k, Kind::I64 | Kind::Narrow(_) | Kind::Arr))) else {
             return Ok(None);
@@ -14998,7 +15090,7 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         let fail = |panic, drop_element| Fail::VecPush { elem: elem.to_string(), deque, drop_element, panic };
         const BUDGET_PANIC: &str = "call void @pruv_panic_vec_push_v1(i64 1)";
         // 4.4o-VP / LG7-B4: a view list's push guard is emitted only when unverified (the verifier proves it)
-        if vec_scalar(elem) || (g.m.foreign_requires && (elem != VIEW_ELEM || !g.m.verified)) {
+        if vec_scalar(elem) || (g.m.foreign_requires && (!matches!(elem, VIEW_ELEM | RECORD_REF) || !g.m.verified)) {
             let bounded = g.op(format!("icmp ult i64 {len}, {}", 1u64 << 40))?;
             g.guard(&bounded, fail("call void @pruv_panic_vec_push_v1(i64 0)", extended), false)?;
         }
@@ -15368,7 +15460,9 @@ fn g9_helper_chunks(m: &mut Mod, tt: &TypeTable, vec_budget: Option<u64>) -> R<V
         m.vec_elems.insert(("u8".into(), false));
     }
     for (elem, deque) in m.vec_elems.clone() {
-        chunks.extend(g9_vec_texts(m, tt, &elem, deque, vec_budget)?);
+        // Local view pushes do not snapshot a foreign vector or run a foreign postcondition.
+        let budget = if matches!(elem.as_str(), VIEW_ELEM | RECORD_REF) { None } else { vec_budget };
+        chunks.extend(g9_vec_texts(m, tt, &elem, deque, budget)?);
     }
     let close = |seed: &BTreeSet<String>| -> BTreeSet<String> {
         let mut out: BTreeSet<String> = BTreeSet::new();
@@ -15476,7 +15570,7 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
         // rejected by the checker
         "vec_truncate" | "vec_reverse" | "vec_remove" | "vec_insert" | "vec_pop_owned" if !native_deque(ty) && elem != VIEW_ELEM => Some(elem),
         // GAPFIX-5L (R-6z2-5): a comparator / keyed stable sort of an owned-element Vec
-        "vec_sort_by" | "vec_sort_by_key" if !native_deque(ty) && elem != VIEW_ELEM => Some(elem),
+        "vec_sort_by" | "vec_sort_by_key" if !native_deque(ty) => Some(elem),
         "vec_clear" if native_deque(ty) || elem == "string" || elem == VIEW_ELEM || vec_scalar(elem) || nested_row_elem(elem).is_some() => Some(elem),
         "vec_pop_front" | "vec_from_deque" if native_deque(ty) => Some(elem),
         // SD-LANG-17 (R-6e-32, gap 32b): a native Vec / VecDeque drain (a view list is rejected by the checker)
@@ -16045,7 +16139,7 @@ fn g6_coll_ok(t: &str, records: &HashSet<&str>) -> bool {
 /// a type that may occur in a G6 program on LLVM: no collection, or a supported one (never nested)
 fn g6_type_ok(t: &str, vec_elems: &BTreeSet<String>, records: &HashSet<&str>) -> bool {
     if let Some(elem) = native_vec_elem(t) {
-        return elem == VIEW_ELEM || vec_elems.contains(elem);
+        return matches!(elem, VIEW_ELEM | RECORD_REF) || vec_elems.contains(elem);
     }
     if is_collection(t) {
         return g6_coll_ok(t, records);
@@ -16298,7 +16392,7 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                 }
             }
             Node::Expr(e) => {
-                if matches!(e, Expr::Call(c) if native_vec_call_elem(c).is_some_and(|elem| elem == VIEW_ELEM || vec_elems.contains(elem))
+                if matches!(e, Expr::Call(c) if native_vec_call_elem(c).is_some_and(|elem| matches!(elem, VIEW_ELEM | RECORD_REF) || vec_elems.contains(elem))
                     && !funcs.contains_key(c.name.as_str())) {
                     return;
                 }
@@ -17189,6 +17283,11 @@ pub(crate) fn host_view_params(prog: &Program, tt: &TypeTable, verified: bool) -
         let mut edges = Vec::new();
         let contract = std::cell::Cell::new(true);
         let mut visit = |n: Node<'_>| match n {
+            // A projected host element occupies a reusable scratch slot. Retained
+            // references require a stable native buffer throughout the sort.
+            Node::Expr(Expr::Call(c)) if c.name == "vec_push" && matches!(c.args.first(), Some(Expr::InoutArg(_)))
+                && matches!(c.args.get(1), Some(Expr::Call(get)) if get.name == "vec_get"
+                    && get.args.first().is_some_and(whole) && get.ty.as_deref().is_some_and(crate::typeinfo::is_user_type)) => bad = true,
             Node::Let(l) if l.name == q => bad = true,
             Node::Expr(Expr::Var(v)) if v.name == q => total += 1,
             Node::Expr(Expr::Move(v)) if v.name == q => bad = true,
@@ -17927,6 +18026,7 @@ fn gen_llvm_body(
     m.foreign_requires = foreign_checks != "off";
     m.foreign_budget = (foreign_checks == "all").then_some(budget);
     m.vec_get_checked = !verified || foreign_checks == "all" || prog.functions.iter().any(|f| f.trusted());
+    m.proved_growth = !m.vec_get_checked && !trust_callers && prog.raw_entries.is_none();
     m.verified = verified;
     if verified && !trust_callers && foreign_checks == "requires" {
         m.literal_tables = prog.functions.iter().filter(|f| literal_table(f)).map(|f| f.name.clone()).collect();
@@ -18388,6 +18488,29 @@ mod tests {
         assert_eq!(lty("Point"), "%pruv_t_Point");
         assert_eq!(st("i64", true), "i128");
         assert_eq!(st("Point", true), "%pruv_c_Point");
+    }
+
+    #[test]
+    fn perf16b_fixed_tables_and_builder_guards() {
+        let ir = |src: &str, verified, trust| {
+            let mut p = crate::parser::parse_source(src).unwrap();
+            crate::check::check(&mut p).unwrap();
+            gen_llvm(&p, verified, trust, 1000).unwrap().0
+        };
+        let code = r#"pub fn lookup(s: str) -> bool {
+            let table: [str; 2] = ["a", "é"];
+            return string_eq(table[0], s) || string_eq(table[1], s);
+        }"#;
+        let table = "private unnamed_addr constant [2 x { ptr, i64 }]";
+        assert!(ir(code, true, false).contains(table));
+        let mut invalid = crate::parser::parse_source(&code.replace("let table", "let mut table")).unwrap();
+        assert_eq!(crate::check::check(&mut invalid).unwrap_err().code, "fixed_array_position");
+        let alias = code.replace("return string_eq", "let copy: [str; 2] = table; return string_eq");
+        assert!(!ir(&alias, true, false).contains(table));
+        let push = "pub fn grow() -> i64 ! alloc { let s: String = string_push_char(string_new(), 'é'); return len(s); }";
+        for (verified, trust) in [(false, false), (true, false), (true, true)] {
+            assert_eq!(ir(push, verified, trust).contains("1099511627772"), !verified || trust);
+        }
     }
 
     #[test]

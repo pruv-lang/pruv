@@ -511,10 +511,13 @@ fn scan(cx: &mut Ctx<'_>, f: &Function, q0: &str, vec: bool, elem: &str, take: b
                         handled.insert(a as *const Expr);
                         touch = std::mem::replace(&mut touch, Touch::All).merge(t);
                     } else if let Expr::FieldAccess(fa) = a {
-                        if elem_root(cx, &fa.base).is_some() {
-                            let t = match field_ty(cx, &fa.field) { Some(ty) => follow(cx, &ty), None => Touch::All };
-                            field_set.insert(a as *const Expr, t);
-                        }
+                        // The pre-order walk propagates the callee summary up a chain of fields.
+                        let mut base = &*fa.base;
+                        while let Expr::FieldAccess(parent) = base { base = &parent.base; }
+                        if elem_root(cx, base).is_none() { continue; }
+                        let ty = fa.ty.clone().or_else(|| elem_root(cx, &fa.base).and_then(|_| field_ty(cx, &fa.field)));
+                        let t = match ty { Some(ty) => follow(cx, &ty), None => Touch::All };
+                        field_set.insert(a as *const Expr, t);
                     }
                 }
             }
@@ -533,6 +536,15 @@ fn scan(cx: &mut Ctx<'_>, f: &Function, q0: &str, vec: bool, elem: &str, take: b
                     let mut m = BTreeMap::new();
                     m.insert(fa.field.clone(), t);
                     touch = std::mem::replace(&mut touch, Touch::All).merge(Touch::Part(m));
+                } else if let Expr::FieldAccess(parent) = &*fa.base {
+                    // `root.inner.used` needs the inner record but not its unused siblings.
+                    // Stop at opaque or recursive layouts. Any separate whole-record
+                    // use merges All into the same path, including across branches.
+                    if parent.ty.as_deref().is_some_and(|ty| matches!(user_root(cx, ty), Some((false, _)))
+                        && matches!(cx.table.decl(ty), Some(TypeDecl::Struct(_)))) {
+                        let child = field_set.remove(&ptr).unwrap_or(Touch::All);
+                        field_set.insert(&*fa.base as *const Expr, Touch::Part(BTreeMap::from([(fa.field.clone(), child)])));
+                    }
                 }
             }
             _ => {}
@@ -823,6 +835,24 @@ mod tests {
 #[cfg(test)]
 mod gapfix21_tests {
     use super::*;
+
+    #[test]
+    fn nested_read_paths_union_across_calls_and_branches() {
+        let src = "pub struct Inner { a: Vec<i64>, b: Vec<i64>, unused: Vec<i64> }
+            pub struct Outer { item: Inner }
+            fn read(r: Inner) -> i64 { return len(r.b); }
+            pub fn top(x: Outer, choose: bool) -> i64 {
+                if choose { return len(x.item.a); }
+                return read(x.item);
+            }";
+        let mut prog = crate::parser::parse_source(src).unwrap();
+        crate::check::check(&mut prog).unwrap();
+        let table = crate::emit_common::make_type_table(&prog);
+        let touch = entry_touch(&prog, &HashSet::from(["top".into()]), &table, &|_| false, false);
+        let item = touch[&("top".into(), "x".into())].field("item").unwrap();
+        assert!(item.field("a").is_some() && item.field("b").is_some());
+        assert!(item.field("unused").is_none());
+    }
 
     /// GAPFIX-21: a match binder over an `Option<S>` field reads only the fields projected from it.
     #[test]

@@ -1867,14 +1867,46 @@ pub(crate) struct EntryCmp<'a> {
     pub on_overflow: Option<bool>,
 }
 
-pub(crate) fn entry_cmp<'a>(x: &'a Binary, param: impl Fn(&str) -> bool) -> Option<EntryCmp<'a>> {
-    fn literal(e: &Expr) -> Option<i128> {
-        match e {
-            Expr::IntLit(l) if l.kind != LitKind::Float && l.ty.as_deref() != Some("f64") => l.value.replace('_', "").parse().ok(),
-            Expr::Unary(u) if u.op == "-" => literal(&u.operand)?.checked_neg(),
-            _ => None,
+fn entry_literal(e: &Expr) -> Option<i128> {
+    match e {
+        Expr::IntLit(l) if l.kind != LitKind::Float && l.ty.as_deref() != Some("f64") => l.value.replace('_', "").parse().ok(),
+        Expr::Unary(u) if u.op == "-" => entry_literal(&u.operand)?.checked_neg(),
+        _ => None,
+    }
+}
+
+/// Compare a directly addressed signed field without constructing wide operands.
+/// Only literals that already fit the field have the same mathematical ordering.
+pub(crate) fn entry_field_cmp(x: &Binary) -> Option<(&str, &str, &'static crate::intwidth::IntWidth, i128, bool)> {
+    let (field, value, reverse) = match (&*x.left, &*x.right) {
+        (Expr::FieldAccess(f), rhs) => (f, entry_literal(rhs)?, false),
+        (lhs, Expr::FieldAccess(f)) => (f, entry_literal(lhs)?, true),
+        _ => return None,
+    };
+    let Expr::Var(v) = &*field.base else { return None };
+    let w = crate::intwidth::of(field.ty.as_deref()?)?;
+    (is_user_key(v.ty.as_deref()?) && w.signed && w.contains(value))
+        .then_some((&v.name, &field.field, w, value, reverse))
+}
+
+#[test]
+fn entry_field_cmp_keeps_signed_endpoints_only() {
+    for w in crate::intwidth::SCALAR_INTS {
+        for n in [w.min - 1, w.min, w.max, w.max + 1] {
+            let base = Expr::Var(Var { line: 1, col: 1, name: "r".into(), ty: Some("Row".into()) });
+            let field = Expr::FieldAccess(FieldAccess { line: 1, col: 1, field: "x".into(), base: Box::new(base), ty: Some(w.name.into()) });
+            let lit = Expr::IntLit(IntLit { line: 1, col: 1, value: n.to_string(), ty: None, kind: LitKind::Int });
+            let mut cmp = Binary { line: 1, col: 1, op: "<=".into(), left: Box::new(field), right: Box::new(lit), ty: Some("bool".into()) };
+            for rev in [false, true] {
+                let expected = (w.signed && w.contains(n)).then_some((w, n, rev));
+                assert_eq!(entry_field_cmp(&cmp).map(|(_, _, ty, v, r)| (*ty, v, r)), expected);
+                std::mem::swap(&mut cmp.left, &mut cmp.right);
+            }
         }
     }
+}
+
+pub(crate) fn entry_cmp<'a>(x: &'a Binary, param: impl Fn(&str) -> bool) -> Option<EntryCmp<'a>> {
     fn leaf<'a>(e: &'a Expr, param: &impl Fn(&str) -> bool) -> Option<(EntryLeaf<'a>, i128, i128)> {
         match e {
             Expr::Var(v) if param(&v.name) => {
@@ -1888,7 +1920,7 @@ pub(crate) fn entry_cmp<'a>(x: &'a Binary, param: impl Fn(&str) -> bool) -> Opti
                 Some((EntryLeaf::Len(&v.name), 0, i64::MAX as i128))
             }
             _ => {
-                let n = literal(e)?;
+                let n = entry_literal(e)?;
                 Some((EntryLeaf::Lit(n), n, n))
             }
         }
@@ -3030,7 +3062,16 @@ impl<'a> Gen<'a> {
             self.emit(1, &format!("let pruv_cost: i128 = {}__pruv_cost({});", f.name, args));
             self.emit(1, "let mut pruv_spent: u128 = 0;");
         }
+        let body_start = self.out.len();
         self.block(&f.body, 1)?;
+        // Keep the catalog uses recorded by normal emission, including vec_get.
+        if let Some((row, value)) = crate::emit_common::exact_bool_map(f, &self.table, |n| self.fmap.contains_key(n)) {
+            if self.unchecked_collections() && !self.trust && self.prog.raw_entries.is_none() {
+                let expr = self.e(value)?;
+                self.out.truncate(body_start);
+                self.emit(1, &format!("return {}.iter().map(|{}| {expr}).collect();", f.params[0].name, row.name));
+            }
+        }
         if self.cost && f.ret == "unit" {
             self.emit(1, Self::cost_check());
         }
@@ -3936,7 +3977,13 @@ impl<'a> Gen<'a> {
     }
 
     fn entry_cmp(&self, x: &Binary) -> Option<String> {
-        let plan = entry_cmp(x, |n| self.params.contains(n) && !self.bound.iter().any(|b| b == n))?;
+        let param = |n: &str| self.params.contains(n) && !self.bound.iter().any(|b| b == n);
+        if let Some((base, field, w, n, reverse)) = entry_field_cmp(x).filter(|p| param(p.0)) {
+            let lit = format!("({n}{})", w.name);
+            return Some(if reverse { format!("({lit} {} {base}.{field})", x.op) }
+                        else { format!("({base}.{field} {} {lit})", x.op) });
+        }
+        let plan = entry_cmp(x, param)?;
         let ty = if plan.signed { "i64" } else { "u64" };
         let leaf = |v: EntryLeaf| match v {
             EntryLeaf::Lit(n) if n < 0 => format!("({n}{ty})"),
@@ -6050,9 +6097,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 self.vars.insert(x.name.clone(), x.ty.clone());
                 self.refs.remove(&x.name);
             }
-            Stmt::Let(x) if crate::borrowed::is_view_list(x) => {
+            Stmt::Let(x) if crate::borrowed::is_view_list(x) || crate::borrowed::is_record_view_list(x) => {
                 // R-6g9-10 (4.4b-NV): a local list of borrowed str views is the hand `Vec<&str>`
-                let elem = if crate::borrowed::is_byte_view_list(x) { "[u8]" } else { "str" };
+                let elem = if crate::borrowed::is_record_view_list(x) {
+                    self.rt(&GType::from_key(&x.ty).args[0].to_key(), false)
+                } else if crate::borrowed::is_byte_view_list(x) { "[u8]".into() } else { "str".into() };
                 self.emit(ind, &format!("let mut {}: ::std::vec::Vec<&{elem}> = ::std::vec::Vec::new();", x.name));
                 self.vars.insert(x.name.clone(), x.ty.clone());
                 self.refs.remove(&x.name);
@@ -6810,6 +6859,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
         }
         if let Expr::Call(c) = e {
+            if c.name == "vec_get" && self.view_list_arg(c).is_some() { return self.e(e); }
             if crate::ast::ValueIf::matches(c) {
                 // GAPFIX-14a S3 (R-6w-9): every arm is a view, hand `if c { err } else if d { &r.name } else { "" }`
                 let els = match &c.args[2] {
@@ -7152,10 +7202,28 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         }
         if let Some(list) = self.view_list_arg(x) {
             // R-6g9-10 (4.4b-NV): push a view, read a view back (`Vec<&str>`, no String)
-            let elem = if self.byte_view_lists.contains(&list) { "[u8]" } else { "str" };
+            let record = self.vars.get(&list).filter(|t| *t != "vec<string>")
+                .map(|t| self.rt(&GType::from_key(t).args[0].to_key(), false));
+            let elem = record.as_deref().unwrap_or(if self.byte_view_lists.contains(&list) { "[u8]" } else { "str" });
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             if x.name == "vec_push" {
                 let v = match arg(&x.args, 1)? {
+                    Expr::Call(get) if record.is_some() && get.name == "vec_get" => {
+                        // A Copy record read normally produces a temporary. Borrow the slot itself.
+                        let (_, types) = crate::foreign_shim::inst_types(get);
+                        self.fg_mut()?.record_inline_catalog(&get.name, &types);
+                        let source = self.e(&get.args[0])?;
+                        if expr_ty(&get.args[0]).as_deref().is_some_and(|t| t.starts_with("vecdeque<")) {
+                            let i = self.checked_vec_index(&get.args[1])?;
+                            format!("&({source})[{i}]")
+                        } else if self.unchecked_collections() {
+                            let i = self.idx_usize(&get.args[1])?;
+                            format!("unsafe {{ ({source}).get_unchecked({i}) }}")
+                        } else {
+                            let i = self.checked_vec_index(&get.args[1])?;
+                            format!(r#"({source}).get({i}).unwrap_or_else(|| pruv_g6_req("vec_get", "0 <= i && i < len(v)"))"#)
+                        }
+                    }
                     Expr::StrLit(l) if l.empty => "&[]".to_string(),
                     Expr::StrLit(l) => lit_str(&l.value),
                     // a `str` parameter or a view local is already `&str` (an `inout` `str` is rejected earlier)
@@ -7216,6 +7284,8 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 let p = &f.params[caps + i];
                 if p.by_ref || self.rt_width(&p.ty, true, self.storage.layout_of(p)).starts_with('&') {
                     binding.to_string()
+                } else if self.view_list_arg(x).is_some() {
+                    format!("**{binding}")
                 } else {
                     format!("*{binding}")
                 }

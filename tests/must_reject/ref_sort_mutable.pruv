@@ -1,0 +1,10 @@
+struct Row { n: i64, id: String }
+fn key(x: Row) -> i64 { return x.n; }
+fn bad(inout source: Vec<Row>) -> i64 ! alloc requires len(source) > 0 {
+  let mut rows: Vec<ref Row> = vec_new::<ref Row>();
+  vec_push::<ref Row>(inout rows, vec_get::<Row>(source, 0));
+  vec_sort_by_key::<ref Row>(inout rows, key);
+  vec_clear::<Row>(inout source);
+  let row: ref Row = vec_get::<ref Row>(rows, 0);
+  return row.n;
+}

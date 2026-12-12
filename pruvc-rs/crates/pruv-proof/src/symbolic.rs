@@ -3000,7 +3000,7 @@ impl<'a> FnVerifier<'a> {
         let rng = self.z.and(&[i.ge_i(0), i.le(&j), j.lt(n)]);
         let body = a.select(&i).le(&a.select(&j));
         let f = rng.implies(&body);
-        if has_ite(a) {
+        if invalid_trigger_term(a) {
             return self.z.forall(&[i.clone(), j.clone()], &f, &[]);
         }
         self.z.forall_multi(&[i.clone(), j.clone()], &f, &[a.select(&i), a.select(&j)])
@@ -4948,7 +4948,7 @@ impl<'a> FnVerifier<'a> {
                 let fwd = self.z.and(&[inr(&pk), na.select(&k).eq(&av.a.select(&pk)), q.apply1(&pk).eq(&k)]);
                 let bwd = self.z.and(&[inr(&qk), av.a.select(&k).eq(&na.select(&qk)), p.apply1(&qk).eq(&k)]);
                 let f1 = self.z.forall_multi(std::slice::from_ref(&k), &inr(&k).implies(&fwd), &[na.select(&k)]);
-                let f2 = if has_ite(&av.a) {
+                let f2 = if invalid_trigger_term(&av.a) {
                     self.z.forall(std::slice::from_ref(&k), &inr(&k).implies(&bwd), &[])
                 } else {
                     self.z.forall_multi(std::slice::from_ref(&k), &inr(&k).implies(&bwd), &[av.a.select(&k)])
@@ -6782,6 +6782,11 @@ impl<'a> FnVerifier<'a> {
                 }
                 let pushed = v.like(v.a.store(&v.n, &xv), v.n.add_i(1), n);
                 if let Expr::InoutArg(place) = &x.args[0] {
+                    // Record views store whole logical elements. The byte-length measure applies only to text.
+                    if !Model::is_buf(&v.elem_ty()) {
+                        self.store_collection_place(&place.expr, st, Val::Arr(pushed), g)?;
+                        return Ok(Val::Unit);
+                    }
                     // R-6g9-10: `vec_push::<ref str>(inout parts, v)` on a view list writes the list in place
                     // (view lists carry no element sums: their elements are borrowed strings)
                     // 4.4k-VS: S(a', n + 1) == S(a, n) + len(x) for a' = a[n := x]
@@ -6852,7 +6857,7 @@ impl<'a> FnVerifier<'a> {
                 ]);
                 self.assume(st, g, z.forall_multi(indices, &in_bounds(&i).implies(&forward),
                     std::slice::from_ref(&after_i)));
-                self.assume(st, g, if has_ite(&v.a) {
+                self.assume(st, g, if invalid_trigger_term(&v.a) {
                     z.forall(indices, &in_bounds(&i).implies(&backward), &[])
                 } else {
                     z.forall_multi(indices, &in_bounds(&i).implies(&backward), &[before_i])
@@ -6862,7 +6867,9 @@ impl<'a> FnVerifier<'a> {
                 if n == "vec_sort_by_key" && matches!(&x.args[1], Expr::Var(_)) {
                     let Expr::Var(key) = &x.args[1] else { return Err("missing sort key name".into()); };
                     let f = self.funcs[&key.name];
-                    let elem = Ty::from_name(&f.params[0].ty);
+                    let elem = if matches!(f.params[0].ty.as_str(), "str" | "array_u8") {
+                        v.elem_ty()
+                    } else { Ty::from_name(&f.params[0].ty) };
                     let value = self.field_val(&elem, after_i, &v.name)?;
                     let ki = self.sort_key_app(&key.name, &value)?;
                     let other = self.field_val(&elem, after.select(&j), &v.name)?;
@@ -6892,6 +6899,12 @@ impl<'a> FnVerifier<'a> {
                         std::slice::from_ref(&ki)));
                 }
                 let out = v.like(after.clone(), v.n.clone(), &v.name);
+                if Model::is_buf(&v.elem_ty()) {
+                    // A permutation preserves total byte length, but not the length of a prefix.
+                    let total = self.view_sum(v, &v.n)?;
+                    let sorted = self.view_sum(&out, &out.n)?;
+                    self.assume(st, g, sorted.eq(&total));
+                }
                 self.store_collection_place(&place.expr, st, Val::Arr(out), g)?;
                 self.post_refine(e, &[0], st, g)?;
                 Ok(Val::Unit)
@@ -9643,6 +9656,7 @@ fn bind_params(general: &Ast, plain: &Ast, ps: &[Ast], k0: &Ast, out: &mut [Opti
 
 /// P19: an `ite` array term (a Vec element place from vec_at_mut) is not a valid z3 pattern; such a quantifier gets
 /// no explicit trigger and z3 picks its own.
-fn has_ite(a: &Ast) -> bool {
-    a.decl_name().as_deref() == Some("if") || a.children().iter().any(has_ite)
+fn invalid_trigger_term(a: &Ast) -> bool {
+    // A subview is an array lambda. Z3 forbids binders and conditionals in explicit patterns.
+    a.is_quantifier() || a.decl_name().as_deref() == Some("if") || a.children().iter().any(invalid_trigger_term)
 }

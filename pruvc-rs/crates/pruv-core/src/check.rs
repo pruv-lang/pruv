@@ -5988,7 +5988,8 @@ impl Checker {
                     Expr::Call(call) => self.field_move_arg(call, scope, next)?, // LG9 (G-LG8-1)
                     v => self.field_move_out(v, &sty, None, scope, next)?,
                 };
-                let list = crate::borrowed::is_view_list(s);
+                let record = crate::borrowed::is_record_view_list(s);
+                let list = crate::borrowed::is_view_list(s) || record;
                 let bytes = crate::borrowed::is_byte_view_list(s);
                 let checked = if crate::borrowed::key_table(s) {
                     self.expect(&mut s.value, &sty, scope, false, None).map(|_| ())
@@ -5996,11 +5997,11 @@ impl Checker {
                     // R-6g9-10: a view list starts empty.
                     match &mut s.value {
                         Expr::Call(x) if x.name == "vec_new" && x.args.is_empty() && !self.funcs.contains_key("vec_new")
-                            && crate::borrowed::is_view_list_targ(&x.targs) =>
+                            && (record || crate::borrowed::is_view_list_targ(&x.targs)) =>
                         {
-                            let written = x.targs.replace(vec![GType::from_key("string")]);
+                            let written = x.targs.replace(sty.args.clone());
                             let r = self.expect(&mut s.value, &sty, scope, false, None).map(|_| ());
-                            if bytes {
+                            if bytes || record {
                                 // L3-VB: the code generators read the element kind back from `vec_new::<ref [u8]>`
                                 if let Expr::Call(x) = &mut s.value { x.targs = written; }
                             }
@@ -6043,7 +6044,7 @@ impl Checker {
                 if !s.borrowed {
                     self.own(&s.value, scope)?;
                 }
-                let kind = if crate::borrowed::key_table(s) { "local" } else if bytes { "view_list_u8" } else if list { "view_list" } else if s.borrowed { "ref_local" } else { "local" };
+                let kind = if crate::borrowed::key_table(s) { "local" } else if record { "record_list" } else if bytes { "view_list_u8" } else if list { "view_list" } else if s.borrowed { "ref_local" } else { "local" };
                 scope.insert(s.name.clone(), Entry { ty: sty, mutable: s.mutable, kind });
             }
             Stmt::Assign(s) => {
@@ -11455,18 +11456,26 @@ impl Checker {
     fn view_list_call(&mut self, e: &mut Call, scope: &Scope, c: bool) -> Res<GType> {
         let (line, col, n) = (e.line, e.col, if e.name == "pruv_vec_join" { "vec_join".to_string() } else { e.name.clone() });
         let bad = |line, col, msg: &str| terr(line, col, "borrow_signature", msg.to_string(), "");
-        if !matches!(n.as_str(), "vec_push" | "vec_get" | "vec_clear" | "vec_reserve" | "vec_pop" | "vec_views_len" | "vec_join") {
+        let sort = crate::foreign::is_vec_sort(&n);
+        let record = e.targs.as_deref().and_then(|args| match args {
+            [t] if t.name == "@ref" && t.view_base().is_none() && t.args.len() == 1 => Some(t.args[0].clone()),
+            _ => None,
+        });
+        if record.is_some() && !sort && !matches!(n.as_str(), "vec_push" | "vec_get" | "vec_reserve") {
+            return Err(bad(line, col, "unsupported record view list operation"));
+        }
+        if !sort && !matches!(n.as_str(), "vec_push" | "vec_get" | "vec_clear" | "vec_reserve" | "vec_pop" | "vec_views_len" | "vec_join") {
             return Err(bad(line, col, "a Vec<ref str> supports vec_new, vec_push, vec_get, vec_pop, vec_clear, vec_reserve, vec_join, vec_views_len and len"));
         }
         // L3-VB: the element is a `str` or a `[u8]` view; the type argument names the list's own element
         let bytes = crate::borrowed::view_list_targ(&e.targs) == Some("array_u8");
-        let (elem, kind) = if bytes { (GType::from_key("array_u8"), "view_list_u8") } else { (strt(), "view_list") };
-        let want = if matches!(n.as_str(), "vec_reserve" | "vec_push" | "vec_get" | "vec_views_len" | "vec_join") { 2 } else { 1 };
+        let (elem, kind) = if let Some(t) = &record { (t.clone(), "record_list") } else if bytes { (GType::from_key("array_u8"), "view_list_u8") } else { (strt(), "view_list") };
+        let want = if sort || matches!(n.as_str(), "vec_reserve" | "vec_push" | "vec_get" | "vec_views_len" | "vec_join") { 2 } else { 1 };
         if e.args.len() != want {
             return Err(terr(line, col, "arity", format!("{} takes {} argument(s), got {}", n, want, e.args.len()), ""));
         }
-        let list = GType::from_key("vec<string>");
-        e.targs = Some(vec![GType::from_key("string")]);
+        let list = GType::new("vec", vec![record.clone().unwrap_or_else(|| GType::from_key("string"))]);
+        e.targs = Some(list.args.clone());
         if n == "vec_views_len" && !c {
             // 4.4k-VS (R-6g9-13): a proof measure, never run
             return Err(terr(line, col, "contract_only", "vec_views_len is only allowed in contracts",
@@ -11478,17 +11487,17 @@ impl Checker {
             }
         }
         let target = match (&mut e.args[0], n.as_str()) {
-            (Expr::InoutArg(a), "vec_push" | "vec_clear" | "vec_reserve" | "vec_pop") => &mut *a.expr,
+            (Expr::InoutArg(a), "vec_sort_by" | "vec_sort_by_key" | "vec_push" | "vec_clear" | "vec_reserve" | "vec_pop") => &mut *a.expr,
             (v @ Expr::Var(_), "vec_get" | "vec_views_len" | "vec_join") => v,
             (v, _) => return Err(bad(v.line(), v.col(), "a view list operation needs the list local itself")),
         };
         let Expr::Var(var) = &*target else {
             return Err(bad(target.line(), target.col(), "a view list operation needs the list local itself"));
         };
-        let Some(entry) = scope.get(&var.name).filter(|entry| entry.kind == kind) else {
+        let Some(entry) = scope.get(&var.name).filter(|entry| entry.kind == kind && entry.ty == list) else {
             return Err(bad(var.line, var.col, "vec_*::<ref T> needs a local declared Vec<ref T> of the same T"));
         };
-        if matches!(n.as_str(), "vec_push" | "vec_pop" | "vec_clear" | "vec_reserve") && !entry.mutable {
+        if (sort || matches!(n.as_str(), "vec_push" | "vec_pop" | "vec_clear" | "vec_reserve")) && !entry.mutable {
             return Err(terr(var.line, var.col, "immutable", format!("cannot pass immutable {} as inout", var.name), ""));
         }
         set_ty(target, &list);
@@ -11522,6 +11531,20 @@ impl Checker {
         let cf = catalog_fn(&n).ok_or_else(|| bad(line, col, "unknown view list operation"))?;
         if let Some(m) = self.instantiate(line, col, &format!("function {}", n), &fn_owner(&n), &cf.tparams, &e.targs.clone())? {
             e.inst = Some(inst_of(fn_owner(&n), e.targs.as_deref().unwrap_or(&[]), &m));
+        }
+        if sort {
+            if self.statement_call != Some(e as *const Call as usize) || !matches!(e.args[1], Expr::Var(_)) {
+                return Err(bad(line, col, "sort a view list in a statement with a named read callback"));
+            }
+            self.check_sort_callback(&mut e.args[1], &elem, n == "vec_sort_by_key", scope)?;
+            e.ty = Some(unitt().to_key());
+            return Ok(unitt());
+        }
+        if record.is_some() && n == "vec_push" {
+            if !matches!(&e.args[1], Expr::Call(get) if get.name == "vec_get" && !self.funcs.contains_key("vec_get")
+                && get.args.first().and_then(place_root).and_then(|r| scope.get(r)).is_some_and(|b| b.kind == "param")) {
+                return Err(bad(line, col, "a record view must borrow a vector element of a read parameter"));
+            }
         }
         if n == "vec_clear" || n == "vec_reserve" {
             if n == "vec_reserve" {
@@ -11654,7 +11677,12 @@ impl Checker {
             }
             return Ok(if n == "pruv_iter_position" { mk_option(GType::from_key("usize")) } else { boolt() });
         }
-        if crate::borrowed::is_view_list_targ(&targs) && !self.funcs.contains_key(&n) {
+        if !self.funcs.contains_key(&n) && (crate::borrowed::is_view_list_targ(&targs)
+            || n.starts_with("vec_") && matches!(targs.as_deref(), Some([arg]) if arg.name == "@ref")
+                && e.args.first().is_some_and(|a| {
+                    let first = if let Expr::InoutArg(p) = a { &*p.expr } else { a };
+                    matches!(first, Expr::Var(v) if scope.get(&v.name).is_some_and(|b| b.kind == "record_list"))
+                })) {
             return self.view_list_call(e, scope, c);
         }
         if matches!(n.as_str(), "swap" | "replace") && !self.funcs.contains_key(&n)
@@ -11680,11 +11708,14 @@ impl Checker {
             self.used_effects.insert("alloc".into());
             return Ok(GType::from_key("string"));
         }
-        if n.starts_with("vec_") && !self.funcs.contains_key(&n) {
-            // R-6g9-10: a view list takes only the `ref str` operations
+        if n.starts_with("vec_") {
+            // R-6g9-10: a local view list cannot use an owned operation or a user function.
             let list = e.args.first().map(|a| match a { Expr::InoutArg(x) => &*x.expr, a => a });
             if let Some(Expr::Var(v)) = list {
-                if let Some(entry) = scope.get(&v.name).filter(|entry| matches!(entry.kind, "view_list" | "view_list_u8")) {
+                if let Some(entry) = scope.get(&v.name).filter(|entry| matches!(entry.kind, "view_list" | "view_list_u8" | "record_list")) {
+                    if entry.kind == "record_list" || self.funcs.contains_key(&n) {
+                        return Err(terr(v.line, v.col, "borrow_signature", "use the matching borrowed vector operation", ""));
+                    }
                     let t = if entry.kind == "view_list_u8" { "ref [u8]" } else { "ref str" };
                     return Err(terr(v.line, v.col, "borrow_signature",
                         format!("{} is a Vec<{}>: use {}::<{}>", v.name, t, n, t), ""));

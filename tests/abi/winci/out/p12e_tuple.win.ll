@@ -225,6 +225,7 @@ endif.2:
 define internal i64 @direct__pruv_entry(%pruv_t_Pruv__tup_3_i64_4_bool %p.p) alwaysinline {
 entry:
   %req.budget = alloca i64
+  %sp0 = alloca %pruv_t_Pruv__tup_3_i64_4_bool
   br label %start
 start:
   %t1 = extractvalue %pruv_t_Pruv__tup_3_i64_4_bool %p.p, 0
@@ -233,15 +234,17 @@ start:
   %t4 = extractvalue %pruv_t_Pruv__tup_3_i64_4_bool %p.p, 1
   %t5 = insertvalue %pruv_c_Pruv__tup_3_i64_4_bool %t3, i1 %t4, 1
   store i64 1073741824, ptr %req.budget
-  %t6 = extractvalue %pruv_c_Pruv__tup_3_i64_4_bool %t5, 0
-  %t7 = icmp sge i128 %t6, 0
-  br i1 %t7, label %ok.1, label %fail.2
+  store %pruv_t_Pruv__tup_3_i64_4_bool %p.p, ptr %sp0
+  %t6 = getelementptr inbounds %pruv_t_Pruv__tup_3_i64_4_bool, ptr %sp0, i32 0, i32 0
+  %t7 = load i64, ptr %t6
+  %t8 = icmp sge i64 %t7, 0
+  br i1 %t8, label %ok.1, label %fail.2
 fail.2:
   call void @pruv_panic_requires(ptr @.str.4, ptr @.str.5)
   unreachable
 ok.1:
-  %t8 = call i64 @direct__pruv_body(%pruv_t_Pruv__tup_3_i64_4_bool %p.p)
-  ret i64 %t8
+  %t9 = call i64 @direct__pruv_body(%pruv_t_Pruv__tup_3_i64_4_bool %p.p)
+  ret i64 %t9
 }
 
 define i64 @pruv_abi_direct(ptr %a.p) {

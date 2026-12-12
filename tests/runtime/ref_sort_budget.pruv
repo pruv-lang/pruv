@@ -1,0 +1,16 @@
+pub struct Row { id: i64 }
+fn key(r: Row) -> i64 { return r.id; }
+pub fn first(source: Vec<Row>) -> i64 ! alloc requires len(source) == 2 {
+  let mut v: Vec<ref Row> = vec_new::<ref Row>();
+  vec_push::<ref Row>(inout v, vec_get::<Row>(source, 0));
+  vec_push::<ref Row>(inout v, vec_get::<Row>(source, 1));
+  vec_sort_by_key::<ref Row>(inout v, key);
+  let row: ref Row = vec_get::<ref Row>(v, 0);
+  return row.id;
+}
+pub fn words() -> i64 ! alloc {
+  let mut parts: Vec<ref str> = vec_new::<ref str>();
+  vec_push::<ref str>(inout parts, "x");
+  vec_push::<ref str>(inout parts, "yz");
+  return len(vec_get::<ref str>(parts, 1));
+}

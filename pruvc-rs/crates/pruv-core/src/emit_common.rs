@@ -823,6 +823,31 @@ pub fn rstr(text: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn exact_bool_map_needs_a_full_reserve_and_one_append() {
+        let src = "pub struct Flags { a: bool, b: bool }
+            pub fn project(items: Vec<Flags>) -> Vec<bool> ! alloc {
+                let n: usize = len(items);
+                let mut out: Vec<bool> = vec_new::<bool>();
+                vec_reserve::<bool>(inout out, len(items));
+                let mut i: usize = 0;
+                while i < n invariant i <= n decreases n - i {
+                    let row: Flags = vec_get::<Flags>(items, i);
+                    out = vec_push::<bool>(move out, row.a && row.b);
+                    i = i + 1;
+                }
+                return move out;
+            }";
+        let selected = |src: &str| {
+            let mut prog = crate::parser::parse_source(src).unwrap();
+            let table = crate::check::check(&mut prog).unwrap();
+            exact_bool_map(&prog.functions[0], &table, |_| false).is_some()
+        };
+        assert!(selected(src));
+        assert!(!selected(&src.replace("inout out, len(items)", "inout out, 0")));
+        assert!(!selected(&src.replace("out = vec_push", "if row.a { return move out; } out = vec_push")));
+    }
+
     fn var(n: &str) -> Expr {
         Expr::Var(Var { line: 1, col: 1, name: n.into(), ty: None })
     }
@@ -1055,6 +1080,45 @@ pub struct FusePlan {
     pub n_arr: String,
     pub elem: Expr,
     pub idx: String,
+}
+
+/// A checked reserve of exactly the input length followed by one total boolean
+/// projection per element. No other writes, calls, early exits or owned elements.
+pub(crate) fn exact_bool_map<'a>(f: &'a Function, tt: &TypeTable, user: impl Fn(&str) -> bool)
+    -> Option<(&'a Let, &'a Expr)> {
+    if f.ret != "vec<bool>" || f.cost.is_some() || f.ret_refine.is_some() { return None; }
+    let [p] = f.params.as_slice() else { return None };
+    let [Stmt::Let(n), Stmt::Let(out), Stmt::ExprStmt(rs), Stmt::Let(i), Stmt::While(w), Stmt::Return(ret)]
+        = f.body.as_slice() else { return None };
+    let [Stmt::Let(row), Stmt::Assign(push), Stmt::Assign(step)] = w.body.as_slice() else { return None };
+    let TypeDecl::Struct(sd) = tt.decl(&row.ty)? else { return None };
+    if p.take || p.mode_pos.is_some() || p.ty != format!("vec<{}>", row.ty) || row.borrowed
+        || !sd.fields.iter().all(|fd| fd.ty == "bool") || [n, out, i, row].iter().any(|l| l.ghost || l.refine.is_some())
+        || ["vec_new", "vec_reserve", "vec_get", "vec_push", "len"].into_iter().any(user) { return None; }
+    let var = |e: &Expr, name: &str| matches!(e, Expr::Var(v) if v.name == name);
+    let length = |e: &Expr| matches!(e, Expr::Call(c) if c.name == "len" && matches!(&c.args[..], [a] if var(a, &p.name)));
+    let moved = |e: &Expr| matches!(e, Expr::Move(m) if m.name == out.name && m.fields.is_empty());
+    if !length(&n.value) || n.ty != "usize" || out.ty != f.ret || i.ty != "usize"
+        || !matches!(&out.value, Expr::Call(c) if c.name == "vec_new" && c.args.is_empty())
+        || !matches!(&rs.expr, Expr::Call(c) if c.name == "vec_reserve"
+            && matches!(&c.args[..], [Expr::InoutArg(a), b] if var(&a.expr, &out.name) && length(b)))
+        || !matches!(&i.value, Expr::IntLit(z) if z.value == "0")
+        || !matches!(&w.cond, Expr::Binary(b) if b.op == "<" && var(&b.left, &i.name) && var(&b.right, &n.name))
+        || !matches!(&row.value, Expr::Call(c) if c.name == "vec_get"
+            && matches!(&c.args[..], [a, b] if var(a, &p.name) && var(b, &i.name)))
+        || step.name != i.name || push.name != out.name || !ret.value.as_ref().is_some_and(moved)
+        || !matches!(&step.value, Expr::Binary(b) if b.op == "+" && var(&b.left, &i.name)
+            && matches!(&*b.right, Expr::IntLit(one) if one.value == "1")) { return None; }
+    let Expr::Call(c) = &push.value else { return None };
+    let [a, value] = &c.args[..] else { return None };
+    fn projection(e: &Expr, row: &str) -> bool {
+        match e {
+            Expr::FieldAccess(f) => matches!(&*f.base, Expr::Var(v) if v.name == row),
+            Expr::Binary(b) if matches!(b.op.as_str(), "||" | "&&") => projection(&b.left, row) && projection(&b.right, row),
+            _ => false,
+        }
+    }
+    (c.name == "vec_push" && moved(a) && projection(value, &row.name)).then_some((row, value))
 }
 
 /// P3-F1 (codegen.py fuse_map, pruv-internal/notes/docs/P3_FUSE_DESIGN.md decision 1): the plan of a fused requires check for an element-wise

@@ -74,3 +74,11 @@ pub fn small(x: i8, y: u32, n: i64) -> i64
   let mut v: i64 = n;
   return read_negative(inout v);
 }
+
+pub struct SignedFields { tiny: i8, big: i64 }
+pub fn endpoints(row: SignedFields) -> bool
+  requires -128 <= row.tiny && row.tiny <= 127
+  requires row.big >= -9223372036854775808 && 9223372036854775807 >= row.big
+{
+  return row.tiny < 0;
+}

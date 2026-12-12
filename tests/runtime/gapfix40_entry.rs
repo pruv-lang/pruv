@@ -17,6 +17,8 @@ fn main() {
     assert_eq!(sol::difference(0, 1), 1);
     assert_eq!(sol::wide(i64::MAX, 1), i64::MAX);
     assert_eq!(sol::small(i8::MIN, u32::MAX, i64::MIN), i64::MIN);
+    assert!(sol::endpoints(sol::SignedFields { tiny: i8::MIN, big: i64::MIN }));
+    assert!(!sol::endpoints(sol::SignedFields { tiny: i8::MAX, big: i64::MAX }));
     println!("accepted");
     sol::offset(0, max);
 }

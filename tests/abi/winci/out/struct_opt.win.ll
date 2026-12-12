@@ -167,6 +167,8 @@ start:
 define internal %pruv_t_Cell @bump__pruv_entry(%pruv_t_Cell %p.c, i64 noundef %p.d) alwaysinline {
 entry:
   %req.budget = alloca i64
+  %sp0 = alloca %pruv_t_Cell
+  %sp1 = alloca %pruv_t_Cell
   br label %start
 start:
   %t1 = extractvalue %pruv_t_Cell %p.c, 0
@@ -192,22 +194,26 @@ fail.4:
   call void @pruv_panic_requires(ptr @.str.4, ptr @.str.5)
   unreachable
 ok.3:
-  %t14 = extractvalue %pruv_c_Cell %t10, 1
-  %t15 = icmp sge i128 %t14, 0
-  br i1 %t15, label %rhs.5, label %endsc.6
+  store %pruv_t_Cell %p.c, ptr %sp0
+  %t14 = getelementptr inbounds %pruv_t_Cell, ptr %sp0, i32 0, i32 1
+  %t15 = load i64, ptr %t14
+  %t16 = icmp sge i64 %t15, 0
+  br i1 %t16, label %rhs.5, label %endsc.6
 rhs.5:
-  %t16 = extractvalue %pruv_c_Cell %t10, 1
-  %t17 = icmp sle i128 %t16, 1000
+  store %pruv_t_Cell %p.c, ptr %sp1
+  %t17 = getelementptr inbounds %pruv_t_Cell, ptr %sp1, i32 0, i32 1
+  %t18 = load i64, ptr %t17
+  %t19 = icmp sle i64 %t18, 1000
   br label %endsc.6
 endsc.6:
-  %t18 = phi i1 [ false, %ok.3 ], [ %t17, %rhs.5 ]
-  br i1 %t18, label %ok.7, label %fail.8
+  %t20 = phi i1 [ false, %ok.3 ], [ %t19, %rhs.5 ]
+  br i1 %t20, label %ok.7, label %fail.8
 fail.8:
   call void @pruv_panic_requires(ptr @.str.4, ptr @.str.6)
   unreachable
 ok.7:
-  %t19 = call %pruv_t_Cell @bump__pruv_body(%pruv_t_Cell %p.c, i64 %p.d)
-  ret %pruv_t_Cell %t19
+  %t21 = call %pruv_t_Cell @bump__pruv_body(%pruv_t_Cell %p.c, i64 %p.d)
+  ret %pruv_t_Cell %t21
 }
 
 define void @pruv_abi_bump(ptr %a.c, i64 %a.d, ptr %out) {

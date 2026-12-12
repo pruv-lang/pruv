@@ -2200,6 +2200,12 @@ must_reject|tests/must_reject/r6z2_vec_sort_requires.pruv	1 case: obl=0 1	defaul
 must_reject|tests/must_reject/r6z2_vec_sort_strict.pruv	1 case: obl=3 1	default=6bebd9332def
 must_reject|tests/must_reject/r6z2_vec_sort_string_key.pruv	1 case: obl=0 1	default=64312fe07186
 must_reject|tests/must_reject/r6z2_vec_sort_unstable.pruv	1 case: obl=11 1	default=a954ab16428b
+must_reject|tests/must_reject/ref_sort_binder.pruv	1 case: obl=0 1	default=46f9c8259731
+must_reject|tests/must_reject/ref_sort_callback.pruv	1 case: obl=0 1	default=25d278cc59de
+must_reject|tests/must_reject/ref_sort_element.pruv	1 case: obl=0 1	default=add351c28513
+must_reject|tests/must_reject/ref_sort_escape.pruv	1 case: obl=0 1	default=1f2c188da6ae
+must_reject|tests/must_reject/ref_sort_mutable.pruv	1 case: obl=0 1	default=48f17a5cb961
+must_reject|tests/must_reject/ref_sort_root.pruv	1 case: obl=0 1	default=7950a0106b78
 must_reject|tests/must_reject/refine_alloc_len.pruv	1 case: obl=4 1	default=14a4c91b9d32
 must_reject|tests/must_reject/refine_base_bool.pruv	1 case: obl=0 1	default=ee830c6079aa
 must_reject|tests/must_reject/refine_bounds_i64.pruv	1 case: obl=0 1	default=d4b00a9eb36d
@@ -3422,7 +3428,9 @@ runtime|tests/runtime/r6z1_from_bits.pruv	1 case: obl=6 1	default=7b4b828bae2a
 runtime|tests/runtime/r6z2_vec_sort_cyclic_run.pruv	1 case: obl=96 1	default=5c5905d39c7d
 runtime|tests/runtime/r6z2_vec_sort_enum_run.pruv	1 case: obl=48 1	default=4e462193b30d
 runtime|tests/runtime/r6z2_vec_sort_merge_run.pruv	1 case: obl=253 1	default=46e2335192ee
-runtime|tests/runtime/r6z2_vec_sort_run.pruv	1 case: obl=16 1	default=c72e3abb3e39
+runtime|tests/runtime/r6z2_vec_sort_run.pruv	1 case: obl=16 1	default=80605a6d9b04
+runtime|tests/runtime/ref_sort.pruv	1 case: obl=52 1	default=df2601a8670d
+runtime|tests/runtime/ref_sort_budget.pruv	1 case: obl=8 1	default=8c8bfff7e162
 runtime|tests/runtime/refine_array_edges.pruv	1 case: obl=1 1	default=2c2379f8d76c
 runtime|tests/runtime/refine_edges.pruv	1 case: obl=1 1	default=d2fdd45c333a
 runtime|tests/runtime/refine_elem_high.pruv	1 case: obl=1 1	default=2c2379f8d76c

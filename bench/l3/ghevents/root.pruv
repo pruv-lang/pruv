@@ -1,7 +1,7 @@
 // LMAP-QL: pure parts of Lair src/backend/github-events.ts (Lair commit 5f14b25b), ported from hand/ghevents.rs.
 // README.md has the structure table. Enums, Option fields and Vec fields are real record fields (R-6p-21), the same
 // shapes as the hand Rust (sort_by is vec_sort_by, R-6z2-5; match_events -> MatchOutput, merge_seen -> MergedSeen, one entry each since GAPFIX-4). What still differs has a row
-// in work/lgapplan/GAPS.md: an inout Vec parameter cannot grow (the accumulator is an inout `Acc` record), Vec of refs -> index Vecs and copies.
+// in work/lgapplan/GAPS.md: an inout Vec parameter cannot grow (the accumulator is an inout `Acc` record), some event results still require copies.
 // Text is UTF-8; `===` is byte equality; lower() folds ASCII only (KD-1).
 
 pub const EVENT_OLD_MS: i64 = 604800000;
@@ -373,53 +373,7 @@ fn sort_events_desc(inout list: Vec<Event>) -> ()
   vec_sort_by::<Event>(inout list, by_time_desc);
 }
 
-// the PR rows by number (the later row of a repeated number wins): ids 0..n_opened are `opened`, then `updated`
-fn pr_number_at(opened: Vec<PolledPr>, updated: Vec<PolledPr>, id: i64) -> i64
-  requires 0 <= id && id < len(opened) + len(updated)
-{
-  if id < len(opened) { return vec_get::<PolledPr>(opened, id).number; }
-  return vec_get::<PolledPr>(updated, id - len(opened)).number;
-}
-
-fn pr_order(opened: Vec<PolledPr>, updated: Vec<PolledPr>) -> Vec<i64> ! alloc
-  requires len(opened) < VEC_ROOM && len(updated) < VEC_ROOM
-  ensures len(result) == len(opened) + len(updated)
-  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(opened) + len(updated)
-{
-  let n: i64 = len(opened) + len(updated);
-  let mut order: Vec<i64> = vec_new::<i64>();
-  let mut i: i64 = 0;
-  while i < n
-    invariant 0 <= i && i <= n && len(order) == i
-    invariant forall q in 0..len(order): 0 <= order[q] && order[q] < n
-    decreases n - i
-  {
-    order = vec_push::<i64>(move order, i);
-    i = i + 1;
-  }
-  i = 1;
-  while i < n
-    invariant 1 <= i && i <= n + 1 && len(order) == n
-    invariant forall q in 0..len(order): 0 <= order[q] && order[q] < n
-    decreases n - i
-  {
-    let mut j: i64 = i;
-    while j > 0
-      invariant 0 <= j && j <= i && len(order) == n
-      invariant forall q in 0..len(order): 0 <= order[q] && order[q] < n
-      decreases j
-    {
-      let x: i64 = vec_get::<i64>(order, j - 1);
-      let y: i64 = vec_get::<i64>(order, j);
-      if pr_number_at(opened, updated, x) <= pr_number_at(opened, updated, y) { break; }
-      let _at: i64 = replace(inout order[j], x);
-      let _previous: i64 = replace(inout order[j - 1], y);
-      j = j - 1;
-    }
-    i = i + 1;
-  }
-  return move order;
-}
+fn pr_number(pr: PolledPr) -> i64 { return pr.number; }
 
 // pending + add, sorted (state.pending first)
 fn concat_events(a: Vec<Event>, b: Vec<Event>) -> Vec<Event> ! alloc
@@ -573,22 +527,6 @@ fn age_class(e: Event, now_ms: i64) -> i64
   return class;
 }
 
-fn keys_of(list: Vec<Event>) -> Vec<String> ! alloc
-  requires len(list) < VEC_ROOM
-  ensures len(result) == len(list)
-{
-  let mut out: Vec<String> = vec_new::<String>();
-  let mut i: i64 = 0;
-  while i < len(list)
-    invariant 0 <= i && i <= len(list) && len(out) == i
-    decreases len(list) - i
-  {
-    out = vec_push::<String>(move out, own(vec_get::<Event>(list, i).key));
-    i = i + 1;
-  }
-  return move out;
-}
-
 pub fn match_events(repeat: Repeat, repo: str, take state: State, poll: PollResult, now: i64, now_iso: str, since: Option<i64>,
   perms: Vec<Perm>) -> MatchOutput ! alloc
   requires len(repeat.branch) <= MAX_TEXT && len(repo) <= MAX_TEXT && len(now_iso) <= MAX_TEXT
@@ -596,8 +534,6 @@ pub fn match_events(repeat: Repeat, repo: str, take state: State, poll: PollResu
   requires len(state.pending) < LIST_LIMIT && len(poll.opened) < LIST_LIMIT && len(poll.updated) < LIST_LIMIT
   requires len(poll.labels) < LIST_LIMIT && len(poll.label_window_full_ms) < LIST_LIMIT && len(perms) < LIST_LIMIT
 {
-  // a record field cannot be a borrowed set key (GAPS row), so the pending keys are copied out first
-  let pending_keys: Vec<String> = keys_of(state.pending);
   let mut known: HashSet<ref str> = set_new::<ref str>();
   let mut k: i64 = 0;
   while k < len(state.seen_keys)
@@ -609,12 +545,11 @@ pub fn match_events(repeat: Repeat, repo: str, take state: State, poll: PollResu
     k = k + 1;
   }
   k = 0;
-  while k < len(pending_keys)
-    invariant 0 <= k && k <= len(pending_keys) && len(known) <= len(state.seen_keys) + k
-    decreases len(pending_keys) - k
+  while k < len(state.pending)
+    invariant 0 <= k && k <= len(state.pending) && len(known) <= len(state.seen_keys) + k
+    decreases len(state.pending) - k
   {
-    let key: ref str = vec_get::<String>(pending_keys, k);
-    let _added: bool = set_insert::<ref str>(inout known, key);
+    let _added: bool = set_insert::<ref str>(inout known, vec_get::<Event>(state.pending, k).key);
     k = k + 1;
   }
   let authors_l: Vec<String> = lowered_list(repeat.authors);
@@ -625,29 +560,41 @@ pub fn match_events(repeat: Repeat, repo: str, take state: State, poll: PollResu
 
   let mut acc: Acc = Acc { seen: vec_new::<String>(), old: vec_new::<Event>(), fresh: vec_new::<Event>() };
   if repeat.event == EventKind::PrOpened || repeat.event == EventKind::ChecksFailed {
-    let order: Vec<i64> = pr_order(poll.opened, poll.updated);
-    let no: i64 = len(poll.opened);
-    let mut at: i64 = 0;
-    while at < len(order)
-      invariant 0 <= at && at <= len(order) && len(order) == len(poll.opened) + len(poll.updated) && no == len(poll.opened)
-      invariant len(acc.seen) <= at && len(acc.old) <= at && len(acc.fresh) <= at
-      invariant forall q in 0..len(order): 0 <= order[q] && order[q] < len(poll.opened) + len(poll.updated)
-      decreases len(order) - at
+    // As in the hand implementation, ties keep opened before updated and the last row wins.
+    let mut prs: Vec<ref PolledPr> = vec_new::<ref PolledPr>();
+    vec_reserve::<ref PolledPr>(inout prs, len(poll.opened) + len(poll.updated));
+    let mut i: i64 = 0;
+    while i < len(poll.opened)
+      invariant 0 <= i && i <= len(poll.opened) && len(prs) == i
+      decreases len(poll.opened) - i
     {
-      let id: i64 = vec_get::<i64>(order, at);
-      let last: bool = at + 1 >= len(order) || pr_number_at(poll.opened, poll.updated, vec_get::<i64>(order, at + 1)) != pr_number_at(poll.opened, poll.updated, id);
-      if last && len(repo) <= MAX_TEXT {
-        if id < no {
-          if len(vec_get::<PolledPr>(poll.opened, id).head_oid) <= MAX_TEXT {
-            on_pr(vec_get::<PolledPr>(poll.opened, id), repeat.event, repeat.drafts, repeat.branch, authors_l, repo, known, armed_ms, state.primed, now_iso, now, inout acc);
-          }
-        } else {
-          if len(vec_get::<PolledPr>(poll.updated, id - no).head_oid) <= MAX_TEXT {
-            on_pr(vec_get::<PolledPr>(poll.updated, id - no), repeat.event, repeat.drafts, repeat.branch, authors_l, repo, known, armed_ms, state.primed, now_iso, now, inout acc);
-          }
-        }
-      }
+      vec_push::<ref PolledPr>(inout prs, vec_get::<PolledPr>(poll.opened, i));
+      i = i + 1;
+    }
+    i = 0;
+    while i < len(poll.updated)
+      invariant 0 <= i && i <= len(poll.updated) && len(prs) == len(poll.opened) + i
+      decreases len(poll.updated) - i
+    {
+      vec_push::<ref PolledPr>(inout prs, vec_get::<PolledPr>(poll.updated, i));
+      i = i + 1;
+    }
+    vec_sort_by_key::<ref PolledPr>(inout prs, pr_number);
+    let mut at: i64 = 0;
+    while at < len(prs)
+      invariant 0 <= at && at <= len(prs) && len(prs) == len(poll.opened) + len(poll.updated)
+      invariant len(acc.seen) <= at && len(acc.old) <= at && len(acc.fresh) <= at
+      decreases len(prs) - at
+    {
+      let pr: ref PolledPr = vec_get::<ref PolledPr>(prs, at);
       at = at + 1;
+      if at < len(prs) {
+        let next: ref PolledPr = vec_get::<ref PolledPr>(prs, at);
+        if next.number == pr.number { continue; }
+      }
+      if len(repo) <= MAX_TEXT && len(pr.head_oid) <= MAX_TEXT {
+        on_pr(pr, repeat.event, repeat.drafts, repeat.branch, authors_l, repo, known, armed_ms, state.primed, now_iso, now, inout acc);
+      }
     }
   } else {
     let mut at: i64 = 0;

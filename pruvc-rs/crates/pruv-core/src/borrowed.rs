@@ -105,6 +105,22 @@ fn view_list_type_base(ty: &str) -> Option<&'static str> {
     }
 }
 
+/// A local list of references to plain record elements. Keep the logical Vec<R>
+/// for proofs and distinguish its physical slots by the borrowed declaration.
+pub(crate) fn is_record_view_list(s: &Let) -> bool {
+    s.borrowed && s.ty.starts_with("vec<") && s.ty != "vec<string>"
+        && matches!(&s.value, Expr::Call(c) if c.name == "vec_new")
+}
+
+fn record_list_type(ty: &str, records: &HashSet<String>) -> Option<String> {
+    let t = GType::from_key(ty);
+    match t.args.as_slice() {
+        [arg] if matches!(t.name.as_str(), "Vec" | "vec") && t.owner.is_none() && arg.name == "@ref"
+            && arg.args.len() == 1 && records.contains(&arg.args[0].name) => struct_ref(&arg.to_key(), records),
+        _ => None,
+    }
+}
+
 /// R-6g9-18: the element struct of a document list type `Vec<B>` (B a borrowing struct, one level).
 pub(crate) fn doc_list_elem<'a>(ty: &str, structs: &'a HashSet<String>) -> Option<&'a String> {
     let parsed = GType::from_key(ty);
@@ -266,6 +282,15 @@ fn prepare_block(body: &mut [Stmt], permitted: bool, structs: &HashSet<String>, 
                     return Err(error(v.line(), v.col(), "borrow_signature", "a Vec<ref str> local starts as vec_new::<ref str>()"));
                 }
                 s.ty = "vec<string>".into();
+                s.borrowed = true;
+            }
+            Stmt::Let(s) if permitted && !s.is_place() && record_list_type(&s.ty, records).is_some() => {
+                let record = record_list_type(&s.ty, records).unwrap();
+                if !matches!(&s.value, Expr::Call(c) if c.name == "vec_new" && c.args.is_empty()
+                    && matches!(c.targs.as_deref(), Some([arg]) if struct_ref(&arg.to_key(), records).as_ref() == Some(&record))) {
+                    return Err(signature(s.line, s.col));
+                }
+                s.ty = format!("vec<{record}>");
                 s.borrowed = true;
             }
             // R-6g9-18: `let mut v: Vec<B> = vec_new::<B>()` is a document list.
@@ -1441,7 +1466,7 @@ impl Analysis<'_> {
         }
         match st {
             Stmt::Let(s) if s.is_place() => {}
-            Stmt::Let(s) if key_table(s) || is_view_list(s) || self.doc_lists.borrow().contains(&s.name) => {
+            Stmt::Let(s) if key_table(s) || is_view_list(s) || is_record_view_list(s) || self.doc_lists.borrow().contains(&s.name) => {
                 let names = self.visible.borrow().iter().cloned().collect();
                 self.list_scope.borrow_mut().insert(s.name.clone(), names);
                 if key_table(s) && matches!(&s.value, Expr::Call(c) if !key_call(c)) {
@@ -1762,7 +1787,7 @@ pub(crate) fn check(prog: &Program, place_functions: &PlaceFunctions) -> Res<()>
             _ => {}
         });
         arm_binders(&f.body, &mut declared);
-        for t in &tables {
+        for t in tables.iter().chain(&lists) {
             if let Some((_, line, col)) = declared.iter().filter(|(n, _, _)| n == t).nth(1) {
                 return Err(signature(*line, *col));
             }
@@ -1915,22 +1940,31 @@ fn doc_lists(f: &Function, analysis: &Analysis) -> Res<Vec<String>> {
 /// store) would let it escape. Each list name is bound once in the function.
 fn view_lists(f: &Function, user_join: bool) -> Res<Vec<String>> {
     let mut lists = Vec::new();
-    let mut names: Vec<(String, i64, i64)> = Vec::new();
+    let mut records = HashSet::new();
+    let mut reads = HashSet::new();
     crate::foreign_shim::walk_stmts(&f.body, &mut |node| {
         if let Node::Let(s) = node {
-            if is_view_list(s) { lists.push(s.name.clone()); }
-            names.push((s.name.clone(), s.line, s.col));
+            let record = is_record_view_list(s);
+            if record { records.insert(s.name.clone()); }
+            if is_view_list(s) || record { lists.push(s.name.clone()); }
+            if s.borrowed && matches!(&s.value, Expr::Call(c) if c.name == "vec_get") && struct_key(&s.ty) {
+                reads.insert(&s.value as *const Expr);
+            }
         }
     });
-    if lists.is_empty() { return Ok(lists); }
-    for list in &lists {
-        if let Some((_, line, col)) = names.iter().filter(|(n, _, _)| n == list).nth(1) {
-            return Err(signature(*line, *col));
-        }
-        if f.params.iter().any(|p| &p.name == list) {
-            return Err(signature(f.line, f.col));
-        }
+    if !records.is_empty() {
+        let mut invalid = None;
+        crate::foreign_shim::walk_stmts(&f.body, &mut |node| {
+            if let Node::Expr(e @ Expr::Call(c)) = node {
+                if c.name == "vec_get" && matches!(c.args.first(), Some(Expr::Var(v)) if records.contains(v.name.as_str()))
+                    && !reads.contains(&(e as *const Expr)) {
+                    invalid = Some(error(c.line, c.col, "borrow_escape", "bind a record view to a ref local"));
+                }
+            }
+        });
+        if let Some(err) = invalid { return Err(err); }
     }
+    if lists.is_empty() { return Ok(lists); }
     let set: HashSet<&str> = lists.iter().map(String::as_str).collect();
     // a program's own `vec_join` keeps the name (R-6g9-16), so passing the list to it is an escape
     fn uses(e: &Expr, set: &HashSet<&str>, uj: bool) -> Res<()> {

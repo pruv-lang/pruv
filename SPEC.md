@@ -1030,6 +1030,10 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   mean every line of the program is proved. Tests: [proved](tests/spec/p14_s1_push_char_proved.pruv),
   kept under [--no-verify](tests/spec/p14_s1_push_char_no_verify.pruv), [all](tests/spec/p14_s1_push_char_all.pruv),
   [--trust-callers](tests/spec/p14_s1_push_char_trust_callers.pruv), [a trusted fn](tests/spec/p14_s1_push_char_trusted.pruv), [raw_entries](tests/spec/p14_s1_push_char_raw.pruv).
+  PERF-16b: under the same PERF-14 S1 conditions, the LLVM native `string_push_char` and `string_prepend_char`
+  paths may omit the proved `len(s) + 4 <= 2^40` check for a typed `char`. The argument already represents a
+  Unicode scalar. Dynamic integer and byte arguments retain their checks. Buffer capacity, allocation and
+  representation checks, as well as catalog shim checks, are unchanged.
   Under the same conditions `vec_push::<T>(vec_new::<T>(), x)` is emitted as `::std::vec![x]` (one element at
   exact capacity, no length check, since an empty vector meets `len(v) < 2^40`); both uses stay listed.
   VEC-PUSH-1: under the same conditions `w = vec_push::<T>(move w, x)` on a local `w` is emitted as `w.push(x);`
@@ -4312,6 +4316,7 @@ borrowed value is live.
 - R-6g9-10 **Local lists of `str` views (4.4b-NV).** `let mut parts: Vec<ref str> = vec_new::<ref str>();` declares a
   list of borrowed `str` views local to its function (hand `let mut parts: Vec<&str> = Vec::new();`).
   - *Operations.* Only `vec_push::<ref str>(inout parts, v)`, `vec_get::<ref str>(parts, i)` (a `ref str` view),
+    `vec_sort_by::<ref str>(inout parts, cmp)`, `vec_sort_by_key::<ref str>(inout parts, key)` (R-6z2-5),
     `vec_clear::<ref str>(inout parts)`, `vec_reserve::<ref str>(inout parts, n)`, `vec_pop::<ref str>(inout parts)` (R-6g9-11), `len(parts)`, `vec_join::<ref str>(parts, sep)` (R-6g9-16) and, in contracts only, `vec_views_len::<ref str>(parts, k)` (R-6g9-13), with the
     usual bounds and length obligations of those calls; the `inout` operations need a `let mut` list (`type/immutable`). Any other use of the list (an argument, a result, a `move`, a copy,
     a field, an assignment to it) is `type/borrow_escape`; another `vec_*` call, an operation without the
@@ -4339,6 +4344,16 @@ borrowed value is live.
     [write while live](tests/spec/r6g9_10_write_while_live.pruv), [missing `ref` type argument](tests/spec/r6g9_10_owned_targ.pruv),
     [generic function](tests/spec/r6g9_10_generic.pruv), [other operation](tests/spec/r6g9_10_other_op.pruv),
     [LLVM trusted `Vec<String>` result](tests/spec/r6g9_10_llvm.pruv), [length after a push](tests/spec/r6g9_10_len_after_push.pruv).
+- R-6g9-10a **Local lists of record references.** In a non-generic function a local
+  `let mut rows: Vec<ref R> = vec_new::<ref R>();` borrows elements of `Vec<R>` or `VecDeque<R>` for a non-generic,
+  non-borrowing record R. The source in `vec_push::<ref R>(inout rows, vec_get::<R>(source, i))`
+  is a read parameter or a field path rooted in one. The list never escapes. Its roots are the
+  union of the sources, as in R-6g9-10. Read an element with
+  `let row: ref R = vec_get::<ref R>(rows, i);`. Other operations are `len`, `vec_reserve` and
+  the two stable sorts of R-6z2-5. Proofs use whole logical records. Rust stores shared references
+  and LLVM stores non-owning pointers into stable buffers. Dropping the list frees only its slots.
+  [Runtime examples](tests/runtime/ref_sort.pruv), [escape](tests/must_reject/ref_sort_element.pruv),
+  [mutable source](tests/must_reject/ref_sort_mutable.pruv).
 - R-6g9-11 **Lists of `[u8]` views and `vec_pop` (L-gaps 4).** `let mut parts: Vec<ref [u8]> = vec_new::<ref [u8]>();`
   is the R-6g9-10 list with `[u8]` views (hand `Vec<&[u8]>`): the same operations, values (any `[u8]` view argument,
   an owned `[u8]` local is borrowed, `[]` is the static empty view), provenance, liveness and code rules. Every
@@ -4445,7 +4460,8 @@ borrowed value is live.
   count as a use of the list. *Proof.* `S(parts, 0) == 0`; for `0 <= k <= len(parts)`,
   `0 <= S(parts, k) <= S(parts, len(parts))`; for `0 <= k < len(parts)`, `S(parts, k + 1) == S(parts, k) + len(parts[k])`.
   `vec_push` adds the pushed view's length to the total, `vec_pop` subtracts the last view's, and `vec_clear`
-  makes it 0. A `k` outside `0..=len(parts)` is unspecified: programs must not rely on it (after a `vec_pop` the verifier may still
+  makes it 0. Both stable sorts preserve the total, though prefix lengths can change.
+  A `k` outside `0..=len(parts)` is unspecified: programs must not rely on it (after a `vec_pop` the verifier may still
   relate it to the views before the pop). *Code.* None (contracts are not
   emitted). This lets a builder that copies every view prove its length bound without a run-time guard, as in
   the §9 path normalizer (hand `out.join("/")`).
@@ -8022,6 +8038,9 @@ docs/RUST_PARITY_SPEC.md section 17.
   argument of their parameter types (`type/callback_contract` for a refinement, a `requires` other
   than literal `true`, or an element type with a struct invariant, which the sort does not prove per element). An invalid callback signature gives `type/closure_kind`, and a recursive
   cycle through a callback gives `type/recursive_decreases`.
+  Local lists of `ref str`, `ref [u8]` and `ref R` (R-6g9-10/10a/11) use the explicit function
+  form with a named callback taking read parameters of type `str`, `[u8]` or `R` respectively.
+  Sorting reorders only the views and keeps all source loans live.
   Rust uses the stable `sort_by` and `sort_by_key` methods with borrowed elements and no clones.
   The comparator must define a total order. Rust may panic if it violates that duty, which the
   verifier does not establish. The comparator's arithmetic must also pass the usual overflow checks.

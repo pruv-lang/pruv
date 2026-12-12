@@ -78,5 +78,5 @@ LMAPQL-G4 closed, rs/llvm build checked in REPORT-2). What is still different (`
 - the entries take `take state: State`: `match state.latest { Some(e) => .. }` on a read param is `type/foreign_borrow`
   (GAPFIX3B-G1).
 - closure verdict -> `Vec<Perm>` table.
-- `Vec<&Event>` / `Vec<&PolledPr>` -> index `Vec<i64>` and copies (`copy_event` where a borrowed element must become an owned one).
-- a record field cannot be a borrowed set key -> the pending keys are copied to a `Vec<String>` first.
+- PRs use a stable sort of borrowed records. Events still use `copy_event` where a borrowed element must become an owned one.
+- The known-key set borrows pending event keys directly.
