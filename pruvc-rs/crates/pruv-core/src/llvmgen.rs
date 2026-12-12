@@ -255,7 +255,8 @@ pub(crate) fn direct_typed_return(
     }
     let ty = lty(&f.ret);
     body.push(format!("  %direct = call {ty} {entry}({args})"));
-    let pair = "{ i64, i64 }";
+    // Match rustc's aggregate coercion exactly so LTO can inline the typed twin.
+    let pair = if target == AbiTarget::AppleArm64 { "[2 x i64]" } else { "{ i64, i64 }" };
     let indirect = n > 2 || target == AbiTarget::WinX64;
     let (result_ty, value) = if f.ret == "option<usize>" {
         body.push(format!("  %present = extractvalue {ty} %direct, 0"));
@@ -18371,7 +18372,7 @@ mod tests {
         ").unwrap();
         crate::check::check(&mut prog).unwrap();
         let tt = new_tt(&prog);
-        for target in [AbiTarget::SysV, AbiTarget::WinX64] {
+        for target in [AbiTarget::SysV, AbiTarget::AppleArm64, AbiTarget::WinX64] {
             for f in &prog.functions {
                 let ir = crate::abi::abi_of(f, &tt, target, &mut Mod::new()).unwrap();
                 let (raw, typed) = ir.split_once("\n\ndefine ").unwrap();
@@ -18383,7 +18384,8 @@ mod tests {
                 if target == AbiTarget::WinX64 || f.name == "span" {
                     assert!(typed.starts_with("void ") && typed.contains("__typed(ptr sret("));
                 } else {
-                    assert!(typed.starts_with("{ i64, i64 } ") && !typed.contains("store "));
+                    let pair = if target == AbiTarget::AppleArm64 { "[2 x i64] " } else { "{ i64, i64 } " };
+                    assert!(typed.starts_with(pair) && !typed.contains("store "));
                 }
             }
         }

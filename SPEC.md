@@ -5826,7 +5826,8 @@ read by the checker, the verifier and both backends.
   array. A top-level `Option<usize>` argument becomes two scalar arguments (presence, index or zero).
   An optional result uses a two-word tag/value return, zeroing the inactive index. The safe Rust API uses
   ordinary Option throughout. No Rust enum layout is assumed across C linkage. Two words return in registers
-  on SysV. Three words, and both sizes on Windows x64, use the platform's implicit result pointer.
+  on SysV (LLVM `[2 x i64]` on Apple arm64 and `{ i64, i64 }` on x86-64, matching rustc for LTO).
+  Three words, and both sizes on Windows x64, use the platform's implicit result pointer.
   There is no allocation, drop or error conversion. Length and requires failures retain their existing order.
   Raw entry layouts and representation checks are unchanged. Tests: [values](tests/runtime/gapfix42_entry.pruv),
   rejected [index](tests/must_reject/gapfix42_index.pruv), [record](tests/must_reject/gapfix42_flat.pruv).
@@ -8284,8 +8285,8 @@ the LLVM build also carries `<pkg>__`: the `.ll` exports `<pkg>__pruv_abi_<entry
 symbol that its binding calls; the plain one is the C entry with that mode's ABI checks and no inline attribute,
 the `alwaysinline` `__typed` one drops only the checks the binding's Rust types already guarantee (none for a
 scalar-only entry), its checked `__pruv_entry` is `alwaysinline` too, and the Rust bindings of those entries call only `__typed`, so an
-LTO-linked host can inline every such entry; LG4b: an entry returning `Option<i64>` / `Result<i64, i64>` or another
-tagged pair keeps its raw C entry's `{ i64, i64 }` return (or `sret` on Windows x64), but its `__typed` entry returns
+LTO-linked host can inline every such entry. The direct typed returns of R-6p-9 match the target-specific
+return type declared by rustc. LG4b: a legacy `Option<i64>` / `Result<i64, i64>` entry keeps its raw C entry's `{ i64, i64 }` return (or `sret` on Windows x64), but its `__typed` entry returns
 `void` through a trailing `ptr %out` (tag `0`/`1` at offset 0, value at offset 8), one text on every target, because
 rustc declares a 16-byte pair return as `[2 x i64]` on aarch64 and the type mismatch blocks the inline
 ([tagged inline](tests/runtime/lg4b_tagged_inline.pruv))), and the G6 bridge between the `.ll` and the Rust module uses

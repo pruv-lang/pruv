@@ -91,7 +91,8 @@ fn main() {
             },
             Some("--target") => match it.next().as_ref().and_then(|v| v.to_str()) {
                 Some("x86_64-pc-windows-msvc") => o.target = pruv_core::abi::AbiTarget::WinX64,
-                Some("aarch64-apple-darwin") | Some("x86_64-apple-darwin") | Some("x86_64-unknown-linux-gnu") => {
+                Some("aarch64-apple-darwin") => o.target = pruv_core::abi::AbiTarget::AppleArm64,
+                Some("x86_64-apple-darwin") | Some("x86_64-unknown-linux-gnu") => {
                     o.target = pruv_core::abi::AbiTarget::SysV
                 }
                 _ => usage(),

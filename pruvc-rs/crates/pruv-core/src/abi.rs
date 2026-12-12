@@ -639,10 +639,11 @@ impl<'a> Words<'a> {
     }
 }
 
-/// The C ABI target the wrapper follows. SysV = macOS arm64/x64 and Linux x64 (existing output).
+/// The C ABI target the wrapper follows. Apple arm64 differs in the typed two-word return.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AbiTarget {
     SysV,
+    AppleArm64,
     WinX64,
 }
 
@@ -1117,8 +1118,8 @@ const TYPED_END: &str = ";pruv.typed}";
 
 pub(crate) fn integer_extension(target: AbiTarget, ty: &str) -> &'static str {
     match (target, ty) {
-        (AbiTarget::SysV, "u8" | "u16") => "zeroext",
-        (AbiTarget::SysV, "i8" | "i16") => "signext",
+        (AbiTarget::SysV | AbiTarget::AppleArm64, "u8" | "u16") => "zeroext",
+        (AbiTarget::SysV | AbiTarget::AppleArm64, "i8" | "i16") => "signext",
         _ => "",
     }
 }

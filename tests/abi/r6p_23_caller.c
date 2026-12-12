@@ -9,7 +9,28 @@ void pruv_abi_keys(pruv_owned_v1 *);
 void pruv_abi_keep(pruv_owned_v1 *, pruv_owned_v1 *);
 uint32_t pruv_abi_second(const pruv_owned_v1 *);
 
+void pruv_abi_echo_counts(const int64_t *, int64_t *);
+void pruv_abi_checked_counts(int64_t, int64_t *);
+
+static void check_sum_words(void) {
+    // Noncanonical high input bits are truncated. Check all output bits before any Rust cast.
+    int64_t input[] = {1, INT64_C(2147483648), -1};
+    int64_t option[] = {-1, -1, -1};
+    pruv_abi_echo_counts(input, option);
+    assert(option[0] == 1 && option[1] == INT32_MIN && option[2] == UINT32_MAX);
+    input[0] = 0;
+    pruv_abi_echo_counts(input, option);
+    assert(option[0] == 0 && option[1] == 0 && option[2] == 0);
+
+    int64_t result[] = {-1, -1, -1, -1};
+    pruv_abi_checked_counts(1, result);
+    assert(result[0] == 1 && result[1] == INT32_MIN && result[2] == UINT32_MAX && result[3] == 0);
+    pruv_abi_checked_counts(0, result);
+    assert(result[0] == 0 && result[1] == 0 && result[2] == 0 && result[3] == -7);
+}
+
 int main(int argc, char **argv) {
+    check_sum_words();
     pruv_element_Entry row = {{1, UINT64_MAX}};
     pruv_option_usize input = {1, UINT64_MAX}, out = {0};
     Choice choice = {.tag = Choice_Count, .payload.Count.f_n = {1, INT32_MIN}};

@@ -399,6 +399,10 @@ def out_names(backend):
 def template_argv(drv, backend, flags):
     """argv template containing the @SRC@/@OUT@/@BIND@ placeholders (for saving and replay)."""
     extra = ["--rust-bindings", BIND_T] if backend == "llvm" else []
+    # Compare the same text on every host. Rustc coerces two-word C returns
+    # differently on Apple arm64, SysV x64 and Windows x64.
+    if backend == "llvm" and drv.kind == "rs" and "--target" not in flags:
+        extra += ["--target", "x86_64-unknown-linux-gnu"]
     return drv.argv(SRC_T, OUT_T, extra + list(flags), backend)
 
 
