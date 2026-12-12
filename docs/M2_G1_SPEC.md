@@ -467,7 +467,7 @@ class TypeTable:
 | C Rust | `pruvc/codegen.py` | Public type output, contract types, Rust code, common `show` |
 | D LLVM | `pruvc/llvmgen.py` | Aggregate-value IR, ABI serialization, bindings |
 | E tests | `tests/run_all.py`, new `tests/must_reject/g1_*`, new `tests/runtime/g1_*`, new `examples/g1_*` | Regression suite, examples |
-`runtime.c`, `pruvc.py`, `docs/M1_LLVM_SPEC.md` are not modified. The main session adds the SPEC.md G1 section.
+`runtime.c`, `pruvc.py`, `pruv-internal/notes/docs/M1_LLVM_SPEC.md` are not modified. The main session adds the SPEC.md G1 section.
 Order: A·E in parallel → B·C in parallel → D (uses C's `emit_public_types`) → the main session runs and integrates → audit and confirmation → independent-solve measurement.
 
 ## 8. SPEC.md G1 section draft (English) — the main session puts it into SPEC.md

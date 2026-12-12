@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""str raw ABI representation (UTF-8) check test (docs/G2_B2_IMPL.md section 0 decision 5, sections 4 and 5.3; standard library only, Python 3.9).
+"""str raw ABI representation (UTF-8) check test (pruv-internal/notes/docs/G2_B2_IMPL.md section 0 decision 5, sections 4 and 5.3; standard library only, Python 3.9).
 
 Usage: python3 tests/abi/check_utf8_repr.py [--pruvc PATH] [--vs-py [--py-pruvc PATH]] [--keep DIR]
   --pruvc     Rust implementation of pruvc (default pruvc-rs/target/release/pruvc)

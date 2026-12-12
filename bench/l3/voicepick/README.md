@@ -4,7 +4,7 @@ Ports voice selection, long-sentence splitting, and the letter/number filter fro
 
 Hand Rust walks UTF-8 bytes as `u8` and uses `usize` positions, with standard-library scalar iteration over the same bytes. The split budget counts UTF-16 units. It defaults to the source's 200 in the judge. Both cores borrow input slices and allocate the returned sentence parts. The harness adapts records to the generated backend bindings and converts the Pruv `Option<i64>` index to `Option<usize>`.
 
-The judge checks the pinned source lines, strips TypeScript types, and compares both implementations to the source on deterministic boundary cases and seeded random cases. Surrogate boundaries and Unicode split trimming have separately tagged spec cases. The keep filter covers ASCII letters and digits, Latin-1 letters, Hangul compatibility jamo and syllables, basic CJK ideographs, and fullwidth letters and digits. Language tags in the gate are ASCII. See [NOTES-GAPS.md](NOTES-GAPS.md) for the limits and verification results.
+The judge checks the pinned source lines, strips TypeScript types, and compares both implementations to the source on deterministic boundary cases and seeded random cases. Surrogate boundaries and Unicode split trimming have separately tagged spec cases. The keep filter covers ASCII letters and digits, Latin-1 letters, Hangul compatibility jamo and syllables, basic CJK ideographs, and fullwidth letters and digits. Language tags in the gate are ASCII. See NOTES-GAPS.md (`pruv-internal/notes/bench/l3/voicepick/NOTES-GAPS.md`) for the limits and verification results.
 
 Use Node with `stripTypeScriptTypes`, both Rust and Clang toolchains, and set `PRUVC_RS` to the prebuilt compiler when it is outside the checkout.
 

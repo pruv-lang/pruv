@@ -11,7 +11,7 @@ primitives and applies bank patches. This file covers the reference/oracle/Q/fix
 |---|---|
 | `reference.mjs reference-hooks.mjs reference-primitives.mjs` | run the pinned TypeScript exports on Node 26.4.0 with the same primitive schedule/trace language as the Rust host |
 | `oracle.py` | exact comparison, with only the OpenCode policies P1-P13 (no Grok classifier is imported) |
-| `q.py`, `q_mutants.py`, `Q_README.md` | seeded generator (`--cases 2000 --seed 20261117`) and the 16 source mutants |
+| `q.py`, `q_mutants.py`, `pruv-internal/notes/bench/l3/opencode/Q_README.md` | seeded generator (`--cases 2000 --seed 20261117`) and the 16 source mutants |
 | `fixtures/_defaults.json`, `fixtures/F01_paths.json` ... `F16_utilities.json` | recipes and named cases (DESIGN section 7) |
 | `common.py test_impl.py fake_exporter.py host.rs host/ harness.rs str_adapter.rs` | package E (not owned here): fixture trees, build, host |
 | `root.pruv packet.pruv util.pruv pruv.json` and the other `.pruv` modules | packages A-D |
@@ -90,4 +90,4 @@ Narrowings made in the oracle and nowhere else: `stage` of `clock_now`/`observe`
 
 ## Not yet run / to reconcile
 
-See `Q_README.md` ("Assumptions and open points").
+See `pruv-internal/notes/bench/l3/opencode/Q_README.md` ("Assumptions and open points").

@@ -53,7 +53,7 @@ These are source observations, not results of running the compiler. Some G3 grou
 | Regression | The cross-check runner currently lists 12 stages, including four ABI stages; regression rows and source-file counts are different quantities. | `tests/m3_all.py`, `tests/run_all.py` |
 | Prior measurements | G2 measured copy/UTF-8 costs; the later performance check attributes p04 to algorithm, p08 to zero initialization, and p03 to Rust-source loop shape. These are not G6 overhead measurements. | `RESULTS.md` §§43–44 |
 
-`docs/M1_LLVM_SPEC.md` supplies the original body/entry/ABI split and ownership cleanup model. Its original v1 allocation signatures and platform caveats are historical; G2's v2 specification and current code take precedence. No claim here treats the historical proposed `[i32]` portions of G2 as implemented.
+`pruv-internal/notes/docs/M1_LLVM_SPEC.md` supplies the original body/entry/ABI split and ownership cleanup model. Its original v1 allocation signatures and platform caveats are historical; G2's v2 specification and current code take precedence. No claim here treats the historical proposed `[i32]` portions of G2 as implemented.
 
 ### 1.2 Included
 

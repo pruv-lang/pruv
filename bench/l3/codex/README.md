@@ -35,8 +35,8 @@ Node (`CODEX_NODE`, default `/opt/homebrew/bin/node`, run with `--experimental-s
 | `reference.mjs` | runs the pinned TS `listCodex`/`readCodex` per request against the fake, one JSON line each |
 | `common.py` | fake-binary wrapper, scenario compilation, runners, per-case checks |
 | `fixtures/cases.json` | fixed cases: scenario (or list/meta/pages shorthand) + expected JSON + expected requests |
-| `oracle.py`, `q.py`, `q_mutants.py` | Q differential (see `Q_README.md`) |
-| `IMPL_NOTES.md` | spots to check first |
+| `oracle.py`, `q.py`, `q_mutants.py` | Q differential (see `pruv-internal/notes/bench/l3/codex/Q_README.md`) |
+| `pruv-internal/notes/bench/l3/codex/IMPL_NOTES.md` | spots to check first |
 
 ## Fixtures
 
@@ -62,5 +62,5 @@ For both modes, `argv` is the NUL-terminated blob of extra arguments after `app-
 
 Results (2026-11-16): `root.pruv` with its packages verifies on both compilers. `test_impl.py`: the pinned TypeScript
 136/136 against the expected JSON, and 136/136 on each of py/rust, py/llvm, rs/rust, rs/llvm (same results and same
-recorded requests as TypeScript). `q.py` (2023 cases): 0 unexplained on every pair; see `Q_README.md`. Mutants: 16/16
-killed; see `Q_README.md`.
+recorded requests as TypeScript). `q.py` (2023 cases): 0 unexplained on every pair; see `pruv-internal/notes/bench/l3/codex/Q_README.md`. Mutants: 16/16
+killed; see `pruv-internal/notes/bench/l3/codex/Q_README.md`.

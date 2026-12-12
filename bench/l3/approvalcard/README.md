@@ -24,4 +24,4 @@ python3 bench/l3/approvalcard/run.py mutants --lair-copy /path/to/pinned-lair
 
 Without `--lair-copy`, the runner reads the pin from `LAIR_REPO` (default `~/Projects/lair`). The judge verifies the line ranges and SHA-256 values in `lair-lines.json` before executing the selected TypeScript expressions. The contract ranges are verification inputs. Geometry checks compare raw Rect bits on both Pruv backends and compare the scaled percentages with the pinned CSS output.
 
-`PRUVC_RS` defaults to `pruvc-rs/target/release/pruvc`. The LLVM runner links the complete module through `tests/llvm_lto.py`. Performance is held by the documented `fill_summary` structure gap. See [NOTES-GAPS.md](NOTES-GAPS.md).
+`PRUVC_RS` defaults to `pruvc-rs/target/release/pruvc`. The LLVM runner links the complete module through `tests/llvm_lto.py`. Performance is held by the documented `fill_summary` structure gap. See NOTES-GAPS.md (`pruv-internal/notes/bench/l3/approvalcard/NOTES-GAPS.md`).

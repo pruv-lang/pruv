@@ -13922,7 +13922,7 @@ impl<'a> FnGen<'a> {
         }
     }
 
-    /// Consumes 1 unit of the requires iteration budget (docs/M0_CONTRACTS.md B)
+    /// Consumes 1 unit of the requires iteration budget (pruv-internal/notes/docs/M0_CONTRACTS.md B)
     pub fn spend(&mut self) -> R<()> {
         self.spend_n("1")
     }
@@ -14335,7 +14335,7 @@ fn fuse_elem_ll(g: &mut FnGen, e: &Expr, xs: &HashMap<String, String>) -> R<Stri
     }
 }
 
-/// P3-F1 (docs/P3_FUSE_DESIGN.md decision 5): the fused requires path of an element-wise map, emitted after the prefix
+/// P3-F1 (pruv-internal/notes/docs/P3_FUSE_DESIGN.md decision 5): the fused requires path of an element-wise map, emitted after the prefix
 /// requires. A failed guard or a set flag continues at the slow path (the trailing requires) in block fzs.
 fn fuse_ll(g: &mut FnGen, f: &Function, plan: &crate::emit_common::FusePlan) -> R<()> {
     let arr = |g: &FnGen, x: &str| -> R<V> { g.cenv.get(x).cloned().ok_or_else(|| format!("'{}'", x)) };

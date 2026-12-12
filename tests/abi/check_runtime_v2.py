@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Runtime v2 link test (docs/G2_A4_IMPL.md section 6; standard library only, Python 3.9).
+"""Runtime v2 link test (pruv-internal/notes/docs/G2_A4_IMPL.md section 6; standard library only, Python 3.9).
 
 Usage: python3 tests/abi/check_runtime_v2.py [--pruvc PATH] [--keep DIR]
   --pruvc  default pruvc-rs/target/release/pruvc (relative to the repository root)

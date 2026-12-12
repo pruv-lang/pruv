@@ -1,6 +1,6 @@
 """Pruv -> LLVM IR (text) + Rust bindings.  gen_llvm(prog, verified=True, trust_callers=False, budget=1 << 30)
 returns (ir_text, rust_bindings_text).  Semantics reference: codegen.py (Rust back end);
-format spec: docs/M1_LLVM_SPEC.md.
+format spec: pruv-internal/notes/docs/M1_LLVM_SPEC.md.
 
 Modes (two independent axes, same meaning as codegen.py):
   verified=True   Output of a program the verifier proved: + - * are `add/sub/mul nsw`, unary - is
@@ -174,7 +174,7 @@ done:
 }
 """
 
-# G2 A4 (docs/G2_A4_IMPL.md 2.9): only emitted when the program uses [u8]
+# G2 A4 (pruv-internal/notes/docs/G2_A4_IMPL.md 2.9): only emitted when the program uses [u8]
 DECLS_U8 = """\
 define internal noalias ptr @pruv_alloc_u8(i64 %n, i64 %v) alwaysinline nounwind {
 entry:
@@ -233,7 +233,7 @@ done:
 """
 
 
-# G2 A5 (docs/G2_A5_IMPL.md 4.2): only emitted when the program uses [bool]
+# G2 A5 (pruv-internal/notes/docs/G2_A5_IMPL.md 4.2): only emitted when the program uses [bool]
 DECLS_BOOL = "declare void @pruv_check_bool(ptr nocapture readonly, i64) nounwind\n"
 
 # P3: only emitted when a tail-filled alloc is lowered (Gen.tail_fill): `alloc(n, 0)` whose first k elements the
@@ -571,7 +571,7 @@ DECLS_NODE = ("declare noalias ptr @pruv_node_alloc_v1(i64, i64) nounwind\n"
               "@pruv_nodes_marker = internal global ptr @pruv_runtime_nodes_v1\n"
               '@llvm.used = appending global [1 x ptr] [ptr @pruv_nodes_marker], section "llvm.metadata"\n')
 
-# G2 B2 (docs/G2_B2_IMPL.md 2.7): only emitted when the program uses str
+# G2 B2 (pruv-internal/notes/docs/G2_B2_IMPL.md 2.7): only emitted when the program uses str
 DECLS_STR = ("declare i32 @pruv_str_boundary(ptr nocapture readonly, i64, i64) nounwind willreturn memory(argmem: read)\n"
              "declare noalias ptr @pruv_substr(ptr nocapture readonly, i64, i64, i64) nounwind\n"
              "declare void @pruv_check_utf8(ptr nocapture readonly, i64) nounwind\n")
@@ -4679,7 +4679,7 @@ class FnGen:
         raise Exception("llvmgen: unsupported expression in requires: %r" % e)
 
     def spend(s, n="1"):
-        """consume n units (default one) of the per-entry requires iteration budget (docs/M0_CONTRACTS.md B).  The
+        """consume n units (default one) of the per-entry requires iteration budget (pruv-internal/notes/docs/M0_CONTRACTS.md B).  The
         budget is never negative at rest and n is a non-negative length, so the subtraction cannot overflow."""
         if not hasattr(s, "budget"):
             raise Exception("llvmgen: internal error: no iteration budget slot")
@@ -4927,7 +4927,7 @@ def fuse_elem_ll(g, e, xs):
 
 
 def fuse_ll(g, f, plan):
-    """P3-F1 (docs/P3_FUSE_DESIGN.md decision 5): the fused requires path of an element-wise map, emitted after the
+    """P3-F1 (pruv-internal/notes/docs/P3_FUSE_DESIGN.md decision 5): the fused requires path of an element-wise map, emitted after the
     prefix requires.  A failed guard or a set flag continues at the slow path (the trailing requires) in block fzs."""
     n = g.cenv[plan.n_arr].b
     conds = [g.op("icmp eq i64 %s, %s" % (g.cenv[x].b, n)) for x in plan.arrs if x != plan.n_arr]

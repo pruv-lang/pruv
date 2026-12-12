@@ -14,7 +14,7 @@ Lair `5f14b25b`의 상태 표시줄에서 순수 판정 7개를 옮겼다. `root
 
 호스트는 초기화 여부, 범위 유무, 행의 활성 여부, 유효한 epoch 밀리초를 전달한다. 입력 사용률은 유한하고 0 이상이며 내림 결과가 `u32`에 들어와야 한다. `Win.used_pct`는 내림한 값이다. `Win.pct_order`는 0을 양의 0으로 정규화한 원본 사용률의 binary64 비트 패턴을 `u64`로 읽은 값이다. 이 범위에서는 정수 비교가 원본의 소수점 이하 순서도 보존한다. `top_window`와 `running_rows`의 판정 범위는 최대 64개다.
 
-`judge.mjs`는 `--lair-copy`의 파일을 `lair-lines.json`과 줄 단위로 비교한 뒤 고정된 TypeScript를 VM에서 실행한다. 표시 문구와 앱 상태는 테스트용 값으로 공급한다. 칩 전체 위험도와 벤치마크의 창 기준 위험도는 차이가 날 수 있다. 판정기가 양쪽 결과를 계산한다. 세부 의미와 검증 결과는 [NOTES-GAPS.md](NOTES-GAPS.md)에 있다.
+`judge.mjs`는 `--lair-copy`의 파일을 `lair-lines.json`과 줄 단위로 비교한 뒤 고정된 TypeScript를 VM에서 실행한다. 표시 문구와 앱 상태는 테스트용 값으로 공급한다. 칩 전체 위험도와 벤치마크의 창 기준 위험도는 차이가 날 수 있다. 판정기가 양쪽 결과를 계산한다. 세부 의미와 검증 결과는 NOTES-GAPS.md (`pruv-internal/notes/bench/l3/limitchip/NOTES-GAPS.md`)에 있다.
 
 ## 실행
 

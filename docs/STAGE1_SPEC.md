@@ -172,7 +172,7 @@ Every synthesized obligation preserves the position and kind of the original ann
 
 ### 1.6 Runtime checks and safe mode
 
-**Decision:** in line with the principle of expanding refinements into existing contracts, the runtime policy of `docs/M0_CONTRACTS.md` is followed as is.
+**Decision:** in line with the principle of expanding refinements into existing contracts, the runtime policy of `pruv-internal/notes/docs/M0_CONTRACTS.md` is followed as is.
 
 - A synthesized parameter `requires` is checked at runtime at public function entry.
 - The synthesized and user `requires` of one entry share **the same 2^30 iteration budget**. No per-refinement budget is created.
@@ -185,7 +185,7 @@ Every synthesized obligation preserves the position and kind of the original ann
 - Internal calls in safe mode go through the checked entry point. Internal calls in proof mode go to the body on the basis of the proved `requires`.
 - `--trust-callers` also skips the public-boundary check including synthesized refinements. It does not remove the static proof obligations.
 
-Therefore it must not be explained that local or return refinements are guaranteed at runtime under `--no-verify`. This is the same as the current policy in which `assert`, `ensures`, and `invariant` are erased even in safe mode (`docs/M0_CONTRACTS.md:28`, `pruvc/codegen.py:494`).
+Therefore it must not be explained that local or return refinements are guaranteed at runtime under `--no-verify`. This is the same as the current policy in which `assert`, `ensures`, and `invariant` are erased even in safe mode (`pruv-internal/notes/docs/M0_CONTRACTS.md:28`, `pruvc/codegen.py:494`).
 
 ## 2. Houdini-style automatic invariant inference
 
@@ -434,7 +434,7 @@ The batches below are units of sequential integration. When several batches modi
 | Batch | Files modified/added | Deliverable and completion criterion |
 |---|---|---|
 | P1 Syntax and expansion | modify `pruvc/vast.py`, `pruvc/vparser.py`, `pruvc/check.py`, `pruvc/typeinfo.py`; new `pruvc/refine.py`; modify `tests/diff_py_adapter.py`, `SPEC.md` | Supported positions, bounds, and error order fixed. The origins of synthesized requires/ensures and local obligations remain in the dump. New parse/type pass and reject tests pass. |
-| P2 Refinement proof and output wiring | modify `pruvc/verify.py`, `pruvc/pruvc.py`, `pruvc/codegen.py`, `pruvc/llvmgen.py`; modify `docs/M0_CONTRACTS.md` | Verification of initialization, reassignment, array stores, returns, calls, and mandatory loop invariants. The manual-contract version and the refinement version agree in meaning. The two outputs agree in boundary checks, budget sharing, and safe-mode behavior. ABI unchanged. |
+| P2 Refinement proof and output wiring | modify `pruvc/verify.py`, `pruvc/pruvc.py`, `pruvc/codegen.py`, `pruvc/llvmgen.py`; modify `pruv-internal/notes/docs/M0_CONTRACTS.md` | Verification of initialization, reassignment, array stores, returns, calls, and mandatory loop invariants. The manual-contract version and the refinement version agree in meaning. The two outputs agree in boundary checks, budget sharing, and safe-mode behavior. ABI unchanged. |
 | P3 Interval and candidates | new `pruvc/interval.py`, `pruvc/infer.py`; new `tests/inference/` test data | Confirm widening termination and conservativeness for branches, nested loops, and array modification. Actually generate the bound, accumulation, and prefix candidates needed for p01, p07, and p09. Confirm that generation order is independent of the hash seed. Candidates are not yet used as proof facts. |
 | P4 Houdini and diagnostics | modify `pruvc/infer.py`, `pruvc/verify.py`, `pruvc/pruvc.py`, `pruvc/codegen.py`, `tests/diff_py_adapter.py`; new `tests/inference/run.py` | Iterative removal, re-checking of nested loops, and final fresh-state verification complete. Budget, timeout, option, and diagnostic tests pass. Wrong candidates and user-invariant errors are distinguished. Exploration does not pollute the final fresh names and caches. |
 | P5 Python integration | modify `tests/run_all.py`, `tests/compiler_driver.py`, `tests/cli_also_llvm.py`; new `tests/must_reject/refine_*`, `tests/runtime/refine_*`; new `bench/inference/run.py`; modify `RESULTS.md` | The regression, soundness, and usability gates below are first achieved on the Python implementation, and the results, settings, and input list are fixed. |
@@ -508,7 +508,7 @@ The `forall/exists` maximum characterization of p02, the binary-search interval 
 | Self-justification of the domain | Check the domain before the candidate's value. Test short-circuiting and empty aggregates. |
 | Reuse of old ranges of modified arrays | Re-prove preservation after stores, whole reassignment, and havoc. |
 | Leakage of inference state | Isolate the exploration's `seen`, fresh numbers, and aggregate caches from the final verification. |
-| Cost blow-up from quantified expressions | Keep the candidate cap and two-stage aggregate proofs. Take into account the record that the existing domain assumption slowed p06 considerably (`docs/M0_CONTRACTS.md:21`). |
+| Cost blow-up from quantified expressions | Keep the candidate cap and two-stage aggregate proofs. Take into account the record that the existing domain assumption slowed p06 considerably (`pruv-internal/notes/docs/M0_CONTRACTS.md:21`). |
 | Subtle differences in SMT text | Names, ordering, registration, options, and serialization are all cross-check targets. |
 | Nondeterminism of time limits | Adopting partial candidates depending on time is forbidden. Runs that time out are reported as a separate failure. |
 | Misunderstanding of safe mode | Distinguish runtime safety from a full contract guarantee. Local and return refinements are not proved in safe mode. |

@@ -81,7 +81,7 @@ Paths are relative to `bench/l3/entry/`. Line counts are estimates.
 | `fixtures/_defaults.json`, `fixtures/{S,E,A,C,H,F,D,T,R,U,V,X,B,P,I}.json` | 155 fixtures (§7 plus S11, C11, C12, H11, V11) | 15 files |
 | `integrate.py` | I01–I10 forwarding probes over existing piece drivers (§8) | 250 |
 | `q.py`, `q_mutants.py` | 2,000-case Q (seed 20261118) and M01–M16 (§9) | 450 + 250 |
-| `README.md`, `Q_README.md`, `IMPL_NOTES.md` | Commands, actual results, Node path-source dump, ABI notes; no claimed unrun results | — |
+| `README.md`, `pruv-internal/notes/bench/l3/entry/Q_README.md`, `pruv-internal/notes/bench/l3/entry/IMPL_NOTES.md` | Commands, actual results, Node path-source dump, ABI notes; no claimed unrun results | — |
 | `work/**` | Generated builds, logs and reports; disposable, not committed | generated |
 
 Engines, compilers, `pkgs`, `bench/l3/lib`, other pieces and the pinned TS are not edited.
@@ -213,7 +213,7 @@ The following are outside the domain and rejected as InvalidPacket, recorded as 
 - non-string engine for op 5;
 - non-string env values.
 
-Each case is listed in `IMPL_NOTES.md`.
+Each case is listed in `pruv-internal/notes/bench/l3/entry/IMPL_NOTES.md`.
 
 **Session record (10 VS = 30 words):**
 
@@ -348,7 +348,7 @@ The host keeps rows only until the terminal. On an ok terminal it returns them a
   - n entries with O(n²) key compares over 32 sessions × small rows is acceptable;
   - Q sizes must finish within the timeout.
 
-  `IMPL_NOTES.md` states the bound.
+  `pruv-internal/notes/bench/l3/entry/IMPL_NOTES.md` states the bound.
 - **find_source:** first row index whose `source` strictly equals `query`; undefined if none.
 - **Route:** engine strictly equal to the string `claude`, `codex`, `opencode` or `qwen`, else grok (4). The check order is claude, codex, opencode, qwen.
 - **List recipe:** for each row in order:
@@ -367,7 +367,7 @@ The host keeps rows only until the terminal. On an ok terminal it returns them a
 ### 4.1 Node 26.4.0 posix path
 
 Port these from `node -e "console.log(require('path').posix.resolve.toString())"`, and likewise for `normalize`, `join`,
-`dirname`, `basename` and internal `normalizeString`. Paste the dumped sources into `IMPL_NOTES.md`. `normalizeString` is
+`dirname`, `basename` and internal `normalizeString`. Paste the dumped sources into `pruv-internal/notes/bench/l3/entry/IMPL_NOTES.md`. `normalizeString` is
 in `lib/path.js`; take it from the Node 26.4.0 tag source text cited in IMPL_NOTES, or reconstruct it and probe it.
 
 These rules matter:
@@ -809,6 +809,6 @@ Every write worker runs only its own tests and never the full suites. The split,
 | W2 | `host.rs`, `host/*`, `harness.rs`, `str_adapter.rs` | none |
 | W3 | `reference*.mjs`, `fakes/*`, `oracle.py`, `common.py` | none |
 | W4 | `fixtures/*`, `test_impl.py`, `integrate.py` | none |
-| W5 | `q.py`, `q_mutants.py`, `README.md`, `Q_README.md` | none |
+| W5 | `q.py`, `q_mutants.py`, `README.md`, `pruv-internal/notes/bench/l3/entry/Q_README.md` | none |
 
-The lead builds, runs, fixes, and records actual results in `IMPL_NOTES.md` and RESULTS.md §140.
+The lead builds, runs, fixes, and records actual results in `pruv-internal/notes/bench/l3/entry/IMPL_NOTES.md` and RESULTS.md §140.

@@ -209,7 +209,7 @@ packet shape and reference ranges. TS equivalence is tested, not proved.
 - Deviation: the `turns` package is not edited (no `tool_n`, no folded-reply entry). `item.pruv` folds replies with its
   own copy of the `answer` arithmetic; `read.pruv` replays one `turns::answer` per turn (the folded text, plus one
   4-byte padding scalar when the fold was clipped, which the collector cuts off again) and `turns::tool` in a loop.
-  See `bench/l3/codex/IMPL_NOTES.md` for the argument.
+  See `pruv-internal/notes/bench/l3/codex/IMPL_NOTES.md` for the argument.
 - Deviation: spawn failures are always `engine-missing` (as TS, whose child `error` event maps to it); no host
   `command_missing` lookup is used, so the root declares no `trusted` function.
 - Deviation: an `isoOf` defect (corrupt tape) is an absent timestamp, not an import failure.

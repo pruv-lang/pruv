@@ -20,7 +20,7 @@ and validated folder components. Filesystem operations, platform-specific
 path normalization, and registry I/O belong to the host.
 
 Frontmatter scans at most 80 lines, handles BOM and CRLF, and counts UTF-16
-units while copying names into Rust strings. See [NOTES.md](NOTES.md) for
+units while copying names into Rust strings. See NOTES.md (`pruv-internal/notes/bench/l3/customskills/NOTES.md`) for
 the clipping difference and proof boundaries.
 
 Run from the Pruv root with Node 26, Python 3, a Rust toolchain, clang, Z3,

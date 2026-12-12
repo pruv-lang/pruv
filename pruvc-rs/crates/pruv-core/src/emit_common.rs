@@ -1058,7 +1058,7 @@ pub struct FusePlan {
     pub idx: String,
 }
 
-/// P3-F1 (codegen.py fuse_map, docs/P3_FUSE_DESIGN.md decision 1): the plan of a fused requires check for an element-wise
+/// P3-F1 (codegen.py fuse_map, pruv-internal/notes/docs/P3_FUSE_DESIGN.md decision 1): the plan of a fused requires check for an element-wise
 /// map, or None. Purely syntactic. f returns [i64], has requires, no cost clause, no inout parameter, no refinement; its
 /// maximal trailing run of requires f.requires[start..] are all `forall t in 0..len(x): P` over distinct [i64] parameters x
 /// that fast_forall accepts reading exactly x[t]; its body is exactly

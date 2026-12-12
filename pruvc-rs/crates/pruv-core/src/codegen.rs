@@ -3498,7 +3498,7 @@ impl<'a> Gen<'a> {
         }
     }
 
-    /// P3-F1: the one-line fused path (docs/P3_FUSE_DESIGN.md decision 4)
+    /// P3-F1: the one-line fused path (pruv-internal/notes/docs/P3_FUSE_DESIGN.md decision 4)
     fn fuse_text(&mut self, f: &Function, plan: &crate::emit_common::FusePlan) -> R<String> {
         let mut preds: Vec<String> = Vec::new();
         for r in &f.requires[plan.start..] {
@@ -4692,7 +4692,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             Expr::Quant(q) => q,
             other => return Err(format!("codegen: unsupported expression in requires: {:?}", other)),
         };
-        // A sorted requires is rewritten into its O(n) equivalent form (docs/M0_CONTRACTS.md C):
+        // A sorted requires is rewritten into its O(n) equivalent form (pruv-internal/notes/docs/M0_CONTRACTS.md C):
         // forall pruv_sk in 1..len(a): a[pruv_sk-1] <= a[pruv_sk]
         let owned: Quant;
         // Type of the original array variable: the ty of the Var argument of `len(a)` in e.hi
