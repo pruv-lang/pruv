@@ -20,7 +20,7 @@ is a host property, not a Pruv one. Hand Rust walks bytes as `u8` / `usize` (LMA
 `python3 bench/l3/mcphttp/run.py --lair-copy bench/l3/mcphttp/lair-copy [--perf --rounds 3]` (Node judge, hand Rust, Pruv rs/rust and rs/llvm,
 18 mutants). `judge.mjs` runs the pinned TS (type-stripped, SHA-256 asserted for the whole file and each excerpt) for the end-to-end rows
 (D main door, W webhook door, N real `attach`) over raw sockets, and hash-asserted excerpts for the unit rows. `harness.rs` is the host
-simulation: it calls the entries in ladder order from the judge's host facts. Wire format: `WIRE.md`. `lair-copy/` holds the pinned TS file.
+simulation: it calls the entries in ladder order from the judge's host facts. Wire format: `pruv-internal/notes/bench/l3/mcphttp/WIRE.md`. `lair-copy/` holds the pinned TS file.
 Smoke cells are labelled smoke only (no perf gate), owed to REMEAS-n.
 
 ## Perf (PC Linux, REMEAS-11, K=5)

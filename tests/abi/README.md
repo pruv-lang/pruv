@@ -33,7 +33,7 @@ Run `python3 tests/abi/check_wide_int.py --pruvc PATH` for the R-6p-23 C and Rus
 Run `python3 tests/abi/check_opt_vec_result.py --pruvc PATH` for the R-6f-23 `Option<Vec<T>>` result C and Rust callers. The `abi_opt_vec_result` stage runs the same check.
 
 ## Runtime v2 link test
-`check_runtime_v2.py [--pruvc PATH]` actually links the 6 cases of G2 A4 (`docs/G2_A4_IMPL.md` §6) on the host target:
+`check_runtime_v2.py [--pruvc PATH]` actually links the 6 cases of G2 A4 (`pruv-internal/notes/docs/G2_A4_IMPL.md` §6) on the host target:
 new bindings + new runtime (`g2a_u8_ret`, `arr_ret`) must succeed (for the `[u8]` side, `pruv-alloc-balance` is checked); new bindings + old runtime,
 old bindings imitated without the v2 helper + new runtime, and new bindings + malloc runtime (no marker) must fail the `rustc` link with the expected symbol name.
 `runtime_v1.c` is a frozen copy of `pruvc/runtime.c` at the A3 commit (bec0348) and serves only as the old runtime (do not modify).

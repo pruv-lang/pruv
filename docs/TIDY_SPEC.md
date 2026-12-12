@@ -422,7 +422,7 @@ by byte-identical output and run by group, with the full test suite once before 
       `EXEMPT_SECTIONS` (the 10 sections of a206043a, closed list; SPEC.md unchanged); a stale entry prints a note.
     - HC-10 four behaviour differences between the budget M12 lane and hand Rust reported by the M12-R table
       draft (attach without id, run op 4 without a run key, settle bound +-(SAFE+1) vs +-SAFE, query op outside
-      1..2; `bench/l3/budget/RESHAPE.md` §4): reproduce each with M12 Q inputs, then fix or record as known. Done:
+      1..2; `pruv-internal/notes/bench/l3/budget/RESHAPE.md` §4): reproduce each with M12 Q inputs, then fix or record as known. Done:
       against the Node oracle the lane was wrong on attach without id (malformed ref) and run op 4 without a run
       key (status 2); both lanes fixed. Hand attach, the missing-vs-empty run key, the settle clamp (KD-M6-1
       domain) and query ops outside 1..3 (oracle cannot send them) are known differences in RESHAPE §4.

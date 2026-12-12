@@ -6,7 +6,7 @@ This benchmark ports the pure WebSocket-client decisions in Lair commit `dc75b47
 - `gen_table.py` generates the receipt and long flags for all 309 request kinds in both implementations from the pinned policy table. Run it with `--check` to check the generated sections.
 - `judge.mjs` reads the pinned source lines by line number, checks each range by sha256, and evaluates the exact Lair statements and policy object in a Node VM with two host verdict stubs.
 - `harness.rs` handles case transport and smoke measurements. `run.py` builds and runs both backends and links LLVM via `tests/llvm_lto.py`.
-- [NOTES-GAPS.md](NOTES-GAPS.md) records the literal-match parser gap, the inherited JavaScript timeout values, and measured results.
+- NOTES-GAPS.md (`pruv-internal/notes/bench/l3/wsmutate/NOTES-GAPS.md`) records the literal-match parser gap, the inherited JavaScript timeout values, and measured results.
 
 Hand Rust `starts_with` wraps `str::starts_with`, whose byte comparison uses `u8` bytes and `usize` positions without widening to `i64` (LMAPHE-S1).
 

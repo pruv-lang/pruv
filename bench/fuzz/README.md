@@ -84,7 +84,7 @@ OUT/generator_invalid/            the first 10 generated programs that did not p
 
 ## G2 mode (`--g2`)
 
-A separate mode that generates G2 types (`[u8]`, `[bool]`, `str`, string literals in code, `substr`, `is_char_boundary`). The spec is `docs/G2_Q1_IMPL.md` §5.
+A separate mode that generates G2 types (`[u8]`, `[bool]`, `str`, string literals in code, `substr`, `is_char_boundary`). The spec is `pruv-internal/notes/docs/G2_Q1_IMPL.md` §5.
 Run without `--g2`, the behavior, output folder, and `summary.json` keys are the same as before (G2 templates are not put into the existing material list).
 
 ```

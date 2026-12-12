@@ -3,7 +3,7 @@
 and produce
 (1) the verdicts of the 4 verification runs (compiler py/rs x without/with --infer, rust backend) and
 (2) the ground-truth verdict (rs compiler --no-verify, rust backend -> run the reference tests via run.build_and_run).
-Spec: docs/G2_Q1_IMPL.md section 3.
+Spec: pruv-internal/notes/docs/G2_Q1_IMPL.md section 3.
 
 Usage:
   mutate_ops.py OUT.json [SRC_DIR] [--jobs N] [--retry] [--only qNN ...]

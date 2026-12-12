@@ -2615,7 +2615,7 @@ fn tree_count(t: Tree) -> i64
   parameter of R-6g9-21 (Rust `&S`; LLVM bindings `&S` in the element layout; raw "c" `codegen/unsupported_type`).
   Tests: [accept LLVM tree](tests/spec/r6e_21_llvm_tree.pruv),
   [reject host entry](tests/spec/r6e_21_host_entry.pruv); measurements and the test table in
-  [L3_LB3](docs/L3_LB3.md).
+  L3_LB3 (`pruv-internal/notes/docs/L3_LB3.md`).
 - R-6e-22 **Vectors of plain structs on LLVM (L-gaps VL).** The native vector of R-6e-21 also holds a declared
   non-recursive struct or enum `S`, wherever `Vec<S>` occurs: a struct field, a parameter (including `inout`), a
   result, a `let`, or a `vec_new` / `vec_push` / `vec_get` / `vec_at_mut` call, for every element type the checker
@@ -4162,7 +4162,7 @@ borrowed value is live.
   gen/kill over bit sets (one bit per borrow) computed by reverse-order sweeps until no set changes (at most loop depth
   + 2 sweeps), and uses meet per-root masks of the shared and exclusive borrows, so the cost is
   O((d+2)·S·B/64 + M·B/64 + Σ|provenance|) for S statements, loop depth d, B borrows and M root mentions
-  (docs/B_BUNDLE_SPEC.md §4.3).
+  (pruv-internal/notes/docs/B_BUNDLE_SPEC.md §4.3).
   Tests: [dies in if](tests/spec/r6g9_4_dies_in_if.pruv), [loop still live](tests/spec/r6g9_4_loop_still_live.pruv),
   [nested loops](tests/spec/r6g9_4_nested_loops.pruv), [outer loop live](tests/spec/r6g9_4_nested_outer_live.pruv),
   [many views](tests/spec/r6g9_4_many_views.pruv), [after return](tests/spec/r6g9_4_after_return.pruv),
@@ -4184,7 +4184,7 @@ borrowed value is live.
   exit, so there is no write-back on the back edge. This is exact because nothing can observe the root while `d`
   is live. Struct invariants are checked where they are for owned structs: an `inout` parameter's invariant at
   function exit (`verify/struct_invariant`), a local's not in mid-body, as for a field assignment (this departs
-  from docs/B_BUNDLE_SPEC.md §5.2, which asked for a separate check at every write-back). The checker cost is the
+  from pruv-internal/notes/docs/B_BUNDLE_SPEC.md §5.2, which asked for a separate check at every write-back). The checker cost is the
   R-6g9-4 bound with B counting place bindings too, so O(statements x roots) per function; verification adds one
   copy-in and one write-back per binding exit. LLVM lowers a whole-array place (`let d = inout b;` of a local or
   `let d = inout s.a;` of a buffer field) to the place's own `{ data, len, cap }` storage, so a resize through `d`
@@ -4202,7 +4202,7 @@ borrowed value is live.
     holds `{u}` (shared), for its whole scope. A whole assignment `u = e`, and an assignment to a `ref` or
     borrowing-struct field of `u`, must give a provenance that is a subset of what `u` holds (a root exclusive in
     `e` must be exclusive in `u`); anything else is `type/borrow_escape`. This departs from
-    docs/B_BUNDLE_SPEC.md §4.1, which grew the held set by union at each assignment: the union is not sound for a
+    pruv-internal/notes/docs/B_BUNDLE_SPEC.md §4.1, which grew the held set by union at each assignment: the union is not sound for a
     view copied out of `u` (`let r = u.raw;`) before a later assignment in a loop, because `r` would keep the old
     set, and the subset rule needs no fixed point, so the R-6g9-4 pass stays one pass. To hold data from another
     source, bind a new borrowing local.

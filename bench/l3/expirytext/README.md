@@ -51,4 +51,4 @@ TMPDIR="$bench/.build" CARGO_TARGET_DIR="$bench/.build/target" \
   cargo build --release --manifest-path pruvc-rs/Cargo.toml --bin pruvc
 ```
 
-See [NOTES-GAPS.md](NOTES-GAPS.md) for backend coverage and smoke results.
+See NOTES-GAPS.md (`pruv-internal/notes/bench/l3/expirytext/NOTES-GAPS.md`) for backend coverage and smoke results.

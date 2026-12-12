@@ -18,4 +18,4 @@ python3 bench/l3/enginerow/run.py perf --rounds 7
 python3 bench/l3/enginerow/run.py perf --backend rust --cell batch_summary --lane pruv --rss
 ```
 
-성능 측정은 라운드당 배치 10만 회, 스칼라 100만 회를 호출한다. 배치 측정에는 소유 벡터 준비와 해제가 포함된다. 중앙 시간 표본에 대응하는 Rust 할당 횟수를 함께 출력한다. Linux에서 `--rss`는 하네스 실행만 GNU `/usr/bin/time -v`로 감싼다. LLVM 링크는 공유 `llvm_lto.bench_link_args`를 사용한다. 배치 공개 ABI 제한과 검증 결과는 [NOTES-GAPS.md](NOTES-GAPS.md)에 있다.
+성능 측정은 라운드당 배치 10만 회, 스칼라 100만 회를 호출한다. 배치 측정에는 소유 벡터 준비와 해제가 포함된다. 중앙 시간 표본에 대응하는 Rust 할당 횟수를 함께 출력한다. Linux에서 `--rss`는 하네스 실행만 GNU `/usr/bin/time -v`로 감싼다. LLVM 링크는 공유 `llvm_lto.bench_link_args`를 사용한다. 배치 공개 ABI 제한과 검증 결과는 NOTES-GAPS.md (`pruv-internal/notes/bench/l3/enginerow/NOTES-GAPS.md`)에 있다.

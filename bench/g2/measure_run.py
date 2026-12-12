@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""G2 Q2 run measurement (docs/G2_Q2_IMPL.md sections 3-4).
+"""G2 Q2 run measurement (pruv-internal/notes/docs/G2_Q2_IMPL.md sections 3-4).
 python bench/g2/measure_run.py arrays  OUT.json [--reps 5] [--compiler rs|py]
 python bench/g2/measure_run.py strings OUT.json [--reps 7] [--sizes 1000000,8000000] [--compiler rs|py]
 arrays : build perf/arr_*.pruv as standalone executables on both backends and run each R times (wall clock, peak resident memory, output check).

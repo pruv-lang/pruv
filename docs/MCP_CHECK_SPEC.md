@@ -166,7 +166,7 @@ process-tree cleanup are likewise not claimed tested. Mutants are independent
 single replacements in source copies under work, verified/built on rs/rust and
 compared with the pinned reference on all 22 fixed fixtures. Tool/build errors
 are not semantic kills. Commands and generated evidence paths are in
-`bench/l3/mcp/Q_README.md`; durable results are in RESULTS.md section 130.
+`pruv-internal/notes/bench/l3/mcp/Q_README.md`; durable results are in RESULTS.md section 130.
 
 ## Deferred
 

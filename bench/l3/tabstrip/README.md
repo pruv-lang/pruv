@@ -25,4 +25,4 @@ and appearance controls. Its mutable record entry with a vector field is
 excluded (AEM-G1). The hand and Rust backend compare all operations.
 Performance measurement requires both backends to run the same operations.
 
-`NOTES.md` records the historical LMAP-SW baseline at the previous oracle.
+`pruv-internal/notes/bench/l3/tabstrip/NOTES.md` records the historical LMAP-SW baseline at the previous oracle.

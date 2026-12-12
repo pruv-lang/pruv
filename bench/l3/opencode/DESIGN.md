@@ -40,7 +40,7 @@ Paths below are relative to `bench/l3/opencode/`. Sizes are approximate source l
 | `reference-hooks.mjs`, `reference-primitives.mjs` | Scoped loading, real SQLite/FS/spawn wrappers, identical schedule language | 600 |
 | `oracle.py` | Exact comparison and only OpenCode P1–P13 policy handling | 350 |
 | `q.py`, `q_mutants.py` | Seeded 2,000 cases; M01–M16 isolated source mutations | 400 + 200 |
-| `README.md`, `Q_README.md`, `IMPL_NOTES.md` | Commands, actual results, ABI implementation notes; no claimed unrun results | 200 total |
+| `README.md`, `pruv-internal/notes/bench/l3/opencode/Q_README.md`, `IMPL_NOTES.md` | Commands, actual results, ABI implementation notes; no claimed unrun results | 200 total |
 | `work/**` | Generated builds, private case trees, logs and reports; disposable | generated |
 
 No edits to shared packages, compilers, other pieces, or pinned TS are planned. Root declares
@@ -706,7 +706,7 @@ repository root; `GROK_TS_TRANSPILER` must be set for commands using TS.
 | C export state | `export.pruv` | A; consumes B's admitted read, produces raw bytes after cleanup or saved result | `python3 bench/l3/opencode/test_impl.py --unit export --pairs rs/rust` for scripted transitions; then `--only F07 --only F08 --only F09-nonzero-oversized --pairs rs/rust` and `--verify-only --scope C --pairs py/rust,rs/rust` |
 | D conversion/plan | `entry.pruv`, `convert.pruv`, `plan.pruv` | A; can use pure byte probes before B/C link; returns section 5 packet | `python3 bench/l3/opencode/test_impl.py --unit convert --pairs rs/rust` for F09–F15 payloads and direct plan; `--verify-only --scope D --pairs py/rust,rs/rust` |
 | E host/build/fixture mechanics | `host.rs`, `host/**`, `harness.rs`, `str_adapter.rs`, `common.py`, `test_impl.py`, `fake_exporter.py` | Starts after A wire agreement; scaffold selective commands early for B–D; no fixture expectations owned here | `python3 bench/l3/opencode/test_impl.py --unit host` (SQLite typed roundtrip/native-Node parity, wx/stdout fd, delta patches); `cargo check --locked --manifest-path bench/l3/opencode/host/Cargo.toml` |
-| F reference/oracle/Q | `reference*.mjs`, `oracle.py`, `q.py`, `q_mutants.py`, `fixtures/**`, `README.md`, `Q_README.md` | A/E formats; can build TS fixtures while B–D write; full differential waits for integration | `python3 bench/l3/opencode/test_impl.py --reference-only --only F03 --only F07 --only F14`; `python3 bench/l3/opencode/q_mutants.py --check` after marker owners finish |
+| F reference/oracle/Q | `reference*.mjs`, `oracle.py`, `q.py`, `q_mutants.py`, `fixtures/**`, `README.md`, `pruv-internal/notes/bench/l3/opencode/Q_README.md` | A/E formats; can build TS fixtures while B–D write; full differential waits for integration | `python3 bench/l3/opencode/test_impl.py --reference-only --only F03 --only F07 --only F14`; `python3 bench/l3/opencode/q_mutants.py --check` after marker owners finish |
 
 Order: A publishes ABI; E scaffolds build/unit commands; B, C, D and F proceed against
 those interfaces. A links dispatch only after module signatures match. Each owner runs

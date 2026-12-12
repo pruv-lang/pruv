@@ -24,5 +24,5 @@ python3 run.py --lair-copy .stage --only mutants
 Without `--lair-copy`, the runner uses the adjacent read-only source snapshot.
 The default seed and 1,024 random strings can be changed with `--seed` and
 `--random`. Use `--only perf` on Linux with GNU `/usr/bin/time -v` for peak RSS
-and alternating hand/Pruv rounds. See [NOTES-GAPS.md](NOTES-GAPS.md) for the ABI
+and alternating hand/Pruv rounds. See NOTES-GAPS.md (`pruv-internal/notes/bench/l3/linkline/NOTES-GAPS.md`) for the ABI
 adaptation and smoke cells.

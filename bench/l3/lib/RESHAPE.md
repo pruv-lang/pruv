@@ -2166,7 +2166,7 @@ All after the last code change (F1 / F4 from the structure comparison).
 ## Step 4.4t: OpenCode moves strings into byte pools (4.4o-SB writing side, 4.4o-EB), hand `dirname` follows Node (4.4q-DN)
 
 Only `bench/l3/opencode` changes (no compiler, no `pkgs/`, so no consumer runs). Detail and tables in
-`bench/l3/opencode/RESHAPE.md` §12.
+`pruv-internal/notes/bench/l3/opencode/RESHAPE.md` §12.
 
 - `path::utility` mode 3: `str_into_bytes(move d)` (hand `data_dir(&conf).into_bytes()`) instead of `to_bytes(d)`.
   `p100` was already moved in 4.4q.
@@ -2235,7 +2235,7 @@ Only `bench/l3/opencode` changes (no compiler, no `pkgs/`, so no consumer runs).
 
 ## Step 4.4u: Qwen chain walk marks and follows separately (4.4d-QC), arena and title without owned copies (4.3e-F, 4.3e-J)
 
-Only `bench/l3/qwen` changes (no compiler, no `pkgs/`, so no consumer runs). Detail in `bench/l3/qwen/RESHAPE.md` §3c.
+Only `bench/l3/qwen` changes (no compiler, no `pkgs/`, so no consumer runs). Detail in `pruv-internal/notes/bench/l3/qwen/RESHAPE.md` §3c.
 
 - `chain::resolve` follows the hand `current_chain`: `select` marks every entry with the current uuid (hand
   `selected.insert`) and only the reached entry's parent is read; `newest` returns the newest entry of the parent uuid
@@ -2679,7 +2679,7 @@ Changes `bench/l3/pkgs/transport`, `codex/rpc.pruv` and a comment in `grok/rpc.p
 
 ### Rows after 4.4zf
 
-- 4.4y-PW is closed in qwen (`bench/l3/qwen/RESHAPE.md`, "Rows after 4.4zf"). The scan moves each parsed user and
+- 4.4y-PW is closed in qwen (`pruv-internal/notes/bench/l3/qwen/RESHAPE.md`, "Rows after 4.4zf"). The scan moves each parsed user and
   assistant `JsonDocument` into a `Vec` (R-6e-12b), and replay walks `parts` only on the selected or attached
   path, using per-element `docs[k]` facts at `vec_get` call arguments (R-6e-3, LG27/LG31). No package or language
   change. No new gap. Not measured.

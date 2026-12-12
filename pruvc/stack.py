@@ -5,7 +5,7 @@ API: plan_stack(program_after_mono, storage_plan, verified) -> StackPlan.
   StackPlan.length(let_node)   -> constant element count
   StackPlan.entries: ordered tuple of (function, statement ordinal, name, length, element bytes)
 
-Rules (docs/P3_STACK_DESIGN.md decisions 1 and 2), applied per function in program order:
+Rules (pruv-internal/notes/docs/P3_STACK_DESIGN.md decisions 1 and 2), applied per function in program order:
   function  : plan_stack       - has a body, not in a recursive call SCC (self-recursion included), and no `cost`
                                   clause when unverified (runtime metering; verified builds erase cost, so the
                                   plan must not depend on it there).

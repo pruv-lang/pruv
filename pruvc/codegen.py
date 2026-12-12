@@ -1623,7 +1623,7 @@ FusePlan = namedtuple("FusePlan", "start arrs n_arr elem idx")
 
 
 def fuse_map(f):
-    """P3-F1 (docs/P3_FUSE_DESIGN.md decision 1): the plan of a fused requires check for an element-wise map, or None.
+    """P3-F1 (pruv-internal/notes/docs/P3_FUSE_DESIGN.md decision 1): the plan of a fused requires check for an element-wise map, or None.
     Purely syntactic.  f returns [i64], has requires, no cost clause, no inout parameter, no refinement; its maximal
     trailing run of requires f.requires[start:] are all `forall t in 0..len(x): P` over distinct [i64] parameters x that
     fast_forall accepts reading exactly x[t]; its body is exactly
@@ -2297,7 +2297,7 @@ class Gen:
         return "(%s).%s(%s)" % (s.fuse_elem(e.left, plan), name, s.fuse_elem(e.right, plan))
 
     def fuse_text(s, f, plan):
-        """P3-F1: the one-line fused path (docs/P3_FUSE_DESIGN.md decision 4)"""
+        """P3-F1: the one-line fused path (pruv-internal/notes/docs/P3_FUSE_DESIGN.md decision 4)"""
         preds = [s.cfuse(q.body, q.var, plan) for q in f.requires[plan.start:]]
         guards = ["%s.len() == pruv_fn" % x for x in plan.arrs if x != plan.n_arr]
         guards.append("(%di128 * (pruv_fn as i128)) <= (pruv_budget as i128)" % len(plan.arrs))
@@ -2776,7 +2776,7 @@ class Gen:
         if arr is not None and is_str(e.hi.args[0].ty):  # G2 B2: no sorted fast path for str
             arr = None
         if arr is not None:
-            # O(n) equivalent (docs/M0_CONTRACTS.md C): forall pruv_sk in 1..len(a): a[pruv_sk-1] <= a[pruv_sk]
+            # O(n) equivalent (pruv-internal/notes/docs/M0_CONTRACTS.md C): forall pruv_sk in 1..len(a): a[pruv_sk-1] <= a[pruv_sk]
             L = dict(line=e.line, col=e.col)
             kv = Var(name="pruv_sk", **L)
             aty = e.hi.args[0].ty            # type of the original array variable

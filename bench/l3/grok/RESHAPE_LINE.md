@@ -17,7 +17,7 @@ pruvc-rs/ were not touched. Compiler: pruvc-rs release (`PRUVC_RS`), pair rs/rus
 | rpc-lines-8m | L | 33198291 | 28787521 | 1.153x | 10616832 | 10125312 | 1.049x |
 
   perf_cells: `bench/l3/grok/perf/work/perf_cells.json` (not committed; work/ is local).
-  For reference: the old tape path was 3.49x at M (docs/L3_DB62.md, rs-rust 92.0 / 26.4 ms); the first DB65 cut without
+  For reference: the old tape path was 3.49x at M (pruv-internal/notes/docs/L3_DB62.md, rs-rust 92.0 / 26.4 ms); the first DB65 cut without
   the trim fast path measured 1.598x M / 1.594x L.
 
 ## Structure: line path, Pruv old vs Pruv new vs hand

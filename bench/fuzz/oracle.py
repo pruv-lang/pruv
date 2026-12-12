@@ -14,7 +14,7 @@ Supported subset (anything else -> OracleUnsupported):
     is_variant/variant_field, == != on Option/Result/struct/enum.
     A quantifier/aggregate body extends as far right as possible (full `==>` level expression).
 
-G2 (docs/G2_Q1_IMPL.md 5.1): types [u8] ("array_u8"), [bool] ("array_bool"), str ("str"; value = immutable
+G2 (pruv-internal/notes/docs/G2_Q1_IMPL.md 5.1): types [u8] ("array_u8"), [bool] ("array_bool"), str ("str"; value = immutable
   `bytes`, run()/check_requires() also take a Python str / UTF-8 bytes for str parameters); string literals
   (escapes \\" \\\\ \\n \\r \\t \\0); is_char_boundary / substr; alloc narrow type only right of a typed `let`, right of
   a reassignment of that variable, right after `return`; faults elem_range / slice_range / slice_cut.
