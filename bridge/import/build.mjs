@@ -1,5 +1,5 @@
-// Run with PRUVC pointing at an absolute path to the release compiler.
-// Verify the Claude root here and let the JPEG crate verify its own job.
+// Run with PRUVC pointing at a release pruvc. Generate from the frozen
+// Claude root with verification enabled, then link the same string adapter.
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

@@ -1,6 +1,5 @@
-//! Node-API jobs for Claude import and JPEG preprocessing.
-use napi::{bindgen_prelude::{AsyncTask, Buffer, TypeName, ToNapiValue, Uint8Array}, Env, Error, Result, Task};
-use std::panic::{catch_unwind, AssertUnwindSafe};
+//! Synchronous Node-API jobs. Only the import worker loads this module.
+use napi::{bindgen_prelude::Uint8Array, Error, Result};
 use napi_derive::napi;
 
 #[allow(dead_code, unused_imports, clippy::all)]
@@ -8,7 +7,7 @@ use napi_derive::napi;
 mod claude;
 
 #[napi]
-pub const API_VERSION: u32 = 3;
+pub const API_VERSION: u32 = 1;
 
 #[napi(object)]
 pub struct Edge {
@@ -90,77 +89,20 @@ impl Packet {
     }
 }
 
-// The queued job owns its input. JS may retain or mutate the original
-// bytes, and can replay them without waiting for a cancelled native job.
-pub struct ImportTask<T>(Option<Box<dyn FnOnce() -> Result<T> + Send>>);
-
-impl<T: Send + ToNapiValue + TypeName + 'static> Task for ImportTask<T> {
-    type Output = T;
-    type JsValue = T;
-
-    fn compute(&mut self) -> Result<T> {
-        let work = self.0.take().ok_or_else(invalid)?;
-        catch_unwind(AssertUnwindSafe(work)).map_err(|_| invalid())?
-    }
-
-    fn resolve(&mut self, _: Env, output: T) -> Result<T> {
-        Ok(output)
-    }
-}
-
 // Lair checks cwd and selects authorized files from their heads in TS.
 // Batch all remaining tail work into one crossing, preserving input order.
 #[napi(catch_unwind)]
-pub fn list_external(files: Vec<Edge>) -> Result<AsyncTask<ImportTask<Vec<Tail>>>> {
-    if files.len() > 50 || files.iter().any(|edge| edge.data.len() > 65_536) { return Err(invalid()); }
-    let files: Vec<_> = files.into_iter().map(|edge| (edge.data.to_vec(), edge.cut)).collect();
-    Ok(AsyncTask::new(ImportTask(Some(Box::new(move || {
-        files.into_iter().map(|(data, cut)| {
-            let p = Packet::decode(claude::tail_packet(&data, cut.into()), 1)?;
-            Ok(Tail { title: p.field(8)?, last_at: p.timestamp(14)? })
-        }).collect()
-    })))))
+pub fn list_external(files: Vec<Edge>) -> Result<Vec<Tail>> {
+    if files.len() > 50 { return Err(invalid()); }
+    files.into_iter().map(|edge| {
+        let p = Packet::decode(claude::tail_packet(&edge.data, edge.cut.into()), 1)?;
+        Ok(Tail { title: p.field(8)?, last_at: p.timestamp(14)? })
+    }).collect()
 }
 
 #[napi(catch_unwind)]
-pub fn read_external(data: Uint8Array, cut: bool) -> Result<AsyncTask<ImportTask<Record>>> {
-    if data.len() > 8_388_608 { return Err(invalid()); }
-    let data = data.to_vec();
-    Ok(AsyncTask::new(ImportTask(Some(Box::new(move || {
-        let packet = claude::window_packet(&data, cut.into());
-        drop(data);
-        decode_record(packet)
-    })))))
-}
-
-#[napi(object)]
-pub struct JpegResult {
-    pub status: String,
-    pub bytes: Option<Buffer>,
-}
-
-#[napi(catch_unwind)]
-pub fn shrink_jpeg(data: Uint8Array) -> AsyncTask<ImportTask<JpegResult>> {
-    // Match the Lair document file limit before copying into the queued task.
-    const MAX_INPUT_BYTES: usize = 100 * 1024 * 1024;
-    let data = (data.len() <= MAX_INPUT_BYTES).then(|| data.to_vec());
-    AsyncTask::new(ImportTask(Some(Box::new(move || {
-        use pruv_jpeg::Outcome;
-        let outcome = data.as_deref().map_or(Outcome::Limit, pruv_jpeg::shrink_jpeg);
-        let (status, bytes) = match outcome {
-            Outcome::Encoded(bytes) => ("encoded", Some(bytes.into())),
-            Outcome::Unchanged => ("unchanged", None),
-            Outcome::NotJpeg => ("not_jpeg", None),
-            Outcome::Decode => ("decode", None),
-            Outcome::Encode => ("encode", None),
-            Outcome::Limit => ("limit", None),
-        };
-        Ok(JpegResult { status: status.to_owned(), bytes })
-    }))))
-}
-
-fn decode_record(packet: Vec<i64>) -> Result<Record> {
-    let p = Packet::decode(packet, 2)?;
+pub fn read_external(data: Uint8Array, cut: bool) -> Result<Record> {
+    let p = Packet::decode(claude::window_packet(&data, cut.into()), 2)?;
     let mut turns = Vec::with_capacity(p.slots[7] as usize);
     for i in (18..p.slots.len()).step_by(10) {
         turns.push(Turn {
