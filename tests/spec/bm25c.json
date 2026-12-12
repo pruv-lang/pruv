@@ -1,0 +1,5 @@
+{
+  "gen_contains": ["Postings { One(u32, u32), Many(::std::vec::Vec<u32>) }", "pairs.push(doc)", "Postings::Many(v);"],
+  "gen_absent": [".clone()", "Clone::clone("],
+  "run": {"backends":["rust"],"flags_matrix":[[],["--no-verify"]],"exit":0,"alloc_balance":true,"stdout_lines":["[0,2,1,1,2,2][0,1]"]}
+}

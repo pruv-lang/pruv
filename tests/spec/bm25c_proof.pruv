@@ -1,0 +1,24 @@
+// spec: R-6e-3 accept
+enum Entry { Empty, Many(items: Vec<i64>) }
+
+fn extend(inout v: Vec<Entry>, early: bool) -> () ! alloc
+  requires len(v) == 1
+  requires is_variant(v[0], Entry::Many)
+  requires len(variant_field(v[0], Entry::Many, items)) == 0
+  ensures len(v) == 1
+  ensures is_variant(v[0], Entry::Many)
+  ensures len(variant_field(v[0], Entry::Many, items)) == 1
+{
+  match vec_at_mut::<Entry>(inout v, 0) {
+    Some(slot) => {
+      match slot {
+        Entry::Empty => {}
+        Entry::Many(items) => {
+          items = vec_push::<i64>(move items, 7);
+          if early { return; }
+        }
+      }
+    }
+    None => {}
+  }
+}

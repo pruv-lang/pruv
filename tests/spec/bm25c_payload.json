@@ -1,0 +1,5 @@
+{
+  "gen_contains": ["items.push(9u32)", "match slot"],
+  "gen_absent": [".clone()", "Clone::clone("],
+  "run": {"backends":["rust","llvm"],"flags_matrix":[[],["--no-verify"]],"exit":0,"alloc_balance":true,"stdout_lines":["4"]}
+}

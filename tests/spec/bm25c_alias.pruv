@@ -1,0 +1,11 @@
+// spec: R-6e-3 reject
+enum Entry { Empty, Many(items: Vec<i64>) }
+fn f(inout v: Vec<Entry>) -> () ! alloc {
+  match vec_get::<Entry>(v, 0) {
+    Entry::Empty => {}
+    Entry::Many(items) => {
+      v = vec_push::<Entry>(move v, Entry::Empty);
+      let n: i64 = len(items);
+    }
+  }
+}

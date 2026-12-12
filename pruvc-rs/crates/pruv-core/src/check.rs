@@ -1323,6 +1323,10 @@ pub(crate) fn same_place(a: &Expr, b: &Expr) -> bool {
     matches!((ar, br), (Expr::Var(a), Expr::Var(b)) if a.name == b.name) && ap == bp
 }
 
+pub fn mutable_variant_vector(m: &Match, arm: &MatchArm, key: &str) -> bool {
+    m.borrow && arm.enum_name.is_some() && arm.binders.len() == 1 && crate::gtype::key_is_scalar_vec(key)
+}
+
 pub fn walk_assignments(stmts: &[Stmt], visit: &mut impl FnMut(&str, &[String])) {
     for stmt in stmts {
         match stmt {
@@ -1335,6 +1339,9 @@ pub fn walk_assignments(stmts: &[Stmt], visit: &mut impl FnMut(&str, &[String]))
             Stmt::While(s) => walk_assignments(&s.body, visit),
             Stmt::ForMap(s) => walk_assignments(&s.body, visit),
             Stmt::Match(s) => {
+                if s.borrow && s.arms.iter().any(|a| a.enum_name.is_some()) {
+                    if let Expr::Var(v) = &s.scrutinee { visit(&v.name, &[]); }
+                }
                 for arm in &s.arms {
                     walk_assignments(&arm.body, visit);
                 }
@@ -3109,10 +3116,10 @@ impl Checker {
                     return Ok(());
                 }
                 self.collection_payload(line, col, v, "a HashMap value")?;
-                if text_key && *v != i64t() && *v != boolt() && !self.owned_aggregate(v) {
+                if text_key && *v != i64t() && *v != boolt() && !self.collection_aggregate(v) {
                     return Err(terr(line, col, "foreign_owned_type", "String-keyed maps require i64, bool or owned aggregate values", ""));
                 }
-                if !text_key && *k != i64t() && v.owner.is_none() && v.args.is_empty() && self.holder_records.contains(&v.name) {
+                if !text_key && *k != i64t() && v.owner.is_none() && v.args.is_empty() && (self.holder_records.contains(&v.name) || self.owned_element_enum(v)) {
                     return Err(terr(line, col, "foreign_owned_type", "aggregate HashMap values with owned fields require i64 or String keys", "")); // D90
                 }
                 if !text_key && *k != i64t() && v.owner.is_none() {
@@ -3533,6 +3540,8 @@ impl Checker {
                             || (crate::llvmgen::host_enum(&self.tt, d.name()).is_some() || crate::llvmgen::host_tuple(&self.tt, d.name()).is_some()) && crate::llvmgen::host_vec_struct(&self.tt, &f.ty).is_some()
                             || crate::llvmgen::host_record(&self.tt, d.name()).is_some()
                             || matches!(d, TypeDecl::Struct(_)) && self.state_collection(&ft)
+                            || matches!(d, TypeDecl::Enum(_)) && ft.name == "vec" && !self.vec_scc_edge(d.name(), &ft)
+                                && ft.args.first().is_some_and(|e| self.collection_aggregate(e))
                             || self.vec_scc_edge(d.name(), &ft)))
                     {
                         if matches!(ft.name.as_str(), "vec" | "vecdeque" | "hashmap") {
@@ -3583,11 +3592,14 @@ impl Checker {
             && !crate::typeinfo::is_builtin_type_name(&ty.name)
     }
 
-    /// R-6e-20: `e` is a catalog `vec_get` of a recursive vector element (a borrowed read).
+    /// R-6e-3/20: a matched enum or recursive element stays borrowed from its vector.
     fn rec_vec_get<'e>(&self, e: &'e Expr) -> Option<&'e Call> {
         match e {
             Expr::Call(call) if call.name == "vec_get" && !self.funcs.contains_key(&call.name)
-                && call.ty.as_deref().is_some_and(|ty| self.recursive_vec_element(&GType::from_key(ty))) => Some(call),
+                && call.ty.as_deref().is_some_and(|ty| {
+                    let t = GType::from_key(ty);
+                    self.recursive_vec_element(&t) || self.owned_element_enum(&t)
+                }) => Some(call),
             _ => None,
         }
     }
@@ -3840,6 +3852,40 @@ impl Checker {
         }))
     }
 
+    // R-6e-3: expand internal Vec elements and map values, not entry layouts or deque types.
+    fn collection_aggregate(&self, ty: &GType) -> bool {
+        self.owned_aggregate(ty) || self.owned_element_enum(ty)
+    }
+
+    fn owned_element_enum(&self, ty: &GType) -> bool {
+        if ty.owner.is_some() || !ty.args.is_empty() || !matches!(self.decls.get(&ty.name), Some(TypeDecl::Enum(_))) {
+            return false;
+        }
+        self.element_enum_memo(ty, &mut HashMap::new())
+    }
+
+    // Field validation runs before compute_extended. Require an actual owned payload even on this first pass.
+    fn element_enum_memo(&self, ty: &GType, memo: &mut HashMap<String, bool>) -> bool {
+        if ty.owner.is_some() || !ty.args.is_empty() { return false; }
+        if let Some(&ok) = memo.get(&ty.name) { return ok; }
+        let ok = matches!(self.decls.get(&ty.name), Some(TypeDecl::Enum(d))
+            if d.tparams.is_empty() && !d.borrowing && !self.type_sccs.iter().any(|s| s.contains(&ty.name))
+            && d.variants.iter().flat_map(|v| &v.fields).any(|f| {
+                let t = GType::from_key(&f.ty);
+                t.contains_collection() || t.is_array() || t.has_buffer_value()
+            })
+            && d.variants.iter().flat_map(|v| &v.fields).all(|f| {
+                let t = GType::from_key(&f.ty);
+                !f.borrowed && (crate::gtype::key_is_owned_field(&f.ty, &self.tt)
+                    || matches!(f.ty.as_str(), "array" | "array_u8" | "array_u16")
+                    || matches!((t.name.as_str(), t.args.as_slice()), ("vec", [e]) if self.owned_aggregate(e) || self.element_enum_memo(e, memo))
+                    || !t.contains_collection() && !t.is_array() && t != strt() && !t.has_owned_value()
+                        && dependencies(&t).iter().all(|n| !self.extended.contains(n)))
+            }));
+        memo.insert(ty.name.clone(), ok);
+        ok
+    }
+
     fn owned_aggregate(&self, ty: &GType) -> bool {
         ty.owner.is_none() && ty.args.is_empty()
             && (self.struct_decl(&ty.name).is_some_and(|s| s.sealed) || self.holder_records.contains(&ty.name)
@@ -3991,8 +4037,8 @@ impl Checker {
         match (ty.name.as_str(), ty.args.as_slice()) {
             ("hashset", [k]) => *k == i64t() || k.to_key() == "string",
             ("vecdeque", [v]) => self.owned_aggregate(v),
-            ("vec", [v]) => self.owned_aggregate(v) || self.recursive_vec_element(v),
-            ("hashmap", [k, v, ..]) => (*k == i64t() || k.to_key() == "string") && (self.owned_aggregate(v) || text_value(v)),
+            ("vec", [v]) => self.collection_aggregate(v) || self.recursive_vec_element(v),
+            ("hashmap", [k, v, ..]) => (*k == i64t() || k.to_key() == "string") && (self.collection_aggregate(v) || text_value(v)),
             _ => false,
         }
     }
@@ -4027,7 +4073,7 @@ impl Checker {
                     format!("give {name} a field"),
                 ));
             }
-            if self.owned_aggregate(ty) {
+            if self.collection_aggregate(ty) {
                 return Ok(());
             }
         }
@@ -4137,7 +4183,7 @@ impl Checker {
                 if let Some((ml, mc)) = p.mode_pos {
                     let pt = GType::from_key(&p.ty);
                     let aggregate_collection = pt.owner.is_none() && pt.name == "hashmap"
-                        && pt.args.get(1).is_some_and(|payload| self.owned_aggregate(payload));
+                        && pt.args.get(1).is_some_and(|payload| self.collection_aggregate(payload));
                     let trait_parameter = pt.owner.as_deref() == Some(format!("fn:{}", f.name).as_str())
                         && f.tparams.get(pt.index).and_then(|t| t.bound.as_deref()).is_some_and(|bound|
                             self.traits.traits.iter().any(|tr| tr.name == bound
@@ -4933,7 +4979,7 @@ impl Checker {
         }
         let aggregates = self.decls.keys().filter(|n| {
             let ty = GType::from_key(n);
-            self.owned_aggregate(&ty) || self.recursive_vec_element(&ty) || self.plain_collection_struct(&ty)
+            self.collection_aggregate(&ty) || self.recursive_vec_element(&ty) || self.plain_collection_struct(&ty)
                 // GAPFIX-16: `Some(e)` of a plain owned enum moves it (a later use is a use after move)
                 || self.is_extended(&ty) && self.plain_owned_enum(&ty)
                 || host && f.params.iter().any(|p| p.ty == **n) && (crate::llvmgen::host_enum(&self.tt,n).is_some() || crate::llvmgen::host_tuple(&self.tt,n).is_some())
@@ -6062,7 +6108,7 @@ impl Checker {
                 self.check_borrow(s.line, s.col, &s.name, &[])?; // G9 A0
                 let scalar_binder = v.scalar_mut_binder();
                 let record_binder = v.kind == "map_inout"
-                    && (self.owned_aggregate(&v.ty) || self.recursive_vec_element(&v.ty));
+                    && (self.collection_aggregate(&v.ty) || self.recursive_vec_element(&v.ty));
                 let scalar_inout = v.kind == "inout" && (v.ty.int_width().is_some() || v.ty == boolt());
                 if s.deref && !(scalar_binder || record_binder) {
                     return Err(terr(s.line, s.col, "type_mismatch",
@@ -7566,6 +7612,13 @@ impl Checker {
             Some((v.name.clone(), path))
         });
         let mpath = self.match_inout_path(&m.scrutinee, &t, scope);
+        // A mutable collection slot lends the active variant's vector. Other enum matches stay shared.
+        let slot = match &m.scrutinee {
+            Expr::Var(v) if user && self.owned_element_enum(&t) && self.value_arms.is_empty()
+                && scope.get(&v.name).is_some_and(|e| e.kind == "map_inout") => Some(v.name.clone()),
+            _ => None,
+        };
+        if let Some(name) = &slot { self.check_borrow(line, col, name, &[])?; }
         let vec_read = self.rec_vec_get(field_place(&m.scrutinee).0);
         // R-6e-31h (SD-LANG-12): an owned String / array payload read through a borrowed place (a read parameter,
         // a field of a borrowed record or of a `vec_get` element) is viewed, not moved: Rust `match x.as_deref()`
@@ -7589,7 +7642,7 @@ impl Checker {
             && !field_place(&m.scrutinee).1.iter().any(|f| f.starts_with(|c: char| c.is_ascii_digit()))
             && (elem_read.is_some() || matches!(field_place(&m.scrutinee).0, Expr::Var(_))
                 && place_root(&m.scrutinee).and_then(|r| scope.get(r)).is_some_and(|e| matches!(e.kind, "param" | "ref_local")));
-        let root = if m.borrow {
+        let root = if m.borrow && !user {
             elem_read.or_else(|| place_root(&m.scrutinee).map(str::to_string))
         } else if let Some(mut call) = vec_read {
             // a nested borrowed element read borrows the outermost vector
@@ -7694,7 +7747,7 @@ impl Checker {
         };
         let groups = or_groups(&m.arms.iter().map(|a| a.body.as_slice()).collect::<Vec<_>>());
         let mut alt_names: Vec<Option<Vec<(String, GType)>>> = vec![None; m.arms.len()];
-        let view = m.borrow;
+        let view = m.borrow && !user;
         for (ai, a) in m.arms.iter_mut().enumerate() {
             let mut sc = scope.clone();
             let (nl, nc) = if user { (a.line, a.col) } else { (line, col) };
@@ -7732,6 +7785,9 @@ impl Checker {
                 }
                 vec![payload; a.binders.len()]
             };
+            let vector_arm = slot.is_some() && matches!(ftypes.as_slice(), [t] if crate::gtype::key_is_scalar_vec(&t.to_key()));
+            // Scalar binders are copies, so replacing One while using its old fields is safe.
+            let copied_arm = slot.is_some() && ftypes.iter().all(|t| t.int_width().is_some() || *t == boolt());
             if a.pat_lets == 0 && !a.pats.is_empty() {
                 // P8: `Some((a, b))` binds the temporary a.binders[k]; its components become leading lets
                 let mut lets = Vec::new();
@@ -7760,7 +7816,7 @@ impl Checker {
                 }
                 // G9 A0: a buffer payload is a read view (like a parameter): returning it needs copy()
                 let kind = if a.ctor != "Err" && t.view_payload().is_some() || view { "ref_local" }
-                    else if map_mut { "map_inout" } else if map_borrow { "map_view" }
+                    else if vector_arm { "inout" } else if map_mut { "map_inout" } else if map_borrow { "map_view" }
                     else if bt.is_array() || *bt == strt() || (user && bt.name == "option" && bt.has_string_value()) { "param" } else { "local" };
                 sc.insert(b.clone(), Entry { ty: bt.clone(), mutable: map_take, kind });
             }
@@ -7773,7 +7829,7 @@ impl Checker {
                 for ((b, bt), fname) in a.binders.iter().zip(ftypes.iter()).zip(fnames.iter()) {
                     // GAPFIX-33 audit: a `Vec<T>` binder too, so it moves only out of a movable scrutinee (an outer
                     // arm on the same owner would keep reading the moved buffer)
-                    if self.is_struct(bt) || self.is_enum(bt) || bt.name == "vec" {
+                    if self.is_struct(bt) || self.is_enum(bt) || bt.name == "vec" && !vector_arm {
                         self.record_binders.insert(b.clone());
                         if self.boxed.contains(&field_label(&t.name, Some(a.ctor.as_str()), fname)) {
                             self.boxed_binders.insert(b.clone());
@@ -7813,7 +7869,7 @@ impl Checker {
             }
             let active = root.as_ref().filter(|_| !map_borrow || a.ctor == "Some");
             let borrowed = mutable_place.as_ref().filter(|_| a.ctor == "Some");
-            let arm_path = mpath.as_ref().or(nested_map_path.as_ref().filter(|_| a.ctor == "Some"));
+            let arm_path = mpath.as_ref().filter(|_| !copied_arm).or(nested_map_path.as_ref().filter(|_| a.ctor == "Some"));
             if let Some(r) = active {
                 self.active_roots.push((r.clone(), map_read_path.is_some()));
             }
@@ -7827,7 +7883,11 @@ impl Checker {
             if let Some(place) = read_path {
                 self.map_read_paths.push(place.clone());
             }
+            if vector_arm {
+                self.map_roots.push((slot.clone().unwrap(), Vec::new(), a.binders.clone()));
+            }
             self.block(&mut a.body, &mut sc)?;
+            if vector_arm { self.map_roots.pop(); }
             if read_path.is_some() {
                 self.map_read_paths.pop();
             }
@@ -7848,6 +7908,8 @@ impl Checker {
             self.record_binders = saved_records;
             self.boxed_binders = saved_boxed;
         }
+        // On a user enum this marks a reborrow of the mutable element, never an owned match.
+        m.borrow |= slot.is_some();
         Ok(())
     }
 
@@ -8416,7 +8478,7 @@ impl Checker {
         if (is_narrow(ty) || ty.name == "vecdeque" || crate::gtype::is_tuple_name(&ty.name)) && matches!(e, Expr::Call(x) if ValueIf::matches(x) || crate::ast::ValueMatch::matches(x)) {
             return self.expect(e, ty, scope, c, None).map(|_| false);
         }
-        let got = if borrow_vector && (self.recursive_vec_element(ty) || self.owned_aggregate(ty) || nested_row(ty)) {
+        let got = if borrow_vector && (self.recursive_vec_element(ty) || self.collection_aggregate(ty) || nested_row(ty)) {
             self.read_expr(e, scope, c, &["vec_get"])?
         } else {
             self.expr(e, scope, c)?
@@ -12469,7 +12531,7 @@ impl Checker {
                 if *key != i64t() && key.to_key() != "string" {
                     return Err(terr(line, col, "foreign_owned_type", "map_take requires i64 or String keys", ""));
                 }
-                if *value != i64t() && *value != boolt() && !self.owned_aggregate(value) {
+                if *value != i64t() && *value != boolt() && !self.collection_aggregate(value) {
                     return Err(terr(line, col, "foreign_owned_type", "map_take requires i64, bool or owned aggregate values", ""));
                 }
             }
@@ -12639,7 +12701,7 @@ impl Checker {
         if cat.is_some() && n == "vec_at_mut" {
             let elem = &targs.as_ref().unwrap()[0];
             // GAPFIX-18 (LMAPWC-G1): a `Vec<Option<s>>` element of a scalar `s` is written in place as well
-            if !crate::intwidth::is_wide_arg(&elem.name) && !self.owned_aggregate(elem) && !self.recursive_vec_element(elem)
+            if !crate::intwidth::is_wide_arg(&elem.name) && !self.collection_aggregate(elem) && !self.recursive_vec_element(elem)
                 && !crate::llvmgen::scalar_option_elem(&elem.to_key()) {
                 return Err(terr(line, col, "foreign_owned_type", "vec_at_mut requires an owned aggregate element", ""));
             }
@@ -12685,7 +12747,7 @@ impl Checker {
                     "an aggregate collection payload needs a constructor, call result or move", ""));
             }
             let payload = targs.as_ref().and_then(|a| a.last()).unwrap();
-            if (self.owned_aggregate(payload) || n == "vec_push" && (self.recursive_vec_element(payload) || crate::llvmgen::text_enum(&self.tt, &payload.to_key()).is_some()))
+            if (self.collection_aggregate(payload) || n == "vec_push" && (self.recursive_vec_element(payload) || crate::llvmgen::text_enum(&self.tt, &payload.to_key()).is_some()))
                 && !matches!(arg, Expr::StructLit(_) | Expr::EnumCtor(_) | Expr::Call(_) | Expr::Move(_))
             {
                 return Err(terr(arg.line(), arg.col(), "foreign_move", "an aggregate collection payload needs a constructor, call result or move", ""));
