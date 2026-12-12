@@ -1,0 +1,12 @@
+{
+  "backends": ["rust", "llvm"],
+  "flags_matrix": [[], ["--no-verify"]],
+  "exit": 0,
+  "llvm": {
+    "ll_contains": ["%pruv_t_Code = type { i8 }", "define zeroext i1 @pruv_abi_enabled__typed(", "ptr sret(%pruv_t_Info)", "ptr sret({ i8, [2 x i64] })"],
+    "ll_absent": [" = load %pruv_t_Facts,"],
+    "bindings_contains": ["#[repr(u8)]", "fn pruv_abi_echo__typed(p0: *const ::std::ffi::c_void) -> Pruv__Info;", "fn pruv_abi_remain__typed(p0: i64, p1: i64, p2: i64) -> Countdown;"],
+    "bindings_absent": ["let mut pruv__w_", "let mut pruv__out = [0i64;"],
+    "lto_symbols_absent": ["pruv_abi_echo__typed", "pruv_abi_enabled__typed", "pruv_abi_remain__typed"]
+  }
+}

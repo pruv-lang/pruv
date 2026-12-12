@@ -823,7 +823,7 @@ len.ok:
   ret i64 %rz
 }
 
-define i64 @pruv_abi_same_units__typed(ptr %a.a.a, i64 %a.a.n, ptr %a.b.a, i64 %a.b.n) alwaysinline {
+define zeroext i1 @pruv_abi_same_units__typed(ptr %a.a.a, i64 %a.a.n, ptr %a.b.a, i64 %a.b.n) alwaysinline {
 entry:
   %ln.p0 = icmp ugt i64 %a.a.n, 1099511627776
   %ln.p1 = icmp ugt i64 %a.b.n, 1099511627776
@@ -839,6 +839,5 @@ len.bad.1:
   unreachable
 len.ok:
   %r = call i1 @same_units__pruv_body(ptr %a.a.a, i64 %a.a.n, ptr %a.b.a, i64 %a.b.n)
-  %rz = zext i1 %r to i64
-  ret i64 %rz
+  ret i1 %r
 }

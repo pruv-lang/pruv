@@ -1,0 +1,4 @@
+// spec: R-6p-9 R-6p-21
+pub enum Code { A, B, C }
+pub struct Info { code: Code, n: i64, m: Option<Code> }
+pub fn echo(i: Info) -> Info { return i; }

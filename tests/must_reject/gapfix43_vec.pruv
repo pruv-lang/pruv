@@ -1,0 +1,3 @@
+pub enum Code { A, B }
+pub struct Facts { mode: Code }
+pub fn bad(v: Vec<Facts>) -> Code { return vec_get::<Facts>(v, 0).mode; }

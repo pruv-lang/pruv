@@ -611,7 +611,11 @@ pub(crate) fn emit_record_types(
             if explicit.is_some() { ", private_interfaces" } else { "" }
         ));
         let sealed = matches!(d, TypeDecl::Struct(s) if s.sealed);
-        if !sealed && float_records.contains(d.name()) {
+        if llvm_bindings && tt.byte_enums.contains(d.name()) {
+            out.push("#[repr(u8)]".into());
+        } else if llvm_bindings && matches!(d, TypeDecl::Enum(_)) && float_records.contains(d.name()) {
+            out.push("#[repr(C, u8)]".into());
+        } else if !sealed && float_records.contains(d.name()) {
             out.push("#[repr(C)]".into());
         }
         if sealed || ext.contains(d.name()) {

@@ -1396,7 +1396,7 @@ enum.ok0:
   ret i64 %rz
 }
 
-define i64 @pruv_abi_read_flag__typed(ptr %a.p) alwaysinline {
+define zeroext i1 @pruv_abi_read_flag__typed(ptr %a.p) alwaysinline {
 entry:
   %a.tuple$002ep$002e0 = getelementptr i64, ptr %a.p, i64 0
   call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e0, i64 1, i64 1)
@@ -1422,8 +1422,7 @@ enum.ok0:
   %tuple.p = alloca %pruv_t_Pruv__tup_6_string_4_bool
   store %pruv_t_Pruv__tup_6_string_4_bool %w.8, ptr %tuple.p
   %r = call i1 @read_flag__pruv_body(ptr %tuple.p)
-  %rz = zext i1 %r to i64
-  ret i64 %rz
+  ret i1 %r
 }
 
 define internal i64 @inspect__pruv_body(ptr noundef noalias nocapture readonly nonnull dereferenceable(49) %p.p) alwaysinline {

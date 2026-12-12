@@ -11,7 +11,7 @@ use crate::typeinfo::TypeTable;
 use crate::pyjson::{dumps, Json};
 
 /// Decl-order record layout of today's raw C entries (SPEC R-6p). A layout change bumps it with the header define.
-pub const ABI_LAYOUT: i64 = 1;
+pub const ABI_LAYOUT: i64 = 2;
 
 /// `define <ret> @<sym>(<params>) ..` lines of `ir` whose symbol starts `<pre>pruv_abi_`: (the rest of the symbol,
 /// prototype `<ret> (<params>)`). The caller matches `<name>` and `<name>__typed` exactly, so an impl method named

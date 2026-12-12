@@ -863,6 +863,8 @@ pub struct TypeTable {
     pub g9_ext: HashSet<String>,
     /// G9 A3 (Python `tt.g9_boxed`): labels of the boxed fields; set by `llvmgen::new_tt`, empty otherwise.
     pub g9_boxed: HashSet<String>,
+    /// Fieldless entry types with a byte discriminant in LLVM code and Rust mirrors.
+    pub byte_enums: HashSet<String>,
     /// LLVM code-form enums with overlapping payloads, keyed by name with the payload word bound.
     pub union_words: HashMap<String, usize>,
     /// GAPFIX-33: the program's host entries are raw C (`raw_entries = "c"`); set by `make_type_table`.

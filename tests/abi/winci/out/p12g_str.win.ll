@@ -360,15 +360,14 @@ entry:
   ret i64 %rz
 }
 
-define i64 @pruv_abi_matches_text__typed(ptr %a.s) alwaysinline {
+define zeroext i1 @pruv_abi_matches_text__typed(ptr %a.s) alwaysinline {
 entry:
   call void @pruv_owned_check_v1(ptr %a.s, i64 1, i64 1)
   %v.s = load { ptr, i64, i64 }, ptr %a.s
   %d.s = extractvalue { ptr, i64, i64 } %v.s, 0
   %n.s = extractvalue { ptr, i64, i64 } %v.s, 1
   %r = call i1 @matches_text__pruv_body(ptr %a.s)
-  %rz = zext i1 %r to i64
-  ret i64 %rz
+  ret i1 %r
 }
 
 define internal void @keep__pruv_body(ptr noundef %out, ptr noundef noalias %p.s) alwaysinline {

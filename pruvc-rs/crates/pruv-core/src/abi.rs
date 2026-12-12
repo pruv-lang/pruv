@@ -193,7 +193,7 @@ impl<'a> Words<'a> {
             let slot = self.gep(ptr, off);
             return Ok(self.op(format!("load {}, ptr {slot}", lty(ty))));
         }
-        if ty == "f64" || crate::intwidth::is_narrow(ty) || (in_tuple && ty == "bool") {
+        if self.tt.byte_enums.contains(ty) || ty == "f64" || crate::intwidth::is_narrow(ty) || (in_tuple && ty == "bool") {
             return self.de_new(ty, ptr, off, act, in_tuple);
         }
         let tt = self.tt;
@@ -387,6 +387,10 @@ impl<'a> Words<'a> {
                     Some(a) if on => self.op(format!("select i1 {}, i64 {}, i64 0", a, w)),
                     _ => w.clone(),
                 };
+                if tt.byte_enums.contains(ty) {
+                    let byte = self.op(format!("trunc i64 {tag} to i8"));
+                    return Ok(self.op(format!("insertvalue {tstr} zeroinitializer, i8 {byte}, 0")));
+                }
                 acc = self.op(format!("insertvalue {} zeroinitializer, i64 {}, 0", tstr, tag));
                 let mut o = off + 1;
                 let mut idx = 1usize;
@@ -521,6 +525,7 @@ impl<'a> Words<'a> {
             }
             TypeDecl::Enum(ed) => {
                 let tag = self.op(format!("extractvalue {} {}, 0", tstr, x));
+                let tag = if tt.byte_enums.contains(ty) { self.op(format!("zext i8 {tag} to i64")) } else { tag };
                 let tw = match act {
                     Some(a) => self.op(format!("select i1 {}, i64 {}, i64 0", a, tag)),
                     None => tag.clone(),
@@ -564,7 +569,7 @@ impl<'a> Words<'a> {
             self.lines.push(format!("store {} {x}, ptr {slot}", lty(ty)));
             return Ok(());
         }
-        if ty == "f64" || crate::intwidth::is_narrow(ty) {
+        if self.tt.byte_enums.contains(ty) || ty == "f64" || crate::intwidth::is_narrow(ty) {
             return self.ser_new(ty, x, ptr, off, act);
         }
         let tt = self.tt;
@@ -669,6 +674,7 @@ pub(crate) fn field_layout(tt: &TypeTable, ty: &str) -> (usize, usize) {
     match ty {
         "string" | "array_u8" => (24, 8),
         "bool" => (1, 1),
+        t if tt.byte_enums.contains(t) => (1, 1),
         "f64" => (8, 8),
         t if t.starts_with("vec<") => (24, 8),
         t => {
@@ -799,7 +805,7 @@ impl<'a> RecordScan<'a> {
     }
 
     fn tag(&mut self, ptr: &str, count: usize, check: RecordCheck, byte: bool) -> String {
-        // enum tags are i64; an Option tag is the one-byte tag of `{ i1, T }` (R-6p-21)
+        // Both Option flags and compact fieldless tags occupy one byte.
         let tag = if byte {
             let b = self.op(format!("load i8, ptr {ptr}"));
             self.op(format!("zext i8 {b} to i64"))
@@ -838,7 +844,7 @@ impl<'a> RecordScan<'a> {
                 scan.walk(elem, &slot, check, region);
             });
         } else if let Some(e) = host_field_enum(self.tt, ty) {
-            let tag = self.tag(ptr, e.variants.len(), check, false);
+            let tag = self.tag(ptr, e.variants.len(), check, self.tt.byte_enums.contains(ty));
             for (k, variant) in e.variants.iter().enumerate().filter(|(_, v)| !v.fields.is_empty()) {
                 self.active(&tag, k, |scan| scan.fields(&format!("%pruv_v_{ty}__{}", variant.name),
                     ptr, &variant.fields, 1, check, region));
@@ -1172,6 +1178,10 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
     let mixed = f.params.iter().any(|p| crate::llvmgen::mixed_vec_string(tt, f, p));
     let (record_descriptors, record_contents, record_overlap) = scan_entry_records(f, tt, m, mixed)?;
     let direct = crate::llvmgen::direct_typed_words(tt, f);
+    let large = crate::llvmgen::typed_large_result(tt, f);
+    let byte_result = tt.byte_enums.contains(&f.ret);
+    let mut typed_loads = Vec::new();
+    let mut raw_checks = Vec::new();
     // A standalone scalar option only needs a valid pointer and a byte tag.
     // The record walker already checks these roots when it scans a compound entry.
     if record_descriptors.is_empty() && f.params.iter().any(|p| wide_option(&p.ty)) {
@@ -1752,9 +1762,24 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
             }
         } else if is_agg(&p.ty) {
             ext.push(format!("ptr %a.{}", q));
+            let first = w.checks.len();
             let x = w.de(&p.ty, &format!("%a.{}", q), 0, None, false)?;
-            args.push(format!("{} {}", lty(&p.ty), x));
-            pre.extend(w.lines.drain(..));
+            let lt = lty(&p.ty);
+            args.push(format!("{lt} {x}"));
+            let byte = tt.byte_enums.contains(&p.ty);
+            if byte || crate::llvmgen::typed_record(tt, &p.ty).is_some() {
+                raw_checks.extend(first..w.checks.len());
+                pre.push(TYPED_BEGIN.into());
+                pre.append(&mut w.lines);
+                pre.push(TYPED_END.into());
+                typed_loads.push(if byte {
+                    format!("  {x} = insertvalue {lt} zeroinitializer, i8 %a.{q}, 0")
+                } else {
+                    format!("  {x} = load {lt}, ptr %a.{q}")
+                });
+            } else {
+                pre.append(&mut w.lines);
+            }
         } else if p.ty == "f64" {
             let arg = format!("double %a.{q}");
             ext.push(arg.clone());
@@ -1974,6 +1999,8 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
     body.extend(optvec_contents);
     body.extend(pre.iter().map(|x| format!("  {}", x)));
     for (k, (okv, wv, message)) in w.checks.iter().enumerate() {
+        let raw_only = raw_checks.binary_search(&k).is_ok();
+        if raw_only { body.push(TYPED_BEGIN.into()); }
         // Reject invalid host words before requires and the body.
         let msg = m.string(message);
         m.uses_repr = true;
@@ -1982,6 +2009,7 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
         body.push(format!("  call void @pruv_panic_repr(i64 {}, ptr {})", wv, msg));
         body.push("  unreachable".to_string());
         body.push(format!("enum.ok{}:", k));
+        if raw_only { body.push(TYPED_END.into()); }
     }
     body.extend(optvec_overlap);
     body.extend(nested_overlap.iter().map(|x| format!("  {x}")));
@@ -2012,7 +2040,7 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
         }
     }
     // A direct typed result shares every preceding check with the raw entry.
-    if direct.is_some() { body.push(TYPED_BEGIN.into()); }
+    if direct.is_some() || large { body.push(TYPED_BEGIN.into()); }
     let scalar_ret;
     let ret: &str;
     if let Some(kind) = crate::llvmgen::host_map_ret(f) {
@@ -2252,11 +2280,13 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
         } else {
             body.push(format!("  %r = call {} {}({})", lty(rt), entry, argl));
         }
+        if byte_result { body.push(TYPED_BEGIN.into()); }
         w.ser(rt, "%r", "%out", 0, None)?;
         for x in &w.lines {
             body.push(format!("  {}", x));
         }
         body.push("  ret void".to_string());
+        if byte_result { body.push(TYPED_END.into()); }
         ret = "void";
     } else if rt == "unit" {
         body.push(format!("  call void {}({})", entry, argl));
@@ -2304,7 +2334,7 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
             }
         }
     }
-    if direct.is_some() { body.push(TYPED_END.into()); }
+    if direct.is_some() || large { body.push(TYPED_END.into()); }
     // RGN: `__typed` takes the body without the overlap blocks (OVL_BEGIN), the raw entry keeps them without the markers
     let mut depth = 0usize;
     let mut typed_body: Vec<String> = Vec::with_capacity(body.len());
@@ -2469,6 +2499,15 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
             && !slots.iter().chain(&begins).any(|s| x.starts_with(s.as_str())))
             .map(|x| x.replace("  store ptr %handoff.prev, ptr @pruv_handoffs\n", "")).collect()
     } else { tb.into_iter().map(str::to_string).collect() };
+    let mut tb: Vec<String> = tb;
+    tb.splice(..0, typed_loads);
+    let byte_ext = integer_extension(target, "u8");
+    for p in f.params.iter().filter(|p| tt.byte_enums.contains(&p.ty)) {
+        let name = format!("%a.{}", mangle(&p.name));
+        let ptr = format!("ptr {name}");
+        let slot = ext.iter_mut().find(|s| **s == ptr).expect("word enum parameter");
+        *slot = if byte_ext.is_empty() { format!("i8 {name}") } else { format!("i8 {byte_ext} {name}") };
+    }
     // LG-LLVM-DEBT-5: every binding call goes through `__typed`, so a scalar-only entry is inlined by an
     // LTO-linked host too.
     // LG4b: a tagged pair (Option/Result of a scalar) leaves `__typed` through a trailing `ptr %out` (tag at offset 0,
@@ -2476,6 +2515,53 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
     // Windows), and a call whose type differs from the define is never inlined; the raw C entry keeps its form.
     let (ret, ext, tb): (&str, Vec<String>, Vec<String>) = if let Some(n) = direct {
         crate::llvmgen::direct_typed_return(f, n, target, &entry, &argl, ext, tb)
+    } else if large {
+        ext.pop();
+        let lt = lty(rt);
+        tb.push(format!("  %direct = call {lt} {entry}({argl})"));
+        if let Some(e) = crate::llvmgen::value_enum(tt, rt) {
+            // repr(C, u8): tag and one aligned union. Only the selected payload is live.
+            let n = e.variants.iter().map(|v| v.fields.len()).max().unwrap();
+            ext.insert(0, format!("ptr sret({{ i8, [{n} x i64] }}) align 8 %sret"));
+            tb.push(format!("  %tag = extractvalue {lt} %direct, 0"));
+            tb.push("  %byte = trunc i64 %tag to i8".into());
+            tb.push("  store i8 %byte, ptr %sret".into());
+            tb.push("  switch i64 %tag, label %done [".into());
+            for (k, _) in e.variants.iter().enumerate().filter(|(_, v)| !v.fields.is_empty()) {
+                tb.push(format!("    i64 {k}, label %case.{k}"));
+            }
+            tb.push("  ]".into());
+            let mut index = 1;
+            for (k, v) in e.variants.iter().enumerate().filter(|(_, v)| !v.fields.is_empty()) {
+                tb.push(format!("case.{k}:"));
+                for j in 1..=v.fields.len() {
+                    let path = if tt.union_words.contains_key(rt) { format!("1, {}", j - 1) } else { index.to_string() };
+                    tb.push(format!("  %v.{index} = extractvalue {lt} %direct, {path}"));
+                    tb.push(format!("  %p.{index} = getelementptr i64, ptr %sret, i64 {j}"));
+                    tb.push(format!("  store i64 %v.{index}, ptr %p.{index}"));
+                    index += 1;
+                }
+                tb.push("  br label %done".into());
+            }
+            tb.push("done:".into());
+        } else {
+            let align = field_layout(tt, rt).1;
+            ext.insert(0, format!("ptr sret({lt}) align {align} %sret"));
+            tb.push(format!("  store {lt} %direct, ptr %sret"));
+        }
+        tb.push("  ret void".into());
+        ("void", ext, tb)
+    } else if byte_result {
+        ext.pop();
+        tb.push(format!("  %byte = extractvalue {} %r, 0", lty(rt)));
+        tb.push("  ret i8 %byte".into());
+        (if byte_ext.is_empty() { "i8" } else { "zeroext i8" }, ext, tb)
+    } else if rt == "bool" {
+        tb.retain(|line| line.trim() != "%rz = zext i1 %r to i64");
+        for line in &mut tb {
+            if let Some(prefix) = line.strip_suffix("ret i64 %rz") { *line = format!("{prefix}ret i1 %r"); }
+        }
+        ("zeroext i1", ext, tb)
     } else if rt == "option" || rt == "result" {
         let mut te: Vec<String> = ext.iter().filter(|x| !x.starts_with("ptr sret(")).cloned().collect();
         te.push("ptr %out".into());
@@ -2526,6 +2612,10 @@ mod tests {
     fn assert_scalar_wrappers(actual: &str, raw: &str) {
         let typed = raw.replacen("@pruv_abi_f(", "@pruv_abi_f__typed(", 1)
             .replacen(") {", ") alwaysinline {", 1);
+        let typed = if raw.contains("  %rz = zext i1 %r to i64") {
+            typed.replacen("define i64", "define zeroext i1", 1)
+                .replace("  %rz = zext i1 %r to i64\n  ret i64 %rz", "  ret i1 %r")
+        } else { typed };
         assert_eq!(actual, format!("{raw}\n{typed}"));
     }
 

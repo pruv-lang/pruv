@@ -247,7 +247,7 @@ unsafe fn pruv__adopt_vec<T: ::core::marker::Copy>(data: *mut T, len: i64, cap: 
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_first_bool__typed(p0: *const u8, p1: i64) -> i64;
+    fn pruv_abi_first_bool__typed(p0: *const u8, p1: i64) -> bool;
     fn pruv_abi_head_opt__typed(p0: *const u8, p1: i64, p2: *mut i64);
     fn pruv_abi_fill_bool__typed(p0: i64, p1: i64, p2: *mut Pruv__ArrayBool);
     fn pruv_check_bool(p0: *const u8, p1: i64);
@@ -257,7 +257,7 @@ extern "C" {
 #[inline]
 pub fn first_bool(a: &[bool]) -> bool {
     unsafe {
-        pruv_abi_first_bool__typed(a.as_ptr() as *const u8, a.len() as i64) != 0
+        pruv_abi_first_bool__typed(a.as_ptr() as *const u8, a.len() as i64)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]

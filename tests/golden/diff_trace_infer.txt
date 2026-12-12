@@ -1087,6 +1087,10 @@ must_reject|tests/must_reject/gapfix42_index.pruv	1 case: obl=2 1	--infer=a9d453
 must_reject|tests/must_reject/gapfix42_input.pruv	1 case: obl=1 1	--infer=63cd836d867e
 must_reject|tests/must_reject/gapfix42_option.pruv	1 case: obl=1 1	--infer=2a2f7ffb3407
 must_reject|tests/must_reject/gapfix42_result.pruv	1 case: obl=1 1	--infer=6f44a8ab596b
+must_reject|tests/must_reject/gapfix43_bool.pruv	1 case: obl=0 1	--infer=832acba0e8f3
+must_reject|tests/must_reject/gapfix43_payload.pruv	1 case: obl=0 1	--infer=302743395c46
+must_reject|tests/must_reject/gapfix43_tag.pruv	1 case: obl=0 1	--infer=d16ef5d67e5f
+must_reject|tests/must_reject/gapfix43_vec.pruv	1 case: obl=1 1	--infer=f53edc500e6a
 must_reject|tests/must_reject/gapfix5b2_insert_invariant.pruv	1 case: obl=4 1	--infer=9e12c6ea3f6b
 must_reject|tests/must_reject/gapfix5b2_pop_view.pruv	1 case: obl=0 1	--infer=48e3011da2fc
 must_reject|tests/must_reject/gapfix5b2_reassign_view.pruv	1 case: obl=0 1	--infer=48e3011da2fc
@@ -2963,6 +2967,8 @@ runtime|tests/runtime/gapfix36_rt_results.pruv	1 case: obl=7 1	--infer=82a644b74
 runtime|tests/runtime/gapfix40_entry.pruv	1 case: obl=6 1	--infer=ee0b652b0d73
 runtime|tests/runtime/gapfix41_entry.pruv	1 case: obl=7 1	--infer=0ee9431519cf
 runtime|tests/runtime/gapfix42_entry.pruv	1 case: obl=1 1	--infer=9a9c54c37d90
+runtime|tests/runtime/gapfix43_entry.pruv	1 case: obl=2 1	--infer=97e96a5cfb97
+runtime|tests/runtime/gapfix43_tag.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/gapfix5b2_insert_temps.pruv	1 case: obl=43 1	--infer=026d9b36f24b
 runtime|tests/runtime/gapfix5b2_pop_enum.pruv	1 case: obl=44 1	--infer=28f42eae92c6
 runtime|tests/runtime/gapfix5b2_swap_same.pruv	1 case: obl=5 1	--infer=7bd0f590512c

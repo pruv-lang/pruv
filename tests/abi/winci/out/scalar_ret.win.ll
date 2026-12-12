@@ -168,11 +168,10 @@ entry:
   ret i64 %rz
 }
 
-define i64 @pruv_abi_is_pos__typed(i64 %a.x) alwaysinline {
+define zeroext i1 @pruv_abi_is_pos__typed(i64 %a.x) alwaysinline {
 entry:
   %r = call i1 @is_pos__pruv_entry(i64 %a.x)
-  %rz = zext i1 %r to i64
-  ret i64 %rz
+  ret i1 %r
 }
 
 define internal i64 @twice__pruv_body(i64 noundef %p.x) alwaysinline {

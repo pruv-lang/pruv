@@ -1,7 +1,7 @@
 #pragma once
 #include <stddef.h>
 #include "pruv_owned.h"
-#define PRUV_LAYOUT 1
+#define PRUV_LAYOUT 2
 typedef struct {
     int64_t tag;
     union {
@@ -23,7 +23,7 @@ static inline void EventKind_free(EventKind *p) {
 }
 #define EventKind_Empty INT64_C(0)
 #define EventKind_Text INT64_C(1)
-typedef int64_t Status;
+typedef uint8_t Status;
 #define Status_New INT64_C(0)
 #define Status_Seen INT64_C(1)
 typedef struct { uint8_t tag; int64_t payload; } pruv_option_i64;

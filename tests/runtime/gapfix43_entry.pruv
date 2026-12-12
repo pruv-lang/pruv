@@ -1,0 +1,26 @@
+// spec: R-6p-9 R-6p-21
+pub enum Code { A, B, C }
+pub struct Info { code: Code, n: i64, m: Option<Code> }
+pub fn echo(i: Info) -> Info { return i; }
+pub struct Flags { a: bool, b: bool, c: bool, d: bool }
+pub fn enabled(code: Code, flags: Flags) -> bool {
+    return code != Code::C && !(flags.a || flags.b || flags.c || flags.d);
+}
+pub struct Facts { a: bool, b: bool, c: bool, mode: Code, r: Option<i64> }
+pub fn mode(v: Vec<Facts>) -> Code requires len(v) > 0 { return vec_get::<Facts>(v, 0).mode; }
+pub fn modes(code: Code) -> Vec<Code> ! alloc {
+    let mut v: Vec<Code> = vec_new::<Code>();
+    v = vec_push::<Code>(move v, code);
+    return move v;
+}
+pub enum Countdown { Missing, Soon, Seconds(s: i64), MinSec(m: i64, s: i64) }
+pub fn remain(d: Option<i64>, n: i64) -> Countdown {
+    match d {
+        None => { return Countdown::Missing; }
+        Some(x) => {
+            if x == 0 { return Countdown::Soon; }
+            if n == 0 { return Countdown::Seconds(x); }
+            return Countdown::MinSec(n, x);
+        }
+    }
+}

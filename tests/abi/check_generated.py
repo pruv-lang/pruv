@@ -103,9 +103,11 @@ def binding_tagged(rs_text):
     return out
 
 
-def typed_sig(raw):
+def typed_sig(raw, result):
     """The `__typed` signature of a raw entry: LG4b, a tagged pair (sret on Windows) returns void through a trailing out ptr."""
     ret, params = raw
+    if result == "bool":
+        return ("i1", params)
     if ret == "void" and params and params[0] == "ptr sret align8":
         return ("void", list(params[1:]) + ["ptr"])
     return raw
@@ -169,7 +171,7 @@ def check_one(src, a, tools, ref_sigs, ref_err, work):
                     fail("sret", "%s: return %s (expected %s)" % (name, ret, expected_ret(t)))
                 if is_array(t) and not (params and params[-1].startswith("ptr")):
                     fail("sret", "%s: returns an array but the last arg is not an out pointer (ptr): %s" % (name, line[:120]))
-        # G2 B2: a `__typed` define must have the same signature as the original define, and a `__typed` the bindings call must be defined in the IR
+        # G2 B2: check the typed signature derived from the raw definition and source result, and a `__typed` the bindings call must be defined in the IR
         for name in sorted(want):
             if name + "__typed" not in defs:
                 fail("sret", "no typed definition for " + name)
@@ -179,8 +181,8 @@ def check_one(src, a, tools, ref_sigs, ref_err, work):
                 base = name[:-len("__typed")]
                 if base not in defs:
                     fail("sret", "no original definition for __typed: " + name)
-                elif defs[name][0] != typed_sig(defs[base][0]):
-                    fail("sret", "%s signature differs from the original: %s / %s" % (name, defs[name][0], defs[base][0]))
+                elif defs[name][0] != typed_sig(defs[base][0], want.get(base)):
+                    fail("sret", "%s signature differs from the expected typed ABI for the original: %s / %s" % (name, defs[name][0], defs[base][0]))
         if rs.exists():
             bound = set(binding_typed(rs.read_text()))
             for tn in sorted(bound - defs.keys()):
