@@ -739,15 +739,24 @@ def check_generated_jobs():
 
 
 def codegen_boundaries_jobs():
-    """tests/check_codegen_boundaries.py: inline/specialization limit boundaries; one row; backend null."""
+    """tests/check_codegen_boundaries.py: inline/specialization limits and Node-API headers; backend null."""
     def boundary_checks():
         c = subprocess.run([CD.pinned_python(), os.path.join(ROOT, "tests/check_codegen_boundaries.py"), WORK,
                             "--rs" if _driver().kind == "rs" else "--py", _driver().path],
                            capture_output=True, text=True, timeout=1800)
         return c.returncode == 0, c.stdout + c.stderr
-    return [safe("codegen_boundaries/limits", boundary_checks,
+    def napi_checks():
+        c = subprocess.run([CD.pinned_python(), os.path.join(ROOT, "tests/napi/check.py"), _driver().path],
+                           capture_output=True, text=True, timeout=120)
+        return c.returncode == 0, c.stdout + c.stderr
+    jobs = [safe("codegen_boundaries/limits", boundary_checks,
                  {"sample": "tests/check_codegen_boundaries.py", "backend": None, "flags": [],
                   "mode": "codegen", "group": "codegen_boundaries"})]
+    if _driver().kind == "rs":
+        jobs.append(safe("codegen_boundaries/napi", napi_checks,
+                         {"sample": "tests/napi/entries.pruv", "backend": None, "only_compiler": "rs", "flags": ["--emit", "napi"],
+                          "mode": "codegen", "group": "codegen_boundaries"}))
+    return jobs
 
 
 def shim_edges_jobs():

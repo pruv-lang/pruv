@@ -6,12 +6,13 @@ use std::path::{Component, Path, PathBuf};
 
 // The usage line on stdout is kept the same as Python pruvc.py (except for the executable name) (audit must-fix 3). New options are reported on stderr.
 pub const USAGE: &str = "usage: pruvc in.pruv -o OUT [--no-verify] [--trust-callers] [--proven-entries] [--backend rust|llvm] [--rust-bindings PATH] [--infer [--show-inferred]] [--rust-extern NAME=PATH] [--rust-search PATH] [--lib DIR] [--proof-cache DIR] [--module-cache DIR] [--foreign-checks requires|all|off]";
-pub const USAGE_MORE: &str = "       [--emit exe|obj|ll|rs] [--target TRIPLE] [-mcpu=CPU] [--wasm-glue PATH.mjs]";
+pub const USAGE_MORE: &str = "       [--emit exe|obj|ll|rs|napi] [--target TRIPLE] [-mcpu=CPU] [--wasm-glue PATH.mjs]";
 
 /// Internal output kind (the result of the backend x emit decision table).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Rs,
+    Napi,
     Ll,
     Obj,
     Exe,
@@ -21,6 +22,7 @@ impl Kind {
     fn name(self) -> &'static str {
         match self {
             Kind::Rs => "rs",
+            Kind::Napi => "napi",
             Kind::Ll => "ll",
             Kind::Obj => "obj",
             Kind::Exe => "exe",
@@ -342,9 +344,10 @@ fn parse_raw(argv: &[String]) -> Result<Raw, String> {
                     "obj" => Kind::Obj,
                     "ll" => Kind::Ll,
                     "rs" => Kind::Rs,
+                    "napi" => Kind::Napi,
                     _ => {
                         return Err(format!(
-                            "argument --emit: invalid choice: '{v}' (choose from 'exe', 'obj', 'll', 'rs')"
+                            "argument --emit: invalid choice: '{v}' (choose from 'exe', 'obj', 'll', 'rs', 'napi')"
                         ))
                     }
                 });
@@ -373,6 +376,8 @@ fn resolve_kind(backend: Option<&str>, emit: Option<Kind>) -> Result<Kind, Strin
         (None, None) => Ok(Kind::Rs),
         (None, Some(k)) => Ok(k),
         (Some("rust"), None) | (Some("rust"), Some(Kind::Rs)) => Ok(Kind::Rs),
+        (Some("rust"), Some(Kind::Napi)) => Ok(Kind::Napi),
+        (Some("llvm"), Some(Kind::Napi)) => Err("--backend llvm cannot be combined with --emit napi".into()),
         (Some("rust"), Some(k)) => Err(format!("--backend rust cannot be combined with --emit {}", k.name())),
         (Some("llvm"), None) => Ok(Kind::Ll),
         (Some("llvm"), Some(Kind::Rs)) => Err("--backend llvm cannot be combined with --emit rs".to_string()),
@@ -490,6 +495,9 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
         return Err(format!("unrecognized arguments: {}", r.extras.join(" ")));
     }
     let kind = kind_res?;
+    if kind == Kind::Napi && r.trust_callers {
+        return Err("--emit napi requires checked entries and cannot use --trust-callers".into());
+    }
     if r.proven_entries && kind != Kind::Rs {
         return Err("--proven-entries requires --backend rust".to_string());
     }
@@ -522,7 +530,7 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
         match kind {
             Kind::Ll | Kind::Obj => {}
             Kind::Exe => return Err("--rust-bindings cannot be used with --emit exe".to_string()),
-            Kind::Rs => return Err("--rust-bindings requires --backend llvm".to_string()),
+            Kind::Rs | Kind::Napi => return Err("--rust-bindings requires --backend llvm".to_string()),
         }
     }
     // G6 (same order as pruvc.py main): --foreign-checks off needs verification, then the --rust-extern specs, then --rust-search

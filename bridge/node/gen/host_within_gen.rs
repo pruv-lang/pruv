@@ -19,42 +19,9 @@ macro_rules! vec { ($($t:tt)*) => { std::vec!($($t)*) } }
 #[inline(always)]
 fn pruv_str_boundary(a: &str, i: i64) -> bool { i >= 0 && (i as u64) <= (a.len() as u64) && a.is_char_boundary(i as usize) }
 
-#[allow(dead_code)]
-#[cold]
-#[inline(never)]
-fn pruv_ud(what: &str) -> ! { panic!("pruv: requires undefined: {}", what) }
-#[allow(dead_code)]
-#[inline(always)]
-fn pruv_cidx(a: &[i64], i: i128) -> i128 { if i >= 0 && i < (a.len() as i128) { a[i as usize] as i128 } else { pruv_ud("array index out of range") } }
-#[allow(dead_code)]
-#[inline(always)]
-fn pruv_cadd(a: i128, b: i128) -> i128 { a.checked_add(b).unwrap_or_else(|| pruv_ud("i128 overflow in +")) }
-#[allow(dead_code)]
-#[inline(always)]
-fn pruv_csub(a: i128, b: i128) -> i128 { a.checked_sub(b).unwrap_or_else(|| pruv_ud("i128 overflow in -")) }
-#[allow(dead_code)]
-#[inline(always)]
-fn pruv_cmul(a: i128, b: i128) -> i128 { a.checked_mul(b).unwrap_or_else(|| pruv_ud("i128 overflow in *")) }
-#[allow(dead_code)]
-#[inline(always)]
-fn pruv_cneg(a: i128) -> i128 { a.checked_neg().unwrap_or_else(|| pruv_ud("i128 overflow in unary -")) }
-#[allow(dead_code)]
-#[inline(always)]
-fn pruv_cdiv(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in /") } a.checked_div_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in /")) }
-#[allow(dead_code)]
-#[inline(always)]
-fn pruv_crem(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in %") } if b == -1 { return 0 } a.checked_rem_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in %")) }
-
-#[allow(dead_code)]
-#[inline(always)]
-fn pruv_cidx_str(a: &str, i: i128) -> i128 { if i >= 0 && i < (a.len() as i128) { a.as_bytes()[i as usize] as i128 } else { pruv_ud("array index out of range") } }
-#[allow(dead_code)]
-#[inline(always)]
-fn pruv_cboundary(a: &str, i: i128) -> bool { i >= 0 && i <= (a.len() as i128) && a.is_char_boundary(i as usize) }
-
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline(always)]
-fn host_within__pruv_body(host: &str, site: &str) -> bool {
+fn pruv_m_f_1_11_host_within__pruv_body(host: &str, site: &str) -> bool {
     if ((host.len() as i64) < (site.len() as i64)) {
         return false;
     }
@@ -77,16 +44,58 @@ fn host_within__pruv_body(host: &str, site: &str) -> bool {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
+#[inline(always)]
+fn checked_host_within__pruv_body(host: &str, site: &str) -> ::std::result::Result<bool, i64> {
+    if (((host.len() as i64) > 4096i64) || ((site.len() as i64) > 4096i64)) {
+        return Err::<bool, i64>(1i64);
+    }
+    return Ok::<bool, i64>(pruv_m_f_1_11_host_within__pruv_body(host, site));
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline]
-pub fn host_within(host: &str, site: &str) -> bool {
+pub fn checked_host_within(host: &str, site: &str) -> ::std::result::Result<bool, i64> {
     let pruv_big_0 = (host.len() as u64) > (1u64 << 40);
     let pruv_big_1 = (site.len() as u64) > (1u64 << 40);
     #[cold] #[inline(never)] fn pruv_len_slow(host: usize, pruv_big_0: bool, site: usize) -> ! { if pruv_big_0 { panic!("pruv: invalid representation: {} (str length)", host) } panic!("pruv: invalid representation: {} (str length)", site) }
     if pruv_big_0 | pruv_big_1 { pruv_len_slow(host.len(), pruv_big_0, site.len()) }
-    if !((((host.len() as i64) <= 4096i64) && ((site.len() as i64) <= 4096i64))) { panic!("{}", "pruv: requires violated: host_within: ((len(host) <= 4096) && (len(site) <= 4096))"); }
-    host_within__pruv_body(host, site)
+    checked_host_within__pruv_body(host, site)
 }
 
 }
 #[allow(unused_imports)]
 pub use self::pruv_impl::*;
+
+#[cfg(not(panic = "unwind"))]
+compile_error!("Pruv Node-API requires panic = 'unwind' for checked entry contracts");
+#[allow(non_snake_case, non_camel_case_types, unused_imports)]
+mod pruv_node {
+    use napi_derive::napi;
+    use napi::bindgen_prelude::{Buffer, Uint8Array};
+
+    #[allow(dead_code)]
+    fn integer(n: f64, lo: f64, hi: f64) -> napi::Result<f64> {
+        if n.fract() != 0.0 || n < lo || n > hi {
+            return Err(napi::Error::new(napi::Status::InvalidArg, "expected a safe integer in range"));
+        }
+        Ok(n)
+    }
+
+    fn checked<T>(call: impl FnOnce() -> T) -> napi::Result<T> {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(call)).map_err(|p| {
+            let msg = p.downcast_ref::<String>().map(String::as_str)
+                .or_else(|| p.downcast_ref::<&str>().copied()).unwrap_or("Pruv entry failed");
+            let status = if msg.starts_with("pruv: requires") || msg.starts_with("pruv: invalid representation") {
+                napi::Status::InvalidArg
+            } else {
+                napi::Status::GenericFailure
+            };
+            napi::Error::new(status, msg.to_owned())
+        })
+    }
+    #[napi(js_name = "checkedHostWithin")]
+    pub fn export_checked_host_within(a0: String, a1: String) -> napi::Result<bool> {
+        let answer = checked(|| super::checked_host_within(&a0, &a1))?.map_err(|e| napi::Error::new(napi::Status::GenericFailure, format!("Pruv Err: {:?}", e)))?;
+        Ok(answer)
+    }
+}

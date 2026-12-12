@@ -1,0 +1,21 @@
+// Boundary values are checked before entering verified code.
+pub struct Point { left_x: i32, right: u32, scale: f64, active: bool }
+pub fn echo_point(p: Point) -> Point { return p; }
+pub fn next_value(n: i64) -> i64
+  requires 0 <= n && n <= 9007199254740991
+{
+  return n + 1;
+}
+pub fn count_value(n: usize) -> usize { return n; }
+pub fn wide_value(n: u64) -> u64 { return n; }
+pub fn maybe_value(n: Option<i64>) -> Option<i64> { return n; }
+pub fn round_trip(take data: [u8]) -> [u8] ! alloc { return move data; }
+pub fn names(take data: Vec<String>) -> Vec<String> ! alloc { return move data; }
+pub fn try_values(yes: bool) -> Result<Vec<i64>, i64> ! alloc {
+  if yes {
+    let v: Vec<i64> = vec_push::<i64>(vec_new::<i64>(), 42);
+    return Ok(move v);
+  }
+  return Err(3);
+}
+fn hidden(n: i64) -> i64 { return n; }
