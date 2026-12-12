@@ -1,6 +1,8 @@
-// spec: R-6f-21 reject
-// R-6f-21 admits Vec fields in entry results only; a growable `inout Vec<T>` entry parameter stays rejected.
-pub fn f(inout v: Vec<i64>) -> i64
+// spec: R-6p-12 accept
+pub fn grow(inout v: Vec<i64>, x: i64) -> i64 ! alloc
+  requires len(v) < 1000
+  ensures len(v) == len(old(v)) + 1
 {
+  v = vec_push::<i64>(move v, x);
   return len(v);
 }

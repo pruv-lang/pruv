@@ -3864,12 +3864,7 @@ impl<'a> FnVerifier<'a> {
                     self.assume_str_utf8(st, &valid_index, &Ty::Str, &value);
                     return Ok(value);
                 }
-                // LMAPCF-G2: a contract read of a Vec<String> element is its text, the same value vec_get gives
-                if arr.elem_ty() == Ty::User("string".into()) {
-                    return self.field_val(&arr.elem_ty(), v, &arr.name);
-                }
-                // LG7-5 (R-6e-22b): a row of `Vec<Vec<T>>` is its length-carrying buffer with the facts vec_get gives
-                // (length range), guarded by the index bound (quantified under a forall, as the text cells above)
+                // Both String and nested vector cells carry buffer facts under the index guard.
                 if Model::is_buf(&arr.elem_ty()) {
                     let ty = arr.elem_ty();
                     let row = self.field_val(&ty, v, &arr.name)?;
@@ -7125,6 +7120,17 @@ impl<'a> FnVerifier<'a> {
             "map_get" | "map_lookup" => {
                 let m = argv(0)?.try_map()?.clone();
                 let k = self.map_key(&m.kty, argv(1)?)?;
+                if m.vty.name == "usize" {
+                    // An absent key has no value. Preserve the path and any enclosing quantifiers.
+                    let range = in_int_range(&z, &m.a.select(&k), &intwidth::USIZE);
+                    let fact = m.d.select(&k).implies(&range);
+                    if self.qstack.is_empty() {
+                        self.assume(st, g, fact);
+                    } else {
+                        let guarded = z.and(g).implies(&fact);
+                        st.pc.push(z.forall(&self.qstack, &guarded, &[]));
+                    }
+                }
                 self.map_lookup(&m, &k, rty.as_ref())
             }
             "map_contains" => {

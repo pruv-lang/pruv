@@ -1,4 +1,56 @@
-// spec: R-6p-21 reject
-// an Option field is admitted only for i64, bool, String or an eligible record; Option<Vec<i64>> is not
-pub struct Event { key: String, ids: Option<Vec<i64>> }
+// spec: R-6p-21 R-6f-21 R-6p-23 R-6p-12 accept
+// The active payload is a scalar vector descriptor.
+pub struct Event { key: String, ids: Option<Vec<i64>>, vec_in: Option<Vec<bool>> }
 pub fn read(e: Event) -> i64 { return 0; }
+
+pub fn maybe(take e: Event, present: bool) -> Option<Event> {
+  if present { return Some(move e); }
+  return None;
+}
+
+pub enum Probe { Failed, Missing }
+pub fn status(n: u64, fail: bool) -> Result<u64, Probe> {
+  if fail { return Err::<u64, Probe>(Probe::Missing); }
+  return Ok::<u64, Probe>(n);
+}
+
+pub fn lookup(n: usize) -> usize ! alloc {
+  let m: HashMap<String, usize> = map_new::<String, usize>();
+  let t: HashMap<String, usize> = map_insert::<String, usize>(move m, string_from("k"), n);
+  match map_get::<String, usize>(t, "k") {
+    Some(value) => { return value; }
+    None => { return 0; }
+  }
+}
+
+pub struct Card { verify: Option<Vec<i64>>, flags: Option<Vec<bool>> }
+pub fn card(n: i64, present: bool) -> Card ! alloc {
+  if !present { return Card { verify: None, flags: None }; }
+  let w: Vec<i64> = vec_push::<i64>(vec_new::<i64>(), n);
+  return Card { verify: Some::<Vec<i64>>(move w), flags: Some(vec_new::<bool>()) };
+}
+
+fn find(m: HashMap<String, usize>, k: str) -> Option<usize>
+  ensures is_some(result) ==> 0 <= some_val(result)
+{
+  return map_get::<String, usize>(m, k);
+}
+
+// No map_get in the body may supply the contract's width fact.
+fn lookup_range(m: HashMap<String, usize>, k: str) -> i64
+  ensures is_some(map_lookup::<String, usize>(m, k)) ==> 0 <= some_val(map_lookup::<String, usize>(m, k))
+{
+  return len(m);
+}
+
+fn pick(a: Result<u64, Probe>, b: u64) -> Result<u64, Probe> { return a; }
+pub fn propagate(r: Result<u64, Probe>) -> Result<u64, Probe> {
+  return pick(Ok::<u64, Probe>(1), r?);
+}
+
+pub fn push_error(inout v: Vec<i64>) -> Result<i64, i64> ! alloc
+  requires len(v) < 1000
+{
+  v = vec_push::<i64>(move v, 42);
+  return Err::<i64, i64>(-1);
+}

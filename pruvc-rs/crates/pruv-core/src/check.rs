@@ -2981,6 +2981,16 @@ impl Checker {
         Ok(())
     }
 
+    // A fieldless error and a u64 both copy without introducing a drop before '?'.
+    fn try_value(&self, ty: &GType) -> bool {
+        self.u64_result(ty) || is_value(ty, &|n| self.value_decl(n))
+    }
+
+    fn u64_result(&self, ty: &GType) -> bool {
+        ty.name == "result" && matches!(ty.args.as_slice(), [ok, err]
+            if ok.to_key() == "u64" && crate::llvmgen::fieldless_enum(&self.tt, &err.to_key()))
+    }
+
     /// Every type reference: arity, known names, type-argument and bound rules (G3_SPEC 3.1, 3.2, 3.4).
     fn check_type(&self, line: i64, col: i64, ty: &GType) -> Res<()> {
         if let Some((elem, len)) = ty.fixed_shape() {
@@ -3002,7 +3012,8 @@ impl Checker {
             return Err(f64_key(line, col));
         }
         let key_skip = usize::from(u16_key_map(ty)); // R-6e-5a: the key slot is checked by u16_key_map
-        if ty.view_base().is_none() && !u16_option(ty) && !wide_int_wrapper(ty) && !option_wide_vec(ty) && !vec_wide_option(ty) && ty.args[key_skip.min(ty.args.len())..].iter().any(contains_unsupported_small_int_arg) {
+        if ty.view_base().is_none() && !u16_option(ty) && !wide_int_wrapper(ty) && !option_wide_vec(ty) && !vec_wide_option(ty) && ty.args[key_skip.min(ty.args.len())..].iter().any(contains_unsupported_small_int_arg)
+            && !self.u64_result(ty) && ty.to_key() != "hashmap<string,usize>" {
             return Err(small_int_unsupported(line, col, "non-i64 integer and [u16] type arguments require P11", "use i64"));
         }
         if ty.view_payload().is_some() {
@@ -3040,7 +3051,7 @@ impl Checker {
                     // R-6e-29: an owned String (or, for Result, Option<String>) in the Some / Ok position;
                     // R-6e-31: an owned `[T]` / `Vec<T>` in the Some position
                     self.check_type(line, col, a)?;
-                } else if u16_option(ty) || wide_int_wrapper(ty) {
+                } else if u16_option(ty) || wide_int_wrapper(ty) || self.u64_result(ty) {
                 } else if !(ty.name == "result" && *a == unitt()) {
                     self.check_arg(line, col, a, None)?;
                 }
@@ -3090,6 +3101,7 @@ impl Checker {
                 }
                 let v = &ty.args[1];
                 // LG16-F2: an owned `String` or `Option<String>` value, Rust `HashMap<K, String>` (i64 or String keys)
+                if text_key && v.to_key() == "usize" { return Ok(()); }
                 if text_value(v) {
                     if !text_key && *k != i64t() {
                         return Err(terr(line, col, "foreign_owned_type", "String map values require i64 or String keys", ""));
@@ -4430,7 +4442,7 @@ impl Checker {
                     && matches!(self.decls.get(&p.ty), Some(TypeDecl::Struct(_)))
                     || p.mode_pos.is_none() && (p.ty == "string" || host_vector(&p.ty))
                     // R-6g-14a (LG7-9): an `inout String` parameter (Rust `&mut String`)
-                    || p.mode_pos.is_some() && p.ty == "string"
+                    || crate::llvmgen::host_inout_buffer(p)
                     // R-6f-9 (LG-13): a read or `take` `Vec<String>` parameter (Rust `&Vec<String>` / `Vec<String>`).
                     || p.mode_pos.is_none() && p.ty == "vec<string>"
                     || crate::llvmgen::host_nested_vec_param(p).is_some()
@@ -5217,7 +5229,7 @@ impl Checker {
                 let names: Vec<&str> = inside
                     .iter()
                     .filter_map(|(x, _)| named(x))
-                    .filter(|n| scope.get(*n).is_some_and(|e| !is_value(&e.ty, &|d| self.value_decl(d))))
+                    .filter(|n| scope.get(*n).is_some_and(|e| !self.try_value(&e.ty)))
                     .collect();
                 for (c, _) in &all {
                     if !matches!(c, Expr::Call(_)) {
@@ -5284,7 +5296,7 @@ impl Checker {
                 return Err(Self::try_position_error(line, col));
             }
             let mut take = false;
-            if !is_value(&t, &|n| self.value_decl(n)) {
+            if !self.try_value(&t) {
                 // LG18 (G-LG14-1): an operand of an owned type (Vec, HashMap, String) may be bound only when it is a
                 // call result (not subview) or a plain move passed directly as an argument of a non-foreign user
                 // function to a take parameter of exactly its type: the temporary is moved into the same call, so it
@@ -5349,7 +5361,7 @@ impl Checker {
             Expr::Unary(_) | Expr::Binary(_) | Expr::Index(_) => kids_plain(),
             _ => match expr_ty(a) {
                 Some(k) => {
-                    GType::try_from_key(k).is_ok_and(|t| is_value(&t, &|d| self.value_decl(d))) && kids_plain()
+                    GType::try_from_key(k).is_ok_and(|t| self.try_value(&t)) && kids_plain()
                 }
                 None => false,
             },
@@ -5387,7 +5399,7 @@ impl Checker {
         names(&root, &mut all);
         for n in used {
             if let Some(entry) = scope.get(&n) {
-                if all.iter().filter(|x| **x == n).count() > 1 && !is_value(&entry.ty, &|d| self.value_decl(d)) {
+                if all.iter().filter(|x| **x == n).count() > 1 && !self.try_value(&entry.ty) {
                     return Err(Self::try_position_error(line, col));
                 }
             }
@@ -9239,9 +9251,10 @@ impl Checker {
                         return Err(terr(x.line, x.col, "foreign_owned_type", "only the length of Vec<Option<String>> is available", ""));
                     }
                     // LMAPCF-G2: a contract reads a Vec<String> element as text (`str`), e.g. a set / map key walk
-                    // `result[i]` stays unread (R-6d-1: a trusted Vec<String> result states its length only)
+                    // Only trusted `result[i]` stays unread (R-6d-1: a trusted Vec<String> result states its length only)
                     if at.name == "vec" && at.args.first().is_some_and(|a| a.to_key() == "string") {
-                        if matches!(&*x.array, Expr::Var(v) if v.name == "result") {
+                        if matches!(&*x.array, Expr::Var(v) if v.name == "result")
+                            && self.funcs.get(&self.cur_name).is_some_and(|f| f.foreign) {
                             return Err(terr(x.line, x.col, "foreign_owned_type", "Vec<String> elements of a result cannot be read", ""));
                         }
                         return Ok(strt());
@@ -10125,7 +10138,7 @@ impl Checker {
             self.check_type(e.line, e.col, &ctor_ty)?;
             self.ext_misuse(e.line, e.col, &ctor_ty, None)?;
         }
-        if view.is_none() && !(result && x == unitt()) && !string_value && !u16_value
+        if view.is_none() && !(result && x == unitt()) && !string_value && !u16_value && !self.u64_result(&ctor_ty)
             && !(self.entry_owned_sum && self.cur_ret == ctor_ty) {
             // LB8 R-6g7-1: Ok::<(), E>(()), Err::<(), E>(e)
             self.check_arg(e.line, e.col, &x, None)?;

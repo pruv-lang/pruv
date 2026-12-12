@@ -145,7 +145,7 @@ mod pruv_conv {
         unsafe { PruvOwned::from_pruv(PruvOwnedRaw { data: v.as_mut_ptr() as *mut u8, len: v.len() as i64, cap: v.capacity() as i64 }) }
     }
     pub unsafe fn view_Item(x: &super::Item, k: &mut Keep) -> pe::Item { pe::Item { n: *(&x.n), flag: *(&x.flag), title: view_str((&x.title)), bytes: view_slice((&x.bytes)) } }
-    pub fn move_Item(x: super::Item) -> pe::Item { let super::Item { n, flag, title, bytes } = x; pe::Item { n: n, flag: flag, title: text_in(title), bytes: vec_in(bytes) } }
+    pub fn move_Item(x: super::Item) -> pe::Item { pe::Item { n: x.n, flag: x.flag, title: text_in(x.title), bytes: vec_in(x.bytes) } }
 }
 #[allow(dead_code, non_snake_case, unused, unexpected_cfgs)]
 mod pruv_host {

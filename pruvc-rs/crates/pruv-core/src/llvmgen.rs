@@ -237,7 +237,8 @@ pub(crate) fn native_option_result(tt: &TypeTable, ty: &str) -> bool {
         || opt_vec_elem_option(tt, ty).is_none() && !host_owned_result_record(tt, ty)
             && host_option_payload(ty).and_then(|t| host_record_any(tt, t)).is_some_and(|s|
                 field_owns_storage(tt, &s.name) && !word_value_enum_record(tt, s)
-                && s.fields.iter().any(|f| host_vec_struct_any(tt, &f.ty).is_some() || host_vec_enum(tt, &f.ty).is_some())
+                && s.fields.iter().any(|f| host_vec_struct_any(tt, &f.ty).is_some() || host_vec_enum(tt, &f.ty).is_some()
+                    || matches!(f.ty.as_str(), "option<vec<i64>>" | "option<vec<bool>>"))
                 && s.fields.iter().all(|f| host_option_payload(&f.ty).is_none_or(|p| tt.decl(p).is_none())))
 }
 
@@ -392,7 +393,7 @@ fn record_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>, f
             matches!(t, "i64" | "bool" | "string") || t == "f64" && f64_ok || crate::intwidth::is_wide_arg(t) || t == "u8" || record_on_path(tt, t, path, forms).is_some()
                 || enum_options && enum_on_path(tt, t, path).is_some()
                 // GAPFIX-30: an `Option<Vec<R|E>>` field of an element or entry record (native `{ i1, { ptr, len, cap } }`)
-                // (a scalar `Option<Vec<i64>>` field stays refused: R-6f-16 / R-6e-31a)
+                || entry_fields && matches!(t, "vec<i64>" | "vec<bool>")
                 || enum_options && (host_vec_enum(tt, t).is_some() || t.strip_prefix("vec<").and_then(|e| e.strip_suffix('>'))
                     .is_some_and(|e| matches!(tt.decl(e), Some(TypeDecl::Struct(_)))) && record_vector_field(tt, t, path, forms)))
         || direct(f, path)
@@ -2249,14 +2250,14 @@ pub(crate) fn vec_string_typed_only(f: &Function) -> bool {
         || host_nested_vec_ret(f).is_some()
         // LG7-8 (R-6f-12b): a nested parameter's row views come from the Rust binding only
         || f.params.iter().any(|p| host_nested_param(f, p))
-        // LG7-9 (R-6g-14a): an `inout String` parameter is `&mut String` for the Rust binding only
-        || f.params.iter().any(host_inout_string)
+        // LG7-9 (R-6g-14a): a growable inout buffer is for the Rust binding only
+        || f.params.iter().any(host_inout_buffer)
 }
 
-/// LG7-9 (R-6g-14a): an `inout String` entry parameter. The `__typed` entry takes a pointer to the host's
-/// `{ptr, len, cap}` slot and hands it to the body as the body's own inout String slot.
-pub(crate) fn host_inout_string(p: &Param) -> bool {
-    p.mode_pos.is_some() && p.ty == "string"
+/// LG7-9 (R-6g-14a): an `inout String` or `inout Vec<i64>` entry parameter. The `__typed` entry takes a pointer to the host's
+/// `{ptr, len, cap}` slot and hands it to the body as the body's own inout slot.
+pub(crate) fn host_inout_buffer(p: &Param) -> bool {
+    p.mode_pos.is_some() && matches!(p.ty.as_str(), "string" | "vec<i64>")
 }
 
 /// LG-27 (LLVM half): a bare `Vec<String>` entry result leaves through the out pointer as an R-6p-13 descriptor of
@@ -7606,6 +7607,8 @@ impl<'a> FnGen<'a> {
                     _ => None,
                 };
                 if let Some((call, elem)) = inout_push {
+                    // This path bypasses the ordinary push that registers the allocation helpers.
+                    self.m.vec_elems.insert((elem.to_string(), false));
                     let new = self.ev(arg(&call.args, 1)?, true)?;
                     let pending = self.temps.last().map_or(0, Vec::len);
                     if self.vec_slot_owner(&new) {
@@ -17322,8 +17325,8 @@ pub(crate) fn host_view_params(prog: &Program, tt: &TypeTable, verified: bool) -
         (!bad && ok == total).then_some(edges)
     };
     for (f, mk) in prog.functions.iter().zip(&x.fns) {
-        // LG7-9 (R-6g-14a): an `inout String` entry keeps its `__typed` symbol (no host-view twin)
-        if !mk.host_entry || f.params.iter().any(|p| mixed_vec_string(tt, f, p) || host_inout_string(p)) { continue; }
+        // LG7-9 (R-6g-14a): an inout buffer entry keeps its `__typed` symbol (no host-view twin)
+        if !mk.host_entry || f.params.iter().any(|p| mixed_vec_string(tt, f, p) || host_inout_buffer(p)) { continue; }
         for p in &f.params {
             // GAPFIX-34 (LMAPGF31-G1): a read `Option<Vec<R>>` the body only matches on, its `Some` binder used only as
             // `len(v)` / `vec_get(v, i)`: the binding passes `Some` of the hand buffer and the binder reads elements

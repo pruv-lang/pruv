@@ -105,6 +105,10 @@ pub(crate) fn has_llvm_unsupported_int_sig(f: &Function, tt: &TypeTable) -> bool
                         || crate::intwidth::of(&f.ty).is_some_and(|w| !w.is_char())))) {
             return false;
         }
+        // The word codec preserves all 64 success bits and the enum tag.
+        if ty.starts_with("result<u64,") && crate::llvmgen::fieldless_enum(tt, crate::llvmgen::g_error(ty)) {
+            return false;
+        }
         // Preserve the earlier full-word exceptions for enums and mixed records.
         let payload = ty.strip_prefix("option<").and_then(|r| r.strip_suffix('>'));
         if payload.is_some_and(|p| crate::llvmgen::value_enum(tt, p).is_some()) {
