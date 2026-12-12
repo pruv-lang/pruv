@@ -1,6 +1,6 @@
 # Engine Import Request Handlers — L3-9
 
-Status: design specification for implementation. This is not a report of finished or verified work.
+Status: implemented piece L3-9. Code lives in `bench/l3/req/`.
 
 **Summary.** Move the request decisions, result construction, bound-session search, timeout/cancel
 composition, concurrent-open guard and Grok-copy cleanup ownership of `engine-import-sources`,
@@ -14,6 +14,11 @@ pin's wording ("버전").
 
 Evidence: `bench/l3/req/reference/backend-requests-engine-import.ts:54–201`; `RESULTS.md:2292–2308`;
 `bench/l3/req/reference/README.md:3–17`.
+
+> **Whole-job release.** The [porting track](LAIR_PORT_MAP.md) requires faster execution than current
+> Lair JS/TS on C1 and oracle semantic equality. List known differences with their triggers and expected
+> results. Piece fixtures and compiler comparisons test this implementation separately from release.
+> Section 7 distinguishes native diagnostic prose, resource limits and triggered engine policies from excluded inputs and unexplained differences. Preserve effects and cleanup.
 
 ## 1. Evidence aliases
 

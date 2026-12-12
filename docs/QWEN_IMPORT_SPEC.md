@@ -2,6 +2,11 @@
 
 Status: done
 
+> **Whole-job release.** The [porting track](LAIR_PORT_MAP.md) requires faster execution than current
+> Lair JS/TS on C1 and oracle semantic equality. List known differences with their triggers and expected
+> results. Piece fixtures and compiler comparisons test this implementation separately from release.
+> Policies P1–P5 cover parsing, text, timestamps and the host boundary.
+
 ## Goal
 
 Port the pure Qwen conversation importer from Lair commit fa192269 into Pruv, without language changes. Sources live only in bench/l3/qwen; the Claude modules are unchanged. The Rust host supplies file bytes and renders JSON.
@@ -165,4 +170,3 @@ lastPlan/qwenPlan from plan.ts: no plan field is emitted. Production Node bindin
 ## Risks
 
 Hash collisions retain exact selection semantics but can increase candidate reparsing; worst-case adversarial collision cost is not bounded linearly. Q measured 0.81x TS cost on the full-window padded chain above. The pure packet cannot prove host file snapshot identity. A live file can grow or change after metadata checks. Policy differences can affect title bytes, timestamps, retained suffixes and filename collision behavior; equality outside the documented shared domain is not asserted.
-

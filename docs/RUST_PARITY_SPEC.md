@@ -6,7 +6,8 @@ Status: plan, 2026-11-25. Owner: main session.
 
 Pruv adds every hand-Rust feature that does not clash with proofs or with
 "one way to do it", instead of waiting for Lair ports to expose each gap.
-Code shape comes from hand Rust (see docs/RUST_SHAPE_RESET.md); Pruv adds proofs on top.
+On the language track, Pruv adds proofs to hand-Rust shape (see docs/RUST_SHAPE_RESET.md).
+Prioritize current job blockers and remeasured slow cells. Feature completion does not gate the porting track.
 
 - The Python compiler `pruvc/` is frozen (bundle PF). Every bundle here changes
   `pruvc-rs/` only. "Rust-only" means the compiler implementation language;
@@ -15,7 +16,7 @@ Code shape comes from hand Rust (see docs/RUST_SHAPE_RESET.md); Pruv adds proofs
   If a bundle cannot close in 2 hours, it is split before the next run, not marked done.
 - An unfinished feature is rejected with a clear error; it never leaks into an accepted path.
 - Every bundle ships accept, reject, and false-contract tests plus runtime value checks on both backends.
-- Bundles that overlap a queued Lair gap bundle (U, V, ABI in RUST_SHAPE_RESET; G-B* rows) run together with it.
+- Bundles that overlap a prioritized Lair gap bundle (U, V, ABI in RUST_SHAPE_RESET; G-B* rows) run together with it.
 - Language bundles edit the same compiler files, so they run one at a time.
 
 ## 2. Already in Pruv (do not re-count)

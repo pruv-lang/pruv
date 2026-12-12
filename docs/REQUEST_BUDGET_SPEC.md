@@ -20,8 +20,9 @@ evidence of what the budget is *meant* to do, not a byte contract to copy.
 5. Synchronous dependency exceptions are outside the domain (§3): the host contract is that dependency effects do not
    throw. A host failure ends the call with a host-failure terminal and is not compared with the oracle.
 
-Sections 7–16 below were written before this rule; where they say "byte-exact", "exact dependency trace" or
-"exception variants", read them through §0 and §15.
+Apply §0 and §15 to trace and exception comparisons in §§7–16. Compare intended results and effects
+semantically. Enforce packet layouts in the test adapter because its decoder reads fixed positions.
+For a whole job the porting track also requires faster execution than current Lair JS/TS on C1.
 
 **Resident-state amendment (2026-11-17, after `docs/RESIDENT_STATE_SPEC.md` landed).** `BudgetState` is no longer a
 value passed in and returned per call. It lives in one host-owned `[i64]` buffer that every root entry receives as

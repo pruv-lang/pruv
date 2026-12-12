@@ -6,6 +6,11 @@ Target: Lair commit `744d14af`.
 
 This slice moves common source construction, source lookup, dispatch selection, list-title clipping, exception classification, and bound-session indexing into Pruv. Existing engine implementations remain separate and retain their current interfaces.
 
+> **Whole-job release.** The [porting track](LAIR_PORT_MAP.md) requires faster execution than current
+> Lair JS/TS on C1 and oracle semantic equality. List known differences with their triggers and expected
+> results. Piece fixtures and compiler comparisons test this implementation separately from release.
+> Section 6.3 limits normalization to representation changes, native diagnostics, declared bounds and separately classified engine behavior. Preserve observable UTF-16 units and call order.
+
 ## 1. Evidence and citation convention
 
 All paths below are relative to the Pruv repository. The following citation aliases expand to exact reference files; `E:34–53`, for example, means `bench/l3/entry/reference/backend-engine-import.ts:34–53`.
@@ -1233,21 +1238,3 @@ Implementation acceptance requires:
 Proof targets are packet validity, safe indexing, bounded loops, valid continuation matching, and preservation of the declared structural invariants. TS semantic equivalence is established by the specified differential tests, not claimed as a complete mechanized theorem.
 
 Only L3-8 and affected forwarding checks are required. Do not run unrelated full-repository tests or rebuild existing engine internals merely to satisfy this specification.
-
-## 11. Verification status of this document
-
-Confirmed during specification work:
-
-- The relevant pinned entry, bound, account, Codex-home, caller, type, and directory-helper code was read.
-- The five engine public interfaces were inspected.
-- The entry/bound/account/Codex-home/Qwen hashes matched the manifest.
-- The older Qwen reference was byte-identical to the new pinned Qwen copy.
-- Read-only Node probes confirmed the account-ID trailing-line-terminator rejection, UTF-16 split-surrogate example, and slot-splitting examples.
-- The first-write bound-index behavior and separate last-write title-map behavior were confirmed directly.
-
-Not performed:
-
-- Entry implementation or file creation.
-- Compilation, proof execution, fixture execution, Q execution, mutation execution, or real-engine integration execution.
-
-Those are future implementation acceptance steps, not missing source evidence for this design. No files outside Pruv, authentication material, or live Lair state were inspected.

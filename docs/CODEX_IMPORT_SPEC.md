@@ -2,6 +2,11 @@
 
 Status: done
 
+> **Whole-job release.** The [porting track](LAIR_PORT_MAP.md) requires faster execution than current
+> Lair JS/TS on C1 and oracle semantic equality. List known differences with their triggers and expected
+> results. Piece fixtures and compiler comparisons test this implementation separately from release.
+> Policies cover text and timestamp handling, framing, child lifecycle, plan cuts and nesting limits. Keep the cursor token intact for replay.
+
 ## Goal
 
 Port Lair's Codex conversation import (commit 744d14af, `src/backend/engine-import/codex.ts`) to Pruv without
