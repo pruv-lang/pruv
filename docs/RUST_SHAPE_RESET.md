@@ -887,3 +887,4 @@ e131 gate: GAPFIX-14b part 1
 - e246 (2026-12-12): LANG-49 merged.
 - e247 (2026-12-12): GAPFIX-42 merged.
 - e248 (2026-12-12): LANG-50 merged.
+- e249 (2026-12-12): PERF-16 + GAPFIX-43 merged.
