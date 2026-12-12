@@ -1351,8 +1351,8 @@ fn tree_count(t: Tree) -> i64
   `map_lookup` and `map_updated`, so contracts have no per-key form; `len(m)` still observes the map size).
   `[u16]` itself and `Option<[u16]>` stay governed by their existing rows; a `[u16]`-keyed map inside `Option`,
   `Vec` or `HashSet` is rejected. A generic user function over maps cannot take it (its key parameter `K` is
-  `type/foreign_owned_type`). A struct field of this map type is `type/foreign_owned_type`, an `inout`
-  parameter of it `type/inout_type`, and a value `if` whose arm is a map binding without `move` is
+  `type/foreign_owned_type`). A struct field follows R-6e-6. An `inout`
+  parameter is `type/inout_type`, and a value `if` whose arm is a map binding without `move` is
   `type/value_branch_owned` (arms `move a` / `move b` are accepted as for other maps; Rust `if c { a } else { b }`).
   Rust is `HashMap<Vec<u16>, V>`. `map_get`, `map_get_mut` and `map_remove` borrow any `[u16]` expression as the
   key, never copied: an owned local binding is passed as `&k` (a `&Vec<u16>` that coerces to `&[u16]`), a borrowed
@@ -1379,13 +1379,21 @@ fn tree_count(t: Tree) -> i64
   [runtime](tests/runtime/sdl31_rt_u16_key_map.pruv), rejected: [different key](tests/spec/r6e_5a_u16_key_diff_reject.pruv),
   [value type](tests/spec/r6e_5a_u16_key_value_reject.pruv), [no move](tests/spec/r6e_5a_u16_key_move_reject.pruv),
   and `tests/must_reject/sdl31_u16key_*`. Rows: RUST_PARITY 19.58, 19.62.
+- R-6e-5b **Explicit map hasher.** `HashMap<K, V, Fx>` selects the deterministic, target-dependent
+  rustc-hash 2.1.4 FxHasher algorithm. Use the same third argument on map catalog calls,
+  e.g. `map_new::<String, i64, Fx>()`. The key and value restrictions of the operation still apply,
+  including for borrowed keys. Omitting the third argument selects the randomized standard Rust
+  hasher. The two map types are distinct and never implicitly convert (`type/type_mismatch`).
+  Fx provides no hash-flood resistance. Prefer the default for untrusted keys. Hash selection
+  changes neither the logical map nor the unspecified iteration order. Rust emits the hasher
+  inline with `BuildHasherDefault`. LLVM rejects Fx maps with `codegen/unsupported_type`.
 - R-6e-6 **One level of nested collections in aggregate records.** An owned aggregate may also have
-  `Vec<String>`, `HashMap<String, bool>`, `HashMap<i64, bool>`, `HashMap<String, i64>` or
-  `HashMap<i64, i64>` fields. An aggregate used as a collection element or value may also have a
+  `Vec<String>` and owned scalar map fields, even in a standalone record. Both hashers support
+  `i64`, `bool`, `String` and `[u16]` keys with `i64` or `bool` values and `String` keys with `usize`
+  values, plus `i64` or `bool` keys with `f64` values. Ordinary field reads, map updates, whole-record moves and drop apply. Host entry
+  restrictions still apply. An aggregate used as a collection element or value may also have a
   `HashMap<String, R>` field, where `R` is an owned aggregate with only scalar, plain-value or
-  `String` fields. The i64-valued map fields likewise require the record to be used as a
-  collection element or value in the program. A standalone record containing only a `HashMap<String, i64>`
-  field has no such exception, even for a local read of the length or a host result.
+  `String` fields.
   Such an aggregate can be an element of
   `Vec<S>` or a value of `HashMap<i64, S>` or `HashMap<String, S>` in the positions of R-6e-3.
   A non-generic *holder record* may have direct fields of such a nested-collection record type
@@ -1697,6 +1705,15 @@ fn tree_count(t: Tree) -> i64
   Rust emits `for (k, &v) in P.iter()` for scalar values and `for (k, v) in P.iter()` for aggregates.
   The key is a `&String` and Rust uses `k.as_str()` where a `&str` is required.
   LLVM rejects map iteration with `codegen/unsupported_type`.
+- R-6e-13a **Consuming text-keyed map iteration.** `for (k, v) in move P { body }` takes an
+  owned map binding or field before the first iteration, even when empty. The types of R-6e-13
+  and also `usize`, `String` and `Option<String>` values are supported. Borrowed maps cannot be
+  consumed and subsequent use of a moved place is `type/foreign_move`. A field move leaves
+  disjoint fields live. Each iteration binds a fresh owned String and value, which can be moved.
+  The loop restrictions and invariant rules of R-6e-13 apply, except that the verifier selects
+  an arbitrary entry of the original map without preserving the consumed place. No order,
+  distinctness or trip count is assumed. Rust emits `for (k, v) in P`, dropping remaining
+  entries and the allocation when the iterator is dropped. LLVM reports `codegen/unsupported_type`.
 - R-6e-14 **Taking a map entry.** `map_take::<K, V>(inout P, k) -> Option<V>` removes the
   entry at `k` and supplies its former value in `Some(v)`, or supplies `None` if the key was absent.
   `K` is `i64` or `String`, and `V` is `i64`, `bool` or an owned aggregate struct, including
@@ -8840,7 +8857,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/fixed_array_operation` | type | `==`/`!=` on fixed-length arrays, a fixed-length array used as a view `[T]` outside a call-duration lend, a literal or call as a `[T; N]` field of a constructor inside a contract (R-6t-4) |
 | `type/fixed_array_position` | type | `[T; N]` as a field of a generic struct or enum, tuple component, type argument other than the direct payload of `Option`, or nested array, or in the signature (struct fields included) of a host entry (non-generic root `pub` function, not `pred` or `impl`) or `trusted rust fn` (R-6t-4) |
 | `type/for_enumerate` | type | `for (i, x) in` over an array, view or `Vec` without an adapter; write `.iter().enumerate()` (R-6q-3, R-6q-4) |
-| `type/for_iterable` | type | a `for` range with non-integer bounds, or a `for` (or `.iter()`) over a value that is not a slice, a fixed array, a text-keyed map in the `for (k, v) in m` form only (R-6e-13; `m.iter()` is rejected), or a `Vec` of scalars, tuples or plain non-generic struct/enum elements (R-6q-7; `Vec<Option<T>>` is rejected), or `iter_mut()` over a `Vec` (R-6q-3, R-6q-4, R-6q-5); a small-int element type fails earlier with its own code |
+| `type/for_iterable` | type | a `for` range with non-integer bounds, or a `for` (or `.iter()`) over a value that is not a slice, a fixed array, a text-keyed map in the `for (k, v) in m` or `for (k, v) in move m` form (R-6e-13, R-6e-13a; `m.iter()` is rejected), or a `Vec` of scalars, tuples or plain non-generic struct/enum elements (R-6q-7; `Vec<Option<T>>` is rejected), or `iter_mut()` over a `Vec` (R-6q-3, R-6q-4, R-6q-5); a small-int element type fails earlier with its own code |
 | `type/foreign_borrow` | type | one value is borrowed and moved in the same call |
 | `type/foreign_contract` | type | a catalog or foreign operation used against its contract rules |
 | `type/foreign_export` | type | `main` takes or returns a collection |

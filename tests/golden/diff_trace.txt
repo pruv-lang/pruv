@@ -879,7 +879,7 @@ must_reject|tests/must_reject/g6_move_scalar.pruv	1 case: obl=0 1	default=4ccceb
 must_reject|tests/must_reject/g6_move_twice.pruv	1 case: obl=0 1	default=ed3b56ffa771
 must_reject|tests/must_reject/g6_move_use_after.pruv	1 case: obl=0 1	default=072d993ece54
 must_reject|tests/must_reject/g6_owned_bad_key.pruv	1 case: obl=0 1	default=c588bd3a9d1a
-must_reject|tests/must_reject/g6_owned_field.pruv	1 case: obl=0 1	default=ecbbb2192ab3
+must_reject|tests/must_reject/g6_owned_field.pruv	1 case: obl=0 1	default=712e1eb8a758
 must_reject|tests/must_reject/g6_owned_map_str.pruv	1 case: obl=0 1	default=cfdacaa79023
 must_reject|tests/must_reject/g6_owned_option_string.pruv	1 case: obl=0 1	default=5559702dba0b
 must_reject|tests/must_reject/g6_owned_refinement.pruv	1 case: obl=0 1	default=557e83fb9170
@@ -2409,7 +2409,7 @@ must_reject|tests/must_reject/sdl31_optview_whole_struct.pruv	1 case: obl=0 1	de
 must_reject|tests/must_reject/sdl31_u16key_call_targ.pruv	1 case: obl=0 1	default=160ab895561b
 must_reject|tests/must_reject/sdl31_u16key_diff_none.pruv	1 case: obl=6 1	default=d98b674123dd
 must_reject|tests/must_reject/sdl31_u16key_diff_some.pruv	1 case: obl=8 1	default=485ea033806b
-must_reject|tests/must_reject/sdl31_u16key_field.pruv	1 case: obl=0 1	default=a73d530e94a5
+must_reject|tests/must_reject/sdl31_u16key_field.pruv	1 case: obl=0 1	default=19d0936f0073
 must_reject|tests/must_reject/sdl31_u16key_for_map.pruv	1 case: obl=0 1	default=7acb96b1e8ac
 must_reject|tests/must_reject/sdl31_u16key_inout_map.pruv	1 case: obl=0 1	default=cc3023e344a9
 must_reject|tests/must_reject/sdl31_u16key_len_diff.pruv	1 case: obl=7 1	default=32e03fce5d16

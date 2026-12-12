@@ -1,0 +1,5 @@
+// spec: R-6e-5b reject
+pub fn run() -> i64 ! alloc {
+  let ids: HashMap<i64, bool, Fx> = map_new::<i64, bool, Fx>();
+  return len(ids);
+}

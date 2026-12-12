@@ -4594,7 +4594,7 @@ impl<'a> Gen<'a> {
                     let (kt, vt) = map_type_args(arg(a, 0)?)?;
                     let src: Vec<GType> = match x.inst.as_ref().and_then(|i| i.src_args.clone()) {
                         Some(s) => s,
-                        None => vec![kt.clone(), vt.clone()],
+                        None => crate::foreign_shim::inst_types(x).0,
                     };
                     let helper = self.fg_mut()?.map_updated_helper(&kt, &vt, &src)?;
                     let a0 = self.carr(arg(a, 0)?)?;
@@ -6465,14 +6465,16 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 let place_ty = GType::from_key(expr_ty(&x.place).as_deref().unwrap_or(""));
                 let val_ty = place_ty.args[1].to_key();
                 let scalar = matches!(val_ty.as_str(), "i64" | "bool");
-                let pattern = if scalar { "&" } else { "" };
-                self.emit(ind, &format!("for ({}, {}{}) in {}.iter() {{", x.key, pattern, x.val, place));
+                let consuming = matches!(x.place, Expr::Move(_));
+                let pattern = if scalar && !consuming { "&" } else { "" };
+                let iter = if consuming { "" } else { ".iter()" };
+                self.emit(ind, &format!("for ({}, {}{}) in {}{} {{", x.key, pattern, x.val, place, iter));
                 let saved_vars = self.vars.clone();
                 let saved_refs = self.refs.clone();
                 self.vars.insert(x.key.clone(), "string".into());
                 self.vars.insert(x.val.clone(), val_ty.clone());
-                self.refs.insert(x.key.clone());
-                if !scalar {
+                if !consuming { self.refs.insert(x.key.clone()); }
+                if !scalar && !consuming {
                     self.refs.insert(x.val.clone());
                     if !self.is_ext(Some(&val_ty)) {
                         self.map_views.insert(x.val.clone());
@@ -7030,7 +7032,8 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
     fn key_table_rty(ty: &str, key: &str) -> String {
         let t = GType::from_key(ty);
         if t.name == "hashmap" {
-            format!("::std::collections::HashMap<{key}, {}>", rty_g(&t.args[1], false))
+            let suffix = if t.is_fx_map() { ", ::std::hash::BuildHasherDefault<pruv_FxHasher>" } else { "" };
+            format!("::std::collections::HashMap<{key}, {}{suffix}>", rty_g(&t.args[1], false))
         } else { format!("::std::collections::HashSet<{key}>") }
     }
 
@@ -7162,6 +7165,15 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         if matches!(x.name.as_str(), "vec_with_capacity" | "map_with_capacity" | "set_with_capacity") || x.name == "string_with_capacity" && expr_ty(&x.args[0]).as_deref() == Some("usize") {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let n = self.e(&x.args[0])?;
+            if x.name == "map_with_capacity" && low.len() == 3 {
+                let map = GType::new("hashmap", low);
+                let ty = if crate::borrowed::key_call(x) {
+                    Self::key_table_rty(&map.to_key(), "&str")
+                } else { rty_g(&map, false) };
+                let ctor = format!("<{ty}>::with_capacity_and_hasher");
+                if self.verified { return Ok(format!("{ctor}({n}, Default::default())")); }
+                return Ok(format!(r#"{{ let n = {n}; if n as u64 > (1u64 << 40) {{ pruv_g6_req("map_with_capacity", "0 <= n && n <= 2^40"); }} {ctor}(n, Default::default()) }}"#));
+            }
             let constructor = match x.name.as_str() {
                 "vec_with_capacity" => format!("::std::vec::Vec::<{}>::with_capacity", rty_g(&low[0], false)),
                 "map_with_capacity" | "set_with_capacity" if crate::borrowed::key_call(x) =>
@@ -7526,7 +7538,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             return Ok(format!("::std::vec![{}]", self.e(arg(&x.args, 1)?)?));
         }
-        let owned_payload = low.last().is_some_and(|t| self.is_ext(Some(&t.to_key()) ) || self.holds_f64_payload(t, &mut Vec::new()));
+        let owned_payload = low.get(usize::from(x.name.starts_with("map_"))).is_some_and(|t| self.is_ext(Some(&t.to_key()) ) || self.holds_f64_payload(t, &mut Vec::new()));
         let name = self.fg_mut()?.catalog_helper(&x.name, &low, &src, owned_payload, deque)?;
         // string_to_str of an owned local that the enclosing return moves: the String itself is the copy.
         // STRCOPY-F1: `--foreign-checks all` keeps the helper, which charges the contract budget.
@@ -9632,6 +9644,9 @@ fn gen_rust_concrete_core(
             trust.catalog = fg.pkg_catalog().clone();
         }
         drop(g.out.splice(mark..mark, texts));
+        if crate::foreign::uses_fx_map(prog) {
+            g.out.insert(mark, include_str!("fx_hasher.rs").to_string());
+        }
         manifest = Some(m);
     }
     let mut s = g.out.join("\n");

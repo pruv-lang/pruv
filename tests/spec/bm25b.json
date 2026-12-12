@@ -1,0 +1,25 @@
+{
+  "gen_contains": [
+    "BuildHasherDefault<pruv_FxHasher>",
+    "for (name, id) in idx.ids {"
+  ],
+  "gen_absent": [
+    ".clone()",
+    "idx.ids.iter()"
+  ],
+  "run": {
+    "backends": [
+      "rust"
+    ],
+    "exit": 0,
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
+    "stdout_lines": [
+      "alpha,zeta"
+    ]
+  }
+}

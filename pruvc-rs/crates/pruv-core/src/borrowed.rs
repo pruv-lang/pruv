@@ -43,8 +43,14 @@ fn key_table_type(ty: &str) -> Option<String> {
     // the builtin spelling only (exact case, like the checker's type names)
     match (t.name.as_str(), t.args.as_slice()) {
         ("HashSet", [_]) => Some("hashset<string>".into()),
-        ("HashMap", [_, v]) if matches!(v.to_key().as_str(), "bool" | "f64") || v.int_width().is_some() =>
-            Some(format!("hashmap<string,{}>", v.to_key())),
+        ("HashMap", [_, v, rest @ ..]) if matches!(v.to_key().as_str(), "bool" | "f64") || v.int_width().is_some() => {
+            let suffix = match rest {
+                [] => "",
+                [h] if h.to_key() == "Fx" => ",Fx",
+                _ => return None,
+            };
+            Some(format!("hashmap<string,{}{suffix}>", v.to_key()))
+        }
         _ => None,
     }
 }
@@ -687,7 +693,7 @@ fn check_tables(body: &[Stmt], names: &mut HashMap<String, TableBinding>, f: &Fu
                 if !matches!(&s.value, Some(Expr::Move(m)) if names.get(&m.name).is_some_and(|binding| !binding.read_only) && m.fields.is_empty()) { return Err(escape()); }
                 continue;
             }
-            Stmt::ForMap(s) if place_root(&s.place).is_some_and(|n| names.contains_key(n)) => return Err(signature(s.line, s.col)),
+            Stmt::ForMap(s) if table_receiver(&s.place).is_some_and(|n| names.contains_key(n)) => return Err(signature(s.line, s.col)),
             _ => {}
         }
         let (mut exprs, mut blocks) = (Vec::new(), Vec::new());

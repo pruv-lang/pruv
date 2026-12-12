@@ -214,9 +214,14 @@ impl GType {
         self.is_collection() || self.args.iter().any(|a| a.contains_collection())
     }
 
+    pub fn is_fx_map(&self) -> bool {
+        self.owner.is_none() && self.name == "hashmap"
+            && matches!(self.args.as_slice(), [_, _, h] if h.owner.is_none() && h.name == "Fx" && h.args.is_empty())
+    }
+
     pub(crate) fn string_record_map_value(&self) -> Option<&GType> {
         match (self.owner.as_ref(), self.name.as_str(), self.args.as_slice()) {
-            (None, "hashmap", [k, v])
+            (None, "hashmap", [k, v, ..])
                 if k.to_key() == "string" && v.args.is_empty() && v.is_user_type() => Some(v),
             _ => None,
         }
@@ -432,7 +437,12 @@ pub(crate) fn key_is_vec_slice_arg(actual: &str, expected: &str) -> bool {
 
 pub(crate) fn key_is_nested_collection_field(key: &str) -> bool {
     // LG7-5 (R-6e-22b): a `Vec<Vec<T>>` field holds nested owned rows like a `Vec<String>` field
-    matches!(key, "vec<string>" | "hashmap<string,bool>" | "hashmap<i64,bool>" | "hashmap<string,i64>" | "hashmap<i64,i64>"
+    if let Some(args) = key.strip_prefix("hashmap<").and_then(|s| s.strip_suffix('>')) {
+        let args = args.strip_suffix(",Fx").unwrap_or(args);
+        return matches!(args.split_once(','), Some(("string" | "i64" | "bool" | "array_u16", "bool" | "i64"))
+            | Some(("string", "usize")) | Some(("i64" | "bool", "f64")));
+    }
+    matches!(key, "vec<string>"
         | "vec<vec<string>>" | "vec<vec<i64>>" | "vec<vec<bool>>")
 }
 
@@ -817,7 +827,7 @@ pub fn check_arity(ty: &GType, decls: Decls) -> Result<(), TypeArityError> {
     // G6 A0: Vec<T>, HashMap<K, V>, String
     if ty.owner.is_none() {
         if let Some(want) = collection_arity(&ty.name) {
-            if ty.args.len() != want {
+            if ty.args.len() != want && !ty.is_fx_map() {
                 return Err(TypeArityError(format!(
                     "{} expects {} type argument(s), got {}",
                     collection_spelling(&ty.name).unwrap_or(""),

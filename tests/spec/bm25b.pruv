@@ -1,0 +1,26 @@
+// spec: R-6e-13a accept
+struct Index { ids: HashMap<String, usize, Fx> }
+
+fn finish(take idx: Index) -> Vec<String> ! alloc {
+  let mut names: Vec<String> = vec_with_capacity::<String>(usize(len(idx.ids)));
+  for i in 0..len(idx.ids) invariant len(names) == i {
+    names = vec_push::<String>(move names, string_new());
+  }
+  for (name, id) in move idx.ids {
+    if id < usize(len(names)) {
+      let old_name: String = replace(inout names[id], move name);
+    }
+  }
+  return move names;
+}
+
+pub fn build() -> Vec<String> ! alloc {
+  let mut idx: Index = Index { ids: map_new::<String, usize, Fx>() };
+  idx.ids = map_insert::<String, usize, Fx>(move idx.ids, string_from("zeta"), 1);
+  idx.ids = map_insert::<String, usize, Fx>(move idx.ids, string_from("alpha"), 0);
+  match map_get::<String, usize, Fx>(idx.ids, "alpha") {
+    Some(id) => { assert id == 0; }
+    None => { assert false; }
+  }
+  return finish(move idx);
+}

@@ -330,7 +330,7 @@ pub(crate) fn text_value(v: &GType) -> bool {
 /// SD-LANG-31 R-6e-5a: `HashMap<[u16], V>` with an `i64` or `bool` value (Rust `HashMap<Vec<u16>, V>`); `[u16]` is
 /// allowed only in this key slot of a top-level type (not nested in another type argument)
 pub(crate) fn u16_key_map(ty: &GType) -> bool {
-    ty.owner.is_none() && ty.name == "hashmap" && ty.args.len() == 2 && ty.args[0].owner.is_none()
+    ty.owner.is_none() && ty.name == "hashmap" && (ty.args.len() == 2 || ty.is_fx_map()) && ty.args[0].owner.is_none()
         && ty.args[0].name == "array_u16" && matches!(ty.args[1].to_key().as_str(), "i64" | "bool")
 }
 
@@ -2548,7 +2548,7 @@ impl Checker {
             };
         }
         if matches!(name.as_str(), "vec" | "vecdeque" | "hashmap") {
-            if let Some(payload) = args.last().filter(|t| t.owner.is_none() && t.args.is_empty()) {
+            if let Some(payload) = args.get(usize::from(name == "hashmap")).filter(|t| t.owner.is_none() && t.args.is_empty()) {
                 self.collection_records.borrow_mut().insert(payload.name.clone());
             }
         }
@@ -2818,7 +2818,7 @@ impl Checker {
                 if (x.name.starts_with("vec_") || x.name.starts_with("map_"))
                     && is_catalog(&x.name) && !self.funcs.contains_key(&x.name)
                 {
-                    if let Some(payload) = x.targs.as_ref().and_then(|args| args.last())
+                    if let Some(payload) = x.targs.as_ref().and_then(|args| args.get(usize::from(x.name.starts_with("map_"))))
                         .filter(|t| t.owner.is_none() && t.args.is_empty())
                     {
                         self.collection_records.borrow_mut().insert(payload.name.clone());
@@ -3013,7 +3013,7 @@ impl Checker {
         }
         let key_skip = usize::from(u16_key_map(ty)); // R-6e-5a: the key slot is checked by u16_key_map
         if ty.view_base().is_none() && !u16_option(ty) && !wide_int_wrapper(ty) && !option_wide_vec(ty) && !vec_wide_option(ty) && ty.args[key_skip.min(ty.args.len())..].iter().any(contains_unsupported_small_int_arg)
-            && !self.u64_result(ty) && ty.to_key() != "hashmap<string,usize>" {
+            && !self.u64_result(ty) && !matches!(ty.to_key().as_str(), "hashmap<string,usize>" | "hashmap<string,usize,Fx>") {
             return Err(small_int_unsupported(line, col, "non-i64 integer and [u16] type arguments require P11", "use i64"));
         }
         if ty.view_payload().is_some() {
@@ -3062,8 +3062,8 @@ impl Checker {
             return Ok(());
         }
         if collection_arity(&ty.name).is_some() {
-            // G6: Vec<T>, HashMap<K, V>, String
-            for a in &ty.args {
+            // Fx is a marker in the third slot, not a payload type.
+            for a in ty.args.iter().take(2) {
                 self.check_type_rec(line, col, a)?;
             }
             if ty.name == "vec" && ty.args.len() == 1 {
@@ -3080,7 +3080,7 @@ impl Checker {
                 if !matches!(ty.args[0].to_key().as_str(), "i64" | "string") {
                     return Err(terr(line, col, "foreign_owned_type", "HashSet requires i64 or String keys", ""));
                 }
-            } else if ty.name == "hashmap" && ty.args.len() == 2 {
+            } else if ty.name == "hashmap" && (ty.args.len() == 2 || ty.is_fx_map()) {
                 let k = &ty.args[0];
                 let text_key = k.to_key() == "string";
                 if k.owner.is_none() && k.name == "array_u16" {
@@ -3511,9 +3511,7 @@ impl Checker {
                         return Err(terr(f.line, f.col, "foreign_owned_type", "a record with nested collection fields cannot be a direct field", ""));
                     }
                     let nested_field = matches!(d, TypeDecl::Struct(_))
-                        && crate::gtype::key_is_nested_collection_field(&f.ty)
-                        && (!matches!(f.ty.as_str(), "hashmap<i64,i64>" | "hashmap<string,i64>")
-                            || self.collection_records.borrow().contains(d.name()));
+                        && crate::gtype::key_is_nested_collection_field(&f.ty);
                     if matches!(d, TypeDecl::Enum(_)) && f.ty != "option<string>" && (ft.has_owned_value()
                         // R-6e-31g: nor an Option over a plain collection struct
                         // (SD-LANG-11: at any depth, e.g. `Option<W>` with `struct W { p: P }`)
@@ -3994,7 +3992,7 @@ impl Checker {
             ("hashset", [k]) => *k == i64t() || k.to_key() == "string",
             ("vecdeque", [v]) => self.owned_aggregate(v),
             ("vec", [v]) => self.owned_aggregate(v) || self.recursive_vec_element(v),
-            ("hashmap", [k, v]) => (*k == i64t() || k.to_key() == "string") && (self.owned_aggregate(v) || text_value(v)),
+            ("hashmap", [k, v, ..]) => (*k == i64t() || k.to_key() == "string") && (self.owned_aggregate(v) || text_value(v)),
             _ => false,
         }
     }
@@ -4139,7 +4137,7 @@ impl Checker {
                 if let Some((ml, mc)) = p.mode_pos {
                     let pt = GType::from_key(&p.ty);
                     let aggregate_collection = pt.owner.is_none() && pt.name == "hashmap"
-                        && pt.args.last().is_some_and(|payload| self.owned_aggregate(payload));
+                        && pt.args.get(1).is_some_and(|payload| self.owned_aggregate(payload));
                     let trait_parameter = pt.owner.as_deref() == Some(format!("fn:{}", f.name).as_str())
                         && f.tparams.get(pt.index).and_then(|t| t.bound.as_deref()).is_some_and(|bound|
                             self.traits.traits.iter().any(|tr| tr.name == bound
@@ -7982,16 +7980,25 @@ impl Checker {
             return Err(terr(st.line, st.col, "foreign_contract",
                 "map iteration is not allowed in a function with a cost clause", ""));
         }
-        let (root, path) = field_place(&st.place);
-        let Expr::Var(root) = root else {
-            return Err(terr(st.place.line(), st.place.col(), "foreign_contract",
-                "map iteration requires a binding or field path", ""));
+        let consuming = matches!(st.place, Expr::Move(_));
+        let (root, path) = if let Expr::Move(m) = &st.place {
+            (m.name.clone(), m.fields.clone())
+        } else {
+            let (root, path) = field_place(&st.place);
+            let Expr::Var(root) = root else {
+                return Err(terr(st.place.line(), st.place.col(), "foreign_contract",
+                    "map iteration requires a binding or field path", ""));
+            };
+            (root.name.clone(), path)
         };
-        let root = root.name.clone();
+        let saved = self.field_move;
+        if consuming { self.field_move = Some((st.place.line(), st.place.col())); }
         let ty = self.expr(&mut st.place, scope, false)?;
+        self.field_move = saved;
         let val = match (ty.owner.is_none(), ty.name.as_str(), ty.args.as_slice()) {
-            (true, "hashmap", [k, v]) if k.to_key() == "string"
-                && (*v == i64t() || *v == boolt() || self.owned_aggregate(v)) => v.clone(),
+            (true, "hashmap", [k, v, ..]) if k.to_key() == "string"
+                && (*v == i64t() || *v == boolt() || self.owned_aggregate(v)
+                    || consuming && (v.name == "usize" || text_value(v))) => v.clone(),
             _ if ty.is_array() || ty.view_base().is_some() || ty.is_vector() =>
                 return Err(terr(st.line, st.col, "for_enumerate",
                     format!("`for (i, x) in` over {} takes an iterator: `for (i, x) in v.iter().enumerate()`", tn(&ty)),
@@ -8009,7 +8016,7 @@ impl Checker {
             if inner.contains_key(name) {
                 return Err(terr(st.line, st.col, "shadow", format!("{} is already defined", name), "use a new name"));
             }
-            inner.insert(name.clone(), Entry { ty, mutable: false, kind: "map_iter" });
+            inner.insert(name.clone(), Entry { ty, mutable: false, kind: if consuming { "local" } else { "map_iter" } });
         }
         self.map_iterations.push((root, path));
         let result = self.block(&mut st.body, &mut inner);
@@ -12362,7 +12369,18 @@ impl Checker {
             e.name = "vec_pop_owned".to_string();
             e.name.clone()
         } else { n.clone() };
-        let cat: Option<CatFn> = if self.funcs.contains_key(&n) { None } else { catalog_fn(&n) };
+        let mut cat = if self.funcs.contains_key(&n) { None } else { catalog_fn(&n) };
+        // The hasher is a type marker, not a generic payload. Specialize the catalog
+        // signature before ordinary two-parameter instantiation and argument checks.
+        let mut fx = None;
+        if let (Some(cf), Some(ts)) = (&mut cat, &mut targs) {
+            if n.starts_with("map_") && ts.len() == 3 && ts[2] == GType::from_key("Fx") {
+                fx = ts.pop();
+                for ty in cf.params.iter_mut().map(|p| &mut p.ty).chain(std::iter::once(&mut cf.ret)) {
+                    if ty.name == "hashmap" { ty.args.extend(fx.clone()); }
+                }
+            }
+        }
         if cat.is_some() && n == "vec_push" && matches!(e.args.first(), Some(Expr::InoutArg(_))) {
             return Err(terr(line, col, "inout_argument", "vec_push takes an owned vector",
                 "write v = vec_push(move v, x) to append in place"));
@@ -12469,7 +12487,9 @@ impl Checker {
                 .map_err(|_| terr(line, col, "borrow_signature", "incorrect borrowed table type arguments", ""))?)
         } else { self.instantiate(line, col, &format!("function {}", n), &fn_owner(&n), &f.tparams, &targs)? };
         if let Some(m) = &m {
-            e.inst = Some(inst_of(fn_owner(&n), targs.as_deref().unwrap_or(&[]), m));
+            let mut inst = inst_of(fn_owner(&n), targs.as_deref().unwrap_or(&[]), m);
+            inst.args.extend(fx);
+            e.inst = Some(inst);
         }
         if cat.is_none() {
             if let Some(ta) = &targs {

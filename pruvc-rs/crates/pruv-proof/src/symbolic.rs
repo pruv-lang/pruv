@@ -9014,6 +9014,8 @@ impl<'a> FnVerifier<'a> {
             }
             Stmt::ForMap(w) => {
                 let mut st = st;
+                // A consumed map has no live place to frame across sibling writes.
+                if matches!(w.place, Expr::Move(_)) { return self.loop_(Loop::Map(w), &mut st); }
                 self.iter_places.push(w.place.clone());
                 let result = self.loop_(Loop::Map(w), &mut st);
                 self.iter_places.pop();
@@ -9294,7 +9296,10 @@ impl<'a> FnVerifier<'a> {
                 Some((&w.decreases, d0))
             }
             Loop::Map(w) => {
-                self.map_iteration(w, &mut b)?;
+                // Select an arbitrary entry of the pre-loop map, even if a sibling
+                // write caused the record to be forgotten at the loop head.
+                let map = self.ev0(&w.place, if matches!(w.place, Expr::Move(_)) { st } else { &mut b }, &[], true)?;
+                self.map_iteration(w, &mut b, map)?;
                 None
             }
         };
@@ -9392,8 +9397,7 @@ impl<'a> FnVerifier<'a> {
         Ok(out)
     }
 
-    fn map_iteration(&mut self, w: &ast::ForMap, st: &mut State) -> R<()> {
-        let map = self.ev0(&w.place, st, &[], true)?;
+    fn map_iteration(&mut self, w: &ast::ForMap, st: &mut State, map: Val) -> R<()> {
         let map = map.try_map()?;
         let key_ty = Ty::from_gtype(&map.kty);
         let val_ty = Ty::from_gtype(&map.vty);

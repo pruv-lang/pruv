@@ -16365,6 +16365,7 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
     use crate::foreign_shim::{walk_stmts, Node};
     let backend = |line, col, what: &str| Some(crate::diagnostic::PruvError::new("codegen", line, col, "unsupported_type",
         format!("{what} needs the Rust backend"), "use the Rust backend"));
+    if crate::foreign::uses_fx_map(prog) { return backend(1, 1, "HashMap with Fx"); }
     if !prog.closures.parameters.is_empty() { return backend(1,1,"a closure (P13)"); }
     // R-6d-4: the layout of a host Rust struct is owned by rustc
     for d in &prog.types {
