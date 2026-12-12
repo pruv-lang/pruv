@@ -1357,6 +1357,10 @@ must_reject|must_reject/lang49_lifetime.pruv	2 cases: exit 2	llvm=5f560f5c1882	r
 must_reject|must_reject/lang49_move.pruv	2 cases: exit 2	llvm=9b35d17ee527	rust=9b35d17ee527
 must_reject|must_reject/lang49_mut.pruv	2 cases: exit 2	llvm=44a62f4efbae	rust=44a62f4efbae
 must_reject|must_reject/lang49_pop.pruv	2 cases: exit 2	llvm=a2380a6c1d70	rust=a2380a6c1d70
+must_reject|must_reject/lang50_bound.pruv	2 cases: exit 2	llvm=d0ec38bfd8e2	rust=d0ec38bfd8e2
+must_reject|must_reject/lang50_index.pruv	2 cases: exit 2	llvm=538a885ffa31	rust=538a885ffa31
+must_reject|must_reject/lang50_mix.pruv	2 cases: exit 2	llvm=558db3aa0aa9	rust=558db3aa0aa9
+must_reject|must_reject/lang50_option.pruv	2 cases: exit 2	llvm=bd75e12f5dcd	rust=bd75e12f5dcd
 must_reject|must_reject/lg10_err_binder.pruv	2 cases: exit 2	llvm=4e0cb09bd58a	rust=4e0cb09bd58a
 must_reject|must_reject/lg10_err_buffer_record.pruv	2 cases: exit 2	llvm=983822251bfd	rust=983822251bfd
 must_reject|must_reject/lg10_err_ctor_payload.pruv	2 cases: exit 2	llvm=5c0b5d88c995	rust=5c0b5d88c995
@@ -3777,6 +3781,11 @@ runtime|runtime/lang49_tag	2 cases: exit 2	llvm=e89f14ce4a63	rust=22faeb1fcde6
 runtime|runtime/lang49_unused [--no-verify]	2 cases: exit 2	llvm=eb5abbeadc96	rust=7da23d9084ce
 runtime|runtime/lang49_unused [default]	2 cases: exit 2	llvm=47ea9675f008	rust=cf504b6fcc13
 runtime|runtime/lang49_utf8	2 cases: exit 2	llvm=4df7e809a72a	rust=194d01e03ee3
+runtime|runtime/lang50_bound	2 cases: exit 2	llvm=90bd6d5d5390	rust=fe1d3b21aa42
+runtime|runtime/lang50_byte [--no-verify]	2 cases: exit 2	llvm=ba3743273c93	rust=43dd4e263abc
+runtime|runtime/lang50_byte [default]	2 cases: exit 2	llvm=2b8ad2b02f56	rust=20014cead049
+runtime|runtime/lang50_option [--no-verify]	2 cases: exit 2	llvm=d3b261d39485	rust=4afd39aae14e
+runtime|runtime/lang50_option [default]	2 cases: exit 2	llvm=d3b261d39485	rust=ea717dc33fe2
 runtime|runtime/lg10_e1_bool_err [--no-verify --trust-callers]	2 cases: exit 2	llvm=42624ef1de4e	rust=2fa53d51f46a
 runtime|runtime/lg10_e1_bool_err [--no-verify]	2 cases: exit 2	llvm=42624ef1de4e	rust=2fa53d51f46a
 runtime|runtime/lg10_e1_bool_err [--trust-callers]	2 cases: exit 2	llvm=c7eea5824321	rust=72aecf4528c6
