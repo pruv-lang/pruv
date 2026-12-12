@@ -15,3 +15,14 @@ fn borrow_inside(take m: HashMap<String, i64, Fx>) -> () ! alloc {
     a = map_insert::<ref str, i64, Fx>(move a, k, v);
   }
 }
+fn param_read(take out: String, n: usize) -> String ! alloc
+  requires len(out) <= 1000 && n <= 1000
+{
+  let mut o: String = string_push_str(move out, "\n");
+  let mut i: usize = 0;
+  while i < n invariant i <= n && len(o) <= i + len(out) + 1 decreases n - i {
+    o = string_push_str(move o, "x");
+    i = i + 1;
+  }
+  return move o;
+}

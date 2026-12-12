@@ -1225,6 +1225,9 @@ struct Ownership<'a> {
     /// binders of the value `match` arms being walked (they view the scrutinee; only the move hint reads this)
     value_bor: Vec<String>,
     string_error_binders: HashSet<String>,
+    /// R-6e-13a: owned binders of the consuming `for (k, v) in move P` loops being walked; a proof clause reading
+    /// one after its move conflicts (other String bindings keep their proof-clause reads, e.g. a moved `take` parameter)
+    consumed_binders: Vec<String>,
     /// name -> "move" | "borrow" of the outermost call being checked (shared by nested calls)
     track: Option<Track>,
     /// G10 A0: must-consume bindings, name -> "Process" | "Socket" | "Listener"; never File, String or ProcessArgs
@@ -1575,7 +1578,11 @@ impl<'a> Ownership<'a> {
                         self.bor.remove(name);
                         st.set(name, V::Live);
                     }
-                    let mut exit = self.loop_body(w.line, w.col, &w.body, &entry, st)?;
+                    let saved = self.consumed_binders.len();
+                    self.consumed_binders.extend([w.key.clone(), w.val.clone()]);
+                    let exit = self.loop_body(w.line, w.col, &w.body, &entry, st);
+                    self.consumed_binders.truncate(saved);
+                    let mut exit = exit?;
                     if let Some(s) = &mut exit {
                         for name in [&w.key, &w.val] {
                             s.pop(name);
@@ -1759,7 +1766,7 @@ impl<'a> Ownership<'a> {
             // LG8: a record or enum root consumed by a field or binder move is checked too
             if v.ty.as_deref().is_some_and(|t| key_is_array(t) || t == "str")
                 || (st.contains(&v.name)
-                    && v.ty.as_ref().is_some_and(|t| self.enums.contains(t) || t == "string" || t.starts_with("hashmap<") || GType::from_key(t).owns_string()))
+                    && v.ty.as_ref().is_some_and(|t| self.enums.contains(t) || (t == "string" && self.consumed_binders.contains(&v.name)) || t.starts_with("hashmap<") || GType::from_key(t).owns_string()))
             {
                 self.use_(&v.name, v.line, v.col, st)?;
             }
@@ -2491,7 +2498,7 @@ pub fn check_ownership(f: &Function, funcs: &Takes, aggregates: &HashSet<String>
                        variants: &HashMap<(String, String), Vec<String>>) -> Res<()> {
     Ownership {
         funcs, aggregates, enums, variants, map_binders: Vec::new(), bor: HashSet::new(), inout_vecs: HashSet::new(), inout_strings: HashSet::new(), view_lists: HashSet::new(), arm_bor: Vec::new(), value_bor: Vec::new(),
-        string_error_binders: HashSet::new(), track: None,
+        string_error_binders: HashSet::new(), consumed_binders: Vec::new(), track: None,
         proc: HashMap::new(), borrowed_handles: HashMap::new(), decl: HashMap::new(), consumed_field: None, partial: false,
         loops: Vec::new(),
         view_result: false,
