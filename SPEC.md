@@ -1243,7 +1243,8 @@ fn tree_count(t: Tree) -> i64
 - R-6e-3 **Collections of owned aggregates.** For internal vectors and map values an owned aggregate is a
   non-generic, non-recursive struct or enum whose fields are scalars, plain value types, R-6e-1 owned fields or
   `[u8]`, `[u16]` or `[i64]` buffer fields. Enum payloads must own their storage. R-6e-20 separately covers
-  recursive vector edges. This rule leaves entry signatures and deque elements unchanged. A buffer
+  recursive vector edges. The enum extension applies to vector elements and map values. Entry signatures,
+  deque elements and the iteration rules of R-6e-13 and R-6e-13a keep their existing type restrictions. A buffer
   field keeps the §6e buffer rules (a fresh buffer or `copy(view)` to build it, reads by index and `len`, no
   element store) and is `Vec<u8>`, `Vec<u16>` or `Vec<i64>` in Rust, so session bytes stay bytes and are not
   widened to `Vec<i64>`. The owner may be a child or package module (4.4w-VD, L-gaps 13: a JSON document of
@@ -1696,8 +1697,9 @@ fn tree_count(t: Tree) -> i64
   `sdlang_5_move_borrowed`, `sdlang_5_no_move`.
 - R-6e-13 **Read-only text-keyed map iteration.** The statement
   `for (k, v) in P invariant <bool>* { body }` iterates over a binding or field path `P` of type
-  `HashMap<String, V>`, with `V` equal to `i64`, `bool` or an owned aggregate (including R-6e-6
-  records). Here `for` is contextual at the start of a statement and must be followed by `(`.
+  `HashMap<String, V>`, with `V` equal to `i64`, `bool` or an owned aggregate struct (including R-6e-6
+  records). Maps with owned enum values support lookup and mutation under R-6e-3, but both read-only and
+  consuming iteration reject them with `type/foreign_owned_type`. Here `for` is contextual at the start of a statement and must be followed by `(`.
   A non-place expression is `type/foreign_contract` and an unsupported place type is
   `type/foreign_owned_type`; an array, view or `Vec` place is `type/for_enumerate` (R-6q-3). The loop may have zero or more invariants and has no `decreases` clause.
   Invariants are checked in the enclosing scope. In the body, fresh names `k` and `v` bind a borrowed
