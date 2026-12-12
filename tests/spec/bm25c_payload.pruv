@@ -1,12 +1,13 @@
 // spec: R-6e-1 R-6e-3 R-6e-22 accept
 struct Row { name: String }
-enum Entry { One(n: u32), Many(items: Vec<u32>), Text(name: String), Bytes(data: [u8]), Rows(data: Vec<Row>) }
+enum Entry { One(n: u32, active: bool), Many(items: Vec<u32>), Text(name: String), Bytes(data: [u8]), Rows(data: Vec<Row>) }
 
 fn grow(inout v: Vec<Entry>) -> () ! alloc {
   match vec_at_mut::<Entry>(inout v, 0) {
     Some(slot) => {
       match slot {
-        Entry::One(n) => {
+        Entry::One(n, active) => {
+          if !active { return; }
           let mut items: Vec<u32> = vec_with_capacity::<u32>(1);
           items = vec_push::<u32>(move items, n);
           *slot = Entry::Many(move items);
@@ -29,7 +30,7 @@ fn read(v: Vec<Entry>, i: i64) -> i64
   requires 0 <= i && i < len(v)
 {
   match vec_get::<Entry>(v, i) {
-    Entry::One(n) => { return i64(n); }
+    Entry::One(n, active) => { if active { return i64(n); } return -1; }
     Entry::Many(items) => {
       if len(items) == 2 && vec_get::<u32>(items, 0) == 8 { return i64(vec_get::<u32>(items, 1)); }
       return -1;
@@ -45,13 +46,22 @@ fn read(v: Vec<Entry>, i: i64) -> i64
 
 pub fn check() -> i64 ! alloc {
   let mut v: Vec<Entry> = vec_new::<Entry>();
-  let item: Entry = Entry::One(7);
+  let item: Entry = Entry::One(7, true);
   v = vec_push::<Entry>(move v, move item);
   grow(inout v);
   grow(inout v);
   if len(v) != 1 || read(v, 0) != 9 { return -1; }
   match vec_at_mut::<Entry>(inout v, 0) {
-    Some(slot) => { *slot = Entry::Text(string_from("old")); }
+    Some(slot) => {
+      match slot {
+        Entry::One(n, active) => { return -1; }
+        Entry::Many(items) => { if len(items) != 2 { return -1; } }
+        Entry::Text(s) => { return -1; }
+        Entry::Bytes(b) => { return -1; }
+        Entry::Rows(rows) => { return -1; }
+      }
+      *slot = Entry::Text(string_from("old"));
+    }
     None => { return -2; }
   }
   if read(v, 0) != 3 { return -3; }
