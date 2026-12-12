@@ -13189,7 +13189,11 @@ fn x_scan_block(f: &Function, stmts: &[Stmt], checker: &Checker) -> Option<Strin
             // chain of `is_variant` choices; its binders read the payload with `variant_field` under the arm's tag
             Stmt::Match(m) if m.form == MatchForm::Match && !m.arms.is_empty()
                 && m.arms.iter().all(|a| (a.enum_name.as_deref().is_some_and(|e| !e.is_empty())
-                    || a.enum_name.is_none() && matches!(a.ctor.as_str(), "Some" | "None"))
+                    // Only admit matches the Option folder can type. Otherwise keep the
+                    // ensures-symbol fallback, including for matches on Some(E::Unit).
+                    || a.enum_name.is_none() && matches!(a.ctor.as_str(), "Some" | "None")
+                        && f.ret == "bool" && matches!(&m.scrutinee, Expr::Var(v)
+                            if f.params.iter().any(|p| p.name == v.name && p.ty == "option")))
                     && a.pats.iter().all(Option::is_none) && arm_guard_of(&a.body).is_none())
                 && !Checker::has_ext_pattern(m.arms.iter().map(|a| (a.ctor.as_str(), a.binders.as_slice()))) =>
             {

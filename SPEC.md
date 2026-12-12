@@ -258,7 +258,7 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     scalar integer width, R-6p-5f), `bool`, `[i64]`, `[u8]`, `[bool]`, `str` (R-6-2c), a user enum or `Vec<String>`
     (R-6-2g) and returns `bool` or `i64`. A non-opaque boolean predicate may also take `Option<i64>`
     or `Option<E>` for a non-generic fieldless enum. A plain exhaustive `Some(n)` / `None` match on
-    `Option<i64>` with returning arms, or a directly returned value match of this form, expands to a
+    an `Option<i64>` parameter with returning arms, or a directly returned value match of this form, expands to a
     choice on `is_some`. Only the present branch reads `some_val`, irrespective of arm order. A predicate
     can compare an enum option with a constant `Some(E::Variant)`. The usual argument and payload
     domain obligations remain in force. See [both forms](tests/runtime/lang50_option.pruv) and
