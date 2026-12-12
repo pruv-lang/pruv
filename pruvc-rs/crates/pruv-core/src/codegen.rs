@@ -2142,6 +2142,7 @@ struct Gen<'a> {
     /// PERFRM4-E1: (function, parameter) whose `Vec<String>` elements are length-checked where they are read
     /// (vec_get) instead of by a per-call loop in the entry glue (see lazy_elem_params)
     lazy_elems: HashSet<(String, String)>,
+    napi_streams: HashMap<String, String>,
     /// GAPFIX-12 item 6a (R-6f-9b): the read parts of record / enum entry parameters (missing = no entry walk)
     touch: HashMap<(String, String), crate::elem_touch::Touch>,
     /// R-6f-9a: lazy pairs whose equality-only reads need no length check.
@@ -2398,6 +2399,7 @@ impl<'a> Gen<'a> {
             diag: None,
             lg: HashSet::new(),
             lazy_elems: HashSet::new(),
+            napi_streams: HashMap::new(),
             touch: HashMap::new(),
             eq_elems: HashSet::new(),
             body_named: HashSet::new(),
@@ -2925,6 +2927,9 @@ impl<'a> Gen<'a> {
             }
         });
         let param_types: Vec<String> = f.params.iter().map(|p| {
+            if self.napi_streams.get(&f.name) == Some(&p.name) {
+                return crate::napi::STRINGS.into();
+            }
             if let Some(t)=self.closure_type(f,p){return t}
             let ty = if p.nominal_slice {
                 format!("&[{}]", crate::llvmgen::native_vec_elem(&p.ty).unwrap())
@@ -7456,6 +7461,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let v = self.e(&x.args[0])?;
             let pos = &x.args[1];
+            if self.napi_streams.get(&self.function_name) == Some(&v) {
+                return Ok(format!("({v}.read({} as u32).as_str())", self.e(pos)?));
+            }
             if self.unchecked_collections() {
                 let i = self.idx_usize(pos)?;
                 return Ok(format!("(unsafe {{ ({v}).get_unchecked({i}) }}.as_str())"));
@@ -9378,7 +9386,7 @@ pub fn gen_rust_concrete_with_entries(
     externs: &[(String, String)],
     proven_entries: bool,
 ) -> Result<(String, Option<String>), GenError> {
-    gen_rust_concrete_core(prog, verified, trust_callers, budget, foreign_checks, externs, proven_entries).map(|(s, m, _)| (s, m))
+    gen_rust_concrete_core(prog, verified, trust_callers, budget, foreign_checks, externs, proven_entries, false).map(|(s, m, _)| (s, m))
 }
 
 /// G4b-2: one `trusted rust fn` of the concrete program, as the trust report lists it.
@@ -9413,8 +9421,18 @@ pub fn gen_rust_trust_data(
     foreign_checks: &str,
     externs: &[(String, String)],
 ) -> Result<TrustData, GenError> {
-    gen_rust_concrete_core(prog, verified, trust_callers, budget, foreign_checks, externs, false)
+    gen_rust_concrete_core(prog, verified, trust_callers, budget, foreign_checks, externs, false, false)
         .map(|(_, _, t)| t)
+}
+
+pub fn gen_rust_napi(
+    prog: &Program,
+    verified: bool,
+    budget: u64,
+    foreign_checks: &str,
+    externs: &[(String, String)],
+) -> Result<(String, Option<String>), GenError> {
+    gen_rust_concrete_core(prog, verified, false, budget, foreign_checks, externs, false, true).map(|(s, m, _)| (s, m))
 }
 
 fn gen_rust_concrete_core(
@@ -9425,6 +9443,7 @@ fn gen_rust_concrete_core(
     foreign_checks: &str,
     externs: &[(String, String)],
     proven_entries: bool,
+    napi: bool,
 ) -> Result<(String, Option<String>, TrustData), GenError> {
     if !matches!(foreign_checks, "requires" | "all" | "off") {
         return Err(GenError::Msg("foreign_checks must be requires, all or off".to_string()));
@@ -9484,6 +9503,9 @@ fn gen_rust_concrete_core(
     crate::emit_common::set_type_disp(prog.explicit.as_ref().map(|x| x.tdisp.clone()).unwrap_or_default());
     let mut g = Gen::new(prog, verified, trust_callers, budget, foreign_checks);
     g.proven_entries = proven_entries;
+    if napi && g.unchecked_collections() && prog.raw_entries.is_none() {
+        g.napi_streams = crate::napi::streams(prog, &g.lazy_elems);
+    }
     // PERF-14 S1 (R-6d-2): Rust source helpers drop catalog range obligations the verifier proved at each call site.
     // Not under trust_callers (host values reach the body unchecked), raw_entries, or for LLVM shims (other Gen::new).
     if g.unchecked_collections() && !trust_callers && prog.raw_entries.is_none() {

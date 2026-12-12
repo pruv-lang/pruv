@@ -6586,10 +6586,11 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   the host toolchain's `char::UNICODE_VERSION`. For exact `\p{L}`, `is_letter()` uses
   Lu, Ll, Lt, Lm and Lo from [Unicode 17.0.0](https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedGeneralCategory.txt).
   No normalization or grapheme segmentation takes place. Script predicates use these inclusive
-  hexadecimal ranges. Hangul covers five blocks. The others use the Script property in
+  hexadecimal ranges from the Script property in
   [Scripts.txt 17.0.0](https://www.unicode.org/Public/17.0.0/ucd/Scripts.txt), excluding
   shared characters such as the Common prolonged sound mark U+30FC.
-  - `is_hangul()` covers 1100..11FF, 3130..318F, A960..A97F, AC00..D7A3, D7B0..D7FF.
+  - `is_hangul()` covers 1100..11FF, 302E..302F, 3131..318E, 3200..321E, 3260..327E, A960..A97C,
+    AC00..D7A3, D7B0..D7C6, D7CB..D7FB, FFA0..FFBE, FFC2..FFC7, FFCA..FFCF, FFD2..FFD7, FFDA..FFDC.
   - `is_han()` covers 2E80..2E99, 2E9B..2EF3, 2F00..2FD5, 3005, 3007, 3021..3029, 3038..303B, 3400..4DBF,
     4E00..9FFF, F900..FA6D, FA70..FAD9, 16FE2..16FE3, 16FF0..16FF6, 20000..2A6DF, 2A700..2B81D, 2B820..2CEAD,
     2CEB0..2EBE0, 2EBF0..2EE5D, 2F800..2FA1D, 30000..3134A, 31350..33479.
@@ -8609,6 +8610,35 @@ not empty) is recorded with `--rust-extern` in the trust report and opens no fil
 output only, `-o`, `LL` and `RS` pairwise distinct) also writes the LLVM IR and its Rust bindings from the same program;
 `--manifest PATH` names the program's own `pruv.json` (an existing file whose root is the input; not with `--lib`,
 docs/G4B_SPEC.md).
+
+### Node-API output (`--emit napi`)
+
+The Rust driver emits synchronous Node-API wrappers around checked Rust entries. A
+`Vec<String>` input maps to a JavaScript `string[]`. Normally the wrapper converts
+the entire array before calling the entry, preserving ownership, random access,
+repeated reads, borrowed results and element-dependent preconditions.
+
+For a verified entry with just one borrowed `Vec<String>` parameter and no Pruv
+callers, the emitter can borrow a Node-API Array instead. It requires lazy element
+checks (R-6f-9), no trusted functions, no raw entries and no `--foreign-checks all`.
+Only the `alloc` effect is allowed, so a conversion failure cannot follow an
+observable effect such as printing. The setup and body of `for i in 0..len(v)`
+may contain only let, assignment and expression statements. Their expressions
+can contain branches. The first loop statement must bind an integer or `char`
+from a user call or `len` with a direct `vec_get::<String>(v, i)` argument.
+All other uses, including contracts, must be lengths of the vector. Other shapes
+keep the eager conversion.
+
+The proof still sees an immutable vector with the captured array length and the
+sequence of strings observed in ascending index order. Length requirements run
+before any element access. Each index is read once, its UTF-8 length checked at
+the read and its temporary buffer dropped after the consuming statement. A hole
+or non-string fails conversion. A throwing getter propagates its exception.
+As with eager input, callers should supply ordinary arrays of strings. Getters
+can observe the order of conversion and a failed check can stop later reads.
+The Rust and LLVM targets outside Node-API keep their existing representations.
+Tests: [entries](tests/napi/entries.pruv), [emission](tests/napi/check.py),
+[Node](tests/napi/check.cjs).
 
 ### wasm32 output (`--wasm-glue`)
 `pruvc-rs in.pruv -o out.rs --wasm-glue glue.mjs` (Rust source output only; not with `--also-llvm`; the path ends in

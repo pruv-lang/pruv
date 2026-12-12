@@ -19,3 +19,22 @@ pub fn try_values(yes: bool) -> Result<Vec<i64>, i64> ! alloc {
   return Err(3);
 }
 fn hidden(n: i64) -> i64 { return n; }
+
+fn text_size(s: str) -> i64 ensures result == len(s) { return len(s); }
+
+pub fn total_bytes(texts: Vec<String>) -> i64 ! alloc
+  requires len(texts) <= 1000000
+{
+  let mut total: i64 = 0;
+  for i in 0..len(texts) invariant 0 <= total && total <= i * 1099511627776 {
+    let n: i64 = text_size(vec_get::<String>(texts, i));
+    total = total + n;
+  }
+  return total;
+}
+
+pub fn at_text(texts: Vec<String>, i: i64) -> i64 ! alloc
+  requires 0 <= i && i < len(texts)
+{
+  return len(vec_get::<String>(texts, i));
+}
