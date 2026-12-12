@@ -1806,13 +1806,17 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
     if !prog.types.is_empty() {
         let vector_elements = prog.types.iter().flat_map(TypeDecl::all_fields)
             .filter_map(|f| crate::llvmgen::host_plain_record_vector(&tt, &f.ty)).map(|s| s.name.as_str());
+        let direct_records = prog.functions.iter().enumerate()
+            .filter(|(i, f)| f.foreign.is_none() && prog.explicit.as_ref().is_none_or(|e| e.fns[*i].host_entry)
+                && crate::llvmgen::direct_typed_words(&tt, f).is_some())
+            .map(|(_, f)| f.ret.as_str());
         let float_records = prog.functions.iter().enumerate()
             .filter(|(i, f)| f.foreign.is_none() && prog.explicit.as_ref().map_or(true, |e| e.fns[*i].host_entry)
                 && crate::llvmgen::float_signature(f, &tt))
             .flat_map(|(_, f)| std::iter::once(f.ret.as_str()).chain(f.params.iter().map(|p| p.ty.as_str())))
             .filter_map(|ty| tt.decl(ty).filter(|d| crate::emit_common::flat_abi_record(d, &tt.decls)))
             .fold(Vec::new(), |mut out, d| { crate::emit_common::flat_record_closure(d, &tt.decls, &mut out); out })
-            .into_iter().chain(shared_records.iter().copied()).chain(vector_elements).collect();
+            .into_iter().chain(shared_records.iter().copied()).chain(vector_elements).chain(direct_records).collect();
         let publ = if explicit {
             // G4 A3 (docs/G4_SPEC.md 7): only the nominal types the host entry signatures depend on, transitively
             // (declaration order of the type table is kept)
@@ -2044,6 +2048,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
     let returns_array = pubs.iter().any(|f| rust_blocks(f)); // G2 B2: str returns are counted too
     let mut decls: Vec<String> = Vec::new();
     for f in &pubs {
+        let direct = crate::llvmgen::direct_typed_words(&tt, f).is_some();
         let map_kind = crate::llvmgen::host_map_params(f);
         if needs_mangling(&f.name) {
             return Err(format!(
@@ -2069,6 +2074,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 ps.push("*const pruv_owned::PruvOwnedRaw"); // LG7-8: the row views
             } else if crate::llvmgen::host_vec_string(f, p) || crate::llvmgen::mixed_vec_string(&tt, f, p) {
                 ps.push(if p.take { "*mut pruv_owned::PruvOwnedRaw" } else { "*const pruv_owned::PruvOwnedRaw" });
+            } else if direct && p.ty == "option<usize>" {
+                ps.extend(["i64", "usize"]);
             } else if wide_option(&p.ty) || crate::llvmgen::owning_record_option(&tt, &p.ty) || crate::llvmgen::host_enum(&tt, &p.ty).is_some() || crate::llvmgen::host_record_param(&tt, p).is_some() { ps.push(if p.take { "*mut ::std::ffi::c_void" } else { "*const ::std::ffi::c_void" }); } else if crate::llvmgen::host_descriptor(&tt, &p.ty) {
                 ps.push(if p.take { "*mut pruv_owned::PruvOwnedRaw" } else { "*const pruv_owned::PruvOwnedRaw" });
             } else if crate::llvmgen::host_state(&tt, p).is_some() {
@@ -2096,7 +2103,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 ps.push("i64");
             }
         }
-        if crate::llvmgen::enum_error_record(&tt, &f.ret).is_some() || wide_option(&f.ret) || crate::llvmgen::host_enum(&tt, &f.ret).is_some() || crate::llvmgen::entry_record_result(&tt, f).is_some() || crate::llvmgen::native_option_result(&tt, &f.ret) { ps.push("*mut ::std::ffi::c_void"); } else if crate::llvmgen::host_descriptor(&tt, &f.ret) || crate::llvmgen::host_vec_string_ret(f) || crate::llvmgen::host_map_ret(f).is_some() {
+        if direct {
+            // The C declaration returns the value. Rustc supplies sret where required.
+        } else if crate::llvmgen::enum_error_record(&tt, &f.ret).is_some() || wide_option(&f.ret) || crate::llvmgen::host_enum(&tt, &f.ret).is_some() || crate::llvmgen::entry_record_result(&tt, f).is_some() || crate::llvmgen::native_option_result(&tt, &f.ret) { ps.push("*mut ::std::ffi::c_void"); } else if crate::llvmgen::host_descriptor(&tt, &f.ret) || crate::llvmgen::host_vec_string_ret(f) || crate::llvmgen::host_map_ret(f).is_some() {
             ps.push("*mut pruv_owned::PruvOwnedRaw");
         } else if crate::llvmgen::host_string_sum(&tt, &f.ret).is_some() {
             ps.push("*mut i64");
@@ -2117,7 +2126,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             ps.push("*mut i64");
         }
         let narrow_ret;
-        let ret = if f.ret == "f64" || crate::intwidth::is_narrow(&f.ret) {
+        let ret = if direct && f.ret == "option<usize>" {
+            " -> Pruv__Tagged"
+        } else if direct || f.ret == "f64" || crate::intwidth::is_narrow(&f.ret) {
             narrow_ret = format!(" -> {}", f.ret);
             &narrow_ret
         } else if f.ret == "i64" || f.ret == "bool" {
@@ -2147,6 +2158,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
     o.push(ALLOW.to_string());
     o.push(format!("extern \"C\" {{\n{}\n}}", decls.join("\n")));
     for f in &pubs {
+        let direct = crate::llvmgen::direct_typed_words(&tt, f).is_some();
         let map_kind = crate::llvmgen::host_map_params(f);
         let ps: Vec<String> = f
             .params
@@ -2330,6 +2342,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 let payload = if crate::llvmgen::opt_vec_elem_option(&tt, &p.ty).is_some() { "_".to_string() } else { format!("pruv_elements::{t}") };
                 args.push(format!("(&*pruv__o_{} as *const pruv_elements::PruvRecordOption<{payload}>).cast()", p.name));
                 uses_keep = true;
+            } else if direct && p.ty == "option<usize>" {
+                args.push(format!("{}.is_some() as i64", p.name));
+                args.push(format!("{}.unwrap_or_default()", p.name));
             } else if wide_option(&p.ty) {
                 pre.push(format!("let pruv__o_{0}: pruv_elements::PruvOption<{1}> = match {0} {{ ::std::option::Option::Some(v) => pruv_elements::PruvOption::Some(v), ::std::option::Option::None => pruv_elements::PruvOption::None }};", p.name, g_arg(&p.ty)));
                 args.push(format!("(&pruv__o_{} as *const pruv_elements::PruvOption<{}>).cast()", p.name, g_arg(&p.ty)));
@@ -2584,7 +2599,12 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         let mut args_out = args.clone();
         args_out.push("&mut pruv__out".to_string());
         let callo = format!("{}pruv_abi_{}({})", sp, typed_abi_name(f), args_out.join(", "));
-        if let Some(record) = crate::llvmgen::enum_error_record(&tt, &f.ret) {
+        if direct && f.ret == "option<usize>" {
+            body.push(format!("let pruv__r = {call};"));
+            body.push("(pruv__r.tag != 0).then_some(pruv__r.value as usize)".into());
+        } else if direct {
+            body.push(call);
+        } else if let Some(record) = crate::llvmgen::enum_error_record(&tt, &f.ret) {
             let payload = &record.name;
             let adopted = adopt_element(&tt, payload, "pruv_value");
             let error = sum_error_value(&tt, g_error(&f.ret), "(*pruv_slot).error.assume_init()");

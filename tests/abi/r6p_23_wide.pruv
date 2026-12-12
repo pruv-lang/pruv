@@ -22,3 +22,10 @@ pub fn totals(take t: Totals) -> Totals { return move t; }
 pub fn indices(take i: Indices) -> Indices { return move i; }
 pub fn count(n: Option<u32>) -> Option<u32> { return n; }
 pub fn selected(n: i32) -> Choice { return Choice::Count(Some(n)); }
+
+pub struct Counts { signed_count: i32, unsigned_count: u32 }
+pub fn echo_counts(x: Option<Counts>) -> Option<Counts> { return x; }
+pub fn checked_counts(ok: bool) -> Result<Counts, i64> {
+    if !ok { return Err(0 - 7); }
+    return Ok(Counts { signed_count: -2147483648, unsigned_count: 4294967295 });
+}

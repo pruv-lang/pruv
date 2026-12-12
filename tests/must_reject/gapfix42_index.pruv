@@ -1,0 +1,3 @@
+pub fn index(x: Option<usize>) -> Option<usize> {
+    match x { Some(i) => { return Some(usize(i64(i))); } None => { return None; } }
+}

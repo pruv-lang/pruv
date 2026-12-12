@@ -138,15 +138,13 @@ fn write_text(path: &str, text: &str) -> Result<(), Fail> {
 }
 
 fn generate(a: &Args, prog: &Program, g4: Option<&pruv_core::modules::G4>, plan: Option<&pruv_core::mono::SpecPlan>) -> Result<(String, String), Fail> {
-    // Stage 6: for a Windows x64 target the external wrapper uses the target ABI (sret) from the start; otherwise the existing output (byte-identical to Python).
-    // Without --target the host target is used (design §3 "default host"). The ll of a Windows host must also be in sret form (stage 6 audit must-fix).
-    let host = pruvc::target::Target::host().ok();
-    let windows = match (&a.target, &host) {
-        (Some(t), _) => t.is_windows(),
-        (None, Some(h)) => h.is_windows(),
-        (None, None) => false,
+    // Both object and textual emitters need the selected target's aggregate return ABI.
+    use pruv_core::abi::AbiTarget;
+    let abi = match a.target.as_ref().map(|t| t.public).or_else(pruvc::target::host_public) {
+        Some("x86_64-pc-windows-msvc") => AbiTarget::WinX64,
+        Some("aarch64-apple-darwin") => AbiTarget::AppleArm64,
+        _ => AbiTarget::SysV,
     };
-    let abi = if windows { pruv_core::abi::AbiTarget::WinX64 } else { pruv_core::abi::AbiTarget::SysV };
     // G6 A3: foreign_checks reaches the shim helpers; a G6 construct outside G6_SPEC 13.1 is a codegen/unsupported_type
     // diagnostic (nothing is written), like Python's PruvError from gen_llvm.
     let result = if let Some(plan) = plan {

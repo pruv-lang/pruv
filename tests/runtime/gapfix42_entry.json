@@ -1,0 +1,8 @@
+{
+  "backends": ["rust", "llvm"],
+  "flags_matrix": [[], ["--no-verify"]],
+  "exit": 0,
+  "llvm": {
+    "lto_symbols_absent": ["pruv_abi_choose__typed", "pruv_abi_frame_size__typed"]
+  }
+}
