@@ -1,0 +1,2 @@
+fn byte(c: u8) -> u8 { return c; }
+pub fn f(x: i64) -> u8 requires 0 <= x && x <= 255 { return byte(x); }

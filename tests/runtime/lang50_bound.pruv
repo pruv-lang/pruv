@@ -1,0 +1,2 @@
+pub fn bound(p: i64) -> i64 requires -1 <= p && p <= 4194304 { return p; }
+pub fn caller() -> i64 { return bound(4194304); }

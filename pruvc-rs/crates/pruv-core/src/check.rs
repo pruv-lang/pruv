@@ -8375,6 +8375,14 @@ impl Checker {
         } else {
             self.expr(e, scope, c)?
         };
+        // A direct byte argument can use the stored byte, just like a byte comparison.
+        // Never narrow an i64 place, arithmetic result or non-byte element.
+        if ty.name == "u8" && ty.owner.is_none() && got == i64t()
+            && matches!(e, Expr::Index(i) if matches!(expr_ty(&i.array).as_deref(), Some("array_u8" | "str" | "string")))
+        {
+            set_ty(e, ty);
+            return Ok(false);
+        }
         if borrow_vector && place_root(e).is_some() && key_is_vec_slice_arg(&got.to_key(), &ty.to_key()) {
             return Ok(true);
         }
@@ -11300,6 +11308,11 @@ impl Checker {
                 }
                 Stmt::Return(st) => {
                     let v = st.value.as_mut().expect("x_scan_block: a return has a value");
+                    if let Expr::Call(c) = v {
+                        if ValueMatch::matches(c) {
+                            return self.x_match(sl, sc, n, f, &mut x_return_match(c), scope, env);
+                        }
+                    }
                     self.expect(v, &f.ret, &scope, true, None)?;
                     let r = x_subst(v, &env);
                     x_sized(sl, sc, n, &r)?;
@@ -11348,6 +11361,30 @@ impl Checker {
         let refuse = |why: &str| terr(line, col, "call_in_contract",
             format!("function {} cannot be expanded in a contract: {}", n, why), X_FIX);
         let t = self.expr(&mut st.scrutinee, &scope, true)?;
+        if t == GType::option() && f.ret == boolt() {
+            let [first, second] = st.arms.as_mut_slice() else { return Err(refuse("expected Some and None")); };
+            let (some, none) = if first.ctor == "Some" { (first, second) } else { (second, first) };
+            if some.ctor != "Some" || some.binders.len() != 1 || none.ctor != "None" || !none.binders.is_empty() {
+                return Err(refuse("expected Some(value) and None"));
+            }
+            let observe = |name: &str, ty: &str| Expr::Call(Call {
+                line, col, name: name.into(), args: vec![x_subst(&st.scrutinee, &env)], ty: Some(ty.into()),
+                targs: None, inst: None, old: None, opaque_c: false, ens_c: false,
+            });
+            let (mut asc, mut aenv) = (scope.clone(), env.clone());
+            let b = &some.binders[0];
+            if b != "_" {
+                if asc.contains_key(b) { return Err(refuse("its payload binder shadows a name")); }
+                asc.insert(b.clone(), Entry { ty: i64t(), mutable: false, kind: "local" });
+                aenv.insert(b.clone(), observe("some_val", "i64"));
+            }
+            let tag = observe("is_some", "bool");
+            let present = self.x_walk(sl, sc, n, f, &mut some.body, asc, aenv)?;
+            let absent = self.x_walk(sl, sc, n, f, &mut none.body, scope, env)?;
+            let choice = x_join(line, col, tag, present, absent);
+            x_sized(sl, sc, n, &choice)?;
+            return Ok(choice);
+        }
         let Some(TypeDecl::Enum(decl)) = self.decls.get(&t.name).filter(|_| x_enum(&t, &self.decls)).cloned() else {
             return Err(refuse("it matches a value that is not a user enum"));
         };
@@ -13010,6 +13047,15 @@ fn x_sig_reason(f: &Function, decls: &HashMap<String, TypeDecl>) -> Option<Strin
         // R-6p-5f (GAPFIX-14b S1f): a scalar integer parameter of any width expands too (`fn sep(b: u8)`)
         // R-6-2g (GAPFIX-14b S1d): a non-generic user enum parameter expands; a `match` on it folds into
         // `is_variant` choices
+        if ty.name == "option" && ty.owner.is_none() && !f.opaque && GType::from_key(&f.ret) == boolt() {
+            if ty == GType::option() { return false; }
+            if let [payload] = ty.args.as_slice() {
+                if x_enum(payload, decls) && matches!(decls.get(&payload.name),
+                    Some(TypeDecl::Enum(e)) if e.variants.iter().all(|v| v.fields.is_empty())) {
+                    return false;
+                }
+            }
+        }
         !ok.contains(&ty) && !x_record(&ty, decls) && !x_enum(&ty, decls) && !ty.int_width().is_some_and(|w| !w.is_char())
     }) {
         return Some("its parameters are not all i64, usize, bool, arrays of i64, u8 or bool, Vec<String>, structs or enums".into());
@@ -13100,6 +13146,15 @@ fn x_guarded(f: &Function) -> Vec<Stmt> {
     vec![Stmt::If(If { line, col, cond, then: body, els: vec![Stmt::Return(Return { line, col, value: Some(undef) })] })]
 }
 
+// Share the statement match checks and binder substitution for a returned Option match.
+fn x_return_match(c: &Call) -> Match {
+    let mut m = ValueMatch::as_match(c);
+    for (a, value) in m.arms.iter_mut().zip(&c.args[1..]) {
+        a.body = vec![Stmt::Return(Return { line: a.line, col: a.col, value: Some(value.clone()) })];
+    }
+    m
+}
+
 fn x_scan_block(f: &Function, stmts: &[Stmt], checker: &Checker) -> Option<String> {
     for (i, st) in stmts.iter().enumerate() {
         match st {
@@ -13116,6 +13171,9 @@ fn x_scan_block(f: &Function, stmts: &[Stmt], checker: &Checker) -> Option<Strin
             Stmt::Return(r) => {
                 return match &r.value {
                     None => Some(X_R_STMT.into()),
+                    Some(Expr::Call(c)) if ValueMatch::matches(c) && ValueMatch::arms(c).iter().all(|a|
+                        a.enum_name.is_none() && matches!(a.ctor.as_str(), "Some" | "None") && a.pats.iter().all(Option::is_none)) =>
+                        x_scan_block(f, &[Stmt::Match(x_return_match(c))], checker),
                     Some(v) => x_scan_expr(v, checker),
                 };
             }
@@ -13130,7 +13188,8 @@ fn x_scan_block(f: &Function, stmts: &[Stmt], checker: &Checker) -> Option<Strin
             // R-6-2g (GAPFIX-14b S1d): a plain `match` on a user enum whose every arm ends in return folds into a
             // chain of `is_variant` choices; its binders read the payload with `variant_field` under the arm's tag
             Stmt::Match(m) if m.form == MatchForm::Match && !m.arms.is_empty()
-                && m.arms.iter().all(|a| a.enum_name.as_deref().is_some_and(|e| !e.is_empty())
+                && m.arms.iter().all(|a| (a.enum_name.as_deref().is_some_and(|e| !e.is_empty())
+                    || a.enum_name.is_none() && matches!(a.ctor.as_str(), "Some" | "None"))
                     && a.pats.iter().all(Option::is_none) && arm_guard_of(&a.body).is_none())
                 && !Checker::has_ext_pattern(m.arms.iter().map(|a| (a.ctor.as_str(), a.binders.as_slice()))) =>
             {
@@ -13154,7 +13213,8 @@ fn x_scan_expr(e: &Expr, checker: &Checker) -> Option<String> {
         Expr::FieldAccess(_) | Expr::Quant(_) => {
             crate::refine::kids(e).into_iter().find_map(|child| x_scan_expr(child, checker))
         }
-        // R-6w-2: a value `if` is not a contract expression, so a body using one is not expanded
+        // A constant Some(E::Unit) contains no names to substitute.
+        Expr::Ctor(x) if x.name == "Some" && matches!(x.arg.as_deref(), Some(Expr::EnumCtor(v)) if v.args.is_empty()) => None,
         // R-6w-3 (GAPFIX-14b S2): a value `if` expands like the contract `ite` it is
         Expr::Call(c) if ValueIf::matches(c) => c.args.iter().find_map(|a| x_scan_expr(a, checker)),
         Expr::Call(c) if crate::ast::ValueMatch::matches(c) => Some("it uses a value `match`".into()),
@@ -13194,6 +13254,7 @@ fn x_size(e: &Expr) -> usize {
         Expr::IsVariant(x) => 1 + x_size(&x.value),
         Expr::VariantField(x) => 1 + x_size(&x.value),
         // GAPFIX-14b2 audit A1: a constructor argument is copied into every arm's tag test and field read
+        Expr::Ctor(x) => 1 + x.arg.as_deref().map_or(0, x_size),
         Expr::EnumCtor(x) => 1 + x.args.iter().map(x_size).sum::<usize>(),
         Expr::StructLit(x) => 1 + x.fields.iter().map(|f| x_size(&f.value)).sum::<usize>(),
         Expr::Quant(x) => 1 + x_size(&x.lo) + x_size(&x.hi) + x_size(&x.body) + x.triggers.iter().map(x_size).sum::<usize>(),

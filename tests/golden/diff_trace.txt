@@ -1272,6 +1272,10 @@ must_reject|tests/must_reject/lang49_lifetime.pruv	1 case: obl=0 1	default=6f2c0
 must_reject|tests/must_reject/lang49_move.pruv	1 case: obl=0 1	default=4740de58dc5d
 must_reject|tests/must_reject/lang49_mut.pruv	1 case: obl=0 1	default=fbb04561f279
 must_reject|tests/must_reject/lang49_pop.pruv	1 case: obl=0 1	default=ec32cf4ce7c0
+must_reject|tests/must_reject/lang50_bound.pruv	1 case: obl=1 1	default=978cf20f892c
+must_reject|tests/must_reject/lang50_index.pruv	1 case: obl=1 1	default=abdd5f06669b
+must_reject|tests/must_reject/lang50_mix.pruv	1 case: obl=0 1	default=cec4a9cd2286
+must_reject|tests/must_reject/lang50_option.pruv	1 case: obl=2 1	default=d60cb8f0cd85
 must_reject|tests/must_reject/lg10_err_binder.pruv	1 case: obl=0 1	default=5f8757ac4ade
 must_reject|tests/must_reject/lg10_err_buffer_record.pruv	1 case: obl=0 1	default=1827c097935d
 must_reject|tests/must_reject/lg10_err_ctor_payload.pruv	1 case: obl=0 1	default=ae6b1074cf99
@@ -2999,6 +3003,9 @@ runtime|tests/runtime/lang49_slices.pruv	1 case: obl=13 1	default=b16c1ede2b20
 runtime|tests/runtime/lang49_tag.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/lang49_unused.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/lang49_utf8.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+runtime|tests/runtime/lang50_bound.pruv	1 case: obl=1 1	default=075b4595c5e1
+runtime|tests/runtime/lang50_byte.pruv	1 case: obl=7 1	default=e6382a60453d
+runtime|tests/runtime/lang50_option.pruv	1 case: obl=7 1	default=b539e2bd96b3
 runtime|tests/runtime/lg10_e1_bool_err.pruv	1 case: obl=2 1	default=c6f0bd3a642d
 runtime|tests/runtime/lg10_e1_enum_err.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/lg10_e1_i64_same.pruv	1 case: obl=0 1	default=c0f6163aeb7a
