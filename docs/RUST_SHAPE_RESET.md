@@ -114,3 +114,4 @@ Measurement details:
   - Where hand Rust allocates 0 times, the comparison uses absolute counts.
   - A paired result whose uncertainty crosses 1.0 is "undecided", not pass.
   - Fixed RSS cost is reported separately from the proportional part, as in AGENTS.md perf rule 3.
+- e250 (2026-12-12): LANG-51 merged.
