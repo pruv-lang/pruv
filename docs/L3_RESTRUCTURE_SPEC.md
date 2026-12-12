@@ -21,7 +21,7 @@ Lair can establish a porting track speedup.
 Preserve key identity, including UTF-16 code units where observable. Hashes select candidates. Resolve
 collisions by full equality. Include encoding, allocation, lookup, mutation and growth in lifecycle costs.
 
-### 2.2–2.4 Records, state and operations
+### 2.2 Records, state and operations
 
 Use typed values, owned records and borrowed views with valid lifetimes. Keep legacy word packets in test
 adapters. Admit external data before use, preserve invariants across writes and validate host answers.
@@ -29,6 +29,19 @@ Check handle identity and generations, reject aliasing and reentry, and prevent 
 state after failure. Preserve the order of effects, refusal behavior and live observations. A snapshot or
 fixture transcript cannot replace a fresh query. See [budget contracts](REQUEST_BUDGET_SPEC.md)
 and [resident state](RESIDENT_STATE_SPEC.md).
+
+### 2.3 Admission and preservation
+
+I0 is the header invariant (`bud_store::valid`). I1 supplies the per-entry access facts established
+by `bud_admit::admit` and preserved by writers. Remove a check only under the relevant proved facts.
+I2 covers functional properties such as index completeness, child lists and key uniqueness. Model tests
+for I2 cannot justify removing checks. Grow and retry only before any observation or write.
+
+### 2.4 Effects and terminal results
+
+SETTLE precedes the running-ID query. After SETTLE, an invalid answer (2) or insufficient answer
+space (6) is terminal. Retain the settled state, apply its timer effects exactly once and do not commit
+the stop or repeat the query. Distinguish status 2 before any write. See `bud_halt.pruv` and §6.2.
 
 ## 3. Compiler and adapter boundaries
 
@@ -43,7 +56,8 @@ measurement cannot establish request parity. Use Need/Resume only for an explici
 ### 4.2 Proven savings
 
 Name the proof, show the surviving safe Rust check and the generated code or instruction difference.
-Keep unsafe variants separate. Require the same crates, error paths and full results.
+Record the baseline, instruction site, attributable effect and proof CPU time.
+Count each removed check once, even when several proofs support it. Keep unsafe variants separate. Require the same crates, error paths and full results.
 
 ## 5. Oracle checks
 
@@ -62,14 +76,22 @@ A compiler differential, prefix-only trace or deterministic oracle alone cannot 
 The Python compiler is frozen. Keep existing paired evidence and use the Rust compiler for new changes.
 Record seed (20261117 for the budget suite), version, backend, flags, case counts and any cuts. For budget
 use Q1 for M7, Q2 for M8, Q3 for M9 and Q4/Q5 for M10. Keep generated and derived oracles distinct.
-S/M are proposed profile names, not current CLI flags: S=100 sessions/calls,10 runs/delegations/clocks; M=500 sessions/calls,50 runs/delegations/clocks. Vary state size and call count independently. Existing M4/M7/M8 grids are 100/500/1000; M9/M10 10/50/100: run/extract those. M11 A=100/300/1000,B=100/500/1000,C=100/1000 (`B/m11_test/run_m11.py:355-356`); add 500 for A/C before uniform S/M claims. Do not invent --sizes for milestone runners. `perf_budget.py --axes sessions,calls --sizes 100,500 --repeat 5` is TS-only (`B/perf_budget.py:20-28`); add native/hand lanes. Final grids: `docs/REQUEST_BUDGET_SPEC.md:940-946`.
+For the fixed M10 corpus use `q_gen.py --families Q4,Q5 --per-family 150` with seed 20261117.
+A combined `--count 300` produces a different order. Give each derived case its own oracle and artifacts.
+The budget runners support `--profile S|M|SM` and `--lane native|hand|ts`. Supply the corresponding
+`--impl` command for native and hand. Vary state size and call count independently. M11 uses
+A=100/300/1000, B=100/500/1000 and C/R/H/I=100/1000 (`m11_test/run_m11.py:637–638`).
+Do not claim uniform 100/500 coverage without the missing cells. See the final axis table in
+[REQUEST_BUDGET_SPEC §9](REQUEST_BUDGET_SPEC.md#performance-measurements) for the full comparison.
 
 ### 6.2 Adapter coverage
 
 For MCP (P05M), check linear copying of accepted tools through the full page loop. For budget, preserve
 malformed inputs, effect-once and storage identity checks, atomic failures, SETTLE before dependent queries,
 stale timers, replacement identity and real integrated decisions. Keep external validation and negative
-controls when replacing test transports. Compare installed behavior separately from harness behavior.
+controls when replacing test transports. The M10 `query_before_settle` mutant in
+`m10_test/mutant_halt.py` must build successfully and fail the oracle comparison.
+A build failure does not show that the test detects the wrong query order. Compare installed behavior separately from harness behavior.
 
 ## 7. Existing pieces and next jobs
 
@@ -101,7 +123,7 @@ Paths are relative to `bench/l3/`. Preserve these tests when touching the corres
 | claude | `claude/test_a0.py`–`test_a4.py`, `q.py`, `q_mutants.py`; text/block, ring wrap, clipping, malformed input and depth limits. Keep all six `q_measure.py:123-124` input families. |
 | codex | `codex/test_impl.py`, `q.py`, `q_mutants.py`; fixed136, read_pages_40/end, exact200/byte budget and scalar clipping, shared transport deadline regressions (`RESULTS.md:2250-2252`; `fixtures/cases.json:1485,1526,2588,2660,2841`). |
 | supervisor | `supervisor/test_a0.py`–`test_a3.py`, `q.py`, `mutants.py`; A3 fixed35/four pairs and Q29 fixtures, child/timeout/cancel/error/tail behavior (`RESULTS.md:2046-2049`). |
-| req | `req/test_impl.py`, `q.py`, `forge_test.py`, `test_compare.py`, `q_mutants.py`; 160 fixed fixtures/four pairs, integration and stale/forged packet controls (`RESULTS.md:2329-2340`). Q3 snapshot changes and Q7 concurrency/session changes/retry stay (`req/Q_README.md:18-25`). |
+| req | `req/test_impl.py`, `q.py`, `test_compare.py`, `q_mutants.py`, `integrate.py`, `port/run.py --only gates`. Check 160 scenarios on rs/rust, Q3 changes and Q7 concurrency, freshness and retry. Test duplicate effects and stale reads on the synchronous path. The removed request replay tests provide no malformed-packet coverage for a future adapter. |
 
 ### 7.3 Language track comparison grids
 
@@ -110,7 +132,7 @@ Match the hand implementation to the same semantics before claiming parity.
 
 | Piece | Inputs and lanes |
 |---|---|
-| req | A–C/D S=2000/20000/50000, M=10 (`perf/REQ_THREEWAY.md:109-116`); req grid S=1000/5000/20000, M=1/10/50, list/open, none/first/last match (`req/perf_req.py:143-176`). Use 1000/5000 for S/M. S=50000 hit the Pruv call bound while Node succeeded: error mismatch is not a speed win. Leg D remains a control, never full-request parity. |
+| req | `req/port/run.py --only perf` for the product. For the separate host-view grid (`hostfact/req_grid.rs`), S=1000/5000/20000 sessions, list M=1/10/50, open M=0, none/first/last match. Check fresh reads and full results. Neither a kernel nor an error instead of a successful result establishes parity. |
 | budget | M4/M7/M8 100/500/1000; M9/M10 10/50/100; M11 A/B/C and helper grids from §6.1, full final grid there. All op/size rows <=1.0, adapters against same-work hand plus natural core separately. |
 | entry / lib ent_* | 500/1000/2000; tables and keys modes; extend 5000/10000/20000 as a table sweep. Replay completions 1/10/50/100 at fixed input size and vice versa. S/M=500/1000, answers=10/50; check no full-history work per resume. |
 | json / pkgs | plain 8MiB, escapes 4MiB, object 100000, array 500000, depth 128/129, hostile depth 1M, bytes 16777216/16777217; text decode lanes. S/M=64KiB/1MiB and accessor chains 1/10/100 per document. Limits/refusals checked, not compared to Node success as equivalent. Package acceptance also needs all consumer grids below. |
@@ -138,7 +160,10 @@ ship path until it catches up. The whole backend and UI come later. Renderer wor
 
 The language track continues after release. Prioritize gaps blocking the current job and cells remeasured
 above 1.0x. Distinguish proportional M/L costs from small S cells and fixed costs such as code pages and
-startup buffers. Record the line-level cause and remeasure after compiler fixes. Rebuild shipped jobs.
+startup buffers. Under `tools/perf_gate.py`, only proportional M/L ratios above 1.0 fail the language
+track performance comparison. There is no tolerance band. Record fixed costs and S overruns as debt,
+including whole timing runs under 1 ms classified as S. Empty input or missing proportional M/L time
+cells or a missing size on another proportional axis fails the input check. Record the line-level cause and remeasure after compiler fixes. Rebuild shipped jobs.
 Ledger closure is not a porting track gate. Rows below record observations at the named revisions:
 local labels such as “open”, “blocks”, “Appendix” and workaround descriptions are evidence from those
 runs, not present scheduling instructions or permission to work around a gap.
@@ -824,6 +849,34 @@ See G4B_SPEC for raw bindings and RESIDENT_STATE_SPEC for the state contract.
 Apply §3.2 to the §7.3 list/open grid. Measure `rq_find` separately from the real request.
 Preserve query order and the latest value, including changes between calls. See D116 and D117.
 
+### P10H.6b Host-view comparison
+
+Use the §7.3 request grid with equal fresh observations. Report the ordinary hand implementation
+and the no-copy control separately. D116 and D117 track the latter. See `bench/l3/hostfact/README.md`
+for the measured ratios.
+
+## Appendix P13a.9. Writer preservation
+
+Establish I0 at construction or admission. Every mutator must preserve it on success and refusal.
+A caller may rely on preserved facts only while exclusive ownership holds. Retain I1 for dependent accesses.
+
+## Appendix P13a.10. No-unwind store
+
+Omit poisoning only for verified Rust output when no entry can unwind after starting writes. Entry
+checks must precede mutation. Keep poisoning for unverified or direct LLVM output and for programs
+with foreign or G6 calls, printing, G10 runtimes or parallel groups. Keep import admission (§2.3).
+
+## Appendix P13f. Adapter lengths
+
+M4 buffer owners reject lengths above the verifier bound before allocation. Use the checked public
+entry. The optimizer can use the bound established by the owner without an unchecked body call.
+
+## Appendix P13j.5. Blob preservation
+
+An empty blob reads no region. Its offset is unconstrained and must not be used for a read. Across
+growth, preserve the length, content and associated metadata. Check bounds on both nonempty regions
+even if compaction changes the offset.
+
 ## Appendix P13k. Cold paths
 
 Keep fallback code out of inlined hot paths where measured. SPEC defines the `#[cold]` attribute.
@@ -836,6 +889,16 @@ Follow SPEC §6o. Keep the opaque symbol for verification and reveal its body on
 After verification, expand opaque contract applications for code generation so runtime checks evaluate
 the actual body. Repeating that pass leaves no further opaque contract calls to expand.
 
+### P13o.3 Hidden bodies
+
+When a failed proof depends on unrevealed opaque functions, report their names under `_opaque`
+and identify where a reveal would make a body available.
+
+### P13o.9 Totality
+
+Contracts use mathematical integers. Prove opaque body definedness for every argument under array
+and map shape facts alone. Do not assume an i64 range for scalar parameters or unconstrained elements.
+
 ## Appendix P16/P17a. Range equality
 
 For `eq_range`, preserve equality and frame facts and evaluate arguments once in order.
@@ -846,9 +909,30 @@ an early-exit loop and larger ranges use `memcmp`. Compare against hand Rust sli
 
 Compare by-value and out-parameter forms at the actual call site, including result copies and caller costs.
 
+## Appendix P18d. Fixed prefixes
+
+Follow SPEC's fixed-prefix result rule. A nonrecursive eligible call chain may use a final `inout [i64]`
+buffer by value when all uses fit the statically known prefix (1–16 words), including callees.
+Exclude variable-length use. Preserve logical length and copy only the available prefix.
+
+## Appendix P21b. Lazy reclamation
+
+Include the cost of reclaiming pending dead children in allocation measurements. Direct reuse must
+preserve ownership, generation and free-list invariants, including on fallback.
+
 ## Appendix P24. Stopping a budget
 
 Settle before dependent observations. Preserve effect order and test against live answers, including stale timers.
+
+## Appendix P26. Card publication
+
+For card builds starting at offset zero, keep the constant start so writer offsets can fold. Emit the
+same words as the general writer at zero, including optional fields.
+
+## Appendix P27.5. Short byte results
+
+For eligible short `[u8]` results with a proven `ensures len(result) <= K`, the caller supplies a
+`[u8; K]` stack buffer. Preserve the actual result length. See `tests/runtime/kd_m6_small_result_u8.pruv`.
 
 ## Appendix P31. Decision cells
 

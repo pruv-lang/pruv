@@ -29,8 +29,8 @@ borrowed slices/structs with `from(...)` provenance (R-6g9-1..8), mutable place 
 borrowed Option/Result payloads, buffer growth/copy/search builtins, modules/effects/extern/IO,
 static string literals, stack promotion of fixed `alloc`, 12 std helpers (no sort or binary search).
 
-Some old L3 queue rows still list items that SPEC now has (collection fields, Vec return,
-inout expressions). Check SPEC before queueing.
+Check [language gaps](L3_RESTRUCTURE_SPEC.md#751-language-gap-list) against SPEC before queueing.
+Older observations may already be resolved (collection fields, Vec return, inout expressions).
 
 ## 3. Excluded
 
@@ -108,7 +108,7 @@ mutable closures) at bench/l3/budget/m12_test/hand_life.rs. U's key order is `&[
 
 ## 6. Measuring the plan
 
-Record wall time per bundle and per feature in docs/notes/main_state.md. After three bundles, compare against
+Record wall time per bundle and per feature under `~/Projects/pruv-internal/notes/<bundle>/`. After three bundles, compare against
 the B-bundle average (about 80 minutes per feature) and adjust bundle size.
 
 ## 7. Open rows carried in

@@ -29,7 +29,7 @@ For shared changes, include the affected consumers. A partial adapter benchmark 
 
 ## 4. Language gaps
 
-Use [§7.5.1](L3_RESTRUCTURE_SPEC.md) for gaps. Prioritize current job blockers and remeasured slow cells.
+Use [§7.5.1](L3_RESTRUCTURE_SPEC.md#751-language-gap-list) for gaps. Prioritize current job blockers and remeasured slow cells.
 Gap IDs describe the feature under comparison, not its current implementation status.
 
 | ID | Feature |
@@ -79,8 +79,10 @@ Each claimed win must show an assembly or instruction diff naming the check that
 ## 6. Correspondence
 
 Use the [job queue](L3_RESTRUCTURE_SPEC.md) for scheduling. Existing correspondence IDs identify modules:
-step 2 covers shared packages, step 3 entry and request libraries, and step 4 individual pieces
-(4.1 MCP, 4.2 supervisor, 4.3 Grok, 4.3f Codex, 4.3h Claude). In step 4.3h each hand function
+step 2 covers shared packages. Step 3 labels the shared library boundaries: 3.1 ent_u16, 3.2 ent_path and
+ent_packet, 3.3 ent_value and ent_state, 3.4 ent_accounts and ent_dispatch, 3.5 ent_bound and ent_canon,
+3.6 ent_sources, 3.7 entry_api, 3.8 entry/root then req. Step 4 labels pieces: 4.1 MCP, 4.2 supervisor,
+4.3 Grok, 4.3f Codex, 4.3h Claude, 4.4 Qwen/Codex/OpenCode, 4.5 entry/req, 4.6 budget. In step 4.3h each hand function
 names its Pruv counterpart with `// Pruv: module::fn`. These IDs impose no release order.
 
 ## 7. Done criteria for the language track
@@ -100,11 +102,11 @@ names its Pruv counterpart with `// Pruv: module::fn`. These IDs impose no relea
 Measurement details:
 
 - **What the structure table covers.** It follows the real call path from the product entry point to the owner of the result. It lists field accesses, bytes copied and allocation sites, not type names.
-  - A named struct that still wraps word arrays fails, for example `pkgs/turns` `Collected` with its 200×8 slots.
+  - A named struct that still wraps word arrays fails the check. Inspect the actual storage and collector, including any staging buffers.
   - The allowed JSON tape and MCP packet state their use and their boundary.
   - An open gap row is not a pass.
-- **Measure the complete operation.** The hand lane must build the same result. A checksum-only hand lane like `hand_rpc.rs:600` does not count. Cost moved outside the adapter must still show up.
-- **Oracle semantics.** Where a hand lane is known to diverge (for example escaped object keys, or the `error.code` scope in `hand_rpc.rs:4`), compare the observable results and errors of TS, hand Rust and Pruv on that counterexample. Each intended TS fix cites the spec for its expected value. Applicable compiler/backend pairs, existing fixtures, rejection of bad external input and effect order are linked from the done table.
+- **Measure the complete operation.** The hand lane must build the same result. A checksum alone does not count. Cost moved outside the adapter must still show up.
+- **Oracle semantics.** Where a hand lane diverges, compare the observable results and errors of TS, hand Rust and Pruv on that counterexample. Each intended TS fix cites the spec for its expected value. Applicable compiler/backend pairs, existing fixtures, rejection of bad external input and effect order are linked from the done table.
 - **Measurement protocol.**
   - Fixed per piece: M/L inputs, build flags, the measured span and the repeat count.
   - Peak RSS is taken from a fresh process. Language-level allocation requests are reported separately from system `malloc` calls, since the LLVM cache makes them differ.

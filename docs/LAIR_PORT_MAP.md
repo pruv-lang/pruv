@@ -8,7 +8,7 @@ ranking and wire its completed pieces first. The whole backend and UI come later
 
 | ID | Whole job | Current Lair source and dependencies | Pruv implementation options via G6b trusted adapters | Status |
 |---|---|---|---|---|
-| 1 | Document reading | Under `src/documents/`: `docx.ts` (mammoth), `sheets.ts` (read-excel-file, papaparse), `image-shrink.ts` and `clip-sheet.ts` (jpeg-js), `pdf.ts` (pdfjs-dist) | quick-xml and zip for DOCX, calamine and csv for sheets, zune-jpeg or image for images, pdfium for PDF. Reuse splitText, docxParts, rowPieces and the ZIP expansion check. | P0 unmeasured |
+| 1 | Document reading | Under `src/documents/`: `docx.ts` (mammoth), `sheets.ts` (read-excel-file, papaparse), `image-shrink.ts` and `clip-sheet.ts` (jpeg-js), `pdf.ts` (pdfjs-dist) | quick-xml and zip for DOCX, calamine and csv for sheets, zune-jpeg or image for images, pdfium for PDF. Reuse splitText, docxParts, rowPieces and the ZIP expansion check from `bench/l0/` and `bridge/node/`. | P0 unmeasured |
 | 2 | OCR | `src/documents/ocr.ts` (tesseract.js WASM) | Native Tesseract or ocrs | P0 unmeasured |
 | 3 | Backend terminal parsing | `src/terminal/model-worker.ts` (@xterm/headless) | alacritty_terminal or vte | P0 unmeasured |
 | 4 | Chat import | `src/backend/requests/engine-import.ts`, `src/backend/engine-import.ts` and `src/backend/engine-import/{claude,qwen,codex,grok,opencode,bound,plan,tail}.ts` | Existing Pruv pieces below and their hosts. No new crate required by the plan. | P0 unmeasured, first wiring |

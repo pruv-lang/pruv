@@ -342,7 +342,7 @@ For example:
 ```
 
 This common 200-unit cut is **exact**. The older engine-local policy that drops a scalar split by an internal title cut does not apply here.
-Evidence: E:81; compare `docs/QWEN_IMPORT_SPEC.md:75–79`, `docs/CODEX_IMPORT_SPEC.md:160`, `docs/OPENCODE_IMPORT_SPEC.md:288–290`.
+Evidence: E:81; compare `docs/QWEN_IMPORT_SPEC.md:80–84`, `docs/CODEX_IMPORT_SPEC.md:165`, `docs/OPENCODE_IMPORT_SPEC.md:292–294`.
 
 ### 3.9 Successful reads
 
@@ -763,7 +763,7 @@ For P7:
 - Any additional engine-policy demonstration must name the engine, existing policy number, triggering input, and precise affected field. It is reported separately.
 - An engine-local 120-unit title deviation or plan-text deviation cannot justify changing the new common 200-unit cut.
 
-Existing policy evidence: `docs/QWEN_IMPORT_SPEC.md:73–81`; `docs/CODEX_IMPORT_SPEC.md:144–165`; `docs/GROK_IMPORT_SPEC.md:225–306`; `docs/OPENCODE_IMPORT_SPEC.md:283–319`.
+Existing policy evidence: `docs/QWEN_IMPORT_SPEC.md:78–86`; `docs/CODEX_IMPORT_SPEC.md:149–170`; `docs/GROK_IMPORT_SPEC.md:230–311`; `docs/OPENCODE_IMPORT_SPEC.md:287–323`.
 
 Compare:
 

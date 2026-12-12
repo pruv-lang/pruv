@@ -53,7 +53,7 @@ All TS paths in this table are relative to `.lair-src-l3-1/`; new Pruv paths are
 | `claude.ts::droppedUser` | `text.pruv::dropped_user` | Same four raw-prefix pattern tests; not JSON interpretation. |
 | `claude.ts::engineLine` | `text.pruv::engine_line` | Whole trimmed interrupt/notification matching. |
 | `claude.ts::humanText` | `entry.pruv::human_text` | User flags, content extraction, any-block tool-result veto and engine-line filtering. |
-| `tail.ts::oneLine` | `text.pruv::one_line` | Local module copy of `bench/l0/` `bench/l0/one_line.pruv::one_line`, with its scalar-safe cut policy. |
+| `tail.ts::oneLine` | `text.pruv::one_line` | Local module copy of `bench/l0/one_line.pruv::one_line`, with its scalar-safe cut policy. |
 | `tail.ts::clipBytes` | `text.pruv::clip_bytes` | `bench/l0/` longest UTF-8 prefix algorithm; widen its 1,000,000-byte input precondition for import temporaries. Preserve genuine U+FFFD. |
 | `claude.ts::titleOf` (including local `pick`) | `entry.pruv::title_of`, `pick_title` | Field priority, ranks 1–3 and nonblank tests. |
 | `claude.ts::readHead` | `import.pruv::read_head` | First defined cwd/entrypoint and first human title; early stop when all three exist. |

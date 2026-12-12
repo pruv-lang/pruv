@@ -1,7 +1,7 @@
 # LMAP-G: desktop keys and quit
 
 Lair source: `/Users/spica4345/Projects/lair` at commit **657ef63e** (read only, through `git show`).
-Piece ID: LMAP-F..J row 2.
+Bundle ID: LMAP-F..J.
 
 ## Pieces
 
