@@ -1,1 +1,0 @@
-pub fn count(take xs: Vec<Option<String>>) -> i64 { return len(xs); }

@@ -1,2 +1,0 @@
-pub enum Part { Count(n: u32), Empty }
-pub fn make(n: i64) -> Part { return Part::Count(n); }

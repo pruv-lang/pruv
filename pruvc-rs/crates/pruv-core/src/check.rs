@@ -3459,9 +3459,10 @@ impl Checker {
                     if ft.f64_key() {
                         return Err(f64_key(f.line, f.col));
                     }
-                    if matches!(d, TypeDecl::Enum(_)) && is_narrow(&ft) && !matches!(ft.name.as_str(), "u64" | "usize" | "u32") {
-                        // R-6e-33a: each admitted integer payload fits the existing word codec.
-                        return Err(small_int_unsupported(f.line, f.col, "non-i64 integer enum payloads other than u32, u64 and usize require P11", "use i64, u32, u64 or usize"));
+                    if matches!(d, TypeDecl::Enum(_)) && is_narrow(&ft) && !matches!(ft.name.as_str(), "u64" | "usize") {
+                        // M12-09: a direct u64 payload is one word like i64; R-6e-33a (GAPFIX-11): so is usize (64-bit
+                        // targets only, R-6p-23); other narrow ints still need P11
+                        return Err(small_int_unsupported(f.line, f.col, "non-i64 integer enum payloads other than u64 and usize require P11", "use i64, u64 or usize"));
                     }
                     if !d.tparams().is_empty() && (ft.is_array() || ft == strt() || ft.has_buffer_value()) {
                         // G9 A0; R-6e-31: an owned array / Vec payload field stays in non-generic declarations
@@ -3502,7 +3503,7 @@ impl Checker {
                         && crate::gtype::key_is_nested_collection_field(&f.ty)
                         && (!matches!(f.ty.as_str(), "hashmap<i64,i64>" | "hashmap<string,i64>")
                             || self.collection_records.borrow().contains(d.name()));
-                    if matches!(d, TypeDecl::Enum(_)) && f.ty != "option<string>" && (ft.has_owned_value()
+                    if matches!(d, TypeDecl::Enum(_)) && (ft.has_owned_value()
                         // R-6e-31g: nor an Option over a plain collection struct
                         // (SD-LANG-11: at any depth, e.g. `Option<W>` with `struct W { p: P }`)
                         || matches!((ft.name.as_str(), ft.args.as_slice()), ("option", [x]) if x.owner.is_none()
@@ -3511,7 +3512,7 @@ impl Checker {
                                     let st = GType::from_key(&sf.ty);
                                     st.is_array() || st == strt() || st.contains_collection() || st.owns_string()
                                 }))))) {
-                        // R-6e-29: other owned sums stay rejected
+                        // R-6e-29: an enum payload stays rejected
                         return Err(terr(f.line, f.col, "foreign_owned_type",
                             format!("field {} cannot have the type {} in an enum payload", f.name, tn(&ft)),
                             "use a struct field or a String payload"));
@@ -3519,7 +3520,7 @@ impl Checker {
                     if ft.contains_collection()
                         // GAPFIX-29 (LMAPPLAN177-G1): an enum payload may be a `Vec<E>` of a value enum too
                         && !(d.tparams().is_empty() && ((crate::gtype::key_is_owned_field(&f.ty, &self.tt)
-                            && !crate::gtype::key_is_nested_collection_field(&f.ty) || nested_field || f.ty == "vec<string>")
+                            && !crate::gtype::key_is_nested_collection_field(&f.ty) || nested_field)
                             || (crate::llvmgen::host_enum(&self.tt, d.name()).is_some() || crate::llvmgen::host_tuple(&self.tt, d.name()).is_some()) && crate::llvmgen::host_vec_struct(&self.tt, &f.ty).is_some()
                             || crate::llvmgen::host_record(&self.tt, d.name()).is_some()
                             || matches!(d, TypeDecl::Struct(_)) && self.state_collection(&ft)
@@ -3544,10 +3545,6 @@ impl Checker {
         for (i, f) in prog.functions.iter().enumerate() {
             self.enter(&fn_owner(&f.name), &f.tparams);
             for p in &f.params {
-                // R-6e-29: only a read entry parameter, with no element access or ownership transfer.
-                if p.ty == "vec<option<string>>" && !p.take && p.mode_pos.is_none() && self.host_entry.get(i) == Some(&true) {
-                    continue;
-                }
                 if !p.borrowed_keys {
                     self.check_type(f.line, f.col, &GType::from_key(&p.ty))?;
                 }
@@ -4348,7 +4345,7 @@ impl Checker {
         let resizes = resize_params(prog);
         let read_option_param = |key: &str| {
             let ty = GType::from_key(key);
-            ty == GType::new("option", vec![GType::array_u16()]) || matches!(key, "option<string>" | "vec<option<string>>")
+            ty == GType::new("option", vec![GType::array_u16()]) || key == "option<string>"
                 || crate::llvmgen::host_opt_vec_ret(key)
                 || crate::llvmgen::owning_record_option(&self.tt, key)
         };
@@ -4466,7 +4463,7 @@ impl Checker {
             let mut seen = HashSet::new();
             // R-6f-11 (LG-10): a read `Option<[u16]>` parameter is lent as is (Rust `&Option<Vec<u16>>`, R-6e-31d).
             // R-6f-15 (LMAPAS-G1): a read `Option<String>` parameter is lent the same way (Rust `&Option<String>`).
-            let read_option = |p: &crate::ast::Param| p.mode_pos.is_none() && !p.take && read_option_param(&p.ty);
+            let u16_option = |p: &crate::ast::Param| p.mode_pos.is_none() && !p.take && read_option_param(&p.ty);
             // R-6f-17: a host map's value was vetted by host_map (record fields included)
             let native_record = |ty: &str| crate::llvmgen::host_record_result(&self.tt, ty).is_some()
                 || crate::llvmgen::host_vec_enum(&self.tt, ty).is_some()
@@ -4480,7 +4477,7 @@ impl Checker {
                 || crate::llvmgen::host_option_payload(&f.ret).is_some_and(|p| self.struct_decl(p).is_some_and(|s| s.host.is_some()));
             let owned_option = f.params.iter().enumerate()
                 .filter(|(j, p)| !self.struct_decl(&p.ty).is_some_and(|s| s.sealed) && !state_first(*j, p) && !native_record(&p.ty)
-                    && crate::llvmgen::host_record_param(&self.tt, p).is_none_or(|s| !crate::llvmgen::expanded_host_record(s)) && !read_option(p) && !(p.mode_pos.is_none() && !p.take && host_map(&p.ty)))
+                    && crate::llvmgen::host_record_param(&self.tt, p).is_none_or(|s| !crate::llvmgen::expanded_host_record(s)) && !u16_option(p) && !(p.mode_pos.is_none() && !p.take && host_map(&p.ty)))
                 .map(|(_, p)| (format!("parameter {}", p.name), p.ty.as_str()))
                 .chain(std::iter::once(("the result".to_string(), f.ret.as_str()))
                     .filter(|_| !string_result && !native_record(&f.ret) && !native_option_result && !self.is_result_record(record) && !host_map(&f.ret)))
@@ -7727,7 +7724,7 @@ impl Checker {
                 // G9 A0: a buffer payload is a read view (like a parameter): returning it needs copy()
                 let kind = if a.ctor != "Err" && t.view_payload().is_some() || view { "ref_local" }
                     else if map_mut { "map_inout" } else if map_borrow { "map_view" }
-                    else if bt.is_array() || *bt == strt() || (user && bt.name == "option" && bt.has_string_value()) { "param" } else { "local" };
+                    else if bt.is_array() || *bt == strt() { "param" } else { "local" };
                 sc.insert(b.clone(), Entry { ty: bt.clone(), mutable: map_take, kind });
             }
             let open_scrut = match &m.scrutinee {
@@ -9233,9 +9230,6 @@ impl Checker {
                             format!("indexing a {} is only allowed in contracts", tn(&at)),
                             if at.is_vector() { "use vec_get in code" } else { "use string_byte in code" },
                         ));
-                    }
-                    if at.name == "vec" && at.args.first().is_some_and(|a| a.has_string_value()) {
-                        return Err(terr(x.line, x.col, "foreign_owned_type", "only the length of Vec<Option<String>> is available", ""));
                     }
                     // LMAPCF-G2: a contract reads a Vec<String> element as text (`str`), e.g. a set / map key walk
                     // `result[i]` stays unread (R-6d-1: a trusted Vec<String> result states its length only)

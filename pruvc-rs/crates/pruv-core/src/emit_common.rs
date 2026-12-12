@@ -90,11 +90,12 @@ pub(crate) fn has_llvm_unsupported_int_sig(f: &Function, tt: &TypeTable) -> bool
         if let Some(TypeDecl::Struct(s)) = tt.decl(ty) {
             return seen.insert(ty.into()) && s.fields.iter().any(|field| unsupported(&field.ty, tt, seen, false));
         }
-        // R-6e-33a: direct u32 uses the low 32 bits of a word. u64 and usize use all 64 bits.
+        // R-6e-33a (GAPFIX-11): a value-enum payload of u64 / usize is one full word of the P11 word ABI (the
+        // bindings convert with `as`, every bit pattern is a valid value); other narrow payloads still need P11
         // (any other payload keeps the old whole-type narrow scan: a `u8` inside a tuple payload stays out)
         if let Some(TypeDecl::Enum(e)) = tt.decl(ty) {
             return e.variants.iter().flat_map(|v| &v.fields)
-                .any(|field| !matches!(field.ty.as_str(), "u32" | "u64" | "usize") && has_narrow(tt, &field.ty, &mut Default::default(), true));
+                .any(|field| !matches!(field.ty.as_str(), "u64" | "usize") && has_narrow(tt, &field.ty, &mut Default::default(), true));
         }
         // R-6p-9: the word codec sign/zero extends integer fields on output and
         // truncates on input. Only plain value records have this new sum form.

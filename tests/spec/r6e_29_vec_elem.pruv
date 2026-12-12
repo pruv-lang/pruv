@@ -1,5 +1,5 @@
 // spec: R-6e-29 reject
-// An owned Vec of optional text remains unsupported.
+// Option<String> is not a collection element
 fn g() -> i64 ! alloc {
   let v: Vec<Option<String>> = vec_new::<Option<String>>();
   return 0;

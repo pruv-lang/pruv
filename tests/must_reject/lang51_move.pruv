@@ -1,6 +1,0 @@
-pub enum Trigger { Idle, Script(arg: Option<String>) }
-pub fn send() -> Trigger ! alloc {
-  let o: Option<String> = Some(string_from("a"));
-  let a: Trigger = Trigger::Script(move o);
-  return Trigger::Script(move o);
-}

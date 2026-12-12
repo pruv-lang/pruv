@@ -1,1 +1,0 @@
-{"backends":["rust","llvm"],"flags_matrix":[[],["--no-verify"]],"alloc_balance":true,"llvm":{"alloc_adopted":7},"exit":0}

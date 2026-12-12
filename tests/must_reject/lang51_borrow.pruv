@@ -1,4 +1,0 @@
-pub enum Sites { Missing, Found(names: Vec<String>) }
-pub fn send(xs: Vec<String>) -> Sites ! alloc {
-  return Sites::Found(move xs);
-}
