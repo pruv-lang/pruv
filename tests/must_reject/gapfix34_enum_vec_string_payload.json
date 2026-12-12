@@ -1,1 +1,0 @@
-{"stage": "type", "code": "foreign_owned_type", "line": 2, "col": 41, "message": "field names cannot have the collection type Vec<String>"}

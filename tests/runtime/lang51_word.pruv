@@ -1,0 +1,11 @@
+pub enum Part { Count(n: u32), Empty }
+pub fn make(n: u32, present: bool) -> Part {
+  if present { return Part::Count(n); }
+  return Part::Empty;
+}
+pub fn read(p: Part) -> u32
+  ensures !is_variant(p, Part::Count) || result == variant_field(p, Part::Count, n)
+{
+  match p { Part::Count(n) => { return n; } Part::Empty => { return u32(0); } }
+}
+pub fn wrap(p: Option<Part>) -> Option<Part> { return p; }

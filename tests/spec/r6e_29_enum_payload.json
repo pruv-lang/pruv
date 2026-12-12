@@ -1,1 +1,7 @@
-{"stage": "type", "code": "foreign_owned_type", "line": 2}
+{
+  "gen_contains": [
+    "V(::std::option::Option<::std::string::String>)",
+    "let o: &::std::option::Option<::std::string::String> = o;",
+    "match o.as_deref()"
+  ]
+}
