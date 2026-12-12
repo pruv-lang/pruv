@@ -1,0 +1,3 @@
+pub enum Code { A, B, C }
+pub struct Info { code: Code, n: i64, m: Option<Code> }
+pub fn bad() -> Info { return Info { code: Code::A, n: 1, m: Some(Code::D) }; }

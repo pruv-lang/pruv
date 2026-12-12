@@ -1,0 +1,1 @@
+pub fn enabled(n: i64) -> bool { return n; }

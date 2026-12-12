@@ -103,9 +103,11 @@ def binding_tagged(rs_text):
     return out
 
 
-def typed_sig(raw):
+def typed_sig(raw, result):
     """The `__typed` signature of a raw entry: LG4b, a tagged pair (sret on Windows) returns void through a trailing out ptr."""
     ret, params = raw
+    if result == "bool":
+        return ("i1", params)
     if ret == "void" and params and params[0] == "ptr sret align8":
         return ("void", list(params[1:]) + ["ptr"])
     return raw
@@ -169,7 +171,7 @@ def check_one(src, a, tools, ref_sigs, ref_err, work):
                     fail("sret", "%s: return %s (expected %s)" % (name, ret, expected_ret(t)))
                 if is_array(t) and not (params and params[-1].startswith("ptr")):
                     fail("sret", "%s: returns an array but the last arg is not an out pointer (ptr): %s" % (name, line[:120]))
-        # G2 B2: a `__typed` define must have the same signature as the original define, and a `__typed` the bindings call must be defined in the IR
+        # G2 B2: check the typed signature derived from the raw definition and source result, and a `__typed` the bindings call must be defined in the IR
         for name in sorted(want):
             if name + "__typed" not in defs:
                 fail("sret", "no typed definition for " + name)
@@ -179,8 +181,8 @@ def check_one(src, a, tools, ref_sigs, ref_err, work):
                 base = name[:-len("__typed")]
                 if base not in defs:
                     fail("sret", "no original definition for __typed: " + name)
-                elif defs[name][0] != typed_sig(defs[base][0]):
-                    fail("sret", "%s signature differs from the original: %s / %s" % (name, defs[name][0], defs[base][0]))
+                elif defs[name][0] != typed_sig(defs[base][0], want.get(base)):
+                    fail("sret", "%s signature differs from the expected typed ABI for the original: %s / %s" % (name, defs[name][0], defs[base][0]))
         if rs.exists():
             bound = set(binding_typed(rs.read_text()))
             for tn in sorted(bound - defs.keys()):
@@ -253,6 +255,29 @@ def check_one(src, a, tools, ref_sigs, ref_err, work):
     return res, notes
 
 
+def check_compact_entries(pruvc, opt, work):
+    """Explicit entries use byte tags and indirect aggregate results on both x64 targets."""
+    src = REPO / "tests/runtime/gapfix43_entry.pruv"
+    for triple, arg, ret in [(TRIPLE, "i8", "i8"), ("x86_64-unknown-linux-gnu", "i8 zeroext", "zeroext i8")]:
+        ll = work / (triple + ".ll")
+        rc, _, err = run([pruvc, str(src), "--emit", "ll", "--target", triple, "-o", str(ll)])
+        if not rc:
+            rc, _, err = run([opt, "-passes=verify", "-disable-output", str(ll)])
+        if rc:
+            print(triple, "compact entry generation or verification failed", err[:300])
+            return False
+        text = ll.read_text()
+        for sig in (f"define zeroext i1 @pruv_abi_enabled__typed({arg} %a.code,",
+                    f"define {ret} @pruv_abi_taken__typed(ptr %a.r)",
+                    "define void @pruv_abi_echo__typed(ptr sret(%pruv_t_Info) align 8 ",
+                    "define void @pruv_abi_wide__typed(ptr sret(%pruv_t_Wide) align 1 ",
+                    "define void @pruv_abi_remain__typed(ptr sret({ i8, [2 x i64] }) align 8 "):
+            if sig not in text:
+                print(triple, "missing signature", sig)
+                return False
+    return True
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pruvc", default=str(REPO / "pruvc-rs" / "target" / "release" / ("pruvc.exe" if os.name == "nt" else "pruvc")))
@@ -287,7 +312,7 @@ def main():
         ref_err = "" if ref_sigs is not None else "clang ref.c failed: " + err.strip()[:200]
 
         cols = ("hdr", "ver", "sret", "obj", "host", "ref")
-        rows, ok_all = [], True
+        rows, ok_all = [], check_compact_entries(a.pruvc, tools["opt"], work)
         for src in sources:
             res, notes = check_one(src, a, tools, ref_sigs, ref_err, work)
             ok_all &= all(res.values())

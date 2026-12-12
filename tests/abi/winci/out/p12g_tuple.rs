@@ -445,7 +445,7 @@ extern "C" {
     fn pruv_abi_read_pair__typed(p0: *const i64) -> i64;
     fn pruv_abi_keep_pair__typed(p0: *mut i64, p1: i64, p2: *mut i64);
     fn pruv_abi_overlap__typed(p0: *mut u8, p1: i64, p2: *const i64) -> i64;
-    fn pruv_abi_read_flag__typed(p0: *const i64) -> i64;
+    fn pruv_abi_read_flag__typed(p0: *const i64) -> bool;
     fn pruv_abi_inspect__typed(p0: *const i64) -> i64;
     fn pruv_abi_make_mixed__typed(p0: *mut i64);
     fn pruv_abi_cross__typed(p0: *mut i64, p1: *const pruv_owned::PruvOwnedRaw) -> i64;
@@ -563,7 +563,7 @@ pub fn read_flag(p: &(pruv_owned::PruvText, bool)) -> bool {
         let mut pruv__w_p = [0i64; 4];
         { let raw = p.0.as_raw(); pruv__w_p[0..0+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
         pruv__w_p[3] = (p.1) as i64;
-        pruv_abi_read_flag__typed(pruv__w_p.as_ptr()) != 0
+        pruv_abi_read_flag__typed(pruv__w_p.as_ptr())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]

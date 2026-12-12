@@ -399,8 +399,8 @@ unsafe fn pruv__adopt_vec<T: ::core::marker::Copy>(data: *mut T, len: i64, cap: 
 extern "C" {
     fn pruv_abi_length__hostview(p0: *const pruv_owned::PruvOwnedRaw, p1: *const ::std::ffi::c_void, p2: *mut ::std::ffi::c_void) -> i64;
     fn pruv_abi_number__hostview(p0: *const pruv_owned::PruvOwnedRaw, p1: i64, p2: *const ::std::ffi::c_void, p3: *mut ::std::ffi::c_void) -> i64;
-    fn pruv_abi_flagged__hostview(p0: *const pruv_owned::PruvOwnedRaw, p1: i64, p2: *const ::std::ffi::c_void, p3: *mut ::std::ffi::c_void) -> i64;
-    fn pruv_abi_first_title__hostview(p0: *const pruv_owned::PruvOwnedRaw, p1: i64, p2: *const ::std::ffi::c_void, p3: *mut ::std::ffi::c_void) -> i64;
+    fn pruv_abi_flagged__hostview(p0: *const pruv_owned::PruvOwnedRaw, p1: i64, p2: *const ::std::ffi::c_void, p3: *mut ::std::ffi::c_void) -> bool;
+    fn pruv_abi_first_title__hostview(p0: *const pruv_owned::PruvOwnedRaw, p1: i64, p2: *const ::std::ffi::c_void, p3: *mut ::std::ffi::c_void) -> bool;
     fn pruv_abi_byte_at__hostview(p0: *const pruv_owned::PruvOwnedRaw, p1: i64, p2: *const ::std::ffi::c_void, p3: *mut ::std::ffi::c_void) -> i64;
     fn pruv_abi_keep__typed(p0: *mut pruv_owned::PruvOwnedRaw, p1: *mut pruv_owned::PruvOwnedRaw);
     fn pruv_abi_checked__hostview(p0: *mut pruv_owned::PruvOwnedRaw, p1: *const pruv_owned::PruvOwnedRaw, p2: *const ::std::ffi::c_void, p3: *mut ::std::ffi::c_void) -> i64;
@@ -430,7 +430,7 @@ pub fn flagged(v: &::std::vec::Vec<Item>, i: i64) -> bool {
     unsafe {
         if (v.len() as u64) > (1u64 << 40) { let _ = ::std::io::Write::write_fmt(&mut ::std::io::stderr(), format_args!("pruv: invalid representation: {} (array length)\n", v.len())); ::std::process::exit(101) }
         let pruv__h_v = pruv_owned::PruvOwnedRaw { data: if v.is_empty() { ::std::ptr::null_mut() } else { v.as_ptr() as *mut u8 }, len: v.len() as i64, cap: v.len() as i64 };
-        pruv_abi_flagged__hostview(&pruv__h_v, i, pruv__hvt_flagged.as_ptr() as *const ::std::ffi::c_void, ::std::ptr::null_mut()) != 0
+        pruv_abi_flagged__hostview(&pruv__h_v, i, pruv__hvt_flagged.as_ptr() as *const ::std::ffi::c_void, ::std::ptr::null_mut())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -439,7 +439,7 @@ pub fn first_title(v: &::std::vec::Vec<Item>, i: i64) -> bool {
     unsafe {
         if (v.len() as u64) > (1u64 << 40) { let _ = ::std::io::Write::write_fmt(&mut ::std::io::stderr(), format_args!("pruv: invalid representation: {} (array length)\n", v.len())); ::std::process::exit(101) }
         let pruv__h_v = pruv_owned::PruvOwnedRaw { data: if v.is_empty() { ::std::ptr::null_mut() } else { v.as_ptr() as *mut u8 }, len: v.len() as i64, cap: v.len() as i64 };
-        pruv_abi_first_title__hostview(&pruv__h_v, i, pruv__hvt_first_title.as_ptr() as *const ::std::ffi::c_void, ::std::ptr::null_mut()) != 0
+        pruv_abi_first_title__hostview(&pruv__h_v, i, pruv__hvt_first_title.as_ptr() as *const ::std::ffi::c_void, ::std::ptr::null_mut())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]

@@ -253,7 +253,7 @@ extern "C" {
     fn pruv_abi_opt_bool__typed(p0: *const i64, p1: *mut i64);
     fn pruv_abi_some_bool__typed(p0: i64, p1: *mut i64);
     fn pruv_abi_none_bool__typed(p0: *mut i64);
-    fn pruv_abi_flag__typed(p0: *const i64) -> i64;
+    fn pruv_abi_flag__typed(p0: *const i64) -> bool;
     fn pruv_abi_opt_point__typed(p0: *const i64, p1: *mut i64);
     fn pruv_abi_opt_res__typed(p0: *const i64, p1: *mut i64);
 }
@@ -292,7 +292,7 @@ pub fn flag(o: ::std::option::Option<bool>) -> bool {
     unsafe {
         let mut pruv__w_o = [0i64; 2];
         match o { Some(pruv__b1) => { pruv__w_o[0] = 1; pruv__w_o[1] = (pruv__b1) as i64; } None => { pruv__w_o[0] = 0; } }
-        pruv_abi_flag__typed(pruv__w_o.as_ptr()) != 0
+        pruv_abi_flag__typed(pruv__w_o.as_ptr())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]

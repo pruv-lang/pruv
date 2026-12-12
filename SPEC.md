@@ -5842,6 +5842,23 @@ read by the checker, the verifier and both backends.
   There is no allocation, drop or error conversion. Length and requires failures retain their existing order.
   Raw entry layouts and representation checks are unchanged. Tests: [values](tests/runtime/gapfix42_entry.pruv),
   rejected [index](tests/must_reject/gapfix42_index.pruv), [record](tests/must_reject/gapfix42_flat.pruv).
+  GAPFIX-43: at an explicit Rust entry with no foreign declarations or raw C mode, a non-generic,
+  fieldless enum of up to 256 variants uses the declaration index in one byte (R-6p-21). The typed
+  twin accepts and returns that enum directly. It returns bool as a C bool. Raw word parameters and
+  results still use i64. A raw byte-enum word is checked at full width before conversion, including
+  inside a record or an active Some. An invalid tag stops with invalid representation (exit 101)
+  before requires. None ignores the inactive word. No Rust value is made from an unchecked raw tag.
+  A read-only flat word record of bool flags or integers, bools and at least one such enum or optional
+  enum can cross the private boundary by pointer to its C layout. An optional field uses a C union
+  with a byte discriminant, never Rust Option padding or a presumed niche. For results larger than
+  16 bytes the typed call returns this record by value using the platform hidden result pointer.
+  The same return rule applies to a value enum with at most 256 variants, only i64/u64/usize
+  payload fields and at least one variant with two or more fields. Its binding uses repr(C, u8)
+  and writes only the active payload at offset eight. These aggregate returns exclude take, inout
+  and map inputs. Values are Copy, with no allocation, ownership transfer or drop. The checked callee
+  still checks requires. Tests: [both backends](tests/runtime/gapfix43_entry.pruv),
+  [raw tags](tests/runtime/gapfix43_tag.rs), [unknown variant](tests/must_reject/gapfix43_tag.pruv),
+  [bad arity](tests/must_reject/gapfix43_payload.pruv), [wrong bool](tests/must_reject/gapfix43_bool.pruv).
   R-6p-23 adds native optional payloads and vector elements of size and alignment (8,8) for
   u64/usize or (4,4) for u32/i32; R-6p-5g adds the `Option<u8>` payload (size 2, alignment 1).
   Tests: [accept](tests/spec/r6p_9_narrow.pruv), [legacy entry](tests/spec/r6p_9_legacy.pruv),
@@ -5984,7 +6001,9 @@ read by the checker, the verifier and both backends.
   before inspecting the next argument. One R-6p-21 overlap sweep follows all representation checks.
   A failing requires after handoff releases each taken vector's initialized owned fields and then its outer buffer.
   `--owned-header PATH` emits the C11 layout and a per-record inline free function, and
-  `#define PRUV_LAYOUT 1` (the declaration-order raw layout). `--abi-manifest PATH` (ll or obj output, GAPFIX-14c G)
+  `#define PRUV_LAYOUT 2` (declaration order with compact fieldless enums as in R-6p-21).
+  Regenerate the matching C header and binding together with the object. A layout-1 native buffer
+  containing such tags cannot be reused with layout 2. `--abi-manifest PATH` (ll or obj output, GAPFIX-14c G)
   writes one JSON object: `raw_layout` (the same number) and, per host entry, `symbol` / `prototype` of the raw C entry,
   `typed_symbol` / `typed_prototype` of the `__typed` twin (null when absent; f64 entries have only the raw symbol and
   relaxed `Vec<String>` entries only the twin), `typed_caller: "rust_bindings"` (the twin skips the checks the generated
@@ -6201,11 +6220,17 @@ read by the checker, the verifier and both backends.
   ([option](tests/must_reject/g19_vec_option_record_field.pruv));
   an `Option` parameter of a record with a `Vec<String>` field is accepted since GAPFIX-29 (R-6e-31g). Adding support for enum options and direct record fields preserves the ABI of value-only records.
   LLVM lays out fields in declaration order with natural alignment.
-  A fieldless enum is its zero-based i64 tag. An owned enum aligns the variant union to eight
+  A fieldless enum is its zero-based tag. GAPFIX-43 uses one byte for the R-6p-9 compact enums
+  in code, mirror fields and result vector storage. A type used directly as a vector or slice
+  parameter element, an enum payload field (including optional), or a Result error retains its i64 tag
+  throughout the module. Other noncompact tags are also i64. A compact enum vector result transfers
+  its allocation to Rust with the original length and capacity. Projecting a compact field from
+  vec_get reads that field at its native offset, after the usual index check or proof
+  ([reject](tests/must_reject/gapfix43_vec.pruv)). An owned enum aligns the variant union to eight
   bytes after that tag. An option has a one-byte tag (0 None, 1 Some), the payload at the payload's natural alignment
   after it (byte 1 for a bool, byte 8 for an 8-aligned payload) and size
   `round_up(align + sizeof(payload), align)`, the same layout as LLVM `{ i1, T }`; a tag above 1 is
-  a representation failure. An enum option stores the enum at byte 8. A Some tag activates the enum tag
+  a representation failure. An enum option stores the enum at byte 1 for a compact tag and byte 8 otherwise. A Some tag activates the enum tag
   check, followed by checks and cleanup of the selected variant. String, [u8] and Vec use
   R-6p-11 descriptors. Vector element size and alignment follow the element's native layout.
   Under every trust mode the raw C entry validates tags before inspecting active payloads, then descriptors in
@@ -6259,7 +6284,7 @@ read by the checker, the verifier and both backends.
   A record field, entry parameter or result of type `Vec<E>` also admits a fieldless enum or an enum whose
   fields are all i64, bool, u64 or usize. The vector proof model retains the length, element tag and active
   payload facts used by indexed matches. LLVM uses the R-6p-11 descriptor and adopts an owned result. Each
-  element has an i64 tag and, for payload variants, an eight-aligned union. The raw entry checks each initialized
+  element has the tag width above and, for payload variants, an eight-aligned union. The raw entry checks each initialized
   tag against the variant count and each active bool byte against 1. The typed binding accepts valid Rust enums.
   A value-payload enum beside an owning enum uses the same native layout. A record of scalars and value-payload
   enums alone retains the word ABI. Only an explicit host entry exports a `Vec<E>` parameter or result; in a

@@ -267,7 +267,7 @@ extern "C" {
     fn pruv_abi_min_i64__typed(p0: i64, p1: i64) -> i64;
     fn pruv_abi_max_i64__typed(p0: i64, p1: i64) -> i64;
     fn pruv_abi_nested__typed(p0: *const i64, p1: *mut i64);
-    fn pruv_abi_same_units__typed(p0: *const u16, p1: i64, p2: *const u16, p3: i64) -> i64;
+    fn pruv_abi_same_units__typed(p0: *const u16, p1: i64, p2: *const u16, p3: i64) -> bool;
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
@@ -444,7 +444,7 @@ pub fn nested(x: ((i64, bool), u8)) -> ((i64, bool), u8) {
 #[inline]
 pub fn same_units(a: &[u16], b: &[u16]) -> bool {
     unsafe {
-        pruv_abi_same_units__typed(a.as_ptr(), a.len() as i64, b.as_ptr(), b.len() as i64) != 0
+        pruv_abi_same_units__typed(a.as_ptr(), a.len() as i64, b.as_ptr(), b.len() as i64)
     }
 }
 #[allow(dead_code, unused_imports, unused_variables, unused_mut, unused_parens, unused_unsafe, non_snake_case, non_camel_case_types, non_upper_case_globals, improper_ctypes_definitions, unreachable_code, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]

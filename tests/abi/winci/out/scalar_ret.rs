@@ -244,7 +244,7 @@ unsafe fn pruv__adopt_vec<T: ::core::marker::Copy>(data: *mut T, len: i64, cap: 
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_is_pos__typed(p0: i64) -> i64;
+    fn pruv_abi_is_pos__typed(p0: i64) -> bool;
     fn pruv_abi_twice__typed(p0: i64) -> i64;
     fn pruv_abi_noop__typed(p0: i64);
 }
@@ -252,7 +252,7 @@ extern "C" {
 #[inline]
 pub fn is_pos(x: i64) -> bool {
     unsafe {
-        pruv_abi_is_pos__typed(x) != 0
+        pruv_abi_is_pos__typed(x)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]

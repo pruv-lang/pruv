@@ -690,11 +690,10 @@ entry:
   ret i64 %rz
 }
 
-define i64 @pruv_abi_flagged__hostview(ptr %a.v, i64 %a.i, ptr %hv.t, ptr %hv.k) alwaysinline {
+define zeroext i1 @pruv_abi_flagged__hostview(ptr %a.v, i64 %a.i, ptr %hv.t, ptr %hv.k) alwaysinline {
 entry:
   %r = call i1 @flagged__hv__pruv_entry(ptr %a.v, i64 %a.i, ptr %hv.t, ptr %hv.k)
-  %rz = zext i1 %r to i64
-  ret i64 %rz
+  ret i1 %r
 }
 
 define internal i1 @first_title__pruv_body(ptr noundef nocapture readonly %p.v, i64 noundef %p.i) alwaysinline {
@@ -842,11 +841,10 @@ entry:
   ret i64 %rz
 }
 
-define i64 @pruv_abi_first_title__hostview(ptr %a.v, i64 %a.i, ptr %hv.t, ptr %hv.k) alwaysinline {
+define zeroext i1 @pruv_abi_first_title__hostview(ptr %a.v, i64 %a.i, ptr %hv.t, ptr %hv.k) alwaysinline {
 entry:
   %r = call i1 @first_title__hv__pruv_entry(ptr %a.v, i64 %a.i, ptr %hv.t, ptr %hv.k)
-  %rz = zext i1 %r to i64
-  ret i64 %rz
+  ret i1 %r
 }
 
 define internal i64 @pruv_m_f_1_5_byte0__pruv_body(ptr noundef noalias nocapture readonly %p.b.a, i64 noundef %p.b.n) alwaysinline {

@@ -1,7 +1,7 @@
 #pragma once
 #include <stddef.h>
 #include "pruv_owned.h"
-#define PRUV_LAYOUT 1
+#define PRUV_LAYOUT 2
 typedef struct {
     int64_t f_n;
     uint8_t f_flag;

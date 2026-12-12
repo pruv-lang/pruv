@@ -257,7 +257,7 @@ unsafe fn pruv__adopt_vec<T: ::core::marker::Copy>(data: *mut T, len: i64, cap: 
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
     fn pruv_abi_length__typed(p0: *const pruv_owned::PruvOwnedRaw) -> i64;
-    fn pruv_abi_matches_text__typed(p0: *const pruv_owned::PruvOwnedRaw) -> i64;
+    fn pruv_abi_matches_text__typed(p0: *const pruv_owned::PruvOwnedRaw) -> bool;
     fn pruv_abi_keep__typed(p0: *mut pruv_owned::PruvOwnedRaw, p1: *mut pruv_owned::PruvOwnedRaw);
     fn pruv_abi_made__typed(p0: *mut pruv_owned::PruvOwnedRaw);
     fn pruv_abi_checked__typed(p0: *mut pruv_owned::PruvOwnedRaw, p1: *const pruv_owned::PruvOwnedRaw) -> i64;
@@ -273,7 +273,7 @@ pub fn length(s: &pruv_owned::PruvText) -> i64 {
 #[inline]
 pub fn matches_text(s: &pruv_owned::PruvText) -> bool {
     unsafe {
-        pruv_abi_matches_text__typed(s.as_raw()) != 0
+        pruv_abi_matches_text__typed(s.as_raw())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]

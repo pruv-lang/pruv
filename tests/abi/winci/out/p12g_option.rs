@@ -5,6 +5,7 @@
 pub enum EventKind { Empty, Text(::std::string::String) }
 
 #[allow(dead_code, non_camel_case_types, non_snake_case, private_interfaces)]
+#[repr(u8)]
 #[allow(dead_code, non_snake_case, unused)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status { New, Seen }
@@ -81,7 +82,7 @@ impl super::pruv_owned::PruvElement for EventKind {
 }
 const _: () = assert!(core::mem::size_of::<EventKind>() == 32 && core::mem::align_of::<EventKind>() == 8);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(i64)]
+#[repr(u8)]
 pub enum Status {
     New,
     Seen,
@@ -92,7 +93,7 @@ impl super::pruv_owned::PruvElement for Status {
         Self::Seen => {  }
     } }
 }
-const _: () = assert!(core::mem::size_of::<Status>() == 8 && core::mem::align_of::<Status>() == 8);
+const _: () = assert!(core::mem::size_of::<Status>() == 1 && core::mem::align_of::<Status>() == 1);
 }
 #[allow(dead_code, non_snake_case, unused, unused_braces, unsafe_op_in_unsafe_fn, clippy::all)]
 mod pruv_conv {

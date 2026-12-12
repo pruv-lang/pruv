@@ -224,7 +224,7 @@ enum.ok0:
   ret i64 %rz
 }
 
-define i64 @pruv_abi_left_bool__typed(ptr %a.c) alwaysinline {
+define zeroext i1 @pruv_abi_left_bool__typed(ptr %a.c) alwaysinline {
 entry:
   %w.1 = getelementptr inbounds i64, ptr %a.c, i64 0
   %w.2 = load i64, ptr %w.1
@@ -247,8 +247,7 @@ enum.bad0:
   unreachable
 enum.ok0:
   %r = call i1 @left_bool__pruv_entry(%pruv_t_pruv_g3_t_6_Choice_2_b_i %w.15)
-  %rz = zext i1 %r to i64
-  ret i64 %rz
+  ret i1 %r
 }
 
 define internal i1 @is_left__pruv_body(%pruv_t_pruv_g3_t_6_Choice_2_b_i %p.c) alwaysinline {
@@ -302,7 +301,7 @@ enum.ok0:
   ret i64 %rz
 }
 
-define i64 @pruv_abi_is_left__typed(ptr %a.c) alwaysinline {
+define zeroext i1 @pruv_abi_is_left__typed(ptr %a.c) alwaysinline {
 entry:
   %w.1 = getelementptr inbounds i64, ptr %a.c, i64 0
   %w.2 = load i64, ptr %w.1
@@ -325,8 +324,7 @@ enum.bad0:
   unreachable
 enum.ok0:
   %r = call i1 @is_left__pruv_entry(%pruv_t_pruv_g3_t_6_Choice_2_b_i %w.15)
-  %rz = zext i1 %r to i64
-  ret i64 %rz
+  ret i1 %r
 }
 
 define internal i1 @opt_is_left__pruv_body({ i1, %pruv_t_pruv_g3_t_6_Choice_2_b_i } %p.o) alwaysinline {
@@ -388,7 +386,7 @@ enum.ok0:
   ret i64 %rz
 }
 
-define i64 @pruv_abi_opt_is_left__typed(ptr %a.o) alwaysinline {
+define zeroext i1 @pruv_abi_opt_is_left__typed(ptr %a.o) alwaysinline {
 entry:
   %w.1 = getelementptr inbounds i64, ptr %a.o, i64 0
   %w.2 = load i64, ptr %w.1
@@ -421,6 +419,5 @@ enum.bad0:
   unreachable
 enum.ok0:
   %r = call i1 @opt_is_left__pruv_entry({ i1, %pruv_t_pruv_g3_t_6_Choice_2_b_i } %w.25)
-  %rz = zext i1 %r to i64
-  ret i64 %rz
+  ret i1 %r
 }

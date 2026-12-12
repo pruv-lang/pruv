@@ -241,6 +241,32 @@ pub(crate) fn native_option_result(tt: &TypeTable, ty: &str) -> bool {
                 && s.fields.iter().all(|f| host_option_payload(&f.ty).is_none_or(|p| tt.decl(p).is_none())))
 }
 
+fn enum_tag_type(tt: &TypeTable, ty: &str, contract: bool) -> &'static str {
+    if !contract && tt.byte_enums.contains(ty) { "i8" } else { "i64" }
+}
+
+/// A pointer to the C-layout copy replaces the typed word serializer. Only
+/// optional enum fields need an explicit Rust mirror (Option has no C ABI).
+pub(crate) fn typed_record<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
+    let s = host_record_any(tt, ty)?;
+    (s.fields.iter().all(|f| f.ty == "bool" || crate::intwidth::of(&f.ty).is_some_and(|w| !w.is_char())
+        || tt.byte_enums.contains(host_option_payload(&f.ty).unwrap_or(&f.ty)))
+        && (s.fields.iter().all(|f| f.ty == "bool") || s.fields.iter().any(|f|
+            tt.byte_enums.contains(host_option_payload(&f.ty).unwrap_or(&f.ty))))).then_some(s)
+}
+
+/// C aggregate returns larger than two words are indirect on all three ABIs.
+pub(crate) fn typed_large_result(tt: &TypeTable, f: &Function) -> bool {
+    if f.params.iter().any(|p| p.take || p.mode_pos.is_some() || host_map_params(f)(p).is_some())
+        || is_ext_t(tt, &f.ret) { return false; }
+    if let Some(s) = typed_record(tt, &f.ret) {
+        return entry_record_result(tt, f).is_none() && crate::abi::record_layout(tt, s).0 > 16;
+    }
+    value_enum(tt, &f.ret).is_some_and(|e| e.variants.len() <= 256
+        && e.variants.iter().any(|v| v.fields.len() >= 2)
+        && e.variants.iter().flat_map(|v| &v.fields).all(|f| matches!(f.ty.as_str(), "i64" | "u64" | "usize")))
+}
+
 /// Private binding ABI for copy-only returns. Raw callers keep the original out pointer.
 /// Restrict inputs to the ordinary read path without ownership, overlap or record walks.
 pub(crate) fn direct_typed_words(tt: &TypeTable, f: &Function) -> Option<usize> {
@@ -1879,6 +1905,29 @@ pub fn new_tt(prog: &Program) -> TypeTable {
         tt.g9_boxed = meta.boxed.iter().cloned().collect();
     }
     let reachable = abi_layout_types(prog, &tt);
+    // Preserve the published C layouts, foreign types, payload fields and error words.
+    // Only the explicit Rust entry ABI opts into byte storage.
+    if prog.explicit.is_some() && !tt.raw_c && prog.functions.iter().all(|f| f.foreign.is_none()) {
+        for name in &reachable {
+            if fieldless_enum(&tt, name) && matches!(tt.decl(name), Some(TypeDecl::Enum(e)) if e.variants.len() <= 256) {
+                tt.byte_enums.insert(name.clone());
+            }
+        }
+        for d in &tt.decls {
+            if let TypeDecl::Enum(e) = d {
+                for field in e.variants.iter().flat_map(|v| &v.fields) {
+                    tt.byte_enums.remove(host_option_payload(&field.ty).unwrap_or(&field.ty));
+                }
+            }
+        }
+        for f in &prog.functions {
+            if f.ret.starts_with("result<") { tt.byte_enums.remove(g_error(&f.ret)); }
+            // Existing raw slice and read-vector callers supply an array of i64 tags.
+            for elem in f.params.iter().filter_map(|p| native_vec_elem(&p.ty)) {
+                tt.byte_enums.remove(elem);
+            }
+        }
+    }
     tt.union_words = enum_union_words(&tt, &reachable);
     let mut native_values = HashSet::new();
     for (f, mark) in prog.functions.iter().zip(prog.explicit.iter().flat_map(|m| &m.fns)) {
@@ -2555,7 +2604,7 @@ pub fn type_defs(tt: &TypeTable) -> String {
             let fs: Vec<String> = match d {
                 TypeDecl::Struct(s) => fs_of(&s.fields, None),
                 TypeDecl::Enum(e) => {
-                    let mut v = vec!["i64".to_string()];
+                    let mut v = vec![enum_tag_type(tt, d.name(), c).to_string()];
                     if let Some(w) = tt.union_words.get(d.name()).filter(|_| !c) {
                         v.push(format!("[{} x i64]", w));
                         for var in e.variants.iter().filter(|var| !var.fields.is_empty()) {
@@ -5696,7 +5745,9 @@ impl<'a> FnGen<'a> {
 
     pub fn tag_of(&mut self, v: &V, c: bool) -> R<String> {
         let ty = need_ty(&v.ty)?.to_string();
-        if is_gopt(&ty) || ty == "option" { self.unpack_sum_tag(&ty, c, &v.a) } else { self.op(format!("extractvalue {} {}, 0", st(&ty, c), v.a)) }
+        if is_gopt(&ty) || ty == "option" { return self.unpack_sum_tag(&ty, c, &v.a); }
+        let tag = self.op(format!("extractvalue {} {}, 0", st(&ty, c), v.a))?;
+        if !c && self.tt.byte_enums.contains(&ty) { self.op(format!("zext i8 {tag} to i64")) } else { Ok(tag) }
     }
 
     /// `own`: G9 A3, the operand is evaluated in an owning position (code form only).
@@ -5757,7 +5808,7 @@ impl<'a> FnGen<'a> {
         let tag = t_variant_index(tt, ty, &e.variant)?;
         let variant = (!e.args.is_empty()).then_some(e.variant.as_str());
         let t = variant_type(tt, ty, variant, c);
-        let mut acc = self.op(format!("insertvalue {} zeroinitializer, i64 {}, 0", t, tag))?;
+        let mut acc = self.op(format!("insertvalue {} zeroinitializer, {} {}, 0", t, enum_tag_type(tt, ty, c), tag))?;
         for (i, fd) in t_fields(tt, ty, Some(&e.variant))?.iter().enumerate() {
             let v = vals.get(i).ok_or_else(|| IDX_ERR.to_string())?;
             acc = self.putf(&acc, ty, i, v, fd, Some(&e.variant), c)?;
@@ -9046,6 +9097,15 @@ impl<'a> FnGen<'a> {
                 self.mk_enum(x, false, false)
             }
             Expr::FieldAccess(x) => {
+                if let Expr::Call(c) = x.base.as_ref() {
+                    if c.name == "vec_get" && !self.funcs.contains_key(&c.name)
+                        && x.ty.as_ref().is_some_and(|t| self.tt.byte_enums.contains(t)) {
+                        if let Some(elem) = native_vec_call_elem(c).filter(|t| host_record_any(self.tt, t).is_some()) {
+                            let i = t_field_index(self.tt, elem, &x.field, None)?;
+                            return self.native_vec_call(c, elem, false, Some(i));
+                        }
+                    }
+                }
                 if x.ty.as_deref().is_some_and(|t| t == "bool" || crate::intwidth::of(t).is_some()) {
                     let mut path = vec![x.field.clone()];
                     let mut base = x.base.as_ref();
@@ -11131,7 +11191,17 @@ impl<'a> FnGen<'a> {
         Ok(())
     }
 
-    fn native_vec_call(&mut self, e: &Call, elem: &str, owned: bool) -> R<V> {
+    fn load_vec_record(&mut self, elem: &str, ptr: String, field: Option<usize>) -> R<V> {
+        let (ty, ptr) = if let Some(i) = field {
+            let ty = t_fields(self.tt, elem, None)?[i].ty.clone();
+            let ptr = self.op(format!("getelementptr inbounds {}, ptr {ptr}, i32 0, i32 {i}", lty(elem)))?;
+            (ty, ptr)
+        } else { (elem.to_string(), ptr) };
+        let value = self.op(format!("load {}, ptr {ptr}", lty(&ty)))?;
+        Ok(V::agg_p(value, &ty, ptr))
+    }
+
+    fn native_vec_call(&mut self, e: &Call, elem: &str, owned: bool, field: Option<usize>) -> R<V> {
         if elem == VIEW_ELEM || matches!(e.name.as_str(), "pruv_vec_join" | "vec_join") || e.name == "vec_reserve" || e.name == "vec_extend_from_slice" || (vec_scalar(elem) && e.name == "vec_clear") {
             if let Some(v) = self.view_list_call(e, elem, owned)? {
                 return Ok(v);
@@ -11467,8 +11537,7 @@ impl<'a> FnGen<'a> {
                 if let Some(shim) = nested {
                     let out = self.new_out(elem);
                     self.ins(format!("call void @{shim}(ptr {}, i64 {}, ptr {out}, ptr %hv.k, ptr %hv.t, i64 -1)", vec.data, i.a))?;
-                    let value = self.op(format!("load {lt}, ptr {out}"))?;
-                    return Ok(V::agg_p(value, elem, out));
+                    return self.load_vec_record(elem, out, field);
                 }
                 if let Some((rf, rp)) = hv {
                     let out = self.new_out(elem);
@@ -11478,9 +11547,7 @@ impl<'a> FnGen<'a> {
                     // GAPFIX-26: this site's constant check mask (hv_site_masks)
                     let mask = self.hv_mask.get(&(e as *const Call)).copied().unwrap_or(u64::MAX) as i64;
                     self.ins(format!("call void @{shim}(ptr {}, i64 {}, ptr {out}, ptr %hv.k, ptr %hv.t, i64 {mask})", vec.data, i.a))?;
-                    let value = self.op(format!("load {lt}, ptr {out}"))?;
-                    // the site's own storage: only this site rewrites it (its next run), as the mirror slot was
-                    return Ok(V::agg_p(value, elem, out));
+                    return self.load_vec_record(elem, out, field);
                 }
                 let p = vec.slot(self, &lt, &i.a)?;
                 if vec_scalar(elem) {
@@ -11514,8 +11581,7 @@ impl<'a> FnGen<'a> {
                     view.ty = Some(STR.into());
                     return Ok(view);
                 }
-                let value = self.op(format!("load {lt}, ptr {p}"))?;
-                Ok(V::agg_p(value, elem, p))
+                self.load_vec_record(elem, p, field)
             }
             _ => Err(IDX_ERR.to_string()),
         }
@@ -12257,7 +12323,7 @@ impl<'a> FnGen<'a> {
             return self.native_map_catalog_call(e, elem, owned);
         }
         if let Some(elem) = native_vec_call_elem(e) {
-            return self.native_vec_call(e, elem, owned);
+            return self.native_vec_call(e, elem, owned, None);
         }
         let cat = crate::foreign::catalog_fn(n).ok_or_else(|| format!("'{}'", n))?;
         let (low, src) = crate::foreign_shim::inst_types(e);
@@ -12580,6 +12646,12 @@ impl<'a> FnGen<'a> {
     }
 
     // ---------- G9 A3: contract operands over REAL values ----------
+    fn read_enum_tag(&mut self, ty: &str, ptr: &str) -> R<String> {
+        let width = enum_tag_type(self.tt, ty, false);
+        let tag = self.op(format!("load {width}, ptr {ptr}"))?;
+        if width == "i8" { self.op(format!("zext i8 {tag} to i64")) } else { Ok(tag) }
+    }
+
     fn tag_ptr(&mut self, ty: &str, p: &str) -> R<String> {
         self.op(format!("getelementptr inbounds {}, ptr {}, i32 0, i32 0", lty(ty), p))
     }
@@ -12660,7 +12732,7 @@ impl<'a> FnGen<'a> {
                 let bp = self.cx(&x.value)?;
                 let k = t_variant_index(tt, &ety, &x.variant)?;
                 let tp = self.tag_ptr(&ety, &bp)?;
-                let tag = self.op(format!("load i64, ptr {}", tp))?;
+                let tag = self.read_enum_tag(&ety, &tp)?;
                 let ok = self.op(format!("icmp eq i64 {}, {}", tag, k))?;
                 self.guard(
                     &ok,
@@ -12685,7 +12757,7 @@ impl<'a> FnGen<'a> {
             Expr::EnumCtor(x) if x.args.is_empty() => {
                 let ety = x.enum_name.clone();
                 let k = t_variant_index(tt, &ety, &x.variant)?;
-                let v = self.op(format!("insertvalue {} zeroinitializer, i64 {}, 0", st(&ety, false), k))?;
+                let v = self.op(format!("insertvalue {} zeroinitializer, {} {}, 0", st(&ety, false), enum_tag_type(tt, &ety, false), k))?;
                 self.spill(&V::agg(v, &ety))
             }
             Expr::StructLit(x) if x.fields.is_empty() => self.spill(&V::agg("zeroinitializer", &x.name)),
@@ -12747,7 +12819,7 @@ impl<'a> FnGen<'a> {
                 let tag = t_variant_index(tt, ety, &x.variant)?;
                 let variant = (!x.args.is_empty()).then_some(x.variant.as_str());
                 let t = variant_type(tt, ety, variant, false);
-                let mut acc = self.op(format!("insertvalue {} zeroinitializer, i64 {}, 0", t, tag))?;
+                let mut acc = self.op(format!("insertvalue {} zeroinitializer, {} {}, 0", t, enum_tag_type(tt, ety, false), tag))?;
                 for (i, (a, fd)) in x.args.iter().zip(t_fields(tt, ety, Some(&x.variant))?.iter()).enumerate() {
                     let v = self.g9_real(a, Some(&fd.ty))?;
                     acc = self.putf(&acc, ety, i, &v, fd, Some(&x.variant), false)?;
@@ -13301,7 +13373,7 @@ impl<'a> FnGen<'a> {
                     let ety = need_ty(expr_ty(&x.value))?.to_string();
                     let p = self.cx(&x.value)?;
                     let tp = self.tag_ptr(&ety, &p)?;
-                    let tag = self.op(format!("load i64, ptr {}", tp))?;
+                    let tag = self.read_enum_tag(&ety, &tp)?;
                     let k = t_variant_index(tt, &ety, &x.variant)?;
                     let r = self.op(format!("icmp eq i64 {}, {}", tag, k))?;
                     return Ok(V::new(Kind::I1, r));
@@ -14522,7 +14594,7 @@ fn g9_each_variant<'a>(
         return Ok(());
     }
     let tp = g.tag_ptr(ty, base)?;
-    let tag = g.op(format!("load i64, ptr {}", tp))?;
+    let tag = g.read_enum_tag(ty, &tp)?;
     let done = g.label("gdone");
     let mut lbls: Vec<String> = Vec::new();
     for _ in vs {
@@ -15210,9 +15282,9 @@ fn g9_eq_text(m: &mut Mod, tt: &TypeTable, d: &TypeDecl) -> R<String> {
         TypeDecl::Struct(s) => g9_eq_conj(&mut g, &ty, &fail, None, &s.fields)?,
         TypeDecl::Enum(_) => {
             let pa = g.tag_ptr(&ty, "%a")?;
-            let tl_ = g.op(format!("load i64, ptr {}", pa))?;
+            let tl_ = g.read_enum_tag(&ty, &pa)?;
             let pb = g.tag_ptr(&ty, "%b")?;
-            let tr = g.op(format!("load i64, ptr {}", pb))?;
+            let tr = g.read_enum_tag(&ty, &pb)?;
             let same = g.label("ceqs");
             let dflt = g.label("ceqt");
             let teq = g.op(format!("icmp eq i64 {}, {}", tl_, tr))?;

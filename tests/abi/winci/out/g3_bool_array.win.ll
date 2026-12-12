@@ -271,7 +271,7 @@ len.ok:
   ret i64 %rz
 }
 
-define i64 @pruv_abi_first_bool__typed(ptr %a.a.a, i64 %a.a.n) alwaysinline {
+define zeroext i1 @pruv_abi_first_bool__typed(ptr %a.a.a, i64 %a.a.n) alwaysinline {
 entry:
   %ln.p0 = icmp ugt i64 %a.a.n, 1099511627776
   br i1 %ln.p0, label %len.bad.0, label %len.ok
@@ -280,8 +280,7 @@ len.bad.0:
   unreachable
 len.ok:
   %r = call i1 @first_bool__pruv_entry(ptr %a.a.a, i64 %a.a.n)
-  %rz = zext i1 %r to i64
-  ret i64 %rz
+  ret i1 %r
 }
 
 define internal { i1, i1 } @head_opt__pruv_body(ptr noundef noalias nocapture readonly %p.a.a, i64 noundef %p.a.n) alwaysinline {

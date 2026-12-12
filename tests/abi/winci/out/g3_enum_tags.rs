@@ -250,9 +250,9 @@ unsafe fn pruv__adopt_vec<T: ::core::marker::Copy>(data: *mut T, len: i64, cap: 
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_left_bool__typed(p0: *const i64) -> i64;
-    fn pruv_abi_is_left__typed(p0: *const i64) -> i64;
-    fn pruv_abi_opt_is_left__typed(p0: *const i64) -> i64;
+    fn pruv_abi_left_bool__typed(p0: *const i64) -> bool;
+    fn pruv_abi_is_left__typed(p0: *const i64) -> bool;
+    fn pruv_abi_opt_is_left__typed(p0: *const i64) -> bool;
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
@@ -260,7 +260,7 @@ pub fn left_bool(c: pruv_g3_t_6_Choice_2_b_i) -> bool {
     unsafe {
         let mut pruv__w_c = [0i64; 3];
         match c { pruv_g3_t_6_Choice_2_b_i::Left(pruv__b1) => { pruv__w_c[0] = 0; pruv__w_c[1] = (pruv__b1) as i64; } pruv_g3_t_6_Choice_2_b_i::Right(pruv__b2) => { pruv__w_c[0] = 1; pruv__w_c[2] = pruv__b2; } }
-        pruv_abi_left_bool__typed(pruv__w_c.as_ptr()) != 0
+        pruv_abi_left_bool__typed(pruv__w_c.as_ptr())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -269,7 +269,7 @@ pub fn is_left(c: pruv_g3_t_6_Choice_2_b_i) -> bool {
     unsafe {
         let mut pruv__w_c = [0i64; 3];
         match c { pruv_g3_t_6_Choice_2_b_i::Left(pruv__b1) => { pruv__w_c[0] = 0; pruv__w_c[1] = (pruv__b1) as i64; } pruv_g3_t_6_Choice_2_b_i::Right(pruv__b2) => { pruv__w_c[0] = 1; pruv__w_c[2] = pruv__b2; } }
-        pruv_abi_is_left__typed(pruv__w_c.as_ptr()) != 0
+        pruv_abi_is_left__typed(pruv__w_c.as_ptr())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -278,6 +278,6 @@ pub fn opt_is_left(o: ::std::option::Option<pruv_g3_t_6_Choice_2_b_i>) -> bool {
     unsafe {
         let mut pruv__w_o = [0i64; 4];
         match o { Some(pruv__b1) => { pruv__w_o[0] = 1; match pruv__b1 { pruv_g3_t_6_Choice_2_b_i::Left(pruv__b2) => { pruv__w_o[1] = 0; pruv__w_o[2] = (pruv__b2) as i64; } pruv_g3_t_6_Choice_2_b_i::Right(pruv__b3) => { pruv__w_o[1] = 1; pruv__w_o[3] = pruv__b3; } } } None => { pruv__w_o[0] = 0; } }
-        pruv_abi_opt_is_left__typed(pruv__w_o.as_ptr()) != 0
+        pruv_abi_opt_is_left__typed(pruv__w_o.as_ptr())
     }
 }

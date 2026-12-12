@@ -624,6 +624,24 @@ fn needs_mangling(n: &str) -> bool {
 }
 
 /// The LLVM host ABI emits a typed entry for every bound function.
+// A C record can share the Rust binding type except for Option<E>: do not
+// assume a niche or inspect an inactive Rust field.
+fn typed_mirror<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
+    crate::llvmgen::typed_record(tt, ty).filter(|s| s.fields.iter().any(|f| f.ty.starts_with("option<")))
+}
+
+fn typed_copy(s: &StructDecl, source: &str, to_abi: bool) -> String {
+    let prefix = if to_abi { "Pruv__" } else { "" };
+    let (a, b) = if to_abi { ("::std::option::Option", "Pruv__EnumOption") } else { ("Pruv__EnumOption", "::std::option::Option") };
+    let fields = s.fields.iter().map(|f| {
+        let n = &f.name;
+        if f.ty.starts_with("option<") {
+            format!("{n}: match {source}.{n} {{ {a}::Some(x) => {b}::Some(x), {a}::None => {b}::None }}")
+        } else { format!("{n}: {source}.{n}") }
+    }).collect::<Vec<_>>();
+    format!("{prefix}{} {{ {} }}", s.name, fields.join(", "))
+}
+
 fn typed_abi_name(f: &Function) -> String {
     format!("{}__typed", f.name)
 }
@@ -1655,7 +1673,8 @@ pub fn owned_header(prog: &Program) -> String {
             out.push_str("    }\n    p->tag = 0;\n}\n");
         } else if let Some(e) = crate::llvmgen::host_field_enum(&tt, ty) {
             if e.variants.iter().all(|v| v.fields.is_empty()) {
-                out.push_str(&format!("typedef int64_t {name};\n"));
+                let width = if tt.byte_enums.contains(ty) { "uint8_t" } else { "int64_t" };
+                out.push_str(&format!("typedef {width} {name};\n"));
             } else {
                 out.push_str("typedef struct {\n    int64_t tag;\n    union {\n");
                 for v in e.variants.iter().filter(|v| !v.fields.is_empty()) {
@@ -1810,13 +1829,35 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             .filter(|(i, f)| f.foreign.is_none() && prog.explicit.as_ref().is_none_or(|e| e.fns[*i].host_entry)
                 && crate::llvmgen::direct_typed_words(&tt, f).is_some())
             .map(|(_, f)| f.ret.as_str());
+        let native = prog.functions.iter().enumerate()
+            .filter(|(i, f)| f.foreign.is_none() && prog.explicit.as_ref().is_none_or(|e| e.fns[*i].host_entry))
+            .flat_map(|(_, f)| f.params.iter().filter(|p| p.mode_pos.is_none()
+                && crate::llvmgen::host_record_param(&tt, p).is_none()
+                && crate::llvmgen::typed_record(&tt, &p.ty).is_some()).map(|p| p.ty.as_str())
+                .chain(crate::llvmgen::typed_large_result(&tt, f).then_some(f.ret.as_str())))
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut option_emitted = false;
+        for s in native.iter().filter_map(|t| typed_mirror(&tt, t)) {
+            if !option_emitted {
+                o.push("#[repr(C, u8)] enum Pruv__EnumOption<T> { None, Some(T) }".into());
+                option_emitted = true;
+            }
+            o.push(format!("#[repr(C)] struct Pruv__{} {{", s.name));
+            for field in &s.fields {
+                let ty = crate::llvmgen::host_option_payload(&field.ty)
+                    .map_or_else(|| field.ty.clone(), |t| format!("Pruv__EnumOption<{t}>"));
+                o.push(format!("    {}: {ty},", field.name));
+            }
+            o.push("}".into());
+        }
         let float_records = prog.functions.iter().enumerate()
             .filter(|(i, f)| f.foreign.is_none() && prog.explicit.as_ref().map_or(true, |e| e.fns[*i].host_entry)
                 && crate::llvmgen::float_signature(f, &tt))
             .flat_map(|(_, f)| std::iter::once(f.ret.as_str()).chain(f.params.iter().map(|p| p.ty.as_str())))
             .filter_map(|ty| tt.decl(ty).filter(|d| crate::emit_common::flat_abi_record(d, &tt.decls)))
             .fold(Vec::new(), |mut out, d| { crate::emit_common::flat_record_closure(d, &tt.decls, &mut out); out })
-            .into_iter().chain(shared_records.iter().copied()).chain(vector_elements).chain(direct_records).collect();
+            .into_iter().chain(shared_records.iter().copied()).chain(vector_elements).chain(direct_records)
+            .chain(native.into_iter().filter(|t| typed_mirror(&tt, t).is_none())).collect();
         let publ = if explicit {
             // G4 A3 (docs/G4_SPEC.md 7): only the nominal types the host entry signatures depend on, transitively
             // (declaration order of the type table is kept)
@@ -1914,9 +1955,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             }
         }
         for (name,e) in &enums {
-            let repr = if e.variants.iter().all(|v| v.fields.is_empty()) { "i64" } else { "C, i64" };
+            let repr = if tt.byte_enums.contains(*name) { "u8" } else if e.variants.iter().all(|v| v.fields.is_empty()) { "i64" } else { "C, i64" };
             // LLVMSLOW-C5: a fieldless mirror enum derives what the hand enum derives
-            if repr == "i64" { o.push("#[derive(Clone, Copy, Debug, PartialEq, Eq)]".into()); }
+            if repr != "C, i64" { o.push("#[derive(Clone, Copy, Debug, PartialEq, Eq)]".into()); }
             o.push(format!("#[repr({repr})]\npub enum {name} {{"));
             for v in &e.variants {
                 let types: Vec<_> = v.fields.iter().map(|f| abi_rust_field(&tt, &f.ty)).collect();
@@ -1924,7 +1965,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 else { o.push(format!("    {}({}),",v.name,types.join(", "))); }
             }
             o.push("}".into());
-            let size = crate::abi::enum_size(&tt, e);
+            let (size, align) = crate::abi::field_layout(&tt, name);
             o.push(format!("impl super::pruv_owned::PruvElement for {name} {{"));
             o.push("    fn pruv_check(&self) { match self {".into());
             for v in &e.variants {
@@ -1943,7 +1984,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 o.push(format!("        Self::{}{payload} => {{ {} }}", v.name, checks.join(" ")));
             }
             o.push("    } }\n}".into());
-            o.push(format!("const _: () = assert!(core::mem::size_of::<{name}>() == {size} && core::mem::align_of::<{name}>() == 8);"));
+            o.push(format!("const _: () = assert!(core::mem::size_of::<{name}>() == {size} && core::mem::align_of::<{name}>() == {align});"));
         }
         o.push("}".into());
         if !records.is_empty() || !enums.is_empty() {
@@ -2097,13 +2138,18 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 ps.extend(["*const i64", "i64"]);
             } else if p.ty == "option" || p.ty == "result" {
                 ps.extend(["i64", "i64"]);
+            } else if tt.byte_enums.contains(&p.ty) {
+                ps.push(&p.ty);
+            } else if crate::llvmgen::typed_record(&tt, &p.ty).is_some() {
+                ps.push("*const ::std::ffi::c_void");
             } else if is_agg(&p.ty) {
                 ps.push("*const i64");
             } else {
                 ps.push("i64");
             }
         }
-        if direct {
+        let by_value = tt.byte_enums.contains(&f.ret) || crate::llvmgen::typed_large_result(&tt, f);
+        if direct || by_value {
             // The C declaration returns the value. Rustc supplies sret where required.
         } else if crate::llvmgen::enum_error_record(&tt, &f.ret).is_some() || wide_option(&f.ret) || crate::llvmgen::host_enum(&tt, &f.ret).is_some() || crate::llvmgen::entry_record_result(&tt, f).is_some() || crate::llvmgen::native_option_result(&tt, &f.ret) { ps.push("*mut ::std::ffi::c_void"); } else if crate::llvmgen::host_descriptor(&tt, &f.ret) || crate::llvmgen::host_vec_string_ret(f) || crate::llvmgen::host_map_ret(f).is_some() {
             ps.push("*mut pruv_owned::PruvOwnedRaw");
@@ -2128,10 +2174,13 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         let narrow_ret;
         let ret = if direct && f.ret == "option<usize>" {
             " -> Pruv__Tagged"
-        } else if direct || f.ret == "f64" || crate::intwidth::is_narrow(&f.ret) {
+        } else if by_value && typed_mirror(&tt, &f.ret).is_some() {
+            narrow_ret = format!(" -> Pruv__{}", f.ret);
+            &narrow_ret
+        } else if by_value || direct || f.ret == "bool" || f.ret == "f64" || crate::intwidth::is_narrow(&f.ret) {
             narrow_ret = format!(" -> {}", f.ret);
             &narrow_ret
-        } else if f.ret == "i64" || f.ret == "bool" {
+        } else if f.ret == "i64" {
             " -> i64"
         } else {
             ""
@@ -2516,6 +2565,13 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             } else if is_array_name(&p.ty) {
                 args.push(format!("{}.as_ptr()", p.name));
                 args.push(format!("{}.len() as i64", p.name));
+            } else if tt.byte_enums.contains(&p.ty) {
+                args.push(format!("{}{}", if p.by_ref { "*" } else { "" }, p.name));
+            } else if let Some(s) = crate::llvmgen::typed_record(&tt, &p.ty) {
+                let value = if let Some(mirror) = typed_mirror(&tt, &s.name) {
+                    format!("&{}", typed_copy(mirror, &p.name, true))
+                } else if p.by_ref { p.name.clone() } else { format!("&{}", p.name) };
+                args.push(format!("::std::ptr::from_ref({value}).cast()"));
             } else if is_agg(&p.ty) {
                 let w = format!("pruv__w_{}", p.name);
                 pre.push(format!("let mut {} = [0i64; {}];", w, words(&tt, &p.ty)?));
@@ -2602,7 +2658,12 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         if direct && f.ret == "option<usize>" {
             body.push(format!("let pruv__r = {call};"));
             body.push("(pruv__r.tag != 0).then_some(pruv__r.value as usize)".into());
-        } else if direct {
+        } else if crate::llvmgen::typed_large_result(&tt, f) {
+            if let Some(s) = typed_mirror(&tt, &f.ret) {
+                body.push(format!("let pruv__r = {call};"));
+                body.push(typed_copy(s, "pruv__r", false));
+            } else { body.push(call); }
+        } else if direct || tt.byte_enums.contains(&f.ret) {
             body.push(call);
         } else if let Some(record) = crate::llvmgen::enum_error_record(&tt, &f.ret) {
             let payload = &record.name;
@@ -2650,8 +2711,12 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             // GAPFIX-14c5 A1-core: the element buffer moves to the host, each element adopted (pruv__adopt_vec_drop)
             body.push("let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };".into());
             body.push(format!("{callo};"));
-            let inner = adopt_element(&tt, elem, "v");
-            body.push(format!("pruv__adopt_vec_drop(pruv__out.data.cast::<pruv_elements::{elem}>(), pruv__out.len, pruv__out.cap, |v| {inner})"));
+            if tt.byte_enums.contains(elem) {
+                body.push("pruv__adopt_vec(pruv__out.data.cast(), pruv__out.len, pruv__out.cap)".into());
+            } else {
+                let inner = adopt_element(&tt, elem, "v");
+                body.push(format!("pruv__adopt_vec_drop(pruv__out.data.cast::<pruv_elements::{elem}>(), pruv__out.len, pruv__out.cap, |v| {inner})"));
+            }
         } else if crate::gtype::key_is_scalar_vec(&f.ret) {
             // K14-G2: the Pruv buffer becomes the std Vec's block (pruv__adopt_vec, Rust allocator layout cap * size)
             body.push("let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };".into());
@@ -2713,7 +2778,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         } else if f.ret == "f64" || crate::intwidth::of(&f.ret).is_some() {
             body.push(call);
         } else if f.ret == "bool" {
-            body.push(format!("{} != 0", call));
+            body.push(call);
         } else if f.ret == "array_bool" {
             // G2 A5: after the check, take it as a Rust bool
             body.push("let mut pruv__out = Pruv__ArrayBool { data: ::std::ptr::null_mut(), len: 0 };".to_string());
@@ -3802,9 +3867,9 @@ mod tests {
     fn simple_function() {
         let prog = Program { traits: Default::default(), functions: vec![func("f", vec![("x", "i64"), ("a", "array")], "bool")], types: vec![], refined: false, g9: None, explicit: None, uses_inout: None, contract_vec_slice: None, raw_entries: None, pkg_name: None, consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(), closures: Default::default() };
         let s = gen_bindings(&prog).unwrap();
-        assert!(s.contains("    fn pruv_abi_f__typed(p0: i64, p1: *const i64, p2: i64) -> i64;"));
+        assert!(s.contains("    fn pruv_abi_f__typed(p0: i64, p1: *const i64, p2: i64) -> bool;"));
         assert!(s.contains("pub fn f(x: i64, a: &[i64]) -> bool {"));
-        assert!(s.contains("        pruv_abi_f__typed(x, a.as_ptr(), a.len() as i64) != 0"));
+        assert!(s.contains("        pruv_abi_f__typed(x, a.as_ptr(), a.len() as i64)\n"));
         assert!(s.ends_with("    }\n}\n"));
     }
 
@@ -3813,8 +3878,8 @@ mod tests {
         // P10H: with a package name every pruv_abi_* reference is `<pkg>__pruv_abi_*`; without one the names stay
         let prog = Program { traits: Default::default(), functions: vec![func("f", vec![("x", "i64"), ("a", "array")], "bool")], types: vec![], refined: false, g9: None, explicit: None, uses_inout: None, contract_vec_slice: None, raw_entries: None, pkg_name: Some("app".into()), consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(), closures: Default::default() };
         let s = gen_bindings(&prog).unwrap();
-        assert!(s.contains("    fn app__pruv_abi_f__typed(p0: i64, p1: *const i64, p2: i64) -> i64;"));
-        assert!(s.contains("        app__pruv_abi_f__typed(x, a.as_ptr(), a.len() as i64) != 0"));
+        assert!(s.contains("    fn app__pruv_abi_f__typed(p0: i64, p1: *const i64, p2: i64) -> bool;"));
+        assert!(s.contains("        app__pruv_abi_f__typed(x, a.as_ptr(), a.len() as i64)\n"));
         assert!(!s.contains(" pruv_abi_f__typed(") && !s.contains("\tpruv_abi_f__typed("));
     }
 

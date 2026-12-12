@@ -277,7 +277,7 @@ entry:
   ret i64 %rz
 }
 
-define i64 @pruv_abi_flag__typed(ptr %a.o) alwaysinline {
+define zeroext i1 @pruv_abi_flag__typed(ptr %a.o) alwaysinline {
 entry:
   %w.1 = getelementptr inbounds i64, ptr %a.o, i64 0
   %w.2 = load i64, ptr %w.1
@@ -289,8 +289,7 @@ entry:
   %w.8 = insertvalue { i1, i1 } zeroinitializer, i1 %w.3, 0
   %w.9 = insertvalue { i1, i1 } %w.8, i1 %w.7, 1
   %r = call i1 @flag__pruv_entry({ i1, i1 } %w.9)
-  %rz = zext i1 %r to i64
-  ret i64 %rz
+  ret i1 %r
 }
 
 define internal { i1, %pruv_t_Point } @opt_point__pruv_body({ i1, %pruv_t_Point } %p.o) alwaysinline {
