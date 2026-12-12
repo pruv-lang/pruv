@@ -3911,6 +3911,17 @@ impl<'a> Gen<'a> {
     /// GAPFIX-14b S7: an operand that is only borrowed (`is_some`, `is_ok`, the String payload of `some_val` /
     /// `ok_val`): a parameter whose contract value is a plain `.clone()` of it is read in place, no copy
     fn c_borrowed(&mut self, e: &Expr) -> R<String> {
+        // A real record's Option<String> has the same representation in contracts.
+        // Borrow only for tag and text reads. Keep mirrors and metered conversions
+        // for other payloads, and evaluate non-parameter expressions as before.
+        if let Expr::FieldAccess(x) = e {
+            if x.ty.as_deref() == Some("option<string>")
+                && matches!(&*x.base, Expr::Var(v) if self.is_ext(v.ty.as_deref())
+                    && self.params.contains(&v.name) && !self.bound.contains(&v.name))
+            {
+                return self.cx(e);
+            }
+        }
         if let Expr::Var(v) = e {
             let tn = v.ty.as_deref().map(key_name).unwrap_or("");
             // audit C4: the tag and the String payload read the parameter itself, whatever its error type
@@ -10513,6 +10524,27 @@ mod tests {
             cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, ens_sym: false, attribute: None,
         };
         Program { traits: Default::default(), functions: vec![f], types: vec![], refined: false, g9: None, explicit: None, uses_inout: None, contract_vec_slice: None, raw_entries: None, pkg_name: None, consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(), closures: Default::default() }
+    }
+
+    #[test]
+    fn optional_text_field_contract_borrows_without_cloning() {
+        let mut p = crate::parser::parse_source("
+            pub struct Facts { note: Option<String> }
+            pub fn valid(f: Facts) -> bool
+              requires !is_some(f.note) || len(some_val(f.note)) <= 256
+            { return true; }
+        ").unwrap();
+        crate::check::check(&mut p).unwrap();
+        p.explicit = Some(Explicit {
+            fns: vec![FnMark { is_pub: true, host_entry: true, disp: "valid".into() }],
+            type_pub: vec![true],
+            ..Explicit::default()
+        });
+        let rust = gen_rust_concrete(&p, true, false, 100).unwrap();
+        let wrapper = rust.lines().find(|line| line.contains(".note") && line.contains(".is_some()"))
+            .unwrap_or_else(|| panic!("missing optional field guard: {rust}"));
+        assert!(wrapper.contains(".is_some()") && wrapper.contains("some_val of None"), "{wrapper}");
+        assert!(wrapper.contains("256") && !wrapper.contains("clone"), "{wrapper}");
     }
 
     #[test]

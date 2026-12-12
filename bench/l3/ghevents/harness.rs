@@ -1,6 +1,6 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-QL harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n> <hand|pruv>` times one lane.
-// Both lanes read the same parsed hand structs (the host's job: JSON and Date.parse stay outside). The Pruv lane gets
+// The cases lane reads the same parsed hand structs (the host's job: JSON and Date.parse stay outside). The Pruv lane gets
 // them through the glue run.py pastes below (record vectors on both Pruv back ends)
 // and its output is turned back into the hand types, so one `show_*` prints both lanes.
 #[path = "@SOL@"] mod sol;
@@ -253,49 +253,105 @@ fn perf_input(n: usize, event: EventKind) -> MatchInput {
 
 fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 
-struct Cell { name: &'static str, run: Box<dyn Fn() -> u64> }
+struct Sample { ns: u128, allocs: u64, peak: u64, check: u64 }
+struct Cell { name: &'static str, run: Box<dyn Fn() -> Sample> }
 
-fn cells(lane_sol: bool, n: usize) -> Vec<Cell> {
-    let m_pr: &'static MatchInput = Box::leak(Box::new(perf_input(n, EventKind::PrOpened)));
-    let m_ck: &'static MatchInput = Box::leak(Box::new(perf_input(n, EventKind::ChecksFailed)));
-    let m_lb: &'static MatchInput = Box::leak(Box::new(perf_input(n, EventKind::IssueLabeled)));
-    let s_in: &'static MatchInput = Box::leak(Box::new(perf_input(40, EventKind::PrOpened)));
-    let cur: &'static Vec<SeenEntry> = Box::leak(Box::new((0..n).map(|k| SeenEntry { key: format!("pr:github.com/acme/widgets#{k}"),
-        at: iso(NOW - (k as i64) * 3_000_000), at_ms: Some(NOW - (k as i64) * 3_000_000) }).collect()));
-    let keys: &'static Vec<String> = Box::leak(Box::new((0..n).map(|k| format!("pr:github.com/acme/widgets#{}", k + n / 2)).collect()));
-    let repos: &'static Vec<String> = Box::leak(Box::new((0..n).map(|k| if k % 7 == 0 { format!("github.com/org-{k}/repo.name_{k}/x") }
-        else { format!("github.com/org-{k}/repo.name_{k}") }).collect()));
-    let now = NOW;
-    let stamp: &'static str = Box::leak(iso(now).into_boxed_str());
-    let all = Needs { opened: true, updated: true, labels: true };
-    let list: &'static Vec<Needs> = Box::leak(Box::new((0..n).map(|k| Needs { opened: k % 3 == 0, updated: k % 5 == 0, labels: k % 7 == 6 }).collect()));
-    let sol_list: &'static SolNeedsList = Box::leak(Box::new(sol_needs_list(list)));
-    macro_rules! lane {
-        ($m:ident, $match:path, $merge:path) => { vec![
-            Cell { name: "match_pr", run: Box::new(move || { let o = $match(black_box(m_pr)); (o.add.len() + o.pending.len() + o.seen.len() + o.skipped.len()) as u64 }) },
-            Cell { name: "match_checks", run: Box::new(move || { let o = $match(black_box(m_ck)); (o.add.len() + o.pending.len() + o.seen.len() + o.need_permission.len()) as u64 }) },
-            Cell { name: "match_labels", run: Box::new(move || { let o = $match(black_box(m_lb)); (o.add.len() + o.pending.len() + o.skipped.len()) as u64 }) },
-            Cell { name: "match_small", run: Box::new(move || (0..200).map(|_| { let o = $match(black_box(s_in)); (o.add.len() + o.seen.len()) as u64 }).sum()) },
-            Cell { name: "merge_seen", run: Box::new(move || { let r = $merge(black_box(cur), keys, now, stamp); (r.seen.len() as i64 + r.overflow) as u64 }) },
-        ] };
-    }
-    let mut v: Vec<Cell> = if lane_sol { lane!(sol, sol_match, sol_merge) } else { lane!(hand, hand::match_events, hand_merge) };
-    if lane_sol {
-        v.push(Cell { name: "poll_query", run: Box::new(move || (0..n).map(|k| sol_poll_query(black_box(Needs { opened: k % 2 == 0, updated: k % 3 == 0, labels: k % 5 != 0 })).len() as u64).sum()) });
-        v.push(Cell { name: "repo_parts", run: Box::new(move || (0..n).map(|k| sol_repo_parts(black_box(&repos[k])).map(|p| p.name.len() as u64 + 1).unwrap_or(0)).sum()) });
-        v.push(Cell { name: "needs_merge", run: Box::new(move || (0..n).map(|k| { let a = sol_needs_k(k, k % 2 == 0).clone(); a.opened as u64 + a.updated as u64 + a.labels as u64 }).sum::<u64>() + sol_merge_list(black_box(sol_list)).opened as u64) });
-        v.push(Cell { name: "draft_key", run: Box::new(move || (0..n).map(|k| sol_draft_key(black_box(&repos[k]), k as i64).len() as u64).sum()) });
-    } else {
-        v.push(Cell { name: "poll_query", run: Box::new(move || (0..n).map(|k| hand::poll_query(black_box(Needs { opened: k % 2 == 0, updated: k % 3 == 0, labels: k % 5 != 0 })).len() as u64).sum()) });
-        v.push(Cell { name: "repo_parts", run: Box::new(move || (0..n).map(|k| hand::repo_parts(black_box(&repos[k])).map(|p| p.name.len() as u64 + 1).unwrap_or(0)).sum()) });
-        v.push(Cell { name: "needs_merge", run: Box::new(move || (0..n).map(|k| { let a = hand::needs_of(kind_of((k % 3) as i64), k % 2 == 0); a.opened as u64 + a.updated as u64 + a.labels as u64 }).sum::<u64>() + hand::merge_needs(black_box(list)).opened as u64) });
-        v.push(Cell { name: "draft_key", run: Box::new(move || (0..n).map(|k| hand::draft_key(black_box(&repos[k]), k as i64).len() as u64).sum()) });
-    }
-    let _ = all;
-    v
+fn measure(run: impl FnOnce() -> u64) -> Sample {
+    let base = CUR.load(Ordering::Relaxed);
+    PEAK.store(base, Ordering::Relaxed);
+    let a0 = ALLOCS.load(Ordering::Relaxed);
+    let t = Instant::now();
+    let check = black_box(run());
+    Sample { ns: t.elapsed().as_nanos(), allocs: ALLOCS.load(Ordering::Relaxed) - a0,
+             peak: PEAK.load(Ordering::Relaxed) - base, check }
 }
 
-fn hand_merge(c: &[SeenEntry], k: &[String], now: i64, stamp: &str) -> MergedSeen { hand::merge_seen(c, k, now, stamp) }
+fn cell(name: &'static str, run: impl Fn() -> u64 + 'static) -> Cell {
+    Cell { name, run: Box::new(move || measure(&run)) }
+}
+
+// Cases keep the full round trip. Perf starts from native inputs and observes the
+// native result in both lanes. The generated entry and its drops stay timed.
+fn match_cell(name: &'static str, input: MatchInput, lane_sol: bool) -> Cell {
+    macro_rules! check {
+        ($o:expr) => {{
+            let o = $o;
+            let size = match name {
+                "match_pr" => o.add.len() + o.pending.len() + o.seen.len() + o.skipped.len(),
+                "match_checks" => o.add.len() + o.pending.len() + o.seen.len() + o.need_permission.len(),
+                "match_labels" => o.add.len() + o.pending.len() + o.skipped.len(),
+                "match_small" => o.add.len() + o.seen.len(),
+                _ => unreachable!(),
+            };
+            size as u64
+        }};
+    }
+    let count = if name == "match_small" { 200 } else { 1 };
+    if !lane_sol {
+        return cell(name, move || (0..count).map(|_| check!(hand::match_events(black_box(&input)))).sum());
+    }
+    let rp = mk_repeat(&input);
+    let po = mk_poll(&input);
+    let pm = pm_l(&input.perms);
+    let state = mk_state(&input);
+    let MatchInput { repo, now, now_iso, since, .. } = input;
+    let run = move |st| {
+        let (r, repo, st, poll, now, iso, since, perms) =
+            black_box((&rp, &repo, st, &po, now, &now_iso, since, &pm));
+        check!(sol::match_events(r, repo, st, poll, now, iso, since, perms))
+    };
+    Cell { name, run: Box::new(move || {
+        // State is consumed. Provide a fresh input before starting each sample.
+        if count == 1 {
+            let st = state.clone();
+            measure(|| run(st))
+        } else {
+            let mut states = (0..count).map(|_| state.clone()).collect::<Vec<_>>();
+            measure(|| states.drain(..).map(&run).sum())
+        }
+    }) }
+}
+
+fn cells(lane_sol: bool, n: usize) -> Vec<Cell> {
+    let mut v = vec![
+        match_cell("match_pr", perf_input(n, EventKind::PrOpened), lane_sol),
+        match_cell("match_checks", perf_input(n, EventKind::ChecksFailed), lane_sol),
+        match_cell("match_labels", perf_input(n, EventKind::IssueLabeled), lane_sol),
+        match_cell("match_small", perf_input(40, EventKind::PrOpened), lane_sol),
+    ];
+    let cur: Vec<_> = (0..n).map(|k| SeenEntry { key: format!("pr:github.com/acme/widgets#{k}"),
+        at: iso(NOW - (k as i64) * 3_000_000), at_ms: Some(NOW - (k as i64) * 3_000_000) }).collect();
+    let keys: Vec<_> = (0..n).map(|k| format!("pr:github.com/acme/widgets#{}", k + n / 2)).collect();
+    let stamp = iso(NOW);
+    if lane_sol {
+        let current = sn_l(&cur);
+        v.push(cell("merge_seen", move || {
+            let r = sol::merge_seen(black_box(&current), &keys, NOW, &stamp);
+            (r.seen.len() as i64 + r.overflow) as u64
+        }));
+    } else {
+        v.push(cell("merge_seen", move || {
+            let r = hand::merge_seen(black_box(&cur), &keys, NOW, &stamp);
+            (r.seen.len() as i64 + r.overflow) as u64
+        }));
+    }
+    let repos: &'static Vec<String> = Box::leak(Box::new((0..n).map(|k| if k % 7 == 0 { format!("github.com/org-{k}/repo.name_{k}/x") }
+        else { format!("github.com/org-{k}/repo.name_{k}") }).collect()));
+    let list: &'static Vec<Needs> = Box::leak(Box::new((0..n).map(|k| Needs { opened: k % 3 == 0, updated: k % 5 == 0, labels: k % 7 == 6 }).collect()));
+    let sol_list: &'static SolNeedsList = Box::leak(Box::new(sol_needs_list(list)));
+    if lane_sol {
+        v.push(cell("poll_query", move || (0..n).map(|k| sol_poll_query(black_box(Needs { opened: k % 2 == 0, updated: k % 3 == 0, labels: k % 5 != 0 })).len() as u64).sum()));
+        v.push(cell("repo_parts", move || (0..n).map(|k| sol_repo_parts(black_box(&repos[k])).map(|p| p.name.len() as u64 + 1).unwrap_or(0)).sum()));
+        v.push(cell("needs_merge", move || (0..n).map(|k| { let a = sol_needs_k(k, k % 2 == 0).clone(); a.opened as u64 + a.updated as u64 + a.labels as u64 }).sum::<u64>() + sol_merge_list(black_box(sol_list)).opened as u64));
+        v.push(cell("draft_key", move || (0..n).map(|k| sol_draft_key(black_box(&repos[k]), k as i64).len() as u64).sum()));
+    } else {
+        v.push(cell("poll_query", move || (0..n).map(|k| hand::poll_query(black_box(Needs { opened: k % 2 == 0, updated: k % 3 == 0, labels: k % 5 != 0 })).len() as u64).sum()));
+        v.push(cell("repo_parts", move || (0..n).map(|k| hand::repo_parts(black_box(&repos[k])).map(|p| p.name.len() as u64 + 1).unwrap_or(0)).sum()));
+        v.push(cell("needs_merge", move || (0..n).map(|k| { let a = hand::needs_of(kind_of((k % 3) as i64), k % 2 == 0); a.opened as u64 + a.updated as u64 + a.labels as u64 }).sum::<u64>() + hand::merge_needs(black_box(list)).opened as u64));
+        v.push(cell("draft_key", move || (0..n).map(|k| hand::draft_key(black_box(&repos[k]), k as i64).len() as u64).sum()));
+    }
+    v
+}
 
 fn perf(rounds: usize, n: usize, lane: &str) {
     let sol_lane = lane == "pruv";
@@ -303,18 +359,26 @@ fn perf(rounds: usize, n: usize, lane: &str) {
     for c in all.iter() {
         black_box((c.run)());
         let mut times = Vec::new();
-        let a0 = ALLOCS.load(Ordering::Relaxed);
-        let mut peak = 0u64;
+        let mut allocs = 0;
+        let mut peak = 0;
         let mut sum = 0;
         for _ in 0..rounds {
-            let base = CUR.load(Ordering::Relaxed);
-            PEAK.store(base, Ordering::Relaxed);
-            let t = Instant::now();
-            sum = black_box((c.run)());
-            times.push(t.elapsed().as_nanos());
-            peak = peak.max(PEAK.load(Ordering::Relaxed) - base);
+            let sample = (c.run)();
+            times.push(sample.ns);
+            peak = peak.max(sample.peak);
+            allocs += sample.allocs;
+            sum = sample.check;
         }
-        let allocs = (ALLOCS.load(Ordering::Relaxed) - a0) / rounds as u64;
+        let allocs = allocs / rounds as u64;
+        // The M poll alone used to clone 24 strings per row. The merge adapter
+        // copied 3 input strings per row plus both fields of each returned entry.
+        if sol_lane && n == 2000 {
+            match c.name {
+                "match_checks" => assert!(allocs < 24 * n as u64, "poll copies in timed sample: {allocs}"),
+                "merge_seen" => assert!(allocs < 7 * n as u64, "seen copies in timed sample: {allocs}"),
+                _ => {}
+            }
+        }
         println!("{{\"lane\":\"{lane}\",\"cell\":\"{}\",\"n\":{n},\"median_ns\":{},\"allocs_per_round\":{allocs},\"peak_heap_bytes\":{peak},\"check\":{sum}}}",
             c.name, median(times));
     }
