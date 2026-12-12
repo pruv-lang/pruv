@@ -8621,10 +8621,13 @@ repeated reads, borrowed results and element-dependent preconditions.
 For a verified entry with just one borrowed `Vec<String>` parameter and no Pruv
 callers, the emitter can borrow a Node-API Array instead. It requires lazy element
 checks (R-6f-9), no trusted functions, no raw entries and no `--foreign-checks all`.
-After straight-line setup the first control flow must be `for i in 0..len(v)`
-with a straight-line body. Its first let must bind an integer from a function call
-or `len` with a direct `vec_get::<String>(v, i)` argument. All other uses, including
-contracts, must be lengths of the vector. Other shapes keep the eager conversion.
+Only the `alloc` effect is allowed, so a conversion failure cannot follow an
+observable effect such as printing. The setup and body of `for i in 0..len(v)`
+may contain only let, assignment and expression statements. Their expressions
+can contain branches. The first loop statement must bind an integer or `char`
+from a user call or `len` with a direct `vec_get::<String>(v, i)` argument.
+All other uses, including contracts, must be lengths of the vector. Other shapes
+keep the eager conversion.
 
 The proof still sees an immutable vector with the captured array length and the
 sequence of strings observed in ascending index order. Length requirements run

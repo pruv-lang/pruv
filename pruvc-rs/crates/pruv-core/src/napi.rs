@@ -231,6 +231,11 @@ pub(crate) fn streams(
     let mut candidates = HashMap::new();
     for f in &program.functions {
         let [p] = f.params.as_slice() else { continue };
+        // Conversion can still fail on a later element. Do not expose effects
+        // (for example, printing) before all argument checks have succeeded.
+        if f.effects.iter().any(|effect| effect != "alloc") {
+            continue;
+        }
         let key = (f.name.clone(), p.name.clone());
         if p.ty != "vec<string>" || !lazy.contains(&key) || f.borrow_from.is_some() {
             continue;
@@ -254,7 +259,7 @@ pub(crate) fn streams(
         if uses != lengths + 1 {
             continue;
         }
-        // Straight-line setup, then a complete ascending range. The read's
+        // Simple statements, then a complete ascending range. The read's
         // temporary lives through its consuming call, never beyond the let.
         let Some(Stmt::If(i)) = f.body.iter().find(|s| !matches!(s, Stmt::Let(_) | Stmt::Assign(_) | Stmt::ExprStmt(_))) else { continue };
         let Some(w) = crate::check::for_loop_of(i) else { continue };

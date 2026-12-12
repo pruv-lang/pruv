@@ -32,6 +32,33 @@ def check(work):
     assert "texts.read(i as u32).as_str()" in text
     assert "fn export_at_text(a0: Vec<String>" in text
     assert "fn export_names(a0: Vec<String>" in text
+    # Each variant changes one eligibility condition of the same full scan.
+    scan = """pub fn scan(texts: Vec<String>) -> i64 ! alloc {
+  for i in 0..len(texts) {
+    let n: i64 = len(vec_get::<String>(texts, i));
+  }
+  return len(texts);
+}
+"""
+    probe = work / "scan.pruv"
+    generated = work / "scan.rs"
+    probe.write_text(scan, encoding="utf-8")
+    result = compile_entry(probe, dest=generated)
+    assert result.returncode == 0, result
+    assert "fn export_scan(a0: Array<'_>)" in generated.read_text(encoding="utf-8")
+    for body, flags in [
+        (scan, ("--no-verify",)),
+        (scan, ("--foreign-checks", "all")),
+        (scan.replace("! alloc {", "! alloc, io { print(7);"), ()),
+        (scan.replace("0..len(texts)", "(0..len(texts)).rev()"), ()),
+        (scan.replace("let n:", "let again: i64 = len(vec_get::<String>(texts, i)); let n:"), ()),
+        (scan.replace("! alloc {", "! alloc requires len(texts) > 0 && len(texts[0]) == 2 {"), ()),
+        (scan + "pub fn relay(v: Vec<String>) -> i64 ! alloc { return scan(v); }", ()),
+    ]:
+        probe.write_text(body, encoding="utf-8")
+        result = compile_entry(probe, *flags, dest=generated)
+        assert result.returncode == 0, (body, result)
+        assert "fn export_scan(a0: Vec<String>)" in generated.read_text(encoding="utf-8"), (body, flags)
     for flag in ("--trust-callers", "--proven-entries", "--backend=llvm"):
         result = compile_entry(src, flag)
         assert result.returncode == 2, result
