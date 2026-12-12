@@ -1845,8 +1845,13 @@ fn tree_count(t: Tree) -> i64
   an `Option<String>` read parameter is matched as a borrowed view (R-6e-31h, `take o: Option<String>` is consumed; a
   `match` of a read `Result<String, E>` / `Result<Option<String>, E>` parameter stays `type/foreign_move`), and a use after
   a move is `type/foreign_move`. A tuple component of a private function parameter (`(i64, Option<String>)`) is accepted
-  as a value (R-6e-31a). Any other position stays rejected: `Option<Option<String>>`, a generic declaration
-  argument, an enum payload (also a named payload field) and a collection element (`Vec<Option<String>>`) are `type/foreign_owned_type`,
+  as a value (R-6e-31a). A non-generic enum may own an `Option<String>` payload (R-6f-3).
+  A Rust host entry read parameter `Vec<Option<String>>` borrows the vector as `&Vec<Option<String>>`. Its length includes
+  every slot, including `None`. Ownership stays with the caller. Only the vector length is available.
+  Element access in contracts is rejected. LLVM has no descriptor for this input and rejects it with
+  `codegen/unsupported_type`. See [runtime](tests/runtime/lang51_read.pruv).
+  An owned vector of these elements, `Option<Option<String>>` and generic declaration arguments of this
+  owned option type stay `type/foreign_owned_type`.
   `Option<str>` is `type/type_argument`. Rust prints `Option<String>` / `Result<Option<String>, E>` and passes a
   read parameter as `&Option<String>`. The proof story is the LG11 one: the verifier models the value as an
   Option / Result of a `String` value, and the ownership pass (not the verifier) rules out a use after a move. LLVM
@@ -2055,7 +2060,7 @@ fn tree_count(t: Tree) -> i64
   collection structs, or an `Option` of another such struct or of a non-recursive plain owned enum). An internal
   enum may have both a `String` variant and a value variant carrying `Result<i64>`. Copying the enclosing record
   clones the active owned payload, and dropping the record releases it. Host entry layout eligibility is checked
-  separately. A direct `Option<String>` variant payload retains the R-6e-29 rejection.
+  separately. A direct `Option<String>` variant payload follows R-6e-29.
   [Nested optional enum and copy after source drop](tests/spec/lang37_optional_turn.pruv).
   A field that is a view (`str`, `[T]` borrowed) or generic keeps
   `P` out. `Option<P>` is then an owned payload type in a parameter, a return, a local and a struct field, `Some(p)` moves
@@ -2389,11 +2394,12 @@ fn tree_count(t: Tree) -> i64
   [checked removal](tests/runtime/gapfix5b_remove_stop.pruv), [checked insertion](tests/runtime/gapfix5b_insert_stop.pruv),
   [live views](tests/must_reject/gapfix5b_remove_borrow.pruv), and length changes across
   [calls](tests/must_reject/gapfix5b_wrapper_length.pruv) and [loops](tests/must_reject/gapfix5b_loop_length.pruv).
-- R-6e-33a **`u64` and `usize` enum payloads (SD-LANG-39F, M12-09, 2026-12-04; `usize` GAPFIX-11, 2026-12-08).** A payload
+- R-6e-33a **`u32`, `u64` and `usize` enum payloads (SD-LANG-39F, M12-09, 2026-12-04; `usize` GAPFIX-11, 2026-12-08).** A payload
   field of a user enum may have the type `u64` (`enum Num { Float(bits: u64), Int(n: i64) }`), like hand Rust `Float(u64)`, or
   `usize` (`enum DRef { Source(at: usize), Keep }`, hand Rust `Source(usize)`; one 64-bit word, 64-bit targets only as R-6p-23).
-  Only a direct `u64` / `usize` joins `i64`: `u8`, `u16`, `u32`, `i8`, `i16`, `i32` and `isize` payload fields stay
-  `type/small_int_unsupported` ("non-i64 integer enum payloads other than u64 and usize require P11"). Everything below
+  A direct `u32` payload has range 0 through 4294967295. The Rust field is `u32`. The LLVM word ABI
+  uses the low 32 bits on input and zero-extends on output. See [runtime](tests/runtime/lang51_word.pruv).
+  Direct `u8`, `u16`, `i8`, `i16`, `i32` and `isize` payload fields stay `type/small_int_unsupported`. Everything below
   holds for `usize` as for `u64`. The payload follows R-6p-5: an `i64` value is not a `u64` payload
   (`type/type_mismatch`), `i64(b)` of a bound payload must be proven `<= i64::MAX` (`verify/cast_range`), and
   `variant_field(e, Num::Float, bits)` needs its variant guard (`verify/variant_domain`) as for an `i64` payload. The
@@ -2403,16 +2409,16 @@ fn tree_count(t: Tree) -> i64
   (both backends at runtime). A `pub enum` with `u64` / `usize` payloads in a host entry signature works on both backends:
   on LLVM a value-only enum keeps the P11 word ABI (one i64 word per payload; the binding converts with `as`, every bit
   pattern is a valid value, so the raw entry adds no payload check). Other narrow payloads still need P11. Such a value enum E
-  (payloads only `i64` / `bool` / `u64` / `usize` / fieldless enums) is also admitted inside `Option<E>` as a host read
+  (payloads only `i64` / `bool` / `u32` / `u64` / `usize` / fieldless enums) is also admitted inside `Option<E>` as a host read
   parameter and result (LMAPPLAN132-G1, 2026-12-10; hand Rust `fn working_since(last: Option<TurnStatus>, n: usize) ->
   Option<Since>`, no alloc, clone or drop): on LLVM the Option tag word precedes the enum tag word and one word per payload
   slot (read = pointer to the words, result = out pointer), full 64-bit values kept; the proof is unchanged. An `Option<E>`
   whose E has any other payload keeps the whole-type scan, and `take` / `inout` of a value Option stays refused. Tests:
   [runtime](tests/runtime/lmapplan132_rt_option_enum_usize.pruv), [repro shape, --no-verify](tests/runtime/lmapplan132_rt_since_repro.pruv),
-  rejected: [u32 payload in Option](tests/must_reject/lmapplan132_option_enum_u32_payload.pruv),
+  rejected: [i32 payload in Option](tests/must_reject/lmapplan132_option_enum_i32_payload.pruv),
   [unguarded narrowing](tests/must_reject/lmapplan132_option_enum_usize_cast.pruv). Tests (usize):
   [accept](tests/spec/r6e_33a_usize_payload.pruv), [runtime](tests/runtime/r6e_33a_usize_payload.pruv), rejected:
-  [ensures above i64::MAX](tests/must_reject/r6e_33a_usize_top_bit.pruv), [u32 payload](tests/must_reject/r6e_33a_u32_payload.pruv), [u8 in a tuple payload, llvm](tests/spec/r6e_33a_tuple_u8_reject.pruv). Tests: [accept](tests/spec/r6e_33_u64_payload.pruv),
+  [ensures above i64::MAX](tests/must_reject/r6e_33a_usize_top_bit.pruv), [i32 payload](tests/must_reject/r6e_33a_i32_payload.pruv), [u8 in a tuple payload, llvm](tests/spec/r6e_33a_tuple_u8_reject.pruv). Tests: [accept](tests/spec/r6e_33_u64_payload.pruv),
   [i64 value](tests/spec/r6e_33_u64_payload_i64.pruv), [runtime](tests/runtime/m12_09_u64_enum.pruv), rejected:
   [i64 value](tests/must_reject/m12_09_mixed.pruv), [unguarded variant_field](tests/must_reject/m12_09_unguarded.pruv),
   [cast above i64::MAX](tests/must_reject/m12_09_cast.pruv), [u8 payload](tests/must_reject/m12_09_u8_payload.pruv).
@@ -2796,8 +2802,11 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   A `HashMap` field (`type/foreign_owned_type`, [reject](tests/spec/r6f_3_reject_map_field.pruv)) and other nested collections outside R-6p-21 remain rejected. LLVM supports scalar and string vector fields through the R-6f-16 word ABI.
   LLVM also accepts vectors of plain scalar-field records. R-6p-21 adds native record results and nested record vector fields. Legacy mode is unchanged.
   The entry may also return a non-generic enum `E` whose payload fields are plain values, `Vec<i64>`,
-  `Vec<bool>` or such a struct `R` without a `Vec<String>` field, with at least one of the owned kinds
-  (`Vec<String>` payloads stay `type/foreign_owned_type` at the enum declaration). The Rust entry returns `E` by value
+  `Vec<bool>` or such a struct `R` without a `Vec<String>` field, with at least one owned field.
+  A non-generic enum can also own an `Option<String>` or `Vec<String>` directly. Construction moves the
+  value into the active variant. A read borrows it. Returning the enum transfers ownership of the active
+  payload to the caller, including each string of the vector. `None`, `Some("")` and an absent variant remain
+  distinct. See [runtime](tests/runtime/lang51_enum.pruv). The Rust entry returns `E` by value
   (`pub fn e(..) -> E`, a `pub enum`), so a variant's collections move to the host without a copy. Other
   payloads stay `type/entry_signature` and the LLVM backend rejects enums outside R-6p-16 with `codegen/unsupported_type`.
 - R-6f-4 **Owned String entry parameters.** A Rust host entry, with or without a state
@@ -3119,14 +3128,14 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   `Vec<record>` element (`len(items[j].name) <= N`, also under `forall`), lowered as a bounds-checked `get`.
   (e) `Option<E>` where a payload field of `E` is itself an enum with an owned payload (`Ai(s: String, root: Root)`
   with `Root { Remote(id: String, ..) }`, non-recursive) is admitted like the one-level case (R-6e-31g positions) on
-  both back ends. An enum payload `Vec<String>` (LMAPPLAN199-G1) stays `type/foreign_owned_type`.
+  both back ends. See R-6f-3 for direct `Vec<String>` payloads.
   Tests: [host views](tests/runtime/gapfix34_rt_hostview.pruv) (both back ends, 0 allocations over 100 read-only
   calls), [inout scalar options](tests/runtime/gapfix34_rt_inout_opt.pruv),
   [requires over a Vec element field](tests/runtime/gapfix34_rt_vec_requires.pruv),
   [its violation](tests/runtime/gapfix34_rt_vec_requires_bad.pruv),
   [nested owned enum in an Option](tests/runtime/gapfix34_rt_option_nested_enum.pruv); rejected:
   [inout Option<String> on LLVM](tests/must_reject/gapfix34_inout_option_string.pruv),
-  [enum payload Vec<String>](tests/must_reject/gapfix34_enum_vec_string_payload.pruv),
+  [moving a borrowed vector into an enum](tests/must_reject/lang51_borrow.pruv),
   [enum field with a Vec<E> payload in an entry record](tests/must_reject/gapfix34_audit_enum_payload_vec_enum.pruv).
   Audit tests: [zero-size enum host view](tests/runtime/gapfix34_rt_audit_zst.pruv),
   [Option root nested vector, 0 allocations](tests/runtime/gapfix34_rt_audit_opt_nested.pruv),
@@ -5565,7 +5574,7 @@ read by the checker, the verifier and both backends.
   `pruv: arithmetic error: cast out of range` (exit 101). Tests: [accept](tests/spec/r6p_2_accept.pruv),
   [reject](tests/spec/r6p_2_reject.pruv), [contract](tests/spec/r6p_2_reject_contract.pruv).
 - R-6p-3 **Not yet supported.** These are rejected with `small_int_unsupported` and a message naming the later
-  bundle (R-6p-23 admits `u64 usize u32 i32` directly in `Option` and `Vec`): `u8`/`u16` as a type argument (`Vec<u16>`, `Result<u8, i64>`, generics; P11; `Option<u16>` is R-6p-5d, `Option<u8>` R-6p-5g) or an enum payload other than `u64` / `usize` (P11; those are R-6e-33a), stage
+  bundle (R-6p-23 admits `u64 usize u32 i32` directly in `Option` and `Vec`): `u8`/`u16` as a type argument (`Vec<u16>`, `Result<u8, i64>`, generics; P11; `Option<u16>` is R-6p-5d, `Option<u8>` R-6p-5g) or an enum payload other than `u32` / `u64` / `usize` (P11; those are R-6e-33a), stage
   `parse` or `type`; in the signature of a trusted rust (foreign) function, a narrow integer or `[u16]` inside
   `Option`/`Result` (an `Option<u16>` parameter or result is `type/foreign_signature`, `Result<u16, i64>` is
   `type/small_int_unsupported`, `Option<u8>` or `Result<u8, i64>` stay
@@ -6265,7 +6274,7 @@ read by the checker, the verifier and both backends.
   enums alone retains the word ABI. Only an explicit host entry exports a `Vec<E>` parameter or result; in a
   program without entry marks such a function stays internal, as before. Tests cover [fieldless elements](tests/spec/g12_4_vec_enum_field.pruv),
   [value payloads](tests/spec/g12_4_vec_value_enum.pruv), [mixed enums](tests/spec/g12_4_mixed_payload_enums.pruv)
-  and [unsupported u32 payload](tests/must_reject/g12_4_vec_enum_u32_payload.pruv).
+  and [unsupported i32 payload](tests/must_reject/g12_4_vec_enum_i32_payload.pruv).
   A read entry can borrow an `Option<S>` containing an owning record eligible as an option payload.
   Rust exposes `&Option<S>`. The LLVM entry takes a pointer to an i64 tag followed by the native record.
   A raw tag outside 0..=1 fails with `pruv: invalid representation: n (option tag)`. Only Some activates

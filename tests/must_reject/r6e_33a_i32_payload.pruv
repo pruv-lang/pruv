@@ -1,2 +1,2 @@
-enum DRef { Source(at: u32), Keep }
+enum DRef { Source(at: i32), Keep }
 pub fn main() -> () ! io { print(0); }

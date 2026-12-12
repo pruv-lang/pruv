@@ -9998,7 +9998,8 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
                 return vec![format!("if ({0}.len() as u64) > (1u64 << 40) {{ panic!(\"pruv: invalid representation: {{}} (array length)\", {0}.len()); }}", p.name),
                     format!("for pruv_elem in {}.iter() {{ if (pruv_elem.len() as u64) > (1u64 << 40) {{ panic!(\"pruv: invalid representation: {{}} (array length)\", pruv_elem.len()); }} }}", p.name)];
             }
-            if g.lazy_elems.contains(&(f.name.clone(), p.name.clone())) {
+            if p.ty == "vec<option<string>>" || g.lazy_elems.contains(&(f.name.clone(), p.name.clone())) {
+                // R-6e-29: optional text slots are inaccessible.
                 // PERFRM4-E1: the elements are checked where they are read; only the vector length here
                 return vec![format!("if ({}.len() as u64) > (1u64 << 40) {{ panic!(\"pruv: invalid representation: {{}} (array length)\", {}.len()); }}", p.name, p.name)];
             }

@@ -1,0 +1,1 @@
+{"stage":"codegen","code":"unsupported_type","line":1,"flags":["--backend","llvm","--emit","ll","--rust-bindings","/tmp/L51_llvm_bindings.rs"]}

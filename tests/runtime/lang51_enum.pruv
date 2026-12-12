@@ -1,0 +1,23 @@
+pub enum Trigger { Idle, Script(arg: Option<String>) }
+pub enum Sites { Missing, Found(names: Vec<String>) }
+pub struct Record { names: Vec<String> }
+
+pub fn trigger(n: i64, s: str) -> Trigger ! alloc {
+  if n == 0 { return Trigger::Idle; }
+  if n == 1 { return Trigger::Script(None); }
+  return Trigger::Script(Some(string_from(s)));
+}
+pub fn sites(n: i64, s: str) -> Sites ! alloc {
+  if n == 0 { return Sites::Missing; }
+  let mut v: Vec<String> = vec_new::<String>();
+  if n > 1 { v = vec_push::<String>(move v, string_from(s)); }
+  return Sites::Found(move v);
+}
+pub fn count(f: Sites) -> i64 {
+  match f { Sites::Found(names) => { return len(names); } Sites::Missing => { return 0; } }
+}
+pub fn record(s: str) -> Record ! alloc {
+  let v: Vec<String> = vec_new::<String>();
+  return Record { names: vec_push::<String>(move v, string_from(s)) };
+}
+pub fn record_count(r: Record) -> i64 { return len(r.names); }

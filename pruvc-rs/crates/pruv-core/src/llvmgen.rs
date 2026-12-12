@@ -151,7 +151,7 @@ pub(crate) fn value_enum<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a EnumDecl
     let TypeDecl::Enum(e) = tt.decl(ty)? else { return None };
     (!e.borrowing && !ty.starts_with(G3_TYPE_PREFIX) && e.tparams.is_empty()
         && e.variants.iter().flat_map(|v| &v.fields).all(|f| !f.borrowed
-            && (matches!(f.ty.as_str(), "i64" | "bool" | "u64" | "usize") || fieldless_enum(tt, &f.ty)))).then_some(e)
+            && (matches!(f.ty.as_str(), "i64" | "bool" | "u64" | "usize" | "u32") || fieldless_enum(tt, &f.ty)))).then_some(e)
 }
 
 /// GAPFIX-16 (LMAPPLAN111-G1): a fieldless enum is a one-word value payload (`Has(role: Role)`), its tag word as
@@ -535,7 +535,7 @@ pub(crate) fn host_enum<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a EnumDecl>
 
 pub(crate) fn enum_with_expanded_records(tt: &TypeTable, ty: &str) -> bool {
     host_enum(tt, ty).is_some_and(|e| e.variants.iter().flat_map(|v| &v.fields).any(|f|
-        wide_option(&f.ty) || host_record_any(tt, &f.ty).or_else(|| host_vec_struct_any(tt, &f.ty)).is_some_and(expanded_host_record)
+        matches!(f.ty.as_str(), "option<string>" | "vec<string>") || wide_option(&f.ty) || host_record_any(tt, &f.ty).or_else(|| host_vec_struct_any(tt, &f.ty)).is_some_and(expanded_host_record)
         // GAPFIX-30 audit: a nested native payload enum field (`Value(e: E)`, `E::Text(s: String)`) takes the
         // recursive raw-entry walk too, so the inner tag, descriptors and UTF-8 are checked before the body
         || value_enum(tt, &f.ty).is_none() && host_enum(tt, &f.ty).is_some_and(|n| n.variants.iter().any(|v| !v.fields.is_empty()))))
@@ -555,8 +555,8 @@ fn enum_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>) -> 
     let valid = e.variants.iter().flat_map(|v| &v.fields).all(|f| {
         payload = true;
         if f.borrowed { return false; }
-        if wide_option(&f.ty) || matches!(f.ty.as_str(), "string" | "array_u8")
-            || f.ty != "vec<string>" && record_vector_field(tt, &f.ty, path, FieldForms::Declaration) {
+        if wide_option(&f.ty) || matches!(f.ty.as_str(), "string" | "array_u8" | "option<string>")
+            || record_vector_field(tt, &f.ty, path, FieldForms::Declaration) {
             owned = true;
         } else if let Some(s) = record_on_path(tt, &f.ty, path, FieldForms::Declaration) {
             owned |= s.fields.iter().any(|f| f.ty != "bool" && crate::intwidth::of(&f.ty).is_none());
