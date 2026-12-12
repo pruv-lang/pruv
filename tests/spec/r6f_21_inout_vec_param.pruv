@@ -1,6 +1,30 @@
-// spec: R-6f-21 reject
-// R-6f-21 admits Vec fields in entry results only; a growable `inout Vec<T>` entry parameter stays rejected.
-pub fn f(inout v: Vec<i64>) -> i64
+// spec: R-6f-21 R-6p-12 R-6p-21 R-6p-23 accept
+pub fn grow(inout v: Vec<i64>, x: i64) -> i64 ! alloc
+  requires len(v) < 1000
+  ensures len(v) == len(old(v)) + 1
 {
+  v = vec_push::<i64>(move v, x);
   return len(v);
+}
+
+pub enum Probe { Failed, Missing }
+pub fn status(n: u64, fail: bool) -> Result<u64, Probe> {
+  if fail { return Err::<u64, Probe>(Probe::Missing); }
+  return Ok::<u64, Probe>(n);
+}
+
+pub fn lookup(n: usize) -> usize ! alloc {
+  let m: HashMap<String, usize> = map_new::<String, usize>();
+  let t: HashMap<String, usize> = map_insert::<String, usize>(move m, string_from("k"), n);
+  match map_get::<String, usize>(t, "k") {
+    Some(value) => { return value; }
+    None => { return 0; }
+  }
+}
+
+pub struct Card { verify: Option<Vec<i64>>, flags: Option<Vec<bool>> }
+pub fn card(n: i64, present: bool) -> Card ! alloc {
+  if !present { return Card { verify: None, flags: None }; }
+  let w: Vec<i64> = vec_push::<i64>(vec_new::<i64>(), n);
+  return Card { verify: Some::<Vec<i64>>(move w), flags: Some(vec_new::<bool>()) };
 }

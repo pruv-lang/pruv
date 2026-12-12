@@ -2,7 +2,9 @@
 // LG-27: a bare owned Vec<String> result moves to the Rust host by value.
 pub fn words(s: str) -> Vec<String> ! alloc
   requires len(s) <= 1000
-  ensures len(result) == 2
+  ensures len(result) == 2 && len(result[0]) == len(s)
+  ensures len(result) == 2 && string_eq(result[1], "end")
+  ensures forall i in 0..len(result): len(result[i]) <= 1000
 {
   let mut w: Vec<String> = vec_new::<String>();
   let mut o: String = string_new();

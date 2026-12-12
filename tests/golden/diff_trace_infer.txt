@@ -140,7 +140,7 @@ g4_reject|tests/must_reject/g4_r06_public_type_leak/root.pruv	1 case: obl=0 1	--
 g4_reject|tests/must_reject/g4_r07_unknown_module/root.pruv	1 case: obl=0 1	--infer=c0fc7fe666ff
 g4_reject|tests/must_reject/g4_r08_inline_module/root.pruv	1 case: obl=0 1	--infer=da82f157f599
 g4_reject|tests/must_reject/g4_r09_pub_trusted/root.pruv	1 case: obl=0 1	--infer=e44340a0fd69
-g4_reject|tests/must_reject/g4_r10_entry_signature/root.pruv	1 case: obl=0 1	--infer=062b7dc10180
+g4_reject|tests/must_reject/g4_r10_entry_signature/root.pruv	1 case: obl=0 1	--infer=8b264a935212
 g4_reject|tests/must_reject/g4_r11_reserved_name_kept/root.pruv	1 case: obl=0 1	--infer=da68f3effc0b
 g4_reject|tests/must_reject/g4_r12_entry_main/root.pruv	1 case: obl=0 1	--infer=4421d05fb804
 g4_reject|tests/must_reject/g4_r13_same_spelled_mismatch/root.pruv	1 case: obl=0 1	--infer=d921ab331d09
@@ -1289,6 +1289,7 @@ must_reject|tests/must_reject/lang51_llvm.pruv	1 case: obl=1 1	--infer=7dcb00fdd
 must_reject|tests/must_reject/lang51_move.pruv	1 case: obl=0 1	--infer=64b4d8e3bfde
 must_reject|tests/must_reject/lang51_take.pruv	1 case: obl=0 1	--infer=44b4f780f6a5
 must_reject|tests/must_reject/lang51_wrong.pruv	1 case: obl=0 1	--infer=df6e6f912d4d
+must_reject|tests/must_reject/lang52_text_result.pruv	1 case: obl=3 1	--infer=345a310d1186
 must_reject|tests/must_reject/lg10_err_binder.pruv	1 case: obl=0 1	--infer=3450678d6a6d
 must_reject|tests/must_reject/lg10_err_buffer_record.pruv	1 case: obl=0 1	--infer=42755673a64b
 must_reject|tests/must_reject/lg10_err_ctor_payload.pruv	1 case: obl=0 1	--infer=3f49fa8f428b
@@ -2115,7 +2116,7 @@ must_reject|tests/must_reject/r6p_8_state_invariant.pruv	1 case: obl=0 1	--infer
 must_reject|tests/must_reject/r6p_8_state_position.pruv	1 case: obl=0 1	--infer=2d6ff89fe778
 must_reject|tests/must_reject/r6p_8_str_inout.pruv	1 case: obl=0 1	--infer=e71b21924ae8
 must_reject|tests/must_reject/r6p_8_str_take.pruv	1 case: obl=0 1	--infer=a558d5ba27de
-must_reject|tests/must_reject/r6p_8_vec_inout.pruv	1 case: obl=0 1	--infer=b725e6a49f62
+must_reject|tests/must_reject/r6p_8_vec_inout.pruv	1 case: obl=0 1	--infer=3e019655372e
 must_reject|tests/must_reject/r6p_8_vec_invariant.pruv	1 case: obl=0 1	--infer=a53f045f8575
 must_reject|tests/must_reject/r6p_8_vec_nested.pruv	1 case: obl=0 1	--infer=bbc2b4e2f145
 must_reject|tests/must_reject/r6p_8_vec_u16.pruv	1 case: obl=0 1	--infer=c01fc2f74880

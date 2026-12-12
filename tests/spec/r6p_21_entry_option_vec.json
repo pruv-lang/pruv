@@ -1,1 +1,1 @@
-{"backend": "llvm", "stage": "type", "code": "entry_signature", "line": 4}
+{"backend":"llvm","gen_contains":["@pruv_abi_read__typed("]}

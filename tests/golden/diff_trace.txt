@@ -140,7 +140,7 @@ g4_reject|tests/must_reject/g4_r06_public_type_leak/root.pruv	1 case: obl=0 1	de
 g4_reject|tests/must_reject/g4_r07_unknown_module/root.pruv	1 case: obl=0 1	default=4affadc672fa
 g4_reject|tests/must_reject/g4_r08_inline_module/root.pruv	1 case: obl=0 1	default=cc3459468a84
 g4_reject|tests/must_reject/g4_r09_pub_trusted/root.pruv	1 case: obl=0 1	default=750a7ebb9461
-g4_reject|tests/must_reject/g4_r10_entry_signature/root.pruv	1 case: obl=0 1	default=9ca1611b129d
+g4_reject|tests/must_reject/g4_r10_entry_signature/root.pruv	1 case: obl=0 1	default=ba64825152a6
 g4_reject|tests/must_reject/g4_r11_reserved_name_kept/root.pruv	1 case: obl=0 1	default=57958683ec5d
 g4_reject|tests/must_reject/g4_r12_entry_main/root.pruv	1 case: obl=0 1	default=0be44433101b
 g4_reject|tests/must_reject/g4_r13_same_spelled_mismatch/root.pruv	1 case: obl=0 1	default=1fb2539879c2
@@ -1289,6 +1289,7 @@ must_reject|tests/must_reject/lang51_llvm.pruv	1 case: obl=1 1	default=88b1c26b9
 must_reject|tests/must_reject/lang51_move.pruv	1 case: obl=0 1	default=75bd52add5dd
 must_reject|tests/must_reject/lang51_take.pruv	1 case: obl=0 1	default=ed0469239488
 must_reject|tests/must_reject/lang51_wrong.pruv	1 case: obl=0 1	default=eef9a1432d54
+must_reject|tests/must_reject/lang52_text_result.pruv	1 case: obl=3 1	default=b785a0106f2c
 must_reject|tests/must_reject/lg10_err_binder.pruv	1 case: obl=0 1	default=5f8757ac4ade
 must_reject|tests/must_reject/lg10_err_buffer_record.pruv	1 case: obl=0 1	default=1827c097935d
 must_reject|tests/must_reject/lg10_err_ctor_payload.pruv	1 case: obl=0 1	default=ae6b1074cf99
@@ -2115,7 +2116,7 @@ must_reject|tests/must_reject/r6p_8_state_invariant.pruv	1 case: obl=0 1	default
 must_reject|tests/must_reject/r6p_8_state_position.pruv	1 case: obl=0 1	default=ebb37cefd02e
 must_reject|tests/must_reject/r6p_8_str_inout.pruv	1 case: obl=0 1	default=2960b0cc897f
 must_reject|tests/must_reject/r6p_8_str_take.pruv	1 case: obl=0 1	default=4a9db665ab7a
-must_reject|tests/must_reject/r6p_8_vec_inout.pruv	1 case: obl=0 1	default=8c66a5f36852
+must_reject|tests/must_reject/r6p_8_vec_inout.pruv	1 case: obl=0 1	default=c66c867e2521
 must_reject|tests/must_reject/r6p_8_vec_invariant.pruv	1 case: obl=0 1	default=c77d1e61afb1
 must_reject|tests/must_reject/r6p_8_vec_nested.pruv	1 case: obl=0 1	default=52b7f0a6eea5
 must_reject|tests/must_reject/r6p_8_vec_u16.pruv	1 case: obl=0 1	default=d8978233700f

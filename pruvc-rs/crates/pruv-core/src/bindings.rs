@@ -879,17 +879,17 @@ fn struct_inout_abi_error_at(
             return Some((i, crate::diagnostic::PruvError::new("codegen", f.line, f.col, "unsupported_type",
                 format!("host entry {name} returns a borrowed or static view, which has no C ABI"), "use Rust raw_entries crate or unsafe")));
         }
-        if host && prog.raw_entries.as_deref() == Some("c") && f.params.iter().any(|p| p.mode_pos.is_some() && p.ty == "string") {
+        if host && prog.raw_entries.as_deref() == Some("c") && f.params.iter().any(crate::llvmgen::host_inout_buffer) {
             // R-6g-14a (LG7-9): `&mut String` has no C ABI; only the typed entry of the Rust binding takes it
             let name = meta.map_or(f.name.as_str(), |m| m.disp.as_str());
             return Some((i, crate::diagnostic::PruvError::new("codegen", f.line, f.col, "unsupported_type",
-                format!("host entry {name} takes an inout String parameter, which has no C ABI"), "use Rust raw_entries crate or unsafe")));
+                format!("host entry {name} takes an inout {} parameter, which has no C ABI", if f.params.iter().any(|p| p.mode_pos.is_some() && p.ty == "string") { "String" } else { "Vec<i64>" }), "use Rust raw_entries crate or unsafe")));
         }
         if entries_only && !host {
             continue;
         }
         if f.params.iter().enumerate().any(|(j,p)| p.mode_pos.is_some() && !GType::from_key(&p.ty).is_array()
-            && !(host && p.ty == "string")
+            && !(host && crate::llvmgen::host_inout_buffer(p))
             && !(host && !entries_only && prog.raw_entries.as_deref() != Some("c") && crate::llvmgen::float_signature(f, &tt)
                 && tt.decl(&p.ty).is_some_and(|d| crate::emit_common::flat_abi_record(d, &tt.decls)))
             && !(host && !entries_only && prog.raw_entries.as_deref() != Some("c") && j == 0 && crate::llvmgen::host_state(&tt, p).is_some())) {
@@ -1210,8 +1210,11 @@ fn abi_type_order<'a>(tt: &'a TypeTable, roots: impl IntoIterator<Item = &'a str
 }
 
 fn abi_c_type(tt: &TypeTable, ty: &str) -> String {
-    if crate::llvmgen::host_option_payload(ty).is_some() {
-        return format!("pruv_option_{}", crate::llvmgen::host_option_payload(ty).unwrap());
+    if let Some(payload) = crate::llvmgen::host_option_payload(ty) {
+        if matches!(payload, "vec<i64>" | "vec<bool>") {
+            return format!("pruv_vec_option_{}", crate::llvmgen::native_vec_elem(payload).unwrap());
+        }
+        return format!("pruv_option_{payload}");
     }
     if crate::llvmgen::host_record_any(tt, ty).is_some() { return format!("pruv_element_{ty}"); }
     if crate::llvmgen::host_field_enum(tt, ty).is_some() { return ty.into(); }
@@ -2099,7 +2102,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         }
         let mut ps: Vec<&str> = Vec::new();
         for p in &f.params {
-            if p.take && crate::llvmgen::host_tuple(&tt,&p.ty).is_some() { ps.push("*mut i64"); } else if crate::llvmgen::host_inout_string(p) {
+            if p.take && crate::llvmgen::host_tuple(&tt,&p.ty).is_some() { ps.push("*mut i64"); } else if crate::llvmgen::host_inout_buffer(p) {
                 ps.push("*mut pruv_owned::PruvOwnedRaw"); // LG7-9 (R-6g-14a): the host String's slot, rebuilt after the call
             } else if p.take && p.ty == "array_u8" {
                 ps.push("*mut pruv_owned::PruvOwnedRaw"); // LMAPAL-G3
@@ -2213,8 +2216,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             .params
             .iter()
             .map(|p| {
-                if crate::llvmgen::host_inout_string(p) {
-                    format!("{}: &mut ::std::string::String", p.name) // LG7-9 (R-6g-14a)
+                if crate::llvmgen::host_inout_buffer(p) {
+                    format!("{}: &mut {}", p.name, if p.ty == "string" { "::std::string::String" } else { "::std::vec::Vec<i64>" })
                 } else if crate::llvmgen::sealed_record(&tt, &p.ty).is_some() {
                     format!("{}: {}{}", p.name, if p.take { "" } else { "&" }, p.ty)
                 } else if let Some(s) = crate::llvmgen::host_tuple(&tt,&p.ty) {
@@ -2294,7 +2297,19 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         let mut hv_slots: Vec<String> = Vec::new();
         let mut hv_nested_slots: Vec<String> = Vec::new();
         for p in &f.params {
-            if crate::llvmgen::host_inout_string(p) {
+            if p.mode_pos.is_some() && p.ty == "vec<i64>" {
+                // Keep the host slot valid even if conversion of another output unwinds.
+                // Only a zero capacity means no allocation, including for an empty Vec.
+                let name = &p.name;
+                let w = format!("pruv__w_{name}");
+                pre.insert(len_checks, len_bound_stop(name));
+                len_checks += 1;
+                pre.push(format!("let {w} = ::std::mem::take({name});"));
+                pre.push(format!("let mut {w} = ::std::mem::ManuallyDrop::new(if {w}.capacity() > 1 << 40 {{ {w}.into_boxed_slice().into_vec() }} else {{ {w} }});"));
+                pre.push(format!("let mut {w} = pruv_owned::PruvOwnedRaw {{ data: if {w}.capacity() == 0 {{ ::std::ptr::null_mut() }} else {{ {w}.as_mut_ptr().cast() }}, len: {w}.len() as i64, cap: {w}.capacity() as i64 }};"));
+                args.push(format!("&mut {w}"));
+                post.push(format!("*{name} = pruv__adopt_vec({w}.data.cast(), {w}.len, {w}.cap);"));
+            } else if crate::llvmgen::host_inout_buffer(p) {
                 // LG7-9 (R-6g-14a): the `__typed` entry takes the String unchecked, so its 2^40 length bound is checked
                 // here first. Nothing writes `*out` before the call: the entry's checks of the other inputs and the
                 // `requires` run first, and a stop exits the process (R-6p-11) with `*out` untouched. A non-empty String

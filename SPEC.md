@@ -1184,7 +1184,10 @@ fn tree_count(t: Tree) -> i64
 - **Recursive types.** Non-generic structs/enums may refer to each other directly through fields, e.g. a list as
   `struct Node { value: i64, next: Link }` with `enum Link { End, More(node: Node) }`. Every type must have a finite
   value (`struct Bad { next: Bad }` is rejected). The compiler adds the boxing; you never write `Box`. Recursion must
-  be a direct field, not hidden in `Option`, `Result`, arrays, generic arguments or collections.
+  be a direct field or an R-6e-20 vector edge. It cannot be hidden in `Option`, `Result`, arrays or arbitrary generic arguments.
+  An internal tree boxes each direct recursive child. A vector edge already has finite size through the
+  vector descriptor. Neither representation defines a recursive host ABI: an entry with either form
+  is rejected with `type/entry_signature`. A cycle without a finite value is `type/recursive_type` even internally.
 - **`size(x)`** (contracts only, non-generic struct/enum values): the number of struct/enum constructors in the value,
   counting only active payloads; scalars, arrays and strings count 0 (use `len` for those). Every direct child is
   smaller than its parent, so `decreases size(t)` works for tree walks. Bound it (`requires size(t) <= 1000`) when
@@ -1230,7 +1233,8 @@ fn tree_count(t: Tree) -> i64
   widened to `Vec<i64>`. The owner may be a child or package module (4.4w-VD, L-gaps 13: a JSON document of
   `source: [u8]` and `tape: [i64]` is a `Vec` element; on LLVM the element drop of R-6e-22 frees both buffers).
   `[bool]` and `str` fields still do not make an owned aggregate (`type/foreign_owned_type`): L-gaps 13 widened
-  the field set only by the integer buffers a parsed document needs, and admitting the other two is a separate row.
+  the field set only by the integer buffers a parsed document needs. In particular a read `Vec<S>` entry
+  does not implicitly convert an element's `str` field to an owned `String` or extend a view lifetime.
   R-6p-21 (GAPFIX-3) admits an owned aggregate that holds a `Vec` of another owned aggregate (`Vec<Shelf>` where `Shelf`
   has `Vec<Record>` and `Record` has `Vec<i64>`) as a vector element and entry parameter on both backends; it no longer is `type/foreign_owned_type`
   ([accept](tests/spec/r6e_3_nested_payload.pruv), [`[bool]` field reject](tests/spec/r6e_3_reject_bool_buffer_field.pruv)).
@@ -1280,7 +1284,7 @@ fn tree_count(t: Tree) -> i64
   unchanged. When the R-6d-2 condition holds (verified build, foreign checks not `all`, no trusted Rust
   function), R-6e-2's `P.f = vec_push::<T>(move P.f, x)` emits `P.f.push(x);` without `mem::take`.
 - R-6e-5 **Text-keyed maps.** `HashMap<String, V>` supports `i64`, `bool` and owned aggregate values
-  wherever the corresponding `HashMap<i64, V>` is allowed. `map_get`, `map_get_mut`, `map_remove`, `map_take`
+  wherever the corresponding `HashMap<i64, V>` is allowed. R-6p-23 adds `usize` values for String keys. `map_get`, `map_get_mut`, `map_remove`, `map_take`
   and contract-only `map_lookup` borrow a key of type `str` or a read of a `String` binding or field.
   Rust passes the `&str` directly or uses `.as_str()` for a `String` read. A borrowed literal allocates
   no buffer. R-6g9-22 also permits tables with borrowed keys. Read-only iteration is specified by R-6e-13. `map_insert` takes an
@@ -1367,7 +1371,9 @@ fn tree_count(t: Tree) -> i64
   `HashMap<i64, i64>` fields. An aggregate used as a collection element or value may also have a
   `HashMap<String, R>` field, where `R` is an owned aggregate with only scalar, plain-value or
   `String` fields. The i64-valued map fields likewise require the record to be used as a
-  collection element or value in the program. Such an aggregate can be an element of
+  collection element or value in the program. A standalone record containing only a `HashMap<String, i64>`
+  field has no such exception, even for a local read of the length or a host result.
+  Such an aggregate can be an element of
   `Vec<S>` or a value of `HashMap<i64, S>` or `HashMap<String, S>` in the positions of R-6e-3.
   A non-generic *holder record* may have direct fields of such a nested-collection record type
   besides scalar, plain-value, R-6e-1 owned and `[u8]`, `[u16]` or `[i64]` fields (and, GAPFIX-19, beside any field form
@@ -1959,7 +1965,7 @@ fn tree_count(t: Tree) -> i64
   `None` stops with "some_val of None", so the contract never moves or copies the buffer. A root host entry cannot take
   or return such an option as a parameter or result type (except a read `Option<[u16]>` parameter, R-6f-11, a read `Option<String>` parameter, R-6f-15, and the direct vector options in R-6f-23 and R-6e-31m) (`type/entry_signature`;
   since SD-LANG-8 the walk descends into type arguments, tuple components and struct fields, so a parameter
-  `(i64, Option<[i64]>)` or a struct holding an R-6e-29 / R-6e-31 option field is `type/entry_signature` too; an
+  `(i64, Option<[i64]>)` or a struct holding an R-6e-29 / R-6e-31 option field outside R-6p-21 is `type/entry_signature` too; an
   explicit first `inout` state struct is exempt as before). A constructor in a contract
   (`Some::<[T]>(a)`, `None::<[T]>`) builds the same borrowed mirror. Proof story: the same buffer
   value as R-6e-31 (length and elements of the moved-in payload); a caller must prove the precondition
@@ -3168,7 +3174,10 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   (`Vec::from_raw_parts`, the runtime allocates them through the Rust allocator with the same layouts; no copy and no
   UTF-8 re-check). The same adoption replaces the copy of an owned String result (R-6f-8, `pruv__adopt_string`).
   Rust `raw_entries` "c" still rejects the entry with `codegen/unsupported_type` (no C ABI).
-  Tests: [runtime](tests/spec/r6f_12_vec_string_result.pruv) (both backends), [raw C](tests/spec/r6f_12_raw_c.pruv).
+  In an ordinary Pruv function an indexed result element is a borrowed `str` in postconditions.
+  The same bounds proof as for a parameter is required, including under a quantifier. Length and
+  equality read the returned bytes without moving them. The trusted Rust restriction in R-6d-1 still applies.
+  Tests: [runtime](tests/spec/r6f_12_vec_string_result.pruv) (both backends), [false equality](tests/must_reject/lang52_text_result.pruv), [raw C](tests/spec/r6f_12_raw_c.pruv).
 - R-6f-12a **`Vec<Vec<T>>` entry results (LG7-7, row LMAPAI-G1, 2026-12-10).** A host entry may return a bare
   two-level vector `Vec<Vec<T>>` (R-6e-22b, `T` = `i64`, `bool` or `String`), as hand Rust
   `pub fn parse_csv(text: &str) -> Vec<Vec<String>>`. The Rust backend returns it by value
@@ -3274,7 +3283,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   `::std::option::Option<::std::string::String>`), so the host owns the moved-out strings without a copy; each string
   length is trusted like an R-6p-8 `String` result. Only entry results are widened: an enum payload struct with a
   `String` field, a tuple result with a `String` component, an `Option<Vec<T>>`, `Option<[T]>` or other owned-option
-  field (R-6e-31a; only a declared `Option<String>` field is exempt) stay `type/entry_signature`; a parameter of such a
+  field (except `Option<String>` and the native R-6p-21 vector options) stay `type/entry_signature`; a parameter of such a
   struct follows R-6f-6 and the native read and take layouts of R-6p-21. A root entry may also return `Option<R>` or `Result<R, i64>`; inside that entry a local
   of exactly the result type may hold the sum, and `Some(r)` / `Ok(r)` of an owned local moves it (no `alloc` for a
   copy). Matching such a local by value moves the payload, so a second match is `type/foreign_move`. LLVM passes flat records with plain fields and owned String or byte-buffer fields through the final word-buffer pointer.
@@ -3324,9 +3333,8 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   (as hand Rust's `pub fn match_events(..) -> MatchOutput`). Both backends return it by value: rs/rust with ordinary Rust fields,
   rs/llvm as one native R-6p-21 record written through the final `out` pointer that the binding adopts without a copy
   (`PruvOwned<..>` fields, R-6p-14). No new check, layout or syntax: R-6p-21 already gives parameters and results this layout.
-  An `Option<Vec<S>>` field stays rejected (`type/foreign_owned_type`: a collection is not a type argument). A growable `inout Vec<T>`
-  entry parameter is not part of this rule and stays `type/entry_signature` (an inout Vec parameter cannot be reassigned as a whole,
-  so `vec_push` cannot grow it). Tests: [accept](tests/spec/r6f_21_vec_result_record.pruv), [reject](tests/spec/r6f_21_inout_vec_param.pruv).
+  Optional scalar vector fields follow R-6p-21. Growable `inout Vec<i64>` parameters follow R-6p-12.
+  Tests: [record](tests/spec/r6f_21_vec_result_record.pruv), [growth and optional fields](tests/spec/r6f_21_inout_vec_param.pruv).
 - R-6f-23 **`Option<Vec<T>>` entry results (GAPFIX-11, 2026-12-08).** A root entry may return `Option<Vec<T>>` for `T` in
   `String`, `i64`, `bool`, `u64`, `usize`, `u32`, `i32` (hand Rust `pub fn e(..) -> Option<Vec<String>>`). R-6e-31m extends this rule to read parameters and record-vector results.
   `Result<Vec<T>, E>` other than the R-6f-18 `Result<Vec<i64>, i64>`, `Option<Option<Vec<w>>>`
@@ -3602,7 +3610,7 @@ set_at(inout w, 0, 7);
   struct is allowed only as the R-6f-2 typed state entry. In legacy mode an `inout` function is automatically
   internal (private, child-`pub` and generic functions may always use `inout`). Trusted Rust calls follow R-6p-18.
 - **Not supported.** Elements as `inout` places,
-  `str` (`String` is R-6g-14), collection types outside R-6e-7, or generic struct `inout` parameters (non-generic structs are R-6g-2), `old` of anything but a place chain (or its `len`) from an array or struct `inout` parameter, mutable host entries other than `inout` arrays and R-6f-2.
+  `str` (`String` is R-6g-14), collection types outside R-6e-7, or generic struct `inout` parameters (non-generic structs are R-6g-2), `old` of anything but a place chain (or its `len`) from an array or struct `inout` parameter, mutable host entries outside the array, state, R-6g-14a and R-6p-12 forms.
 - **New error codes:** `inout_syntax`, `inout_type`, `inout_argument`, `inout_alias`, `inout_context`, `old_context`,
   `old_argument`; reused: `immutable`, `array_alias`, `recursive_borrow`, `entry_signature`, `foreign_signature`,
   `reserved`, `refinement_assign`.
@@ -5806,7 +5814,7 @@ read by the checker, the verifier and both backends.
   buffers in vector elements and state against the inclusive 2^40 bound. Verified and unverified entries check
   contracts on borrowed inputs. Trusting callers skips contracts and retains length checks. Ownership moves
   once to the body on success and unwinds on failure. Descriptor handoff costs O(1) with zero copied bytes.
-  Nested validation costs O(n) in the elements visited. Vector `inout`, invariant-bearing state or vector
+  Nested validation costs O(n) in the elements visited. Vector `inout` other than `Vec<i64>` (R-6p-12), invariant-bearing state or vector
   elements, scalar `inout`, and non-first state remain `type/entry_signature`; R-6p-21 admits record vector elements that hold `Vec` fields ([accept](tests/spec/r6p_8_reject_llvm.pruv)) while a `HashMap` field stays `codegen/unsupported_type` on LLVM ([reject](tests/spec/r6p_8_reject_map_element_llvm.pruv)); the state is a public
   non-generic struct. `inout String` is admitted by R-6g-14a (`&mut String`, typed entry only), `inout str` is `type/inout_type`, `take str` is `type/foreign_move`,
   nested vectors (`Vec<Vec<i64>>`, internal only by R-6e-22b) are `type/entry_signature` (a bare result is R-6f-12a, a bare read parameter R-6f-12b), and non-i64 integer vector elements
@@ -5962,7 +5970,16 @@ read by the checker, the verifier and both backends.
   `len <= cap`, and its typing keeps valid `T` values; only the O(1) fact that a `cap == 0` descriptor has null data
   stays checked inline (`pruv: invalid representation`). A scalar `Vec<T>` result becomes the host `Vec<T>` through `pruv__adopt_vec`
   with no copy (a `cap == 0` buffer with elements, static data, is copied once). `PruvText::from_pruv` applies the same inline check to an owned String result. Pruv typing guarantees its UTF-8. Eligible nominal vector elements follow R-6p-14 and eligible flat state follows R-6p-15. Other nested owned values
-  and inout vector positions retain their previous restrictions.
+  and other inout vector positions retain their previous restrictions.
+  A root `inout Vec<i64>` is an exclusive Rust `&mut Vec<i64>` on both backends. No argument may alias
+  the mutable vector or its elements (R-6g, `type/inout_alias`). A self-assigned push may reallocate, so no
+  element view may outlive it. Rust uses the caller's vector directly. The LLVM binding checks the length
+  before transfer and moves ownership into a mutable descriptor for the typed entry only (no raw C symbol).
+  Capacity zero uses a null pointer. Even an empty reserved vector retains its block. Capacity above 2^40
+  is reduced to the length before transfer. On normal return, including an error value, the caller takes
+  the updated pointer, length and capacity exactly once. The old block is never dropped again by the binding.
+  A failed precondition precedes body writes. An LLVM stop exits the process (101) without write-back.
+  No rollback is promised after a body write. Allocation failure follows the runtime's allocation rules.
   Tests: [entries](tests/spec/r6p_12_scalar_vec.pruv), [C and Rust callers](tests/abi/check_owned_vec.py),
   [WinX64](tests/abi/winci/c_caller_p12g.c), [inout option parameter](tests/spec/r6p_12_option_vec.pruv) (an `Option<Vec<T>>` result is R-6f-23),
   [inout](tests/must_reject/r6p_8_vec_inout.pruv), [legacy take slot](tests/spec/r6p_12_legacy_take_slot.pruv).
@@ -6310,7 +6327,11 @@ read by the checker, the verifier and both backends.
   with `codegen/unsupported_type` or the existing recursive-type diagnostic. Generic record fields,
   fixed arrays and f64 payloads remain outside this ABI. R-6p-15 inout state still admits only
   integer, bool, String and [u8] fields.
-  Tests: [Option Vec reject](tests/spec/r6p_21_entry_option_vec.pruv), [entry records](tests/spec/r6p_21_entry_record.pruv), [C and Rust ownership](tests/abi/check_owned_option.py). GAPFIX-7b: [enum options](tests/spec/r6p_21_option_enum.pruv), [String and byte buffers](tests/spec/r6p_21_flat_buffers.pruv),
+  Entry records may also contain `Option<Vec<i64>>` or `Option<Vec<bool>>`. A tag byte at offset 0
+  selects None (0) or Some (1). Only Some has an active vector descriptor at offset 8 (32 bytes total,
+  alignment 8). A present empty vector differs from None. Rust callers use native `Option<Vec<T>>`;
+  a returned Some transfers ownership of the backing allocation exactly once.
+  Tests: [optional scalar vector](tests/spec/r6p_21_entry_option_vec.pruv), [entry records](tests/spec/r6p_21_entry_record.pruv), [C and Rust ownership](tests/abi/check_owned_option.py). GAPFIX-7b: [enum options](tests/spec/r6p_21_option_enum.pruv), [String and byte buffers](tests/spec/r6p_21_flat_buffers.pruv),
   [nested record](tests/spec/r6p_21_nested_record.pruv), [owned fields runtime](tests/runtime/r6p_21_owned_fields.pruv),
   [enum options in `Vec<S>` elements](tests/runtime/r6p_21_vec_option_enum.pruv), [depth 2 reject](tests/must_reject/r6p_21_deep_entry.pruv),
   [nested holder with a sibling vector](tests/runtime/gapfix36_rt_results.pruv), [C and Rust callers](tests/abi/check_entry_record_fields.py).
@@ -6345,6 +6366,10 @@ read by the checker, the verifier and both backends.
   size and alignment, and `PruvOwned<w>` bindings. Every bit pattern represents a valid element.
   Raw entries check the descriptor in constant time and transfer or borrow the buffer in place.
   Typed entries retain the R-6p-12 and R-6p-21 validation and overlap exemptions.
+  `HashMap<String, usize>` is an internal native table: each value occupies one unsigned 64-bit
+  slot. It does not extend the top-level map ABI or admit integer widths in arbitrary type arguments.
+  `Result<u64, E>` admits a non-generic fieldless error enum E. The ordinary result word layout
+  stores all 64 success bits without sign conversion, or the error variant index on failure.
   Tests: [positions and proof facts](tests/spec/r6p_23_positions.pruv), [unproven cast](tests/must_reject/r6p_23_u32_cast.pruv),
   [boundaries](tests/runtime/r6p_23_boundaries.pruv), [tuples, iterators and binders](tests/runtime/r6p_23_mixed.pruv),
   [scalar binder copy](tests/spec/r6p_23_scalar_binder.pruv), [top bit](tests/must_reject/r6p_23_top_bit.pruv),
