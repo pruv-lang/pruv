@@ -1,5 +1,5 @@
-//! Node-API import jobs. Parsing runs on the libuv pool.
-use napi::{bindgen_prelude::{AsyncTask, TypeName, ToNapiValue, Uint8Array}, Env, Error, Result, Task};
+//! Node-API jobs for Claude import and JPEG preprocessing.
+use napi::{bindgen_prelude::{AsyncTask, Buffer, TypeName, ToNapiValue, Uint8Array}, Env, Error, Result, Task};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use napi_derive::napi;
 
@@ -8,7 +8,7 @@ use napi_derive::napi;
 mod claude;
 
 #[napi]
-pub const API_VERSION: u32 = 2;
+pub const API_VERSION: u32 = 3;
 
 #[napi(object)]
 pub struct Edge {
@@ -131,6 +131,32 @@ pub fn read_external(data: Uint8Array, cut: bool) -> Result<AsyncTask<ImportTask
         drop(data);
         decode_record(packet)
     })))))
+}
+
+#[napi(object)]
+pub struct JpegResult {
+    pub status: String,
+    pub bytes: Option<Buffer>,
+}
+
+#[napi(catch_unwind)]
+pub fn shrink_jpeg(data: Uint8Array) -> AsyncTask<ImportTask<JpegResult>> {
+    // Match the Lair document file limit before copying into the queued task.
+    const MAX_INPUT_BYTES: usize = 100 * 1024 * 1024;
+    let data = (data.len() <= MAX_INPUT_BYTES).then(|| data.to_vec());
+    AsyncTask::new(ImportTask(Some(Box::new(move || {
+        use pruv_jpeg::Outcome;
+        let outcome = data.as_deref().map_or(Outcome::Limit, pruv_jpeg::shrink_jpeg);
+        let (status, bytes) = match outcome {
+            Outcome::Encoded(bytes) => ("encoded", Some(bytes.into())),
+            Outcome::Unchanged => ("unchanged", None),
+            Outcome::NotJpeg => ("not_jpeg", None),
+            Outcome::Decode => ("decode", None),
+            Outcome::Encode => ("encode", None),
+            Outcome::Limit => ("limit", None),
+        };
+        Ok(JpegResult { status: status.to_owned(), bytes })
+    }))))
 }
 
 fn decode_record(packet: Vec<i64>) -> Result<Record> {

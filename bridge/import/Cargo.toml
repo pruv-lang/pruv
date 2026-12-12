@@ -10,6 +10,7 @@ crate-type = ["cdylib"]
 [dependencies]
 napi = { version = "3", default-features = false, features = ["napi4"] }
 napi-derive = "3"
+pruv-jpeg = { path = "../../bench/l3/jpeg" }
 pruv_str = { package = "pruv-str-adapter", path = "../../bench/l3/json/str_adapter" }
 
 [build-dependencies]
