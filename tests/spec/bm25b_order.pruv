@@ -1,0 +1,8 @@
+// spec: R-6e-13a reject
+fn first_value(take m: HashMap<String, i64, Fx>) -> () {
+  let mut first: bool = true;
+  for (k, v) in move m {
+    if first { assert v == 42; }
+    first = false;
+  }
+}

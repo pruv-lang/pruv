@@ -524,15 +524,19 @@ impl ForeignGen {
             "map_new" => {
                 let k = rty_g(g(0)?, false);
                 let t = rty_g(g(1)?, false);
-                let m = rty_g(&GType::new("hashmap", vec![g(0)?.clone(), g(1)?.clone()]), false);
-                let mut body = vec![format!("let pruv_r: {} = ::std::collections::HashMap::<{}, {}>::new();", m, k, t)];
+                let m = rty_g(&GType::new("hashmap", low.to_vec()), false);
+                let mut body = if low.len() == 3 {
+                    vec![format!("let pruv_r: {m} = ::std::default::Default::default();")]
+                } else {
+                    vec![format!("let pruv_r: {} = ::std::collections::HashMap::<{}, {}>::new();", m, k, t)]
+                };
                 body.extend(self.ens_line("pruv_r.len() == 0", "len(result) == 0"));
                 body.push("pruv_r".to_string());
                 Ok(self.fn_text(name, "", Some(m.as_str()), &body))
             }
             "map_get" => {
                 let k = rty_g(g(0)?, false);
-                let m = rty_g(&GType::new("hashmap", vec![g(0)?.clone(), g(1)?.clone()]), false);
+                let m = rty_g(&GType::new("hashmap", low.to_vec()), false);
                 let opt = rty_g(&mk_option(g(1)?.clone()), false);
                 let (key, key_type) = match g(0)?.to_key().as_str() {
                     "string" => ("k", "&str"),
@@ -557,7 +561,7 @@ impl ForeignGen {
             "map_insert" => {
                 let k = rty_g(g(0)?, false);
                 let t = rty_g(g(1)?, false);
-                let m = rty_g(&GType::new("hashmap", vec![g(0)?.clone(), g(1)?.clone()]), false);
+                let m = rty_g(&GType::new("hashmap", low.to_vec()), false);
                 if matches!(g(0)?.to_key().as_str(), "string" | "array_u16") {
                     // SD-LANG-31 R-6e-5a: an owned [u16] key moves in like a String key; checks borrow it as a slice
                     let view = if g(0)?.to_key() == "string" { "as_str" } else { "as_slice" };
@@ -1312,7 +1316,7 @@ impl ForeignGen {
             return Ok(name);
         }
         self.op = "map_updated".to_string();
-        let m = rty_g(&GType::new("hashmap", vec![kt.clone(), vt.clone()]), false);
+        let m = rty_g(&GType::new("hashmap", [kt.clone(), vt.clone()].into_iter().chain(src.iter().skip(2).cloned()).collect()), false);
         let k = rty_g(kt, false);
         let keyconv = if *kt == GType::i64() { "i64::try_from(pruv_kk).ok()" } else { "Some(pruv_kk)" };
         let l: Vec<String> = vec![

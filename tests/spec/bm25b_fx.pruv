@@ -1,0 +1,20 @@
+// spec: R-6e-5b accept
+pub fn run() -> bool ! alloc {
+  let mut m: HashMap<i64, bool, Fx> = map_with_capacity::<i64, bool, Fx>(2);
+  m = map_insert::<i64, bool, Fx>(move m, 4, true);
+  let flags: HashMap<bool, bool, Fx> = map_new::<bool, bool, Fx>();
+  let key: [u16] = alloc(1, 7);
+  let wide: HashMap<[u16], bool, Fx> = map_insert::<[u16], bool, Fx>(map_new::<[u16], bool, Fx>(), move key, false);
+  assert len(flags) == 0 && len(wide) == 1;
+  return map_contains::<i64, bool, Fx>(m, 4);
+}
+pub fn has_text(q: str, n: usize) -> bool ! alloc requires n <= 128 {
+    let mut keys: HashSet<ref str> = set_with_capacity::<ref str>(n);
+    let mut counts: HashMap<ref str, i64, Fx> = map_with_capacity::<ref str, i64, Fx>(n);
+    let added: bool = set_insert::<ref str>(inout keys, q);
+    counts = map_insert::<ref str, i64, Fx>(move counts, q, 7);
+    return added && set_contains::<ref str>(keys, q) && map_contains::<ref str, i64, Fx>(counts, q);
+}
+struct Wide { keys: HashMap<[u16], i64> }
+struct Scores { data: HashMap<i64, f64, Fx> }
+struct Fx<T> { x: T }

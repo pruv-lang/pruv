@@ -1031,7 +1031,7 @@ must_reject|tests/must_reject/g6_move_scalar.pruv	1 case: error type/foreign_mov
 must_reject|tests/must_reject/g6_move_twice.pruv	1 case: error type/foreign_move 1	check=c1fad2dd77e0
 must_reject|tests/must_reject/g6_move_use_after.pruv	1 case: error type/foreign_move 1	check=0b55b578c52b
 must_reject|tests/must_reject/g6_owned_bad_key.pruv	1 case: error type/foreign_owned_type 1	check=f1270321503e
-must_reject|tests/must_reject/g6_owned_field.pruv	1 case: error type/foreign_owned_type 1	check=027d496bd08d
+must_reject|tests/must_reject/g6_owned_field.pruv	1 case: error type/foreign_owned_type 1	check=541149d0a0f5
 must_reject|tests/must_reject/g6_owned_map_str.pruv	1 case: error type/foreign_owned_type 1	check=9688feeef614
 must_reject|tests/must_reject/g6_owned_option_string.pruv	1 case: error type/foreign_owned_type 1	check=5152bae73d88
 must_reject|tests/must_reject/g6_owned_refinement.pruv	1 case: error type/foreign_owned_type 1	check=cd5bcc22ee67
@@ -2561,7 +2561,7 @@ must_reject|tests/must_reject/sdl31_optview_whole_struct.pruv	1 case: error type
 must_reject|tests/must_reject/sdl31_u16key_call_targ.pruv	1 case: error parse/small_int_unsupported 1	check=b9e86d8fb421
 must_reject|tests/must_reject/sdl31_u16key_diff_none.pruv	1 case: ok 1	check=fff515a5d12c
 must_reject|tests/must_reject/sdl31_u16key_diff_some.pruv	1 case: ok 1	check=efcb6a621a60
-must_reject|tests/must_reject/sdl31_u16key_field.pruv	1 case: error type/foreign_owned_type 1	check=56b56b12febd
+must_reject|tests/must_reject/sdl31_u16key_field.pruv	1 case: error type/small_int_unsupported 1	check=055ff5c6480e
 must_reject|tests/must_reject/sdl31_u16key_for_map.pruv	1 case: error type/foreign_owned_type 1	check=7e18e430b75e
 must_reject|tests/must_reject/sdl31_u16key_inout_map.pruv	1 case: error type/inout_type 1	check=43146d6b3055
 must_reject|tests/must_reject/sdl31_u16key_len_diff.pruv	1 case: ok 1	check=35a2c2afa98c
@@ -3631,7 +3631,7 @@ mutate|tests/must_reject/g6_move_scalar.pruv	6 cases: error parse/syntax 3, erro
 mutate|tests/must_reject/g6_move_twice.pruv	6 cases: error parse/syntax 3, error type/foreign_move 2, error type/unknown_nam	0/check=9e0903a24293	1/check=d4e58564085c	2/check=02df67a329e8	3/check=b4c108d5fe70	4/check=c1fad2dd77e0	5/check=4fc75b67aa51
 mutate|tests/must_reject/g6_move_use_after.pruv	6 cases: error parse/syntax 2, error type/foreign_move 2, ok 2	0/check=fd914019f86a	1/check=cfa496d0261f	2/check=0b55b578c52b	3/check=5d98ba102835	4/check=fd914019f86a	5/check=0b55b578c52b
 mutate|tests/must_reject/g6_owned_bad_key.pruv	6 cases: error type/foreign_owned_type 3, error parse/syntax 2, error parse/bad_	0/check=f1270321503e	1/check=f1270321503e	2/check=c0aeae8edff9	3/check=f1270321503e	4/check=80de67beff84	5/check=fb69087d0dc1
-mutate|tests/must_reject/g6_owned_field.pruv	6 cases: error parse/syntax 5, error type/foreign_owned_type 1	0/check=1738f885f13a	1/check=ff53405ee20e	2/check=22b093171b80	3/check=ea424dc013ca	4/check=448ebbb608c0	5/check=027d496bd08d
+mutate|tests/must_reject/g6_owned_field.pruv	6 cases: error parse/syntax 4, error type/foreign_owned_type 2	0/check=d534a8b43488	1/check=79dab2c73d6e	2/check=bcc04e6efe8a	3/check=443cec3a1706	4/check=541149d0a0f5	5/check=541149d0a0f5
 mutate|tests/must_reject/g6_owned_map_str.pruv	6 cases: error type/foreign_owned_type 2, error parse/bad_char 1, error parse/re	0/check=fd914019f86a	1/check=987331dcf77b	2/check=9688feeef614	3/check=aee5fd755446	4/check=be837176a678	5/check=9688feeef614
 mutate|tests/must_reject/g6_owned_nested_vec.pruv	6 cases: error parse/syntax 2, error type/foreign_owned_type 2, ok 2	0/check=fd914019f86a	1/check=fd914019f86a	2/check=6f59ca9c0cad	3/check=97b257896e0f	4/check=feba80c36d29	5/check=feba80c36d29
 mutate|tests/must_reject/g6_owned_option_string.pruv	6 cases: error type/foreign_owned_type 3, error parse/syntax 2, ok 1	0/check=fa164bf99d43	1/check=5152bae73d88	2/check=5152bae73d88	3/check=5152bae73d88	4/check=fd914019f86a	5/check=c6da1d01a488
@@ -5181,7 +5181,7 @@ mutate|tests/must_reject/sdl31_optview_whole_struct.pruv	6 cases: error parse/sy
 mutate|tests/must_reject/sdl31_u16key_call_targ.pruv	6 cases: error parse/syntax 3, error parse/small_int_unsupported 2, error parse/	0/check=a18d2de5c041	1/check=ed884cb5ef63	2/check=2d2089062eaa	3/check=24791efe49ce	4/check=a1f18f0f1cd6	5/check=5d01ad4ad5d5
 mutate|tests/must_reject/sdl31_u16key_diff_none.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, error parse/generic_synta	0/check=4e736dc29445	1/check=0452ccd13335	2/check=0a1952fba2e0	3/check=a2a0a1e997d3	4/check=56a307df85ca	5/check=14d251183dd4
 mutate|tests/must_reject/sdl31_u16key_diff_some.pruv	6 cases: error parse/syntax 3, error parse/small_int_unsupported 1, error type/u	0/check=28240df44b1b	1/check=d7375b832b8b	2/check=8935ebe62f36	3/check=b7bea427465e	4/check=bbfa92f2c8e5	5/check=b9f1d71b1d2b
-mutate|tests/must_reject/sdl31_u16key_field.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 2	0/check=b3de678bc3b8	1/check=bfd3dc735522	2/check=d603e8cf3ad9	3/check=6bbbef565631	4/check=26e5bf20a32f	5/check=9308a85a22ee
+mutate|tests/must_reject/sdl31_u16key_field.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 2	0/check=bee23c9ba1a2	1/check=bfd3dc735522	2/check=d603e8cf3ad9	3/check=148649e7fa88	4/check=50b05c4695ab	5/check=0028f7b0ea04
 mutate|tests/must_reject/sdl31_u16key_for_map.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 2, error type/unknown_t	0/check=2e205b33c8ea	1/check=de32de082467	2/check=a801bc1ccb9b	3/check=a7756e351fa3	4/check=af5c76e069d5	5/check=cbf416971c89
 mutate|tests/must_reject/sdl31_u16key_inout_map.pruv	6 cases: error parse/syntax 3, error type/inout_type 1, error type/small_int_uns	0/check=d11b454cd43c	1/check=69a8aa3acf57	2/check=0bdb398d7059	3/check=fd914019f86a	4/check=c30310aff2ff	5/check=804cd17c16b6
 mutate|tests/must_reject/sdl31_u16key_len_diff.pruv	6 cases: error parse/syntax 5, error type/small_int_unsupported 1	0/check=fcfcf136be6e	1/check=addc229f6c2b	2/check=c41ba15f3588	3/check=487fc9f5d11f	4/check=febdaaee1251	5/check=6e844b6e66f7

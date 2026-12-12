@@ -1558,12 +1558,37 @@ impl<'a> Ownership<'a> {
                 Ok(None)
             }
             Stmt::ForMap(w) => {
-                let entry = st.clone();
+                if let Expr::Move(m) = &w.place {
+                    if !m.fields.is_empty() {
+                        if !st.contains(&m.name) || self.bor.contains(&m.name) || self.arm_bor.contains(&m.name) {
+                            return Err(err(m.line, m.col, "foreign_move", "cannot consume a borrowed map field", ""));
+                        }
+                        self.consumed_field = Some((m.line, m.col));
+                    }
+                    self.consume(&w.place, &mut st, "iteration")?;
+                    self.consumed_field = None;
+                    for clause in &w.invariants { self.array_reads(clause, &st)?; }
+                    // The map is gone even on zero trips. Each trip owns fresh binders,
+                    // so they are not among the live outer values that must be restored.
+                    let entry = st.clone();
+                    for name in [&w.key, &w.val] {
+                        self.bor.remove(name);
+                        st.set(name, V::Live);
+                    }
+                    let mut exit = self.loop_body(w.line, w.col, &w.body, &entry, st)?;
+                    if let Some(s) = &mut exit {
+                        for name in [&w.key, &w.val] {
+                            s.pop(name);
+                            s.pop_partials(name);
+                        }
+                    }
+                    return Ok(exit);
+                }
                 for clause in &w.invariants {
                     self.array_reads(clause, &st)?;
                 }
                 self.expr(&w.place, &mut st)?;
-                self.loop_body(w.line, w.col, &w.body, &entry, st)
+                self.loop_body(w.line, w.col, &w.body, &st.clone(), st)
             }
             Stmt::Return(r) => {
                 match &r.value {
@@ -1734,7 +1759,7 @@ impl<'a> Ownership<'a> {
             // LG8: a record or enum root consumed by a field or binder move is checked too
             if v.ty.as_deref().is_some_and(|t| key_is_array(t) || t == "str")
                 || (st.contains(&v.name)
-                    && v.ty.as_ref().is_some_and(|t| self.enums.contains(t) || GType::from_key(t).owns_string()))
+                    && v.ty.as_ref().is_some_and(|t| self.enums.contains(t) || t == "string" || t.starts_with("hashmap<") || GType::from_key(t).owns_string()))
             {
                 self.use_(&v.name, v.line, v.col, st)?;
             }
@@ -1793,7 +1818,7 @@ impl<'a> Ownership<'a> {
                 }
             }
             Stmt::ForMap(w) => {
-                self.dead_expr(&w.place, false)?;
+                self.dead_expr(&w.place, matches!(w.place, Expr::Move(_)))?;
                 for stmt in &w.body {
                     self.dead_stmt(stmt)?;
                 }
@@ -2999,6 +3024,24 @@ fn g10_stmts(stmts: &[Stmt]) -> bool {
         Stmt::FieldAssign(f) => g10_expr(&f.value),
         Stmt::Match(m) => g10_expr(&m.scrutinee) || m.arms.iter().any(|a| g10_stmts(&a.body)),
     })
+}
+
+/// Fx can appear only in a map type or a catalog call, including a temporary map.
+pub(crate) fn uses_fx_map(prog: &Program) -> bool {
+    use crate::foreign_shim::{walk_stmts, Node};
+    let fx = |key: &str| key.contains(",Fx>") && GType::from_key(key).is_fx_map();
+    prog.types.iter().any(|d| d.all_fields().iter().any(|f| fx(&f.ty))) ||
+        prog.functions.iter().any(|f| {
+            if fx(&f.ret) || f.params.iter().any(|p| fx(&p.ty)) { return true; }
+            let mut found = false;
+            walk_stmts(&f.body, &mut |n| match n {
+                Node::Let(l) => found |= fx(&l.ty),
+                Node::Expr(Expr::Call(c)) if c.name.starts_with("map_") =>
+                    found |= c.inst.as_ref().is_some_and(|i| i.args.len() == 3 && i.args[2].name == "Fx"),
+                _ => {}
+            });
+            found
+        })
 }
 
 /// Whether the program needs the G10 File runtime.

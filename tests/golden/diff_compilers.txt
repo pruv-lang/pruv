@@ -959,7 +959,7 @@ must_reject|must_reject/g6_move_scalar.pruv	2 cases: exit 2	llvm=fb821a1dcba8	ru
 must_reject|must_reject/g6_move_twice.pruv	2 cases: exit 2	llvm=ea5d5ddbfe09	rust=ea5d5ddbfe09
 must_reject|must_reject/g6_move_use_after.pruv	2 cases: exit 2	llvm=db6e457f8049	rust=db6e457f8049
 must_reject|must_reject/g6_owned_bad_key.pruv	2 cases: exit 2	llvm=9d4e52bdaef2	rust=9d4e52bdaef2
-must_reject|must_reject/g6_owned_field.pruv	2 cases: exit 2	llvm=fbbbd30aa950	rust=fbbbd30aa950
+must_reject|must_reject/g6_owned_field.pruv	2 cases: exit 2	llvm=ccaee7860e14	rust=ccaee7860e14
 must_reject|must_reject/g6_owned_map_str.pruv	2 cases: exit 2	llvm=0961cc0d5150	rust=0961cc0d5150
 must_reject|must_reject/g6_owned_option_string.pruv	2 cases: exit 2	llvm=aedecfbe2321	rust=aedecfbe2321
 must_reject|must_reject/g6_owned_refinement.pruv	2 cases: exit 2	llvm=bbb0315d110b	rust=bbb0315d110b
@@ -2489,7 +2489,7 @@ must_reject|must_reject/sdl31_optview_whole_struct.pruv	2 cases: exit 2	llvm=14c
 must_reject|must_reject/sdl31_u16key_call_targ.pruv	2 cases: exit 2	llvm=375a09731a3c	rust=375a09731a3c
 must_reject|must_reject/sdl31_u16key_diff_none.pruv	2 cases: exit 2	llvm=feece2d54492	rust=feece2d54492
 must_reject|must_reject/sdl31_u16key_diff_some.pruv	2 cases: exit 2	llvm=860583f6826d	rust=860583f6826d
-must_reject|must_reject/sdl31_u16key_field.pruv	2 cases: exit 2	llvm=c7b51014cb25	rust=c7b51014cb25
+must_reject|must_reject/sdl31_u16key_field.pruv	2 cases: exit 2	llvm=e2d60c370f89	rust=e2d60c370f89
 must_reject|must_reject/sdl31_u16key_for_map.pruv	2 cases: exit 2	llvm=fa486600e63e	rust=fa486600e63e
 must_reject|must_reject/sdl31_u16key_inout_map.pruv	2 cases: exit 2	llvm=5d6987dd2063	rust=5d6987dd2063
 must_reject|must_reject/sdl31_u16key_len_diff.pruv	2 cases: exit 2	llvm=5b915ab28fc9	rust=5b915ab28fc9

@@ -213,7 +213,7 @@ impl Ty {
     pub fn coll(&self) -> Option<Coll> {
         match self {
             Ty::Inst(g) if g.is_vector() && g.args.len() == 1 => Some(Coll::Vec(g.args[0].clone())),
-            Ty::Inst(g) if g.owner.is_none() && g.name == "hashmap" && g.args.len() == 2 => {
+            Ty::Inst(g) if g.owner.is_none() && g.name == "hashmap" && (g.args.len() == 2 || g.is_fx_map()) => {
                 Some(Coll::Map(g.args[0].clone(), g.args[1].clone()))
             }
             Ty::Inst(g) if g.owner.is_none() && g.name == "hashset" && g.args.len() == 1 => Some(Coll::Map(g.args[0].clone(), GType::bool())),
