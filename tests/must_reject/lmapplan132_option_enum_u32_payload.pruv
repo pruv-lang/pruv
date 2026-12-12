@@ -1,3 +1,0 @@
-// R-6e-33a (LMAPPLAN132-G1): Option<E> admits only u64 / usize enum payloads on llvm; a u32 payload still awaits P11
-pub enum Since { LastTurn, Compaction(j: u32) }
-pub fn f(n: u32) -> Option<Since> { if n == 0 { return None; } return Some(Since::Compaction(n)); }

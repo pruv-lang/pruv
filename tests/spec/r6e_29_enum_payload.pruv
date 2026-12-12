@@ -1,3 +1,10 @@
-// spec: R-6e-29 reject
-enum E { V(o: Option<String>), N }
-fn f() -> i64 { return 0; }
+// spec: R-6e-29 accept
+pub enum E { V(o: Option<String>), N }
+pub fn arg_len(e: E) -> i64 {
+  match e {
+    E::N => { return -2; }
+    E::V(o) => {
+      match o { Some(s) => { return len(s); } None => { return -1; } }
+    }
+  }
+}

@@ -1,3 +1,0 @@
-// GAPFIX-34: an enum payload `Vec<String>` stays refused (LMAPPLAN199-G1, open)
-pub enum Features { Null, Missing, List(names: Vec<String>) }
-pub fn count(f: Features) -> i64 { match f { Features::List(names) => { return len(names); } _ => { return 0; } } }
