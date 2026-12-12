@@ -1,5 +1,5 @@
 {
-  "gen_contains": [".is_alphabetic()", ".is_numeric()", ".is_alphanumeric()", ".is_whitespace()", ".is_lowercase()", ".is_uppercase()", "for d in (c).to_lowercase()", "pruv_unicode_is_hangul"],
+  "gen_contains": [".is_alphabetic()", ".is_numeric()", ".is_alphanumeric()", ".is_whitespace()", ".is_lowercase()", ".is_uppercase()", "for d in (c).to_lowercase()", "pruv_unicode_is_hangul", "if v < 0x80 { matches!(v, 0x1100..=0x11FF", "fn pruv_unicode_is_hangul_wide(v: u32)"],
   "run": {
     "backends": ["rust", "llvm"],
     "exit": 0,

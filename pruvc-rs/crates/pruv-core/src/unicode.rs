@@ -174,6 +174,15 @@ pub(crate) fn ranges(method: &str) -> Option<&'static str> {
     })
 }
 
+/// The Rust emitter's helper for a range predicate. ASCII scalars take a short inline test (LLVM folds the set
+/// below 0x80); wider scalars test the full set out of line, so a hot loop over mostly-ASCII text stays small.
+pub(crate) fn rust_helper(method: &str) -> String {
+    let ranges = ranges(method).unwrap();
+    format!("#[inline(always)] fn pruv_unicode_{method}(c: char) -> bool {{ let v = c as u32; \
+if v < 0x80 {{ matches!(v, {ranges}) }} else {{ pruv_unicode_{method}_wide(v) }} }}
+#[inline(never)] fn pruv_unicode_{method}_wide(v: u32) -> bool {{ matches!(v, {ranges}) }}")
+}
+
 pub(crate) fn emit_binding(ir: &mut String, bindings: &mut String, sym: &str, method: &str) {
     if method == "string" {
         ir.push_str(&format!("declare void @{sym}(ptr, i64, ptr)\n"));

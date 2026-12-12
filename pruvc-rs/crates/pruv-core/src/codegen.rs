@@ -9625,8 +9625,7 @@ fn gen_rust_concrete_core(
     drop(g.out.splice(mark..mark, op_bit_texts));
     if !g.unicode_tables.is_empty() { g.out.insert(mark, crate::unicode::NOTICE.to_string()); }
     for method in &g.unicode_tables {
-        let ranges = crate::unicode::ranges(method).unwrap();
-        g.out.insert(mark, format!("#[inline] fn pruv_unicode_{method}(c: char) -> bool {{ matches!(c as u32, {ranges}) }}"));
+        g.out.insert(mark, crate::unicode::rust_helper(method));
     }
     drop(g.out.splice(mark..mark, std::mem::take(&mut g.small_int_helpers).into_iter()
         .map(|(method, ty, message)| safe_small_int_helper(ty, method, message))));
