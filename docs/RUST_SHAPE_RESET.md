@@ -884,3 +884,4 @@ e131 gate: GAPFIX-14b part 1
 - e243 (2026-12-12): GAPFIX-39 merged (WSL release/ABI/M3 check after PC reboot).
 - e244 (2026-12-12): LANG-47 and LMAP-ALQ/ALR merged.
 - e245 (2026-12-12): GAPFIX-40, LANG-48, GAPFIX-41 merged.
+- e246 (2026-12-12): LANG-49 merged.
