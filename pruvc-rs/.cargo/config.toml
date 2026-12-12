@@ -1,0 +1,9 @@
+# MSVC reads source files in the system code page (CP949 on Korean Windows) unless told otherwise, and the
+# vendored z3 sources (seq_derive.cpp, levelwise.cpp) then fail with C4819 followed by C2059/C2143/C2065.
+# cc and cmake take target-specific flags from these variables, so only MSVC targets get /utf-8.
+# An explicitly set variable in the environment still wins (Cargo does not override existing env vars).
+[env]
+CFLAGS_x86_64_pc_windows_msvc = "/utf-8"
+CXXFLAGS_x86_64_pc_windows_msvc = "/utf-8"
+CFLAGS_aarch64_pc_windows_msvc = "/utf-8"
+CXXFLAGS_aarch64_pc_windows_msvc = "/utf-8"
