@@ -47,25 +47,15 @@ fn pruv_cidx_u8(a: &[u8], i: i128) -> i128 { if i >= 0 && i < (a.len() as i128) 
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline(always)]
-fn u16le__pruv_body(b: &[u8], at: i64) -> i64 {
+fn pruv_m_f_1_5_u16le__pruv_body(b: &[u8], at: i64) -> i64 {
     let x0: i64 = ((unsafe { *b.get_unchecked((at) as usize) }) as i64);
     let x1: i64 = ((unsafe { *b.get_unchecked(((at + 1i64)) as usize) }) as i64);
     return (x0 + (256i64 * x1));
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline]
-pub fn u16le(b: &[u8], at: i64) -> i64 {
-    let pruv_big_0 = (b.len() as u64) > (1u64 << 40);
-    #[cold] #[inline(never)] fn pruv_len_slow(b: usize) -> ! { panic!("pruv: invalid representation: {} (array length)", b) }
-    if pruv_big_0 { pruv_len_slow(b.len()) }
-    if !(((0i64 <= at) && (pruv_cadd((at as i128), 2i128) <= (b.len() as i128)))) { panic!("{}", "pruv: requires violated: u16le: ((0 <= at) && ((at + 2) <= len(b)))"); }
-    u16le__pruv_body(b, at)
-}
-
-#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline(always)]
-fn u32le__pruv_body(b: &[u8], at: i64) -> i64 {
+fn pruv_m_f_1_5_u32le__pruv_body(b: &[u8], at: i64) -> i64 {
     let x0: i64 = ((unsafe { *b.get_unchecked((at) as usize) }) as i64);
     let x1: i64 = ((unsafe { *b.get_unchecked(((at + 1i64)) as usize) }) as i64);
     let x2: i64 = ((unsafe { *b.get_unchecked(((at + 2i64)) as usize) }) as i64);
@@ -74,18 +64,8 @@ fn u32le__pruv_body(b: &[u8], at: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline]
-pub fn u32le(b: &[u8], at: i64) -> i64 {
-    let pruv_big_0 = (b.len() as u64) > (1u64 << 40);
-    #[cold] #[inline(never)] fn pruv_len_slow(b: usize) -> ! { panic!("pruv: invalid representation: {} (array length)", b) }
-    if pruv_big_0 { pruv_len_slow(b.len()) }
-    if !(((0i64 <= at) && (pruv_cadd((at as i128), 4i128) <= (b.len() as i128)))) { panic!("{}", "pruv: requires violated: u32le: ((0 <= at) && ((at + 4) <= len(b)))"); }
-    u32le__pruv_body(b, at)
-}
-
-#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline]
-fn find_eocd__pruv_body(buf: &[u8]) -> i64 {
+#[inline(always)]
+fn pruv_m_f_1_9_find_eocd__pruv_body(buf: &[u8]) -> i64 {
     let n: i64 = (buf.len() as i64);
     let mut min: i64 = ((n - 65535i64) - 22i64);
     if (min < 0i64) {
@@ -93,7 +73,7 @@ fn find_eocd__pruv_body(buf: &[u8]) -> i64 {
     }
     let mut i: i64 = (n - 22i64);
     while (i >= min) {
-        if (u32le__pruv_body(buf, i) == 101010256i64) {
+        if (pruv_m_f_1_5_u32le__pruv_body(buf, i) == 101010256i64) {
             return i;
         }
         i = (i - 1i64);
@@ -103,24 +83,14 @@ fn find_eocd__pruv_body(buf: &[u8]) -> i64 {
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline(always)]
-pub fn find_eocd(buf: &[u8]) -> i64 {
-    let pruv_big_0 = (buf.len() as u64) > (1u64 << 40);
-    #[cold] #[inline(never)] fn pruv_len_slow(buf: usize) -> ! { panic!("pruv: invalid representation: {} (array length)", buf) }
-    if pruv_big_0 { pruv_len_slow(buf.len()) }
-    if !(((buf.len() as i64) <= 1000000000000i64)) { panic!("{}", "pruv: requires violated: find_eocd: (len(buf) <= 1000000000000)"); }
-    find_eocd__pruv_body(buf)
-}
-
-#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
-fn zip_uncompressed_total__pruv_body(buf: &[u8]) -> i64 {
+fn pruv_m_f_1_22_zip_uncompressed_total__pruv_body(buf: &[u8]) -> i64 {
     let n: i64 = (buf.len() as i64);
-    let eocd: i64 = find_eocd__pruv_body(buf);
+    let eocd: i64 = pruv_m_f_1_9_find_eocd__pruv_body(buf);
     if (eocd < 0i64) {
         return (-1i64);
     }
-    let count: i64 = u16le__pruv_body(buf, (eocd + 10i64));
-    let mut at: i64 = u32le__pruv_body(buf, (eocd + 16i64));
+    let count: i64 = pruv_m_f_1_5_u16le__pruv_body(buf, (eocd + 10i64));
+    let mut at: i64 = pruv_m_f_1_5_u32le__pruv_body(buf, (eocd + 16i64));
     if ((count == 65535i64) || (at == 4294967295i64)) {
         return (-2i64);
     }
@@ -130,30 +100,74 @@ fn zip_uncompressed_total__pruv_body(buf: &[u8]) -> i64 {
         if ((at + 46i64) > n) {
             return (-1i64);
         }
-        if (u32le__pruv_body(buf, at) != 33639248i64) {
+        if (pruv_m_f_1_5_u32le__pruv_body(buf, at) != 33639248i64) {
             return (-1i64);
         }
-        let size: i64 = u32le__pruv_body(buf, (at + 24i64));
+        let size: i64 = pruv_m_f_1_5_u32le__pruv_body(buf, (at + 24i64));
         if (size == 4294967295i64) {
             return (-2i64);
         }
         total = (total + size);
-        at = ((((at + 46i64) + u16le__pruv_body(buf, (at + 28i64))) + u16le__pruv_body(buf, (at + 30i64))) + u16le__pruv_body(buf, (at + 32i64)));
+        at = ((((at + 46i64) + pruv_m_f_1_5_u16le__pruv_body(buf, (at + 28i64))) + pruv_m_f_1_5_u16le__pruv_body(buf, (at + 30i64))) + pruv_m_f_1_5_u16le__pruv_body(buf, (at + 32i64)));
         k = (k + 1i64);
     }
     return total;
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
+#[inline(always)]
+fn zip_size__pruv_body(data: &[u8]) -> ::std::option::Option<i64> {
+    let n: i64 = pruv_m_f_1_22_zip_uncompressed_total__pruv_body(data);
+    if (n == (-1i64)) {
+        return None::<i64>;
+    }
+    return Some::<i64>(n);
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline]
-pub fn zip_uncompressed_total(buf: &[u8]) -> i64 {
-    let pruv_big_0 = (buf.len() as u64) > (1u64 << 40);
-    #[cold] #[inline(never)] fn pruv_len_slow(buf: usize) -> ! { panic!("pruv: invalid representation: {} (array length)", buf) }
-    if pruv_big_0 { pruv_len_slow(buf.len()) }
-    if !(((buf.len() as i64) <= 1000000000000i64)) { panic!("{}", "pruv: requires violated: zip_uncompressed_total: (len(buf) <= 1000000000000)"); }
-    zip_uncompressed_total__pruv_body(buf)
+pub fn zip_size(data: &[u8]) -> ::std::option::Option<i64> {
+    let pruv_big_0 = (data.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(data: usize) -> ! { panic!("pruv: invalid representation: {} (array length)", data) }
+    if pruv_big_0 { pruv_len_slow(data.len()) }
+    if !(((data.len() as i64) <= 1000000000000i64)) { panic!("{}", "pruv: requires violated: crate::zip_size: (len(data) <= 1000000000000)"); }
+    zip_size__pruv_body(data)
 }
 
 }
 #[allow(unused_imports)]
 pub use self::pruv_impl::*;
+
+#[cfg(not(panic = "unwind"))]
+compile_error!("Pruv Node-API requires panic = 'unwind' for checked entry contracts");
+#[allow(non_snake_case, non_camel_case_types, unused_imports)]
+mod pruv_node {
+    use napi_derive::napi;
+    use napi::bindgen_prelude::{Buffer, Uint8Array};
+
+    #[allow(dead_code)]
+    fn integer(n: f64, lo: f64, hi: f64) -> napi::Result<f64> {
+        if n.fract() != 0.0 || n < lo || n > hi {
+            return Err(napi::Error::new(napi::Status::InvalidArg, "expected a safe integer in range"));
+        }
+        Ok(n)
+    }
+
+    fn checked<T>(call: impl FnOnce() -> T) -> napi::Result<T> {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(call)).map_err(|p| {
+            let msg = p.downcast_ref::<String>().map(String::as_str)
+                .or_else(|| p.downcast_ref::<&str>().copied()).unwrap_or("Pruv entry failed");
+            let status = if msg.starts_with("pruv: requires") || msg.starts_with("pruv: invalid representation") {
+                napi::Status::InvalidArg
+            } else {
+                napi::Status::GenericFailure
+            };
+            napi::Error::new(status, msg.to_owned())
+        })
+    }
+    #[napi(js_name = "zipSize")]
+    pub fn export_zip_size(a0: Uint8Array) -> napi::Result<Option<f64>> {
+        let answer = checked(|| super::pruv_impl::zip_size(&a0))?;
+        Ok(answer.map(|v| -> napi::Result<_> { Ok(integer(v as f64, -9007199254740991.0, 9007199254740991.0)?) }).transpose()?)
+    }
+}

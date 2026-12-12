@@ -73,6 +73,48 @@ Exports (`index.mjs`):
 - `tokenizeRecords(text)` → number[] — the verified Pruv tokenize of Lair search.ts (Unicode 17.0 lowercase with Final_Sigma, `[\p{L}\p{N}]+` words, CJK runs as the whole run when 3..=8 characters plus every two-character pair): `[count, per token: n, code points]`.
 - `tokenize(text)` — Lair's token string array from tokenizeRecords. Lone surrogates reach Pruv as U+FFFD.
 
+## Generated Node-API entries
+
+From the repository root, run `pruvc bench/l0/stamp.pruv --emit napi -o stamp.rs`.
+Include the result as a Rust module in a `cdylib` with the same `napi` and
+`napi-derive` v3 dependencies as [Cargo.toml](Cargo.toml) and use
+[napi-build](build.rs) in the build script. Rust's default `panic = "unwind"`
+is required. The emitted module contains the regular Rust implementation and
+wrappers for root public host entries. Legacy single-file programs expose their
+ordinary non-generic functions. Use explicit `pub fn` to keep helpers private.
+Names such as `read_value` become `readValue`. Conflicting names, missing checked
+headers (including raw entries) and unsupported boundary types produce the JSON
+diagnostic `codegen/napi_glue` before writing output. Normal Pruv entry signature
+and verification rules still apply. Use the Rust backend without `--trust-callers`,
+`--proven-entries`, `--also-llvm` or `--wasm-glue`.
+
+| Rust entry | JS representation |
+| --- | --- |
+| `&str`, `String` | String via Node-API UTF-8 conversion |
+| `&[u8]`, `Vec<u8>` | Uint8Array or Buffer input, Buffer output. Owned inputs copy. |
+| `i32`, `u32`, other integer widths including `i64`, `u64`, `usize` | Number. Must be an integer in both the Rust range and ±(2^53 − 1) on input and output, else `InvalidArg`. |
+| `f64`, `bool` | Number, boolean |
+| `Option<T>` | null or undefined on input for None, null on return, optional fields may be omitted |
+| `Result<T, E>` return | T on success, thrown Error with code `GenericFailure` and `Pruv Err: <debug value>` on failure |
+| Public unsealed records | `#[napi(object)]` with camel-case fields |
+| Other supported slices (input) and vectors | JS arrays of mapped elements |
+| Unit return | undefined |
+
+Unsupported examples include inout parameters, Result inputs, user enums as
+values, tuples, nested options and sealed records. A checked Rust entry evaluates
+its own executable `requires` before the body. The wrapper catches failures and
+throws an Error (`InvalidArg` for a violated precondition). The Rust panic hook
+can log the diagnostic to stderr. An unlowerable precondition fails Rust generation.
+
+`regen.py` uses this mode for cellStr, chatRefText, luhn, stamp, textLineCounts
+(native textLines), hostWithin and zipUncompressedTotal. The last two concatenate
+[host_within.pruv](host_within.pruv) and [zip_total.pruv](zip_total.pruv) respectively
+to their legacy bench sources before verification. These public entries expose
+Result and Option. The JS layer translates the ZIP64 marker to Infinity and
+maps the host length error back to the public `InvalidArg` code.
+Run `python3 tests/napi/check.py pruvc-rs/target/release/pruvc --node` for the
+standalone type and error tests.
+
 ## Regenerate
 
 ```
@@ -109,10 +151,66 @@ Run it on any branch with `gh workflow run node-bridge.yml --ref <branch>`.
 independent JS oracles (must be 0 mismatches) and reports, informationally,
 how often the verbatim Lair TS originals differ.
 
+### Windows x64 (native)
+
+Install the x64 MSVC C++ build tools, Windows SDK, stable Rust MSVC host,
+Node 22 x64 and Python 3. From PowerShell at the repository root with the
+checked-in generated sources, run:
+
+```powershell
+rustup target add x86_64-pc-windows-msvc
+$env:PYTHONUTF8 = "1"
+$env:PYTHON = (Get-Command python.exe).Source
+$env:_CL_ = "-MP4"
+$env:CMAKE_BUILD_PARALLEL_LEVEL = "2"
+$env:CARGO_BUILD_JOBS = "4"
+node bridge/node/build.mjs
+node bridge/node/test.mjs
+```
+
+`rustc -vV` must show `host: x86_64-pc-windows-msvc`. The build script copies
+`pruv_node_bridge.dll` to `bridge/node/pruv_bridge-win32-x64.node` and
+`bridge/node/pruv_bridge.node`. The locked napi-sys 3.4.1 resolves symbols
+from the host process on MSVC, so the bridge needs no node.lib or import-library
+download. Building the bridge from generated sources does not build Z3 or LLVM.
+
+### Cross-build from macOS to Windows x64
+
+Use the x64 import libraries from a licensed Visual Studio and Windows SDK
+installation. These Git Bash commands create the library archive on Windows
+(adjust the installed version directories). No C/C++ compiler runs on the Mac.
+
+```bash
+vc="/c/Program Files/Microsoft Visual Studio/2022/Community/VC/Tools/MSVC/14.44.35207/lib/x64"
+sdk="/c/Program Files (x86)/Windows Kits/10/Lib/10.0.26100.0"
+tar -cf win64-libs.tar -C "$vc" msvcrt.lib vcruntime.lib legacy_stdio_definitions.lib \
+  -C "$sdk/ucrt/x64" ucrt.lib -C "$sdk/um/x64" kernel32.lib ntdll.lib userenv.lib \
+  ws2_32.lib dbghelp.lib advapi32.lib user32.lib bcrypt.lib ole32.lib shell32.lib synchronization.lib
+```
+
+Transfer the archive to the Mac. From the repository root, using a library
+directory without whitespace and the Rust toolchain's bundled rust-lld:
+
+```bash
+rustup target add x86_64-pc-windows-msvc
+libs=$(mktemp -d /tmp/pruv-libs.XXXXXX)
+tar -xf win64-libs.tar -C "$libs"
+export _CL_=-MP4 CMAKE_BUILD_PARALLEL_LEVEL=2 CARGO_BUILD_JOBS=4
+export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld
+export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-Lnative=$libs"
+export CARGO_TARGET_DIR="$PWD/bridge/node/target"
+cargo build --release --manifest-path bridge/node/Cargo.toml --locked --target x86_64-pc-windows-msvc
+cp "$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/pruv_node_bridge.dll" bridge/node/pruv_bridge-win32-x64.node
+```
+
+Copy the resulting `.node` to the same relative path on Windows, then run
+`node bridge/node/test.mjs` there. The native build script overwrites this
+file, so skip that script when testing the cross-build.
+
 ## `requires` → exception
 
-The generated code panics when its `requires` is violated. The wrapper checks
-first and throws a JS `Error` (`InvalidArg`) instead: For clipChars, alignOffset, cutCell, under (path) and validThread the length
+Generated wrappers catch contract failures as described above. Hand-written wrappers
+check first and throw a JS `Error` (`InvalidArg`). For clipChars, alignOffset, cutCell, under (path) and validThread the length
 limits apply to the prefix index.mjs passes (at most chars + 1, offset + 1, 201, root.length + 1 and 129 units), so the
 length rows of those functions are defensive limits of the native entry.
 
@@ -120,7 +218,7 @@ length rows of those functions are defensive limits of the native entry.
 | --- | --- | --- |
 | `clipBytes` | `max` outside 0..=1000000 | `clipBytes: max must be in 0..=1000000` |
 | `clipBytes` | text > 1000000 UTF-8 bytes | `clipBytes: text must be at most 1000000 UTF-8 bytes` |
-| `hostWithin` | host or site > 4096 UTF-8 bytes | `hostWithin: host and site must be at most 4096 UTF-8 bytes each` |
+| `hostWithin` | host or site > 4096 UTF-8 bytes | `InvalidArg` |
 | `versionAtLeast` | a or b > 4096 UTF-8 bytes | `versionAtLeast: a and b must be at most 4096 UTF-8 bytes each` |
 | `colLetters` | nonfinite, fractional, negative or > 1e15 number | `colLetters: col must be an integer in 0..=1000000000000000` |
 | `termPlain` / `termState` | state not an integer in 0..=11 | `termPlain: state must be an integer in 0..=11` (or `termState: ...`) |
@@ -133,15 +231,15 @@ length rows of those functions are defensive limits of the native entry.
 | `numberRanges` | an element nonfinite, fractional or outside -1e15..=1e15 | `numberRanges: numbers must be integers in -1000000000000000..=1000000000000000` |
 | `countListText` / `countListMore` / `countList` | a page or count nonfinite, fractional or outside -1e15..=1e15, pages and counts of different length, max not an integer in 0..=1e9, n not an integer in 0..=1e12 | `countListText: max must be an integer in 0..=1000000000` (and similar) |
 | `imageCountText` / `imageCounts` | a page or count nonfinite, fractional or outside -1e15..=1e15, pages and counts of different length | `imageCountText: pages and counts must be integers in -1000000000000000..=1000000000000000` (and similar) |
-| `textLineCounts` / `textLines` | text not a string (type error), text > 5e11 UTF-8 bytes, chars nonfinite, fractional or outside -1e15..=1e15 | `textLineCounts: chars must be an integer in -1000000000000000..=1000000000000000` (and similar) |
-| `luhn` | text not a string (type error), text > 1e10 UTF-8 bytes | `luhn: text must be at most 10000000000 UTF-8 bytes` |
-| `chatRefText` | title or id not a string (type error), title or id > 1e11 UTF-8 bytes | `chatRefText: title and id must each be at most 100000000000 UTF-8 bytes` |
+| `textLineCounts` / `textLines` | text not a string (type error), text > 5e11 UTF-8 bytes, chars nonfinite, fractional or outside -1e15..=1e15 | generated argument or contract diagnostic |
+| `luhn` | text not a string (type error), text > 1e10 UTF-8 bytes | generated argument or contract diagnostic |
+| `chatRefText` | title or id not a string (type error), title or id > 1e11 UTF-8 bytes | generated argument or contract diagnostic |
 | `tomlString` | value not a string (type error), value > 1e11 UTF-8 bytes | `tomlString: value must be at most 100000000000 UTF-8 bytes` |
 | `stripUserInfo` | text not a string (type error), text > 1e11 UTF-8 bytes | `stripUserInfo: text must be at most 100000000000 UTF-8 bytes` |
 | `validThread` | text not a string (type error), text > 1e11 UTF-8 bytes | `validThread: text must be at most 100000000000 UTF-8 bytes` |
 | `clipChars` | text not a string (type error), chars nonfinite, fractional or outside 0..=1e11, text > 1e11 UTF-8 bytes | `clipChars: chars must be an integer in 0..=100000000000` (and similar) |
 | `alignOffset` | text not a string (type error), offset nonfinite, fractional or outside 0..=1e11, text > 1e11 UTF-8 bytes | `alignOffset: offset must be an integer in 0..=100000000000` (and similar) |
-| `stamp` | ms not a number (type error), nonfinite, fractional or outside -1e15..=1e15 | `stamp: ms must be an integer in -1000000000000000..=1000000000000000` |
+| `stamp` | ms not a number (type error), nonfinite, fractional or outside -1e15..=1e15 | generated argument or contract diagnostic |
 | `oneLine` | text not a string (type error), max nonfinite, fractional or outside 0..=1e11, text > 1e11 UTF-8 bytes | `oneLine: max must be an integer in 0..=100000000000` (and similar) |
 | `joinRangeParts` | parts not an array of strings (type error), or the parts together > 1e12 UTF-8 bytes | `joinRangeParts: parts must be at most 1000000000000 UTF-8 bytes in total` |
 | `cutCell` | text not a string (type error), or text > 1e12 UTF-8 bytes | `cutCell: text must be at most 1000000000000 UTF-8 bytes` |
@@ -166,7 +264,7 @@ length rows of those functions are defensive limits of the native entry.
 | `notePairs` | has 0 with entries | `notePairs: pre must be empty when has is 0` |
 | `notePairs` | an entry or key not an integer in 0..=1e9 | `notePairs: entries and keys must be integers in 0..=1000000000` |
 | `cellDate` | ms nonfinite, fractional or outside -8.64e15..=8.64e15 (a non-number is a type error) | `cellDate: ms must be an integer in -8640000000000000..=8640000000000000` |
-| `cellStr` | text not a string (type error), or text > 1e12 UTF-8 bytes | `cellStr: text must be at most 1000000000000 UTF-8 bytes` |
+| `cellStr` | text not a string (type error), or text > 1e12 UTF-8 bytes | generated argument or contract diagnostic |
 | `cellInt` | n nonfinite, fractional or outside -(2^53-1)..=2^53-1 (a non-number is a type error) | `cellInt: n must be an integer in -9007199254740991..=9007199254740991` |
 | `sha256Hex` | text over 536,870,912 UTF-8 bytes (a non-string is a type error) | `sha256Hex: text must be at most 536870912 UTF-8 bytes` |
 | `extractVersionOf` | any part over 134,217,728 UTF-8 bytes (a non-string or missing kind is a type error) | `extractVersionOf: each part must be at most 134217728 UTF-8 bytes` |

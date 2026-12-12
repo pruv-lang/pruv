@@ -3,8 +3,8 @@
 //! JS strings are converted to UTF-8 by Node-API; lone surrogates become
 //! U+FFFD. All byte limits below count UTF-8 bytes, not UTF-16 code units.
 //!
-//! Each wrapper checks the Pruv `requires` clause and throws a JS exception
-//! instead of letting the generated code panic.
+//! Generated wrappers translate checked entry failures into JS exceptions.
+//! The remaining hand-written wrappers validate their inputs before the call.
 
 use napi::bindgen_prelude::Utf16String;
 use napi_derive::napi;
@@ -231,17 +231,6 @@ pub fn clip_bytes(text: String, max: i64) -> napi::Result<String> {
     Ok(clip_bytes_gen::clip_bytes(&text, max))
 }
 
-#[napi(js_name = "hostWithin")]
-pub fn host_within(host: String, site: String) -> napi::Result<bool> {
-    if host.len() > 4096 || site.len() > 4096 {
-        return Err(napi::Error::new(
-            napi::Status::InvalidArg,
-            "hostWithin: host and site must be at most 4096 UTF-8 bytes each",
-        ));
-    }
-    Ok(host_within_gen::host_within(&host, &site))
-}
-
 const DECODE_MAX: usize = 1_000_000_000_000;
 // Index = decode_kind result: 0 UTF-8 BOM, 1 UTF-16LE BOM, 2 UTF-16BE BOM, 3 valid UTF-8, 4 EUC-KR.
 const ENCODINGS: [&str; 5] = ["utf-8", "utf-16le", "utf-16be", "utf-8", "cp949"];
@@ -278,19 +267,6 @@ pub fn decode_bytes(data: napi::bindgen_prelude::Uint8Array) -> napi::Result<Dec
 pub fn looks_binary(data: napi::bindgen_prelude::Uint8Array) -> napi::Result<bool> {
     decode_input("looksBinary", &data)?;
     Ok(decode_bytes_gen::looks_binary(&data))
-}
-
-/// Lair zipUncompressedTotal: the uncompressed-size sum from the zip central directory, read before
-/// inflating. null = not a zip or unreadable directory, Infinity = zip64-shaped (size unknown).
-/// Totals are at most 65534 * (2^32 - 2) < 2^53, so the f64 is exact.
-#[napi(js_name = "zipUncompressedTotal")]
-pub fn zip_uncompressed_total(data: napi::bindgen_prelude::Uint8Array) -> napi::Result<Option<f64>> {
-    decode_input("zipUncompressedTotal", &data)?;
-    Ok(match zip_total_gen::zip_uncompressed_total(&data) {
-        -1 => None,
-        -2 => Some(f64::INFINITY),
-        total => Some(total as f64),
-    })
 }
 
 /// Downsampled PNG scanlines (filter byte 0 + samples per row) for encodePng.
@@ -683,17 +659,6 @@ pub fn cell_date(ms: f64) -> napi::Result<String> {
     Ok(cell_date_gen::cell_date(ms as i64))
 }
 
-/// Lair cellText (src/documents/sheets.ts), the string branch: every "\r\n" and "\n" becomes a space, then
-/// ECMAScript trim white space is cut from both ends. A lone surrogate in the input reaches Pruv as U+FFFD.
-#[napi(js_name = "cellStr")]
-pub fn cell_str(text: String) -> napi::Result<String> {
-    if text.len() as u64 > 1_000_000_000_000 {
-        return Err(napi::Error::new(napi::Status::InvalidArg,
-            "cellStr: text must be at most 1000000000000 UTF-8 bytes"));
-    }
-    Ok(cell_str_gen::cell_str(&text))
-}
-
 /// Lair cellText (src/documents/sheets.ts), the number branch on safe integers:
 /// String(Number(n.toPrecision(15))), so a 16-digit integer is rounded to 15 significant digits (ties away
 /// from zero). -0 gives "0", as in the TS.
@@ -837,43 +802,6 @@ pub fn image_count_text(pages: Vec<f64>, counts: Vec<f64>) -> napi::Result<Strin
     Ok(image_counts_gen::image_counts(&p, &c))
 }
 
-/// The line part of Lair textDraft (src/documents/extract.ts): [line count, kept line count] for the text
-/// split on LF (one trailing CR dropped per line, an empty last line dropped) under the character limit.
-#[napi(js_name = "textLineCounts")]
-pub fn text_line_counts(text: String, chars: f64) -> napi::Result<Vec<f64>> {
-    if text.len() as u64 > 500_000_000_000 {
-        return Err(napi::Error::new(napi::Status::InvalidArg,
-            "textLineCounts: text must be at most 500000000000 UTF-8 bytes"));
-    }
-    if !chars.is_finite() || chars.fract() != 0.0 || !(-1e15..=1e15).contains(&chars) {
-        return Err(napi::Error::new(napi::Status::InvalidArg,
-            "textLineCounts: chars must be an integer in -1000000000000000..=1000000000000000"));
-    }
-    Ok(text_lines_gen::text_lines(&text, chars as i64).iter().map(|&x| x as f64).collect())
-}
-
-/// Lair luhn (src/shared/common-memory.ts): the Luhn check over the UTF-16 units of the text, as
-/// sensitiveReason runs it on 13- to 19-digit runs.
-#[napi(js_name = "luhn")]
-pub fn luhn(text: String) -> napi::Result<bool> {
-    if text.len() as u64 > 10_000_000_000 {
-        return Err(napi::Error::new(napi::Status::InvalidArg,
-            "luhn: text must be at most 10000000000 UTF-8 bytes"));
-    }
-    Ok(luhn_gen::luhn(&text))
-}
-
-/// Lair chatRefText (src/shared/chat-ref.ts): the chat reference text `@[title](chat:id)`, each whitespace
-/// run of the title holding a CR or LF folded to one space and `\`, `[`, `]` escaped with `\`.
-#[napi(js_name = "chatRefText")]
-pub fn chat_ref_text(title: String, id: String) -> napi::Result<String> {
-    if title.len() as u64 > 100_000_000_000 || id.len() as u64 > 100_000_000_000 {
-        return Err(napi::Error::new(napi::Status::InvalidArg,
-            "chatRefText: title and id must each be at most 100000000000 UTF-8 bytes"));
-    }
-    Ok(chat_ref_gen::chat_ref_text(&title, &id))
-}
-
 /// Lair tomlString (src/backend/provider-accounts.ts): a TOML basic string, `"` and `\` escaped with `\` and
 /// U+0000..U+001F, U+007F, U+2028, U+2029 written as `\u` with four lowercase hex digits.
 #[napi(js_name = "tomlString")]
@@ -935,16 +863,6 @@ pub fn align_offset(text: String, offset: f64) -> napi::Result<i64> {
             "alignOffset: text must be at most 100000000000 UTF-8 bytes"));
     }
     Ok(align_offset_gen::align_offset(&text, offset as i64))
-}
-
-/// Lair stamp (src/backend/clip-notice.ts): a clip time in ms as the 0:03.2 label.
-#[napi(js_name = "stamp")]
-pub fn stamp(ms: f64) -> napi::Result<String> {
-    if !ms.is_finite() || ms.fract() != 0.0 || !(-1e15..=1e15).contains(&ms) {
-        return Err(napi::Error::new(napi::Status::InvalidArg,
-            "stamp: ms must be an integer in -1000000000000000..=1000000000000000"));
-    }
-    Ok(stamp_gen::stamp(ms as i64))
 }
 
 /// Lair oneLine (src/backend/engine-import/tail.ts): whitespace runs folded to one space, trimmed and cut

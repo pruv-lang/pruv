@@ -140,3 +140,37 @@ pub fn luhn(s: &str) -> bool {
 }
 #[allow(unused_imports)]
 pub use self::pruv_impl::*;
+
+#[cfg(not(panic = "unwind"))]
+compile_error!("Pruv Node-API requires panic = 'unwind' for checked entry contracts");
+#[allow(non_snake_case, non_camel_case_types, unused_imports)]
+mod pruv_node {
+    use napi_derive::napi;
+    use napi::bindgen_prelude::{Buffer, Uint8Array};
+
+    #[allow(dead_code)]
+    fn integer(n: f64, lo: f64, hi: f64) -> napi::Result<f64> {
+        if n.fract() != 0.0 || n < lo || n > hi {
+            return Err(napi::Error::new(napi::Status::InvalidArg, "expected a safe integer in range"));
+        }
+        Ok(n)
+    }
+
+    fn checked<T>(call: impl FnOnce() -> T) -> napi::Result<T> {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(call)).map_err(|p| {
+            let msg = p.downcast_ref::<String>().map(String::as_str)
+                .or_else(|| p.downcast_ref::<&str>().copied()).unwrap_or("Pruv entry failed");
+            let status = if msg.starts_with("pruv: requires") || msg.starts_with("pruv: invalid representation") {
+                napi::Status::InvalidArg
+            } else {
+                napi::Status::GenericFailure
+            };
+            napi::Error::new(status, msg.to_owned())
+        })
+    }
+    #[napi(js_name = "luhn")]
+    pub fn export_luhn(a0: String) -> napi::Result<bool> {
+        let answer = checked(|| super::pruv_impl::luhn(&a0))?;
+        Ok(answer)
+    }
+}

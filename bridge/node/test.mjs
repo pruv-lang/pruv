@@ -286,7 +286,8 @@ function mustThrow(name, fn) {
 }
 mustThrow("clipBytes('a', -1)", () => clipBytes('a', -1));
 mustThrow("clipBytes('a', 1000001)", () => clipBytes('a', 1000001));
-mustThrow("hostWithin('x'.repeat(4097), 'a')", () => hostWithin('x'.repeat(4097), 'a'));
+mustInvalidArg("hostWithin('x'.repeat(4097), 'a')", () => hostWithin('x'.repeat(4097), 'a'));
+mustInvalidArg('hostWithin long site', () => hostWithin('a', 'é'.repeat(2049)));
 function mustInvalidArg(name, fn) {
   try { fn(); } catch (e) {
     if (e instanceof Error && e.code === 'InvalidArg') return;
@@ -1109,9 +1110,9 @@ for (const [ms, want] of stampRows) {
   }
   if (tsStamp(ms) !== got) stampTsDiff++;
 }
-mustThrow('stamp fractional ms', () => stamp(1.5));
-mustThrow('stamp ms over 1e15', () => stamp(1e15 + 2));
-mustThrow('stamp NaN ms', () => stamp(NaN));
+mustInvalidArg('stamp fractional ms', () => stamp(1.5));
+mustInvalidArg('stamp ms over 1e15', () => stamp(1e15 + 2));
+mustInvalidArg('stamp NaN ms', () => stamp(NaN));
 mustThrow('stamp string ms', () => stamp('1'));
 const oneLineRows = emitRows('one_line');
 // Known difference: where slice stops inside a surrogate pair TS keeps a lone high surrogate; the bridge

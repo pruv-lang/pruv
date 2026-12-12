@@ -45,6 +45,7 @@ pub mod modules;
 pub mod impl_shape;
 pub mod methods;
 pub mod mono;
+pub mod napi;
 pub mod parser;
 pub mod parallel_shim;
 pub mod pyio;

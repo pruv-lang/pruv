@@ -11,7 +11,7 @@ Safeguards that have been proven (range checks, overflow checks) are erased so t
 
 ## Current status (prototype v0.1)
 The canonical compiler is the Rust implementation `pruvc` (`pruvc-rs/`). It is a single executable that statically includes z3 and LLVM (the macOS build still depends dynamically on Homebrew libzstd; the release build is on hold),
-and `--emit rs|ll|obj|exe` produces Rust source, LLVM IR, an object file, or an executable.
+and `--emit rs|napi|ll|obj|exe` produces Rust source, Rust with Node-API wrappers, LLVM IR, an object file, or an executable.
 The Python implementation `pruvc/` is FROZEN since bundle PF (decision 2026-11-25): it stays in the tree but gets no new features; new language features go into the Rust compiler `pruvc-rs/` only.
 The test harness runs Rust only by default. The old py-vs-rs comparisons (`tests/diff_parse.py`, `diff_trace.py`, `diff_llvm.py`, `diff_rust.py`, `diff_compilers.py`, `m3_all.py`) became golden-file checks (`tests/golden.py`, files in `tests/golden/`); the old comparison is opt-in via `--vs-py` and not run by CI. `tests/run_all.py --compiler py` is also opt-in and not run by CI.
 The default tests target the Rust implementation (the release build is on hold).
@@ -29,6 +29,12 @@ If `--rust-bindings` is omitted, `--emit ll` writes the bindings to the `-o` nam
 If `-o` is omitted, `--emit exe` uses the input name with its extension stripped (with `.exe` appended for a Windows target) and links with the system linker (the environment variable `PRUVC_LINKER` if set; otherwise macOS `xcrun --find cc` (or `cc` if that is missing), Linux `cc`). Linking an exe for a Windows target is not supported yet (only the `.exe` naming rule is in place). Other options:
 `--no-verify`, `--trust-callers`, `--contract-budget N` (for testing), `--target TRIPLE`, `-mcpu=CPU`, `--backend rust|llvm`, `--rust-bindings PATH`, `--also-llvm LL RS` (together with `--emit rs`, for testing).
 The test tools (`tests/run_all.py` etc.) use this binary by default (`--compiler py` for the Python implementation, `--compiler-path` for another location).
+
+### Node-API output (`--emit napi`)
+
+`pruvc bench/l0/stamp.pruv --emit napi -o stamp.rs` emits the Rust implementation
+and a checked `#[napi]` export for Node and Electron. Compile it as a module in
+a napi-rs v3 cdylib. See the [type mapping, restrictions and Windows build](bridge/node/README.md#generated-node-api-entries).
 
 ### Frozen Python implementation (no new features since bundle PF, 2026-11-25)
 A Python 3.9 + z3 prototype: parser → type and effect checking → z3 proof → Rust code generation → rustc.

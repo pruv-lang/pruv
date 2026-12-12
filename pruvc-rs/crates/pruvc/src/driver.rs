@@ -434,7 +434,7 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
     match a.kind {
         // Stage 7: the Rust-source backend. Like Python compile_file, all the text (rs, and with --also-llvm also ll and bindings)
         // is produced first and only then are files written (on a generator error no file is written). Write order: OUT, LL, RS.
-        Kind::Rs => {
+        Kind::Rs | Kind::Napi => {
             let (rs_text, manifest) = pruv_core::codegen::gen_rust_concrete_with_entries(
                 gprog,
                 a.verify,
@@ -455,6 +455,10 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
             };
             // WASMOUT: the wasm32 wrappers go after the generated source (cfg-gated, so the file still builds natively)
             let mut rs_text = rs_text;
+            if a.kind == Kind::Napi {
+                let wrappers = pruv_core::napi::glue(&rs_text, gprog).map_err(|e| Fail::Lang(vec![e]))?;
+                rs_text.push_str(&wrappers);
+            }
             let glue = match &a.wasm_glue {
                 Some(path) => {
                     let p = Path::new(path);

@@ -91,7 +91,7 @@ fn parse_ty(t: &str) -> Option<Ty> {
 }
 
 /// Splits `a: T, b: U<V, W>` at the top-level commas.
-fn split_params(ps: &str) -> Vec<&str> {
+pub(crate) fn split_params(ps: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let (mut depth, mut start) = (0i32, 0usize);
     for (i, c) in ps.char_indices() {
@@ -112,13 +112,13 @@ fn split_params(ps: &str) -> Vec<&str> {
 }
 
 /// A public entry as the backend emitted it: name, parameters (name, Rust type text), result type text ("" = unit).
-struct Header {
-    name: String,
-    params: Vec<(String, String)>,
-    ret: String,
+pub(crate) struct Header {
+    pub(crate) name: String,
+    pub(crate) params: Vec<(String, String)>,
+    pub(crate) ret: String,
 }
 
-fn parse_header(line: &str) -> Option<Header> {
+pub(crate) fn parse_header(line: &str) -> Option<Header> {
     let rest = line.strip_prefix("pub fn ")?;
     let name_end = rest.find(['(', '<'])?;
     let name = rest[..name_end].to_string();

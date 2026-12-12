@@ -20,14 +20,28 @@ function loadNative() {
     `Build one with node bridge/node/build.mjs or download the pruv_bridge-${tag}.node CI artifact.`);
 }
 export const clipBytes = native.clipBytes;
-export const hostWithin = native.hostWithin;
+export function hostWithin(host, site) {
+  try {
+    return native.checkedHostWithin(host, site);
+  } catch (error) {
+    // Preserve the public error for the adapter's length-limit Err(1).
+    if (error.code === 'GenericFailure' && error.message === 'Pruv Err: 1') {
+      error.code = 'InvalidArg';
+      error.message = 'hostWithin: host and site must be at most 4096 UTF-8 bytes each';
+    }
+    throw error;
+  }
+}
 export const versionAtLeast = native.versionAtLeast;
 export const colLetters = native.colLetters;
 export const termPlain = native.termPlain;
 export const termState = native.termState;
 export const decodeBytes = native.decodeBytes;
 export const looksBinary = native.looksBinary;
-export const zipUncompressedTotal = native.zipUncompressedTotal;
+export function zipUncompressedTotal(bytes) {
+  const size = native.zipSize(bytes);
+  return size === -2 ? Infinity : size;
+}
 /** Lair splitText (src/documents/chunker.ts): pieces of at most max UTF-16 units. Pruv works on the
  *  string's UTF-16 units (lone surrogates as they are) and returns unit ranges; slicing here keeps
  *  the pieces as cheap views of `text`. */
@@ -138,14 +152,14 @@ export const imageCountText = native.imageCountText;
 export function imageCounts(items) {
   return native.imageCountText(items.map(item => item.page), items.map(item => item.count));
 }
-export const textLineCounts = native.textLineCounts;
+export const textLineCounts = native.textLines;
 
 /** The line part of Lair textDraft (src/documents/extract.ts): { lines, keep } — the line count after the LF
  *  split (one trailing CR dropped per line, an empty last line dropped) and how many leading lines fit the
  *  character limit chars (running total of UTF-16 length + 1), from the verified Pruv textLineCounts
  *  (chars must be an integer in -1e15..=1e15, InvalidArg otherwise). */
 export function textLines(text, chars) {
-  const [lines, keep] = native.textLineCounts(text, chars);
+  const [lines, keep] = native.textLines(text, chars);
   return { lines, keep };
 }
 
