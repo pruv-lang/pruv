@@ -1254,6 +1254,7 @@ must_reject|tests/must_reject/lang44_capacity.pruv	1 case: obl=1 1	default=c53ff
 must_reject|tests/must_reject/lang44_count_bound.pruv	1 case: obl=1 1	default=257c2cf3885e
 must_reject|tests/must_reject/lang44_enum_table.pruv	1 case: obl=0 1	default=c7fab40974a0
 must_reject|tests/must_reject/lang46_optional_param_escape.pruv	1 case: obl=0 1	default=1c22dc82cbae
+must_reject|tests/must_reject/lang47_move_iter_record.pruv	1 case: obl=0 1	default=a98924344dc7
 must_reject|tests/must_reject/lg10_err_binder.pruv	1 case: obl=0 1	default=5f8757ac4ade
 must_reject|tests/must_reject/lg10_err_buffer_record.pruv	1 case: obl=0 1	default=1827c097935d
 must_reject|tests/must_reject/lg10_err_ctor_payload.pruv	1 case: obl=0 1	default=ae6b1074cf99
@@ -2969,6 +2970,7 @@ runtime|tests/runtime/l3_rt_resize_narrow.pruv	1 case: obl=59 1	default=59942f73
 runtime|tests/runtime/l3_rt_truncate.pruv	1 case: obl=49 1	default=cf017f0f6a7a
 runtime|tests/runtime/l3_static_str.pruv	1 case: obl=6 1	default=8ce6e75a9566
 runtime|tests/runtime/lang43_checked.pruv	1 case: obl=16 1	default=5941fd938946
+runtime|tests/runtime/lang47_record_iter.pruv	1 case: obl=10 1	default=2e0906080738
 runtime|tests/runtime/lg10_e1_bool_err.pruv	1 case: obl=2 1	default=c6f0bd3a642d
 runtime|tests/runtime/lg10_e1_enum_err.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/lg10_e1_i64_same.pruv	1 case: obl=0 1	default=c0f6163aeb7a

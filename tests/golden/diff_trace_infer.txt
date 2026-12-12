@@ -1254,6 +1254,7 @@ must_reject|tests/must_reject/lang44_capacity.pruv	1 case: obl=1 1	--infer=477e3
 must_reject|tests/must_reject/lang44_count_bound.pruv	1 case: obl=1 1	--infer=62cca6dc7cf8
 must_reject|tests/must_reject/lang44_enum_table.pruv	1 case: obl=0 1	--infer=3c7fdac452ef
 must_reject|tests/must_reject/lang46_optional_param_escape.pruv	1 case: obl=0 1	--infer=7d0aa83bbfd4
+must_reject|tests/must_reject/lang47_move_iter_record.pruv	1 case: obl=0 1	--infer=72949ab5e49a
 must_reject|tests/must_reject/lg10_err_binder.pruv	1 case: obl=0 1	--infer=3450678d6a6d
 must_reject|tests/must_reject/lg10_err_buffer_record.pruv	1 case: obl=0 1	--infer=42755673a64b
 must_reject|tests/must_reject/lg10_err_ctor_payload.pruv	1 case: obl=0 1	--infer=3f49fa8f428b
@@ -2969,6 +2970,7 @@ runtime|tests/runtime/l3_rt_resize_narrow.pruv	1 case: obl=59 1	--infer=dbab946f
 runtime|tests/runtime/l3_rt_truncate.pruv	1 case: obl=117 1	--infer=d37cc1b90b79
 runtime|tests/runtime/l3_static_str.pruv	1 case: obl=6 1	--infer=c741f6bca82e
 runtime|tests/runtime/lang43_checked.pruv	1 case: obl=16 1	--infer=ff21b9cd186c
+runtime|tests/runtime/lang47_record_iter.pruv	1 case: obl=22 1	--infer=e2cd35e696a2
 runtime|tests/runtime/lg10_e1_bool_err.pruv	1 case: obl=2 1	--infer=b32dca76baae
 runtime|tests/runtime/lg10_e1_enum_err.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/lg10_e1_i64_same.pruv	1 case: obl=0 1	--infer=a887fdcb74d6

@@ -5052,7 +5052,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     iters.push((binder.name.clone(), format!("{}.iter_mut()", p)));
                     continue;
                 }
-                if binder.borrowed && stored == "string" {
+                if binder.borrowed {
                     self.refs.insert(binder.name.clone());
                     iters.push((binder.name.clone(), format!("{}.iter()", p)));
                     continue;

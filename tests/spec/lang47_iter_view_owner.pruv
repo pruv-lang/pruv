@@ -1,0 +1,12 @@
+// spec: R-6q-7 accept
+struct Turn { name: String }
+struct State { src: ref [u8], rows: Vec<Turn>, seen: bool }
+fn measure(src: [u8], take rows: Vec<Turn>) -> i64 {
+  let mut state: State = State { src: src, rows: move rows, seen: false };
+  for row in state.rows.iter() {
+    let name: ref str = row.name;
+    state.seen = true;
+    return len(name);
+  }
+  return 0;
+}

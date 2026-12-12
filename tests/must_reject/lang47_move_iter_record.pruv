@@ -1,0 +1,4 @@
+struct Turn { name: String }
+fn f(rows: Vec<Turn>) -> () {
+  for row in rows.iter() { let owner: Turn = move row; }
+}

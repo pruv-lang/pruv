@@ -1334,6 +1334,7 @@ must_reject|must_reject/lang44_capacity.pruv	2 cases: exit 2	llvm=f7f3e1ba8c3e	r
 must_reject|must_reject/lang44_count_bound.pruv	2 cases: exit 2	llvm=ee7ae53a41de	rust=ee7ae53a41de
 must_reject|must_reject/lang44_enum_table.pruv	2 cases: exit 2	llvm=b006b0fbb26a	rust=b006b0fbb26a
 must_reject|must_reject/lang46_optional_param_escape.pruv	2 cases: exit 2	llvm=1a70f62744b9	rust=1a70f62744b9
+must_reject|must_reject/lang47_move_iter_record.pruv	2 cases: exit 2	llvm=4bda43abcc9f	rust=4bda43abcc9f
 must_reject|must_reject/lg10_err_binder.pruv	2 cases: exit 2	llvm=4e0cb09bd58a	rust=4e0cb09bd58a
 must_reject|must_reject/lg10_err_buffer_record.pruv	2 cases: exit 2	llvm=983822251bfd	rust=983822251bfd
 must_reject|must_reject/lg10_err_ctor_payload.pruv	2 cases: exit 2	llvm=5c0b5d88c995	rust=5c0b5d88c995
@@ -3726,6 +3727,8 @@ runtime|runtime/l3_static_str [--foreign-checks all]	2 cases: exit 2	llvm=c5302b
 runtime|runtime/l3_static_str [--no-verify]	2 cases: exit 2	llvm=483788b43e73	rust=1dca9ee81c82
 runtime|runtime/l3_static_str [default]	2 cases: exit 2	llvm=c5302b7a25fb	rust=e2d23899a163
 runtime|runtime/lang43_checked	2 cases: exit 2	llvm=ed860cb87d76	rust=3a27012871f5
+runtime|runtime/lang47_record_iter [--no-verify]	2 cases: exit 2	llvm=bad272f780de	rust=00c046c4ddb4
+runtime|runtime/lang47_record_iter [default]	2 cases: exit 2	llvm=ba13b2a0b3f6	rust=3a96d2c83401
 runtime|runtime/lg10_e1_bool_err [--no-verify --trust-callers]	2 cases: exit 2	llvm=42624ef1de4e	rust=2fa53d51f46a
 runtime|runtime/lg10_e1_bool_err [--no-verify]	2 cases: exit 2	llvm=42624ef1de4e	rust=2fa53d51f46a
 runtime|runtime/lg10_e1_bool_err [--trust-callers]	2 cases: exit 2	llvm=c7eea5824321	rust=72aecf4528c6

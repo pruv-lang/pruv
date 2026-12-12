@@ -1,1 +1,1 @@
-{"stage": "type", "code": "for_iterable", "line": 5}
+{"backend": "rust", "gen_contains": ["for t in v.iter()"]}
