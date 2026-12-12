@@ -2939,6 +2939,7 @@ runtime|tests/runtime/gapfix34_rt_vec_requires.pruv	1 case: obl=4 1	--infer=4047
 runtime|tests/runtime/gapfix34_rt_vec_requires_bad.pruv	1 case: obl=4 1	--infer=f15ee38b1cfa
 runtime|tests/runtime/gapfix36_rt_results.pruv	1 case: obl=7 1	--infer=82a644b74160
 runtime|tests/runtime/gapfix40_entry.pruv	1 case: obl=6 1	--infer=ee0b652b0d73
+runtime|tests/runtime/gapfix41_entry.pruv	1 case: obl=7 1	--infer=0ee9431519cf
 runtime|tests/runtime/gapfix5b2_insert_temps.pruv	1 case: obl=43 1	--infer=026d9b36f24b
 runtime|tests/runtime/gapfix5b2_pop_enum.pruv	1 case: obl=44 1	--infer=28f42eae92c6
 runtime|tests/runtime/gapfix5b2_swap_same.pruv	1 case: obl=5 1	--infer=7bd0f590512c
