@@ -17,6 +17,7 @@
 /// Schema identifier of the AST dump (JSON).
 pub const SCHEMA_AST: &str = "pruv-ast-v1";
 
+mod unicode;
 pub mod abi;
 pub mod abi_manifest;
 pub mod ast;

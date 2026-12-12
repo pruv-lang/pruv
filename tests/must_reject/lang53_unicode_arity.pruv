@@ -1,0 +1,1 @@
+fn bad(c: char) -> bool { return c.is_han(1); }

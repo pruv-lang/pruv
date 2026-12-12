@@ -1,0 +1,54 @@
+// spec: R-6q-6 R-6b-7 R-6z1-15 R-6u-8 accept
+pub fn offset(s: str, scalar: i64) -> i64
+  ensures result == -1 || (0 <= result && result < len(s))
+{
+  for (i, c) in s.char_indices() {
+    assert is_char_boundary(s, i);
+    if i64(c) == scalar { return i; }
+  }
+  return -1;
+}
+
+pub fn search(s: str, pat: str) -> Option<usize> {
+  let at: Option<usize> = s.find(pat);
+  if let Some(i) = at {
+    assert is_char_boundary(s, i);
+    assert i <= usize(len(s));
+  }
+  return at;
+}
+
+pub fn trimmed_search(s: str, pat: str) -> Option<usize> {
+  return s.trim_matches(' ').find(pat.trim_matches(' '));
+}
+
+pub fn lesser(a: i64, b: i64) -> i64
+  ensures result <= a && result <= b && (result == a || result == b)
+{ return min(a, b); }
+
+pub fn smaller(a: u64, b: u64) -> u64 { return min(a, b); }
+
+pub fn logarithm(x: f64) -> f64
+  ensures f64_is_nan(result) == f64_is_nan(f64_ln(x))
+{ return f64_ln(x); }
+
+pub fn classify(x: i64) -> bool
+  ensures result == ((x >= -5 && x <= -2) || (x >= 60 && x <= 64))
+{ return match x { -5..=-2 => true, 60..=64 => true, _ => false }; }
+
+pub fn continuation(x: u8) -> bool {
+  match x {
+    128..=191 => { return true; }
+    _ => { return false; }
+  }
+}
+
+pub fn bounded(x: f64) -> f64
+  requires f64_is_finite(x) && 0.0 <= x
+  requires x <= 1000.0
+  ensures result == x
+{ return x; }
+
+pub fn lower(x: f64) -> f64
+  requires f64_is_finite(x) && 0.0 <= x
+{ return x; }

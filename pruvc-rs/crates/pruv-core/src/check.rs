@@ -1851,7 +1851,7 @@ impl Checker {
                 || is_bit_builtin(&name)
                 || is_word_builtin(&name)
                 // P18a (R-6z1): the f64 builtins are picked by name in the proof and both printers
-                || matches!(written, "f64" | "f64_is_nan" | "f64_is_finite" | "f64_is_infinite" | "f64_sqrt" | "f64_abs" | "f64_fract" | "f64_floor" | "f64_ceil" | "f64_round" | "f64_pow" | "f64_min" | "f64_max" | "f64_clamp" | "f64_from_bits" | "f64_to_bits")
+                || matches!(written, "f64" | "f64_is_nan" | "f64_is_finite" | "f64_is_infinite" | "f64_ln" | "f64_sqrt" | "f64_abs" | "f64_fract" | "f64_floor" | "f64_ceil" | "f64_round" | "f64_pow" | "f64_min" | "f64_max" | "f64_clamp" | "f64_from_bits" | "f64_to_bits")
                 || written == "str_cmp"
                 || contract_only(&name).is_some()
                 || (is_catalog(&name) && !is_async_op(&name) && !crate::foreign::shadowable_catalog(&name))
@@ -6877,6 +6877,29 @@ impl Checker {
             row.add(String::new(), t.clone(), top);
             rows.push(row);
         }
+        // Literal decision trees split by equality of keys. Keep range keys
+        // disjoint from one another and from individual integer keys.
+        if rows.iter().any(|r| matches!(r.tests.first(), Some((_, _, SubPat::Range(..))))) {
+            let width = t.int_width().filter(|w| !w.is_char())
+                .ok_or_else(|| terr(line, col, "type_mismatch", "a range pattern needs an integer", ""))?;
+            let mut intervals = Vec::new();
+            for row in &rows {
+                let Some((_, _, pat)) = row.tests.first() else { continue };
+                let (lo, hi) = match pat {
+                    SubPat::Range(a, b) => (a, b),
+                    SubPat::Int(n) => (n, n),
+                    _ => continue,
+                };
+                let (l, c) = (arms[row.arm].0, arms[row.arm].1);
+                let bound = |s: &String| s.parse::<i128>().ok().filter(|n| width.contains(*n))
+                    .ok_or_else(|| terr(l, c, "int_range", format!("integer literal out of {} range", width.name), ""));
+                let (lo, hi) = (bound(lo)?, bound(hi)?);
+                if lo > hi || intervals.iter().any(|&(a, b)| a <= hi && lo <= b) {
+                    return Err(terr(l, c, "match_arms", "integer patterns must be nonempty and disjoint", ""));
+                }
+                intervals.push((lo, hi));
+            }
+        }
         let mut used = vec![false; arms.len()];
         let mut budget = 4096usize;
         let mut node = self.pat_compile(rows, &mut used, &mut budget, &mut Vec::new(), arms, uses, guarded, line, col)?;
@@ -7035,7 +7058,7 @@ impl Checker {
                 }
                 Ok(PNode::Match(v, out))
             }
-            SubPat::Bool(_) | SubPat::Int(_) | SubPat::Str(_) => {
+            SubPat::Bool(_) | SubPat::Int(_) | SubPat::Range(..) | SubPat::Str(_) => {
                 let is_bool = ty == boolt();
                 let int = ty.int_width().is_some();
                 let text = ty == strt();
@@ -7055,7 +7078,7 @@ impl Checker {
                     let p = &r.tests[i].2;
                     let ok_kind = if is_bool { matches!(p, SubPat::Bool(_)) }
                         else if text { matches!(p, SubPat::Str(_)) }
-                        else { matches!(p, SubPat::Int(_)) };
+                        else { matches!(p, SubPat::Int(_) | SubPat::Range(..)) };
                     if !ok_kind {
                         let (l, c) = (arms[r.arm].0, arms[r.arm].1);
                         // a constructor on a scalar is a match on a non-enum (as for the first arm); a literal of the
@@ -7081,7 +7104,7 @@ impl Checker {
                         no.push(r.clone());
                     }
                 }
-                let lit = match &key { SubPat::Int(x) => x.clone(), SubPat::Bool(b) => b.to_string(),
+                let lit = match &key { SubPat::Range(lo, hi) => format!("{lo}..={hi}"), SubPat::Int(x) => x.clone(), SubPat::Bool(b) => b.to_string(),
                     SubPat::Str(bytes) => format!("{:?}", String::from_utf8_lossy(bytes)), _ => unreachable!() };
                 path.push(format!("{} == {}", label(&v), lit));
                 let a = self.pat_compile(yes, used, budget, path, arms, uses, guarded, line, col)?;
@@ -8057,7 +8080,7 @@ impl Checker {
         let (place, _) = for_element_read_at(&w.body, k);
         let (line, col) = (place.line(), place.col());
         let text_kind = w.for_head.as_ref().map(|h| h.kind)
-            .filter(|k| matches!(k, crate::ast::ForKind::Chars | crate::ast::ForKind::Utf16));
+            .filter(|k| matches!(k, ForKind::Chars | ForKind::CharIndices | ForKind::Utf16));
         if let Some(kind) = text_kind {
             // R-6q-6: `for c in P.chars()` reads the characters of a str / String place; R-6q-6c: `P.encode_utf16()`
             // its UTF-16 units
@@ -8066,7 +8089,7 @@ impl Checker {
             let base = ct.view_base().cloned().unwrap_or_else(|| ct.clone());
             if base != strt() && base.to_key() != "string" {
                 return Err(terr(line, col, "for_iterable",
-                    format!("`{}` iterates a str or String, found {}", if utf16 { "encode_utf16()" } else { "chars()" }, tn(&ct)),
+                    format!("`{}` iterates a str or String, found {}", if utf16 { "encode_utf16()" } else if kind == ForKind::CharIndices { "char_indices()" } else { "chars()" }, tn(&ct)),
                     "iterate an array with `v.iter()`"));
             }
             let Some(Stmt::Let(l)) = w.body.get_mut(k) else { unreachable!() };
@@ -8726,7 +8749,7 @@ impl Checker {
         let (args, ret): (usize, GType) = match n.as_str() {
             "f64" => (1, f64t()),
             "f64_is_nan" | "f64_is_finite" | "f64_is_infinite" => (1, boolt()),
-            "f64_sqrt" | "f64_abs" | "f64_fract" | "f64_floor" | "f64_ceil" | "f64_round" | "pruv_round_away" => (1, f64t()),
+            "f64_ln" | "f64_sqrt" | "f64_abs" | "f64_fract" | "f64_floor" | "f64_ceil" | "f64_round" | "pruv_round_away" => (1, f64t()),
             "f64_pow" | "f64_min" | "f64_max" => (2, f64t()),
             "f64_clamp" => (3, f64t()),
             // SD-LANG-3 R-6z1-11: Rust f64::from_bits over a u64 (total; NaN payloads are not observable)
@@ -11796,7 +11819,7 @@ impl Checker {
                     if key_table && matches!(n.as_str(), "map_insert" | "set_insert") && e.args.get(1).is_some_and(|k| std::ptr::eq(k,arg)) {
                         continue;
                     }
-                    if matches!(n.as_str(), "string_replace" | "string_contains_text" | "string_contains_char") && !c && !self.in_view {
+                    if matches!(n.as_str(), "string_lowercase" | "string_replace" | "string_contains_text" | "string_contains_char") && !c && !self.in_view {
                         continue;
                     }
                     // LG8: copy(subview(a, lo, hi))
@@ -11947,6 +11970,31 @@ impl Checker {
             }
             // R-6q-6 (SD-LANG-6): the hidden reads of a lowered `for c in s.chars()` (a user name cannot start with
             // `pruv_`): the character at byte offset i and its UTF-8 width
+            name if name.starts_with("pruv_unicode_") => {
+                let at = name == "pruv_unicode_lower_at";
+                arity(if at { 2 } else { 1 })?;
+                if c { return Err(terr(line, col, "contract_call", "Unicode methods are code expressions", "")); }
+                let scalar = GType::from_key("char");
+                self.expect(&mut e.args[0], &scalar, scope, false, None)?;
+                if at {
+                    self.expect(&mut e.args[1], &i64t(), scope, false, None)?;
+                    return Ok(scalar);
+                }
+                return Ok(if name == "pruv_unicode_lower_count" { i64t() } else { boolt() });
+            }
+            "min" | "pruv_int_min" if !self.funcs.contains_key(&n) => {
+                arity(2)?;
+                if c { return Err(terr(line, col, "contract_call", "integer min is a code expression", "")); }
+                if targs.is_some() { return Err(terr(line, col, "type_arity", "min takes no type arguments", "")); }
+                let first = usize::from(bare_lit(&e.args[0]) && !bare_lit(&e.args[1]));
+                let ty = self.expr(&mut e.args[first], scope, false)?;
+                if !ty.int_width().is_some_and(|w| !w.is_char()) {
+                    return Err(terr(line, col, "type_mismatch", "min takes two integers of the same type", ""));
+                }
+                self.expect(&mut e.args[1 - first], &ty, scope, false, None)?;
+                e.name = "pruv_int_min".into();
+                return Ok(ty);
+            }
             "pruv_div_ceil" => {
                 arity(2)?;
                 if c { return Err(terr(line, col, "contract_call", "div_ceil is a code expression", "")); }
@@ -11967,10 +12015,14 @@ impl Checker {
                 }
                 return Ok(if n == "pruv_slice_sum" { i64t() } else { GType::from_key("usize") });
             }
-            "pruv_starts_with" | "pruv_ends_with" => {
+            "pruv_find" | "pruv_starts_with" | "pruv_ends_with" => {
                 arity(2)?;
                 if c { return Err(terr(line, col, "contract_call", "text affix methods are code expressions", "")); }
                 for operand in &mut e.args {
+                    if n == "pruv_find" && matches!(operand, Expr::Call(call) if call.name == "string_trim_char") {
+                        self.string_place_view_value(operand, &strt(), scope, false)?;
+                        continue;
+                    }
                     if matches!(operand, Expr::StrLit(_)) { self.static_lit = true; }
                     let ty = self.text_expr(operand, scope, false)?;
                     let base = ty.view_base().unwrap_or(&ty);
@@ -11978,7 +12030,7 @@ impl Checker {
                         return Err(terr(line, col, "type_mismatch", "expected a text operand", ""));
                     }
                 }
-                return Ok(boolt());
+                return Ok(if n == "pruv_find" { GType::from_key("option<usize>") } else { boolt() });
             }
             "pruv_lines_count" | "pruv_utf16_count" | "pruv_matches_count" | "pruv_rfind_char" => {
                 let pattern = matches!(n.as_str(), "pruv_matches_count" | "pruv_rfind_char");
@@ -12495,7 +12547,7 @@ impl Checker {
                                 self.check_expected_type(arg, &want, None, actual)?;
                             }
                         }
-                    } else if cat.is_some() && matches!(n.as_str(), "string_replace" | "string_contains_char" | "string_contains_text") && want == strt() {
+                    } else if cat.is_some() && matches!(n.as_str(), "string_lowercase" | "string_replace" | "string_contains_char" | "string_contains_text") && want == strt() {
                         self.string_place_view_value(arg, &want, scope, c)?;
                     } else if key_table && n == "map_insert" && i == 1 {
                         self.borrowed_insert_key(arg, scope, c)?;
@@ -13962,6 +14014,13 @@ fn pat_cond(line: i64, col: i64, v: Expr, lit: &crate::ast::SubPat) -> (Expr, bo
         SubPat::Str(bytes) => {
             let lit = Expr::StrLit(StrLit { line, col, value: bytes.clone(), ty: None, empty: false });
             (Expr::Binary(Binary { line, col, op: "==".into(), left: Box::new(v), right: Box::new(lit), ty: None }), false)
+        }
+        SubPat::Range(lo, hi) => {
+            let lit = |s: &String| Expr::IntLit(IntLit { line, col, value: s.clone(), ty: None, kind: Default::default() });
+            let bin = |op: &str, l, r| Expr::Binary(Binary {
+                line, col, op: op.into(), left: Box::new(l), right: Box::new(r), ty: None,
+            });
+            (bin("&&", bin(">=", v.clone(), lit(lo)), bin("<=", v, lit(hi))), false)
         }
         SubPat::Int(x) => {
             // a signed literal, as the parser folds `-N` (so `-9223372036854775808` stays in range)

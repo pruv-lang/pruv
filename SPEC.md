@@ -446,6 +446,10 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
   - Anything else (outside R-6-2h) is `type` error `call_in_contract` "function F cannot be expanded in a contract: REASON". A call in
     a `cost` clause stays unsupported. A `pub` function's `requires`/`ensures`/`decreases` may expand only `pub`
     functions (`type/public_interface`, section 6f), because the body becomes part of the public contract.
+- In code, `min(a, b)` evaluates two integers of the same type once, in source order, and returns
+  the smaller value in that type. The first nonliteral operand sets the width, or both literals
+  default to i64. A declared function named `min` takes precedence. In contracts the aggregate
+  syntax below is unchanged. [Integer minima](tests/spec/lang53.pruv), [wrong type](tests/must_reject/lang53_min.pruv).
 - Aggregates (k ranges over lo <= k < hi, like `forall`):
   - `sum(k in lo..hi: e)` — sum of i64 `e`; 0 if the range is empty.
   - `count(k in lo..hi: c)` — number of k where bool `c` holds; 0 if empty.
@@ -772,6 +776,11 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
   Callers prove the result fits the collection limit of 2^40 bytes. Replacing a pattern with a
   shorter or equal-length string meets this obligation for every input. The pattern may also
   be a Unicode scalar (`char`), whose width is its UTF-8 encoded length.
+  In code, `s.find(pat)` borrows UTF-8 text operands and returns the first matching byte offset
+  as `Option<usize>`, or `None` on a miss. The empty pattern matches at zero even in empty text.
+  The offset is relative to the receiver, including when searching a substring. A successful
+  offset is a scalar boundary and the entire pattern fits. [Search](tests/spec/lang53.pruv),
+  [invalid pattern](tests/must_reject/lang53_find.pruv).
   On borrowed text, `s.rfind(c)` returns the last matching byte offset as `Option<usize>`.
   A successful offset starts a scalar. `s.matches(c).count()` returns a `usize` no larger
   than the text byte length divided by the scalar width. Both searches borrow the input.
@@ -6563,6 +6572,41 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   [adapter](tests/spec/r6q_6_adapter.pruv), [not text](tests/spec/r6q_6_not_text.pruv),
   [scalar bound](tests/must_reject/sdl6_chars_overflow.pruv), [zip](tests/must_reject/sdl6_chars_zip.pruv),
   [decreases](tests/spec/r6q_6_decreases.pruv), [pair binder](tests/spec/r6q_6_pair.pruv).
+  `for (i, c) in P.char_indices()` exposes the same byte counter as an immutable `i: i64`
+  alongside `c: char`. Each iteration starts at `0 <= i < len(P)` and advances by the scalar width.
+  Empty text yields no pairs. The same place, invariant, borrow and adapter rules apply.
+  Rust emits one `char_indices()` loop and LLVM reuses the character decoder's byte offset.
+  [Offsets](tests/spec/lang53.pruv), [missing binder](tests/must_reject/lang53_indices.pruv).
+- R-6q-6d **Unicode classification and lowercasing.** In code, a `char` supports zero-argument
+  predicates returning `bool`. The Rust backend and the generated LLVM Rust bindings use the
+  same Rust standard library properties for `is_alphabetic()` (Alphabetic, including some
+  combining marks), `is_numeric()` (General_Category Nd, Nl or No, i.e. `\p{N}`),
+  `is_alphanumeric()` (their union), `is_whitespace()` (White_Space), `is_lowercase()`
+  (Lowercase) and `is_uppercase()` (Uppercase). These properties and case mappings follow
+  the host toolchain's `char::UNICODE_VERSION`. For exact `\p{L}`, `is_letter()` uses
+  Lu, Ll, Lt, Lm and Lo from [Unicode 17.0.0](https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedGeneralCategory.txt).
+  No normalization or grapheme segmentation takes place. Script predicates use these inclusive
+  hexadecimal ranges. Hangul covers five blocks. The others use the Script property in
+  [Scripts.txt 17.0.0](https://www.unicode.org/Public/17.0.0/ucd/Scripts.txt), excluding
+  shared characters such as the Common prolonged sound mark U+30FC.
+  - `is_hangul()` covers 1100..11FF, 3130..318F, A960..A97F, AC00..D7A3, D7B0..D7FF.
+  - `is_han()` covers 2E80..2E99, 2E9B..2EF3, 2F00..2FD5, 3005, 3007, 3021..3029, 3038..303B, 3400..4DBF,
+    4E00..9FFF, F900..FA6D, FA70..FAD9, 16FE2..16FE3, 16FF0..16FF6, 20000..2A6DF, 2A700..2B81D, 2B820..2CEAD,
+    2CEB0..2EBE0, 2EBF0..2EE5D, 2F800..2FA1D, 30000..3134A, 31350..33479.
+  - `is_hiragana()` covers 3041..3096, 309D..309F, 1B001..1B11F, 1B132, 1B150..1B152, 1F200.
+  - `is_katakana()` covers 30A1..30FA, 30FD..30FF, 31F0..31FF, 32D0..32FE, 3300..3357, FF66..FF6F, FF71..FF9D,
+    1AFF0..1AFF3, 1AFF5..1AFFB, 1AFFD..1AFFE, 1B000, 1B120..1B122, 1B155, 1B164..1B167.
+
+  `for d in c.to_lowercase()` copies a scalar place once and iterates the one to three
+  scalars of Rust's locale-independent `char::to_lowercase` without allocating. In loop
+  invariants `index(d)` counts output scalars. This iterator is only available in a loop.
+  `s.to_lowercase() -> String` on a borrowed `str` or `String` requires `! alloc`. It applies
+  Rust's full-string conversion, including contextual Greek final sigma. Both backends check
+  the 2^40 byte representation limit after conversion. LLVM needs the generated Rust bindings
+  for these methods. Standalone LLVM object and executable targets report `codegen/foreign_target`.
+  [Runtime and proof](tests/spec/lang53_unicode.pruv), [wrong arity](tests/must_reject/lang53_unicode_arity.pruv),
+  [missing effect](tests/must_reject/lang53_unicode_alloc.pruv).
+
 - R-6q-6b **Step width is the push width (SD-LANG-15, gap 54).** In a `for c in P.chars()` body the step width `w`
   of R-6q-6 is the UTF-8 width of `c`: 1, 2, 3 or 4 for `c` below `0x80`, `0x800`, `0x10000` or above, the same `w`
   `string_push_char(out, c)` adds (R-6g8-2). So a loop that pushes each `c` once keeps `len(out) <= index(c)` (or
@@ -7228,6 +7272,12 @@ variants (R-6u-5).
   type is `type/type_mismatch`. [Both forms](tests/runtime/lang48_text.pruv),
   [missing default](tests/must_reject/lang48_match_default.pruv), [wrong kind](tests/must_reject/lang48_match_kind.pruv),
   [false contract](tests/must_reject/lang48_false.pruv).
+  A top-level integer arm may use two signed or unsigned integer literals as an inclusive
+  `lo..=hi` pattern. Both must fit the scrutinee type. In a match with ranges all integer
+  patterns must be nonempty and disjoint, even with guards (`type/match_arms`), and a wildcard
+  is still required. Both endpoints participate in the proof as ordered comparisons of the
+  same scrutinee. Half-open patterns are `parse/syntax`. [Both forms](tests/spec/lang53.pruv),
+  [overlap](tests/must_reject/lang53_overlap.pruv), [missing case](tests/must_reject/lang53_missing.pruv).
   A `match` statement or value `match` over an integer or `bool`
   scrutinee may have literal arms (`0 =>`, `-1 =>`, `true =>`) followed by a `_` arm; integer literals need a `_` arm
   for the rest (`type/match_arms`), `true` and `false` together cover a `bool`. A literal that does not fit the
@@ -7782,6 +7832,11 @@ and R-6z1-7.
   [sign of a zero minimum](tests/spec/r6z1_min_zero.pruv), [clamp in a contract](tests/spec/r6z1_clamp_contract.pruv),
   [reserved name](tests/spec/r6z1_reserved.pruv), [reserved round](tests/must_reject/r6z1_14_reserved_round.pruv),
   [reserved round in a module](tests/must_reject/g4_r6z1_14_reserved_round/root.pruv).
+  A checked entry may omit a finite test on the successful path when ordered comparisons to
+  finite literals bound that same parameter on both sides, including a bound in the next
+  `requires` clause. The comparisons exclude NaN and both infinities. A single bound alone
+  cannot discharge the test. Failures retain the original clause order.
+  [Checked entries](tests/spec/lang53.pruv), [outside the bounds](tests/must_reject/lang53_finite.pruv).
 - R-6z1-3 **Arithmetic.** `+ - * /` on two `f64` round to nearest even and carry no obligation (an overflow gives
   infinity, `0.0 / 0.0` gives NaN, also in a contract). `%` on `f64` is `type/type_mismatch`. Arithmetic with a constant operand proves
   as usual. A contract whose proof needs arithmetic of two non-constant `f64` operands may exhaust the solver budget
@@ -8021,6 +8076,12 @@ and R-6z1-7.
   propagation is assumed. IEEE equality still compares NaN unequal to itself and signed zeros equal.
   Square root uses IEEE binary64 square root rounded to nearest, ties to even. Tests:
   [proof and runtime](tests/spec/lang36_f64_math.pruv), [unproved power identity](tests/spec/lang36_pow_opaque.pruv).
+
+  The pure `f64_ln(x: f64) -> f64` computes the natural logarithm in code and contracts
+  (Rust `ln`, LLVM `llvm.log.f64`). Negative inputs and NaN produce NaN, either zero gives
+  negative infinity, and positive infinity gives positive infinity. Precision follows the target.
+  Like power, the proof treats it as an uninterpreted function, here with one FP64 argument.
+  [Runtime comparison](tests/spec/lang53.pruv), [wrong type](tests/must_reject/lang53_ln.pruv).
 
 ## 6z2. Search and sort (P19)
 

@@ -1,0 +1,1 @@
+fn f(x: u8) -> bool { return match x { 1..=256 => true, _ => false }; }

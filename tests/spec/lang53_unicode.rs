@@ -1,0 +1,31 @@
+fn main() {
+    assert!(sol::literal());
+    assert!(sol::receivers());
+    assert_eq!(sol::flags(""), 0);
+    for (c, letter, script) in [
+        ('한', true, 128), ('힣', true, 128), ('ᄀ', true, 128), ('ㄱ', true, 128),
+        ('\u{a960}', true, 128), ('\u{d7b0}', true, 128),
+        ('\u{3130}', false, 128), ('\u{d7a4}', false, 0), ('\u{d7ff}', false, 128),
+        ('水', true, 256), ('𠀀', true, 256), ('\u{33479}', true, 256),
+        ('\u{3347a}', false, 0), ('々', true, 256), ('〇', false, 256),
+        ('あ', true, 512), ('\u{1b001}', true, 512), ('カ', true, 1024),
+        ('ｶ', true, 1024), ('\u{1b000}', true, 1024), ('ー', true, 0),
+        ('\u{3099}', false, 0), ('A', true, 0), ('é', true, 0), ('İ', true, 0),
+        ('Σ', true, 0), ('𐐀', true, 0), ('🦀', false, 0), ('\0', false, 0),
+        ('\u{301}', false, 0), ('\u{345}', false, 0), ('\u{2003}', false, 0),
+        ('9', false, 0), ('٣', false, 0), ('Ⅳ', false, 0), ('½', false, 0),
+    ] {
+        let s = c.to_string();
+        let expected = [c.is_alphabetic(), c.is_numeric(), c.is_alphanumeric(), c.is_whitespace(),
+            c.is_lowercase(), c.is_uppercase(), letter].into_iter().enumerate()
+            .fold(script, |mask, (i, set)| mask | ((set as i64) << i));
+        assert_eq!(sol::flags(&s), expected, "{c:?}");
+        for i in 0..3 {
+            assert_eq!(sol::scalar_lower(&s, i), c.to_lowercase().nth(i as usize).map_or(-1, |d| d as i64));
+        }
+    }
+    for s in ["", "한글 가나다 東あカＡ", "İA\0ß", "ΟΣ", "ΟΣΑ", "X\u{301}Σ", "𐐀💡"] {
+        assert_eq!(sol::lower(s).as_str(), s.to_lowercase());
+        assert_eq!(sol::owned(s).as_str(), s.to_lowercase());
+    }
+}
