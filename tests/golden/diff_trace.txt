@@ -2970,7 +2970,7 @@ runtime|tests/runtime/l3_rt_resize_narrow.pruv	1 case: obl=59 1	default=59942f73
 runtime|tests/runtime/l3_rt_truncate.pruv	1 case: obl=49 1	default=cf017f0f6a7a
 runtime|tests/runtime/l3_static_str.pruv	1 case: obl=6 1	default=8ce6e75a9566
 runtime|tests/runtime/lang43_checked.pruv	1 case: obl=16 1	default=5941fd938946
-runtime|tests/runtime/lang47_record_iter.pruv	1 case: obl=14 1	default=829661e12d79
+runtime|tests/runtime/lang47_record_iter.pruv	1 case: obl=10 1	default=2e0906080738
 runtime|tests/runtime/lg10_e1_bool_err.pruv	1 case: obl=2 1	default=c6f0bd3a642d
 runtime|tests/runtime/lg10_e1_enum_err.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/lg10_e1_i64_same.pruv	1 case: obl=0 1	default=c0f6163aeb7a

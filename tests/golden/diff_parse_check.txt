@@ -5766,7 +5766,7 @@ mutate|tests/runtime/l3_rt_resize_narrow.pruv	6 cases: error parse/syntax 4, err
 mutate|tests/runtime/l3_rt_truncate.pruv	6 cases: error parse/syntax 6	0/check=fecd2b813c83	1/check=60b8f17e2f47	2/check=058f69be0836	3/check=c42deafc9113	4/check=0154f7fe6530	5/check=4f038290a84b
 mutate|tests/runtime/l3_static_str.pruv	6 cases: error parse/syntax 2, ok 2, error parse/bad_char 1, error parse/string_	0/check=6fe7fce954e0	1/check=c49627f9ac6c	2/check=fd914019f86a	3/check=b67e74a7dcea	4/check=606335230fd5	5/check=3b0d12283912
 mutate|tests/runtime/lang43_checked.pruv	6 cases: error parse/syntax 5, error type/unknown_name 1	0/check=b059110e0874	1/check=b92b84dd3481	2/check=95c9f0b43920	3/check=d77e5e16c65c	4/check=dd91c94993ea	5/check=dc3ff0e40917
-mutate|tests/runtime/lang47_record_iter.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, error type/unknown_f	0/check=d78ba2a5d9a9	1/check=1ca224e274df	2/check=30264d89cd08	3/check=13609ed7dd9b	4/check=0d0d10707d8e	5/check=c86bf2bd2b66
+mutate|tests/runtime/lang47_record_iter.pruv	6 cases: error parse/reserved_name 2, error parse/syntax 2, error type/unknown_f	0/check=4c5ded05c1c3	1/check=47671013b34e	2/check=f9b8d78af3a0	3/check=4bac5a24e23c	4/check=87e4acb1f98f	5/check=4cd121ad2fa9
 mutate|tests/runtime/lg10_e1_bool_err.pruv	6 cases: error parse/syntax 2, error type/unknown_fn 1, error type/unknown_name 	0/check=250d5aa7b7f1	1/check=b051a8fd62d1	2/check=4409217e92c3	3/check=d1d26b04654c	4/check=18273389352f	5/check=e4f4fcd1be48
 mutate|tests/runtime/lg10_e1_enum_err.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, ok 1	0/check=28f6ab2a8cbf	1/check=048ac5bdb5c9	2/check=7c22ee0d9681	3/check=88c829cd4deb	4/check=02906cdc4e71	5/check=c6516d3b0772
 mutate|tests/runtime/lg10_e1_i64_same.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, ok 1	0/check=fc761d0ddbe5	1/check=dfb5a0939942	2/check=bb3f0d2279b3	3/check=aa8dd00a0446	4/check=2fc78e91e634	5/check=5050d38ee2ef
@@ -6764,7 +6764,7 @@ runtime|tests/runtime/l3_rt_resize_narrow.pruv	1 case: ok 1	check=5098e7d83b8c
 runtime|tests/runtime/l3_rt_truncate.pruv	1 case: ok 1	check=9f902116f5d0
 runtime|tests/runtime/l3_static_str.pruv	1 case: ok 1	check=57a15c292abe
 runtime|tests/runtime/lang43_checked.pruv	1 case: ok 1	check=545c277de4c4
-runtime|tests/runtime/lang47_record_iter.pruv	1 case: ok 1	check=450628327171
+runtime|tests/runtime/lang47_record_iter.pruv	1 case: ok 1	check=c0ec436f8f04
 runtime|tests/runtime/lg10_e1_bool_err.pruv	1 case: ok 1	check=71ac75200f72
 runtime|tests/runtime/lg10_e1_enum_err.pruv	1 case: ok 1	check=62133702b32c
 runtime|tests/runtime/lg10_e1_i64_same.pruv	1 case: ok 1	check=5c44045cf2ac
