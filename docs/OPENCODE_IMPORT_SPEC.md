@@ -1,11 +1,7 @@
 # OpenCode conversation import (L3-7)
 
-Status: implemented piece L3-7. Code lives in `bench/l3/opencode/`.
-
-> **Whole-job release.** The [porting track](LAIR_PORT_MAP.md) requires faster execution than current
-> Lair JS/TS on C1 and oracle semantic equality. List known differences with their triggers and expected
-> results. Piece fixtures and compiler comparisons test this implementation separately from release.
-> Policies classify parser bounds, text, timestamps and host behavior. Apply only the stated deviation triggers.
+Status: design, L3-7. Drafted by a design review (Codex) on 2026-11-17 and settled by the lead; open questions are
+answered in the last section. No implementation exists yet.
 
 ## Scope
 

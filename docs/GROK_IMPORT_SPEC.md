@@ -2,11 +2,6 @@
 
 Status: implemented, L3-6 (design 2026-11-16; results in RESULTS.md section 136). This is the implementation contract.
 
-> **Whole-job release.** The [porting track](LAIR_PORT_MAP.md) requires faster execution than current
-> Lair JS/TS on C1 and oracle semantic equality. List known differences with their triggers and expected
-> results. Piece fixtures and compiler comparisons test this implementation separately from release.
-> Policies classify parser limits, text, framing, lifecycle, numeric tokens and read boundaries. Apply only entries marked as deviations.
-
 ## Goal
 
 Port Lair commit `744d14af`, pinned verbatim in `bench/l3/grok/reference/` (hashes/callers in its README).

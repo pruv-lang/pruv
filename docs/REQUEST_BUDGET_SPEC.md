@@ -11,21 +11,24 @@ evidence of what the budget is *meant* to do, not a byte contract to copy.
 2. Only intended behaviour is compared with the Node oracle. Bugs and accidental behaviour that Pruv does not keep are
    listed as *known differences*; the comparator normalizes them, and a small spec judge (`judge.py`) checks the Pruv
    side against this document instead of against Node.
-3. Pruv performs a typed operation on resident state. It reads synchronous host facts at their
-   logical observation points. Need/Resume applies only to a separately specified asynchronous host.
-   The packet transport is a test adapter, outside the product.
+3. The product structure is Pruv-native (§8): one public call is one pure transition
+   `(state, call, facts) -> Done(state', effects) | Need(effects_before, query)`. A call needs at most one host
+   round trip. The per-step packet/digest ABI of the earlier L3 pieces is not used in the product; it exists only as
+   a thin test adapter (`bud_test_abi.pruv`) so the four-pair harness can drive the core.
 4. Host code performs side effects only (storage, clock reading, UUID supply, timers, the dependency effects in §3).
    All decisions are in Pruv.
 5. Synchronous dependency exceptions are outside the domain (§3): the host contract is that dependency effects do not
    throw. A host failure ends the call with a host-failure terminal and is not compared with the oracle.
 
-Apply §0 and §15 to trace and exception comparisons in §§7–16. Compare intended results and effects
-semantically. Enforce packet layouts in the test adapter because its decoder reads fixed positions.
-For a whole job the porting track also requires faster execution than current Lair JS/TS on C1.
+Sections 7–16 below were written before this rule; where they say "byte-exact", "exact dependency trace" or
+"exception variants", read them through §0 and §15.
 
-**Resident state.** Keep state resident across operations. For the buffer ABI, validate on admission
-and preserve invariants in place. Retry a Grow request only before writes and observations. Encode the
-whole state only for final observation (§8).
+**Resident-state amendment (2026-11-17, after `docs/RESIDENT_STATE_SPEC.md` landed).** `BudgetState` is no longer a
+value passed in and returned per call. It lives in one host-owned `[i64]` buffer that every root entry receives as
+`inout st`; Pruv validates the header and edits the buffer in place. Item 3's `(state, call, facts) -> (state', ...)`
+now reads `(inout st, call, facts) -> Done | Need | Grow`, where `Grow(N)` asks the adapter for a larger zeroed
+buffer, Pruv copies itself with `grow(prev, inout next)` and the same call is retried. No call encodes, decodes or
+copies the whole state; whole-state encoding happens only at the final observation (§8.1–§8.3, §9).
 
 ## 1. Scope and evidence
 
@@ -806,8 +809,10 @@ place.
 init(inout st) -> Status                               // writes an empty state; Grow(N) if st is too small
 step(inout st, call: Call, facts: Facts, inout out) -> Outcome
 Outcome = Done { effects: [Effect], result: Result }
-        | Grow { words: N }                            // before observation or mutation only
-        | InvalidInput | ResourceBound(kind)            // preserve any committed SETTLE effects
+        | Need { effects: [Effect], query: Query, resume: Resume }
+        | Grow { words: N }                            // st unchanged; adapter grows and retries the same call
+        | InvalidInput | ResourceBound(kind)            // st unchanged
+resume(inout st, Resume, answer, facts, inout out) -> Outcome   // at most one Need per public call (two for decide extend)
 grow(prev: [i64], inout next) -> Status                // copies, rehashes and compacts into a larger buffer
 observe(st, inout out) -> Status                       // final observation only
 ```
@@ -819,12 +824,16 @@ observe(st, inout out) -> Status                       // final observation only
   `timerSet(budgetId, delayMs)`, `timerClear(budgetId)`. The host executes them in order after receiving the outcome.
   `save` carries the session id and the session record words Pruv wrote into `out`; the host persists those words and
   never reads budget fields from `st`.
-- Query `runningDelegationIds` after SETTLE, `isQuiet` at maybeClose and `releaseHeld` at decide
-  extend. Preserve prior effects and the order of observations, including another stop before release.
-  Synchronous answers return directly. Never replay a query to enlarge a buffer.
-- On a pre-write, pre-observation Grow, allocate a larger buffer, copy via `grow` and retry unchanged.
-  An invalid answer after SETTLE (status 2) or insufficient answer space (6) is terminal. Keep SETTLE
-  and apply its effects once without committing the stop or rerunning the operation.
+- `Query` is one of `runningDelegationIds(ref)` (halt), `isQuiet(sessionId)` (maybeClose),
+  `releaseHeld(sessionId, budgetId)` (decide extend; a query because its boolean picks the wake fallback). The host
+  first executes `effects`, then answers the query, then calls `resume`. `Resume` carries the pending sequence number
+  Pruv stored in the state header; a `resume` whose number does not match is `InvalidInput`.
+- A halt that happens inside another call (charge over limit, timer fire, decide re-halt after refresh) is the only
+  nesting; it still costs one Need (`runningDelegationIds`). `decide` extend can need both a re-halt and
+  `releaseHeld`; that call is allowed two Needs, in that order. No other call may exceed one.
+- `Grow` is not a Need: it is not a host decision and is not counted against the Need budget. A call reserves its
+  worst-case entry and arena words, derived from its input, before its first write, so a `Grow` outcome always leaves
+  `st` exactly as it was and the retry starts from the same state. `Need` and `Done` never follow a partial write.
 - Timers: Pruv keeps the deadline in its clock record and emits `timerSet`/`timerClear`. The host calls the public
   entry `fire(budgetId)` when a timer elapses. A stale delivery (no armed timer for that budget in Pruv state) is a
   no-op decided by Pruv.
@@ -834,19 +843,18 @@ observe(st, inout out) -> Status                       // final observation only
 
 `BudgetState` holds the sessions' budget records (§2.1), clocks keyed by budget id (§2.2), and the per-turn
 tool-activity sets, all inside the resident buffer: a fixed header (magic, version, total words, region bounds,
-counts), one open-addressing hash index over all keyed entries, an entry table, and an
+counts, pending-Need sequence), one open-addressing hash index over all keyed entries, an entry table, and an
 append-only key/record arena. Every map keeps insertion order with links stored in its entries; nested maps (runs
 of a clock, activities of a turn) are owned by their parent entry. Representation is chosen for the bounds in §9:
 keyed-map operations are linear in key length, nothing scans or copies the whole state per call.
 
 The host owns the buffer's memory and nothing else. It does not inspect, edit or interpret its words; it only
 allocates a zeroed larger buffer on `Grow` (at least `max(N, 2·len)` words, `docs/RESIDENT_STATE_SPEC.md`), passes
-the old one to `grow` and drops it afterwards. Validate the header at admission and reject invalid inputs before
-mutation. M4 relies on proved preservation under exclusive ownership instead of checking the header
-at every entry. Accesses must remain total under the admitted invariants.
-Removed entries go to a free list. `forgetTurn` invalidates activities by changing the turn generation.
-Allocation reclaims dead children lazily from the preserved list (P21b). The next `grow` reclaims
-arena records outgrown by longer keys or blobs.
+the old one to `grow` and drops it afterwards. Pruv re-validates the header (O(1)) on every entry and treats every
+index it reads as untrusted: all accesses are total, and an inconsistent header is `InvalidInput` with no write.
+Removed entries go to a free list and keep their key/blob regions for reuse; removing an entry also frees its
+children at once (e.g. `forgetTurn` frees its activities, O(children + key length)). Arena records outgrown by a
+longer key or blob are reclaimed by the next `grow`.
 
 ### 8.3 Test adapter (not product)
 
@@ -857,10 +865,10 @@ in the resident buffer between calls, and the adapter encodes only the call argu
 size is linear in their own content and independent of S, C, R and A. Whole-state encoding (`observe`) is allowed
 only for the final observation.
 
-For milestone diagnostics, compare TS and the resident core at two or three sizes. Report encoding
-and amortized growth separately. Check that fixed-work calls remain flat as unrelated state grows.
-Investigate slow cells without turning an isolated core ratio into a release gate. The porting track
-ship criterion covers the entire measured job inside Lair, including adapters (§0). Decode errors return
+Performance gate per milestone (§9, AGENTS L3 rule 1): measure the TS class method in-process against the Pruv core
+call on the resident buffer, excluding adapter encoding, at two or three sizes; report encoding time separately.
+Per-call cost must stay flat as the state grows (amortized `grow` reported separately), and the core must not be
+slower than TS at any measured size. If it is, find the cause before the next milestone. Decode errors return
 `InvalidInput` without touching state.
 
 ### 8.4 Bounds and refusal
@@ -895,7 +903,7 @@ Keyed-map operations are linear in key length in expectation with the open-addre
 | Rejected charge | halt bound |
 | noteFailure | `O(key length)` |
 | noteTool | `O(turnId + activityId + ref key lengths)`; no scan of A |
-| forgetTurn | Expected `O(turnId length + 1)` for lookup and generation invalidation, independent of activity count. Account for deferred reclamation at allocation. |
+| forgetTurn | `O(turnId length + A of that turn)`: the turn and its activities are freed at once |
 | runStarted/runWaiting/runEnded | `O(R + key lengths)` when REFRESH is reached |
 | REFRESH | `O(R + key lengths)` |
 | BEGIN/ARM/SETTLE/DROP/CLOSE | `O(key lengths + U)` absent synchronous FIRE |
@@ -1023,8 +1031,8 @@ authentication to attack. What is tested is that malformed or stale input cannot
 | F01 | Wrong magic/version or call code in the test adapter | `InvalidInput`, state unchanged |
 | F02 | Truncated, overlong or inconsistent length fields | `InvalidInput`, state unchanged |
 | F03 | String slot outside the text pool, lone surrogate where not admitted | `InvalidInput` |
-| F04 | Async adapter only: resume with a mismatched pending query kind | `InvalidInput`, no effect |
-| F05 | Wrong answer type (non-boolean isQuiet/releaseHeld, non-string delegation id) | Reject the answer. For invalid delegation IDs after SETTLE, return status 2, retain settled state and apply its effects once. No further mutation or retry. |
+| F04 | `resume` with a Resume that does not match the pending query kind | `InvalidInput`, no effect |
+| F05 | Wrong answer type (non-boolean isQuiet/releaseHeld, non-string delegation id) | `InvalidInput`, no effect |
 | F06 | `fire(budgetId)` for an unknown, closed or already-fired budget | Pruv no-op, no effect |
 | F07 | `now` going backwards between calls | Settled time never negative (`max(0, …)`) |
 | F08 | Duplicate UUID supplied for a second open | Pruv refuses with `InvalidInput` (budget ids must be unique) |
@@ -1074,7 +1082,7 @@ To keep ownership disjoint, the build script generates a temporary dispatch root
 | M0 — executable oracle | `reference.mjs`, `reference-hooks.mjs`, `oracle-world.mjs`, `fakes/*`, `oracle.py` | Load the real pin; deps, clock, UUID, timers, trace. Run 300 deterministic oracle scenarios from a minimal in-memory seed stream; small 100/500-call oracle perf check. |
 | M1 — corpus first | `q_gen.py`, `gen_fixtures.py`, `fixtures/*`, `common.py`, `SCENARIO.md`, `Q_README.md` | Generate all fixed groups and family definitions. Run 300 Q cases through the oracle twice; session/call-size oracle perf check. |
 | M2 — comparison and runners | `compare.py`, `q.py`, `check_oracle.py`, `perf_budget.py`, `test_impl.py` | Full-observation comparison, stable diff artifacts, selectable pair/group/Q counts, perf counters. Run 300 oracle repeat/codec cases and 100/500/1000-call measurement. |
-| M3 — core interface and test adapter | `bud_api.pruv`, `bud_test_abi.pruv`, `ABI.md` | `Call/Facts/Outcome` types and the flat test encoding (§8). Run 300 generated encode/decode/rejection cases; encoded-size check. Not semantic Q passes. |
+| M3 — core interface and test adapter | `bud_api.pruv`, `bud_test_abi.pruv`, `ABI.md` | `Call/Facts/Outcome/Need/Resume` types and the flat test encoding (§8). Run 300 generated encode/decode/rejection cases; encoded-size check. Not semantic Q passes. |
 | M4 — state storage | `bud_store.pruv`, `bud_world.pruv`, `bud_map.pruv` | Core-owned maps on the resident buffer, insertion order, in-place edits, capacity reservation and `grow`, bounds. Run 300 state-operation Q cases; S=100/500/1000 and activity growth checks. |
 | M5 — Rust mechanics | `host.rs`, `leaf.rs`, `harness.rs`, `host/Cargo.toml`, `host/src/lib.rs`, `dev_build.sh` | Storage, synchronous dispatch lane, effects, deterministic timers/IDs, JV observations. Run 300 adapter Q cases using generated effect programs; small timer/storage perf check. No budget decisions in these files. |
 | M6 — text and number/date helpers | `bud_text.pruv`, `bud_num.pruv`, `bud_date.pruv` | Exact text, ISO time, supported integral arithmetic, raw card Number classification. Run 300 Q8/K numeric-text cases against Node; 100/500/1000 formatting checks. |

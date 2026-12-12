@@ -8228,7 +8228,7 @@ obligations):
   parameter is not `inout [i64]` (another element type, not `inout`, or not last) gets no `val` form. The form is
   `#[inline(always)]` and generic. This rule fixes the meaning only; where the words live after optimization
   (registers or a stack array) and how many stores the zeroing costs are up to the Rust compiler, so a host picks
-  the form per call site by measurement (Appendices P18c and P18d of docs/L3_RESTRUCTURE_SPEC.md).
+  the form per call site by measurement (Appendix P18c of docs/L3_RESTRUCTURE_SPEC.md).
   Unused forms are never instantiated (no code). `val` is a module, so it does not clash with an entry named `val`.
 - Fixed-prefix internal results (`--proven-entries`, Rust backend, both compilers): only in a verified build (not
   `--no-verify`) of a program without G10 runtime or `par` groups, a non-entry, non-foreign function (a generic
@@ -8394,7 +8394,8 @@ follows this rule:
   ratio within run noise (4.4zg-CS in `bench/l3/pkgs/RESHAPE.md`). A fn with zero call
   sites in the output (any visibility; in practice a host entry such as `pub fn m11_load`, called only from the
   harness, whose calls the pass does not see) is therefore promoted only by `incl <= 8`. Every other fn keeps `#[inline]` and is left to rustc's heuristics. Why: host entries called from
-  harness closures would otherwise be copied into every closure; the M11 measurement for the P33 rule was `__text` -16%, rustc CPU 4.05-4.08 -> 2.84-2.85 s (about -30%); some cells 3-6% slower than base, recorded as debt D110 and D113.
+  harness closures would otherwise be copied into every closure; measured on M11 in `docs/L3_RESTRUCTURE_SPEC.md`
+  Appendix P33: `__text` -16%, rustc CPU 4.05-4.08 -> 2.84-2.85 s (about -30%); some cells 3-6% slower than base, recorded as debt D110 and D113.
 
 Measured on the request-budget milestones (`bench/l3/budget/M8_NOTES.md`, "Inline policy"). This policy kept the M8
 gains of `#[inline(always)]` on every fn and improved M7, M9, M4 and M11 too. Always-on-every-fn grew rustc time 3-4x
@@ -8440,7 +8441,7 @@ statement), [reject](tests/spec/r7_3_inline_pub.pruv) (`#[inline(always)] pub fn
 statement), [reject](tests/spec/r7_3_inline_unknown.pruv) (`#[inline(x)]`),
 [reject](tests/spec/r7_3_inline_never.pruv) (`#[inline(never)]`), [reject](tests/spec/r7_3_inline_twice.pruv)
 (`#[inline] #[inline]`), [reject](tests/spec/r7_3_inline_cold.pruv) (`#[cold] #[inline(always)]`). Cold keeps rare
-fallback paths out of inlined hot code (see the P13k rule in `docs/L3_RESTRUCTURE_SPEC.md`).
+fallback paths out of inlined hot code (M7 measurements in `docs/L3_RESTRUCTURE_SPEC.md` Appendix P13k).
 
 ### Stack arrays (generated code)
 R-7-1 A local array `let [mut] a: [E] = alloc(N, v);` (`E` is `i64`, refined or not, `u8` or `bool`) with a literal

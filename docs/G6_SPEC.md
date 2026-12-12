@@ -40,7 +40,7 @@ These are source observations, not results of running the compiler. Some G3 grou
 
 | Area | Observation and implication | Evidence |
 |---|---|---|
-| Roadmap | The new order is G3, performance check, G6, then G9/G4/G5. G6 provides adapter boundaries for Lair jobs. G9 supplies richer data structures. | `BLUEPRINT.md` §4, general-feature and Lair tracks |
+| Roadmap | The new order is G3, performance check, G6, then G9/G4/G5. G6 opens L2; L2's table also names G9 for richer data. G6 alone does not deliver all L2 data structures. | `BLUEPRINT.md` §4, general-feature and Lair tracks |
 | Ecosystem | Rust libraries are to be reused; guarantees depend on attached trusted contracts. | `BLUEPRINT.md` §5 |
 | G3 foundation | Explicit type arguments, verification before specialization, copyable parameters, and `Element = {i64,bool}` are required. §9.3 explicitly leaves movement, borrowing, destruction, boundary validity, and contract models to the next design. | `docs/G3_SPEC.md` §§0.0, 3, 5, 9.3 |
 | Current type work | Python has structured type formatting/substitution and `is_value`; the checked-in Rust AST still exposes string-based type fields. These are observations of this checkout, not a replacement for the G3a contract. | `pruvc/typeinfo.py`, `pruvc-rs/crates/pruv-core/src/ast.rs` |
@@ -423,7 +423,7 @@ This document was grounded in the repository paths listed in §1.1 and the G2/G3
 
 The language/ownership/check-mode decisions above are resolved for this proposal. Open empirical questions are solver scalability, clone/check overhead, panic-hook consistency, and target/toolchain link behavior; batches A1–Q provide their acceptance evidence. They are not permissions to leave the semantics unspecified.
 
-Further library coverage requires reviewed adapter contracts. Arbitrary owned foreign types, owned generic payloads, String keys, iterator/reference lifetimes, host exposure of collection handles, Cargo integration, and recovery from allocation/panic failures require later designs. G6 supports Lair jobs with scalar/array/string adapter boundaries; it does not claim to replace G9 data structures or the G10/G7 facilities for backend jobs.
+Further library coverage requires reviewed adapter contracts. Arbitrary owned foreign types, owned generic payloads, String keys, iterator/reference lifetimes, host exposure of collection handles, Cargo integration, and recovery from allocation/panic failures require later designs. G6 opens the first L2 components with scalar/array/string adapter boundaries; it does not claim to replace G9 data structures or the G10/G7 prerequisites for L3.
 
 ## 10. A0 implementation decisions (fixed 2026-11-12, before implementation)
 

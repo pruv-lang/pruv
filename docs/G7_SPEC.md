@@ -6,7 +6,7 @@ Status: **Design for implementation, 2026-11-12; no implementation or measuremen
 
 Goal: run a fixed group of independent array-transforming calls concurrently, exclude data races statically,
 and resume the caller only after every call finishes. This is the first slice of BLUEPRINT's G7 row
-("Concurrency (reference permissions, Pony)"), order item 7. It provides concurrency for backend jobs.
+("Concurrency (reference permissions, Pony)"), order item 7, and the L3 prerequisite, not completion of L3.
 The design follows the A0–A3 + Q organization of `docs/G10_SPEC.md` and the whole-array scope of
 `docs/G5_SPEC.md`. The normative language pages consulted were all of `SPEC.md`, including §6g and §6h.
 

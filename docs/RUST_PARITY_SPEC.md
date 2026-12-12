@@ -6,8 +6,7 @@ Status: plan, 2026-11-25. Owner: main session.
 
 Pruv adds every hand-Rust feature that does not clash with proofs or with
 "one way to do it", instead of waiting for Lair ports to expose each gap.
-On the language track, Pruv adds proofs to hand-Rust shape (see docs/RUST_SHAPE_RESET.md).
-Prioritize current job blockers and remeasured slow cells. Feature completion does not gate the porting track.
+Code shape comes from hand Rust (see docs/RUST_SHAPE_RESET.md); Pruv adds proofs on top.
 
 - The Python compiler `pruvc/` is frozen (bundle PF). Every bundle here changes
   `pruvc-rs/` only. "Rust-only" means the compiler implementation language;
@@ -16,7 +15,7 @@ Prioritize current job blockers and remeasured slow cells. Feature completion do
   If a bundle cannot close in 2 hours, it is split before the next run, not marked done.
 - An unfinished feature is rejected with a clear error; it never leaks into an accepted path.
 - Every bundle ships accept, reject, and false-contract tests plus runtime value checks on both backends.
-- Bundles that overlap a prioritized Lair gap bundle (U, V, ABI in RUST_SHAPE_RESET; G-B* rows) run together with it.
+- Bundles that overlap a queued Lair gap bundle (U, V, ABI in RUST_SHAPE_RESET; G-B* rows) run together with it.
 - Language bundles edit the same compiler files, so they run one at a time.
 
 ## 2. Already in Pruv (do not re-count)
@@ -29,8 +28,8 @@ borrowed slices/structs with `from(...)` provenance (R-6g9-1..8), mutable place 
 borrowed Option/Result payloads, buffer growth/copy/search builtins, modules/effects/extern/IO,
 static string literals, stack promotion of fixed `alloc`, 12 std helpers (no sort or binary search).
 
-Check [language gaps](L3_RESTRUCTURE_SPEC.md#751-language-gap-list) against SPEC before queueing.
-Older observations may already be resolved (collection fields, Vec return, inout expressions).
+Some old L3 queue rows still list items that SPEC now has (collection fields, Vec return,
+inout expressions). Check SPEC before queueing.
 
 ## 3. Excluded
 
@@ -108,7 +107,7 @@ mutable closures) at bench/l3/budget/m12_test/hand_life.rs. U's key order is `&[
 
 ## 6. Measuring the plan
 
-Record wall time per bundle and per feature under `~/Projects/pruv-internal/notes/<bundle>/`. After three bundles, compare against
+Record wall time per bundle and per feature in docs/notes/main_state.md. After three bundles, compare against
 the B-bundle average (about 80 minutes per feature) and adjust bundle size.
 
 ## 7. Open rows carried in

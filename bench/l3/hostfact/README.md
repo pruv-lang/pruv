@@ -62,9 +62,9 @@ stopMain, then stopDelegation per running id in order, duplicates included. The 
 (code 9) while an entry is active.
 
 ## Status
-The full request engine lives in `bench/l3/req/port/`. These grid kernels isolate the bound lookup, list rows and open decisions
+The full request engine is not built; the grid kernels cover the bound lookup, list rows and open decisions
 (row REQ-PFX in `req/RESHAPE.md`; REQ-G6R, REQ-SNAP, REQ-TL closed by the R-6p-19 host views in `grid.pruv`).
-For the P10H.6b host-view comparison, the grid took 0.006x–0.214x hand time. Against the no-copy control, 8 M/L cells stayed
+P10H.6b in the spec has the grid result: all gates, 0.006x-0.214x hand; vs the nocopy control 8 M/L cells stay
 above 1.0x (L3 §7.5 D116 / D117). Budget kernels (P10H, docs/L3_RESTRUCTURE_SPEC.md appendix P10H): `rq_find`
 passes on the Rust backend (Pruv / hand 0.90x to 1.07x at the median once trusted shims are inlined and carry no unused
 ctx guard); the LLVM backend does not (1.22x to 2.0x, the per-host-call C boundary, P17). req is unblocked on the Rust

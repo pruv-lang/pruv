@@ -5,7 +5,7 @@ Status: accepted design (2026-11-13), extends [G6_SPEC.md](G6_SPEC.md) §3.3 and
 Path abbreviations: `P/ = pruvc/`, `C/ = pruvc-rs/crates/pruv-core/src/`,
 `V/ = pruvc-rs/crates/pruv-proof/src/`, `D/ = pruvc-rs/crates/pruvc/src/`.
 
-A whole Lair job may use any Rust crate through a trusted adapter (for example `encoding_rs`
+Why: stage L2 ports Lair code that needs a third-party Rust crate (for example `encoding_rs`
 to decode bytes into text). Before G6b a user `trusted rust fn` could return only scalars,
 so a crate could answer yes/no questions but could not hand text or a list back to Pruv.
 
