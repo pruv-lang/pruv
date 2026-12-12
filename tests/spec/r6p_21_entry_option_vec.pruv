@@ -32,9 +32,15 @@ pub fn card(n: i64, present: bool) -> Card ! alloc {
 
 fn find(m: HashMap<String, usize>, k: str) -> Option<usize>
   ensures is_some(result) ==> 0 <= some_val(result)
-  ensures is_some(map_lookup::<String, usize>(m, k)) ==> 0 <= some_val(map_lookup::<String, usize>(m, k))
 {
   return map_get::<String, usize>(m, k);
+}
+
+// No map_get in the body may supply the contract's width fact.
+fn lookup_range(m: HashMap<String, usize>, k: str) -> i64
+  ensures is_some(map_lookup::<String, usize>(m, k)) ==> 0 <= some_val(map_lookup::<String, usize>(m, k))
+{
+  return len(m);
 }
 
 fn pick(a: Result<u64, Probe>, b: u64) -> Result<u64, Probe> { return a; }

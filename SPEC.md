@@ -3334,7 +3334,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   rs/llvm as one native R-6p-21 record written through the final `out` pointer that the binding adopts without a copy
   (`PruvOwned<..>` fields, R-6p-14). No new check, layout or syntax: R-6p-21 already gives parameters and results this layout.
   Optional scalar vector fields follow R-6p-21. Growable `inout Vec<i64>` parameters follow R-6p-12.
-  Tests: [record](tests/spec/r6f_21_vec_result_record.pruv), [growth and optional fields](tests/spec/r6f_21_inout_vec_param.pruv).
+  Tests: [record](tests/spec/r6f_21_vec_result_record.pruv), [growth](tests/spec/r6f_21_inout_vec_param.pruv), [optional fields](tests/spec/r6p_21_entry_option_vec.pruv).
 - R-6f-23 **`Option<Vec<T>>` entry results (GAPFIX-11, 2026-12-08).** A root entry may return `Option<Vec<T>>` for `T` in
   `String`, `i64`, `bool`, `u64`, `usize`, `u32`, `i32` (hand Rust `pub fn e(..) -> Option<Vec<String>>`). R-6e-31m extends this rule to read parameters and record-vector results.
   `Result<Vec<T>, E>` other than the R-6f-18 `Result<Vec<i64>, i64>`, `Option<Option<Vec<w>>>`

@@ -162,9 +162,9 @@ mod pruv_conv {
         unsafe { PruvOwned::from_pruv(PruvOwnedRaw { data: v.as_mut_ptr() as *mut u8, len: v.len() as i64, cap: v.capacity() as i64 }) }
     }
     pub unsafe fn view_Item(x: &super::Item, k: &mut Keep) -> pe::Item { pe::Item { text: view_str((&x.text)) } }
-    pub fn move_Item(x: super::Item) -> pe::Item { let super::Item { text } = x; pe::Item { text: text_in(text) } }
+    pub fn move_Item(x: super::Item) -> pe::Item { pe::Item { text: text_in(x.text) } }
     pub unsafe fn view_State(x: &super::State, k: &mut Keep) -> pe::State { pe::State { tag: *(&x.tag), delta: *(&x.delta), count: *(&x.count), ready: *(&x.ready), n: *(&x.n), title: view_str((&x.title)), bytes: view_slice((&x.bytes)) } }
-    pub fn move_State(x: super::State) -> pe::State { let super::State { tag, delta, count, ready, n, title, bytes } = x; pe::State { tag: tag, delta: delta, count: count, ready: ready, n: n, title: text_in(title), bytes: vec_in(bytes) } }
+    pub fn move_State(x: super::State) -> pe::State { pe::State { tag: x.tag, delta: x.delta, count: x.count, ready: x.ready, n: x.n, title: text_in(x.title), bytes: vec_in(x.bytes) } }
 }
 #[allow(dead_code, non_snake_case, unused, unexpected_cfgs)]
 mod pruv_host {

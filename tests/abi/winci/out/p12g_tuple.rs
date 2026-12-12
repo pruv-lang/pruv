@@ -179,9 +179,9 @@ mod pruv_conv {
         unsafe { PruvOwned::from_pruv(PruvOwnedRaw { data: v.as_mut_ptr() as *mut u8, len: v.len() as i64, cap: v.capacity() as i64 }) }
     }
     pub unsafe fn view_Row(x: &super::Row, k: &mut Keep) -> pe::Row { pe::Row { valid: *(&x.valid), label: view_str((&x.label)) } }
-    pub fn move_Row(x: super::Row) -> pe::Row { let super::Row { valid, label } = x; pe::Row { valid: valid, label: text_in(label) } }
+    pub fn move_Row(x: super::Row) -> pe::Row { pe::Row { valid: x.valid, label: text_in(x.label) } }
     pub unsafe fn view_State(x: &super::State, k: &mut Keep) -> pe::State { pe::State { text: view_str((&x.text)) } }
-    pub fn move_State(x: super::State) -> pe::State { let super::State { text } = x; pe::State { text: text_in(text) } }
+    pub fn move_State(x: super::State) -> pe::State { pe::State { text: text_in(x.text) } }
     pub unsafe fn view_Payload(x: &super::Payload, k: &mut Keep) -> pe::Payload { match x { super::Payload::Empty => pe::Payload::Empty, super::Payload::Text(v0) => pe::Payload::Text(view_str(v0)) } }
     pub unsafe fn blank_Payload(x: &super::Payload, k: &mut Keep) -> pe::Payload { match x { super::Payload::Empty => pe::Payload::Empty, super::Payload::Text(v0) => pe::Payload::Text(view_str("")) } }
     pub fn move_Payload(x: super::Payload) -> pe::Payload { match x { super::Payload::Empty => pe::Payload::Empty, super::Payload::Text(v0) => pe::Payload::Text(text_in(v0)) } }
