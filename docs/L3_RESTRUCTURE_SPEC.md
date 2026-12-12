@@ -149,7 +149,7 @@ Match the hand implementation to the same semantics before claiming parity.
 | Stage | Work | Exit |
 |---|---|---|
 | P0 | Measure real elapsed time and memory inside Lair for all five [candidates](LAIR_PORT_MAP.md), including chat import. | Ranking fixed from measurements. No P0 results yet. |
-| P1 | Wire the completed chat-import pieces (L3-1 through L3-9) first. Include the C1 native module or separate executable in the app and sign them together. | Feature flag and TS fallback on failure in the first round. |
+| P1 | Wire the completed chat-import pieces (L3-1 through L3-9) first. Include the C1 native module or separate executable in the app and sign them together. | Direct replacement in the first round: Pruv is always used when the artifact is present (no setting or switch); TS runs only when the artifact is missing, the version mismatches or the run fails. |
 | P2+ | Replace one whole heavy job per round. Measure before and after, then wire the job into Lair. | Ship the qualifying job in the next release. |
 
 The porting track ship criterion is strictly faster execution than the current Lair JS/TS on the measured

@@ -210,7 +210,7 @@ remeasurement. Rebuild shipped jobs to pick up compiler improvements. Clearing e
 | Stage | What to deliver |
 |---|---|
 | P0 | Measure actual elapsed time and memory inside Lair and fix the ranking. Candidates are document reading, OCR, terminal parsing, chat import and checkpoint/backup/file scanning. Include the completed chat-import pieces in the ranking. |
-| P1 | Wire chat import first. In the first round, package a C1 artifact (native module or separate executable) inside Lair, sign it with the app, gate it behind a feature flag and fall back to TS on failure. |
+| P1 | Wire chat import first. In the first round, package a C1 artifact (native module or separate executable) inside Lair, sign it with the app and replace the TS source path directly: when the artifact is present it is always used (no setting, switch or opt-in screen), and TS runs only when the artifact is missing, its version does not match or the run fails. |
 | P2+ | Replace one job per round. Measure before and after, wire the qualifying job into Lair and ship it in the next release. |
 
 The whole backend and UI come later. Renderer work is out of scope.

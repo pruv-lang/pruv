@@ -37,7 +37,9 @@ These pieces are implemented, not wired. Supporting pieces need not run on every
 ## From ranking to release
 
 - P1 must land in the first round. Package the Rust backend (C1) native module or separate executable inside
-  Lair, sign it together with the app and use a feature flag with TS fallback on failure.
+  Lair, sign it together with the app and replace the TS path directly. Pruv is always used when the artifact is
+  present (no setting, switch or opt-in screen). TS runs only when the artifact is missing, its version does not
+  match or the run fails.
 - P2+ replaces one job per round. Measure before and after, wire the qualifying job and ship in the next release.
   The porting track requires faster execution than the current Lair JS/TS and oracle semantic equality.
   List known differences with their triggers and expected outcomes. Preserve bytes only where a consumer
