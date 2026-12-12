@@ -610,6 +610,8 @@ pub struct Param {
     /// GAPFIX-12 R-6f-9b: set before proof-only code is erased when a contract, `decreases`, `cost`, ghost statement,
     /// assertion or lemma call of this function mentions the parameter (its entry walk then stays whole)
     pub proof_read: bool,
+    /// LANG-49: read-only [Record] or [Enum], lowered as a borrowed vector.
+    pub nominal_slice: bool,
 }
 
 /// G6 A0: the declaration data of a `trusted rust fn` (Python `Function.foreign`): the Rust path and the

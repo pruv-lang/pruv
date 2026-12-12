@@ -1216,6 +1216,9 @@ fn abi_c_free(out: &mut String, tt: &TypeTable, ty: &str, field: &str, indent: &
         let (size, align) = crate::abi::owned_layout(ty, tt);
         if ty == "vec<string>" {
             out.push_str(&format!("{indent}for (int64_t i = 0; i < {field}.len; ++i) {{\n{indent}    pruv_owned_v1 *item = (pruv_owned_v1 *){field}.data + i;\n{indent}    pruv_owned_free_v1(item->data, item->cap, 1, 1);\n{indent}}}\n"));
+        } else if let Some(e) = crate::llvmgen::native_vec_elem(ty).and_then(|t| crate::llvmgen::text_enum(tt, t)) {
+            let name = &e.name;
+            out.push_str(&format!("{indent}for (int64_t i = 0; i < {field}.len; ++i) {{\n{indent}    {name}_free(({name} *){field}.data + i);\n{indent}}}\n"));
         }
         out.push_str(&format!("{indent}pruv_owned_free_v1({field}.data, {field}.cap, {size}, {align});\n{indent}{field} = (pruv_owned_v1){{0}};\n"));
     }
@@ -2185,6 +2188,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 } else if crate::llvmgen::host_enum(&tt, &p.ty).is_some() || crate::llvmgen::host_record_param(&tt, p).is_some() {
                     // GAPFIX-14c6: a plain (Copy) record or enum passes by value unless declared `ref`, as in the rs/rust output
                     format!("{}: {}{}", p.name, if p.take || plain_ty(&tt, &p.ty, 0) && !p.by_ref { "" } else { "&" }, p.ty)
+                } else if p.nominal_slice {
+                    format!("{}: &[{}]", p.name, mirror_vec_elem(&tt, &p.ty).unwrap())
                 } else if crate::llvmgen::host_descriptor(&tt, &p.ty) && mirror_vec_elem(&tt, &p.ty).is_some() {
                     format!("{}: {}{}", p.name, if p.take { "" } else { "&" }, rty(&p.ty, false))
                 } else if crate::gtype::key_is_scalar_vec(&p.ty) {
@@ -3542,7 +3547,7 @@ mod tests {
     fn func(name: &str, params: Vec<(&str, &str)>, ret: &str) -> Function {
         Function { products: Vec::new(), borrow_from: None, borrowed_result: false,
             line: 1, col: 1, name: name.into(),
-            params: params.into_iter().map(|(n, t)| Param { proof_read: false, borrowed_keys: false, by_ref: false, name: n.into(), ty: t.into(), refine: None, take: false, mode_pos: None }).collect(),
+            params: params.into_iter().map(|(n, t)| Param { nominal_slice: false, proof_read: false, borrowed_keys: false, by_ref: false, name: n.into(), ty: t.into(), refine: None, take: false, mode_pos: None }).collect(),
             ret: ret.into(), effects: vec![], requires: vec![], ensures: vec![], body: vec![], ret_refine: None, tparams: vec![],
             foreign: None, cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, ens_sym: false, attribute: None,
         }

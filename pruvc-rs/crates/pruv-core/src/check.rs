@@ -517,6 +517,7 @@ struct Checker {
     // ---- G9 A0 metadata ----
     /// recursive type SCCs (names in declaration order), SCC-number order
     type_sccs: Vec<Vec<String>>,
+    nominal_slices: HashMap<String, HashSet<String>>,
     recursive_vec_elements: HashSet<String>,
     /// "Decl.field" / "Enum::Variant.field" of every intra-SCC (boxed) field
     boxed: Vec<String>,
@@ -1951,6 +1952,7 @@ impl Checker {
             for_steps: Vec::new(),
             loop_frames: Vec::new(),
             type_sccs: Vec::new(),
+            nominal_slices: HashMap::new(),
             recursive_vec_elements: HashSet::new(),
             boxed: Vec::new(),
             boxed_decls: HashSet::new(),
@@ -2013,6 +2015,39 @@ impl Checker {
         // `decls` holds clones taken before normalization (Python shares the nodes): refresh them
         for d in &prog.types {
             self.decls.insert(d.name().to_string(), d.clone());
+        }
+        // LANG-49: use the read Vec entry ABI for borrowed nominal elements. Normalize
+        // before refreshing signatures so calls, proof and ABI use the same element type.
+        for (i, f) in prog.functions.iter_mut().enumerate() {
+            if self.host_entry.get(i) != Some(&true) || f.foreign.is_some() { continue; }
+            for p in &mut f.params {
+                if p.take || p.mode_pos.is_some() || p.by_ref || !p.ty.starts_with("array<") { continue; }
+                let Some(el) = GType::from_key(&p.ty).array_elem() else { continue };
+                if !el.args.is_empty() || el.owner.is_some() { continue; }
+                match self.decls.get(&el.name) {
+                    Some(TypeDecl::Struct(s)) if !s.fields.is_empty() && !s.sealed && s.host.is_none()
+                        && s.invariants.is_empty() && s.tparams.is_empty()
+                        && s.fields.iter().all(|fd| !fd.borrowed && (matches!(fd.ty.as_str(), "i64" | "bool" | "string")
+                            || matches!(self.decls.get(&fd.ty), Some(TypeDecl::Enum(e)) if e.tparams.is_empty()
+                                && e.variants.iter().all(|v| v.fields.is_empty())))) => {}
+                    Some(TypeDecl::Enum(e)) if !e.borrowing && e.tparams.is_empty()
+                        && e.variants.iter().all(|v| v.fields.is_empty()) => {
+                        // A nonempty enum slice is an ordinary proof obligation at Pruv
+                        // calls and a runtime precondition at the untrusted host boundary.
+                        let (line, col) = (f.line, f.col);
+                        let arg = Expr::Var(Var { line, col, name: p.name.clone(), ty: None });
+                        let len = Expr::Call(Call { line, col, name: "len".into(), args: vec![arg], ty: None,
+                            targs: None, inst: None, old: None, opaque_c: false, ens_c: false });
+                        let zero = Expr::IntLit(IntLit { line, col, value: "0".into(), ty: None, kind: LitKind::Int });
+                        f.requires.insert(0, Expr::Binary(Binary { line, col, op: ">".into(),
+                            left: Box::new(len), right: Box::new(zero), ty: None }));
+                    }
+                    _ => continue,
+                }
+                p.nominal_slice = true;
+                self.nominal_slices.entry(f.name.clone()).or_default().insert(p.name.clone());
+                p.ty = GType::new("vec", vec![el]).to_key();
+            }
         }
         self.resolve_places(prog)?;
         // likewise the signatures in `funcs` were taken before normalization (Python reads the shared nodes)
@@ -3397,7 +3432,7 @@ impl Checker {
             if catalog_collection.is_none() {
                 self.check_arg(line, col, a, Some(tp))?;
             }
-            if !catalog_collection.is_some_and(|n| n.starts_with("vec_")) || !self.recursive_vec_element(a) {
+            if !catalog_collection.is_some_and(|n| n.starts_with("vec_")) || !(self.recursive_vec_element(a) || crate::llvmgen::text_enum(&self.tt, &a.to_key()).is_some()) {
                 let inside = if catalog_collection.is_some() { "coll" } else { "arg" };
                 self.ext_misuse(line, col, a, Some(inside))?;
             }
@@ -3964,7 +3999,7 @@ impl Checker {
         }
         if ty.is_collection() {
             for a in &ty.args {
-                if ty.name != "vec" || !self.recursive_vec_element(a) {
+                if ty.name != "vec" || !(self.recursive_vec_element(a) || crate::llvmgen::text_enum(&self.tt, &a.to_key()).is_some()) {
                     self.ext_misuse(line, col, a, Some("coll"))?;
                 }
             }
@@ -4244,7 +4279,7 @@ impl Checker {
         // (GAPFIX-17 audit: only when a payload field really owns storage; an f64-only enum keeps the general cause)
         if self.plain_owned_enum(ty) && matches!(self.decls.get(&ty.name), Some(TypeDecl::Enum(d))
             if d.variants.iter().flat_map(|v| &v.fields).any(|f| crate::gtype::key_is_owned_field(&f.ty, &self.tt))) {
-            return "it is an enum with an owned payload, which is a direct Option<E> payload or a record field only".to_string();
+            return "it is an enum with an owned payload, which needs a supported direct container".to_string();
         }
         "it is recursive or holds an array/str".to_string()
     }
@@ -4431,6 +4466,7 @@ impl Checker {
             let u16_option = |p: &crate::ast::Param| p.mode_pos.is_none() && !p.take && read_option_param(&p.ty);
             // R-6f-17: a host map's value was vetted by host_map (record fields included)
             let native_record = |ty: &str| crate::llvmgen::host_record_result(&self.tt, ty).is_some()
+                || crate::llvmgen::host_vec_enum(&self.tt, ty).is_some()
                 || crate::llvmgen::host_vec_struct(&self.tt, ty).is_some_and(crate::llvmgen::expanded_host_record)
                 // GAPFIX-17 (LMAPPLAN108-G1 jt): a native enum lays out its payload records' Option fields natively
                 || crate::llvmgen::host_enum(&self.tt, ty).is_some();
@@ -8273,6 +8309,7 @@ impl Checker {
                 if x.args.len() != 3 {
                     return Err(terr(x.line, x.col, "arity", format!("subview takes 3 argument(s), got {}", x.args.len()), ""));
                 }
+                if let Expr::FieldAccess(field) = &mut x.args[0] { self.slice_index(&mut field.base, scope); }
                 // GAPFIX-14a S1: a String field of `vec_get::<S>(v, i)` is a place source too
                 let source_is_place = place_root(&x.args[0]).is_some() || string_view && self.string_place_view && vec_elem_field(&x.args[0]);
                 let string_element = string_view && matches!(&x.args[0], Expr::Call(call)
@@ -8744,7 +8781,22 @@ impl Checker {
         Ok((self.expr(left, scope, c)?, None))
     }
 
+    // Lower before classifying reads: a field access borrows its vector
+    // element. Contract indices stay Index for the vector proof model.
+    fn slice_index(&self, e: &mut Expr, scope: &Scope) {
+        let Expr::Index(i) = e else { return };
+        let Expr::Var(v) = &*i.array else { return };
+        if !self.nominal_slices.get(&self.cur_name).is_some_and(|names| names.contains(&v.name)) { return; }
+        let Some(entry) = scope.get(&v.name).filter(|x| x.kind == "param" && x.ty.is_vector()) else { return };
+        let (line, col) = (i.line, i.col);
+        let Expr::Index(i) = std::mem::replace(e, Expr::BoolLit(BoolLit { line, col, value: false, ty: None }))
+            else { unreachable!() };
+        *e = Expr::Call(Call { line, col, name: "vec_get".into(), args: vec![*i.array, *i.index],
+            ty: None, targs: Some(entry.ty.args.clone()), inst: None, old: None, opaque_c: false, ens_c: false });
+    }
+
     fn read_expr(&mut self, e: &mut Expr, scope: &Scope, c: bool, allowed: &[&str]) -> Res<GType> {
+        if !c { self.slice_index(e, scope); }
         let saved = self.read_context.take();
         if let Expr::Call(call) = e {
             if allowed.contains(&call.name.as_str()) {
@@ -8790,6 +8842,7 @@ impl Checker {
     }
 
     fn expr_with_path(&mut self, e: &mut Expr, scope: &Scope, contract: bool, path: &[String]) -> Res<GType> {
+        if !contract { self.slice_index(e, scope); }
         let t = self.expr_inner(e, scope, contract, path)?;
         set_ty(e, &t);
         Ok(t)
@@ -11501,6 +11554,23 @@ impl Checker {
             return self.array_lit(e, None, scope, c);
         }
         let n = e.name.clone();
+        if let Some(names) = self.nominal_slices.get(&self.cur_name) {
+            // Text arguments are classified as places before their types are checked.
+            if !c {
+                for arg in &mut e.args {
+                    if let Expr::FieldAccess(field) = arg { self.slice_index(&mut field.base, scope); }
+                }
+            }
+            if let Some(callee) = self.funcs.get(&n) {
+                for (arg, param) in e.args.iter().zip(&callee.pnames) {
+                    if matches!(arg, Expr::Var(v) if names.contains(&v.name))
+                        && !self.nominal_slices.get(&n).is_some_and(|xs| xs.contains(param)) {
+                        return Err(terr(arg.line(), arg.col(), "type_mismatch",
+                            "a borrowed slice cannot supply a Vec parameter", "declare the parameter as a slice"));
+                    }
+                }
+            }
+        }
         let mut targs = e.targs.clone();
         let key_table = crate::borrowed::key_call(e);
         if key_table { targs.as_mut().unwrap()[0] = GType::from_key("string"); }
@@ -12455,7 +12525,7 @@ impl Checker {
                     "an aggregate collection payload needs a constructor, call result or move", ""));
             }
             let payload = targs.as_ref().and_then(|a| a.last()).unwrap();
-            if (self.owned_aggregate(payload) || n == "vec_push" && self.recursive_vec_element(payload))
+            if (self.owned_aggregate(payload) || n == "vec_push" && (self.recursive_vec_element(payload) || crate::llvmgen::text_enum(&self.tt, &payload.to_key()).is_some()))
                 && !matches!(arg, Expr::StructLit(_) | Expr::EnumCtor(_) | Expr::Call(_) | Expr::Move(_))
             {
                 return Err(terr(arg.line(), arg.col(), "foreign_move", "an aggregate collection payload needs a constructor, call result or move", ""));

@@ -1,0 +1,2 @@
+pub struct Row { id: i64 }
+pub fn first(rows: [Row]) -> i64 { return rows[0].id; }

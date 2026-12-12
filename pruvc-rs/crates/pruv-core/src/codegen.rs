@@ -2891,7 +2891,9 @@ impl<'a> Gen<'a> {
         });
         let param_types: Vec<String> = f.params.iter().map(|p| {
             if let Some(t)=self.closure_type(f,p){return t}
-            let ty = if p.borrowed_keys {
+            let ty = if p.nominal_slice {
+                format!("&[{}]", crate::llvmgen::native_vec_elem(&p.ty).unwrap())
+            } else if p.borrowed_keys {
                 format!("&{}", Self::key_table_rty(&p.ty, "&str"))
             } else if crate::borrowed::lends_string_vec(f, &p.name) {
                 "&[::std::string::String]".into()
@@ -7402,6 +7404,13 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
             return Ok(format!("(unsafe {{ *({v}).get_unchecked({i}) }})"));
         }
+        if x.name == "vec_get" && matches!(x.args.first(), Some(Expr::Var(v))
+            if self.fmap.get(&self.function_name).is_some_and(|f| f.params.iter().any(|p| p.nominal_slice && p.name == v.name))) {
+            self.fg_mut()?.record_inline_catalog(&x.name, &src);
+            let v = self.e(arg(&x.args, 0)?)?;
+            let index = self.checked_vec_index(arg(&x.args, 1)?)?;
+            return Ok(format!(r#"(*({v}).get({index}).unwrap_or_else(|| pruv_g6_req("vec_get", "0 <= i && i < len(v)")))"#));
+        }
         if x.name == "vec_get" && low.first().is_some_and(|t| self.is_ext(Some(&t.to_key())) || crate::check::nested_row(t)) {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let v = self.e(arg(&x.args, 0)?)?;
@@ -10440,7 +10449,7 @@ mod tests {
             line: 1,
             col: 1,
             name: "f".into(),
-            params: vec![Param { proof_read: false, borrowed_keys: false, by_ref: false, name: "x".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None }],
+            params: vec![Param { nominal_slice: false, proof_read: false, borrowed_keys: false, by_ref: false, name: "x".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None }],
             ret: "i64".into(),
             effects: vec![],
             requires,
@@ -10492,7 +10501,7 @@ mod tests {
             line: 1,
             col: 1,
             name: "g".into(),
-            params: vec![Param { proof_read: false, borrowed_keys: false, by_ref: false, name: "a".into(), ty: aty.into(), refine: None, take: false, mode_pos: None }],
+            params: vec![Param { nominal_slice: false, proof_read: false, borrowed_keys: false, by_ref: false, name: "a".into(), ty: aty.into(), refine: None, take: false, mode_pos: None }],
             ret: "i64".into(),
             effects: vec![],
             requires: vec![],
@@ -10820,7 +10829,7 @@ mod tests {
             line: 1,
             col: 1,
             name: name.into(),
-            params: vec![Param { proof_read: false, borrowed_keys: false, by_ref: false, name: "n".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None }],
+            params: vec![Param { nominal_slice: false, proof_read: false, borrowed_keys: false, by_ref: false, name: "n".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None }],
             ret: ret.into(),
             effects: vec![],
             requires: vec![],

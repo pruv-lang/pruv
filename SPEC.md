@@ -31,6 +31,7 @@ signature; no null, no exceptions, no implicit conversions, no globals, no overl
 | `bool` | boolean | `bool` |
 | `char` | Unicode scalar value (section 6t) | `char` |
 | `()` | unit | `()` |
+| `[R]`, `[E]` | read-only nominal entry slices (R-6p-21, LANG-49) | `&[R]`, `&[E]` |
 | `[i64]` | array of i64 | param: `&[i64]`, local/return: `Vec<i64>` |
 | `[u8]`, `[bool]` | array of bytes 0..=255 / of bools (section 6b) | `&[u8]`/`Vec<u8>`, `&[bool]`/`Vec<bool>` |
 | `inout a: [i64]` (also `[u8]`, `[bool]`, `[T]`) | parameter mode, not a type (section 6g) | `&mut [i64]` (`&mut [u8]`, `&mut [bool]`) |
@@ -6162,9 +6163,9 @@ read by the checker, the verifier and both backends.
   ABI carries such a field only in a result, so as a read or take parameter the record is native
   ([runtime](tests/runtime/g19_rt_value_enum_option_param.pruv)). GAPFIX-20 (GAPFIX19-S1): the word ABI has no form
   for a narrow integer field (`usize`, `u8`, ...) of a record that owns storage, so such a record with a payload
-  value enum is native in every position, as a result too (a value-only record keeps one word per narrow field) ([runtime](tests/runtime/g20_rt_value_enum_usize_record.pruv)). `Vec<S>` of an owned-payload enum, `Vec<Option<W>>` of
-  an owning record stay `type/foreign_owned_type`
-  ([enum](tests/must_reject/g19_vec_owning_enum_field.pruv), [option](tests/must_reject/g19_vec_option_record_field.pruv));
+  value enum is native in every position, as a result too (a value-only record keeps one word per narrow field) ([runtime](tests/runtime/g20_rt_value_enum_usize_record.pruv)). `Vec<Option<W>>` of
+  an owning record stays `type/foreign_owned_type`
+  ([option](tests/must_reject/g19_vec_option_record_field.pruv));
   an `Option` parameter of a record with a `Vec<String>` field is accepted since GAPFIX-29 (R-6e-31g). Adding support for enum options and direct record fields preserves the ABI of value-only records.
   LLVM lays out fields in declaration order with natural alignment.
   A fieldless enum is its zero-based i64 tag. An owned enum aligns the variant union to eight
@@ -6201,6 +6202,27 @@ read by the checker, the verifier and both backends.
   `-> Vec<K>`, K with `Option<i64>` / `Option<bool>` fields), which was `codegen/unsupported_type` before; the raw
   entry checks each element's option tags and bool bytes as for any R-6p-21 element. Test:
   [Vec of a scalar-option record](tests/spec/g13_3_vec_scalar_option_record.pruv).
+  **LANG-49.** An explicit host entry can borrow a nominal slice `[R]` or `[E]` as a read parameter.
+  Both Rust interfaces take `&[T]`. The raw LLVM entry uses the same borrowed descriptor and initialized
+  element checks as a read `Vec<T>`. R is a nonempty, non-generic, unsealed record without an invariant or
+  borrowed fields, with i64, bool, String or fieldless enum fields. An empty record slice has length zero.
+  E is a non-generic fieldless enum. Its slice has the implicit precondition `len(xs) > 0` at calls and
+  checked entries. The raw entry rejects every tag outside `0..variant_count`, even in an unread element.
+  A standalone `Vec<E>` has no such nonempty precondition. Indexing a slice parameter uses the same proof
+  obligation and borrowing rules as `vec_get`, with a runtime bounds check under `--no-verify`.
+  The slice cannot move, become a Vec, or outlive the call. A record containing a String cannot be copied
+  out. See [reads](tests/runtime/lang49_slices.pruv), [empty enum slice](tests/runtime/lang49_empty.pruv),
+  [bad tag](tests/runtime/lang49_tag.rs), [unguarded index](tests/must_reject/lang49_index.pruv)
+  and [borrowed move](tests/must_reject/lang49_move.pruv).
+
+  A native `Vec<E>` can also hold a non-generic enum owning text. Alongside empty variants and i64, bool,
+  u64 and usize fields, it admits String and flat records of i64, bool, String and `Option<String>` with
+  at least one text field. A read keeps ownership with the caller. A take transfers the initialized elements.
+  A push moves its payload, a pop transfers it to Some, and dropping the vector drops only the active
+  fields of remaining elements. The raw entry checks tags before interpreting active descriptors and
+  validates UTF-8 only for active text. See [ownership](tests/runtime/lang49_owned.pruv),
+  [record field](tests/runtime/lang49_field.pruv) and [copy rejection](tests/must_reject/lang49_copy.pruv).
+
   A record field, entry parameter or result of type `Vec<E>` also admits a fieldless enum or an enum whose
   fields are all i64, bool, u64 or usize. The vector proof model retains the length, element tag and active
   payload facts used by indexed matches. LLVM uses the R-6p-11 descriptor and adopts an owned result. Each

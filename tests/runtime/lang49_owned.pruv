@@ -1,0 +1,31 @@
+pub enum Entry { Empty, Text(s: String), Count(n: i64) }
+pub struct Block { values: Vec<Entry> }
+pub struct Label { text: Option<String>, k: i64 }
+pub enum Node { One(l: Label), Zero }
+pub fn count(v: Vec<Entry>) -> i64 { return len(v); }
+pub fn discard(take v: Vec<Entry>) -> i64 { return len(v); }
+pub fn build() -> Block ! alloc {
+  let mut v: Vec<Entry> = vec_new::<Entry>();
+  v = vec_push::<Entry>(move v, Entry::Empty);
+  v = vec_push::<Entry>(move v, Entry::Text(string_from("abc")));
+  return Block { values: move v };
+}
+pub fn nodes(v: Vec<Node>) -> i64 { return len(v); }
+pub fn transfer(take seed: Entry) -> i64 ! alloc {
+  let mut w: Vec<Entry> = vec_new::<Entry>();
+  w = vec_push::<Entry>(move w, move seed);
+  let mut kept: Vec<Entry> = vec_new::<Entry>();
+  match vec_pop::<Entry>(inout w) {
+    Some(t) => { kept = vec_push::<Entry>(move kept, move t); }
+    None => {}
+  }
+  return len(kept);
+}
+pub fn read(v: Vec<Entry>) -> i64 requires len(v) > 0 {
+  match vec_get::<Entry>(v, 0) {
+    Entry::Count(n) => { return n; },
+    Entry::Empty => { return 0; },
+    Entry::Text(t) => { return len(t); }
+  }
+}
+pub fn pass(take v: Vec<Entry>) -> Vec<Entry> { return move v; }

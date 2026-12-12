@@ -217,7 +217,8 @@ fn struct_ref(ty: &str, records: &HashSet<String>) -> Option<String> {
     }
 }
 
-fn prepare_block(body: &mut [Stmt], permitted: bool, structs: &HashSet<String>, enums: &HashSet<String>, records: &HashSet<String>) -> Res<()> {
+fn prepare_block(body: &mut [Stmt], permitted: bool, structs: &HashSet<String>, enums: &HashSet<String>,
+    records: &HashSet<String>, entry_params: &[Param]) -> Res<()> {
     for st in body {
         match st {
             // R-6-5b: `ghost let g = inout x` is not a borrow; the ghost check rejects it
@@ -229,7 +230,11 @@ fn prepare_block(body: &mut [Stmt], permitted: bool, structs: &HashSet<String>, 
                 }
                 // the source is a place (a name or a field path) or a `vec_get` element; a temporary has no owner
                 let place = |e: &Expr| crate::check::place_root(e).is_some();
-                if !(place(&s.value) || matches!(&s.value, Expr::Call(c) if c.name == "vec_get" && c.args.first().is_some_and(place))) {
+                // Entry record subscripts become vec_get only after signature normalization.
+                let slice = matches!(&s.value, Expr::Index(i) if matches!(&*i.array, Expr::Var(v)
+                    if entry_params.iter().any(|p| p.name == v.name && !p.take && p.mode_pos.is_none() && !p.by_ref
+                        && p.ty.starts_with("array<") && GType::from_key(&p.ty).array_elem().is_some_and(|t| records.contains(&t.name)))));
+                if !(place(&s.value) || slice || matches!(&s.value, Expr::Call(c) if c.name == "vec_get" && c.args.first().is_some_and(place))) {
                     return Err(error(s.line, s.col, "borrow_signature", "a ref struct local borrows a name, a field path or a vec_get element"));
                 }
                 // LG7-5 (R-6e-22b): a `ref Vec<T>` local is a row read in place, `vec_get::<Vec<T>>(rows, i)` only
@@ -279,12 +284,12 @@ fn prepare_block(body: &mut [Stmt], permitted: bool, structs: &HashSet<String>, 
                 }
             }
             Stmt::If(s) => {
-                prepare_block(&mut s.then, permitted, structs, enums, records)?;
-                prepare_block(&mut s.els, permitted, structs, enums, records)?;
+                prepare_block(&mut s.then, permitted, structs, enums, records, entry_params)?;
+                prepare_block(&mut s.els, permitted, structs, enums, records, entry_params)?;
             }
-            Stmt::While(s) => prepare_block(&mut s.body, permitted, structs, enums, records)?,
-            Stmt::ForMap(s) => prepare_block(&mut s.body, permitted, structs, enums, records)?,
-            Stmt::Match(s) => for a in &mut s.arms { prepare_block(&mut a.body, permitted, structs, enums, records)?; },
+            Stmt::While(s) => prepare_block(&mut s.body, permitted, structs, enums, records, entry_params)?,
+            Stmt::ForMap(s) => prepare_block(&mut s.body, permitted, structs, enums, records, entry_params)?,
+            Stmt::Match(s) => for a in &mut s.arms { prepare_block(&mut a.body, permitted, structs, enums, records, entry_params)?; },
             _ => {}
         }
     }
@@ -439,7 +444,7 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
             }
             f.ret = f.ret["@ref<".len()..f.ret.len() - 1].to_string();
             f.borrowed_result = true;
-            prepare_block(&mut f.body, true, &borrowing, &enums, &records)?;
+            prepare_block(&mut f.body, true, &borrowing, &enums, &records, &f.params)?;
             continue;
         }
         // GAPFIX-18 (LMAPVZ-G2): `-> ref str` with no from list whose every return is a string literal borrows nothing:
@@ -447,7 +452,7 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
         if permitted && f.ret == "@ref<str>" && f.borrow_from.is_none() && !f.effects.iter().any(|e| e == "alloc") {
             f.ret = "str".into();
             if crate::codegen::static_str_fn(f) {
-                prepare_block(&mut f.body, true, &borrowing, &enums, &records)?;
+                prepare_block(&mut f.body, true, &borrowing, &enums, &records, &[])?;
                 continue;
             }
             f.ret = "@ref<str>".into();
@@ -501,7 +506,7 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
             None if !borrowed_result => {}
             _ => return Err(signature(f.line, f.col)),
         }
-        prepare_block(&mut f.body, f.tparams.is_empty(), &borrowing, &enums, &records)?;
+        prepare_block(&mut f.body, f.tparams.is_empty(), &borrowing, &enums, &records, if host { &f.params } else { &[] })?;
     }
     let functions = prog.functions.iter().map(|f| (f.name.as_str(), f)).collect();
     for f in &prog.functions {
