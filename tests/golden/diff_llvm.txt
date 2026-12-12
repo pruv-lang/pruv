@@ -5384,7 +5384,7 @@ mutate|tests/runtime/gapfix34_rt_option_nested_enum.pruv	12 cases: error parse/s
 mutate|tests/runtime/gapfix34_rt_vec_requires.pruv	12 cases: ok 8, error parse/syntax 4	0/VT=db8cf4f12b55	0/Vt=d779068e4145	0/vT=28ecc1415b4b	0/vt=d779068e4145	1/VT=db8cf4f12b55	1/Vt=d779068e4145	1/vT=28ecc1415b4b	1/vt=d779068e4145	2/VT=5ad9227ab0dc	2/Vt=5ad9227ab0dc	2/vT=5ad9227ab0dc	2/vt=5ad9227ab0dc
 mutate|tests/runtime/gapfix34_rt_vec_requires_bad.pruv	12 cases: error parse/syntax 12	0/VT=efb10f28e5b5	0/Vt=efb10f28e5b5	0/vT=efb10f28e5b5	0/vt=efb10f28e5b5	1/VT=f859fb6289c9	1/Vt=f859fb6289c9	1/vT=f859fb6289c9	1/vt=f859fb6289c9	2/VT=69495bbef3e8	2/Vt=69495bbef3e8	2/vT=69495bbef3e8	2/vt=69495bbef3e8
 mutate|tests/runtime/gapfix36_rt_results.pruv	12 cases: error parse/syntax 8, error type/unknown_type 4	0/VT=fa790f7c2d0b	0/Vt=fa790f7c2d0b	0/vT=fa790f7c2d0b	0/vt=fa790f7c2d0b	1/VT=6db4c8cca1d2	1/Vt=6db4c8cca1d2	1/vT=6db4c8cca1d2	1/vt=6db4c8cca1d2	2/VT=69c7940f7d28	2/Vt=69c7940f7d28	2/vT=69c7940f7d28	2/vt=69c7940f7d28
-mutate|tests/runtime/gapfix40_entry.pruv	12 cases: error parse/syntax 12	0/VT=0ba2e4d110d2	0/Vt=0ba2e4d110d2	0/vT=0ba2e4d110d2	0/vt=0ba2e4d110d2	1/VT=570b9b17109d	1/Vt=570b9b17109d	1/vT=570b9b17109d	1/vt=570b9b17109d	2/VT=a564ff6c6f4c	2/Vt=a564ff6c6f4c	2/vT=a564ff6c6f4c	2/vt=a564ff6c6f4c
+mutate|tests/runtime/gapfix40_entry.pruv	12 cases: error parse/reserved_name 4, error parse/syntax 4, ok 4	0/VT=8b58daf3d42f	0/Vt=4598f4cdc0fb	0/vT=b3bb02cf9f42	0/vt=98148af794b8	1/VT=0751ccb081ea	1/Vt=0751ccb081ea	1/vT=0751ccb081ea	1/vt=0751ccb081ea	2/VT=7313a6d2bb11	2/Vt=7313a6d2bb11	2/vT=7313a6d2bb11	2/vt=7313a6d2bb11
 mutate|tests/runtime/gapfix5b2_insert_temps.pruv	12 cases: error parse/syntax 12	0/VT=acae538020e9	0/Vt=acae538020e9	0/vT=acae538020e9	0/vt=acae538020e9	1/VT=d4a7f4b181de	1/Vt=d4a7f4b181de	1/vT=d4a7f4b181de	1/vt=d4a7f4b181de	2/VT=be51ea97c71a	2/Vt=be51ea97c71a	2/vT=be51ea97c71a	2/vt=be51ea97c71a
 mutate|tests/runtime/gapfix5b2_pop_enum.pruv	12 cases: error parse/syntax 4, error type/unknown_name 4, ok 4	0/VT=b13a691a0781	0/Vt=b13a691a0781	0/vT=b13a691a0781	0/vt=b13a691a0781	1/VT=f9a73197de4d	1/Vt=f9a73197de4d	1/vT=f9a73197de4d	1/vt=f9a73197de4d	2/VT=8e372282ed82	2/Vt=8e372282ed82	2/vT=8e372282ed82	2/vt=8e372282ed82
 mutate|tests/runtime/gapfix5b2_swap_same.pruv	12 cases: ok 12	0/VT=f9a73197de4d	0/Vt=f9a73197de4d	0/vT=f9a73197de4d	0/vt=f9a73197de4d	1/VT=bfefacccdf56	1/Vt=bfefacccdf56	1/vT=c9f59b55eb38	1/vt=c9f59b55eb38	2/VT=bfefacccdf56	2/Vt=bfefacccdf56	2/vT=c9f59b55eb38	2/vt=c9f59b55eb38
@@ -6383,7 +6383,7 @@ runtime|tests/runtime/gapfix34_rt_option_nested_enum.pruv	4 cases: ok 4	VT=c8da9
 runtime|tests/runtime/gapfix34_rt_vec_requires.pruv	4 cases: ok 4	VT=db8cf4f12b55	Vt=d779068e4145	vT=28ecc1415b4b	vt=d779068e4145
 runtime|tests/runtime/gapfix34_rt_vec_requires_bad.pruv	4 cases: ok 4	VT=db8cf4f12b55	Vt=d779068e4145	vT=28ecc1415b4b	vt=d779068e4145
 runtime|tests/runtime/gapfix36_rt_results.pruv	4 cases: ok 4	VT=bc62973e159a	Vt=bc62973e159a	vT=8f0a6fdcaa55	vt=8f0a6fdcaa55
-runtime|tests/runtime/gapfix40_entry.pruv	4 cases: ok 4	VT=eccda99cf8be	Vt=a42796caf7b0	vT=118560efcaba	vt=4b9611076d94
+runtime|tests/runtime/gapfix40_entry.pruv	4 cases: ok 4	VT=2ed76f6770e6	Vt=a48e10de0480	vT=c6bad00c6576	vt=214c32f663ee
 runtime|tests/runtime/gapfix5b2_insert_temps.pruv	4 cases: ok 4	VT=399857186eb0	Vt=399857186eb0	vT=c9ce71b4a4a9	vt=c9ce71b4a4a9
 runtime|tests/runtime/gapfix5b2_pop_enum.pruv	4 cases: ok 4	VT=25a7f2402474	Vt=25a7f2402474	vT=9e399ba57d36	vt=9e399ba57d36
 runtime|tests/runtime/gapfix5b2_swap_same.pruv	4 cases: ok 4	VT=bfefacccdf56	Vt=bfefacccdf56	vT=c9f59b55eb38	vt=c9f59b55eb38
@@ -6552,7 +6552,7 @@ runtime|tests/runtime/lmapxh_rt_nested_record_text.pruv	4 cases: ok 4	VT=060ec80
 runtime|tests/runtime/lmapxh_rt_record_text_view.pruv	4 cases: ok 4	VT=8f28c0271145	Vt=cc3f000e9bd0	vT=8c21103b4c17	vt=a3244405ec47
 runtime|tests/runtime/lmapxi_rt_call_some_push.pruv	4 cases: ok 4	VT=20d700a66152	Vt=2f4da031863b	vT=4c0f2f1321c4	vt=a962e2bff4fe
 runtime|tests/runtime/m12_09_u64_enum.pruv	4 cases: ok 4	VT=d8ace1989ae2	Vt=d8ace1989ae2	vT=d944501d9e92	vt=d944501d9e92
-runtime|tests/runtime/mixed_vec_params.pruv	4 cases: ok 4	VT=a9e60b5cfbea	Vt=e61d51cb00f4	vT=ff178a7f0e44	vt=6f9d317bc38e
+runtime|tests/runtime/mixed_vec_params.pruv	4 cases: ok 4	VT=57f767612b6a	Vt=011dd5b3cdc8	vT=7309509e3c79	vt=3b370e45c660
 runtime|tests/runtime/p12h_owned.pruv	4 cases: error type/foreign_path 4	VT=6ea98c90629d	Vt=6ea98c90629d	vT=6ea98c90629d	vt=6ea98c90629d
 runtime|tests/runtime/p12h_requires.pruv	4 cases: ok 4	VT=dbecb293b81a	Vt=dbecb293b81a	vT=dbecb293b81a	vt=dbecb293b81a
 runtime|tests/runtime/p12h_trusted.pruv	4 cases: error type/foreign_path 4	VT=179bbf35538f	Vt=179bbf35538f	vT=179bbf35538f	vt=179bbf35538f

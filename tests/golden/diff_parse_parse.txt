@@ -5552,7 +5552,7 @@ mutate|tests/runtime/gapfix34_rt_option_nested_enum.pruv	6 cases: error parse/sy
 mutate|tests/runtime/gapfix34_rt_vec_requires.pruv	6 cases: error parse/syntax 3, ok 3	0/parse=f3de1781be6c	1/parse=01b390572e18	2/parse=e3b53de5b103	3/parse=9972538aa91a	4/parse=5f84d81ba7db	5/parse=9cf6e29d8997
 mutate|tests/runtime/gapfix34_rt_vec_requires_bad.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, ok 1	0/parse=32568da2f3e3	1/parse=93eecbc39da0	2/parse=e4804cce7405	3/parse=148649e7fa88	4/parse=5496dbfa95c9	5/parse=315f179d1e43
 mutate|tests/runtime/gapfix36_rt_results.pruv	6 cases: error parse/syntax 4, ok 2	0/parse=46b0a75b6bcf	1/parse=6f780e1c86d6	2/parse=cc4acebdc193	3/parse=0542bfd3e162	4/parse=4e99465cb137	5/parse=e229abe6d7c5
-mutate|tests/runtime/gapfix40_entry.pruv	6 cases: error parse/syntax 5, ok 1	0/parse=aa58aca9d88f	1/parse=23dc37758482	2/parse=63bbb357b9ac	3/parse=289bdf8e5509	4/parse=12e29b076643	5/parse=7207864c3ffe
+mutate|tests/runtime/gapfix40_entry.pruv	6 cases: error parse/syntax 3, ok 2, error parse/reserved_name 1	0/parse=d9ed650f4e16	1/parse=2f3b3e2f2b63	2/parse=baf3a9caadb2	3/parse=03c85ae4c39b	4/parse=c81f71c6002c	5/parse=2c045423702a
 mutate|tests/runtime/gapfix5b2_insert_temps.pruv	6 cases: error parse/syntax 5, ok 1	0/parse=977e69f4a3dc	1/parse=a76103e16500	2/parse=b3c537bd2f91	3/parse=cd0aea4626e1	4/parse=8d0ab66e62d1	5/parse=4090a6a6bb41
 mutate|tests/runtime/gapfix5b2_pop_enum.pruv	6 cases: ok 4, error parse/syntax 2	0/parse=8942c67fdbbf	1/parse=ee2352f9fd2c	2/parse=251ec426ac1b	3/parse=15de5f9be001	4/parse=f9a2e4631fcd	5/parse=b7bdd7214654
 mutate|tests/runtime/gapfix5b2_swap_same.pruv	6 cases: ok 5, error parse/reserved_name 1	0/parse=ee2352f9fd2c	1/parse=15dac90d7b7d	2/parse=4c93ba8149d7	3/parse=66489e15e137	4/parse=06def7e9e18d	5/parse=148649e7fa88
@@ -6551,7 +6551,7 @@ runtime|tests/runtime/gapfix34_rt_option_nested_enum.pruv	1 case: ok 1	parse=b2f
 runtime|tests/runtime/gapfix34_rt_vec_requires.pruv	1 case: ok 1	parse=2760d941820e
 runtime|tests/runtime/gapfix34_rt_vec_requires_bad.pruv	1 case: ok 1	parse=207e362bc815
 runtime|tests/runtime/gapfix36_rt_results.pruv	1 case: ok 1	parse=ab006df62b4b
-runtime|tests/runtime/gapfix40_entry.pruv	1 case: ok 1	parse=f731d9bf3617
+runtime|tests/runtime/gapfix40_entry.pruv	1 case: ok 1	parse=a2fc26e1fd01
 runtime|tests/runtime/gapfix5b2_insert_temps.pruv	1 case: ok 1	parse=07c54116f570
 runtime|tests/runtime/gapfix5b2_pop_enum.pruv	1 case: ok 1	parse=a6ca0a9a04af
 runtime|tests/runtime/gapfix5b2_swap_same.pruv	1 case: ok 1	parse=0eba818573a9

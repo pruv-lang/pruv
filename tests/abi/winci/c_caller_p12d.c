@@ -6,6 +6,7 @@
 typedef struct { uint16_t *data; int64_t len; } PruvArrayU16;
 extern void pruv_abi_units(uint8_t, int16_t, uint64_t, const uint16_t *, int64_t, PruvArrayU16 *);
 extern int64_t pruv_abi_checked_length(uint8_t *, int64_t, const uint16_t *, int64_t);
+extern int64_t pruv_abi_checked_length__typed(uint8_t *, int64_t, const uint16_t *, int64_t);
 extern int64_t pruv_abi_length(const uint16_t *, int64_t);
 extern void pruv_abi_round_trip(const int64_t *, int64_t *);
 extern uint64_t pruv_abi_positive(uint64_t);
@@ -22,9 +23,13 @@ extern int64_t pruv_abi_id_isize(int64_t);
 
 int main(int argc, char **argv) {
     if (argc == 3) {
-        /* argv[1] picks the entry: "two" (two buffers, slow path) or "one" (single buffer). */
+        /* In the both-bad cases the first length must win before either buffer is read. */
         int64_t n = strtoll(argv[2], NULL, 10);
-        if (argv[1][0] == 't')
+        if (argv[1][0] == 'b') {
+            int64_t (*entry)(uint8_t *, int64_t, const uint16_t *, int64_t) =
+                argv[1][1] == 't' ? pruv_abi_checked_length__typed : pruv_abi_checked_length;
+            printf("%lld\n", (long long)entry(NULL, n, NULL, ((int64_t)1 << 40) + 2));
+        } else if (argv[1][0] == 't')
             printf("%lld\n", (long long)pruv_abi_checked_length(NULL, 0, NULL, n));
         else
             printf("%lld\n", (long long)pruv_abi_length(NULL, n));

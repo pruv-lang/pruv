@@ -177,7 +177,7 @@ def main():
                             ok = rc == 101 and not so and "pruv: invalid representation: 2 (bool 0..=1)" in se
                             rows.append((f"{caller}({entry})", "OK" if ok else "FAIL", tail(so, se)))
                     if stem == "p12d_narrow":
-                        for entry in ("two", "one"):
+                        for entry in ("two", "one", "braw", "btyped"):
                             for n in (-1, 2**40 + 1):
                                 rc, so, se = run([str(exe), entry, str(n)])
                                 ok = rc == 101 and not so and f"pruv: invalid representation: {n} (array length)" in se

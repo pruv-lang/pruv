@@ -8039,8 +8039,10 @@ run-time `requires` checks above; a larger value never makes a false `requires` 
 
 - R-6rq-1 **Cheap entry checks (GAPFIX-14b S7).** The run-time `requires` of a host entry gives the same results,
   messages and stops as above on both back ends. Both emitters compare integer parameters, integer literals
-  (including named and negated constants), and array or `str` parameter lengths in i64 or u64 when the operands
-  and all intermediate sums and differences fit. For a chain of unsigned additions or subtractions on one side,
+  (including named and negated constants), and array or `str` parameter lengths in i64 or u64 when both sides fit
+  the same width and signedness. Each side may also be a left-associated chain of additions and subtractions
+  of these operands if all intermediates fit. A nested right operand such as `a + (b + c)` retains the general
+  evaluation. For a chain of unsigned additions or subtractions on one side,
   a carry or borrow can also decide the comparison when every remaining operation preserves the direction
   of overflow and the other side fits u64. Otherwise the general i128 evaluation remains, including for bound
   variables and signed arithmetic that can overflow i64. In generated Rust, `is_some(o)`, `is_ok(o)` and the

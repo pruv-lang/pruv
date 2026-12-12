@@ -555,11 +555,16 @@ def main(work, rs, py, vs_py=False, gargs=None):
             assert b"fn " + name + b"<" not in twins, name
         for name in (b"copy_first", b"text_len", b"array_len"):
             assert inline_attr(plain[0], name) == inline_attr(twins, name), name
-        if flags == ("--trust-callers",):
-            assert b"pruv: requires violated" not in twins
-            continue
-        guard = plain[0].split(b"pub fn copy_first(", 1)[1].split(b"{", 1)[1].split(b"    if !(", 1)[0]
+        trusted = flags == ("--trust-callers",)
+        end = b"    copy_first__pruv_body(" if trusted else b"    if !("
+        guard = plain[0].split(b"pub fn copy_first(", 1)[1].split(b"{", 1)[1].split(end, 1)[0]
         assert b"pruv_len_slow" in guard and b"copy_first__pruv_body" not in guard
+        if not flags:
+            default_guard = guard
+        if trusted:
+            assert b"pruv: requires violated" not in twins
+            assert guard == default_guard, "trust-callers changed the tested descriptor checks"
+            continue
         probe = "fn check_lengths(src: &[()], dst: &[()]) {" + guard.decode() + "}\n"
         (work / "main.rs").write_text(HOST + probe, encoding="utf-8")
         binary = work / "host"

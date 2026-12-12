@@ -1019,13 +1019,10 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod, mixed: bool) ->
             typed_roots.push(crate::llvmgen::host_vec_enum(tt, &p.ty).is_some() || m.host_views.contains(&(f.name.clone(), p.name.clone())));
         } else if p.mode_pos.is_some() && is_array_name(&p.ty) {
             let size = match p.ty.as_str() { "array" => 8, "array_u16" => 2, _ => 1 };
-            if mixed {
-                let valid = scan.op(format!("icmp ule i64 {ptr}.n, {}", 1u64 << 40));
-                let msg = m.string("array length");
-                scan.require(&valid, format!("call void @pruv_panic_repr(i64 {ptr}.n, ptr {msg})"));
-                if p.ty == "array_bool" {
-                    scan.line(format!("call void @pruv_check_bool(ptr {ptr}.a, i64 {ptr}.n)"));
-                }
+            // The direct array guard precedes the entire record scan, including
+            // mixed entries. Keep the bool content check in argument order.
+            if mixed && p.ty == "array_bool" {
+                scan.line(format!("call void @pruv_check_bool(ptr {ptr}.a, i64 {ptr}.n)"));
             }
             inouts.push((format!("{ptr}.a"), format!("{ptr}.n"), size));
         } else if p.mode_pos.is_some() {

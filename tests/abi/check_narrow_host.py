@@ -60,7 +60,7 @@ int main(void) {
         normal = subprocess.run([exe], capture_output=True, text=True, check=True)
         balance = normal.stderr.split("pruv-alloc-balance: ")[1].split()
         assert int(balance[0]) > 0 and balance[0] == balance[1], normal.stderr
-        for entry in ("two", "one"):
+        for entry in ("two", "one", "braw", "btyped"):
             for n in (-1, 2**40 + 1):
                 child = subprocess.run([exe, entry, str(n)], capture_output=True, text=True)
                 assert child.returncode == 101 and not child.stdout, child

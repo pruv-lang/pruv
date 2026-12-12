@@ -3678,8 +3678,8 @@ runtime|runtime/gapfix34_rt_option_nested_enum [default]	2 cases: exit 2	llvm=c4
 runtime|runtime/gapfix34_rt_vec_requires [default]	2 cases: exit 2	llvm=3c8c044970a8	rust=e6c0dba4494b
 runtime|runtime/gapfix34_rt_vec_requires_bad [default]	2 cases: exit 2	llvm=3c8c044970a8	rust=e6c0dba4494b
 runtime|runtime/gapfix36_rt_results [default]	2 cases: exit 2	llvm=dad01b1e0022	rust=bf97370b918b
-runtime|runtime/gapfix40_entry [--no-verify]	2 cases: exit 2	llvm=9a14d8bf1df1	rust=50eb1e3d8b35
-runtime|runtime/gapfix40_entry [default]	2 cases: exit 2	llvm=02886da44bf3	rust=17af2b573ab9
+runtime|runtime/gapfix40_entry [--no-verify]	2 cases: exit 2	llvm=c9f35eed8fb7	rust=815dc5b79a15
+runtime|runtime/gapfix40_entry [default]	2 cases: exit 2	llvm=ca779a9008b9	rust=d96e7aafe827
 runtime|runtime/gapfix5b2_insert_temps [--no-verify]	2 cases: exit 2	llvm=7f0158853905	rust=741390791cf7
 runtime|runtime/gapfix5b2_insert_temps [default]	2 cases: exit 2	llvm=879969d973d9	rust=7684d746a057
 runtime|runtime/gapfix5b2_pop_enum [--no-verify]	2 cases: exit 2	llvm=8c63da295607	rust=2f72859f3950
@@ -4042,8 +4042,8 @@ runtime|runtime/lmapxi_rt_call_some_push [--no-verify]	2 cases: exit 2	llvm=6cad
 runtime|runtime/lmapxi_rt_call_some_push [default]	2 cases: exit 2	llvm=5a74c9bef194	rust=c654c5580fbb
 runtime|runtime/m12_09_u64_enum [--no-verify]	2 cases: exit 2	llvm=0dbf4190580a	rust=d7181bec5364
 runtime|runtime/m12_09_u64_enum [default]	2 cases: exit 2	llvm=18a9fba16afd	rust=a9c191a577e5
-runtime|runtime/mixed_vec_params [--no-verify]	2 cases: exit 2	llvm=272420548175	rust=03141bf7baf1
-runtime|runtime/mixed_vec_params [default]	2 cases: exit 2	llvm=76f02ef3894c	rust=03708deb508a
+runtime|runtime/mixed_vec_params [--no-verify]	2 cases: exit 2	llvm=390173174b79	rust=03141bf7baf1
+runtime|runtime/mixed_vec_params [default]	2 cases: exit 2	llvm=d91e008f1e3b	rust=03708deb508a
 runtime|runtime/p12h_owned [--no-verify]	2 cases: exit 2	llvm=266bbf5adc30	rust=266bbf5adc30
 runtime|runtime/p12h_requires [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=5f5b7d7342d4	rust=add760b7ac47
 runtime|runtime/p12h_requires [--no-verify]	2 cases: exit 2	llvm=4e97b495dc08	rust=4ebb775186dd

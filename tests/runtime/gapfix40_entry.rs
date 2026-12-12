@@ -11,8 +11,12 @@ fn main() {
     for (x, y) in [(max, 0), (max, 1), (max, max), (1, max)] {
         assert_eq!(sol::past_limit(x, y), x);
     }
+    assert_eq!(sol::carry(max, 1), max);
+    assert_eq!(sol::carry(max, max), max);
+    assert_eq!(sol::borrow_right(0, 1), 1);
     assert_eq!(sol::difference(0, 1), 1);
     assert_eq!(sol::wide(i64::MAX, 1), i64::MAX);
+    assert_eq!(sol::small(i8::MIN, u32::MAX, i64::MIN), i64::MIN);
     println!("accepted");
     sol::offset(0, max);
 }

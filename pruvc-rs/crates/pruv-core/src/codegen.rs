@@ -10060,7 +10060,7 @@ fn len_params(f: &Function, host_entry: bool) -> Vec<&Param> {
 
 /// T0: the length guard lines of a public entry (SPEC section 7 item 6). The fast path is one branch on the
 /// non-short-circuit OR (`|`) of one compare per array / str length against 2^40, so it is taken exactly when some length
-/// is above 2^40; it calls a cold, never-inlined, diverging local fn that takes only the lengths and panics on the first
+/// is above 2^40; a cold, never-inlined, diverging local fn takes lengths and comparison bits and panics on the first
 /// parameter above 2^40, in parameter order, with the LLVM ABI wrapper's message (`array length` / `str length`). The
 /// slow fn must diverge: a returning one leaves the optimizer no length bound after the guard and measured +9-18% on the
 /// budget M4 default lane (an OR of the lengths, whose false positives such as 2^40 and 1 force a returning slow fn).
@@ -10378,6 +10378,8 @@ mod tests {
               requires n <= len(a) && len(b) == n { return n; }
             pub fn signed(x: i64, y: i64) -> i64 requires -42 <= x && x < y { return x; }
             pub fn wide(x: i64, y: i64) -> i64 requires x + y > 0 { return x; }
+            pub fn small(x: i8, y: u32) -> i8 requires x < 0 && y >= 2147483648 { return x; }
+            pub fn mixed(x: usize, y: i64) -> usize requires x > y { return x; }
         ").unwrap();
         crate::check::check(&mut p).unwrap();
         p.explicit = Some(Explicit {
@@ -10387,7 +10389,7 @@ mod tests {
         let rust = gen_rust(&p, true, false, 100).unwrap();
         let ir = crate::llvmgen::gen_llvm(&p, true, false, 100).unwrap().0;
         let body = |name: &str| ir.split_once(&format!("@{name}(")).unwrap_or_else(|| panic!("missing {name}")).1.split_once("\n}").unwrap().0;
-        for name in ["diff", "relay", "count", "signed"] {
+        for name in ["diff", "relay", "count", "signed", "small"] {
             let wrapper = rust.split_once(&format!("pub fn {name}(")).unwrap().1.split_once("\n}").unwrap().0;
             assert!(!wrapper.contains("i128"), "{wrapper}");
             let entry = body(&format!("{name}__pruv_entry"));
@@ -10396,6 +10398,9 @@ mod tests {
         assert!(body("diff__pruv_entry").contains("icmp uge i64"));
         assert!(body("signed__pruv_entry").contains("icmp slt i64"));
         assert!(body("wide__pruv_entry").contains("icmp sgt i128"));
+        assert!(body("small__pruv_entry").contains("sext i8 %p.x to i64"));
+        assert!(body("small__pruv_entry").contains("zext i32 %p.y to i64"));
+        assert!(body("mixed__pruv_entry").contains("icmp sgt i128"));
         assert!(rust.contains("pruv_cadd((x as i128), (y as i128))"));
         assert!(rust.contains("return diff__pruv_body(n, b);"));
         assert!(body("relay__pruv_body").contains("@diff__pruv_body("));
@@ -10405,6 +10410,11 @@ mod tests {
             assert_eq!(abi.matches("1099511627776").count(), 2, "{abi}");
         }
         assert!(!body("count__pruv_body").contains("1099511627776"));
+        let safe_rust = gen_rust(&p, false, false, 100).unwrap();
+        let safe_ir = crate::llvmgen::gen_llvm(&p, false, false, 100).unwrap().0;
+        assert!(safe_rust.contains("return diff(n, b);"));
+        let relay = safe_ir.split_once("@relay__pruv_body(").unwrap().1.split_once("\n}").unwrap().0;
+        assert!(relay.contains("@diff__pruv_entry("));
     }
 
     // L3-10: eq_range
