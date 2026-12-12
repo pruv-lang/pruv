@@ -1328,7 +1328,12 @@ impl<'a> Rs<'a> {
             return Ok(ty.clone());
         }
         let mut args: Vec<GType> = Vec::with_capacity(ty.args.len());
-        for a in &ty.args {
+        for (i, a) in ty.args.iter().enumerate() {
+            // R-6e-5b: the third HashMap argument `Fx` is the hasher marker, never a user type named Fx
+            if i == 2 && ty.args.len() == 3 && matches!(ty.name.as_str(), "HashMap" | "hashmap") && crate::gtype::is_fx_marker(a) {
+                args.push(a.clone());
+                continue;
+            }
             args.push(self.expand(a, line, col, busy)?);
         }
         if ty.name.starts_with("crate::") {
@@ -1681,7 +1686,11 @@ impl<'a> Rs<'a> {
                         c.name = ident_in(&cur.path, &c.name, cur.pkg.as_deref());
                     }
                 }
+                // R-6e-5b: the third type argument `Fx` of a map catalog call is the hasher marker
+                let fx = c.name.starts_with("map_")
+                    && matches!(c.targs.as_deref(), Some([_, _, h]) if crate::gtype::is_fx_marker(h));
                 self.targs(&mut c.targs, c.line, c.col)?;
+                if fx { if let Some(ts) = c.targs.as_mut() { ts[2] = GType::from_key("Fx"); } }
                 for a in c.args.iter_mut() {
                     self.rexpr(a)?;
                 }

@@ -216,7 +216,7 @@ impl GType {
 
     pub fn is_fx_map(&self) -> bool {
         self.owner.is_none() && self.name == "hashmap"
-            && matches!(self.args.as_slice(), [_, _, h] if h.owner.is_none() && h.name == "Fx" && h.args.is_empty())
+            && matches!(self.args.as_slice(), [_, _, h] if is_fx_marker(h))
     }
 
     pub(crate) fn string_record_map_value(&self) -> Option<&GType> {
@@ -1394,4 +1394,9 @@ mod tests {
         assert_eq!(mk_array(ft()).array_elem(), Some(ft()));
         assert!(mk_array(ft()).is_array());
     }
+}
+
+/// R-6e-5b: the bare `Fx` hasher marker (no owner, no type arguments).
+pub fn is_fx_marker(t: &GType) -> bool {
+    t.owner.is_none() && t.name == "Fx" && t.args.is_empty()
 }
