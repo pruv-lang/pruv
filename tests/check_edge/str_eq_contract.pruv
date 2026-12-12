@@ -1,4 +1,4 @@
-// eq_type: requires 안에서 str 전체를 != 로 비교 (계약에서도 거부)
+// A precondition can compare two whole str values.
 fn f(a: str, b: str) -> i64
   requires a != b
 {

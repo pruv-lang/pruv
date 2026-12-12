@@ -722,8 +722,8 @@ must_reject|tests/must_reject/g2b_contract_copy.pruv	1 case: obl=0 1	default=418
 must_reject|tests/must_reject/g2b_contract_index.pruv	1 case: obl=1 1	default=6d7e74f7885b
 must_reject|tests/must_reject/g2b_contract_substr.pruv	1 case: obl=0 1	default=c3de9563117a
 must_reject|tests/must_reject/g2b_control.pruv	1 case: obl=0 1	default=25dd9f1ee912
-must_reject|tests/must_reject/g2b_eq.pruv	1 case: obl=0 1	default=21efaca1d91d
-must_reject|tests/must_reject/g2b_eq_contract.pruv	1 case: obl=0 1	default=fa6b7f3d85a3
+must_reject|tests/must_reject/g2b_eq.pruv	1 case: obl=0 1	default=30a8a859bfd6
+must_reject|tests/must_reject/g2b_eq_contract.pruv	1 case: obl=0 1	default=401dcfe129d0
 must_reject|tests/must_reject/g2b_escape.pruv	1 case: obl=0 1	default=85bfa64718ac
 must_reject|tests/must_reject/g2b_escape_newline.pruv	1 case: obl=0 1	default=266dc60189de
 must_reject|tests/must_reject/g2b_from_bytes.pruv	1 case: obl=0 1	default=5b344d8352e6
@@ -1255,6 +1255,17 @@ must_reject|tests/must_reject/lang44_count_bound.pruv	1 case: obl=1 1	default=25
 must_reject|tests/must_reject/lang44_enum_table.pruv	1 case: obl=0 1	default=c7fab40974a0
 must_reject|tests/must_reject/lang46_optional_param_escape.pruv	1 case: obl=0 1	default=1c22dc82cbae
 must_reject|tests/must_reject/lang47_move_iter_record.pruv	1 case: obl=0 1	default=a98924344dc7
+must_reject|tests/must_reject/lang48_cell.pruv	1 case: obl=0 1	default=3ba7ecb63b29
+must_reject|tests/must_reject/lang48_dynamic.pruv	1 case: obl=0 1	default=2dbc27c743c4
+must_reject|tests/must_reject/lang48_false.pruv	1 case: obl=1 1	default=9afc0aee2732
+must_reject|tests/must_reject/lang48_index.pruv	1 case: obl=0 1	default=433ca91506a2
+must_reject|tests/must_reject/lang48_length.pruv	1 case: obl=0 1	default=9378b06955e1
+must_reject|tests/must_reject/lang48_match_default.pruv	1 case: obl=0 1	default=327af50d55bc
+must_reject|tests/must_reject/lang48_match_duplicate.pruv	1 case: obl=0 1	default=2c3ccdd41a5f
+must_reject|tests/must_reject/lang48_match_integer.pruv	1 case: obl=0 1	default=276c0755fcdf
+must_reject|tests/must_reject/lang48_match_kind.pruv	1 case: obl=0 1	default=0ee26cc63178
+must_reject|tests/must_reject/lang48_requires.pruv	1 case: obl=1 1	default=18591237c76d
+must_reject|tests/must_reject/lang48_unknown.pruv	1 case: obl=0 1	default=38eb7f528d20
 must_reject|tests/must_reject/lg10_err_binder.pruv	1 case: obl=0 1	default=5f8757ac4ade
 must_reject|tests/must_reject/lg10_err_buffer_record.pruv	1 case: obl=0 1	default=1827c097935d
 must_reject|tests/must_reject/lg10_err_ctor_payload.pruv	1 case: obl=0 1	default=ae6b1074cf99
@@ -1764,7 +1775,7 @@ must_reject|tests/must_reject/p7_const_neg_range.pruv	1 case: obl=0 1	default=b5
 must_reject|tests/must_reject/p7_const_pub.pruv	1 case: obl=0 1	default=9f1fc5d71422
 must_reject|tests/must_reject/p7_const_result.pruv	1 case: obl=0 1	default=dfefacf90f4b
 must_reject|tests/must_reject/p7_const_shadow.pruv	1 case: obl=0 1	default=c4cd54a49e36
-must_reject|tests/must_reject/p7_const_type.pruv	1 case: obl=0 1	default=9afe0ccfd364
+must_reject|tests/must_reject/p7_const_type.pruv	1 case: obl=0 1	default=44256c9da913
 must_reject|tests/must_reject/p7_fixed_arg.pruv	1 case: obl=0 1	default=7023a98f7f44
 must_reject|tests/must_reject/p7_fixed_arg_lit.pruv	1 case: obl=0 1	default=9be5601d2313
 must_reject|tests/must_reject/p7_fixed_assign_len.pruv	1 case: obl=0 1	default=bfe5905fbc3a
@@ -2971,6 +2982,8 @@ runtime|tests/runtime/l3_rt_truncate.pruv	1 case: obl=49 1	default=cf017f0f6a7a
 runtime|tests/runtime/l3_static_str.pruv	1 case: obl=6 1	default=8ce6e75a9566
 runtime|tests/runtime/lang43_checked.pruv	1 case: obl=16 1	default=5941fd938946
 runtime|tests/runtime/lang47_record_iter.pruv	1 case: obl=10 1	default=2e0906080738
+runtime|tests/runtime/lang48_const.pruv	1 case: obl=13 1	default=37b97fd6fab2
+runtime|tests/runtime/lang48_text.pruv	1 case: obl=26 1	default=14df4f586568
 runtime|tests/runtime/lg10_e1_bool_err.pruv	1 case: obl=2 1	default=c6f0bd3a642d
 runtime|tests/runtime/lg10_e1_enum_err.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/lg10_e1_i64_same.pruv	1 case: obl=0 1	default=c0f6163aeb7a

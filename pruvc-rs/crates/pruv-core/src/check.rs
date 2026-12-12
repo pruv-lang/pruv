@@ -6983,10 +6983,11 @@ impl Checker {
                 }
                 Ok(PNode::Match(v, out))
             }
-            SubPat::Bool(_) | SubPat::Int(_) => {
+            SubPat::Bool(_) | SubPat::Int(_) | SubPat::Str(_) => {
                 let is_bool = ty == boolt();
                 let int = ty.int_width().is_some();
-                if !is_bool && !int {
+                let text = ty == strt();
+                if !is_bool && !int && !text {
                     return Err(terr(al, ac, "type_mismatch",
                         format!("a literal pattern cannot match {} of type {}", label(&v), tn(&ty)), ""));
                 }
@@ -7000,7 +7001,9 @@ impl Checker {
                         continue;
                     };
                     let p = &r.tests[i].2;
-                    let ok_kind = if is_bool { matches!(p, SubPat::Bool(_)) } else { matches!(p, SubPat::Int(_)) };
+                    let ok_kind = if is_bool { matches!(p, SubPat::Bool(_)) }
+                        else if text { matches!(p, SubPat::Str(_)) }
+                        else { matches!(p, SubPat::Int(_)) };
                     if !ok_kind {
                         let (l, c) = (arms[r.arm].0, arms[r.arm].1);
                         // a constructor on a scalar is a match on a non-enum (as for the first arm); a literal of the
@@ -7026,7 +7029,8 @@ impl Checker {
                         no.push(r.clone());
                     }
                 }
-                let lit = match &key { SubPat::Int(x) => x.clone(), SubPat::Bool(b) => b.to_string(), _ => unreachable!() };
+                let lit = match &key { SubPat::Int(x) => x.clone(), SubPat::Bool(b) => b.to_string(),
+                    SubPat::Str(bytes) => format!("{:?}", String::from_utf8_lossy(bytes)), _ => unreachable!() };
                 path.push(format!("{} == {}", label(&v), lit));
                 let a = self.pat_compile(yes, used, budget, path, arms, uses, guarded, line, col)?;
                 path.pop();
@@ -7096,7 +7100,8 @@ impl Checker {
         let tuples: Vec<Vec<(String, TuplePat)>> = m.arms.iter().map(|a| a.binders.iter().zip(a.pats.iter())
             .filter_map(|(b, p)| p.clone().map(|p| (b.clone(), p))).collect()).collect();
         tree_or_types(&node, &groups, &tuples, &m.arms.iter().map(|a| (a.line, a.col)).collect::<Vec<_>>())?;
-        if (matches!(&node, PNode::Test(v, ..) if v.is_empty()) || matches!(&node, PNode::Guard(..))) && !is_plain_place(&m.scrutinee) {
+        if (matches!(&node, PNode::Test(v, ..) if v.is_empty()) || matches!(&node, PNode::Guard(..))) && !is_plain_place(&m.scrutinee)
+            && !matches!(m.scrutinee, Expr::StrLit(_)) {
             // row VP: literal arms over a computed integer or `bool` test one local, so the scrutinee is evaluated once
             self.pat_tmp += 1;
             let tmp = format!("pruv_pat{}", self.pat_tmp);
@@ -7122,6 +7127,7 @@ impl Checker {
     }
 
     fn match_scrutinee(&mut self, e: &mut Expr, scope: &Scope) -> Res<GType> {
+        if matches!(e, Expr::StrLit(l) if !l.empty) { return Ok(strt()); }
         let ty = self.read_expr(e, scope, false, &["map_get", "map_get_mut", "map_take", "vec_pop_front", "vec_at_mut", "vec_get"])?;
         if ty.is_fixed_str() {
             return Err(fixed_str_position(e.line(), e.col()));
@@ -8907,7 +8913,37 @@ impl Checker {
                         Ok(left)
                     }
                     "==" | "!=" => {
-                        let (lt, rt) = self.scalar_left(x, scope, c)?;
+                        // Literal operands are static borrows. Lower before ownership, contract
+                        // expansion and verification so all paths use the same text model.
+                        let (lt, rt) = if matches!(&*x.left, Expr::StrLit(l) if !l.empty) {
+                            set_ty(&mut x.left, &strt());
+                            (strt(), None)
+                        } else if matches!(&*x.left, Expr::Call(call) if call.name == "vec_get") {
+                            (self.text_expr(&mut x.left, scope, c)?, None)
+                        } else {
+                            self.scalar_left(x, scope, c)?
+                        };
+                        let text = |t: &GType| t.owner.is_none() && matches!(t.name.as_str(), "str" | "string");
+                        if text(&lt) {
+                            let right = if matches!(&*x.right, Expr::StrLit(l) if !l.empty) {
+                                set_ty(&mut x.right, &strt());
+                                strt()
+                            } else {
+                                self.text_expr(&mut x.right, scope, c)?
+                            };
+                            if !text(&right)
+                                || matches!(*x.left, Expr::Move(_)) || matches!(*x.right, Expr::Move(_)) {
+                                return Err(terr(x.line, x.col, "eq_type", "text equality borrows two str or String operands", ""));
+                            }
+                            let (line, col) = (x.line, x.col);
+                            let Expr::Binary(b) = std::mem::replace(e, Expr::BoolLit(BoolLit { line, col, value: false, ty: None })) else { unreachable!() };
+                            let eq = Expr::Call(Call { line, col, name: "string_eq".into(), args: vec![*b.left, *b.right],
+                                ty: Some("bool".into()), targs: None, inst: None, old: None, opaque_c: false, ens_c: false });
+                            *e = if op == "==" { eq } else {
+                                Expr::Unary(Unary { line, col, op: "!".into(), operand: Box::new(eq), ty: None })
+                            };
+                            return Ok(boolt());
+                        }
                         if lt.is_collection_owner() {
                             // G6
                             return Err(terr(
@@ -8931,15 +8967,6 @@ impl Checker {
                                 "eq_type",
                                 "arrays cannot be compared with ==",
                                 "compare lengths and elements: len(a) == len(b) && forall k in 0..len(a): a[k] == b[k]",
-                            ));
-                        }
-                        if lt == strt() {
-                            return Err(terr(
-                                x.line,
-                                x.col,
-                                "eq_type",
-                                "str values cannot be compared with ==",
-                                "compare lengths and bytes: len(a) == len(b) && forall k in 0..len(a): a[k] == b[k]",
                             ));
                         }
                         if lt.view_payload().is_some()
@@ -9478,7 +9505,7 @@ impl Checker {
             let vargs = &call.args[1..];
             let groups: Vec<usize> = (0..vargs.len()).map(|j| (0..j).find(|&i| vargs[i] == vargs[j]).unwrap_or(j)).collect();
             tree_or_types(&node, &groups, &tuples, &arms.iter().map(|a| (a.0, a.1)).collect::<Vec<_>>())?;
-            if matches!(node, PNode::Guard(..)) && !is_plain_place(&call.args[0]) {
+            if matches!(node, PNode::Guard(..)) && !is_plain_place(&call.args[0]) && !matches!(call.args[0], Expr::StrLit(_)) {
                 // a value position has no `let`: a guard on a computed scrutinee would evaluate it twice
                 return Err(terr(line, col, "match_type",
                     "a value `match` whose first arm is a guarded `_` tests a local, a parameter or a field path rooted at one",
@@ -9489,7 +9516,7 @@ impl Checker {
                 return Err(terr(line, col, "match_type", format!("a value `match` needs an Option, Result or enum, got {}", tn(&t)),
                     "use the value directly"));
             }
-            if matches!(&node, PNode::Test(v, ..) if v.is_empty()) && !is_plain_place(&call.args[0]) {
+            if matches!(&node, PNode::Test(v, ..) if v.is_empty()) && !is_plain_place(&call.args[0]) && !matches!(call.args[0], Expr::StrLit(_)) {
                 if t != i64t() && t != boolt() {
                     // an `Option` of a narrow integer needs P11, so these still need a place
                     return Err(terr(line, col, "match_type",
@@ -11450,6 +11477,7 @@ impl Checker {
     }
 
     fn call(&mut self, e: &mut Call, scope: &Scope, c: bool, want_deque: bool) -> Res<GType> {
+        if e.name == CONST_VALUE { return Ok(i64t()); }
         if is_array_lit(&e.name) {
             return self.array_lit(e, None, scope, c);
         }
@@ -13742,6 +13770,10 @@ fn pat_cond(line: i64, col: i64, v: Expr, lit: &crate::ast::SubPat) -> (Expr, bo
     use crate::ast::SubPat;
     match lit {
         SubPat::Bool(b) => (v, !*b),
+        SubPat::Str(bytes) => {
+            let lit = Expr::StrLit(StrLit { line, col, value: bytes.clone(), ty: None, empty: false });
+            (Expr::Binary(Binary { line, col, op: "==".into(), left: Box::new(v), right: Box::new(lit), ty: None }), false)
+        }
         SubPat::Int(x) => {
             // a signed literal, as the parser folds `-N` (so `-9223372036854775808` stays in range)
             let lit = Expr::IntLit(IntLit { line, col, value: x.clone(), ty: None, kind: Default::default() });

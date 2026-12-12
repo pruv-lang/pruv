@@ -1,4 +1,4 @@
-// eq_type: 코드에서 str 전체를 == 로 비교
-fn f(a: str, b: str) -> bool {
+// Only text operands support text equality.
+fn f(a: str, b: [u8]) -> bool {
   return a == b;
 }

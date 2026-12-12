@@ -276,7 +276,7 @@ impl Resolver<'_> {
                 sc.insert(n.clone(), ty.clone());
                 self.bind_sub(q, ty, sc);
             }
-            SubPat::Wild | SubPat::Int(_) | SubPat::Bool(_) => {}
+            SubPat::Wild | SubPat::Int(_) | SubPat::Bool(_) | SubPat::Str(_) => {}
         }
     }
 

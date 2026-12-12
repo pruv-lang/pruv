@@ -1541,7 +1541,23 @@ impl<'a> Rs<'a> {
     fn rexpr(&self, e: &mut Expr) -> Res<()> {
         if let Expr::IntLit(lit) = e {
             if let LitKind::Const(name) = &mut lit.kind {
-                if let Some(c) = self.module(self.cur).consts.get(name) { *name = c.name.clone(); }
+                let base = name.split('[').next().unwrap();
+                if let Some(c) = self.module(self.cur).consts.get(base) { *name = format!("{}{}", c.name, &name[base.len()..]); }
+            }
+        }
+        if let Expr::Index(x) = e {
+            if let Expr::Var(v) = &*x.array {
+                if v.name.starts_with("crate::") {
+                    let (m, rest) = self.walk(&v.name);
+                    if let [name] = rest.as_slice() {
+                        if let Some(c) = self.module(m).consts.get(name).filter(|c| c.cells.is_some()) {
+                            self.access(c.is_pub, m, v.line, v.col, &v.name)?;
+                            self.rexpr(&mut x.index)?;
+                            *e = c.cell(&x.index)?;
+                            return Ok(());
+                        }
+                    }
+                }
             }
         }
         if let Expr::Var(v) = e {
@@ -1551,6 +1567,9 @@ impl<'a> Rs<'a> {
                 let c = self.module(m).consts.get(&rest[0]).ok_or_else(|| err(v.line, v.col, "unknown_name",
                     format!("unknown constant {}", v.name), "declare the constant in that module"))?;
                 self.access(c.is_pub, m, v.line, v.col, &v.name)?;
+                if c.cells.is_some() {
+                    return Err(err(v.line, v.col, "const_expr", "a constant table needs an index", "use a constant index"));
+                }
                 *e = Expr::IntLit(IntLit { line: v.line, col: v.col, value: c.value.to_string(), ty: Some(c.ty.clone()), kind: LitKind::Const(c.name.clone()) });
                 return Ok(());
             }

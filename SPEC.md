@@ -611,7 +611,7 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
 
 **Strings `str`.** A `str` is always valid UTF-8 and its bytes never change (`let mut s: str` may only be reassigned).
 - Literals `"..."` hold any Unicode text; escapes are only `\" \\ \n \r \t \0` (a real newline or other control
-  character inside is an error). In code a literal creates a new string and needs `alloc`; in contracts it is free.
+  character inside is an error). An owned literal needs `alloc`; a contract literal or a literal borrowed by text equality or a pattern is free.
 - `len(s)` is the number of **bytes**. The read `s[i]` requires a proven in-range index and gives byte `i` in
   `0..=255`. In code its type is `u8` for an unsigned index and `i64` for an `i64` index (R-6p-5e).
 - `copy(s)` (needs `alloc`) returns an independent copy. A `str` follows the array ownership rules: a `let` or
@@ -692,7 +692,7 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
   can use `a[i + k] == b[j + k]` after a true result. A `[u16]` or `[i64]` operand against a byte operand is
   `type/type_mismatch`. Hand Rust `a.as_bytes()[i..i + 4] == b"lair"` is `eq_range(a, i, "lair", 0, 4)`,
   `s.starts_with(p)` is `len(p) <= len(s) && eq_range(s, 0, p, 0, len(p))`, and `a == b` on whole strings is
-  `string_eq(a, b)` (R-6e-11, which already takes `str`). Rust compares `as_bytes()` slices; LLVM is unchanged
+  written directly (R-6e-11). Rust compares `as_bytes()` slices; LLVM is unchanged
   (a `str` is stored as bytes). Tests: [accept](tests/spec/r6b_4_eq_range_str.pruv),
   [element type](tests/spec/r6b_4_eq_range_str_type.pruv), [literal against `[i64]`](tests/spec/r6b_4_eq_range_str_lit.pruv),
   [bounds](tests/spec/r6b_4_eq_range_str_oob.pruv), runtime on both backends
@@ -1509,7 +1509,13 @@ fn tree_count(t: Tree) -> i64
   `--foreign-checks all`: [buffered stdout before a stop](tests/runtime/sdl36_rt_stop_flush.pruv); must_reject
   [drain end past the length](tests/must_reject/sdl36_stop_flush_drain_end.pruv) (`verify/call_requires`); spec
   [LLVM flush call](tests/spec/r6e_10d_stop_flush.pruv), [verified drain end](tests/spec/r6e_10d_stop_drain_end.pruv).
-- R-6e-11 **Text equality and ordering.** `string_eq(a, b) -> bool` is a pure operation in executable code.
+- R-6e-11 **Text equality and ordering.** In code and contracts, `a == b` and `a != b` borrow two texts
+  (`str` or `String`, in either order). They test exact UTF-8 byte equality and its negation, with no
+  normalization, allocation or ownership transfer. A literal is a static borrow. Equality means
+  `len(a) == len(b) && eq_range(a, 0, b, 0, len(a))`. Both operators use the same proof and lowering
+  as `string_eq`. Use that explicit operation for raw bytes, which do not implicitly become text.
+  [Runtime and contracts](tests/runtime/lang48_text.pruv), [mixed byte operands](tests/must_reject/g2b_eq.pruv).
+  `string_eq(a, b) -> bool` is a pure operation in executable code.
   Each operand may be a borrowed `String`, a `str`, a `[u8]` or an R-6e-9 element.
   The verifier compares lengths and every byte in the valid range. Rust compares borrowed byte slices.
   A field or element operand borrows its root place for the call; moving that root in the same call is
@@ -2942,7 +2948,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   read-site checks for fields (the R-6f-9 analogue) are not part of this rule.
   PERF-14 S2 (2026-12-09), only under the PERF-14 S1 condition of R-6d-2 (verified, foreign checks not `all`, no user
   `trusted rust fn`, no `--trust-callers`, no `raw_entries`): (1) EqOnly (an exception to the sentence above, for executed code only): a `String` / `str` field projection used only as
-  a direct operand of `string_eq` (strings have no `==`) does not read the field (R-6f-9a: equality does not depend on the
+  a direct operand of `string_eq` (including lowered text equality) does not read the field (R-6f-9a: equality does not depend on the
   bound), so it is not walked; any other use of the same field in the scanned code still reads it. (2) A `take`
   parameter `q` of a host entry (never of an internal callee: an internal call's result does not go to the host) is
   scanned like a read one through exactly one alias `let [mut] A = move q;` (bound once, not a ghost let, no `ensures`
@@ -6722,7 +6728,7 @@ fn is_digit(c: char) -> bool
   [runtime](tests/runtime/p7_rt_char_proven.pruv), [run-time check](tests/runtime/p7_rt_char_cast_fail.pruv),
   [narrowing](tests/must_reject/p7_char_narrow.pruv), [from bool](tests/must_reject/p7_char_cast_bool.pruv),
   [in a contract](tests/must_reject/p7_char_contract_cast.pruv).
-- R-6t-3 **Constants.** `const NAME: T = expr;` at module level declares a constant of an integer width, `char`, or `f64`
+- R-6t-3 **Constants.** `const NAME: T = expr;` at module level declares a constant of an integer width, `char`, `f64` or a fixed table as below
   (`type/const_type` for other types, including bool). For integer and character constants the compiler evaluates `expr` at compile time from literals,
   other constants (in any order; a cycle is `type/const_expr`), `+ - * / %`, unary `-` and int-width or char
   conversions; anything else is `type/const_expr`. `/` and `%` take the run-time domain (section 7: truncate toward zero and exclude the overflow pair): a zero divisor is `type/const_div_zero` and a
@@ -6731,6 +6737,14 @@ fn is_digit(c: char) -> bool
   (`type/const_range`). An operand of another type, or an integer literal as a char constant, is `type/const_type`. A use of the name is the value, so the verifier knows it exactly. A parameter, local, binder,
   `for` binder, function or field named like a constant, or a second constant of the same name, is `parse/const_shadow`. A constant name is upper case (`A-Z`, digits, `_`, starting with a letter), as in Rust style; any other name, `result` included, is `parse/const_name`. A constant is an ordinary typed operand: `1 + N` with `N: u8` is `u8`, `0..N` is a range and `a[N]` an index. Constants
   and `pub const` in a module program follow R-6p-7 (parity row P7-3).
+  A fixed table such as `const T: [i64; 3] = [2, 3, 5];` holds one integer width or static `str`
+  literals. List and repeat initializers must match the declared length (`type/fixed_array_length`).
+  The storage cap of R-6t-4 applies. Integer cells use the scalar constant evaluator. In code and contracts
+  a table is read as `T[i]` with a closed integer constant expression for `i` (`type/const_expr` for
+  a dynamic index). The compiler checks `0 <= i < N` at compile time (`type/const_range`), even with
+  `--no-verify`. The proof and LLVM use the selected value, and Rust retains the named integer table access.
+  [Runtime](tests/runtime/lang48_const.pruv), [length](tests/must_reject/lang48_length.pruv),
+  [bounds](tests/must_reject/lang48_index.pruv), [width](tests/must_reject/lang48_cell.pruv).
   A binary64 constant accepts float literals, other binary64 constants, unary negation,
   integer-to-float constant casts and binary `+ - * /`. Each arithmetic step follows R-6z1-3,
   including rounding, signed zero, infinities and NaN. A nonconstant initializer is
@@ -6918,8 +6932,10 @@ variants (R-6u-5).
 - R-6t-5 **Function length parameters and fixed arrays of string literals.** A function may declare
   `const N: i64` in its generic parameter list, alongside ordinary type parameters. Structs and enums
   cannot declare const parameters. In an array type `[T; N]` or repeat literal `[x; N]`, a length
-  parameter must stand alone. Expressions such as `N + 1` are rejected. The array length returned
-  by `len` is `N`. An abstract element type must have the `Element` bound. Its length is bounded
+  parameter must stand alone. A length such as `N + 1` is rejected there. In the body and contracts
+  `N` itself is an immutable `i64` value. Its proof term is the same length as `len(a)` for `a: [T; N]`,
+  and each specialization replaces it with the concrete integer. [Runtime](tests/runtime/lang48_const.pruv),
+  [unknown name](tests/must_reject/lang48_unknown.pruv), [precondition](tests/must_reject/lang48_requires.pruv). An abstract element type must have the `Element` bound. Its length is bounded
   using the widest admissible element so that one bound applies throughout the declaration.
   A call may give lengths explicitly with a nonnegative `i64` literal, as in `f::<13>(...)`, or
   pass through one of the caller's length parameters. When lengths are omitted, each is inferred
@@ -7072,7 +7088,14 @@ variants (R-6u-5).
   (a repeated variant is `type/match_arms`). Tests: [accept](tests/spec/p9_pattern_order_accept.pruv),
   [reject](tests/spec/p9_pattern_order_reject.pruv), [after a binder](tests/must_reject/p9_pattern_unreachable.pruv),
   [after `_`](tests/must_reject/p9_pattern_unreachable_wild.pruv).
-- R-6u-8 **Literal arms on a scalar (P9a-6).** A `match` statement or value `match` over an integer or `bool`
+- R-6u-8 **Literal arms on a scalar (P9a-6).** A statement or value match on `str` accepts string
+  literals, as in `match s { "" => 0, "é" => 1, _ => 2 }`. An unguarded default is required
+  (`type/match_arms`). Each test is text equality (R-6e-11), so the verifier knows the matching bytes
+  and the preceding tests that failed. A value match tests a place or a literal. A literal of another
+  type is `type/type_mismatch`. [Both forms](tests/runtime/lang48_text.pruv),
+  [missing default](tests/must_reject/lang48_match_default.pruv), [wrong kind](tests/must_reject/lang48_match_kind.pruv),
+  [false contract](tests/must_reject/lang48_false.pruv).
+  A `match` statement or value `match` over an integer or `bool`
   scrutinee may have literal arms (`0 =>`, `-1 =>`, `true =>`) followed by a `_` arm; integer literals need a `_` arm
   for the rest (`type/match_arms`), `true` and `false` together cover a `bool`. A literal that does not fit the
   scrutinee's type is `type/int_range`; a literal on another type, or `true` on an integer, is `type/type_mismatch`;
@@ -7097,7 +7120,7 @@ variants (R-6u-5).
   `pruvc-rs/crates/pruv-proof/tests/int_match_paths.rs` (24 arms).
 - R-6u-9 **Match patterns in `if let`, `let else` and `while let` (P9a-7).** The pattern of these forms may be any
   pattern of a `match` arm: a variant pattern with the `_`, literal, nested and tuple sub-patterns of R-6u-6 and
-  R-6u-1, `_`, a literal on an integer or `bool` (R-6u-8), a top tuple pattern `(a, b)` (R-6u-1) or a slice
+  R-6u-1, `_`, a literal on an integer, `bool` or `str` (R-6u-8), a top tuple pattern `(a, b)` (R-6u-1) or a slice
   pattern on an array place (R-6u-4), and `|` alternatives (R-6u-10). Such a form is the `match` whose arms are the
   pattern's alternatives and one last `_` arm (`[..]` for slice patterns) that runs the else block (`if let`), the
   else block (`let else`) or `break` (`while let`); it is checked, proved and run as that match (R-6u-6, R-6u-7), so
@@ -7240,7 +7263,7 @@ return match s { Shape::Circle(r) => { 3 * r * r }, Shape::Empty => 0 };
 - R-6w-5 **Value `match`.** `match v { P1 => { e1 }, P2 => e2, .. }` is an expression wherever a value is read, as
   for R-6w-1. An arm pattern is a statement `match` pattern on an `Option`, a `Result` or a user enum (`Some(x)`,
   `Err(e)`, `E::V(a, b)`, `E::W`, 6a, with the `_`, literal and nested patterns of R-6u-6), or a literal arm on an
-  integer or `bool` (R-6u-8); the arms cover every case
+  integer, `bool` or `str` (R-6u-8); the arms cover every case
   (`type/match_arms`, also for a value `match` with no arms). An arm value is a block
   holding exactly one expression, or a bare expression followed by `,` or the closing `}` (`parse/syntax`). Tuple
   patterns (R-6u-1: `Some((a, b))`, nested `Ok((a, (c, _)))`, `E::V((_, h))`, or top-level tuple arms over a
@@ -8574,7 +8597,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/const_div_zero` | type | a zero divisor while evaluating a constant (R-6t-3) |
 | `type/const_expr` | type | a constant expression the compile-time evaluator cannot evaluate, or a constant cycle (R-6t-3) |
 | `type/const_range` | type | a constant value or intermediate value outside its type (R-6t-3) |
-| `type/const_type` | type | a constant of a type other than an integer width or char, an operand of another type, or a `bool`/`char` array length (R-6t-3, R-6t-4) |
+| `type/const_type` | type | an unsupported constant type, an operand of another type, or a `bool`/`char` array length (R-6t-3, R-6t-4) |
 | `type/place_binding` | type | a place binding `let d = inout P;` whose place is not allowed or overlaps another live place binding (R-6g9-5) |
 | `type/async_unconsumed` | type | a temporary `Loop` is never consumed |
 | `type/bad_trigger` | type | a quantifier trigger on an aggregate, not an array read, or not mentioning the binder (R-6-3) |

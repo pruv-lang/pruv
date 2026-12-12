@@ -1,0 +1,3 @@
+fn f(s: str) -> bool
+  ensures result == (s == "ab")
+{ return match s { "ac" => true, _ => false }; }

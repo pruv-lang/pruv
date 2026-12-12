@@ -5149,6 +5149,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             SubPat::Wild => "_".into(),
             SubPat::Bool(b) => b.to_string(),
             SubPat::Int(n) => n.clone(),
+            SubPat::Str(bytes) => lit_str(bytes),
             SubPat::Bind(n) => {
                 if let Some(base) = ty.view_base() {
                     self.vars.insert(n.clone(), base.to_key());
@@ -9150,6 +9151,16 @@ fn gen_rust_concrete_core(
             g.out.push(String::new());
         }
         for c in &prog.consts {
+            if let Some(cells) = &c.cells {
+                let ty = GType::from_key(&c.ty);
+                let (elem, len) = ty.fixed_parts().unwrap();
+                let (item, values) = if *elem == GType::str() {
+                    ("&str", cells.iter().map(|s| lit_str(s.as_bytes())).collect::<Vec<_>>().join(", "))
+                } else { (elem.name.as_str(), cells.join(", ")) };
+                let values = if cells.len() == 1 && len != 1 { format!("{values}; {len}") } else { values };
+                g.out.push(format!("#[allow(dead_code)]\nconst {}: [{item}; {len}] = [{values}];", c.name));
+                continue;
+            }
             let v = match (c.ty.as_str(), c.value.as_str()) {
                 ("char", v) => rust_char_lit(v, false),
                 ("f64", "-NaN") => "(-f64::NAN)".into(),
