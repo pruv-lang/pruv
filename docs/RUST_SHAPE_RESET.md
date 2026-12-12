@@ -888,3 +888,4 @@ e131 gate: GAPFIX-14b part 1
 - e247 (2026-12-12): GAPFIX-42 merged.
 - e248 (2026-12-12): LANG-50 merged.
 - e249 (2026-12-12): PERF-16 + GAPFIX-43 merged.
+- e253 (2026-12-13): PERF-16b, LANG-52, LANG-53, NAPI-1, DIST-1 merged (e252 prep fix: R-6g9-10a spec tests, user vec_ escape).
