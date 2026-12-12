@@ -1768,7 +1768,7 @@ pub(crate) fn float_entry_range(e: &Expr, next: &[Expr]) -> Option<(Option<Expr>
             _ => false,
         }
     }
-    fn collect<'a>(e: &'a Expr, bounds: &mut HashMap<&'a str, u8>, finite: &mut Vec<&'a str>) -> Option<()> {
+    fn collect<'a>(e: &'a Expr, bounds: &mut HashMap<&'a str, u8>, finite: &mut HashSet<&'a str>) -> Option<()> {
         match e {
             Expr::Binary(b) if b.op == "&&" => {
                 collect(&b.left, bounds, finite)?;
@@ -1776,7 +1776,7 @@ pub(crate) fn float_entry_range(e: &Expr, next: &[Expr]) -> Option<(Option<Expr>
             }
             Expr::Call(c) if c.name == "f64_is_finite" => {
                 let [Expr::Var(v)] = c.args.as_slice() else { return None };
-                finite.push(&v.name);
+                finite.insert(&v.name);
                 Some(())
             }
             Expr::Binary(b) => {
@@ -1812,16 +1812,20 @@ pub(crate) fn float_entry_range(e: &Expr, next: &[Expr]) -> Option<(Option<Expr>
         return None;
     }
     let mut bounds = HashMap::new();
-    let mut finite = Vec::new();
+    let mut finite = HashSet::new();
     collect(e, &mut bounds, &mut finite)?;
     if finite.is_empty() { return None; }
     let mut count = 0;
     if bounds.is_empty() {
-        // A finite-only clause followed by one or more range clauses.
+        // Never eagerly evaluate a tail of unrelated comparisons. Each clause
+        // must contribute a new side of a range for a tested parameter.
         for r in next {
             let mut more = HashMap::new();
-            let mut calls = Vec::new();
+            let mut calls = HashSet::new();
             if collect(r, &mut more, &mut calls).is_none() || !calls.is_empty() { break; }
+            if more.iter().any(|(v, side)| !finite.contains(v) || bounds.get(v).is_some_and(|old| old & side != 0)) {
+                break;
+            }
             for (v, side) in more { *bounds.entry(v).or_default() |= side; }
             count += 1;
         }
@@ -10492,6 +10496,12 @@ mod tests {
               requires f64_is_finite(x) && 0.0 <= x && x <= 1000.0 { return x; }
             pub fn lower(x: f64) -> f64
               requires f64_is_finite(x) && x >= 0.0 { return x; }
+            pub fn apart(x: f64, y: f64) -> f64
+              requires f64_is_finite(x)
+              requires 0.0 <= x
+              requires x <= 10.0
+              requires y > 0.0
+              requires y <= 42.0 { return x; }
             pub fn extremes(x: f64, y: f64) -> f64 { return f64_min(x, f64_max(x, y)); }
             pub fn byte(a: [u8]) -> u8 requires len(a) > 0 { let b: u8 = a[0]; return b; }
             pub fn unit(a: [u16]) -> u16 requires len(a) > 0 { return u16(a[0]); }
@@ -10504,7 +10514,13 @@ mod tests {
         let rust = gen_rust(&p, true, false, 100).unwrap();
         let ir = crate::llvmgen::gen_llvm(&p, true, false, 100).unwrap().0;
         let body = |name: &str| ir.split_once(&format!("@{name}(")).unwrap().1.split_once("\n}").unwrap().0;
-        assert_eq!(rust.matches(".is_finite()").count(), 1);
+        let apart = body("apart__pruv_entry");
+        let hot = apart.split_once("label %ranges_failed").unwrap().0;
+        assert_eq!(hot.matches("fcmp ").count(), 2, "{hot}");
+        assert!(!hot.contains("@llvm.fabs.f64"));
+        let wrapper = rust.split_once("pub fn apart(").unwrap().1.split_once("\n}").unwrap().0;
+        assert_eq!(wrapper.matches("let pruv_range_").count(), 2, "{wrapper}");
+        assert_eq!(rust.matches(".is_finite()").count(), 2);
         let bounded = body("bounded__pruv_entry");
         assert_eq!(bounded.matches("fcmp ").count(), 2, "{bounded}");
         assert!(body("lower__pruv_entry").contains("@llvm.fabs.f64"));
