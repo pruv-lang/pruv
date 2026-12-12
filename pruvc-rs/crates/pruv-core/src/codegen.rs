@@ -1171,10 +1171,15 @@ pub(crate) fn static_str_locals_with(f: &Function, fmap: &HashMap<String, &Funct
                     }
                     self.hidden.pop();
                 }
+                // Text tests borrow both operands, even before lowering to string_eq.
+                Expr::Binary(x) if matches!(x.op.as_str(), "==" | "!=") => {
+                    self.visit(&x.left, true);
+                    self.visit(&x.right, true);
+                }
                 Expr::Call(c) if crate::ast::ValueMatch::matches(c) => {
                     // LG7-12: the pattern binders of a value match arm hide outer locals of the same name in its guard
                     // and value
-                    self.visit(&c.args[0], false);
+                    self.visit(&c.args[0], true);
                     for (a, v) in crate::ast::ValueMatch::arms(c).iter().zip(&c.args[1..]) {
                         let mut names = HashSet::new();
                         a.binders.iter().for_each(|b| crate::check::pat_slot_names(b, &mut names));
@@ -1289,11 +1294,12 @@ pub(crate) fn static_str_locals_with(f: &Function, fmap: &HashMap<String, &Funct
                         }
                     }
                     Stmt::Match(x) => {
-                        self.visit(&x.scrutinee, false);
+                        self.visit(&x.scrutinee, true);
                         for arm in &x.arms {
                             self.binders.extend(arm.binders.iter().cloned());
                             self.block(&arm.body);
                         }
+                        self.block(&x.els);
                     }
                 }
             }

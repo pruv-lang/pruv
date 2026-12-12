@@ -8756,6 +8756,25 @@ impl Checker {
         result
     }
 
+    fn text_comparison_arg(&mut self, arg: &mut Expr, scope: &Scope, c: bool, n: &str) -> Res<GType> {
+        // R-6g6-3a (LMAPCA-G1): a borrowed `subview` str range is compared in place (hand
+        // `s.as_bytes()[a..b] == *b"lit"`), no copy
+        if matches!(arg, Expr::Call(x) if x.name == "subview") {
+            self.expect_user_arg(arg, &strt(), scope, c, true)?;
+            // only a `str` source; a `[u8]` subview has no str range to compare
+            if let Expr::Call(x) = &*arg {
+                if expr_ty(&x.args[0]).as_deref() != Some("str") {
+                    let found = expr_ty(&x.args[0]).clone().unwrap_or_default();
+                    return Err(terr(x.line, x.col, "type_mismatch",
+                        format!("{n} over a subview needs a str source, found {}", tn(&GType::from_key(&found))),
+                        "compare a str range, or copy the bytes first"));
+                }
+            }
+            return Ok(strt());
+        }
+        self.text_expr(arg, scope, c)
+    }
+
     fn text_expr(&mut self, e: &mut Expr, scope: &Scope, contract: bool) -> Res<GType> {
         let saved = self.borrowed_text.take();
         if let Expr::Call(call) = e {
@@ -8918,8 +8937,8 @@ impl Checker {
                         let (lt, rt) = if matches!(&*x.left, Expr::StrLit(l) if !l.empty) {
                             set_ty(&mut x.left, &strt());
                             (strt(), None)
-                        } else if matches!(&*x.left, Expr::Call(call) if call.name == "vec_get") {
-                            (self.text_expr(&mut x.left, scope, c)?, None)
+                        } else if matches!(&*x.left, Expr::Call(call) if matches!(call.name.as_str(), "vec_get" | "subview")) {
+                            (self.text_comparison_arg(&mut x.left, scope, c, &op)?, None)
                         } else {
                             self.scalar_left(x, scope, c)?
                         };
@@ -8929,7 +8948,7 @@ impl Checker {
                                 set_ty(&mut x.right, &strt());
                                 strt()
                             } else {
-                                self.text_expr(&mut x.right, scope, c)?
+                                self.text_comparison_arg(&mut x.right, scope, c, &op)?
                             };
                             if !text(&right)
                                 || matches!(*x.left, Expr::Move(_)) || matches!(*x.right, Expr::Move(_)) {
@@ -12289,22 +12308,7 @@ impl Checker {
                         lit.ty = Some("str".into());
                         continue;
                     }
-                    // R-6g6-3a (LMAPCA-G1): a borrowed `subview` str range is compared in place (hand
-                    // `s.as_bytes()[a..b] == *b"lit"`), no copy
-                    if matches!(arg, Expr::Call(x) if x.name == "subview") {
-                        self.expect_user_arg(arg, &strt(), scope, c, true)?;
-                        // only a `str` source; a `[u8]` subview has no str range to compare
-                        if let Expr::Call(x) = &*arg {
-                            if expr_ty(&x.args[0]).as_deref() != Some("str") {
-                                let found = expr_ty(&x.args[0]).clone().unwrap_or_default();
-                                return Err(terr(x.line, x.col, "type_mismatch",
-                                    format!("{n} over a subview needs a str source, found {}", tn(&GType::from_key(&found))),
-                                    "compare a str range, or copy the bytes first"));
-                            }
-                        }
-                        continue;
-                    }
-                    let got = self.text_expr(arg, scope, c)?;
+                    let got = self.text_comparison_arg(arg, scope, c, &n)?;
                     if !matches!(got.to_key().as_str(), "string" | "str" | "array_u8") || matches!(arg, Expr::Move(_)) {
                         return Err(terr(arg.line(), arg.col(), "type_mismatch",
                             format!("expected String, str or [u8], found {}", tn(&got)), ""));
@@ -14339,6 +14343,48 @@ mod tests {
     fn run(src: &str) -> Result<TypeTable, PruvError> {
         let mut p = crate::parse(src).expect("parse");
         check(&mut p)
+    }
+
+    #[test]
+    fn lang48_borrowed_text_tests() {
+        run(r#"
+            fn eq(s: str) -> bool {
+                let tag: str = "x";
+                return tag == s && "y" != tag;
+            }
+            fn test(s: str) -> bool {
+                let "x" = s else { return false; };
+                let tag: str = "x";
+                return match tag { "x" => true, _ => false };
+            }
+            fn view(s: str) -> bool {
+                return subview(s, 0, len(s)) == "ab" && "c" != subview(s, 0, len(s));
+            }
+            fn mixed(s: str) -> bool ! alloc {
+                let owned: String = string_from(s);
+                return owned != s || s != owned;
+            }
+        "#).unwrap();
+        assert!(run(r#"fn f(b: [u8]) -> bool { return subview(b, 0, len(b)) == "x"; }"#).is_err());
+    }
+
+    #[test]
+    fn lang48_lifted_closure_captures_each_specialization() {
+        let mut p = crate::parse("
+            fn apply(f: Fn(i64) -> i64) -> i64 { return f(0); }
+            fn g<const N: i64>() -> i64 { return apply(|x: i64| -> i64 { return N; }); }
+            fn run() -> i64 { return g::<7>() + g::<3>(); }
+        ").unwrap();
+        check(&mut p).unwrap();
+        let plan = crate::mono::specialize(&p).unwrap();
+        let mut values = Vec::new();
+        for f in &plan.program.functions {
+            if let Some(Stmt::Let(binding)) = f.body.first() {
+                if let Expr::IntLit(lit) = &binding.value { values.push(lit.value.as_str()); }
+            }
+        }
+        values.sort_unstable();
+        assert_eq!(values, ["3", "7"]);
     }
 
     #[test]

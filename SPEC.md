@@ -6739,7 +6739,9 @@ fn is_digit(c: char) -> bool
   and `pub const` in a module program follow R-6p-7 (parity row P7-3).
   A fixed table such as `const T: [i64; 3] = [2, 3, 5];` holds one integer width or static `str`
   literals. List and repeat initializers must match the declared length (`type/fixed_array_length`).
-  The storage cap of R-6t-4 applies. Integer cells use the scalar constant evaluator. In code and contracts
+  The storage cap of R-6t-4 applies. Integer cells use the scalar constant evaluator and can refer
+  to scalar constants in any declaration order and to cells of earlier tables in the same file.
+  Scalar initializers cannot refer to table cells. In code and contracts
   a table is read as `T[i]` with a closed integer constant expression for `i` (`type/const_expr` for
   a dynamic index). The compiler checks `0 <= i < N` at compile time (`type/const_range`), even with
   `--no-verify`. The proof and LLVM use the selected value, and Rust retains the named integer table access.

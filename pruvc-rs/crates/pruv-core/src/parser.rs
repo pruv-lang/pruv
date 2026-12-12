@@ -64,6 +64,8 @@ pub(crate) fn parse_with_shapes(src: &str, tag: usize, shapes: Option<&ResolveSh
     let traits = crate::traits::desugar(&mut toks)?;
     let mut p = Parser {
         closure_param_type: false,
+        in_closure: false,
+        closure_consts: Default::default(),
         closures: Default::default(),
         shapes,
         positions: vec![],
@@ -706,6 +708,8 @@ const SELF_TARGS: i64 = -2;
 
 struct Parser<'a> {
     closure_param_type: bool,
+    in_closure: bool,
+    closure_consts: std::collections::BTreeMap<usize, Stmt>,
     closures: crate::closures::Closures,
     positions: Vec<AliasPosition>,
     shapes: Option<&'a ResolveShape<'a>>,
@@ -1307,7 +1311,7 @@ impl Parser<'_> {
         let t = self.peek(0).clone();
         if t.kind == Kind::Id && self.at("@", 1) {
             // P9a-7: `name @ p` binds the payload and tests it against the sub-pattern `p`
-            self.bump();
+            self.ident()?;
             self.bump();
             let Some(p) = self.sub_pattern()? else {
                 let n = self.peek(0).clone();
@@ -3279,7 +3283,7 @@ impl Parser<'_> {
             return Err(cost_syntax(t));
         }
         let mut info: Option<ForeignInfo> = None;
-        let body;
+        let mut body;
         if foreign.is_some() {
             if self.at("{", 0) {
                 let t = self.peek(0).clone();
@@ -3305,6 +3309,9 @@ impl Parser<'_> {
             body = Vec::new();
         } else {
             body = self.block()?;
+        }
+        if !self.closure_consts.is_empty() {
+            body.splice(..0, std::mem::take(&mut self.closure_consts).into_values());
         }
         self.scope = HashMap::new();
         Ok(Function { products: Vec::new(), borrow_from, borrowed_result: false,
@@ -3473,7 +3480,7 @@ impl Parser<'_> {
         (p.kind == Kind::Kw && matches!(p.val.as_str(), "Some" | "None" | "Ok" | "Err" | "crate"))
             || (p.kind == Kind::Id && (self.at("(", 2) || self.at("::", 2)))
             // P9a-7: a literal, slice or nested pattern (R-6u-8, R-6u-9)
-            || p.kind == Kind::Int
+            || matches!(p.kind, Kind::Int | Kind::Str)
             || (p.kind == Kind::Op && p.val == "[")
             || (p.kind == Kind::Op && p.val == "-" && self.peek(2).kind == Kind::Int)
             || self.at("true", 1)
@@ -5122,7 +5129,9 @@ impl Parser<'_> {
                 self.expect("|")?;
             }
             let ret = self.closure_ret()?;
+            let outer = std::mem::replace(&mut self.in_closure, true);
             let body = self.block()?;
+            self.in_closure = outer;
             let index = self.closures.literals.len();
             self.closures.literals.push((params,ret,body));
             return Ok(crate::closures::call(t.line,t.col,"@closure",vec![Expr::IntLit(IntLit {
@@ -5349,15 +5358,31 @@ impl Parser<'_> {
             self.bump();
             if let Some(len) = self.scope.get(&t.val).filter(|n| n.is_const_arg()) {
                 if !self.at("(", 0) && !self.at("::", 0) {
-                    return Ok(Expr::Call(Call { line, col, name: CONST_VALUE.into(), args: vec![], ty: None,
-                        targs: Some(vec![len.clone()]), inst: None, old: None, opaque_c: false, ens_c: false }));
+                    let value = Expr::Call(Call { line, col, name: CONST_VALUE.into(), args: vec![], ty: None,
+                        targs: Some(vec![len.clone()]), inst: None, old: None, opaque_c: false, ens_c: false });
+                    if self.in_closure {
+                        // A lifted callback has no type parameters. Capture the specialized caller's value.
+                        let name = format!("pruv_clconst_{}", len.index);
+                        self.closure_consts.entry(len.index).or_insert_with(|| Stmt::Let(Let {
+                            line, col, name: name.clone(), ty: "i64".into(), mutable: false,
+                            ghost: false, borrowed: false, refine: None, value,
+                        }));
+                        return Ok(Expr::Var(Var { line, col, name, ty: None }));
+                    }
+                    return Ok(value);
                 }
             }
             if self.consts.contains_key(&t.val) && !self.at("(", 0) && !self.at("::", 0) {
                 if self.consts[&t.val].cells.is_some() {
                     self.expect("[")?;
+                    let start = self.i;
                     let index = self.expr()?;
                     self.expect("]")?;
+                    // Qualified operands need module resolution before constant evaluation.
+                    if self.t[start..self.i].iter().any(|tok| tok.val == "crate") {
+                        let array = Expr::Var(Var { line, col, name: t.val, ty: None });
+                        return Ok(Expr::Index(Index { line, col, array: Box::new(array), index: Box::new(index), ty: None }));
+                    }
                     return self.consts[&t.val].cell(&index);
                 } else {
                     let item = &self.consts[&t.val];
@@ -5502,6 +5527,21 @@ mod tests {
         match e {
             Expr::IntLit(i) => (i.value.clone(), i.col),
             other => panic!("not an IntLit: {:?}", other),
+        }
+    }
+
+    #[test]
+    fn lang48_at_binders_cannot_shadow_constants() {
+        for src in [
+            "fn f<const N: i64>(x: Option<i64>) -> i64 {
+                match x { Some(N @ _) => { return N; } None => { return 0; } }
+            }",
+            "const T: [i64; 1] = [7];
+             fn f(x: Option<i64>) -> i64 {
+                match x { Some(T @ _) => { return 1; } None => { return 0; } }
+             }",
+        ] {
+            assert_eq!(parse_source(src).unwrap_err().code, "const_shadow");
         }
     }
 
