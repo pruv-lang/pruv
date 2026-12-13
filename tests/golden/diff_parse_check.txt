@@ -5586,7 +5586,7 @@ mutate|tests/runtime/g10p_r23_quiet.pruv	6 cases: ok 3, error parse/syntax 2, er
 mutate|tests/runtime/g10p_r24_env_quiet.pruv	6 cases: error parse/syntax 2, error type/unknown_name 2, error parse/reserved_n	0/check=ed2d462d430f	1/check=f8a8b1b4798b	2/check=8718c1a8c45b	3/check=3d344a339043	4/check=018adee3075f	5/check=c30f3ff60933
 mutate|tests/runtime/g10p_run.pruv	6 cases: error parse/syntax 2, error type/unknown_name 2, error parse/bad_char 1	0/check=2c2a87339dfc	1/check=bb3e96f60fd7	2/check=46b74e1faf4b	3/check=eb4ae3645ece	4/check=568153077cdb	5/check=5d4562954ba7
 mutate|tests/runtime/g10p_sdl18_orphan.pruv	6 cases: error parse/syntax 2, error parse/reserved_name 1, error type/unknown_n	0/check=579cca8fba92	1/check=0bdd6ddb836a	2/check=2deb2a15d96d	3/check=f328d569de58	4/check=fd914019f86a	5/check=5f4ddebba97e
-mutate|tests/runtime/g10p_tree.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 1, error type/unknown_f	0/check=b01dfd65c70a	1/check=0c4a4b927345	2/check=9cc20d86e3d9	3/check=ddd1df3d2a4c	4/check=e1d70ef0726b	5/check=c0d6ada6d8d7
+mutate|tests/runtime/g10p_tree.pruv	6 cases: error parse/reserved_name 2, error parse/syntax 2, error type/unknown_n	0/check=e2c5a6d4d0dc	1/check=3a798740efea	2/check=6f069f1d6d82	3/check=88f131e149f0	4/check=cce40fac62de	5/check=1ba188664223
 mutate|tests/runtime/g14a_0_field_keys.pruv	6 cases: error parse/syntax 5, error parse/bad_char 1	0/check=de49ee80a1d8	1/check=f95edaca18a8	2/check=038b6fa1d199	3/check=00eaa131a3b1	4/check=59fefb3edec1	5/check=073ba83e59da
 mutate|tests/runtime/g14a_1_string_place_lend.pruv	6 cases: ok 3, error parse/syntax 2, error type/unknown_type 1	0/check=3087396308c5	1/check=51077f1dbf5c	2/check=6f4163eee10b	3/check=3087396308c5	4/check=e0853cc0bca3	5/check=3087396308c5
 mutate|tests/runtime/g14a_1b_string_place_edges.pruv	6 cases: error parse/syntax 5, error type/borrow_signature 1	0/check=24098a2df9a0	1/check=8cd0aacee781	2/check=3d57efe7c3f9	3/check=322184e7dba5	4/check=1d23ec086ae9	5/check=3ae2258e3380
@@ -6631,7 +6631,7 @@ runtime|tests/runtime/g10p_r23_quiet.pruv	1 case: ok 1	check=37758c086063
 runtime|tests/runtime/g10p_r24_env_quiet.pruv	1 case: ok 1	check=c046b2e998b2
 runtime|tests/runtime/g10p_run.pruv	1 case: ok 1	check=2f03e17829cb
 runtime|tests/runtime/g10p_sdl18_orphan.pruv	1 case: ok 1	check=059a62383bfc
-runtime|tests/runtime/g10p_tree.pruv	1 case: ok 1	check=31b46794254f
+runtime|tests/runtime/g10p_tree.pruv	1 case: ok 1	check=09c6ad95e255
 runtime|tests/runtime/g14a_0_field_keys.pruv	1 case: ok 1	check=f8210e5a1484
 runtime|tests/runtime/g14a_1_string_place_lend.pruv	1 case: ok 1	check=3087396308c5
 runtime|tests/runtime/g14a_1b_string_place_edges.pruv	1 case: ok 1	check=b3e33e7ebdd5

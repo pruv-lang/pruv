@@ -7,6 +7,6 @@
     ["--no-verify"]
   ],
   "exit": 0,
-  "gen_contains": ["errq.is_none();\n        bad = true;"],
+  "gen_contains": ["(!quiet && errq.is_none());\n        bad = true;"],
   "gen_absent": ["pruv test wait fault", "pruv test", "//@hook"]
 }
