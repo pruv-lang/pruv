@@ -773,14 +773,21 @@ Tests:
 See SPEC §6l, R-6l-7. The blocking `proc_run` operation owns the direct child until reap. It
 borrows `Vec<String>` arguments and two `ProcessArgs` environment lists. It has no public
 Process state and never enters a Loop. All spawn paths share argument and environment checks
-and set CREATE_NO_WINDOW on Windows. The caller drains both streams through EOF,
-including output from inherited writers. The raw byte allowance is independent per stream.
-Unix waits in poll and retires each descriptor at EOF. If the child still runs after both
-EOFs, macOS uses EVFILT_PROC and Linux uses a pidfd where available, with a blocking
-waitid helper on older Linux. Windows waits for overlapped pipe reads and then for the
-process handle. Pending reads are cancelled and completed before returning. No pipe
-reader threads are needed. Delaying reap preserves the Unix group number for deadline
-and cap failures, which terminate the group or Job even after direct child exit.
+and set CREATE_NO_WINDOW on Windows. The caller drains both streams through EOF or the
+shared deadline, including output from inherited writers. Each stream has a separate decoded
+UTF-8 byte allowance. Invalid sequences use U+FFFD (three bytes). Only stdout is retained.
+As in Node's UTF-8 StringDecoder, defer up to three bytes of an incomplete sequence, including
+structurally incomplete sequences starting with C0 through F7. Resolve these bytes on EOF,
+but omit them if the deadline destroys the pipe before EOF.
+
+Watch direct exit alongside output. Unix poll includes a macOS kqueue with EVFILT_PROC or
+a Linux pidfd. Without pidfd, a blocking waitid helper notifies poll through a local socket.
+Windows waits for overlapped pipe reads and the process handle. Pending reads are cancelled
+and completed before returning. No pipe reader threads are needed. Delaying reap preserves
+the Unix group number. Both deadline and overflow trigger group or Job cleanup. A deadline
+with a previously observed successful exit returns the decoded stdout prefix. An observed
+unsuccessful exit gives 9 and an unobserved exit gives 7. Overflow always fails, even after
+successful direct exit. Unlike execFile's callback, the Result exposes no output on error.
 Stdin is either the null device or an open pipe. The LLVM adapter borrows the native vector headers
 and copies a successful string to the runtime allocator. The proof assumes only a well-formed
 result and the documented error range. See `tests/runtime/g10p_run` and `tests/napi`.
@@ -791,7 +798,10 @@ owned Process to a JS handle with explicit close or wait. Use `--napi-sync NAME`
 lookup, signal or detached launch. Keep waits off the JS thread. Detached launch uses null
 stdio and no output collectors. Each handle wait can run independently on the libuv pool.
 `proc_signal_raw` preserves permission denial separately from absence and other errors.
-`proc_start_marker` reads just stat field 22 on Linux for same-boot comparisons. See `tests/runtime/g10p_tree`.
+`proc_start_marker` reads just stat field 22 on Linux for same-boot comparisons.
+The Linux helpers read stat and boot_id into stack buffers, rejecting inputs longer than
+2,048 and 37 bytes respectively. A short read does not establish EOF. Locate the last closing
+parenthesis before interpreting field 22 so arbitrary command-name bytes are harmless. See `tests/runtime/g10p_tree`.
 
 ## 9. Later work
 

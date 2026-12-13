@@ -5224,7 +5224,7 @@ UTF-8 arguments with the same placement rules, affine with auto-drop; an argumen
 | Operation | Effects | Meaning / contract |
 |---|---|---|
 | `proc_args_new() -> ProcessArgs`, `proc_args_push(take a, arg: str) -> ProcessArgs` | alloc | build the list; `proc_args_len` counts it; push requires `proc_args_len(a) < 2^40` and adds one (R-6l-2) |
-| `proc_run(program: str, args: Vec<String>, cwd: str, env_names: ProcessArgs, env_values: ProcessArgs, timeout_ms: i64, cap: i64, keep_stdin_open: bool) -> Result<String, i64>` | proc, alloc | blocking capture through both output EOFs with a deadline and independent raw byte limits (R-6l-7) |
+| `proc_run(program: str, args: Vec<String>, cwd: str, env_names: ProcessArgs, env_values: ProcessArgs, timeout_ms: i64, cap: i64, keep_stdin_open: bool) -> Result<String, i64>` | proc, alloc | blocking capture with a deadline and independent decoded UTF-8 byte limits (R-6l-7) |
 | `proc_spawn_detached(program: str, args: ProcessArgs, cwd: str) -> Process` | proc, alloc | new group, null streams, closed stdin, must consume (R-6l-8) |
 | `proc_pid(p: Process) -> i64` | proc | borrowed child pid in 0..4294967295, zero if spawn failed |
 | `proc_signal(pid: i64, group: bool, force: bool) -> Option<bool>` | proc | group or individual, KILL if force else TERM. Some(true) sent, Some(false) gone, None denied or indeterminate |
@@ -5263,14 +5263,17 @@ whatever a descendant holds (R-6l-5).
   1..=2^40 milliseconds or a cap outside 0..=2^40 bytes. Errors 2, 3, 5 and 6 mean spawn, read,
   exit observation or reap, and kill failures. A single monotonic deadline starts after spawn
   and covers both output EOFs and direct child exit. Keep reading each stream until its last
-  writer closes, including descendants that write after the direct child exits. If both pipes
-  close first, wait for the child within the same deadline. The caller blocks on readiness or
+  writer closes or the deadline expires, including output from descendants after direct exit.
+  If both pipes close first, wait for the child within the same deadline. Block on readiness and
   exit notifications without periodic wakeups or pipe reader threads. Reap only after capture
-  succeeds or after initiating cleanup. An inherited writer still open at the deadline causes
-  timeout even if the direct child has already exited successfully.
-  The cap applies separately to each stream before UTF-8 conversion. Exactly cap bytes on both
-  streams succeeds. Discard stderr without decoding. On timeout (7) or more than cap bytes
-  in either stream (8), hard-kill the new Unix group or Windows Job and reap the leader.
+  succeeds or after initiating cleanup on Unix. If direct exit was observed before the deadline
+  but a pipe is still open at expiry, finish with that exit status and the output decoded so far.
+  Otherwise an unobserved exit at expiry gives timeout (7).
+  Each stream independently allows exactly cap bytes of decoded UTF-8, counting each replacement
+  character as three bytes. Discard decoded stderr. Finish incomplete sequences at each stream's
+  EOF, but discard an undecoded suffix on deadline cancellation. Exceeding either cap gives 8
+  even after direct exit. At deadline or overflow, hard-kill the Unix group or Windows Job
+  and reap the leader, including when the deadline yields a successful prefix.
   OS scheduling and cleanup can add latency. Unix descendants leaving the group can escape.
   Closing the Windows Job also ends remaining members on normal return, while Unix leaves
   surviving descendants alone on normal return.

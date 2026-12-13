@@ -64,3 +64,11 @@ pub fn marker(pid: i64, expected: str) -> bool ! proc, alloc {
     Err(code) => { assert code == 1; return false; }
   }
 }
+
+pub fn start_matches(pid: i64, expected: str) -> bool ! proc, alloc {
+  let stamp: Result<String, i64> = proc_start_id(pid);
+  match stamp {
+    Ok(text) => { return string_eq(text, expected); }
+    Err(code) => { return false; }
+  }
+}

@@ -324,7 +324,7 @@ async function commands() {
     assert.equal(await run('process.stdout.write("ok")', 0), null);
     assert.equal(await run('process.stdout.write("ok")'), 'ok');
     assert.equal((await run('process.stderr.write(Buffer.alloc(1048576)); process.stdout.write(Buffer.alloc(2097152))')).length, 2097152);
-    assert.equal(await run('process.stderr.write(Buffer.alloc(2097152, 255))'), '');
+    assert.equal(await run('process.stderr.write(Buffer.alloc(2097152, 255))'), null);
     assert.equal(await run('process.stderr.write(Buffer.alloc(2097153, 255))'), null);
     await immediateTree();
     await detachedTree(dir);

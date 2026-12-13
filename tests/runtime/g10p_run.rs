@@ -45,12 +45,19 @@ fn main() {
     let run = |a, b, c, ms, cap| sol::run(&file, a, b, c, "", ms, cap);
     assert_eq!(run("env", "LC_ALL", "LC_ALL", 3000, 18), 10);
     assert_eq!(run("env", "LC_ALL", "LC_ALL", 3000, 17), 8);
-    assert_eq!(run("errout", "65536", "65536", 3000, 65536), 0);
+    assert_eq!(run("ascii", "65536", "65536", 3000, 65536), 0);
     // The child can be exiting but not yet waitable when the cap is observed.
     for _ in 0..8 {
-        assert_eq!(run("errout", "65536", "65536", 3000, 65535), 8);
+        assert_eq!(run("ascii", "65536", "65536", 3000, 65535), 8);
     }
-    assert_eq!(run("errout", "5", "0", 3000, 4), 8);
+    assert_eq!(run("ascii", "5", "0", 3000, 4), 8);
+    // execFile counts UTF-8 bytes after replacement, independently per pipe.
+    assert_eq!(run("invalid", "800000", "0", 3000, 2097152), 8);
+    assert_eq!(run("invalid", "699050", "1", 3000, 2097152), 0);
+    assert_eq!(run("invalid", "1", "1", 3000, 3), 0);
+    assert_eq!(run("invalid", "0", "1", 3000, 2), 8);
+    assert_eq!(run("split_utf8", "", "", 3000, 7), 14);
+    assert_eq!(run("split_utf8", "", "", 3000, 6), 8);
     assert_eq!(run("split_deadline", "", "", 750, 0), 7);
     assert_eq!(run("close_both", "", "", 150, 0), 7);
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -63,6 +70,12 @@ fn main() {
         assert_eq!(resources(), before, "open descriptors or threads changed");
     }
     assert_eq!(run("close_both", "", "", 3000, 0), 0);
+    // The child exits after A. A descendant writes B at 200 ms.
+    assert_eq!(run("late", "out", "", 95, 2097152), 13);
+    assert_eq!(run("late", "out", "partial", 95, 1), 13);
+    // If the descendant holds only stderr, stdout EOF flushes the suffix.
+    assert_eq!(run("late", "err", "partial", 95, 1), 8);
+    assert_eq!(run("orphan", "1000", "", 300, 1), 9);
     assert_eq!(run("late", "out", "", 3000, 2), 12);
     assert_eq!(run("late", "out", "", 3000, 1), 8);
     assert_eq!(run("late", "err", "", 3000, 1), 8);
@@ -72,12 +85,20 @@ fn main() {
         ("200", "normal", 3000, 512, 11),
         // The leader writes "ok" and exits. On timeout or overflow the
         // 8 s leaf must disappear within 2 s even after the leader exits.
-        ("8000", "normal", 1000, 512, 7),
+        ("8000", "normal", 1000, 512, 11),
         ("8000", "normal", 3000, 1, 8),
         ("0", "hold", 1000, 512, 7),
         ("1024", "hold", 4000, 512, 8),
     ] {
+        let started = std::time::Instant::now();
         assert_eq!(run("pipe_holder", n, mode, ms, cap), expected);
+        if expected == 11 {
+            // Return on EOF for the short writer, or at the deadline for the
+            // 8 s writer. Waiting for its natural exit must not pass.
+            let elapsed = started.elapsed().as_millis();
+            if n == "200" { assert!(elapsed < 2500, "late EOF return: {elapsed} ms"); }
+            else { assert!((900..5000).contains(&elapsed), "deadline return: {elapsed} ms"); }
+        }
         let pid = std::fs::read_to_string("leaf.pid").unwrap().parse::<i64>().unwrap();
         std::fs::remove_file("leaf.pid").unwrap();
         assert!(pid > 1);
@@ -90,7 +111,7 @@ fn main() {
     #[cfg(unix)]
     {
         PEAK.store(0, SeqCst);
-        assert_eq!(run("errout", "0", "1048576", 3000, 1048576), 0);
+        assert_eq!(run("ascii", "0", "1048576", 3000, 1048576), 0);
         assert!(PEAK.load(SeqCst) >= 1048576);
         assert_eq!(LARGE.load(SeqCst), 0, "stdout retained after return");
     }
