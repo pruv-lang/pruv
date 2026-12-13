@@ -6694,7 +6694,9 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   step by 1), and the loop runs while `k < len(P)` or `h == 1`. In an invariant `index(u)` is `k` at the start of the
   pass (in the body `index` is `type/unknown_fn`, as for R-6q-6), so a high unit sees the offset of its character and its low unit the offset after it: a unit
   count is not bounded by `index(u)` alone (`verify/invariant_preserved`), but a count of the units outside
-  `0xD800..=0xDFFF` is. When a character is read (no low unit pending), the R-6q-6 facts at `k` hold: the lead byte
+  `0xD800..=0xDFFF` is. Within these invariants `pending_low(u)` denotes the hidden `i64` flag `h`.
+  The stronger invariant `units + pending_low(u) <= index(u)` reserves one byte for the low unit and
+  proves the total unit bound without changing the meaning of `index`. When a character is read (no low unit pending), the R-6q-6 facts at `k` hold: the lead byte
   is ASCII exactly when the character is (and then equals it), else `k + 2 <= len(P)`. A `break` or `continue` may
   end the body. Code: Rust emits `for u in P.encode_utf16() {`; LLVM decodes the scalar with the R-6q-6 decoder at `k`
   and selects the high or low unit (the pending low unit is kept in a local), so the runtime sample runs on both

@@ -5,7 +5,7 @@ pub fn transform(path: str) -> String ! alloc
 {
   let mut slug: String = string_with_capacity(len(path));
   for unit in path.encode_utf16()
-    invariant len(slug) <= index(unit)
+    invariant len(slug) + pending_low(unit) <= index(unit)
   {
     if (65 <= unit && unit <= 90) || (97 <= unit && unit <= 122) || (48 <= unit && unit <= 57) {
       slug = string_push_char(move slug, u8(unit));
