@@ -750,6 +750,7 @@ fn container(input: [u8], inout pos: i64, inout tape: [i64], id: i64, depth: i64
     let byte: i64 = input[pos];
     if byte == close {
       pos = pos + 1;
+      assert parents_ok(tape, len(old(tape)) / 6, len(tape) / 6);
       return Ok::<i64, crate::lex::Fault>(children);
     }
     if byte != 44 { return Err::<i64, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 9 }); }
