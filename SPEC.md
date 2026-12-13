@@ -4413,6 +4413,8 @@ borrowed value is live.
     caller keeps its list and may read, modify or forward it under R-6g9-10. Its roots grow by the roots of
     `text` (even after a clear), with the same declaration-order, fixed-point and liveness rules as a push.
     Writing a root while a list or a derived view is live is `type/borrow_conflict`.
+    A string selected by value with `if` or `match` is a temporary (`type/borrow_escape`). Bind the
+    selection to a `ref str` local first to borrow the selected view.
   - The callee has the R-6g9-10 operations. New views must derive solely from `s` or static literals, including
     through helpers. Existing elements are readable but do not establish that their source is `s`. An unrelated
     source, a temporary that would not outlive the list, or a list escaping its operations is rejected
@@ -4422,6 +4424,7 @@ borrowed value is live.
     bytes such as `out[0][0]` to the caller. LLVM uses the local view-list layout internally. A public host
     entry with this parameter requires Rust source output (no C or LLVM host ABI).
   - Tests: [split and prove bytes](tests/spec/r6g9_10b_tokens.pruv), [missing source](tests/spec/r6g9_10b_missing.pruv),
+    [temporary](tests/spec/r6g9_10b_temporary.pruv), [append without scanning](tests/spec/r6g9_10b_append.pruv),
     [wrong source](tests/must_reject/vl_source.pruv), [live root](tests/must_reject/vl_conflict.pruv),
     [result](tests/must_reject/vl_result.pruv), [field](tests/must_reject/vl_store.pruv).
 - R-6g9-11 **Lists of `[u8]` views and `vec_pop` (L-gaps 4).** `let mut parts: Vec<ref [u8]> = vec_new::<ref [u8]>();`

@@ -17,8 +17,12 @@ fn relay(inout dest: Vec<ref str>, text: str) -> () from(text) ! alloc
 {
   tokens(subview(text, 0, len(text)), inout dest);
 }
+fn meter(s: str, inout out: Vec<ref str>) -> () from(s) cost 1 {}
 fn checksum() -> i64 ! alloc {
   let mut parts: Vec<ref str> = vec_new::<ref str>();
+  let selected: ref str = if true { "a/é" } else { "b/é" };
+  meter(selected, inout parts);
+  vec_clear::<ref str>(inout parts);
   vec_push::<ref str>(inout parts, "old");
   relay(inout parts, "a/é");
   assert len(parts) == 3;

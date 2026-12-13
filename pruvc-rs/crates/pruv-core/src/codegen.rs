@@ -3110,7 +3110,9 @@ impl<'a> Gen<'a> {
         if self.cost {
             let take_ext = std::mem::take(&mut self.take_ext); // the cost helper takes every extended parameter as `&Name`
             let cps = join_map(&f.params, ", ", |p| {
-                if p.mode_pos.is_some() && !GType::from_key(&p.ty).is_array() {
+                if p.view_source.is_some() {
+                    format!("{}: &[&str]", p.name)
+                } else if p.mode_pos.is_some() && !GType::from_key(&p.ty).is_array() {
                     format!("{}: &{}", p.name, self.rt(&p.ty, false))
                 } else {
                     format!("{}: {}", p.name, self.rt(&p.ty, true))
@@ -10290,11 +10292,14 @@ fn lazy_elem_params(prog: &Program, entries: &HashSet<String>) -> (HashSet<(Stri
     let fns: HashMap<&str, &Function> = prog.functions.iter().map(|f| (f.name.as_str(), f)).collect();
     let plain = |f: &Function, q: &str| -> bool {
         f.foreign.is_none() && !f.trusted()
-            && f.params.iter().any(|p| p.name == q && p.ty == "vec<string>" && !p.take && p.mode_pos.is_none() && !p.by_ref)
+            && f.params.iter().any(|p| p.name == q && p.ty == "vec<string>" && !p.take && !p.by_ref
+                && (p.mode_pos.is_none() || p.view_source.is_some() && !p.proof_read))
     };
     // the callee parameters `q` is passed to whole, or None when some mention does not qualify
     let local = |f: &Function, q: &str| -> Option<(Vec<(String, String)>, bool)> {
-        let (eq_indices, eq_only) = eq_elem_reads(f, q, &fns);
+        // A view output may skip the walk only when no existing text is read, including in proofs.
+        let output = f.params.iter().any(|p| p.name == q && p.view_source.is_some());
+        let (eq_indices, eq_only) = if output { (HashSet::new(), false) } else { eq_elem_reads(f, q, &fns) };
         let (mut total, mut ok, mut bad) = (0usize, 0usize, false);
         let mut edges = Vec::new();
         let mut visit = |n: Node<'_>| match n {
@@ -10305,8 +10310,10 @@ fn lazy_elem_params(prog: &Program, entries: &HashSet<String>) -> (HashSet<(Stri
                 Expr::Move(v) if v.name == q => total += 1,
                 Expr::Index(_) if eq_indices.contains(&(e as *const Expr)) => ok += 1,
                 Expr::Call(c) => {
-                    let whole = |a: &Expr| matches!(a, Expr::Var(v) if v.name == q) || matches!(a, Expr::Move(v) if v.name == q);
-                    if (c.name == "len" && c.args.len() == 1 || c.name == "vec_get" && c.ty.as_deref() == Some("str"))
+                    let whole = |a: &Expr| matches!(a, Expr::Var(v) if v.name == q) || matches!(a, Expr::Move(v) if v.name == q)
+                        || output && matches!(a, Expr::InoutArg(x) if matches!(&*x.expr, Expr::Var(v) if v.name == q));
+                    if (c.name == "len" && c.args.len() == 1 || !output && c.name == "vec_get" && c.ty.as_deref() == Some("str")
+                        || output && matches!(c.name.as_str(), "vec_push" | "vec_clear" | "vec_reserve" | "vec_pop"))
                         && c.args.first().is_some_and(whole) && !fns.contains_key(c.name.as_str())
                     {
                         ok += 1;

@@ -1155,10 +1155,20 @@ impl Analysis<'_> {
             && x.args.first().is_some_and(|a| !matches!(a, Expr::InoutArg(_)) && self.list_name(a).is_some()))
     }
 
+    // An ordinary string argument selected by value owns a temporary, even if both arms are
+    // literals. Only a view binding lowers the selection itself as a borrow.
+    fn retained_source(&self, e: &Expr, locals: &HashMap<String, Origin>) -> Res<Roots> {
+        if matches!(e, Expr::Call(c) if c.ty.as_deref() == Some("str")
+            && (crate::ast::ValueIf::matches(c) || crate::ast::ValueMatch::matches(c))) {
+            return Err(error(e.line(), e.col(), "borrow_escape", "bind the selection to a ref str local before borrowing it"));
+        }
+        self.provenance(e, locals)
+    }
+
     /// R-6g9-10: a push adds the element's provenance to the list; every root must be visible where the list is
     /// declared, so the list never outlives a local it borrows.
     fn list_push(&self, list: &str, value: &Expr, locals: &HashMap<String, Origin>) -> Res<()> {
-        let roots = self.provenance(value, locals)?;
+        let roots = self.retained_source(value, locals)?;
         let scope = self.list_scope.borrow();
         for source in roots.keys() {
             let base = source.root.split('.').next().unwrap_or(&source.root);
@@ -1247,7 +1257,7 @@ impl Analysis<'_> {
                         return self.provenance(c.arg.as_deref().unwrap(), locals);
                     }
                 }
-                Expr::Call(c) if matches!(c.name.as_str(), "subview" | "str_bytes" | "string_trim_char") => return self.provenance(&c.args[0], locals),
+                Expr::Call(c) if matches!(c.name.as_str(), "subview" | "str_bytes" | "string_trim_char") => return self.retained_source(&c.args[0], locals),
                 // GAPFIX-14a S3 (R-6w-9): a value `if` of views borrows what either arm borrows
                 Expr::Call(c) if crate::ast::ValueIf::matches(c) => {
                     for arm in &c.args[1..] {
@@ -1355,7 +1365,7 @@ impl Analysis<'_> {
                             };
                             // LG7-4 (R-6g9-24): a plain record lent to a view result must be a place; a literal or
                             // a value if / match of literals is a temporary that ends before the view's use (E0716)
-                            let sources = self.provenance(value, locals)?;
+                            let sources = self.retained_source(value, locals)?;
                             if sources.is_empty() && self.structs.contains(p.ty.as_str())
                                 && !self.records.contains_key(p.ty.as_str()) {
                                 return Err(signature(a.line(), a.col()));

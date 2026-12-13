@@ -1,0 +1,1 @@
+{"backend":"rust","gen_contains":["out.push(s)", "out.len() as u64"],"gen_absent":["for pruv_elem in out.iter()"]}

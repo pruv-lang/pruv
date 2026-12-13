@@ -1,0 +1,6 @@
+// spec: R-6g9-10b accept
+pub fn append(s: str, inout out: Vec<ref str>) -> () from(s) ! alloc
+  requires len(out) < 1099511627776
+{
+  vec_push::<ref str>(inout out, s);
+}
