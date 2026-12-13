@@ -3000,6 +3000,29 @@ impl<'a> FnVerifier<'a> {
         self.z.exists(std::slice::from_ref(k), &self.z.and(&[rng, body.clone()]), &[])
     }
 
+    /// For a direct search over store(a,n,v)[k], split off the last
+    /// witness. Only the left read changes under k < n. The RHS may itself
+    /// mention k or the updated array. The lower bound can be above n.
+    fn appended_search(&self, k: &Ast, lo: &Ast, hi: &Ast, body: &Ast) -> Option<Ast> {
+        let sides = body.children();
+        let [read, rhs] = sides.as_slice() else { return None };
+        let args = read.children();
+        let [array, idx] = args.as_slice() else { return None };
+        if idx.id() != k.id() || array.decl_name().as_deref() != Some("store") {
+            return None;
+        }
+        let update = array.children();
+        let [base, n, value] = update.as_slice() else { return None };
+        if !n.sort().is_int() || hi.id() != n.add_i(1).id()
+            || array.id() != base.store(n, value).id() || body.id() != array.select(k).eq(rhs).id()
+        {
+            return None;
+        }
+        let old = self.exists_q(k, lo, n, &base.select(k).eq(rhs));
+        let last = body.substitute(std::slice::from_ref(k), std::slice::from_ref(n));
+        Some(self.z.or(&[old, self.z.and(&[lo.le(n), last])]))
+    }
+
     /// Every element at a valid index falls within the range of its storage type.
     /// P19 (R-6z2-1): `forall i, j {a[i], a[j]}. 0 <= i <= j < n ==> a[i] <= a[j]`. The bound names are fixed so every
     /// `sorted(a)` of the same array (a contract, the arr_binary_search precondition, the arr_sort fact) is one term.
@@ -3997,6 +4020,11 @@ impl<'a> FnVerifier<'a> {
                         Ok(Val::Bool(self.z.forall_multi(std::slice::from_ref(&k), &f, &trig)))
                     }
                 } else {
+                    if trig.is_empty() && matches!(&*x.body, Expr::Binary(b) if b.op == "==" && matches!(&*b.left, Expr::Index(_))) {
+                        if let Some(search) = self.appended_search(&k, &lo, &hi, &body) {
+                            return Ok(Val::Bool(search));
+                        }
+                    }
                     let f = self.z.and(&[rng, body]);
                     if trig.is_empty() {
                         Ok(Val::Bool(self.z.exists(std::slice::from_ref(&k), &f, &[])))

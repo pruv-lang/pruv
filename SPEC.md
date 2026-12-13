@@ -430,7 +430,10 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     terms that let the verifier use the quantified fact: the verifier instantiates it only for an `i` where all of
     `t1..tn` appear as terms (one multi-pattern). Each `t` is an array read `a[x]` that mentions `i`. Triggers never
     change the meaning of the formula, only which instances the verifier tries, so they cannot make a false contract
-    true. A trigger is a term, not a value: it has no domain obligation. A trigger on `count`/`sum`/`max`/`min`, a
+    true. Without an explicit trigger, a search `exists k in lo..n+1: xs[k] == e` over an array updated
+    at `n` may be split into the search over the old prefix and the case `lo <= n && xs[n] == e[n/k]`.
+    Only the left read uses the old prefix. All reads inside `e` still refer to their original arrays.
+    A trigger is a term, not a value: it has no domain obligation. A trigger on `count`/`sum`/`max`/`min`, a
     trigger that is not an array read, or one that does not mention `i` (also after calls in it are expanded) is
     `type/bad_trigger`. Tests:
     [accept](tests/spec/r6_3_trigger.pruv), [no binder](tests/spec/r6_3_trigger_no_binder.pruv),
