@@ -210,6 +210,75 @@ async function detachedTree(dir) {
   assert.equal(await m.isAlive(pid), false);
 }
 
+async function storage(dir) {
+  const fs = require('node:fs');
+  const file = require('node:path').join(dir, 'bytes');
+  const bytes = Buffer.from([0, 255, 128, 1]);
+  const write = m.writeBytes(file, bytes);
+  assert(write instanceof Promise);
+  assert.equal(await write, bytes.length);
+  assert.deepEqual(fs.readFileSync(file), bytes);
+  fs.unlinkSync(file);
+  assert.equal(m.writeNow(file, bytes), bytes.length);
+  assert.deepEqual(fs.readFileSync(file), bytes);
+  const failure = { code: 'GenericFailure', message: 'Pruv Err: 1' };
+  await assert.rejects(m.writeBytes(dir, bytes), failure);
+  assert.throws(() => m.writeNow(dir, bytes), failure);
+
+  const db = process.argv[3];
+  const args = ['sid', '[0,1,2]', '777', false, 3];
+  if (process.argv[4] === 'direct') {
+    const handle = m.openStore(db);
+    const detail = fs.readFileSync(db + '.detail');
+    assert.deepEqual(m.request(db, ...args), detail);
+    assert.deepEqual(m.heldRequest(handle, ...args), detail);
+    assert.equal(m.closeStore(handle), true);
+    return;
+  }
+  const missing = { code: 'GenericFailure', message: 'handle creation failed' };
+  await assert.rejects(m.asyncOpenStore(db + '.missing'), missing);
+  assert.throws(() => m.openStore(db + '.missing'), missing);
+  const handle = m.openStore(db);
+  assert(!(handle instanceof Promise));
+  const bad = [...args.slice(0, -1), -1];
+  const requires = { ...invalid, message: /requires/ };
+  await assert.rejects(m.asyncHeldRequest(handle, ...bad), requires);
+  assert.throws(() => m.heldRequest(handle, ...bad), requires);
+  for (const search of [false, true]) {
+    args[3] = search;
+    const request = m.asyncRequest(db, ...args);
+    assert(request instanceof Promise);
+    const response = await request;
+    assert.deepEqual(response, fs.readFileSync(db + (search ? '.search' : '.detail')));
+    assert.deepEqual(m.request(db, ...args), response);
+    assert.deepEqual(m.heldRequest(handle, ...args), response);
+  }
+  // The second read is still queued until the first task's JS completion callback.
+  const reads = [m.asyncHeldRequest(handle, ...args), m.asyncHeldRequest(handle, ...args)];
+  assert.throws(() => m.heldRequest(handle, ...args), /handle busy/);
+  assert.throws(() => m.closeStore(handle), /handle busy/);
+  const other = await m.asyncOpenStore(db);
+  for (const response of await Promise.all(reads)) {
+    assert.deepEqual(response, m.heldRequest(other, ...args));
+  }
+  assert.equal(m.closeStore(handle), true);
+  const closed = { code: 'GenericFailure', message: 'handle closed' };
+  assert.throws(() => m.heldRequest(handle, ...args), closed);
+  assert.throws(() => m.closeStore(handle), closed);
+  await assert.rejects(m.asyncCloseStore(handle), closed);
+  const beforeClose = m.asyncHeldRequest(other, ...args);
+  const closing = m.asyncCloseStore(other);
+  assert.throws(() => m.heldRequest(other, ...args), /handle busy/);
+  await beforeClose;
+  assert.equal(await closing, true);
+  assert.throws(() => m.heldRequest(other, ...args), closed);
+  const taken = m.openStore(db);
+  // Conversion fails before the take. The checked call owns the value on failure.
+  assert.throws(() => m.checkedClose(taken, 1.5), invalid);
+  assert.throws(() => m.checkedClose(taken, 0), requires);
+  assert.throws(() => m.closeStore(taken), closed);
+}
+
 async function commands() {
   const fs = require('node:fs');
   const path = require('node:path');
@@ -217,6 +286,7 @@ async function commands() {
   const log = path.join(dir, 'order');
   const run = (script, ...opts) => m.runCommand(process.execPath, ['-e', script], ...opts);
   try {
+    await storage(dir);
     assert.equal(m.queueProbe(), true);
     assert.deepEqual(await m.asyncPoint(point), point);
     const unit = m.asyncUnit();

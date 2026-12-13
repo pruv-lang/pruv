@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -20,7 +21,8 @@ def check(work):
                               capture_output=True, text=True)
 
     src = HERE / "entries.pruv"
-    sync = ("--napi-sync", "launch_now", "--napi-sync", "start_marker", "--napi-sync", "raw_signal")
+    sync = ("--napi-sync", "launch_now", "--napi-sync", "start_marker", "--napi-sync", "raw_signal",
+            "--napi-sync", "write_now")
     result = compile_entry(src, *sync)
     assert result.returncode == 0, result
     text = out.read_text(encoding="utf-8")
@@ -31,6 +33,8 @@ def check(work):
     assert "fn export_launch_now(a0: String, a1: String) -> napi::Result<ProcessHandle>" in text
     assert "fn export_raw_signal(a0: f64, a1: bool, a2: f64) -> napi::Result<f64>" in text
     assert "fn export_spawn_detached(env: napi::Env" in text
+    assert "fn export_write_now(a0: String, a1: Uint8Array) -> napi::Result<f64>" in text
+    assert "fn export_write_bytes(env: napi::Env" in text
     capture = text.split("fn pruv_proc_run<", 1)[1].split("\n}", 1)[0]
     assert "thread::sleep" not in capture and "thread::spawn" not in capture
     # Only the legacy Unix exit waiter can start a thread, after both EOFs.
@@ -90,7 +94,15 @@ def check(work):
     for flag in ("--trust-callers", "--proven-entries", "--backend=llvm"):
         result = compile_entry(src, flag)
         assert result.returncode == 2, result
-    for name in ("missing_entry", "async_point", "larger"):
+    for effect in ("proc", "io", "net", "async"):
+        probe.write_text("pub fn mixed() -> bool ! fs, " + effect + " { return true; }", encoding="utf-8")
+        result = compile_entry(probe, "--napi-sync", "mixed", dest=generated)
+        if effect == "proc":
+            assert result.returncode == 0, result
+            assert "fn export_mixed() -> napi::Result<bool>" in generated.read_text(encoding="utf-8")
+        else:
+            assert result.returncode == 1 and json.loads(result.stdout)["code"] == "napi_glue", result
+    for name in ("missing_entry", "async_point", "larger", "round_trip"):
         result = compile_entry(src, "--napi-sync", name)
         assert result.returncode == 1 and json.loads(result.stdout)["code"] == "napi_glue", result
     result = subprocess.run([sys.argv[1], str(src), "-o", str(out), "--napi-sync", "launch_now"],
@@ -134,7 +146,29 @@ def check(work):
     result = compile_entry(record, dest=out.with_name("record.rs"))
     assert result.returncode == 0, result
     assert "super::pruv_impl::String" in out.with_name("record.rs").read_text(encoding="utf-8")
+    iod = runpy.run_path(str(HERE.parent / "iod/check.py"))
+    source = HERE.parent / "iod/request.pruv"
+    store = out.with_name("store.rs")
+    flags = tuple(arg for name in ("request", "open_store", "held_request", "close_store", "column_probe")
+                  for arg in ("--napi-sync", name))
+    result = iod["emit"](source, store, extra=flags)
+    assert result.returncode == 0, result
+    direct = store.read_text(encoding="utf-8")
+    assert "Queue" not in direct and "PromiseRaw" not in direct
+    assert "fn export_request(a0: String" in direct and "napi::Result<Buffer>" in direct
     if "--node" in sys.argv:
+        # Share the same SQLite class between the immediate and default exports.
+        body = source.read_text(encoding="utf-8")
+        entries = body[body.index("pub fn request("):body.index("pub fn column_probe(")]
+        probe.write_text(body + "\n" + entries.replace("pub fn ", "pub fn async_") + """
+pub fn checked_close(take db: Connection, n: i64) -> bool ! fs
+  requires n > 0
+{ return close(move db); }
+""", encoding="utf-8")
+        result = iod["emit"](probe, store, extra=(*flags, "--napi-sync", "checked_close"))
+        assert result.returncode == 0, result
+        db = work / "fixture"
+        iod["fixture"](db, 3)
         # Exercise queue recovery without making Node fail real API calls. A
         # rejected submission cannot release the lane via a finally callback,
         # but a submitted task whose promise could not be linked still owns it.
@@ -156,11 +190,14 @@ def check(work):
         for name in ("build.rs", "Cargo.lock", "build.mjs"):
             shutil.copy(BRIDGE / name, work)
         manifest = (BRIDGE / "Cargo.toml").read_text(encoding="utf-8")
+        manifest = manifest.replace("[dependencies]", f'[dependencies]\npruv_sqlite = {{ path = "{(BRIDGE.parent / "sqlite").as_posix()}" }}')
         (work / "Cargo.toml").write_text(manifest.replace("../../bench", (HERE.parents[1] / "bench").as_posix()),
                                         encoding="utf-8")
         # Also exercise the Unix lazy-reader path selected by a Loop in the module.
         for loop in (False, True):
             if loop:
+                # Compile the all-sync SQLite module without any worker definitions.
+                store.write_text(direct, encoding="utf-8")
                 variant = work / "loop.pruv"
                 variant.write_text(src.read_text(encoding="utf-8") + """
 pub fn loop_probe() -> Result<i64> ! proc, async, net, alloc {
@@ -175,10 +212,11 @@ pub fn loop_probe() -> Result<i64> ! proc, async, net, alloc {
             out.write_text(text.replace("mod pruv_node {", "mod pruv_node {" + probe, 1), encoding="utf-8")
             # A host item can shadow the Rust backend's glob re-export, but not the checked call.
             with out.open("a", encoding="utf-8") as host:
-                host.write("\nfn next_value(_: i64) -> i64 { 7 }\nmod counter;\nmod record;\n")
+                host.write("\nfn next_value(_: i64) -> i64 { 7 }\nmod counter;\nmod record;\nmod store;\n")
             subprocess.run(["node", str(work / "build.mjs")], check=True,
                            env={**os.environ, "CARGO_TARGET_DIR": str(work / "target")})
-            subprocess.run(["node", "--expose-gc", str(HERE / "check.cjs"), str(work / "pruv_bridge.node")], check=True, timeout=60)
+            subprocess.run(["node", "--expose-gc", str(HERE / "check.cjs"), str(work / "pruv_bridge.node"),
+                            str(db), "direct" if loop else "mixed"], check=True, timeout=60)
 
 
 if __name__ == "__main__":

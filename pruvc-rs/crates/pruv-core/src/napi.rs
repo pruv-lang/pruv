@@ -174,7 +174,7 @@ impl Emitter<'_> {
     }
 
     // The class owns the resource. Only an Arc travels across the worker boundary.
-    // One JS-thread lane per type orders reads and consumes, including close.
+    // One JS-thread lane per type orders asynchronous reads and consumes.
     fn handle(&mut self, ty: &str) -> Option<String> {
         let TypeDecl::Struct(s) = self.program.types.iter().find(|d| d.name() == ty)? else { return None };
         if !s.is_handle() { return None; }
@@ -185,13 +185,12 @@ impl Emitter<'_> {
     #[napi]
     pub struct {name} {{
         value: std::sync::Arc<std::sync::Mutex<Option<{path}>>>,
-    }}
-    thread_local! {{ #[allow(non_upper_case_globals)] static LANE_{ty}: Queue = Default::default(); }}"#).unwrap();
+    }}"#).unwrap();
         }
         Some(name)
     }
 
-    fn wrapper(&mut self, h: &Header, js: &str, worker: bool, serial: bool) -> Result<String, String> {
+    fn wrapper(&mut self, h: &Header, js: &str, worker: bool, serial: bool, sync_fs: bool) -> Result<String, String> {
         let mut params = Vec::new();
         let mut args = Vec::new();
         let mut bindings = String::new();
@@ -210,14 +209,29 @@ impl Emitter<'_> {
             let ty = normalize(raw);
             let n = format!("a{i}");
             if let Some(class) = self.handle(ty.trim_start_matches('&')) {
-                if !worker || i != 0 { return Err(ty); }
+                if !(worker || sync_fs) || i != 0 { return Err(ty); }
                 params.push(format!("a0: &{class}"));
-                bindings.push_str("        let resource = a0.value.clone();\n");
-                let (mode, access) = if ty.starts_with('&') { ("", "as_ref") } else { ("mut ", "take") };
-                lane = Some(format!("LANE_{}", ty.trim_start_matches('&')));
-                acquire = format!(r#"            let {mode}guard = resource.lock().map_err(|_| napi::Error::from_reason("handle poisoned"))?;
-            let a0 = guard.{access}().ok_or_else(|| napi::Error::from_reason("handle closed"))?;
+                if worker {
+                    bindings.push_str("        let resource = a0.value.clone();\n");
+                    let queue = format!("LANE_{}", ty.trim_start_matches('&'));
+                    if self.emitted.insert(queue.clone()) {
+                        writeln!(self.records, "    thread_local! {{ #[allow(non_upper_case_globals)] static {queue}: Queue = Default::default(); }}").unwrap();
+                    }
+                    lane = Some(queue);
+                } else {
+                    // Only the JS owner can submit work. Every queued or running job
+                    // owns a clone, so a sync take cannot overtake an earlier read.
+                    bindings.push_str("        let resource = &a0.value;\n");
+                    acquire.push_str(r#"        if std::sync::Arc::strong_count(resource) != 1 {
+            return Err(napi::Error::from_reason("handle busy"));
+        }
 "#);
+                }
+                let (mode, access) = if ty.starts_with('&') { ("", "as_ref") } else { ("mut ", "take") };
+                let indent = if worker { "            " } else { "        " };
+                write!(acquire, r#"{indent}let {mode}guard = resource.lock().map_err(|_| napi::Error::from_reason("handle poisoned"))?;
+{indent}let a0 = guard.{access}().ok_or_else(|| napi::Error::from_reason("handle closed"))?;
+"#).unwrap();
                 args.push("a0".to_string());
                 continue;
             }
@@ -267,13 +281,13 @@ impl Emitter<'_> {
         };
         let optional = ty.strip_prefix("Option<").and_then(|t| t.strip_suffix('>'));
         let m = if let Some(class) = optional.and_then(|t| self.handle(t)) {
-            if !worker || !unwrap.is_empty() { return Err(ty.into()); }
+            if !(worker || sync_fs) || !unwrap.is_empty() { return Err(ty.into()); }
             Mapping {
                 expr: format!(r#"{class} {{ value: std::sync::Arc::new(std::sync::Mutex::new(Some(answer.ok_or_else(|| napi::Error::from_reason("handle creation failed"))?))) }}"#),
                 js: class,
             }
         } else if let Some(class) = self.handle(ty) {
-            if !worker || !unwrap.is_empty() { return Err(ty.into()); }
+            if !(worker || sync_fs) || !unwrap.is_empty() { return Err(ty.into()); }
             Mapping { expr: format!("{class} {{ value: std::sync::Arc::new(std::sync::Mutex::new(Some(answer))) }}"), js: class }
         } else if ty == "pruv_Process" && serial {
             // Even a handle returned synchronously has async wait and close.
@@ -307,7 +321,7 @@ impl Emitter<'_> {
     }}
 "#, params.join(", "), m.js, args.join(", "), m.expr));
         }
-        Ok(format!("    #[napi(js_name = {js:?}{ts})]\n    pub fn export_{name}({}) -> napi::Result<{}> {{\n{bindings}        let answer = checked(|| super::pruv_impl::{name}({}))?{unwrap};\n        Ok({})\n    }}\n", params.join(", "), m.js, args.join(", "), m.expr))
+        Ok(format!("    #[napi(js_name = {js:?}{ts})]\n    pub fn export_{name}({}) -> napi::Result<{}> {{\n{bindings}{acquire}        let answer = checked(|| super::pruv_impl::{name}({}))?{unwrap};\n        Ok({})\n    }}\n", params.join(", "), m.js, args.join(", "), m.expr))
     }
 }
 
@@ -348,11 +362,12 @@ pub fn glue(rs: &str, program: &Program, sync: &[String]) -> Result<String, Pruv
         let proc = f.effects.iter().any(|e| e == "proc");
         let public_name = if name == crate::lexer::REF_IDENT { "ref" } else { name.as_str() };
         let inline = immediate.remove(public_name);
-        if inline && (!proc || f.effects.iter().any(|e| e != "proc" && e != "alloc")) {
-            return Err(error("--napi-sync requires a proc entry with no other effects except alloc".into()));
+        let sync_fs = inline && f.effects.iter().any(|e| e == "fs");
+        if inline && (!(proc || sync_fs) || f.effects.iter().any(|e| !matches!(e.as_str(), "proc" | "fs" | "alloc"))) {
+            return Err(error("--napi-sync requires proc or fs with no other effects except alloc".into()));
         }
         let worker = !inline && f.effects.iter().any(|e| e != "alloc");
-        wrappers.push_str(&emitter.wrapper(header, &js, worker, proc).map_err(|ty| error(format!("unsupported type {ty}")))?);
+        wrappers.push_str(&emitter.wrapper(header, &js, worker, proc, sync_fs).map_err(|ty| error(format!("unsupported type {ty}")))?);
     }
     if let Some(name) = immediate.into_iter().min() {
         return Err(PruvError::new("codegen", 0, 0, "napi_glue",

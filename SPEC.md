@@ -1245,11 +1245,11 @@ Scoped locals cannot be reassigned, returned, aliased or moved into another loca
 consumer takes ownership and returns a non-handle value. Use a new binding to replace a handle.
 See the [SQLite example](tests/iod/request.pruv) and [acceptance and rejection tests](tests/iod/check.py).
 
-For Node-API, forwarding a standalone constructor returns a promise of a handle. A `None` result
-rejects the promise without creating a class instance. An asynchronous entry may also return a
-standalone handle directly or accept one as its first
-parameter (borrow or take). The Rust type must be `Send + 'static`. All consuming and borrowing
-entries of one handle type share a submission queue per Node thread. A take removes the value
+For Node-API, forwarding a standalone constructor returns a promise of a handle by default. A
+`None` result rejects the promise without creating a class instance. An entry may also return a
+standalone handle directly or accept one as its first parameter (borrow or take). The Rust type
+must be `Send + 'static`. See R-7-9 for synchronous `fs` exports. All asynchronous consuming and
+borrowing entries of one handle type share a submission queue per Node thread. A take removes the value
 before calling the checked entry. Later tasks on that JS object reject, including a second close.
 The class owns the Rust value until a take or garbage collection. A scoped handle cannot cross
 the Node boundary.
@@ -8901,11 +8901,23 @@ needed. Each active call occupies a libuv worker for its duration. Waiting calls
 converted arguments in memory and do not occupy pool threads. The queue has no built-in size limit.
 
 With `--emit napi`, repeat `--napi-sync NAME` for individual public Pruv functions that declare
-`proc` and optionally `alloc` only. Unknown or ineligible entries fail with `codegen/napi_glue`.
+`proc`, `fs`, or both, optionally with `alloc`. Any other effect (including `io`, `net` or `async`),
+pure or allocation-only functions, and unknown names fail with `codegen/napi_glue`.
 The checked call runs immediately on the JS thread, bypassing both queue and pool. It returns the
 converted value directly and throws on checked failure or outer Err. Use this for short operations
 such as a marker lookup followed by a signal in the same JS turn. It does not prevent PID reuse
 between OS calls. The entire function can block the event loop, including any waits it performs.
+
+Synchronous entries use the same buffer and outer Result conversions. Synchronous standalone
+Rust handles (§6d) require `fs`. The separate `Process` return path is described in R-7-10.
+For example, use `--napi-sync request --napi-sync open_store --napi-sync held_request --napi-sync close_store`
+with the [SQLite example](tests/iod/request.pruv). A failed constructor throws instead of returning
+a handle. A borrow leaves the handle live even on checked failure. A take consumes it before the
+checked call, even if that call throws. Later synchronous calls throw `handle closed`.
+A synchronous borrow or take throws `handle busy` without consuming the handle while an asynchronous
+job still holds it, including in the submission queue. Await earlier operations on the same handle
+before using it synchronously.
+
 Tests [accept](tests/spec/r7_9_task.pruv), [reject](tests/spec/r7_9_inout.pruv),
 [concurrency](tests/napi/check.cjs).
 
