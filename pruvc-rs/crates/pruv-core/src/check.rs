@@ -4609,7 +4609,8 @@ impl Checker {
                 || crate::llvmgen::host_enum(&self.tt, ty).is_some();
             // GAPFIX-16 (LMAPPLAN109-G2): an `Option<R>` result of a native owning record (GAPFIX-7b out form), with the
             // record's own nested Option fields laid out natively like `-> R`
-            let native_option_result = crate::llvmgen::owning_record_option(&self.tt, &f.ret)
+            let native_option_result = napi && f.ret == "option<array_u8>"
+                || crate::llvmgen::owning_record_option(&self.tt, &f.ret)
                 || crate::llvmgen::native_option_result(&self.tt, &f.ret)
                 || crate::llvmgen::host_option_payload(&f.ret).is_some_and(|p| self.struct_decl(p).is_some_and(|s| s.host.is_some()));
             let owned_option = f.params.iter().enumerate()

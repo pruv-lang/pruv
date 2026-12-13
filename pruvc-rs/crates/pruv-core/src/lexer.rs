@@ -6,6 +6,10 @@ use crate::pyrepr::repr_str;
 // `ref` is a Pruv identifier outside type position and a Rust keyword.
 pub(crate) const REF_IDENT: &str = "pruv_ident_ref";
 
+pub(crate) fn source_ident(name: &str) -> &str {
+    if name == REF_IDENT { "ref" } else { name }
+}
+
 pub const KEYWORDS: &[&str] = &[
     "fn", "let", "mut", "if", "else", "while", "return", "match", "true", "false", "invariant",
     "cost", "spent", "decreases", "requires", "ensures", "assert", "forall", "exists", "in", "Some", "None", "Ok",

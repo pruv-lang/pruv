@@ -188,6 +188,12 @@ jobs:
           python tests/iod/check.py "$compiler"
           python tests/iod/host.py "$compiler"
 
+      - name: Multi-module Node-API addon
+        run: |
+          compiler=pruvc-rs/target/release/pruvc
+          if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
+          python tests/napi/multi/check.py "$compiler"
+
       - name: Node-API tasks, process handles and tree cleanup (Linux and Windows)
         if: runner.os != 'macOS'
         run: |

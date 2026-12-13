@@ -424,22 +424,22 @@ impl<'g> Loader<'g> {
     }
 
     fn visit(&mut self, mi: usize) -> Res<()> {
-        let mut seen: HashSet<String> = HashSet::new();
+        let mut seen = HashSet::new();
         let mods = self.modules[mi].mods.clone();
         for md in &mods {
-            if !seen.insert(md.name.clone()) {
+            let source = crate::lexer::source_ident(&md.name);
+            if !seen.insert(source) {
                 continue; // reported by resolve as type/duplicate_module; the file is loaded once
             }
             let mut cpath = self.modules[mi].path.clone();
             cpath.push(md.name.clone());
             let (base, prefix) = self.origin[mi].clone();
             let mut origin = (base.clone(), prefix.clone());
-            let mut rel = format!("{}{}.pruv", prefix, cpath.join("/"));
-            let mut fp = base;
-            for c in &cpath {
-                fp.push(c);
-            }
-            let mut fpath = PathBuf::from(format!("{}.pruv", fp.to_string_lossy()));
+            // Module identities use escaped identifiers. Files use the source spelling.
+            let file = format!("{}.pruv", cpath.iter().map(|c| crate::lexer::source_ident(c))
+                .collect::<Vec<_>>().join("/"));
+            let mut rel = format!("{prefix}{file}");
+            let mut fpath = base.join(&file);
             // G4b-1: in a package root `mod NAME;` may mount a dependency package (the program root is the root of the
             // program's own package)
             if let (Some(graph), true) = (self.graph, self.modules[mi].path.is_empty()) {
@@ -453,7 +453,7 @@ impl<'g> Loader<'g> {
                         ));
                     }
                 }
-                if let Some((_, ddir, _)) = graph.pkgs[pi].deps.iter().find(|d| d.0 == md.name) {
+                if let Some((_, ddir, _)) = graph.pkgs[pi].deps.iter().find(|d| d.0 == source) {
                     let di = graph.by_dir[ddir];
                     if std::fs::symlink_metadata(&fpath).is_ok() {
                         return Err(PruvError::new(
@@ -473,9 +473,9 @@ impl<'g> Loader<'g> {
                     found.push((fpath.clone(), rel.clone(), None));
                 }
                 for (k, d) in self.libs.iter().enumerate() {
-                    let p = d.join(format!("{}.pruv", md.name));
+                    let p = d.join(&file);
                     if std::fs::symlink_metadata(&p).is_ok() {
-                        found.push((p, format!("@lib/{}.pruv", md.name), Some(k)));
+                        found.push((p, format!("@lib/{file}"), Some(k)));
                     }
                 }
                 if found.len() > 1 {
@@ -543,11 +543,11 @@ impl<'g> Loader<'g> {
                                 rel
                             ),
                             if self.graph.is_some() && self.modules[mi].path.is_empty() {
-                                format!("create {} next to the root file, add {} to dependencies, or remove `mod {};`", rel, md.name, md.name)
+                                format!("create {} next to the root file, add {} to dependencies, or remove `mod {};`", rel, source, source)
                             } else if mi == 0 {
-                                format!("create {} next to the root file, pass --lib DIR, or remove `mod {};`", rel, md.name)
+                                format!("create {} next to the root file, pass --lib DIR, or remove `mod {};`", rel, source)
                             } else {
-                                format!("create {} next to the root file, or remove `mod {};`", rel, md.name)
+                                format!("create {} next to the root file, or remove `mod {};`", rel, source)
                             },
                         ));
                     }
@@ -595,7 +595,7 @@ impl<'g> Loader<'g> {
             // every dependency key must be mounted by a `mod` of the package root
             let pkg = &graph.pkgs[self.modules[mi].pkginfo.unwrap_or(0)];
             for (key, _, _) in &pkg.deps {
-                if !seen.contains(key) {
+                if !seen.contains(key.as_str()) {
                     return Err(self.pkg_err(
                         &pkg.display,
                         "unused_dependency",

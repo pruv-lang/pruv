@@ -183,7 +183,9 @@ impl<'a> Mono<'a> {
                         comps.extend(g.modules[m.module].path.iter().cloned());
                         comps.push(m.src_name.clone());
                         format!("pruv_p_f_{}", encode_name(&comps))
-                    } else if m.host_entry || standalone && f.borrow_from.is_some() {
+                    } else if (m.host_entry && g.modules[m.module].path.is_empty())
+                        || (standalone && f.borrow_from.is_some())
+                    {
                         m.src_name.clone()
                     } else {
                         let mut comps = g.modules[m.module].path.clone();

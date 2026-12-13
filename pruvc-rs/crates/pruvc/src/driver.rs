@@ -351,6 +351,10 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
     })?;
     let mut prog = loaded.prog;
     let mut g4 = loaded.g4;
+    if !a.napi_entry.is_empty() {
+        pruv_core::napi::select_entries(&mut prog, g4.as_mut(), &a.napi_entry)
+            .map_err(|e| Fail::Lang(vec![e]))?;
+    }
     let checked = match g4.as_mut() {
         Some(g) => pruv_core::check::check_explicit_target(&mut prog, g, &a.rust_extern, a.kind == Kind::Napi),
         None => pruv_core::check::check_with_externs(&mut prog, &a.rust_extern),
