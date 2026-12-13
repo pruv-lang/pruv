@@ -404,7 +404,7 @@ fn uses_utf8(f: &ast::Function, funcs: &HashMap<String, &ast::Function>) -> bool
 
     let predicate = |c: &ast::Call| matches!(c.name.as_str(), "utf8_valid" | "utf8_valid_span");
     let uses = |e: &Expr| contains(e, &|c| {
-        predicate(c) || c.name == "str_from_utf8"
+        predicate(c) || matches!(c.name.as_str(), "str_from_utf8" | "str_from_utf8_view")
             || (c.name == "subview" && c.ty.as_deref() == Some("str")
                 && match c.args.first() {
                     Some(Expr::Var(v)) => v.ty.as_deref() == Some("array_u8"),
@@ -5432,6 +5432,14 @@ impl<'a> FnVerifier<'a> {
                 let valid = self.model.utf8_window(Some(lo), hi, |t| b.a.select(t));
                 return Ok(Val::Bool(self.z.and(&[lo.ge_i(0), lo.le(hi), hi.le(&b.n), valid])));
             }
+            "str_from_utf8_view" => {
+                let b = arg(0)?.try_arr()?;
+                let valid = self.model.utf8_valid(&b.n, &b.a);
+                let ty = self.t(x.ty.as_deref()).ok_or("missing UTF-8 view type")?;
+                let payload = self.field_put(&payload_ty(Some(&ty), false), arg(0)?, &mut st.pc)?;
+                let opt = self.model.opt(Some(&ty))?;
+                return Ok(Val::Dt(self.z.ite(&valid, &opt.some.apply1(&payload), &opt.none), ty));
+            }
             "str_from_utf8" => {
                 let b = arg(0)?.try_arr()?;
                 let ob = self.model.utf8_valid(&b.n, &b.a);
@@ -7479,7 +7487,7 @@ impl<'a> FnVerifier<'a> {
                 let c3 = z.forall(std::slice::from_ref(&j), &body, &[]);
                 Ok(Val::Bool(z.and(&[c1, c2, c3])))
             }
-            "string_lowercase" => {
+            "string_lowercase" | "string_from_utf8_lossy" => {
                 let text = argv(0)?.try_arr()?;
                 let result = self.try_fresh(n, &Ty::User("string".into()))?;
                 let bytes = result.try_arr()?;

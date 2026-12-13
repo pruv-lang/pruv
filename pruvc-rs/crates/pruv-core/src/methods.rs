@@ -313,7 +313,8 @@ impl Resolver<'_> {
             Expr::Call(c) if matches!(c.name.as_str(), "pruv_unicode_len_utf8" | "pruv_unicode_len_utf16") => Some("usize".into()),
             Expr::StrLit(l) if !l.empty => Some("str".into()),
             Expr::Call(c) if matches!(c.name.as_str(), "string_trim_char" | "string_trim") => Some("str".into()),
-            Expr::Call(c) if matches!(c.name.as_str(), "string_replace" | "string_lowercase") => Some("string".into()),
+            Expr::Call(c) if c.name == "str_from_utf8_view" => Some("option<@ref<str>>".into()),
+            Expr::Call(c) if matches!(c.name.as_str(), "string_replace" | "string_lowercase" | "string_from_utf8_lossy") => Some("string".into()),
             Expr::FieldAccess(fa) => {
                 let base = GType::from_key(&self.value_type(&fa.base, scopes)?);
                 let f = self.fields.get(&base.name).and_then(|fs| fs.get(&fa.field))?;

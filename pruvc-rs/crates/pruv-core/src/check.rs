@@ -1864,7 +1864,7 @@ impl Checker {
                 return Err(terr(f.line, f.col, "dup_fn", format!("function {} defined twice", name), ""));
             }
             let written = src_names.get(fi).map_or(name.as_str(), String::as_str);
-            if matches!(name.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "sha256" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "floor_char_boundary" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_truncate" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes" | "div_euclid" | "rem_euclid" | "trailing_zeros")
+            if matches!(name.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "sha256" | "str_from_utf8_view" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "floor_char_boundary" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_truncate" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes" | "div_euclid" | "rem_euclid" | "trailing_zeros")
                 || intwidth::of(written).is_some()
                 || is_bit_builtin(&name)
                 || is_word_builtin(&name)
@@ -6794,7 +6794,7 @@ impl Checker {
                     format!("{} returns {}: a par branch must return ()", n, tn(&f.ret)),
                     "call a unit Pruv helper and pass results back through whole inout arrays"));
             }
-        } else if ["len", "alloc", "copy", "print", "is_char_boundary", "substr", "utf8_valid", "utf8_valid_span", "sha256", "str_from_utf8", "truncate", "eq_range", "find_byte", "floor_char_boundary", "resize", "copy_range", "copy_within", "arr_reserve", "arr_push", "arr_append", "arr_truncate", "arr_sort", "arr_binary_search", "subview", "str_into_bytes", "str_bytes", "div_euclid", "rem_euclid", "trailing_zeros"].contains(&n.as_str())
+        } else if ["len", "alloc", "copy", "print", "is_char_boundary", "substr", "utf8_valid", "utf8_valid_span", "sha256", "str_from_utf8_view", "str_from_utf8", "truncate", "eq_range", "find_byte", "floor_char_boundary", "resize", "copy_range", "copy_within", "arr_reserve", "arr_push", "arr_append", "arr_truncate", "arr_sort", "arr_binary_search", "subview", "str_into_bytes", "str_bytes", "div_euclid", "rem_euclid", "trailing_zeros"].contains(&n.as_str())
             || is_bit_builtin(n)
             || is_word_builtin(n)
             || crate::intwidth::of(n).is_some()
@@ -8991,7 +8991,7 @@ impl Checker {
     }
 
     fn builtin_len(&self, e: &Expr) -> bool {
-        matches!(e, Expr::Call(call) if call.name == "len" && !self.funcs.contains_key("len"))
+        matches!(e, Expr::Call(call) if matches!(call.name.as_str(), "len" | "pruv_chars_count") && !self.funcs.contains_key(&call.name))
     }
 
     fn scalar_left(&mut self, x: &mut Binary, scope: &Scope, c: bool) -> Res<(GType, Option<GType>)> {
@@ -12070,7 +12070,7 @@ impl Checker {
                     if n == "copy" && alen == 1 && !c && !self.in_view && !self.funcs.contains_key(&n) {
                         continue;
                     }
-                    if n == "str_bytes" && alen == 1 {
+                    if matches!(n.as_str(), "str_bytes" | "str_from_utf8_view") && alen == 1 {
                         continue; // The str source is checked in a view position.
                     }
                     // LB7 (R-6g6-3): string_push_str(move s, subview(t, lo, hi)), string_from(subview(t, lo, hi))
@@ -12085,7 +12085,7 @@ impl Checker {
                 }
             }
         }
-        let is_builtin = matches!(n.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "sha256" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "floor_char_boundary" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_truncate" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes" | "div_euclid" | "rem_euclid" | "trailing_zeros")
+        let is_builtin = matches!(n.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "sha256" | "str_from_utf8_view" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "floor_char_boundary" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_truncate" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes" | "div_euclid" | "rem_euclid" | "trailing_zeros")
             || is_bit_builtin(&n)
             || is_word_builtin(&n);
         // Diagnose old(v) on a read vector even in a program without inout. An ordinary
@@ -12498,6 +12498,14 @@ impl Checker {
                 self.expect(&mut e.args[0], &GType::array_u8(), scope, false, None)?;
                 self.used_effects.insert("alloc".to_string());
                 return Ok(GType::array_u8());
+            }
+            "str_from_utf8_view" => {
+                arity(1)?;
+                if c {
+                    return Err(terr(line, col, "contract_call", "str_from_utf8_view is a code expression", "use utf8_valid in contracts"));
+                }
+                self.view_value(&mut e.args[0], &GType::array_u8(), scope, false)?;
+                return Ok(GType::from_key("option<@ref<str>>"));
             }
             "utf8_valid" | "str_from_utf8" => {
                 if c && n == "str_from_utf8" {
