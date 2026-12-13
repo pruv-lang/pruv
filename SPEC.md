@@ -8074,7 +8074,8 @@ and R-6z1-7.
 - R-6z1-9 **Range facts (P18b).** Each `+ - * /` of two non-constant `f64` operands, each midpoint
   `(a + b) / 2.0` or `0.5 * (a + b)` (either side) of such a sum, and each `f64(i)` whose `i` is not a known constant adds facts that
   hold for every IEEE input (NaN, both infinities, both zeros, subnormals, ties to even): NaN propagates; finite
-  operands (and a divisor that is not a zero) give no NaN; finite operands of magnitude at most 2^1022 (`+ -`) or
+  operands (and a divisor that is not a zero) give no NaN. Addition and subtraction also give no NaN
+  when one operand is finite and the other is not NaN. Finite operands of magnitude at most 2^1022 (`+ -`) or
   2^511 (`*`) give a finite result; a non-NaN `a + b` is on the side of `a` given by the sign of `b`, likewise
   `a - b`, and `a >= b` gives `a - b >= 0.0`; non-NaN products of non-negative operands and quotients of a
   non-negative by a positive operand are non-negative; `0.0 <= x <= 1.0` and `y >= 0.0` give `x * y <= y` for a non-NaN product; two non-NaN terms of

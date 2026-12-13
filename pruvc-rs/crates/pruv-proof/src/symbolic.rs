@@ -3408,6 +3408,12 @@ impl<'a> FnVerifier<'a> {
             pre.push(r.fp_is_zero().not());
         }
         f.push(z.and(&pre).implies(&nn(t)));
+        if matches!(op, "+" | "-") {
+            // Adding or subtracting a finite value cannot make an infinity NaN.
+            for (x, y) in [(l, r), (r, l)] {
+                f.push(z.and(&[fin(x), nn(y)]).implies(&nn(t)));
+            }
+        }
         // range: bounded finite operands give a finite result
         if op != "/" {
             let k = z.fp_val(if op == "*" { 2f64.powi(511) } else { 2f64.powi(1022) });
@@ -4217,7 +4223,14 @@ impl<'a> FnVerifier<'a> {
         let rne = z.fp_rne();
         let pick = |a: &Ast, b: &Ast, a_wins: Ast, b_wins: Ast| -> Ast {
             let tie = tie.clone().unwrap_or_else(|| z.bool_val(true));
-            let order = z.ite(&a_wins, a, &z.ite(&b_wins, b, &z.ite(&tie, a, b)));
+            // A tie can affect the bits only at opposite signed zeros. With a
+            // nonzero literal the choice disappears even before abstraction.
+            let tied = if a.fp_is_zero().simplify().is_false() || b.fp_is_zero().simplify().is_false() {
+                a.clone()
+            } else {
+                z.ite(&tie, a, b)
+            };
+            let order = z.ite(&a_wins, a, &z.ite(&b_wins, b, &tied));
             z.ite(&a.fp_is_nan(), b, &z.ite(&b.fp_is_nan(), a, &order))
         };
         let v = match n {
