@@ -225,3 +225,15 @@ pub fn start_marker(pid: i64) -> Option<String> ! proc, alloc {
 pub fn raw_signal(pid: i64, group: bool, sig: i64) -> i64 ! proc {
   return proc_signal_raw(pid, group, sig);
 }
+
+pub fn write_bytes(path: str, data: [u8]) -> Result<i64, i64> ! fs {
+  let f: File = file_create(path);
+  if !file_writable(f) { return Err(1); }
+  let g: File = file_write_bytes(move f, data);
+  if !file_close(move g) { return Err(2); }
+  return Ok(len(data));
+}
+
+pub fn write_now(path: str, data: [u8]) -> Result<i64, i64> ! fs {
+  return write_bytes(path, data);
+}
