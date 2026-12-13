@@ -81,6 +81,12 @@ fn main() {
     assert_eq!(run("late", "err", "", 3000, 1), 8);
     assert_eq!(run("echo", "", "", 3000, 0), 0);
     assert_eq!(sol::open_input(&file), 7);
+    // A descendant that inherited stdin writes B only after stdin EOF. The
+    // parent closes its write end once the direct child has exited.
+    let started = std::time::Instant::now();
+    assert_eq!(sol::late_input(&file), 12);
+    let elapsed = started.elapsed().as_millis();
+    assert!(elapsed < 2500, "stdin EOF waited for the deadline: {elapsed} ms");
     for (n, mode, ms, cap, expected) in [
         ("200", "normal", 3000, 512, 11),
         // The leader writes "ok" and exits. On timeout or overflow the

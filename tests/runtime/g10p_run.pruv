@@ -43,3 +43,15 @@ pub fn open_input(file: str) -> i64 ! proc, alloc {
     Err(code) => { return code; }
   }
 }
+
+pub fn late_input(file: str) -> i64 ! proc, alloc {
+  let args: Vec<String> = vec_push::<String>(vec_new::<String>(), string_from("stdin_late"));
+  let r: Result<String, i64> = proc_run(file, args, "", proc_args_new(), proc_args_new(), 3000, 4096, true);
+  match r {
+    Ok(text) => {
+      if string_eq(text, "AB") { return 12; }
+      return 0;
+    }
+    Err(code) => { return code; }
+  }
+}
