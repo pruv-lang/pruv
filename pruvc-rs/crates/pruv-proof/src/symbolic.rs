@@ -9572,6 +9572,20 @@ impl<'a> FnVerifier<'a> {
                         pc.push(self.narrow_elem_domain(&a.a, &a.n, width));
                         shape.push(pc[pc.len() - 1].clone());
                     }
+                    // LANG-49: every initialized record in a borrowed slice
+                    // has the same field domains as a record argument.
+                    if p.nominal_slice {
+                        // The checker normalizes [Record] to a read Vec<Record>.
+                        let ty = a.elem_ty();
+                        if matches!(self.model.nominal_kind(&ty), Some(NomKind::Struct)) {
+                            let k = self.z.fresh_int_const("record_index");
+                            if let Some(wf) = self.try_wf(&ty, &a.a.select(&k))? {
+                                let domain = self.forall_q(&k, &self.z.int(0), &a.n, &wf);
+                                shape.push(domain.clone());
+                                pc.push(domain);
+                            }
+                        }
+                    }
                     // P7-1 B: a fixed-array parameter holds values of its element type
                     if let Some(domain) = self.fixed_array_domain(a)? {
                         pc.push(domain);

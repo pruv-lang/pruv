@@ -1,7 +1,13 @@
 use std::io::{self, BufRead};
 
-mod hand {
+#[cfg(not(generated))]
+mod implementation {
     include!("hand/tablecolumncount.rs");
+}
+
+#[cfg(generated)]
+mod implementation {
+    include!(env!("PIECE_BINDINGS"));
 }
 
 fn main() {
@@ -12,12 +18,12 @@ fn main() {
         let client_width: i64 = fields.next().unwrap().parse().unwrap();
         let length: usize = fields.next().unwrap().parse().unwrap();
         let columns: Vec<_> = (0..length)
-            .map(|_| hand::Column {
+            .map(|_| implementation::Column {
                 left: fields.next().unwrap().parse().unwrap(),
                 right: fields.next().unwrap().parse().unwrap(),
             })
             .collect();
         assert!(fields.next().is_none());
-        println!("{}", hand::visible_columns(&columns, scroll_left, client_width));
+        println!("{}", implementation::visible_columns(&columns, scroll_left, client_width));
     }
 }

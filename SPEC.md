@@ -6373,6 +6373,8 @@ read by the checker, the verifier and both backends.
   Both Rust interfaces take `&[T]`. The raw LLVM entry uses the same borrowed descriptor and initialized
   element checks as a read `Vec<T>`. R is a nonempty, non-generic, unsealed record without an invariant or
   borrowed fields, with i64, bool, String or fieldless enum fields. An empty record slice has length zero.
+  At each valid index of a record slice parameter the verifier uses the field domains of the record type,
+  including the full signed range of each i64 field.
   E is a non-generic fieldless enum. Its slice has the implicit precondition `len(xs) > 0` at calls and
   checked entries. The raw entry rejects every tag outside `0..variant_count`, even in an unread element.
   A standalone `Vec<E>` has no such nonempty precondition. Indexing a slice parameter uses the same proof
