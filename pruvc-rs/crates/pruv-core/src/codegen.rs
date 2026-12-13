@@ -6769,10 +6769,20 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     if let Some(binder) = view_binder {
                         self.refs.insert(binder.clone());
                     }
-                    match form {
-                        MatchForm::Match => self.block(body, ind + 2)?,
-                        MatchForm::IfLet | MatchForm::WhileLet => self.block(body, ind + 1)?,
-                        MatchForm::LetElse => self.block(body, ind)?,
+                    // An owned Some([u8]) introduces a fresh Vec in this arm. Track its
+                    // lifetime like a local so last_copy can hand it to str_from_utf8.
+                    let depth = match form {
+                        MatchForm::Match => ind + 2,
+                        MatchForm::IfLet | MatchForm::WhileLet => ind + 1,
+                        MatchForm::LetElse => ind,
+                    };
+                    if let Some(b) = a.binders.first().filter(|_| !x.borrow && a.ctor == "Some"
+                        && expr_ty(&x.scrutinee).as_deref() == Some("option<array_u8>")) {
+                        let old = self.vars.insert(b.clone(), "array_u8".into());
+                        self.block_in(body, depth, &a.binders, false)?;
+                        if let Some(ty) = old { self.vars.insert(b.clone(), ty); } else { self.vars.remove(b); }
+                    } else {
+                        self.block(body, depth)?;
                     }
                     if let Some(v) = saved_vars {
                         self.vars = v;
@@ -10767,6 +10777,43 @@ pub(crate) fn rust_char_lit(value: &str, byte: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn owned_byte_payload_last_use() {
+        let mut p = crate::parse(r#"
+            fn load(b: [u8]) -> Option<[u8]> ! alloc { return Some(copy(b)); }
+            fn decode(b: [u8]) -> str ! alloc {
+                let Some(bytes) = load(b) else { return ""; };
+                if !utf8_valid(bytes) { return ""; }
+                let text: str = str_from_utf8(bytes);
+                return text;
+            }
+            fn read(o: Option<[u8]>) -> str ! alloc {
+                match o {
+                    Some(view) => {
+                        if !utf8_valid(view) { return ""; }
+                        let text: str = str_from_utf8(view);
+                        return text;
+                    }
+                    None => { return ""; }
+                }
+            }
+            fn keep(b: [u8]) -> i64 ! alloc {
+                let Some(live) = load(b) else { return 0; };
+                if !utf8_valid(live) { return 0; }
+                let text: str = str_from_utf8(live);
+                return len(live) - len(text);
+            }
+        "#).unwrap();
+        crate::check::check(&mut p).unwrap();
+        for verified in [true, false] {
+            let rust = gen_rust(&p, verified, false, 1 << 30).unwrap();
+            assert!(rust.contains("let pruv_v: ::std::vec::Vec<u8> = bytes;"));
+            assert!(rust.contains("let pruv_b: &[u8] = &live;"));
+            assert!(rust.contains("let pruv_b: &[u8] = view;"));
+            assert_eq!(rust.contains("String::from_utf8_unchecked(pruv_v)"), verified);
+        }
+    }
 
     #[test]
     fn local_digest_storage_respects_ownership() {
