@@ -1,6 +1,34 @@
 const assert = require('node:assert/strict');
 const m = require(process.argv[2]);
 const invalid = { code: 'InvalidArg' };
+if (process.argv[3] === 'compact') {
+  const watchdog = setTimeout(() => { throw Error('direct wait stalled'); }, 10000);
+  directLaunch().catch(e => { console.error(e); process.exitCode = 1; }).finally(() => clearTimeout(watchdog));
+  return;
+}
+
+async function directLaunch() {
+  assert.throws(() => m.launch('', ''), /Process spawn error/);
+  const child = m.launch(process.execPath, 'process.exit(23)');
+  assert(child.pid() > 1);
+  await eventually(() => child.poll(), 'direct child did not exit');
+  const wait = child.wait();
+  assert(wait instanceof Promise);
+  assert.throws(() => child.close(), invalid);
+  assert.equal(await wait, 23);
+  const running = m.launch(process.execPath, 'setTimeout(() => {}, 15000)');
+  const pid = running.pid();
+  const close = running.close();
+  assert.throws(() => running.wait(), invalid);
+  assert.equal(await close, undefined);
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  const lost = m.launch(process.execPath, 'setTimeout(() => {}, 15000)').pid();
+  await eventually(() => {
+    global.gc();
+    try { process.kill(lost, 0); return false; } catch (e) { return e.code === 'ESRCH'; }
+  }, 'unclosed direct child survived finalization');
+}
+
 assert.equal(m.run(3), 12);
 assert.equal(m.read({ n: 42 }), 42);
 const point = { leftX: -2147483648, right: 4294967295, scale: 0.75, active: true };

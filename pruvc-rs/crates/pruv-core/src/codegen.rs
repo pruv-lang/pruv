@@ -9812,9 +9812,6 @@ fn gen_rust_concrete_core(
     let mut mark = 0usize;
     let res: R<()> = (|| {
         g.prelude()?;
-        if napi && prog.functions.iter().any(|f| f.ret == "process") {
-            g.out.push(crate::napi::process_access(g.ev));
-        }
         mark = g.out.len();
         // P7: module constants, by their evaluated value, in declaration order
         if !prog.consts.is_empty() {
@@ -9858,6 +9855,20 @@ fn gen_rust_concrete_core(
             Some(p) => GenError::Diag(p),
             None => GenError::Msg(msg),
         });
+    }
+    if napi && prog.functions.iter().any(|f| f.ret == "process") {
+        // Decide after emitting every body, including helpers in other packages.
+        // Only pure direct launches can transfer just the child to the host.
+        let direct = !g.ev && g.proc_hook.is_empty() && g.fg.as_ref().is_some_and(|fg| {
+            let mut ops = fg.pkg_catalog().values().flatten().map(|(op, _)| op.as_str());
+            fg.called.is_empty() && ops.clone().any(|op| op == "proc_spawn_direct")
+                && ops.all(|op| !op.starts_with("proc_") || matches!(op,
+                    "proc_spawn_direct" | "proc_args_new" | "proc_args_push" | "proc_args_len"
+                    | "proc_start_marker" | "proc_start_id" | "proc_signal_raw" | "proc_signal"
+                    | "proc_alive" | "proc_group_gone" | "proc_pause" | "proc_pid"))
+        });
+        g.out.insert(mark, crate::napi::process_access(g.ev, direct));
+        mark += 1;
     }
     // G9: size / equality helpers discovered while the requires checks were generated go in front of the functions
     // (declaration order); nothing at all is added when no runtime requires needs them
