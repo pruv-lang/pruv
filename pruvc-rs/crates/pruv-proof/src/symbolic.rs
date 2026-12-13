@@ -7176,9 +7176,10 @@ impl<'a> FnVerifier<'a> {
             "map_get" | "map_lookup" => {
                 let m = argv(0)?.try_map()?.clone();
                 let k = self.map_key(&m.kty, argv(1)?)?;
-                if m.vty.name == "usize" {
+                if matches!(m.vty.name.as_str(), "usize" | "u32") {
                     // An absent key has no value. Preserve the path and any enclosing quantifiers.
-                    let range = in_int_range(&z, &m.a.select(&k), &intwidth::USIZE);
+                    let width = if m.vty.name == "u32" { &intwidth::U32 } else { &intwidth::USIZE };
+                    let range = in_int_range(&z, &m.a.select(&k), width);
                     let fact = m.d.select(&k).implies(&range);
                     if self.qstack.is_empty() {
                         self.assume(st, g, fact);

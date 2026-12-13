@@ -1315,7 +1315,7 @@ must_reject|tests/must_reject/lang50_mix.pruv	4 cases: error type/type_mismatch 
 must_reject|tests/must_reject/lang50_option.pruv	4 cases: ok 4	VT=cc137bc79c18	Vt=cc137bc79c18	vT=0fe429effc8b	vt=0fe429effc8b
 must_reject|tests/must_reject/lang51_borrow.pruv	4 cases: error type/foreign_move 4	VT=952cc2bea97f	Vt=952cc2bea97f	vT=952cc2bea97f	vt=952cc2bea97f
 must_reject|tests/must_reject/lang51_index.pruv	4 cases: error type/foreign_owned_type 4	VT=708e1cce6109	Vt=708e1cce6109	vT=708e1cce6109	vt=708e1cce6109
-must_reject|tests/must_reject/lang51_llvm.pruv	4 cases: ok 4	VT=a7cef9d1261a	Vt=a7cef9d1261a	vT=bc729aa9b324	vt=bc729aa9b324
+must_reject|tests/must_reject/lang51_llvm.pruv	4 cases: ok 4	VT=a7cef9d1261a	Vt=a7cef9d1261a	vT=616f63182852	vt=616f63182852
 must_reject|tests/must_reject/lang51_move.pruv	4 cases: error type/foreign_move 4	VT=021edae90416	Vt=021edae90416	vT=021edae90416	vt=021edae90416
 must_reject|tests/must_reject/lang51_take.pruv	4 cases: error type/foreign_owned_type 4	VT=cb604d279640	Vt=cb604d279640	vT=cb604d279640	vt=cb604d279640
 must_reject|tests/must_reject/lang51_wrong.pruv	4 cases: error type/type_mismatch 4	VT=784cf65777f6	Vt=784cf65777f6	vT=784cf65777f6	vt=784cf65777f6
@@ -3843,7 +3843,7 @@ mutate|tests/must_reject/lang50_mix.pruv	12 cases: error parse/reserved_name 4, 
 mutate|tests/must_reject/lang50_option.pruv	12 cases: error parse/syntax 12	0/VT=e35170712471	0/Vt=e35170712471	0/vT=e35170712471	0/vt=e35170712471	1/VT=faa200cc4c88	1/Vt=faa200cc4c88	1/vT=faa200cc4c88	1/vt=faa200cc4c88	2/VT=dd4fd2d16164	2/Vt=dd4fd2d16164	2/vT=dd4fd2d16164	2/vt=dd4fd2d16164
 mutate|tests/must_reject/lang51_borrow.pruv	12 cases: error parse/reserved_name 8, error parse/syntax 4	0/VT=41b892354508	0/Vt=41b892354508	0/vT=41b892354508	0/vt=41b892354508	1/VT=ad95bb10eb13	1/Vt=ad95bb10eb13	1/vT=ad95bb10eb13	1/vt=ad95bb10eb13	2/VT=9fc755198958	2/Vt=9fc755198958	2/vT=9fc755198958	2/vt=9fc755198958
 mutate|tests/must_reject/lang51_index.pruv	12 cases: error parse/syntax 12	0/VT=87566fefd4c7	0/Vt=87566fefd4c7	0/vT=87566fefd4c7	0/vt=87566fefd4c7	1/VT=e89ec268936e	1/Vt=e89ec268936e	1/vT=e89ec268936e	1/vt=e89ec268936e	2/VT=5ee887817977	2/Vt=5ee887817977	2/vT=5ee887817977	2/vt=5ee887817977
-mutate|tests/must_reject/lang51_llvm.pruv	12 cases: error parse/syntax 8, ok 4	0/VT=8b18f1ba47f2	0/Vt=8b18f1ba47f2	0/vT=8b18f1ba47f2	0/vt=8b18f1ba47f2	1/VT=a7cef9d1261a	1/Vt=a7cef9d1261a	1/vT=bc729aa9b324	1/vt=bc729aa9b324	2/VT=88ff1dd50fb1	2/Vt=88ff1dd50fb1	2/vT=88ff1dd50fb1	2/vt=88ff1dd50fb1
+mutate|tests/must_reject/lang51_llvm.pruv	12 cases: error parse/syntax 8, ok 4	0/VT=8b18f1ba47f2	0/Vt=8b18f1ba47f2	0/vT=8b18f1ba47f2	0/vt=8b18f1ba47f2	1/VT=a7cef9d1261a	1/Vt=a7cef9d1261a	1/vT=616f63182852	1/vt=616f63182852	2/VT=88ff1dd50fb1	2/Vt=88ff1dd50fb1	2/vT=88ff1dd50fb1	2/vt=88ff1dd50fb1
 mutate|tests/must_reject/lang51_move.pruv	12 cases: error parse/syntax 8, error parse/reserved_name 4	0/VT=b90ead7fd458	0/Vt=b90ead7fd458	0/vT=b90ead7fd458	0/vt=b90ead7fd458	1/VT=4e31766ee8b4	1/Vt=4e31766ee8b4	1/vT=4e31766ee8b4	1/vt=4e31766ee8b4	2/VT=6a86ca8bde40	2/Vt=6a86ca8bde40	2/vT=6a86ca8bde40	2/vt=6a86ca8bde40
 mutate|tests/must_reject/lang51_take.pruv	12 cases: error parse/syntax 12	0/VT=fc4dd3d19255	0/Vt=fc4dd3d19255	0/vT=fc4dd3d19255	0/vt=fc4dd3d19255	1/VT=4b2c061dcf8a	1/Vt=4b2c061dcf8a	1/vT=4b2c061dcf8a	1/vt=4b2c061dcf8a	2/VT=c5c731713d6a	2/Vt=c5c731713d6a	2/vT=c5c731713d6a	2/vt=c5c731713d6a
 mutate|tests/must_reject/lang51_wrong.pruv	12 cases: error parse/reserved_name 4, error parse/syntax 4, error type/unknown_	0/VT=a2e5e55777c3	0/Vt=a2e5e55777c3	0/vT=a2e5e55777c3	0/vt=a2e5e55777c3	1/VT=c25175e33bae	1/Vt=c25175e33bae	1/vT=c25175e33bae	1/vt=c25175e33bae	2/VT=d9c3ca77579f	2/Vt=d9c3ca77579f	2/vT=d9c3ca77579f	2/vt=d9c3ca77579f
@@ -6641,7 +6641,7 @@ runtime|tests/runtime/lang50_bound.pruv	4 cases: ok 4	VT=db8bde324634	Vt=9f8f458
 runtime|tests/runtime/lang50_byte.pruv	4 cases: ok 4	VT=6cae11d9d02a	Vt=a383c7c08474	vT=88cbd792b2bf	vt=732107e382ac
 runtime|tests/runtime/lang50_option.pruv	4 cases: ok 4	VT=d91665591cda	Vt=801abad93bea	vT=1926492407f0	vt=bbee96e377a6
 runtime|tests/runtime/lang51_enum.pruv	4 cases: ok 4	VT=4d7da5889508	Vt=b6f303ea6b1b	vT=568b9643b2dc	vt=568b9643b2dc
-runtime|tests/runtime/lang51_read.pruv	4 cases: ok 4	VT=a7cef9d1261a	Vt=a7cef9d1261a	vT=bc729aa9b324	vt=bc729aa9b324
+runtime|tests/runtime/lang51_read.pruv	4 cases: ok 4	VT=a7cef9d1261a	Vt=a7cef9d1261a	vT=616f63182852	vt=616f63182852
 runtime|tests/runtime/lang51_word.pruv	4 cases: ok 4	VT=75c4df696563	Vt=75c4df696563	vT=2bcd89843e65	vt=2bcd89843e65
 runtime|tests/runtime/lg10_e1_bool_err.pruv	4 cases: ok 4	VT=378e91361653	Vt=378e91361653	vT=e03fd3f868da	vt=e03fd3f868da
 runtime|tests/runtime/lg10_e1_enum_err.pruv	4 cases: ok 4	VT=845ee372d0c6	Vt=845ee372d0c6	vT=24e149a70012	vt=24e149a70012

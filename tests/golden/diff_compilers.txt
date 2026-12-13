@@ -3818,7 +3818,7 @@ runtime|runtime/lang50_option [--no-verify]	2 cases: exit 2	llvm=667f66f5613c	ru
 runtime|runtime/lang50_option [default]	2 cases: exit 2	llvm=667f66f5613c	rust=ea717dc33fe2
 runtime|runtime/lang51_enum [--no-verify]	2 cases: exit 2	llvm=1642bcc1cb2d	rust=d7b622556954
 runtime|runtime/lang51_enum [default]	2 cases: exit 2	llvm=1642bcc1cb2d	rust=d60f79d07f79
-runtime|runtime/lang51_read [--no-verify]	2 cases: exit 2	llvm=77f9d191f9e1	rust=7569646f483b
+runtime|runtime/lang51_read [--no-verify]	2 cases: exit 2	llvm=77f9d191f9e1	rust=0be0c91d3c04
 runtime|runtime/lang51_read [default]	2 cases: exit 2	llvm=77f9d191f9e1	rust=bae3862527f0
 runtime|runtime/lang51_word [--no-verify]	2 cases: exit 2	llvm=8d45d4f873a1	rust=fb628e0a9af2
 runtime|runtime/lang51_word [default]	2 cases: exit 2	llvm=0498445c2f71	rust=cf353d100a69

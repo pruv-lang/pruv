@@ -31,3 +31,9 @@ pub fn check() -> i64 ! alloc {
   let back: String = boxed_str_into_string(string_into_boxed_str(string_from("text")));
   return len(back);
 }
+
+fn lookup_range(m: HashMap<Box<str>, u32>, k: str) -> i64
+  ensures is_some(map_lookup::<Box<str>, u32>(m, k)) ==> 0 <= some_val(map_lookup::<Box<str>, u32>(m, k))
+{
+  return len(m);
+}

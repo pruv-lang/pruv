@@ -12791,6 +12791,12 @@ impl Checker {
                     return Err(terr(arg.line(), arg.col(), "foreign_move",
                         "a take Option<P> argument needs Some(..), None, a call result or move", ""));
                 }
+                if *take && self.owned_element_enum(&pt)
+                    && !matches!(arg, Expr::Move(_) | Expr::EnumCtor(_) | Expr::Call(_))
+                {
+                    return Err(terr(arg.line(), arg.col(), "foreign_move",
+                        "a take enum argument needs a constructor, call result or move", ""));
+                }
                 if !*take || !self.is_struct(&pt) {
                     continue;
                 }

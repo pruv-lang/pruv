@@ -2405,8 +2405,10 @@ impl<'a> Gen<'a> {
             eq_elems: HashSet::new(),
             body_named: HashSet::new(),
         };
+        if verified || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "vec<option<string>>")) {
+            (g.lazy_elems, g.eq_elems) = lazy_elem_params(prog, &g.entries, verified);
+        }
         if verified {
-            (g.lazy_elems, g.eq_elems) = lazy_elem_params(prog, &g.entries);
             // LG7-8 (R-6f-12b): a read `Vec<Vec<String>>` entry parameter whose cells are read only through row
             // locals: those reads check the 2^40 bound and the entry walks only the outer and row lengths
             for f in prog.functions.iter().filter(|f| g.entries.contains(&f.name)) {
@@ -3616,6 +3618,10 @@ impl<'a> Gen<'a> {
             Expr::Call(x) if matches!(x.name.as_str(), "some_val" | "ok_val")
                 && x.args.first().and_then(|arg| expr_ty(arg).as_deref())
                     .is_some_and(crate::borrowed::is_view_wrapper) => self.c(e),
+            Expr::Call(x) if x.name == "some_val" && x.ty.as_deref() == Some("boxed_str") => {
+                let o = self.c_borrowed(arg(&x.args, 0)?)?;
+                Ok(format!("({o}).as_deref().unwrap_or_else(|| pruv_ud(\"some_val of None\"))"))
+            }
             // SD-LANG-2 R-6e-29c: the String payload of an owned `Option<String>` / `Result<String, E>` is borrowed
             // (the contract must not move the parameter)
             Expr::Call(x) if matches!(x.name.as_str(), "some_val" | "ok_val") && x.ty.as_deref() == Some("string") => {
@@ -3648,7 +3654,7 @@ impl<'a> Gen<'a> {
             // P7-1 B: a fixed-array field of a contract mirror struct is already `[i128; N]`
             Expr::FieldAccess(x) if x.ty.as_deref().is_some_and(|t| fixed_key(t).is_some()) => self.c(e),
             Expr::VariantField(x) if x.ty.as_deref().is_some_and(|t| fixed_key(t).is_some()) => self.c(e),
-            Expr::Index(x) if x.ty.as_deref() == Some("str") => self.c(e),
+            Expr::Index(x) if matches!(x.ty.as_deref(), Some("str" | "boxed_str")) => self.c(e),
             // LG7-5 (R-6e-22b): a row of `Vec<Vec<T>>` in a contract is borrowed in place (`&rows[i]`)
             Expr::Index(x) if x.ty.as_deref().and_then(|t| GType::try_from_key(t).ok()).is_some_and(|t| crate::check::nested_row(&t))
                 && expr_ty(&x.array).as_deref().is_some_and(|t| key_name(t) == "vec") => {
@@ -3961,11 +3967,11 @@ impl<'a> Gen<'a> {
     /// GAPFIX-14b S7: an operand that is only borrowed (`is_some`, `is_ok`, the String payload of `some_val` /
     /// `ok_val`): a parameter whose contract value is a plain `.clone()` of it is read in place, no copy
     fn c_borrowed(&mut self, e: &Expr) -> R<String> {
-        // A real record's Option<String> has the same representation in contracts.
+        // An optional owned text field has the same representation in contracts.
         // Borrow only for tag and text reads. Keep mirrors and metered conversions
         // for other payloads, and evaluate non-parameter expressions as before.
         if let Expr::FieldAccess(x) = e {
-            if x.ty.as_deref() == Some("option<string>")
+            if matches!(x.ty.as_deref(), Some("option<string>" | "option<boxed_str>"))
                 && matches!(&*x.base, Expr::Var(v) if self.is_ext(v.ty.as_deref())
                     && self.params.contains(&v.name) && !self.bound.contains(&v.name))
             {
@@ -4165,7 +4171,12 @@ impl<'a> Gen<'a> {
                 if aty.map_or(false, |t| key_name(t) == "vec") {
                     // G6: checked read of a vector element
                     let et = x.ty.as_deref().ok_or_else(|| "codegen: vector index without a type".to_string())?;
-                    if matches!(et, "str" | "string" | "boxed_str") {
+                    if et == "boxed_str" {
+                        return Ok(format!(
+                            "({{ let pruv_i: i128 = {i}; if pruv_i >= 0 && pruv_i < ({a}.len() as i128) {{ &*({a})[pruv_i as usize] }} else {{ pruv_ud(\"vector index out of range\") }} }})"
+                        ));
+                    }
+                    if matches!(et, "str" | "string") {
                         // LMAPEI-C3 (R-6-6): a text element is read in place as a `&str` (no copy)
                         return Ok(format!(
                             "({{ let pruv_i: i128 = {}; if pruv_i >= 0 && pruv_i < ({}.len() as i128) {{ {}[pruv_i as usize].as_str() }} else {{ pruv_ud(\"vector index out of range\") }} }})",
@@ -10276,12 +10287,12 @@ pub(crate) fn eq_elem_reads(
 /// is enough to check each element where it is read. A parameter qualifies when every mention of it (requires, ensures,
 /// body) is `len(p)`, `vec_get(p, i)` (a str read), an equality index, or the whole `p` passed to a user function
 /// parameter that qualifies in turn. Every function in the closure checks its `vec_get` reads unless R-6f-9a applies.
-fn lazy_elem_params(prog: &Program, entries: &HashSet<String>) -> (HashSet<(String, String)>, HashSet<(String, String)>) {
+fn lazy_elem_params(prog: &Program, entries: &HashSet<String>, verified: bool) -> (HashSet<(String, String)>, HashSet<(String, String)>) {
     use crate::foreign_shim::{walk_expr, walk_stmts, Node};
     let fns: HashMap<&str, &Function> = prog.functions.iter().map(|f| (f.name.as_str(), f)).collect();
     let plain = |f: &Function, q: &str| -> bool {
         f.foreign.is_none() && !f.trusted()
-            && f.params.iter().any(|p| p.name == q && matches!(p.ty.as_str(), "vec<string>" | "vec<option<string>>") && !p.take && p.mode_pos.is_none() && !p.by_ref)
+            && f.params.iter().any(|p| p.name == q && (p.ty == "vec<option<string>>" || verified && p.ty == "vec<string>") && !p.take && p.mode_pos.is_none() && !p.by_ref)
     };
     // the callee parameters `q` is passed to whole, or None when some mention does not qualify
     let local = |f: &Function, q: &str| -> Option<(Vec<(String, String)>, bool)> {
