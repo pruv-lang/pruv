@@ -520,3 +520,629 @@ pub fn utf16_units(text: str) -> usize
 "#;
     check(src, None);
 }
+
+#[test]
+fn pending_low_uses_the_last_two_payload_bytes() {
+    let src = r#"
+pub fn last(text: str) -> u16
+    requires len(text) == 4 && text[0] == 240 && text[1] == 159 && text[2] == 152 && text[3] == 128
+    ensures result == 56832
+{
+    for unit in text.encode_utf16()
+        invariant index(unit) == 0 || (index(unit) == 4 && pending_low(unit) == 1)
+    {
+        if unit >= 56320 { return unit; }
+    }
+    return 0;
+}
+"#;
+    check(src, None);
+    check(&src.replace("56832", "56833"), Some("ensures"));
+    check(&src.replace("text[3] == 128", "text[3] == 129"), Some("ensures"));
+}
+
+#[test]
+fn literal_arithmetic_uses_the_expected_width() {
+    let src = r#"
+pub fn timeout() -> usize
+  ensures result == 65000
+{ return 60000 + 5000; }
+
+fn id(x: u8) -> u8 { return x; }
+fn half() -> u8 { return 6 / 2; }
+fn remainder() -> u8 { return 8 % 3; }
+fn signed() -> i8 { return (0 - 7) / 2; }
+fn checked() -> u8
+  ensures result == half() + remainder() && signed() == (0 - 3)
+{ return id(2 + 3); }
+
+fn narrow() -> u8
+  ensures result == 42
+{ return (6 * 8 - 6) / 1; }
+"#;
+    check(src, None);
+    check(&src.replace("6 * 8", "36 * 8"), Some("overflow"));
+    check(&src.replace("6 * 8", "256 * 8"), Some("int_range"));
+    check(&src.replace("6 * 8", "i64(6) * 8"), Some("type_mismatch"));
+    check(&src.replace("/ 1", "/ 0"), Some("div"));
+}
+
+#[test]
+fn equal_visible_keys_select_every_matching_row() {
+    let src = r#"
+pub enum Who { User, Agent }
+pub struct Visit { id: String, who: Who, at: i64 }
+pub fn remove_by_ids(rows: Vec<Visit>, wanted: Vec<String>) -> Vec<usize> ! alloc
+  requires len(wanted) < 1073741824 && len(rows) < 1099511627776
+  ensures len(result) <= len(rows)
+  ensures forall j in 0..len(result): result[j] < usize(len(rows))
+  ensures forall r in 0..len(rows): (exists w in 0..len(wanted): string_eq(rows[r].id, wanted[w])) ==> (exists q in 0..len(result): result[q] == usize(r))
+{
+    let mut set: HashSet<ref str> = set_new::<ref str>();
+    let mut i: usize = 0;
+    while i < usize(len(wanted))
+      invariant i <= usize(len(wanted)) && usize(len(set)) <= i
+      invariant forall w in 0..i64(i): set_contains::<ref str>(set, wanted[w])
+      decreases usize(len(wanted)) - i
+    {
+        let _fresh: bool = set_insert::<ref str>(inout set, vec_get::<String>(wanted, i64(i)));
+        i = i + 1;
+    }
+    let mut out: Vec<usize> = vec_new::<usize>();
+    i = 0;
+    while i < usize(len(rows))
+      invariant i <= usize(len(rows)) && usize(len(out)) <= i
+      invariant forall j in 0..len(out): out[j] < i
+      invariant forall r in 0..i64(i): (exists w in 0..len(wanted): string_eq(rows[r].id, wanted[w])) ==> (exists q in 0..len(out): out[q] == usize(r))
+      decreases usize(len(rows)) - i
+    {
+        let row: ref Visit = vec_get::<Visit>(rows, i64(i));
+        if set_contains::<ref str>(set, row.id) {
+            out = vec_push::<usize>(move out, i);
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+fn lookup(a: str, b: str) -> bool ! alloc
+  requires string_eq(a, b)
+  ensures result
+{
+  let mut ids: HashSet<ref str> = set_new::<ref str>();
+  let fresh: bool = set_insert::<ref str>(inout ids, a);
+  return set_contains::<ref str>(ids, b);
+}
+"#;
+    check(src, None);
+    check(&src.replace("requires string_eq(a, b)", "requires len(a) == len(b)"), Some("ensures"));
+}
+
+#[test]
+fn filtered_items_keep_their_rank_including_duplicates() {
+    let src = r#"
+pub fn want_children(children: [i64], overlay_free: [bool], top: i64) -> Vec<i64> ! alloc
+    requires len(children) == len(overlay_free)
+    ensures forall q in 0..len(result): (exists k in 0..len(children): result[q] == children[k] && children[k] != top && !overlay_free[k])
+    ensures forall k in 0..len(children): children[k] != top && !overlay_free[k] ==> (exists q in 0..len(result): result[q] == children[k])
+    ensures len(result) == count(t in 0..len(children): children[t] != top && !overlay_free[t])
+    ensures forall k in 0..len(children): children[k] != top && !overlay_free[k] ==> (exists q in 0..len(result): q == count(t in 0..k: children[t] != top && !overlay_free[t]) && result[q] == children[k])
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut i: i64 = 0;
+    while i < len(children)
+        invariant 0 <= i && i <= len(children) && len(out) <= i
+        invariant forall q in 0..len(out): (exists k in 0..i: out[q] == children[k] && children[k] != top && !overlay_free[k])
+        invariant forall k in 0..i: children[k] != top && !overlay_free[k] ==> (exists q in 0..len(out): out[q] == children[k])
+    invariant len(out) == count(t in 0..i: children[t] != top && !overlay_free[t])
+    invariant forall k in 0..i: children[k] != top && !overlay_free[k] ==> (exists q in 0..len(out): q == count(t in 0..k: children[t] != top && !overlay_free[t]) && out[q] == children[k])
+        decreases len(children) - i
+    {
+        let id: i64 = children[i];
+        if id != top && !overlay_free[i] {
+            out = vec_push::<i64>(move out, id);
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+"#;
+    check(src, None);
+    check(&src.replace("if id != top && !overlay_free[i]", "if i > 0 && id != top && !overlay_free[i]"), Some("invariant_preserved"));
+}
+
+#[test]
+fn engine_mask_tracks_every_bit() {
+    let src = r#"
+fn contains(engines: [i64], engine: i64) -> bool
+    ensures result == !(forall k in 0..len(engines): engines[k] != engine)
+{
+    let mut i: usize = 0;
+    while i < usize(len(engines))
+        invariant i <= len(engines)
+        invariant forall k in 0..i64(i): engines[k] != engine
+        decreases len(engines) - i64(i)
+    {
+        if engines[i] == engine { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+pub fn engine_mask(engines: [i64]) -> i64
+    ensures ((result / 1) % 2 == 1) == (exists k in 0..len(engines): engines[k] == 0)
+    ensures ((result / 2) % 2 == 1) == (exists k in 0..len(engines): engines[k] == 1)
+    ensures ((result / 4) % 2 == 1) == (exists k in 0..len(engines): engines[k] == 2)
+    ensures ((result / 8) % 2 == 1) == (exists k in 0..len(engines): engines[k] == 3)
+    ensures ((result / 16) % 2 == 1) == (exists k in 0..len(engines): engines[k] == 4)
+    ensures ((result / 32) % 2 == 1) == (exists k in 0..len(engines): engines[k] == 5)
+    ensures ((result / 64) % 2 == 1) == (exists k in 0..len(engines): engines[k] == 6)
+    ensures ((result / 128) % 2 == 1) == (exists k in 0..len(engines): engines[k] == 7)
+    ensures ((result / 256) % 2 == 1) == (exists k in 0..len(engines): engines[k] == 8)
+    ensures ((result / 512) % 2 == 1) == (exists k in 0..len(engines): engines[k] == 9)
+    ensures 0 <= result && result < 1024
+    ensures len(engines) == 0 ==> result == 0
+    ensures len(engines) == 1 && engines[0] == 0 ==> result == 1
+    ensures len(engines) == 1 && engines[0] == 9 ==> result == 512
+{
+    let mut engine: i64 = 0;
+    let mut bit: i64 = 1;
+    let mut mask: i64 = 0;
+    while engine < 10
+        invariant 0 <= engine && engine <= 10 && 0 <= mask && mask < bit
+        invariant (engine == 0 && bit == 1) ||
+                  (engine == 1 && bit == 2) ||
+                  (engine == 2 && bit == 4) ||
+                  (engine == 3 && bit == 8) ||
+                  (engine == 4 && bit == 16) ||
+                  (engine == 5 && bit == 32) ||
+                  (engine == 6 && bit == 64) ||
+                  (engine == 7 && bit == 128) ||
+                  (engine == 8 && bit == 256) ||
+                  (engine == 9 && bit == 512) ||
+                  (engine == 10 && bit == 1024)
+        invariant len(engines) == 0 ==> mask == 0
+        invariant len(engines) == 1 && engines[0] == 0 ==> (engine == 0 ==> mask == 0) && (engine > 0 ==> mask == 1)
+        invariant len(engines) == 1 && engines[0] == 9 ==> (engine < 10 ==> mask == 0) && (engine == 10 ==> mask == 512)
+        invariant engine > 0 ==> ((mask / 1) % 2 == 1) == (exists k in 0..len(engines): engines[k] == 0)
+        invariant engine > 1 ==> ((mask / 2) % 2 == 1) == (exists k in 0..len(engines): engines[k] == 1)
+        invariant engine > 2 ==> ((mask / 4) % 2 == 1) == (exists k in 0..len(engines): engines[k] == 2)
+        invariant engine > 3 ==> ((mask / 8) % 2 == 1) == (exists k in 0..len(engines): engines[k] == 3)
+        invariant engine > 4 ==> ((mask / 16) % 2 == 1) == (exists k in 0..len(engines): engines[k] == 4)
+        invariant engine > 5 ==> ((mask / 32) % 2 == 1) == (exists k in 0..len(engines): engines[k] == 5)
+        invariant engine > 6 ==> ((mask / 64) % 2 == 1) == (exists k in 0..len(engines): engines[k] == 6)
+        invariant engine > 7 ==> ((mask / 128) % 2 == 1) == (exists k in 0..len(engines): engines[k] == 7)
+        invariant engine > 8 ==> ((mask / 256) % 2 == 1) == (exists k in 0..len(engines): engines[k] == 8)
+        invariant engine > 9 ==> ((mask / 512) % 2 == 1) == (exists k in 0..len(engines): engines[k] == 9)
+        decreases 10 - engine
+    {
+        if contains(engines, engine) { mask = mask + bit; }
+        bit = bit * 2;
+        engine = engine + 1;
+    }
+    return mask;
+}
+"#;
+    check(src, None);
+    check(&src.replace("mask = mask + bit", "mask = mask + 0"), Some("invariant_preserved"));
+}
+
+#[test]
+fn first_eligible_desktop_command_populates_a_table() {
+    let src = r#"
+pub struct Tables { found: Vec<i64>, menu: Vec<i64> }
+
+fn valid_offsets(offs: [i64], size: i64) -> bool
+    ensures (forall k in 0..len(offs): 0 <= offs[k] && offs[k] <= size && (k == 0 || offs[k - 1] <= offs[k])) ==> result
+    ensures result ==> forall k in 0..len(offs): 0 <= offs[k] && offs[k] <= size && (k == 0 || offs[k - 1] <= offs[k])
+{
+    let mut previous: i64 = 0;
+    let mut offset: usize = 0;
+    while offset < usize(len(offs))
+        invariant offset <= usize(len(offs))
+        invariant offset == 0 ==> previous == 0
+        invariant 0 <= previous && (offset == 0 || previous == offs[offset - 1])
+        invariant forall k in 0..i64(offset): 0 <= offs[k] && offs[k] <= size && (k == 0 || offs[k - 1] <= offs[k])
+        decreases usize(len(offs)) - offset
+    {
+        let current: i64 = offs[offset];
+        if current < previous || current > size { return false; }
+        previous = current;
+        offset = offset + 1;
+    }
+    return true;
+}
+
+fn concrete_key(text: str, mac: bool) -> String ! alloc { return string_from(text); }
+fn menu_takes_key(text: str) -> bool { return len(text) > 0; }
+fn web_key_class(text: str, mac: bool) -> i64 { return 1; }
+
+pub fn build_table(flags: [i64], offs: [i64], keys: Vec<String>, web: bool, mac: bool) -> Tables ! alloc
+    requires len(flags) <= 4096 && len(offs) <= 4097 && len(keys) <= 16384
+    ensures len(offs) != len(flags) + 1 ==> len(result.found) == 0 && len(result.menu) == 0
+    ensures len(result.found) <= len(keys) && len(result.menu) <= len(keys)
+    ensures web ==> len(result.menu) == 0
+    ensures len(offs) == len(flags) + 1 && len(flags) > 0 && (forall k in 0..len(offs): 0 <= offs[k] && offs[k] <= len(keys) && (k == 0 || offs[k - 1] <= offs[k])) && offs[0] < offs[1] && flags[0] & 1 == 0 && flags[0] & 4 != 0 && !web ==> len(result.found) + len(result.menu) > 0
+{
+    let mut found: Vec<i64> = vec_new::<i64>();
+    let mut menu: Vec<i64> = vec_new::<i64>();
+    if len(offs) != len(flags) + 1 || !valid_offsets(offs, len(keys)) {
+        return Tables { found: move found, menu: move menu };
+    }
+    let mut seen_found: HashSet<String> = set_new::<String>();
+    let mut seen_menu: HashSet<String> = set_new::<String>();
+    let mut c: usize = 0;
+    while c < usize(len(flags))
+        invariant c <= usize(len(flags))
+        invariant len(found) <= offs[c] && len(menu) <= offs[c]
+        invariant len(seen_found) <= len(found) && len(seen_menu) <= len(menu)
+        invariant web ==> len(menu) == 0
+        invariant c > 0 && len(offs) == len(flags) + 1 && len(flags) > 0 && (forall k in 0..len(offs): 0 <= offs[k] && offs[k] <= len(keys) && (k == 0 || offs[k - 1] <= offs[k])) && offs[0] < offs[1] && flags[0] & 1 == 0 && flags[0] & 4 != 0 && !web ==> len(found) + len(menu) > 0
+        decreases usize(len(flags)) - c
+    {
+        let flag: i64 = flags[c];
+        if flag & 1 == 0 && (!web || flag & 2 != 0) && flag & 4 != 0 {
+            let start: usize = usize(offs[c]);
+            let end: usize = usize(offs[c + 1]);
+            let mut i: usize = start;
+            while i < end
+                invariant start <= i && i <= end && end <= usize(len(keys))
+                invariant len(found) <= i64(i) && len(menu) <= i64(i)
+                invariant len(seen_found) <= len(found) && len(seen_menu) <= len(menu)
+                invariant web ==> len(menu) == 0
+                invariant (c > 0 || i > start) && len(offs) == len(flags) + 1 && len(flags) > 0 && (forall k in 0..len(offs): 0 <= offs[k] && offs[k] <= len(keys) && (k == 0 || offs[k - 1] <= offs[k])) && offs[0] < offs[1] && flags[0] & 1 == 0 && flags[0] & 4 != 0 && !web ==> len(found) + len(menu) > 0
+                decreases end - i
+            {
+                let key_index: usize = i;
+                let key: ref str = vec_get::<String>(keys, i64(key_index));
+                if key_index == start && !web && flag & 8 != 0 && menu_takes_key(key) && flag & 16 == 0 {
+                    let value: String = concrete_key(key, mac);
+                    if set_insert::<String>(inout seen_menu, move value) {
+                        menu = vec_push::<i64>(move menu, i64(key_index));
+                    }
+                } else if !web || web_key_class(key, mac) != 1 {
+                    let value: String = concrete_key(key, mac);
+                    if set_insert::<String>(inout seen_found, move value) {
+                        found = vec_push::<i64>(move found, i64(key_index));
+                    }
+                }
+                i = i + 1;
+            }
+        }
+        c = c + 1;
+    }
+    return Tables { found: move found, menu: move menu };
+}
+"#;
+    check(src, None);
+    check(&src.replace("if flag & 1 == 0", "if c > 0 && flag & 1 == 0"), Some("invariant_preserved"));
+}
+
+#[test]
+fn trimmed_model_matches_with_unbounded_padding() {
+    let src = r#"
+fn ascii_space(byte: u8) -> bool
+    ensures result == (byte == 32 || (byte >= 9 && byte <= 13))
+{
+    return byte == 32 || (byte >= 9 && byte <= 13);
+}
+
+fn skip_space(value: str) -> usize
+    ensures result <= usize(len(value)) && is_char_boundary(value, i64(result))
+    ensures forall k in 0..i64(result): value[k] == 32 || (value[k] >= 9 && value[k] <= 13)
+    ensures i64(result) < len(value) ==> !(value[i64(result)] == 32 || (value[i64(result)] >= 9 && value[i64(result)] <= 13))
+{
+    let bytes: ref [u8] = str_bytes(value);
+    let mut lo: usize = 0;
+    while lo < usize(len(bytes))
+        invariant lo <= usize(len(value)) && is_char_boundary(value, i64(lo))
+        invariant forall k in 0..i64(lo): value[k] == 32 || (value[k] >= 9 && value[k] <= 13)
+        decreases len(value) - i64(lo)
+    {
+        let byte: u8 = bytes[lo];
+        if !ascii_space(byte) {
+            break;
+        }
+        lo = lo + 1;
+    }
+    return lo;
+}
+
+fn claude_default(model: str) -> bool
+    ensures result == string_eq(model, "sonnet")
+{
+    return string_eq(model, "sonnet");
+}
+
+fn codex_default(model: str) -> bool
+    ensures result == string_eq(model, "gpt-5.6-luna")
+{
+    return string_eq(model, "gpt-5.6-luna");
+}
+
+pub fn default_model_swap(model: str, old_engine: i64) -> bool
+    ensures old_engine == 0 ==> (result == (exists a in 0..len(model): a + 6 <= len(model) && (forall x in 0..a: model[x] == 32 || (model[x] >= 9 && model[x] <= 13)) && (forall y in a + 6..len(model): model[y] == 32 || (model[y] >= 9 && model[y] <= 13)) && (model[a + 0] == 115 && model[a + 1] == 111 && model[a + 2] == 110 && model[a + 3] == 110 && model[a + 4] == 101 && model[a + 5] == 116)))
+    ensures old_engine == 1 ==> (result == (exists a in 0..len(model): a + 12 <= len(model) && (forall x in 0..a: model[x] == 32 || (model[x] >= 9 && model[x] <= 13)) && (forall y in a + 12..len(model): model[y] == 32 || (model[y] >= 9 && model[y] <= 13)) && (model[a + 0] == 103 && model[a + 1] == 112 && model[a + 2] == 116 && model[a + 3] == 45 && model[a + 4] == 53 && model[a + 5] == 46 && model[a + 6] == 54 && model[a + 7] == 45 && model[a + 8] == 108 && model[a + 9] == 117 && model[a + 10] == 110 && model[a + 11] == 97)))
+    ensures old_engine != 0 && old_engine != 1 ==> !result
+    ensures old_engine == 0 && len(model) < 6 ==> !result
+    ensures old_engine == 1 && len(model) < 12 ==> !result
+    ensures old_engine == 0 && len(model) == 6 ==> (result == string_eq(model, "sonnet"))
+    ensures old_engine == 1 && len(model) == 12 ==> (result == string_eq(model, "gpt-5.6-luna"))
+{
+    if old_engine != 0 && old_engine != 1 {
+        return false;
+    }
+    let bytes: ref [u8] = str_bytes(model);
+    let lo: usize = skip_space(model);
+    let mut hi: usize = usize(len(bytes));
+    while hi > lo
+        invariant lo <= hi && hi <= usize(len(model)) && is_char_boundary(model, i64(hi))
+        invariant forall k in i64(hi)..len(model): model[k] == 32 || (model[k] >= 9 && model[k] <= 13)
+        decreases i64(hi) - i64(lo)
+    {
+        let byte: u8 = bytes[hi - 1];
+        if !ascii_space(byte) {
+            break;
+        }
+        hi = hi - 1;
+    }
+    let trimmed: ref str = subview(model, i64(lo), i64(hi));
+    if old_engine == 0 {
+        return claude_default(trimmed);
+    }
+    return codex_default(trimmed);
+}
+"#;
+    check(src, None);
+    check(&src.replace("return claude_default(trimmed);", "if len(model) == 0 { return true; } return claude_default(trimmed);"), Some("ensures"));
+}
+
+#[test]
+fn issue_text_contracts_bound_all_three_results() {
+    let src = r#"
+fn units(byte: u8) -> usize
+  ensures 1 <= result && result <= 2
+{
+  if byte >= 240 { return 2; }
+  return 1;
+}
+
+fn next(s: str, i: usize) -> usize
+  requires i < len(s)
+  ensures i < result && result <= len(s) && is_char_boundary(s, i64(result))
+{
+  let mut end: usize = i + 1;
+  while end < usize(len(s)) && !is_char_boundary(s, i64(end))
+    invariant i < end && end <= len(s)
+    decreases usize(len(s)) - end
+  {
+    end = end + 1;
+  }
+  return end;
+}
+
+fn whitespace(c: str, byte: u8) -> bool {
+  if (9 <= byte && byte <= 13) || byte == 32 { return true; }
+  if byte < 128 { return false; }
+  if len(c) == 3 && c[0] == 226 && c[1] == 128 && 128 <= c[2] && c[2] <= 138 { return true; }
+  return string_eq(c, " ") || string_eq(c, " ") || string_eq(c, " ") || string_eq(c, " ") ||
+    string_eq(c, " ") || string_eq(c, " ") || string_eq(c, "　") || string_eq(c, "﻿");
+}
+
+fn clip(s: str, max: usize) -> usize
+  ensures result <= len(s) && is_char_boundary(s, i64(result))
+  ensures max >= 2 && len(s) > 0 ==> result > 0
+  ensures max == 0 ==> result == 0
+{
+  let b: ref [u8] = str_bytes(s);
+  let mut left: usize = max;
+  let mut i: usize = 0;
+  while i < usize(len(b))
+    invariant i <= len(b) && is_char_boundary(s, i64(i))
+    invariant max >= 2 && i == 0 ==> left == max
+    invariant max == 0 ==> i == 0 && left == 0
+    decreases usize(len(b)) - i
+  {
+    let width: usize = units(u8(b[i]));
+    if width > left { return i; }
+    left = left - width;
+    i = next(s, i);
+  }
+  return i;
+}
+
+fn letter(byte: u8) -> bool
+  ensures result == ((65 <= byte && byte <= 90) || (97 <= byte && byte <= 122))
+{
+  return (65 <= byte && byte <= 90) || (97 <= byte && byte <= 122);
+}
+fn digit(byte: u8) -> bool
+  ensures result == (48 <= byte && byte <= 57)
+{ return 48 <= byte && byte <= 57; }
+
+fn cloud_id_at(s: str, start: usize) -> bool
+  requires start <= len(s)
+  ensures len(s) - i64(start) < 8 || 64 < len(s) - i64(start) ==> !result
+  ensures 8 <= len(s) - i64(start) && len(s) - i64(start) <= 64 &&
+    (forall j in i64(start)..len(s): s[j] == 45) ==> result
+{
+  let b: ref [u8] = str_bytes(s);
+  let n: usize = usize(len(b));
+  let size: usize = n - start;
+  if size < 8 || size > 64 { return false; }
+  let mut i: usize = start;
+  while i < n
+    invariant n == len(b) && start <= i && i <= n
+    decreases n - i
+  {
+    let byte: u8 = u8(b[i]);
+    if !(letter(byte) || digit(byte) || byte == 45) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub fn cloud_id_ok(s: str) -> bool
+  ensures len(s) < 8 || len(s) > 64 ==> !result
+  ensures 8 <= len(s) && len(s) <= 64 && (forall j in 0..len(s): s[j] == 45) ==> result
+{
+  return cloud_id_at(s, 0);
+}
+
+fn matches_at(s: str, needle: str, start: usize) -> bool
+  requires start <= len(s)
+  ensures result ==> start + usize(len(needle)) <= len(s)
+{
+  let b: ref [u8] = str_bytes(s);
+  let n: ref [u8] = str_bytes(needle);
+  if usize(len(n)) > usize(len(b)) - start { return false; }
+  let mut i: usize = 0;
+  while i < usize(len(n))
+    invariant i <= len(n)
+    decreases usize(len(n)) - i
+  {
+    if b[start + i] != n[i] { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub fn api_base_ok(s: str) -> bool
+  ensures result ==> 42 <= len(s) && len(s) <= 98
+{
+  let prefix: str = "https://api.atlassian.com/ex/jira/";
+  if !matches_at(s, prefix, 0) { return false; }
+  return cloud_id_at(s, usize(len(prefix)));
+}
+
+pub fn email_ok(s: str) -> bool
+  ensures result ==> len(s) >= 3 && (exists j in 1..len(s) - 1: s[j] == 64)
+{
+  let b: ref [u8] = str_bytes(s);
+  let mut left: usize = 320;
+  let mut at: bool = false;
+  let mut i: usize = 0;
+  while i < usize(len(b))
+    invariant i <= len(b) && is_char_boundary(s, i64(i))
+    invariant at ==> len(s) >= 3 && (exists j in 1..len(s) - 1: s[j] == 64)
+    decreases usize(len(b)) - i
+  {
+    let byte: u8 = u8(b[i]);
+    let width: usize = units(byte);
+    if width > left { return false; }
+    left = left - width;
+    let end: usize = next(s, i);
+    if whitespace(subview(s, i64(i), i64(end)), byte) { return false; }
+    if byte == 64 {
+      if at || i == 0 || end == usize(len(b)) { return false; }
+      at = true;
+    }
+    i = end;
+  }
+  return at;
+}
+
+fn trim_start(s: str) -> usize
+  ensures result <= len(s) && is_char_boundary(s, i64(result))
+{
+  let b: ref [u8] = str_bytes(s);
+  let mut i: usize = 0;
+  while i < usize(len(b))
+    invariant i <= len(b) && is_char_boundary(s, i64(i))
+    decreases usize(len(b)) - i
+  {
+    let end: usize = next(s, i);
+    if !whitespace(subview(s, i64(i), i64(end)), u8(b[i])) { return i; }
+    i = end;
+  }
+  return i;
+}
+
+fn trim_end(s: str) -> usize
+  ensures result <= len(s) && is_char_boundary(s, i64(result))
+{
+  let b: ref [u8] = str_bytes(s);
+  let mut end: usize = usize(len(b));
+  while end > 0
+    invariant end <= len(b) && is_char_boundary(s, i64(end))
+    decreases end
+  {
+    let mut start: usize = end - 1;
+    while start > 0 && !is_char_boundary(s, i64(start))
+      invariant start < end
+      decreases start
+    {
+      start = start - 1;
+    }
+    if !whitespace(subview(s, i64(start), i64(end)), u8(b[start])) { return end; }
+    end = start;
+  }
+  return end;
+}
+
+fn query_view(s: str) -> ref str from(s)
+  ensures len(result) <= len(s)
+{
+  let rest: ref str = subview(s, i64(trim_start(s)), len(s));
+  let trimmed: ref str = subview(rest, 0, i64(trim_end(rest)));
+  let clipped: ref str = subview(trimmed, 0, i64(clip(trimmed, 200)));
+  return subview(clipped, 0, i64(trim_end(clipped)));
+}
+
+pub fn search_query(s: str) -> String ! alloc
+  ensures len(result) <= len(s)
+{
+  return string_from(query_view(s));
+}
+"#;
+    check(src, None);
+    check(&src.replace("return at;", "return true;"), Some("ensures"));
+}
+
+#[test]
+fn append_transports_visible_byte_counts() {
+    let src = r#"
+pub fn append(take acc: String, s: str, a: i64, b: i64, limit: i64) -> String ! alloc
+  requires 0 <= a && a <= b && b <= len(s) && is_char_boundary(s, a) && is_char_boundary(s, b)
+  requires len(acc) + b - a <= 1099511627776
+  requires (count(k in 0..len(acc): acc[k] < 128 || acc[k] >= 192) + count(k in 0..len(acc): acc[k] >= 240)) + (count(k in a..b: s[k] < 128 || s[k] >= 192) + count(k in a..b: s[k] >= 240)) == limit
+  ensures (count(k in 0..len(result): result[k] < 128 || result[k] >= 192) + count(k in 0..len(result): result[k] >= 240)) == limit
+{
+  return string_push_str(move acc, subview(s, a, b));
+}
+"#;
+    check(src, None);
+    check(&src.replace("ensures (count", "ensures 1 + (count"), Some("ensures"));
+}
+
+#[test]
+fn short_helper_step_counts_each_byte() {
+    let src = r#"
+fn advance(w: i64) -> i64
+  requires 0 < w && w <= 5
+  ensures result == w
+{ return w; }
+
+pub fn tally(s: str, i: i64, w: i64) -> i64
+  requires 0 <= i && 0 < w && w <= 4 && i + w <= len(s)
+  requires forall j in i..i + w: s[j] == 65
+  requires count(k in 0..i: s[k] == 65) == 0
+  ensures count(k in 0..result: s[k] == 65) == w
+{ return i + advance(w); }
+"#;
+    check(src, None);
+    check(&src.replace("s[j] == 65", "s[j] == 66"), Some("ensures"));
+}
+
+#[test]
+fn absolute_index_predicate_does_not_restart_at_append() {
+    check(r#"
+fn shifted(take a: String) -> String ! alloc
+  requires len(a) == 1
+  requires count(k in 0..len(a): a[k] == 65 && k == 0) == 1
+  ensures count(k in 0..len(result): result[k] == 65 && k == 0) == 2
+{
+  return string_push_str(move a, "A");
+}
+"#, Some("ensures"));
+}

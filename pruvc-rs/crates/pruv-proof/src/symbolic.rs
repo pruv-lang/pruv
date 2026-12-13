@@ -3285,6 +3285,48 @@ impl<'a> FnVerifier<'a> {
         t.substitute(&lams, &to)
     }
 
+    /// A byte predicate already counting the accumulator (e.g. in a
+    /// loop invariant) counts an appended slice independently of its
+    /// destination offset. Only transport predicates where every use of
+    /// the index is the direct read. An index test like k % 2 would change.
+    fn append_counts(&mut self, st: &mut State, g: &[Ast], acc: &Arr, src: &Arr, dst: &Arr) {
+        if self.agg_shapes.is_empty() || !self.qstack.is_empty() {
+            return;
+        }
+        let z = self.z.clone();
+        let k = z.int_const("agg!k");
+        let byte = acc.a.select(&k);
+        let zero = z.int(0);
+        // A subview's length is hi - lo. Translate its read at k - lo
+        // back to the base array at k. No assumption about the lambda's
+        // body is needed: shifting both endpoints preserves the count.
+        let (lo, hi) = if src.a.is_quantifier() && src.n.decl_name().as_deref() == Some("-") {
+            match src.n.children().as_slice() {
+                [hi, lo] => (lo.clone(), hi.clone()),
+                _ => (zero.clone(), src.n.clone()),
+            }
+        } else {
+            (zero.clone(), src.n.clone())
+        };
+        let n = self.agg_shapes.len();
+        for i in 0..n {
+            let (op, f, body, _, arity) = &self.agg_shapes[i];
+            if op != "count" || *arity != 2 || !body.has_subterm(&byte) {
+                continue;
+            }
+            let from = std::slice::from_ref(&byte);
+            if body.substitute(from, &[zero.clone()]).occurs(&k) {
+                continue;
+            }
+            let before = f.apply(&[zero.clone(), acc.n.clone()]);
+            let after = body.substitute(from, &[dst.a.select(&k)]);
+            let piece = body.substitute(from, &[src.a.select(&k.sub(&lo)).simplify()]);
+            let added = self.aggregate("count", &k, &lo, &hi, &piece);
+            let total = self.aggregate("count", &k, &zero, &dst.n, &after);
+            self.assume(st, g, total.eq(&before.add(&added)));
+        }
+    }
+
     pub fn aggregate(&mut self, kind: &str, k: &Ast, lo: &Ast, hi: &Ast, t: &Ast) -> Ast {
         let z = self.z.clone();
         let outer: Vec<Ast> = self.qstack.iter().filter(|c| t.occurs(c)).cloned().collect();
@@ -3420,7 +3462,9 @@ impl<'a> FnVerifier<'a> {
             if kind == "count" && hi.decl_name().as_deref() == Some("+") {
                 let args = hi.children();
                 if let [start, step] = args.as_slice() {
-                    if step.decl_name().is_some_and(|n| n.starts_with("~str_char_width!")) {
+                    // Include a user helper's returned step. Its name
+                    // only selects the optimization, never the width.
+                    if step.decl_name().is_some_and(|n| n.starts_with("~str_char_width!") || n.starts_with("ret_")) {
                         let mut total = fa(lo, start);
                         for i in 0..4 {
                             total = total.add(&val(&start.add_i(i)));
@@ -4997,6 +5041,13 @@ impl<'a> FnVerifier<'a> {
                 let l = arg(3)?.try_ast()?.clone();
                 let first = z.ite(&supp, &z.int(0xD800).add(&off.div(&z.int(1024))), &ch);
                 let pending = h.eq(&z.int(1));
+                // Only a four-byte scalar can leave a pending unit. Its low ten
+                // bits are the low four bits of the penultimate byte followed
+                // by the final six payload bits (0x10000 is divisible by 1024).
+                // The cursor has already advanced, possibly to the end.
+                let tail = sv.a.select(&k.sub_i(2)).modulo(&z.int(16)).mul(&z.int(64))
+                    .add(&sv.a.select(&k.sub_i(1)).sub_i(128));
+                self.assume(st, g, pending.implies(&z.and(&[k.ge_i(4), l.eq(&tail.add_i(0xDC00))])));
                 let u = z.ite(&pending, &l, &first);
                 // the character is read only when no low surrogate waits (then k < len(s)); its facts hold under
                 // that guard
@@ -7693,6 +7744,7 @@ impl<'a> FnVerifier<'a> {
                 let res = res_v.try_arr()?.clone();
                 let len_fact = res.n.eq(&sv.n.add(&t.n));
                 self.assume(st, g, len_fact);
+                self.append_counts(st, g, &sv, &t, &res);
                 // A finite write keeps both prefix and appended bytes exact
                 // without requiring a quantified model for each optional copy.
                 if self.joining {

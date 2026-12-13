@@ -81,6 +81,38 @@ fn bare_lit(e: &Expr) -> bool {
     matches!(e, Expr::IntLit(l) if l.kind == crate::ast::LitKind::Int)
 }
 
+// Only bare integer arithmetic has no fixed width of its own. A typed
+// literal, constant or place still determines its expression's type.
+fn literal_arithmetic(e: &Expr) -> bool {
+    match e {
+        Expr::Binary(x) if matches!(x.op.as_str(), "+" | "-" | "*" | "/" | "%" | "@div" | "@rem") =>
+            literal_arithmetic(&x.left) && literal_arithmetic(&x.right),
+        _ => bare_lit(e),
+    }
+}
+
+// Annotate every intermediate result to keep overflow checks at its
+// operation. As in expr_inner, only signed expansions need truncation.
+fn type_literals(e: &mut Expr, ty: &GType, width: &IntWidth) -> Res<()> {
+    match e {
+        Expr::Binary(x) => {
+            type_literals(&mut x.left, ty, width)?;
+            type_literals(&mut x.right, ty, width)?;
+            if !width.signed {
+                match x.op.as_str() {
+                    "@div" => x.op = "/".into(),
+                    "@rem" => x.op = "%".into(),
+                    _ => {}
+                }
+            }
+        }
+        Expr::IntLit(lit) => { check_int_literal(lit, width)?; }
+        _ => unreachable!(),
+    }
+    set_ty(e, ty);
+    Ok(())
+}
+
 /// Built-ins used only in contracts: name -> (argument kind, result).
 pub(crate) fn contract_only(n: &str) -> Option<(&'static str, CRes)> {
     match n {
@@ -8584,7 +8616,8 @@ impl Checker {
         if ty.name == "vecdeque" && matches!(e, Expr::Call(x) if matches!(x.name.as_str(), "vec_new" | "vec_push")) {
             return self.expect(e, ty, scope, c, None).map(|_| false);
         }
-        if is_narrow(ty) && (matches!(e, Expr::IntLit(_)) || (ty.to_key() == "usize" && self.builtin_len(e))) {
+        if is_narrow(ty) && (matches!(e, Expr::IntLit(_)) || literal_arithmetic(e)
+            || (ty.to_key() == "usize" && self.builtin_len(e))) {
             return self.expect(e, ty, scope, c, None).map(|_| false);
         }
         // R-6w-2: the parameter type is the expected type of each value `if` arm (a narrow literal, a tuple literal)
@@ -8764,6 +8797,12 @@ impl Checker {
                 let t = self.array_lit(call, Some(el), scope, contract)?;
                 set_ty(e, &t);
                 return self.check_expected_type(e, ty, op, t);
+            }
+        }
+        if let (Expr::Binary(_), Some(width)) = (&*e, ty.int_width()) {
+            if width.name != "i64" && !width.is_char() && literal_arithmetic(e) {
+                type_literals(e, ty, width)?;
+                return Ok(ty.clone());
             }
         }
         if let (Expr::IntLit(lit), Some(width)) = (&*e, ty.int_width()) {
