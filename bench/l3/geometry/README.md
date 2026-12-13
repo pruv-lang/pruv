@@ -32,9 +32,11 @@ python3 bench/l3/geometry/run.py --only perf --rounds 9 --sizes 10000,1000000   
 (`--lair-copy DIR` for a lane without it). The judge transcribes the overlay and CPU code, which sit inside DOM and
 `node:os` code, with line citations. Outputs go to `work/` (ignored).
 
-The verified build does not compile: 21 f64 obligations stay `verify_unknown` on rs/rust (11 on rs/llvm, where three cells
-are cut). This is gap LMAPF-G3 in the NOTES. So cases, mutants and perf build the same source with `--no-verify`.
-The entry `requires` stay as run-time checks there, and the generated cases keep inside them.
+The cases and performance runs verify the original source. Only intentional
+mutants use `--no-verify`. When a target exceeds the viewport width, the zoom
+factor clamps `(width / target) * user` to [0.25, 5]. Otherwise it clamps
+`user` to the same interval. A narrower nonzero target changes the view
+width and offset.
 
 On rs/llvm, the three `@LLVM_LEFT` blocks are cut out, and their cases run on the hand lane only (LG-26):
 - `zoom_layout` has an `Option<f64>` parameter;
