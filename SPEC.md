@@ -8092,7 +8092,16 @@ and R-6z1-7.
   For integers `0 <= n <= 2^53` and `0 < d <= 2^53`, the quotient `f64(n) / f64(d)` is non-negative.
   If `n >= d` the quotient is at least 1.0, and if `n <= d` it is at most 1.0. Both casts are exact and
   rounding the quotient preserves these weak inequalities. Test: [saturating ratio](tests/spec/lang40_attachratio.pruv).
-  At most 64 term pairs per function (shared by arithmetic and casts, two implications each). The lerp upper bound `a + t * (b - a) <= b` is false
+  For finite nonnegative operands the absolute difference is at most the larger operand. Dividing a finite
+  nonnegative value by a divisor of at least one cannot increase it. Division of a finite value by one
+  preserves both zeros. A nonnegative numerator no larger than a positive finite divisor gives a quotient
+  in [0, 1]. Equal i64 values give identical casts. An i64 cast preserves weak bounds at exactly representable
+  nonnegative integer endpoints through 2^53. For nonnegative operands, comparisons with literals can
+  suggest bounds for addition, multiplication and division. Each fact requires the operand bounds, uses
+  a strictly positive lower bound for a divisor and rounds the endpoint operation to nearest, ties to even.
+  The floor of a nonnegative value lies between zero and that value. Truncation of a nonnegative value
+  within the target integer domain yields a nonnegative integer.
+  At most 64 term pairs per function (shared by arithmetic and casts, up to three implications each). The lerp upper bound `a + t * (b - a) <= b` is false
   (`t = 1.0`, `a = 1.0436096431476471e-14`, `b = 3.2483178991742583`); only the lower bound `a <= a + t * (b - a)` follows, for finite `a`, `b` with `a <= b`,
   `0.0 <= t <= 1.0` and a finite `b - a`. Design:
   docs/RUST_PARITY_SPEC.md section 18. Tests: [order and range](tests/spec/r6z1_facts.pruv),

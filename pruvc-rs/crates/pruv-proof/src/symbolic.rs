@@ -1299,6 +1299,11 @@ pub struct FnVerifier<'a> {
     fp_shapes: Vec<(String, Ast, Ast, Ast)>,
     /// P18b: (FP term, Int term) of each `f64(i)` cast, for the cast mono rule and the `i64(f64(e))` round trip.
     fp_casts: Vec<(Ast, Ast)>,
+    /// Candidate endpoints from comparisons, keyed by (term id, upper).
+    /// These are hints, never premises. Every use checks the operand bounds.
+    fp_endpoints: HashMap<(u32, bool), f64>,
+    /// Repeated assertions and contracts can give the same guarded bound.
+    fp_bounds: HashSet<u32>,
     /// P18b: pairwise mono facts generated so far in this function (at most `FP_PAIR_CAP`).
     fp_pairs: usize,
     /// `s.aggs`: (kind, Tc.sexpr(), len(outer)) → F. Insertion order preserved (`len(aggs)` goes into the F name).
@@ -1866,6 +1871,8 @@ impl<'a> FnVerifier<'a> {
             fp_facts: Vec::new(),
             fp_shapes: Vec::new(),
             fp_casts: Vec::new(),
+            fp_endpoints: HashMap::new(),
+            fp_bounds: HashSet::new(),
             fp_pairs: 0,
             aggs: Vec::new(),
             agg_shapes: Vec::new(),
@@ -3381,6 +3388,38 @@ impl<'a> FnVerifier<'a> {
     /// comparisons are IEEE (false on NaN, -0.0 == 0.0). A non-constant product, quotient or sum of two variables is
     /// recorded so that an unknown result names the P18b boundary.
     fn fp_binary(&mut self, op: &str, l: &Ast, r: &Ast, le: &Expr, re: &Expr) -> Val {
+        let literal = |e: &Expr| match e {
+            Expr::IntLit(x) if x.ty.as_deref() == Some("f64") =>
+                x.value.parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0),
+            _ => None,
+        };
+        if matches!(op, "<" | "<=" | ">" | ">=") {
+            let asc = matches!(op, "<" | "<=");
+            for (x, upper, endpoint) in [(l, asc, literal(re)), (r, !asc, literal(le))] {
+                let Some(k) = endpoint else { continue };
+                // A subsequent branch test can be tighter than the input
+                // bound but false on the very path we need to prove.
+                let slot = (x.id(), upper);
+                if self.fp_endpoints.get(&slot) == Some(&k) { continue; }
+                self.fp_endpoints.entry(slot).and_modify(|prev| {
+                    if upper { *prev = prev.max(k); }
+                    else if *prev == 0.0 || (k > 0.0 && k < *prev) { *prev = k; }
+                }).or_insert(k);
+                // A cast to binary64 preserves a weak inequality against an
+                // exactly representable integer. Check the source width first.
+                if k.fract() == 0.0 && k <= (1u64 << 53) as f64 {
+                    if let Some((_, i)) = self.fp_casts.iter().find(|(t, _)| t.id() == x.id()) {
+                        let z = &self.z;
+                        let (pre, post) = if upper {
+                            (z.and(&[i.ge_i(i64::MIN), i.le_i(k as i64)]), x.fp_le(&z.fp_val(k)))
+                        } else {
+                            (z.and(&[i.ge_i(k as i64), i.le_i(i64::MAX)]), x.fp_ge(&z.fp_val(k)))
+                        };
+                        self.fp_bound(pre.implies(&post));
+                    }
+                }
+            }
+        }
         let rne = self.z.fp_rne();
         match op {
             "==" => Val::Bool(l.fp_eq(r)),
@@ -3391,14 +3430,38 @@ impl<'a> FnVerifier<'a> {
             ">=" => Val::Bool(l.fp_ge(r)),
             _ => {
                 let t = l.fp_arith(op, &rne, r);
-                if !fp_constant(le) && !fp_constant(re) {
+                let (lc, rc) = (fp_constant(le), fp_constant(re));
+                if !lc && !rc {
                     self.fp_var_arith = true;
                     self.fp_arith_facts(op, l, r, &t);
                 } else {
                     self.fp_midpoint_facts(op, l, r, le, re, &t);
                 }
+                // Monotonicity on nonnegative intervals. Use the same IEEE
+                // operation and rounding mode as the source at the endpoints.
+                if !(lc && rc) && matches!(op, "+" | "*" | "/") {
+                    let a = literal(le).or_else(|| self.fp_endpoints.get(&(l.id(), true)).copied());
+                    let b = literal(re).or_else(|| self.fp_endpoints.get(&(r.id(), op != "/")).copied());
+                    if let (Some(a), Some(b)) = (a, b.filter(|&v| op != "/" || v > 0.0)) {
+                        if lc || rc {
+                            self.fp_register(&t);
+                        }
+                        let z = &self.z;
+                        let (lo, a, b) = (z.fp_val(0.0), z.fp_val(a), z.fp_val(b));
+                        let end = a.fp_arith(op, &rne, &b).simplify();
+                        let right = if op == "/" { r.fp_ge(&b) } else { z.and(&[r.fp_ge(&lo), r.fp_le(&b)]) };
+                        let pre = z.and(&[l.fp_ge(&lo), l.fp_le(&a), right]);
+                        self.fp_bound(pre.implies(&z.and(&[t.fp_ge(&lo), t.fp_le(&end)])));
+                    }
+                }
                 Val::Fp(t)
             }
+        }
+    }
+
+    fn fp_bound(&mut self, fact: Ast) {
+        if self.fp_bounds.insert(fact.id()) {
+            self.fp_facts.push(fact);
         }
     }
 
@@ -3450,6 +3513,8 @@ impl<'a> FnVerifier<'a> {
                 }
             }
             "-" => {
+                f.push(z.and(&[fin(l), fin(r), l.fp_ge(&zero), r.fp_ge(&zero)])
+                    .implies(&t.fp_abs().fp_le(&z.ite(&l.fp_ge(r), l, r))));
                 f.push(z.and(&[r.fp_ge(&zero), nn(t)]).implies(&t.fp_le(l)));
                 f.push(z.and(&[r.fp_le(&zero), nn(t)]).implies(&t.fp_ge(l)));
                 f.push(z.and(&[l.fp_ge(r), nn(t)]).implies(&t.fp_ge(&zero)));
@@ -3461,6 +3526,10 @@ impl<'a> FnVerifier<'a> {
                 }
             }
             _ => {
+                f.push(z.and(&[l.fp_ge(&zero), l.fp_le(r), r.fp_gt(&zero), fin(r)])
+                    .implies(&z.and(&[t.fp_ge(&zero), t.fp_le(&one)])));
+                f.push(z.and(&[fin(l), l.fp_ge(&zero), r.fp_ge(&one)]).implies(&t.fp_le(l)));
+                f.push(z.and(&[fin(l), r.fp_eq(&one)]).implies(&t.eq(l)));
                 f.push(z.and(&[l.fp_ge(&zero), r.fp_gt(&zero), nn(t)]).implies(&t.fp_ge(&zero)));
                 let source = |v: &Ast| self.fp_casts.iter().find(|(term, _)| term.id() == v.id()).map(|(_, i)| i);
                 if let (Some(n), Some(d)) = (source(l), source(r)) {
@@ -3562,6 +3631,8 @@ impl<'a> FnVerifier<'a> {
                 inr(i).implies(&z.and(&[t.fp_ge(&z.fp_val(-9223372036854775808.0)), t.fp_le(&z.fp_val(9223372036854775808.0))])),
                 z.and(&[inr(i), i.ge(&z.int(0))]).implies(&t.fp_ge(&zero)),
                 z.and(&[inr(i), i.le(&z.int(0))]).implies(&t.fp_le(&zero)),
+                z.and(&[inr(i), i.ge_i(1)]).implies(&t.fp_ge(&z.fp_val(1.0))),
+                i.eq(&z.int(1)).implies(&t.eq(&z.fp_val(1.0))),
             ];
             for (t2, j) in &self.fp_casts {
                 if self.fp_pairs >= FP_PAIR_CAP {
@@ -3572,6 +3643,7 @@ impl<'a> FnVerifier<'a> {
                 }
                 f.push(z.and(&[inr(i), inr(j), i.le(j)]).implies(&t.fp_le(t2)));
                 f.push(z.and(&[inr(i), inr(j), j.le(i)]).implies(&t2.fp_le(t)));
+                f.push(z.and(&[inr(i), i.eq(j)]).implies(&t.eq(t2)));
                 self.fp_pairs += 1;
             }
             self.fp_facts.extend(f);
@@ -4319,7 +4391,15 @@ impl<'a> FnVerifier<'a> {
             // LG-20: Rust f64::floor
             "pruv_round_away" => Val::Fp(fp(0)?.fp_round_integral(&z.fp_rna())),
             "f64_ceil" => Val::Fp(fp(0)?.fp_round_integral(&z.fp_rtp())),
-            "f64_floor" => Val::Fp(fp(0)?.fp_round_integral(&z.fp_rtn())),
+            "f64_floor" => {
+                let x = fp(0)?;
+                let t = x.fp_round_integral(&z.fp_rtn());
+                if self.fp_endpoints.contains_key(&(x.id(), true)) && self.fp_register(&t) {
+                    let zero = self.z.fp_val(0.0);
+                    self.fp_facts.push(x.fp_ge(&zero).implies(&self.z.and(&[t.fp_ge(&zero), t.fp_le(&x)])));
+                }
+                Val::Fp(t)
+            }
             // LG-20: JS Math.round (ties toward +inf): r = floor(x); r + 1 when x - r >= 0.5 (both exact below 2^52,
             // and x - r is 0 above it); a zero result takes the sign of x (Math.round(-0.4) is -0)
             "f64_round" => {
@@ -4416,6 +4496,10 @@ impl<'a> FnVerifier<'a> {
                 self.assume(st, g, small.not().implies(&r.eq(&rounded)));
                 (self.z.or(&[small, range]), r)
             } else {
+                if self.fp_endpoints.contains_key(&(f.id(), true)) {
+                    let pre = self.z.and(&[range.clone(), f.fp_ge(&self.z.fp_val(0.0))]);
+                    self.fp_bound(pre.implies(&rounded.ge_i(0)));
+                }
                 (range, rounded)
             };
             if code {
