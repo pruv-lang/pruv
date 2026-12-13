@@ -1,0 +1,89 @@
+// spec: R-6f-7 R-6g9-8 R-6g9-10 R-6g9-24 R-6g9-23 accept
+pub struct Snap { title: String, detail: Option<String> }
+pub fn changed(before: Option<ref Snap>, after: ref Snap) -> bool {
+  match before {
+    None => { return true; }
+    Some(b) => { return !string_eq(b.title, after.title); }
+  }
+}
+
+fn detail(a: ref Snap) -> Option<ref str> from(a.detail) {
+  let d: Option<ref str> = a.detail;
+  return d;
+}
+pub fn detail_len(a: ref Snap) -> i64 {
+  match detail(a) { Some(text) => { return len(text); } None => { return -1; } }
+}
+
+pub fn pick(ids: Vec<String>, i: usize) -> Option<ref str> from(ids) {
+  if i < usize(len(ids)) {
+    let id: ref str = vec_get::<String>(ids, i);
+    return Some(id);
+  }
+  return None;
+}
+
+pub fn names(s: str, ids: Vec<String>, lead: bool) -> Vec<ref str> from(s, ids) ! alloc
+  requires len(ids) <= 1000
+{
+  let mut out: Vec<ref str> = vec_new::<ref str>();
+  vec_reserve::<ref str>(inout out, len(ids) + 1);
+  if lead { vec_push::<ref str>(inout out, s); }
+  for i in 0..len(ids) invariant len(out) <= i + 1 {
+    let id: ref str = vec_get::<String>(ids, i);
+    if !lead || !string_eq(id, s) { vec_push::<ref str>(inout out, id); }
+  }
+  return move out;
+}
+
+pub fn pieces(t: str) -> Vec<ref str> from(t) ! alloc {
+  let mut fields: Vec<ref str> = vec_new::<ref str>();
+  if len(t) > 0 && t[0] == 32 {
+    vec_push::<ref str>(inout fields, subview(t, 1, len(t)));
+  }
+  return move fields;
+}
+
+fn first_len(lines: Vec<ref str>) -> i64 {
+  if len(lines) == 0 { return 0; }
+  let text: ref str = vec_get::<ref str>(lines, 0);
+  return len(text);
+}
+
+pub fn probe(t: str) -> i64 ! alloc {
+  let mut lines: Vec<ref str> = vec_new::<ref str>();
+  vec_push::<ref str>(inout lines, t);
+  return first_len(lines);
+}
+
+pub fn append(inout out: String, t: str) -> () ! alloc {
+  out.push_str(t);
+  out.push_str("!");
+}
+
+struct Part { this_chat: bool, text: String }
+fn add(take parts: Vec<Part>, take text: String) -> Vec<Part> ! alloc {
+  let mut out: Vec<Part> = move parts;
+  out.push(Part { this_chat: true, text: move text });
+  return move out;
+}
+pub fn push_parts(s: str) -> i64 ! alloc {
+  let mut parts: Vec<Part> = vec_new::<Part>();
+  parts = add(move parts, string_from(s));
+  if len(parts) > 0 { return len(vec_get::<Part>(parts, 0).text); }
+  return -1;
+}
+
+pub fn metered(previous: Option<ref Snap>) -> i64 cost 1 { return 0; }
+
+fn digit(b: [u8], i: usize) -> bool requires i < usize(len(b)) {
+  return b[i] >= 48 && b[i] <= 57;
+}
+pub fn stamp_at(t: str) -> bool {
+  let b: ref [u8] = str_bytes(t);
+  return len(b) > 0 && digit(b, 0);
+}
+
+pub fn insert_one(inout values: Vec<i64>, n: i64) -> () ! alloc {
+  values.push(n);
+}

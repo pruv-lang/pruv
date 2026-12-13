@@ -3007,7 +3007,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   Other owned aggregates retain `codegen/unsupported_type` on LLVM and under `raw_entries` "c".
 - R-6f-7 **Borrowed view entry results (LGAP-CONTRACT LG-3, 2026-12-04).** In explicit mode a root `pub` non-generic
   host entry may return `ref str` or `ref [u8]` (R-6g-11) with `-> ref T from(p1, .., pn)`. The `from` list is
-  non-empty, names each parameter at most once, and names only direct read `str` / `[u8]` parameters (not `take`,
+  non-empty, names each parameter at most once, and names direct read `str` / `[u8]` parameters or a read text vector under R-6g9-23 (not `take`,
   `inout`, a field path, `host`, a scalar or another type); anything else, and any other borrowed type at an entry
   (such as a borrowing struct), stays `type/borrow_signature`. The same direct sources also allow
   `Option<ref str>` and `Option<ref [u8]>` results under R-6g9-8. The Rust entry and LLVM Rust binding
@@ -4494,6 +4494,10 @@ borrowed value is live.
     A host entry with this parameter has no inout arguments. Its LLVM binding passes presence, byte pointer and
     length, with the usual length and UTF-8 checks. None ignores the pointer and length.
     Its `Some` binder borrows the caller's text for the call. The parameter cannot be a source in a `from` list.
+    A non-generic Rust host entry without inout parameters also accepts `Option<ref R>` for a supported
+    storage-owning plain record R. Match it by reference. The Rust argument is `Option<&R>` and LLVM
+    reads the usual optional record mirror. This entry is callable only from the host.
+    See [optional record reads](tests/spec/lang56.pruv).
     A wrapper in another parameter position, or anywhere else (`let mut`, field, nested in another type, a typed error
     `Result<V, E>`, a `Vec` or user generic argument, a host boundary outside this input case and R-6f-7, or a foreign boundary) is `type/borrow_signature`.
   - *Provenance.* A wrapper is a borrow local like a view (R-6g9-4: its own liveness bit). `Some::<V>(e)` /
@@ -4522,10 +4526,17 @@ borrowed value is live.
   - *Operations.* Only `vec_push::<ref str>(inout parts, v)`, `vec_get::<ref str>(parts, i)` (a `ref str` view),
     `vec_sort_by::<ref str>(inout parts, cmp)`, `vec_sort_by_key::<ref str>(inout parts, key)` (R-6z2-5),
     `vec_clear::<ref str>(inout parts)`, `vec_reserve::<ref str>(inout parts, n)`, `vec_pop::<ref str>(inout parts)` (R-6g9-11), `len(parts)`, `vec_join::<ref str>(parts, sep)` (R-6g9-16) and, in contracts only, `vec_views_len::<ref str>(parts, k)` (R-6g9-13), with the
-    usual bounds and length obligations of those calls; the `inout` operations need a `let mut` list (`type/immutable`). Except for R-6g9-10b, any other use of the list (an argument, a result, a `move`, a copy,
+    usual bounds and length obligations of those calls; the `inout` operations need a `let mut` list (`type/immutable`). Except for the cases below and R-6g9-10b, any other use of the list (an argument, a result, a `move`, a copy,
     a field, an assignment to it) is `type/borrow_escape`; another `vec_*` call, an operation without the
     `::<ref str>` type argument, a list initialised other than by `vec_new::<ref str>()`, a list named like a
-    parameter or bound twice, and a list in a generic function are `type/borrow_signature`. `Vec<ref [u8]>` and `vec_pop` are R-6g9-11. Not yet: list results or `for` over a list. A record field containing `Vec<ref [u16]>` is outside these local-list rules.
+    parameter or bound twice, and a list in a generic function are `type/borrow_signature`. `Vec<ref [u8]>` and `vec_pop` are R-6g9-11. Iteration with `for` over a list remains unsupported. A record field containing `Vec<ref [u16]>` is outside these local-list rules.
+  - *Parameters and results.* A non-generic internal function without a result loan
+    can read a `Vec<ref str>` argument as `&[&str]`. Pass a named text view list to this parameter.
+    A Rust host entry can return `Vec<ref str> from(s, ids)` with `return move parts;` for a local
+    text view list. Each pushed view must come from the declared sources or static storage.
+    The caller owns the outer vector and borrows the text. The LLVM binding converts the descriptors
+    to Rust references and frees only the descriptor buffer. Such entries cannot be called internally.
+    See [list arguments and results](tests/spec/lang56.pruv).
   - *Values.* `v` is any `str` view argument (R-6g9-1): a `str` parameter or local, a field, a `subview`, a view
     local, a `from` call result, a string literal (static). An owned `str` local or field is borrowed, not moved.
   - *Provenance.* The list is a borrow local (R-6g9-4) whose provenance is the union of every pushed value's
@@ -4916,8 +4927,10 @@ borrowed value is live.
     [decreases](tests/spec/r6g9_22_decreases_targ.pruv), [exact spelling](tests/spec/r6g9_22_type_case.pruv),
     [f64, bool and u8 values](tests/spec/r6g9_22_values.pruv).
 
-- R-6g9-23 **Vector element views, writes and entry snapshots.** A function returning `ref str` can list a read `Vec<String>`
-  parameter in `from`. It can return `vec_get::<String>(v, i)`, a `ref str` local bound to that element,
+- R-6g9-23 **Vector element views, writes and entry snapshots.** A function returning `ref str` or `Option<ref str>` can list a read `Vec<String>`
+  parameter in `from`. This includes Rust host entries with read parameters only. They can also
+  return lists of these views (R-6g9-10). Wrap a selected view in `Some` or return `None` for a
+  missing element ([selection](tests/spec/lang56.pruv)). It can return `vec_get::<String>(v, i)`, a `ref str` local bound to that element,
   or a `subview` of either. A view of a local vector cannot escape (`type/borrow_escape`).
   Listing an `inout` or `take` vector, or a vector of another element type, gives `type/borrow_signature`.
   The result borrows the caller's argument root through its last use. Writing, moving or passing that
@@ -4950,6 +4963,11 @@ borrowed value is live.
   vector in place (Rust `v.push(x)`), with the ordinary push length requirement. Other moves of an
   `inout` vector are rejected. The statement `vec_push::<T>(inout v, x)` gives
   `type/inout_argument` with a hint to use the assignment.
+  On a named mutable owned vector or String, `v.push(value);` and `s.push_str(text);` check the
+  resulting length against 2^40 before the usual append. The text must be a place or literal.
+  Both backends stop on overflow even with verification. The proof conservatively includes an unchanged
+  state for that branch. The explicit builtins retain their length obligations.
+  See [checked methods](tests/spec/lang56.pruv).
   See [owned assignments and pushes](tests/runtime/gapfix5b_owned_vec.pruv) and
   [the rejected push statement](tests/must_reject/gapfix5b_push_statement.pruv).
   Tests cover [writes](tests/spec/r6g9_23_place_write.pruv), [live views](tests/spec/r6g9_23_place_live.pruv),
@@ -4959,6 +4977,8 @@ borrowed value is live.
   that stops at run time (exit 101) under `--no-verify`.
 - R-6g9-24 **Record text views (LG7-4, 2026-12-10).** A non-generic internal function returning `ref str` can list a
   read record parameter (`a: S` or `a: ref S`, a plain record that is not itself a borrowing struct) in `from(a)`. It
+  can also return `Option<ref str>` by borrowing an optional text field, including a narrow
+  `from(a.detail)` ([optional field](tests/spec/lang56.pruv)). A direct text result
   can return `a.f` for an owned `String` field, the Some binder of a read-matched `Option<String>` field (R-6e-31h),
   or a value `match` whose every arm is such a view (the result is the chosen arm's view; its sources are the union of
   the arms' sources). `from(a.f)` narrows the result to the field `a.f`; returning a sibling field's view, or a view of

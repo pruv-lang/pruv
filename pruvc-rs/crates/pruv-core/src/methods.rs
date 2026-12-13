@@ -133,7 +133,41 @@ impl Resolver<'_> {
         Ok(())
     }
 
+    // Lower push methods before checking ownership. The ordinary assignment is proved
+    // under the room condition. Modeling the stop as a no-op in proofs over-approximates
+    // the returning paths, so a postcondition cannot assume an unchecked length increase.
+    fn checked_push(&self, e: &ExprStmt, scopes: &Scopes) -> Option<Stmt> {
+        let Expr::Call(c) = &e.expr else { return None };
+        let method = c.name.strip_prefix(METHOD_CALL)?;
+        let [receiver @ Expr::Var(v), arg] = c.args.as_slice() else { return None };
+        if c.targs.is_some() || !matches!(method, "push" | "push_str") { return None; }
+        let ty = GType::from_key(&self.value_type(receiver, scopes)?);
+        let (name, targs) = match (method, ty.name.as_str()) {
+            ("push", "vec" | "Vec") if ty.args.len() == 1 && ty.args[0].name != "@ref" =>
+                ("vec_push", Some(ty.args)),
+            ("push_str", "string" | "String") if Self::is_place(arg) || matches!(arg, Expr::StrLit(_)) =>
+                ("string_push_str", None),
+            _ => return None,
+        };
+        if self.fn_ret.contains_key(name) || self.types.contains_key(&ty.name) { return None; }
+        let (line, col) = (e.line, e.col);
+        let len = |x: &Expr| crate::closures::call(line, col, "len", vec![x.clone()]);
+        let int = |n: &str| Expr::IntLit(IntLit { line, col, value: n.into(), ty: None, kind: LitKind::Int });
+        let bin = |op: &str, a, b| Expr::Binary(Binary { line, col, op: op.into(),
+            left: Box::new(a), right: Box::new(b), ty: None });
+        let extra = if method == "push" { int("1") } else { len(arg) };
+        let cond = bin("<=", bin("+", len(receiver), extra), int("1099511627776"));
+        let dest = Expr::Move(Move { line, col, name: v.name.clone(), fields: vec![], ty: None });
+        let mut value = crate::closures::call(line, col, name, vec![dest, arg.clone()]);
+        if let Expr::Call(call) = &mut value { call.targs = targs; }
+        let push = Stmt::Assign(Assign { line, col, name: v.name.clone(), value, deref: false });
+        Some(Stmt::If(If { capacity_guard: true, line, col, cond, then: vec![push], els: vec![] }))
+    }
+
     fn stmt(&self, s: &mut Stmt, scopes: &mut Scopes) -> Result<(), PruvError> {
+        if let Stmt::ExprStmt(e) = s {
+            if let Some(push) = self.checked_push(e, scopes) { *s = push; }
+        }
         match s {
             Stmt::Let(l) => {
                 self.expr(&mut l.value, scopes)?;

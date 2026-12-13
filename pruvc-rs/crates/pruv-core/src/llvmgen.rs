@@ -653,7 +653,7 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
         });
         found
     }
-    if !shim && !prog.functions.iter().any(|f| f.params.iter().any(|p| p.view_source.is_some()) || has(&f.body)) {
+    if !shim && !prog.functions.iter().any(|f| f.params.iter().any(|p| p.view_source.is_some() || crate::borrowed::read_text_list(p)) || has(&f.body)) {
         return None;
     }
     fn is_view(e: &Expr, names: &BTreeSet<String>) -> bool {
@@ -863,7 +863,7 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
         }
         let mut names = BTreeSet::new();
         if !shim {
-            for p in f.params.iter_mut().filter(|p| p.view_source.is_some()) {
+            for p in f.params.iter_mut().filter(|p| p.view_source.is_some() || crate::borrowed::read_text_list(p)) {
                 names.insert(p.name.clone());
                 p.ty = VIEW_LIST.into();
             }
@@ -2275,6 +2275,9 @@ pub(crate) fn vec_string_typed_only(f: &Function) -> bool {
     f.params.iter().any(|p| host_vec_string(f, p) && !host_vec_string_c(f, p)) || opt_string_typed_only(f)
         // LG7-7 (R-6f-12a): a `Vec<Vec<T>>` result has no C ABI (no C free walks three levels); only the Rust binding
         || host_nested_vec_ret(f).is_some()
+        // The outer buffer alone is owned. Do not expose a raw Vec<String>
+        // whose elements a C caller could try to free.
+        || crate::borrowed::text_list_result(f)
         // LG7-8 (R-6f-12b): a nested parameter's row views come from the Rust binding only
         || f.params.iter().any(|p| host_nested_param(f, p))
         // LG7-9 (R-6g-14a): a growable inout buffer is for the Rust binding only
@@ -7954,6 +7957,11 @@ impl<'a> FnGen<'a> {
                 self.begin_temps();
                 let c = self.ev(&x.cond, false)?;
                 self.end_temps()?;
+                if x.capacity_guard {
+                    self.guard(&c.a, Fail::Panic1("pruv_panic_arith", "push length exceeds 2^40".into()), false)?;
+                    self.run_block(&x.then, Vec::new())?;
+                    return Ok(());
+                }
                 let thn = self.label("then");
                 let end = self.label("endif");
                 let has_else = !x.els.is_empty();

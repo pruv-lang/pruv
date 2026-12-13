@@ -1487,9 +1487,15 @@ impl<'a> Ownership<'a> {
                 // nothing is consumed, and the local is a borrowed name like a read parameter (no move out of it);
                 // the place is read, so a moved place is a use after move
                 self.expr(&l.value, &mut st)?;
-                self.bor.insert(l.name.clone());
                 if crate::borrowed::is_view_list(l) {
+                    // The local owns the descriptor buffer. borrowed.rs checks its element
+                    // loans and permits a move only as a declared text-list result.
+                    self.bor.remove(&l.name);
+                    st.set(&l.name, V::Live);
+                    declared.push(l.name.clone());
                     self.view_lists.insert(l.name.clone());
+                } else {
+                    self.bor.insert(l.name.clone());
                 }
                 Ok(Some(st))
             }

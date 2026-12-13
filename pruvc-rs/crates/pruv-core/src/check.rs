@@ -458,7 +458,7 @@ struct Checker {
     /// P13: closure value stub -> the function it runs
     closure_targets: HashMap<String, String>,
     sort_callbacks_with_contract: HashSet<String>,
-    sort_host_entries: HashSet<String>,
+    excluded_sort_callbacks: HashSet<String>,
     /// G6: function name -> `take` flags of its parameters (for the ownership checker)
     takes: Takes,
     /// Location of the field move allowed in the current field assignment.
@@ -705,7 +705,7 @@ pub fn check_explicit_target(
     prog.uses_inout = Some(c.uses_inout); // G5 A0: lets the staging guard skip its walk for inout-free programs
     c.explicit = true;
     c.host_entry = hosts.clone();
-    c.sort_host_entries.extend(prog.functions.iter().zip(&hosts)
+    c.excluded_sort_callbacks.extend(prog.functions.iter().zip(&hosts)
         .filter(|(_, host)| **host).map(|(f, _)| f.name.clone()));
     c.run(prog, napi)?;
     for (i, decl) in prog.types.iter().enumerate().skip(g4.ty_meta.len()) {
@@ -1939,7 +1939,10 @@ impl Checker {
                 f.requires.iter().any(|e| !matches!(e, Expr::BoolLit(b) if b.value))
                     || f.params.iter().any(|p| p.refine.is_some())
             ).map(|f| f.name.clone()).collect(),
-            sort_host_entries: prog.functions.iter().enumerate().filter(|(i, _)|
+            // The sort passes owned element slots. A slice of views cannot
+            // stand in for a Vec<String> despite its identical logical type.
+            excluded_sort_callbacks: prog.functions.iter().enumerate().filter(|(i, f)|
+                f.params.iter().any(crate::borrowed::read_text_list) ||
                 prog.explicit.as_ref().and_then(|e| e.fns.get(*i)).is_some_and(|m| m.host_entry)
             ).map(|(_, f)| f.name.clone()).collect(),
             takes,
@@ -4927,7 +4930,7 @@ impl Checker {
                 ));
             }
             // G5 A0: an inout parameter allows element stores but, like every parameter, never whole reassignment
-            let kind = if p.view_source.is_some() { "view_list" } else if p.mode_pos.is_some() { "inout" } else if p.take { "take" } else { "param" };
+            let kind = if p.view_source.is_some() || crate::borrowed::read_text_list(p) { "view_list" } else if p.mode_pos.is_some() { "inout" } else if p.take { "take" } else { "param" };
             scope.insert(p.name.clone(), Entry { ty: pt, mutable: p.view_source.is_some(), kind });
         }
         if f.pred {
@@ -5547,7 +5550,7 @@ impl Checker {
         let init = Expr::BoolLit(BoolLit { line, col, value: b.op != "&&", ty: None });
         Ok(vec![
             Stmt::Let(Let { ghost: false, borrowed: false, line, col, name: name.clone(), mutable: true, ty: boolt().to_key(), value: init, refine: None }),
-            Stmt::If(If { line, col, cond, then: vec![Stmt::Assign(Assign { line, col, name, value: *b.right, deref: false })],
+            Stmt::If(If { capacity_guard: false, line, col, cond, then: vec![Stmt::Assign(Assign { line, col, name, value: *b.right, deref: false })],
                 els: Vec::new() }),
         ])
     }
@@ -6529,7 +6532,13 @@ impl Checker {
                             return Err(terr(s.line, s.col, "return_type", "function returns (); use `return;`", ""));
                         }
                         self.boundary = boundary_of(v);
-                        let checked = if self.borrowed_result && ret == strt()
+                        let checked = if self.borrowed_result && ret.to_key() == "vec<string>" {
+                            if !matches!(&*v, Expr::Move(m) if m.fields.is_empty()
+                                && scope.get(&m.name).is_some_and(|e| e.kind == "view_list")) {
+                                return Err(terr(s.line, s.col, "borrow_escape", "return move of a local Vec<ref str>", ""));
+                            }
+                            self.expect(v, &ret, scope, false, None).map(|_| ())
+                        } else if self.borrowed_result && ret == strt()
                             && matches!(&*v, Expr::Call(x) if ValueMatch::matches(x))
                         {
                             // LG7-4 (R-6g9-24): a value match returns the chosen arm's view
@@ -7335,7 +7344,7 @@ impl Checker {
                 out.insert(0, Stmt::Let(Let { ghost: false, borrowed: false, line: m.line, col: m.col, name: format!("pruv_pat{}", self.pat_tmp),
                     mutable: false, ty: t.to_key(), value: m.scrutinee.clone(), refine: None }));
             }
-            return Ok(vec![Stmt::If(If { line: m.line, col: m.col,
+            return Ok(vec![Stmt::If(If { capacity_guard: false, line: m.line, col: m.col,
                 cond: Expr::BoolLit(BoolLit { line: m.line, col: m.col, value: true, ty: None }), then: out, els: Vec::new() })]);
         }
         let Some(st) = out.pop() else { unreachable!("a lowered match") };
@@ -7519,7 +7528,7 @@ impl Checker {
             ty: t.to_key(), value: m.scrutinee.clone(), refine: None })];
         lower_arm_pat(&tmp, ps, &t, *l, *c, &mut then)?;
         then.extend(a.body.iter().cloned());
-        Ok(Stmt::If(If { line: m.line, col: m.col,
+        Ok(Stmt::If(If { capacity_guard: false, line: m.line, col: m.col,
             cond: Expr::BoolLit(BoolLit { line: m.line, col: m.col, value: true, ty: None }), then, els: Vec::new() }))
     }
 
@@ -7623,10 +7632,10 @@ impl Checker {
             let op = if slice_arm_shape(&a.ctor).is_some_and(|r| r.is_some()) { ">=" } else { "==" };
             let cond = Expr::Binary(Binary { line: a.line, col: a.col, op: op.into(), left: Box::new(len()),
                 right: Box::new(int(k)), ty: None });
-            els = vec![Stmt::If(If { line: a.line, col: a.col, cond, then: arm_block(a), els })];
+            els = vec![Stmt::If(If { capacity_guard: false, line: a.line, col: a.col, cond, then: arm_block(a), els })];
         }
         if m.arms.len() == 1 {
-            return Ok(Stmt::If(If { line, col, cond: Expr::BoolLit(BoolLit { line, col, value: true, ty: None }),
+            return Ok(Stmt::If(If { capacity_guard: false, line, col, cond: Expr::BoolLit(BoolLit { line, col, value: true, ty: None }),
                 then: els, els: Vec::new() }));
         }
         Ok(els.pop().expect("the chain is one if"))
@@ -7669,7 +7678,7 @@ impl Checker {
             }
         }
         out.extend(a.body.iter().cloned());
-        Ok(Stmt::If(If { line, col, cond: Expr::BoolLit(BoolLit { line, col, value: true, ty: None }),
+        Ok(Stmt::If(If { capacity_guard: false, line, col, cond: Expr::BoolLit(BoolLit { line, col, value: true, ty: None }),
             then: out, els: Vec::new() }))
     }
 
@@ -10580,7 +10589,7 @@ impl Checker {
             None => callback.name.clone(),
         };
         let f = self.funcs.get(&name).ok_or_else(signature)?;
-        if f.foreign || f.pred || f.lemma || !f.tparams.is_empty() || self.sort_host_entries.contains(&name)
+        if f.foreign || f.pred || f.lemma || !f.tparams.is_empty() || self.excluded_sort_callbacks.contains(&name)
             || f.params.len() != count || f.params.iter().any(|ty| ty != elem) || f.ret != i64t()
             || f.inout.iter().any(|mode| *mode) || self.takes[&name].iter().any(|take| *take)
         {
@@ -13574,7 +13583,7 @@ fn x_guarded(f: &Function) -> Vec<Stmt> {
     if GType::from_key(&f.ret) == boolt() {
         undef = Expr::Binary(Binary { line, col, op: "==".into(), left: Box::new(undef), right: Box::new(int("0")), ty: None });
     }
-    vec![Stmt::If(If { line, col, cond, then: body, els: vec![Stmt::Return(Return { line, col, value: Some(undef) })] })]
+    vec![Stmt::If(If { capacity_guard: false, line, col, cond, then: body, els: vec![Stmt::Return(Return { line, col, value: Some(undef) })] })]
 }
 
 // Share the statement match checks and binder substitution for a returned Option match.
@@ -14414,14 +14423,14 @@ fn pat_stmts(node: &PNode, scrut: &Expr, bodies: &[Vec<Stmt>], tuples: &[Vec<(St
             let (cond, swap) = pat_cond(line, col, tested, lit);
             let (a, b) = (pat_stmts(a, scrut, bodies, tuples, guards, line, col)?, pat_stmts(b, scrut, bodies, tuples, guards, line, col)?);
             let (then, els) = if swap { (b, a) } else { (a, b) };
-            vec![Stmt::If(If { line, col, cond, then, els })]
+            vec![Stmt::If(If { capacity_guard: false, line, col, cond, then, els })]
         }
         PNode::Guard(k, binds, rest) => {
             let mut cond = guards[*k].clone().expect("a guarded arm");
             subst_binds(&mut cond, binds, &tuples[*k])?;
             let then = pat_stmts(&PNode::Leaf(*k, binds.clone()), scrut, bodies, tuples, guards, line, col)?;
             let els = pat_stmts(rest, scrut, bodies, tuples, guards, line, col)?;
-            vec![Stmt::If(If { line: cond.line(), col: cond.col(), cond, then, els })]
+            vec![Stmt::If(If { capacity_guard: false, line: cond.line(), col: cond.col(), cond, then, els })]
         }
     })
 }

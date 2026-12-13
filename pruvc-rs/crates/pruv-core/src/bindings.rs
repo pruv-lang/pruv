@@ -2055,7 +2055,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 || crate::intwidth::of(&f.ty).is_some())
             && !prog.functions.iter().flat_map(|f| &f.params).any(|p|
                 p.ty == ty || crate::llvmgen::host_vec_struct(&tt, &p.ty).is_some_and(|s| s.name == ty)));
-    if !records.is_empty() || !enums.is_empty() || prog.functions.iter().any(|f| crate::llvmgen::option_record_vec_element(&f.ret).is_some()) {
+    if !records.is_empty() || !enums.is_empty() || prog.functions.iter().any(|f| crate::borrowed::text_list_result(f) || crate::llvmgen::option_record_vec_element(&f.ret).is_some()) {
         o.push(ADOPT_VEC_DROP.into()); // GAPFIX-14c5: Vec<R> results (drop_unused_adopt removes it when unused)
     }
     // GAPFIX-14c6: every adopt helper is printed and drop_unused_adopt keeps the called ones (a hand-typed result
@@ -2258,9 +2258,13 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                     format!("{}: &{}", p.name, rty(&p.ty, false))
                 } else if crate::llvmgen::host_vec_string(f, p) {
                     // L-LG13
-                    format!("{}: {}", p.name, if p.take { "::std::vec::Vec<::std::string::String>" } else { "&[::std::string::String]" })
+                    format!("{}: {}", p.name, if p.take { "::std::vec::Vec<::std::string::String>" }
+                        else if crate::borrowed::lends_string_vec(f, &p.name) { "&'a [::std::string::String]" }
+                        else { "&[::std::string::String]" })
                 } else if crate::llvmgen::mixed_vec_string(&tt, f, p) {
                     format!("{}: {}pruv_owned::PruvOwned<pruv_owned::PruvText>", p.name, if p.take { "" } else { "&" })
+                } else if p.by_ref && crate::llvmgen::owning_record_option(&tt, &p.ty) {
+                    format!("{}: ::std::option::Option<&{}>", p.name, g_arg(&p.ty))
                 } else if crate::llvmgen::owning_record_option(&tt, &p.ty) {
                     // GAPFIX-14c5 A1-core: the hand types of the rs/rust output (the pruv_conv views cross)
                     format!("{}: {}{}", p.name, if plain_ty(&tt, &p.ty, 0) { "" } else { "&" }, rty(&p.ty, false))
@@ -2300,7 +2304,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             })
             .collect();
         let ps = ps.join(", ");
-        let ret = if f.ret == "result<vec<i64>>" { " -> ::std::result::Result<::std::vec::Vec<i64>, i64>".to_string() } else if crate::llvmgen::native_option_result(&tt, &f.ret) { format!(" -> {}", rty(&f.ret, false)) } else if let Some(e) = crate::llvmgen::host_nested_vec_ret(f) { format!(" -> ::std::vec::Vec<::std::vec::Vec<{}>>", if e == "string" { "::std::string::String" } else { e }) } else if crate::llvmgen::host_vec_string_ret(f) { " -> ::std::vec::Vec<::std::string::String>".to_string() } else if let Some(kind) = crate::llvmgen::host_map_ret(f) { format!(" -> ::std::collections::HashMap<::std::string::String, {}>", if kind == "string" { "::std::string::String" } else { kind }) } else if let Some(s) = crate::llvmgen::host_tuple(&tt,&f.ret) { format!(" -> {}",tuple_rust_ty(&tt,s)) } else if wide_option(&f.ret) { format!(" -> {}", rty(&f.ret, false)) } else if legacy_text_record(&f.ret) { format!(" -> {}", f.ret) } else if crate::llvmgen::host_enum(&tt, &f.ret).is_some() || crate::llvmgen::entry_record_result(&tt, f).is_some() { format!(" -> {}", f.ret) } else if crate::llvmgen::host_descriptor(&tt, &f.ret) && mirror_vec_elem(&tt, &f.ret).is_some() || crate::gtype::key_is_scalar_vec(&f.ret) { format!(" -> {}", rty(&f.ret, false)) } else if crate::llvmgen::host_descriptor(&tt, &f.ret) { format!(" -> {}", descriptor_type(&f.ret)) } else if f.ret == "unit" { String::new() } else if crate::llvmgen::view_ret(f) {
+        let ret = if f.ret == "result<vec<i64>>" { " -> ::std::result::Result<::std::vec::Vec<i64>, i64>".to_string() } else if crate::llvmgen::native_option_result(&tt, &f.ret) { format!(" -> {}", rty(&f.ret, false)) } else if let Some(e) = crate::llvmgen::host_nested_vec_ret(f) { format!(" -> ::std::vec::Vec<::std::vec::Vec<{}>>", if e == "string" { "::std::string::String" } else { e }) } else if crate::borrowed::text_list_result(f) { " -> ::std::vec::Vec<&'a str>".into() } else if crate::llvmgen::host_vec_string_ret(f) { " -> ::std::vec::Vec<::std::string::String>".to_string() } else if let Some(kind) = crate::llvmgen::host_map_ret(f) { format!(" -> ::std::collections::HashMap<::std::string::String, {}>", if kind == "string" { "::std::string::String" } else { kind }) } else if let Some(s) = crate::llvmgen::host_tuple(&tt,&f.ret) { format!(" -> {}",tuple_rust_ty(&tt,s)) } else if wide_option(&f.ret) { format!(" -> {}", rty(&f.ret, false)) } else if legacy_text_record(&f.ret) { format!(" -> {}", f.ret) } else if crate::llvmgen::host_enum(&tt, &f.ret).is_some() || crate::llvmgen::entry_record_result(&tt, f).is_some() { format!(" -> {}", f.ret) } else if crate::llvmgen::host_descriptor(&tt, &f.ret) && mirror_vec_elem(&tt, &f.ret).is_some() || crate::gtype::key_is_scalar_vec(&f.ret) { format!(" -> {}", rty(&f.ret, false)) } else if crate::llvmgen::host_descriptor(&tt, &f.ret) { format!(" -> {}", descriptor_type(&f.ret)) } else if f.ret == "unit" { String::new() } else if crate::llvmgen::view_ret(f) {
             // GAPFIX-2: a view result borrows the `from` arguments (`&'a`), or is read-only static data (`&'static`)
             let base = match f.ret.as_str() { "str" => "str", "array_u16" => "[u16]", _ => "[u8]" }; // GAPFIX-14a S4d
             format!(" -> &'{} {base}", if f.borrowed_result { "a" } else { "static" })
@@ -2780,6 +2784,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             body.push(match crate::llvmgen::host_nested_vec_ret(f) {
                 Some("string") => "pruv__adopt_rows(pruv__out, |r| pruv__adopt_strings(r))".into(),
                 Some(e) => format!("pruv__adopt_rows(pruv__out, |r| pruv__adopt_vec(r.data.cast::<{e}>(), r.len, r.cap))"),
+                // The third word of each view is zero. Only the outer allocation is transferred.
+                None if crate::borrowed::text_list_result(f) => "pruv__adopt_vec_drop(pruv__out.data.cast::<pruv_owned::PruvOwnedRaw>(), pruv__out.len, pruv__out.cap, |v| { let b = if v.data.is_null() { &[][..] } else { ::std::slice::from_raw_parts(v.data, v.len as usize) }; ::std::str::from_utf8_unchecked(b) })".into(),
                 None => "pruv__adopt_strings(pruv__out)".into(),
             });
         } else if let Some(size) = crate::llvmgen::host_string_sum(&tt, &f.ret) {

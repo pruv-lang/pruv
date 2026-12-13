@@ -2991,6 +2991,10 @@ impl<'a> Gen<'a> {
         });
         let source = f.params.iter().find_map(|p| p.view_source);
         let param_types: Vec<String> = f.params.iter().enumerate().map(|(i, p)| {
+            if crate::borrowed::read_text_list(p) {
+                self.view_lists.insert(p.name.clone());
+                return "&[&str]".into();
+            }
             if p.view_source.is_some() {
                 self.view_lists.insert(p.name.clone());
                 return "&mut ::std::vec::Vec<&'a str>".into();
@@ -3018,6 +3022,8 @@ impl<'a> Gen<'a> {
                 } else {
                     format!("&mut {}", rty(&p.ty, false))
                 }
+            } else if p.by_ref && p.ty.starts_with("option<") {
+                format!("::std::option::Option<&{}>", crate::llvmgen::host_option_payload(&p.ty).unwrap())
             } else if p.by_ref && !self.is_ext(Some(&p.ty)) {
                 format!("&{}", rty(&p.ty, false)) // SD-LANG-16 (R-6g9-21): a read `ref S` of a plain struct
             } else {
@@ -3061,6 +3067,8 @@ impl<'a> Gen<'a> {
         let result = GType::from_key(&f.ret);
         let ret = if let Some(base) = result.view_payload() {
             format!(" -> {}", crate::emit_common::view_wrapper_rty(&result, base, "'a "))
+        } else if crate::borrowed::text_list_result(f) {
+            " -> ::std::vec::Vec<&'a str>".into()
         } else if f.borrowed_result && crate::borrowed::table_type(&f.ret) {
             format!(" -> {}", Self::key_table_rty(&f.ret, "&'a "))
         } else if f.borrowed_result {
@@ -3172,8 +3180,12 @@ impl<'a> Gen<'a> {
         if self.cost {
             let take_ext = std::mem::take(&mut self.take_ext); // the cost helper takes every extended parameter as `&Name`
             let cps = join_map(&f.params, ", ", |p| {
-                if p.view_source.is_some() {
+                if p.view_source.is_some() || crate::borrowed::read_text_list(p) {
                     format!("{}: &[&str]", p.name)
+                } else if p.by_ref && p.ty.starts_with("option<") {
+                    format!("{}: ::std::option::Option<&{}>", p.name, crate::llvmgen::host_option_payload(&p.ty).unwrap())
+                } else if crate::borrowed::lends_string_vec(f, &p.name) {
+                    format!("{}: &[::std::string::String]", p.name)
                 } else if p.mode_pos.is_some() && !GType::from_key(&p.ty).is_array() {
                     format!("{}: &{}", p.name, self.rt(&p.ty, false))
                 } else {
@@ -6559,7 +6571,10 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 let prev = std::mem::replace(&mut self.utf8_ok, utf8_checked(x));
                 self.block(&x.then, ind + 1)?;
                 self.utf8_ok = prev;
-                if !x.els.is_empty() {
+                if x.capacity_guard {
+                    self.emit(ind, "} else {");
+                    self.emit(ind + 1, r#"panic!("pruv: arithmetic error: push length exceeds 2^40");"#);
+                } else if !x.els.is_empty() {
                     self.emit(ind, "} else {");
                     self.block(&x.els, ind + 1)?;
                 }

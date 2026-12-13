@@ -75,9 +75,18 @@ fn vec_string(ty: &str) -> bool {
 
 /// R-6g9-22 and R-6g9-23 lend read Vec<String> parameters as slices.
 pub(crate) fn lends_string_vec(f: &Function, name: &str) -> bool {
-    f.borrowed_result && (f.ret == "str" || table_type(&f.ret))
+    f.borrowed_result && (f.ret == "str" || is_option_str_view(&f.ret) || text_list_result(f) || table_type(&f.ret))
         && f.borrow_from.as_ref().is_some_and(|from| from.iter().any(|n| n == name))
         && f.params.iter().any(|p| p.name == name && vec_string(&p.ty))
+}
+
+// The proof model retains Vec<String>. Only the outer vector owns storage.
+pub(crate) fn text_list_result(f: &Function) -> bool {
+    f.borrowed_result && f.ret == "vec<string>"
+}
+
+pub(crate) fn read_text_list(p: &Param) -> bool {
+    p.by_ref && p.ty == "vec<string>"
 }
 
 pub(crate) fn key_table(l: &Let) -> bool { l.borrowed && table_type(&l.ty) }
@@ -370,7 +379,8 @@ fn owned_buffer_path(
         ty = substitute(&GType::from_key(&field.ty), &args);
     }
     // LG7-4 (R-6g9-24): `text`: a `ref str` result of a read record parameter may lend one owned String field
-    (is_view_base(&ty.to_key()) || text && ty.owner.is_none() && matches!(ty.name.as_str(), "string" | "String")).then_some(())
+    (is_view_base(&ty.to_key()) || text && ty.owner.is_none() && (matches!(ty.name.as_str(), "string" | "String")
+        || matches!(ty.to_key().as_str(), "option<string>" | "option<String>"))).then_some(())
 }
 
 pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
@@ -453,14 +463,16 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
         // R-6f-7 (LG-3): a non-generic root host entry may return `ref str` / `ref [u8]` borrowed from its direct read
         // `str` / `[u8]` parameters (Rust `&'a str` tied to `&'a` arguments), and (GAPFIX-14a S4d) `ref [u16]` borrowed
         // from its direct read `[u16]` parameters; every other position stays banned.
+        let list_result = host && f.ret.contains("@ref") && view_list_type_base(&f.ret) == Some("str");
         let host_view = host && f.tparams.is_empty() && f.foreign.is_none()
             && (matches!(f.ret.as_str(), "@ref<str>" | "@ref<array_u8>" | "@ref<array_u16>")
-                || option_view_result(&f.ret));
+                || list_result || option_view_result(&f.ret));
         let host_text = host && f.foreign.is_none() && f.tparams.is_empty()
             && prog.raw_entries.as_deref() != Some("c") && f.params.iter().all(|p| p.mode_pos.is_none());
+        let read_lists = permitted && f.borrow_from.is_none();
         // A unit result leaves the existing from-clause free to describe one output list.
         // Resolve it before erasing the element type, keeping result loans separate.
-        if let Some(out) = f.params.iter().position(|p| p.ty.contains("@ref") && view_list_type_base(&p.ty) == Some("str")) {
+        if let Some(out) = f.params.iter().position(|p| p.mode_pos.is_some() && p.ty.contains("@ref") && view_list_type_base(&p.ty) == Some("str")) {
             let Some([source]) = f.borrow_from.as_deref() else { return Err(signature(f.line, f.col)) };
             let Some(index) = f.params.iter().position(|p| &p.name == source && p.ty == "str"
                 && !p.take && p.mode_pos.is_none()) else { return Err(signature(f.line, f.col)) };
@@ -473,6 +485,27 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
             f.borrow_from = None;
         }
         for p in &mut f.params {
+            if read_lists && !p.take && p.mode_pos.is_none() && p.ty.contains("@ref")
+                && view_list_type_base(&p.ty) == Some("str") {
+                p.ty = "vec<string>".into();
+                p.by_ref = true;
+                continue;
+            }
+            // An optional record reference has the logical value of a read Option<R>.
+            if host_text && !p.take {
+                if let Some(base) = p.ty.strip_prefix("option<@ref<").and_then(|t| t.strip_suffix(">>"))
+                    .filter(|t| records.contains(*t) && owns_storage(t, &declarations, &mut HashSet::new())) {
+                    // The logical type erases the reference. Do not let the option
+                    // itself be copied, returned or passed to an owned Option<R> slot.
+                    if !only_matched(&f.body, &p.name) || f.requires.iter().chain(&f.ensures)
+                        .chain(&f.decreases).chain(&f.cost).any(|e| crate::check::mentions(e, &p.name)) {
+                        return Err(signature(f.line, f.col));
+                    }
+                    p.ty = format!("option<{base}>");
+                    p.by_ref = true;
+                    continue;
+                }
+            }
             if (permitted || host_text) && !p.take && p.mode_pos.is_none() && is_option_str_view(&p.ty) {
                 continue;
             }
@@ -513,12 +546,16 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
             // path, no `inout`, `take`, state or borrowing-struct parameter), even when only a literal is returned.
             let names = f.borrow_from.as_deref().unwrap_or(&[]);
             let direct = |n: &String| f.params.iter().any(|p| &p.name == n && !p.take && p.mode_pos.is_none()
-                && !p.by_ref && if f.ret == "@ref<array_u16>" { p.ty == "array_u16" } else { matches!(p.ty.as_str(), "str" | "array_u8") });
+                && !p.by_ref && if vec_string(&p.ty) {
+                    (list_result || is_option_str_view(&f.ret) || f.ret == "@ref<str>") && f.params.iter().all(|q| !q.take && q.mode_pos.is_none())
+                } else if f.ret == "@ref<array_u16>" { p.ty == "array_u16" } else { matches!(p.ty.as_str(), "str" | "array_u8") });
             if names.is_empty() || names.iter().enumerate().any(|(k, n)| names[..k].contains(n) || !direct(n)) {
                 return Err(error(f.line, f.col, "borrow_signature",
                     "a host entry view result borrows only from direct read str / [u8] parameters (a ref [u16] result: [u16] parameters): from(p1, .., pn)"));
             }
-            if !option_view_result(&f.ret) {
+            if list_result {
+                f.ret = "vec<string>".into();
+            } else if !option_view_result(&f.ret) {
                 f.ret = f.ret["@ref<".len()..f.ret.len() - 1].to_string();
             }
             f.borrowed_result = true;
@@ -555,19 +592,19 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
                     if let Some(path) = path {
                         if p.take || p.mode_pos.is_some() || names.contains(&p.name)
                             || owned_buffer_path(&p.ty, path, &declarations, &structs,
-                                permitted && f.ret == "str" && records.contains(&p.ty)).is_none()
+                                permitted && (f.ret == "str" || is_option_str_view(&f.ret)) && records.contains(&p.ty)).is_none()
                         {
                             return Err(signature(f.line, f.col));
                         }
                         continue;
                     }
-                    let read_vec = (f.ret == "str" || table_type(&f.ret))
+                    let read_vec = (f.ret == "str" || is_option_str_view(&f.ret) || table_type(&f.ret))
                         && vec_string(&p.ty) && p.mode_pos.is_none();
                     // LG7-4 (R-6g9-24): a `ref str` result of a non-generic internal fn may view an owned String
                     // field (or a read-matched `Option<String>` field's payload) of a read record parameter
                     // (`a: S` or `a: ref S`); hand `fn f<'a>(a: &'a S) -> &'a str`
                     // A record with no String storage is a Copy value passed by value; it has no text to lend
-                    let read_record = permitted && f.ret == "str" && records.contains(&p.ty) && p.mode_pos.is_none()
+                    let read_record = permitted && (f.ret == "str" || is_option_str_view(&f.ret)) && records.contains(&p.ty) && p.mode_pos.is_none()
                         && owns_storage(&p.ty, &declarations, &mut HashSet::new());
                     if p.take || !(is_view_base(&p.ty) || read_vec || read_record || (borrowing.contains(&p.ty) && p.mode_pos.is_none())) {
                         return Err(signature(f.line, f.col));
@@ -587,6 +624,7 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
         prepare_block(&mut f.body, f.tparams.is_empty(), &borrowing, &enums, &records, if host { &f.params } else { &[] })?;
     }
     let functions = prog.functions.iter().map(|f| (f.name.as_str(), f)).collect();
+    let has_read_lists = prog.functions.iter().any(|f| f.params.iter().any(read_text_list));
     for f in &prog.functions {
         let mut names: HashMap<_, _> = f.params.iter().filter(|p| p.borrowed_keys)
             .map(|p| (p.name.clone(), TableBinding::read(&p.ty))).collect();
@@ -600,12 +638,30 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
         for e in f.decreases.iter().chain(&f.cost) {
             table_uses(e, &names, &functions)?;
         }
+        // A view list has a unique declaration. Keep its logical type distinct at calls.
+        let mut text_lists = HashSet::new();
+        if has_read_lists {
+            text_lists.extend(f.params.iter().filter(|p| read_text_list(p) || p.view_source.is_some()).map(|p| p.name.clone()));
+            crate::foreign_shim::walk_stmts(&f.body, &mut |n| {
+                if let Node::Let(l) = n {
+                    if is_view_list(l) && !is_byte_view_list(l) { text_lists.insert(l.name.clone()); }
+                }
+            });
+        }
         // A lent Vec slice can be forwarded to another lent slice parameter.
         let mut bad = None;
         let mut visit = |n: Node<'_>| {
             let Node::Expr(Expr::Call(c)) = n else { return };
             let Some(callee) = functions.get(c.name.as_str()) else { return };
+            // A list result must not re-enter the program as an owned Vec<String>.
+            if text_list_result(callee) || callee.params.iter().any(|p| p.by_ref && p.ty.starts_with("option<")) {
+                bad = Some((c.line, c.col));
+            }
             for (i, a) in c.args.iter().enumerate() {
+                if has_read_lists && callee.params.get(i).is_some_and(read_text_list)
+                    && !matches!(a, Expr::Var(v) if text_lists.contains(&v.name)) {
+                    bad = Some((a.line(), a.col()));
+                }
                 if let Expr::Var(v) = a {
                     if bad.is_none() && lends_string_vec(f, &v.name)
                         && !callee.params.get(i).is_some_and(|q| lends_string_vec(callee, &q.name)) {
@@ -622,6 +678,17 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
         check_tables(&f.body, &mut names, f, &functions)?;
     }
     Ok(())
+}
+
+fn only_matched(body: &[Stmt], name: &str) -> bool {
+    body.iter().all(|st| {
+        let direct = matches!(st, Stmt::Match(m) if matches!(&m.scrutinee, Expr::Var(v) if v.name == name));
+        let mut valid = true;
+        let mut nested = true;
+        walk_statement(st, &mut |e| valid &= direct || !crate::check::mentions(e, name),
+            &mut |_, _, _, _| {}, &mut |block| nested &= only_matched(block, name));
+        valid && nested
+    })
 }
 
 /// R-6g9-22: the names `match` arms bind (one entry per arm binder), for the one-name-per-function rule.
@@ -760,7 +827,7 @@ pub(crate) fn first_borrow(prog: &Program) -> Option<(i64, i64)> {
         }
     }
     for f in &prog.functions {
-        if f.borrow_from.is_some() || f.params.iter().any(|p| p.view_source.is_some()) {
+        if f.borrow_from.is_some() || f.params.iter().any(|p| p.view_source.is_some() || read_text_list(p)) {
             return Some((f.line, f.col));
         }
         let mut position = None;
@@ -1276,7 +1343,8 @@ impl Analysis<'_> {
         } else {
             match e {
                 Expr::Move(m) if m.fields.is_empty() && expr_ty(e).as_deref().is_some_and(|ty|
-                    self.records.contains_key(ty) || self.enums.contains_key(ty) || table_type(ty)) => match locals.get(&m.name) {
+                    self.records.contains_key(ty) || self.enums.contains_key(ty) || table_type(ty)
+                        || ty == "vec<string>" && self.lists.borrow().contains_key(&m.name)) => match locals.get(&m.name) {
                     Some(Origin::View(held)) => roots = held.clone(),
                     _ => merge(&mut roots, Source::direct(&m.name), Access::Read),
                 },
@@ -1941,6 +2009,10 @@ pub(crate) fn check(prog: &Program, place_functions: &PlaceFunctions) -> Res<()>
             }
             if f.params.iter().any(|p| &p.name == t) { return Err(signature(f.line, f.col)); }
         }
+        for p in f.params.iter().filter(|p| read_text_list(p)) {
+            if declared.iter().any(|(n, _, _)| n == &p.name) { return Err(signature(f.line, f.col)); }
+            lists.push(p.name.clone());
+        }
         let output = f.params.iter().find_map(|p| p.view_source.map(|i| (&p.name, &f.params[i].name)));
         if let Some((name, source)) = output {
             if declared.iter().any(|(n, _, _)| n == name || n == source) {
@@ -2122,7 +2194,7 @@ fn view_lists(f: &Function, funcs: &HashMap<&str, &Function>) -> Res<Vec<String>
         });
         if let Some(err) = invalid { return Err(err); }
     }
-    let outputs = f.params.iter().filter(|p| p.view_source.is_some()).map(|p| p.name.as_str());
+    let outputs = f.params.iter().filter(|p| p.view_source.is_some() || read_text_list(p)).map(|p| p.name.as_str());
     if lists.is_empty() && outputs.clone().next().is_none() { return Ok(lists); }
     let set: HashSet<&str> = lists.iter().map(String::as_str).chain(outputs).collect();
     // a program's own `vec_join` keeps the name (R-6g9-16), so passing the list to it is an escape
@@ -2141,7 +2213,8 @@ fn view_lists(f: &Function, funcs: &HashMap<&str, &Function>) -> Res<Vec<String>
             Expr::Call(c) if funcs.contains_key(c.name.as_str()) => {
                 let params = &funcs[c.name.as_str()].params;
                 c.args.iter().enumerate().try_for_each(|(i, a)| {
-                    if list(a, true) && params.get(i).is_some_and(|p| p.view_source.is_some()) { Ok(()) }
+                    if list(a, true) && params.get(i).is_some_and(|p| p.view_source.is_some())
+                        || list(a, false) && params.get(i).is_some_and(read_text_list) { Ok(()) }
                     else { uses(a, set, funcs) }
                 })
             }
@@ -2150,8 +2223,10 @@ fn view_lists(f: &Function, funcs: &HashMap<&str, &Function>) -> Res<Vec<String>
             _ => crate::refine::kids(e).into_iter().try_for_each(|k| uses(k, set, funcs)),
         }
     }
-    fn block(body: &[Stmt], set: &HashSet<&str>, funcs: &HashMap<&str, &Function>) -> Res<()> {
+    fn block(body: &[Stmt], set: &HashSet<&str>, funcs: &HashMap<&str, &Function>, result: bool) -> Res<()> {
         for st in body {
+            if result && matches!(st, Stmt::Return(Return { value: Some(Expr::Move(m)), .. })
+                if m.fields.is_empty() && set.contains(m.name.as_str())) { continue; }
             let (mut exprs, mut writes, mut blocks) = (Vec::new(), Vec::new(), Vec::new());
             walk_statement(st, &mut |e| exprs.push(e), &mut |name, _, line, col| writes.push((name, line, col)),
                 &mut |b| blocks.push(b));
@@ -2159,10 +2234,71 @@ fn view_lists(f: &Function, funcs: &HashMap<&str, &Function>) -> Res<Vec<String>
                 return Err(error(line, col, "borrow_escape", "a Vec<ref str> list cannot be reassigned"));
             }
             exprs.into_iter().try_for_each(|e| uses(e, set, funcs))?;
-            blocks.into_iter().try_for_each(|b| block(b, set, funcs))?;
+            blocks.into_iter().try_for_each(|b| block(b, set, funcs, result))?;
         }
         Ok(())
     }
-    block(&f.body, &set, funcs)?;
+    block(&f.body, &set, funcs, text_list_result(f))?;
     Ok(lists)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn list_and_option_sources_are_checked_before_emission() {
+        for (code, src) in [
+            ("borrow_escape", "pub fn outside(t: str, ids: Vec<String>) -> Vec<ref str> from(t) ! alloc {
+                let mut out: Vec<ref str> = vec_new::<ref str>();
+                if len(ids) > 0 { vec_push::<ref str>(inout out, vec_get::<String>(ids, 0)); }
+                return move out;
+            }"),
+            ("borrow_escape", "pub fn f(a: str, b: str) -> Vec<ref str> from(a) ! alloc {
+                let mut v: Vec<ref str> = vec_new::<ref str>();
+                vec_push::<ref str>(inout v, b);
+                return move v;
+            }"),
+            ("borrow_escape", "pub fn f(a: str) -> Vec<ref str> from(a) ! alloc {
+                let t: String = string_from(a);
+                let mut v: Vec<ref str> = vec_new::<ref str>();
+                vec_push::<ref str>(inout v, t);
+                return move v;
+            }"),
+            ("borrow_escape", "pub fn f(a: str) -> Vec<ref str> from(a) ! alloc {
+                let mut v: Vec<String> = vec_new::<String>();
+                return move v;
+            }"),
+            ("borrow_escape", "pub fn f(a: str, v: Vec<String>) -> Option<ref str> from(a) {
+                if len(v) == 0 { return None; }
+                let s: ref str = vec_get::<String>(v, 0);
+                return Some(s);
+            }"),
+            ("borrow_signature", "pub fn f(take v: Vec<String>) -> Option<ref str> from(v) { return None; }"),
+            ("borrow_signature", "pub struct R { title: String }
+                fn helper(s: Option<R>) -> bool { return false; }
+                pub fn bad(s: Option<ref R>) -> bool { return helper(s); }"),
+            ("closure_kind", "fn k(v: Vec<ref str>) -> i64 { return len(v); }
+                pub fn bad() -> i64 ! alloc {
+                    let mut rows: Vec<Vec<String>> = vec_new::<Vec<String>>();
+                    vec_sort_by_key::<Vec<String>>(inout rows, k);
+                    return len(rows);
+                }"),
+            ("borrow_signature", "fn lines_len(v: Vec<ref str>) -> i64 { return len(v); }
+                pub fn f(v: Vec<String>) -> i64 { return lines_len(v); }"),
+            ("borrow_signature", "pub fn names(s: str) -> Vec<ref str> from(s) ! alloc {
+                let mut v: Vec<ref str> = vec_new::<ref str>(); return move v;
+            }
+            pub fn f(s: str) -> Vec<String> ! alloc { return names(s); }"),
+            ("borrow_escape", "pub struct R { first: Option<String>, second: Option<String> }
+                fn view(a: ref R) -> Option<ref str> from(a.first) {
+                    let t: Option<ref str> = a.second; return t;
+                }
+                pub fn f() -> i64 { return 0; }"),
+        ] {
+            let mut unit = crate::modules::load_source(std::path::Path::new("main.pruv"), src)
+                .unwrap_or_else(|_| panic!("load: {src}"));
+            let result = crate::check::check_explicit(&mut unit.prog, unit.g4.as_mut().unwrap(), &[]);
+            let Err(err) = result else { panic!("accepted: {src}") };
+            assert_eq!(err.code, code, "{src}");
+        }
+    }
 }
