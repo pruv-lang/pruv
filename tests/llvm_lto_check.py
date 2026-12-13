@@ -11,6 +11,7 @@
    with "failed to initiate panic, error 5", a tiny host here did not reproduce it.)
 Exit 0 = pass (step 3 prints SKIP with the reason when versions differ on this machine), 1 = fail."""
 import importlib, os, platform, re, shutil, subprocess, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -134,6 +135,12 @@ def main():
         if "clang" not in p3:
             print("lto: SKIP (%s)" % p3["reason"])
         else:
+            # Concurrent cold plans in run_all share a working directory. Each probe
+            # must read its own IR, even when another worker finishes first.
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                cpus = list(pool.map(m3.rustc_target_cpu, [rustc] * 8))
+            if any(cpu != p3["cpu"] for cpu in cpus):
+                fails.append("parallel rustc CPU probes %r differ from %r" % (cpus, p3["cpu"]))
             bc = os.path.join(work, "gen_lto.o")
             err = m3.bitcode(p3["clang"], os.path.join(work, "gen.ll"), bc, cpu=p3.get("cpu"))
             if err:
