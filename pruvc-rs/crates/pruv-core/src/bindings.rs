@@ -2819,7 +2819,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             body.push(format!("let mut pruv__out = {out_ty} {{ data: ::std::ptr::null_mut(), len: 0 }};"));
             body.push(format!("{callo};"));
             let view = format!("::std::slice::from_raw_parts(pruv__out.data as *const {elem}, pruv__out.len as usize)");
-            body.push(format!("if pruv__out.len > 0 {{ {} }} else {{ {empty} }}",
+            // Preserve empty byte offsets. Static [] can point at a byte-aligned global, unsuitable for u16.
+            let present = if elem == "u16" { "pruv__out.len > 0" } else { "!pruv__out.data.is_null()" };
+            body.push(format!("if {present} {{ {} }} else {{ {empty} }}",
                 if f.ret == "str" { format!("::std::str::from_utf8_unchecked({view})") } else { view.to_string() }));
         } else if f.ret == "str" {
             // G2 B2: after the check, take it as a Rust String

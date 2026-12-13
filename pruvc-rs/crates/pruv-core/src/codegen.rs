@@ -7610,10 +7610,13 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 ));
             }
         }
-        if matches!(x.name.as_str(), "string_lowercase" | "string_replace" | "string_contains_char" | "string_contains_text" | "string_trim_char" | "string_trim") {
+        if matches!(x.name.as_str(), "string_from_utf8_lossy" | "string_lowercase" | "string_replace" | "string_contains_char" | "string_contains_text" | "string_trim_char" | "string_trim") {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let text = self.arr_ref(&x.args[0])?;
             let method = match x.name.as_str() {
+                "string_from_utf8_lossy" => {
+                    return Ok(format!(r#"{{ let pruv_bytes: &[u8] = {text}; let pruv_out = ::std::string::String::from_utf8_lossy(pruv_bytes); if pruv_out.len() as u64 > (1u64 << 40) {{ panic!("pruv: invalid representation: string length exceeds 2^40") }} pruv_out.into_owned() }}"#));
+                }
                 "string_lowercase" => {
                     return Ok(format!(r#"{{ let pruv_out = ({text}).to_lowercase(); if pruv_out.len() as u64 > (1u64 << 40) {{ panic!("pruv: invalid representation: string length exceeds 2^40") }} pruv_out }}"#));
                 }
@@ -8969,7 +8972,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     return Ok(self.cost_buffer(format!("<::sha2::Sha256 as ::sha2::Digest>::digest({bytes}).to_vec()")));
                 }
                 if n == "pruv_chars_count" {
-                    return Ok(format!("(({}).chars().count() as i64)", self.borrowed_value(arg(a, 0)?)?));
+                    let text = self.borrowed_value(arg(a, 0)?)?;
+                    if x.ty.as_deref() == Some("usize") {
+                        return Ok(format!("({text}).chars().count()"));
+                    }
+                    return Ok(format!("(({text}).chars().count() as i64)"));
                 }
                 if n == "pruv_int_max" {
                     return Ok(format!("::core::cmp::max({}, {})", self.e(&a[0])?, self.e(&a[1])?));
@@ -9244,6 +9251,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     let a0 = self.e(arg(a, 0)?)?;
                     let a1 = self.e(arg(a, 1)?)?;
                     return Ok(format!("({} {} {})", a0, op, a1));
+                }
+                if n == "str_from_utf8_view" {
+                    return Ok(format!("::core::str::from_utf8({}).ok()", self.arr_ref(arg(a, 0)?)?));
                 }
                 if n == "utf8_valid" {
                     return Ok(format!("::core::str::from_utf8({}).is_ok()", self.arr_ref(arg(a, 0)?)?));

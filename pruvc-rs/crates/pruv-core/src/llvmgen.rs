@@ -9850,7 +9850,7 @@ impl<'a> FnGen<'a> {
             let v = self.ev(&a[0], false)?;
             let (data, len) = self.string_bytes(v)?;
             let count = self.op(format!("call i64 @{n}(ptr {data}, i64 {len})"))?;
-            if n == "pruv_chars_count" { return Ok(V::new(Kind::I64, count)); }
+            if e.ty.as_deref() == Some("i64") { return Ok(V::new(Kind::I64, count)); }
             return Ok(V::new(Kind::Narrow(&crate::intwidth::USIZE), count));
         }
         if n.starts_with("pruv_split_") && n.ends_with("_lines") {
@@ -10654,10 +10654,16 @@ impl<'a> FnGen<'a> {
             self.store_word(&g, &w.a, nb, n == "store_le")?;
             return Ok(V::unit());
         }
-        if n == "utf8_valid" {
+        if matches!(n, "utf8_valid" | "str_from_utf8_view") {
             let b = self.ev(arg(a, 0)?, false)?;
             self.m.uses_utf8_valid = true;
             let ok = self.op(format!("call i1 @pruv_utf8_valid(ptr {}, i64 {})", b.a, b.b))?;
+            if n == "str_from_utf8_view" {
+                let ty = need_ty(&e.ty)?;
+                let tagged = self.insert_sum_tag(ty, false, "zeroinitializer", &ok)?;
+                let value = self.put(&tagged, ty, 1, &b, g_arg(ty), false)?;
+                return Ok(V::agg(value, ty));
+            }
             return Ok(V::new(Kind::I1, ok));
         }
         if n == "str_from_utf8" {
@@ -11081,13 +11087,17 @@ impl<'a> FnGen<'a> {
             let result = self.boxed_text(&data, &buf.len)?;
             return self.fresh(result, owned);
         }
-        if n == "string_lowercase" {
+        if matches!(n, "string_lowercase" | "string_from_utf8_lossy") {
             self.m.g6_v2 = true;
             self.m.vec_elems.insert(("u8".into(), false));
-            self.m.unicode_ops.insert("string".into());
-            let text = self.ev_text_view(arg(&e.args, 0)?)?;
+            let (method, text) = if n == "string_from_utf8_lossy" {
+                ("lossy", self.ev(arg(&e.args, 0)?, false)?)
+            } else {
+                ("string", self.ev_text_view(arg(&e.args, 0)?)?)
+            };
+            self.m.unicode_ops.insert(method.into());
             let slot = self.g6_out(ARR);
-            self.ins(format!("call void @{}pruv_unicode_string(ptr {}, i64 {}, ptr {slot})", self.m.sym_pre, text.a, text.b))?;
+            self.ins(format!("call void @{}pruv_unicode_{method}(ptr {}, i64 {}, ptr {slot})", self.m.sym_pre, text.a, text.b))?;
             let header = self.op(format!("load {ARR}, ptr {slot}"))?;
             return self.fresh(V::agg(header, "string"), owned);
         }

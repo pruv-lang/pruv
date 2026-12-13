@@ -1,0 +1,4 @@
+// spec: R-6b-1a reject
+fn invalid(b: [u8]) -> Option<ref str> from(b) ! alloc {
+  return str_from_utf8_view(copy(b));
+}

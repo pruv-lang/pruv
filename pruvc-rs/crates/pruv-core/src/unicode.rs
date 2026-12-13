@@ -198,7 +198,12 @@ pub unsafe extern "C" fn {sym}(p: *const u8, len: i64, out: *mut i64) -> *const 
 "#));
         return;
     }
-    if method == "string" {
+    if matches!(method, "string" | "lossy") {
+        let conversion = if method == "lossy" {
+            "::std::string::String::from_utf8_lossy(bytes)"
+        } else {
+            "unsafe { ::std::str::from_utf8_unchecked(bytes) }.to_lowercase()"
+        };
         ir.push_str(&format!("declare void @{sym}(ptr, i64, ptr)\n"));
         // The runtime owns the output even for hosts that do not use Rust's allocator.
         bindings.push_str(&format!(r#"
@@ -207,8 +212,8 @@ pub unsafe extern "C" fn {sym}(p: *const u8, len: i64, out: *mut u8) {{
     #[repr(C)]
     struct Header {{ data: *mut u8, len: i64, cap: i64 }}
     extern "C" {{ fn pruv_copy_v2(src: *const u8, len: i64, size: i64, align: i64) -> *mut u8; }}
-    let s = if len == 0 {{ "" }} else {{ unsafe {{ ::std::str::from_utf8_unchecked(::std::slice::from_raw_parts(p, len as usize)) }} }};
-    let lowered = s.to_lowercase();
+    let bytes = if len == 0 {{ &[][..] }} else {{ unsafe {{ ::std::slice::from_raw_parts(p, len as usize) }} }};
+    let lowered = {conversion};
     let n = lowered.len() as i64;
     if n > (1i64 << 40) {{
         eprintln!("pruv: invalid representation: string length exceeds 2^40");

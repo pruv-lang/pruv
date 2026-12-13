@@ -631,7 +631,7 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
   returning `[u8]`/`[bool]`. Anywhere else (a call argument, inside `copy(...)` or `len(...)`) it is `[i64]`; bind it to a
   typed local first. `copy(a)` keeps the type of `a`.
 - `[bool]` stores and the fill value of `alloc` for `[bool]` must be `bool` (no 0/1 integers).
-- Array types must match exactly. Between `[u8]` and `str`, the only conversion is `str_from_utf8`.
+- Array types must match exactly. Byte arrays and text do not convert implicitly. See R-6b-1 and R-6b-1a for explicit decoding.
 - Elements of `[u8]` parameters, call results and loop-changed arrays are known to be in `0..=255`. Count true elements
   with `count(k in 0..len(b): b[k])`; `sum` needs an i64 body (`sum(k in ..: b[k])` on `[bool]` is a type error).
 
@@ -719,6 +719,21 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
 - `str_from_utf8(b: [u8]) -> str` (R-6b-1, needs `alloc`, code only) copies the bytes into a fresh string. The verifier
   proves `utf8_valid(b)` (`utf8_invalid`), then knows `len(result) == len(b)` and `result[k] == b[k]` for
   `0 <= k < len(b)`. `utf8_valid`, `utf8_valid_span` and `str_from_utf8` are reserved.
+- R-6b-1a **Checked UTF-8 views and replacement decoding.** The reserved code expression
+  `str_from_utf8_view(b: [u8]) -> Option<ref str>` validates the bytes once, including in verified builds.
+  It returns `Some` exactly when `utf8_valid(b)` holds. The payload has the same bytes, length and starting
+  address as the input, even for an empty input. Invalid input yields `None`. No allocation or copy is needed.
+  The argument is a view source (including a byte subview). The option and any live payload borrow that
+  source under R-6g9-8. Use `utf8_valid` in contracts. The existing `str_from_utf8` remains the single
+  proof-required conversion to independent storage. Replacing it with a borrow would prevent callers
+  from releasing or overwriting the bytes while keeping the text.
+  For an owned `String` with replacement semantics, `string_from_utf8_lossy(b: [u8]) -> String ! alloc`
+  uses Rust's `String::from_utf8_lossy` replacement boundaries (U+FFFD). The output is empty exactly for
+  empty input and must fit the string representation limit. On LLVM this operation requires Rust bindings.
+  Tests cover [valid and invalid bytes, subviews and empty aliases](tests/spec/lang54.pruv),
+  [wrong source](tests/spec/lang54_escape.pruv), [temporary](tests/spec/lang54_temp.pruv), [live option](tests/spec/lang54_live.pruv),
+  [live binder](tests/spec/lang54_binder.pruv), [element type](tests/spec/lang54_wrong.pruv),
+  [unproved success](tests/spec/lang54_proof.pruv) and [missing alloc](tests/spec/lang54_lossy.pruv).
 - R-6b-4 **Byte ranges of `str` (4.3f-S).** `eq_range(a, i, b, j, n)` takes `str` operands with the meaning it has on
   `[u8]`: each of `a` and `b` is a `[u8]`, a `str` or a string literal (any mix), and the call compares the UTF-8 bytes
   `a[i..i+n]` and `b[j..j+n]`. A string literal operand is borrowed as its static bytes (no `alloc`, as for
@@ -3840,8 +3855,8 @@ set_at(inout w, 0, 7);
 - R-6g-10 **String views (LG25).** `subview(x, lo, hi)` may also be the direct argument of a non-`inout` `str`
   parameter. Then `x` is a `str` or a `[u8]` (a local, a parameter or a field path rooted at one), and the callee
   gets a borrowed `str` of the bytes `x[lo..hi]`: no copy, no allocation, no `! alloc`. R-6g-6 and R-6g-8 apply
-  unchanged; a `str` source for an array parameter stays `type/type_mismatch` (section 6b: the only `[u8]` to `str`
-  conversion that makes a value is `str_from_utf8`).
+  unchanged; a `str` source for an array parameter stays `type/type_mismatch` (section 6b: `str_from_utf8` makes an owned `str`,
+  while `str_from_utf8_view` returns an optional borrow).
   - `str` source: the verifier proves `0 <= lo <= hi <= len(x)` (`string_slice_range`), then
     `is_char_boundary(x, lo) && is_char_boundary(x, hi)` (`utf8_boundary`), as for `substr`.
   - `[u8]` source: the verifier proves `0 <= lo <= hi <= len(x)` (`index_oob`), then that the span is valid UTF-8
@@ -4340,7 +4355,8 @@ borrowed value is live.
   `let x: &'static str = "lit";`, LLVM the global with no copy, also in a recursive or metered function), so it
   needs no `alloc` effect: `effect/missing_effect` no longer fires for it. A literal in any owned position still
   allocates (R-6g-12 unchanged), so a returned, stored or moved text local keeps `! alloc`. The empty array
-  literal `[]` in a `ref [T]` position (a `ref` let, the result of a `from` function, a `ref` field) is a static
+  literal `[]` in a `ref [T]` position (a `ref` let, the result of a `from` function, a `ref` field,
+  or the byte view input of `str_from_utf8_view`) is a static
   empty view with no provenance: it allocates nothing, is never freed, and Rust writes it as hand Rust does,
   `&[]` (`return &[];` in `text_of`). `[]` anywhere else (a call argument, a string operand, a `ref str`) is
   `type/type_mismatch`. A quantifier binder that contract expansion inlines does not hide a local of the same name.
@@ -6848,7 +6864,7 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   [live view](tests/must_reject/p16_view_live.pruv), [zip self](tests/must_reject/p16_zip_self.pruv),
   [slot index store](tests/must_reject/p16_slot_index.pruv), [slot field store](tests/must_reject/p16_slot_field.pruv).
 - In code, `s.chars().count()` on `str` or `String` counts Unicode scalar values without allocation and
-  returns an `i64` between zero and `len(s)`, zero exactly for empty text. Both backends count each scalar
+  returns an `i64` (or `usize` where expected, like `len`) between zero and `len(s)`, zero exactly for empty text. Both backends count each scalar
   once, including combining characters and NUL. [Examples](tests/napi/entries.pruv).
 - R-6q-6 **Character loops (SD-LANG-6).** `for c in P.chars()` iterates the Unicode scalar values of a `str` or
   `String` place `P` (a binding or field path) with one binder `c: char`, zero or more invariants and no `decreases`
