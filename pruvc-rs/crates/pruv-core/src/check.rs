@@ -12250,10 +12250,10 @@ impl Checker {
             }
             "pruv_find" | "pruv_starts_with" | "pruv_ends_with" => {
                 arity(2)?;
-                if c { return Err(terr(line, col, "contract_call", "text affix methods are code expressions", "")); }
+                if c && n == "pruv_find" { return Err(terr(line, col, "contract_call", "find is a code expression", "")); }
                 for operand in &mut e.args {
-                    if matches!(operand, Expr::StrLit(_)) { self.static_lit = true; }
-                    let ty = self.scalar_text_arg(operand, scope, false)?;
+                    if !c && matches!(operand, Expr::StrLit(_)) { self.static_lit = true; }
+                    let ty = self.scalar_text_arg(operand, scope, c)?;
                     let base = ty.view_base().unwrap_or(&ty);
                     if *base != strt() && !base.is_owned_text() {
                         return Err(terr(line, col, "type_mismatch", "expected a text operand", ""));

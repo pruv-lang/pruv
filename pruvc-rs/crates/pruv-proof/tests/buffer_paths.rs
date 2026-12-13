@@ -29,6 +29,25 @@ fn independent_pushes_have_one_continuation() {
          }}", args.join(", ")), true);
     assert_eq!(trace.obligations.len(), 65);
 
+    let false_bound = format!(
+        "fn build({}) -> String ! alloc
+           ensures len(result) <= 63
+         {{
+           let mut s: String = string_new();
+           {body}
+           return move s;
+         }}", args.join(", "));
+    let mut prog = pruv_core::parse(&false_bound).unwrap();
+    let tt = pruv_core::check::check(&mut prog).unwrap();
+    let errors = verify_program(&prog, &tt, None).unwrap();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].code, "ensures");
+    use pruv_core::pyjson::Json;
+    let Some(Json::Obj(fields)) = &errors[0].counterexample else { panic!("{errors:?}") };
+    for i in 0..64 {
+        assert!(fields.contains(&(format!("b{i}"), Json::Bool(true))));
+    }
+
     // A Vec has the same optional literal growth without quantified byte
     // axioms, so a false bound must produce an actual counterexample.
     let pushes = body.replace("string_push_str", "vec_push::<i64>").replace("\"x\"", "1");
@@ -129,15 +148,43 @@ fn view_lists_keep_their_prefix_sums() {
     let src = r#"
 fn run(a: bool, b: bool, c: bool, d: bool) -> i64 ! alloc {
   let mut v: Vec<ref str> = vec_new::<ref str>();
-  if a { vec_push::<ref str>(inout v, "x"); }
+  if a { vec_push::<ref str>(inout v, "é"); }
   if b { vec_push::<ref str>(inout v, "x"); }
   if c { vec_push::<ref str>(inout v, "x"); }
   if d { vec_push::<ref str>(inout v, "x"); }
-  assert vec_views_len::<ref str>(v, len(v)) == len(v);
+  assert a ==> vec_views_len::<ref str>(v, 1) == 2;
+  assert a ==> vec_views_len::<ref str>(v, len(v)) == len(v) + 1;
+  if a && b {
+    vec_pop::<ref str>(inout v);
+    assert vec_views_len::<ref str>(v, len(v)) == len(v) + 1;
+  }
   return len(v);
 }
 "#;
-    verify(src, true);
+    let trace = verify(src, true);
+    assert_eq!(trace.obligations.iter().filter(|o| o.code == "assert").count(), 3);
+}
+
+#[test]
+fn opaque_calls_and_maps_share_the_tail() {
+    let src = r#"
+opaque pred fn positive(x: i64) -> bool { return x > 0; }
+fn run(m: HashMap<i64, bool>, a: bool, b: bool, c: bool, d: bool) -> i64 ! alloc
+  ensures result <= 4
+{
+  let mut s: String = string_new();
+  if a { assert positive(1) || !positive(1); s = string_push_str(move s, "a"); }
+  if b { assert positive(2) || !positive(2); s = string_push_str(move s, "b"); }
+  if c { assert positive(3) || !positive(3); s = string_push_str(move s, "c"); }
+  if d { assert positive(4) || !positive(4); s = string_push_str(move s, "d"); }
+  reveal positive;
+  assert positive(1);
+  return len(s);
+}
+"#;
+    let trace = verify(src, true);
+    assert_eq!(trace.obligations.iter().filter(|o| o.code == "ensures").count(), 1);
+    verify(&src.replace("result <= 4", "result <= 3"), false);
 }
 
 #[test]
@@ -157,4 +204,133 @@ fn build(t: str, a: bool, b: bool, c: bool, d: bool) -> String ! alloc
 "#;
     verify(src, true);
     verify(&src.replace("<= 11", "<= 4"), false);
+}
+
+#[test]
+fn selected_scoped_equations_expire() {
+    let src = r#"
+opaque pred fn positive(x: i64) -> bool { return x > 0; }
+fn run(f: File, a: bool, b: bool, c: bool, d: bool) -> i64 ! alloc
+  ensures a ==> positive(1)
+{
+  let mut s: String = string_new();
+  reveal positive in {
+    if a { assert positive(1) || !positive(1); s = string_push_str(move s, "a"); }
+    if b { s = string_push_str(move s, "b"); }
+    if c { s = string_push_str(move s, "c"); }
+    if d { s = string_push_str(move s, "d"); }
+  }
+  return len(s);
+}
+"#;
+    let trace = verify(src, false);
+    assert_eq!(trace.obligations.iter().filter(|o| o.code == "ensures").count(), 1);
+    verify(&src.replace("positive(1) || !positive(1)", "positive(1) == (1 > 0)"), true);
+    verify(&src.replace("return len(s);", "reveal positive; return len(s);"), true);
+}
+
+#[test]
+fn reveal_replays_a_scoped_call_saved_in_a_local() {
+    verify(r#"
+opaque fn positive(x: i64) -> bool { return x > 0; }
+fn run(f: File, a: bool, b: bool, c: bool, d: bool) -> i64 ! alloc
+{
+  let mut s: String = string_new();
+  let mut flag: bool = false;
+  reveal positive in {
+    if a { flag = positive(1); s = string_push_str(move s, "a"); }
+    if b { s = string_push_str(move s, "b"); }
+    if c { s = string_push_str(move s, "c"); }
+    if d { s = string_push_str(move s, "d"); }
+  }
+  reveal positive; assert a ==> flag;
+  return len(s);
+}
+"#, true);
+}
+
+#[test]
+fn map_updates_keep_presence_and_values_together() {
+    let src = r#"
+fn run(a: bool, b: bool, c: bool, d: bool) -> i64 ! alloc
+  ensures a ==> result == 1
+  ensures !a ==> result == 0
+{
+  let mut m: HashMap<i64, i64> = map_new::<i64, i64>();
+  if a { m = map_insert::<i64, i64>(move m, 1, 1); }
+  if b { m = map_insert::<i64, i64>(move m, 2, 2); }
+  if c { m = map_insert::<i64, i64>(move m, 3, 3); }
+  if d { m = map_insert::<i64, i64>(move m, 4, 4); }
+  assert map_contains::<i64, i64>(m, 1) == a;
+  match map_get::<i64, i64>(m, 1) {
+    Some(x) => { return x; }
+    None => { return 0; }
+  }
+}
+"#;
+    let trace = verify(src, true);
+    assert_eq!(trace.obligations.iter().filter(|o| o.code == "assert").count(), 1);
+    verify(&src.replace("result == 1", "result == 2"), false);
+}
+
+#[test]
+fn plain_reveal_stays_on_its_exit_for_later_calls() {
+    let src = r#"
+opaque pred fn positive(x: i64) -> bool { return x > 0; }
+fn run(a: bool, b: bool, c: bool, d: bool) -> i64 ! alloc
+  ensures a ==> positive(1)
+{
+  let mut s: String = string_new();
+  if a { reveal positive; s = string_push_str(move s, "a"); }
+  if b { s = string_push_str(move s, "b"); }
+  if c { s = string_push_str(move s, "c"); }
+  if d { s = string_push_str(move s, "d"); }
+  return len(s);
+}
+"#;
+    let trace = verify(src, true);
+    assert_eq!(trace.obligations.iter().filter(|o| o.code == "ensures").count(), 1);
+    verify(&src.replace("a ==>", "!a ==>"), false);
+}
+
+#[test]
+fn shared_quantifier_range_does_not_hide_a_changed_element() {
+    let src = r#"
+fn replace(take a: Vec<i64>) -> Vec<i64> ! alloc
+  requires len(a) == 1
+  requires forall i in 0..2: i < len(a) ==> a[i] == 1
+  requires forall i in 0..len(a): exists j in 0..len(a): a[i] == a[j]
+  ensures forall i in 0..2: result[i] == 1
+{
+  return vec_push::<i64>(move a, 2);
+}
+"#;
+    verify(src, false);
+    verify(&src.replace("move a, 2", "move a, 1"), true);
+}
+
+#[test]
+fn scoped_reveal_restores_the_incoming_conditional_reveal() {
+    let src = r#"
+opaque fn positive(x: i64) -> bool { return x > 0; }
+fn run(a: bool, b: bool, c: bool, d: bool) -> i64 ! alloc
+{
+  let mut s: String = string_new();
+  if a { reveal positive; s = string_push_str(move s, "a"); }
+  if b { s = string_push_str(move s, "b"); }
+  if c { s = string_push_str(move s, "c"); }
+  if d { s = string_push_str(move s, "d"); }
+  let mut flag: bool = false;
+  reveal positive in { flag = positive(1); }
+  assert a ==> flag;
+  return len(s);
+}
+"#;
+    verify(src, true);
+    let other = src.replace("assert a ==> flag;", "assert !a ==> flag;");
+    let mut prog = pruv_core::parse(&other).unwrap();
+    let tt = pruv_core::check::check(&mut prog).unwrap();
+    let errors = verify_program(&prog, &tt, None).unwrap();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].code, "assert");
 }

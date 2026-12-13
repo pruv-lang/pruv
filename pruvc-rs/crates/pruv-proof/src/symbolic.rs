@@ -1055,6 +1055,9 @@ pub struct State {
     pub obs: std::rc::Rc<HashSet<u32>>,
     /// P13o (verify.py `State.rev`): names of the opaque functions revealed on this path.
     pub rev: std::rc::Rc<BTreeSet<String>>,
+    // A plain reveal on only some surviving exits still applies to
+    // occurrences first seen after the join, under the exit selector.
+    rev_when: std::rc::Rc<BTreeMap<String, Ast>>,
     /// P13o (verify.py `State.apps`): (function, application term, argument values, guard, enclosing quantifier
     /// constants) met on this path, in order.
     pub apps: std::rc::Rc<Vec<(String, Ast, Vec<Val>, Vec<Ast>, Vec<Ast>)>>,
@@ -1082,6 +1085,7 @@ impl State {
             narrow_bindings: None,
             obs: std::rc::Rc::new(HashSet::new()),
             rev: std::rc::Rc::new(BTreeSet::new()),
+            rev_when: Default::default(),
             apps: std::rc::Rc::new(Vec::new()),
             app_ids: std::rc::Rc::new(HashSet::new()),
             rev_scoped: std::rc::Rc::new(BTreeMap::new()),
@@ -1121,6 +1125,7 @@ impl State {
             narrow_bindings: self.narrow_bindings.clone(),
             obs: std::rc::Rc::clone(&self.obs),
             rev: std::rc::Rc::clone(&self.rev),
+            rev_when: self.rev_when.clone(),
             apps: std::rc::Rc::clone(&self.apps),
             app_ids: std::rc::Rc::clone(&self.app_ids),
             rev_scoped: std::rc::Rc::clone(&self.rev_scoped),
@@ -1300,6 +1305,10 @@ pub struct FnVerifier<'a> {
     /// Hints for a weaker first query only. A recycled id can at worst omit
     /// an unrelated premise in that attempt, never add one.
     pub(crate) copy_facts: HashSet<u32>,
+    // A conditional builder can use a finite store for short constant copies.
+    joining: bool,
+    // Hint only: universal formulas with existential witnesses.
+    pub(crate) witnessed: HashSet<u32>,
     /// Instances of W at text reads, optional for the first proof attempt.
     pub(crate) utf8_reads: HashSet<u32>,
     /// P18a: an f64 `+ - * /` of two non-constant operands was encoded (an unknown result then names P18b).
@@ -1881,6 +1890,8 @@ impl<'a> FnVerifier<'a> {
             bv_shadow: HashMap::new(),
             skip_links: HashMap::new(),
             copy_facts: HashSet::new(),
+            joining: false,
+            witnessed: HashSet::new(),
             utf8_reads: HashSet::new(),
             fp_var_arith: false,
             fp_terms: Vec::new(),
@@ -4081,7 +4092,8 @@ impl<'a> FnVerifier<'a> {
                 let lo = self.ev_ast(&x.lo, st, g, false, env)?;
                 let hi = self.ev_ast(&x.hi, st, g, false, env)?;
                 self.k += 1;
-                let k = self.z.int_const(&format!("{}!q{}", x.var, self.k));
+                let binder_id = self.k;
+                let k = self.z.int_const(&format!("{}!q{}", x.var, binder_id));
                 let mut env2 = env.clone();
                 env2.set(&x.var, Val::Int(k.clone()));
                 self.qstack.push(k.clone());
@@ -4114,6 +4126,12 @@ impl<'a> FnVerifier<'a> {
                     if trig.is_empty() {
                         let fact = self.z.forall(std::slice::from_ref(&k), &f, &[]);
                         if self.qstack.is_empty() {
+                            fn has_witness(e: &Expr) -> bool {
+                                matches!(e, Expr::Quant(q) if q.kind == "exists") || kids(e).into_iter().any(has_witness)
+                            }
+                            if self.k != binder_id && has_witness(&x.body) {
+                                self.witnessed.insert(fact.id());
+                            }
                             let mut reads = Vec::new();
                             collect_skip_links(&body, &k, &mut reads);
                             if !reads.is_empty() {
@@ -5672,13 +5690,21 @@ impl<'a> FnVerifier<'a> {
         let i = app.id();
         let key = (i, g.iter().map(|c| c.id()).collect::<Vec<u32>>());
         if !st.app_ids.contains(&key) {
-            let first = !st.apps.iter().any(|(_, a, _, _, _)| a.id() == i);
+            // A guarded occurrence from one exit does not supply an
+            // equation on all paths after a join.
+            let scoped = st.rev_scoped.contains_key(&f.name);
+            let first = !st.apps.iter().any(|(_, a, _, path, _)| a.id() == i && (!scoped || path.is_empty()));
             let qs = self.qstack.clone();
             std::rc::Rc::make_mut(&mut st.apps).push((f.name.clone(), app.clone(), args.to_vec(), g.to_vec(), qs));
             std::rc::Rc::make_mut(&mut st.app_ids).insert(key);
             if st.rev.contains(&f.name) {
                 let qs = self.qstack.clone();
                 self.opq_occ(f, &app, args, st, g, &qs, first)?;
+            } else if let Some(when) = st.rev_when.get(&f.name).cloned() {
+                let mut guard = g.to_vec();
+                guard.push(when.clone());
+                let body = self.opq_body(f, args, st, &guard)?;
+                st.pc.push(when.implies(&app.eq(&body)));
             }
         }
         Ok(app)
@@ -5833,11 +5859,11 @@ impl<'a> FnVerifier<'a> {
         if names.is_empty() {
             return st;
         }
-        let mut drop: HashMap<u32, usize> = HashMap::new();
+        let mut drop: HashMap<u32, (usize, Option<&Ast>)> = HashMap::new();
         for n in &names {
             if let Some((_, ids)) = std::rc::Rc::make_mut(&mut st.rev_scoped).remove(n) {
                 for i in ids {
-                    *drop.entry(i).or_insert(0) += 1;
+                    drop.entry(i).or_insert_with(|| (0, st.rev_when.get(n))).0 += 1;
                 }
             }
             std::rc::Rc::make_mut(&mut st.rev).remove(n);
@@ -5852,13 +5878,19 @@ impl<'a> FnVerifier<'a> {
         while i > 0 && !drop.is_empty() {
             i -= 1;
             let id = st.pc[i].id();
-            if let Some(c) = drop.get_mut(&id) {
+            if let Some((c, when)) = drop.get_mut(&id) {
+                // Where the function had already been revealed on entry,
+                // the block's equation remains available on that path.
+                if let Some(guard) = when {
+                    st.pc[i] = guard.implies(&st.pc[i]);
+                } else {
+                    gone[i] = true;
+                }
                 *c -= 1;
                 if *c == 0 {
                     drop.remove(&id);
                 }
                 dropped.insert(id);
-                gone[i] = true;
             }
         }
         if !dropped.is_empty() {
@@ -7569,6 +7601,18 @@ impl<'a> FnVerifier<'a> {
                 let res = res_v.try_arr()?.clone();
                 let len_fact = res.n.eq(&sv.n.add(&t.n));
                 self.assume(st, g, len_fact);
+                // A finite write keeps both prefix and appended bytes exact
+                // without requiring a quantified model for each optional copy.
+                if self.joining {
+                    if let Some(count) = t.n.numeral_string().and_then(|n| n.parse::<u32>().ok()).filter(|n| *n <= 8) {
+                        let mut data = sv.a.clone();
+                        for j in 0..count {
+                            data = data.store(&sv.n.add_i(j.into()), &t.a.select(&z.int(j.into())));
+                        }
+                        self.assume(st, g, res.a.eq(&data));
+                        return Ok(Val::Arr(res));
+                    }
+                }
                 let k = z.int_const("str!k");
                 let rng1 = z.and(&[k.ge_i(0), k.lt(&sv.n)]);
                 let body1 = res.a.select(&k).eq(&sv.a.select(&k));
@@ -8984,8 +9028,11 @@ impl<'a> FnVerifier<'a> {
         let prefix = base.pc.len();
         if exits.len() < 2 || exits.iter().any(|s| {
             s.pc.len() < prefix || !base.pc.iter().zip(&s.pc).all(|(a, b)| a.same(b))
-                || !Rc::ptr_eq(&s.rev, &base.rev) || !Rc::ptr_eq(&s.apps, &base.apps)
-                || !Rc::ptr_eq(&s.rev_scoped, &base.rev_scoped) || !Rc::ptr_eq(&s.unscoped, &base.unscoped)
+                || s.rev_scoped.keys().ne(base.rev_scoped.keys())
+                || base.rev_scoped.iter().any(|(name, (scope, ids))| {
+                    let (other, suffix) = &s.rev_scoped[name];
+                    scope != other || !suffix.starts_with(ids)
+                })
         }) {
             return None;
         }
@@ -9000,15 +9047,15 @@ impl<'a> FnVerifier<'a> {
                 if key != name { return None; }
                 match (v, value) {
                     (Val::Arr(a), Val::Arr(b)) if a.elem == b.elem && a.ety == b.ety && a.fix == b.fix => {
-                        // Closed view lists have a distinct prefix-sum function
-                        // per array term. An ITE would lose the arm's sum facts.
-                        if !a.a.same(&b.a) && (self.view_term_sums.contains_key(&a.a.id())
-                            || self.view_term_sums.contains_key(&b.a.id())) {
-                            return None;
-                        }
                         changed |= !a.a.same(&b.a) || !a.n.same(&b.n);
                     }
-                    (Val::Int(_), Val::Int(_)) | (Val::Bool(_), Val::Bool(_)) | (Val::Unit, Val::Unit) => {}
+                    (Val::Map(a), Val::Map(b)) if a.kty == b.kty && a.vty == b.vty => {
+                        changed |= !a.a.same(&b.a) || !a.d.same(&b.d) || !a.n.same(&b.n);
+                    }
+                    (Val::Int(_), Val::Int(_)) | (Val::Bool(_), Val::Bool(_)) | (Val::Unit, Val::Unit)
+                    | (Val::Fp(_), Val::Fp(_)) | (Val::File(_), Val::File(_)) | (Val::Proc(_), Val::Proc(_))
+                    | (Val::Sock(_), Val::Sock(_)) | (Val::Lis(_), Val::Lis(_)) | (Val::Loop(_), Val::Loop(_))
+                    | (Val::PArgs(_), Val::PArgs(_)) => {}
                     (Val::Dt(_, a), Val::Dt(_, b)) if a == b => {}
                     _ => return None,
                 }
@@ -9018,7 +9065,39 @@ impl<'a> FnVerifier<'a> {
         let choice = self.z.fresh_int_const("exit");
         let guards: Vec<_> = (0..exits.len()).map(|i| choice.eq(&self.z.int(i as i64))).collect();
         base.pc.push(self.z.or(&guards));
+        // Preserve conditional reveals for future calls, and branch-local
+        // occurrences for later reveals, under the same exit selectors.
+        let incoming_apps = base.apps.len();
+        let incoming_scopes = base.rev_scoped.clone();
+        let mut names = BTreeSet::new();
+        for s in exits {
+            if !Rc::ptr_eq(&s.rev, &base.rev) || !Rc::ptr_eq(&s.rev_when, &base.rev_when) {
+                names.extend(s.rev.iter().chain(s.rev_when.keys()).filter(|name| !base.rev.contains(*name)));
+            }
+        }
+        for name in names {
+            if exits.iter().all(|s| s.rev.contains(name)) {
+                Rc::make_mut(&mut base.rev).insert(name.clone());
+                Rc::make_mut(&mut base.rev_when).remove(name);
+            } else {
+                let active: Vec<_> = exits.iter().zip(&guards).filter_map(|(s, guard)| {
+                    if s.rev.contains(name) { Some(guard.clone()) }
+                    else { s.rev_when.get(name).map(|p| self.z.and(&[guard.clone(), p.clone()])) }
+                }).collect();
+                Rc::make_mut(&mut base.rev_when).insert(name.clone(), self.z.or(&active));
+            }
+        }
         for (s, guard) in exits.iter().zip(&guards) {
+            for (name, app, args, path, qs) in &s.apps[incoming_apps..] {
+                if base.rev.contains(name) && !base.rev_scoped.contains_key(name) { continue; }
+                let mut path = path.clone();
+                path.push(guard.clone());
+                let key = (app.id(), path.iter().map(Ast::id).collect());
+                if Rc::make_mut(&mut base.app_ids).insert(key) {
+                    Rc::make_mut(&mut base.apps).push((name.clone(), app.clone(), args.clone(), path, qs.clone()));
+                }
+            }
+            let mut guarded = HashMap::new();
             for p in &s.pc[prefix..] {
                 let fact = guard.implies(p);
                 if self.utf8_reads.contains(&p.id()) {
@@ -9027,7 +9106,22 @@ impl<'a> FnVerifier<'a> {
                 if self.copy_facts.contains(&p.id()) {
                     self.copy_facts.insert(fact.id());
                 }
+                if !incoming_scopes.is_empty() {
+                    guarded.insert(p.id(), fact.id());
+                }
+                if s.unscoped.contains(&p.id()) {
+                    Rc::make_mut(&mut base.unscoped).insert(fact.id());
+                }
                 base.pc.push(fact);
+            }
+            // Preserve multiplicity. An assertion identical to a scoped
+            // definition has its own occurrence and survives the block.
+            for (name, (_, ids)) in s.rev_scoped.iter() {
+                let extra = &ids[incoming_scopes[name].1.len()..];
+                if !extra.is_empty() {
+                    let dst = &mut Rc::make_mut(&mut base.rev_scoped).get_mut(name)?.1;
+                    dst.extend(extra.iter().filter_map(|id| guarded.get(id).copied()));
+                }
             }
         }
         for (i, (_, v)) in base.env.0.iter_mut().enumerate() {
@@ -9050,6 +9144,20 @@ impl<'a> FnVerifier<'a> {
                         base.pc.push(len.le(&old.n.add_i(max)));
                     }
                     new.n = len;
+                }
+                // Closed view lists use one prefix-sum function per array
+                // term. Relate the joined function to the selected arm at
+                // every index, including subsequent reads of older prefixes.
+                if !old.a.same(&new.a) && exits.iter().any(|s| {
+                    matches!(&s.env.0[i].1, Val::Arr(a) if self.view_term_sums.contains_key(&a.a.id()))
+                }) {
+                    let k = self.z.fresh_int_const("prefix");
+                    let sum = self.view_sum(new, &k).ok()?;
+                    for (s, guard) in exits.iter().zip(&guards) {
+                        let arm = s.env.0[i].1.try_arr().ok()?;
+                        let eq = sum.eq(&self.view_sum(arm, &k).ok()?);
+                        base.pc.push(guard.implies(&self.z.forall(std::slice::from_ref(&k), &eq, std::slice::from_ref(&sum))));
+                    }
                 }
             }
             *v = merged;
@@ -9074,7 +9182,10 @@ impl<'a> FnVerifier<'a> {
             let mut nxt: Vec<State> = Vec::new();
             for cur in states {
                 if join && branch(stmt) {
-                    let exits = self.exec(stmt, cur.clone())?;
+                    let outer = std::mem::replace(&mut self.joining, true);
+                    let exits = self.exec(stmt, cur.clone());
+                    self.joining = outer;
+                    let exits = exits?;
                     if let Some(merged) = self.join_buffers(cur, &exits) {
                         nxt.push(merged);
                     } else {

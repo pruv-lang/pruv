@@ -8728,6 +8728,27 @@ impl<'a> FnGen<'a> {
         self.op(format!("phi i64 [ {by_word}, %{wdiff} ], [ {by_byte}, %{diff} ], [ {by_len}, %{tail} ]"))
     }
 
+    fn text_affix(&mut self, n: &str, text: String, len: String, pat: String, plen: String) -> R<V> {
+        let fits = self.op(format!("icmp ule i64 {plen}, {len}"))?;
+        let empty = self.op(format!("icmp eq i64 {plen}, 0"))?;
+        let nonempty = self.op(format!("icmp ne i64 {plen}, 0"))?;
+        let compare = self.op(format!("and i1 {fits}, {nonempty}"))?;
+        let start = self.cur.clone();
+        let bytes = self.label("affixbytes");
+        let done = self.label("affixdone");
+        self.condbr(&compare, &bytes, &done)?;
+        self.place(&bytes);
+        let data = if n == "pruv_starts_with" { text } else {
+            let offset = self.op(format!("sub nuw i64 {len}, {plen}"))?;
+            self.op(format!("getelementptr inbounds i8, ptr {text}, i64 {offset}"))?
+        };
+        let same = self.eqr_mem(&data, &pat, &plen, 1)?;
+        self.br(&done)?;
+        self.place(&done);
+        let result = self.op(format!("phi i1 [{empty}, %{start}], [{same}, %{bytes}]"))?;
+        Ok(V::new(Kind::I1, result))
+    }
+
     /// Byte equality of two texts: equal lengths, then (when non-empty) one memcmp. When one length is a literal
     /// constant K (a string literal operand) the length test and the memcmp both use K, so LLVM sees a
     /// constant-size compare and expands it inline as rustc does for `a == "lit"`. K == 0 needs no memcmp.
@@ -9779,24 +9800,7 @@ impl<'a> FnGen<'a> {
             let (text, len) = self.string_bytes(v)?;
             let p = self.ev(&a[1], false)?;
             let (pat, plen) = self.string_bytes(p)?;
-            let fits = self.op(format!("icmp ule i64 {plen}, {len}"))?;
-            let empty = self.op(format!("icmp eq i64 {plen}, 0"))?;
-            let nonempty = self.op(format!("icmp ne i64 {plen}, 0"))?;
-            let compare = self.op(format!("and i1 {fits}, {nonempty}"))?;
-            let start = self.cur.clone();
-            let bytes = self.label("affixbytes");
-            let done = self.label("affixdone");
-            self.condbr(&compare, &bytes, &done)?;
-            self.place(&bytes);
-            let data = if n == "pruv_starts_with" { text } else {
-                let offset = self.op(format!("sub nuw i64 {len}, {plen}"))?;
-                self.op(format!("getelementptr inbounds i8, ptr {text}, i64 {offset}"))?
-            };
-            let same = self.eqr_mem(&data, &pat, &plen, 1)?;
-            self.br(&done)?;
-            self.place(&done);
-            let result = self.op(format!("phi i1 [{empty}, %{start}], [{same}, %{bytes}]"))?;
-            return Ok(V::new(Kind::I1, result));
+            return self.text_affix(n, text, len, pat, plen);
         }
         if matches!(n, "pruv_find" | "pruv_matches_count" | "pruv_rfind_char") {
             let text = self.ev(&a[0], false)?;
@@ -13027,9 +13031,8 @@ impl<'a> FnGen<'a> {
                     V { layout: "i64", rng: None, k: Kind::Coll, a: format!("%p.{}.h", n), b: "None".to_string(), ty: Some(p.ty.clone()), p: None, mv: None, c: None },
                 );
             } else if !p.take && self.record_option(&p.ty) {
-                // GAPFIX-17 audit / LMAPWC-G2: a read `Option<E>` or `Option<R>` (R owns storage) host parameter has no
-                // contract mirror; a contract that names it is refused where it is used (Expr::Var in cev), the other
-                // parameters keep their contract checks
+                // Tag and payload selectors use cx directly. Keep refusing
+                // plain operands without a contract mirror.
             } else if p.take && self.record_option(&p.ty) {
                 // Contract selectors read the native Option layout through cx.
                 self.cenv.insert(p.name.clone(), V::agg(format!("%p.{n}"), &p.ty));
@@ -13962,6 +13965,11 @@ impl<'a> FnGen<'a> {
                     let v = self.op(format!("phi i1 [ true, %{pre} ], [ {r}, %{lend} ]"))?;
                     return Ok(V::new(Kind::I1, v));
                 }
+                if matches!(n, "pruv_starts_with" | "pruv_ends_with") {
+                    let (text, len) = self.ctext(arg(a, 0)?)?;
+                    let (pat, plen) = self.ctext(arg(a, 1)?)?;
+                    return self.text_affix(n, text, len, pat, plen);
+                }
                 if n == "string_eq" {
                     // LGCF-L2 (R-6-2c): byte equality of two texts, as the body's string_eq
                     let (pa, la) = self.ctext(arg(a, 0)?)?;
@@ -14296,7 +14304,7 @@ impl<'a> FnGen<'a> {
                         || matches!(arg(a, 0)?, Expr::FieldAccess(f) if self.is_ext_opt(expr_ty(&f.base))
                             && f.ty.as_deref().is_some_and(|t| t.starts_with("option<") && self.record_option(t)))
                         || matches!(arg(a, 0)?, Expr::Var(v) if self.f.params.iter().any(|p|
-                            p.name == v.name && p.take && self.record_option(&p.ty))))
+                            p.name == v.name && self.record_option(&p.ty))))
                 {
                     let operand = arg(a, 0)?;
                     let ty = need_ty(expr_ty(operand))?;

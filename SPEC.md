@@ -2249,6 +2249,9 @@ fn tree_count(t: Tree) -> i64
   enum may have both a `String` variant and a value variant carrying `Result<i64>`. Copying the enclosing record
   clones the active owned payload, and dropping the record releases it. Host entry layout eligibility is checked
   separately. A direct `Option<String>` variant payload follows R-6e-29.
+  A runtime precondition can test `is_some` on a read parameter and inspect the guarded payload in place.
+  For example, `requires is_some(icons) ==> len(some_val(icons).file) < 100` does not copy the record or
+  access its fields on the absent branch. The same guard permits a variant test on an optional owned enum.
   [Nested optional enum and copy after source drop](tests/spec/lang37_optional_turn.pruv).
   A field that is a view (`str`, `[T]` borrowed) or generic keeps
   `P` out. `Option<P>` is then an owned payload type in a parameter, a return, a local and a struct field, `Some(p)` moves
@@ -6778,7 +6781,9 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   [mutating the vector](tests/must_reject/lang39_word_iter_mutate.pruv).
   Borrowed slices support `P.iter().count()` (the length as usize). For an i64 slice, `P.iter().sum()` is its
   mathematical sum when all elements are proved nonnegative and the sum fits i64. An overflowing reduction is rejected.
-  Borrowed text supports UTF-8 byte prefix and suffix tests with `starts_with` and `ends_with`.
+  Borrowed text supports UTF-8 byte prefix and suffix tests with `starts_with` and `ends_with` in code and contracts.
+  The empty pattern matches every text. A longer pattern never matches. Runtime preconditions use the same byte
+  comparison as code. See [text and option contracts](tests/runtime/g18_rt_requires_option_record.pruv).
   `s.encode_utf16().count()` returns a usize between zero and the UTF-8 byte length, zero exactly for empty text.
   Slice-pair copy `dst[i..end].copy_from_slice(&src[j..limit]);` takes distinct named integer slices and usize
   endpoints. Both half-open ranges must be in bounds and equal in length. Array allocation accepts a usize length

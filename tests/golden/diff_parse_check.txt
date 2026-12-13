@@ -771,7 +771,7 @@ must_reject|tests/must_reject/g16_elem_nested_view_cause.pruv	1 case: error type
 must_reject|tests/must_reject/g16_option_enum_double_move.pruv	1 case: error type/foreign_move 1	check=91717b21d6ef
 must_reject|tests/must_reject/g16_result_elem_view_cause.pruv	1 case: error type/foreign_owned_type 1	check=e1b87edcf22b
 must_reject|tests/must_reject/g17_f64_enum_vec_cause.pruv	1 case: error type/foreign_owned_type 1	check=be1a3fc7bfd2
-must_reject|tests/must_reject/g17_option_enum_contract.pruv	1 case: ok 1	check=274ec752449c
+must_reject|tests/must_reject/g17_option_enum_contract.pruv	1 case: ok 1	check=b5840c6ecdd4
 must_reject|tests/must_reject/g17_option_option_enum_cause.pruv	1 case: error type/type_argument 1	check=ba9be2336e15
 must_reject|tests/must_reject/g17_option_record_vec_result.pruv	1 case: ok 1	check=36d7ed56f663
 must_reject|tests/must_reject/g17_vec_option_enum_cause.pruv	1 case: error type/foreign_owned_type 1	check=8b19de179560
@@ -779,7 +779,7 @@ must_reject|tests/must_reject/g17_word_native_enum_nested.pruv	1 case: ok 1	chec
 must_reject|tests/must_reject/g17_word_native_enum_option.pruv	1 case: ok 1	check=f03afcc32eb3
 must_reject|tests/must_reject/g17_word_native_enum_record.pruv	1 case: ok 1	check=734ba4ab2e8a
 must_reject|tests/must_reject/g18_option_enum_u32_result.pruv	1 case: ok 1	check=c24bff688c7a
-must_reject|tests/must_reject/g18_option_record_contract.pruv	1 case: ok 1	check=0f2b10efd88d
+must_reject|tests/must_reject/g18_option_record_contract.pruv	1 case: ok 1	check=cb42654157c9
 must_reject|tests/must_reject/g19_native_holder_in_record.pruv	1 case: error type/foreign_owned_type 1	check=0a24abd6dd75
 must_reject|tests/must_reject/g19_native_holder_option_result.pruv	1 case: error type/foreign_owned_type 1	check=6f54aad00032
 must_reject|tests/must_reject/g19_vec_option_record_field.pruv	1 case: error type/foreign_owned_type 1	check=c75a60e1425e
@@ -3371,7 +3371,7 @@ mutate|tests/must_reject/g16_elem_nested_view_cause.pruv	6 cases: error parse/sy
 mutate|tests/must_reject/g16_option_enum_double_move.pruv	6 cases: error parse/bad_char 2, error parse/syntax 2, error parse/reserved_name	0/check=7a5835e9fbac	1/check=f6974d84d2c1	2/check=9612e4badfe2	3/check=8b909a1853f2	4/check=7b95789c2bf3	5/check=f61c887c987d
 mutate|tests/must_reject/g16_result_elem_view_cause.pruv	6 cases: error parse/reserved_name 2, error type/foreign_owned_type 2, error par	0/check=f464906f6525	1/check=7616cb05a5b4	2/check=58c574e5fb73	3/check=7b63fcac8e3e	4/check=6d88e172d0b4	5/check=5c1715739c88
 mutate|tests/must_reject/g17_f64_enum_vec_cause.pruv	6 cases: error parse/reserved_name 4, error type/foreign_owned_type 2	0/check=d53742817721	1/check=57f15932e2e8	2/check=f1b931a3b1a9	3/check=257ed5d63559	4/check=e973b9292591	5/check=39cde64d8f4f
-mutate|tests/must_reject/g17_option_enum_contract.pruv	6 cases: error parse/syntax 5, error parse/reserved_name 1	0/check=f127b2e99491	1/check=519b54d8707d	2/check=7b635490a071	3/check=5d17070b2d66	4/check=ac3669411c10	5/check=e14f478c6362
+mutate|tests/must_reject/g17_option_enum_contract.pruv	6 cases: error parse/syntax 6	0/check=8d490bb8f81e	1/check=662ce1a0df0d	2/check=aee5681e315b	3/check=645f62d7119d	4/check=eaa650e01786	5/check=8ca33e3a21fd
 mutate|tests/must_reject/g17_option_option_enum_cause.pruv	6 cases: error parse/syntax 3, error type/type_argument 2, error type/unknown_ty	0/check=b042203884e4	1/check=91e07d9b0ba6	2/check=fcca07e1d1a5	3/check=6c78b98e246e	4/check=a5aeb55d72e9	5/check=51a991a0739d
 mutate|tests/must_reject/g17_option_record_vec_result.pruv	6 cases: error parse/reserved_name 4, error parse/syntax 2	0/check=540a2599c075	1/check=31f268e58666	2/check=7ca97c25225b	3/check=9066f319c472	4/check=148649e7fa88	5/check=bc8783ad29a1
 mutate|tests/must_reject/g17_vec_option_enum_cause.pruv	6 cases: error type/foreign_owned_type 4, error parse/syntax 2	0/check=d35bbea55057	1/check=1af4e27c36ed	2/check=8a563d1fd60e	3/check=7039f2a41101	4/check=663eca8925fd	5/check=59fc8a616f0d
@@ -3379,7 +3379,7 @@ mutate|tests/must_reject/g17_word_native_enum_nested.pruv	6 cases: error parse/s
 mutate|tests/must_reject/g17_word_native_enum_option.pruv	6 cases: error parse/reserved_name 2, error parse/syntax 2, ok 2	0/check=2d76474761c7	1/check=5f8ffda82e17	2/check=fd914019f86a	3/check=0b05c7afa505	4/check=c4532973aa5c	5/check=f2a7cdd313e6
 mutate|tests/must_reject/g17_word_native_enum_record.pruv	6 cases: ok 3, error parse/syntax 2, error type/unknown_type 1	0/check=2a0838ff3026	1/check=fd914019f86a	2/check=fd914019f86a	3/check=7444c2387275	4/check=ba2c9c624e18	5/check=fd914019f86a
 mutate|tests/must_reject/g18_option_enum_u32_result.pruv	6 cases: error parse/bad_char 2, error parse/reserved_name 2, ok 2	0/check=c8756759e1f9	1/check=c3c8d4c49b17	2/check=f47bf7970135	3/check=44d7810f5681	4/check=fd914019f86a	5/check=e14f478c6362
-mutate|tests/must_reject/g18_option_record_contract.pruv	6 cases: error parse/syntax 3, ok 3	0/check=fd914019f86a	1/check=7136b2095915	2/check=f0739f2ab38e	3/check=5f7415e21779	4/check=13ca6804abf2	5/check=339759e4330a
+mutate|tests/must_reject/g18_option_record_contract.pruv	6 cases: ok 4, error parse/syntax 2	0/check=2a84584b8e26	1/check=1e6b4dea3038	2/check=3d7a3d61393f	3/check=5af5820c6704	4/check=72ef6f7ea339	5/check=206138182797
 mutate|tests/must_reject/g19_native_holder_in_record.pruv	6 cases: error parse/reserved_name 4, error parse/syntax 2	0/check=0dac1464e57b	1/check=2d1860e0248a	2/check=0f87a061f70f	3/check=e2159a737ada	4/check=4dc30a6c1485	5/check=3ea9204ca183
 mutate|tests/must_reject/g19_native_holder_option_result.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 1, error type/foreign_o	0/check=590c0090713e	1/check=42756bb45dab	2/check=024fa2d29d37	3/check=541a28582a75	4/check=a145e57f5448	5/check=a6ed2ddc897c
 mutate|tests/must_reject/g19_option_record_vecstr_param.pruv	6 cases: ok 3, error parse/reserved_name 1, error parse/syntax 1, error type/for	0/check=b5218e4843e0	1/check=91b9b8f58296	2/check=fd914019f86a	3/check=fd914019f86a	4/check=148649e7fa88	5/check=fd914019f86a
@@ -5662,7 +5662,7 @@ mutate|tests/runtime/g16_rt_word_value_enum_record.pruv	6 cases: ok 3, error par
 mutate|tests/runtime/g17_rt_audit_shapes.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 2, error parse/bad_char	0/check=6ca471fdad25	1/check=d511d1b0212f	2/check=66e50451362a	3/check=250124b283a9	4/check=ae707f29b00e	5/check=9a0575f95a0e
 mutate|tests/runtime/g17_rt_f64_value_shapes.pruv	6 cases: error parse/syntax 2, error type/unknown_type 2, error type/unknown_var	0/check=553fab5afa87	1/check=706b90b7020c	2/check=1c4792b10e6c	3/check=1edbc81a96bd	4/check=b6bce11dc636	5/check=697634e31600
 mutate|tests/runtime/g17_rt_option_deep_result.pruv	6 cases: ok 3, error parse/syntax 2, error parse/generic_syntax 1	0/check=b62b345b78db	1/check=fd914019f86a	2/check=29968e65d474	3/check=fd914019f86a	4/check=73e8b23047ec	5/check=9fb93f06cd57
-mutate|tests/runtime/g17_rt_option_enum_param.pruv	6 cases: error parse/syntax 2, ok 2, error parse/bad_char 1, error parse/reserve	0/check=09cf7c0dcce0	1/check=5c458c673754	2/check=c82eda7bde19	3/check=fd914019f86a	4/check=cefb010066ef	5/check=5d4e78d23663
+mutate|tests/runtime/g17_rt_option_enum_param.pruv	6 cases: error parse/syntax 3, ok 3	0/check=eaacf0aad956	1/check=f19372bbd06a	2/check=96c59d75efd7	3/check=fd914019f86a	4/check=0f582abca156	5/check=fd914019f86a
 mutate|tests/runtime/g17_rt_usize_payload_enum.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 1, error type/unknown_f	0/check=4a8e83762b1c	1/check=dc0013af573e	2/check=443ba542fe8c	3/check=8f32e45b6ff3	4/check=43d67f54a748	5/check=214c38efa56b
 mutate|tests/runtime/g17_rt_value_child_records.pruv	6 cases: ok 4, error parse/syntax 1, error type/unknown_field 1	0/check=77ced04c241c	1/check=e6b38db8b155	2/check=6c5c5eda4de0	3/check=d5557aa6d634	4/check=1cb0d7c9eae6	5/check=d3956eb7dbc2
 mutate|tests/runtime/g18_rt_borrowed_option_field.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, error parse/string_u	0/check=e5a04a6673aa	1/check=e22fac536a81	2/check=7816fda0f25e	3/check=6ebf0cfdbf03	4/check=788c5c96719d	5/check=7c75c46c2045
@@ -5672,7 +5672,7 @@ mutate|tests/runtime/g18_rt_option_nested_result.pruv	6 cases: error parse/synta
 mutate|tests/runtime/g18_rt_raw_enum_inner_flag.pruv	6 cases: error parse/syntax 5, error parse/reserved_name 1	0/check=2f7d1738069a	1/check=58e927700403	2/check=e4a3ac0ca821	3/check=745d14539f6e	4/check=603e8d9b7a61	5/check=8a7ec67f9d73
 mutate|tests/runtime/g18_rt_raw_enum_inner_tag.pruv	6 cases: error parse/syntax 4, error type/match_arity 1, ok 1	0/check=fc3aed2fee78	1/check=e62ec9e6a512	2/check=593c5deb3a2a	3/check=93ee3125a326	4/check=f3ce88ee3d9f	5/check=241e90be32b3
 mutate|tests/runtime/g18_rt_ref_str_literal.pruv	6 cases: error parse/syntax 2, error parse/bad_char 1, error parse/reserved_name	0/check=224018a28f76	1/check=88ba20329ab8	2/check=8a828e12aaed	3/check=531fa659e0fb	4/check=46a70aa03208	5/check=fd914019f86a
-mutate|tests/runtime/g18_rt_requires_option_record.pruv	6 cases: ok 3, error parse/syntax 2, error parse/reserved_name 1	0/check=7e1ec36a7554	1/check=e0053cd8bc51	2/check=4477f3a16b51	3/check=9a437f5ee9cf	4/check=600d736be0dd	5/check=5691e15892b2
+mutate|tests/runtime/g18_rt_requires_option_record.pruv	6 cases: ok 3, error parse/syntax 2, error parse/reserved_name 1	0/check=c960c682b9d4	1/check=960f4a91be61	2/check=1064864d5f8d	3/check=c75787916ebc	4/check=4cb17e5dfd1a	5/check=e96d6e5b0e3f
 mutate|tests/runtime/g18_rt_string_push_uint.pruv	6 cases: error parse/reserved_name 4, error parse/syntax 2	0/check=e14f478c6362	1/check=0c1ecf4f02f7	2/check=3253e1bbc8a2	3/check=692651bd6441	4/check=b6dd2a05e559	5/check=a78f355e4634
 mutate|tests/runtime/g18_rt_vec_option_requires.pruv	6 cases: error parse/syntax 4, error type/unknown_type 1, ok 1	0/check=8f61f6427e37	1/check=a98c8c61928e	2/check=4ea065b03f29	3/check=7d0f8ef84841	4/check=8de8738469dd	5/check=ca4f88494d75
 mutate|tests/runtime/g18_rt_vec_option_usize.pruv	6 cases: error parse/syntax 4, error parse/generic_syntax 1, error parse/reserve	0/check=b357b129b068	1/check=67e187194a51	2/check=296b4c3cf311	3/check=99a3615938d4	4/check=5195c2669379	5/check=f875d694d07d
@@ -6707,7 +6707,7 @@ runtime|tests/runtime/g16_rt_word_value_enum_record.pruv	1 case: ok 1	check=9e36
 runtime|tests/runtime/g17_rt_audit_shapes.pruv	1 case: ok 1	check=54aaf7a92d15
 runtime|tests/runtime/g17_rt_f64_value_shapes.pruv	1 case: ok 1	check=bbc38697cf7e
 runtime|tests/runtime/g17_rt_option_deep_result.pruv	1 case: ok 1	check=517609e9d6cf
-runtime|tests/runtime/g17_rt_option_enum_param.pruv	1 case: ok 1	check=07b19c3912da
+runtime|tests/runtime/g17_rt_option_enum_param.pruv	1 case: ok 1	check=cc058dfb11b1
 runtime|tests/runtime/g17_rt_usize_payload_enum.pruv	1 case: ok 1	check=64b7e8b8ded7
 runtime|tests/runtime/g17_rt_value_child_records.pruv	1 case: ok 1	check=cc9282b61a8e
 runtime|tests/runtime/g18_rt_borrowed_option_field.pruv	1 case: ok 1	check=6ae29835ec17
@@ -6717,7 +6717,7 @@ runtime|tests/runtime/g18_rt_option_nested_result.pruv	1 case: ok 1	check=32e1ca
 runtime|tests/runtime/g18_rt_raw_enum_inner_flag.pruv	1 case: ok 1	check=cc5cab3e5ca6
 runtime|tests/runtime/g18_rt_raw_enum_inner_tag.pruv	1 case: ok 1	check=c89c726c1228
 runtime|tests/runtime/g18_rt_ref_str_literal.pruv	1 case: ok 1	check=1c3e59dbfe32
-runtime|tests/runtime/g18_rt_requires_option_record.pruv	1 case: ok 1	check=cf4449229f7f
+runtime|tests/runtime/g18_rt_requires_option_record.pruv	1 case: ok 1	check=0b19f8de32c3
 runtime|tests/runtime/g18_rt_string_push_uint.pruv	1 case: ok 1	check=1887115e2af0
 runtime|tests/runtime/g18_rt_vec_option_requires.pruv	1 case: ok 1	check=4b322228d52b
 runtime|tests/runtime/g18_rt_vec_option_usize.pruv	1 case: ok 1	check=0963fb9961fc
