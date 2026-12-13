@@ -730,6 +730,7 @@ enum RecordCheck {
 /// Storage written by the raw entry, including the hidden Windows return slot.
 fn output_region(tt: &TypeTable, f: &Function, target: AbiTarget) -> R<Option<(&'static str, usize)>> {
     let rt = f.ret.as_str();
+    if crate::borrowed::record_result(f).is_some() { return Ok(None); }
     let bytes = if crate::borrowed::option_view_result(rt) {
         24
     } else if let Some(e) = crate::llvmgen::host_enum(tt, rt) {
@@ -2046,7 +2047,11 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
     if direct.is_some() || large { body.push(TYPED_BEGIN.into()); }
     let scalar_ret;
     let ret: &str;
-    if let Some(kind) = crate::llvmgen::host_map_ret(f) {
+    if crate::borrowed::record_result(f).is_some() {
+        body.push(format!("  %r = call ptr {entry}({argl})"));
+        body.push("  ret ptr %r".into());
+        ret = "ptr";
+    } else if let Some(kind) = crate::llvmgen::host_map_ret(f) {
         // LG-MAP-L3 (LG16-L2): the table's live entries are packed into one Pruv buffer (n entries of [key ptr, len,
         // cap, value word(s)]) that the host adopts with the key / value buffers; the table itself is freed here
         let (ew, pw) = if kind == "string" { (7, 6) } else { (5, 4) };

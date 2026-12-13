@@ -3065,7 +3065,9 @@ impl<'a> Gen<'a> {
             .collect::<Vec<_>>().join(", ");
         let lifetime = if f.borrow_from.is_some() || source.is_some() { "<'a>" } else { "" };
         let result = GType::from_key(&f.ret);
-        let ret = if let Some(base) = result.view_payload() {
+        let ret = if let Some(record) = crate::borrowed::record_result(f) {
+            format!(" -> ::std::option::Option<&'a {record}>")
+        } else if let Some(base) = result.view_payload() {
             format!(" -> {}", crate::emit_common::view_wrapper_rty(&result, base, "'a "))
         } else if crate::borrowed::text_list_result(f) {
             " -> ::std::vec::Vec<&'a str>".into()
@@ -6684,6 +6686,15 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             {
                 let text = self.borrowed_value(v)?;
                 self.emit(ind, &format!("return {text};"));
+            }
+            Stmt::Return(Return { value: Some(Expr::Ctor(c)), .. })
+                if self.fmap.get(&self.function_name).is_some_and(|f| crate::borrowed::record_result(f).is_some()) => {
+                if let Some(a) = &c.arg {
+                    let place = self.e(a)?;
+                    self.emit(ind, &format!("return ::std::option::Option::Some(&({place}));"));
+                } else {
+                    self.emit(ind, "return ::std::option::Option::None;");
+                }
             }
             Stmt::Return(x) => match &x.value {
                 None => self.emit(ind, "return;"),

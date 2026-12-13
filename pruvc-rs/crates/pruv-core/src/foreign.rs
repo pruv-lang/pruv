@@ -1349,7 +1349,7 @@ fn handle_lost(kind: &str, line: i64, col: i64, msg: String) -> PruvError {
 
 impl<'a> Ownership<'a> {
     fn run(&mut self, f: &Function) -> Res<()> {
-        self.view_result = f.borrowed_result && f.ret == "str";
+        self.view_result = f.borrowed_result && f.ret == "str" || crate::borrowed::record_result(f).is_some();
         self.bor = f.params.iter().filter(|p| !p.take && (crate::gtype::key_is_collection_owner(&p.ty) || self.aggregates.contains(&p.ty)))
             .map(|p| p.name.clone()).collect();
         self.inout_vecs = f.params.iter().filter(|p| p.mode_pos.is_some() && p.ty.starts_with("vec<"))
@@ -1409,9 +1409,12 @@ impl<'a> Ownership<'a> {
                 if let Some(m) = moved {
                     let restored = matches!(stmts.get(i + 1), Some(Stmt::FieldAssign(r))
                         if r.name == m.name && r.fields == m.fields);
+                    // A record can be reinitialized with any owning RHS. Keep its path dead until
+                    // FieldAssign finishes checking that RHS, including an immediate reinitialization.
+                    let record = m.ty.as_ref().is_some_and(|t| self.enums.contains(t) && !crate::gtype::is_tuple_name(t));
                     // P6: a destructuring temporary gives each component up once and is never named again, so
                     // moving one component leaves the others readable
-                    if !m.fields.is_empty() && !restored && !m.name.starts_with("pruv_tup_d") {
+                    if !m.fields.is_empty() && (!restored || record) && !m.name.starts_with("pruv_tup_d") {
                         self.consumed_field = Some((m.line, m.col));
                     }
                 }
@@ -1685,6 +1688,9 @@ impl<'a> Ownership<'a> {
             }
             Stmt::Return(r) => {
                 match &r.value {
+                    Some(Expr::Ctor(c)) if self.view_result => {
+                        if let Some(arg) = &c.arg { self.expr(arg, &mut st)?; }
+                    }
                     Some(v) if self.view_result => self.expr(v, &mut st)?,
                     Some(v) => self.consume(v, &mut st, "return")?,
                     None => {}

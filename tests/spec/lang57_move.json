@@ -1,0 +1,11 @@
+{
+  "gen_contains": ["return a.pick;", "let p = a.pick;", "let original = envelope.item.pick;"],
+  "gen_absent": [".clone()", "Clone::clone("],
+  "run": {
+    "backends": ["rust", "llvm"],
+    "exit": 0,
+    "flags_matrix": [[], ["--no-verify"]],
+    "stdout_lines": ["5", "2", "5", "4", "5", "4", "5", "3", "5"],
+    "alloc_balance": true
+  }
+}

@@ -85,6 +85,12 @@ pub(crate) fn text_list_result(f: &Function) -> bool {
     f.borrowed_result && f.ret == "vec<string>"
 }
 
+/// The checker and proof use Option<R>. The typed entry lends its payload.
+pub(crate) fn record_result(f: &Function) -> Option<&str> {
+    if !f.borrowed_result { return None; }
+    f.ret.strip_prefix("option<")?.strip_suffix('>').filter(|t| !t.contains('<') && crate::typeinfo::is_user_type(t))
+}
+
 pub(crate) fn read_text_list(p: &Param) -> bool {
     p.by_ref && p.ty == "vec<string>"
 }
@@ -357,8 +363,11 @@ fn prepare_block(body: &mut [Stmt], permitted: bool, structs: &HashSet<String>, 
 /// through nested records), so it is not Copy and is lent by reference; the same test as check.rs compute_extended
 fn owns_storage(ty: &str, declarations: &HashMap<&str, &StructDecl>, seen: &mut HashSet<String>) -> bool {
     let t = GType::from_key(ty);
-    if t.is_array() || t.owner.is_none() && matches!(t.name.as_str(), "string" | "String") || t.is_collection()
-        || t.has_owned_value() {
+    // This pass runs before norm_type. Respect user declarations with
+    // collection spellings when looking through the source fields.
+    if t.is_array() || t.is_collection() || t.has_owned_value()
+        || t.owner.is_none() && !declarations.contains_key(t.name.as_str())
+            && matches!(t.name.as_str(), "String" | "Vec" | "VecDeque" | "HashSet" | "HashMap") {
         return true;
     }
     if !seen.insert(t.name.clone()) { return false; }
@@ -541,6 +550,21 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
                 annotation(&mut p.ty, f.line, f.col, read_u16_view, false, &borrowing)?;
             }
         }
+        if let Some(base) = f.ret.strip_prefix("option<@ref<").and_then(|t| t.strip_suffix(">>"))
+            .filter(|t| records.contains(*t) && owns_storage(t, &declarations, &mut HashSet::new())) {
+            // A typed host entry may project a read record or a record vector
+            // element. No internal call may erase the result's loan.
+            let Some([source]) = f.borrow_from.as_deref() else { return Err(signature(f.line, f.col)) };
+            if !host_text || f.cost.is_some() || f.params.iter().any(|p| p.take)
+                || !f.params.iter().any(|p| &p.name == source && records.contains(&p.ty)
+                    && owns_storage(&p.ty, &declarations, &mut HashSet::new())) {
+                return Err(signature(f.line, f.col));
+            }
+            f.ret = format!("option<{base}>");
+            f.borrowed_result = true;
+            prepare_block(&mut f.body, true, &borrowing, &enums, &records, &f.params)?;
+            continue;
+        }
         if host_view {
             // R-6f-7: `from` is non-empty, distinct, and names only direct read `str` / `[u8]` parameters (no field
             // path, no `inout`, `take`, state or borrowing-struct parameter), even when only a literal is returned.
@@ -654,7 +678,7 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
             let Node::Expr(Expr::Call(c)) = n else { return };
             let Some(callee) = functions.get(c.name.as_str()) else { return };
             // A list result must not re-enter the program as an owned Vec<String>.
-            if text_list_result(callee) || callee.params.iter().any(|p| p.by_ref && p.ty.starts_with("option<")) {
+            if record_result(callee).is_some() || text_list_result(callee) || callee.params.iter().any(|p| p.by_ref && p.ty.starts_with("option<")) {
                 bad = Some((c.line, c.col));
             }
             for (i, a) in c.args.iter().enumerate() {
@@ -1692,7 +1716,22 @@ impl Analysis<'_> {
                     return Err(error(s.line, s.col, "borrow_escape", "a host view cannot be returned"));
                 }
                 if let Some(from) = &f.borrow_from {
-                    let roots = self.provenance(value, locals)?;
+                    let roots = if record_result(f).is_some() {
+                        let Expr::Ctor(c) = value else { return Err(signature(s.line, s.col)) };
+                        let Some(arg) = c.arg.as_deref() else { return Ok(None) };
+                        let source = match arg {
+                            Expr::Call(get) if get.name == "vec_get" && !self.functions.contains_key("vec_get")
+                                && get.args.len() == 2 => &get.args[0],
+                            _ => arg,
+                        };
+                        let Some(root) = place_root(source) else { return Err(signature(s.line, s.col)) };
+                        let element = matches!(arg, Expr::Call(_));
+                        if !(from.iter().any(|n| n == root) && matches!(locals.get(root), Some(Origin::Param))
+                            || element && matches!(locals.get(root), Some(Origin::View(held)) if !held.is_empty())) {
+                            return Err(error(s.line, s.col, "borrow_escape", "record must come from the declared read parameter"));
+                        }
+                        self.provenance(source, locals)?
+                    } else { self.provenance(value, locals)? };
                     // A bare parameter root is permitted only beside one of its lent field paths.
                     // LG7-4 (R-6g9-24): `from(a)` covers a's owned field storage `a.f..` too
                     // (a plain record parameter; a borrowing struct's `from` names only its loans)
@@ -2003,6 +2042,9 @@ pub(crate) fn check(prog: &Program, place_functions: &PlaceFunctions) -> Res<()>
             _ => {}
         });
         arm_binders(&f.body, &mut declared);
+        if record_result(f).is_some() && declared.iter().any(|(n, _, _)| f.borrow_from.iter().flatten().any(|source| source == n)) {
+            return Err(signature(f.line, f.col));
+        }
         for t in tables.iter().chain(&lists) {
             if let Some((_, line, col)) = declared.iter().filter(|(n, _, _)| n == t).nth(1) {
                 return Err(signature(*line, *col));
@@ -2247,6 +2289,31 @@ mod tests {
     #[test]
     fn list_and_option_sources_are_checked_before_emission() {
         for (code, src) in [
+            ("borrow_signature", "pub struct R { s: String }
+                pub fn f(a: R) -> Option<ref R> { return Some(a); }"),
+            ("borrow_signature", "pub struct R { s: String }
+                pub fn f(take a: R) -> Option<ref R> from(a) { return Some(a); }"),
+            ("borrow_escape", "pub struct R { s: String }
+                pub fn f(a: R, b: R) -> Option<ref R> from(a) { return Some(b); }"),
+            ("borrow_escape", "pub struct R { s: String }
+                pub fn f(a: R) -> Option<ref R> from(a) ! alloc {
+                    let r: R = R { s: string_new() }; return Some(r);
+                }"),
+            ("borrow_signature", "pub struct R { s: String }
+                pub fn f(a: R) -> Option<ref R> from(a) ! alloc { return Some(R { s: string_new() }); }"),
+            ("borrow_signature", "pub struct R { s: String }
+                pub fn f(a: R) -> Option<ref R> from(a) { return Some(a); }
+                pub fn h(a: R) -> Option<R> { return f(a); }"),
+            ("borrow_escape", "pub struct R { s: String }
+                pub struct Batch { files: Vec<R> }
+                pub struct Session { rows: Vec<Batch>, name: String }
+                pub fn f(a: Session, b: Session) -> Option<ref R> from(a) {
+                    if len(b.rows) > 0 {
+                        let row: ref Batch = vec_get::<Batch>(b.rows, 0);
+                        if len(row.files) > 0 { return Some(vec_get::<R>(row.files, 0)); }
+                    }
+                    return None;
+                }"),
             ("borrow_escape", "pub fn outside(t: str, ids: Vec<String>) -> Vec<ref str> from(t) ! alloc {
                 let mut out: Vec<ref str> = vec_new::<ref str>();
                 if len(ids) > 0 { vec_push::<ref str>(inout out, vec_get::<String>(ids, 0)); }

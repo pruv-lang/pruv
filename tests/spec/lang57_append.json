@@ -1,0 +1,12 @@
+{
+  "gen_contains": ["push length exceeds 2^40"],
+  "gen_absent": ["__pruv_push_start_"],
+  "run": {
+    "backends": ["rust", "llvm"],
+    "flags_matrix": [[], ["--no-verify"]],
+    "exit": 0,
+    "stdout_lines": ["ok"],
+    "alloc_balance": true,
+    "llvm": {"alloc_adopted": 1, "ll_contains": ["@pruv_i64_text("]}
+  }
+}

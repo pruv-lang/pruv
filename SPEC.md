@@ -2637,6 +2637,11 @@ fn tree_count(t: Tree) -> i64
   allowed for field replacement and may not mention `p`. It may also be a move from a disjoint
   same-typed field of `p`, in which case the following statement must restore that field in turn.
   For example, `let t: String = move p.f; p.f = move p.g; p.g = move t;` swaps two fields.
+  LANG-57 also admits a storage-owning record field of a local or `take` record in the consuming
+  forms below. Both records are ordinary non-generic, non-recursive structs without borrowed fields.
+  A disjoint sibling stays readable. The moved path and its ancestors stay unavailable, including
+  during evaluation of a replacement, until a mutable destination is reinitialized. A replacement
+  drops the previous field only on paths where it still owns a value. See [partial moves](tests/spec/lang57_move.pruv).
   Consuming form (G-R09-4, extended by LG9 G-LG8-1/G-LG8-3): `let t: T = move d.f;` of any field type this rule
   moves (`String`, `Vec<i64>`, `Vec<bool>`, `[i64]`, `[u8]`, `[bool]`), at any nested struct field path, may stand
   without a restore when `d` is a `let` local record (since R-6g8-5 also an immutable one) or a `take` record
@@ -3014,6 +3019,12 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   return `Option<&'a str>` or `Option<&'a [u8]>`. The LLVM output slot is 24 bytes, aligned to 8,
   with a 64-bit presence tag followed by the pointer and byte length. None clears both payload slots.
   Some preserves even an empty non-null view's address. The tag alone decides presence.
+  LANG-57 adds `Option<ref R> from(p)` at a typed Rust entry with a single read record source,
+  no `take` or `inout` parameters and no cost clause. Both records own storage. Return `None`,
+  `Some(p)`, a field projection in `Some`, or `Some(vec_get::<R>(place, i))` rooted in that source.
+  A read row may select an inner vector. The logical result is an `Option<R>`. Internal calls to
+  this entry are rejected. The Rust binding returns `Option<&'a R>` from the original record by
+  slot identity, including for equal elements. No raw C entry is emitted. See [lookup](tests/spec/lang57_loan.pruv).
   Tests cover [both payloads and two sources](tests/spec/lang54.pruv), [missing source](tests/spec/r6f_7_option.pruv)
   and [wrong source](tests/spec/lang54_escape.pruv). GAPFIX-14a S4d (LG-3, 2026-12-08): a
   `ref [u16]` result is allowed the same way, its `from` list naming only direct read `[u16]` parameters (Rust
@@ -4964,10 +4975,18 @@ borrowed value is live.
   `inout` vector are rejected. The statement `vec_push::<T>(inout v, x)` gives
   `type/inout_argument` with a hint to use the assignment.
   On a named mutable owned vector or String, `v.push(value);` and `s.push_str(text);` check the
-  resulting length against 2^40 before the usual append. The text must be a place or literal.
-  Both backends stop on overflow even with verification. The proof conservatively includes an unchanged
+  resulting length against 2^40 before the usual append. A text argument such as a subview or a
+  function result is evaluated once. String also supports `push(c)` (4 bytes of room), `push_int(i)`
+  for i64, `push_uint(u)` for usize and `push_int_pad(i, width)` for nonnegative i64 with a literal
+  width from 1 through 19 (20 bytes of room for each integer). Both backends stop if the required
+  room is unavailable even with verification. The proof conservatively includes an unchanged
   state for that branch. The explicit builtins retain their length obligations.
-  See [checked methods](tests/spec/lang56.pruv).
+  For a single builder in a forward loop with a zero-based unit counter, the compiler can synthesize
+  a checked upper bound from the entry length and the maximum bytes appended per iteration.
+  Literals count by UTF-8 bytes. A branch test can bound a place or indexed read by a constant.
+  Existing invariants mentioning the builder take precedence. The generated invariant must itself
+  be established and preserved. See [checked methods](tests/spec/lang56.pruv) and
+  [two consecutive loops](tests/spec/lang57_append.pruv).
   See [owned assignments and pushes](tests/runtime/gapfix5b_owned_vec.pruv) and
   [the rejected push statement](tests/must_reject/gapfix5b_push_statement.pruv).
   Tests cover [writes](tests/spec/r6g9_23_place_write.pruv), [live views](tests/spec/r6g9_23_place_live.pruv),
@@ -6528,6 +6547,12 @@ read by the checker, the verifier and both backends.
   inlined the same way ([test](tests/spec/r6p_21_nested_mixed_fields.pruv)). A record with an owning direct record
   field is native as a direct parameter or result and, since GAPFIX-18, as the payload of a read `Option` parameter
   or an `Option` result; it is not a `Result` payload ([Result](tests/must_reject/r6p_21_nested_result_payload.pruv)).
+  LANG-57 supports an optional value enum beside vector fields in a typed entry record. A record
+  carrying an optional bool or i64 vector can be an owned enum payload. An owned value `if` can
+  select fresh optional bool or i64 vectors. The Rust binding preserves full unsigned words in
+  nested optional counters, u16 ports in optional text records, and the bits of floating-point
+  fields in optional flat records. Read flat floating-point records can accompany optional value
+  records at typed entries. See [entry round trips](tests/spec/lang57_entries.pruv).
   GAPFIX-18 (LMAPWD-G1): an R-6p-16 owned-payload enum may also have a payload field of a public fieldless enum
   (`by: By`, one tag word as in a record field) or an `Option` of one (`by: Option<By>`, laid out as the record
   field `Option<By>`), at any entry position the enum already takes (direct field, Option field, result)
