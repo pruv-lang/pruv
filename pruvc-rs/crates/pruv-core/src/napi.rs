@@ -282,6 +282,19 @@ pub(crate) fn streams(
     use crate::ast::{Expr, Stmt};
     use crate::foreign_shim::{walk_expr, walk_stmts, Node};
 
+    // The first let below always consumes this iteration's element. After it,
+    // a branch may finish the entry, but cannot skip or repeat a later read.
+    fn scan_body(body: &[Stmt], result: bool) -> bool {
+        body.iter().all(|s| match s {
+            Stmt::Let(_) | Stmt::Assign(_) | Stmt::ExprStmt(_) => true,
+            // Plain return values may encode a sentinel (e.g. an empty byte buffer).
+            // For Result, require an explicit error rather than skipping checks on success.
+            Stmt::Return(r) => !result || matches!(&r.value, Some(Expr::Ctor(c)) if c.name == "Err"),
+            Stmt::If(i) => scan_body(&i.then, result) && scan_body(&i.els, result),
+            _ => false,
+        })
+    }
+
     let mut candidates = HashMap::new();
     for f in &program.functions {
         let [p] = f.params.as_slice() else { continue };
@@ -321,7 +334,7 @@ pub(crate) fn streams(
         let [Stmt::Let(lo), Stmt::Let(hi), Stmt::Let(_), Stmt::While(_)] = i.then.as_slice() else { continue };
         if head.slice || head.rev || !matches!(&lo.value, Expr::IntLit(n) if n.value == "0")
             || !matches!(&hi.value, Expr::Call(c) if c.name == "len" && c.args.first().is_some_and(input))
-            || !w.body.iter().all(|s| matches!(s, Stmt::Let(_) | Stmt::Assign(_) | Stmt::ExprStmt(_)))
+            || !scan_body(&w.body, f.ret == "result" || f.ret.starts_with("result<"))
         {
             continue;
         }

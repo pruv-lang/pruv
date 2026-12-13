@@ -1245,7 +1245,7 @@ fn strided_index_point(index: &Ast) -> Option<Ast> {
 #[derive(Clone)]
 enum WriteBack {
     Collection(Expr, Val, Ast, String),
-    Variant(String, Ty, String, String, Ty),
+    Variant(String, Ty, String, Vec<Ast>, Vec<(usize, String, Ty)>),
 }
 
 /// verify.py `FnVerifier` (line 189). One per function; `k`/`seen`/`aggs`/`lemmas` are per function.
@@ -1987,7 +1987,7 @@ impl<'a> FnVerifier<'a> {
             use pruv_core::foreign_shim::{walk_stmts, Node};
             walk_stmts(&g.body, &mut |node| {
                 if let Node::Expr(Expr::Call(c)) = node {
-                    if c.name == "vec_sort_by_key" {
+                    if matches!(c.name.as_str(), "vec_sort_by_key" | "vec_sort_unstable_by_key") {
                         if let Some(Expr::Var(key)) = c.args.get(1) {
                             v.sort_keys.insert(key.name.clone());
                         }
@@ -6894,7 +6894,7 @@ impl<'a> FnVerifier<'a> {
                 let v = argv(0)?.try_arr()?;
                 Ok(Val::Arr(v.like(v.a.clone(), v.n.clone(), n)))
             }
-            "vec_sort_by" | "vec_sort_by_key" => {
+            "vec_sort_by" | "vec_sort_by_key" | "vec_sort_unstable_by" | "vec_sort_unstable_by_key" => {
                 let v = argv(0)?.try_arr()?;
                 let Expr::InoutArg(place) = &x.args[0] else { return Err("missing inout place".into()); };
                 let ty = self.t(place.ty.as_deref()).ok_or("missing collection place type")?;
@@ -6927,7 +6927,7 @@ impl<'a> FnVerifier<'a> {
                 });
                 // GAPFIX-32: a capturing key closure (a partial call) depends on its captures: length and
                 // permutation only, as for a comparator
-                if n == "vec_sort_by_key" && matches!(&x.args[1], Expr::Var(_)) {
+                if n.ends_with("_by_key") && matches!(&x.args[1], Expr::Var(_)) {
                     let Expr::Var(key) = &x.args[1] else { return Err("missing sort key name".into()); };
                     let f = self.funcs[&key.name];
                     let elem = if matches!(f.params[0].ty.as_str(), "str" | "array_u8") {
@@ -6937,7 +6937,11 @@ impl<'a> FnVerifier<'a> {
                     let ki = self.sort_key_app(&key.name, &value)?;
                     let other = self.field_val(&elem, after.select(&j), &v.name)?;
                     let kj = self.sort_key_app(&key.name, &other)?;
-                    let ordered = z.and(&[ki.le(&kj), ki.eq(&kj).implies(&pi.lt(&p.apply1(&j)))]);
+                    let ordered = if n == "vec_sort_by_key" {
+                        z.and(&[ki.le(&kj), ki.eq(&kj).implies(&pi.lt(&p.apply1(&j)))])
+                    } else {
+                        ki.le(&kj)
+                    };
                     let bounds = z.and(&[in_bounds(&i), in_bounds(&j), i.lt(&j)]);
                     self.assume(st, g, z.forall_multi(&[i.clone(), j], &bounds.implies(&ordered),
                         &[ki.clone(), kj]));
@@ -7811,9 +7815,12 @@ impl<'a> FnVerifier<'a> {
     /// before the arm is `before`) at `key`, at the end of the arm or (LG15) at a `return` inside it.
     fn write_back(&mut self, end: &mut State, update: &WriteBack) -> R<()> {
         let (place, before, key, name) = match update {
-            WriteBack::Variant(root, ty, ctor, binder, field) => {
-                let arg = self.field_put(field, end.env.get(binder), &mut end.pc)?;
-                let value = self.model.variant_fns(ty, ctor)?.ctor.apply(&[arg]);
+            WriteBack::Variant(root, ty, ctor, original, lent) => {
+                let mut args = original.clone();
+                for (i, binder, field) in lent {
+                    args[*i] = self.field_put(field, end.env.get(binder), &mut end.pc)?;
+                }
+                let value = self.model.variant_fns(ty, ctor)?.ctor.apply(&args);
                 self.observe(end, &value, Some(ty), false)?;
                 return self.store(end, root, Val::Dt(value, ty.clone()), &[]);
             }
@@ -8957,10 +8964,15 @@ impl<'a> FnVerifier<'a> {
                     }
                     let arm_update = match (&collection_update, a.binders.first()) {
                         (Some((place, before, key)), Some(name)) => Some(WriteBack::Collection((*place).clone(), before.clone(), key.clone(), name.clone())),
-                        (None, Some(name)) if s.borrow && a.enum_name.is_some() && ftys.first()
-                            .is_some_and(|t| pruv_core::check::mutable_variant_vector(s, a, &t.to_gtype().to_key())) => {
-                            let Expr::Var(root) = &s.scrutinee else { return Err("missing element place".into()) };
-                            Some(WriteBack::Variant(root.name.clone(), sty.clone().unwrap(), a.ctor.clone(), name.clone(), ftys[0].clone()))
+                        (None, Some(_)) if s.borrow && a.enum_name.is_some() => {
+                            // Preserve the original projections of all unborrowed siblings.
+                            let lent: Vec<_> = a.binders.iter().zip(&ftys).enumerate()
+                                .filter(|(_, (_, t))| pruv_core::check::mutable_variant_vector(s, a, &t.to_gtype().to_key()))
+                                .map(|(i, (name, t))| (i, name.clone(), t.clone())).collect();
+                            if lent.is_empty() { None } else {
+                                let Expr::Var(root) = &s.scrutinee else { return Err("missing element place".into()) };
+                                Some(WriteBack::Variant(root.name.clone(), sty.clone().unwrap(), a.ctor.clone(), vals, lent))
+                            }
                         }
                         _ => None,
                     };

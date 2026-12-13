@@ -1274,7 +1274,7 @@ fn set_ty(e: &mut Expr, t: &GType) {
 /// G5: does the full syntax of e (every operand, reachable or not) mention the binding `name`?
 fn collection_catalog(name: &str) -> bool {
     matches!(name, "map_with_capacity" | "set_with_capacity" | "set_new" | "set_contains" | "map_contains" | "vec_new" | "vec_with_capacity" | "vec_push" | "vec_get" | "map_new" | "map_insert"
-        | "map_get" | "map_get_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_from_deque" | "vec_at_mut" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_drain" | "vec_remove" | "vec_insert" | "vec_pop_owned" | "vec_reserve" | "vec_extend_from_slice")
+        | "map_get" | "map_get_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_from_deque" | "vec_at_mut" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_sort_unstable_by" | "vec_sort_unstable_by_key" | "vec_drain" | "vec_remove" | "vec_insert" | "vec_pop_owned" | "vec_reserve" | "vec_extend_from_slice")
 }
 
 pub(crate) fn place_root(e: &Expr) -> Option<&str> {
@@ -1324,7 +1324,7 @@ pub(crate) fn same_place(a: &Expr, b: &Expr) -> bool {
 }
 
 pub fn mutable_variant_vector(m: &Match, arm: &MatchArm, key: &str) -> bool {
-    m.borrow && arm.enum_name.is_some() && arm.binders.len() == 1 && crate::gtype::key_is_scalar_vec(key)
+    m.borrow && arm.enum_name.is_some() && crate::gtype::key_is_scalar_vec(key)
 }
 
 pub fn walk_assignments(stmts: &[Stmt], visit: &mut impl FnMut(&str, &[String])) {
@@ -1352,7 +1352,7 @@ pub fn walk_assignments(stmts: &[Stmt], visit: &mut impl FnMut(&str, &[String]))
 }
 
 pub fn vec_resize_builtin(name: &str) -> bool {
-    matches!(name, "vec_push" | "vec_pop" | "vec_pop_front" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_drain" | "vec_remove" | "vec_insert" | "vec_pop_owned" | "vec_extend_from_slice")
+    matches!(name, "vec_push" | "vec_pop" | "vec_pop_front" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_sort_unstable_by" | "vec_sort_unstable_by_key" | "vec_drain" | "vec_remove" | "vec_insert" | "vec_pop_owned" | "vec_extend_from_slice")
 }
 
 pub fn array_grow_builtin(name: &str) -> bool {
@@ -5782,7 +5782,7 @@ impl Checker {
         for (call, conditional) in calls {
             let f = self.funcs.get(&call.name);
             if f.is_some() || array_grow_builtin(&call.name)
-                || matches!(call.name.as_str(), "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_drain" | "vec_remove" | "vec_insert" | "vec_pop_owned" | "vec_reserve" | "vec_extend_from_slice" | "ev_read_into" | "ev_proc_read_into" | "swap" | "replace") {
+                || matches!(call.name.as_str(), "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_sort_unstable_by" | "vec_sort_unstable_by_key" | "vec_drain" | "vec_remove" | "vec_insert" | "vec_pop_owned" | "vec_reserve" | "vec_extend_from_slice" | "ev_read_into" | "ev_proc_read_into" | "swap" | "replace") {
                 let marked: Vec<&crate::ast::InoutArg> = call
                     .args
                     .iter()
@@ -7786,7 +7786,8 @@ impl Checker {
                 }
                 vec![payload; a.binders.len()]
             };
-            let vector_arm = slot.is_some() && matches!(ftypes.as_slice(), [t] if crate::gtype::key_is_scalar_vec(&t.to_key()));
+            let lent = |t: &GType| slot.is_some() && crate::gtype::key_is_scalar_vec(&t.to_key());
+            let vector_arm = ftypes.iter().any(lent);
             // Scalar binders are copies, so replacing One while using its old fields is safe.
             let copied_arm = slot.is_some() && ftypes.iter().all(|t| t.int_width().is_some() || *t == boolt());
             if a.pat_lets == 0 && !a.pats.is_empty() {
@@ -7817,7 +7818,7 @@ impl Checker {
                 }
                 // G9 A0: a buffer payload is a read view (like a parameter): returning it needs copy()
                 let kind = if a.ctor != "Err" && t.view_payload().is_some() || view { "ref_local" }
-                    else if vector_arm { "inout" } else if map_mut { "map_inout" } else if map_borrow { "map_view" }
+                    else if lent(bt) { "inout" } else if map_mut { "map_inout" } else if map_borrow { "map_view" }
                     else if bt.is_array() || *bt == strt() || (user && bt.name == "option" && bt.has_string_value()) { "param" } else { "local" };
                 sc.insert(b.clone(), Entry { ty: bt.clone(), mutable: map_take, kind });
             }
@@ -7830,7 +7831,7 @@ impl Checker {
                 for ((b, bt), fname) in a.binders.iter().zip(ftypes.iter()).zip(fnames.iter()) {
                     // GAPFIX-33 audit: a `Vec<T>` binder too, so it moves only out of a movable scrutinee (an outer
                     // arm on the same owner would keep reading the moved buffer)
-                    if self.is_struct(bt) || self.is_enum(bt) || bt.name == "vec" && !vector_arm {
+                    if self.is_struct(bt) || self.is_enum(bt) || bt.name == "vec" && !lent(bt) {
                         self.record_binders.insert(b.clone());
                         if self.boxed.contains(&field_label(&t.name, Some(a.ctor.as_str()), fname)) {
                             self.boxed_binders.insert(b.clone());
@@ -10478,7 +10479,7 @@ impl Checker {
     fn inout_args(&mut self, e: &mut Call, f: &FuncInfo, m: &Mapping, scope: &Scope, c: bool) -> Res<()> {
         let n = e.name.clone();
         let user_call = self.funcs.contains_key(&n) || f.src_name == "pruv::mem";
-        let collection_place = !user_call && matches!(n.as_str(), "map_get_mut" | "vec_at_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_drain" | "vec_remove" | "vec_insert" | "vec_pop_owned" | "vec_reserve" | "vec_extend_from_slice");
+        let collection_place = !user_call && matches!(n.as_str(), "map_get_mut" | "vec_at_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_sort_unstable_by" | "vec_sort_unstable_by_key" | "vec_drain" | "vec_remove" | "vec_insert" | "vec_pop_owned" | "vec_reserve" | "vec_extend_from_slice");
         let mut marked = Vec::new();
         for i in 0..e.args.len().min(f.params.len()) {
             let want = substitute(&f.params[i], m);
@@ -10486,7 +10487,7 @@ impl Checker {
             if !f.inout[i] {
                 if i == 1 && crate::foreign::is_vec_sort(&n) {
                     let vector = substitute(&f.params[0], m);
-                    self.check_sort_callback(&mut e.args[i], &vector.args[0], n == "vec_sort_by_key", scope)?;
+                    self.check_sort_callback(&mut e.args[i], &vector.args[0], n.ends_with("_by_key"), scope)?;
                     continue;
                 }
                 if let Expr::InoutArg(a) = &e.args[i] {
@@ -11614,7 +11615,7 @@ impl Checker {
             }
         }
         let target = match (&mut e.args[0], n.as_str()) {
-            (Expr::InoutArg(a), "vec_sort_by" | "vec_sort_by_key" | "vec_push" | "vec_clear" | "vec_reserve" | "vec_pop") => &mut *a.expr,
+            (Expr::InoutArg(a), "vec_sort_by" | "vec_sort_by_key" | "vec_sort_unstable_by" | "vec_sort_unstable_by_key" | "vec_push" | "vec_clear" | "vec_reserve" | "vec_pop") => &mut *a.expr,
             (v @ Expr::Var(_), "vec_get" | "vec_views_len" | "vec_join") => v,
             (v, _) => return Err(bad(v.line(), v.col(), "a view list operation needs the list local itself")),
         };
@@ -11663,7 +11664,7 @@ impl Checker {
             if self.statement_call != Some(e as *const Call as usize) || !matches!(e.args[1], Expr::Var(_)) {
                 return Err(bad(line, col, "sort a view list in a statement with a named read callback"));
             }
-            self.check_sort_callback(&mut e.args[1], &elem, n == "vec_sort_by_key", scope)?;
+            self.check_sort_callback(&mut e.args[1], &elem, n.ends_with("_by_key"), scope)?;
             e.ty = Some(unitt().to_key());
             return Ok(unitt());
         }
@@ -12490,7 +12491,7 @@ impl Checker {
                     "write the width as a literal, for example string_push_int_pad(move s, x, 2)"));
             }
         }
-        if cat.is_some() && matches!(n.as_str(), "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice") && !c && self.statement_call != call_site {
+        if cat.is_some() && matches!(n.as_str(), "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_sort_unstable_by" | "vec_sort_unstable_by_key" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice") && !c && self.statement_call != call_site {
             return Err(terr(line, col, "inout_context", format!("{n} must be a whole expression statement"), ""));
         }
         let f: Rc<FuncInfo> = if let Some(cf) = &cat {
@@ -12519,7 +12520,7 @@ impl Checker {
                 col: 0,
                 params: cf.params.iter().map(|p| p.ty.clone()).collect(),
                 pnames: cf.params.iter().map(|p| p.name.to_string()).collect(),
-                inout: cf.params.iter().enumerate().map(|(i, p)| p.inout || i == 0 && matches!(n.as_str(), "map_get_mut" | "vec_at_mut" | "map_remove" | "map_take" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice")).collect(),
+                inout: cf.params.iter().enumerate().map(|(i, p)| p.inout || i == 0 && matches!(n.as_str(), "map_get_mut" | "vec_at_mut" | "map_remove" | "map_take" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_sort_unstable_by" | "vec_sort_unstable_by_key" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice")).collect(),
                 ret: cf.ret.clone(),
                 effects: cf.effects.clone(),
                 tparams: cf.tparams.clone(),

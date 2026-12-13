@@ -41,7 +41,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 151] = [
+pub const CATALOG_NAMES: [&str; 153] = [
     "vec_new",
     "vec_with_capacity",
     "vec_push",
@@ -61,6 +61,8 @@ pub const CATALOG_NAMES: [&str; 151] = [
     "vec_reverse",
     "vec_sort_by",
     "vec_sort_by_key",
+    "vec_sort_unstable_by",
+    "vec_sort_unstable_by_key",
     "vec_truncate",
     "vec_reserve",
     "vec_extend_from_slice",
@@ -250,7 +252,7 @@ pub fn shadowable_catalog(name: &str) -> bool {
 }
 
 pub fn is_vec_sort(name: &str) -> bool {
-    matches!(name, "vec_sort_by" | "vec_sort_by_key")
+    matches!(name, "vec_sort_by" | "vec_sort_by_key" | "vec_sort_unstable_by" | "vec_sort_unstable_by_key")
 }
 
 pub fn is_catalog(name: &str) -> bool {
@@ -369,7 +371,7 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
             params: vec![p("m", map_of(k(), v()), false), p("k", k(), false)],
             ret: GType::bool(), effects: vec![], tparams: tp_kv(),
         },
-        "vec_sort_by" | "vec_sort_by_key" => CatFn { requires: vec![], ensures: vec![],
+        "vec_sort_by" | "vec_sort_by_key" | "vec_sort_unstable_by" | "vec_sort_unstable_by_key" => CatFn { requires: vec![], ensures: vec![],
             // The callback slot is a function name checked by the inout argument checker.
             params: vec![CatParam { inout: true, ..p("v", vec_of(t()), false) }, p("callback", GType::unit(), false)],
             ret: GType::unit(), effects: vec![], tparams: tp_t(),
@@ -1728,12 +1730,13 @@ impl<'a> Ownership<'a> {
                         arm_state.set(binder, V::Live);
                         self.string_error_binders.insert(binder.clone());
                     }
-                    let payload = a.enum_name.as_ref().and_then(|en| self.variants.get(&(en.clone(), a.ctor.clone())))
-                        .and_then(|fs| fs.first()).filter(|ft| crate::check::mutable_variant_vector(m, a, ft))
-                        .map(|_| &a.binders[0]);
-                    if let Some(b) = payload { self.inout_vecs.insert(b.clone()); }
+                    let payloads: Vec<_> = a.enum_name.as_ref().and_then(|en| self.variants.get(&(en.clone(), a.ctor.clone())))
+                        .into_iter().flatten().zip(&a.binders)
+                        .filter(|(ft, _)| crate::check::mutable_variant_vector(m, a, ft))
+                        .map(|(_, b)| b).collect();
+                    self.inout_vecs.extend(payloads.iter().copied().cloned());
                     let r = self.block(&a.body, arm_state);
-                    if let Some(b) = payload { self.inout_vecs.remove(b); }
+                    for b in payloads { self.inout_vecs.remove(b); }
                     if let Some(binder) = string_error {
                         self.string_error_binders.remove(binder);
                     }

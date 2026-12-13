@@ -1266,10 +1266,11 @@ fn tree_count(t: Tree) -> i64
   For an owned enum `E`, `match vec_get::<E>(v, i)` borrows the element and its payloads until the arm ends.
   Rust matches a reference to the vector slot. A statement match on the `Some(slot)` binder of `vec_at_mut` or
   `map_get_mut` can replace the whole element with `*slot = E::Many(move items);` in an arm binding only
-  integer or boolean copies, or after the inner match. A variant with a single scalar vector field lends it
-  as an `inout` vector for that arm. Element stores and `items = vec_push::<u32>(move items, x);` update the
+  integer or boolean copies, or after the inner match. Each scalar vector field, in any position of a variant,
+  is lent as a separate `inout` vector for that arm. Integer and boolean siblings remain copies. Element stores and `items = vec_push::<u32>(move items, x);` update the
   vector in place. The slot stays inaccessible while its vector is lent (`type/recursive_borrow`).
-  The verifier writes the vector back into its variant before writing the slot back, including on return.
+  The verifier restores each lent field in declaration order, preserving other fields, before writing
+  the slot back, including on return. A [shared lookup](tests/spec/bm25g_shared.pruv) never lends mutable fields.
   Tests: [postings](tests/spec/bm25c.pruv), [map](tests/spec/bm25c_map.pruv), [write-back](tests/spec/bm25c_proof.pruv),
   [stale length](tests/spec/bm25c_stale.pruv), [generic](tests/spec/bm25c_generic.pruv),
   [recursive](tests/spec/bm25c_recursive.pruv), [view](tests/spec/bm25c_view.pruv),
@@ -8216,6 +8217,13 @@ docs/RUST_PARITY_SPEC.md section 17.
   a permutation of the input. The sorted data ends in the vector's own buffer. The scratch lives in a 4 KiB stack buffer
   (reserved in the function's frame) when it fits, and otherwise in one heap block that is freed before the sort returns.
   No other allocation takes place.
+  The unstable forms `vec_sort_unstable_by::<T>(inout v, cmp)` and `vec_sort_unstable_by_key::<T>(inout v, key)`,
+  also spelled `v.sort_unstable_by(cmp)` and `v.sort_unstable_by_key(key)`, follow the same reserved-name,
+  place, statement, callback and capture rules. Both preserve length and permutation. Named keys are
+  non-decreasing, with **no** order guaranteed for ties. Rust uses the corresponding unstable slice methods.
+  LLVM uses insertion sort through 20 elements and max-heapsort above that, with one held element,
+  no heap scratch and O(n log n) worst-case comparisons. See [both backends and allocation counts](tests/spec/bm25g_sort.pruv),
+  [caller proof](tests/spec/r6z2_vec_sort_proof.pruv) and [unprovable tie order](tests/spec/bm25g_tie.pruv).
   Tests are [runtime](tests/runtime/r6z2_vec_sort_run.pruv), [merge path](tests/runtime/r6z2_vec_sort_merge_run.pruv),
   [enum elements](tests/runtime/r6z2_vec_sort_enum_run.pruv),
   [proof](tests/spec/r6z2_vec_sort_proof.pruv), [strict order](tests/spec/r6z2_vec_sort_strict.pruv),
@@ -8701,9 +8709,13 @@ For a verified entry with just one borrowed `Vec<String>` parameter and no Pruv
 callers, the emitter can borrow a Node-API Array instead. It requires lazy element
 checks (R-6f-9), no trusted functions, no raw entries and no `--foreign-checks all`.
 Only the `alloc` effect is allowed, so a conversion failure cannot follow an
-observable effect such as printing. The setup and body of `for i in 0..len(v)`
-may contain only let, assignment and expression statements. Their expressions
-can contain branches. The first loop statement must bind an integer or `char`
+observable effect such as printing. The setup before `for i in 0..len(v)`
+allows let, assignment and expression statements. After the first read, the body
+also permits nested `if`/`else` and early returns. For `Result`, each early return
+must explicitly construct `Err`. Plain return types can use sentinel values
+such as an empty byte buffer. A streamed return ends conversion immediately,
+so later getters and element checks do not run. Eager conversion reads the array
+before entering Pruv and can observe a later error first. The first loop statement must bind an integer or `char`
 from a user call or `len` with a direct `vec_get::<String>(v, i)` argument.
 All other uses, including contracts, must be lengths of the vector. Other shapes
 keep the eager conversion.

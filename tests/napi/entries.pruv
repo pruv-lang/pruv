@@ -33,6 +33,16 @@ pub fn total_bytes(texts: Vec<String>) -> i64 ! alloc
   return total;
 }
 
+pub fn check_words(texts: Vec<String>) -> Result<i64, i64> ! alloc {
+  for i in 0..len(texts) {
+    let n: i64 = text_size(vec_get::<String>(texts, i));
+    if n > 0 {
+      if n > 1 { return Err(i); }
+    }
+  }
+  return Ok(len(texts));
+}
+
 pub fn at_text(texts: Vec<String>, i: i64) -> i64 ! alloc
   requires 0 <= i && i < len(texts)
 {

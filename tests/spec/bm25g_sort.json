@@ -1,0 +1,8 @@
+{
+  "gen_contains": [".sort_unstable_by_key(", ".sort_unstable_by("],
+  "run": {
+    "backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]],
+    "exit": 0, "stdout_lines": ["true"],
+    "llvm": {"alloc_balance": true, "stderr_contains": "pruv-alloc-balance: 7 7"}
+  }
+}
