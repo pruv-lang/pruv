@@ -4266,6 +4266,9 @@ impl Parser<'_> {
         outer.push(binding(&cursor, "i64", true, num(0)));
         let mut invariants = vec![bin("&&", bin("<=", num(0), var(&cursor)), bin("<=", var(&cursor), var(&end))),
             bin("==", limit(), var(&end))];
+        for inv in &mut user {
+            for_index_rewrite(inv, &binder.val, &cursor);
+        }
         invariants.extend(user);
         outer.push(Stmt::While(While { line, col, cond: bin("<", var(&cursor), var(&end)), invariants,
             decreases: bin("-", var(&end), var(&cursor)), body, for_head: Some(ForHead { var: binder.val.clone(),

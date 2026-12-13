@@ -6552,6 +6552,9 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   a contiguous UTF-8 slice of the input, with byte length at most `len(text)`. Leading, adjacent and
   trailing matches yield empty pieces. An empty string separator splits on scalar boundaries and
   includes both empty ends. An empty char array yields the whole text once.
+  In a split invariant `index(piece)` is the scan cursor. It starts at zero, increases strictly
+  on every pass and ends at `len(text) + 2`, including after the final empty piece. For
+  `lines()` the corresponding limit is `len(text)`. It is not a count of pieces.
   [Order, boundaries and lengths](tests/spec/lang39_split.pruv), [wrong separator](tests/must_reject/lang39_split_type.pruv).
 - R-6q-4 also supports `for line in text.lines()` on a borrowed UTF-8 string. Each line is a
   borrowed slice of the input. LF terminates a line and an immediately preceding CR is part of

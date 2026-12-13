@@ -19,13 +19,9 @@ python3 bench/l3/boardtextwrap/run.py --lair-copy /path/to/pinned/copy --show-en
 
 The runner verifies the complete blob before extracting the original function and stripping annotations. It checks 21 fixed fixtures and 20,000 xorshift32 fixtures with seed `0xa1e2026` using valid UTF-8 text. The synthetic width service includes the non-additive `AV` pair. Every complete ordered line array and trace of borrowed metric queries is compared. The oracle judge checks reconstruction paragraph by paragraph and kills the equal-width rejection, per-glyph measurement and dropped trailing paragraph mutants. Verified release Rust and LLVM use the same fixture payload whenever the exact entry compiles. A refused entry is printed and exits status 2 after both backends are attempted. The runner emits no timing or memory samples while native entry shape remains unmatched.
 
-On the pinned PC Linux release compiler, hand Rust matched all 20,021
-oracle rows. Both generated entries and the metrics-only probe reject the
-public borrowed context with `type/public_interface`. R-6d-4 host records
-are private in the parser, which also rejects a leading `pub`
-(LMAPAHY-G1). Its separate LLVM host-record restriction is LMAPAHY-G5.
-Both split-only probes reject the vector growth obligation
-(`verify/call_requires`) and the nonempty postcondition (`verify/ensures`).
-R-6q-4 lowers the split to a hidden cursor without an exposed split
-progress fact for the vector length. The exact entry retains the borrowed
-context, split and nonempty contract.
+The public entry exposes a public trusted metrics type. Its split
+invariant bounds the number of accumulated lines by the scan cursor and
+records that a completed paragraph always contributes at least one line.
+The inner invariant counts new lines against bytes visited in this paragraph.
+This verifies on Rust. The LLVM restriction on trusted host records is
+separate (LMAPAHY-G5).
