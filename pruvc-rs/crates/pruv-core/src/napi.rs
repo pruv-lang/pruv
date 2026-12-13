@@ -38,6 +38,33 @@ mod pruv_node {
     }
 "#;
 
+// Read the actual typed array only after all argument conversions (including
+// object getters). Do not create Rust references until all ranges are checked.
+const BYTE_VIEW: &str = r#"
+    fn byte_view(arg: napi::bindgen_prelude::Unknown<'_>) -> napi::Result<(*mut u8, usize)> {
+        use napi::{JsValue, sys};
+        let a = arg.value();
+        let mut kind = 0;
+        let mut len = 0;
+        let mut data = std::ptr::null_mut();
+        let mut buffer = std::ptr::null_mut();
+        let mut ordinary = false;
+        // Node keeps the arguments rooted throughout this synchronous callback.
+        // SharedArrayBuffer cannot provide exclusive access, even for one view.
+        let valid = unsafe {
+            sys::napi_get_typedarray_info(a.env, a.value, &mut kind, &mut len, &mut data,
+                &mut buffer, std::ptr::null_mut()) == sys::Status::napi_ok
+                && kind == sys::TypedarrayType::uint8_array
+                && sys::napi_is_arraybuffer(a.env, buffer, &mut ordinary) == sys::Status::napi_ok
+                && ordinary
+        };
+        if !valid || len > isize::MAX as usize || (len != 0 && data.is_null()) {
+            return Err(napi::Error::new(napi::Status::InvalidArg, "expected a non-shared Uint8Array"));
+        }
+        Ok((if len == 0 { std::ptr::NonNull::<u8>::dangling().as_ptr() } else { data.cast() }, len))
+    }
+"#;
+
 fn js_name(name: &str) -> String {
     if name == crate::lexer::REF_IDENT {
         return "ref".into();
@@ -78,6 +105,8 @@ impl Emitter<'_> {
             "bool" | "f64" => return make(ty, value.into()),
             // Rust emission qualifies the standard string. A bare String can be a Pruv record.
             "::std::string::String" => return make("String", value.into()),
+            "::std::collections::HashMap<::std::string::String, ::std::string::String>" if input =>
+                return make("std::collections::HashMap<String, String>", value.into()),
             "str" if input => return make("String", value.into()),
             "&str" if !input => return make("String", format!("{value}.to_owned()")),
             "Vec<u8>" if input => return make("Uint8Array", format!("{value}.to_vec()")),
@@ -149,6 +178,11 @@ impl Emitter<'_> {
         let mut args = Vec::new();
         let mut bindings = String::new();
         let mut ts = "";
+        let mutable_bytes = h.params.iter().any(|(_, raw)| normalize(raw) == "&mut [u8]");
+        let mut views = Vec::new();
+        if mutable_bytes && self.emitted.insert("&mut [u8]".into()) {
+            self.records.push_str(BYTE_VIEW);
+        }
         for (i, (_, raw)) in h.params.iter().enumerate() {
             let ty = normalize(raw);
             let n = format!("a{i}");
@@ -162,12 +196,32 @@ impl Emitter<'_> {
                 args.push(format!("&Strings({n})"));
                 continue;
             }
+            if mutable_bytes && matches!(ty.as_str(), "&mut [u8]" | "&[u8]") {
+                let write = ty == "&mut [u8]";
+                params.push(format!("#[napi(ts_arg_type = \"Uint8Array\")] {n}: napi::bindgen_prelude::Unknown<'_>"));
+                views.push((i, write));
+                let suffix = if write { "_mut" } else { "" };
+                args.push(format!("unsafe {{ std::slice::from_raw_parts{suffix}({n}.0, {n}.1) }}"));
+                continue;
+            }
             let m = self.map(ty.trim_start_matches('&'), &n, true)?;
             params.push(format!("{n}: {}", m.js));
             if m.expr != n {
                 writeln!(bindings, "        let {n} = {};", m.expr).unwrap();
             }
             args.push(if ty.starts_with('&') { format!("&{n}") } else { n });
+        }
+        // No JS calls between acquiring the pointers and completing the entry.
+        // Compare byte ranges, since Buffer subarrays can share a backing store.
+        for (index, &(i, write)) in views.iter().enumerate() {
+            writeln!(bindings, "        let a{i} = byte_view(a{i})?;").unwrap();
+            for &(j, other_write) in &views[..index] {
+                if write || other_write {
+                    writeln!(bindings, "        if a{i}.1 != 0 && a{j}.1 != 0 && (a{i}.0 as usize) < a{j}.0 as usize + a{j}.1 && (a{j}.0 as usize) < a{i}.0 as usize + a{i}.1 {{
+            return Err(napi::Error::new(napi::Status::InvalidArg, \"overlapping byte arguments\"));
+        }}").unwrap();
+                }
+            }
         }
         let ret = normalize(&h.ret);
         let (ty, unwrap) = match ret.strip_prefix("Result<").and_then(|s| s.strip_suffix('>')) {

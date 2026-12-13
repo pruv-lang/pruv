@@ -10,6 +10,20 @@ fn main() {
         let _ = if case == "one-sided" { sol::lower(x) } else { sol::bounded(x) };
         return;
     }
+    for s in ["", "abc", "a\0한👋e\u{301}", "👨‍👩‍👦"] {
+        assert_eq!(sol::scalars(s), s.chars().count() as i64);
+    }
+    for s in ["", "   ", " \t한 👋\u{3000}", "\u{a0}e\u{301}\r\n", " 🦀 "] {
+        assert_eq!(sol::trimmed_bytes(s), s.trim_matches(' ').len() as i64);
+        assert_eq!(sol::whitespace_bytes(s), s.trim().len() as i64);
+        for i in (0..=s.len()).filter(|&i| s.is_char_boundary(i)) {
+            assert_eq!(sol::slice_bytes(s, i as i64), (s.len() - i) as i64);
+        }
+    }
+    assert!(sol::trim_reads("  é "));
+    assert!(!sol::trim_reads("  é"));
+    assert_eq!(sol::greater(i64::MIN, -1), -1);
+    assert_eq!(sol::larger(u64::MAX, 1), u64::MAX);
     for text in ["", "aé東🦀z", "東東", "a\0b", "0123456789abc0123456789abc"] {
         for scalar in ['a', 'é', '東', '🦀', 'z', '\0', '?'] {
             let want = text.char_indices().find(|&(_, c)| c == scalar).map_or(-1, |(i, _)| i as i64);

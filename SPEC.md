@@ -446,9 +446,9 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
   - Anything else (outside R-6-2h) is `type` error `call_in_contract` "function F cannot be expanded in a contract: REASON". A call in
     a `cost` clause stays unsupported. A `pub` function's `requires`/`ensures`/`decreases` may expand only `pub`
     functions (`type/public_interface`, section 6f), because the body becomes part of the public contract.
-- In code, `min(a, b)` evaluates two integers of the same type once, in source order, and returns
-  the smaller value in that type. The first nonliteral operand sets the width, or both literals
-  default to i64. A declared function named `min` takes precedence. In contracts the aggregate
+- In code, `min(a, b)` and `max(a, b)` evaluate two integers of the same type once, in source order, and return
+  the smaller and larger value respectively in that type. The first nonliteral operand sets the width, or both literals
+  default to i64. A declared function named `min` or `max` takes precedence over the corresponding builtin. In contracts the aggregate
   syntax below is unchanged. [Integer minima](tests/spec/lang53.pruv), [wrong type](tests/must_reject/lang53_min.pruv).
 - Aggregates (k ranges over lo <= k < hi, like `forall`):
   - `sum(k in lo..hi: e)` — sum of i64 `e`; 0 if the range is empty.
@@ -619,6 +619,11 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
 - Array types must match exactly. Between `[u8]` and `str`, the only conversion is `str_from_utf8`.
 - Elements of `[u8]` parameters, call results and loop-changed arrays are known to be in `0..=255`. Count true elements
   with `count(k in 0..len(b): b[k])`; `sum` needs an i64 body (`sum(k in ..: b[k])` on `[bool]` is a type error).
+
+- `sha256(b: [u8]) -> [u8] ! alloc` is a reserved code-only builtin. It borrows the input and returns a
+  fresh 32-byte SHA-256 digest in standard byte order. The verifier knows its length and byte range and
+  assumes no digest contents. Rust hosts including Node-API link `sha2 = "0.10"` (Rust 2021).
+  LLVM reports `codegen/unsupported_type`. [Proof](tests/napi/entries.pruv), [vectors](tests/napi/check.cjs).
 
 **Strings `str`.** A `str` is always valid UTF-8 and its bytes never change (`let mut s: str` may only be reassigned).
 - Literals `"..."` hold any Unicode text; escapes are only `\" \\ \n \r \t \0` (a real newline or other control
@@ -792,10 +797,13 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
   Every string contains the empty string. [Runtime](tests/spec/lang39_contains.pruv),
   [wrong pattern type](tests/must_reject/lang39_contains_type.pruv).
   `s.trim_matches(c)` with a `char` removes consecutive occurrences from both ends and returns a
-  UTF-8 view borrowed from `s`. Its byte length is at most `len(s)`.
+  UTF-8 view borrowed from `s`. `s.trim()` trims Unicode whitespace at both ends. Both views have
+  at most `len(s)` bytes. A scalar consumer such as `len`, `is_char_boundary`, `floor_char_boundary`,
+  `find_byte`, a comparison or a text count can read a trimmed view or a `str` subview directly
+  in code. The view remains borrowed. [Immediate consumers](tests/spec/lang53.pruv).
   [Borrowed view and runtime](tests/spec/lang39_trim.pruv), [escaping view](tests/must_reject/lang39_trim_escape.pruv).
 - Not available: `==`/`!=` on whole strings (use `string_eq`, R-6e-11), `print` of a string, `str` in
-  `Option`/`Result`/struct fields, char/code-point indexing. Character counts are written with boundaries, e.g.
+  `Option`/`Result`/struct fields, char/code-point indexing. In contracts, count characters with boundaries. For example,
   `count(t in 0..len(s): is_char_boundary(s, t))` counts the characters of `s`.
 - The verifier models a `str` as bytes `0..=255`. Outside functions that use UTF-8 facts (above) it does **not**
   assume a `str` is valid UTF-8 (e.g. that byte 0 is not a continuation byte unless you check it), and a
@@ -3702,7 +3710,7 @@ set_at(inout w, 0, 7);
   parameter whose array type matches `b`. Anywhere else is `type/view_context`: a `let` or assignment, a `return`,
   a struct literal, a contract, an argument of a builtin or foreign function, an `inout` position, or anywhere
   inside the three operands of another `subview` (also through a nested call); the error is at the inner `subview`. `subview` is a builtin name (`type/reserved`); the shorter `view` was not taken because existing programs define functions named `view`.
-  Exception (LG8): `copy(subview(b, lo, hi))` is allowed, with the `subview` as the only direct argument of the builtin `copy`; it yields an owned array of `hi - lo` elements with the same obligations as above (`0 <= lo <= hi <= len(b)`, `verify/index_oob`). Every other builtin (for example `len(subview(...))`) still rejects.
+  Exception (LG8): `copy(subview(b, lo, hi))` is allowed, with the `subview` as the only direct argument of the builtin `copy`; it yields an owned array of `hi - lo` elements with the same obligations as above (`0 <= lo <= hi <= len(b)`, `verify/index_oob`). An array subview is still rejected by `len`. For text consumers see R-6b-7.
 - R-6g-7 **Proof.** At the call the verifier proves `0 <= lo`, `lo <= hi` and `hi <= len(b)`
   (`verify/index_oob`). The callee's parameter `v` then has exactly `len(v) == hi - lo` and
   `v[i] == b[lo + i]` for every `i` in range, so the callee's `requires` are proved from `b`.
@@ -4961,7 +4969,7 @@ appear only in `invariant` and `assert` of a function with `cost`. `cost` and
 Units: each `while` iteration adds 1 before the body; a call `f(args)` adds
 `1 + C_f` evaluated on the actual arguments (the callee's stated bound, not its
 real spending); `alloc(n, v)` adds `1 + n`; `copy(a)` adds `1 + len(a)`; `truncate(a, m)` adds `1 + m`;
-`resize(a, n, v)` adds `1 + n`; `par`
+`resize(a, n, v)` adds `1 + n`; `sha256(b)` adds 33 for the 32-byte result buffer; `par`
 adds every branch's call units once at group entry from the captured arguments.
 Everything else costs 0. Every return must satisfy `spent <= C`, where `C` is the
 bound at entry. A function without `cost` is unchanged.
@@ -6613,6 +6621,9 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   [unverified store range](tests/spec/r6q_5_store_range.pruv), [read-only head](tests/must_reject/p16_readonly_head.pruv),
   [live view](tests/must_reject/p16_view_live.pruv), [zip self](tests/must_reject/p16_zip_self.pruv),
   [slot index store](tests/must_reject/p16_slot_index.pruv), [slot field store](tests/must_reject/p16_slot_field.pruv).
+- In code, `s.chars().count()` on `str` or `String` counts Unicode scalar values without allocation and
+  returns an `i64` between zero and `len(s)`, zero exactly for empty text. Both backends count each scalar
+  once, including combining characters and NUL. [Examples](tests/napi/entries.pruv).
 - R-6q-6 **Character loops (SD-LANG-6).** `for c in P.chars()` iterates the Unicode scalar values of a `str` or
   `String` place `P` (a binding or field path) with one binder `c: char`, zero or more invariants and no `decreases`
   clause (`parse/for_decreases`); a label is allowed. An adapter after `chars()` (`.rev()`, `.enumerate()`, ...), a pair
@@ -8677,6 +8688,15 @@ The Rust driver emits synchronous Node-API wrappers around checked Rust entries.
 the entire array before calling the entry, preserving ownership, random access,
 repeated reads, borrowed results and element-dependent preconditions.
 
+A `HashMap<String, String>` input accepts a JavaScript object with string keys
+and string values. The wrapper uses the napi-rs map conversion before entering
+Pruv. A non-string value fails conversion.
+
+A synchronous Node-API entry with `inout b: [u8]` borrows the calling Buffer or Uint8Array in place
+for the checked call. Borrowed byte arguments must have ordinary ArrayBuffer backing and no nonempty
+byte range may overlap a mutable one. Disjoint subarrays of the same buffer are supported. The caller
+must not access the borrowed storage concurrently or reenter JS during the call.
+
 For a verified entry with just one borrowed `Vec<String>` parameter and no Pruv
 callers, the emitter can borrow a Node-API Array instead. It requires lazy element
 checks (R-6f-9), no trusted functions, no raw entries and no `--foreign-checks all`.
@@ -9039,7 +9059,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/tuple_pattern_owned` | type | a tuple pattern in a match arm that binds a component other than an integer, `bool` or `char` (R-6u-1) |
 | `type/let_else_fallthrough` | type | the else block of `let .. else` can reach its end (R-6u-3) |
 | `type/variant_name` | type | a variant name does not start with an upper-case letter |
-| `type/view_context` | type | `subview(...)` anywhere but a direct non-`inout` array argument of a Pruv call (R-6g-6) |
+| `type/view_context` | type | A borrowed view outside a permitted view position or immediate consumer (R-6g-6, R-6b-7) |
 | `effect/cost_callee` | effect | a cost function calls a function without `cost` |
 | `effect/cost_unsupported` | effect | a cost function calls a foreign, catalog or file operation |
 | `effect/missing_effect` | effect | a function uses an effect it does not declare |

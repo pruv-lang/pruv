@@ -7024,7 +7024,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
             return Ok(x.name.clone());
         }
-        if self.is_ref_value(e) || matches!(e, Expr::Call(x) if matches!(x.name.as_str(), "subview" | "string_trim_char")) {
+        if self.is_ref_value(e) || matches!(e, Expr::Call(x) if matches!(x.name.as_str(), "subview" | "string_trim_char" | "string_trim")) {
             return self.e(e);
         }
         if matches!(e, Expr::Call(x) if x.name == "vec_get" && x.ty.as_deref() == Some("str") && !self.fmap.contains_key(&x.name)) {
@@ -7446,7 +7446,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 ));
             }
         }
-        if matches!(x.name.as_str(), "string_lowercase" | "string_replace" | "string_contains_char" | "string_contains_text" | "string_trim_char") {
+        if matches!(x.name.as_str(), "string_lowercase" | "string_replace" | "string_contains_char" | "string_contains_text" | "string_trim_char" | "string_trim") {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let text = self.arr_ref(&x.args[0])?;
             let method = match x.name.as_str() {
@@ -7469,6 +7469,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 }
                 "string_contains_text" => format!("contains(&({})[..])", self.arr_ref(&x.args[1])?),
                 "string_contains_char" => format!("contains({})", self.e(&x.args[1])?),
+                "string_trim" => "trim()".into(),
                 _ => format!("trim_matches({})", self.e(&x.args[1])?),
             };
             return Ok(format!("({text}).{method}"));
@@ -8752,6 +8753,16 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         return Ok(format!("{n}({c})"));
                     }
                     return Ok(format!("({c}).{method}()"));
+                }
+                if n == "sha256" {
+                    let bytes = self.arr_ref(arg(a, 0)?)?;
+                    return Ok(self.cost_buffer(format!("<::sha2::Sha256 as ::sha2::Digest>::digest({bytes}).to_vec()")));
+                }
+                if n == "pruv_chars_count" {
+                    return Ok(format!("(({}).chars().count() as i64)", self.borrowed_value(arg(a, 0)?)?));
+                }
+                if n == "pruv_int_max" {
+                    return Ok(format!("::core::cmp::max({}, {})", self.e(&a[0])?, self.e(&a[1])?));
                 }
                 if n == "pruv_int_min" {
                     return Ok(format!("::core::cmp::min({}, {})", self.e(&a[0])?, self.e(&a[1])?));

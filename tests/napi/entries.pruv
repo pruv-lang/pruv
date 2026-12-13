@@ -38,3 +38,33 @@ pub fn at_text(texts: Vec<String>, i: i64) -> i64 ! alloc
 {
   return len(vec_get::<String>(texts, i));
 }
+
+pub fn tally(s: str) -> i64
+  ensures 0 <= result && result <= len(s)
+  ensures (result == 0) == (len(s) == 0)
+{ return s.chars().count(); }
+
+pub fn digest(b: [u8]) -> [u8] ! alloc
+  ensures len(result) == 32
+  ensures forall k in 0..32: 0 <= result[k] && result[k] <= 255
+  cost 33
+{ return sha256(b); }
+
+pub fn borrow(inout b: [u8]) -> () {
+  if len(b) > 0 { b[0] = 0; }
+}
+
+pub fn transfer(inout b: [u8], src: [u8], inout c: [u8]) -> ()
+  requires len(b) > 0 && len(src) > 0 && len(c) > 0
+{
+  b[0] = src[0];
+  c[0] = 1;
+}
+
+pub fn larger(a: i64, b: i64) -> i64
+  ensures result >= a && result >= b && (result == a || result == b)
+{ return max(a, b); }
+
+pub fn unsigned_max(a: u32, b: u32) -> u32 { return max(a, b); }
+
+pub fn lookup(rows: HashMap<String, String>) -> i64 { return len(rows); }

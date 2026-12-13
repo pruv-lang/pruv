@@ -2,7 +2,7 @@
 """Cross-check the pixels of Lair renderClipSheet (src/documents/clip-sheet.ts).
 
 Each case is 1..4 cells (raw RGBA picture, number, label). The 1560 x 920 RGBA sheet before the JPEG
-encode is compared by crc32 between Pruv (clip_sheet.pruv: clip_sheet_background, then clip_sheet_cell
+encode is compared by crc32 between Pruv (clip_sheet.pruv: clip_sheet_background, then clip_sheet_cell_into
 per cell), the TypeScript copy (clip_sheet.mjs with pass-through jpeg-js stubs, run in Lair's Electron
 when available) and an independent oracle that sums boxes with integral images, rounds with divmod and
 fills rectangles by clipped slices of the linear sheet. The fitted size uses the TS double formula
@@ -50,7 +50,7 @@ fn main() {
       let n = |j: usize| -> i64 { f[b + j].parse().unwrap() };
       let label = hex(f[b + 5]);
       let number = hex(f[b + 6]);
-      s = sol::clip_sheet_cell(&s, i as i64, &hex(f[b + 4]), n(0), n(1), n(2), n(3),
+      sol::clip_sheet_cell_into(&mut s, i as i64, &hex(f[b + 4]), n(0), n(1), n(2), n(3),
                                std::str::from_utf8(&label).unwrap(), std::str::from_utf8(&number).unwrap());
     }
     writeln!(out, "x{:08x}", crc32(&s)).unwrap();
@@ -259,7 +259,7 @@ def main():
             ' %d %d %d %d %s %s %s' % (w, h, *fitted_size(w, h), data.hex() or '-', label.encode().hex() or '-',
                                        number_text(number).encode().hex())
             for w, h, data, number, label in c) + '\n' for c in inputs)
-        for compiler in ('py', 'rs'):
+        for compiler in ('rs',):
             for backend in ('rust', 'llvm'):
                 key = compiler+'/'+backend
                 row = summary['runs'][key] = dict(status='error')

@@ -1853,7 +1853,7 @@ impl Checker {
                 return Err(terr(f.line, f.col, "dup_fn", format!("function {} defined twice", name), ""));
             }
             let written = src_names.get(fi).map_or(name.as_str(), String::as_str);
-            if matches!(name.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "floor_char_boundary" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_truncate" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes" | "div_euclid" | "rem_euclid" | "trailing_zeros")
+            if matches!(name.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "sha256" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "floor_char_boundary" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_truncate" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes" | "div_euclid" | "rem_euclid" | "trailing_zeros")
                 || intwidth::of(written).is_some()
                 || is_bit_builtin(&name)
                 || is_word_builtin(&name)
@@ -6698,7 +6698,7 @@ impl Checker {
                     format!("{} returns {}: a par branch must return ()", n, tn(&f.ret)),
                     "call a unit Pruv helper and pass results back through whole inout arrays"));
             }
-        } else if ["len", "alloc", "copy", "print", "is_char_boundary", "substr", "utf8_valid", "utf8_valid_span", "str_from_utf8", "truncate", "eq_range", "find_byte", "floor_char_boundary", "resize", "copy_range", "copy_within", "arr_reserve", "arr_push", "arr_append", "arr_truncate", "arr_sort", "arr_binary_search", "subview", "str_into_bytes", "str_bytes", "div_euclid", "rem_euclid", "trailing_zeros"].contains(&n.as_str())
+        } else if ["len", "alloc", "copy", "print", "is_char_boundary", "substr", "utf8_valid", "utf8_valid_span", "sha256", "str_from_utf8", "truncate", "eq_range", "find_byte", "floor_char_boundary", "resize", "copy_range", "copy_within", "arr_reserve", "arr_push", "arr_append", "arr_truncate", "arr_sort", "arr_binary_search", "subview", "str_into_bytes", "str_bytes", "div_euclid", "rem_euclid", "trailing_zeros"].contains(&n.as_str())
             || is_bit_builtin(n)
             || is_word_builtin(n)
             || crate::intwidth::of(n).is_some()
@@ -8393,15 +8393,22 @@ impl Checker {
     fn user_arg_slices_inner(&mut self, e: &mut Expr, ty: &GType, scope: &Scope, c: bool, borrow_vector: bool, string_key: bool) -> Res<bool> {
         let fixed_borrow = std::mem::take(&mut self.fixed_borrow);
         if let Expr::Call(x) = e {
-            if x.name == "string_trim_char" {
+            if matches!(x.name.as_str(), "string_trim_char" | "string_trim") {
                 if !borrow_vector || *ty != strt() || c || self.in_view {
                     return Err(Self::view_context(x));
                 }
-                let [text, pat] = &mut x.args[..] else {
-                    return Err(terr(x.line, x.col, "arity", "trim_matches takes one character", ""));
-                };
-                self.string_place_view_value(text, &strt(), scope, false)?;
-                self.expect(pat, &GType::from_key("char"), scope, false, None)?;
+                if x.targs.is_some() {
+                    return Err(terr(x.line, x.col, "type_arity", format!("{} takes no type arguments", x.name), "remove the `::<...>`"));
+                }
+                match (x.name.as_str(), &mut x.args[..]) {
+                    ("string_trim", [text]) => self.string_place_view_value(text, &strt(), scope, false)?,
+                    ("string_trim_char", [text, pat]) => {
+                        self.string_place_view_value(text, &strt(), scope, false)?;
+                        self.expect(pat, &GType::from_key("char"), scope, false, None)?;
+                    }
+                    ("string_trim", _) => return Err(terr(x.line, x.col, "arity", "trim takes no arguments", "")),
+                    _ => return Err(terr(x.line, x.col, "arity", "trim_matches takes one character", "")),
+                }
                 x.ty = Some("str".into());
                 return Ok(false);
             }
@@ -8941,6 +8948,20 @@ impl Checker {
             }
             return Ok(strt());
         }
+        self.scalar_text_arg(arg, scope, c)
+    }
+
+    // Only immediate scalar consumers may read a temporary text view in expression position.
+    fn scalar_text_arg(&mut self, arg: &mut Expr, scope: &Scope, c: bool) -> Res<GType> {
+        if let Expr::Call(x) = arg {
+            if matches!(x.name.as_str(), "subview" | "string_trim_char" | "string_trim") {
+                if x.name == "subview" && x.args.first().and_then(|a| self.place_type(a, scope)).is_some_and(|t| t.view_base().unwrap_or(&t).is_array()) {
+                    return Err(Self::view_context(x));
+                }
+                self.string_place_view_value(arg, &strt(), scope, c)?;
+                return Ok(strt());
+            }
+        }
         self.text_expr(arg, scope, c)
     }
 
@@ -9107,7 +9128,7 @@ impl Checker {
                         let (lt, rt) = if matches!(&*x.left, Expr::StrLit(l) if !l.empty) {
                             set_ty(&mut x.left, &strt());
                             (strt(), None)
-                        } else if matches!(&*x.left, Expr::Call(call) if matches!(call.name.as_str(), "vec_get" | "subview")) {
+                        } else if matches!(&*x.left, Expr::Call(call) if matches!(call.name.as_str(), "vec_get" | "subview" | "string_trim" | "string_trim_char")) {
                             (self.text_comparison_arg(&mut x.left, scope, c, &op)?, None)
                         } else {
                             self.scalar_left(x, scope, c)?
@@ -11876,7 +11897,7 @@ impl Checker {
         if let Some(t) = self.f64_builtin(e, scope, c)? {
             return Ok(t);
         }
-        if matches!(n.as_str(), "subview" | "string_trim_char") {
+        if matches!(n.as_str(), "subview" | "string_trim_char" | "string_trim") {
             return Err(Self::view_context(e));
         }
         for arg in &e.args {
@@ -11891,6 +11912,11 @@ impl Checker {
                         continue;
                     }
                     if matches!(n.as_str(), "string_lowercase" | "string_replace" | "string_contains_text" | "string_contains_char") && !c && !self.in_view {
+                        continue;
+                    }
+                    if !c && !self.in_view && (matches!(n.as_str(), "pruv_find" | "pruv_starts_with" | "pruv_ends_with")
+                        || std::ptr::eq(arg, &e.args[0]) && matches!(n.as_str(), "len" | "is_char_boundary" | "floor_char_boundary"
+                            | "find_byte" | "pruv_lines_count" | "pruv_utf16_count" | "pruv_chars_count" | "pruv_matches_count" | "pruv_rfind_char")) {
                         continue;
                     }
                     // LG8: copy(subview(a, lo, hi))
@@ -11912,7 +11938,7 @@ impl Checker {
                 }
             }
         }
-        let is_builtin = matches!(n.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "floor_char_boundary" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_truncate" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes" | "div_euclid" | "rem_euclid" | "trailing_zeros")
+        let is_builtin = matches!(n.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "sha256" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "floor_char_boundary" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_truncate" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes" | "div_euclid" | "rem_euclid" | "trailing_zeros")
             || is_bit_builtin(&n)
             || is_word_builtin(&n);
         // Diagnose old(v) on a read vector even in a program without inout. An ordinary
@@ -11936,7 +11962,7 @@ impl Checker {
                 // LG7-5 (R-6e-22b): `len(vec_get::<Vec<T>>(v, i))` reads the row in place (hand `rows[i].len()`)
                 let row = matches!(&e.args[0], Expr::Call(x) if x.name == "vec_get" && !self.funcs.contains_key("vec_get")
                     && x.targs.as_deref().is_some_and(|t| matches!(t, [r] if nested_row(r))));
-                let ty = if row { self.read_expr(&mut e.args[0], scope, c, &["vec_get"])? } else { self.text_expr(&mut e.args[0], scope, c)? };
+                let ty = if row { self.read_expr(&mut e.args[0], scope, c, &["vec_get"])? } else { self.scalar_text_arg(&mut e.args[0], scope, c)? };
                 if ty.is_fixed() {
                     return Ok(i64t()); // P7-1: len(a) is N
                 }
@@ -12053,17 +12079,18 @@ impl Checker {
                 }
                 return Ok(if name == "pruv_unicode_lower_count" { i64t() } else { boolt() });
             }
-            "min" | "pruv_int_min" if !self.funcs.contains_key(&n) => {
+            "min" | "max" | "pruv_int_min" | "pruv_int_max" if !self.funcs.contains_key(&n) => {
                 arity(2)?;
-                if c { return Err(terr(line, col, "contract_call", "integer min is a code expression", "")); }
-                if targs.is_some() { return Err(terr(line, col, "type_arity", "min takes no type arguments", "")); }
+                let op = if n.ends_with("max") { "max" } else { "min" };
+                if c { return Err(terr(line, col, "contract_call", format!("integer {op} is a code expression"), "")); }
+                if targs.is_some() { return Err(terr(line, col, "type_arity", format!("{op} takes no type arguments"), "")); }
                 let first = usize::from(bare_lit(&e.args[0]) && !bare_lit(&e.args[1]));
                 let ty = self.expr(&mut e.args[first], scope, false)?;
                 if !ty.int_width().is_some_and(|w| !w.is_char()) {
-                    return Err(terr(line, col, "type_mismatch", "min takes two integers of the same type", ""));
+                    return Err(terr(line, col, "type_mismatch", format!("{op} takes two integers of the same type"), ""));
                 }
                 self.expect(&mut e.args[1 - first], &ty, scope, false, None)?;
-                e.name = "pruv_int_min".into();
+                e.name = format!("pruv_int_{op}");
                 return Ok(ty);
             }
             "pruv_div_ceil" => {
@@ -12090,12 +12117,8 @@ impl Checker {
                 arity(2)?;
                 if c { return Err(terr(line, col, "contract_call", "text affix methods are code expressions", "")); }
                 for operand in &mut e.args {
-                    if n == "pruv_find" && matches!(operand, Expr::Call(call) if call.name == "string_trim_char") {
-                        self.string_place_view_value(operand, &strt(), scope, false)?;
-                        continue;
-                    }
                     if matches!(operand, Expr::StrLit(_)) { self.static_lit = true; }
-                    let ty = self.text_expr(operand, scope, false)?;
+                    let ty = self.scalar_text_arg(operand, scope, false)?;
                     let base = ty.view_base().unwrap_or(&ty);
                     if *base != strt() && !base.is_owned_text() {
                         return Err(terr(line, col, "type_mismatch", "expected a text operand", ""));
@@ -12103,25 +12126,22 @@ impl Checker {
                 }
                 return Ok(if n == "pruv_find" { GType::from_key("option<usize>") } else { boolt() });
             }
-            "pruv_lines_count" | "pruv_utf16_count" | "pruv_matches_count" | "pruv_rfind_char" => {
+            "pruv_lines_count" | "pruv_utf16_count" | "pruv_chars_count" | "pruv_matches_count" | "pruv_rfind_char" => {
                 let pattern = matches!(n.as_str(), "pruv_matches_count" | "pruv_rfind_char");
                 arity(if pattern { 2 } else { 1 })?;
                 if c {
-                    return Err(terr(line, col, "contract_call", "lines().count() is a code iterator consumer", ""));
+                    return Err(terr(line, col, "contract_call", "text iterator consumers are code expressions", ""));
                 }
-                if matches!(&e.args[0], Expr::Call(call) if call.name == "string_trim_char") {
-                    self.string_place_view_value(&mut e.args[0], &strt(), scope, false)?;
-                } else {
-                    if matches!(&e.args[0], Expr::StrLit(_)) { self.static_lit = true; }
-                    let ty = self.text_expr(&mut e.args[0], scope, c)?;
-                    let base = ty.view_base().unwrap_or(&ty);
-                    if *base != strt() && !base.is_owned_text() {
-                        return Err(terr(line, col, "type_mismatch", "lines requires a text receiver", ""));
-                    }
+                if matches!(&e.args[0], Expr::StrLit(_)) { self.static_lit = true; }
+                let ty = self.scalar_text_arg(&mut e.args[0], scope, c)?;
+                let base = ty.view_base().unwrap_or(&ty);
+                if *base != strt() && !base.is_owned_text() {
+                    return Err(terr(line, col, "type_mismatch", "expected a text receiver", ""));
                 }
                 if pattern {
                     self.expect(&mut e.args[1], &GType::from_key("char"), scope, c, None)?;
                 }
+                if n == "pruv_chars_count" { return Ok(i64t()); }
                 return Ok(GType::from_key(if n == "pruv_rfind_char" { "option<usize>" } else { "usize" }));
             }
             name if name.starts_with("pruv_split_") => {
@@ -12165,7 +12185,7 @@ impl Checker {
             "is_char_boundary" => {
                 arity(2)?;
                 // SD-LANG-16 (R-6g8-2d): a String is read like its str (the boundary `string_truncate` needs)
-                let sty = self.expr(&mut e.args[0], scope, c)?;
+                let sty = self.scalar_text_arg(&mut e.args[0], scope, c)?;
                 if sty != strt() && !sty.is_owned_text() {
                     return Err(terr(e.args[0].line(), e.args[0].col(), "type_mismatch",
                         format!("expected str, found {}", tn(&sty)), ""));
@@ -12282,7 +12302,7 @@ impl Checker {
                     lit.ty = Some(GType::array_u8().to_key());
                     GType::array_u8()
                 } else {
-                    self.expr(&mut e.args[0], scope, c)?
+                    self.scalar_text_arg(&mut e.args[0], scope, c)?
                 };
                 if at != GType::array_u8() && at != strt() {
                     let (l0, c0) = (e.args[0].line(), e.args[0].col());
@@ -12299,7 +12319,7 @@ impl Checker {
                     return Err(terr(line, col, "effect_in_contract", "floor_char_boundary is not allowed in contracts", ""));
                 }
                 arity(2)?;
-                let sty = self.expr(&mut e.args[0], scope, c)?;
+                let sty = self.scalar_text_arg(&mut e.args[0], scope, c)?;
                 if sty != strt() && !sty.is_owned_text() {
                     return Err(terr(e.args[0].line(), e.args[0].col(), "type_mismatch",
                         format!("expected str, found {}", tn(&sty)), ""));
@@ -12317,6 +12337,13 @@ impl Checker {
                 self.expect(&mut e.args[1], &i64t(), scope, c, None)?;
                 self.expect(&mut e.args[2], &i64t(), scope, c, None)?;
                 return Ok(boolt());
+            }
+            "sha256" => {
+                if c { return Err(terr(line, col, "effect_in_contract", "sha256 not allowed in contracts", "")); }
+                arity(1)?;
+                self.expect(&mut e.args[0], &GType::array_u8(), scope, false, None)?;
+                self.used_effects.insert("alloc".to_string());
+                return Ok(GType::array_u8());
             }
             "utf8_valid" | "str_from_utf8" => {
                 if c && n == "str_from_utf8" {
@@ -12627,7 +12654,7 @@ impl Checker {
                     } else if i == 1 && matches!(n.as_str(), "string_contains_text" | "string_replace") && cat.is_some()
                     {
                         // Choose Pattern from the checked expression, including casts and value branches.
-                        if matches!(arg, Expr::StrLit(_)) || matches!(arg, Expr::Call(x) if matches!(x.name.as_str(), "subview" | "string_trim_char")) {
+                        if matches!(arg, Expr::StrLit(_)) || matches!(arg, Expr::Call(x) if matches!(x.name.as_str(), "subview" | "string_trim_char" | "string_trim")) {
                             self.string_place_view_value(arg, &want, scope, c)?;
                         } else {
                             let actual = self.text_expr(arg, scope, c)?;
@@ -12643,6 +12670,9 @@ impl Checker {
                         self.borrowed_insert_key(arg, scope, c)?;
                     } else if cat.is_some() && matches!(n.as_str(), "map_get" | "set_contains" | "map_contains") && want.is_owned_text() {
                         self.check_text_key(arg, scope, c, None)?;
+                    } else if cat.is_some() && matches!(n.as_str(), "str_parse_i64" | "str_parse_f64") && want == strt()
+                        && matches!(arg, Expr::Call(x) if matches!(x.name.as_str(), "string_trim" | "string_trim_char")) {
+                        self.string_place_view_value(arg, &want, scope, c)?;
                     } else if cat.is_some() && is_text_view_op(&n) && want == strt() && matches!(arg, Expr::Call(x) if x.name == "subview") {
                         self.expect_user_arg(arg, &want, scope, c, true)?; // LB7 (R-6g6-3): a borrowed str range, no copy
                     } else if cat.is_none() && want == strt() && !c

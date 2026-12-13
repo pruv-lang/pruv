@@ -1,7 +1,12 @@
 // spec: R-6q-6d accept
 struct String { n: i64 }
 impl String {
+  fn chars(self) -> String ensures result.n == self.n { return String { n: self.n }; }
+  fn count(self) -> i64 ensures result == self.n { return self.n; }
   fn to_lowercase(self) -> i64 ensures result == self.n { return self.n; }
+}
+fn nominal_count(s: String) -> i64 ensures result == s.n {
+  return s.chars().count();
 }
 fn nominal() -> i64 ensures result == 9 {
   let s: String = String { n: 9 };

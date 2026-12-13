@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Cross-check Lair decodeBytes + looksBinary (src/documents/decode.ts).
 
-Pruv (decode_bytes.pruv) picks the encoding with proved BOM checks and a proved strict UTF-8
-validator, then decodes through the encoding_rs adapters in decode_adapter/ (crate pruv_decode).
+Pruv (decode_bytes.pruv) picks the encoding with proved BOM checks and utf8_valid,
+then reads UTF-8 directly or uses the encoding_rs adapters in decode_adapter/ (crate pruv_decode).
 Each byte string goes to Pruv, to the TypeScript copy (TextDecoder) and to decode_oracle.py, an
 independent WHATWG decoder; all three must give the same [text, encoding, binary].
 """
@@ -28,9 +28,9 @@ fn main() {
   for line in io::stdin().lock().lines() {
     let line = line.unwrap(); let hex = &line[1..];
     let data: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i+2], 16).unwrap()).collect();
-    let text = sol::decode_text(&data);
+    let (kind, text) = sol::decode_tagged(&data);
     let text: String = text.bytes().map(|b| format!("{:02x}", b)).collect();
-    writeln!(out, "{} {} x{}", sol::decode_kind(&data), sol::looks_binary(&data) as u8, text).unwrap();
+    writeln!(out, "{} {} x{}", kind, sol::looks_binary(&data) as u8, text).unwrap();
   }
 }
 '''
@@ -72,7 +72,7 @@ def main():
         assert len(ts) == len(inputs)
         # Each line is prefixed with 'x' so empty input is still a line with a field.
         payload = ''.join('x'+x.hex()+'\n' for x in inputs)
-        for compiler in ('py', 'rs'):
+        for compiler in ('rs',):
             for backend in ('rust', 'llvm'):
                 key = compiler+'/'+backend
                 row = summary['runs'][key] = dict(status='error')

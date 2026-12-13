@@ -9602,11 +9602,16 @@ impl<'a> FnGen<'a> {
             }
             return Ok(V::new(Kind::I1, self.op(format!("icmp ne i32 {value}, 0"))?));
         }
-        if n == "pruv_int_min" {
+        if matches!(n, "pruv_int_min" | "pruv_int_max") {
             let lhs = self.ev(&a[0], false)?;
             let rhs = self.ev(&a[1], false)?;
             let ty = lhs.k.name();
             let cmp = if lhs.k.int_width().is_some_and(|w| !w.signed) { "ult" } else { "slt" };
+            let cmp = match (n, cmp) {
+                ("pruv_int_max", "ult") => "ugt",
+                ("pruv_int_max", _) => "sgt",
+                _ => cmp,
+            };
             let less = self.op(format!("icmp {cmp} {ty} {}, {}", lhs.a, rhs.a))?;
             let result = self.op(format!("select i1 {less}, {ty} {}, {ty} {}", lhs.a, rhs.a))?;
             return Ok(V::new(lhs.k, result));
@@ -9707,10 +9712,11 @@ impl<'a> FnGen<'a> {
             let value = self.put(&tagged, ty, 1, &V::new(vkind("usize"), result), "usize", false)?;
             return Ok(V::agg(value, ty));
         }
-        if matches!(n, "pruv_lines_count" | "pruv_utf16_count") {
+        if matches!(n, "pruv_lines_count" | "pruv_utf16_count" | "pruv_chars_count") {
             let v = self.ev(&a[0], false)?;
             let (data, len) = self.string_bytes(v)?;
             let count = self.op(format!("call i64 @{n}(ptr {data}, i64 {len})"))?;
+            if n == "pruv_chars_count" { return Ok(V::new(Kind::I64, count)); }
             return Ok(V::new(Kind::Narrow(&crate::intwidth::USIZE), count));
         }
         if n.starts_with("pruv_split_") && n.ends_with("_lines") {
@@ -10917,6 +10923,17 @@ impl<'a> FnGen<'a> {
             self.ins(format!("call void @{}pruv_unicode_string(ptr {}, i64 {}, ptr {slot})", self.m.sym_pre, text.a, text.b))?;
             let header = self.op(format!("load {ARR}, ptr {slot}"))?;
             return self.fresh(V::agg(header, "string"), owned);
+        }
+        if n == "string_trim" {
+            let text = self.ev_text_view(arg(&e.args, 0)?)?;
+            self.m.unicode_ops.insert("trim".into());
+            let slot = self.g6_out("i64");
+            let data = self.op(format!("call ptr @{}pruv_unicode_trim(ptr {}, i64 {}, ptr {slot})", self.m.sym_pre, text.a, text.b))?;
+            let len = self.op(format!("load i64, ptr {slot}"))?;
+            let mut v = V::with_b(Kind::Arr, data, len);
+            v.ty = Some(STR.into());
+            v.layout = "i8";
+            return Ok(v);
         }
         if matches!(n, "string_replace" | "string_contains_text" | "string_contains_char" | "string_trim_char") {
             let text = self.ev_text_view(arg(&e.args, 0)?)?;
@@ -16451,12 +16468,15 @@ fn p19_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
         }
     }
     for f in &prog.functions {
-        let mut at: Option<(i64, i64)> = None;
+        let mut at = None;
         let mut visit = |n: Node<'_>| {
             if at.is_none() {
                 if let Node::Expr(Expr::Call(c)) = n {
-                    if matches!(c.name.as_str(), "sorted" | "arr_binary_search" | "arr_sort") {
-                        at = Some((c.line, c.col));
+                    if c.name == "sha256" {
+                        at = Some(crate::diagnostic::PruvError::new("codegen", c.line, c.col, "unsupported_type",
+                            "sha256 needs the Rust backend", "use the Rust backend with sha2 0.10"));
+                    } else if matches!(c.name.as_str(), "sorted" | "arr_binary_search" | "arr_sort") {
+                        at = Some(err(c.line, c.col));
                     }
                 }
             }
@@ -16465,9 +16485,7 @@ fn p19_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
             crate::foreign_shim::walk_expr(c, &mut visit);
         }
         walk_stmts(&f.body, &mut visit);
-        if let Some((line, col)) = at {
-            return Some(err(line, col));
-        }
+        if at.is_some() { return at; }
     }
     None
 }
@@ -18507,6 +18525,9 @@ fn gen_llvm_body(
         // R-6e-10d: the runtime flushes the Rust host's stdout (PRUV_RUST_ALLOCATOR) and every C stream first.
         chunks.push(format!("{write_decl}\ndeclare void @pruv_stop_flush_v1()\ndeclare void @exit(i32) noreturn\n\
             define internal void @pruv_string_stop(ptr %msg, i32 %len) cold noreturn {{\n  call void @pruv_stop_flush_v1()\n  {write_call}\n  call void @exit(i32 101)\n  unreachable\n}}"));
+    }
+    if chunks.iter().any(|chunk| chunk.contains("call i64 @pruv_chars_count")) {
+        chunks.push(include_str!("chars_count.ll").to_string());
     }
     if chunks.iter().any(|chunk| chunk.contains("call i64 @pruv_utf16_count")) {
         chunks.push(include_str!("utf16_count.ll").to_string());

@@ -26,7 +26,7 @@ type Res<T> = Result<T, PruvError>;
 /// vparser / check names that a function may not carry (check.py BUILTIN_FNS).
 const BUILTIN_FNS: &[&str] = &[
     "len", "alloc", "copy", "print", "is_char_boundary", "substr", "truncate", "band", "bor", "bxor", "wrapping_shl",
-    "ushr", "wrapping_add", "wrapping_mul", "load_be", "store_be", "load_le", "store_le", "utf8_valid", "utf8_valid_span", "str_from_utf8",
+    "ushr", "wrapping_add", "wrapping_mul", "load_be", "store_be", "load_le", "store_le", "utf8_valid", "utf8_valid_span", "sha256", "str_from_utf8",
     "eq_range", // L3-10: eq_range
     "find_byte", // LB6 MC
     "trailing_zeros", // R-6p-20b

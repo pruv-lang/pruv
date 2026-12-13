@@ -4548,6 +4548,18 @@ impl<'a> FnVerifier<'a> {
                 }
                 return Ok(Val::Bool(z.func_decl(name, &[z.int_sort()], &z.bool_sort()).apply(&[c])));
             }
+            "sha256" => {
+                self.spend(st, g, self.z.int(33));
+                let digest = self.try_fresh("sha256", &Ty::Array(Elem::U8))?;
+                let bytes = digest.try_arr()?;
+                self.assume(st, g, bytes.n.eq(&self.z.int(32)));
+                self.assume(st, g, self.u8_dom(bytes));
+                return Ok(digest);
+            }
+            "pruv_int_max" => {
+                let (a, b) = (arg(0)?.try_ast()?, arg(1)?.try_ast()?);
+                return Ok(Val::Int(self.z.ite(&a.ge(b), a, b)));
+            }
             "pruv_int_min" => {
                 let (a, b) = (arg(0)?.try_ast()?, arg(1)?.try_ast()?);
                 return Ok(Val::Int(self.z.ite(&a.le(b), a, b)));
@@ -4637,10 +4649,10 @@ impl<'a> FnVerifier<'a> {
                 let opt = self.model.opt(Some(&ty))?;
                 return Ok(Val::Dt(z.ite(&found, &opt.some.apply1(&last), &opt.none), ty));
             }
-            "pruv_lines_count" | "pruv_utf16_count" => {
+            "pruv_lines_count" | "pruv_utf16_count" | "pruv_chars_count" => {
                 let text = arg(0)?.try_arr()?;
                 let z = &self.z;
-                let op = z.func_decl(if n == "pruv_lines_count" { "str_lines_count!" } else { "str_utf16_count!" }, &[text.a.sort(), z.int_sort()], &z.int_sort());
+                let op = z.func_decl(if n == "pruv_lines_count" { "str_lines_count!" } else if n == "pruv_chars_count" { "str_chars_count!" } else { "str_utf16_count!" }, &[text.a.sort(), z.int_sort()], &z.int_sort());
                 let count = op.apply(&[text.a.clone(), text.n.clone()]);
                 self.assume(st, g, z.and(&[
                     count.ge_i(0), count.le(&text.n),
@@ -7314,7 +7326,7 @@ impl<'a> FnVerifier<'a> {
                     self.str_boundary(text, &at), scalar.eq(c),
                 ]), &[])))
             }
-            "string_trim_char" => {
+            "string_trim_char" | "string_trim" => {
                 let text = argv(0)?.try_arr()?;
                 let lo = self.fresh_int("trim_start");
                 let hi = self.fresh_int("trim_end");

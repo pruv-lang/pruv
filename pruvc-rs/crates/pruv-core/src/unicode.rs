@@ -184,6 +184,20 @@ if v < 0x80 {{ matches!(v, {ranges}) }} else {{ pruv_unicode_{method}_wide(v) }}
 }
 
 pub(crate) fn emit_binding(ir: &mut String, bindings: &mut String, sym: &str, method: &str) {
+    if method == "trim" {
+        ir.push_str(&format!("declare ptr @{sym}(ptr, i64, ptr)\n"));
+        bindings.push_str(&format!(r#"
+#[no_mangle]
+pub unsafe extern "C" fn {sym}(p: *const u8, len: i64, out: *mut i64) -> *const u8 {{
+    if len == 0 {{ unsafe {{ out.write(0) }}; return p; }}
+    let s = unsafe {{ ::std::str::from_utf8_unchecked(::std::slice::from_raw_parts(p, len as usize)) }};
+    let view = s.trim();
+    unsafe {{ out.write(view.len() as i64) }};
+    view.as_ptr()
+}}
+"#));
+        return;
+    }
     if method == "string" {
         ir.push_str(&format!("declare void @{sym}(ptr, i64, ptr)\n"));
         // The runtime owns the output even for hosts that do not use Rust's allocator.

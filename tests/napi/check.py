@@ -27,6 +27,11 @@ def check(work):
                    'checked(|| super::pruv_impl::next_value(', 'napi::Result<Buffer>', 'napi::Result<Vec<String>>',
                    'napi::Result<Option<f64>>', 'napi::Status::GenericFailure'):
         assert marker in text, marker
+    assert ".chars().count() as i64" in text
+    assert "::sha2::Digest>::digest(" in text
+    assert "from_raw_parts_mut(" in text
+    assert "overlapping byte arguments" in text
+    assert "fn export_lookup(a0: std::collections::HashMap<String, String>)" in text
     assert "export_hidden" not in text
     assert "fn export_total_bytes(a0: Array<'_>)" in text
     assert "texts.read(i as u32).as_str()" in text
@@ -63,6 +68,21 @@ def check(work):
         result = compile_entry(src, flag)
         assert result.returncode == 2, result
     bad = work / "bad.pruv"
+    for body, code in [
+        ("pub fn f(b: [u8]) -> [u8] { return sha256(b); }", "missing_effect"),
+        ("pub fn f(b: [u8]) -> [u8] ! alloc cost 32 { return sha256(b); }", "cost_bound"),
+        ("pub fn f(s: str) -> i64 { return len(string_trim::<i64>(s)); }", "type_arity"),
+        ("pub fn f(b: [i64]) -> [u8] ! alloc { return sha256(b); }", "type_mismatch"),
+        ("pub fn f(b: [u8]) -> [u8] ! alloc ensures len(result) == 31 { return sha256(b); }", "ensures"),
+        ("pub fn f(s: str) -> str { return s.trim_matches(' '); }", "view_context"),
+        ("pub fn f(s: str) -> i64 { let t: str = s.trim(); return len(t); }", "view_context"),
+        ("pub fn f(s: str, t: str) -> ref str from(s) { return t.trim(); }", "borrow_escape"),
+        ("pub fn f(s: str) -> i64 requires len(s) > 0 { return len(subview(s, 0, 1)); }", "utf8_boundary"),
+        ("pub fn f() -> bool { return max(false, true); }", "type_mismatch"),
+    ]:
+        bad.write_text(body, encoding="utf-8")
+        result = compile_entry(bad)
+        assert result.returncode == 1 and json.loads(result.stdout)["code"] == code, result
     for body, reason in [
         ("pub enum Mode { A, B }\npub fn read_mode(m: Mode) -> bool { return true; }", "Mode"),
         ("pub enum String { A, B }\npub fn read(s: String) -> bool { return true; }", "String"),

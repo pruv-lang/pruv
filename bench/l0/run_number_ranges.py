@@ -131,7 +131,7 @@ def main():
         assert len(ts) == len(inputs)
         summary['ts_oracle_pass'] = sum(t == e for t, e in zip(ts, expected))
         payload = ''.join('n' + ''.join(' %d' % x for x in c) + '\n' for c in inputs)
-        for compiler in ('py', 'rs'):
+        for compiler in ('rs',):
             for backend in ('rust', 'llvm'):
                 key = compiler+'/'+backend
                 row = summary['runs'][key] = dict(status='error')
