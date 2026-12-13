@@ -334,9 +334,18 @@ impl<'a> FnVerifier<'a> {
                 return;
             }
         }
+        // Quantified UTF-8 windows can trigger each other even on an
+        // unrelated index proof. Only UNSAT transfers to the full query.
+        let aggregate = self.agg_goal(ob, code, st);
+        if !aggregate && !self.utf8_reads.is_empty() {
+            let reduced: Vec<_> = st.pc.iter().filter(|p| !self.utf8_reads.contains(&p.id())).cloned().collect();
+            if reduced.len() < st.pc.len() && self.run_attempt(&reduced, g, ob, WITHOUT_COPIES, idx).1 == Sat::Unsat {
+                return;
+            }
+        }
         let mut relaxed: Option<Vec<(String, Json)>> = None;
         let (mut sol, mut r);
-        if self.agg_goal(ob, code, st) {
+        if aggregate {
             // L-gaps 23: a goal that reads an aggregate starts with the lemmas (stage 1, then 2), so it does not spend
             // the stage-0 limit failing first. Stage 0 then runs last, only when the last lemma stage found no model:
             // its unsat is still a proof and its model is the relaxed counterexample, so the verdict, the error and

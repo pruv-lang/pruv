@@ -8323,7 +8323,7 @@ impl Checker {
 
     fn expect_str_arg(&mut self, e: &mut Expr, scope: &Scope, contract: bool, view: bool) -> Res<()> {
         let got = self.text_expr(e, scope, contract)?;
-        if got.is_owned_text() && Self::is_iteration_binder(e, scope) {
+        if got.is_owned_text() && (Self::is_iteration_binder(e, scope) || contract && view) {
             return Ok(());
         }
         // GAPFIX-14a S1 (R-6d-3d): a String place is a `str` view in a view position (hand `&r.name` / `v[i].f.as_str()`)
@@ -9461,7 +9461,10 @@ impl Checker {
                 }
                 let it = self.expect_index(&mut x.index, scope, c)?;
                 if at == strt() || at.is_owned_text() {
-                    return Ok(if !c && it != i64t() { GType::from_key("u8") } else { i64t() });
+                    // A code index inside a contract template keeps the code width, even
+                    // under shifts, masks and casts. A written contract index is i64.
+                    let code = !c || matches!(x.ty.as_deref(), Some("@code" | "u8"));
+                    return Ok(if code && it != i64t() { GType::from_key("u8") } else { i64t() });
                 }
                 if at.is_collection() {
                     // G6: contract-only observation of a Vec / String
@@ -9684,12 +9687,16 @@ impl Checker {
         let st = std::mem::take(&mut self.static_arms);
         let [cond, then, els] = call.args.as_mut_slice() else { unreachable!("value if arity") };
         self.expect(cond, &boolt(), scope, c, None)?;
+        let infer_else = bare_lit(then) && !bare_lit(els);
         let t = match want {
             Some(w) => w.clone(),
-            None if bare_lit(then) && !bare_lit(els) => self.with_x_guard(cond, false, c, |ck| ck.expr(els, scope, c))?,
+            None if infer_else => self.with_x_guard(cond, false, c, |ck| ck.expr(els, scope, c))?,
             None => self.with_x_guard(cond, true, c, |ck| ck.expr(then, scope, c))?,
         };
         for (arm, truth) in [(&mut *then, true), (&mut *els, false)] {
+            // Inference already checked this contract arm and may have replaced a
+            // narrow call with its guarded expansion. Do not retype generated code.
+            if c && want.is_none() && truth != infer_else && is_narrow(&t) { continue; }
             // LG7-12 (R-6g8-3): a result arm of a static text local's value is static text too
             self.static_lit = st && matches!(arm, Expr::StrLit(_));
             self.static_arms = st && crate::codegen::static_select(arm);
@@ -11501,7 +11508,7 @@ impl Checker {
                 ));
             }
             if r.is_some() && !f.opaque && !f.pred && !f.lemma && f.foreign.is_none() && !f.body.is_empty()
-                && x_sym_sig(f) {
+                && x_sym_sig(f, &self.tt) {
                 self.x_sym.insert(f.name.clone());
             }
             self.x_raw.insert(f.name.clone(), match r {
@@ -11572,7 +11579,9 @@ impl Checker {
                             return self.x_match(sl, sc, n, f, &mut x_return_match(c), scope, env);
                         }
                     }
-                    self.expect(v, &f.ret, &scope, true, None)?;
+                    // The synthetic undefined arm of a requires guard is always 1 / 0.
+                    let ty = if is_narrow(&f.ret) && x_is_undef(v) { i64t() } else { f.ret.clone() };
+                    self.expect(v, &ty, &scope, true, None)?;
                     let r = x_subst(v, &env);
                     x_sized(sl, sc, n, &r)?;
                     return Ok(r);
@@ -12714,6 +12723,15 @@ impl Checker {
         }
         let m = m.unwrap_or_default();
         arity(f.params.len())?;
+        // Remember direct calls before expansion erases them. A checked narrow
+        // result already fits the same parameter type. Duplicating its entire
+        // template for both bounds would triple it at each nesting level.
+        let checked_args = if c && cat.is_none() && is_narrow(&f.ret) {
+            e.args.iter().zip(&f.params).map(|(arg, p)| {
+                is_narrow(p) && matches!(arg, Expr::Call(inner)
+                    if self.funcs.get(&inner.name).is_some_and(|callee| callee.ret == *p))
+            }).collect::<Vec<_>>()
+        } else { Vec::new() };
         for (arg, p) in e.args.iter_mut().zip(f.params.iter()) {
             resolve_tuple_lit(arg, &substitute(p, &m)); // P6
         }
@@ -13101,6 +13119,13 @@ impl Checker {
             }
             let x = x_instantiate(&tpl, &f.pnames, &e.args, line, col);
             let x = x_eager_actuals(&tpl, &f, e, x, &self.x_guards)?;
+            let x = if is_narrow(&f.ret) {
+                let args = f.params.iter().map(|p| p.name.as_str()).zip(&e.args)
+                    .zip(&checked_args).filter_map(|(pair, checked)| (!checked).then_some(pair));
+                let guarded = x_checked_call(line, col, args, std::iter::empty(), x, &f.ret.to_key());
+                x_sized(line, col, &n, &guarded)?;
+                guarded
+            } else { x };
             self.x_pending = Some(x);
             return Ok(substitute(&f.ret, &m));
         }
@@ -13189,7 +13214,7 @@ fn x_eager_actuals(tpl: &Expr, f: &FuncInfo, call: &Call, mut body: Expr, guards
         let fallback = if f.ret == boolt() {
             Expr::BoolLit(BoolLit { line, col, value: false, ty: Some("bool".into()) })
         } else {
-            Expr::IntLit(IntLit { line, col, value: "0".into(), ty: Some("i64".into()), kind: Default::default() })
+            Expr::IntLit(IntLit { line, col, value: "0".into(), ty: Some(f.ret.to_key()), kind: Default::default() })
         };
         body = ValueIf::expr(line, col, cond, body, fallback);
         set_ty(&mut body, &f.ret);
@@ -13413,6 +13438,13 @@ fn x_sig_reason(f: &Function, decls: &HashMap<String, TypeDecl>) -> Option<Strin
         // R-6p-5f (GAPFIX-14b S1f): a scalar integer parameter of any width expands too (`fn sep(b: u8)`)
         // R-6-2g (GAPFIX-14b S1d): a non-generic user enum parameter expands; a `match` on it folds into
         // `is_variant` choices
+        // Predicates are substituted before verification and runtime lowering.
+        // A collection parameter permits the same reads as the inline formula.
+        if f.pred && !f.opaque && ty.name == "vec" && ty.owner.is_none()
+            && (crate::gtype::key_is_scalar_vec(&p.ty)
+                || matches!(ty.args.as_slice(), [elem] if x_record(elem, decls) || x_enum(elem, decls))) {
+            return false;
+        }
         if ty.name == "option" && ty.owner.is_none() && !f.opaque && GType::from_key(&f.ret) == boolt() {
             if ty == GType::option() { return false; }
             if let [payload] = ty.args.as_slice() {
@@ -13427,8 +13459,8 @@ fn x_sig_reason(f: &Function, decls: &HashMap<String, TypeDecl>) -> Option<Strin
         return Some("its parameters are not all i64, usize, bool, arrays of i64, u8 or bool, Vec<String>, structs or enums".into());
     }
     let ret = GType::from_key(&f.ret);
-    if ret != i64t() && ret != boolt() {
-        return Some("it does not return bool or i64".into());
+    if ret != boolt() && !ret.int_width().is_some_and(|w| !w.is_char()) {
+        return Some("it does not return bool or an integer".into());
     }
     // R-6-2e (GAPFIX-14b S1c): a function with `requires` expands; x_guarded keeps each requires as a domain
     if f.decreases.is_some() {
@@ -13442,14 +13474,14 @@ fn x_sig_reason(f: &Function, decls: &HashMap<String, TypeDecl>) -> Option<Strin
 
 /// R-6-2h (GAPFIX-14b S5): the signature of a function a contract may apply as its ensures-symbol: not generic, values
 /// in (no inout or take), scalar, array, str or Vec<String> parameters, a bool or integer result, no cost clause.
-fn x_sym_sig(f: &Function) -> bool {
+fn x_sym_sig(f: &Function, tt: &TypeTable) -> bool {
     let ok = [i64t(), boolt(), GType::from_key("usize"), GType::array(), GType::array_u8(), GType::array_u16(),
         GType::array_bool(), strt(), GType::from_key("vec<string>")];
     let ret = GType::from_key(&f.ret);
     f.tparams.is_empty() && f.cost.is_none()
         && f.params.iter().all(|p| p.mode_pos.is_none() && !p.take && {
             let ty = GType::from_key(&p.ty);
-            ok.contains(&ty) || ty.int_width().is_some_and(|w| !w.is_char())
+            ok.contains(&ty) || ty.int_width().is_some_and(|w| !w.is_char()) || crate::llvmgen::fieldless_enum(tt, &p.ty)
         })
         && (ret == i64t() || ret == boolt() || ret.int_width().is_some_and(|w| !w.is_char() && w.bits <= 64))
 }
@@ -13482,7 +13514,11 @@ fn x_guarded(f: &Function) -> Vec<Stmt> {
             Expr::Unary(u) => mark(&mut u.operand),
             Expr::Call(c) => c.args.iter_mut().for_each(mark),
             Expr::FieldAccess(f) => mark(&mut f.base),
-            Expr::Index(i) => { mark(&mut i.array); mark(&mut i.index); }
+            Expr::Index(i) => {
+                i.ty = Some("@code".into());
+                mark(&mut i.array);
+                mark(&mut i.index);
+            }
             _ => {}
         }
     }
@@ -13886,32 +13922,40 @@ fn strip_ghosts(prog: &mut Program) {
 /// undefined value of x_guarded; the call is then a plain call of F's verified body (`opaque_c` cleared, idempotent).
 fn x_sym_runtime(c: &Call, f: &Function, args: &[Expr]) -> Expr {
     let (line, col) = (c.line, c.col);
-    let int = |v: String| Expr::IntLit(crate::ast::IntLit { line, col, value: v, ty: Some("i64".into()), kind: Default::default() });
-    let bin = |op: &str, l: Expr, r: Expr, ty: &str| Expr::Binary(Binary { line, col, op: op.into(), left: Box::new(l), right: Box::new(r), ty: Some(ty.into()) });
-    let mut guard: Vec<Expr> = Vec::new();
-    for (p, a) in f.params.iter().zip(args) {
-        // GAPFIX-14b3 audit: every integer argument is range-checked (a quantifier binder of the parameter's type
-        // ranges over i128 at run time)
-        let Some(w) = crate::intwidth::of(&p.ty) else { continue };
-        guard.push(bin("<=", int(w.min.to_string()), a.clone(), "bool"));
-        guard.push(bin("<=", a.clone(), int(w.max.to_string()), "bool"));
-    }
     let env: HashMap<String, Expr> = f.params.iter().map(|p| p.name.clone()).zip(args.iter().cloned()).collect();
-    guard.extend(f.requires.iter().map(|r| x_subst(r, &env)));
+    let requires = f.requires.iter().map(|r| x_subst(r, &env));
     let mut call = c.clone();
     call.args = args.to_vec();
     call.opaque_c = false;
     call.ens_c = false;
     let call = Expr::Call(call);
+    x_checked_call(line, col, f.params.iter().map(|p| p.ty.as_str()).zip(args), requires, call, &f.ret)
+}
+
+// A mathematical contract argument may exceed its declared machine width.
+// Preserve the R-6-2h domain when an integer call is expanded instead.
+fn x_checked_call<'a>(line: i64, col: i64, args: impl Iterator<Item = (&'a str, &'a Expr)>,
+    requires: impl Iterator<Item = Expr>, call: Expr, ret: &str) -> Expr {
+    let int = |v: String| Expr::IntLit(crate::ast::IntLit { line, col, value: v, ty: Some("i64".into()), kind: Default::default() });
+    let bin = |op: &str, l: Expr, r: Expr, ty: &str| Expr::Binary(Binary { line, col, op: op.into(), left: Box::new(l), right: Box::new(r), ty: Some(ty.into()) });
+    let mut guard: Vec<Expr> = Vec::new();
+    for (p, a) in args {
+        // GAPFIX-14b3 audit: every integer argument is range-checked (a quantifier binder of the parameter's type
+        // ranges over i128 at run time)
+        let Some(w) = crate::intwidth::of(p) else { continue };
+        guard.push(bin("<=", int(w.min.to_string()), a.clone(), "bool"));
+        guard.push(bin("<=", a.clone(), int(w.max.to_string()), "bool"));
+    }
+    guard.extend(requires);
     let Some(first) = guard.first().cloned() else { return call };
     let cond = guard[1..].iter().fold(first, |a, b| bin("&&", a, b.clone(), "bool"));
     let mut undef = bin("/", int("1".into()), int("0".into()), "i64");
-    if f.ret == "bool" {
+    if ret == "bool" {
         undef = bin("==", undef, int("0".into()), "bool");
     }
     let mut v = crate::ast::ValueIf::expr(line, col, cond, call, undef);
     if let Expr::Call(vc) = &mut v {
-        vc.ty = Some(if f.ret == "bool" { "bool".into() } else { "i64".into() });
+        vc.ty = Some(ret.into());
     }
     v
 }

@@ -256,7 +256,12 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
   replaces the call by the function's body, so the contract means exactly what the body computes:
   - The function is not generic, has no `inout` parameter, no `decreases` or `cost`, takes only `i64` (or another
     scalar integer width, R-6p-5f), `bool`, `[i64]`, `[u8]`, `[bool]`, `str` (R-6-2c), a user enum or `Vec<String>`
-    (R-6-2g) and returns `bool` or `i64`. A non-opaque boolean predicate may also take `Option<i64>`
+    (R-6-2g) and returns `bool` or a scalar integer of any width (excluding `char`). For results
+    other than `bool` and `i64`, each integer argument must fit its declared width, just as for
+    R-6-2h. This applies even if the expansion does not read that argument. A read-only `str`
+    parameter accepts a `String` view in a contract, including a field or a guarded payload
+    (`some_val`, `variant_field`). The payload and index domain checks still apply.
+    A non-opaque boolean predicate may also take `Option<i64>`
     or `Option<E>` for a non-generic fieldless enum. A plain exhaustive `Some(n)` / `None` match on
     an `Option<i64>` parameter with returning arms, or a directly returned value match of this form, expands to a
     choice on `is_some`. Only the present branch reads `some_val`, irrespective of arm order. A predicate
@@ -266,7 +271,7 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     A `requires` is allowed and becomes a domain obligation at each use (R-6-2e).
   - Its body has only immutable `i64`/`bool` lets (no refinement), `if`, a `match` on a user enum (R-6-2g) or option as above and
     `return`; every branch ends in `return`
-    (an `i64` function may branch too, R-6-2b). Expressions are literals, names, operators, `a[i]`, and calls of
+    (an integer function may branch too, R-6-2b). Expressions are literals, names, operators, `a[i]`, and calls of
     `len`, the bit builtins, `load_be`, `load_le`, `utf8_valid`, `string_eq` and `str_cmp` (R-6-2c), string literals,
     `div_euclid` / `rem_euclid` (R-6-2e), integer casts (R-6p-5f), value `if` (R-6w-10) and other functions that follow
     these rules (no recursion: a cycle is `type/call_in_contract`).
@@ -274,7 +279,9 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     expression placed at the call (its diagnostics point at the call). It is at most 4096 nodes.
   - Contract domain and arithmetic apply to the result as to any contract (the guards of the body's own `if`s guard
     its later reads); the function's code is verified separately with no assumptions, so its contract meaning and
-    its run-time value agree.
+    its run-time value agree. In particular, a text index with a `usize` subscript in the code
+    keeps its `u8` width inside masks and shifts when expanded. The same index written directly
+    in a contract yields an `i64` byte value. See [shift width](tests/must_reject/g45_shift.pruv).
   - Code calls know the body too (L3 P07): at a call of such a function in code, the verifier assumes
     `result == <expansion of the body at the call's arguments>`, as if the function had that `ensures`. So
     `if in_range(a, i) { a[i] }` needs no `ensures` on `in_range`, and a header predicate `valid(st)` checked in code
@@ -291,7 +298,12 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
   - R-6-2 **Named predicates** (`pred fn`, L3 R03L): `pred fn p(x: T, ...) -> bool { return <expr>; }` names one
     contract expression. Its body is exactly one `return` of a `bool` expression checked as a contract, so it may use
     `forall`, `exists`, aggregates and field reads; a parameter may also be a non-generic struct, read through its
-    fields. It has no effects, `requires`, `ensures`, `decreases`, `cost` or type parameters, and every rule above
+    fields. A non-opaque pred can also take a vector of supported scalar, non-generic record or
+    enum elements. Thus a predicate can express exact filter membership with `exists` and order
+    with `forall` over indices. Its meaning is still the substituted expression. See
+    [integer, text and collection contracts](tests/runtime/g45_contracts.pruv) and
+    [a dropped item](tests/must_reject/g45_filter.pruv).
+    It has no effects, `requires`, `ensures`, `decreases`, `cost` or type parameters, and every rule above
     applies to its body (otherwise `type/pred_signature`). A pred is only a contract: each use in `requires`,
     `ensures`, `invariant`, `assert` or `decreases` is replaced by its body at the arguments, so the verifier proves
     an `ensures p(result)` from the code and checks a `requires p(d)` at every call, exactly as if the body were
@@ -408,7 +420,7 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
   - R-6-2h **Ensures symbols for loop and recursive functions** (GAPFIX-14b S5, 2026-12-09; LGCF-E1, LMAPJQ-E1,
     LMAPSD-G2). A function that cannot be expanded (a loop, a recursive call, a statement outside R-6-2) may still be
     called in a contract when it has no type parameters, no effects, no `cost` clause, no `inout`/`take` parameter,
-    takes only integer, `bool`, `str`, `[i64]`, `[u8]`, `[u16]`, `[bool]` or `Vec<String>` parameters and returns
+    takes only integer, `bool`, fieldless non-generic enum, `str`, `[i64]`, `[u8]`, `[u16]`, `[bool]` or `Vec<String>` parameters and returns
     `bool` or an integer of at most 64 bits. The call `F(args)` is then an uninterpreted symbol: the verifier knows only "each integer argument is in
     its type's range and F's `requires` holds, so the symbol is in the result type's range and F's `ensures` holds
     with `result` the symbol" (a fact over a quantifier binder stays under that quantifier). Each application proves
@@ -700,8 +712,10 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
   contracts (`requires`, `ensures`, header `decreases` and `cost`, quantifier triggers included; not the contracts
   synthesized from struct invariants) call `utf8_valid`, `utf8_valid_span` or `str_from_utf8`, pass a `subview` of a
   `[u8]` to a `str` parameter, or call a user function whose `requires` or `ensures` mention `utf8_valid` or `utf8_valid_span`. Other
-  functions get no such assumption, so their proofs are unchanged, except that `is_char_boundary(s, i)` on a `str`
-  value assumes `W` of that value in every function (R-6b-5a), and so does `floor_char_boundary(s, i)` (R-6b-5b).
+  functions also get the instance of `W` at each indexed byte of a `str` or `String`, guarded by
+  the index bounds. The indexed value is a byte in `0..=255`, so `u8(s[i])` needs only the domain
+  of the read, including the tag for an option or enum payload. A raw `[u8]` gains no UTF-8 fact.
+  In addition, `is_char_boundary(s, i)` on a `str` value assumes `W` of that value in every function (R-6b-5a), and so does `floor_char_boundary(s, i)` (R-6b-5b).
 - `str_from_utf8(b: [u8]) -> str` (R-6b-1, needs `alloc`, code only) copies the bytes into a fresh string. The verifier
   proves `utf8_valid(b)` (`utf8_invalid`), then knows `len(result) == len(b)` and `result[k] == b[k]` for
   `0 <= k < len(b)`. `utf8_valid`, `utf8_valid_span` and `str_from_utf8` are reserved.
@@ -810,9 +824,8 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
 - Not available: `==`/`!=` on whole strings (use `string_eq`, R-6e-11), `print` of a string, `str` in
   `Option`/`Result`/struct fields, char/code-point indexing. In contracts, count characters with boundaries. For example,
   `count(t in 0..len(s): is_char_boundary(s, t))` counts the characters of `s`.
-- The verifier models a `str` as bytes `0..=255`. Outside functions that use UTF-8 facts (above) it does **not**
-  assume a `str` is valid UTF-8 (e.g. that byte 0 is not a continuation byte unless you check it), and a
-  counterexample string may be invalid UTF-8.
+- The verifier models a `str` as bytes `0..=255`. Outside functions that use whole-string UTF-8 facts
+  (above), the indexed bytes obey the UTF-8 rules, but unobserved bytes in a counterexample may still be invalid.
 
 **Run time.** Proof mode removes the element-range, substring and UTF-8 conversion checks. `--no-verify` (safe mode) checks them and panics with exit 101:
 `pruv: element out of range: v (u8 0..=255)`, `pruv: string slice out of bounds: lo..hi (len n)`,

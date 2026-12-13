@@ -1,0 +1,3 @@
+fn bad(take words: Vec<String>) -> Vec<String> ! alloc
+  ensures forall j in 0..len(result): !string_eq(result[j], "default")
+{ return move words; }

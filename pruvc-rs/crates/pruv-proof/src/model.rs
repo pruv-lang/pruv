@@ -1568,11 +1568,18 @@ impl Model {
     pub(crate) fn utf8_window(&self, lo: Option<&Ast>, len: &Ast, byte: impl Fn(&Ast) -> Ast) -> Ast {
         let z = &self.z;
         let i = z.int_const("utf8!i");
+        let at = self.utf8_at(lo, len, &i, byte);
+        z.forall(std::slice::from_ref(&i), &at, &[])
+    }
+
+    /// One instance of W, guarded by the index bounds even in a quantified contract.
+    pub(crate) fn utf8_at(&self, lo: Option<&Ast>, len: &Ast, i: &Ast, byte: impl Fn(&Ast) -> Ast) -> Ast {
+        let z = &self.z;
         let after = |k: i64| match lo {
             None => i.ge_i(k),
             Some(lo) => i.ge(&lo.add_i(k)),
         };
-        let c = byte(&i);
+        let c = byte(i);
         let i1 = i.add_i(1);
         let i2 = i.add_i(2);
         let i3 = i.add_i(3);
@@ -1586,7 +1593,7 @@ impl Model {
         let cont = |x: &Ast| between(x, 128, 191);
         let is = |value| c.eq(&z.int(value));
         let p = z.or(&[
-            c.lt_i(128),
+            between(&c, 0, 127),
             z.and(&[between(&c, 194, 223), i1.lt(len), cont(&b1)]),
             z.and(&[is(224), i2.lt(len), between(&b1, 160, 191), cont(&b2)]),
             z.and(&[
@@ -1607,7 +1614,7 @@ impl Model {
             ]),
         ]);
         let in_range = z.and(&[after(0), i.lt(len)]);
-        z.forall(std::slice::from_ref(&i), &in_range.implies(&p), &[])
+        in_range.implies(&p)
     }
 
     pub fn text_map_key(&self, len: &Ast, bytes: &Ast) -> Ast {
