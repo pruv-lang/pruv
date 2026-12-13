@@ -1858,7 +1858,7 @@ impl Checker {
                 || is_bit_builtin(&name)
                 || is_word_builtin(&name)
                 // P18a (R-6z1): the f64 builtins are picked by name in the proof and both printers
-                || matches!(written, "f64" | "f64_is_nan" | "f64_is_finite" | "f64_is_infinite" | "f64_ln" | "f64_sqrt" | "f64_abs" | "f64_fract" | "f64_floor" | "f64_ceil" | "f64_round" | "f64_pow" | "f64_min" | "f64_max" | "f64_clamp" | "f64_from_bits" | "f64_to_bits")
+                || matches!(written, "f64" | "f64_is_nan" | "f64_is_finite" | "f64_is_infinite" | "f64_ln" | "f64_sqrt" | "f64_abs" | "f64_fract" | "f64_floor" | "f64_ceil" | "f64_round" | "f64_pow" | "f64_min" | "f64_max" | "f64_clamp" | "f64_from_bits" | "f64_to_bits" | "f64_sat")
                 || written == "str_cmp"
                 || contract_only(&name).is_some()
                 || (is_catalog(&name) && !is_async_op(&name) && !crate::foreign::shadowable_catalog(&name))
@@ -8825,6 +8825,10 @@ impl Checker {
         let n = e.name.clone();
         let (args, ret): (usize, GType) = match n.as_str() {
             "f64" => (1, f64t()),
+            "f64_sat" => match e.targs.as_deref() {
+                Some([t]) if t.int_width().is_some_and(|w| !w.is_char()) => (1, t.clone()),
+                _ => return Err(terr(e.line, e.col, "type_arity", "f64_sat requires one integer type argument", "write f64_sat::<u8>(x)")),
+            },
             "f64_is_nan" | "f64_is_finite" | "f64_is_infinite" => (1, boolt()),
             "f64_ln" | "f64_sqrt" | "f64_abs" | "f64_fract" | "f64_floor" | "f64_ceil" | "f64_round" | "pruv_round_away" => (1, f64t()),
             "f64_pow" | "f64_min" | "f64_max" => (2, f64t()),
@@ -8839,7 +8843,7 @@ impl Checker {
         if e.args.len() != args {
             return Err(terr(e.line, e.col, "arity", format!("{} takes {} argument(s), got {}", n, args, e.args.len()), ""));
         }
-        if e.targs.is_some() {
+        if n != "f64_sat" && e.targs.is_some() {
             return Err(terr(e.line, e.col, "type_arity", format!("{} takes no type arguments", n), ""));
         }
         if n == "f64_from_bits" {
@@ -11804,7 +11808,7 @@ impl Checker {
             }
             return Ok(if n == "pruv_iter_position" { mk_option(GType::from_key("usize")) } else { boolt() });
         }
-        if !self.funcs.contains_key(&n) && (crate::borrowed::is_view_list_targ(&targs)
+        if n != "f64_sat" && !self.funcs.contains_key(&n) && (crate::borrowed::is_view_list_targ(&targs)
             || n.starts_with("vec_") && matches!(targs.as_deref(), Some([arg]) if arg.name == "@ref")
                 && e.args.first().is_some_and(|a| {
                     let first = if let Expr::InoutArg(p) = a { &*p.expr } else { a };

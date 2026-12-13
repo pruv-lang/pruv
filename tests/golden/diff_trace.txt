@@ -2175,6 +2175,8 @@ must_reject|tests/must_reject/r6z1_reserved.pruv	1 case: obl=0 1	default=b5e4507
 must_reject|tests/must_reject/r6z1_round_expr_over.pruv	1 case: obl=3 1	default=54d824553668
 must_reject|tests/must_reject/r6z1_round_over.pruv	1 case: obl=2 1	default=6495f7da1dc5
 must_reject|tests/must_reject/r6z1_round_top.pruv	1 case: obl=1 1	default=3a1161564a25
+must_reject|tests/must_reject/r6z1_sat_range.pruv	1 case: obl=1 1	default=ea8b2bebdf50
+must_reject|tests/must_reject/r6z1_sat_type.pruv	1 case: obl=0 1	default=a92f7de5720d
 must_reject|tests/must_reject/r6z1_text_nan.pruv	1 case: obl=2 1	default=acc4788b3b27
 must_reject|tests/must_reject/r6z1_text_requires.pruv	1 case: obl=1 1	default=4e504d7e5cd0
 must_reject|tests/must_reject/r6z1_text_value.pruv	1 case: obl=2 1	default=541e6c0188c9

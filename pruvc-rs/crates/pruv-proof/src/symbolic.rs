@@ -4353,13 +4353,23 @@ impl<'a> FnVerifier<'a> {
         }
         let arg = |i: usize| -> R<&Val> { args.get(i).ok_or_else(|| "tuple index out of range".to_string()) };
         // P18a (R-6z1): f64 builtins over FloatingPoint(11,53), RNE; NaN is a real value of the sort, never excluded
-        if let (Some(target), Some(Val::Fp(f))) = (intwidth::of(n), args.first()) {
+        let cast = if n == "f64_sat" { x.ty.as_deref().and_then(intwidth::of) } else { intwidth::of(n) };
+        if let (Some(target), Some(Val::Fp(f))) = (cast, args.first()) {
             let lo = self.z.fp_val(target.min as f64);
             let hi = self.z.fp_val((target.max + 1) as f64);
-            let range = self.z.and(&[f.fp_is_nan().not(), f.fp_is_infinite().not(), f.fp_ge(&lo), f.fp_lt(&hi)]);
             // A signed result one bit wider covers all unsigned values as mathematical integers.
             let bits = target.bits + u32::from(!target.signed);
             let rounded = f.fp_to_sbv(&self.z.fp_rtz(), bits).bv2int(true);
+            if n == "f64_sat" {
+                // max + 1 is exact even for 64-bit targets. Truncation in [max, max + 1) already yields max.
+                let z = &self.z;
+                let result = z.ite(&f.fp_is_nan(), &z.int(0),
+                    &z.ite(&f.fp_le(&lo), &int_const(z, target.min),
+                        &z.ite(&f.fp_ge(&hi), &int_const(z, target.max), &rounded)));
+                self.assume(st, g, in_int_range(z, &result, target));
+                return Ok(Val::Int(result));
+            }
+            let range = self.z.and(&[f.fp_is_nan().not(), f.fp_is_infinite().not(), f.fp_ge(&lo), f.fp_lt(&hi)]);
             let exact = self.fp_casts.iter().find(|(t, _)| t.id() == f.id()).map(|(_, m)| m.clone());
             let (ob, result) = if let Some(m) = exact {
                 let small = self.z.and(&[

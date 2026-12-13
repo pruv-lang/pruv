@@ -4420,6 +4420,10 @@ impl<'a> Gen<'a> {
             let call = format!("self::{}({})", self.callee(n), xs.join(", "));
                     return Ok(if f.ret == "bool" { call } else { format!("(({}) as i128)", call) });
                 }
+                if n == "f64_sat" {
+                    let t = x.ty.as_deref().ok_or("missing f64_sat result type")?;
+                    return Ok(format!("({} as {t} as i128)", self.c(arg(a, 0)?)?));
+                }
                 if f64_method(n, &[]).is_some() {
                     let mut xs = Vec::new();
                     for s in a {
@@ -8411,6 +8415,10 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     let (v, lo, hi) = (self.e(arg(a, 0)?)?, self.e(arg(a, 1)?)?, self.e(arg(a, 2)?)?);
                     // operands in source order, each once, then the bound check
                     return Ok(format!("{{ let (pruv_x, pruv_lo, pruv_hi): (f64, f64, f64) = ({v}, {lo}, {hi}); if !(pruv_lo <= pruv_hi) {{ pruv_ovf(\"f64_clamp bounds\") }} pruv_x.clamp(pruv_lo, pruv_hi) }}"));
+                }
+                if n == "f64_sat" {
+                    let t = x.ty.as_deref().ok_or("missing f64_sat result type")?;
+                    return Ok(format!("({} as {t})", self.e(arg(a, 0)?)?));
                 }
                 if f64_method(n, &[]).is_some() {
                     let mut xs = Vec::new();

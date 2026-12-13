@@ -2762,6 +2762,7 @@ pub struct Mod {
     log_used: bool,
     unicode_ops: BTreeSet<String>,
     sqrt_used: bool,
+    sat_casts: BTreeSet<(&'static str, &'static str)>,
     ceil_used: bool,
     floor_used: bool,
     round_used: bool,
@@ -2877,6 +2878,7 @@ impl Mod {
             log_used: false,
             unicode_ops: BTreeSet::new(),
             sqrt_used: false,
+            sat_casts: BTreeSet::new(),
             ceil_used: false,
             floor_used: false,
             round_used: false,
@@ -9385,7 +9387,7 @@ impl<'a> FnGen<'a> {
 
     fn float_call(&mut self, call: &Call, contract: bool) -> R<Option<V>> {
         let name = call.name.as_str();
-        if !matches!(name, "f64" | "f64_from_bits" | "f64_to_bits" | "f64_abs" | "f64_fract"
+        if !matches!(name, "f64" | "f64_from_bits" | "f64_to_bits" | "f64_sat" | "f64_abs" | "f64_fract"
             | "f64_is_nan" | "f64_is_infinite" | "f64_is_finite" | "f64_min" | "f64_max" | "f64_clamp" | "f64_floor" | "f64_ceil" | "f64_round" | "pruv_round_away" | "f64_pow" | "f64_ln" | "f64_sqrt") {
             return Ok(None);
         }
@@ -9411,6 +9413,16 @@ impl<'a> FnGen<'a> {
             "f64_from_bits" => {
                 let bits = if contract { self.op(format!("trunc i128 {x} to i64"))? } else { x.clone() };
                 format!("bitcast i64 {bits} to double")
+            }
+            "f64_sat" => {
+                let w = call.ty.as_deref().and_then(crate::intwidth::of).ok_or("missing f64_sat result type")?;
+                let (op, ext) = if w.signed { ("fptosi", "sext") } else { ("fptoui", "zext") };
+                let ty = w.llvm();
+                self.m.sat_casts.insert((op, ty));
+                let v = self.op(format!("call {ty} @llvm.{op}.sat.{ty}.f64(double {x})"))?;
+                if !contract { return Ok(Some(V::new(vkind(w.name), v))); }
+                kind = Kind::I128;
+                format!("{ext} {ty} {v} to i128")
             }
             "f64_to_bits" => {
                 let bits = self.op(format!("bitcast double {x} to i64"))?;
@@ -18486,6 +18498,9 @@ fn gen_llvm_body(
     }
     if m.sqrt_used {
         chunks.push("declare double @llvm.sqrt.f64(double)".into());
+    }
+    for (op, ty) in &m.sat_casts {
+        chunks.push(format!("declare {ty} @llvm.{op}.sat.{ty}.f64(double)"));
     }
     if m.ceil_used {
         chunks.push("declare double @llvm.ceil.f64(double)".into());

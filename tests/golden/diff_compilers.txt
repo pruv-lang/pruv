@@ -2255,6 +2255,8 @@ must_reject|must_reject/r6z1_reserved.pruv	2 cases: exit 2	llvm=e609e652219a	rus
 must_reject|must_reject/r6z1_round_expr_over.pruv	2 cases: exit 2	llvm=8e2f4ffe99da	rust=8e2f4ffe99da
 must_reject|must_reject/r6z1_round_over.pruv	2 cases: exit 2	llvm=4b0a1bb0fdcf	rust=4b0a1bb0fdcf
 must_reject|must_reject/r6z1_round_top.pruv	2 cases: exit 2	llvm=249cf1d14404	rust=249cf1d14404
+must_reject|must_reject/r6z1_sat_range.pruv	2 cases: exit 2	llvm=a9364b926aad	rust=a9364b926aad
+must_reject|must_reject/r6z1_sat_type.pruv	2 cases: exit 2	llvm=51187c2b992d	rust=51187c2b992d
 must_reject|must_reject/r6z1_text_nan.pruv	2 cases: exit 2	llvm=c8dc343bc9b7	rust=c8dc343bc9b7
 must_reject|must_reject/r6z1_text_requires.pruv	2 cases: exit 2	llvm=afb3dbd11876	rust=afb3dbd11876
 must_reject|must_reject/r6z1_text_value.pruv	2 cases: exit 2	llvm=9ad934b4865b	rust=9ad934b4865b

@@ -8125,6 +8125,18 @@ and R-6z1-7.
   [NaN payload](tests/spec/r6z1_to_bits_nan.pruv), [i64 argument](tests/spec/r6z1_to_bits_type.pruv),
   [two arguments](tests/spec/r6z1_to_bits_arity.pruv),
   [runtime](tests/runtime/sdl4_rt_to_bits.pruv).
+- R-6z1-13 **Saturating float-to-integer conversion.** `f64_sat::<T>(x: f64) -> T` accepts any integer type
+  from R-6p-5, including `usize` and `isize`, as well as `u8`, `u16` and `i64`. It returns zero for NaN,
+  clamps values at or beyond either endpoint to that endpoint (including infinities), and otherwise truncates
+  toward zero. The result is always in the range of `T`. Unlike the checked conversions in R-6z1-4, this pure
+  builtin is total and may appear in contracts without a range proof. Rust emits `x as T`. LLVM uses
+  `llvm.fptosi.sat` or `llvm.fptoui.sat`. It requires one integer type argument (`type/type_arity`) and one
+  `f64` operand (`type/arity`, `type/type_mismatch`). The name is reserved (`type/reserved`).
+  Tests: [proof and runtime](tests/spec/r6z1_sat.pruv), [missing type](tests/spec/r6z1_sat_missing.pruv),
+  [reserved](tests/spec/r6z1_sat_reserved.pruv), [wrong type](tests/must_reject/r6z1_sat_type.pruv),
+  [char](tests/spec/r6z1_sat_char.pruv), [borrowed target](tests/spec/r6z1_sat_borrow.pruv),
+  [two types](tests/spec/r6z1_sat_types.pruv), [two operands](tests/spec/r6z1_sat_arity.pruv),
+  [integer operand](tests/spec/r6z1_sat_operand.pruv), [false bound](tests/must_reject/r6z1_sat_range.pruv).
 - R-6z1-14 **Floor, ceiling and round.** The pure, reserved builtin `f64_ceil(x: f64) -> f64` rounds toward positive infinity
   (`fp.roundToIntegral RTP` in contracts, Rust `f64::ceil`, LLVM `llvm.ceil.f64`). It preserves signed zeros
   and infinities, returns NaN for NaN, and maps `-0.5` to `-0.0`. `f64_floor(x: f64) -> f64` rounds toward negative infinity
