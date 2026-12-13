@@ -427,6 +427,7 @@ struct FuncInfo {
 struct Checker {
     funcs: HashMap<String, Rc<FuncInfo>>,
     decls: HashMap<String, TypeDecl>, // first declaration
+    handles: HashSet<String>,
     tt: TypeTable,
     cur_name: String,
     cur_ret: GType,
@@ -595,7 +596,7 @@ fn check_sealed(prog: &Program, host: impl Fn(usize) -> bool) -> Res<()> {
     let mut sealed = HashSet::new();
     for d in &prog.types {
         let TypeDecl::Struct(s) = d else { continue };
-        if !s.sealed { continue; }
+        if !s.sealed || s.is_handle() { continue; }
         sealed.insert(s.name.clone());
         if !s.tparams.is_empty() {
             return Err(terr(s.line, s.col, "sealed_field", "sealed structs cannot be generic", ""));
@@ -1909,6 +1910,10 @@ impl Checker {
         Ok(Checker {
             funcs,
             decls: HashMap::new(),
+            handles: prog.types.iter().filter_map(|d| match d {
+                TypeDecl::Struct(s) if s.is_handle() => Some(s.name.clone()),
+                _ => None,
+            }).collect(),
             tt: TypeTable::default(),
             cur_name: String::new(),
             cur_ret: unitt(),
@@ -2413,6 +2418,56 @@ impl Checker {
 
     fn plain_struct(&self, ty: &GType) -> Option<&StructDecl> {
         plain_struct(ty, &|name| self.struct_decl(name))
+    }
+
+    fn check_handle_signatures(&self, prog: &Program) -> Res<()> {
+        let scoped: HashSet<_> = prog.functions.iter()
+            .filter(|f| f.trusted() && f.borrow_from.is_some() && !f.borrowed_result)
+            .map(|f| f.scoped_option().unwrap_or(&f.ret)).collect();
+        for (i, f) in prog.functions.iter().enumerate() {
+            let entry = self.host_entry.get(i) == Some(&true) && !f.trusted();
+            let optional = crate::llvmgen::host_option_payload(&f.ret).filter(|ty| self.handles.contains(*ty));
+            if optional.is_some() && !f.trusted() && !(entry && matches!(f.body.as_slice(),
+                [Stmt::Return(Return { value: Some(Expr::Call(_)), .. })])) {
+                return Err(terr(f.line, f.col, "entry_signature", "only an entry may forward a fallible handle constructor", ""));
+            }
+            let ret = GType::from_key(optional.unwrap_or(&f.ret));
+            self.reject_handle_args(f.line, f.col, &ret.args)?;
+            let result = self.handle(&ret);
+            if result && scoped.contains(ret.name.as_str()) && !(f.trusted() && f.borrow_from.is_some()) {
+                return Err(terr(f.line, f.col, "borrow_escape", "a scoped handle needs a trusted from-list", ""));
+            }
+            let mut resource = result;
+            for (j, p) in f.params.iter().enumerate() {
+                let t = GType::from_key(&p.ty);
+                self.reject_handle_args(f.line, f.col, &t.args)?;
+                if !self.handle(&t) { continue; }
+                resource = true;
+                if p.by_ref || entry && (j != 0 || result || p.mode_pos.is_some() || scoped.contains(p.ty.as_str())) {
+                    return Err(terr(f.line, f.col, "entry_signature", "unsupported handle parameter", ""));
+                }
+            }
+            if resource && (f.pred || f.opaque || f.lemma || !f.tparams.is_empty()
+                || f.foreign.is_some() && !f.trusted() || result && !f.trusted() && (f.borrowed_result || f.borrow_from.is_some())) {
+                return Err(terr(f.line, f.col, "foreign_signature", "unsupported handle signature", ""));
+            }
+        }
+        Ok(())
+    }
+
+    fn handle(&self, t: &GType) -> bool {
+        t.owner.is_none() && self.handles.contains(&t.name)
+    }
+
+    fn contains_handle(&self, t: &GType) -> bool {
+        self.handle(t) || t.args.iter().any(|a| self.contains_handle(a))
+    }
+
+    fn reject_handle_args(&self, line: i64, col: i64, args: &[GType]) -> Res<()> {
+        if !self.handles.is_empty() && args.iter().any(|t| self.contains_handle(t)) {
+            return Err(terr(line, col, "type_argument", "a handle cannot be a type argument", ""));
+        }
+        Ok(())
     }
 
     fn struct_decl(&self, name: &str) -> Option<&StructDecl> {
@@ -3430,6 +3485,7 @@ impl Checker {
                 "give exactly one type argument per type parameter",
             ));
         }
+        self.reject_handle_args(line, col, targs)?;
         let catalog_collection = what.strip_prefix("function ").filter(|n|
             !self.funcs.contains_key(*n) && (collection_catalog(n)
                 || *n == "map_lookup" && targs[0].is_owned_text()));
@@ -3484,6 +3540,9 @@ impl Checker {
             for fields in groups {
                 for f in fields {
                     let ft = GType::from_key(&f.ty);
+                    if self.contains_handle(&ft) {
+                        return Err(terr(f.line, f.col, "field_type", "a field cannot contain a handle", ""));
+                    }
                     if ft.contains_fixed_str() {
                         return Err(fixed_str_position(f.line, f.col));
                     }
@@ -3572,6 +3631,7 @@ impl Checker {
                 }
             }
         }
+        if !self.handles.is_empty() { self.check_handle_signatures(prog)?; }
         for (i, f) in prog.functions.iter().enumerate() {
             self.enter(&fn_owner(&f.name), &f.tparams);
             for p in &f.params {
@@ -4423,6 +4483,13 @@ impl Checker {
             if !self.host_entry.get(i).copied().unwrap_or(false) {
                 continue;
             }
+            if napi && !self.handles.is_empty() && f.foreign.is_none()
+                && (self.handles.contains(&f.ret) || crate::llvmgen::host_option_payload(&f.ret).is_some_and(|ty| self.handles.contains(ty))
+                    || f.params.iter().any(|p| self.handles.contains(&p.ty)))
+                && !f.effects.iter().any(|e| e != "alloc")
+            {
+                return Err(terr(f.line, f.col, "entry_signature", "a Node handle requires an asynchronous entry", ""));
+            }
             // LG16: a host entry cannot take a struct with an invariant (its callers are not proved)
             if let Some((p, owner)) = f.params.iter()
                 .find_map(|p| self.invariant_owner(&p.ty).filter(|owner| !owner.sealed || p.ty != owner.name).map(|owner| (p, owner)))
@@ -4587,7 +4654,7 @@ impl Checker {
                 }
             }
             // R-6f-12 (LG-27): a bare owned `Vec<String>` result moves to the Rust host by value.
-            if !(napi && f.ret == "process") && f.ret != "result<vec<i64>>" && f.ret != "string" && f.ret != "vec<string>" && !nested_result && !string_result && !host_vector(&f.ret) && !host_map(&f.ret) && !self.is_result_record(record) && !self.is_result_enum(&ret) && !native_option_result && (crate::llvmgen::host_enum(&self.tt, &f.ret).is_none() && crate::llvmgen::host_tuple(&self.tt, &f.ret).is_none()) {
+            if !(napi && f.ret == "process") && !self.handle(&ret) && f.ret != "result<vec<i64>>" && f.ret != "string" && f.ret != "vec<string>" && !nested_result && !string_result && !host_vector(&f.ret) && !host_map(&f.ret) && !self.is_result_record(record) && !self.is_result_enum(&ret) && !native_option_result && (crate::llvmgen::host_enum(&self.tt, &f.ret).is_none() && crate::llvmgen::host_tuple(&self.tt, &f.ret).is_none()) {
                 sig.push(("the result".to_string(), f.ret.as_str()));
             }
             for (what, key) in sig {
@@ -5045,9 +5112,9 @@ impl Checker {
             for p in &mut owned.params {
                 p.take |= p.mode_pos.is_some() && GType::from_key(&p.ty).is_array() && moved.contains(&p.name);
             }
-            check_ownership(&owned, &self.takes, &aggregates, &enums, &variants)?;
+            check_ownership(&owned, &self.handles, &self.takes, &aggregates, &enums, &variants)?;
         } else {
-            check_ownership(f, &self.takes, &aggregates, &enums, &variants)?;
+            check_ownership(f, &self.handles, &self.takes, &aggregates, &enums, &variants)?;
         }
         match missing_effect {
             Some(e) => Err(e),
@@ -6021,6 +6088,10 @@ impl Checker {
                     ));
                 }
                 let sty = GType::from_key(&s.ty);
+                self.reject_handle_args(s.line, s.col, &sty.args)?;
+                if self.handle(&sty) && (s.ghost || s.borrowed || s.is_place()) {
+                    return Err(terr(s.line, s.col, "foreign_move", "a handle needs an owning local", ""));
+                }
                 if s.ghost {
                     return self.ghost_let(s, sty, scope);
                 }
@@ -6116,6 +6187,9 @@ impl Checker {
             }
             Stmt::Assign(s) => {
                 let v = self.lookup(s.line, s.col, &s.name, scope, &[])?;
+                if self.handle(&v.ty) {
+                    return Err(terr(s.line, s.col, "foreign_move", "cannot reassign a handle", ""));
+                }
                 self.check_borrow(s.line, s.col, &s.name, &[])?; // G9 A0
                 let scalar_binder = v.scalar_mut_binder();
                 let record_binder = v.kind == "map_inout"
@@ -7271,6 +7345,9 @@ impl Checker {
     fn match_scrutinee(&mut self, e: &mut Expr, scope: &Scope) -> Res<GType> {
         if matches!(e, Expr::StrLit(l) if !l.empty) { return Ok(strt()); }
         let ty = self.read_expr(e, scope, false, &["map_get", "map_get_mut", "map_take", "vec_pop_front", "vec_at_mut", "vec_get"])?;
+        if self.handle(&ty) {
+            return Err(terr(e.line(), e.col(), "match_type", "cannot match a handle", ""));
+        }
         if ty.is_fixed_str() {
             return Err(fixed_str_position(e.line(), e.col()));
         }
@@ -7842,7 +7919,7 @@ impl Checker {
                 let kind = if a.ctor != "Err" && t.view_payload().is_some() || view { "ref_local" }
                     else if lent(bt) { "inout" } else if map_mut { "map_inout" } else if map_borrow { "map_view" }
                     else if bt.is_array() || *bt == strt() || (user && bt.name == "option" && bt.has_string_value()) { "param" } else { "local" };
-                sc.insert(b.clone(), Entry { ty: bt.clone(), mutable: map_take, kind });
+                sc.insert(b.clone(), Entry { ty: bt.clone(), mutable: map_take || self.handle(bt), kind });
             }
             let open_scrut = match &m.scrutinee {
                 Expr::Var(v) if user => Some(v.name.clone()),
@@ -7979,6 +8056,9 @@ impl Checker {
         }
         if let Some(k) = expr_ty(value) {
             let t = GType::from_key(k);
+            if self.handle(&t) && !matches!(value, Expr::Move(_) | Expr::Call(_)) {
+                return Err(terr(value.line(), value.col(), "foreign_move", "a handle requires move or a call", ""));
+            }
             // R-6e-20: a field read through a borrowed vector element is never owned
             if matches!(value, Expr::FieldAccess(_)) && self.rec_vec_get(field_place(value).0).is_some()
                 && (self.is_extended(&t) || t.is_collection() || crate::llvmgen::is_owned_result(k) || t.is_array() || t == strt()) {
@@ -9009,6 +9089,9 @@ impl Checker {
     fn expr_with_path(&mut self, e: &mut Expr, scope: &Scope, contract: bool, path: &[String]) -> Res<GType> {
         if !contract { self.slice_index(e, scope); }
         let t = self.expr_inner(e, scope, contract, path)?;
+        if contract && self.handle(&t) {
+            return Err(terr(e.line(), e.col(), "foreign_contract", "observe the handle before the proof", ""));
+        }
         set_ty(e, &t);
         Ok(t)
     }
@@ -9311,6 +9394,9 @@ impl Checker {
                     ));
                 }
                 let entry = self.lookup(x.line, x.col, &x.name, scope, &[])?;
+                if self.handle(&entry.ty) && !matches!(entry.kind, "local" | "take") {
+                    return Err(terr(x.line, x.col, "foreign_move", "cannot move a borrowed handle", ""));
+                }
                 if self.record_binders.contains(&x.name)
                     && (!self.match_movable.contains(&x.name) || self.boxed_binders.contains(&x.name)) {
                     // L-gaps 16 (LG15-MB): a struct or enum binder is moved whole only out of a consuming match on an
@@ -10016,6 +10102,7 @@ impl Checker {
     /// this type is not supported (views, borrowing structs, fixed arrays, handles). A type parameter is copied (P9a-8:
     /// type arguments are value types). A tuple is owned when a component is.
     fn value_branch_kind(&self, t: &GType) -> Option<bool> {
+        if self.handle(t) { return None; }
         if t.owner.is_some() {
             // P9a-8: a type parameter: every type argument is a value (check_arg), so the result is copied
             return Some(false);
@@ -10141,6 +10228,9 @@ impl Checker {
     }
 
     fn struct_lit(&mut self, e: &mut StructLit, scope: &Scope, c: bool) -> Res<GType> {
+        if self.struct_decl(&e.name).is_some_and(StructDecl::is_handle) {
+            return Err(terr(e.line, e.col, "foreign_owned_type", "cannot construct a handle", ""));
+        }
         if e.name == crate::gtype::TUPLE_PENDING {
             return Err(terr(e.line, e.col, "tuple_needs_type",
                 "the type of this tuple literal is not known here",
@@ -10250,6 +10340,7 @@ impl Checker {
                 fix,
             ));
         }
+        self.reject_handle_args(e.line, e.col, &targs)?;
         let x = targs[0].clone();
         if targs.iter().any(GType::contains_fixed_str) {
             return Err(fixed_str_position(e.line, e.col));
@@ -10733,6 +10824,9 @@ impl Checker {
             other => return Err(terr(other.line(), other.col(), "inout_argument",
                 format!("the first argument of {n} must be a local, a field path or an inout parameter"), "")),
         };
+        if self.handle(&ty) {
+            return Err(terr(line, col, "foreign_move", "cannot swap or replace handles", ""));
+        }
         if self.borrowed_type_argument(&ty) {
             return Err(terr(line, col, "borrow_signature", format!("{n} takes owned values, not {}", tn(&ty)), ""));
         }
@@ -11773,6 +11867,7 @@ impl Checker {
     }
 
     fn call(&mut self, e: &mut Call, scope: &Scope, c: bool, want_deque: bool) -> Res<GType> {
+        if let Some(args) = &e.targs { self.reject_handle_args(e.line, e.col, args)?; }
         if e.name == CONST_VALUE { return Ok(i64t()); }
         if is_array_lit(&e.name) {
             return self.array_lit(e, None, scope, c);
@@ -13294,7 +13389,7 @@ pub fn effective_invariant_structs<'a>(
 }
 
 fn x_record(ty: &GType, decls: &HashMap<String, TypeDecl>) -> bool {
-    ty.owner.is_none() && ty.args.is_empty() && matches!(decls.get(&ty.name), Some(TypeDecl::Struct(_)))
+    ty.owner.is_none() && ty.args.is_empty() && matches!(decls.get(&ty.name), Some(TypeDecl::Struct(s)) if !s.is_handle())
 }
 
 fn x_enum(ty: &GType, decls: &HashMap<String, TypeDecl>) -> bool {

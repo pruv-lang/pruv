@@ -1184,6 +1184,63 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
 - **New error codes:** `foreign_syntax`, `foreign_path`, `foreign_signature`, `foreign_owned_type`, `foreign_move`,
   `foreign_borrow`, `foreign_loop_move`, `foreign_contract`, `foreign_export`, `foreign_target`.
 
+### Opaque foreign resources (Rust backend)
+
+```
+trusted rust type Connection = "::pruv_sqlite::Connection";
+trusted rust type Statement = "::pruv_sqlite::Statement";
+trusted rust type Rows = "::pruv_sqlite::Rows";
+trusted rust type Row = "::pruv_sqlite::Row";
+trusted rust fn open_read(path: str) -> Option<Connection> ! fs ensures true = "::pruv_sqlite::open_read";
+trusted rust fn prepare(db: Connection, sql: str) -> Option<Statement> from(db) ! fs ensures true = "::pruv_sqlite::prepare";
+trusted rust fn query(inout q: Statement) -> Rows from(q) ! fs ensures true = "::pruv_sqlite::query";
+trusted rust fn step(inout rows: Rows) -> Option<Row> from(rows) ! fs ensures true = "::pruv_sqlite::step";
+trusted rust fn at_end(inout rows: Rows) -> bool ! fs ensures true = "::pruv_sqlite::at_end";
+trusted rust fn release_row(take row: Row) -> () ensures true = "::pruv_sqlite::release_row";
+trusted rust fn text(row: Row, col: i64) -> Option<ref str> from(row)
+  requires 0 <= col ensures true = "::pruv_sqlite::text";
+trusted rust fn finish(take rows: Rows) -> () ! fs ensures true = "::pruv_sqlite::finish";
+trusted rust fn finalize(take q: Statement) -> () ! fs ensures true = "::pruv_sqlite::finalize";
+trusted rust fn close(take db: Connection) -> bool ! fs ensures true = "::pruv_sqlite::close";
+```
+
+A `trusted rust type` names a crate type without exposing fields or constructors. A direct binding owns
+one resource. Borrow by default, mutate with `inout`, transfer with `take` and `move`. Every owner must
+be consumed on all paths. No copies, comparisons or storage in aggregates. The direct fallible
+constructor below is the only permitted generic use of a handle.
+The observer's scalar result is fresh subject to its trusted postconditions. Bind it before using
+it in a proof. No equality or purity fact about two successive observations is assumed.
+
+A trusted result `H from(p)` owns a scoped resource borrowing one handle parameter. Bind it directly
+to a local and consume it before releasing its parent. A mutable loan excludes other uses of the
+parent. A fallible constructor returns `Option<H> from(p)`. Unpack it directly with
+`let Some(q) = prepare(db, sql) else { return None; };`. The success arm owns a mutable handle
+with the same loan and consumption rules as a direct binding. The failure arm has no such loan
+or duty. A fallible standalone constructor works the same way without a parent loan. Its result
+may also be forwarded directly by an entry consisting solely of a return of the constructor call.
+No other storage or transfer of a handle option is allowed. A trusted `ref str from(p)`
+or `Option<ref str> from(p)` borrows the handle until the view's last use. Crate adapters
+must respect the indicated Rust lifetimes. SQLite file operations, including cursor advancement and
+close, declare `fs` (§6h). Reading the current row in memory has no file effect. The adapter opens
+read-only. The proof does not assume database contents. A required step yields `Some(row)` or
+`None` on an error or premature end. Release the row before advancing. The final `at_end` advances
+once and accepts only a clean end. The integer and text observers return `None` on a type or
+conversion error. Check `kind` to distinguish null, integer, real, text and blob (0 through 4)
+from an invalid column or malformed UTF-8 (-1).
+A scoped type has a single Rust lifetime parameter. It cannot also be a standalone result.
+Scoped locals cannot be reassigned, returned, aliased or moved into another local. Their terminal
+consumer takes ownership and returns a non-handle value. Use a new binding to replace a handle.
+See the [SQLite example](tests/iod/request.pruv) and [acceptance and rejection tests](tests/iod/check.py).
+
+For Node-API, forwarding a standalone constructor returns a promise of a handle. A `None` result
+rejects the promise without creating a class instance. An asynchronous entry may also return a
+standalone handle directly or accept one as its first
+parameter (borrow or take). The Rust type must be `Send + 'static`. All consuming and borrowing
+entries of one handle type share a submission queue per Node thread. A take removes the value
+before calling the checked entry. Later tasks on that JS object reject, including a second close.
+The class owns the Rust value until a take or garbage collection. A scoped handle cannot cross
+the Node boundary.
+
 ## 6e. Recursion, recursive types and buffer fields (G9)
 Full contract: `docs/G9_SPEC.md` (§10–§14 are the implemented decisions). Examples: `examples/g9_*.pruv`.
 ```
@@ -9111,6 +9168,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/foreign_contract` | type | a catalog or foreign operation used against its contract rules |
 | `type/foreign_export` | type | `main` takes or returns a collection |
 | `type/foreign_loop_move` | type | a value moved in a loop body is not live again at its end |
+| `type/foreign_unconsumed` | type | an opaque foreign owner was discarded or left live at an exit |
 | `type/foreign_move` | type | an invalid collection move, missing move, or use after move |
 | `type/foreign_owned_type` | type | an owned collection in a position that cannot hold it |
 | `type/foreign_path` | type | an invalid Rust path in a `trusted rust fn` or `trusted rust struct` |

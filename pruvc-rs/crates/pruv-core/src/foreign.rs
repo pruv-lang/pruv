@@ -943,6 +943,7 @@ pub(crate) fn trusted_value(ty: &str) -> bool {
 
 pub(crate) fn host_view(f: &Function) -> bool {
     f.foreign.is_some() && f.borrowed_result && f.ret == "str"
+        && f.borrow_from.as_deref().is_some_and(|names| names == ["host"])
 }
 
 pub(crate) fn allowed_result(t: &GType) -> bool {
@@ -997,7 +998,9 @@ pub fn check_foreign_decl(f: &Function, externs: &[String], types: &crate::typei
     };
     let host_container = matches!((ret.name.as_str(), ret.args.as_slice()), ("option" | "vec", [elem])
         if record(&elem.to_key()).is_some_and(|s| s.host.is_some()));
-    if !host_view(f) && !allowed_result(&ret) && !host_container {
+    let handle = record(&f.ret).is_some_and(|s| s.is_handle());
+    if !handle && !(f.borrowed_result && (f.ret == "str" || crate::borrowed::is_option_str_view(&f.ret)))
+        && !allowed_result(&ret) && !host_container {
         return Err(err(
             fl,
             fc,
@@ -1013,7 +1016,7 @@ pub fn check_foreign_decl(f: &Function, externs: &[String], types: &crate::typei
         let plain = decl.is_some_and(|s| s.host.is_none() && !s.sealed && s.tparams.is_empty()
             && !crate::gtype::is_tuple_name(&s.name) && s.invariants.is_empty()
             && s.fields.iter().all(|f| !f.borrowed && (f.ty == "bool" || crate::intwidth::of(&f.ty).is_some_and(|w| !w.is_char()))));
-        let mutable = prm.ty == "bool" || crate::intwidth::of(&prm.ty).is_some_and(|w| !w.is_char())
+        let mutable = decl.is_some_and(|s| s.is_handle()) || prm.ty == "bool" || crate::intwidth::of(&prm.ty).is_some_and(|w| !w.is_char())
             || crate::gtype::key_is_scalar_vec(&prm.ty) || plain;
         if let Some((ml, mc)) = prm.mode_pos.filter(|_| !mutable && !(callback && host)) {
             // G5 A0: rejected whether or not the declaration is ever called; points at the `inout` token
@@ -1265,6 +1268,7 @@ pub type Takes = HashMap<String, Vec<bool>>;
 struct Ownership<'a> {
     funcs: &'a Takes,
     aggregates: &'a HashSet<String>,
+    handles: &'a HashSet<String>,
     /// G-DB16-1 / G-R09-4: non-generic user enum and struct names (such a local is tracked so a binder move or a
     /// consuming field move can consume it)
     enums: &'a HashSet<String>,
@@ -1306,12 +1310,13 @@ struct Ownership<'a> {
 type Track = HashMap<String, &'static str>;
 
 /// G10 net A0 (G10_NET_SPEC 3.3): "Process" / "Socket" / "Listener" for a must-consume handle type key, else None.
-fn must_kind(key: &str) -> Option<&'static str> {
+fn must_kind(key: &str, handles: &HashSet<String>) -> Option<&'static str> {
     match key {
         "process" => Some("Process"),
         "socket" => Some("Socket"),
         "listener" => Some("Listener"),
         "loop" => Some("Loop"),
+        _ if handles.contains(key) => Some("foreign handle"),
         _ => None,
     }
 }
@@ -1319,6 +1324,9 @@ fn must_kind(key: &str) -> Option<&'static str> {
 /// G10 proc A0 / net A0 (G10_PROC_SPEC 3.3 / 7.1, G10_NET_SPEC 3.3 / 7.1): a must-consume duty is left at
 /// (line, col); the code follows the type of the handle that loses its duty
 fn handle_lost(kind: &str, line: i64, col: i64, msg: String) -> PruvError {
+    if kind == "foreign handle" {
+        return err(line, col, "foreign_unconsumed", msg, "consume the handle with a take parameter or return it");
+    }
     if kind == "Loop" {
         return err(line, col, "async_unconsumed", msg, "consume it with ev_close(move l), or return / transfer ownership");
     }
@@ -1342,7 +1350,7 @@ impl<'a> Ownership<'a> {
             .params
             .iter()
             .filter(|p| p.take)
-            .filter_map(|p| must_kind(&p.ty).map(|k| (p.name.clone(), k)))
+            .filter_map(|p| must_kind(&p.ty, self.handles).map(|k| (p.name.clone(), k)))
             .collect();
         let mut st = St::default();
         for p in f.params.iter().filter(|p| p.take) {
@@ -1445,7 +1453,7 @@ impl<'a> Ownership<'a> {
             Stmt::Let(l) if l.is_place() => {
                 // Evaluate the borrow while keeping the resource duty on its owner.
                 self.expr(&l.value, &mut st)?;
-                if let Some(kind) = must_kind(&l.ty) {
+                if let Some(kind) = must_kind(&l.ty, self.handles) {
                     self.borrowed_handles.insert(l.name.clone(), kind);
                     declared.push(l.name.clone());
                 }
@@ -1485,7 +1493,7 @@ impl<'a> Ownership<'a> {
                 {
                     st.set(&l.name, V::Live);
                     declared.push(l.name.clone());
-                    if let Some(kind) = must_kind(&l.ty) {
+                    if let Some(kind) = must_kind(&l.ty, self.handles) {
                         self.proc.insert(l.name.clone(), kind);
                         self.decl.insert(l.name.clone(), (l.line, l.col));
                     } else {
@@ -1781,6 +1789,15 @@ impl<'a> Ownership<'a> {
                         .filter(|(ft, _)| crate::check::mutable_variant_vector(m, a, ft))
                         .map(|(_, b)| b).collect();
                     self.inout_vecs.extend(payloads.iter().copied().cloned());
+                    // A fallible constructor creates its consumption duty only on success.
+                    let owner = scrutinee_ty.as_ref().filter(|t| t.name == "option" && a.ctor == "Some")
+                        .and_then(|t| t.args.first()).filter(|t| self.handles.contains(&t.name))
+                        .and_then(|_| a.binders.first());
+                    if let Some(name) = owner {
+                        arm_state.set(name, V::Live);
+                        self.proc.insert(name.clone(), "foreign handle");
+                        self.decl.insert(name.clone(), (a.line, a.col));
+                    }
                     let r = self.block(&a.body, arm_state);
                     for b in payloads { self.inout_vecs.remove(b); }
                     if let Some(binder) = string_error {
@@ -1789,6 +1806,16 @@ impl<'a> Ownership<'a> {
                     self.map_binders.truncate(saved);
                     self.arm_bor.truncate(self.arm_bor.len() - n);
                     let mut r = r?;
+                    if let Some(name) = owner {
+                        self.proc.remove(name);
+                        self.decl.remove(name);
+                        if let Some(state) = r.as_mut() {
+                            if !matches!(state.get(name), Some(V::Dead)) {
+                                return Err(handle_lost("foreign handle", a.line, a.col, format!("unconsumed handle {name}")));
+                            }
+                            state.pop(name);
+                        }
+                    }
                     if let Some(state) = r.as_mut() {
                         if let Some(binder) = string_error {
                             state.pop(binder);
@@ -2328,7 +2355,7 @@ impl<'a> Ownership<'a> {
                 self.call(c, st)?;
                 if !owned {
                     // a handle temporary that is borrowed or dropped keeps its duty
-                    if let Some(kind) = c.ty.as_deref().and_then(must_kind) {
+                    if let Some(kind) = c.ty.as_deref().and_then(|t| must_kind(t, self.handles)) {
                         return Err(handle_lost(kind, c.line, c.col, format!("temporary {} is not consumed", kind)));
                     }
                 }
@@ -2561,10 +2588,10 @@ fn ctor_moves<'e>(e: &'e Expr, out: &mut Vec<&'e Move>) {
 }
 
 /// ownership/liveness of one typed, non-foreign function; funcs: name -> `take` flags of the program's functions
-pub fn check_ownership(f: &Function, funcs: &Takes, aggregates: &HashSet<String>, enums: &HashSet<String>,
+pub fn check_ownership(f: &Function, handles: &HashSet<String>, funcs: &Takes, aggregates: &HashSet<String>, enums: &HashSet<String>,
                        variants: &HashMap<(String, String), Vec<String>>) -> Res<()> {
     Ownership {
-        funcs, aggregates, enums, variants, map_binders: Vec::new(), bor: HashSet::new(), inout_vecs: HashSet::new(), inout_strings: HashSet::new(), view_lists: HashSet::new(), arm_bor: Vec::new(), value_bor: Vec::new(),
+        funcs, handles, aggregates, enums, variants, map_binders: Vec::new(), bor: HashSet::new(), inout_vecs: HashSet::new(), inout_strings: HashSet::new(), view_lists: HashSet::new(), arm_bor: Vec::new(), value_bor: Vec::new(),
         string_error_binders: HashSet::new(), consumed_binders: Vec::new(), track: None,
         proc: HashMap::new(), borrowed_handles: HashMap::new(), decl: HashMap::new(), consumed_field: None, partial: false,
         loops: Vec::new(),

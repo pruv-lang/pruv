@@ -173,10 +173,30 @@ impl Emitter<'_> {
         make(&name, format!("convert_{name}({value})?"))
     }
 
+    // The class owns the resource. Only an Arc travels across the worker boundary.
+    // One JS-thread lane per type orders reads and consumes, including close.
+    fn handle(&mut self, ty: &str) -> Option<String> {
+        let TypeDecl::Struct(s) = self.program.types.iter().find(|d| d.name() == ty)? else { return None };
+        if !s.is_handle() { return None; }
+        let name = format!("PruvHandle_{ty}");
+        if self.emitted.insert(name.clone()) {
+            let path = s.host.as_deref()?;
+            writeln!(self.records, r#"
+    #[napi]
+    pub struct {name} {{
+        value: std::sync::Arc<std::sync::Mutex<Option<{path}>>>,
+    }}
+    thread_local! {{ #[allow(non_upper_case_globals)] static LANE_{ty}: Queue = Default::default(); }}"#).unwrap();
+        }
+        Some(name)
+    }
+
     fn wrapper(&mut self, h: &Header, js: &str, worker: bool, serial: bool) -> Result<String, String> {
         let mut params = Vec::new();
         let mut args = Vec::new();
         let mut bindings = String::new();
+        let mut acquire = String::new();
+        let mut lane = None;
         let mut ts = "";
         let mutable_bytes = h.params.iter().any(|(_, raw)| normalize(raw) == "&mut [u8]");
         if worker && mutable_bytes {
@@ -189,6 +209,18 @@ impl Emitter<'_> {
         for (i, (_, raw)) in h.params.iter().enumerate() {
             let ty = normalize(raw);
             let n = format!("a{i}");
+            if let Some(class) = self.handle(ty.trim_start_matches('&')) {
+                if !worker || i != 0 { return Err(ty); }
+                params.push(format!("a0: &{class}"));
+                bindings.push_str("        let resource = a0.value.clone();\n");
+                let (mode, access) = if ty.starts_with('&') { ("", "as_ref") } else { ("mut ", "take") };
+                lane = Some(format!("LANE_{}", ty.trim_start_matches('&')));
+                acquire = format!(r#"            let {mode}guard = resource.lock().map_err(|_| napi::Error::from_reason("handle poisoned"))?;
+            let a0 = guard.{access}().ok_or_else(|| napi::Error::from_reason("handle closed"))?;
+"#);
+                args.push("a0".to_string());
+                continue;
+            }
             if ty == STRINGS {
                 if self.emitted.insert(STRINGS.into()) {
                     self.records.push_str("    use napi::bindgen_prelude::Array;\n");
@@ -233,7 +265,17 @@ impl Emitter<'_> {
             Some(parts) => (split_params(parts)[0], r#".map_err(|e| napi::Error::new(napi::Status::GenericFailure, format!("Pruv Err: {:?}", e)))?"#),
             None => (ret.as_str(), ""),
         };
-        let m = if ty == "pruv_Process" && worker && serial {
+        let optional = ty.strip_prefix("Option<").and_then(|t| t.strip_suffix('>'));
+        let m = if let Some(class) = optional.and_then(|t| self.handle(t)) {
+            if !worker || !unwrap.is_empty() { return Err(ty.into()); }
+            Mapping {
+                expr: format!(r#"{class} {{ value: std::sync::Arc::new(std::sync::Mutex::new(Some(answer.ok_or_else(|| napi::Error::from_reason("handle creation failed"))?))) }}"#),
+                js: class,
+            }
+        } else if let Some(class) = self.handle(ty) {
+            if !worker || !unwrap.is_empty() { return Err(ty.into()); }
+            Mapping { expr: format!("{class} {{ value: std::sync::Arc::new(std::sync::Mutex::new(Some(answer))) }}"), js: class }
+        } else if ty == "pruv_Process" && worker && serial {
             if self.emitted.insert("#process".into()) { self.records.push_str(PROCESS); }
             Mapping {
                 js: "ProcessHandle".into(),
@@ -246,7 +288,9 @@ impl Emitter<'_> {
         if worker {
             if self.emitted.insert("#task".into()) { self.records.push_str(TASK); }
             params.insert(0, "env: napi::Env".into());
-            let queue = if serial {
+            let queue = if let Some(lane) = lane {
+                format!("        let queue = Some(&{lane});")
+            } else if serial {
                 format!("        thread_local! {{ static QUEUE: Queue = Default::default(); }}\n        let queue = Some(&QUEUE);")
             } else {
                 "        let queue = None;".into()
@@ -255,7 +299,7 @@ impl Emitter<'_> {
     pub fn export_{name}({}) -> napi::Result<PromiseRaw<'static, {}>> {{
 {bindings}{queue}
         submit(env, queue, move || {{
-            let answer = checked(|| super::pruv_impl::{name}({}))?{unwrap};
+{acquire}            let answer = checked(|| super::pruv_impl::{name}({}))?{unwrap};
             Ok({})
         }})
     }}

@@ -369,7 +369,7 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
     let borrowing = structs.union(&enums).cloned().collect();
     // SD-LANG-16 (R-6g9-21): the user structs a `ref S` parameter or local may borrow
     let records: HashSet<String> = prog.types.iter().filter_map(|d| match d {
-        TypeDecl::Struct(s) if s.tparams.is_empty() && !structs.contains(&s.name) => Some(s.name.clone()),
+        TypeDecl::Struct(s) if !s.is_handle() && s.tparams.is_empty() && !structs.contains(&s.name) => Some(s.name.clone()),
         _ => None,
     }).collect();
     // GAPFIX-32 (R-6g9-21): a read `ref E` parameter of a non-generic user enum that holds no borrowed field, payload
@@ -404,6 +404,19 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
     }).collect();
     for (i, f) in prog.functions.iter_mut().enumerate() {
         if f.foreign.is_some() && (f.borrow_from.is_some() || contains_borrow(&GType::from_key(&f.ret), &borrowing)) {
+            let handle = |ty: &str| declarations.get(ty).is_some_and(|s| s.is_handle());
+            if let Some([name]) = f.borrow_from.as_deref() {
+                let owner = handle(&f.ret) || f.scoped_option().is_some_and(handle);
+                if f.trusted() && f.tparams.is_empty() && name != "host"
+                    && (owner || f.ret == "@ref<str>" || is_option_str_view(&f.ret))
+                    && f.params.iter().any(|p| &p.name == name && handle(&p.ty) && !p.take && !p.by_ref
+                        && (p.mode_pos.is_none() || owner))
+                {
+                    f.borrowed_result = f.ret == "@ref<str>" || is_option_str_view(&f.ret);
+                    if f.ret == "@ref<str>" { f.ret = "str".into(); }
+                    continue;
+                }
+            }
             if f.ret != "@ref<str>" || !f.borrow_from.as_ref().is_some_and(|names| names == &["host"])
                 || !f.effects.iter().any(|e| e == "io")
                 || !f.params.iter().all(|p| p.name != "host" && (p.ty == "bool"
@@ -1091,12 +1104,15 @@ impl Graph {
 
 enum Origin {
     View(Roots),
+    // A scoped resource holds a loan but lends its own storage to its children.
+    Scoped(Roots),
     // A struct parameter can carry its caller's shared provenance.
     Param,
     Place(Source),
 }
 
 struct Analysis<'a> {
+    handles: HashSet<&'a str>,
     has_host_views: bool,
     /// R-6g9-10: the provenance of each view list of the current function (the union over its pushes).
     lists: RefCell<HashMap<String, Roots>>,
@@ -1363,6 +1379,9 @@ impl Analysis<'_> {
                                 Expr::InoutArg(x) => (&*x.expr, Access::Write),
                                 _ => (a, Access::Read),
                             };
+                            if self.handles.contains(p.ty.as_str()) && !matches!(value, Expr::Var(_)) {
+                                return Err(signature(a.line(), a.col()));
+                            }
                             // LG7-4 (R-6g9-24): a plain record lent to a view result must be a place; a literal or
                             // a value if / match of literals is a temporary that ends before the view's use (E0716)
                             let sources = self.retained_source(value, locals)?;
@@ -1413,10 +1432,54 @@ impl Analysis<'_> {
         let mut expressions = Vec::new();
         walk_statement(st, &mut |e| expressions.push(e), &mut |_, _, _, _| {}, &mut |_| {});
         for e in expressions {
+            let outer = e;
+            let mut consumers = Vec::new();
             let mut failure = None;
             walk_expr(e, &mut |node| {
                 let Node::Expr(e) = node else { return };
                 if failure.is_some() { return; }
+                // Scope-bearing values may only originate in a direct initializer.
+                // An owning transfer ends the loan only at a terminal consumer.
+                if !self.handles.is_empty() {
+                    if let Expr::Call(c) = e {
+                        if let Some(g) = self.functions.get(c.name.as_str()) {
+                            let optional = crate::llvmgen::host_option_payload(&g.ret).is_some_and(|ty| self.handles.contains(ty));
+                            let resource = optional || self.handles.contains(g.ret.as_str());
+                            let forward = optional && g.borrow_from.is_none() && g.trusted() && f.ret == g.ret
+                                && matches!(st, Stmt::Return(s) if s.value.as_ref().is_some_and(|v| std::ptr::eq(v, e)));
+                            if optional && !forward && !matches!(st, Stmt::Match(m) if m.form == MatchForm::LetElse
+                                && std::ptr::eq(&m.scrutinee, e) && m.arms.first().is_some_and(|a|
+                                    a.ctor == "Some" && a.binders.len() == 1 && a.binders[0] != "_")) {
+                                failure = Some(error(c.line, c.col, "borrow_escape", "unpack a scoped option with let Some(name) = ... else"));
+                                return;
+                            }
+                            if !optional && resource && g.borrow_from.is_some()
+                                && !matches!(st, Stmt::Let(s) if !s.ghost && !s.borrowed && std::ptr::eq(&s.value, e)) {
+                                failure = Some(error(c.line, c.col, "borrow_escape", "bind a scoped handle directly to a local"));
+                                return;
+                            }
+                            for (a, p) in c.args.iter().zip(&g.params) {
+                                if !self.handles.contains(p.ty.as_str()) { continue; }
+                                if p.take && !resource { consumers.push(a as *const Expr); }
+                                if g.trusted() && g.borrowed_result && g.borrow_from.as_ref().is_some_and(|ns| ns.contains(&p.name)) {
+                                    if let Expr::Var(v) = a {
+                                        expr_accesses(&self.functions, outer, &mut |n, _, access| {
+                                            if n == v.name && access == Access::Write {
+                                                failure = Some(error(c.line, c.col, "borrow_conflict", "view and write in one expression"));
+                                            }
+                                        });
+                                        if failure.is_some() { return; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if matches!(e, Expr::Move(m) if matches!(locals.get(&m.name), Some(Origin::Scoped(_))))
+                        && !consumers.contains(&(e as *const Expr)) {
+                        failure = Some(error(e.line(), e.col(), "borrow_escape", "a scoped handle cannot escape its owner"));
+                        return;
+                    }
+                }
                 if self.has_host_views {
                     // An unnamed view in an earlier operand (call argument, index base, binary left side)
                     // lives until this node consumes it, so a later operand must not invalidate the host.
@@ -1523,7 +1586,8 @@ impl Analysis<'_> {
             }
             Stmt::Let(s) if self.borrow_let(s) => {
                 let roots = self.provenance(&s.value, locals)?;
-                undo.push((s.name.clone(), locals.insert(s.name.clone(), Origin::View(roots))));
+                let origin = if self.scoped_let(s) { Origin::Scoped(roots) } else { Origin::View(roots) };
+                undo.push((s.name.clone(), locals.insert(s.name.clone(), origin)));
             }
             Stmt::Let(s) => self.owned(&s.value, locals)?,
             // R-6g9-18: the push already added the element's provenance to the list.
@@ -1587,9 +1651,14 @@ impl Analysis<'_> {
         self.owned(value, locals).map(|_| None)
     }
 
+    fn scoped_let(&self, s: &Let) -> bool {
+        self.handles.contains(s.ty.as_str()) && matches!(&s.value, Expr::Call(c)
+            if self.functions.get(c.name.as_str()).is_some_and(|g| g.trusted() && g.borrow_from.is_some()))
+    }
+
     fn borrow_let(&self, s: &Let) -> bool {
         s.borrowed || self.records.contains_key(s.ty.as_str()) || self.enums.contains_key(s.ty.as_str())
-            || self.doc_lists.borrow().contains(&s.name)
+            || self.doc_lists.borrow().contains(&s.name) || self.scoped_let(s)
     }
 
     /// Adds the statements of `body` to `graph` in pre-order; `incoming` are the points that flow into the block.
@@ -1677,7 +1746,7 @@ impl Analysis<'_> {
                     point.kill = Some(graph.borrows.len());
                     scope_undo.push((&s.name, scope.insert(&s.name, graph.borrows.len())));
                     let roots = match locals.get(&s.name) {
-                        Some(Origin::View(roots)) => roots.clone(),
+                        Some(Origin::View(roots) | Origin::Scoped(roots)) => roots.clone(),
                         _ => Roots::new(),
                     };
                     graph.borrows.push(roots);
@@ -1724,7 +1793,9 @@ impl Analysis<'_> {
                 }
                 Stmt::Match(s) => {
                     let mut out = Vec::new();
-                    let wrapper = expr_ty(&s.scrutinee).as_deref().is_some_and(is_view_wrapper);
+                    let scoped = matches!(&s.scrutinee, Expr::Call(c)
+                        if self.functions.get(c.name.as_str()).is_some_and(|g| g.scoped_option().is_some()));
+                    let wrapper = scoped || expr_ty(&s.scrutinee).as_deref().is_some_and(is_view_wrapper);
                     for a in &s.arms {
                         let variant = expr_ty(&s.scrutinee).as_deref().and_then(|t| self.enums.get(t))
                             .and_then(|e| e.variants.iter().find(|v| v.name == a.ctor));
@@ -1743,7 +1814,8 @@ impl Analysis<'_> {
                             };
                             let bit = graph.borrows.len();
                             graph.borrows.push(roots.clone());
-                            let old_origin = locals.insert(binder.clone(), Origin::View(roots));
+                            let origin = if scoped { Origin::Scoped(roots) } else { Origin::View(roots) };
+                            let old_origin = locals.insert(binder.clone(), origin);
                             let old_bit = scope.insert(binder, bit);
                             // The arm defines a fresh loan, including when this match is in a loop.
                             let entry = graph.points.len();
@@ -1787,9 +1859,14 @@ impl Analysis<'_> {
 }
 
 pub(crate) fn check(prog: &Program, place_functions: &PlaceFunctions) -> Res<()> {
-    let has_views = first_borrow(prog).is_some();
+    let has_views = first_borrow(prog).is_some()
+        || prog.types.iter().any(|d| matches!(d, TypeDecl::Struct(s) if s.is_handle()));
     if !has_views && place_functions.is_empty() { return Ok(()); }
     let analysis = Analysis {
+        handles: prog.types.iter().filter_map(|d| match d {
+            TypeDecl::Struct(s) if s.is_handle() => Some(s.name.as_str()),
+            _ => None,
+        }).collect(),
         has_host_views: prog.functions.iter().any(crate::foreign::host_view),
         lists: RefCell::default(),
         list_scope: RefCell::default(),
