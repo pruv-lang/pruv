@@ -992,12 +992,18 @@ impl ForeignGen {
             }
             "proc_alive" => Ok(self.fn_text(name, "pid: i64", Some("bool"), &["pruv_tree::alive(pid)".into()])),
             "proc_group_gone" => Ok(self.fn_text(name, "pid: i64", Some("bool"), &["pruv_tree::gone(pid)".into()])),
+            "proc_signal_raw" => {
+                let mut body = vec!["let pruv_r = pruv_tree::raw(pid, group, sig);".into()];
+                body.extend(self.ens_line("(0..=3).contains(&pruv_r)", "valid process outcome"));
+                Ok(self.fn_text(name, "pid: i64, group: bool, sig: i64", Some("i64"), &with(body, "pruv_r")))
+            }
             "proc_signal" => Ok(self.fn_text(name, "pid: i64, group: bool, force: bool",
                 Some("::std::option::Option<bool>"), &["pruv_tree::signal(pid, group, force)".into()])),
             "proc_pause" => Ok(self.fn_text(name, "ms: i64", None,
                 &["::std::thread::sleep(::std::time::Duration::from_millis(ms.clamp(0, 50) as u64))".into()])),
-            "proc_start_id" => {
-                let mut body = vec!["let pruv_r = pruv_tree::start(pid);".into()];
+            "proc_start_id" | "proc_start_marker" => {
+                let method = if op == "proc_start_marker" { "marker" } else { "start" };
+                let mut body = vec![format!("let pruv_r = pruv_tree::{method}(pid);")];
                 body.extend(self.ens_line("matches!(&pruv_r, Ok(s) if s.len() as u64 <= 1u64 << 40) || matches!(pruv_r, Err(1))",
                     "valid start ID or unavailable"));
                 Ok(self.fn_text(name, "pid: i64", Some("::std::result::Result<::std::string::String, i64>"), &with(body, "pruv_r")))
@@ -1552,7 +1558,8 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
         loop {
             let ms = remaining(deadline)?.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128);
             let n = unsafe { poll(fds.as_mut_ptr(), fds.len() as Nfds, ms as i32) };
-            if n > 0 { return Ok(()); }
+            // A rounded-up millisecond can deliver an event past the deadline.
+            if n > 0 { return remaining(deadline).map(|_| ()); }
             if n < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted { return Err(error); }
         }
     }
@@ -1606,10 +1613,12 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
             // Darwin removes the exiting child from the process lookup before
             // waitpid(WNOHANG) can observe it. ESRCH means only reap remains.
             if io::Error::last_os_error().raw_os_error() == Some(3) {
+                remaining(deadline)?;
                 return child.wait().map_err(|_| 5);
             }
             return Err(5);
         }
+        remaining(deadline)?;
         if let Some(status) = child.try_wait().map_err(|_| 5i64)? { return Ok(status); }
         loop {
             let left = remaining(deadline)?;
@@ -1617,6 +1626,7 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
             let mut event = Event::default();
             let n = unsafe { kevent64(q, null(), 0, &mut event, 1, 0, &ts) };
             if n > 0 {
+                remaining(deadline)?;
                 if event.flags & 0x4000 != 0 { return Err(5); }
                 return child.wait().map_err(|_| 5);
             }
@@ -1656,7 +1666,7 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
                 }
             }).map_err(|_| 5i64)?;
             match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-                Ok(true) => child.wait().map_err(|_| 5),
+                Ok(true) => { remaining(deadline)?; child.wait().map_err(|_| 5) }
                 Err(::std::sync::mpsc::RecvTimeoutError::Timeout) => {
                     // Wake the waiter before scope joins it. Do not reap until
                     // the outer timeout path has also killed the group.
@@ -1679,7 +1689,7 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
             let ms = remaining(deadline)?.as_nanos().div_ceil(1_000_000).min((u32::MAX - 1) as u128);
             let n = handles.len() as u32;
             let result = unsafe { WaitForMultipleObjects(n, handles.as_ptr(), 0, ms as u32) };
-            if result < n { return Ok(()); }
+            if result < n { return remaining(deadline).map(|_| ()); }
             if result != 258 { return Err(error); } // WAIT_TIMEOUT, possibly a capped slice
         }
     }

@@ -21,6 +21,23 @@ unsafe impl GlobalAlloc for Counting {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn resources() -> (usize, usize) {
+    let count = |dir| std::fs::read_dir(dir).unwrap().count();
+    (count("/proc/self/fd"), count("/proc/self/task"))
+}
+
+#[cfg(target_os = "macos")]
+fn resources() -> (usize, usize) {
+    extern "C" {
+        fn proc_pidinfo(pid: i32, flavor: i32, arg: u64, buf: *mut u64, size: i32) -> i32;
+    }
+    let mut threads = [0u64; 128];
+    let n = unsafe { proc_pidinfo(std::process::id() as i32, 6, 0, threads.as_mut_ptr(), 1024) };
+    assert!(n > 0);
+    (std::fs::read_dir("/dev/fd").unwrap().count(), n as usize / 8)
+}
+
 fn main() {
     let file = std::env::var("PRUV_PROC_CHILD").unwrap();
     let args = vec!["args".to_owned(), "a b".to_owned(), "한".to_owned()];
@@ -34,7 +51,17 @@ fn main() {
         assert_eq!(run("errout", "65536", "65536", 3000, 65535), 8);
     }
     assert_eq!(run("errout", "5", "0", 3000, 4), 8);
+    assert_eq!(run("split_deadline", "", "", 750, 0), 7);
     assert_eq!(run("close_both", "", "", 150, 0), 7);
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        let before = resources();
+        for _ in 0..8 {
+            assert_eq!(run("close_both", "", "", 60, 0), 7);
+            assert_eq!(run("quick", "", "", 3000, 0), 0);
+        }
+        assert_eq!(resources(), before, "open descriptors or threads changed");
+    }
     assert_eq!(run("close_both", "", "", 3000, 0), 0);
     assert_eq!(run("late", "out", "", 3000, 2), 12);
     assert_eq!(run("late", "out", "", 3000, 1), 8);

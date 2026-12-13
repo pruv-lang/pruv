@@ -208,3 +208,20 @@ pub fn spawn_piped(file: str, script: str) -> Process ! proc, alloc {
   let args: ProcessArgs = proc_args_push(move flags, script);
   return proc_spawn(file, args, "");
 }
+
+// These exports opt into same-turn execution with --napi-sync.
+pub fn launch_now(file: str, script: str) -> Process ! proc, alloc {
+  return spawn_detached(file, script);
+}
+
+pub fn start_marker(pid: i64) -> Option<String> ! proc, alloc {
+  let id: Result<String, i64> = proc_start_marker(pid);
+  match id {
+    Ok(value) => { return Some::<String>(move value); }
+    Err(code) => { return None::<String>; }
+  }
+}
+
+pub fn raw_signal(pid: i64, group: bool, sig: i64) -> i64 ! proc {
+  return proc_signal_raw(pid, group, sig);
+}

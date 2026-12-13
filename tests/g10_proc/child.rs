@@ -15,6 +15,7 @@
 //   quick             exit 0 at once without reading stdin (a later stdin write hits a closed pipe)
 //   hold              print "ready" and LF on stdout, then sleep until killed (gives up after two minutes with exit 9)
 //   sleep             like hold without the output
+//   split_deadline    close outputs after 500 ms and exit after 500 ms more
 //   close_both        close both output streams before a delayed successful exit
 //   close_out         close stdout, sleep a little, exit 3 (stdout EOF arrives while the child still runs)
 //   close_out_read    close stdout, read stdin to EOF, exit 4 (a fake server that ends only when its stdin ends)
@@ -229,6 +230,13 @@ fn main() {
                 sleep_ms(100);
             }
             std::process::exit(9);
+        }
+        "split_deadline" => {
+            // Neither phase alone exceeds 750 ms. Together they must time out.
+            sleep_ms(500);
+            close_output(1);
+            close_output(2);
+            sleep_ms(500);
         }
         "close_both" => {
             close_output(1);

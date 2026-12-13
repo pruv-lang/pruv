@@ -734,6 +734,10 @@ fn proc_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
         "proc_pause" => {
             return Ok(fn_text(sym, "ms: i64", None, &format!("pruv_g6_guard(|| {helper}(ms))")));
         }
+        "proc_signal_raw" => {
+            return Ok(fn_text(sym, "pid: i64, group: i64, sig: i64", Some("i64"),
+                &format!("pruv_g6_guard(|| {helper}(pid, group != 0, sig))")));
+        }
         "proc_signal" => {
             return Ok(fn_text(sym, "pid: i64, group: i64, force: i64, tag: *mut i64, val: *mut i64", None,
                 &format!(r#"pruv_g6_guard(|| {{
@@ -742,9 +746,9 @@ fn proc_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
         unsafe {{ *tag = result.is_some() as i64; *val = result.unwrap_or(false) as i64; }}
     }})"#)));
         }
-        "proc_run" | "proc_start_id" => {
-            // Both Result<String> producers copy the output into runtime-owned storage.
-            let (params, call) = if op == "proc_start_id" {
+        "proc_run" | "proc_start_id" | "proc_start_marker" => {
+            // All Result<String> producers copy the output into runtime-owned storage.
+            let (params, call) = if op != "proc_run" {
                 ("pid: i64", "let result = HELPER(pid);")
             } else {
                 ("p: *const u8, n: i64, argv: *const u8, argc: i64, q: *const u8, m: i64, en: PruvH, ev: PruvH, ms: i64, cap: i64, keep: i64",

@@ -60,24 +60,38 @@ mod pruv_tree {
         }
     }
 
+    pub(super) fn raw(pid: i64, group: bool, sig: i64) -> i64 {
+        if !matches!(sig, 0 | 15 | 9) { return 3; }
+        match send(pid, group, sig as i32) {
+            Ok(()) => 0,
+            Err(e) => match e.raw_os_error() {
+                Some(ESRCH) => 1,
+                Some(EPERM) => 2,
+                _ => 3,
+            },
+        }
+    }
+
     pub(super) fn signal(pid: i64, group: bool, force: bool) -> Option<bool> {
-        match send(pid, group, if force { 9 } else { 15 }) {
-            Ok(()) => Some(true),
-            Err(e) if e.raw_os_error() == Some(ESRCH) => Some(false),
-            Err(_) => None,
+        match raw(pid, group, if force { 9 } else { 15 }) {
+            0 => Some(true),
+            1 => Some(false),
+            _ => None,
         }
     }
 
-    pub(super) fn alive(pid: i64) -> bool {
-        match send(pid, false, 0) {
-            Ok(()) => true,
-            Err(e) => e.raw_os_error() == Some(EPERM),
-        }
+    pub(super) fn alive(pid: i64) -> bool { matches!(raw(pid, false, 0), 0 | 2) }
+
+    pub(super) fn gone(pid: i64) -> bool { raw(pid, true, 0) == 1 }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn marker(pid: i64) -> Result<String, i64> {
+        if !(1..=i32::MAX as i64).contains(&pid) { return Err(1); }
+        ticks(pid as i32).ok_or(1)
     }
 
-    pub(super) fn gone(pid: i64) -> bool {
-        matches!(send(pid, true, 0), Err(e) if e.raw_os_error() == Some(ESRCH))
-    }
+    #[cfg(not(target_os = "linux"))]
+    pub(super) fn marker(pid: i64) -> Result<String, i64> { start(pid) }
 
     pub(super) fn start(pid: i64) -> Result<String, i64> {
         if !(1..=i32::MAX as i64).contains(&pid) { return Err(1); }
@@ -85,12 +99,18 @@ mod pruv_tree {
     }
 
     #[cfg(target_os = "linux")]
-    fn start_id(pid: i32) -> Option<String> {
+    fn ticks(pid: i32) -> Option<String> {
         // comm may contain spaces, ')' or non-UTF-8 bytes. Field 3 follows its final ')'.
         let stat = ::std::fs::read(format!("/proc/{pid}/stat")).ok()?;
         let end = stat.iter().rposition(|&b| b == b')')?;
         let ticks = ::std::str::from_utf8(&stat[end + 1..]).ok()?
-            .split_ascii_whitespace().nth(19)?.parse::<u64>().ok()?;
+            .split_ascii_whitespace().nth(19)?;
+        (!ticks.is_empty() && ticks.bytes().all(|b| b.is_ascii_digit())).then(|| ticks.to_owned())
+    }
+
+    #[cfg(target_os = "linux")]
+    fn start_id(pid: i32) -> Option<String> {
+        let ticks = ticks(pid)?;
         let boot = ::std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
         let boot = boot.trim();
         if boot.len() != 36 { return None; }
@@ -247,16 +267,16 @@ mod pruv_tree {
         Ok((child, Tree { pid, job }))
     }
 
-    fn empty(job: &OwnedHandle) -> Option<bool> {
+    fn empty(job: &OwnedHandle) -> io::Result<bool> {
         const BASIC_ACCOUNTING_INFORMATION: i32 = 1;
         let mut info = Accounting::default();
         checked(unsafe { QueryInformationJobObject(job.as_raw_handle(), BASIC_ACCOUNTING_INFORMATION,
-            &mut info, size_of::<Accounting>() as u32, null_mut()) }).ok()?;
-        Some(info.active == 0)
+            &mut info, size_of::<Accounting>() as u32, null_mut()) })?;
+        Ok(info.active == 0)
     }
 
     pub(super) fn gone(pid: i64) -> bool {
-        lookup(pid).and_then(|job| empty(&job)) == Some(true)
+        raw(pid, true, 0) == 1
     }
 
     fn open(pid: i64, rights: u32) -> io::Result<OwnedHandle> {
@@ -266,33 +286,49 @@ mod pruv_tree {
         Ok(unsafe { OwnedHandle::from_raw_handle(raw) })
     }
 
-    pub(super) fn alive(pid: i64) -> bool {
-        match open(pid, 0) {
-            Ok(h) => unsafe { WaitForSingleObject(h.as_raw_handle(), 0) == WAIT_TIMEOUT },
-            Err(e) => e.raw_os_error() == Some(ERROR_ACCESS_DENIED),
-        }
-    }
-
-    pub(super) fn signal(pid: i64, group: bool, _force: bool) -> Option<bool> {
-        // Neither TERM nor KILL is cooperative on Windows.
+    pub(super) fn raw(pid: i64, group: bool, sig: i64) -> i64 {
+        if !matches!(sig, 0 | 15 | 9) || !(1..=u32::MAX as i64).contains(&pid) { return 3; }
+        let failure = |e: io::Error| if e.raw_os_error() == Some(ERROR_ACCESS_DENIED) { 2 } else { 3 };
+        // An unregistered Job gives no evidence of absence. Both signals
+        // terminate forcibly on Windows.
         if group {
-            let job = lookup(pid)?;
-            if empty(&job)? { return Some(false); }
-            return checked(unsafe { TerminateJobObject(job.as_raw_handle(), 1) }).ok().map(|_| true);
+            let Some(job) = lookup(pid) else { return 3 };
+            return match empty(&job) {
+                Err(e) => failure(e),
+                Ok(true) => 1,
+                Ok(false) if sig == 0 => 0,
+                Ok(false) => checked(unsafe { TerminateJobObject(job.as_raw_handle(), 1) })
+                    .map_or_else(failure, |_| 0),
+            };
         }
-        let handle = match open(pid, PROCESS_TERMINATE) {
+        let handle = match open(pid, if sig == 0 { 0 } else { PROCESS_TERMINATE }) {
             Ok(h) => h,
-            Err(e) if e.raw_os_error() == Some(ERROR_INVALID_PARAMETER) => return Some(false),
-            Err(_) => return None,
+            Err(e) if e.raw_os_error() == Some(ERROR_INVALID_PARAMETER) => return 1,
+            Err(e) => return failure(e),
         };
         let h = handle.as_raw_handle();
         match unsafe { WaitForSingleObject(h, 0) } {
-            0 => Some(false),
-            WAIT_TIMEOUT if unsafe { TerminateProcess(h, 1) } != 0 => Some(true),
-            _ if unsafe { WaitForSingleObject(h, 0) } == 0 => Some(false),
+            0 => 1,
+            WAIT_TIMEOUT if sig == 0 || unsafe { TerminateProcess(h, 1) } != 0 => 0,
+            WAIT_TIMEOUT => {
+                let e = io::Error::last_os_error();
+                if unsafe { WaitForSingleObject(h, 0) } == 0 { 1 } else { failure(e) }
+            }
+            _ => failure(io::Error::last_os_error()),
+        }
+    }
+
+    pub(super) fn alive(pid: i64) -> bool { matches!(raw(pid, false, 0), 0 | 2) }
+
+    pub(super) fn signal(pid: i64, group: bool, force: bool) -> Option<bool> {
+        match raw(pid, group, if force { 9 } else { 15 }) {
+            0 => Some(true),
+            1 => Some(false),
             _ => None,
         }
     }
+
+    pub(super) fn marker(pid: i64) -> Result<String, i64> { start(pid) }
 
     pub(super) fn start(pid: i64) -> Result<String, i64> {
         let handle = open(pid, PROCESS_QUERY_LIMITED_INFORMATION).map_err(|_| 1i64)?;

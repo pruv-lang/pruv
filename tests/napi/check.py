@@ -20,13 +20,17 @@ def check(work):
                               capture_output=True, text=True)
 
     src = HERE / "entries.pruv"
-    result = compile_entry(src)
+    sync = ("--napi-sync", "launch_now", "--napi-sync", "start_marker", "--napi-sync", "raw_signal")
+    result = compile_entry(src, *sync)
     assert result.returncode == 0, result
     text = out.read_text(encoding="utf-8")
     for marker in ('#[napi(object)]', 'js_name = "leftX"', 'js_name = "tryValues"',
                    'checked(|| super::pruv_impl::next_value(', 'napi::Result<Buffer>', 'napi::Result<Vec<String>>',
                    'napi::Result<Option<f64>>', 'napi::Status::GenericFailure'):
         assert marker in text, marker
+    assert "fn export_launch_now(a0: String, a1: String) -> napi::Result<ProcessHandle>" in text
+    assert "fn export_raw_signal(a0: f64, a1: bool, a2: f64) -> napi::Result<f64>" in text
+    assert "fn export_spawn_detached(env: napi::Env" in text
     capture = text.split("fn pruv_proc_run<", 1)[1].split("\n}", 1)[0]
     assert "thread::sleep" not in capture and "thread::spawn" not in capture
     # Only the legacy Unix exit waiter can start a thread, after both EOFs.
@@ -54,6 +58,12 @@ def check(work):
 """
     probe = work / "scan.pruv"
     generated = work / "scan.rs"
+    probe.write_text("pub fn ref(pid: i64) -> i64 ! proc { return proc_signal_raw(pid, false, 0); }",
+                     encoding="utf-8")
+    result = compile_entry(probe, "--napi-sync", "ref", dest=generated)
+    assert result.returncode == 0, result
+    immediate = generated.read_text(encoding="utf-8")
+    assert 'js_name = "ref"' in immediate and "fn export_pruv_ident_ref(a0: f64) -> napi::Result<f64>" in immediate
     probe.write_text(scan, encoding="utf-8")
     result = compile_entry(probe, dest=generated)
     assert result.returncode == 0, result
@@ -80,6 +90,12 @@ def check(work):
     for flag in ("--trust-callers", "--proven-entries", "--backend=llvm"):
         result = compile_entry(src, flag)
         assert result.returncode == 2, result
+    for name in ("missing_entry", "async_point", "larger"):
+        result = compile_entry(src, "--napi-sync", name)
+        assert result.returncode == 1 and json.loads(result.stdout)["code"] == "napi_glue", result
+    result = subprocess.run([sys.argv[1], str(src), "-o", str(out), "--napi-sync", "launch_now"],
+                            capture_output=True, text=True)
+    assert result.returncode == 2, result
     bad = work / "bad.pruv"
     for body, code in [
         ("pub fn f(b: [u8]) -> [u8] { return sha256(b); }", "missing_effect"),
@@ -91,6 +107,7 @@ def check(work):
         ("pub fn f(s: str) -> i64 { let t: str = s.trim(); return len(t); }", "view_context"),
         ("pub fn f(s: str, t: str) -> ref str from(s) { return t.trim(); }", "borrow_escape"),
         ("pub fn f(s: str) -> i64 requires len(s) > 0 { return len(subview(s, 0, 1)); }", "utf8_boundary"),
+        ("pub fn f(p: i64) -> i64 ! proc ensures result <= 2 { return proc_signal_raw(p, false, 0); }", "ensures"),
         ("pub fn f() -> bool { return max(false, true); }", "type_mismatch"),
     ]:
         bad.write_text(body, encoding="utf-8")
@@ -151,7 +168,7 @@ pub fn loop_probe() -> Result<i64> ! proc, async, net, alloc {
   return ev_close(move l);
 }
 """, encoding="utf-8")
-                result = compile_entry(variant)
+                result = compile_entry(variant, *sync)
                 assert result.returncode == 0, result
                 text = out.read_text(encoding="utf-8")
                 assert "fn pruv_proc_start(" in text

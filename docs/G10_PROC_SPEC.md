@@ -787,7 +787,11 @@ result and the documented error range. See `tests/runtime/g10p_run` and `tests/n
 
 Detached processes and pid operations follow SPEC §6l R-6l-8. Ordinary spawns retain
 the direct-child semantics above. The checked Node boundary in R-7-10 transfers an
-owned Process to a JS handle with explicit close. See `tests/runtime/g10p_tree`.
+owned Process to a JS handle with explicit close or wait. Use `--napi-sync NAME` for immediate
+lookup, signal or detached launch. Keep waits off the JS thread. Detached launch uses null
+stdio and no output collectors. Each handle wait can run independently on the libuv pool.
+`proc_signal_raw` preserves permission denial separately from absence and other errors.
+`proc_start_marker` reads just stat field 22 on Linux for same-boot comparisons. See `tests/runtime/g10p_tree`.
 
 ## 9. Later work
 

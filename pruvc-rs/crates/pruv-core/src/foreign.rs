@@ -41,7 +41,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 163] = [
+pub const CATALOG_NAMES: [&str; 165] = [
     "vec_new",
     "vec_with_capacity",
     "vec_push",
@@ -110,10 +110,12 @@ pub const CATALOG_NAMES: [&str; 163] = [
     "proc_run",
     "proc_spawn_detached",
     "proc_pid",
+    "proc_signal_raw",
     "proc_signal",
     "proc_alive",
     "proc_group_gone",
     "proc_start_id",
+    "proc_start_marker",
     "proc_pause",
     "proc_args_new",
     "proc_args_push",
@@ -646,6 +648,10 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
         "proc_pid" => CatFn { requires: vec![], ensures: vec![],
             params: vec![p("p", process_t(), false)], ret: GType::i64(), effects: proc(), tparams: vec![],
         },
+        "proc_signal_raw" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![p("pid", GType::i64(), false), p("group", GType::bool(), false), p("sig", GType::i64(), false)],
+            ret: GType::i64(), effects: proc(), tparams: vec![],
+        },
         "proc_signal" => CatFn { requires: vec![], ensures: vec![],
             params: vec![p("pid", GType::i64(), false), p("group", GType::bool(), false), p("force", GType::bool(), false)],
             ret: mk_option(GType::bool()), effects: proc(), tparams: vec![],
@@ -653,7 +659,7 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
         "proc_alive" | "proc_group_gone" => CatFn { requires: vec![], ensures: vec![],
             params: vec![p("pid", GType::i64(), false)], ret: GType::bool(), effects: proc(), tparams: vec![],
         },
-        "proc_start_id" => CatFn { requires: vec![], ensures: vec![],
+        "proc_start_id" | "proc_start_marker" => CatFn { requires: vec![], ensures: vec![],
             params: vec![p("pid", GType::i64(), false)], ret: crate::gtype::mk_result(string_t()), effects: proc_alloc(), tparams: vec![],
         },
         "proc_pause" => CatFn { requires: vec![], ensures: vec![],

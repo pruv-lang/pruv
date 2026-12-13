@@ -82,6 +82,42 @@ async function eventually(check, message) {
   }
 }
 
+async function immediateTree() {
+  assert.throws(() => m.launchNow('', ''), /Process spawn error/);
+  assert.equal(m.rawSignal(0, true, 0), 3);
+  assert.equal(m.startMarker(0), null);
+  const first = m.launchNow(process.execPath, 'setTimeout(() => {}, 15000)');
+  const pid = first.pid();
+  const wait = first.wait();
+  assert(wait instanceof Promise);
+  try {
+    assert.throws(() => first.wait());
+    assert.throws(() => first.close());
+    assert.equal(m.rawSignal(pid, false, 0), 0);
+    assert.equal(m.rawSignal(pid, true, 0), 0);
+    assert.equal(m.rawSignal(pid, true, -1), 3);
+    const marker = m.startMarker(pid);
+    assert.equal(typeof marker, 'string');
+    if (process.platform === 'linux') {
+      const stat = require('node:fs').readFileSync('/proc/' + pid + '/stat', 'utf8');
+      assert.equal(marker, stat.slice(stat.lastIndexOf(')') + 1).trim().split(/ +/)[19]);
+    }
+    // The second launch bypasses both the per-entry FIFO and the worker pool.
+    const second = m.launchNow(process.execPath, 'process.stdout.write("ignored"); process.exit(23)');
+    assert(second.pid() > 1 && second.pid() !== pid);
+    if (process.env.UV_THREADPOOL_SIZE === '1') {
+      await eventually(() => second.poll(), 'independent launch stalled');
+    }
+    const done = second.wait();
+    if (process.env.UV_THREADPOOL_SIZE !== '1') assert.equal(await done, 23);
+    assert.equal(m.startMarker(pid), marker);
+    assert.equal(m.rawSignal(pid, true, 9), 0);
+    assert.equal(await done, 23);
+  } finally {
+    assert.notEqual(await wait, 0);
+  }
+}
+
 async function detachedTree(dir) {
   const fs = require('node:fs');
   await assert.rejects(m.spawnDetached('', ''), /Process spawn error/);
@@ -220,6 +256,7 @@ async function commands() {
     assert.equal((await run('process.stderr.write(Buffer.alloc(1048576)); process.stdout.write(Buffer.alloc(2097152))')).length, 2097152);
     assert.equal(await run('process.stderr.write(Buffer.alloc(2097152, 255))'), '');
     assert.equal(await run('process.stderr.write(Buffer.alloc(2097153, 255))'), null);
+    await immediateTree();
     await detachedTree(dir);
     const pidfile = path.join(dir, 'pid');
     const inherited = `const leaf = require('node:child_process').spawn(process.execPath,

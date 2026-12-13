@@ -6321,23 +6321,24 @@ impl<'a> FnVerifier<'a> {
         let arg = |i: usize| -> R<&Val> { args.get(i).ok_or_else(|| "not enough values to unpack".to_string()) };
         match n {
             "proc_pause" => return Ok(Val::Unit),
-            "proc_alive" | "proc_group_gone" | "proc_signal" | "proc_pid" => {
+            "proc_alive" | "proc_group_gone" | "proc_signal" | "proc_signal_raw" | "proc_pid" => {
                 let rt = rty.ok_or("missing process query type")?;
                 let res = self.try_fresh(n, &rt)?;
-                if n == "proc_pid" {
-                    let pid = res.try_ast()?;
-                    self.assume(st, g, z.and(&[pid.ge_i(0), pid.le_i(4294967295)]));
+                if matches!(n, "proc_pid" | "proc_signal_raw") {
+                    let value = res.try_ast()?;
+                    let max = if n == "proc_pid" { 4294967295 } else { 3 };
+                    self.assume(st, g, z.and(&[value.ge_i(0), value.le_i(max)]));
                 }
                 return Ok(res);
             }
-            "proc_run" | "proc_start_id" => {
+            "proc_run" | "proc_start_id" | "proc_start_marker" => {
                 let rt = rty.ok_or("missing process result type")?;
                 let res = self.try_fresh(n, &rt)?;
                 if let Some(w) = self.wf_of_val(&rt, &res)? { self.assume(st, g, w); }
                 let (a, ty) = dt_arg(&res)?;
                 let o = self.model.res(Some(ty))?;
                 let err = o.eval.apply1(a);
-                let valid_error = if n == "proc_start_id" { err.raw_eq(&z.int(1)) }
+                let valid_error = if n != "proc_run" { err.raw_eq(&z.int(1)) }
                     else { z.and(&[err.ge_i(1), err.ne_i(4), err.le_i(9)]) };
                 self.assume(st, g, o.is_ok.apply1(a).not().implies(&valid_error));
                 return Ok(res);
