@@ -1,0 +1,2 @@
+// spec: R-6z1-13 reject
+fn bad(x: f64) -> u8 { return f64_sat::<char>(x); }

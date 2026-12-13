@@ -2588,6 +2588,10 @@ impl Parser<'_> {
     /// Type arguments after an already consumed `<`, through the closing `>`. expr: expression position,
     /// where a malformed list is a generic_syntax error.
     fn type_arg_list(&mut self, expr: bool) -> R<Vec<GType>> {
+        self.parse_type_args(expr, false)
+    }
+
+    fn parse_type_args(&mut self, expr: bool, sat_target: bool) -> R<Vec<GType>> {
         let u16_buffer_ok = std::mem::take(&mut self.u16_buffer_ok);
         let u16_key_ok = std::mem::take(&mut self.u16_key_ok);
         let mut out: Vec<GType> = Vec::new();
@@ -2617,8 +2621,10 @@ impl Parser<'_> {
             let borrowed_map_value = u16_key_ok && matches!(out.as_slice(), [k] if k.to_key() == "@ref<str>");
             // LG7-10 R-6p-5e: `Option<u8>` / `Some::<u8>` / `None::<u8>` (the direct Option argument only)
             let option_u8 = arg.name == "u8" && u16_buffer_ok && out.is_empty();
-            if (intwidth::is_narrow(&arg.name) && arg.name != "u16" && !intwidth::is_wide_arg(&arg.name) && !borrowed_map_value && !option_u8) || (arg.name == "array_u16" && !u16_buffer_ok && !key_slot)
-                || arg.view_base().is_some_and(|base| base.name == "array_u16")
+            if !sat_target && (
+                (intwidth::is_narrow(&arg.name) && arg.name != "u16" && !intwidth::is_wide_arg(&arg.name) && !borrowed_map_value && !option_u8)
+                || (arg.name == "array_u16" && !u16_buffer_ok && !key_slot)
+                || arg.view_base().is_some_and(|base| base.name == "array_u16"))
             {
                 return Err(self.small_int_unsupported(&at, "non-i64 integer and [u16] type arguments require P11"));
             }
@@ -5440,7 +5446,14 @@ impl Parser<'_> {
                 // G3: f::<T>(x), S::<A, B> { .. }, E::<A, B>::V(x)
                 self.u16_key_ok = t.val.starts_with("map_"); // SD-LANG-31 R-6e-5a: map_get::<[u16], V>
                 self.u16_buffer_ok = t.val == "load_le"; // Allow the u8 width argument; word_call validates the type.
-                targs = Some(self.expr_targs()?);
+                // R-6z1-13: a cast target is a scalar width, not a generic payload.
+                targs = Some(if t.val == "f64_sat" {
+                    self.bump();
+                    self.bump();
+                    self.parse_type_args(true, true)?
+                } else {
+                    self.expr_targs()?
+                });
                 if !(self.at("::", 0) || self.at("(", 0) || (self.at("{", 0) && is_upper(&t.val))) {
                     let p = self.peek(0).clone();
                     return Err(self.generic_syntax(
