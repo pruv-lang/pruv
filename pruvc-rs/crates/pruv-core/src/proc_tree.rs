@@ -87,7 +87,7 @@ mod pruv_tree {
     #[cfg(target_os = "linux")]
     pub(super) fn marker(pid: i64) -> Result<String, i64> {
         if !(1..=i32::MAX as i64).contains(&pid) { return Err(1); }
-        ticks(pid as i32).ok_or(1)
+        ticks(pid as i32, &mut [0; 2049]).map(str::to_owned).ok_or(1)
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -99,22 +99,50 @@ mod pruv_tree {
     }
 
     #[cfg(target_os = "linux")]
-    fn ticks(pid: i32) -> Option<String> {
+    fn read_proc<'a>(path: &str, buf: &'a mut [u8]) -> Option<&'a [u8]> {
+        use ::std::io::Read;
+        let mut file = ::std::fs::File::open(path).ok()?;
+        let mut n = 0;
+        // Reserve one extra byte to detect truncation. A short read need not be EOF.
+        while n < buf.len() {
+            match file.read(&mut buf[n..]) {
+                Ok(0) => return Some(&buf[..n]),
+                Ok(count) => n += count,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => return None,
+            }
+        }
+        None
+    }
+
+    #[cfg(target_os = "linux")]
+    fn ticks(pid: i32, buf: &mut [u8]) -> Option<&str> {
+        use ::std::io::{Cursor, Write};
+        // Keep the path on the stack too. The LLVM shim needs a second allocation
+        // to copy the returned string into the caller's allocator.
+        let mut path = Cursor::new([0u8; 21]); // /proc/ + 10 digits + /stat
+        write!(path, "/proc/{pid}/stat").ok()?;
+        let name = ::std::str::from_utf8(&path.get_ref()[..path.position() as usize]).ok()?;
+        let stat = read_proc(name, buf)?;
         // comm may contain spaces, ')' or non-UTF-8 bytes. Field 3 follows its final ')'.
-        let stat = ::std::fs::read(format!("/proc/{pid}/stat")).ok()?;
         let end = stat.iter().rposition(|&b| b == b')')?;
         let ticks = ::std::str::from_utf8(&stat[end + 1..]).ok()?
             .split_ascii_whitespace().nth(19)?;
-        (!ticks.is_empty() && ticks.bytes().all(|b| b.is_ascii_digit())).then(|| ticks.to_owned())
+        ticks.bytes().all(|b| b.is_ascii_digit()).then_some(ticks)
     }
 
     #[cfg(target_os = "linux")]
     fn start_id(pid: i32) -> Option<String> {
-        let ticks = ticks(pid)?;
-        let boot = ::std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
-        let boot = boot.trim();
+        let mut stat = [0; 2049];
+        let ticks = ticks(pid, &mut stat)?;
+        let mut uuid = [0; 38];
+        let boot = ::std::str::from_utf8(read_proc("/proc/sys/kernel/random/boot_id", &mut uuid)?).ok()?.trim();
         if boot.len() != 36 { return None; }
-        Some(format!("{boot}:{ticks}"))
+        let mut id = String::with_capacity(37 + ticks.len());
+        id.push_str(boot);
+        id.push(':');
+        id.push_str(ticks);
+        Some(id)
     }
 
     #[cfg(target_os = "macos")]

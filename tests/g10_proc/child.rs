@@ -9,6 +9,9 @@
 //   echo              copy stdin to stdout until EOF, exit 0
 //   count             read stdin until EOF, print its length in decimal and LF
 //   errout N M        write N pattern bytes to stderr, then M pattern bytes to stdout, exit 0
+//   ascii N M         write N ASCII bytes to stderr and M to stdout
+//   invalid N M       write N 0xff bytes to stderr and M to stdout
+//   split_utf8        split a scalar across writes, then end with an incomplete sequence
 //   flood N M         write N pattern bytes to both stdout and stderr (alternating 4096-byte blocks) BEFORE reading
 //                     stdin, then read stdin to EOF; exit 0 when it is exactly M pattern(0) bytes, 17 otherwise
 //   exit CODE         exit with CODE at once
@@ -200,6 +203,23 @@ fn main() {
             emit(2, num(2));
             emit(1, num(3));
         }
+        "ascii" | "invalid" => {
+            let bytes = [if mode == "ascii" { b'x' } else { 0xff }; 4096];
+            for (stream, mut n) in [(2, num(2)), (1, num(3))] {
+                while n > 0 {
+                    let k = n.min(bytes.len() as u64);
+                    put(stream, &bytes[..k as usize]);
+                    n -= k;
+                }
+            }
+        }
+        "split_utf8" => {
+            put(1, &[0xf0, 0x9f]);
+            put(2, &[0xe2]);
+            sleep_ms(50);
+            put(1, &[0x98, 0x80, 0xe2, 0x82]);
+            put(2, &[0x82, 0xac]);
+        }
         "flood" => {
             let n = num(2);
             let mut i: u64 = 0;
@@ -256,6 +276,7 @@ fn main() {
         }
         "late" => {
             put(1, b"A");
+            if args.get(3).is_some_and(|s| s == "partial") { put(1, &[0xe2]); }
             // The other stream reaches EOF as soon as the leader exits.
             keep_out_err();
             let mut leaf = std::process::Command::new(std::env::current_exe().unwrap());

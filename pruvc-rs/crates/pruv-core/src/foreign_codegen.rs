@@ -1537,8 +1537,8 @@ const PROC_RUN: &str = r#"
 fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a str> + ::std::clone::Clone, cwd: &str,
     names: &pruv_ProcessArgs, values: &pruv_ProcessArgs, timeout_ms: i64, cap: i64, keep_stdin_open: bool)
     -> ::std::result::Result<::std::string::String, i64> {
-    use ::std::{result::Result::{self, Ok, Err}, option::Option::{Some, None}, vec::Vec};
-    use ::std::{io, process::{Child, Stdio, ExitStatus}, time::{Duration, Instant}};
+    use ::std::{result::Result::{self, Ok, Err}, option::Option::{Some, None}, string::String};
+    use ::std::{io, process::{Child, Stdio}, time::{Duration, Instant}};
 
     fn remaining(deadline: Instant) -> Result<Duration, i64> {
         deadline.checked_duration_since(Instant::now()).ok_or(7)
@@ -1565,22 +1565,31 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
     }
 
     #[cfg(unix)]
-    fn capture(child: &mut Child, deadline: Instant, mut accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
+    fn drain(exit_fd: i32, child: &mut Child, deadline: Instant, exited: &mut bool, mut accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
         -> Result<(), i64> {
         use ::std::{io::Read, os::fd::AsRawFd};
         let mut out = child.stdout.take().unwrap();
         let mut err = child.stderr.take().unwrap();
-        let mut fds = [out.as_raw_fd(), err.as_raw_fd()].map(|fd| PollFd { fd, events: 1, revents: 0 });
+        let mut fds = [out.as_raw_fd(), err.as_raw_fd(), exit_fd].map(|fd| PollFd { fd, events: 1, revents: 0 });
         let mut buf = [0u8; 16384];
+        // Observe exit without reaping. A timeout may only return a prefix
+        // if we saw the exit before the deadline and a pipe is still open.
+        remaining(deadline)?;
+        *exited = exit_fd < 0;
         while fds.iter().any(|p| p.fd >= 0) {
             ready(&mut fds, deadline, 3)?;
+            if fds[2].revents != 0 {
+                if fds[2].revents & 1 == 0 { return Err(5); }
+                *exited = true;
+                fds[2].fd = -1;
+            }
             // One reader per pipe. HUP can accompany the last bytes, so only a
             // zero-length read retires the descriptor. Service both on each wake.
-            for (i, p) in fds.iter_mut().enumerate() {
+            for (i, p) in fds[..2].iter_mut().enumerate() {
                 if p.revents == 0 { continue; }
                 if p.revents & (1 | 0x10) == 0 { return Err(3); }
                 match if i == 0 { out.read(&mut buf) } else { err.read(&mut buf) } {
-                    Ok(0) => p.fd = -1,
+                    Ok(0) => { accept(i, &[])?; p.fd = -1; }
                     Ok(n) => accept(i, &buf[..n])?,
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                     Err(_) => return Err(3),
@@ -1590,9 +1599,9 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
         Ok(())
     }
 
-    // Only register for exit if both pipes closed before the child exited.
     #[cfg(target_os = "macos")]
-    fn wait_exit(child: &mut Child, deadline: Instant) -> Result<ExitStatus, i64> {
+    fn capture(child: &mut Child, deadline: Instant, exited: &mut bool, accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
+        -> Result<(), i64> {
         use ::std::{os::fd::{FromRawFd, OwnedFd}, ptr::{null, null_mut}};
         #[repr(C)]
         #[derive(Default)]
@@ -1610,32 +1619,19 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
         // EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT.
         let change = Event { ident: child.id() as u64, filter: -5, flags: 0x11, fflags: 0x80000000, ..Default::default() };
         if unsafe { kevent64(q, &change, 1, null_mut(), 0, 0, null()) } < 0 {
-            // Darwin removes the exiting child from the process lookup before
-            // waitpid(WNOHANG) can observe it. ESRCH means only reap remains.
+            // An already exiting leader can disappear from Darwin's lookup
+            // before waitpid reports it. Continue draining inherited writers.
             if io::Error::last_os_error().raw_os_error() == Some(3) {
-                remaining(deadline)?;
-                return child.wait().map_err(|_| 5);
+                return drain(-1, child, deadline, exited, accept);
             }
             return Err(5);
         }
-        remaining(deadline)?;
-        if let Some(status) = child.try_wait().map_err(|_| 5i64)? { return Ok(status); }
-        loop {
-            let left = remaining(deadline)?;
-            let ts = Timespec { sec: left.as_secs() as i64, nsec: left.subsec_nanos() as i64 };
-            let mut event = Event::default();
-            let n = unsafe { kevent64(q, null(), 0, &mut event, 1, 0, &ts) };
-            if n > 0 {
-                remaining(deadline)?;
-                if event.flags & 0x4000 != 0 { return Err(5); }
-                return child.wait().map_err(|_| 5);
-            }
-            if n < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted { return Err(5); }
-        }
+        drain(q, child, deadline, exited, accept)
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
-    fn wait_exit(child: &mut Child, deadline: Instant) -> Result<ExitStatus, i64> {
+    fn capture(child: &mut Child, deadline: Instant, exited: &mut bool, accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
+        -> Result<(), i64> {
         #[cfg(all(target_os = "linux", any(target_arch="x86_64",target_arch="x86",target_arch="aarch64",target_arch="arm",target_arch="riscv64")))]
         {
             use ::std::os::{fd::{FromRawFd, OwnedFd}, raw::c_long};
@@ -1643,38 +1639,41 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
             let fd = unsafe { syscall(434, child.id(), 0u32) } as i32; // pidfd_open
             if fd >= 0 {
                 let _pidfd = unsafe { OwnedFd::from_raw_fd(fd) };
-                let mut fds = [PollFd { fd, events: 1, revents: 0 }];
-                ready(&mut fds, deadline, 5)?;
-                if fds[0].revents & 1 == 0 { return Err(5); }
-                return child.wait().map_err(|_| 5);
+                return drain(fd, child, deadline, exited, accept);
             }
         }
-        // Linux before pidfd_open or without syscall access. Block in waitid
-        // without reaping, so timeout cleanup still owns the group number.
+        waitid_fallback(child, deadline, exited, accept)
+    }
+
+    // Without pidfd, notify poll through a local socket. WNOWAIT keeps
+    // the process group reserved until the caller has finished cleanup.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn waitid_fallback(child: &mut Child, deadline: Instant, exited: &mut bool,
+                       accept: impl FnMut(usize, &[u8]) -> Result<(), i64>) -> Result<(), i64> {
+        use ::std::{io::{Read, Write}, os::{fd::AsRawFd, unix::net::UnixStream}};
         let pid = child.id();
-        let (tx, rx) = ::std::sync::mpsc::channel();
+        let (mut rx, mut tx) = UnixStream::pair().map_err(|_| 5i64)?;
         ::std::thread::scope(|scope| {
             ::std::thread::Builder::new().spawn_scoped(scope, move || {
                 unsafe extern "C" { fn waitid(kind: i32, id: u32, info: *mut u64, flags: i32) -> i32; }
                 let mut info = [0u64; 32];
                 loop {
-                    let ok = unsafe { waitid(1, pid, info.as_mut_ptr(), 4 | 0x01000000) } == 0;
-                    if ok || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-                        let _ = tx.send(ok);
+                    if unsafe { waitid(1, pid, info.as_mut_ptr(), 4 | 0x01000000) } == 0 {
+                        let _ = tx.write_all(&[1]);
                         break;
                     }
+                    if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted { break; }
                 }
             }).map_err(|_| 5i64)?;
-            match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-                Ok(true) => { remaining(deadline)?; child.wait().map_err(|_| 5) }
-                Err(::std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    // Wake the waiter before scope joins it. Do not reap until
-                    // the outer timeout path has also killed the group.
-                    let _ = child.kill();
-                    Err(7)
-                }
-                _ => Err(5),
+            let result = drain(rx.as_raw_fd(), child, deadline, exited, accept);
+            if !*exited {
+                // Wake a blocked waiter before joining on error.
+                let _ = child.kill();
+            } else if rx.read_exact(&mut [0]).is_err() {
+                *exited = false;
+                return Err(5);
             }
+            result
         })
     }
 
@@ -1695,14 +1694,7 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
     }
 
     #[cfg(windows)]
-    fn wait_exit(child: &mut Child, deadline: Instant) -> Result<ExitStatus, i64> {
-        use ::std::os::windows::io::AsRawHandle;
-        wait_handles(&[child.as_raw_handle()], deadline, 5)?;
-        child.wait().map_err(|_| 5)
-    }
-
-    #[cfg(windows)]
-    fn capture(child: &mut Child, deadline: Instant, mut accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
+    fn capture(child: &mut Child, deadline: Instant, exited: &mut bool, mut accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
         -> Result<(), i64> {
         use ::std::{cell::UnsafeCell, os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
                     ptr::{null, null_mut}};
@@ -1741,8 +1733,13 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
                          pipe(child.stderr.as_ref().unwrap().as_raw_handle(), &storage[1])?];
         while pipes.iter().any(|p| !p.eof) {
             remaining(deadline)?;
-            let mut events = [null_mut(); 2];
-            let mut count = 0;
+            let mut events = [null_mut(); 3];
+            if !*exited && child.try_wait().map_err(|_| 5i64)?.is_some() {
+                remaining(deadline)?;
+                *exited = true;
+            }
+            events[0] = child.as_raw_handle();
+            let mut count = if *exited { 0 } else { 1 };
             let mut progress = false;
             for (i, p) in pipes.iter_mut().enumerate() {
                 if p.eof { continue; }
@@ -1762,18 +1759,74 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
                             count += 1;
                             continue;
                         }
-                        Some(109 | 233) => { p.pending = false; p.eof = true; continue; }
+                        Some(109 | 233) => { p.pending = false; p.eof = true; accept(i, &[])?; continue; }
                         _ => return Err(3),
                     }
                 }
                 p.pending = false;
                 progress = true;
+                // Only a broken pipe is EOF. A zero-byte write must not
+                // flush the pending UTF-8 suffix.
+                if n == 0 { continue; }
                 // No outstanding operation can write to this buffer now.
                 accept(i, unsafe { &(&*p.data.buf.get())[..n as usize] })?;
             }
-            if !progress && count != 0 { wait_handles(&events[..count], deadline, 3)?; }
+            if !progress && pipes.iter().any(|p| !p.eof) { wait_handles(&events[..count], deadline, 3)?; }
         }
+        if !*exited { wait_handles(&[child.as_raw_handle()], deadline, 5)?; }
         Ok(())
+    }
+
+    // Node's UTF-8 StringDecoder defers a structurally incomplete suffix,
+    // even for e.g. C0 or ED A0. Flush it on EOF, never on pipe destruction.
+    #[derive(Clone, Copy)]
+    struct Stream { left: u64, tail: [u8; 4], used: usize }
+    impl Stream {
+        fn width(b: u8) -> usize {
+            match b { 0xc0..=0xdf => 2, 0xe0..=0xef => 3, 0xf0..=0xf7 => 4, _ => 1 }
+        }
+
+        fn feed(&mut self, mut bytes: &[u8], stdout: &mut String, keep: bool) -> Result<(), i64> {
+            let mut emit = |data: &[u8]| -> Result<(), i64> {
+                for chunk in data.utf8_chunks() {
+                    let valid = chunk.valid();
+                    let replace = !chunk.invalid().is_empty();
+                    let n = valid.len() + if replace { 3 } else { 0 };
+                    self.left = self.left.checked_sub(n as u64).ok_or(8i64)?;
+                    if keep {
+                        stdout.push_str(valid);
+                        if replace { stdout.push('�'); }
+                    }
+                }
+                Ok(())
+            };
+            if self.used != 0 {
+                let width = Self::width(self.tail[0]);
+                if !bytes.is_empty() {
+                    while self.used < width {
+                        let Some((&b, rest)) = bytes.split_first() else { return Ok(()); };
+                        if b & 0xc0 != 0x80 { break; }
+                        self.tail[self.used] = b;
+                        self.used += 1;
+                        bytes = rest;
+                    }
+                }
+                emit(&self.tail[..self.used])?;
+                self.used = 0;
+            }
+            for n in 1..=bytes.len().min(3) {
+                let start = bytes.len() - n;
+                let b = bytes[start];
+                if b & 0xc0 == 0x80 { continue; }
+                if Self::width(b) > n {
+                    self.tail[..n].copy_from_slice(&bytes[start..]);
+                    self.used = n;
+                    bytes = &bytes[..start];
+                }
+                break;
+            }
+            emit(bytes)
+        }
     }
 
     if !(1..=1i64 << 40).contains(&timeout_ms) || !(0..=1i64 << 40).contains(&cap) { return Err(1); }
@@ -1782,39 +1835,25 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
         .stdout(Stdio::piped()).stderr(Stdio::piped());
     let (mut child, tree) = pruv_tree::spawn(&mut cmd).map_err(|_| 2i64)?;
     let deadline = Instant::now() + Duration::from_millis(timeout_ms as u64);
-    let mut stdout = Vec::new();
-    let mut left = [cap as u64; 2];
-    // Defer reap until both EOFs. Even an exited leader reserves the Unix
-    // group number for deadline and cap cleanup while descendants write.
-    let outcome = capture(&mut child, deadline, |i, bytes| {
-        left[i] = left[i].checked_sub(bytes.len() as u64).ok_or(8i64)?;
-        if i == 0 { stdout.extend_from_slice(bytes); }
-        Ok(())
-    }).and_then(|()| {
-        remaining(deadline)?;
-        match child.try_wait().map_err(|_| 5i64)? {
-            Some(status) => Ok(status),
-            None => wait_exit(&mut child, deadline),
-        }
+    let mut stdout = String::new();
+    let mut streams = [Stream { left: cap as u64, tail: [0; 4], used: 0 }; 2];
+    let mut exited = false;
+    let outcome = capture(&mut child, deadline, &mut exited, |i, bytes| {
+        streams[i].feed(bytes, &mut stdout, i == 0)
     });
-    match outcome {
-        Ok(status) if !status.success() => Err(9),
-        Ok(_) => {
-            let s = ::std::string::String::from_utf8(stdout).unwrap_or_else(|e|
-                ::std::string::String::from_utf8_lossy(e.as_bytes()).into_owned());
-            if s.len() as u64 > 1u64 << 40 { Err(8) } else { Ok(s) }
+    if let Err(code) = outcome {
+        if tree.kill(&mut child).is_err() {
+            if child.kill().is_ok() { let _ = child.wait(); }
+            else { let _ = child.try_wait(); }
+            return Err(6);
         }
-        Err(code) => {
-            if tree.kill(&mut child).is_err() {
-                if child.kill().is_ok() { let _ = child.wait(); }
-                else { let _ = child.try_wait(); }
-                return Err(6);
-            }
-            #[cfg(unix)]
-            if child.kill().is_err() && !matches!(child.try_wait(), Ok(Some(_))) { return Err(6); }
+        #[cfg(unix)]
+        if child.kill().is_err() && !matches!(child.try_wait(), Ok(Some(_))) { return Err(6); }
+        if code != 7 || !exited {
             child.wait().map_err(|_| 5i64)?;
-            Err(code)
+            return Err(code);
         }
     }
+    if child.wait().map_err(|_| 5i64)?.success() { Ok(stdout) } else { Err(9) }
 }
 "#;
