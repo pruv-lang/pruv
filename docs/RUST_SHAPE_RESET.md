@@ -901,3 +901,4 @@ e267: IOB process tree control, owned Node handles, bounded command capture
 e268: IOD fallible scoped Rust handles, SQLite request reads
 e269: GAPFIX-44 shared buffer continuations
 e270: IOB2 late descendant output, blocking waits
+e271: GAPFIX-45 integer and collection contracts
