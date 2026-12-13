@@ -41,7 +41,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 151] = [
+pub const CATALOG_NAMES: [&str; 153] = [
     "vec_new",
     "vec_with_capacity",
     "vec_push",
@@ -83,6 +83,8 @@ pub const CATALOG_NAMES: [&str; 151] = [
     "string_push_int",
     "string_push_uint",
     "string_push_int_pad",
+    "str_char_span",
+    "str_rfind_byte",
     "str_parse_i64",
     "str_parse_f64",
     "string_push_f64",
@@ -483,6 +485,19 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
             params: vec![p("s", string_t(), true), p("x", GType::i64(), false), p("w", GType::i64(), false)],
             ret: string_t(),
             effects: alloc(),
+            tparams: vec![],
+        },
+        "str_char_span" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![p("s", GType::str(), false), p("start", GType::i64(), false), p("end", GType::i64(), false)],
+            ret: GType::new(&crate::gtype::tuple_name(&[GType::i64(), GType::i64()]), vec![]),
+            effects: vec![],
+            tparams: vec![],
+        },
+        "str_rfind_byte" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![p("s", GType::str(), false), p("byte", GType::i64(), false),
+                         p("lo", GType::i64(), false), p("hi", GType::i64(), false)],
+            ret: GType::i64(),
+            effects: vec![],
             tparams: vec![],
         },
         "str_parse_i64" => CatFn { requires: vec![], ensures: vec![],
@@ -2553,7 +2568,7 @@ fn g6_expr(e: &Expr, out: &mut Cands) {
         Expr::Call(c) => {
             if let Some(t) = &c.ty {
                 // P17: str_parse_i64 returns a scalar Option, so its name marks the G6 use (like string_eq)
-                if key_contains_collection(t) || matches!(c.name.as_str(), "string_eq" | "str_cmp" | "str_parse_i64" | "str_parse_f64" | "string_contains_text" | "string_contains_char" | "string_trim_char" | "string_trim") {
+                if key_contains_collection(t) || matches!(c.name.as_str(), "string_eq" | "str_cmp" | "str_char_span" | "str_rfind_byte" | "str_parse_i64" | "str_parse_f64" | "string_contains_text" | "string_contains_char" | "string_trim_char" | "string_trim") {
                     out.push((c.line, c.col));
                 }
             }

@@ -2326,6 +2326,8 @@ must_reject|must_reject/refine_syntax_expr_bound.pruv	2 cases: exit 2	llvm=b03ae
 must_reject|must_reject/refine_syntax_halfopen.pruv	2 cases: exit 2	llvm=bab4092f7e17	rust=bab4092f7e17
 must_reject|must_reject/refine_syntax_len_noop.pruv	2 cases: exit 2	llvm=b23e785baa3c	rust=b23e785baa3c
 must_reject|must_reject/refine_while_return.pruv	2 cases: exit 2	llvm=dae50f11590a	rust=dae50f11590a
+must_reject|must_reject/rfind_byte_range.pruv	2 cases: exit 2	llvm=d1f7bd27ff8c	rust=d1f7bd27ff8c
+must_reject|must_reject/rfind_outside.pruv	2 cases: exit 2	llvm=d1f7bd27ff8c	rust=d1f7bd27ff8c
 must_reject|must_reject/s5_before_decreases.pruv	2 cases: exit 2	llvm=ddb6f6f705eb	rust=ddb6f6f705eb
 must_reject|must_reject/s5_before_effects.pruv	2 cases: exit 2	llvm=ddb6f6f705eb	rust=ddb6f6f705eb
 must_reject|must_reject/s5_before_ensures.pruv	2 cases: exit 2	llvm=ddb6f6f705eb	rust=ddb6f6f705eb
@@ -2639,6 +2641,8 @@ must_reject|must_reject/sdlang_5_use_after_take.pruv	2 cases: exit 2	llvm=176955
 must_reject|must_reject/sdlang_6_arith.pruv	2 cases: exit 2	llvm=10a3e566ed97	rust=10a3e566ed97
 must_reject|must_reject/sdlang_6_requires.pruv	2 cases: exit 2	llvm=7ed750b831c4	rust=7ed750b831c4
 must_reject|must_reject/sdlang_6_wrong_ensures.pruv	2 cases: exit 2	llvm=bbf51202d400	rust=bbf51202d400
+must_reject|must_reject/span_negative.pruv	2 cases: exit 2	llvm=3911bb498415	rust=3911bb498415
+must_reject|must_reject/span_reversed.pruv	2 cases: exit 2	llvm=fb9b4e0fbe03	rust=fb9b4e0fbe03
 must_reject|must_reject/t01_nested_assign.pruv	2 cases: exit 2	llvm=96e4fe641389	rust=96e4fe641389
 must_reject|must_reject/t02_match_in_loop.pruv	2 cases: exit 2	llvm=ef5a430f7836	rust=ef5a430f7836
 must_reject|must_reject/t03_array_len_loop.pruv	2 cases: exit 2	llvm=72f6e0b43d3d	rust=72f6e0b43d3d
@@ -4901,3 +4905,5 @@ runtime|runtime/t0_r03_len_edge [--no-verify --trust-callers]	2 cases: exit 2	ll
 runtime|runtime/t0_r03_len_edge [--no-verify]	2 cases: exit 2	llvm=4f63d7240c93	rust=e0644c7d08fd
 runtime|runtime/t0_r03_len_edge [--trust-callers]	2 cases: exit 2	llvm=90a4d00fac95	rust=a48ff6059b41
 runtime|runtime/t0_r03_len_edge [default]	2 cases: exit 2	llvm=e3d16694e7af	rust=73d81133073d
+runtime|runtime/text_span [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=245be24ae987	rust=497556199f89
+runtime|runtime/text_span [default]	2 cases: exit 2	llvm=245be24ae987	rust=7fc81bafb522

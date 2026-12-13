@@ -233,6 +233,7 @@ g6|tests/g6/proof/p25_trusted_owned_results.pruv	1 case: obl=34 1	--infer=4f67d2
 g6|tests/g6/proof/t2_cd20_map_new.pruv	1 case: obl=2 1	--infer=d22ac5c1905d
 g6|tests/g6/proof/t2_cd21_map_get.pruv	1 case: obl=6 1	--infer=8c6a53cd85f8
 g6|tests/g6/proof/t2_cd22_string_to_str.pruv	1 case: obl=5 1	--infer=099be1f1160b
+g6|tests/g6/proof/text_offsets.pruv	1 case: obl=4 1	--infer=6d31a75a450f
 g9|tests/g9/frontend/a01_list_enum.pruv	1 case: obl=4 1	--infer=a589520e334c
 g9|tests/g9/frontend/a02_tree_contains.pruv	1 case: obl=13 1	--infer=84c34293be85
 g9|tests/g9/frontend/a03_list_builder.pruv	1 case: obl=5 1	--infer=2893b87fde58
@@ -2246,6 +2247,8 @@ must_reject|tests/must_reject/refine_syntax_expr_bound.pruv	1 case: obl=0 1	--in
 must_reject|tests/must_reject/refine_syntax_halfopen.pruv	1 case: obl=0 1	--infer=e91206051fb7
 must_reject|tests/must_reject/refine_syntax_len_noop.pruv	1 case: obl=0 1	--infer=47d2c21a93bc
 must_reject|tests/must_reject/refine_while_return.pruv	1 case: obl=9 1	--infer=04e8ef8cb21f
+must_reject|tests/must_reject/rfind_byte_range.pruv	1 case: obl=1 1	--infer=ca993d52d1e4
+must_reject|tests/must_reject/rfind_outside.pruv	1 case: obl=2 1	--infer=a21dcf0a8283
 must_reject|tests/must_reject/s5_before_decreases.pruv	1 case: obl=0 1	--infer=43d53d2bd09b
 must_reject|tests/must_reject/s5_before_effects.pruv	1 case: obl=0 1	--infer=43d53d2bd09b
 must_reject|tests/must_reject/s5_before_ensures.pruv	1 case: obl=0 1	--infer=43d53d2bd09b
@@ -2559,6 +2562,8 @@ must_reject|tests/must_reject/sdlang_5_use_after_take.pruv	1 case: obl=0 1	--inf
 must_reject|tests/must_reject/sdlang_6_arith.pruv	1 case: obl=0 1	--infer=7f9bd7df3494
 must_reject|tests/must_reject/sdlang_6_requires.pruv	1 case: obl=1 1	--infer=16e40528b156
 must_reject|tests/must_reject/sdlang_6_wrong_ensures.pruv	1 case: obl=2 1	--infer=09bed430bbdc
+must_reject|tests/must_reject/span_negative.pruv	1 case: obl=1 1	--infer=daf0d9f46a24
+must_reject|tests/must_reject/span_reversed.pruv	1 case: obl=1 1	--infer=377cbb1343e9
 must_reject|tests/must_reject/t01_nested_assign.pruv	1 case: obl=47 1	--infer=114d042aa6bd
 must_reject|tests/must_reject/t02_match_in_loop.pruv	1 case: obl=41 1	--infer=5e73305278e0
 must_reject|tests/must_reject/t03_array_len_loop.pruv	1 case: obl=21 1	--infer=a2c1f9446e70
@@ -3607,3 +3612,4 @@ runtime|tests/runtime/sort_pairs.pruv	1 case: obl=2 1	--infer=fccb81a93a2d
 runtime|tests/runtime/t0_r01_len_i64.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/t0_r02_len_str.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/t0_r03_len_edge.pruv	1 case: obl=1 1	--infer=4adf654f3fb9
+runtime|tests/runtime/text_span.pruv	1 case: obl=21 1	--infer=d17367cb7689

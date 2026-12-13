@@ -113,6 +113,10 @@ fn elem_bytes(x: &Let, storage: &StoragePlan) -> Option<usize> {
 /// (length, elem bytes) when the declaration shape qualifies, else None (the total cap is checked by the caller)
 fn eligible_decl(x: &Let, storage: &StoragePlan) -> Option<(usize, usize)> {
     let c = match &x.value {
+        // The Rust digest already owns its bytes. Apply the same escape, recursion
+        // and frame-size limits as for a fixed allocation. LLVM rejects sha256.
+        Expr::Call(c) if c.name == "sha256" && c.args.len() == 1 && x.ty == "array_u8"
+            && !x.mutable && !x.borrowed => return Some((32, 1)),
         Expr::Call(c) if c.name == "alloc" && c.args.len() == 2 => c,
         _ => return None,
     };
@@ -142,6 +146,7 @@ struct Uses<'a> {
     bad: HashSet<usize>,
     ordinal: usize,
     decls: Vec<(usize, &'a Let, usize, usize)>,
+    digests: Vec<(usize, &'a Let, usize, usize)>,
     lits: HashSet<usize>,
 }
 
@@ -232,7 +237,14 @@ impl<'a> Uses<'a> {
                 self.expr(&x.value, scope, false);
                 scope.insert(x.name.clone(), None);
                 if let Some((len, eb)) = eligible_decl(x, self.storage) {
-                    self.decls.push((number, x, len, eb));
+                    // A digest must never push an existing (possibly loop-local)
+                    // fixed array out of the frame and back onto the heap.
+                    let list = if matches!(&x.value, Expr::Call(c) if c.name == "sha256") {
+                        &mut self.digests
+                    } else {
+                        &mut self.decls
+                    };
+                    list.push((number, x, len, eb));
                     scope.insert(x.name.clone(), Some(x as *const Let as usize));
                 } else if eligible_lit(x) {
                     self.lits.insert(x as *const Let as usize);
@@ -295,7 +307,7 @@ pub fn plan_stack(prog: &Program, storage: &StoragePlan, verified: bool) -> Stac
     let rec = recursive_functions(prog);
     for f in &prog.functions {
         if f.foreign.is_some() || (!verified && f.cost.is_some()) { continue; }
-        let mut w = Uses { fmap: fmap.clone(), storage, bad: HashSet::new(), ordinal: 0, decls: Vec::new(), lits: HashSet::new() };
+        let mut w = Uses { fmap: fmap.clone(), storage, bad: HashSet::new(), ordinal: 0, decls: Vec::new(), digests: Vec::new(), lits: HashSet::new() };
         let scope: Scope = f.params.iter().map(|p| (p.name.clone(), None)).collect();
         w.block(&f.body, &scope);
         for &id in &w.lits {
@@ -303,7 +315,7 @@ pub fn plan_stack(prog: &Program, storage: &StoragePlan, verified: bool) -> Stac
         }
         if rec.contains(&f.name) { continue; } // only literals are planned in recursive functions
         let mut total = 0usize;
-        for &(number, st, length, eb) in &w.decls {
+        for &(number, st, length, eb) in w.decls.iter().chain(&w.digests) {
             if w.bad.contains(&(st as *const Let as usize)) { continue; }
             let size = length * eb;
             if total + size > MAX_TOTAL_BYTES { continue; }
@@ -318,6 +330,23 @@ pub fn plan_stack(prog: &Program, storage: &StoragePlan, verified: bool) -> Stac
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn digest_does_not_displace_fixed_buffers() {
+        let mut prog = crate::parse(
+            "fn f(s: str) -> i64 ! alloc {
+                let hash: [u8] = sha256(str_bytes(s));
+                let a: [u8] = alloc(16384, 0);
+                let b: [u8] = alloc(16384, 0);
+                let c: [u8] = alloc(16384, 0);
+                let d: [u8] = alloc(16384, 0);
+                return hash[0] + a[0] + b[0] + c[0] + d[0];
+            }",
+        ).unwrap();
+        crate::check::check(&mut prog).unwrap();
+        let plan = plan_stack(&prog, &StoragePlan::default(), true);
+        assert_eq!(plan.entries.iter().map(|e| e.2.as_str()).collect::<Vec<_>>(), ["a", "b", "c", "d"]);
+    }
 
     #[test]
     fn u16_allocations_use_two_bytes_per_element() {

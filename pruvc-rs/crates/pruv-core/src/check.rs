@@ -12614,7 +12614,7 @@ impl Checker {
                 return Err(terr(line, col, "foreign_owned_type", format!("{} cannot copy {}", n, tn(payload)), ""));
             }
         }
-        if cat.is_some() && matches!(n.as_str(), "str_parse_i64" | "str_parse_f64") && matches!(e.args.first(), Some(Expr::StrLit(l)) if !l.empty) {
+        if cat.is_some() && matches!(n.as_str(), "str_parse_i64" | "str_parse_f64" | "str_char_span" | "str_rfind_byte") && matches!(e.args.first(), Some(Expr::StrLit(l)) if !l.empty) {
             // P17 (R-6e-28): a literal is passed as a static &str, so parsing it allocates nothing
             self.static_lit = true;
         }
@@ -12800,6 +12800,18 @@ impl Checker {
             if n == "vec_insert" { self.own(&e.args[2], scope)?; }
             self.used_effects.extend(f.effects.iter().cloned());
             let mut ret = substitute(&f.ret, &m);
+            // An inferred span may be the first occurrence of (i64, i64).
+            if n == "str_char_span" && !self.decls.contains_key(&ret.name) {
+                let fields = ["0", "1"].into_iter().map(|name| FieldDecl {
+                    borrowed: false, line, col, name: name.into(), ty: "i64".into(),
+                }).collect();
+                let decl = TypeDecl::Struct(StructDecl { sealed: false, line, col,
+                    name: ret.name.clone(), fields, tparams: Vec::new(), invariants: Vec::new(),
+                    invariant_lines: Vec::new(), host: None });
+                self.arg_decls.insert(ret.name.clone(), 0);
+                self.decls.insert(ret.name.clone(), decl.clone());
+                self.tt.insert_scalar_tuple(decl);
+            }
             if deque && ret.name == "vec" {
                 ret.name = "vecdeque".into();
             }

@@ -623,6 +623,8 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
 - `sha256(b: [u8]) -> [u8] ! alloc` is a reserved code-only builtin. It borrows the input and returns a
   fresh 32-byte SHA-256 digest in standard byte order. The verifier knows its length and byte range and
   assumes no digest contents. Rust hosts including Node-API link `sha2 = "0.10"` (Rust 2021).
+  A non-escaping immutable local can keep the digest in a fixed 32-byte array under the usual
+  stack limits. An owned result remains a byte vector. The allocation effect and cost stay unchanged.
   LLVM reports `codegen/unsupported_type`. [Proof](tests/napi/entries.pruv), [vectors](tests/napi/check.cjs).
 
 **Strings `str`.** A `str` is always valid UTF-8 and its bytes never change (`let mut s: str` may only be reassigned).
@@ -3953,6 +3955,18 @@ borrowed value is live.
   grows the field's block in place. A field of a read-only value is rejected (`type/inout_argument`).
   Tests: [field growth](tests/spec/r6g5_2_field_grow.pruv), [read-only value](tests/spec/r6g5_2_field_readonly.pruv),
   [byte range](tests/spec/r6g5_2_field_byte_range.pruv).
+- **UTF-8 spans and reverse byte search** (Rust catalog, code only, no allocation).
+  `str_char_span(s: str, start: i64, end: i64) -> (i64, i64)` converts the half-open
+  scalar range to byte offsets in one traversal. Prove `0 <= start <= end`.
+  Each ordinal at or beyond the scalar count maps to `len(s)`. The verifier knows
+  the offsets are ordered UTF-8 boundaries in `0..=len(s)` and equal for equal ordinals.
+  `str_rfind_byte(s: str, byte: i64, lo: i64, hi: i64) -> i64` returns the last matching
+  absolute byte offset in `s[lo..hi]`, or `hi` on a miss. Prove `0 <= lo <= hi <= len(s)`
+  and `0 <= byte <= 255`. The endpoints need not be character boundaries.
+  The verifier knows the result lies in `lo..=hi` and a hit holds the requested byte.
+  LLVM reports `codegen/unsupported_type` for both operations.
+  [Proof](tests/runtime/text_span.pruv), [reversed range](tests/must_reject/span_reversed.pruv),
+  [past end](tests/must_reject/rfind_outside.pruv).
 - R-6g5-3 **Find a byte.** `find_byte(a, b, lo, hi) -> i64` searches `a[lo..hi]` for the byte `b`. `a` is
   `[u8]` or `str` (a string literal is a static byte view); `b`, `lo` and `hi` are `i64`. It is code only
   (`type/effect_in_contract` in a contract) and has no effects. The verifier proves, in order,

@@ -6031,6 +6031,10 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         let n = self.stack.length(x);
         let elem = self.stack_elem(x);
         let v = match &x.value {
+            Expr::Call(c) if c.name == "sha256" => {
+                let bytes = self.arr_ref(&c.args[0])?;
+                return Ok(format!("<::sha2::Sha256 as ::sha2::Digest>::digest({bytes}).into()"));
+            }
             Expr::Call(c) => self.e(&c.args[1])?,
             _ => return Err("stack array without alloc".to_string()),
         };
@@ -10617,6 +10621,24 @@ pub(crate) fn rust_char_lit(value: &str, byte: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_digest_storage_respects_ownership() {
+        let mut p = crate::parse("fn first(b: [u8]) -> i64 ! alloc {
+            let d: [u8] = sha256(b);
+            return d[0];
+        }
+        fn owned(b: [u8]) -> [u8] ! alloc {
+            let d: [u8] = sha256(b);
+            return d;
+        }").unwrap();
+        crate::check::check(&mut p).unwrap();
+        for verified in [true, false] {
+            let rust = gen_rust(&p, verified, false, 1 << 30).unwrap();
+            assert!(rust.contains("let d: [u8; 32] = <::sha2::Sha256 as ::sha2::Digest>::digest(b).into()"));
+            assert_eq!(rust.matches("digest(b).to_vec()").count(), 1);
+        }
+    }
 
     #[test]
     fn raw_module_crate_text() {

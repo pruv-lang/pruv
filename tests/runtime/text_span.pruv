@@ -1,0 +1,22 @@
+// Scalar ordinals yield ordered byte offsets, including the end sentinel.
+pub fn window(s: str, a: i64, b: i64) -> i64
+  requires 0 <= a && a <= b
+  ensures 0 <= result && result <= len(s)
+  ensures is_char_boundary(s, result)
+{
+  let (lo, hi): (i64, i64) = str_char_span(s, a, b);
+  assert is_char_boundary(s, lo) && is_char_boundary(s, hi);
+  if a == b { assert lo == hi; }
+  let pos: i64 = str_rfind_byte(s, 10, lo, hi);
+  assert lo <= pos && pos <= hi;
+  if pos < hi { assert s[pos] == 10; }
+  return pos;
+}
+
+pub fn span(s: str, a: i64, b: i64) -> (i64, i64)
+  requires 0 <= a && a <= b
+{ return str_char_span(s, a, b); }
+
+pub fn last(s: str, byte: i64, lo: i64, hi: i64) -> i64
+  requires 0 <= byte && byte <= 255 && 0 <= lo && lo <= hi && hi <= len(s)
+{ return str_rfind_byte(s, byte, lo, hi); }
