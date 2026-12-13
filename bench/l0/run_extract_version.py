@@ -3,7 +3,7 @@
 
 Each case is either a string to hash (sha256 of its UTF-8 bytes) or a (sourceVersion, kind, variant) triple
 for extractVersionOf, some with variant left out so the TS default '' is used. Every case goes to Pruv
-(extract_version.pruv: SHA-256 written out with integer arithmetic, no bit operators), to the TypeScript copy
+(extract_version.pruv: the Rust backend links sha2 for the byte digest), to the TypeScript copy
 (extract_version.mjs, node:crypto, run in Lair's Electron when available) and to an independent oracle:
 Python hashlib over the UTF-8 bytes, with the extractor version text rebuilt here from the part list.
 Domain: well-formed strings (no lone surrogates).
@@ -16,6 +16,8 @@ import hashlib
 import json
 import random
 import sys
+import shutil
+from pathlib import Path
 
 sys.dont_write_bytecode = True
 
@@ -184,41 +186,49 @@ def main():
         assert len(ts) == len(inputs)
         summary['ts_oracle_pass'] = sum(t == w for t, w in zip(ts, want))
         payload = ''.join(harness_line(c) + '\n' for c in inputs)
-        for compiler in ('py', 'rs'):
-            for backend in ('rust', 'llvm'):
-                key = compiler+'/'+backend
-                row_ = summary['runs'][key] = dict(status='error')
-                try:
-                    work = WORK / (NAME+'_'+compiler+'_'+backend)
-                    work.mkdir(exist_ok=True)
-                    compiled = g2.compile_pruv(compiler, str(HERE / (NAME+'.pruv')), str(work), backend)
-                    row_['verification'] = portable(compiled)
-                    if compiled['rc'] != 0:
-                        raise RuntimeError(json.dumps(portable(compiled)))
-                    harness = work / 'main.rs'
-                    harness.write_text(HARNESS.replace('@SOL@', compiled['rs']))
-                    extra = []
-                    if compiled['ll']:
-                        extra, error = g2.build_llvm_objects(compiled['ll'], NAME, str(work))
-                        if error:
-                            raise RuntimeError(error)
-                    exe = work / 'runner'
-                    run([g2.RUSTC, '-O', '--edition', '2021', '-C', 'target-cpu=native', harness, '-o', exe]+extra)
-                    pruv = run([exe], payload).splitlines()
-                    assert len(pruv) == len(inputs)
-                    for i, (c, p, t, w) in enumerate(zip(inputs, pruv, ts, want)):
-                        if p != t or p != w:
-                            differences.append(dict(compiler_backend=key, case_index=i, input=brief(c), pruv=p, ts=t, expected=w))
-                    row_.update(cases=len(inputs), pruv_oracle_pass=sum(p == w for p, w in zip(pruv, want)),
-                                ts_oracle_pass=summary['ts_oracle_pass'],
-                                pruv_ts_pass=sum(p == t for p, t in zip(pruv, ts)))
-                    row_['status'] = 'ok' if row_['pruv_oracle_pass'] == len(inputs) else 'wrong'
-                    failed |= row_['status'] != 'ok'
-                    print(key+': '+json.dumps(row_), flush=True)
-                except Exception as exc:
-                    row_['error'] = portable(str(exc))
-                    failed = True
-                    print(key+': '+row_['error'], flush=True)
+        # The digest builtin currently targets Rust hosts with sha2.
+        compiler, backend = 'rs', 'rust'
+        key = compiler+'/'+backend
+        row_ = summary['runs'][key] = dict(status='error')
+        try:
+            work = WORK / (NAME+'_'+compiler+'_'+backend)
+            work.mkdir(exist_ok=True)
+            compiled = g2.compile_pruv(compiler, str(HERE / (NAME+'.pruv')), str(work), backend)
+            row_['verification'] = portable(compiled)
+            if compiled['rc'] != 0:
+                raise RuntimeError(json.dumps(portable(compiled)))
+            harness = work / 'main.rs'
+            harness.write_text(HARNESS.replace('@SOL@', compiled['rs']))
+            manifest = work / 'Cargo.toml'
+            manifest.write_text('''[package]
+name = "runner"
+version = "0.1.0"
+edition = "2021"
+[[bin]]
+name = "runner"
+path = "main.rs"
+[dependencies]
+sha2 = "=0.10.9"
+[workspace]
+''')
+            cargo = shutil.which('cargo') or str(Path.home() / '.cargo/bin/cargo')
+            run([cargo, 'build', '--release', '--manifest-path', manifest, '--target-dir', work / 'target'])
+            exe = work / 'target/release' / ('runner.exe' if sys.platform == 'win32' else 'runner')
+            pruv = run([exe], payload).splitlines()
+            assert len(pruv) == len(inputs)
+            for i, (c, p, t, w) in enumerate(zip(inputs, pruv, ts, want)):
+                if p != t or p != w:
+                    differences.append(dict(compiler_backend=key, case_index=i, input=brief(c), pruv=p, ts=t, expected=w))
+            row_.update(cases=len(inputs), pruv_oracle_pass=sum(p == w for p, w in zip(pruv, want)),
+                        ts_oracle_pass=summary['ts_oracle_pass'],
+                        pruv_ts_pass=sum(p == t for p, t in zip(pruv, ts)))
+            row_['status'] = 'ok' if row_['pruv_oracle_pass'] == len(inputs) else 'wrong'
+            failed |= row_['status'] != 'ok'
+            print(key+': '+json.dumps(row_), flush=True)
+        except Exception as exc:
+            row_['error'] = portable(str(exc))
+            failed = True
+            print(key+': '+row_['error'], flush=True)
     except Exception as exc:
         summary['error'] = portable(str(exc))
         failed = True

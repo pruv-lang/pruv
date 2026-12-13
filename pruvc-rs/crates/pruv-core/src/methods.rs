@@ -305,9 +305,13 @@ impl Resolver<'_> {
         match e {
             Expr::Var(v) => Self::lookup(scopes, &v.name).flatten(),
             Expr::IntLit(l) if l.ty.as_deref() == Some("char") => Some("char".into()),
+            Expr::Call(c) if c.name == "subview" => {
+                let base = GType::from_key(&self.value_type(c.args.first()?, scopes)?);
+                matches!(base.view_base().unwrap_or(&base).name.as_str(), "str" | "string" | "String").then(|| "str".into())
+            }
             Expr::Call(c) if c.name == "char" => Some("char".into()),
             Expr::StrLit(l) if !l.empty => Some("str".into()),
-            Expr::Call(c) if c.name == "string_trim_char" => Some("str".into()),
+            Expr::Call(c) if matches!(c.name.as_str(), "string_trim_char" | "string_trim") => Some("str".into()),
             Expr::Call(c) if matches!(c.name.as_str(), "string_replace" | "string_lowercase") => Some("string".into()),
             Expr::FieldAccess(fa) => {
                 let base = GType::from_key(&self.value_type(&fa.base, scopes)?);
@@ -410,6 +414,7 @@ impl Resolver<'_> {
                         let op = iter.name.strip_prefix(METHOD_CALL);
                         let consumer = match (op, iter.args.len()) {
                             (Some("matches"), 2) => Some("pruv_matches_count"),
+                            (Some("chars"), 1) => Some("pruv_chars_count"),
                             (Some("lines"), 1) => Some("pruv_lines_count"),
                             (Some("encode_utf16"), 1) => Some("pruv_utf16_count"),
                             _ => None,
@@ -481,6 +486,7 @@ impl Resolver<'_> {
                             "contains" => Some("string_contains_text"),
                             "starts_with" => Some("pruv_starts_with"),
                             "ends_with" => Some("pruv_ends_with"),
+                            "trim" => Some("string_trim"),
                             "trim_matches" => Some("string_trim_char"),
                             _ => None,
                         };

@@ -52,7 +52,7 @@ Exports (`index.mjs`):
 - `cellDate(ms)` — the Date branch of Lair's cellText in sheets.ts: a spreadsheet date cell as `"YYYY-MM-DD"` from the UTC calendar fields (the year unpadded, so `"-5"` or `"275760"`), plus `" HH:MM"` when the UTC hour, minute or second is nonzero. `ms` is the Date's time value (`date.getTime()`), any valid Date. The result is proved at most 35 bytes (the longest is 19).
 - `cellStr(text)` — the string branch of Lair's cellText in sheets.ts: `text.replace(/\r?\n/g, ' ').trim()`. Every `"\r\n"` and `"\n"` becomes one space (a lone `"\r"` stays), then the ECMAScript trim white space (U+0009..U+000D, U+0020, U+00A0, U+1680, U+2000..U+200A, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF) is cut from both ends. The result is proved no longer than the input in UTF-8 bytes.
 - `cellInt(n)` — the number branch of Lair's cellText in sheets.ts on safe integers: `String(Number(n.toPrecision(15)))`. An integer of at most 15 digits prints unchanged; a 16-digit one is rounded to 15 significant digits, ties away from zero (`9007199254740991` gives `"9007199254740990"`). The result is proved at most 17 bytes.
-- `sha256Hex(text)` — Lair's `sha256` in versions.ts on a string: SHA-256 of the UTF-8 bytes as 64 lowercase hex digits, written out in Pruv with integer arithmetic (Pruv has no bit operators). The result is proved to be 64 bytes.
+- `sha256Hex(text)` — Lair's `sha256` in versions.ts on a string: SHA-256 of the UTF-8 bytes as 64 lowercase hex digits, using the byte digest builtin backed by Rust sha2. The result is proved to be 64 bytes.
 - `extractVersionOf(sourceVersion, kind, variant = '')` — Lair's extraction version key in versions.ts: `sha256Hex` of the three parts and the fixed `EXTRACTOR_VERSION` text joined by newlines.
 - `chunkPage(page, text, max, ocr)` / `chunkImage(text, max, ocr)` — Lair's PDF page and OCR image chunkers in chunker.ts: the `splitText` pieces as `{ loc: { kind: 'page', page }, text, ocr? }` or `{ loc: { kind: 'image' }, text, ocr? }` drafts, `ocr` attached when truthy. Pruv's chunk_page works on the UTF-16 units (as splitText) and returns `[page, start, end]` unit records, proving every record carries the page.
 - `clipSheetBackground()` / `clipSheetCell(sheet, index, data, width, height, outW, outH, label, number)` — the pixels of Lair's renderClipSheet: the blank 1560 × 920 RGBA board, and one cell (picture box-fitted and centred, label strip, number box) drawn onto a copy.
@@ -91,6 +91,8 @@ and verification rules still apply. Use the Rust backend without `--trust-caller
 | Rust entry | JS representation |
 | --- | --- |
 | `&str`, `String` | String via Node-API UTF-8 conversion |
+| `&HashMap<String, String>` input | JS object with string values, converted by napi-rs |
+| `&mut [u8]` input | Non-overlapping Uint8Array or Buffer over an ordinary ArrayBuffer, mutated in place |
 | `&[u8]`, `Vec<u8>` | Uint8Array or Buffer input, Buffer output. Owned inputs copy. |
 | `i32`, `u32`, other integer widths including `i64`, `u64`, `usize` | Number. Must be an integer in both the Rust range and ±(2^53 − 1) on input and output, else `InvalidArg`. |
 | `f64`, `bool` | Number, boolean |
@@ -100,7 +102,7 @@ and verification rules still apply. Use the Rust backend without `--trust-caller
 | Other supported slices (input) and vectors | JS arrays of mapped elements |
 | Unit return | undefined |
 
-Unsupported examples include inout parameters, Result inputs, user enums as
+Unsupported examples include other inout parameters, Result inputs, user enums as
 values, tuples, nested options and sealed records. A checked Rust entry evaluates
 its own executable `requires` before the body. The wrapper catches failures and
 throws an Error (`InvalidArg` for a violated precondition). The Rust panic hook

@@ -415,9 +415,8 @@ pub fn clip_sheet_background() -> ::std::vec::Vec<u8> {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
-fn clip_sheet_cell__pruv_body(sheet: &[u8], index: i64, data: &[u8], width: i64, height: i64, out_w: i64, out_h: i64, label: &str, number: &str) -> ::std::vec::Vec<u8> {
-    let mut s: ::std::vec::Vec<u8> = sheet.to_vec();
+#[inline]
+fn clip_sheet_cell_into__pruv_body(s: &mut [u8], index: i64, data: &[u8], width: i64, height: i64, out_w: i64, out_h: i64, label: &str, number: &str) {
     let mut left: i64 = 8i64;
     if ((index % 2i64) == 1i64) {
         left = 784i64;
@@ -426,18 +425,42 @@ fn clip_sheet_cell__pruv_body(sheet: &[u8], index: i64, data: &[u8], width: i64,
     if (index >= 2i64) {
         top = 468i64;
     }
-    pruv_m_f_1_11_draw_fitted__pruv_body(&mut s, data, width, height, out_w, out_h, left, top);
+    pruv_m_f_1_11_draw_fitted__pruv_body(&mut *s, data, width, height, out_w, out_h, left, top);
     let strip_top: i64 = (top + 432i64);
-    pruv_m_f_1_9_fill_rect__pruv_body(&mut s, left, strip_top, 768i64, 20i64, 0i64, 0i64, 0i64);
-    pruv_m_f_1_9_draw_text__pruv_body(&mut s, ((left + 385i64) - (6i64 * pruv_m_f_1_5_units(label))), (strip_top + 3i64), label);
-    pruv_m_f_1_9_fill_rect__pruv_body(&mut s, left, top, (((12i64 * pruv_m_f_1_5_units(number)) - 2i64) + 8i64), 22i64, 0i64, 0i64, 0i64);
-    pruv_m_f_1_9_draw_text__pruv_body(&mut s, (left + 4i64), (top + 4i64), number);
+    pruv_m_f_1_9_fill_rect__pruv_body(&mut *s, left, strip_top, 768i64, 20i64, 0i64, 0i64, 0i64);
+    pruv_m_f_1_9_draw_text__pruv_body(&mut *s, ((left + 385i64) - (6i64 * pruv_m_f_1_5_units(label))), (strip_top + 3i64), label);
+    pruv_m_f_1_9_fill_rect__pruv_body(&mut *s, left, top, (((12i64 * pruv_m_f_1_5_units(number)) - 2i64) + 8i64), 22i64, 0i64, 0i64, 0i64);
+    pruv_m_f_1_9_draw_text__pruv_body(&mut *s, (left + 4i64), (top + 4i64), number);
+    return;
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
+#[inline]
+pub fn clip_sheet_cell_into(s: &mut [u8], index: i64, data: &[u8], width: i64, height: i64, out_w: i64, out_h: i64, label: &str, number: &str) {
+    let pruv_big_0 = (s.len() as u64) > (1u64 << 40);
+    let pruv_big_1 = (data.len() as u64) > (1u64 << 40);
+    let pruv_big_2 = (label.len() as u64) > (1u64 << 40);
+    let pruv_big_3 = (number.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(s: usize, pruv_big_0: bool, data: usize, pruv_big_1: bool, label: usize, pruv_big_2: bool, number: usize) -> ! { if pruv_big_0 { panic!("pruv: invalid representation: {} (array length)", s) } if pruv_big_1 { panic!("pruv: invalid representation: {} (array length)", data) } if pruv_big_2 { panic!("pruv: invalid representation: {} (str length)", label) } panic!("pruv: invalid representation: {} (str length)", number) }
+    if pruv_big_0 | pruv_big_1 | pruv_big_2 | pruv_big_3 { pruv_len_slow(s.len(), pruv_big_0, data.len(), pruv_big_1, label.len(), pruv_big_2, number.len()) }
+    if !(((((s.len() as i64) == 5740800i64) && (0i64 <= index)) && (index <= 3i64))) { panic!("{}", "pruv: requires violated: crate::clip_sheet_cell_into: (((len(s) == 5740800) && (0 <= index)) && (index <= 3))"); }
+    if !(((((1i64 <= width) && (width <= 65535i64)) && (1i64 <= height)) && (height <= 65535i64))) { panic!("{}", "pruv: requires violated: crate::clip_sheet_cell_into: ((((1 <= width) && (width <= 65535)) && (1 <= height)) && (height <= 65535))"); }
+    if !(((((1i64 <= out_w) && (out_w <= 768i64)) && (1i64 <= out_h)) && (out_h <= 432i64))) { panic!("{}", "pruv: requires violated: crate::clip_sheet_cell_into: ((((1 <= out_w) && (out_w <= 768)) && (1 <= out_h)) && (out_h <= 432))"); }
+    if !((((label.len() as i64) <= 1000000i64) && ((number.len() as i64) <= 4096i64))) { panic!("{}", "pruv: requires violated: crate::clip_sheet_cell_into: ((len(label) <= 1000000) && (len(number) <= 4096))"); }
+    clip_sheet_cell_into__pruv_body(&mut *s, index, data, width, height, out_w, out_h, label, number)
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
+#[inline(always)]
+fn clip_sheet_cell__pruv_body(sheet: ::std::vec::Vec<u8>, index: i64, data: &[u8], width: i64, height: i64, out_w: i64, out_h: i64, label: &str, number: &str) -> ::std::vec::Vec<u8> {
+    let mut s: ::std::vec::Vec<u8> = sheet;
+    clip_sheet_cell_into__pruv_body(&mut s, index, data, width, height, out_w, out_h, label, number);
     return s;
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline]
-pub fn clip_sheet_cell(sheet: &[u8], index: i64, data: &[u8], width: i64, height: i64, out_w: i64, out_h: i64, label: &str, number: &str) -> ::std::vec::Vec<u8> {
+pub fn clip_sheet_cell(sheet: ::std::vec::Vec<u8>, index: i64, data: &[u8], width: i64, height: i64, out_w: i64, out_h: i64, label: &str, number: &str) -> ::std::vec::Vec<u8> {
     let pruv_big_0 = (sheet.len() as u64) > (1u64 << 40);
     let pruv_big_1 = (data.len() as u64) > (1u64 << 40);
     let pruv_big_2 = (label.len() as u64) > (1u64 << 40);

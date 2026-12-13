@@ -52,3 +52,32 @@ pub fn bounded(x: f64) -> f64
 pub fn lower(x: f64) -> f64
   requires f64_is_finite(x) && 0.0 <= x
 { return x; }
+
+pub fn greater(a: i64, b: i64) -> i64
+  ensures result >= a && result >= b && (result == a || result == b)
+{ return max(a, b); }
+
+pub fn larger(a: u64, b: u64) -> u64 { return max(a, b); }
+
+pub fn scalars(s: str) -> i64
+  ensures 0 <= result && result <= len(s)
+  ensures (result == 0) == (len(s) == 0)
+{ return s.chars().count(); }
+
+pub fn trimmed_bytes(s: str) -> i64
+  ensures 0 <= result && result <= len(s)
+{ return len(s.trim_matches(' ')); }
+
+pub fn whitespace_bytes(s: str) -> i64
+  ensures 0 <= result && result <= len(s)
+{ return len(s.trim()); }
+
+pub fn slice_bytes(s: str, i: i64) -> i64
+  requires 0 <= i && i <= len(s) && is_char_boundary(s, i)
+  ensures result == len(s) - i
+{ return len(subview(s, i, len(s))); }
+
+pub fn trim_reads(s: str) -> bool {
+  return is_char_boundary(s.trim(), 0) && s.trim_matches(' ').starts_with("é")
+      && subview(s, 0, len(s)).ends_with(" ") && string_eq(s.trim(), "é");
+}

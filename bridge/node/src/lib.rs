@@ -232,7 +232,7 @@ pub fn clip_bytes(text: String, max: i64) -> napi::Result<String> {
 }
 
 const DECODE_MAX: usize = 1_000_000_000_000;
-// Index = decode_kind result: 0 UTF-8 BOM, 1 UTF-16LE BOM, 2 UTF-16BE BOM, 3 valid UTF-8, 4 EUC-KR.
+// Index = decode_tagged encoding tag: 0 UTF-8 BOM, 1 UTF-16LE BOM, 2 UTF-16BE BOM, 3 valid UTF-8, 4 EUC-KR.
 const ENCODINGS: [&str; 5] = ["utf-8", "utf-16le", "utf-16be", "utf-8", "cp949"];
 
 fn decode_input(name: &str, data: &[u8]) -> napi::Result<()> {
@@ -255,9 +255,9 @@ pub struct Decoded {
 #[napi(js_name = "decodeBytes")]
 pub fn decode_bytes(data: napi::bindgen_prelude::Uint8Array) -> napi::Result<Decoded> {
     decode_input("decodeBytes", &data)?;
-    let kind = decode_bytes_gen::decode_kind(&data);
+    let (kind, text) = decode_bytes_gen::decode_tagged(&data);
     Ok(Decoded {
-        text: decode_bytes_gen::decode_text(&data),
+        text,
         encoding: ENCODINGS[kind as usize].to_string(),
     })
 }
@@ -932,7 +932,10 @@ pub fn clip_sheet_cell(
         return Err(napi::Error::new(napi::Status::InvalidArg,
             "clipSheetCell: number must be at most 4096 UTF-8 bytes"));
     }
-    Ok(clip_sheet_gen::clip_sheet_cell(&sheet, i, &data, w, h, ow, oh, &label, &number).into())
+    // The public JS API promises a fresh board. Native callers can reuse theirs.
+    let mut board = sheet.to_vec();
+    clip_sheet_gen::clip_sheet_cell_into(&mut board, i, &data, w, h, ow, oh, &label, &number);
+    Ok(board.into())
 }
 
 const NAME_MAX: usize = 1_000_000_000_000;

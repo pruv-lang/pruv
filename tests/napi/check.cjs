@@ -43,3 +43,25 @@ const badGetter = Error('bad getter');
 const throwing = ['ok', ''];
 Object.defineProperty(throwing, 1, { get() { throw badGetter; } });
 assert.throws(() => m.totalBytes(throwing), e => e === badGetter);
+
+for (const s of ['', 'a\0한👋e\u0301', '👨‍👩‍👦']) assert.equal(m.tally(s), [...s].length);
+assert.equal(m.larger(-3, -8), -3);
+assert.equal(m.unsignedMax(4294967295, 2), 4294967295);
+for (const v of [Buffer.alloc(0), Buffer.from('abc'), new Uint8Array([255, 0, 42])]) {
+  assert.deepEqual(m.digest(v), require('node:crypto').createHash('sha256').update(v).digest());
+  m.borrow(v);
+  if (v.length) assert.equal(v[0], 0);
+}
+const bytes = Buffer.from([2, 3, 4, 5]);
+const dst = bytes.subarray(1, 2);
+m.transfer(dst, bytes.subarray(2, 3), bytes.subarray(3));
+assert.deepEqual([...bytes], [2, 4, 4, 1]);
+assert.throws(() => m.transfer(dst, bytes, bytes.subarray(3)), invalid);
+assert.throws(() => m.transfer(dst, bytes.subarray(3), dst), invalid);
+assert.throws(() => m.transfer(dst, bytes.subarray(3), Buffer.alloc(0)), invalid);
+assert.throws(() => m.borrow(new Uint16Array(1)), invalid);
+assert.throws(() => m.borrow(new Uint8Array(new SharedArrayBuffer(4))), invalid);
+
+assert.equal(m.lookup({}), 0);
+assert.equal(m.lookup({ 한글: '🌳', '': '', 'a b': 'x' }), 3);
+assert.throws(() => m.lookup({ bad: 3 }), /String/);

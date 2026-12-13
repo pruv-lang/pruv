@@ -6,7 +6,7 @@ For each source: pruvc-rs proves it and writes the Rust source with the wasm32 w
 <out>/<name>.wasm (default out: bridge/wasm/out, not committed).
 
 decode_bytes calls the trusted pruv_decode adapter crate (bench/l0/decode_adapter, encoding_rs); it is built
-for wasm32 with cargo and passed to rustc with --extern.
+for wasm32 with cargo and passed to rustc with --extern. extract_version links sha2 through Cargo.
 
 Usage: build.py [--out DIR] [--only a,b,...] [-j N]
 Env: PRUVC_RS (default pruvc-rs/target/release/pruvc), CARGO, RUSTC.
@@ -18,6 +18,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -60,6 +61,33 @@ def one(name, out, pruvc, rustc, decode):
                        cwd=str(ROOT), capture_output=True, text=True)
     if r.returncode != 0:
         return name, f"pruvc rc {r.returncode}: {r.stdout.strip()} {r.stderr.strip()}"
+    if name == "extract_version":
+        # Compile the generated cdylib with the same pinned digest crate as the Node bridge.
+        with tempfile.TemporaryDirectory(dir=out) as tmp:
+            manifest = Path(tmp) / "Cargo.toml"
+            manifest.write_text("""[package]
+name = "extract_version"
+version = "0.1.0"
+edition = "2021"
+[lib]
+path = "../extract_version.rs"
+crate-type = ["cdylib"]
+[dependencies]
+sha2 = "=0.10.9"
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+[workspace]
+""", encoding="utf-8")
+            r = subprocess.run([tool("CARGO", "cargo"), "build", "--quiet", "--release", "--target", TARGET,
+                                "--manifest-path", str(manifest), "--target-dir", tmp],
+                               env={**os.environ, "RUSTC": rustc}, capture_output=True, text=True)
+            if r.returncode:
+                return name, f"cargo rc {r.returncode}: {r.stderr.strip()[:2000]}"
+            shutil.copyfile(Path(tmp) / TARGET / "release" / wasm.name, wasm)
+            return name, None
     r = subprocess.run([rustc] + RUSTC_FLAGS + rflags + [str(rs), "-o", str(wasm)], capture_output=True, text=True)
     if r.returncode != 0:
         return name, f"rustc rc {r.returncode}: {r.stderr.strip()[:2000]}"

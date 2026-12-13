@@ -1,6 +1,6 @@
 // Lair renderClipSheet (src/documents/clip-sheet.ts): the pixels of the 1560 x 920 RGBA scene sheet
-// before the JPEG encode. clip_sheet_background fills the sheet; clip_sheet_cell draws one cell on a
-// copy of it: the decoded picture fitted into its 768 x 432 box by area average, the black time strip
+// before the JPEG encode. clip_sheet_background fills the sheet; clip_sheet_cell draws one cell
+// in place: the decoded picture fitted into its 768 x 432 box by area average, the black time strip
 // with the centered label, and the black number box with the number text, in the 5 x 7 font at 2x.
 // JPEG decoding and encoding stay in the host (jpeg-js). The fitted size out_w x out_h comes from the
 // host too: TS computes it with doubles (Math.round(side * Math.min(768 / w, 432 / h))), which differs
@@ -284,15 +284,14 @@ pub fn clip_sheet_background() -> [u8] ! alloc
 
 // The sheet with cell index (0..3, left to right then top to bottom) drawn on it. number is the
 // host's String(cell.number).
-pub fn clip_sheet_cell(sheet: [u8], index: i64, data: [u8], width: i64, height: i64, out_w: i64, out_h: i64,
-                       label: str, number: str) -> [u8] ! alloc
-  requires len(sheet) == 5740800 && 0 <= index && index <= 3
+pub fn clip_sheet_cell_into(inout s: [u8], index: i64, data: [u8], width: i64, height: i64, out_w: i64, out_h: i64,
+                       label: str, number: str) -> ()
+  requires len(s) == 5740800 && 0 <= index && index <= 3
   requires 1 <= width && width <= 65535 && 1 <= height && height <= 65535
   requires 1 <= out_w && out_w <= 768 && 1 <= out_h && out_h <= 432
   requires len(label) <= 1000000 && len(number) <= 4096
-  ensures len(result) == 5740800
+  ensures len(s) == 5740800
 {
-  let mut s: [u8] = copy(sheet);
   let mut left: i64 = 8;
   if index % 2 == 1 { left = 784; }
   let mut top: i64 = 8;
@@ -305,5 +304,19 @@ pub fn clip_sheet_cell(sheet: [u8], index: i64, data: [u8], width: i64, height: 
   draw_text(inout s, left + 385 - 6 * units(label), strip_top + 3, label);
   fill_rect(inout s, left, top, 12 * units(number) - 2 + 8, 22, 0, 0, 0);
   draw_text(inout s, left + 4, top + 4, number);
-  return s;
+  return;
+}
+
+// The WebAssembly entry receives an owned buffer and returns it without copying.
+pub fn clip_sheet_cell(take sheet: [u8], index: i64, data: [u8], width: i64, height: i64, out_w: i64, out_h: i64,
+                       label: str, number: str) -> [u8] ! alloc
+  requires len(sheet) == 5740800 && 0 <= index && index <= 3
+  requires 1 <= width && width <= 65535 && 1 <= height && height <= 65535
+  requires 1 <= out_w && out_w <= 768 && 1 <= out_h && out_h <= 432
+  requires len(label) <= 1000000 && len(number) <= 4096
+  ensures len(result) == 5740800
+{
+  let mut s: [u8] = move sheet;
+  clip_sheet_cell_into(inout s, index, data, width, height, out_w, out_h, label, number);
+  return move s;
 }

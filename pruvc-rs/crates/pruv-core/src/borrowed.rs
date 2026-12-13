@@ -1230,7 +1230,7 @@ impl Analysis<'_> {
                         return self.provenance(c.arg.as_deref().unwrap(), locals);
                     }
                 }
-                Expr::Call(c) if matches!(c.name.as_str(), "subview" | "str_bytes" | "string_trim_char") => return self.provenance(&c.args[0], locals),
+                Expr::Call(c) if matches!(c.name.as_str(), "subview" | "str_bytes" | "string_trim_char" | "string_trim") => return self.provenance(&c.args[0], locals),
                 // GAPFIX-14a S3 (R-6w-9): a value `if` of views borrows what either arm borrows
                 Expr::Call(c) if crate::ast::ValueIf::matches(c) => {
                     for arm in &c.args[1..] {

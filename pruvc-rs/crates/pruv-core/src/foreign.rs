@@ -41,7 +41,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 150] = [
+pub const CATALOG_NAMES: [&str; 151] = [
     "vec_new",
     "vec_with_capacity",
     "vec_push",
@@ -77,6 +77,7 @@ pub const CATALOG_NAMES: [&str; 150] = [
     "string_contains_char",
     "string_contains_text",
     "string_trim_char",
+    "string_trim",
     "string_push_str",
     "string_push_char",
     "string_push_int",
@@ -436,6 +437,9 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
         "string_replace" => CatFn { requires: vec![], ensures: vec![],
             params: vec![p("text", GType::str(), false), p("pat", GType::str(), false), p("to", GType::str(), false)],
             ret: string_t(), effects: alloc(), tparams: vec![],
+        },
+        "string_trim" => CatFn { requires: vec![], ensures: vec![], params: vec![p("text", GType::str(), false)],
+            ret: GType::str(), effects: vec![], tparams: vec![],
         },
         "string_contains_char" | "string_contains_text" | "string_trim_char" => CatFn { requires: vec![], ensures: vec![],
             params: vec![p("text", GType::str(), false), p("pat",
@@ -2549,7 +2553,7 @@ fn g6_expr(e: &Expr, out: &mut Cands) {
         Expr::Call(c) => {
             if let Some(t) = &c.ty {
                 // P17: str_parse_i64 returns a scalar Option, so its name marks the G6 use (like string_eq)
-                if key_contains_collection(t) || matches!(c.name.as_str(), "string_eq" | "str_cmp" | "str_parse_i64" | "str_parse_f64" | "string_contains_text" | "string_contains_char" | "string_trim_char") {
+                if key_contains_collection(t) || matches!(c.name.as_str(), "string_eq" | "str_cmp" | "str_parse_i64" | "str_parse_f64" | "string_contains_text" | "string_contains_char" | "string_trim_char" | "string_trim") {
                     out.push((c.line, c.col));
                 }
             }
