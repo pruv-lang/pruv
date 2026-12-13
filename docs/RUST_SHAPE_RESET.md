@@ -892,3 +892,4 @@ e131 gate: GAPFIX-14b part 1
 - e254 (2026-12-13): BM25A (streaming Node-API string inputs, Script=Hangul) + BM25B (Fx maps, consuming text-key map iteration, standalone scalar map fields, Fx marker vs user type fix)
 e255: BM25C owned enum Vec elements + moved-String proof read regression fix
 e256: rcalc ASCII fast path for Unicode class helpers
+e257: BM25D optional string vectors, owned enum map iteration, boxed strings
