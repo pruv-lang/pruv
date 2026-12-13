@@ -1,0 +1,10 @@
+[package]
+name = "pruv_host"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+miniz_oxide = "=0.9.1"
+tz-rs = "=0.7.3"
+tzdb = { version = "=0.7.3", default-features = false, features = ["local"] }

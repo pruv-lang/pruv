@@ -2798,7 +2798,8 @@ impl<'a> Gen<'a> {
         }
         if !self.verified {
             self.out.push(SAFE_PRELUDE.to_string());
-            if u8_used {
+            // A match binder can be the only byte array in the program.
+            if u8_used || self.prog.functions.iter().any(|f| f.trusted() && f.ret == "option<array_u8>") {
                 self.out.push(SAFE_PRELUDE_U8.to_string());
             }
             if uses_array_type(self.prog, "array_u16") || self.field_uses("array_u16") {
@@ -8039,6 +8040,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         if f.borrowed_result && crate::borrowed::is_option_str_view(&f.ret) {
             body.push(format!(
                 "if result.is_some_and(|s| (s.len() as u128) > (1u128 << 40)) {{ pruv_g6_repr({}); }}",
+                rstr(&format!("{}: result length", disp))
+            ));
+        } else if f.ret == "option<array_u8>" {
+            body.push(format!(
+                "if result.as_ref().is_some_and(|s| (s.len() as u128) > (1u128 << 40)) {{ pruv_g6_repr({}); }}",
                 rstr(&format!("{}: result length", disp))
             ));
         } else if key_is_collection(&f.ret) || f.borrowed_result {
