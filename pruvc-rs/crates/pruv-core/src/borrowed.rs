@@ -192,6 +192,11 @@ pub(crate) fn is_option_str_view(ty: &str) -> bool {
     ty == "option<@ref<str>>"
 }
 
+/// R-6f-7: optional borrowed byte/text views use a tagged descriptor at the entry.
+pub(crate) fn option_view_result(ty: &str) -> bool {
+    is_option_str_view(ty) || ty == "option<@ref<array_u8>>"
+}
+
 /// SD-LANG-30 (R-6e-31l): a `let o: Option<ref str> = P` whose source is an `Option<String>` place
 pub(crate) fn option_str_place_view(s: &Let) -> bool {
     s.borrowed && is_option_str_view(&s.ty) && expr_ty(&s.value).as_deref() == Some("option<string>")
@@ -449,7 +454,8 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
         // `str` / `[u8]` parameters (Rust `&'a str` tied to `&'a` arguments), and (GAPFIX-14a S4d) `ref [u16]` borrowed
         // from its direct read `[u16]` parameters; every other position stays banned.
         let host_view = host && f.tparams.is_empty() && f.foreign.is_none()
-            && matches!(f.ret.as_str(), "@ref<str>" | "@ref<array_u8>" | "@ref<array_u16>");
+            && (matches!(f.ret.as_str(), "@ref<str>" | "@ref<array_u8>" | "@ref<array_u16>")
+                || option_view_result(&f.ret));
         let host_text = host && f.foreign.is_none() && f.tparams.is_empty()
             && prog.raw_entries.as_deref() != Some("c") && f.params.iter().all(|p| p.mode_pos.is_none());
         // A unit result leaves the existing from-clause free to describe one output list.
@@ -512,7 +518,9 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
                 return Err(error(f.line, f.col, "borrow_signature",
                     "a host entry view result borrows only from direct read str / [u8] parameters (a ref [u16] result: [u16] parameters): from(p1, .., pn)"));
             }
-            f.ret = f.ret["@ref<".len()..f.ret.len() - 1].to_string();
+            if !option_view_result(&f.ret) {
+                f.ret = f.ret["@ref<".len()..f.ret.len() - 1].to_string();
+            }
             f.borrowed_result = true;
             prepare_block(&mut f.body, true, &borrowing, &enums, &records, &f.params)?;
             continue;
@@ -1282,7 +1290,7 @@ impl Analysis<'_> {
                 Expr::StrLit(_) => {}
                 Expr::Ctor(c) if expr_ty(e).as_deref().is_some_and(is_view_wrapper) => {
                     if matches!(c.name.as_str(), "Some" | "Ok") {
-                        return self.provenance(c.arg.as_deref().unwrap(), locals);
+                        return self.retained_source(c.arg.as_deref().unwrap(), locals);
                     }
                 }
                 Expr::Call(c) if matches!(c.name.as_str(), "subview" | "str_bytes" | "str_from_utf8_view" | "string_trim_char" | "string_trim") => return self.retained_source(&c.args[0], locals),

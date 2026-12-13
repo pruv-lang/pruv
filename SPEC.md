@@ -729,7 +729,9 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
   from releasing or overwriting the bytes while keeping the text.
   For an owned `String` with replacement semantics, `string_from_utf8_lossy(b: [u8]) -> String ! alloc`
   uses Rust's `String::from_utf8_lossy` replacement boundaries (U+FFFD). The output is empty exactly for
-  empty input and must fit the string representation limit. On LLVM this operation requires Rust bindings.
+  empty input and must fit the string representation limit. LLVM counts output bytes before allocation, then
+  copies valid runs and writes replacement characters directly into the final runtime buffer. This works in
+  [standalone objects and executables](tests/standalone/s18_lang55_lossy.pruv) without Rust bindings.
   Tests cover [valid and invalid bytes, subviews and empty aliases](tests/spec/lang54.pruv),
   [wrong source](tests/spec/lang54_escape.pruv), [temporary](tests/spec/lang54_temp.pruv), [live option](tests/spec/lang54_live.pruv),
   [live binder](tests/spec/lang54_binder.pruv), [element type](tests/spec/lang54_wrong.pruv),
@@ -2793,7 +2795,7 @@ fn tree_count(t: Tree) -> i64
   owned collections must name the allocator in the symbol version (as `_v1` does) and give the free function with
   the value. Borrowed views lower to `{ ptr, i64 }` on LLVM (R-6g9-1) and borrowing structs (R-6g-11) to an
   aggregate whose `ref` fields are that pair (R-6g9-2); neither crosses a host entry (`type/borrow_signature`),
-  except the `ref str` / `ref [u8]` / `ref [u16]` entry result of R-6f-7 (Rust and LLVM) and the read `ref S` entry
+  except the borrowed entry results of R-6f-7 (Rust and LLVM) and the read `ref S` entry
   parameter of R-6g9-21 (Rust `&S`; LLVM bindings `&S` in the element layout; raw "c" `codegen/unsupported_type`).
   Tests: [accept LLVM tree](tests/spec/r6e_21_llvm_tree.pruv),
   [reject host entry](tests/spec/r6e_21_host_entry.pruv); measurements and the test table in
@@ -3007,7 +3009,13 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   host entry may return `ref str` or `ref [u8]` (R-6g-11) with `-> ref T from(p1, .., pn)`. The `from` list is
   non-empty, names each parameter at most once, and names only direct read `str` / `[u8]` parameters (not `take`,
   `inout`, a field path, `host`, a scalar or another type); anything else, and any other borrowed type at an entry
-  (`Option<ref str>`, a borrowing struct), stays `type/borrow_signature`. GAPFIX-14a S4d (LG-3, 2026-12-08): a
+  (such as a borrowing struct), stays `type/borrow_signature`. The same direct sources also allow
+  `Option<ref str>` and `Option<ref [u8]>` results under R-6g9-8. The Rust entry and LLVM Rust binding
+  return `Option<&'a str>` or `Option<&'a [u8]>`. The LLVM output slot is 24 bytes, aligned to 8,
+  with a 64-bit presence tag followed by the pointer and byte length. None clears both payload slots.
+  Some preserves even an empty non-null view's address. The tag alone decides presence.
+  Tests cover [both payloads and two sources](tests/spec/lang54.pruv), [missing source](tests/spec/r6f_7_option.pruv)
+  and [wrong source](tests/spec/lang54_escape.pruv). GAPFIX-14a S4d (LG-3, 2026-12-08): a
   `ref [u16]` result is allowed the same way, its `from` list naming only direct read `[u16]` parameters (Rust
   `pub fn clip16<'a>(s: &'a [u16], ..) -> &'a [u16]`; LLVM `{ ptr, len }` with `len` in u16 elements in the 16-byte out
   slot, bindings `&'a [u16]`). Tests: [accept](tests/spec/g14a_s2b_u16_entry.pruv),
@@ -3024,7 +3032,9 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   other entries; `ensures` on the result are proved, not checked at run time (no run-time promise). GAPFIX-2: the
   LLVM backend covers it. The raw `pruv_abi_<f>(args.., ptr %out)` writes `{ ptr, len }` of the result (16 bytes, the
   slot of an owned `str` / `[u8]` result) with no `pruv_shrink_v2`, no copy and no allocation, and the host never
-  frees it: the bytes belong to a `from` argument (or are static data) and are valid only while the host keeps that
+  frees it. For plain borrowed byte and text results with ordinary shared slice, text, scalar integer,
+  boolean, fieldless enum or `Option<usize>` inputs, the private typed twin returns the two-word descriptor
+  by value (hidden first return pointer on Win64). The bytes belong to a `from` argument (or are static data) and are valid only while the host keeps that
   argument alive and unmodified. `--rust-bindings` returns `&'a str` / `&'a [u8]` tied to the `from` arguments. The
   `raw_entries` "c" (Rust and LLVM) has no view ABI and rejects it (`codegen/unsupported_type`). The node bridge
   (bridge/node) compiles a fixed source list with hand-written adapters and has no view adapter: no bridge source
@@ -3855,7 +3865,7 @@ borrowed value is live.
     variant field of a borrowing enum (R-6g9-17).
     Anywhere else (`let mut` of a `ref` type, a parameter declared `ref`, `inout` of a `ref` type, `take`,
     an enum payload except under R-6g9-17, a `Vec`/`Option`/map element or generic argument except the `Vec<B>` positions of R-6g9-18, a generic function, a host entry (except the
-    `ref str` / `ref [u8]` / `ref [u16]` result of R-6f-7 and the read `ref S` parameter of R-6g9-21) or `par` argument) is `type/borrow_signature`.
+    borrowed results of R-6f-7 and the read `ref S` parameter of R-6g9-21) or `par` argument) is `type/borrow_signature`.
   - *Results.* A function whose result is `ref T` or a borrowing struct writes `-> T from(p1, .., pn)` (`from` is
     contextual), naming at least one parameter, each at most once; each `pi` is a `[u8]` / `str` parameter (read or `inout`) or a
     borrowing-struct read parameter. A missing or bad `from` list is `type/borrow_signature`, and so is an `ensures`
@@ -4485,13 +4495,15 @@ borrowed value is live.
     length, with the usual length and UTF-8 checks. None ignores the pointer and length.
     Its `Some` binder borrows the caller's text for the call. The parameter cannot be a source in a `from` list.
     A wrapper in another parameter position, or anywhere else (`let mut`, field, nested in another type, a typed error
-    `Result<V, E>`, a `Vec` or user generic argument, a host boundary outside the parameter case above, or a foreign boundary) is `type/borrow_signature`.
+    `Result<V, E>`, a `Vec` or user generic argument, a host boundary outside this input case and R-6f-7, or a foreign boundary) is `type/borrow_signature`.
   - *Provenance.* A wrapper is a borrow local like a view (R-6g9-4: its own liveness bit). `Some::<V>(e)` /
     `Ok::<V>(e)` take the provenance of the view `e`; `None` / `Err` borrow nothing; a `from` call that yields a
     wrapper borrows its arguments as a view result does (R-6g9-7). Returning a wrapper whose payload is not covered
     by the `from` list is `type/borrow_escape`. A `match` on a wrapper (and `?`, which is a `match`) does not
     consume it: the `Some` / `Ok` binder is a view with the scrutinee's provenance and its own liveness, so writing
     the source while the wrapper or the binder is live is `type/borrow_conflict`.
+    A string selection passed directly to a view constructor would own a temporary. Bind the selection
+    to a view local first ([temporary payload](tests/spec/lang55_selection.pruv)).
   - *Proof.* The payload uses the copy model of a view: `Some` / `Ok` wrap the view value, `some_val` / `ok_val`
     and the binder give it back with the view's well-formedness. The accessors stay contract-only.
   - *Code.* Rust: `Option<&'a [T]>` / `Result<&'a [T], i64>` with the result lifetime on the payload, locals
@@ -8220,7 +8232,12 @@ and R-6z1-7.
   [index](tests/spec/r6z1_arr_index.pruv), [arr_sort](tests/spec/r6z1_arr_sort.pruv),
   [sorted](tests/spec/r6z1_arr_sorted.pruv), [arr_binary_search on `[f64; N]`](tests/spec/r6z1_arr_search.pruv),
   [negative alloc, `--no-verify`](tests/spec/r6z1_arr_alloc_neg.pruv), [LLVM](tests/spec/r6z1_arr_llvm.pruv).
-- R-6z1-7 **Host, trusted and foreign signatures (P18a-2).** A host entry takes and returns `f64`, records and enums
+- R-6z1-7 **Host, trusted and foreign signatures (P18a-2).** LLVM typed entries with only read parameters
+  may combine shared `[f64]` slices with native-layout arguments such as `Option<usize>`. A read entry
+  with scalar `bool`, `i64`, `usize`, `f64` result and these scalar inputs, shared `[f64]` slices or
+  `Option<usize>` / `Option<f64>` inputs passes each such option to its private typed twin as an i64
+  presence tag and a value (zero for None). Raw callers retain descriptor checks.
+  See [mixed slices and scalar options](tests/spec/lang54.pruv). A host entry takes and returns `f64`, records and enums
   holding `f64`, `Vec<f64>` (borrowed as `&Vec<f64>`, or `take` by value) and `inout` records with `f64` fields
   (`&mut`); the host ABI is the Rust type itself. A `trusted rust fn` and a foreign function may take and return
   `f64`. The Pruv form of req `turns_of`/`open_steps` (G6) takes the external tool count as `f64` and decides

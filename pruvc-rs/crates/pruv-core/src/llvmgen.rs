@@ -276,7 +276,7 @@ pub(crate) fn typed_large_result(tt: &TypeTable, f: &Function) -> bool {
 /// Private binding ABI for copy-only returns. Raw callers keep the original out pointer.
 /// Restrict inputs to the ordinary read path without ownership, overlap or record walks.
 pub(crate) fn direct_typed_words(tt: &TypeTable, f: &Function) -> Option<usize> {
-    let n = if f.ret == "option<usize>" {
+    let n = if f.ret == "option<usize>" || f.borrowed_result && matches!(f.ret.as_str(), "str" | "array_u8") {
         2
     } else {
         let TypeDecl::Struct(s) = tt.decl(&f.ret)? else { return None };
@@ -292,6 +292,15 @@ pub(crate) fn direct_typed_words(tt: &TypeTable, f: &Function) -> Option<usize> 
             || crate::intwidth::of(&p.ty).is_some() || fieldless_enum(tt, &p.ty))).then_some(n)
 }
 
+/// Read-only scalar options cross the private twin as a tag and an initialized
+/// value. Compound entries keep the record walk and the raw descriptor ABI.
+pub(crate) fn split_option_inputs(f: &Function) -> bool {
+    matches!(f.ret.as_str(), "bool" | "f64" | "i64" | "usize")
+        && f.params.iter().any(|p| matches!(p.ty.as_str(), "option<usize>" | "option<f64>"))
+        && f.params.iter().all(|p| !p.take && p.mode_pos.is_none()
+            && matches!(p.ty.as_str(), "bool" | "i64" | "usize" | "f64" | ARRAY_F64 | "option<usize>" | "option<f64>"))
+}
+
 /// Finish the typed twin after the common checks. The C ABI returns two words
 /// in registers on SysV, and uses a hidden first result pointer for larger
 /// records and on Win64. Never expose an inactive Option payload to Rust.
@@ -300,17 +309,7 @@ pub(crate) fn direct_typed_return(
     mut ext: Vec<String>, mut body: Vec<String>,
 ) -> (&'static str, Vec<String>, Vec<String>) {
     ext.pop(); // raw output
-    let mut slots = ext.iter_mut();
-    for p in f.params.iter().filter(|p| p.ty == "option<usize>") {
-        let q = mangle(&p.name);
-        let ptr = format!("ptr %a.{q}");
-        let slot = slots.find(|arg| **arg == ptr).expect("raw option parameter");
-        *slot = format!("i64 %a.{q}.tag, i64 %a.{q}.value");
-        body.push(format!("  %direct.{q}.t = icmp ne i64 %a.{q}.tag, 0"));
-        body.push(format!("  %direct.{q}.o = insertvalue {{ i1, i64 }} poison, i1 %direct.{q}.t, 0"));
-        body.push(format!("  %record.arg.{q} = insertvalue {{ i1, i64 }} %direct.{q}.o, i64 %a.{q}.value, 1"));
-    }
-    let ty = lty(&f.ret);
+    let ty = if view_ret(f) { VIEW.to_string() } else { lty(&f.ret) };
     body.push(format!("  %direct = call {ty} {entry}({args})"));
     // Match rustc's aggregate coercion exactly so LTO can inline the typed twin.
     let pair = if target == AbiTarget::AppleArm64 { "[2 x i64]" } else { "{ i64, i64 }" };
@@ -322,6 +321,14 @@ pub(crate) fn direct_typed_return(
         body.push("  %value = select i1 %present, i64 %payload, i64 0".into());
         body.push(format!("  %first = insertvalue {pair} poison, i64 %tag, 0"));
         body.push(format!("  %pair = insertvalue {pair} %first, i64 %value, 1"));
+        (pair, "%pair")
+    } else if view_ret(f) && !indirect {
+        // rustc coerces a two-word repr(C) descriptor to integer registers.
+        body.push(format!("  %data = extractvalue {ty} %direct, 0"));
+        body.push("  %addr = ptrtoint ptr %data to i64".into());
+        body.push(format!("  %len = extractvalue {ty} %direct, 1"));
+        body.push(format!("  %first = insertvalue {pair} poison, i64 %addr, 0"));
+        body.push(format!("  %pair = insertvalue {pair} %first, i64 %len, 1"));
         (pair, "%pair")
     } else if indirect {
         (ty.as_str(), "%direct")
@@ -2789,6 +2796,7 @@ pub struct Mod {
     copysign_used: bool,
     f64_text: bool,
     pub uses_utf8_valid: bool,
+    uses_utf8_lossy: bool,
     pub uses_utf8_panic: bool,
     /// P3: some external array-return wrapper normalizes cap to len with @pruv_shrink_v2
     pub shrink: bool,
@@ -2905,6 +2913,7 @@ impl Mod {
             copysign_used: false,
             f64_text: false,
             uses_utf8_valid: false,
+            uses_utf8_lossy: false,
             uses_utf8_panic: false,
             shrink: false,
             overlap: false,
@@ -11083,17 +11092,22 @@ impl<'a> FnGen<'a> {
             let result = self.boxed_text(&data, &buf.len)?;
             return self.fresh(result, owned);
         }
-        if matches!(n, "string_lowercase" | "string_from_utf8_lossy") {
+        if n == "string_from_utf8_lossy" {
+            let bytes = self.ev(arg(&e.args, 0)?, false)?;
+            self.m.uses_utf8_lossy = true;
+            self.m.uses_repr = true;
             self.m.g6_v2 = true;
             self.m.vec_elems.insert(("u8".into(), false));
-            let (method, text) = if n == "string_from_utf8_lossy" {
-                ("lossy", self.ev(arg(&e.args, 0)?, false)?)
-            } else {
-                ("string", self.ev_text_view(arg(&e.args, 0)?)?)
-            };
-            self.m.unicode_ops.insert(method.into());
+            let header = self.op(format!("call {ARR} @pruv_utf8_lossy(ptr {}, i64 {})", bytes.a, bytes.b))?;
+            return self.fresh(V::agg(header, "string"), owned);
+        }
+        if n == "string_lowercase" {
+            self.m.g6_v2 = true;
+            self.m.vec_elems.insert(("u8".into(), false));
+            let text = self.ev_text_view(arg(&e.args, 0)?)?;
+            self.m.unicode_ops.insert("string".into());
             let slot = self.g6_out(ARR);
-            self.ins(format!("call void @{}pruv_unicode_{method}(ptr {}, i64 {}, ptr {slot})", self.m.sym_pre, text.a, text.b))?;
+            self.ins(format!("call void @{}pruv_unicode_string(ptr {}, i64 {}, ptr {slot})", self.m.sym_pre, text.a, text.b))?;
             let header = self.op(format!("load {ARR}, ptr {slot}"))?;
             return self.fresh(V::agg(header, "string"), owned);
         }
@@ -16682,7 +16696,10 @@ fn f64_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                     p.mode_pos.is_none() && scalar(&p.ty) || matches!(p.ty.as_str(), "array" | "array_u8" | "array_bool" | "str")
                 ))
             } else if host && typed && !sealed_signature(f, tt) {
-                native(None, &f.ret) && f.params.iter().all(|p| native(Some(p), &p.ty))
+                // A shared f64 slice uses the normal pointer/length path. Restrict
+                // the mixed entry to read parameters so no new overlap form arises.
+                let read = f.params.iter().all(|p| !p.take && p.mode_pos.is_none());
+                native(None, &f.ret) && f.params.iter().all(|p| native(Some(p), &p.ty) || read && p.ty == ARRAY_F64)
             } else {
                 !host || sealed_signature(f, tt) || (matches!(f.ret.as_str(), "unit" | "vec<f64>") || scalar(&f.ret) || flat(&f.ret))
                     && f.params.iter().all(|p| {
@@ -18908,6 +18925,9 @@ fn gen_llvm_body(
     if !m.vec_elems.is_empty() && (m.foreign_requires || m.vec_elems.iter().any(|(elem, _)| vec_scalar(elem))) {
         ir.push_str("declare void @pruv_panic_vec_push_v1(i64) noreturn cold nounwind\n");
     }
+    if m.uses_utf8_lossy {
+        ir.push_str(include_str!("utf8_lossy.ll"));
+    }
     if m.uses_utf8_valid {
         ir.push_str(include_str!("../../../../pruvc/utf8_valid.ll"));
     }
@@ -19084,6 +19104,7 @@ mod tests {
         let mut prog = crate::parser::parse_source("
             pub struct Pair { a: i64, b: i64 }
             pub struct Span { a: usize, b: usize, c: usize }
+            pub fn borrowed(s: str) -> ref str from(s) { return s; }
             pub fn choose(x: Option<usize>) -> Option<usize> { return x; }
             pub fn pair() -> Pair { return Pair { a: 1, b: 2 }; }
             pub fn span() -> Span { return Span { a: 1, b: 2, c: 3 }; }
@@ -19106,6 +19127,30 @@ mod tests {
                     assert!(typed.starts_with(pair) && !typed.contains("store "));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn optional_view_and_float_entries() {
+        let mut prog = crate::parser::parse_source("
+            pub fn text(b: [u8]) -> Option<ref str> from(b) { return str_from_utf8_view(b); }
+            pub fn get(b: [f64], at: Option<usize>, x: Option<f64>) -> bool { return len(b) != 0; }
+        ").unwrap();
+        crate::check::check(&mut prog).unwrap();
+        let tt = new_tt(&prog);
+        for target in [AbiTarget::SysV, AbiTarget::AppleArm64, AbiTarget::WinX64] {
+            let text = crate::abi::abi_of(&prog.functions[0], &tt, target, &mut Mod::new()).unwrap();
+            for entry in text.split("\n\ndefine ") {
+                assert!(entry.contains("store i64 %tag64, ptr %out"));
+                assert!(entry.contains("select i1 %present, { ptr, i64 } %payload, { ptr, i64 } zeroinitializer"));
+                assert!(entry.contains("getelementptr inbounds i64, ptr %out, i64 1"));
+            }
+            let get = crate::abi::abi_of(&prog.functions[1], &tt, target, &mut Mod::new()).unwrap();
+            let (raw, typed) = get.split_once("\n\ndefine ").unwrap();
+            assert!(raw.contains("load i8") && raw.contains("@pruv_panic_repr"));
+            assert!(typed.contains("i64 %a.at.tag, i64 %a.at.value"));
+            assert!(typed.contains("i64 %a.x.tag, double %a.x.value"));
+            assert!(!typed.contains("load i8"));
         }
     }
 

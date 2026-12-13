@@ -730,7 +730,9 @@ enum RecordCheck {
 /// Storage written by the raw entry, including the hidden Windows return slot.
 fn output_region(tt: &TypeTable, f: &Function, target: AbiTarget) -> R<Option<(&'static str, usize)>> {
     let rt = f.ret.as_str();
-    let bytes = if let Some(e) = crate::llvmgen::host_enum(tt, rt) {
+    let bytes = if crate::borrowed::option_view_result(rt) {
+        24
+    } else if let Some(e) = crate::llvmgen::host_enum(tt, rt) {
         enum_size(tt, e)
     } else if let Some(record) = crate::llvmgen::enum_error_record(tt, rt) {
         16 + record_layout(tt, record).0
@@ -1178,6 +1180,7 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
     let mixed = f.params.iter().any(|p| crate::llvmgen::mixed_vec_string(tt, f, p));
     let (record_descriptors, record_contents, record_overlap) = scan_entry_records(f, tt, m, mixed)?;
     let direct = crate::llvmgen::direct_typed_words(tt, f);
+    let split_options = direct.is_some() || crate::llvmgen::split_option_inputs(f);
     let large = crate::llvmgen::typed_large_result(tt, f);
     let byte_result = tt.byte_enums.contains(&f.ret);
     let mut typed_loads = Vec::new();
@@ -1192,9 +1195,9 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
             scan.aligned_pointer(&ptr, field_layout(tt, &p.ty).1);
             scan.tag(&ptr, 2, RecordCheck::Tags, true);
         }
-        if direct.is_some() { tags.push(TYPED_BEGIN.into()); }
+        if split_options { tags.push(TYPED_BEGIN.into()); }
         tags.extend(scan.lines);
-        if direct.is_some() { tags.push(TYPED_END.into()); }
+        if split_options { tags.push(TYPED_END.into()); }
     }
     let take_bytes = |p: &Param| p.take && p.ty == "array_u8";
     let multiple_takes = f.params.iter().filter(|p| p.take && (crate::llvmgen::host_descriptor(tt, &p.ty) || is_array_name(&p.ty) || p.ty == "str")).count() > 1;
@@ -1344,9 +1347,9 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
                 args.push(format!("ptr %a.{q}"));
             } else {
                 let lt = lty(&p.ty);
-                if direct.is_some() { pre.push(TYPED_BEGIN.into()); }
+                if split_options && wide_option(&p.ty) { pre.push(TYPED_BEGIN.into()); }
                 pre.push(format!("%record.arg.{q} = load {lt}, ptr %a.{q}"));
-                if direct.is_some() { pre.push(TYPED_END.into()); }
+                if split_options && wide_option(&p.ty) { pre.push(TYPED_END.into()); }
                 args.push(format!("{lt} %record.arg.{q}"));
             }
         } else if let Some(state) = crate::llvmgen::host_state(tt, p) {
@@ -2205,6 +2208,20 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
         body.push("  store { ptr, i64, i64 } %result.value, ptr %out".into());
         body.push("  ret void".into());
         ret = "void";
+    } else if crate::borrowed::option_view_result(rt) {
+        // Keep the pointer typed and the tag independent of a possibly null empty view.
+        ext.push("ptr %out".into());
+        let ty = lty(rt);
+        body.push(format!("  %r = call {ty} {entry}({argl})"));
+        body.push(format!("  %present = extractvalue {ty} %r, 0"));
+        body.push(format!("  %payload = extractvalue {ty} %r, 1"));
+        body.push("  %tag64 = zext i1 %present to i64".into());
+        body.push("  store i64 %tag64, ptr %out".into());
+        body.push("  %slot = getelementptr inbounds i64, ptr %out, i64 1".into());
+        body.push("  %view = select i1 %present, { ptr, i64 } %payload, { ptr, i64 } zeroinitializer".into());
+        body.push("  store { ptr, i64 } %view, ptr %slot".into());
+        body.push("  ret void".into());
+        ret = "void";
     } else if crate::llvmgen::view_ret(f) {
         // GAPFIX-2: a borrowed view result (R-6f-7) or a static text result (R-6g9-19) is `{ ptr, len }` into the
         // caller's `from` arguments or read-only data: nothing is shrunk, copied or freed, and the host never frees it
@@ -2500,6 +2517,20 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
             .map(|x| x.replace("  store ptr %handoff.prev, ptr @pruv_handoffs\n", "")).collect()
     } else { tb.into_iter().map(str::to_string).collect() };
     let mut tb: Vec<String> = tb;
+    if split_options {
+        let mut slots = ext.iter_mut();
+        for p in f.params.iter().filter(|p| wide_option(&p.ty)) {
+            let q = mangle(&p.name);
+            let ptr = format!("ptr %a.{q}");
+            let slot = slots.find(|arg| **arg == ptr).expect("raw option parameter");
+            let value = lty(g_arg(&p.ty));
+            let ty = lty(&p.ty);
+            *slot = format!("i64 %a.{q}.tag, {value} %a.{q}.value");
+            typed_loads.push(format!("  %direct.{q}.t = icmp ne i64 %a.{q}.tag, 0"));
+            typed_loads.push(format!("  %direct.{q}.o = insertvalue {ty} poison, i1 %direct.{q}.t, 0"));
+            typed_loads.push(format!("  %record.arg.{q} = insertvalue {ty} %direct.{q}.o, {value} %a.{q}.value, 1"));
+        }
+    }
     tb.splice(..0, typed_loads);
     let byte_ext = integer_extension(target, "u8");
     for p in f.params.iter().filter(|p| tt.byte_enums.contains(&p.ty)) {

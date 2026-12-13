@@ -647,6 +647,7 @@ fn typed_abi_name(f: &Function) -> String {
 }
 
 fn rust_ty(t: &str, param: bool) -> String {
+    if param && t == "array<f64>" { return "&[f64]".into(); }
     if is_gopt(t) {
         // G3: ::std::option::Option<R(X)> / ::std::result::Result<R(X), i64>
         return rty(t, false);
@@ -873,7 +874,7 @@ fn struct_inout_abi_error_at(
             return Some((i, crate::diagnostic::PruvError::new("codegen", f.line, f.col, "unsupported_type",
                 format!("host entry {name} takes a ref struct parameter, which has no C ABI"), "use Rust raw_entries crate or unsafe")));
         }
-        if host && prog.raw_entries.as_deref() == Some("c") && crate::llvmgen::view_ret(f) {
+        if host && prog.raw_entries.as_deref() == Some("c") && (f.borrowed_result || crate::llvmgen::view_ret(f)) {
             // R-6f-7 / GAPFIX-2: a view result (borrowed or static) is owned by no one, so the C handle has no way to say so
             let name = meta.map_or(f.name.as_str(), |m| m.disp.as_str());
             return Some((i, crate::diagnostic::PruvError::new("codegen", f.line, f.col, "unsupported_type",
@@ -1908,6 +1909,10 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
     }
     o.push(ALLOW.to_string());
     o.push("#[repr(C)]\npub struct Pruv__Tagged { pub tag: i64, pub value: i64 }".to_string());
+    if prog.functions.iter().any(|f| crate::borrowed::option_view_result(&f.ret)) {
+        o.push(ALLOW.to_string());
+        o.push("#[repr(C)]\nstruct Pruv__OptionalView { tag: i64, data: *const u8, len: i64 }".into());
+    }
     let descriptor_type = |ty: &str| {
         if ty == "string" { return "pruv_owned::PruvText".into(); }
         let elem = match crate::llvmgen::host_vec_struct(&tt, ty) {
@@ -2097,6 +2102,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
     let mut decls: Vec<String> = Vec::new();
     for f in &pubs {
         let direct = crate::llvmgen::direct_typed_words(&tt, f).is_some();
+        let split_options = direct || crate::llvmgen::split_option_inputs(f);
         let map_kind = crate::llvmgen::host_map_params(f);
         if needs_mangling(&f.name) {
             return Err(format!(
@@ -2122,8 +2128,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 ps.push("*const pruv_owned::PruvOwnedRaw"); // LG7-8: the row views
             } else if crate::llvmgen::host_vec_string(f, p) || crate::llvmgen::mixed_vec_string(&tt, f, p) {
                 ps.push(if p.take { "*mut pruv_owned::PruvOwnedRaw" } else { "*const pruv_owned::PruvOwnedRaw" });
-            } else if direct && p.ty == "option<usize>" {
-                ps.extend(["i64", "usize"]);
+            } else if split_options && wide_option(&p.ty) {
+                ps.extend(["i64", if p.ty == "option<f64>" { "f64" } else { "usize" }]);
             } else if wide_option(&p.ty) || crate::llvmgen::owning_record_option(&tt, &p.ty) || crate::llvmgen::host_enum(&tt, &p.ty).is_some() || crate::llvmgen::host_record_param(&tt, p).is_some() { ps.push(if p.take { "*mut ::std::ffi::c_void" } else { "*const ::std::ffi::c_void" }); } else if crate::llvmgen::host_descriptor(&tt, &p.ty) {
                 ps.push(if p.take { "*mut pruv_owned::PruvOwnedRaw" } else { "*const pruv_owned::PruvOwnedRaw" });
             } else if crate::llvmgen::host_state(&tt, p).is_some() {
@@ -2139,6 +2145,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 ps.extend(["*const u8", "i64"]);
             } else if p.ty == "f64" || crate::intwidth::is_narrow(&p.ty) {
                 ps.push(&p.ty);
+            } else if p.ty == "array<f64>" {
+                ps.extend(["*const f64", "i64"]);
             } else if p.ty == "array_u16" {
                 ps.extend(["*const u16", "i64"]);
             } else if p.ty == "array" {
@@ -2172,6 +2180,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             ps.push("*mut Pruv__Str"); // G2 B2
         } else if f.ret == "array" {
             ps.push("*mut Pruv__Array");
+        } else if crate::borrowed::option_view_result(&f.ret) {
+            ps.push("*mut Pruv__OptionalView");
         } else if is_agg(&f.ret) || f.ret == "option" || f.ret == "result" {
             // LG4b: a tagged pair (Option/Result of a scalar) comes back through an out pointer, so the declared type
             // matches the gen.ll define on every target (rustc lowers a 16-byte pair return to `[2 x i64]` on
@@ -2179,7 +2189,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             ps.push("*mut i64");
         }
         let narrow_ret;
-        let ret = if direct && f.ret == "option<usize>" {
+        let ret = if direct && crate::llvmgen::view_ret(f) {
+            if f.ret == "str" { " -> Pruv__Str" } else { " -> Pruv__ArrayU8" }
+        } else if direct && f.ret == "option<usize>" {
             " -> Pruv__Tagged"
         } else if by_value && typed_mirror(&tt, &f.ret).is_some() {
             narrow_ret = format!(" -> Pruv__{}", f.ret);
@@ -2215,6 +2227,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
     o.push(format!("extern \"C\" {{\n{}\n}}", decls.join("\n")));
     for f in &pubs {
         let direct = crate::llvmgen::direct_typed_words(&tt, f).is_some();
+        let split_options = direct || crate::llvmgen::split_option_inputs(f);
         let map_kind = crate::llvmgen::host_map_params(f);
         let ps: Vec<String> = f
             .params
@@ -2291,6 +2304,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             // GAPFIX-2: a view result borrows the `from` arguments (`&'a`), or is read-only static data (`&'static`)
             let base = match f.ret.as_str() { "str" => "str", "array_u16" => "[u16]", _ => "[u8]" }; // GAPFIX-14a S4d
             format!(" -> &'{} {base}", if f.borrowed_result { "a" } else { "static" })
+        } else if crate::borrowed::option_view_result(&f.ret) {
+            let base = if crate::borrowed::is_option_str_view(&f.ret) { "str" } else { "[u8]" };
+            format!(" -> ::std::option::Option<&'a {base}>")
         } else { format!(" -> {}", rust_ty(&f.ret, false)) };
         let mut pre: Vec<String> = Vec::new();
         let mut len_checks = 0; // K14-G2 length checks lead `pre`, in parameter order
@@ -2410,7 +2426,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 let payload = if crate::llvmgen::opt_vec_elem_option(&tt, &p.ty).is_some() { "_".to_string() } else { format!("pruv_elements::{t}") };
                 args.push(format!("(&*pruv__o_{} as *const pruv_elements::PruvRecordOption<{payload}>).cast()", p.name));
                 uses_keep = true;
-            } else if direct && p.ty == "option<usize>" {
+            } else if split_options && wide_option(&p.ty) {
                 args.push(format!("{}.is_some() as i64", p.name));
                 args.push(format!("{}.unwrap_or_default()", p.name));
             } else if wide_option(&p.ty) {
@@ -2682,7 +2698,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 body.push(format!("let pruv__r = {call};"));
                 body.push(typed_copy(s, "pruv__r", false));
             } else { body.push(call); }
-        } else if direct || tt.byte_enums.contains(&f.ret) {
+        } else if direct && !crate::llvmgen::view_ret(f) || tt.byte_enums.contains(&f.ret) {
             body.push(call);
         } else if let Some(record) = crate::llvmgen::enum_error_record(&tt, &f.ret) {
             let payload = &record.name;
@@ -2808,6 +2824,11 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                  pruv__out.len as usize) } else { ::std::vec::Vec::new() }"
                     .to_string(),
             );
+        } else if crate::borrowed::option_view_result(&f.ret) {
+            body.push("let mut pruv__out = Pruv__OptionalView { tag: 0, data: ::std::ptr::null(), len: 0 };".into());
+            body.push(format!("{callo};"));
+            let value = if crate::borrowed::is_option_str_view(&f.ret) { "::std::str::from_utf8_unchecked(pruv__bytes)" } else { "pruv__bytes" };
+            body.push(format!("if pruv__out.tag == 0 {{ None }} else {{ let pruv__bytes = if pruv__out.data.is_null() {{ &[][..] }} else {{ ::std::slice::from_raw_parts(pruv__out.data, pruv__out.len as usize) }}; Some({value}) }}"));
         } else if crate::llvmgen::view_ret(f) && matches!(f.ret.as_str(), "str" | "array_u8" | "array_u16") {
             // GAPFIX-2: a view result is `{ ptr, len }` into the `from` arguments or static data; the host owns nothing
             // (GAPFIX-14a S4d: a `ref [u16]` result counts `len` in u16 elements)
@@ -2816,8 +2837,12 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 "array_u16" => ("Pruv__ArrayU16", "&[]", "u16"),
                 _ => ("Pruv__ArrayU8", "&[]", "u8"),
             };
-            body.push(format!("let mut pruv__out = {out_ty} {{ data: ::std::ptr::null_mut(), len: 0 }};"));
-            body.push(format!("{callo};"));
+            if direct {
+                body.push(format!("let pruv__out = {call};"));
+            } else {
+                body.push(format!("let mut pruv__out = {out_ty} {{ data: ::std::ptr::null_mut(), len: 0 }};"));
+                body.push(format!("{callo};"));
+            }
             let view = format!("::std::slice::from_raw_parts(pruv__out.data as *const {elem}, pruv__out.len as usize)");
             // Preserve empty byte offsets. Static [] can point at a byte-aligned global, unsuitable for u16.
             let present = if elem == "u16" { "pruv__out.len > 0" } else { "!pruv__out.data.is_null()" };
@@ -3822,6 +3847,17 @@ mod tests {
         let first_move = s.find("::std::mem::ManuallyDrop::new(a)").unwrap();
         assert!(check("a") < check("b") && check("b") < check("c") && check("c") < first_move, "{s}");
         assert!(s.contains("pruv_runtime_rust_allocator_v2"), "{s}");
+    }
+
+    #[test]
+    fn raw_c_refuses_optional_views() {
+        let mut prog = crate::parser::parse_source("
+            pub fn clip(s: str) -> Option<ref str> from(s) { return Some(s); }
+        ").unwrap();
+        crate::check::check(&mut prog).unwrap();
+        prog.explicit = Some(Explicit { fns: vec![FnMark { is_pub: true, host_entry: true, disp: "clip".into() }], ..Explicit::default() });
+        prog.raw_entries = Some("c".into());
+        assert_eq!(struct_inout_abi_error(&prog, false, None).unwrap().code, "unsupported_type");
     }
 
     #[test]
