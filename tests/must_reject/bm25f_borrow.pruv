@@ -1,0 +1,6 @@
+fn bad(m: HashMap<String, String>) -> () {
+  match map_take::<String, String>(inout m, "x") {
+    Some(v) => {}
+    None => {}
+  }
+}

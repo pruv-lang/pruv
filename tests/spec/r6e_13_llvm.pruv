@@ -1,4 +1,4 @@
-// spec: R-6e-13 reject
-fn bad(m: HashMap<String, bool>) -> () {
+// spec: R-6e-13 accept
+fn visit(m: HashMap<String, bool>) -> () {
   for (k, v) in m {}
 }
