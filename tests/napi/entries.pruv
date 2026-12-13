@@ -68,3 +68,34 @@ pub fn larger(a: i64, b: i64) -> i64
 pub fn unsigned_max(a: u32, b: u32) -> u32 { return max(a, b); }
 
 pub fn lookup(rows: HashMap<String, String>) -> i64 { return len(rows); }
+
+// The proc effect selects the per-entry FIFO in Node.
+pub fn run_command(file: str, args: Vec<String>, timeout_ms: Option<i64>, locale: Option<String>) -> Option<String> ! proc, alloc {
+  let mut ms: i64 = 3000;
+  match timeout_ms {
+    Some(n) => { ms = n; }
+    None => {}
+  }
+  let names: ProcessArgs = proc_args_push(proc_args_new(), "LC_ALL");
+  let mut values: ProcessArgs = proc_args_new();
+  match locale {
+    Some(s) => { values = proc_args_push(move values, s); }
+    None => { values = proc_args_push(move values, "C"); }
+  }
+  let r: Result<String, i64> = proc_run(file, args, "", names, values, ms, 2097152);
+  match r {
+    Ok(text) => { return Some::<String>(move text); }
+    Err(code) => { return None::<String>; }
+  }
+}
+
+pub fn snapshot(b: [u8]) -> [u8] ! io, alloc { return sha256(b); }
+
+// A rejected task must also release its lane.
+pub fn serial_value(n: i64) -> Result<i64, i64> ! proc requires n != -2 {
+  if n < 0 { return Err(1); }
+  return Ok(n);
+}
+
+pub fn async_point(p: Point) -> Point ! io { return p; }
+pub fn async_unit() -> () ! io { return; }

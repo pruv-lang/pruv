@@ -173,12 +173,15 @@ impl Emitter<'_> {
         make(&name, format!("convert_{name}({value})?"))
     }
 
-    fn wrapper(&mut self, h: &Header, js: &str) -> Result<String, String> {
+    fn wrapper(&mut self, h: &Header, js: &str, worker: bool, serial: bool) -> Result<String, String> {
         let mut params = Vec::new();
         let mut args = Vec::new();
         let mut bindings = String::new();
         let mut ts = "";
         let mutable_bytes = h.params.iter().any(|(_, raw)| normalize(raw) == "&mut [u8]");
+        if worker && mutable_bytes {
+            return Err("inout [u8] (requires a synchronous Node call)".into());
+        }
         let mut views = Vec::new();
         if mutable_bytes && self.emitted.insert("&mut [u8]".into()) {
             self.records.push_str(BYTE_VIEW);
@@ -206,7 +209,9 @@ impl Emitter<'_> {
             }
             let m = self.map(ty.trim_start_matches('&'), &n, true)?;
             params.push(format!("{n}: {}", m.js));
-            if m.expr != n {
+            if worker && ty == "&[u8]" {
+                writeln!(bindings, "        let {n} = {n}.to_vec();").unwrap();
+            } else if m.expr != n {
                 writeln!(bindings, "        let {n} = {};", m.expr).unwrap();
             }
             args.push(if ty.starts_with('&') { format!("&{n}") } else { n });
@@ -230,6 +235,24 @@ impl Emitter<'_> {
         };
         let m = self.map(ty, "answer", false)?;
         let name = &h.name;
+        if worker {
+            if self.emitted.insert("#task".into()) { self.records.push_str(TASK); }
+            params.insert(0, "env: napi::Env".into());
+            let queue = if serial {
+                format!("        thread_local! {{ static QUEUE: Queue = Default::default(); }}\n        let queue = Some(&QUEUE);")
+            } else {
+                "        let queue = None;".into()
+            };
+            return Ok(format!(r#"    #[napi(js_name = {js:?})]
+    pub fn export_{name}({}) -> napi::Result<PromiseRaw<'static, {}>> {{
+{bindings}{queue}
+        submit(env, queue, move || {{
+            let answer = checked(|| super::pruv_impl::{name}({}))?{unwrap};
+            Ok({})
+        }})
+    }}
+"#, params.join(", "), m.js, args.join(", "), m.expr));
+        }
         Ok(format!("    #[napi(js_name = {js:?}{ts})]\n    pub fn export_{name}({}) -> napi::Result<{}> {{\n{bindings}        let answer = checked(|| super::pruv_impl::{name}({}))?{unwrap};\n        Ok({})\n    }}\n", params.join(", "), m.js, args.join(", "), m.expr))
     }
 }
@@ -267,7 +290,7 @@ pub fn glue(rs: &str, program: &Program) -> Result<String, PruvError> {
         if js.is_empty() || !names.insert(js.clone()) {
             return Err(error(format!("ambiguous JS name {js:?}")));
         }
-        wrappers.push_str(&emitter.wrapper(header, &js).map_err(|ty| error(format!("unsupported type {ty}")))?);
+        wrappers.push_str(&emitter.wrapper(header, &js, f.effects.iter().any(|e| e != "alloc"), f.effects.iter().any(|e| e == "proc")).map_err(|ty| error(format!("unsupported type {ty}")))?);
     }
     Ok(format!("{PRELUDE}{}{wrappers}}}\n", emitter.records))
 }
@@ -370,6 +393,91 @@ const STREAM: &str = r#"
                 // Unwind to checked() without running the host's panic hook.
                 _ => std::panic::resume_unwind(Box::new(format!(
                     "pruv: invalid representation: expected string at index {i}"))),
+            }
+        }
+    }
+"#;
+
+// Env::spawn schedules a napi-rs Task on libuv. Only the active call occupies
+// a worker. A queued promise adopts the next task's promise on the JS thread.
+const TASK: &str = r#"
+    use napi::{Env, JsValue, bindgen_prelude::{PromiseRaw, ToNapiValue, TypeName}};
+    type Start = Box<dyn FnOnce(&Env) -> (bool, napi::Result<()>)>;
+    type Queue = std::cell::RefCell<Option<std::collections::VecDeque<Start>>>;
+    type Lane = &'static std::thread::LocalKey<Queue>;
+
+    struct Job<T> {
+        run: Option<Box<dyn FnOnce() -> napi::Result<T> + Send>>,
+        queue: Option<Lane>,
+    }
+
+    impl<T: Send + ToNapiValue + TypeName + 'static> napi::Task for Job<T> {
+        type Output = T;
+        type JsValue = T;
+        fn compute(&mut self) -> napi::Result<T> { self.run.take().unwrap()() }
+        fn resolve(&mut self, _: Env, value: T) -> napi::Result<T> { Ok(value) }
+        fn finally(self, env: Env) -> napi::Result<()> {
+            if let Some(q) = self.queue { advance(q, &env)?; }
+            Ok(())
+        }
+    }
+
+    fn advance(queue: Lane, env: &Env) -> napi::Result<()> {
+        let mut result = Ok(());
+        loop {
+            let next = queue.with(|q| {
+                let mut state = q.borrow_mut();
+                let next = state.as_mut()?.pop_front();
+                if next.is_none() { *state = None; }
+                next
+            });
+            let Some(start) = next else { return result };
+            // A failed submission has no finally callback. Keep draining even if
+            // rejecting the deferred also failed. A started task owns the lane.
+            let (started, settled) = start(env);
+            result = result.and(settled);
+            if started { return result; }
+        }
+    }
+
+    fn submit<T: Send + ToNapiValue + TypeName + 'static>(env: Env, queue: Option<Lane>,
+        run: impl FnOnce() -> napi::Result<T> + Send + 'static) -> napi::Result<PromiseRaw<'static, T>> {
+        let job = Job { run: Some(Box::new(run)), queue };
+        if let Some(q) = queue {
+            let busy = q.with(|q| {
+                let mut state = q.borrow_mut();
+                if state.is_some() { return true; }
+                *state = Some(Default::default());
+                false
+            });
+            if busy {
+                let mut deferred = std::ptr::null_mut();
+                let mut promise = std::ptr::null_mut();
+                // Only the deferred handle survives this callback, in the JS
+                // thread's FIFO. No JS references cross to the pool.
+                napi::check_status!(unsafe { napi::sys::napi_create_promise(env.raw(), &mut deferred, &mut promise) })?;
+                q.with(|q| q.borrow_mut().as_mut().unwrap().push_back(Box::new(move |env| {
+                    match env.spawn(job) {
+                        Ok(work) => {
+                            let p = work.promise_object().value().value;
+                            (true, napi::check_status!(unsafe { napi::sys::napi_resolve_deferred(env.raw(), deferred, p) }))
+                        }
+                        Err(e) => {
+                            let rejected = unsafe { ToNapiValue::to_napi_value(env.raw(), e) }.and_then(|err| {
+                                napi::check_status!(unsafe { napi::sys::napi_reject_deferred(env.raw(), deferred, err) })
+                            });
+                            (false, rejected)
+                        }
+                    }
+                })));
+                return Ok(PromiseRaw::new(env.raw(), promise));
+            }
+        }
+        match env.spawn(job) {
+            Ok(work) => Ok(work.promise_object()),
+            Err(e) => {
+                if let Some(q) = queue { advance(q, &env)?; }
+                Err(e)
             }
         }
     }

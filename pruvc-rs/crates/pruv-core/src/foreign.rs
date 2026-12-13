@@ -41,7 +41,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 151] = [
+pub const CATALOG_NAMES: [&str; 152] = [
     "vec_new",
     "vec_with_capacity",
     "vec_push",
@@ -103,6 +103,7 @@ pub const CATALOG_NAMES: [&str; 151] = [
     "file_writable",
     "file_size",
     "file_byte",
+    "proc_run",
     "proc_args_new",
     "proc_args_push",
     "proc_args_len",
@@ -611,6 +612,12 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
             tparams: vec![],
         },
         "proc_args_len" => CatFn { requires: vec![], ensures: vec![], params: vec![p("a", process_args_t(), false)], ret: GType::i64(), effects: vec![], tparams: vec![] },
+        "proc_run" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![p("program", GType::str(), false), p("args", vec_of(string_t()), false), p("cwd", GType::str(), false),
+                         p("env_names", process_args_t(), false), p("env_values", process_args_t(), false),
+                         p("timeout_ms", GType::i64(), false), p("cap", GType::i64(), false)],
+            ret: crate::gtype::mk_result(string_t()), effects: proc_alloc(), tparams: vec![],
+        },
         "proc_spawn" => CatFn { requires: vec![], ensures: vec![],
             params: vec![p("program", GType::str(), false), p("args", process_args_t(), false), p("cwd", GType::str(), false)],
             ret: process_t(),

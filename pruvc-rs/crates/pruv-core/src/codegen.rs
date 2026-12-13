@@ -247,23 +247,10 @@ fn pruv_proc_spawn_env_quiet(program: &str, args: &pruv_ProcessArgs, cwd: &str, 
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_spawn_in(program: &str, args: &pruv_ProcessArgs, cwd: &str, names: &[::std::string::String], values: &[::std::string::String], quiet: bool) -> pruv_Process {
     pruv_proc_sigpipe();
-    if program.is_empty() || program.contains('\0') || cwd.contains('\0') || args.args.iter().any(|a| a.contains('\0')) {
-        return pruv_proc_failed(1);
-    }
-    if names.len() != values.len() || names.iter().any(|k| k.is_empty() || k.contains('=') || k.contains('\0')) || values.iter().any(|v| v.contains('\0')) {
-        return pruv_proc_failed(1);
-    }
-    if pruv_proc_batch(program) {
-        return pruv_proc_failed(1);
-    }
-    let mut cmd = ::std::process::Command::new(program);
-    cmd.args(args.args.iter());
-    for (k, v) in names.iter().zip(values.iter()) {
-        cmd.env(k, v);
-    }
-    if !cwd.is_empty() {
-        cmd.current_dir(cwd);
-    }
+    let mut cmd = match pruv_proc_command(program, args.args.iter().map(|s| s.as_str()), cwd, names, values) {
+        Ok(c) => c,
+        Err(e) => return pruv_proc_failed(e),
+    };
     cmd.stdin(::std::process::Stdio::piped());
     cmd.stdout(::std::process::Stdio::piped());
     // L-gaps 14 (4.4v-SN): a quiet spawn hands the child's stderr to the null device
@@ -493,6 +480,32 @@ fn pruv_cproc_byte(p: &pruv_Process, stream: i128, i: i128) -> i128 {
 }
 "##;
 
+const PROC_COMMAND: &str = r#"fn pruv_proc_command<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a str> + ::std::clone::Clone,
+    cwd: &str, names: &[::std::string::String], values: &[::std::string::String]) -> ::std::result::Result<::std::process::Command, i64> {
+    use ::std::result::Result::{Ok, Err};
+    if program.is_empty() || program.contains('\0') || cwd.contains('\0') || args.clone().any(|a| a.contains('\0')) {
+        return Err(1);
+    }
+    if names.len() != values.len() || names.iter().any(|k| k.is_empty() || k.contains('=') || k.contains('\0')) || values.iter().any(|v| v.contains('\0')) {
+        return Err(1);
+    }
+    if pruv_proc_batch(program) {
+        return Err(1);
+    }
+    let mut cmd = ::std::process::Command::new(program);
+    #[cfg(windows)]
+    ::std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x08000000); // CREATE_NO_WINDOW
+    cmd.args(args);
+    for (k, v) in names.iter().zip(values.iter()) {
+        cmd.env(k, v);
+    }
+    if !cwd.is_empty() {
+        cmd.current_dir(cwd);
+    }
+    Ok(cmd)
+}
+"#;
+
 /// PROC_PRELUDE with the test-only fault line of `hook` switched on (Python proc_prelude); every other `//@hook` line is
 /// dropped, so an empty or unknown hook leaves no fault path at all.
 pub fn proc_prelude(hook: &str) -> String {
@@ -511,6 +524,7 @@ pub fn proc_prelude(hook: &str) -> String {
         }
         out.push(line.to_string());
     }
+    out.push(PROC_COMMAND.to_owned());
     out.join("\n")
 }
 
@@ -7625,6 +7639,8 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
             if x.name == "map_get" && p.name == "k" && matches!(low[0].to_key().as_str(), "string" | "boxed_str" | "array_u16") {
                 args.push(self.borrowed_map_key(xa)?);
+            } else if x.name == "proc_run" && p.name == "args" {
+                args.push(format!("({}).iter().map(|s| s.as_str())", self.cref(xa)?));
             } else if p.ty.is_collection() {
                 if p.take {
                     args.push(self.e(xa)?);
@@ -12330,23 +12346,10 @@ fn pruv_proc_spawn_env_quiet(program: &str, args: &pruv_ProcessArgs, cwd: &str, 
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_spawn_in(program: &str, args: &pruv_ProcessArgs, cwd: &str, names: &[::std::string::String], values: &[::std::string::String], quiet: bool) -> pruv_Process {
     pruv_proc_sigpipe();
-    if program.is_empty() || program.contains('\0') || cwd.contains('\0') || args.args.iter().any(|a| a.contains('\0')) {
-        return pruv_proc_failed(1);
-    }
-    if names.len() != values.len() || names.iter().any(|k| k.is_empty() || k.contains('=') || k.contains('\0')) || values.iter().any(|v| v.contains('\0')) {
-        return pruv_proc_failed(1);
-    }
-    if pruv_proc_batch(program) {
-        return pruv_proc_failed(1);
-    }
-    let mut cmd = ::std::process::Command::new(program);
-    cmd.args(args.args.iter());
-    for (k, v) in names.iter().zip(values.iter()) {
-        cmd.env(k, v);
-    }
-    if !cwd.is_empty() {
-        cmd.current_dir(cwd);
-    }
+    let mut cmd = match pruv_proc_command(program, args.args.iter().map(|s| s.as_str()), cwd, names, values) {
+        Ok(c) => c,
+        Err(e) => return pruv_proc_failed(e),
+    };
     cmd.stdin(::std::process::Stdio::piped());
     cmd.stdout(::std::process::Stdio::piped());
     // L-gaps 14 (4.4v-SN): a quiet spawn hands the child's stderr to the null device
@@ -12650,7 +12653,7 @@ pub fn async_filter(src:&str, hook:&str, prefix:&str)->String {
     }).collect::<Vec<_>>().join("\n")
 }
 pub fn async_prelude(hook:&str)->String {async_filter(ASYNC_PRELUDE,hook,"//@hook")}
-pub fn async_proc_prelude(proc_hook:&str, hook:&str)->String {async_filter(&async_filter(ASYNC_PROC_PRELUDE,proc_hook,"//@hook"),hook,"//@async_hook")}
+pub fn async_proc_prelude(proc_hook:&str, hook:&str)->String {async_filter(&async_filter(ASYNC_PROC_PRELUDE,proc_hook,"//@hook"),hook,"//@async_hook") + "\n" + PROC_COMMAND}
 
 /// P9: a type alias right side the Rust module can name as written: no user type with type arguments or parameters.
 fn alias_printable(g: &GType) -> bool {

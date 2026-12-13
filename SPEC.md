@@ -5105,6 +5105,7 @@ UTF-8 arguments with the same placement rules, affine with auto-drop; an argumen
 | Operation | Effects | Meaning / contract |
 |---|---|---|
 | `proc_args_new() -> ProcessArgs`, `proc_args_push(take a, arg: str) -> ProcessArgs` | alloc | build the list; `proc_args_len` counts it; push requires `proc_args_len(a) < 2^40` and adds one (R-6l-2) |
+| `proc_run(program: str, args: Vec<String>, cwd: str, env_names: ProcessArgs, env_values: ProcessArgs, timeout_ms: i64, cap: i64) -> Result<String, i64>` | proc, alloc | blocking capture with a deadline and a combined output limit (R-6l-7) |
 | `proc_spawn(program: str, args: ProcessArgs, cwd: str) -> Process` | proc, alloc | no requires; ok and stdin open, or not ok with error 1 or 2. `cwd == ""` inherits |
 | `proc_spawn_env(program: str, args: ProcessArgs, cwd: str, env_names: ProcessArgs, env_values: ProcessArgs) -> Process` | proc, alloc | same contract as `proc_spawn`; the child inherits the parent environment, then the pairs are set in order (last wins, no removal); unequal counts, empty name, `=` or NUL in a name, NUL in a value: error 1 |
 | `proc_spawn_quiet(program: str, args: ProcessArgs, cwd: str) -> Process` | proc, alloc | same contract as `proc_spawn`; the child's stderr is the null device, so stream 2 holds no bytes and reaches end of file at the first read (R-6l-3) |
@@ -5123,9 +5124,21 @@ stdin and empties both buffers, so only `wait`/`kill` remain allowed. `Ok(7)` is
 Unix signal exit is the negative signal number, a Windows code its unsigned 32-bit value. Both output pipes are
 drained internally whichever stream is read, so a full stderr cannot hang a stdout reader. Observers never
 query the OS: the same value always answers the same, and new output becomes visible only at the next effect
-operation. Protocol deadlocks, timeouts and process trees are not handled; a wait returns at the reap of the direct child
+operation. The handle operations have no protocol deadlock, timeout or process tree handling; a wait returns at the reap of the direct child
 whatever a descendant holds (R-6l-5).
 
+- R-6l-7 All Windows process launches use CREATE_NO_WINDOW. Outside a Loop, `proc_run` borrows an
+  argument vector, inherits cwd and environment with the overrides and validation of `proc_spawn_env`,
+  connects stdin to the null device and drains both pipes concurrently. No preconditions. The verifier
+  gives a well-formed String on success or a code in 1..3 or 5..9 inclusive. Bad input (1) includes a
+  timeout outside 1..=2^40 milliseconds or a cap outside 0..=2^40 bytes. Errors 2, 3, 5 and 6 are spawn,
+  read (including reader setup), reap and kill failures. The monotonic deadline starts after spawn and
+  covers both EOFs and exit. On timeout (7) or more than cap raw bytes across stdout and stderr (8),
+  hard-kill the direct child (SIGKILL or TerminateProcess) and reap it. OS scheduling and cleanup can add
+  latency. Descendants are outside this operation and a reader may remain blocked on an inherited pipe.
+  Nonzero or signal exit gives 9. Success returns stdout decoded as UTF-8 with replacement, with error 8 if
+  decoding would exceed the String length bound. Tests [accept](tests/spec/r6l_7_run.pruv),
+  [reject](tests/spec/r6l_7_run_error.pruv), [runtime](tests/runtime/g10p_run.pruv).
 - R-6l-1 A `proc_read` whose `max` is not proved to be in `1..=2^40` is `verify/call_requires`. Tests:
   [accept](tests/spec/r6l_1_read_max_ok.pruv), [reject](tests/spec/r6l_1_read_max_zero.pruv).
 - R-6l-2 `proc_args_push(take a, arg)` requires `proc_args_len(a) < 2^40` and ensures the count is one more; a
@@ -8704,7 +8717,23 @@ docs/G4B_SPEC.md).
 
 ### Node-API output (`--emit napi`)
 
-The Rust driver emits synchronous Node-API wrappers around checked Rust entries. A
+R-7-9 The Rust driver wraps checked entries. Pure entries and entries with only `alloc` stay
+synchronous. Any other declared effect selects a napi-rs Task on the libuv pool, returning a Promise
+of the same converted value. Arguments are converted on the JS thread before submission. Conversion
+errors there can throw synchronously. Byte inputs are copied and asynchronous `inout [u8]` is rejected
+(`codegen/napi_glue`). Checked call failures and outer Result errors reject the Promise.
+An Option result resolves to the converted payload or JS null. Command failures in the
+[fixture](tests/napi/entries.pruv) return None, so they resolve to null.
+
+The `proc` effect also selects single-flight per exported entry on the calling Node thread. Tasks start
+in submission order after argument conversion, one at a time, including after rejection. Different
+entries are independent. Calls from inside Pruv remain ordinary calls. No separate queue annotation is
+needed. Each active call occupies a libuv worker for its duration. Waiting calls hold their
+converted arguments in memory and do not occupy pool threads. The queue has no built-in size limit.
+Tests [accept](tests/spec/r7_9_task.pruv), [reject](tests/spec/r7_9_inout.pruv),
+[concurrency](tests/napi/check.cjs).
+
+A
 `Vec<String>` input maps to a JavaScript `string[]`. Normally the wrapper converts
 the entire array before calling the entry, preserving ownership, random access,
 repeated reads, borrowed results and element-dependent preconditions.
@@ -9133,6 +9162,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `codegen/target_mismatch` | codegen | the object does not match the requested target (Rust compiler) |
 | `codegen/unsupported` | codegen | a native output this build cannot produce (Rust compiler) |
 | `codegen/unsupported_target` | codegen | a target that is not one of the four public targets (Rust compiler) |
+| `codegen/napi_glue` | codegen | unsupported or ambiguous Node-API entry signature |
 | `codegen/unsupported_type` | codegen | a construct the chosen backend does not implement yet, including an R-6p-8 owned signature on LLVM outside R-6p-12 through R-6p-17, or such a signature under Rust `raw_entries = "c"` |
 | `link/exe_entry` | link | `--emit exe` without `fn main() -> ()` |
 | `link/link_failed` | link | the linker failed; the message holds its first error line |

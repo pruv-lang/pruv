@@ -1,0 +1,30 @@
+// Exercise the same operation through the native Rust and LLVM shim paths.
+pub fn run(file: str, a: str, b: str, c: str, cwd: str, ms: i64, cap: i64) -> i64 ! proc, alloc
+  ensures 0 <= result && result <= 10
+{
+  let mut args: Vec<String> = vec_new::<String>();
+  args = vec_push::<String>(move args, string_from(a));
+  args = vec_push::<String>(move args, string_from(b));
+  args = vec_push::<String>(move args, string_from(c));
+  let names: ProcessArgs = proc_args_push(proc_args_new(), "LC_ALL");
+  let values: ProcessArgs = proc_args_push(proc_args_new(), "C");
+  let r: Result<String, i64> = proc_run(file, args, cwd, names, values, ms, cap);
+  match r {
+    Ok(text) => {
+      if string_eq(text, "LC_ALL=C\nLC_ALL=C\n") { return 10; }
+      return 0;
+    }
+    Err(code) => { return code; }
+  }
+}
+
+pub fn host_args(file: str, args: Vec<String>) -> i64 ! proc, alloc {
+  let r: Result<String, i64> = proc_run(file, args, "", proc_args_new(), proc_args_new(), 3000, 4096);
+  match r {
+    Ok(text) => {
+      if string_eq(text, "a b\n한\n") { return 1; }
+      return 0;
+    }
+    Err(e) => { return -1; }
+  }
+}

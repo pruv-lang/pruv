@@ -768,10 +768,22 @@ Tests:
 | fault `f5_env_ignored` | the runtime ignores the pairs; caught by `g10p_r22_env` |
 | fault `f6_env_validation` | the `=` rule of names is dropped; caught by `g10p_r22_env` |
 
+## 8c. Bounded capture
+
+See SPEC §6l, R-6l-7. The blocking `proc_run` operation owns the direct child until reap. It
+borrows `Vec<String>` arguments and two `ProcessArgs` environment lists. It has no public
+Process state and never enters a Loop. All spawn paths share argument and environment checks
+and set CREATE_NO_WINDOW on Windows. A reader for each output pipe charges the same byte
+counter before extending stdout. Only reader completions travel over the channel. The caller
+can therefore kill the direct child without waiting for either reader. After both EOFs the
+remaining deadline also applies to exit. The LLVM adapter borrows the native vector headers
+and copies a successful string to the runtime allocator. The proof assumes only a well-formed
+result and the documented error range. See `tests/runtime/g10p_run` and `tests/napi`.
+
 ## 9. Later work
 
 - User-facing async, poll, timeouts, cancellation and long-running engine sessions. (Loops have bounded process
-  waits and writes since G10-ASYNC-DEADLINE, G10_ASYNC_SPEC §8b; the plain `proc_*` operations do not.)
+  waits and writes since G10-ASYNC-DEADLINE, G10_ASYNC_SPEC §8b; ordinary handle operations have no deadline.)
 - Expressing an external event loop beyond a finite budget.
 - Explicit memory limits, backpressure or spooling for output queues.
 - Process groups, killing descendant trees, lifetimes of descendants that inherit pipes.

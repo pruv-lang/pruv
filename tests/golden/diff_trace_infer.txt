@@ -2691,6 +2691,7 @@ runtime|tests/runtime/g10p_r21_copy_contract.pruv	1 case: obl=32 1	--infer=8290e
 runtime|tests/runtime/g10p_r22_env.pruv	1 case: obl=53 1	--infer=f94ec1000df1
 runtime|tests/runtime/g10p_r23_quiet.pruv	1 case: obl=68 1	--infer=24f641ebe4f7
 runtime|tests/runtime/g10p_r24_env_quiet.pruv	1 case: obl=115 1	--infer=90678a311d5e
+runtime|tests/runtime/g10p_run.pruv	1 case: obl=11 1	--infer=4ec6c6a12986
 runtime|tests/runtime/g10p_sdl18_orphan.pruv	1 case: obl=3 1	--infer=0e7e82077b5f
 runtime|tests/runtime/g14a_0_field_keys.pruv	1 case: obl=67 1	--infer=de82c3d4c127
 runtime|tests/runtime/g14a_1_string_place_lend.pruv	1 case: obl=60 1	--infer=5bc0a7db2a44
