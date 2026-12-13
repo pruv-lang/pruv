@@ -6671,7 +6671,7 @@ runtime|tests/runtime/lg1_2_g2_contract.pruv	4 cases: error type/foreign_path 4	
 runtime|tests/runtime/lg1_2_g3_host.pruv	4 cases: error type/foreign_path 4	VT=8476c68ca86b	Vt=8476c68ca86b	vT=8476c68ca86b	vt=8476c68ca86b
 runtime|tests/runtime/lg1_2_g3_scalar.pruv	4 cases: error type/foreign_path 4	VT=bbdd8a8b58a2	Vt=bbdd8a8b58a2	vT=bbdd8a8b58a2	vt=bbdd8a8b58a2
 runtime|tests/runtime/lg1_g2_string_str.pruv	4 cases: ok 4	VT=82d366bcfccd	Vt=82d366bcfccd	vT=7652516d88e7	vt=7652516d88e7
-runtime|tests/runtime/lg1_g5_set.pruv	4 cases: error codegen/unsupported_type 4	VT=7c51ad42bad5	Vt=7c51ad42bad5	vT=7c51ad42bad5	vt=7c51ad42bad5
+runtime|tests/runtime/lg1_g5_set.pruv	4 cases: error codegen/unsupported_type 4	VT=853d2e1c5c4e	Vt=853d2e1c5c4e	vT=853d2e1c5c4e	vt=853d2e1c5c4e
 runtime|tests/runtime/lg20_try_value_call_args.pruv	4 cases: ok 4	VT=1fd6d9ee4243	Vt=cae430c51525	vT=3b3c2c4894b7	vt=73388449f2c6
 runtime|tests/runtime/lg21_try_borrow_move_other.pruv	4 cases: ok 4	VT=25a5a11d395b	Vt=8d93e8af2ebb	vT=ee24dc1e2722	vt=d97a7d3bac9e
 runtime|tests/runtime/lg21_try_len_and_inout_inside.pruv	4 cases: ok 4	VT=6ef2fa09eafe	Vt=5e905c0841cc	vT=a87c699440ad	vt=e03cb4c890e9

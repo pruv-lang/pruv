@@ -1,0 +1,160 @@
+// spec: R-6g9-22 R-6q-4 R-6q-6 R-6e-27 accept
+fn read_key(m: HashMap<ref [u8], u8, Fx>, k: [u8]) -> u8
+  requires is_some(map_lookup::<ref [u8], u8, Fx>(m, k))
+{
+  match map_get::<ref [u8], u8, Fx>(m, k) {
+    Some(v) => { return v; }, None => { return 0; }
+  }
+}
+
+fn table(a: [u8], b: [u8]) -> HashMap<ref [u8], u8, Fx> from(a, b) ! alloc
+  ensures map_contains::<ref [u8], u8, Fx>(result, a)
+  ensures map_contains::<ref [u8], u8, Fx>(result, b)
+{
+  let mut m: HashMap<ref [u8], u8, Fx> = map_with_capacity::<ref [u8], u8, Fx>(2);
+  m = map_insert::<ref [u8], u8, Fx>(move m, a, 17);
+  m = map_insert::<ref [u8], u8, Fx>(move m, b, 255);
+  return move m;
+}
+
+pub fn probe(a: [u8], b: [u8]) -> u8 ! alloc {
+  let m: HashMap<ref [u8], u8, Fx> = table(a, b);
+  return read_key(m, a);
+}
+
+fn member(s: HashSet<ref [u8]>, q: [u8]) -> bool {
+  return set_contains::<ref [u8]>(s, q);
+}
+
+pub fn reserved(a: [u8], b: [u8]) -> i64 ! alloc
+  requires len(a) <= 1000000 && len(b) <= 1000000
+{
+  let mut s: HashSet<ref [u8]> = set_new::<ref [u8]>();
+  for key in a.split_byte(0)
+    invariant len(s) <= index(key)
+  {
+    let fresh: bool = set_insert::<ref [u8]>(inout s, key);
+    assert set_contains::<ref [u8]>(s, key);
+  }
+  for other in b.split_byte(0)
+    invariant len(s) <= len(a) + 2 + index(other)
+  {
+    let added: bool = set_insert::<ref [u8]>(inout s, other);
+  }
+  return len(s);
+}
+
+pub fn prefix(a: [u8], q: [u8]) -> bool ! alloc
+  requires len(a) > 0
+{
+  let mut s: HashSet<ref [u8]> = set_with_capacity::<ref [u8]>(1);
+  let first: bool = set_insert::<ref [u8]>(inout s, subview(a, 0, len(a) - 1));
+  return first && member(s, q) && set_contains::<ref [u8]>(s, subview(a, 0, len(a) - 1));
+}
+
+pub fn cut(text: str, limit: usize) -> i64 {
+  let mut left: usize = limit;
+  for (offset, c) in text.char_indices() {
+    let units: usize = c.len_utf16();
+    let bytes: usize = c.len_utf8();
+    assert 1 <= units && units <= 2 && units <= bytes && bytes <= 4;
+    if units > left { return offset; }
+    left = left - units;
+  }
+  return len(text);
+}
+
+fn add(inout ids: HashSet<i64>, inout names: HashSet<String>, n: i64, name: str) -> bool ! alloc
+  requires len(ids) < 5 && len(names) < 5
+  ensures set_contains::<i64>(ids, n) && set_contains::<String>(names, name)
+{
+  let fresh: bool = set_insert::<i64>(inout ids, n);
+  let other: bool = set_insert::<String>(inout names, string_from(name));
+  return fresh && other;
+}
+
+fn add_twice(inout ids: HashSet<i64>, inout names: HashSet<String>, n: i64, name: str) -> bool ! alloc
+  requires len(ids) == 0 && len(names) == 0
+{
+  let changed: bool = add(inout ids, inout names, n, name);
+  let again: bool = set_insert::<i64>(inout ids, n);
+  let duplicate: bool = set_insert::<String>(inout names, string_from(name));
+  return changed && !again && !duplicate;
+}
+
+pub fn mutable_sets(n: i64, name: str) -> bool ! alloc {
+  let mut ids: HashSet<i64> = set_new::<i64>();
+  let mut names: HashSet<String> = set_new::<String>();
+  let changed: bool = add_twice(inout ids, inout names, n, name);
+  let removed: bool = set_remove::<i64>(inout ids, n);
+  return changed && removed && len(ids) == 0 && set_contains::<String>(names, name);
+}
+
+pub fn position(text: str, pos: usize) -> usize ! alloc {
+  let mut m: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  m = map_insert::<ref str, usize>(move m, text, pos);
+  match map_get::<ref str, usize>(m, text) { Some(v) => { return v; }, None => { return 0; } }
+}
+
+pub fn local_keys() -> bool ! alloc {
+  let key: [u8] = alloc(1, 255);
+  let mut keys: HashSet<ref [u8]> = set_new::<ref [u8]>();
+  let fresh: bool = set_insert::<ref [u8]>(inout keys, key);
+  assert set_contains::<ref [u8]>(keys, key);
+  return fresh && set_contains::<ref [u8]>(keys, key);
+}
+
+pub fn pieces(data: [u8], delimiter: u8) -> i64
+  requires len(data) <= 1000000
+{
+  let mut sep: u8 = delimiter;
+  let mut count: i64 = 0;
+  for part in data.split_byte(sep)
+    invariant 0 <= count && count <= index(part)
+  {
+    sep = 0;
+    count = count + 1;
+  }
+  return count;
+}
+
+pub fn widths(text: str) -> usize {
+  for c in text.chars() {
+    let u: usize = c.len_utf16();
+    let b: usize = c.len_utf8();
+    let half: usize = c.len_utf8().div_ceil(2);
+    assert 1 <= half && half <= 2;
+    assert (u == 2) == (i64(c) >= 65536);
+    assert (b == 1) == (i64(c) < 128);
+    assert (b == 2) == (128 <= i64(c) && i64(c) < 2048);
+    assert (b == 4) == (u == 2);
+    return 10 * b + u;
+  }
+  return 0;
+}
+
+pub fn retained(a: [u8]) -> bool ! alloc
+  requires len(a) == 1
+{
+  let k: [u8] = copy(a);
+  let mut s: HashSet<ref [u8]> = set_new::<ref [u8]>();
+  let fresh: bool = set_insert::<ref [u8]>(inout s, k);
+  let mut b: [u8] = truncate(k, 1);
+  b[0] = 0;
+  let h: [u8] = copy(a);
+  let mut m: HashMap<ref [u8], i64> = map_new::<ref [u8], i64>();
+  m = map_insert::<ref [u8], i64>(move m, h, 1);
+  let mut c: [u8] = copy(h);
+  c[0] = 0;
+  return set_contains::<ref [u8]>(s, a) && map_contains::<ref [u8], i64>(m, a);
+}
+
+pub fn equal(a: [u8], b: [u8]) -> bool ! alloc
+  requires len(a) > 0 && len(b) > 0 && a[0] == b[0]
+{
+  let mut s: HashSet<ref [u8]> = set_new::<ref [u8]>();
+  let fresh: bool = set_insert::<ref [u8]>(inout s, subview(a, 0, 1));
+  let piece: ref [u8] = subview(b, 0, 1);
+  assert set_contains::<ref [u8]>(s, piece);
+  return fresh;
+}

@@ -8228,7 +8228,7 @@ impl Checker {
             for stmt in &mut s.then {
                 let Stmt::Let(p) = stmt else { break };
                 if !p.name.starts_with("__pruv_split_pat_") { break; }
-                if p.ty == "char" { continue; }
+                if matches!(p.ty.as_str(), "char" | "u8") { continue; }
                 let ty = if matches!(p.value, Expr::StrLit(_)) { strt() }
                     else { self.text_expr(&mut p.value.clone(), scope, false)? };
                 if ty.fixed_parts().is_some_and(|(e, _)| e.name == "char") { p.ty = ty.to_key(); continue; }
@@ -10456,7 +10456,13 @@ impl Checker {
         }
     }
 
-    fn borrowed_insert_key(&mut self, arg: &mut Expr, scope: &Scope, c: bool) -> Res<()> {
+    fn borrowed_insert_key(&mut self, arg: &mut Expr, want: &GType, scope: &Scope, c: bool) -> Res<()> {
+        if *want == GType::array_u8() {
+            if matches!(arg, Expr::Call(x) if x.name == "subview") {
+                return self.expect_user_arg(arg, want, scope, c, true);
+            }
+            return self.expect(arg, want, scope, c, None).map(|_| ());
+        }
         if matches!(arg, Expr::Call(x) if x.name == "subview") {
             return self.user_arg_slices_inner(arg, &strt(), scope, c, true, true).map(|_| ());
         }
@@ -10624,7 +10630,7 @@ impl Checker {
                     ));
                 }
                 if crate::borrowed::key_call(e) && n == "set_insert" && i == 1 {
-                    self.borrowed_insert_key(&mut e.args[i], scope, c)?;
+                    self.borrowed_insert_key(&mut e.args[i], &want, scope, c)?;
                 } else if n == "set_insert" && want.is_owned_text() && matches!(&e.args[i], Expr::Move(_) | Expr::Call(_)) {
                     self.expect(&mut e.args[i], &want, scope, c, None)?;
                 } else if collection_place && n != "vec_insert" && want.is_owned_text() {
@@ -11900,8 +11906,11 @@ impl Checker {
             }
         }
         let mut targs = e.targs.clone();
-        let key_table = crate::borrowed::key_call(e);
-        if key_table { targs.as_mut().unwrap()[0] = GType::from_key("string"); }
+        let key_table = crate::borrowed::key_call(e) && !self.funcs.contains_key(&n);
+        if key_table {
+            let key = &mut targs.as_mut().unwrap()[0];
+            *key = GType::from_key(crate::borrowed::table_key(key).unwrap());
+        }
         let (line, col) = (e.line, e.col);
         let alen = e.args.len();
         let arity = |k: usize| -> Res<()> {
@@ -12043,7 +12052,10 @@ impl Checker {
             };
             if let Expr::Call(x) = arg {
                 if x.name == "subview" {
-                    if key_table && matches!(n.as_str(), "map_insert" | "set_insert") && e.args.get(1).is_some_and(|k| std::ptr::eq(k,arg)) {
+                    if key_table && e.args.get(1).is_some_and(|k| std::ptr::eq(k, arg))
+                        && (matches!(n.as_str(), "map_insert" | "set_insert")
+                            || matches!(n.as_str(), "map_get" | "map_contains" | "set_contains")
+                                && targs.as_ref().unwrap()[0] == GType::array_u8()) {
                         continue;
                     }
                     if matches!(n.as_str(), "string_lowercase" | "string_replace" | "string_contains_text" | "string_contains_char") && !c && !self.in_view {
@@ -12212,6 +12224,9 @@ impl Checker {
                     self.expect(&mut e.args[1], &i64t(), scope, false, None)?;
                     return Ok(scalar);
                 }
+                if matches!(name, "pruv_unicode_len_utf8" | "pruv_unicode_len_utf16") {
+                    return Ok(GType::from_key("usize"));
+                }
                 return Ok(if name == "pruv_unicode_lower_count" { i64t() } else { boolt() });
             }
             "min" | "max" | "pruv_int_min" | "pruv_int_max" if !self.funcs.contains_key(&n) => {
@@ -12281,7 +12296,11 @@ impl Checker {
             }
             name if name.starts_with("pruv_split_") => {
                 let text = self.text_expr(&mut e.args[0], scope, c)?;
-                if text != strt() && !text.is_owned_text() {
+                if name.ends_with("_byte") {
+                    if text != GType::array_u8() {
+                        return Err(terr(line, col, "for_iterable", "split_byte iterates a [u8] place", ""));
+                    }
+                } else if text != strt() && !text.is_owned_text() {
                     return Err(terr(line, col, "for_iterable", "split iterates a str or String place", ""));
                 }
                 for (index, operand) in e.args[1..].iter_mut().enumerate() {
@@ -12706,7 +12725,9 @@ impl Checker {
         } else {
             targs
         };
-        let m = if key_table && targs.as_deref().is_some_and(|ts| matches!(ts, [_, v] if v.int_width().is_some() || v.to_key() == "f64")) {
+        // R-6g9-22 already checked the exact table signature. Owned-key validation
+        // would reject borrowed slices and narrow scalar map payloads.
+        let m = if key_table {
             let ts = targs.as_deref().unwrap();
             Some(bind_args(&fn_owner(&n), f.tparams.len(), ts)
                 .map_err(|_| terr(line, col, "borrow_signature", "incorrect borrowed table type arguments", ""))?)
@@ -12810,8 +12831,8 @@ impl Checker {
                         }
                     } else if cat.is_some() && matches!(n.as_str(), "string_lowercase" | "string_replace" | "string_contains_char" | "string_contains_text") && want == strt() {
                         self.string_place_view_value(arg, &want, scope, c)?;
-                    } else if key_table && n == "map_insert" && i == 1 {
-                        self.borrowed_insert_key(arg, scope, c)?;
+                    } else if key_table && i == 1 && (n == "map_insert" || matches!(arg, Expr::Call(x) if x.name == "subview")) {
+                        self.borrowed_insert_key(arg, &want, scope, c)?;
                     } else if cat.is_some() && matches!(n.as_str(), "map_get" | "set_contains" | "map_contains") && want.is_owned_text() {
                         self.check_text_key(arg, scope, c, None)?;
                     } else if cat.is_some() && matches!(n.as_str(), "str_parse_i64" | "str_parse_f64") && want == strt()

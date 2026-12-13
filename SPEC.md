@@ -1881,7 +1881,7 @@ fn tree_count(t: Tree) -> i64
   [unproven length](tests/spec/r6e_26_insert_unbounded.pruv)
   and [a boxed field on the path](tests/spec/r6e_26_insert_boxed_prefix.pruv), which keeps the helper.
 - R-6e-27 **Hash sets (LG1 G5).** `HashSet<K>` with `K` `i64` or `String` (any other key is
-  `type/foreign_owned_type`; the borrowed `HashSet<ref str>` is R-6g9-22) is a set of keys. `set_new::<K>() -> HashSet<K>` needs `! alloc`.
+  `type/foreign_owned_type`; borrowed keys follow R-6g9-22) is a set of keys. `set_new::<K>() -> HashSet<K>` needs `! alloc`.
   `set_insert::<K>(inout P, k) -> bool` needs `! alloc`, returns true when `k` was not in the set, and proves
   `k in P || len(P) < 2^40` at the call. `set_remove::<K>(inout P, k) -> bool` returns true when `k` was in the set.
   `set_contains::<K>(s, k) -> bool` is pure and may appear in contracts; `len(s)` counts the keys. `P` is a
@@ -1896,7 +1896,9 @@ fn tree_count(t: Tree) -> i64
   native string-keyed table of `HashMap<String, V>` (the key moved in, a borrowed `str` lookup) and a `HashSet<i64>`
   is the host `std::collections::HashSet` behind foreign adapters, plus `set_remove` on an i64 set. Since LG-MAP-L
   (2026-12-05) it also admits a set as a read parameter and as a fn result of a non-entry function, in the same
-  layout (no copy). A set field and `set_remove` on a String set are `codegen/unsupported_type` ("... owned
+  layout (no copy). An internal `inout HashSet<i64>` or `inout HashSet<String>` parameter
+  mutates that same handle. The caller retains ownership and the callee cannot replace the set.
+  [Internal set mutations](tests/spec/lang53_bytes.pruv). A set field and `set_remove` on a String set are `codegen/unsupported_type` ("... owned
   collection fields, which need the Rust backend", "set_remove needs the Rust backend"); a set in a `pub` entry
   signature is refused before codegen. Tests cover [LLVM locals](tests/spec/r6e_27_llvm.pruv),
   [LLVM parameter and result](tests/spec/r6e_27_llvm_param.pruv), [LLVM field](tests/spec/r6e_27_llvm_field.pruv),
@@ -4845,8 +4847,13 @@ borrowed value is live.
   [runtime, plain and owned records, both backends](tests/runtime/g14a_2c_entry_ref_record.pruv),
   [entry inout](tests/spec/g14a_s2c_entry_ref_inout.pruv), [entry take](tests/spec/g14a_s2c_entry_ref_take.pruv), [raw "c"](tests/spec/g14a_s2c_entry_ref_raw_c.pruv),
   [scalar and f64 records, both backends](tests/runtime/g14a_2d_audit2.pruv).
-- R-6g9-22 **Borrowed text keys.** A non-generic function may declare a local
-  `HashMap<ref str, V>` with scalar values or a `HashSet<ref str>`.
+- R-6g9-22 **Borrowed text and byte keys.** A non-generic function may declare a local
+  `HashMap<K, V>` with scalar values or a `HashSet<K>` for `K = ref str` or `K = ref [u8]`.
+  The two key types are distinct, including in read parameters, results and typed operations.
+  Choose the representation at construction. Text can expose its bytes through `str_bytes`.
+  Byte keys accept arbitrary binary data, including embedded zeros and malformed UTF-8.
+  A table never interprets those bytes as text. Requiring conversion in the other direction
+  would exclude binary keys or add validation to every insertion and lookup.
   - **Operations.** Construct an empty table, reassign a map with
     `m = map_insert::<ref str, V>(move m, k, v)`, or use `set_insert::<ref str>(inout s, k)`.
     Read with `len`, `map_get`, `map_contains`, `set_contains` or contract-only `map_lookup`.
@@ -4866,8 +4873,14 @@ borrowed value is live.
     (`type/borrow_signature`, [pass](tests/spec/r6g9_22_from_pass.pruv),
     [contract](tests/spec/r6g9_22_from_contract.pruv)). The caller binds the result to a borrowed table local.
     Other escapes are `type/borrow_escape`; unsupported operations are `type/borrow_signature`.
-  - **Proof.** Keys retain the owned table's bytewise equality and lookup encoding.
-  - **Code.** Rust stores `&str`. LLVM stores the pointer and byte length with zero capacity.
+  - **Byte keys.** Supply a byte slice or a borrowed subview. A `split_byte` piece keeps the
+    input as its root even after the loop. Equality and hashing use the length and the bytes in
+    the slice, independent of address and of bytes outside the slice.
+  - **Proof.** Text keys retain the owned table's encoding. Byte keys use the slice key
+    encoding of R-6e-5a, with units outside the slice zeroed before forming the lookup term.
+  - **Code.** Rust stores `&str` or `&[u8]`. LLVM stores the pointer and byte length with zero capacity.
+    [Binary keys](tests/spec/lang53_bytes.pruv), [live byte root](tests/spec/lang53_byte_root.pruv),
+    [mixed key types](tests/spec/lang53_byte_type.pruv).
   - **Tests.** [Map](tests/spec/r6g9_22_map.pruv), [set](tests/spec/r6g9_22_set.pruv),
     [result](tests/spec/r6g9_22_result.pruv), [live root](tests/spec/r6g9_22_write_while_live.pruv),
     [inout root](tests/spec/r6g9_22_inout_root.pruv), [one name](tests/spec/r6g9_22_dup_name.pruv),
@@ -6735,6 +6748,10 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   on every pass and ends at `len(text) + 2`, including after the final empty piece. For
   `lines()` the corresponding limit is `len(text)`. It is not a count of pieces.
   [Order, boundaries and lengths](tests/spec/lang39_split.pruv), [wrong separator](tests/must_reject/lang39_split_type.pruv).
+- R-6q-4 supports `for piece in data.split_byte(delimiter)` on a `[u8]` place. The delimiter is
+  evaluated once as a `u8`. Each match consumes one byte, with the same cursor and empty-piece
+  rules as a nonempty text delimiter. Empty input yields one empty piece. Each piece borrows
+  the input as `ref [u8]`. No UTF-8 boundary is assumed. [Binary split](tests/spec/lang53_bytes.pruv).
 - R-6q-4 also supports `for line in text.lines()` on a borrowed UTF-8 string. Each line is a
   borrowed slice of the input. LF terminates a line and an immediately preceding CR is part of
   that terminator. A lone CR remains in the line. Empty input yields no lines, a final terminator
@@ -6817,6 +6834,10 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   alongside `c: char`. Each iteration starts at `0 <= i < len(P)` and advances by the scalar width.
   Empty text yields no pairs. The same place, invariant, borrow and adapter rules apply.
   Rust emits one `char_indices()` loop and LLVM reuses the character decoder's byte offset.
+  On a `char` in code, `c.len_utf8()` and `c.len_utf16()` return `usize`. The UTF-8 width
+  is 1 below U+0080, 2 through U+07FF, 3 through U+FFFF and 4 above that. The UTF-16
+  width is 1 through U+FFFF and 2 above that. Both widths are exact in proofs.
+  [Width and truncation](tests/spec/lang53_bytes.pruv).
   [Offsets](tests/spec/lang53.pruv), [missing binder](tests/must_reject/lang53_indices.pruv).
 - R-6q-6d **Unicode classification and lowercasing.** In code, a `char` supports zero-argument
   predicates returning `bool`. The Rust backend and the generated LLVM Rust bindings use the

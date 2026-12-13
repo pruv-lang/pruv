@@ -4707,6 +4707,13 @@ impl<'a> FnVerifier<'a> {
             name if name.starts_with("pruv_unicode_") => {
                 let z = self.z.clone();
                 let c = arg(0)?.try_ast()?.clone();
+                if name == "pruv_unicode_len_utf16" {
+                    return Ok(Val::Int(z.ite(&c.lt_i(65536), &z.int(1), &z.int(2))));
+                }
+                if name == "pruv_unicode_len_utf8" {
+                    return Ok(Val::Int(z.ite(&c.lt_i(128), &z.int(1), &z.ite(&c.lt_i(2048), &z.int(2),
+                        &z.ite(&c.lt_i(65536), &z.int(3), &z.int(4))))));
+                }
                 if name == "pruv_unicode_lower_count" {
                     let count = z.func_decl(name, &[z.int_sort()], &z.int_sort()).apply(&[c]);
                     self.assume(st, g, z.and(&[count.ge_i(1), count.le_i(3)]));
@@ -4848,10 +4855,13 @@ impl<'a> FnVerifier<'a> {
                     self.assume(st, g, z.and(&[next.gt(cursor), next.le(&limit)]));
                     return Ok(Val::Int(next));
                 }
-                self.assume(st, g, z.and(&[lo.ge_i(0), lo.le(&text.n), self.str_boundary(text, &lo)]));
+                let bytes = name.ends_with("_byte");
+                let start = if bytes { z.bool_val(true) } else { self.str_boundary(text, &lo) };
+                self.assume(st, g, z.and(&[lo.ge_i(0), lo.le(&text.n), start]));
                 if name.starts_with("pruv_split_lo") { return Ok(Val::Int(lo)); }
                 let hi = z.fresh_int_const("split_hi");
-                self.assume(st, g, z.and(&[lo.le(&hi), hi.le(&text.n), self.str_boundary(text, &hi)]));
+                let end = if bytes { z.bool_val(true) } else { self.str_boundary(text, &hi) };
+                self.assume(st, g, z.and(&[lo.le(&hi), hi.le(&text.n), end]));
                 return Ok(Val::Int(hi));
             }
             "pruv_str_utf16" | "pruv_str_utf16_low" => {
@@ -8116,9 +8126,9 @@ impl<'a> FnVerifier<'a> {
         if matches!(ty.to_key().as_str(), "string" | "boxed_str") {
             let key = value.try_arr()?;
             Ok(self.model.text_map_key(&key.n, &key.a))
-        } else if ty.to_key() == "array_u16" {
+        } else if matches!(ty.to_key().as_str(), "array_u8" | "array_u16") {
             let key = value.try_arr()?;
-            Ok(self.model.u16_map_key(&key.n, &key.a))
+            Ok(self.model.slice_map_key(&key.n, &key.a))
         } else {
             Ok(value.try_ast()?.clone())
         }

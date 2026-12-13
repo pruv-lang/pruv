@@ -1553,7 +1553,7 @@ impl Model {
 
     /// `Model.try_sort_of` (Python `sort_of` raises `KeyError(name)` when there is no sort).
     pub fn map_key_sort(&self, ty: &GType) -> Result<Sort, String> {
-        if matches!(ty.to_key().as_str(), "string" | "boxed_str" | "array_u16") { Ok(self.int_sort.clone()) } else { self.try_sort_of(&Ty::from_gtype(ty)) }
+        if matches!(ty.to_key().as_str(), "string" | "boxed_str" | "array_u8" | "array_u16") { Ok(self.int_sort.clone()) } else { self.try_sort_of(&Ty::from_gtype(ty)) }
     }
 
     pub fn utf8_valid(&self, len: &Ast, bytes: &Ast) -> Ast {
@@ -1625,10 +1625,10 @@ impl Model {
         }).apply(&[len.clone(), bytes.clone()])
     }
 
-    /// SD-LANG-31 R-6e-5a: the map index of a `[u16]` key. The units past the length are replaced by 0 before
+    /// SD-LANG-31 R-6e-5a: the map index of a `[u16]` or borrowed `[u8]` key. The units past the length are replaced by 0 before
     /// `u16key` is applied, so two keys with the same length and the same units `0..n` are one term (array
     /// extensionality); keys of different content stay unconstrained (one uninterpreted function without axioms).
-    pub fn u16_map_key(&self, len: &Ast, units: &Ast) -> Ast {
+    pub fn slice_map_key(&self, len: &Ast, units: &Ast) -> Ast {
         let mut decl = self.u16key.borrow_mut();
         let f = decl.get_or_insert_with(|| {
             let array = self.z.array_sort(&self.int_sort, &self.int_sort);
