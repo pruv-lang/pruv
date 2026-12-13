@@ -15,7 +15,7 @@ both verified release back ends and reports unavailable lanes with exit 2.
 
 On PC Linux, the 20,012 pinned columns agreed with the independent specification
 and hand Rust. All four reset, indexing, centering and end-boundary mutants were
-killed. Both verified compilers rejected the exact `cover.fill(0)` operation
-with `type/unknown_method`. The hand entry and intended port keep the fill,
-borrow, traversal and mutation shape. Timing is gated on both generated bodies
-being available for structure comparison.
+killed. Both generated lanes agreed on the same cases. The inner loop
+uses the enclosing channel index to describe coverage as the count for
+completed channels plus the part of the current band already updated.
+The fill, borrow, traversal and mutation shape is unchanged.

@@ -6496,8 +6496,9 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   `Vec<T>` with `T` an integer type, `bool` or `f64`, or a fixed array `[T; N]` (P7-1 B, a local, parameter or struct field;
   its `N` elements, typed as `a[k]` is), in index order. `x` is a read-only copy of the element, typed as the
   index read `P[k]` is (`i64` for `[u8]`/`[u16]`, with its range known). In an invariant, `index(x)` is the number of
-  elements already visited (the position of `x` in the body, `len(P)` after the loop); `index` is only defined
-  there, and also names the counter in a quantifier `trigger` of such an invariant (L-gaps 15; tests:
+  elements already visited (the position of `x` in the body, `len(P)` after the loop). For a plain read-only
+  element loop this position is also available inside nested `while` and counted loop invariants unless
+  a function named `index` is in scope. The accessor is invariant-only and also names the counter in a quantifier `trigger` of such an invariant (L-gaps 15; tests:
   [trigger](tests/spec/lgaps15_for_slice_trigger.pruv), [lost fact](tests/spec/lgaps15_for_slice_trigger_lost.pruv)); a
   quantifier that binds the loop's own name shadows it, and `index(x)` there is the ordinary call
   ([shadow](tests/spec/lgaps15_for_slice_trigger_shadow.pruv)). The body holds `P` read-only: assigning, storing into, moving, place-binding (`let d = inout ..`) or passing `inout` an overlapping path,
