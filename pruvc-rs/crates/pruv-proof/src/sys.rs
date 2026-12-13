@@ -949,9 +949,9 @@ impl Ast {
     pub(crate) fn same_quantifier_body(&self, other: &Ast) -> bool {
         self.is_quantifier() && other.is_quantifier() && self.body().same(&other.body())
     }
-    /// Open a single universal integer binder at a fresh, arbitrary
-    /// index and instantiate a premise with the same range there too.
-    pub(crate) fn matching_instances(&self, pc: &[Ast]) -> Option<(Ast, Ast)> {
+    /// Instantiate guarded universals at one arbitrary index. Keep the
+    /// guards intact, including at gaps between adjacent intervals.
+    pub(crate) fn range_instances<'a>(&self, pc: impl Iterator<Item = &'a Ast>, same_range: bool) -> Option<(Vec<Ast>, Ast)> {
         fn ranged(q: &Ast) -> Option<Ast> {
             if !q.is_quantifier() { return None; }
             let c = q.z.raw();
@@ -968,14 +968,19 @@ impl Ast {
         }
         let goal = ranged(self)?;
         let range = goal.arg(0);
-        let premise = pc.iter().rev().filter_map(ranged).find(|p| p.arg(0).same(&range))?;
+        let mut premises = pc.filter_map(ranged).filter(|p| !same_range || p.arg(0).same(&range));
+        let first = premises.next()?;
         let index = self.z.fresh_int_const("index");
-        // SAFETY: S1 S2. Both bodies have exactly one free de Bruijn
+        // SAFETY: S1 S2. Each body has at most one free de Bruijn
         // variable of sort Int. Z3 shifts it through nested binders.
         let at = |body: Ast| unsafe {
             self.z.wrap(nn(z::Z3_substitute_vars(self.z.raw(), body.raw, 1, &index.raw)))
         };
-        Some((at(premise), at(goal)))
+        let mut local = vec![at(first)];
+        if !same_range {
+            local.extend(premises.map(at));
+        }
+        Some((local, at(goal)))
     }
     fn body(&self) -> Ast {
         // SAFETY: S1 S2 — kind()==QUANTIFIER.

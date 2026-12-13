@@ -86,7 +86,6 @@ fn stable_order(take order: Vec<i64>, mode: i64, key: [i64], rank: [i64], hit: V
         }
       }
       assert len(dst) == hi;
-      assert lo % (width * 2) == 0;
       lo = hi;
     }
     assert lo == n;

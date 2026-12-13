@@ -401,6 +401,7 @@ fn ghost_error(line: i64, col: i64, code: &str, message: impl Into<String>) -> P
 
 #[derive(Clone)]
 struct FuncInfo {
+    has_cost: bool,
     src_name: String,
     line: i64,
     col: i64,
@@ -1889,6 +1890,7 @@ impl Checker {
             funcs.insert(
                 name.clone(),
                 Rc::new(FuncInfo {
+                    has_cost: f.cost.is_some(),
                     src_name: written.to_string(),
                     line: f.line,
                     col: f.col,
@@ -10858,6 +10860,7 @@ impl Checker {
             }
         }
         let f = FuncInfo {
+            has_cost: false,
             src_name: "pruv::mem".into(),
             line: 0,
             col: 0,
@@ -12649,6 +12652,7 @@ impl Checker {
                 ));
             }
             Rc::new(FuncInfo {
+                has_cost: false,
                 src_name: n.clone(),
                 line: 0,
                 col: 0,
@@ -13626,6 +13630,11 @@ fn x_scan_expr(e: &Expr, checker: &Checker) -> Option<String> {
         Expr::Call(c) if crate::ast::ValueMatch::matches(c) => Some("it uses a value `match`".into()),
         Expr::Call(c) => {
             // R-6-2a (SD-LANG-16, gap 56): the contract-only option observers expand like the contract that holds them
+            // A costed helper cannot expand. Classify its caller before
+            // building templates so eligible wrappers use their ensures.
+            if checker.funcs.get(&c.name).is_some_and(|f| f.has_cost) {
+                return Some(format!("it calls {} with a cost clause", c.name));
+            }
             if checker.funcs.get(&c.name).is_some_and(|f| !f.tparams.is_empty()) {
                 return Some(format!("it calls the generic function {}", c.name));
             }

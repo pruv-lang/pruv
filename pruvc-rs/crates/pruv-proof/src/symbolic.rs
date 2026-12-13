@@ -2414,9 +2414,8 @@ impl<'a> FnVerifier<'a> {
             return Ok(Some(self.wf_buf(ft, &n, &a)?));
         }
         if matches!(ft.coll(), Some(Coll::Map(..))) {
-            let (_, f) = self.model.map_field(ft)?;
-            let n = f.accs[2].apply1(term);
-            return Ok(Some(self.z.and(&[n.ge_i(0), n.le_i(MAX_LEN)])));
+            let value = self.field_val(ft, term.clone(), "")?;
+            return self.wf_map(value.try_map()?).map(Some);
         }
         self.try_wf(ft, term)
     }
@@ -2459,10 +2458,18 @@ impl<'a> FnVerifier<'a> {
         })
     }
 
+    // A fresh map or set (including after loop havoc) has independent
+    // membership and length symbols. At length zero no key can be present.
+    fn wf_map(&self, m: &MapV) -> R<Ast> {
+        let keys = self.model.map_key_sort(&m.kty)?;
+        let empty = self.z.const_array(&keys, &self.z.bool_val(false));
+        Ok(self.z.and(&[m.n.ge_i(0), m.n.le_i(MAX_LEN), m.n.eq(&self.z.int(0)).implies(&m.d.eq(&empty))]))
+    }
+
     /// `wf(ty, v)` of an environment value: an Arr view of a buffer field (G9) uses the buffer branch, anything else `try_wf`.
     fn wf_of_val(&self, ty: &Ty, v: &Val) -> R<Option<Ast>> {
         if let Val::Map(m) = v {
-            return Ok(Some(self.z.and(&[m.n.ge_i(0), m.n.le_i(MAX_LEN)])));
+            return self.wf_map(m).map(Some);
         }
         if let Val::File(f) = v { return Ok(Some(self.wf_file(f))); }
         if let Val::Proc(p) = v { return Ok(Some(self.wf_proc(p))); }
@@ -2936,7 +2943,7 @@ impl<'a> FnVerifier<'a> {
                 Val::Map(old_map) => {
                     let nv = self.try_fresh(n, &Ty::Inst(GType::new("hashmap", vec![old_map.kty.clone(), old_map.vty.clone()])))?;
                     let m = nv.try_map()?.clone();
-                    h.pc.push(self.z.and(&[m.n.ge_i(0), m.n.le_i(MAX_LEN)]));
+                    h.pc.push(self.wf_map(&m)?);
                     h.env.set(n, Val::Map(m));
                 }
                 Val::Int(_) => {
@@ -4485,6 +4492,40 @@ impl<'a> FnVerifier<'a> {
         Ok(Some(v))
     }
 
+    // Only total scalar tests can be evaluated under a new binder without
+    // adding path assumptions or discharging code obligations at that binder.
+    fn iter_test(&mut self, cb: &ast::Call, seq: &Arr, all: bool, st: &mut State, env: &Env) -> R<Option<Ast>> {
+        fn total(e: &Expr) -> bool {
+            match e {
+                Expr::Var(_) | Expr::BoolLit(_) | Expr::IntLit(_) => true,
+                Expr::Unary(u) => u.op == "!" && total(&u.operand),
+                Expr::Binary(b) => matches!(b.op.as_str(), "==" | "!=" | "<" | "<=" | ">" | ">=" | "&&" | "||")
+                    && total(&b.left) && total(&b.right),
+                _ => false,
+            }
+        }
+        let Some(&f) = self.funcs.get(&cb.name) else { return Ok(None) };
+        let [Stmt::Return(ret)] = f.body.as_slice() else { return Ok(None) };
+        let Some(body) = ret.value.as_ref().filter(|e| total(e)) else { return Ok(None) };
+        let Some((param, captures)) = f.params.split_last() else { return Ok(None) };
+        if captures.len() != cb.args.len() || f.params.iter().any(|p| p.ty != "bool" && intwidth::of(&p.ty).is_none()) {
+            return Ok(None);
+        }
+        let mut local = Env::default();
+        for (p, arg) in captures.iter().zip(&cb.args) {
+            let Expr::Var(v) = arg else { return Ok(None) };
+            let Some(value @ (Val::Int(_) | Val::Bool(_))) = env.try_get(&v.name) else { return Ok(None) };
+            local.set(&p.name, value.clone());
+        }
+        let k = self.z.fresh_int_const("item");
+        let item = seq.a.select(&k);
+        local.set(&param.name, if param.ty == "bool" { Val::Bool(item) } else { Val::Int(item) });
+        let test = self.ev_ast(body, st, &[], false, &local)?;
+        let zero = self.z.int(0);
+        Ok(Some(if all { self.forall_q(&k, &zero, &seq.n, &test) }
+            else { self.exists_q(&k, &zero, &seq.n, &test) }))
+    }
+
     fn call(&mut self, e: &Expr, x: &ast::Call, st: &mut State, g: &[Ast], code: bool, env: &Env) -> R<Val> {
         let n = x.name.as_str();
         if let Some((param, _)) = &x.old {
@@ -4516,6 +4557,11 @@ impl<'a> FnVerifier<'a> {
                 let present = if constant == Some(false) { self.z.bool_val(false) } else { self.z.and(&[i.ge_i(0), i.lt(len)]) };
                 let result = self.z.ite(&present, &o.some.apply1(&i), &o.none);
                 return Ok(Val::Dt(result, ty));
+            }
+            if let (None, Expr::Call(cb)) = (constant, &x.args[1]) {
+                if let Some(test) = self.iter_test(cb, seq.try_arr()?, n == "pruv_iter_all", st, env)? {
+                    return Ok(Val::Bool(test));
+                }
             }
             let choice = constant.map(|b| self.z.bool_val(b)).unwrap_or_else(|| self.z.fresh_int_const("predicate").eq(&self.z.int(0)));
             return Ok(Val::Bool(if n == "pruv_iter_all" { self.z.or(&[len.eq(&self.z.int(0)), choice]) }
@@ -6023,7 +6069,7 @@ impl<'a> FnVerifier<'a> {
             self.assume(st, g, self.wf_pargs(a));
         } else if let Val::Map(rm) = &res {
             // G6 A1
-            let w = self.z.and(&[rm.n.ge_i(0), rm.n.le_i(MAX_LEN)]);
+            let w = self.wf_map(rm)?;
             self.assume(st, g, w);
         } else if let Some(w) = self.try_wf(&rty, res.try_ast()?)? {
             self.assume(st, g, w);
@@ -7484,6 +7530,8 @@ impl<'a> FnVerifier<'a> {
                 };
                 m.d = m.d.store(&k, &z.bool_val(false));
                 m.n = m.n.sub(&z.ite(&has, &z.int(1), &z.int(0)));
+                // A last removal also rules out every other key.
+                self.assume(st, g, self.wf_map(&m)?);
                 let Expr::InoutArg(place) = &x.args[0] else { return Err("missing inout place".into()) };
                 self.store_collection_place(&place.expr, st, Val::Map(m), g)?;
                 Ok(result)
@@ -8235,7 +8283,19 @@ impl<'a> FnVerifier<'a> {
                         let z0 = self.z.int(0);
                         self.z.and(&[v.ge(&z0), v.lt(&self.z.int_str("18446744073709551616"))])
                     };
-                    parts.push(Some(if wide { u64_range(&l) } else { in_range(&self.z, &l) }));
+                    // Real integer buffer elements fit i64 even where the
+                    // abstract array does not constrain their range. Int2BV
+                    // is total. Keep index checks in dl/dr and check any
+                    // arithmetic on the element separately.
+                    let operand = |e: &Expr, v: &Ast| {
+                        if wide { return Some(u64_range(v)); }
+                        if matches!(e, Expr::Index(i) if matches!(&*i.array, Expr::Var(a)
+                            if matches!(a.ty.as_deref(), Some("array" | "array_u8" | "array_u16" | "vec<i64>")))) {
+                            return None;
+                        }
+                        Some(in_range(&self.z, v))
+                    };
+                    parts.push(operand(&x.left, &l));
                     if matches!(x.op.as_str(), "<<" | ">>") {
                         parts.push(Some(self.z.and(&[r.ge_i(0), r.lt_i(64)])));
                         if x.op == "<<" && wide {
@@ -8253,7 +8313,7 @@ impl<'a> FnVerifier<'a> {
                             parts.push(Some(fits));
                         }
                     } else {
-                        parts.push(Some(if wide { u64_range(&r) } else { in_range(&self.z, &r) }));
+                        parts.push(operand(&x.right, &r));
                     }
                 }
                 Ok(conj(&self.z, parts))
@@ -9958,7 +10018,7 @@ impl<'a> FnVerifier<'a> {
                 Val::Loop(p) => st.pc.push(self.wf_loop(p)),
                 Val::Lis(l) => st.pc.push(self.wf_lis(l)),
                 Val::PArgs(a) => st.pc.push(self.wf_pargs(a)),
-                Val::Map(m) => st.pc.push(self.z.and(&[m.n.ge_i(0), m.n.le_i(MAX_LEN)])),
+                Val::Map(m) => st.pc.push(self.wf_map(m)?),
                 other => {
                     if let Some(w) = self.try_wf(&rty, other.try_ast()?)? {
                         st.pc.push(w);
@@ -10035,7 +10095,7 @@ impl<'a> FnVerifier<'a> {
                 Val::PArgs(a) => pc.push(self.wf_pargs(a)),
                 Val::Map(m) => {
                     // G6 A1
-                    pc.push(self.z.and(&[m.n.ge_i(0), m.n.le_i(MAX_LEN)]));
+                    pc.push(self.wf_map(m)?);
                     shape.push(pc[pc.len() - 1].clone());
                 }
                 other => {
