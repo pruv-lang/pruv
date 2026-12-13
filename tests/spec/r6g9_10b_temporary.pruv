@@ -1,0 +1,10 @@
+// spec: R-6g9-10b reject
+fn store(s: str, inout out: Vec<ref str>) -> () from(s) ! alloc {
+  vec_clear::<ref str>(inout out);
+  vec_push::<ref str>(inout out, s);
+}
+fn test(c: bool) -> i64 ! alloc {
+  let mut parts: Vec<ref str> = vec_new::<ref str>();
+  store(if c { "a" } else { "b" }, inout parts);
+  return len(parts);
+}

@@ -1289,7 +1289,7 @@ impl<'a> Ownership<'a> {
             .map(|p| p.name.clone()).collect();
         self.inout_strings = f.params.iter().filter(|p| p.mode_pos.is_some() && p.ty == "string")
             .map(|p| p.name.clone()).collect();
-        self.view_lists.clear();
+        self.view_lists = f.params.iter().filter(|p| p.view_source.is_some()).map(|p| p.name.clone()).collect();
         self.proc = f
             .params
             .iter()

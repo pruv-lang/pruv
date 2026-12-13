@@ -1,0 +1,4 @@
+struct Saved { items: Vec<ref str> }
+fn store(s: str, inout out: Vec<ref str>) -> () from(s) {
+  let saved: Saved = Saved { items: move out };
+}

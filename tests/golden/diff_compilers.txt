@@ -2663,6 +2663,10 @@ must_reject|must_reject/t21_reserved_param.pruv	2 cases: exit 2	llvm=25f62e95c5b
 must_reject|must_reject/t22_reserved_local.pruv	2 cases: exit 2	llvm=05b7c9891100	rust=05b7c9891100
 must_reject|must_reject/t23_reserved_dunder.pruv	2 cases: exit 2	llvm=b811b7fe8d04	rust=b811b7fe8d04
 must_reject|must_reject/t24_reserved_rust_kw.pruv	2 cases: exit 2	llvm=6c873e9efa28	rust=6c873e9efa28
+must_reject|must_reject/vl_conflict.pruv	2 cases: exit 2	llvm=fe09913b7a52	rust=fe09913b7a52
+must_reject|must_reject/vl_result.pruv	2 cases: exit 2	llvm=7523840a6f7c	rust=7523840a6f7c
+must_reject|must_reject/vl_source.pruv	2 cases: exit 2	llvm=a1ed998d97be	rust=a1ed998d97be
+must_reject|must_reject/vl_store.pruv	2 cases: exit 2	llvm=36b9de525176	rust=36b9de525176
 runtime|runtime/cd_ensures_prev [--no-verify]	2 cases: exit 2	llvm=698e4158750d	rust=5b58d3dd3977
 runtime|runtime/cd_ensures_prev [default]	2 cases: exit 2	llvm=d0d7358695d4	rust=2d784b274912
 runtime|runtime/cd_euclid_mod [--no-verify]	2 cases: exit 2	llvm=beac351e5392	rust=90f2b8893339

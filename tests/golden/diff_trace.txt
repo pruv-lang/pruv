@@ -2583,6 +2583,10 @@ must_reject|tests/must_reject/t21_reserved_param.pruv	1 case: obl=0 1	default=e9
 must_reject|tests/must_reject/t22_reserved_local.pruv	1 case: obl=0 1	default=85d7cd8ea94e
 must_reject|tests/must_reject/t23_reserved_dunder.pruv	1 case: obl=0 1	default=e28733955aae
 must_reject|tests/must_reject/t24_reserved_rust_kw.pruv	1 case: obl=0 1	default=0812adec84df
+must_reject|tests/must_reject/vl_conflict.pruv	1 case: obl=0 1	default=0d8794d718df
+must_reject|tests/must_reject/vl_result.pruv	1 case: obl=0 1	default=cf2cbf4879e6
+must_reject|tests/must_reject/vl_source.pruv	1 case: obl=0 1	default=85cb5464e05c
+must_reject|tests/must_reject/vl_store.pruv	1 case: obl=0 1	default=b45f76c914a2
 runtime|tests/runtime/cd_ensures_prev.pruv	1 case: obl=4 1	default=a60aa83edc05
 runtime|tests/runtime/cd_euclid_mod.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/cd_reach_index.pruv	1 case: obl=1 1	default=77d9c47d11c0

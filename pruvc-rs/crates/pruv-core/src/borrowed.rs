@@ -427,6 +427,20 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
             && matches!(f.ret.as_str(), "@ref<str>" | "@ref<array_u8>" | "@ref<array_u16>");
         let host_text = host && f.foreign.is_none() && f.tparams.is_empty()
             && prog.raw_entries.as_deref() != Some("c") && f.params.iter().all(|p| p.mode_pos.is_none());
+        // A unit result leaves the existing from-clause free to describe one output list.
+        // Resolve it before erasing the element type, keeping result loans separate.
+        if let Some(out) = f.params.iter().position(|p| p.ty.contains("@ref") && view_list_type_base(&p.ty) == Some("str")) {
+            let Some([source]) = f.borrow_from.as_deref() else { return Err(signature(f.line, f.col)) };
+            let Some(index) = f.params.iter().position(|p| &p.name == source && p.ty == "str"
+                && !p.take && p.mode_pos.is_none()) else { return Err(signature(f.line, f.col)) };
+            if !f.tparams.is_empty() || f.foreign.is_some() || f.ret != "unit"
+                || f.params[out].mode_pos.is_none() || f.params[out].take || host && prog.raw_entries.is_some() {
+                return Err(signature(f.line, f.col));
+            }
+            f.params[out].ty = "vec<string>".into();
+            f.params[out].view_source = Some(index);
+            f.borrow_from = None;
+        }
         for p in &mut f.params {
             if (permitted || host_text) && !p.take && p.mode_pos.is_none() && is_option_str_view(&p.ty) {
                 continue;
@@ -713,7 +727,7 @@ pub(crate) fn first_borrow(prog: &Program) -> Option<(i64, i64)> {
         }
     }
     for f in &prog.functions {
-        if f.borrow_from.is_some() {
+        if f.borrow_from.is_some() || f.params.iter().any(|p| p.view_source.is_some()) {
             return Some((f.line, f.col));
         }
         let mut position = None;
@@ -1141,14 +1155,27 @@ impl Analysis<'_> {
             && x.args.first().is_some_and(|a| !matches!(a, Expr::InoutArg(_)) && self.list_name(a).is_some()))
     }
 
+    // An ordinary string argument selected by value owns a temporary, even if both arms are
+    // literals. Only a view binding lowers the selection itself as a borrow.
+    fn retained_source(&self, e: &Expr, locals: &HashMap<String, Origin>) -> Res<Roots> {
+        if matches!(e, Expr::Call(c) if c.ty.as_deref() == Some("str")
+            && (crate::ast::ValueIf::matches(c) || crate::ast::ValueMatch::matches(c))) {
+            return Err(error(e.line(), e.col(), "borrow_escape", "bind the selection to a ref str local before borrowing it"));
+        }
+        self.provenance(e, locals)
+    }
+
     /// R-6g9-10: a push adds the element's provenance to the list; every root must be visible where the list is
     /// declared, so the list never outlives a local it borrows.
     fn list_push(&self, list: &str, value: &Expr, locals: &HashMap<String, Origin>) -> Res<()> {
-        let roots = self.provenance(value, locals)?;
+        let roots = self.retained_source(value, locals)?;
         let scope = self.list_scope.borrow();
         for source in roots.keys() {
             let base = source.root.split('.').next().unwrap_or(&source.root);
             if scope.get(list).is_some_and(|names| !names.contains(base)) {
+                if !locals.contains_key(list) {
+                    return Err(error(value.line(), value.col(), "borrow_escape", "view is outside the output list's from-clause"));
+                }
                 return Err(PruvError::new("type", value.line(), value.col(), "borrow_escape",
                     format!("{list} would outlive {base}, declared after the list or in an inner block"),
                     "declare the list after the data it borrows"));
@@ -1230,7 +1257,7 @@ impl Analysis<'_> {
                         return self.provenance(c.arg.as_deref().unwrap(), locals);
                     }
                 }
-                Expr::Call(c) if matches!(c.name.as_str(), "subview" | "str_bytes" | "string_trim_char" | "string_trim") => return self.provenance(&c.args[0], locals),
+                Expr::Call(c) if matches!(c.name.as_str(), "subview" | "str_bytes" | "string_trim_char" | "string_trim") => return self.retained_source(&c.args[0], locals),
                 // GAPFIX-14a S3 (R-6w-9): a value `if` of views borrows what either arm borrows
                 Expr::Call(c) if crate::ast::ValueIf::matches(c) => {
                     for arm in &c.args[1..] {
@@ -1338,7 +1365,7 @@ impl Analysis<'_> {
                             };
                             // LG7-4 (R-6g9-24): a plain record lent to a view result must be a place; a literal or
                             // a value if / match of literals is a temporary that ends before the view's use (E0716)
-                            let sources = self.provenance(value, locals)?;
+                            let sources = self.retained_source(value, locals)?;
                             if sources.is_empty() && self.structs.contains(p.ty.as_str())
                                 && !self.records.contains_key(p.ty.as_str()) {
                                 return Err(signature(a.line(), a.col()));
@@ -1428,6 +1455,19 @@ impl Analysis<'_> {
                             }
                         }
                         if let Some(callee) = callee {
+                            // Forwarding adds the actual source's roots to the caller's list, just like a push.
+                            for (arg, param) in c.args.iter().zip(&callee.params) {
+                                if let Some(i) = param.view_source {
+                                    let Some(list) = self.list_name(arg) else {
+                                        failure = Some(signature(arg.line(), arg.col()));
+                                        return;
+                                    };
+                                    if let Err(err) = self.list_push(list, &c.args[i], locals) {
+                                        failure = Some(err);
+                                        return;
+                                    }
+                                }
+                            }
                             if callee.borrow_from.is_some() {
                                 if let Err(error) = self.provenance(e, locals) {
                                     failure = Some(error);
@@ -1783,7 +1823,7 @@ pub(crate) fn check(prog: &Program, place_functions: &PlaceFunctions) -> Res<()>
             (doc_list || analysis.records.contains_key(ty.name.as_str()) || (read && analysis.structs.contains(ty.name.as_str())))
                 .then(|| (p.name.clone(), Origin::Param))
         }).collect();
-        let mut lists = view_lists(f, analysis.functions.contains_key("vec_join"))?;
+        let mut lists = view_lists(f, &analysis.functions)?;
         // R-6g9-22: like a view list, a borrowed table's name is declared once in its function (provenance is per name)
         let (mut tables, mut declared): (Vec<String>, Vec<(String, i64, i64)>) = (Vec::new(), Vec::new());
         crate::foreign_shim::walk_stmts(&f.body, &mut |n| match n {
@@ -1804,12 +1844,22 @@ pub(crate) fn check(prog: &Program, place_functions: &PlaceFunctions) -> Res<()>
             }
             if f.params.iter().any(|p| &p.name == t) { return Err(signature(f.line, f.col)); }
         }
+        let output = f.params.iter().find_map(|p| p.view_source.map(|i| (&p.name, &f.params[i].name)));
+        if let Some((name, source)) = output {
+            if declared.iter().any(|(n, _, _)| n == name || n == source) {
+                return Err(signature(f.line, f.col));
+            }
+            lists.push(name.clone());
+        }
         lists.extend(tables);
         let docs = doc_lists(f, &analysis)?;
         *analysis.doc_lists.borrow_mut() = docs.iter().cloned().collect();
         lists.extend(docs);
         *analysis.lists.borrow_mut() = lists.iter().map(|name| (name.clone(), Roots::new())).collect();
         analysis.list_scope.borrow_mut().clear();
+        if let Some((name, source)) = output {
+            analysis.list_scope.borrow_mut().insert(name.clone(), HashSet::from([source.clone()]));
+        }
         let params = || f.params.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
         if !lists.is_empty() {
             // R-6g9-10: an element read carries the list's provenance, which a later push can grow: repeat until the
@@ -1946,10 +1996,10 @@ fn doc_lists(f: &Function, analysis: &Analysis) -> Res<Vec<String>> {
     Ok(lists)
 }
 
-/// R-6g9-10: the view lists of `f`. A list is a local: it may only be pushed to (`vec_push(inout l, v)`), read
+/// R-6g9-10: a local or inout view list may only be forwarded to a matching output, pushed to, read
 /// (`vec_get(l, i)`, `len(l)`), cleared or reserved; any other use of its name (a move, an argument, a return, a
 /// store) would let it escape. Each list name is bound once in the function.
-fn view_lists(f: &Function, user_join: bool) -> Res<Vec<String>> {
+fn view_lists(f: &Function, funcs: &HashMap<&str, &Function>) -> Res<Vec<String>> {
     let mut lists = Vec::new();
     let mut records = HashSet::new();
     let mut reads = HashSet::new();
@@ -1975,10 +2025,11 @@ fn view_lists(f: &Function, user_join: bool) -> Res<Vec<String>> {
         });
         if let Some(err) = invalid { return Err(err); }
     }
-    if lists.is_empty() { return Ok(lists); }
-    let set: HashSet<&str> = lists.iter().map(String::as_str).collect();
+    let outputs = f.params.iter().filter(|p| p.view_source.is_some()).map(|p| p.name.as_str());
+    if lists.is_empty() && outputs.clone().next().is_none() { return Ok(lists); }
+    let set: HashSet<&str> = lists.iter().map(String::as_str).chain(outputs).collect();
     // a program's own `vec_join` keeps the name (R-6g9-16), so passing the list to it is an escape
-    fn uses(e: &Expr, set: &HashSet<&str>, uj: bool) -> Res<()> {
+    fn uses(e: &Expr, set: &HashSet<&str>, funcs: &HashMap<&str, &Function>) -> Res<()> {
         let escape = |line, col| error(line, col, "borrow_escape", "a Vec<ref str> list cannot leave its function's operations");
         let list = |a: &Expr, inout: bool| match (a, inout) {
             (Expr::InoutArg(x), true) => matches!(&*x.expr, Expr::Var(v) if set.contains(v.name.as_str())),
@@ -1987,15 +2038,22 @@ fn view_lists(f: &Function, user_join: bool) -> Res<Vec<String>> {
         };
         match e {
             Expr::Call(c) if matches!(c.name.as_str(), "vec_push" | "vec_clear" | "vec_truncate" | "vec_reverse" | "vec_sort_by" | "vec_sort_by_key" | "vec_reserve" | "vec_pop")
-                && c.args.first().is_some_and(|a| list(a, true)) => c.args[1..].iter().try_for_each(|a| uses(a, set, uj)),
-            Expr::Call(c) if (matches!(c.name.as_str(), "vec_get" | "len" | "vec_views_len" | "pruv_vec_join") || c.name == "vec_join" && !uj)
-                && c.args.first().is_some_and(|a| list(a, false)) => c.args[1..].iter().try_for_each(|a| uses(a, set, uj)),
+                && c.args.first().is_some_and(|a| list(a, true)) => c.args[1..].iter().try_for_each(|a| uses(a, set, funcs)),
+            Expr::Call(c) if (matches!(c.name.as_str(), "vec_get" | "len" | "vec_views_len" | "pruv_vec_join") || c.name == "vec_join" && !funcs.contains_key("vec_join"))
+                && c.args.first().is_some_and(|a| list(a, false)) => c.args[1..].iter().try_for_each(|a| uses(a, set, funcs)),
+            Expr::Call(c) if funcs.contains_key(c.name.as_str()) => {
+                let params = &funcs[c.name.as_str()].params;
+                c.args.iter().enumerate().try_for_each(|(i, a)| {
+                    if list(a, true) && params.get(i).is_some_and(|p| p.view_source.is_some()) { Ok(()) }
+                    else { uses(a, set, funcs) }
+                })
+            }
             Expr::Var(v) if set.contains(v.name.as_str()) => Err(escape(v.line, v.col)),
             Expr::Move(m) if set.contains(m.name.as_str()) => Err(escape(m.line, m.col)),
-            _ => crate::refine::kids(e).into_iter().try_for_each(|k| uses(k, set, uj)),
+            _ => crate::refine::kids(e).into_iter().try_for_each(|k| uses(k, set, funcs)),
         }
     }
-    fn block(body: &[Stmt], set: &HashSet<&str>, uj: bool) -> Res<()> {
+    fn block(body: &[Stmt], set: &HashSet<&str>, funcs: &HashMap<&str, &Function>) -> Res<()> {
         for st in body {
             let (mut exprs, mut writes, mut blocks) = (Vec::new(), Vec::new(), Vec::new());
             walk_statement(st, &mut |e| exprs.push(e), &mut |name, _, line, col| writes.push((name, line, col)),
@@ -2003,11 +2061,11 @@ fn view_lists(f: &Function, user_join: bool) -> Res<Vec<String>> {
             if let Some((_, line, col)) = writes.into_iter().find(|(name, _, _)| set.contains(name)) {
                 return Err(error(line, col, "borrow_escape", "a Vec<ref str> list cannot be reassigned"));
             }
-            exprs.into_iter().try_for_each(|e| uses(e, set, uj))?;
-            blocks.into_iter().try_for_each(|b| block(b, set, uj))?;
+            exprs.into_iter().try_for_each(|e| uses(e, set, funcs))?;
+            blocks.into_iter().try_for_each(|b| block(b, set, funcs))?;
         }
         Ok(())
     }
-    block(&f.body, &set, user_join)?;
+    block(&f.body, &set, funcs)?;
     Ok(lists)
 }
