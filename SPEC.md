@@ -5125,7 +5125,13 @@ UTF-8 arguments with the same placement rules, affine with auto-drop; an argumen
 | Operation | Effects | Meaning / contract |
 |---|---|---|
 | `proc_args_new() -> ProcessArgs`, `proc_args_push(take a, arg: str) -> ProcessArgs` | alloc | build the list; `proc_args_len` counts it; push requires `proc_args_len(a) < 2^40` and adds one (R-6l-2) |
-| `proc_run(program: str, args: Vec<String>, cwd: str, env_names: ProcessArgs, env_values: ProcessArgs, timeout_ms: i64, cap: i64) -> Result<String, i64>` | proc, alloc | blocking capture with a deadline and a combined output limit (R-6l-7) |
+| `proc_run(program: str, args: Vec<String>, cwd: str, env_names: ProcessArgs, env_values: ProcessArgs, timeout_ms: i64, cap: i64, keep_stdin_open: bool) -> Result<String, i64>` | proc, alloc | blocking capture with a deadline and independent raw byte limits (R-6l-7) |
+| `proc_spawn_detached(program: str, args: ProcessArgs, cwd: str) -> Process` | proc, alloc | new group, null streams, closed stdin, must consume (R-6l-8) |
+| `proc_pid(p: Process) -> i64` | proc | borrowed child pid in 0..4294967295, zero if spawn failed |
+| `proc_signal(pid: i64, group: bool, force: bool) -> Option<bool>` | proc | group or individual, KILL if force else TERM. Some(true) sent, Some(false) gone, None denied or indeterminate |
+| `proc_alive(pid: i64) -> bool`, `proc_group_gone(pid: i64) -> bool` | proc | individual existence and confirmed group absence |
+| `proc_start_id(pid: i64) -> Result<String, i64>` | proc, alloc | opaque start identifier or Err(1) if unavailable |
+| `proc_pause(ms: i64) -> ()` | proc | blocking poll delay in milliseconds, clamped to 0..50 |
 | `proc_spawn(program: str, args: ProcessArgs, cwd: str) -> Process` | proc, alloc | no requires; ok and stdin open, or not ok with error 1 or 2. `cwd == ""` inherits |
 | `proc_spawn_env(program: str, args: ProcessArgs, cwd: str, env_names: ProcessArgs, env_values: ProcessArgs) -> Process` | proc, alloc | same contract as `proc_spawn`; the child inherits the parent environment, then the pairs are set in order (last wins, no removal); unequal counts, empty name, `=` or NUL in a name, NUL in a value: error 1 |
 | `proc_spawn_quiet(program: str, args: ProcessArgs, cwd: str) -> Process` | proc, alloc | same contract as `proc_spawn`; the child's stderr is the null device, so stream 2 holds no bytes and reaches end of file at the first read (R-6l-3) |
@@ -5144,21 +5150,46 @@ stdin and empties both buffers, so only `wait`/`kill` remain allowed. `Ok(7)` is
 Unix signal exit is the negative signal number, a Windows code its unsigned 32-bit value. Both output pipes are
 drained internally whichever stream is read, so a full stderr cannot hang a stdout reader. Observers never
 query the OS: the same value always answers the same, and new output becomes visible only at the next effect
-operation. The handle operations have no protocol deadlock, timeout or process tree handling; a wait returns at the reap of the direct child
+operation. Ordinary spawns provide no protocol deadlock, timeout or process tree handling; a wait returns at the reap of the direct child
 whatever a descendant holds (R-6l-5).
 
 - R-6l-7 All Windows process launches use CREATE_NO_WINDOW. Outside a Loop, `proc_run` borrows an
   argument vector, inherits cwd and environment with the overrides and validation of `proc_spawn_env`,
-  connects stdin to the null device and drains both pipes concurrently. No preconditions. The verifier
-  gives a well-formed String on success or a code in 1..3 or 5..9 inclusive. Bad input (1) includes a
-  timeout outside 1..=2^40 milliseconds or a cap outside 0..=2^40 bytes. Errors 2, 3, 5 and 6 are spawn,
-  read (including reader setup), reap and kill failures. The monotonic deadline starts after spawn and
-  covers both EOFs and exit. On timeout (7) or more than cap raw bytes across stdout and stderr (8),
-  hard-kill the direct child (SIGKILL or TerminateProcess) and reap it. OS scheduling and cleanup can add
-  latency. Descendants are outside this operation and a reader may remain blocked on an inherited pipe.
+  and drains stdout and stderr on the calling thread. With `keep_stdin_open` true the child
+  receives a pipe held open without input until exit or cancellation. False connects stdin to
+  the null device (immediate EOF). No preconditions. The verifier gives a well-formed String on
+  success or a code in 1..3 or 5..9 inclusive. Bad input (1) includes a timeout outside
+  1..=2^40 milliseconds or a cap outside 0..=2^40 bytes. Errors 2, 3, 5 and 6 mean spawn, read,
+  reap and kill failures. The monotonic deadline starts after spawn and covers the start of
+  the final nonblocking exit poll. After observing direct child exit, capture all bytes already
+  available in each pipe, close both read ends and reap. Later writes by descendants are outside
+  the result. Inherited pipes cannot keep the caller or a reader thread waiting for EOF.
+  The cap applies separately to each stream before UTF-8 conversion. Exactly cap bytes on both
+  streams succeeds. Discard stderr without decoding. On timeout (7) or more than cap bytes
+  in either stream (8), hard-kill the new Unix group or Windows Job and reap the leader.
+  OS scheduling and cleanup can add latency. Unix descendants leaving the group can escape.
+  Closing the Windows Job also ends remaining members on normal return, while Unix leaves
+  surviving descendants alone on normal return.
   Nonzero or signal exit gives 9. Success returns stdout decoded as UTF-8 with replacement, with error 8 if
   decoding would exceed the String length bound. Tests [accept](tests/spec/r6l_7_run.pruv),
   [reject](tests/spec/r6l_7_run_error.pruv), [runtime](tests/runtime/g10p_run.pruv).
+- R-6l-8 Detached spawn validates inputs like `proc_spawn` and has the same errors. Both public buffers
+  start empty with EOF flags false. Stdin is closed even on success. Both reads immediately reach EOF.
+  All seven new operations have no preconditions. OS observations are fresh, including the bounded pid.
+  A start ID uses macOS BSD start seconds and microseconds, Linux boot ID and stat field 22, or Windows
+  creation ticks. Compare it with a recorded ID before signalling. An unreadable ID for a live pid
+  leaves identity unknown. Checks are snapshots and do not make a later signal atomic.
+  Unix uses a new process group, positive pid or negative group target, kill with signal zero for
+  existence (EPERM counts as alive), ESRCH for absence and EPERM for denial. Invalid targets, including
+  group 1 and nonpositive inputs, never broadcast or confirm absence. Windows starts suspended with
+  CREATE_NEW_PROCESS_GROUP and CREATE_NO_WINDOW and assigns a kill-on-close Job before resuming.
+  Both signal choices terminate forcibly. Group operations need the live Job in the same generated
+  module. Missing Job means no delivery and no confirmation. Zero active processes confirms absence.
+  `proc_kill` on a detached handle targets the group before reaping. After a poll reaps a Unix
+  leader, automatic cleanup no longer signals its reusable group number. `proc_wait` reaps only
+  the leader. Releasing the last Windows Job handle also terminates surviving members.
+  Tests [accept](tests/spec/r6l_8_tree.pruv), [reject](tests/spec/r6l_8_stdin.pruv),
+  [runtime](tests/runtime/g10p_tree.pruv).
 - R-6l-1 A `proc_read` whose `max` is not proved to be in `1..=2^40` is `verify/call_requires`. Tests:
   [accept](tests/spec/r6l_1_read_max_ok.pruv), [reject](tests/spec/r6l_1_read_max_zero.pruv).
 - R-6l-2 `proc_args_push(take a, arg)` requires `proc_args_len(a) < 2^40` and ensures the count is one more; a
@@ -8790,6 +8821,20 @@ needed. Each active call occupies a libuv worker for its duration. Waiting calls
 converted arguments in memory and do not occupy pool threads. The queue has no built-in size limit.
 Tests [accept](tests/spec/r7_9_task.pruv), [reject](tests/spec/r7_9_inout.pruv),
 [concurrency](tests/napi/check.cjs).
+
+R-7-10 A checked public `! proc, alloc` entry under `--emit napi` can return a bare `Process`.
+Its Promise transfers ownership to an opaque ProcessHandle or rejects on spawn failure.
+The transfer closes stdin and drains unexposed output in discard mode for piped children.
+No new syntax or handle input conversion is needed. `pid()` returns the original number.
+`poll()` tries to reap the leader without waiting and returns whether it exited. Poll while
+waiting for group disappearance, since an unreaped Unix leader can keep its group present.
+`close()` consumes immediately and returns a Promise for kill and reap on the worker pool.
+Further calls through any JS alias throw synchronously, including while close is pending.
+The native destructor provides last-resort cleanup if JS loses the live object. Collection
+has no deadline. Within Pruv the ordinary must-consume and move checks still apply.
+Tests [accept](tests/spec/r7_10_process.pruv), [reject](tests/spec/r7_10_input.pruv),
+[use after consumption](tests/must_reject/g10p_detached_after_close.pruv),
+[Node](tests/napi/check.cjs).
 
 A
 `Vec<String>` input maps to a JavaScript `string[]`. Normally the wrapper converts

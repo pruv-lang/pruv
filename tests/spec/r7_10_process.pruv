@@ -1,0 +1,4 @@
+// spec: R-7-10 accept
+pub fn launch(file: str) -> Process ! proc, alloc {
+  return proc_spawn_detached(file, proc_args_new(), "");
+}

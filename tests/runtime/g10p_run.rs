@@ -28,17 +28,39 @@ fn main() {
     let run = |a, b, c, ms, cap| sol::run(&file, a, b, c, "", ms, cap);
     assert_eq!(run("env", "LC_ALL", "LC_ALL", 3000, 18), 10);
     assert_eq!(run("env", "LC_ALL", "LC_ALL", 3000, 17), 8);
-    assert_eq!(run("errout", "65536", "65536", 3000, 131072), 0);
-    assert_eq!(run("errout", "65536", "65536", 3000, 131071), 8);
+    assert_eq!(run("errout", "65536", "65536", 3000, 65536), 0);
+    // The child can be exiting but not yet waitable when the cap is observed.
+    for _ in 0..8 {
+        assert_eq!(run("errout", "65536", "65536", 3000, 65535), 8);
+    }
+    assert_eq!(run("errout", "5", "0", 3000, 4), 8);
     assert_eq!(run("close_both", "", "", 150, 0), 7);
-    // On Windows the runner cannot remove a still-running fixture executable.
-    // The Node test covers inherited pipes there using the installed Node binary.
+    assert_eq!(run("echo", "", "", 3000, 0), 0);
+    assert_eq!(sol::open_input(&file), 7);
+    for (n, mode, ms, cap, expected) in [
+        ("1200", "normal", 700, 512, 11),
+        // The leader writes "ok" and exits. Even if overflow is discovered
+        // in the final drain, the 8 s leaf must disappear within 2 s.
+        ("8000", "normal", 3000, 1, 8),
+        ("0", "hold", 1000, 512, 7),
+        ("1024", "hold", 4000, 512, 8),
+    ] {
+        assert_eq!(run("pipe_holder", n, mode, ms, cap), expected);
+        let pid = std::fs::read_to_string("leaf.pid").unwrap().parse::<i64>().unwrap();
+        std::fs::remove_file("leaf.pid").unwrap();
+        assert!(pid > 1);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while sol::alive(pid) {
+            assert!(std::time::Instant::now() < until, "grandchild {pid} still holds stdout");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
     #[cfg(unix)]
     {
         PEAK.store(0, SeqCst);
-        assert_eq!(run("orphan_out", "2400", "1048576", 800, 1048576), 7);
+        assert_eq!(run("errout", "0", "1048576", 3000, 1048576), 0);
         assert!(PEAK.load(SeqCst) >= 1048576);
-        assert_eq!(LARGE.load(SeqCst), 0, "stdout retained past timeout");
+        assert_eq!(LARGE.load(SeqCst), 0, "stdout retained after return");
     }
     assert_eq!(run("sleep", "", "", 100, 0), 7);
     assert_eq!(run("exit", "1", "", 3000, 0), 9);

@@ -985,12 +985,29 @@ impl ForeignGen {
             body
         };
         match op {
+            "proc_pid" => {
+                let mut body = vec!["let pruv_r = pruv_proc_pid(p);".into()];
+                body.extend(self.ens_line("(0..=4294967295).contains(&pruv_r)", "pid fits u32"));
+                Ok(self.fn_text(name, "p: &pruv_Process", Some("i64"), &with(body, "pruv_r")))
+            }
+            "proc_alive" => Ok(self.fn_text(name, "pid: i64", Some("bool"), &["pruv_tree::alive(pid)".into()])),
+            "proc_group_gone" => Ok(self.fn_text(name, "pid: i64", Some("bool"), &["pruv_tree::gone(pid)".into()])),
+            "proc_signal" => Ok(self.fn_text(name, "pid: i64, group: bool, force: bool",
+                Some("::std::option::Option<bool>"), &["pruv_tree::signal(pid, group, force)".into()])),
+            "proc_pause" => Ok(self.fn_text(name, "ms: i64", None,
+                &["::std::thread::sleep(::std::time::Duration::from_millis(ms.clamp(0, 50) as u64))".into()])),
+            "proc_start_id" => {
+                let mut body = vec!["let pruv_r = pruv_tree::start(pid);".into()];
+                body.extend(self.ens_line("matches!(&pruv_r, Ok(s) if s.len() as u64 <= 1u64 << 40) || matches!(pruv_r, Err(1))",
+                    "valid start ID or unavailable"));
+                Ok(self.fn_text(name, "pid: i64", Some("::std::result::Result<::std::string::String, i64>"), &with(body, "pruv_r")))
+            }
             "proc_run" => {
-                let mut body = vec!["let pruv_r = pruv_proc_run(program, args, cwd, names, values, timeout_ms, cap);".into()];
+                let mut body = vec!["let pruv_r = pruv_proc_run(program, args, cwd, names, values, timeout_ms, cap, keep_stdin_open);".into()];
                 body.extend(self.ens_line("matches!(&pruv_r, Ok(s) if s.len() as u64 <= 1u64 << 40) || matches!(pruv_r, Err(1..=3 | 5..=9))",
                     "valid stdout or process failure"));
                 let wrapper = self.fn_text(&format!("{name}<'a>"),
-                    "program: &str, args: impl ::std::iter::Iterator<Item=&'a str> + ::std::clone::Clone, cwd: &str, names: &pruv_ProcessArgs, values: &pruv_ProcessArgs, timeout_ms: i64, cap: i64",
+                    "program: &str, args: impl ::std::iter::Iterator<Item=&'a str> + ::std::clone::Clone, cwd: &str, names: &pruv_ProcessArgs, values: &pruv_ProcessArgs, timeout_ms: i64, cap: i64, keep_stdin_open: bool",
                     Some("::std::result::Result<::std::string::String, i64>"), &with(body, "pruv_r"));
                 Ok(format!("{PROC_RUN}\n{wrapper}"))
             }
@@ -1013,12 +1030,19 @@ impl ForeignGen {
                 body.extend(self.ens_line("pruv_r >= 0 && (pruv_r as u64) <= (1u64 << 40)", "0 <= result && result <= 2^40"));
                 Ok(self.fn_text(name, &format!("a: &{}", A), Some("i64"), &with(body, "pruv_r")))
             }
-            "proc_spawn" | "proc_spawn_quiet" => {
+            "proc_spawn" | "proc_spawn_quiet" | "proc_spawn_detached" => {
                 let mut body = vec![format!("let pruv_r: {} = pruv_{}(program, args, cwd);", P, op)];
-                body.extend(self.ens_line(
-                    "if pruv_r.error == 0 { pruv_r.stdin_open } else { (pruv_r.error == 1 || pruv_r.error == 2) && pruv_proc_wf(&pruv_r) }",
-                    "ok(result) && open(result) || !ok(result) && !open(result) && (err(result) == 1 || err(result) == 2)",
-                ));
+                if op == "proc_spawn_detached" {
+                    body.extend(self.ens_line(
+                        "!pruv_r.stdin_open && (0..=2).contains(&pruv_r.error) && pruv_proc_wf(&pruv_r)",
+                        "closed stdin and success or spawn error",
+                    ));
+                } else {
+                    body.extend(self.ens_line(
+                        "if pruv_r.error == 0 { pruv_r.stdin_open } else { (pruv_r.error == 1 || pruv_r.error == 2) && pruv_proc_wf(&pruv_r) }",
+                        "ok(result) && open(result) || !ok(result) && !open(result) && (err(result) == 1 || err(result) == 2)",
+                    ));
+                }
                 body.extend(self.ens_line(
                     "pruv_r.stdout_buf.is_empty() && pruv_r.stderr_buf.is_empty() && !pruv_r.stdout_eof && !pruv_r.stderr_eof",
                     "both public buffers empty and both EOFs false",
@@ -1505,71 +1529,120 @@ fn with_lifetime(text: &str, name: &str, ty: &str) -> String {
 // Emit only for proc_run. The Rust backend and the LLVM shim share the same worker.
 const PROC_RUN: &str = r#"
 fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a str> + ::std::clone::Clone, cwd: &str,
-    names: &pruv_ProcessArgs, values: &pruv_ProcessArgs, timeout_ms: i64, cap: i64)
+    names: &pruv_ProcessArgs, values: &pruv_ProcessArgs, timeout_ms: i64, cap: i64, keep_stdin_open: bool)
     -> ::std::result::Result<::std::string::String, i64> {
-    use ::std::{marker::Send, result::Result::{self, Ok, Err}, option::Option::{self, Some, None}, vec::Vec};
-    use ::std::{io, process::Stdio, sync::{Arc, Weak, Mutex, atomic::{AtomicI64, Ordering}, mpsc}, time::{Duration, Instant}};
+    use ::std::{result::Result::{self, Ok, Err}, option::Option::{Some, None}, vec::Vec};
+    use ::std::{io, process::{Child, Stdio}, time::{Duration, Instant}};
+
+    // Observe exit without releasing the Unix group number. The final drain
+    // can still discover a cap violation and must then terminate that group.
+    #[cfg(unix)]
+    fn exited(child: &mut Child) -> Result<bool, i64> {
+        unsafe extern "C" { fn waitid(kind: i32, id: u32, info: *mut u64, flags: i32) -> i32; }
+        #[cfg(target_vendor = "apple")]
+        const FLAGS: i32 = 1 | 4 | 0x20; // WNOHANG | WEXITED | WNOWAIT
+        #[cfg(not(target_vendor = "apple"))]
+        const FLAGS: i32 = 1 | 4 | 0x01000000;
+        // siginfo_t starts with si_signo and fits in 256 aligned bytes on Darwin and Linux.
+        let mut info = [0u64; 32];
+        if unsafe { waitid(1, child.id(), info.as_mut_ptr(), FLAGS) } == 0 {
+            Ok(unsafe { info.as_ptr().cast::<i32>().read() } != 0)
+        } else if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+            Ok(false)
+        } else { Err(5) }
+    }
+    #[cfg(windows)]
+    fn exited(child: &mut Child) -> Result<bool, i64> {
+        child.try_wait().map(|s| s.is_some()).map_err(|_| 5)
+    }
+
+    // Only this thread reads each pipe. Read at most the snapshot, including
+    // on exit, so an inherited writer cannot delay the caller or strand a reader.
+    #[cfg(unix)]
+    fn pending(pipe: &impl ::std::os::fd::AsRawFd) -> Result<usize, i64> {
+        use ::std::os::raw::c_ulong;
+        unsafe extern "C" { fn ioctl(fd: i32, request: c_ulong, ...) -> i32; }
+        #[cfg(target_vendor = "apple")]
+        const FIONREAD: c_ulong = 0x4004667f;
+        #[cfg(not(target_vendor = "apple"))]
+        const FIONREAD: c_ulong = 0x541b;
+        let mut n = 0i32;
+        loop {
+            if unsafe { ioctl(pipe.as_raw_fd(), FIONREAD, &mut n as *mut i32) } == 0 {
+                return Ok(n.max(0) as usize);
+            }
+            if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted { return Err(3); }
+        }
+    }
+    #[cfg(windows)]
+    fn pending(pipe: &impl ::std::os::windows::io::AsRawHandle) -> Result<usize, i64> {
+        use ::std::{ffi::c_void, ptr::null_mut};
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn PeekNamedPipe(h: *mut c_void, buf: *mut c_void, len: u32, read: *mut u32,
+                             available: *mut u32, left: *mut u32) -> i32;
+        }
+        let mut n = 0;
+        if unsafe { PeekNamedPipe(pipe.as_raw_handle(), null_mut(), 0, null_mut(), &mut n, null_mut()) } != 0 {
+            Ok(n as usize)
+        } else {
+            match io::Error::last_os_error().raw_os_error() {
+                Some(109 | 233) => Ok(0), // broken or disconnected
+                _ => Err(3),
+            }
+        }
+    }
+    fn drain(pipe: &mut impl io::Read, mut n: usize, left: &mut u64,
+             mut save: ::std::option::Option<&mut Vec<u8>>) -> Result<(), i64> {
+        if n as u64 > *left { return Err(8); }
+        *left -= n as u64;
+        let mut block = [0u8; 16384];
+        while n != 0 {
+            let take = n.min(block.len());
+            pipe.read_exact(&mut block[..take]).map_err(|_| 3i64)?;
+            if let Some(dst) = &mut save { dst.extend_from_slice(&block[..take]); }
+            n -= take;
+        }
+        Ok(())
+    }
     if !(1..=1i64 << 40).contains(&timeout_ms) || !(0..=1i64 << 40).contains(&cap) { return Err(1); }
     let mut cmd = pruv_proc_command(program, args, cwd, &names.args, &values.args)?;
-    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|_| 2i64)?;
+    cmd.stdin(if keep_stdin_open { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped()).stderr(Stdio::piped());
+    let (mut child, tree) = pruv_tree::spawn(&mut cmd).map_err(|_| 2i64)?;
     let deadline = Instant::now() + Duration::from_millis(timeout_ms as u64);
-    // Each reader sends exactly one completion. Only stdout needs storage. Never
-    // wait for a reader at failure: an inherited pipe may outlive the child.
-    let left = Arc::new(AtomicI64::new(cap));
-    let (tx, rx) = mpsc::channel();
-    // The caller owns stdout. A blocked reader cannot retain it after timeout.
-    let stdout = Arc::new(Mutex::new(Vec::new()));
-    fn reader(mut pipe: impl io::Read + Send + 'static, save: Option<Weak<Mutex<Vec<u8>>>>, left: Arc<AtomicI64>,
-              tx: mpsc::Sender<Result<(), i64>>) -> Result<(), i64> {
-        ::std::thread::Builder::new().spawn(move || {
-            let mut block = [0u8; 16384];
-            let outcome = loop {
-                match pipe.read(&mut block) {
-                    Ok(0) => break Ok(()),
-                    Ok(n) => {
-                        if left.fetch_sub(n as i64, Ordering::Relaxed) < n as i64 { break Err(8); }
-                        if let Some(dst) = &save {
-                            let Some(bytes) = dst.upgrade() else { return };
-                            bytes.lock().unwrap().extend_from_slice(&block[..n]);
-                        }
-                    }
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(_) => break Err(3),
-                }
-            };
-            let _ = tx.send(outcome);
-        }).map(|_| ()).map_err(|_| 3)
-    }
+    let mut stdout = Vec::new();
+    let (mut out_left, mut err_left) = (cap as u64, cap as u64);
     let outcome = (|| {
-        reader(child.stdout.take().unwrap(), Some(Arc::downgrade(&stdout)), left.clone(), tx.clone())?;
-        reader(child.stderr.take().unwrap(), None, left.clone(), tx)?;
-        for _ in 0..2 {
-            let remaining = deadline.checked_duration_since(Instant::now()).ok_or(7i64)?;
-            rx.recv_timeout(remaining).map_err(|e| match e {
-                mpsc::RecvTimeoutError::Timeout => 7i64, _ => 3,
-            })??;
-        }
-        // Both pipes can close before exit. Child::wait has no timeout.
+        let mut out = child.stdout.take().unwrap();
+        let mut err = child.stderr.take().unwrap();
         loop {
-            let status = child.try_wait().map_err(|_| 5i64)?;
-            if Instant::now() >= deadline { return Err(7); }
-            if let Some(status) = status {
-                return if status.success() { Ok(()) } else { Err(9) };
-            }
             let remaining = deadline.checked_duration_since(Instant::now()).ok_or(7i64)?;
-            ::std::thread::sleep(remaining.min(Duration::from_millis(2)));
+            let done = exited(&mut child)?;
+            let a = pending(&out)?;
+            let b = pending(&err)?;
+            if a != 0 { drain(&mut out, a, &mut out_left, Some(&mut stdout))?; }
+            if b != 0 { drain(&mut err, b, &mut err_left, None)?; }
+            if done { return child.wait().map_err(|_| 5i64); }
+            if a == 0 && b == 0 {
+                ::std::thread::sleep(remaining.min(Duration::from_millis(1)));
+            }
         }
     })();
     match outcome {
-        Ok(()) => {
-            let bytes = Arc::try_unwrap(stdout).unwrap().into_inner().unwrap();
-            let s = ::std::string::String::from_utf8(bytes).unwrap_or_else(|e|
+        Ok(status) if !status.success() => Err(9),
+        Ok(_) => {
+            let s = ::std::string::String::from_utf8(stdout).unwrap_or_else(|e|
                 ::std::string::String::from_utf8_lossy(e.as_bytes()).into_owned());
             if s.len() as u64 > 1u64 << 40 { Err(8) } else { Ok(s) }
         }
-        Err(9) => Err(9),
         Err(code) => {
-            left.store(-1, Ordering::Relaxed);
+            if tree.kill(&mut child).is_err() {
+                if child.kill().is_ok() { let _ = child.wait(); }
+                else { let _ = child.try_wait(); }
+                return Err(6);
+            }
+            #[cfg(unix)]
             if child.kill().is_err() && !matches!(child.try_wait(), Ok(Some(_))) { return Err(6); }
             child.wait().map_err(|_| 5i64)?;
             Err(code)

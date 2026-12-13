@@ -350,7 +350,7 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
     let mut prog = loaded.prog;
     let mut g4 = loaded.g4;
     let checked = match g4.as_mut() {
-        Some(g) => pruv_core::check::check_explicit(&mut prog, g, &a.rust_extern),
+        Some(g) => pruv_core::check::check_explicit_target(&mut prog, g, &a.rust_extern, a.kind == Kind::Napi),
         None => pruv_core::check::check_with_externs(&mut prog, &a.rust_extern),
     };
     let tt = checked.map_err(|e| Fail::Lang(vec![e]))?;

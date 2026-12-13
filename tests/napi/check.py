@@ -27,6 +27,9 @@ def check(work):
                    'checked(|| super::pruv_impl::next_value(', 'napi::Result<Buffer>', 'napi::Result<Vec<String>>',
                    'napi::Result<Option<f64>>', 'napi::Status::GenericFailure'):
         assert marker in text, marker
+    capture = text.split("fn pruv_proc_run<", 1)[1].split("\n}", 1)[0]
+    assert "thread::Builder" not in capture and "thread::spawn" not in capture
+    assert "PeekNamedPipe" in capture and "FIONREAD" in capture
     assert ".chars().count() as i64" in text
     assert "::sha2::Digest>::digest(" in text
     assert "from_raw_parts_mut(" in text
@@ -130,18 +133,32 @@ def check(work):
             && Q.with(|q| q.borrow().is_none())
     }
 """
-        out.write_text(text.replace("mod pruv_node {", "mod pruv_node {" + probe, 1), encoding="utf-8")
-        # A host item can shadow the Rust backend's glob re-export, but not the checked call.
-        with out.open("a", encoding="utf-8") as host:
-            host.write("\nfn next_value(_: i64) -> i64 { 7 }\nmod counter;\nmod record;\n")
         for name in ("build.rs", "Cargo.lock", "build.mjs"):
             shutil.copy(BRIDGE / name, work)
         manifest = (BRIDGE / "Cargo.toml").read_text(encoding="utf-8")
         (work / "Cargo.toml").write_text(manifest.replace("../../bench", (HERE.parents[1] / "bench").as_posix()),
                                         encoding="utf-8")
-        subprocess.run(["node", str(work / "build.mjs")], check=True,
-                       env={**os.environ, "CARGO_TARGET_DIR": str(work / "target")})
-        subprocess.run(["node", str(HERE / "check.cjs"), str(work / "pruv_bridge.node")], check=True, timeout=60)
+        # Also exercise the Unix lazy-reader path selected by a Loop in the module.
+        for loop in (False, True):
+            if loop:
+                variant = work / "loop.pruv"
+                variant.write_text(src.read_text(encoding="utf-8") + """
+pub fn loop_probe() -> Result<i64> ! proc, async, net, alloc {
+  let l: Loop = ev_new(1);
+  return ev_close(move l);
+}
+""", encoding="utf-8")
+                result = compile_entry(variant)
+                assert result.returncode == 0, result
+                text = out.read_text(encoding="utf-8")
+                assert "fn pruv_proc_start(" in text
+            out.write_text(text.replace("mod pruv_node {", "mod pruv_node {" + probe, 1), encoding="utf-8")
+            # A host item can shadow the Rust backend's glob re-export, but not the checked call.
+            with out.open("a", encoding="utf-8") as host:
+                host.write("\nfn next_value(_: i64) -> i64 { 7 }\nmod counter;\nmod record;\n")
+            subprocess.run(["node", str(work / "build.mjs")], check=True,
+                           env={**os.environ, "CARGO_TARGET_DIR": str(work / "target")})
+            subprocess.run(["node", "--expose-gc", str(HERE / "check.cjs"), str(work / "pruv_bridge.node")], check=True, timeout=60)
 
 
 if __name__ == "__main__":
