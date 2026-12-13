@@ -3526,13 +3526,22 @@ impl<'a> FnVerifier<'a> {
                 }
             }
             _ => {
-                f.push(z.and(&[l.fp_ge(&zero), l.fp_le(r), r.fp_gt(&zero), fin(r)])
-                    .implies(&z.and(&[t.fp_ge(&zero), t.fp_le(&one)])));
-                f.push(z.and(&[fin(l), l.fp_ge(&zero), r.fp_ge(&one)]).implies(&t.fp_le(l)));
-                f.push(z.and(&[fin(l), r.fp_eq(&one)]).implies(&t.eq(l)));
-                f.push(z.and(&[l.fp_ge(&zero), r.fp_gt(&zero), nn(t)]).implies(&t.fp_ge(&zero)));
                 let source = |v: &Ast| self.fp_casts.iter().find(|(term, _)| term.id() == v.id()).map(|(_, i)| i);
-                if let (Some(n), Some(d)) = (source(l), source(r)) {
+                let divisor = source(r);
+                // Reserve extra range facts for bounded magnitudes and integer
+                // scales. A zero lower bound alone admits both signed zeros.
+                // Keep the base P18b search intact for unbounded comparisons.
+                if divisor.is_some()
+                    || self.fp_endpoints.get(&(l.id(), true)).is_some_and(|&x| x > 0.0)
+                    || self.fp_endpoints.get(&(r.id(), false)).is_some_and(|&x| x > 0.0)
+                {
+                    f.push(z.and(&[l.fp_ge(&zero), l.fp_le(r), r.fp_gt(&zero), fin(r)])
+                        .implies(&z.and(&[t.fp_ge(&zero), t.fp_le(&one)])));
+                    f.push(z.and(&[fin(l), l.fp_ge(&zero), r.fp_ge(&one)]).implies(&t.fp_le(l)));
+                    f.push(z.and(&[fin(l), r.fp_eq(&one)]).implies(&t.eq(l)));
+                }
+                f.push(z.and(&[l.fp_ge(&zero), r.fp_gt(&zero), nn(t)]).implies(&t.fp_ge(&zero)));
+                if let (Some(n), Some(d)) = (source(l), divisor) {
                     // Both conversions are exact here. RNE preserves the weak order of n/d
                     // against the representable boundaries 0 and 1, including equality.
                     let exact = z.and(&[n.ge_i(0), n.le_i(1 << 53), d.gt_i(0), d.le_i(1 << 53)]);
