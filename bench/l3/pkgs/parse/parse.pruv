@@ -300,7 +300,7 @@ pred fn local_records(tape: [i64], lo: i64, hi: i64, end: i64) -> bool {
 
 pred fn parents_ok(tape: [i64], lo: i64, hi: i64) -> bool {
   return 0 <= lo && lo <= hi && 6 * hi <= len(tape) &&
-    (forall t in lo..hi: (t > 0 ==>
+    (forall t in lo..hi trigger tape[6 * t + 4]: (t > 0 ==>
       (0 <= tape[6 * t + 4] && tape[6 * t + 4] < t &&
         (tape[6 * tape[6 * t + 4]] == 5 || tape[6 * tape[6 * t + 4]] == 6) &&
         tape[6 * tape[6 * t + 4] + 1] < tape[6 * t + 1])));
