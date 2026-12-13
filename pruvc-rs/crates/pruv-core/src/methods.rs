@@ -310,6 +310,7 @@ impl Resolver<'_> {
                 matches!(base.view_base().unwrap_or(&base).name.as_str(), "str" | "string" | "String").then(|| "str".into())
             }
             Expr::Call(c) if c.name == "char" => Some("char".into()),
+            Expr::Call(c) if matches!(c.name.as_str(), "pruv_unicode_len_utf8" | "pruv_unicode_len_utf16") => Some("usize".into()),
             Expr::StrLit(l) if !l.empty => Some("str".into()),
             Expr::Call(c) if matches!(c.name.as_str(), "string_trim_char" | "string_trim") => Some("str".into()),
             Expr::Call(c) if matches!(c.name.as_str(), "string_replace" | "string_lowercase") => Some("string".into()),
@@ -462,7 +463,7 @@ impl Resolver<'_> {
                     if owner.name == "char" && matches!(m.as_str(),
                         "is_alphabetic" | "is_numeric" | "is_alphanumeric" | "is_whitespace" |
                         "is_lowercase" | "is_uppercase" | "is_letter" | "is_hangul" | "is_han" |
-                        "is_hiragana" | "is_katakana") {
+                        "is_hiragana" | "is_katakana" | "len_utf8" | "len_utf16") {
                         if c.targs.is_some() {
                             return Err(terr(c.line, c.col, "type_arity", format!(".{m} takes no type arguments"), ""));
                         }

@@ -2983,6 +2983,11 @@ impl<'a> Gen<'a> {
                     // A later use of the view keeps its source alive even if the owner is not named again.
                     crate::refine::expr_names(&s.value, &mut self.pinned);
                 }
+            } else if let crate::foreign_shim::Node::Expr(Expr::Call(c)) = node {
+                // A table retains each inserted key, including owners named only at insertion.
+                if matches!(c.name.as_str(), "map_insert" | "set_insert") && crate::borrowed::key_call(c) {
+                    crate::refine::expr_names(&c.args[1], &mut self.pinned);
+                }
             }
         });
         let source = f.params.iter().find_map(|p| p.view_source);
@@ -2999,7 +3004,7 @@ impl<'a> Gen<'a> {
             let ty = if p.nominal_slice {
                 format!("&[{}]", crate::llvmgen::native_vec_elem(&p.ty).unwrap())
             } else if p.borrowed_keys {
-                format!("&{}", Self::key_table_rty(&p.ty, "&str"))
+                format!("&{}", Self::key_table_rty(&p.ty, "&"))
             } else if crate::borrowed::lends_string_vec(f, &p.name) {
                 "&[::std::string::String]".into()
             } else if p.mode_pos.is_some() {
@@ -3058,7 +3063,7 @@ impl<'a> Gen<'a> {
         let ret = if let Some(base) = result.view_payload() {
             format!(" -> {}", crate::emit_common::view_wrapper_rty(&result, base, "'a "))
         } else if f.borrowed_result && crate::borrowed::table_type(&f.ret) {
-            format!(" -> {}", Self::key_table_rty(&f.ret, "&'a str"))
+            format!(" -> {}", Self::key_table_rty(&f.ret, "&'a "))
         } else if f.borrowed_result {
             format!(" -> &'a {}", &rty(&f.ret, true)[1..])
         } else if f.borrow_from.is_some() {
@@ -4674,6 +4679,9 @@ impl<'a> Gen<'a> {
                     if crate::foreign_shim::inst_types(x).0[0] == GType::i64() {
                         return Ok(format!("i64::try_from({}).ok().is_some_and(|pruv_k| ({s}).contains(&pruv_k))", self.c(k)?));
                     }
+                    if expr_ty(k).as_deref() == Some("array_u8") {
+                        return Ok(format!("({s}).contains(&({})[..])", self.carr(k)?));
+                    }
                     // contract text: the key renders with the contract printer, borrowed like map_lookup
                     let key = self.carr(k)?;
                     let borrowed = if expr_ty(k).as_deref() == Some("boxed_str") { format!("({key}).as_ref()") } else if expr_ty(k).as_deref() == Some("string")
@@ -4687,6 +4695,9 @@ impl<'a> Gen<'a> {
                     let kt = crate::foreign_shim::inst_types(x).0[0].clone();
                     if kt == GType::i64() {
                         return Ok(format!("i64::try_from({}).ok().is_some_and(|pruv_k| ({m0}).contains_key(&pruv_k))", self.c(k)?));
+                    }
+                    if kt == GType::array_u8() {
+                        return Ok(format!("({m0}).contains_key(&({})[..])", self.carr(k)?));
                     }
                     if kt.is_owned_text() {
                         let key = self.carr(k)?;
@@ -4704,10 +4715,12 @@ impl<'a> Gen<'a> {
                     let (kt, vt) = map_type_args(arg(a, 0)?)?;
                     let key_arg = arg(a, 1)?;
                     let text_key = kt.is_owned_text();
-                    let key = if text_key { self.carr(key_arg)? } else { self.c(key_arg)? };
+                    let key = if text_key || kt == GType::array_u8() { self.carr(key_arg)? } else { self.c(key_arg)? };
                     let m0 = self.carr(arg(a, 0)?)?;
                     let look = if kt == GType::i64() {
                         format!("i64::try_from({}).ok().and_then(|pruv_k| {}.get(&pruv_k).copied())", key, m0)
+                    } else if kt == GType::array_u8() {
+                        format!("{m0}.get(&({key})[..]).copied()")
                     } else if text_key {
                         let borrowed = if expr_ty(key_arg).as_deref() == Some("boxed_str") { format!("({key}).as_ref()") } else if expr_ty(key_arg).as_deref() == Some("string")
                             || matches!(key_arg, Expr::FieldAccess(_) | Expr::VariantField(_)) {
@@ -5424,13 +5437,18 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 let Stmt::Let(p) = stmt else { unreachable!("split pattern binding") };
                 members.push(if p.ty == "str" { self.borrowed_value(&p.value)? } else { self.e(&p.value)? });
             }
-            let iter = if call.name.ends_with("_lines") { "lines()".into() } else {
+            let bytes = call.name.ends_with("_byte");
+            let iter = if bytes {
+                let Stmt::Let(p) = &x.then[0] else { unreachable!("byte delimiter") };
+                self.emit(ind, &format!("let {}: u8 = {};", p.name, members[0]));
+                format!("split(|&b| b == {})", p.name)
+            } else if call.name.ends_with("_lines") { "lines()".into() } else {
                 let pattern = if call.name.ends_with("_ref") { format!("&{}", self.e(&call.args[2])?) }
                 else if call.name.ends_with("_set") { format!("[{}]", members.join(", ")) }
                 else { members.remove(0) };
                 format!("split({pattern})")
             };
-            self.vars.insert(head.var.clone(), "str".into());
+            self.vars.insert(head.var.clone(), if bytes { "array_u8" } else { "str" }.into());
             self.refs.insert(head.var.clone());
             (format!("for {} in ({text}).{iter} {{", head.var), &w.body[3..w.body.len()-1], None)
         } else if head.kind == ForKind::Lowercase {
@@ -6249,7 +6267,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 self.refs.insert(x.name.clone());
             }
             Stmt::Let(x) if crate::borrowed::key_table(x) => {
-                let ty = Self::key_table_rty(&x.ty, "&str");
+                let ty = Self::key_table_rty(&x.ty, "&");
                 let value = if matches!(&x.value, Expr::Call(c) if crate::borrowed::key_call(c) && matches!(c.name.as_str(), "map_new" | "set_new")) {
                     "::std::default::Default::default()".into()
                 } else { self.e(&x.value)? };
@@ -7177,8 +7195,10 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             && !self.prog.functions.iter().any(|f| f.trusted())
     }
 
-    fn key_table_rty(ty: &str, key: &str) -> String {
+    fn key_table_rty(ty: &str, borrow: &str) -> String {
         let t = GType::from_key(ty);
+        let base = if t.args[0] == GType::array_u8() { "[u8]" } else { "str" };
+        let key = format!("{borrow}{base}");
         if t.name == "hashmap" {
             let suffix = if t.is_fx_map() { ", ::std::hash::BuildHasherDefault<pruv_FxHasher>" } else { "" };
             format!("::std::collections::HashMap<{key}, {}{suffix}>", rty_g(&t.args[1], false))
@@ -7217,7 +7237,13 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
     }
 
     fn borrowed_map_key(&mut self, key: &Expr) -> R<String> {
-        if expr_ty(key).as_deref() == Some("boxed_str") {
+        if expr_ty(key).as_deref() == Some("array_u8") {
+            // Lookup must infer Borrow<[u8]> even for an owned Vec<u8> place.
+            if matches!(key, Expr::Var(v) if self.refs.contains(&v.name)) {
+                return self.e(key);
+            }
+            Ok(format!("&({})[..]", self.arr_ref(key)?))
+        } else if expr_ty(key).as_deref() == Some("boxed_str") {
             Ok(format!("({}).as_ref()", self.e(key)?))
         } else if expr_ty(key).as_deref() == Some("string") {
             Ok(format!("{}.as_str()", self.e(key)?))
@@ -7323,7 +7349,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             if x.name == "map_with_capacity" && low.len() == 3 {
                 let map = GType::new("hashmap", low);
                 let ty = if crate::borrowed::key_call(x) {
-                    Self::key_table_rty(&map.to_key(), "&str")
+                    Self::key_table_rty(&map.to_key(), "&")
                 } else { rty_g(&map, false) };
                 let ctor = format!("<{ty}>::with_capacity_and_hasher");
                 if self.verified { return Ok(format!("{ctor}({n}, Default::default())")); }
@@ -7347,14 +7373,14 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         if x.name == "set_contains" {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let s = self.e(&x.args[0])?;
-            let k = if low[0].to_key() == "string" { self.borrowed_map_key(&x.args[1])? } else { format!("&({})", self.e(&x.args[1])?) };
+            let k = if crate::borrowed::key_call(x) || low[0].to_key() == "string" { self.borrowed_map_key(&x.args[1])? } else { format!("&({})", self.e(&x.args[1])?) };
             return Ok(format!("({s}).contains({k})"));
         }
         if x.name == "map_contains" {
             // LGSET1-F1: Rust `m.contains_key(k)`, the key borrowed as for map_get
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let m = self.e(&x.args[0])?;
-            let k = if matches!(low[0].to_key().as_str(), "string" | "boxed_str" | "array_u16") { self.borrowed_map_key(&x.args[1])? } else { format!("&({})", self.e(&x.args[1])?) };
+            let k = if crate::borrowed::key_call(x) || matches!(low[0].to_key().as_str(), "string" | "boxed_str" | "array_u16") { self.borrowed_map_key(&x.args[1])? } else { format!("&({})", self.e(&x.args[1])?) };
             return Ok(format!("({m}).contains_key({k})"));
         }
         if x.name == "set_insert" {

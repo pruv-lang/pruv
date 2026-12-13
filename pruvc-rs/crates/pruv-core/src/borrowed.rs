@@ -36,27 +36,37 @@ pub(crate) fn is_view_base(ty: &str) -> bool {
     crate::typeinfo::is_array_name(ty) || ty == "str"
 }
 
-/// R-6g9-22 models text keys by their bytes during verification.
+/// Keep byte keys distinct from text through checking, monomorphization and emission.
+pub(crate) fn table_key(k: &GType) -> Option<&'static str> {
+    match k.view_base()?.name.as_str() {
+        "str" => Some("string"),
+        "array_u8" => Some("array_u8"),
+        _ => None,
+    }
+}
+
 fn key_table_type(ty: &str) -> Option<String> {
     let t = GType::from_key(ty);
-    if t.owner.is_some() || t.args.first()?.to_key() != "@ref<str>" { return None; }
+    if t.owner.is_some() { return None; }
+    let key = table_key(t.args.first()?)?;
     // the builtin spelling only (exact case, like the checker's type names)
     match (t.name.as_str(), t.args.as_slice()) {
-        ("HashSet", [_]) => Some("hashset<string>".into()),
+        ("HashSet", [_]) => Some(format!("hashset<{key}>")),
         ("HashMap", [_, v, rest @ ..]) if matches!(v.to_key().as_str(), "bool" | "f64") || v.int_width().is_some() => {
             let suffix = match rest {
                 [] => "",
                 [h] if h.to_key() == "Fx" => ",Fx",
                 _ => return None,
             };
-            Some(format!("hashmap<string,{}{suffix}>", v.to_key()))
+            Some(format!("hashmap<{key},{}{suffix}>", v.to_key()))
         }
         _ => None,
     }
 }
 
 pub(crate) fn table_type(ty: &str) -> bool {
-    ty.starts_with("hashmap<string,") || ty == "hashset<string>"
+    ty.starts_with("hashmap<string,") || ty.starts_with("hashmap<array_u8,")
+        || matches!(ty, "hashset<string>" | "hashset<array_u8>")
 }
 
 fn vec_string(ty: &str) -> bool {
@@ -73,14 +83,16 @@ pub(crate) fn lends_string_vec(f: &Function, name: &str) -> bool {
 pub(crate) fn key_table(l: &Let) -> bool { l.borrowed && table_type(&l.ty) }
 
 pub(crate) fn key_call(c: &Call) -> bool {
-    (c.name.starts_with("map_") || c.name.starts_with("set_"))
-        && c.targs.as_ref().and_then(|ts| ts.first()).is_some_and(|k| k.to_key() == "@ref<str>")
+    matches!(c.name.as_str(), "map_new" | "map_with_capacity" | "map_insert" | "map_get"
+        | "map_lookup" | "map_contains" | "set_new" | "set_with_capacity" | "set_insert" | "set_contains")
+        && c.targs.as_ref().and_then(|ts| ts.first()).and_then(table_key).is_some()
 }
 
 fn table_args(c: &Call, ty: &str) -> bool {
     if !key_call(c) { return false; }
     let t = GType::from_key(ty);
-    c.targs.as_ref().is_some_and(|args| args.len() == t.args.len() && args[1..] == t.args[1..])
+    c.targs.as_ref().is_some_and(|args| args.len() == t.args.len()
+        && table_key(&args[0]) == Some(t.args[0].name.as_str()) && args[1..] == t.args[1..])
 }
 
 fn table_receiver(e: &Expr) -> Option<&str> {

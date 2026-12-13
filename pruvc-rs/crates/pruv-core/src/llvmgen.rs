@@ -800,10 +800,15 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
             }
         }
     }
-    // LG-MAP-L: the Rust contract emitter of the shim copy has no renamed native membership test; its text is
-    // discarded, so a `true` stands in (LLVM lowers the real check from the original program).
+    // The shim only discovers adapters. Its discarded contract text must not try to
+    // read a masked map. LLVM checks the original membership and lookup expressions.
     fn mask_membership(e: &mut Expr) {
         if let Expr::Call(c) = e {
+            if c.name.starts_with("pruv_native_") && c.name.ends_with("_map_lookup") {
+                *e = Expr::Ctor(Ctor { line: c.line, col: c.col, name: "None".into(),
+                    arg: None, ty: c.ty.clone(), targs: None, inst: None });
+                return;
+            }
             if c.name.starts_with("pruv_native_") && (c.name.ends_with("_map_contains") || c.name.ends_with("_set_contains")) {
                 *e = Expr::BoolLit(BoolLit { line: c.line, col: c.col, value: true, ty: Some("bool".into()) });
                 return;
@@ -842,6 +847,7 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
             shim_map_ty(&mut f.ret);
             for p in &mut f.params {
                 shim_map_ty(&mut p.ty);
+                if p.ty == "unit" { p.borrowed_keys = false; }
             }
             for e in f.requires.iter_mut().chain(&mut f.ensures).chain(&mut f.cost) {
                 expr(e, &BTreeSet::new(), true);
@@ -7674,6 +7680,8 @@ impl<'a> FnGen<'a> {
                 self.end_temps()
             }
             Stmt::Let(x) => {
+                // A borrowed table can retain an owner's data pointer across its last named use.
+                self.views |= crate::borrowed::key_table(x);
                 self.begin_temps();
                 self.moving = self.move_src(&x.name, &x.value);
                 self.moving.extend(self.nested_moves(&x.value, Some(&x.name), false));
@@ -9720,6 +9728,19 @@ impl<'a> FnGen<'a> {
         }
         if let Some(method) = n.strip_prefix("pruv_unicode_") {
             let c = self.ev(&a[0], false)?.a;
+            if matches!(method, "len_utf8" | "len_utf16") {
+                let bmp = self.op(format!("icmp ult i32 {c}, 65536"))?;
+                let width = if method == "len_utf16" {
+                    self.op(format!("select i1 {bmp}, i64 1, i64 2"))?
+                } else {
+                    let ascii = self.op(format!("icmp ult i32 {c}, 128"))?;
+                    let short = self.op(format!("icmp ult i32 {c}, 2048"))?;
+                    let wide = self.op(format!("select i1 {bmp}, i64 3, i64 4"))?;
+                    let multi = self.op(format!("select i1 {short}, i64 2, i64 {wide}"))?;
+                    self.op(format!("select i1 {ascii}, i64 1, i64 {multi}"))?
+                };
+                return Ok(V::new(Kind::Narrow(&crate::intwidth::USIZE), width));
+            }
             self.m.unicode_ops.insert(method.into());
             let sym = format!("{}{n}", self.m.sym_pre);
             if method == "lower_at" {
@@ -9854,7 +9875,13 @@ impl<'a> FnGen<'a> {
             let fixed_len = pats.first().and_then(|p| expr_ty(p).as_deref()).and_then(fixed_key)
                 .and_then(|t| t.fixed_parts().map(|(_, n)| n));
             let set = fixed_len.is_some() || n.ends_with("_set") || pats.first().is_some_and(|p| expr_ty(p).as_deref() == Some("char"));
-            let (ptr, plen) = if !set {
+            let (ptr, plen) = if n.ends_with("_byte") {
+                // Reuse the delimiter slot initialized before the loop.
+                let ptr = if n.starts_with("pruv_split_hi") {
+                    self.place_ptr(&pats[0])?
+                } else { "null".into() };
+                (ptr, "1".into())
+            } else if !set {
                 let pat = self.ev(&pats[0], false)?;
                 self.string_bytes(pat)?
             } else if let Some(len) = fixed_len {
@@ -9875,7 +9902,7 @@ impl<'a> FnGen<'a> {
                 self.op(format!("call i64 @pruv_split_next(ptr {data}, i64 {bytes}, i64 {cursor}, i64 {hi}, i64 {plen}, i1 {set})"))?
             } else if n.starts_with("pruv_split_hi") {
                 self.op(format!("call i64 @pruv_split_hi(ptr {data}, i64 {bytes}, i64 {cursor}, ptr {ptr}, i64 {plen}, i1 {set})"))?
-            } else if set { cursor } else {
+            } else if set || n.ends_with("_byte") { cursor } else {
                 let empty = self.op(format!("icmp eq i64 {plen}, 0"))?;
                 let past = self.op(format!("icmp ne i64 {cursor}, 0"))?;
                 let adjust = self.op(format!("and i1 {empty}, {past}"))?;
@@ -14159,7 +14186,7 @@ impl<'a> FnGen<'a> {
                 if matches!(n, "is_some" | "some_val") {
                     if let Some(Expr::Call(lookup)) = a.first().filter(|arg| matches!(arg,
                         Expr::Call(c) if c.name == "map_lookup" && !self.funcs.contains_key(&c.name)
-                            && native_map_call_ty(c).is_some_and(native_string_map))) {
+                            && native_map_call_ty(c).is_some_and(|t| native_string_map(t) || t.starts_with("hashmap<array_u8,")))) {
                         let unit = self.use_map(native_map_call_ty(lookup).unwrap());
                         let elem = native_map_call(lookup).unwrap();
                         let map = self.cev(arg(&lookup.args, 0)?)?;
@@ -16019,11 +16046,12 @@ fn native_map(ty: &str) -> Option<(&'static str, &str)> {
         return g6_scalar(value).then_some(("u16", value));
     }
     // LG-SET-1: a String set is the same table; its value slot is unused
-    if ty == "hashset<string>" {
+    if matches!(ty, "hashset<string>" | "hashset<array_u8>") {
         return Some(("str", "i64"));
     }
     // Fx changes the Rust hasher only. Both forms share the native string table.
-    let value = ty.strip_prefix("hashmap<string,").or_else(|| ty.strip_prefix("hashmap<boxed_str,"))?.strip_suffix('>')?;
+    let value = ty.strip_prefix("hashmap<string,").or_else(|| ty.strip_prefix("hashmap<array_u8,"))
+        .or_else(|| ty.strip_prefix("hashmap<boxed_str,"))?.strip_suffix('>')?;
     let value = value.strip_suffix(",Fx").unwrap_or(value);
     match value {
         "bool" | "f64" => Some(("str", value)),

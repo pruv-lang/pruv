@@ -2624,7 +2624,7 @@ impl Parser<'_> {
             // SD-LANG-2 R-6p-5d: `Option<u16>` (the only narrow type argument); the checker gates the position
             // SD-LANG-7 R-6e-31d: `Option<[u16]>` (an owned UTF-16 buffer payload); the checker gates the position
             let key_slot = u16_key_ok && out.is_empty();
-            let borrowed_map_value = u16_key_ok && matches!(out.as_slice(), [k] if k.to_key() == "@ref<str>");
+            let borrowed_map_value = u16_key_ok && matches!(out.as_slice(), [k] if crate::borrowed::table_key(k).is_some());
             // LG7-10 R-6p-5e: `Option<u8>` / `Some::<u8>` / `None::<u8>` (the direct Option argument only)
             let option_u8 = arg.name == "u8" && u16_buffer_ok && out.is_empty();
             if !sat_target && (
@@ -4206,15 +4206,17 @@ impl Parser<'_> {
     /// The cursor is a byte offset for nonempty delimiters. For the empty string delimiter
     /// zero denotes the leading empty piece, offsets 1..=len encode a scalar starting one byte
     /// earlier, and len+1 denotes the trailing empty piece. len+2 is exhausted in both cases.
-    fn for_split(&mut self, line: i64, col: i64, binders: Vec<Tok>, source: Expr, lines: bool) -> R<Stmt> {
+    fn for_split(&mut self, line: i64, col: i64, binders: Vec<Tok>, source: Expr, method: &str) -> R<Stmt> {
+        let lines = method == "lines";
+        let bytes = method == "split_byte";
         if binders.len() != 1 {
-            return Err(PruvError::new("parse", line, col, "for_iterable", "split binds a single string view", ""));
+            return Err(PruvError::new("parse", line, col, "for_iterable", "split binds a single view", ""));
         }
         let binder = &binders[0];
         self.expect_tok("(")?;
-        let borrowed_set = !lines && self.at("&", 0);
+        let borrowed_set = !lines && !bytes && self.at("&", 0);
         if borrowed_set { self.bump(); }
-        let set = !lines && self.at("[", 0);
+        let set = !lines && !bytes && self.at("[", 0);
         let mut pats = Vec::new();
         if set {
             self.bump();
@@ -4259,11 +4261,11 @@ impl Parser<'_> {
             }
             let name = format!("__pruv_split_pat_{line}_{col}_{k}");
             args.push(var(&name));
-            outer.push(binding(&name, if set { "char" } else { "_" }, false, pat));
+            outer.push(binding(&name, if bytes { "u8" } else if set { "char" } else { "_" }, false, pat));
         }
-        let intrinsic = |what: &str, a| call(&format!("pruv_split_{what}{}", if lines { "_lines" } else if set { "_set" } else if borrowed_set { "_ref" } else { "" }), a);
+        let intrinsic = |what: &str, a| call(&format!("pruv_split_{what}{}", if bytes { "_byte" } else if lines { "_lines" } else if set { "_set" } else if borrowed_set { "_ref" } else { "" }), a);
         let lo = intrinsic("lo", args.clone());
-        body.insert(0, binding(&binder.val, "@ref<str>", false, call("subview", vec![source.clone(), lo, var(&hi)])));
+        body.insert(0, binding(&binder.val, if bytes { "@ref<array_u8>" } else { "@ref<str>" }, false, call("subview", vec![source.clone(), lo, var(&hi)])));
         body.insert(0, binding(&hi, "i64", false, intrinsic("hi", args.clone())));
         args.push(var(&hi));
         // The continue edge executes the step after the body scope has dropped.
@@ -4301,7 +4303,7 @@ impl Parser<'_> {
         }
         let mut k = 1;
         loop {
-            if self.at(".", b + k) && (self.at_ident("split", b + k + 1) || self.at_ident("lines", b + k + 1)) && self.at("(", b + k + 2) {
+            if self.at(".", b + k) && (self.at_ident("split", b + k + 1) || self.at_ident("split_byte", b + k + 1) || self.at_ident("lines", b + k + 1)) && self.at("(", b + k + 2) {
                 return Some(k);
             }
             if self.at(".", b + k) && (self.at_ident("iter", b + k + 1) || self.at_ident("iter_mut", b + k + 1)
@@ -4341,7 +4343,7 @@ impl Parser<'_> {
         }
         self.expect_tok(".")?;
         let method = self.next().val;
-        if matches!(method.as_str(), "split" | "lines") { return Ok((e, method)); }
+        if matches!(method.as_str(), "split" | "split_byte" | "lines") { return Ok((e, method)); }
         self.expect_tok("(")?;
         self.expect_tok(")")?;
         Ok((e, method))
@@ -4364,8 +4366,8 @@ impl Parser<'_> {
     /// ```
     fn for_iter(&mut self, l: i64, c: i64, binders: Vec<Tok>) -> R<Stmt> {
         let (p, method) = self.iter_place()?;
-        if matches!(method.as_str(), "split" | "lines") {
-            return self.for_split(l, c, binders, p, method == "lines");
+        if matches!(method.as_str(), "split" | "split_byte" | "lines") {
+            return self.for_split(l, c, binders, p, &method);
         }
         let mutable = method == "iter_mut";
         if matches!(method.as_str(), "chars" | "char_indices" | "to_lowercase") {
