@@ -2927,7 +2927,13 @@ impl<'a> Gen<'a> {
                 }
             }
         });
-        let param_types: Vec<String> = f.params.iter().map(|p| {
+        let source = f.params.iter().find_map(|p| p.view_source);
+        let param_types: Vec<String> = f.params.iter().enumerate().map(|(i, p)| {
+            if p.view_source.is_some() {
+                self.view_lists.insert(p.name.clone());
+                return "&mut ::std::vec::Vec<&'a str>".into();
+            }
+            if source == Some(i) { return "&'a str".into(); }
             if self.napi_streams.get(&f.name) == Some(&p.name) {
                 return crate::napi::STRINGS.into();
             }
@@ -2989,7 +2995,7 @@ impl<'a> Gen<'a> {
                 format!("{m}{}: {ty}", p.name)
             })
             .collect::<Vec<_>>().join(", ");
-        let lifetime = if f.borrow_from.is_some() { "<'a>" } else { "" };
+        let lifetime = if f.borrow_from.is_some() || source.is_some() { "<'a>" } else { "" };
         let result = GType::from_key(&f.ret);
         let ret = if let Some(base) = result.view_payload() {
             format!(" -> {}", crate::emit_common::view_wrapper_rty(&result, base, "'a "))
@@ -3382,7 +3388,7 @@ impl<'a> Gen<'a> {
         self.emit(0, allow);
         self.emit_inline(f);
         let vis = if is_pub { self.pub_vis() } else { "" };
-        let lifetime = if f.borrow_from.is_some() { "<'a>" } else { "" };
+        let lifetime = if f.borrow_from.is_some() || f.params.iter().any(|p| p.view_source.is_some()) { "<'a>" } else { "" };
         let header = format!("{vis}fn {name}{lifetime}({ps}){ret} {{");
         self.emit(0, &header);
         if is_pub && self.explicit && self.raw.is_some() {
@@ -3937,13 +3943,24 @@ impl<'a> Gen<'a> {
         ))
     }
 
+    // Contracts see Vec<String> for both representations. A view slot already holds &str.
+    fn text_slot_suffix(&self, array: &Expr) -> &'static str {
+        let name = match array {
+            Expr::Var(v) => Some(&v.name),
+            Expr::Call(c) => c.old.as_ref().map(|(name, _)| name),
+            _ => None,
+        };
+        if name.is_some_and(|n| self.view_lists.contains(n)) { "" } else { ".as_str()" }
+    }
+
     fn ctext_operand(&mut self, e: &Expr, bytes: bool) -> R<String> {
         let value = match e {
             Expr::StrLit(lit) => lit_str(&lit.value),
             Expr::Index(index) if expr_ty(&index.array).as_deref() == Some("vec<string>") => {
                 let array = self.carr(&index.array)?;
                 let i = self.c(&index.index)?;
-                format!("{{ let pruv_i = {i}; if pruv_i < 0 || pruv_i >= ({array}).len() as i128 {{ pruv_ud(\"vector index out of range\") }} ({array})[pruv_i as usize].as_str() }}")
+                let suffix = self.text_slot_suffix(&index.array);
+                format!("{{ let pruv_i = {i}; if pruv_i < 0 || pruv_i >= ({array}).len() as i128 {{ pruv_ud(\"vector index out of range\") }} ({array})[pruv_i as usize]{suffix} }}")
             }
             _ => self.carr(e)?,
         };
@@ -4167,8 +4184,9 @@ impl<'a> Gen<'a> {
                     let et = x.ty.as_deref().ok_or_else(|| "codegen: vector index without a type".to_string())?;
                     if matches!(et, "str" | "string") {
                         // LMAPEI-C3 (R-6-6): a text element is read in place as a `&str` (no copy)
+                        let suffix = self.text_slot_suffix(&x.array);
                         return Ok(format!(
-                            "({{ let pruv_i: i128 = {}; if pruv_i >= 0 && pruv_i < ({}.len() as i128) {{ {}[pruv_i as usize].as_str() }} else {{ pruv_ud(\"vector index out of range\") }} }})",
+                            "({{ let pruv_i: i128 = {}; if pruv_i >= 0 && pruv_i < ({}.len() as i128) {{ {}[pruv_i as usize]{suffix} }} else {{ pruv_ud(\"vector index out of range\") }} }})",
                             i, a, a
                         ));
                     }
@@ -10607,7 +10625,7 @@ mod tests {
             line: 1,
             col: 1,
             name: "f".into(),
-            params: vec![Param { nominal_slice: false, proof_read: false, borrowed_keys: false, by_ref: false, name: "x".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None }],
+            params: vec![Param { nominal_slice: false, proof_read: false, borrowed_keys: false, view_source: None, by_ref: false, name: "x".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None }],
             ret: "i64".into(),
             effects: vec![],
             requires,
@@ -10659,7 +10677,7 @@ mod tests {
             line: 1,
             col: 1,
             name: "g".into(),
-            params: vec![Param { nominal_slice: false, proof_read: false, borrowed_keys: false, by_ref: false, name: "a".into(), ty: aty.into(), refine: None, take: false, mode_pos: None }],
+            params: vec![Param { nominal_slice: false, proof_read: false, borrowed_keys: false, view_source: None, by_ref: false, name: "a".into(), ty: aty.into(), refine: None, take: false, mode_pos: None }],
             ret: "i64".into(),
             effects: vec![],
             requires: vec![],
@@ -11008,7 +11026,7 @@ mod tests {
             line: 1,
             col: 1,
             name: name.into(),
-            params: vec![Param { nominal_slice: false, proof_read: false, borrowed_keys: false, by_ref: false, name: "n".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None }],
+            params: vec![Param { nominal_slice: false, proof_read: false, borrowed_keys: false, view_source: None, by_ref: false, name: "n".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None }],
             ret: ret.into(),
             effects: vec![],
             requires: vec![],

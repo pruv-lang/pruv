@@ -612,6 +612,8 @@ pub struct Param {
     pub by_ref: bool,
     /// Read table parameter with borrowed text keys (checker type has owned keys).
     pub borrowed_keys: bool,
+    /// R-6g9-10b: source parameter index of an inout Vec<ref str> (logical Vec<String>).
+    pub view_source: Option<usize>,
     /// GAPFIX-12 R-6f-9b: set before proof-only code is erased when a contract, `decreases`, `cost`, ghost statement,
     /// assertion or lemma call of this function mentions the parameter (its entry walk then stays whole)
     pub proof_read: bool,

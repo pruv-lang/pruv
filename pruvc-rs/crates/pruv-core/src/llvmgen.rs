@@ -641,7 +641,7 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
         });
         found
     }
-    if !shim && !prog.functions.iter().any(|f| has(&f.body)) {
+    if !shim && !prog.functions.iter().any(|f| f.params.iter().any(|p| p.view_source.is_some()) || has(&f.body)) {
         return None;
     }
     fn is_view(e: &Expr, names: &BTreeSet<String>) -> bool {
@@ -843,8 +843,15 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
                 mask_membership(e);
             }
         }
-        if shim || has(&f.body) {
-            block(&mut f.body, &mut BTreeSet::new(), shim);
+        let mut names = BTreeSet::new();
+        if !shim {
+            for p in f.params.iter_mut().filter(|p| p.view_source.is_some()) {
+                names.insert(p.name.clone());
+                p.ty = VIEW_LIST.into();
+            }
+        }
+        if shim || !names.is_empty() || has(&f.body) {
+            block(&mut f.body, &mut names, shim);
         }
     }
     Some(out)

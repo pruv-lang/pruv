@@ -1,0 +1,31 @@
+// spec: R-6g9-10b accept
+// Hand Rust: out.clear(); out.push(&s[..1]); out.push(&s[2..]); out.push("!");
+fn tokens(s: str, inout out: Vec<ref str>) -> () from(s) ! alloc
+  requires len(out) == 1 && string_eq(out[0], "old")
+  requires len(s) >= 2 && s[0] < 128 && s[1] == 47
+  ensures len(out) == 3 && len(out[0]) == 1 && out[0][0] == s[0] && len(out[1]) == len(s) - 2
+{
+  vec_clear::<ref str>(inout out);
+  vec_push::<ref str>(inout out, subview(s, 0, 1));
+  vec_push::<ref str>(inout out, subview(s, 2, len(s)));
+  vec_push::<ref str>(inout out, "!");
+}
+fn relay(inout dest: Vec<ref str>, text: str) -> () from(text) ! alloc
+  requires len(dest) == 1 && string_eq(dest[0], "old")
+  requires len(text) >= 2 && text[0] < 128 && text[1] == 47
+  ensures len(dest) == 3 && len(dest[0]) == 1 && dest[0][0] == text[0] && len(dest[1]) == len(text) - 2
+{
+  tokens(subview(text, 0, len(text)), inout dest);
+}
+fn checksum() -> i64 ! alloc {
+  let mut parts: Vec<ref str> = vec_new::<ref str>();
+  vec_push::<ref str>(inout parts, "old");
+  relay(inout parts, "a/é");
+  assert len(parts) == 3;
+  let first: ref str = vec_get::<ref str>(parts, 0);
+  assert len(first) == 1 && first[0] == 97;
+  let second: ref str = vec_get::<ref str>(parts, 1);
+  let last: ref str = vec_get::<ref str>(parts, 2);
+  if string_eq(first, "a") && string_eq(second, "é") && string_eq(last, "!") { return 97; }
+  return 0;
+}

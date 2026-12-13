@@ -4370,11 +4370,10 @@ borrowed value is live.
   - *Operations.* Only `vec_push::<ref str>(inout parts, v)`, `vec_get::<ref str>(parts, i)` (a `ref str` view),
     `vec_sort_by::<ref str>(inout parts, cmp)`, `vec_sort_by_key::<ref str>(inout parts, key)` (R-6z2-5),
     `vec_clear::<ref str>(inout parts)`, `vec_reserve::<ref str>(inout parts, n)`, `vec_pop::<ref str>(inout parts)` (R-6g9-11), `len(parts)`, `vec_join::<ref str>(parts, sep)` (R-6g9-16) and, in contracts only, `vec_views_len::<ref str>(parts, k)` (R-6g9-13), with the
-    usual bounds and length obligations of those calls; the `inout` operations need a `let mut` list (`type/immutable`). Any other use of the list (an argument, a result, a `move`, a copy,
+    usual bounds and length obligations of those calls; the `inout` operations need a `let mut` list (`type/immutable`). Except for R-6g9-10b, any other use of the list (an argument, a result, a `move`, a copy,
     a field, an assignment to it) is `type/borrow_escape`; another `vec_*` call, an operation without the
     `::<ref str>` type argument, a list initialised other than by `vec_new::<ref str>()`, a list named like a
-    parameter or bound twice, and a list in a generic function are `type/borrow_signature`. `Vec<ref [u8]>` and `vec_pop` are R-6g9-11. Not yet: lists as parameters or
-    results, `for` over a list. A record field containing `Vec<ref [u16]>` is outside these local-list rules.
+    parameter or bound twice, and a list in a generic function are `type/borrow_signature`. `Vec<ref [u8]>` and `vec_pop` are R-6g9-11. Not yet: list results or `for` over a list. A record field containing `Vec<ref [u16]>` is outside these local-list rules.
   - *Values.* `v` is any `str` view argument (R-6g9-1): a `str` parameter or local, a field, a `subview`, a view
     local, a `from` call result, a string literal (static). An owned `str` local or field is borrowed, not moved.
   - *Provenance.* The list is a borrow local (R-6g9-4) whose provenance is the union of every pushed value's
@@ -4406,6 +4405,25 @@ borrowed value is live.
   and LLVM stores non-owning pointers into stable buffers. Dropping the list frees only its slots.
   [Runtime examples](tests/runtime/ref_sort.pruv), [escape](tests/must_reject/ref_sort_element.pruv),
   [mutable source](tests/must_reject/ref_sort_mutable.pruv).
+- R-6g9-10b **One inout list of text views.** A non-generic Pruv function returning unit may declare one
+  `inout out: Vec<ref str>`. Its mandatory `from(s)` after `-> ()` names exactly one direct read `str` parameter.
+  For example, `fn tokens(s: str, inout out: Vec<ref str>) -> () from(s) ! alloc` becomes
+  `fn tokens<'a>(s: &'a str, out: &mut Vec<&'a str>)`. Only the elements share the source lifetime.
+  - Call as `tokens(text, inout parts)` with a mutable local text-view list or another such parameter. The
+    caller keeps its list and may read, modify or forward it under R-6g9-10. Its roots grow by the roots of
+    `text` (even after a clear), with the same declaration-order, fixed-point and liveness rules as a push.
+    Writing a root while a list or a derived view is live is `type/borrow_conflict`.
+  - The callee has the R-6g9-10 operations. New views must derive solely from `s` or static literals, including
+    through helpers. Existing elements are readable but do not establish that their source is `s`. An unrelated
+    source, a temporary that would not outlive the list, or a list escaping its operations is rejected
+    (`type/borrow_escape` for unlisted roots or escaping uses, `type/borrow_signature` for unsupported origins
+    or signatures, including list results and fields). An owned vector or byte-view list cannot substitute.
+  - Proof uses the same in-place `Vec<String>` model. An `ensures` can expose `len(out)`, element lengths and
+    bytes such as `out[0][0]` to the caller. LLVM uses the local view-list layout internally. A public host
+    entry with this parameter requires Rust source output (no C or LLVM host ABI).
+  - Tests: [split and prove bytes](tests/spec/r6g9_10b_tokens.pruv), [missing source](tests/spec/r6g9_10b_missing.pruv),
+    [wrong source](tests/must_reject/vl_source.pruv), [live root](tests/must_reject/vl_conflict.pruv),
+    [result](tests/must_reject/vl_result.pruv), [field](tests/must_reject/vl_store.pruv).
 - R-6g9-11 **Lists of `[u8]` views and `vec_pop` (L-gaps 4).** `let mut parts: Vec<ref [u8]> = vec_new::<ref [u8]>();`
   is the R-6g9-10 list with `[u8]` views (hand `Vec<&[u8]>`): the same operations, values (any `[u8]` view argument,
   an owned `[u8]` local is borrowed, `[]` is the static empty view), provenance, liveness and code rules. Every

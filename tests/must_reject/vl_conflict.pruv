@@ -1,0 +1,11 @@
+fn split(s: str, inout out: Vec<ref str>) -> () from(s) ! alloc {
+  vec_clear::<ref str>(inout out);
+  vec_push::<ref str>(inout out, s);
+}
+fn check(p: str) -> i64 ! alloc {
+  let mut s: str = substr(p, 0, len(p));
+  let mut out: Vec<ref str> = vec_new::<ref str>();
+  split(s, inout out);
+  s = substr(p, 0, 0);
+  return len(out);
+}

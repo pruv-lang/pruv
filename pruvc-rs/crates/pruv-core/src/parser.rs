@@ -2900,7 +2900,7 @@ impl Parser<'_> {
             while !self.at(")",0) {
                 let mode_pos = self.closure_mode()?;
                 let ty = self.type_()?;
-                params.push(Param { nominal_slice: false, proof_read: false, borrowed_keys: false, by_ref: false, name: format!("p{}",params.len()), ty, mode_pos, take:false, refine:None });
+                params.push(Param { nominal_slice: false, proof_read: false, borrowed_keys: false, view_source: None, by_ref: false, name: format!("p{}",params.len()), ty, mode_pos, take:false, refine:None });
                 if !self.at(",",0) { break; }
                 self.bump();
             }
@@ -3165,7 +3165,7 @@ impl Parser<'_> {
                 }
                 let recv = if !moded { Receiver::Read } else if t0.val == "inout" { Receiver::Inout } else { Receiver::Take };
                 self.last_recv = recv;
-                params.push(Param { nominal_slice: false, proof_read: false, borrowed_keys: false, by_ref: false, name: "self".to_string(), ty: owner, refine: None, take: recv == Receiver::Take,
+                params.push(Param { nominal_slice: false, proof_read: false, borrowed_keys: false, view_source: None, by_ref: false, name: "self".to_string(), ty: owner, refine: None, take: recv == Receiver::Take,
                     mode_pos: if recv == Receiver::Inout { Some((t0.line, t0.col)) } else { None } });
                 if !self.at(")", 0) {
                     self.expect(",")?;
@@ -3212,7 +3212,7 @@ impl Parser<'_> {
             self.expect(":")?;
             self.fixed_ok = true; // P7-1 B: a fixed-length array parameter is passed by value
             let (ty, refine) = self.type_r(true)?;
-            params.push(Param { nominal_slice: false, proof_read: false, borrowed_keys: false, by_ref: false, name: pn, ty, refine, take, mode_pos: mode_tok.map(|t| (t.line, t.col)) });
+            params.push(Param { nominal_slice: false, proof_read: false, borrowed_keys: false, view_source: None, by_ref: false, name: pn, ty, refine, take, mode_pos: mode_tok.map(|t| (t.line, t.col)) });
             if !self.at(")", 0) {
                 self.expect(",")?;
             }
@@ -5155,7 +5155,7 @@ impl Parser<'_> {
                     self.closure_param_type = true;
                     let ty = self.type_()?;
                     self.closure_param_type = false;
-                    params.push(Param { nominal_slice: false, proof_read: false, borrowed_keys: false, by_ref: false, name, mode_pos, ty, take: false, refine: None });
+                    params.push(Param { nominal_slice: false, proof_read: false, borrowed_keys: false, view_source: None, by_ref: false, name, mode_pos, ty, take: false, refine: None });
                     if !self.at(",",0) {break}
                     self.bump();
                 }

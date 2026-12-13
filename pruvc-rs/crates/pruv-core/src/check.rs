@@ -421,6 +421,7 @@ struct FuncInfo {
     lemma: bool,
     /// P7-1 B: the result may borrow from the arguments (`from`), so no argument is a call-duration `[T; N]` borrow
     holds_args: bool,
+    view_output: Option<usize>,
 }
 
 struct Checker {
@@ -1891,7 +1892,8 @@ impl Checker {
                     opaque: f.opaque,
                     pred: f.pred,
                     lemma: f.lemma,
-                    holds_args: f.borrow_from.is_some() || f.borrowed_result,
+                    holds_args: f.borrow_from.is_some() || f.borrowed_result || f.params.iter().any(|p| p.view_source.is_some()),
+                    view_output: f.params.iter().position(|p| p.view_source.is_some()),
                 }),
             );
         }
@@ -4486,7 +4488,7 @@ impl Checker {
                     && matches!(self.decls.get(&p.ty), Some(TypeDecl::Struct(_)))
                     || p.mode_pos.is_none() && (p.ty == "string" || host_vector(&p.ty))
                     // R-6g-14a (LG7-9): an `inout String` parameter (Rust `&mut String`)
-                    || crate::llvmgen::host_inout_buffer(p)
+                    || crate::llvmgen::host_inout_buffer(p) || p.view_source.is_some()
                     // R-6f-9 (LG-13): a read or `take` `Vec<String>` parameter (Rust `&Vec<String>` / `Vec<String>`).
                     || p.mode_pos.is_none() && p.ty == "vec<string>"
                     || crate::llvmgen::host_nested_vec_param(p).is_some()
@@ -4849,8 +4851,8 @@ impl Checker {
                 ));
             }
             // G5 A0: an inout parameter allows element stores but, like every parameter, never whole reassignment
-            let kind = if p.mode_pos.is_some() { "inout" } else if p.take { "take" } else { "param" };
-            scope.insert(p.name.clone(), Entry { ty: pt, mutable: false, kind });
+            let kind = if p.view_source.is_some() { "view_list" } else if p.mode_pos.is_some() { "inout" } else if p.take { "take" } else { "param" };
+            scope.insert(p.name.clone(), Entry { ty: pt, mutable: p.view_source.is_some(), kind });
         }
         if f.pred {
             for st in &f.body {
@@ -10547,7 +10549,11 @@ impl Checker {
             let Expr::Var(op) = place else { return Err(terr(aline, acol, "internal", "unknown expression", "")) };
             let name = op.name.clone();
             let v = self.lookup(op.line, op.col, &name, scope, &path)?;
-            if v.kind == "local" && !v.mutable {
+            let view = f.view_output == Some(i);
+            if view && (v.kind != "view_list" || !path.is_empty()) {
+                return Err(terr(aline, acol, "borrow_signature", "expected an inout Vec<ref str>", ""));
+            }
+            if (v.kind == "local" || view) && !v.mutable {
                 return Err(terr(
                     aline,
                     acol,
@@ -10556,7 +10562,7 @@ impl Checker {
                     "declare it with `let mut`",
                 ));
             }
-            if !matches!(v.kind, "inout" | "local" | "map_inout") {
+            if !view && !matches!(v.kind, "inout" | "local" | "map_inout") {
                 return Err(terr(
                     aline,
                     acol,
@@ -10717,7 +10723,7 @@ impl Checker {
             opaque: false,
             pred: false,
             lemma: false,
-            holds_args: true,
+            holds_args: true, view_output: None,
         };
         self.inout_args(e, &f, &Mapping::default(), scope, c)?;
         if !swap {
@@ -11274,7 +11280,7 @@ impl Checker {
                 || x.ty.is_vector() && self.cur_params.contains(&root.name);
             // GAPFIX-25: an inout String has an entry value too (its text, `len(old(s))`, `old(s)[i]`)
             let string_param = x.ty.owner.is_none() && x.ty.to_key() == "string" && self.cur_params.contains(&root.name);
-            x.kind == "inout" && (!root_field && (x.ty.is_array() || x.ty.is_fixed() || vector_param || string_param)
+            matches!(x.kind, "inout" | "view_list") && (!root_field && (x.ty.is_array() || x.ty.is_fixed() || vector_param || string_param)
                 || self.plain_struct(&x.ty).is_some() && self.cur_params.contains(&root.name)
                 || whole && (x.ty.int_width().is_some() || x.ty == boolt()))
         }).ok_or_else(bad_operand)?;
@@ -12499,7 +12505,7 @@ impl Checker {
                 opaque: false,
                 pred: false,
                 lemma: false,
-                holds_args: true,
+                holds_args: true, view_output: None,
             })
         } else {
             match self.funcs.get(&n) {

@@ -1,0 +1,5 @@
+fn escape(s: str) -> Vec<ref str> from(s) ! alloc {
+  let mut out: Vec<ref str> = vec_new::<ref str>();
+  vec_push::<ref str>(inout out, s);
+  return move out;
+}

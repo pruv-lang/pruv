@@ -2583,6 +2583,10 @@ must_reject|tests/must_reject/t21_reserved_param.pruv	1 case: obl=0 1	--infer=ac
 must_reject|tests/must_reject/t22_reserved_local.pruv	1 case: obl=0 1	--infer=9c295a8395d9
 must_reject|tests/must_reject/t23_reserved_dunder.pruv	1 case: obl=0 1	--infer=76a6d176d0b4
 must_reject|tests/must_reject/t24_reserved_rust_kw.pruv	1 case: obl=0 1	--infer=08b01814ca26
+must_reject|tests/must_reject/vl_conflict.pruv	1 case: obl=0 1	--infer=039852c7e244
+must_reject|tests/must_reject/vl_result.pruv	1 case: obl=0 1	--infer=cfe7b0e69061
+must_reject|tests/must_reject/vl_source.pruv	1 case: obl=0 1	--infer=56aa5c63635a
+must_reject|tests/must_reject/vl_store.pruv	1 case: obl=0 1	--infer=3099bef923ae
 runtime|tests/runtime/cd_ensures_prev.pruv	1 case: obl=4 1	--infer=1dc3ddfa016b
 runtime|tests/runtime/cd_euclid_mod.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/cd_reach_index.pruv	1 case: obl=1 1	--infer=284ffa58704f
