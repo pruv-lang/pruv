@@ -5182,7 +5182,7 @@ UTF-8 arguments with the same placement rules, affine with auto-drop; an argumen
 | Operation | Effects | Meaning / contract |
 |---|---|---|
 | `proc_args_new() -> ProcessArgs`, `proc_args_push(take a, arg: str) -> ProcessArgs` | alloc | build the list; `proc_args_len` counts it; push requires `proc_args_len(a) < 2^40` and adds one (R-6l-2) |
-| `proc_run(program: str, args: Vec<String>, cwd: str, env_names: ProcessArgs, env_values: ProcessArgs, timeout_ms: i64, cap: i64, keep_stdin_open: bool) -> Result<String, i64>` | proc, alloc | blocking capture with a deadline and independent raw byte limits (R-6l-7) |
+| `proc_run(program: str, args: Vec<String>, cwd: str, env_names: ProcessArgs, env_values: ProcessArgs, timeout_ms: i64, cap: i64, keep_stdin_open: bool) -> Result<String, i64>` | proc, alloc | blocking capture through both output EOFs with a deadline and independent raw byte limits (R-6l-7) |
 | `proc_spawn_detached(program: str, args: ProcessArgs, cwd: str) -> Process` | proc, alloc | new group, null streams, closed stdin, must consume (R-6l-8) |
 | `proc_pid(p: Process) -> i64` | proc | borrowed child pid in 0..4294967295, zero if spawn failed |
 | `proc_signal(pid: i64, group: bool, force: bool) -> Option<bool>` | proc | group or individual, KILL if force else TERM. Some(true) sent, Some(false) gone, None denied or indeterminate |
@@ -5217,10 +5217,13 @@ whatever a descendant holds (R-6l-5).
   the null device (immediate EOF). No preconditions. The verifier gives a well-formed String on
   success or a code in 1..3 or 5..9 inclusive. Bad input (1) includes a timeout outside
   1..=2^40 milliseconds or a cap outside 0..=2^40 bytes. Errors 2, 3, 5 and 6 mean spawn, read,
-  reap and kill failures. The monotonic deadline starts after spawn and covers the start of
-  the final nonblocking exit poll. After observing direct child exit, capture all bytes already
-  available in each pipe, close both read ends and reap. Later writes by descendants are outside
-  the result. Inherited pipes cannot keep the caller or a reader thread waiting for EOF.
+  exit observation or reap, and kill failures. A single monotonic deadline starts after spawn
+  and covers both output EOFs and direct child exit. Keep reading each stream until its last
+  writer closes, including descendants that write after the direct child exits. If both pipes
+  close first, wait for the child within the same deadline. The caller blocks on readiness or
+  exit notifications without periodic wakeups or pipe reader threads. Reap only after capture
+  succeeds or after initiating cleanup. An inherited writer still open at the deadline causes
+  timeout even if the direct child has already exited successfully.
   The cap applies separately to each stream before UTF-8 conversion. Exactly cap bytes on both
   streams succeeds. Discard stderr without decoding. On timeout (7) or more than cap bytes
   in either stream (8), hard-kill the new Unix group or Windows Job and reap the leader.

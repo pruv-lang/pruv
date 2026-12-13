@@ -42,7 +42,18 @@ mod pruv_tree {
                     } else {
                         matches!(_child.try_wait(), Ok(Some(_)))
                     };
-                    if reaped && gone(self.0 as i64) { Ok(()) } else { Err(e) }
+                    if !reaped { return Err(e); }
+                    match send(self.0 as i64, true, 0) {
+                        Err(probe) if probe.raw_os_error() == Some(ESRCH) => Ok(()),
+                        // A late writer can also be exiting. Its new parent
+                        // needs a chance to reap it. Make one deferred probe
+                        // only on this error path and still require ESRCH.
+                        Err(probe) if probe.raw_os_error() == Some(EPERM) => {
+                            ::std::thread::sleep(::std::time::Duration::from_millis(20));
+                            if gone(self.0 as i64) { Ok(()) } else { Err(e) }
+                        }
+                        _ => Err(e),
+                    }
                 }
                 other => other,
             }

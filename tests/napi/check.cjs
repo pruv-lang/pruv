@@ -223,11 +223,11 @@ async function commands() {
     await detachedTree(dir);
     const pidfile = path.join(dir, 'pid');
     const inherited = `const leaf = require('node:child_process').spawn(process.execPath,
-      ['-e', 'setTimeout(()=>{}, 2000)'], {stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true});
+      ['-e', 'setTimeout(()=>process.stdout.write("B"), 200)'], {stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true});
       require('node:fs').writeFileSync(${JSON.stringify(pidfile)}, String(leaf.pid));
       leaf.unref();
-      process.stdout.write('ok');`;
-    assert.equal(await run(inherited, 1200), 'ok');
+      process.stdout.write('A');`;
+    assert.equal(await run(inherited, 3000), 'AB');
     const holder = Number(fs.readFileSync(pidfile, 'utf8'));
     assert(holder > 1);
     await eventually(async () => !await m.isAlive(holder), 'short-lived leaf did not exit');

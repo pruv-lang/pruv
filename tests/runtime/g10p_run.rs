@@ -35,12 +35,17 @@ fn main() {
     }
     assert_eq!(run("errout", "5", "0", 3000, 4), 8);
     assert_eq!(run("close_both", "", "", 150, 0), 7);
+    assert_eq!(run("close_both", "", "", 3000, 0), 0);
+    assert_eq!(run("late", "out", "", 3000, 2), 12);
+    assert_eq!(run("late", "out", "", 3000, 1), 8);
+    assert_eq!(run("late", "err", "", 3000, 1), 8);
     assert_eq!(run("echo", "", "", 3000, 0), 0);
     assert_eq!(sol::open_input(&file), 7);
     for (n, mode, ms, cap, expected) in [
-        ("1200", "normal", 700, 512, 11),
-        // The leader writes "ok" and exits. Even if overflow is discovered
-        // in the final drain, the 8 s leaf must disappear within 2 s.
+        ("200", "normal", 3000, 512, 11),
+        // The leader writes "ok" and exits. On timeout or overflow the
+        // 8 s leaf must disappear within 2 s even after the leader exits.
+        ("8000", "normal", 1000, 512, 7),
         ("8000", "normal", 3000, 1, 8),
         ("0", "hold", 1000, 512, 7),
         ("1024", "hold", 4000, 512, 8),

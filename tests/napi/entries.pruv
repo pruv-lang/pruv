@@ -92,7 +92,7 @@ pub fn run_command(file: str, args: Vec<String>, timeout_ms: Option<i64>, locale
     Some(s) => { values = proc_args_push(move values, s); }
     None => { values = proc_args_push(move values, "C"); }
   }
-  let r: Result<String, i64> = proc_run(file, args, "", names, values, ms, 2097152, false);
+  let r: Result<String, i64> = proc_run(file, args, "", names, values, ms, 2097152, true);
   match r {
     Ok(text) => { return Some::<String>(move text); }
     Err(code) => { return None::<String>; }

@@ -18,6 +18,7 @@
 //   close_both        close both output streams before a delayed successful exit
 //   close_out         close stdout, sleep a little, exit 3 (stdout EOF arrives while the child still runs)
 //   close_out_read    close stdout, read stdin to EOF, exit 4 (a fake server that ends only when its stdin ends)
+//   late STREAM       write A, then let a descendant write B to stdout or BC to stderr after 200 ms
 //   orphan_out MS N  like orphan, after writing N bytes to stdout
 //   orphan MS        start a grandchild (`nap MS`) that inherits stdout and stderr, then exit 5 at once (a descendant
 //                     holds both output pipes open MS milliseconds after the direct child is reaped)
@@ -244,6 +245,23 @@ fn main() {
             let mut v = Vec::new();
             let _ = std::io::stdin().read_to_end(&mut v);
             std::process::exit(4);
+        }
+        "late" => {
+            put(1, b"A");
+            // The other stream reaches EOF as soon as the leader exits.
+            keep_out_err();
+            let mut leaf = std::process::Command::new(std::env::current_exe().unwrap());
+            leaf.arg("late_write").arg(&args[2]).stdin(std::process::Stdio::null());
+            if args[2] == "out" {
+                leaf.stderr(std::process::Stdio::null());
+            } else {
+                leaf.stdout(std::process::Stdio::null());
+            }
+            leaf.spawn().unwrap();
+        }
+        "late_write" => {
+            sleep_ms(200);
+            if args[2] == "out" { put(1, b"B"); } else { put(2, b"BC"); }
         }
         "pipe_holder" => {
             // Inherit both pipes, either past normal exit or during a timeout.

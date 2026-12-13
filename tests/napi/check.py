@@ -28,8 +28,11 @@ def check(work):
                    'napi::Result<Option<f64>>', 'napi::Status::GenericFailure'):
         assert marker in text, marker
     capture = text.split("fn pruv_proc_run<", 1)[1].split("\n}", 1)[0]
-    assert "thread::Builder" not in capture and "thread::spawn" not in capture
-    assert "PeekNamedPipe" in capture and "FIONREAD" in capture
+    assert "thread::sleep" not in capture and "thread::spawn" not in capture
+    # Only the legacy Unix exit waiter can start a thread, after both EOFs.
+    for reader in capture.split("fn capture(")[1:]:
+        assert "thread::" not in reader.split("\n    }", 1)[0]
+    assert "WaitForMultipleObjects" in capture and "fn poll(" in capture
     assert ".chars().count() as i64" in text
     assert "::sha2::Digest>::digest(" in text
     assert "from_raw_parts_mut(" in text
