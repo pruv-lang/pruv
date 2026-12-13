@@ -3145,6 +3145,31 @@ impl<'a> FnVerifier<'a> {
         ])
     }
 
+    /// At a scalar boundary reached by a validated string iterator the
+    /// lead selects one width. Each following byte contributes six bits.
+    /// Keep the array reads guarded, including at the pending UTF-16 step.
+    fn scalar_read(&self, st: &mut State, g: &[Ast], text: &Arr, k: &Ast, ch: &Ast) {
+        let z = &self.z;
+        let lead = text.a.select(k);
+        let mut cases = Vec::new();
+        for (width, min, max, base, first) in [
+            (1, 0, 127, 0, 0), (2, 194, 223, 192, 128),
+            (3, 224, 239, 224, 2048), (4, 240, 244, 240, 65536),
+        ] {
+            let mut scalar = lead.sub_i(base);
+            let mut facts = vec![lead.ge_i(min), lead.le_i(max), k.add_i(width).le(&text.n)];
+            for i in 1..width {
+                let byte = text.a.select(&k.add_i(i));
+                facts.extend([byte.ge_i(128), byte.le_i(191)]);
+                scalar = scalar.mul(&z.int(64)).add(&byte.sub_i(128));
+            }
+            facts.extend([ch.ge_i(first), ch.eq(&scalar)]);
+            cases.push(z.and(&facts));
+        }
+        self.assume(st, g, in_int_range(z, ch, &intwidth::CHAR));
+        self.assume(st, g, z.or(&cases));
+    }
+
     // ---------- aggregates + lemmas (lines 545-602) ----------
     /// LG4 G-R03D-1 aggregate frame lemma (verify.py `agg_frame`). For each earlier aggregate of the same kind, arity
     /// and body shape: over the same range the two agree, or some index in the range has different bodies.
@@ -3275,7 +3300,17 @@ impl<'a> FnVerifier<'a> {
         let tc = t.substitute(&from, &to);
         let key = (kind.to_string(), tc.sexpr(), outer.len());
 
-        let existing = self.aggs.iter().find(|(kk, _)| *kk == key).map(|(_, f)| f.clone());
+        // Nested quantifiers get fresh printed names on every visit.
+        // A count at the loop head and its next prefix must still use
+        // the same function when only those binder names differ.
+        let existing = self.aggs.iter().find(|(kk, _)| *kk == key).map(|(_, f)| f.clone()).or_else(|| {
+            if !key.1.contains("(exists ") && !key.1.contains("(forall ") {
+                return None;
+            }
+            self.agg_shapes.iter().find(|(op, _, body, _, arity)| {
+                op == kind && *arity == outer.len() + 2 && tc.alpha_eq(body)
+            }).map(|(_, f, ..)| f.clone())
+        });
         let f = match existing {
             Some(f) => f,
             None => {
@@ -3333,7 +3368,13 @@ impl<'a> FnVerifier<'a> {
                 let fapp = f.apply(&args);
                 let mut bound = vec![x.clone(), y.clone()];
                 bound.extend(os.iter().cloned());
-                let body = y.le(&x).implies(&fapp.raw_eq(&z.int(0)));
+                let mut body = y.le(&x).implies(&fapp.raw_eq(&z.int(0)));
+                // Unrolling and splitting introduce subranges with no
+                // explicit source occurrence. Their counts cannot be
+                // negative, even when only one endpoint is known.
+                if kind == "count" {
+                    body = z.and(&[body, fapp.ge_i(0)]);
+                }
                 self.lemmas.push(z.forall(&bound, &body, &[fapp.clone()]));
             }
             if kind == "count" {
@@ -3372,6 +3413,23 @@ impl<'a> FnVerifier<'a> {
         let bound_hi = self.qstack.iter().any(|c| hi.occurs(c));
         // Unroll by moving only one end: so the quantified lemma does not match its own output again.
         if !bound_hi {
+            // A chars() step consumes up to four bytes. Relate the
+            // two prefixes directly for each possible step, without
+            // recursive triggers. The equality guard is required even
+            // when the expression looks like an iterator advance.
+            if kind == "count" && hi.decl_name().as_deref() == Some("+") {
+                let args = hi.children();
+                if let [start, step] = args.as_slice() {
+                    if step.decl_name().is_some_and(|n| n.starts_with("~str_char_width!")) {
+                        let mut total = fa(lo, start);
+                        for i in 0..4 {
+                            total = total.add(&val(&start.add_i(i)));
+                            let guard = z.and(&[lo.le(start), hi.eq(&start.add_i(i + 1))]);
+                            facts.push(guard.implies(&app.eq(&total)));
+                        }
+                    }
+                }
+            }
             let hm1 = hi.sub_i(1);
             facts.push(lo.lt(hi).implies(&app.eq(&comb(&fa(lo, &hm1), &hm1, &hm1.le(lo)))));
             facts.push(lo.le(hi).implies(&fa(lo, &hi.add_i(1)).eq(&comb(&app, hi, &hi.le(lo)))));
@@ -4926,23 +4984,13 @@ impl<'a> FnVerifier<'a> {
                 let k = arg(1)?.try_ast()?.clone();
                 let at = self.z.func_decl("str_char_at!", &[sv.a.sort(), self.z.int_sort()], &self.z.int_sort());
                 let ch = at.apply(&[sv.a.clone(), k.clone()]);
-                // the lead-byte facts of `pruv_str_char` (ASCII exactly when the lead byte is, and then equal)
-                let read_facts = |s: &Self, st: &mut State, g: &[Ast]| {
-                    let b0 = sv.a.select(&k);
-                    let ascii = b0.lt_i(0x80);
-                    s.assume(st, g, in_int_range(&s.z, &ch, &intwidth::CHAR));
-                    s.assume(st, g, ascii.eq(&ch.lt_i(0x80)));
-                    s.assume(st, g, ascii.implies(&ch.eq(&b0)));
-                    // as `pruv_str_char`: a non-ASCII character takes at least two bytes
-                    s.assume(st, g, ascii.not().implies(&k.add_i(2).le(&sv.n)));
-                };
                 let z = &self.z;
                 let supp = ch.ge_i(0x10000);
                 let off = ch.sub_i(0x10000);
                 let low = z.ite(&supp, &z.int(0xDC00).add(&off.modulo(&z.int(1024))), &z.int(0));
                 if n == "pruv_str_utf16_low" {
                     // read at a character (h == 0, so k < len(s))
-                    read_facts(self, st, g);
+                    self.scalar_read(st, g, &sv, &k, &ch);
                     return Ok(Val::Int(low));
                 }
                 let h = arg(2)?.try_ast()?.clone();
@@ -4954,7 +5002,7 @@ impl<'a> FnVerifier<'a> {
                 // that guard
                 let mut g2 = g.to_vec();
                 g2.push(pending.not());
-                read_facts(self, st, &g2);
+                self.scalar_read(st, &g2, &sv, &k, &ch);
                 return Ok(Val::Int(u));
             }
             "pruv_str_char" | "pruv_str_char_width" => {
@@ -4973,11 +5021,7 @@ impl<'a> FnVerifier<'a> {
                 if n == "pruv_str_char" {
                     // The hidden loop read starts at zero and advances by a complete UTF-8 scalar.
                     self.assume(st, g, self.str_boundary(&sv, &k));
-                    self.assume(st, g, in_int_range(&self.z, &c, &intwidth::CHAR));
-                    self.assume(st, g, ascii.eq(&c.lt_i(0x80)));
-                    self.assume(st, g, ascii.implies(&c.eq(&b0)));
-                    // a non-ASCII character takes at least two bytes, so the body already knows the width bound
-                    self.assume(st, g, ascii.not().implies(&k.add_i(2).le(&sv.n)));
+                    self.scalar_read(st, g, &sv, &k, &c);
                     return Ok(Val::Int(c));
                 }
                 let w = self.z.fresh_int_const("str_char_width");
