@@ -1,0 +1,5 @@
+fn misuse(file: str) -> i64 ! proc, alloc {
+  let child: Process = proc_spawn_detached(file, proc_args_new(), "");
+  let closed: Result<i64> = proc_kill(move child);
+  return proc_pid(child);
+}

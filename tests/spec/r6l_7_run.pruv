@@ -2,7 +2,7 @@
 fn code(file: str, args: Vec<String>) -> i64 ! proc, alloc
   ensures 0 <= result && result <= 9 && result != 4
 {
-  let r: Result<String, i64> = proc_run(file, args, "", proc_args_new(), proc_args_new(), 3000, 2097152);
+  let r: Result<String, i64> = proc_run(file, args, "", proc_args_new(), proc_args_new(), 3000, 2097152, false);
   match r {
     Ok(s) => { assert len(s) <= 1099511627776; return 0; }
     Err(e) => { assert e > 0; return e; }

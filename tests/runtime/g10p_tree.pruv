@@ -1,0 +1,54 @@
+// A detached child has no stdin or output. Reap it after delivery.
+pub fn control(file: str, group: bool, force: bool) -> bool ! proc, alloc {
+  let a: ProcessArgs = proc_args_push(proc_args_new(), "sleep");
+  let p: Process = proc_spawn_detached(file, a, "");
+  assert !proc_stdin_open(p);
+  let pid: i64 = proc_pid(p);
+  assert 0 <= pid && pid <= 4294967295;
+  if !proc_ok(p) {
+    let failed: Result<i64> = proc_wait(move p);
+    return false;
+  }
+  let alive: bool = proc_alive(pid);
+  let absent: bool = proc_group_gone(pid);
+  let stamp: Result<String, i64> = proc_start_id(pid);
+  let mut identified: bool = false;
+  match stamp {
+    Ok(text) => { identified = len(text) > 0; }
+    Err(code) => { assert code == 1; }
+  }
+  let outcome: Option<bool> = proc_signal(pid, group, force);
+  let mut sent: bool = false;
+  match outcome {
+    Some(ok) => { sent = ok; }
+    None => {}
+  }
+  if !sent {
+    let cleanup: Result<i64> = proc_kill(move p);
+    return false;
+  }
+  let status: Result<i64> = proc_wait(move p);
+  proc_pause(1);
+  match status {
+    Ok(code) => { return code != 0 && identified && alive && !absent && !proc_alive(pid); }
+    Err(err) => { return false; }
+  }
+}
+
+// A zombie-only group gives EPERM on macOS until its leader is reaped.
+pub fn close_exited(file: str) -> bool ! proc, alloc {
+  let p: Process = proc_spawn_detached(file, proc_args_push(proc_args_new(), "quick"), "");
+  let pid: i64 = proc_pid(p);
+  if !proc_ok(p) {
+    let failed: Result<i64> = proc_kill(move p);
+    return pid == 0;
+  }
+  let read: Process = proc_read_all(move p);
+  let empty: bool = proc_ok(read) && proc_eof(read, 1) && proc_eof(read, 2);
+  proc_pause(50);
+  let status: Result<i64> = proc_kill(move read);
+  match status {
+    Ok(code) => { return empty && pid > 0; }
+    Err(err) => { return false; }
+  }
+}

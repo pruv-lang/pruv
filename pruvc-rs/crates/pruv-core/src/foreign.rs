@@ -41,7 +41,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 156] = [
+pub const CATALOG_NAMES: [&str; 163] = [
     "vec_new",
     "vec_with_capacity",
     "vec_push",
@@ -108,6 +108,13 @@ pub const CATALOG_NAMES: [&str; 156] = [
     "file_size",
     "file_byte",
     "proc_run",
+    "proc_spawn_detached",
+    "proc_pid",
+    "proc_signal",
+    "proc_alive",
+    "proc_group_gone",
+    "proc_start_id",
+    "proc_pause",
     "proc_args_new",
     "proc_args_push",
     "proc_args_len",
@@ -321,6 +328,7 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
     let v = || mk_param(&owner, 1, "V");
     let alloc = || vec!["alloc".to_string()];
     let fs = || vec!["fs".to_string()];
+    let proc = || vec!["proc".to_string()];
     let proc_alloc = || vec!["proc".to_string(), "alloc".to_string()];
     let net_alloc = || vec!["net".to_string(), "alloc".to_string()];
     let tp_t = || vec![tp("T", None)];
@@ -632,10 +640,26 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
         "proc_run" => CatFn { requires: vec![], ensures: vec![],
             params: vec![p("program", GType::str(), false), p("args", vec_of(string_t()), false), p("cwd", GType::str(), false),
                          p("env_names", process_args_t(), false), p("env_values", process_args_t(), false),
-                         p("timeout_ms", GType::i64(), false), p("cap", GType::i64(), false)],
+                         p("timeout_ms", GType::i64(), false), p("cap", GType::i64(), false), p("keep_stdin_open", GType::bool(), false)],
             ret: crate::gtype::mk_result(string_t()), effects: proc_alloc(), tparams: vec![],
         },
-        "proc_spawn" => CatFn { requires: vec![], ensures: vec![],
+        "proc_pid" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![p("p", process_t(), false)], ret: GType::i64(), effects: proc(), tparams: vec![],
+        },
+        "proc_signal" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![p("pid", GType::i64(), false), p("group", GType::bool(), false), p("force", GType::bool(), false)],
+            ret: mk_option(GType::bool()), effects: proc(), tparams: vec![],
+        },
+        "proc_alive" | "proc_group_gone" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![p("pid", GType::i64(), false)], ret: GType::bool(), effects: proc(), tparams: vec![],
+        },
+        "proc_start_id" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![p("pid", GType::i64(), false)], ret: crate::gtype::mk_result(string_t()), effects: proc_alloc(), tparams: vec![],
+        },
+        "proc_pause" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![p("ms", GType::i64(), false)], ret: GType::unit(), effects: proc(), tparams: vec![],
+        },
+        "proc_spawn" | "proc_spawn_detached" => CatFn { requires: vec![], ensures: vec![],
             params: vec![p("program", GType::str(), false), p("args", process_args_t(), false), p("cwd", GType::str(), false)],
             ret: process_t(),
             effects: proc_alloc(),
@@ -2578,7 +2602,7 @@ fn g6_expr(e: &Expr, out: &mut Cands) {
         Expr::Call(c) => {
             if let Some(t) = &c.ty {
                 // P17: str_parse_i64 returns a scalar Option, so its name marks the G6 use (like string_eq)
-                if key_contains_collection(t) || matches!(c.name.as_str(), "string_eq" | "str_cmp" | "str_char_span" | "str_rfind_byte" | "str_parse_i64" | "str_parse_f64" | "string_contains_text" | "string_contains_char" | "string_trim_char" | "string_trim") {
+                if is_proc_op(&c.name) || key_contains_collection(t) || matches!(c.name.as_str(), "string_eq" | "str_cmp" | "str_char_span" | "str_rfind_byte" | "str_parse_i64" | "str_parse_f64" | "string_contains_text" | "string_contains_char" | "string_trim_char" | "string_trim") {
                     out.push((c.line, c.col));
                 }
             }

@@ -113,7 +113,8 @@ struct PruvProcStream {
     discard: ::std::sync::Arc<::std::sync::atomic::AtomicBool>,
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
-struct pruv_Process {
+pub(crate) struct pruv_Process {
+    tree: ::std::option::Option<pruv_tree::Tree>,
     child: ::std::option::Option<::std::process::Child>,
     stdin: ::std::option::Option<::std::process::ChildStdin>,
     outq: ::std::option::Option<PruvProcStream>,
@@ -133,6 +134,7 @@ impl ::std::ops::Drop for pruv_Process {
         // defensive only (must-consume is the contract): an unconsumed handle still kills and reaps its direct child
         self.stdin = None;
         if let Some(mut c) = self.child.take() {
+            if let Some(tree) = &self.tree { let _ = tree.kill(&mut c); }
             let _ = c.kill();
             let _ = c.wait();
         }
@@ -174,7 +176,7 @@ fn pruv_proc_status(st: ::std::process::ExitStatus) -> i64 {
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_failed(code: i64) -> pruv_Process {
-    pruv_Process { child: None, stdin: None, outq: None, errq: None, error: code, stdin_open: false, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new(), quiet: false }
+    pruv_Process { tree: None, child: None, stdin: None, outq: None, errq: None, error: code, stdin_open: false, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new(), quiet: false }
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_fail(p: &mut pruv_Process, code: i64) {
@@ -283,7 +285,7 @@ fn pruv_proc_spawn_in(program: &str, args: &pruv_ProcessArgs, cwd: &str, names: 
         if let Some(q) = errq.take() { pruv_proc_discard(&q); let _ = pruv_proc_finish_stream(q, until); }
         return pruv_proc_failed(2);
     }
-    pruv_Process { child: Some(child), stdin, outq, errq, error: 0, stdin_open: true, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new(), quiet }
+    pruv_Process { tree: None, child: Some(child), stdin, outq, errq, error: 0, stdin_open: true, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new(), quiet }
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_take(q: &mut PruvProcStream, max: usize) -> ::std::option::Option<::std::vec::Vec<u8>> {
@@ -430,11 +432,14 @@ fn pruv_proc_finish(mut p: pruv_Process, kill: bool) -> ::std::result::Result<i6
     if let Some(mut c) = p.child.take() {
         let mut kbad: bool = false;
         if kill {
+            // Signal the group before reaping its leader. A successful poll has
+            // already relinquished the Unix group id and cleared the Tree.
+            if let Some(tree) = &p.tree { kbad = tree.kill(&mut c).is_err(); }
             let exited: bool = match c.try_wait() { Ok(Some(_)) => true, _ => false };
             if !exited {
                 if c.kill().is_err() {
                     // the child may have exited between the check and the request: that race is not a failure
-                    kbad = match c.try_wait() { Ok(Some(_)) => false, _ => true };
+                    kbad |= match c.try_wait() { Ok(Some(_)) => false, _ => true };
                 }
             }
             //@hook kill kbad = true;
@@ -504,6 +509,41 @@ const PROC_COMMAND: &str = r#"fn pruv_proc_command<'a>(program: &str, args: impl
     }
     Ok(cmd)
 }
+
+#[allow(dead_code)]
+fn pruv_proc_poll(p: &mut pruv_Process) -> ::std::io::Result<bool> {
+    let Some(child) = p.child.as_mut() else { return Ok(true) };
+    let done = child.try_wait()?.is_some();
+    // Reaping relinquishes the Unix group id. Never use a cached id on close.
+    #[cfg(unix)]
+    if done { p.tree = None; }
+    Ok(done)
+}
+#[allow(dead_code)]
+fn pruv_proc_pid(p: &pruv_Process) -> i64 {
+    p.child.as_ref().map_or(0, |c| c.id() as i64)
+}
+#[allow(dead_code)]
+fn pruv_proc_spawn_detached(program: &str, args: &pruv_ProcessArgs, cwd: &str) -> pruv_Process {
+    use ::std::process::Stdio;
+    let mut cmd = match pruv_proc_command(program, args.args.iter().map(|s| s.as_str()), cwd, &[], &[]) {
+        Ok(c) => c,
+        Err(e) => return pruv_proc_failed(e),
+    };
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let mut p = pruv_proc_failed(0);
+    p.quiet = true;
+    p.outq = Some(pruv_proc_ended());
+    p.errq = Some(pruv_proc_ended());
+    match pruv_tree::spawn(&mut cmd) {
+        Ok((child, tree)) => {
+            p.child = Some(child);
+            p.tree = Some(tree);
+            p
+        }
+        Err(_) => pruv_proc_failed(2),
+    }
+}
 "#;
 
 /// PROC_PRELUDE with the test-only fault line of `hook` switched on (Python proc_prelude); every other `//@hook` line is
@@ -525,6 +565,7 @@ pub fn proc_prelude(hook: &str) -> String {
         out.push(line.to_string());
     }
     out.push(PROC_COMMAND.to_owned());
+    out.push(include_str!("proc_tree.rs").to_owned());
     out.join("\n")
 }
 
@@ -9639,6 +9680,9 @@ fn gen_rust_concrete_core(
     let mut mark = 0usize;
     let res: R<()> = (|| {
         g.prelude()?;
+        if napi && prog.functions.iter().any(|f| f.ret == "process") {
+            g.out.push(crate::napi::process_access(g.ev));
+        }
         mark = g.out.len();
         // P7: module constants, by their evaluated value, in declaration order
         if !prog.consts.is_empty() {
@@ -12047,10 +12091,10 @@ fn pruv_ev_wait_for(mut l: pruv_Loop, slot: i64, ms: i64) -> pruv_Loop {
     if l.public[i].failed { pruv_ev_end(&mut l,i,true); return l; }
     // test-only ordering: the loop's earliest timer (and any due within 1 s of it) expires and the waited child exits before
     // this wait looks at them, so an exit and that timer land in the same wait (SD-LANG-27 transport tests; up to 5 s for the exit)
-    //@hook exit_timer { let t0=::std::time::Instant::now(); let first=l.slots.iter().filter_map(|s| if let PruvEvResource::Timer(d)=s { Some(*d) } else { None }).min(); if let Some(m)=first { for s in l.slots.iter_mut() { if let PruvEvResource::Timer(d)=s { if *d<=m+::std::time::Duration::from_secs(1) { *d=t0; } } } } while t0.elapsed()<::std::time::Duration::from_secs(5) && match &mut l.slots[i] { PruvEvResource::Process(p)=>p.child.as_mut().map_or(false,|c| matches!(c.try_wait(),Ok(None))), _=>false } { ::std::thread::sleep(::std::time::Duration::from_millis(1)); } }
+    //@hook exit_timer { let t0=::std::time::Instant::now(); let first=l.slots.iter().filter_map(|s| if let PruvEvResource::Timer(d)=s { Some(*d) } else { None }).min(); if let Some(m)=first { for s in l.slots.iter_mut() { if let PruvEvResource::Timer(d)=s { if *d<=m+::std::time::Duration::from_secs(1) { *d=t0; } } } } while t0.elapsed()<::std::time::Duration::from_secs(5) && match &mut l.slots[i] { PruvEvResource::Process(p)=>!pruv_proc_poll(p).unwrap_or(true), _=>false } { ::std::thread::sleep(::std::time::Duration::from_millis(1)); } }
     let deadline=::std::time::Instant::now()+::std::time::Duration::from_millis(ms as u64); let mut step: u64=1;
     loop {
-        let exited=match &mut l.slots[i] { PruvEvResource::Process(p)=>p.child.as_mut().map_or(true,|c| !matches!(c.try_wait(),Ok(None))), _=>true };
+        let exited=match &mut l.slots[i] { PruvEvResource::Process(p)=>pruv_proc_poll(p).unwrap_or(true), _=>true };
         let sh=l.shared.clone(); let mut q=sh.state.lock().unwrap();
         // R-6l-5e: the direct pipes of every process slot are read into their slot queues here (up to the cap), as
         // their reader threads would, so no other slot's child is held at the pipe size while this one is waited for
@@ -12081,7 +12125,7 @@ fn pruv_ev_end(l: &mut pruv_Loop, i: usize, wait: bool) {
         PruvEvResource::Listener(mut a,h,own)=>{if a.ip().is_unspecified(){a.set_ip(if a.is_ipv4(){"127.0.0.1".parse().unwrap()}else{"::1".parse().unwrap()});}if accepting && ::std::net::TcpStream::connect_timeout(&a,::std::time::Duration::from_secs(1)).is_err(){code=2;}else if h.map_or(false,|h|h.join().is_err()){code=6;}drop(own);},
         PruvEvResource::Process(mut p)=>{pruv_ev_writer_stop(l,i);let w=l.writers[i].take();let kill=!wait || l.public[i].failed;
             // R-6l-5e: a blocking wait for a running child has the other direct slots read by their reader threads meanwhile
-            if !kill && p.child.as_mut().map_or(false,|c| matches!(c.try_wait(),Ok(None))) { pruv_ev_direct_threads(l); }let r=pruv_proc_finish(p,kill);match r {Ok(n)=>if wait{l.exit=n;},Err(_)=>{code=8;if wait{l.exit=0;}}}
+            if !kill && !pruv_proc_poll(&mut p).unwrap_or(true) { pruv_ev_direct_threads(l); }let r=pruv_proc_finish(p,kill);match r {Ok(n)=>if wait{l.exit=n;},Err(_)=>{code=8;if wait{l.exit=0;}}}
             // R33: a writer still blocked on a pipe a descendant holds past the grace is left to end on its own
             if let Some(mut w)=w {if let Some(h)=w.h.take() {let until=::std::time::Instant::now()+::std::time::Duration::from_millis(if w.left {0} else {PRUV_PROC_GRACE_MS});
                 //@hook slow_writer_end PRUV_HOOK_ENDING.store(true,::std::sync::atomic::Ordering::SeqCst);
@@ -12218,7 +12262,8 @@ struct PruvProcStream {
     stream: i64,
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
-struct pruv_Process {
+pub(crate) struct pruv_Process {
+    tree: ::std::option::Option<pruv_tree::Tree>,
     child: ::std::option::Option<::std::process::Child>,
     stdin: ::std::option::Option<::std::process::ChildStdin>,
     outq: ::std::option::Option<PruvProcStream>,
@@ -12238,6 +12283,7 @@ impl ::std::ops::Drop for pruv_Process {
         // defensive only (must-consume is the contract): an unconsumed handle still kills and reaps its direct child
         self.stdin = None;
         if let Some(mut c) = self.child.take() {
+            if let Some(tree) = &self.tree { let _ = tree.kill(&mut c); }
             let _ = c.kill();
             let _ = c.wait();
         }
@@ -12279,7 +12325,7 @@ fn pruv_proc_status(st: ::std::process::ExitStatus) -> i64 {
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_failed(code: i64) -> pruv_Process {
-    pruv_Process { child: None, stdin: None, outq: None, errq: None, error: code, stdin_open: false, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new(), quiet: false }
+    pruv_Process { tree: None, child: None, stdin: None, outq: None, errq: None, error: code, stdin_open: false, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new(), quiet: false }
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_fail(p: &mut pruv_Process, code: i64) {
@@ -12437,7 +12483,7 @@ fn pruv_proc_spawn_in(program: &str, args: &pruv_ProcessArgs, cwd: &str, names: 
         if let Some(q) = errq.take() { pruv_proc_discard(&q); let _ = pruv_proc_finish_stream(q, until); }
         return pruv_proc_failed(2);
     }
-    pruv_Process { child: Some(child), stdin, outq, errq, error: 0, stdin_open: true, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new(), quiet }
+    pruv_Process { tree: None, child: Some(child), stdin, outq, errq, error: 0, stdin_open: true, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new(), quiet }
 }
 // a standalone (not loop) use reads both outputs with their reader threads, so neither pipe stalls the child
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
@@ -12649,11 +12695,14 @@ fn pruv_proc_finish(mut p: pruv_Process, kill: bool) -> ::std::result::Result<i6
     if let Some(mut c) = p.child.take() {
         let mut kbad: bool = false;
         if kill {
+            // Signal the group before reaping its leader. A successful poll has
+            // already relinquished the Unix group id and cleared the Tree.
+            if let Some(tree) = &p.tree { kbad = tree.kill(&mut c).is_err(); }
             let exited: bool = match c.try_wait() { Ok(Some(_)) => true, _ => false };
             if !exited {
                 if c.kill().is_err() {
                     // the child may have exited between the check and the request: that race is not a failure
-                    kbad = match c.try_wait() { Ok(Some(_)) => false, _ => true };
+                    kbad |= match c.try_wait() { Ok(Some(_)) => false, _ => true };
                 }
             }
             //@hook kill kbad = true;
@@ -12708,7 +12757,7 @@ pub fn async_filter(src:&str, hook:&str, prefix:&str)->String {
     }).collect::<Vec<_>>().join("\n")
 }
 pub fn async_prelude(hook:&str)->String {async_filter(ASYNC_PRELUDE,hook,"//@hook")}
-pub fn async_proc_prelude(proc_hook:&str, hook:&str)->String {async_filter(&async_filter(ASYNC_PROC_PRELUDE,proc_hook,"//@hook"),hook,"//@async_hook") + "\n" + PROC_COMMAND}
+pub fn async_proc_prelude(proc_hook:&str, hook:&str)->String {async_filter(&async_filter(ASYNC_PROC_PRELUDE,proc_hook,"//@hook"),hook,"//@async_hook") + "\n" + PROC_COMMAND + include_str!("proc_tree.rs")}
 
 /// P9: a type alias right side the Rust module can name as written: no user type with type arguments or parameters.
 fn alias_printable(g: &GType) -> bool {

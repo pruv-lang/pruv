@@ -1,0 +1,10 @@
+// Scalar-only catalog calls must pull in the helpers without a Process or a collection.
+pub fn alive(pid: i64) -> bool ! proc { return proc_alive(pid); }
+pub fn stop(pid: i64) -> bool ! proc {
+  proc_pause(1);
+  let state: Option<bool> = proc_signal(pid, false, true);
+  match state {
+    Some(sent) => { return sent; }
+    None => { return false; }
+  }
+}

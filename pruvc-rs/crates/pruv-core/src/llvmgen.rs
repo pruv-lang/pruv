@@ -12750,7 +12750,7 @@ impl<'a> FnGen<'a> {
             let valid = self.op(format!("icmp ule i64 {cap}, {}", 1u64 << 40))?;
             self.guard(&valid, Fail::RequiresFreed(n.into(), "0 <= n && n <= 2^40".into()), false)?;
         }
-        if matches!(n, "vec_reserve" | "vec_clear") {
+        if matches!(n, "vec_reserve" | "vec_clear" | "proc_pause") {
             self.g6_call(&sym, "void", &args)?;
             return Ok(V::unit());
         }
@@ -12758,7 +12758,7 @@ impl<'a> FnGen<'a> {
             n,
             "vec_new" | "map_new" | "set_new" | "map_with_capacity" | "set_with_capacity" | "vec_push" | "map_insert"
                 | "file_open_read" | "file_create" | "file_read_all" | "file_write_str" | "file_write_bytes"
-                | "proc_args_new" | "proc_args_push" | "proc_spawn" | "proc_spawn_env" | "proc_spawn_quiet" | "proc_spawn_env_quiet" | "proc_write_str" | "proc_write_bytes"
+                | "proc_args_new" | "proc_args_push" | "proc_spawn" | "proc_spawn_detached" | "proc_spawn_env" | "proc_spawn_quiet" | "proc_spawn_env_quiet" | "proc_write_str" | "proc_write_bytes"
                 | "proc_close_stdin" | "proc_read" | "proc_read_all"
                 | "net_connect" | "net_listen" | "net_accept" | "net_write_str" | "net_write_bytes"
                 | "net_shutdown_write" | "net_set_timeout" | "net_read" | "net_read_all" | "ev_new" | "ev_add_socket" | "ev_add_listener" | "ev_add_process" | "ev_add_timer" | "ev_wait" | "ev_wait_until" | "ev_refresh" | "ev_read" | "ev_read_into" | "ev_proc_read_into" | "ev_write" | "ev_shutdown_write" | "ev_accept" | "ev_proc_read" | "ev_proc_write" | "ev_proc_close_stdin" | "ev_proc_wait" | "ev_proc_wait_for" | "ev_proc_write_for" | "ev_remove"
@@ -12780,6 +12780,7 @@ impl<'a> FnGen<'a> {
         if matches!(
             n,
             "vec_get" | "set_insert" | "set_contains" | "set_remove" | "map_contains" | "file_close" | "file_ok" | "file_readable" | "file_writable" | "file_size" | "file_byte"
+                | "proc_pid" | "proc_alive" | "proc_group_gone"
                 | "proc_args_len" | "proc_ok" | "proc_error" | "proc_stdin_open" | "proc_eof" | "proc_size" | "proc_byte"
                 | "net_ok" | "net_error" | "net_write_open" | "net_eof" | "net_size" | "net_byte"
                 | "net_listener_ok" | "net_listener_error" | "net_listener_port" | "ev_ok" | "ev_error" | "ev_cap" | "ev_count" | "ev_last" | "ev_kind" | "ev_eof" | "ev_write_open" | "ev_event_slot" | "ev_event_kind" | "ev_size" | "ev_byte" | "ev_exit" | "ev_now_ms"
@@ -12791,9 +12792,10 @@ impl<'a> FnGen<'a> {
             }
             return Ok(V::new(Kind::I64, r));
         }
-        if n == "map_get" {
+        if matches!(n, "map_get" | "proc_signal") {
             let tag = self.g6_out("i64");
-            let elem = low.get(1).ok_or_else(|| g6_diag_err(e.line, e.col))?.to_key();
+            let elem = if n == "proc_signal" { "bool".to_string() }
+                else { low.get(1).ok_or_else(|| g6_diag_err(e.line, e.col))?.to_key() };
             let scalar = g6_scalar(&elem);
             let storage = if scalar { "i64".into() } else { lty(&elem) };
             let val = self.g6_out(&storage);
@@ -12837,7 +12839,7 @@ impl<'a> FnGen<'a> {
             let t1 = self.op(format!("icmp ne i64 {}, 0", t))?;
             return Ok(V::with_b(Kind::Opt, t1, x));
         }
-        if n == "proc_run" {
+        if matches!(n, "proc_run" | "proc_start_id") {
             self.m.g6_v2 = true;
             let data = self.g6_out("ptr");
             let len = self.g6_out("i64");

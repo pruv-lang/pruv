@@ -773,12 +773,18 @@ Tests:
 See SPEC §6l, R-6l-7. The blocking `proc_run` operation owns the direct child until reap. It
 borrows `Vec<String>` arguments and two `ProcessArgs` environment lists. It has no public
 Process state and never enters a Loop. All spawn paths share argument and environment checks
-and set CREATE_NO_WINDOW on Windows. A reader for each output pipe charges the same byte
-counter before extending stdout. Only reader completions travel over the channel. The caller
-can therefore kill the direct child without waiting for either reader. After both EOFs the
-remaining deadline also applies to exit. The LLVM adapter borrows the native vector headers
+and set CREATE_NO_WINDOW on Windows. The caller drains each pipe up to its current
+byte count, using FIONREAD on Unix or PeekNamedPipe on Windows. The raw byte allowance is
+independent per stream. The final snapshot follows observation of direct child exit and
+does not wait for inherited writers. No reader thread survives the call. On Unix waitid
+with WNOWAIT preserves the group number during the final cap check. A deadline or cap
+failure terminates the group or Job. Stdin is either the null device or an open pipe. The LLVM adapter borrows the native vector headers
 and copies a successful string to the runtime allocator. The proof assumes only a well-formed
 result and the documented error range. See `tests/runtime/g10p_run` and `tests/napi`.
+
+Detached processes and pid operations follow SPEC §6l R-6l-8. Ordinary spawns retain
+the direct-child semantics above. The checked Node boundary in R-7-10 transfers an
+owned Process to a JS handle with explicit close. See `tests/runtime/g10p_tree`.
 
 ## 9. Later work
 
@@ -786,7 +792,7 @@ result and the documented error range. See `tests/runtime/g10p_run` and `tests/n
   waits and writes since G10-ASYNC-DEADLINE, G10_ASYNC_SPEC §8b; ordinary handle operations have no deadline.)
 - Expressing an external event loop beyond a finite budget.
 - Explicit memory limits, backpressure or spooling for output queues.
-- Process groups, killing descendant trees, lifetimes of descendants that inherit pipes.
+- Tracking Unix descendants that leave the group established by R-6l-7 or R-6l-8.
 - Environment variable changes and explicit execution environments.
 - PTYs, user signals, pipes between children.
 - An incremental UTF-8 decoder and verified line / JSONL stream libraries.

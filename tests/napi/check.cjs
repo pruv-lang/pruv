@@ -74,6 +74,106 @@ assert.equal(m.lookup({}), 0);
 assert.equal(m.lookup({ 한글: '🌳', '': '', 'a b': 'x' }), 3);
 assert.throws(() => m.lookup({ bad: 3 }), /String/);
 
+async function eventually(check, message) {
+  const deadline = Date.now() + 3000;
+  while (!await check()) {
+    assert(Date.now() < deadline, message);
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+}
+
+async function detachedTree(dir) {
+  const fs = require('node:fs');
+  await assert.rejects(m.spawnDetached('', ''), /Process spawn error/);
+  if (global.gc) {
+    // Let the wrapper and the Promise that delivered it leave scope together.
+    const lost = async () => (await m.spawnDetached(process.execPath, 'setTimeout(() => {}, 15000)')).pid();
+    const id = await lost();
+    await eventually(async () => {
+      global.gc();
+      return !await m.isAlive(id);
+    }, 'unclosed Process survived finalization');
+  }
+  const finished = require('node:path').join(dir, 'piped');
+  const piped = await m.spawnPiped(process.execPath, `
+    process.stdin.resume().on('end', () => {
+      const data = Buffer.alloc(4 * 1024 * 1024);
+      process.stdout.write(data, () => process.stderr.write(data, () =>
+        require('node:fs').writeFileSync(${JSON.stringify(finished)}, 'done')));
+    });`);
+  try {
+    await eventually(() => piped.poll(), 'piped Process stalled');
+    assert.equal(fs.readFileSync(finished, 'utf8'), 'done');
+  } finally {
+    await piped.close();
+  }
+  const ready = require('node:path').join(dir, 'ready');
+  const term = require('node:path').join(dir, 'term');
+  const leaf = `require('node:fs').writeFileSync(${JSON.stringify(ready)}, String(process.pid));
+    setTimeout(() => {}, 15000)`;
+  // Ignore TERM in the leader. The leaf takes TERM and is reaped by Node.
+  const script = `process.on('SIGTERM', () => require('node:fs').writeFileSync(${JSON.stringify(term)}, 'term'));
+    require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(leaf)}],
+      { stdio: 'ignore', windowsHide: true });
+    setTimeout(() => {}, 15000)`;
+  const child = await m.spawnDetached(process.execPath, script);
+  let poll;
+  try {
+    const pid = child.pid();
+    assert(pid > 1);
+    await eventually(() => fs.existsSync(ready) && fs.statSync(ready).size > 0, 'tree not ready');
+    const leafPid = Number(fs.readFileSync(ready, 'utf8'));
+    assert(leafPid > 1 && leafPid !== pid);
+    assert.equal(child.poll(), false);
+    assert.equal(await m.isAlive(leafPid), true);
+    const id = await m.captureStartId(pid);
+    assert.equal(typeof id, 'string');
+    assert(id.length > 0);
+    assert.equal(await m.captureStartId(pid), id);
+    assert.equal(await m.terminateProcessTree(pid, id + '-stale', 0), null);
+    assert.equal(await m.terminateProcessTree(pid, null, 0), null);
+    assert.equal(await m.isAlive(pid), true);
+    assert.equal(await m.waitGroupGone(pid, 0), false);
+    assert.equal(fs.existsSync(term), false);
+    // Reap the direct child on the event loop, even with only one libuv worker.
+    let pollError;
+    poll = setInterval(() => {
+      try {
+        if (child.poll()) clearInterval(poll);
+      } catch (error) {
+        pollError = error;
+        clearInterval(poll);
+      }
+    }, 10);
+    assert.equal(await m.terminateProcessTree(pid, id, 300), true);
+    assert.ifError(pollError);
+    if (process.platform !== 'win32') assert.equal(fs.readFileSync(term, 'utf8'), 'term');
+    assert.equal(await m.waitGroupGone(pid, 0), true);
+    assert.equal(child.poll(), true);
+    assert.equal(await m.isAlive(pid), false);
+    assert.equal(await m.isAlive(leafPid), false);
+    assert.equal(await m.captureStartId(pid), null);
+  } finally {
+    clearInterval(poll);
+    await child.close();
+  }
+  assert.throws(() => child.pid());
+  assert.throws(() => child.poll());
+  assert.throws(() => child.close());
+
+  const live = await m.spawnDetached(process.execPath, 'setTimeout(() => {}, 15000)');
+  let pid;
+  try {
+    pid = live.pid();
+    assert(pid > 1);
+  } finally {
+    const closing = live.close();
+    assert.throws(() => live.pid());
+    await closing;
+  }
+  assert.equal(await m.isAlive(pid), false);
+}
+
 async function commands() {
   const fs = require('node:fs');
   const path = require('node:path');
@@ -117,24 +217,46 @@ async function commands() {
     assert.equal(await run('process.exit(3)'), null);
     assert.equal(await run('process.stdout.write("ok")', 0), null);
     assert.equal(await run('process.stdout.write("ok")'), 'ok');
-    if (process.platform === 'win32') {
-      const orphan = `require('node:child_process').spawn(process.execPath,
-        ['-e', 'setTimeout(()=>{}, 4000)'], {cwd: require('node:os').tmpdir(),
-        stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true}).unref()`;
-      assert.equal(await run(orphan, 1500), null);
-    }
+    assert.equal((await run('process.stderr.write(Buffer.alloc(1048576)); process.stdout.write(Buffer.alloc(2097152))')).length, 2097152);
+    assert.equal(await run('process.stderr.write(Buffer.alloc(2097152, 255))'), '');
+    assert.equal(await run('process.stderr.write(Buffer.alloc(2097153, 255))'), null);
+    await detachedTree(dir);
     const pidfile = path.join(dir, 'pid');
+    const inherited = `const leaf = require('node:child_process').spawn(process.execPath,
+      ['-e', 'setTimeout(()=>{}, 2000)'], {stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true});
+      require('node:fs').writeFileSync(${JSON.stringify(pidfile)}, String(leaf.pid));
+      leaf.unref();
+      process.stdout.write('ok');`;
+    assert.equal(await run(inherited, 1200), 'ok');
+    const holder = Number(fs.readFileSync(pidfile, 'utf8'));
+    assert(holder > 1);
+    await eventually(async () => !await m.isAlive(holder), 'short-lived leaf did not exit');
+    fs.unlinkSync(pidfile);
     const hold = `require("node:fs").writeFileSync(${JSON.stringify(pidfile)}, String(process.pid));
-      setInterval(()=>{}, 20000);`;
+      setTimeout(()=>{}, 20000);`;
     for (const flood of [false, true]) {
       const start = Date.now();
-      const code = hold + (flood ? 'process.stdout.write(Buffer.alloc(1048576)); process.stderr.write(Buffer.alloc(1048577));' : '');
+      const code = hold + (flood ? 'process.stdout.write(Buffer.alloc(2097153));' : '');
       const result = flood ? run(code, 12000) : run(code);
       assert.equal(await result, null);
       const ms = Date.now() - start;
       assert(flood ? ms < 10000 : ms >= 2900 && ms < 9000, String(ms));
       const pid = Number(fs.readFileSync(pidfile, 'utf8'));
       assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+      fs.unlinkSync(pidfile);
+
+      // The leader remains alive while the leaf holds or floods the pipe.
+      // Killing only the direct child would leave the leaf running.
+      const leaf = hold + (flood ? 'process.stdout.write(Buffer.alloc(2097153));' : '');
+      const orphan = `require('node:child_process').spawn(process.execPath,
+        ['-e', ${JSON.stringify(leaf)}], {cwd: require('node:os').tmpdir(),
+        stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true})`;
+      const started = Date.now();
+      assert.equal(await run(orphan, flood ? 10000 : 1500), null);
+      assert(Date.now() - started < (flood ? 9000 : 6000));
+      const leafPid = Number(fs.readFileSync(pidfile, 'utf8'));
+      assert(leafPid > 1);
+      await eventually(async () => !await m.isAlive(leafPid), 'pipe holder survived proc_run');
       fs.unlinkSync(pidfile);
     }
     assert.equal(await run('process.stdout.write("after")'), 'after');

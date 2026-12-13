@@ -728,14 +728,27 @@ fn proc_consume(var: &str, ty: &str) -> String {
 fn proc_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
     let (p_ty, a_ty) = ("pruv_Process", "pruv_ProcessArgs");
     match op {
-        "proc_run" => {
-            // Native Vec<String> has an array of {data,len,capacity} headers.
-            // Copy the output into runtime-owned storage (also works with malloc).
-            return Ok(fn_text(sym, "p: *const u8, n: i64, argv: *const u8, argc: i64, q: *const u8, m: i64, en: PruvH, ev: PruvH, ms: i64, cap: i64, data: *mut *mut u8, len: *mut i64", Some("i64"),
-                &r#"pruv_g6_guard(|| {
-        extern "C" { fn pruv_copy_v2(src: *const u8, len: i64, size: i64, align: i64) -> *mut u8; }
-        if data.is_null() || len.is_null() { pruv_g6_repr("null output") }
-        // STRINGS_VIEW may start one word into a host String allocation.
+        "proc_alive" | "proc_group_gone" => {
+            return Ok(fn_text(sym, "pid: i64", Some("i64"), &format!("pruv_g6_guard(|| {helper}(pid) as i64)")));
+        }
+        "proc_pause" => {
+            return Ok(fn_text(sym, "ms: i64", None, &format!("pruv_g6_guard(|| {helper}(ms))")));
+        }
+        "proc_signal" => {
+            return Ok(fn_text(sym, "pid: i64, group: i64, force: i64, tag: *mut i64, val: *mut i64", None,
+                &format!(r#"pruv_g6_guard(|| {{
+        let (tag, val) = (pruv_g6_out(tag), pruv_g6_out(val));
+        let result = {helper}(pid, group != 0, force != 0);
+        unsafe {{ *tag = result.is_some() as i64; *val = result.unwrap_or(false) as i64; }}
+    }})"#)));
+        }
+        "proc_run" | "proc_start_id" => {
+            // Both Result<String> producers copy the output into runtime-owned storage.
+            let (params, call) = if op == "proc_start_id" {
+                ("pid: i64", "let result = HELPER(pid);")
+            } else {
+                ("p: *const u8, n: i64, argv: *const u8, argc: i64, q: *const u8, m: i64, en: PruvH, ev: PruvH, ms: i64, cap: i64, keep: i64",
+                 r#"// STRINGS_VIEW may start one word into a host String allocation.
         // Only the first two words of each 24-byte stride are accessible.
         let count = pruv_g6_nlen(argc);
         if count != 0 && argv.is_null() { pruv_g6_repr("NULL argv") }
@@ -743,12 +756,18 @@ fn proc_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
             let slot = argv.add(i * 24);
             pruv_g6_str(slot.cast::<*const u8>().read_unaligned(), slot.add(8).cast::<i64>().read_unaligned())
         });
-        let result = HELPER(pruv_g6_str(p, n), args, pruv_g6_str(q, m), pruv_g6_ref(en), pruv_g6_ref(ev), ms, cap);
+        let result = HELPER(pruv_g6_str(p, n), args, pruv_g6_str(q, m), pruv_g6_ref(en), pruv_g6_ref(ev), ms, cap, keep != 0);"#)
+            };
+            return Ok(fn_text(sym, &format!("{params}, data: *mut *mut u8, len: *mut i64"), Some("i64"),
+                &r#"pruv_g6_guard(|| {
+        extern "C" { fn pruv_copy_v2(src: *const u8, len: i64, size: i64, align: i64) -> *mut u8; }
+        if data.is_null() || len.is_null() { pruv_g6_repr("null output") }
+        CALL
         match result {
             Ok(s) => unsafe { *len = s.len() as i64; *data = pruv_copy_v2(s.as_ptr(), *len, 1, 1); 0 },
             Err(e) => unsafe { *len = 0; *data = ::std::ptr::null_mut(); e },
         }
-    })"#.replace("HELPER", helper)));
+    })"#.replace("CALL", call).replace("HELPER", helper)));
         }
         "proc_args_new" => {
             return Ok(fn_text(sym, "", Some("PruvH"), &format!("pruv_g6_guard(|| pruv_g6_new({}()))", helper)));
@@ -762,7 +781,7 @@ fn proc_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
             return Ok(fn_text(sym, "a: PruvH", Some("i64"),
                 &format!("pruv_g6_guard(|| {}(pruv_g6_ref::<{}>(a)))", helper, a_ty)));
         }
-        "proc_spawn" | "proc_spawn_quiet" => {
+        "proc_spawn" | "proc_spawn_quiet" | "proc_spawn_detached" => {
             return Ok(fn_text(sym, "p: *const u8, n: i64, a: PruvH, q: *const u8, m: i64", Some("PruvH"), &format!(
                 "pruv_g6_guard(|| {{ let pruv_prog: &str = pruv_g6_str(p, n); let pruv_cwd: &str = pruv_g6_str(q, m); \
                  pruv_g6_new({}(pruv_prog, pruv_g6_ref::<{}>(a), pruv_cwd)) }})", helper, a_ty)));
@@ -809,7 +828,7 @@ fn proc_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
         "proc_byte" => ("h: PruvH, stream: i64, i: i64", ", stream, i"),
         _ => ("h: PruvH", ""),
     };
-    if matches!(op, "proc_ok" | "proc_error" | "proc_stdin_open" | "proc_eof" | "proc_size" | "proc_byte") {
+    if matches!(op, "proc_pid" | "proc_ok" | "proc_error" | "proc_stdin_open" | "proc_eof" | "proc_size" | "proc_byte") {
         return Ok(fn_text(sym, params, Some("i64"),
             &format!("pruv_g6_guard(|| {}(pruv_g6_ref::<{}>(h){}) as i64)", helper, p_ty, arg)));
     }

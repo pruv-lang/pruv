@@ -233,7 +233,15 @@ impl Emitter<'_> {
             Some(parts) => (split_params(parts)[0], r#".map_err(|e| napi::Error::new(napi::Status::GenericFailure, format!("Pruv Err: {:?}", e)))?"#),
             None => (ret.as_str(), ""),
         };
-        let m = self.map(ty, "answer", false)?;
+        let m = if ty == "pruv_Process" && worker && serial {
+            if self.emitted.insert("#process".into()) { self.records.push_str(PROCESS); }
+            Mapping {
+                js: "ProcessHandle".into(),
+                expr: r#"ProcessHandle { child: Some(answer.node_transfer().map_err(|e| napi::Error::from_reason(format!("Process spawn error: {e}")))?) }"#.into(),
+            }
+        } else {
+            self.map(ty, "answer", false)?
+        };
         let name = &h.name;
         if worker {
             if self.emitted.insert("#task".into()) { self.records.push_str(TASK); }
@@ -492,6 +500,69 @@ const TASK: &str = r#"
                 if let Some(q) = queue { advance(q, &env)?; }
                 Err(e)
             }
+        }
+    }
+"#;
+
+// Keep the native child and the Job private to the generated implementation.
+pub(crate) fn process_access(has_loop: bool) -> String {
+    let start = if has_loop { "if !pruv_proc_start(q) { return Err(3); }" } else { "" };
+    r#"
+#[allow(dead_code)]
+impl pruv_Process {
+    pub(super) fn node_transfer(mut self) -> ::std::result::Result<Self, i64> {
+        self.node_pid()?;
+        // JS has no stream API. Close input, discard output and start any
+        // deferred readers before publishing the handle.
+        self.stdin = None;
+        self.stdin_open = false;
+        for q in [&mut self.outq, &mut self.errq].into_iter().flatten() {
+            pruv_proc_discard(q);
+            START_READER
+        }
+        Ok(self)
+    }
+    pub(super) fn node_pid(&self) -> ::std::result::Result<u32, i64> {
+        self.child.as_ref().map(|c| c.id()).ok_or(self.error)
+    }
+    pub(super) fn node_poll(&mut self) -> ::std::io::Result<bool> {
+        pruv_proc_poll(self)
+    }
+    pub(super) fn node_close(self) -> ::std::result::Result<i64, i64> {
+        pruv_proc_finish(self, true)
+    }
+}
+"#.replace("START_READER", start)
+}
+
+const PROCESS: &str = r#"
+    #[napi]
+    pub struct ProcessHandle {
+        child: Option<super::pruv_impl::pruv_Process>,
+    }
+
+    fn closed() -> napi::Error {
+        napi::Error::new(napi::Status::InvalidArg, "Process handle is closed")
+    }
+
+    #[napi]
+    impl ProcessHandle {
+        #[napi]
+        pub fn pid(&self) -> napi::Result<u32> {
+            self.child.as_ref().ok_or_else(closed)?.node_pid().map_err(|_| closed())
+        }
+
+        #[napi]
+        pub fn poll(&mut self) -> napi::Result<bool> {
+            self.child.as_mut().ok_or_else(closed)?.node_poll()
+                .map_err(|e| napi::Error::from_reason(e.to_string()))
+        }
+
+        #[napi]
+        pub fn close(&mut self, env: Env) -> napi::Result<PromiseRaw<'static, ()>> {
+            let child = self.child.take().ok_or_else(closed)?;
+            submit(env, None, move || child.node_close().map(|_| ())
+                .map_err(|e| napi::Error::from_reason(format!("Process close error: {e}"))))
         }
     }
 "#;

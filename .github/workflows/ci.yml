@@ -181,7 +181,7 @@ jobs:
                       sys.exit(f"No Rust runtime rows for {name}")
           PY
 
-      - name: Node-API task and queue (Linux and Windows)
+      - name: Node-API tasks, process handles and tree cleanup (Linux and Windows)
         if: runner.os != 'macOS'
         run: |
           compiler=pruvc-rs/target/release/pruvc

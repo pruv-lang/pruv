@@ -92,7 +92,7 @@ pub fn run_command(file: str, args: Vec<String>, timeout_ms: Option<i64>, locale
     Some(s) => { values = proc_args_push(move values, s); }
     None => { values = proc_args_push(move values, "C"); }
   }
-  let r: Result<String, i64> = proc_run(file, args, "", names, values, ms, 2097152);
+  let r: Result<String, i64> = proc_run(file, args, "", names, values, ms, 2097152, false);
   match r {
     Ok(text) => { return Some::<String>(move text); }
     Err(code) => { return None::<String>; }
@@ -109,3 +109,102 @@ pub fn serial_value(n: i64) -> Result<i64, i64> ! proc requires n != -2 {
 
 pub fn async_point(p: Point) -> Point ! io { return p; }
 pub fn async_unit() -> () ! io { return; }
+
+// The Node host owns this child until close, and polls it to reap the leader.
+pub fn spawn_detached(file: str, script: str) -> Process ! proc, alloc {
+  let flags: ProcessArgs = proc_args_push(proc_args_new(), "-e");
+  let args: ProcessArgs = proc_args_push(move flags, script);
+  return proc_spawn_detached(file, args, "");
+}
+
+pub fn capture_start_id(pid: i64) -> Option<String> ! proc, alloc {
+  if pid <= 0 { return None::<String>; }
+  let id: Result<String, i64> = proc_start_id(pid);
+  match id {
+    Ok(value) => { return Some::<String>(move value); }
+    Err(code) => { return None::<String>; }
+  }
+}
+
+pub fn is_alive(pid: i64) -> bool ! proc { return proc_alive(pid); }
+
+enum Identity { Same, Gone, Other, Unknown }
+enum Delivery { Sent, Gone, Denied }
+
+fn same_process(pid: i64, recorded: Option<String>) -> Identity ! proc, alloc {
+  let now: Option<String> = capture_start_id(pid);
+  match now {
+    Some(value) => {
+      if let Some(old) = recorded {
+        if string_eq(value, old) { return Identity::Same; }
+        return Identity::Other;
+      }
+      return Identity::Unknown;
+    }
+    None => {
+      if is_alive(pid) { return Identity::Unknown; }
+      return Identity::Gone;
+    }
+  }
+}
+
+// A group can outlive its leader. Check again before escalating to KILL.
+fn can_signal(pid: i64, recorded: Option<String>) -> bool ! proc, alloc {
+  let state: Identity = same_process(pid, recorded);
+  match state {
+    Identity::Same => { return true; }
+    Identity::Gone => { return true; }
+    Identity::Other => { return false; }
+    Identity::Unknown => { return false; }
+  }
+}
+
+fn signal_group(pid: i64, force: bool) -> Delivery ! proc {
+  let sent: Option<bool> = proc_signal(pid, true, force);
+  match sent {
+    Some(ok) => {
+      if ok { return Delivery::Sent; }
+      return Delivery::Gone;
+    }
+    None => { return Delivery::Denied; }
+  }
+}
+
+pub fn wait_group_gone(pid: i64, timeout_ms: i64) -> bool ! proc {
+  let mut left: i64 = timeout_ms;
+  while left > 0 decreases left {
+    if proc_group_gone(pid) { return true; }
+    let step: i64 = if left < 50 { left } else { 50 };
+    proc_pause(step);
+    left = left - step;
+  }
+  return proc_group_gone(pid);
+}
+
+// Some(true) means confirmed empty, Some(false) means still present.
+// None means identity or delivery could not be established.
+pub fn terminate_process_tree(pid: i64, recorded: Option<String>, grace_ms: i64) -> Option<bool> ! proc, alloc {
+  if pid <= 1 { return None::<bool>; }
+  if !can_signal(pid, recorded) { return None::<bool>; }
+  let term: Delivery = signal_group(pid, false);
+  match term {
+    Delivery::Gone => { return Some::<bool>(true); }
+    Delivery::Denied => { return None::<bool>; }
+    Delivery::Sent => {}
+  }
+  if wait_group_gone(pid, grace_ms) { return Some::<bool>(true); }
+  if !can_signal(pid, recorded) { return None::<bool>; }
+  let kill: Delivery = signal_group(pid, true);
+  match kill {
+    Delivery::Gone => { return Some::<bool>(true); }
+    Delivery::Denied => { return None::<bool>; }
+    Delivery::Sent => { return Some::<bool>(wait_group_gone(pid, 1000)); }
+  }
+}
+
+// Transferring a piped child to JS closes stdin and drains unexposed output.
+pub fn spawn_piped(file: str, script: str) -> Process ! proc, alloc {
+  let flags: ProcessArgs = proc_args_push(proc_args_new(), "-e");
+  let args: ProcessArgs = proc_args_push(move flags, script);
+  return proc_spawn(file, args, "");
+}

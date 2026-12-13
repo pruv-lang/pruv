@@ -245,6 +245,18 @@ fn main() {
             let _ = std::io::stdin().read_to_end(&mut v);
             std::process::exit(4);
         }
+        "pipe_holder" => {
+            // Inherit both pipes, either past normal exit or during a timeout.
+            let normal = args[3] == "normal";
+            let nap_ms = if normal { args[2].to_str().unwrap() } else { "8000" };
+            let leaf = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["nap", nap_ms]).stdin(std::process::Stdio::null()).spawn().unwrap();
+            std::fs::write("leaf.pid", leaf.id().to_string()).unwrap();
+            if normal { put(1, b"ok"); } else {
+                emit(1, num(2));
+                sleep_ms(8000);
+            }
+        }
         "orphan" | "orphan_out" => {
             if mode == "orphan_out" { emit(1, num(3)); }
             let me = std::env::current_exe().unwrap();

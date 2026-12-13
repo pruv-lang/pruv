@@ -6319,17 +6319,27 @@ impl<'a> FnVerifier<'a> {
         let z = self.z.clone();
         let what = format!("precondition of {} (catalog)", n);
         let arg = |i: usize| -> R<&Val> { args.get(i).ok_or_else(|| "not enough values to unpack".to_string()) };
-        // ProcessArgs: argc only
         match n {
-            "proc_run" => {
-                let rt = rty.ok_or("missing proc_run type")?;
+            "proc_pause" => return Ok(Val::Unit),
+            "proc_alive" | "proc_group_gone" | "proc_signal" | "proc_pid" => {
+                let rt = rty.ok_or("missing process query type")?;
+                let res = self.try_fresh(n, &rt)?;
+                if n == "proc_pid" {
+                    let pid = res.try_ast()?;
+                    self.assume(st, g, z.and(&[pid.ge_i(0), pid.le_i(4294967295)]));
+                }
+                return Ok(res);
+            }
+            "proc_run" | "proc_start_id" => {
+                let rt = rty.ok_or("missing process result type")?;
                 let res = self.try_fresh(n, &rt)?;
                 if let Some(w) = self.wf_of_val(&rt, &res)? { self.assume(st, g, w); }
                 let (a, ty) = dt_arg(&res)?;
                 let o = self.model.res(Some(ty))?;
                 let err = o.eval.apply1(a);
-                self.assume(st, g, o.is_ok.apply1(a).not().implies(
-                    &z.and(&[err.ge_i(1), err.ne_i(4), err.le_i(9)])));
+                let valid_error = if n == "proc_start_id" { err.raw_eq(&z.int(1)) }
+                    else { z.and(&[err.ge_i(1), err.ne_i(4), err.le_i(9)]) };
+                self.assume(st, g, o.is_ok.apply1(a).not().implies(&valid_error));
                 return Ok(res);
             }
             "proc_args_new" => return Ok(Val::PArgs(z.int(0))),
@@ -6376,10 +6386,10 @@ impl<'a> FnVerifier<'a> {
             _ => {}
         }
         // effect operations: requires -> fresh result -> well-formedness -> ensures
-        let pr: Option<ProcV> = if n == "proc_spawn" || n == "proc_spawn_env" || n == "proc_spawn_quiet" || n == "proc_spawn_env_quiet" { None } else { Some(arg(0)?.try_proc()?.clone()) };
+        let pr: Option<ProcV> = if n.starts_with("proc_spawn") { None } else { Some(arg(0)?.try_proc()?.clone()) };
         let no_p = || "not enough values to unpack".to_string();
         match n {
-            "proc_spawn" | "proc_spawn_env" | "proc_spawn_quiet" | "proc_spawn_env_quiet" => {}
+            "proc_spawn" | "proc_spawn_env" | "proc_spawn_quiet" | "proc_spawn_env_quiet" | "proc_spawn_detached" => {}
             "proc_write_str" | "proc_write_bytes" | "proc_close_stdin" => {
                 let p = pr.as_ref().ok_or_else(no_p)?;
                 self.proc_need(st, g, e, code, &what, z.and(&[p.error.raw_eq(&z.int(0)), p.stdin_open.clone()]));
@@ -6417,8 +6427,8 @@ impl<'a> FnVerifier<'a> {
         let ok = rp.error.raw_eq(&z.int(0));
         let mut facts: Vec<Ast> = Vec::new();
         match n {
-            "proc_spawn" | "proc_spawn_env" | "proc_spawn_quiet" | "proc_spawn_env_quiet" => {
-                facts.push(ok.implies(&rp.stdin_open));
+            "proc_spawn" | "proc_spawn_env" | "proc_spawn_quiet" | "proc_spawn_env_quiet" | "proc_spawn_detached" => {
+                facts.push(if n == "proc_spawn_detached" { rp.stdin_open.not() } else { ok.implies(&rp.stdin_open) });
                 facts.push(ok.not().implies(&z.and(&[
                     rp.stdin_open.not(),
                     z.or(&[rp.error.raw_eq(&z.int(1)), rp.error.raw_eq(&z.int(2))]),
