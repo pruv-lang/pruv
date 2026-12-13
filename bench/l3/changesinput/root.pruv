@@ -20,7 +20,8 @@ pub struct PushTarget { remote: Option<String>, branch: Option<String>, oid: Opt
 pub enum Versions { Absent, NotObject, Entries(entries: Vec<VersionEntry>) }
 
 pub pred fn text_shape(s: str, max: i64, allow_empty: bool, ban_newline: bool) -> bool {
-    return (allow_empty || len(s) > 0) && ((count(byte in 0..len(s): s[byte] < 128 || s[byte] >= 192)) + (count(byte in 0..len(s): s[byte] >= 240))) <= max
+    // Read s unconditionally so expansion preserves the domain check for items[j].
+    return (len(s) > 0 || allow_empty) && ((count(byte in 0..len(s): s[byte] < 128 || s[byte] >= 192)) + (count(byte in 0..len(s): s[byte] >= 240))) <= max
         && (forall byte in 0..len(s): s[byte] != 0 && (!ban_newline || (s[byte] != 13 && s[byte] != 10)));
 }
 
