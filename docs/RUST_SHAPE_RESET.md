@@ -907,3 +907,4 @@ e273: NAPISYNC-FS synchronous fs and SQLite entries
 e274: HOSTLIB1 inflate and local offset host calls
 e275: IOB3 proc_run parity and Linux marker reads
 e276: GAPFIX-46 branch facts and guarded contracts
+e277: LANG-53 borrowed byte keys and scalar widths
