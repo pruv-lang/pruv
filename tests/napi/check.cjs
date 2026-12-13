@@ -73,3 +73,75 @@ assert.throws(() => m.borrow(new Uint8Array(new SharedArrayBuffer(4))), invalid)
 assert.equal(m.lookup({}), 0);
 assert.equal(m.lookup({ 한글: '🌳', '': '', 'a b': 'x' }), 3);
 assert.throws(() => m.lookup({ bad: 3 }), /String/);
+
+async function commands() {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'pruv-queue-'));
+  const log = path.join(dir, 'order');
+  const run = (script, ...opts) => m.runCommand(process.execPath, ['-e', script], ...opts);
+  try {
+    assert.equal(m.queueProbe(), true);
+    assert.deepEqual(await m.asyncPoint(point), point);
+    const unit = m.asyncUnit();
+    assert(unit instanceof Promise);
+    assert.equal(await unit, undefined);
+    const values = await Promise.allSettled([m.serialValue(-1), m.serialValue(-2), m.serialValue(7)]);
+    assert.deepEqual(values.map(v => v.status), ['rejected', 'rejected', 'fulfilled']);
+    assert.match(values[0].reason.message, /Pruv Err/);
+    assert.equal(values[1].reason.code, 'InvalidArg');
+    assert.equal(values[2].value, 7);
+    const data = Buffer.from('hello');
+    const digest = m.snapshot(data);
+    assert(digest instanceof Promise);
+    data.fill(0);
+    assert.deepEqual(await digest, m.digest(Buffer.from('hello')));
+
+    const jobs = Array.from({ length: 6 }, (_, i) => {
+      const p = run(`const mark = s => require("node:fs").appendFileSync(${JSON.stringify(log)}, s);
+        mark("+${i}"); setTimeout(()=>{mark("-${i}"); process.stdout.write(process.env.LC_ALL)}, ${i ? 0 : 200})`,
+        undefined, i ? 'C.UTF-8' : undefined);
+      assert(p instanceof Promise);
+      return p;
+    });
+    let finished = false;
+    jobs.at(-1).then(() => { finished = true; });
+    const independent = m.serialValue(8);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert(!fs.existsSync(log) || !fs.readFileSync(log, 'utf8').includes('-0'));
+    assert.equal(await independent, 8);
+    assert.equal(finished, false);
+    assert.deepEqual(await Promise.all(jobs), ['C', ...Array(5).fill('C.UTF-8')]);
+    assert.equal(fs.readFileSync(log, 'utf8'), '+0-0+1-1+2-2+3-3+4-4+5-5');
+    assert.equal(await m.runCommand(path.join(dir, 'missing'), []), null);
+    assert.equal(await run('process.exit(3)'), null);
+    assert.equal(await run('process.stdout.write("ok")', 0), null);
+    assert.equal(await run('process.stdout.write("ok")'), 'ok');
+    if (process.platform === 'win32') {
+      const orphan = `require('node:child_process').spawn(process.execPath,
+        ['-e', 'setTimeout(()=>{}, 4000)'], {cwd: require('node:os').tmpdir(),
+        stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true}).unref()`;
+      assert.equal(await run(orphan, 1500), null);
+    }
+    const pidfile = path.join(dir, 'pid');
+    const hold = `require("node:fs").writeFileSync(${JSON.stringify(pidfile)}, String(process.pid));
+      setInterval(()=>{}, 20000);`;
+    for (const flood of [false, true]) {
+      const start = Date.now();
+      const code = hold + (flood ? 'process.stdout.write(Buffer.alloc(1048576)); process.stderr.write(Buffer.alloc(1048577));' : '');
+      const result = flood ? run(code, 12000) : run(code);
+      assert.equal(await result, null);
+      const ms = Date.now() - start;
+      assert(flood ? ms < 10000 : ms >= 2900 && ms < 9000, String(ms));
+      const pid = Number(fs.readFileSync(pidfile, 'utf8'));
+      assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+      fs.unlinkSync(pidfile);
+    }
+    assert.equal(await run('process.stdout.write("after")'), 'after');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+// A pending Promise alone cannot keep Node alive when the queue stalls.
+const watchdog = setTimeout(() => { throw Error('command queue stalled'); }, 45000);
+commands().catch(e => { console.error(e); process.exitCode = 1; }).finally(() => clearTimeout(watchdog));

@@ -66,7 +66,11 @@ def check(work):
         probe.write_text(body, encoding="utf-8")
         result = compile_entry(probe, *flags, dest=generated)
         assert result.returncode == 0, (body, result)
-        assert "fn export_scan(a0: Vec<String>)" in generated.read_text(encoding="utf-8"), (body, flags)
+        eager = generated.read_text(encoding="utf-8")
+        if "alloc, io" in body:
+            assert "fn export_scan(env: napi::Env, a0: Vec<String>) -> napi::Result<PromiseRaw" in eager
+        else:
+            assert "fn export_scan(a0: Vec<String>)" in eager, (body, flags)
     for flag in ("--trust-callers", "--proven-entries", "--backend=llvm"):
         result = compile_entry(src, flag)
         assert result.returncode == 2, result
@@ -108,6 +112,25 @@ def check(work):
     assert result.returncode == 0, result
     assert "super::pruv_impl::String" in out.with_name("record.rs").read_text(encoding="utf-8")
     if "--node" in sys.argv:
+        # Exercise queue recovery without making Node fail real API calls. A
+        # rejected submission cannot release the lane via a finally callback,
+        # but a submitted task whose promise could not be linked still owns it.
+        probe = r"""
+    #[napi]
+    pub fn queue_probe(env: napi::Env) -> bool {
+        thread_local! { static Q: Queue = Default::default(); }
+        let mut jobs = std::collections::VecDeque::<Start>::new();
+        jobs.push_back(Box::new(|_| (false, Err(napi::Error::from_reason("submit")))));
+        jobs.push_back(Box::new(|_| (true, Err(napi::Error::from_reason("link")))));
+        jobs.push_back(Box::new(|_| (false, Ok(()))));
+        Q.with(|q| *q.borrow_mut() = Some(jobs));
+        matches!(advance(&Q, &env), Err(e) if e.reason == "submit")
+            && Q.with(|q| q.borrow().as_ref().is_some_and(|jobs| jobs.len() == 1))
+            && advance(&Q, &env).is_ok()
+            && Q.with(|q| q.borrow().is_none())
+    }
+"""
+        out.write_text(text.replace("mod pruv_node {", "mod pruv_node {" + probe, 1), encoding="utf-8")
         # A host item can shadow the Rust backend's glob re-export, but not the checked call.
         with out.open("a", encoding="utf-8") as host:
             host.write("\nfn next_value(_: i64) -> i64 { 7 }\nmod counter;\nmod record;\n")
@@ -118,7 +141,7 @@ def check(work):
                                         encoding="utf-8")
         subprocess.run(["node", str(work / "build.mjs")], check=True,
                        env={**os.environ, "CARGO_TARGET_DIR": str(work / "target")})
-        subprocess.run(["node", str(HERE / "check.cjs"), str(work / "pruv_bridge.node")], check=True)
+        subprocess.run(["node", str(HERE / "check.cjs"), str(work / "pruv_bridge.node")], check=True, timeout=60)
 
 
 if __name__ == "__main__":

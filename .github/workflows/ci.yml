@@ -16,7 +16,7 @@
 # - run_all groups examples and runtime, and m3_all stages compilers, standalone, abi, abi_v2, abi_bool, abi_utf8:
 #   they link the generated code into an executable and run it, and linking Windows executables is not supported
 #   yet (see README). Running the Windows ABI is covered by the separate workflow windows-abi.yml.
-# - Windows runs only the tests that need no linking: cargo test, run_all must_reject (programs that must be
+# - Windows also runs the portable Rust proc/async drivers and the tests that need no linking: cargo test, run_all must_reject (programs that must be
 #   rejected), and m3_all parse, check, trace, trace_infer, llvm, rust (golden-file checks of the Rust compiler's output).
 #   The Windows Rust run is the check for OS-dependent bugs (it replaces the old Python-vs-Rust comparison).
 
@@ -159,7 +159,35 @@ jobs:
         if: runner.os != 'Windows'
         run: python tests/abi/winci/prepare.py --check --skip-run
 
-      # ---------- Tests: Windows (no linking; see the header comment) ----------
+      # ---------- Tests: Windows (portable Rust drivers and compiler-only checks) ----------
+      # Linux runs these groups and all runtime rows above. Windows can run
+      # the portable Rust drivers locally without a remote host or LLVM linking.
+      - name: Process and async groups (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          for group in g10_proc_frontend g10_proc_proof g10_async_frontend g10_async_proof; do
+            python tests/run_all.py --only "$group" --backend both
+          done
+          python - <<'PY'
+          import re, runpy, subprocess, sys
+          for group in ("g10_proc", "g10_async"):
+              for name, _ in runpy.run_path(f"tests/{group}/windows.py")["PORTABLE"]:
+                  # Exercise the full flags matrix for each portable driver.
+                  result = subprocess.run([sys.executable, "tests/run_all.py", "--only", "runtime", "--backend", "rust",
+                                           "--sample-prefix", f"tests/runtime/{name}.pruv"], stdout=subprocess.PIPE, text=True)
+                  print(result.stdout, flush=True)
+                  result.check_returncode()
+                  if not re.search(r"^TOTAL [1-9][0-9]*/", result.stdout, re.M):
+                      sys.exit(f"No Rust runtime rows for {name}")
+          PY
+
+      - name: Node-API task and queue (Linux and Windows)
+        if: runner.os != 'macOS'
+        run: |
+          compiler=pruvc-rs/target/release/pruvc
+          if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
+          python tests/napi/check.py "$compiler" --node
+
       - name: run_all must_reject (Windows)
         if: runner.os == 'Windows'
         run: python tests/run_all.py --compiler rs --only must_reject

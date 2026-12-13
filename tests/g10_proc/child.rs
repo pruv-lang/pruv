@@ -15,8 +15,10 @@
 //   quick             exit 0 at once without reading stdin (a later stdin write hits a closed pipe)
 //   hold              print "ready" and LF on stdout, then sleep until killed (gives up after two minutes with exit 9)
 //   sleep             like hold without the output
+//   close_both        close both output streams before a delayed successful exit
 //   close_out         close stdout, sleep a little, exit 3 (stdout EOF arrives while the child still runs)
 //   close_out_read    close stdout, read stdin to EOF, exit 4 (a fake server that ends only when its stdin ends)
+//   orphan_out MS N  like orphan, after writing N bytes to stdout
 //   orphan MS        start a grandchild (`nap MS`) that inherits stdout and stderr, then exit 5 at once (a descendant
 //                     holds both output pipes open MS milliseconds after the direct child is reaped)
 //   nap MS            sleep MS milliseconds, exit 0
@@ -90,34 +92,34 @@ fn os_bytes(a: &std::ffi::OsStr) -> Vec<u8> {
 }
 
 #[cfg(unix)]
-fn close_stdout() {
+fn close_output(fd: i32) {
     extern "C" {
         fn close(fd: i32) -> i32;
     }
     unsafe {
-        close(1);
+        close(fd);
     }
 }
 
 // SD-LANG-38: on windows the child's stdout is the inherited pipe handle; closing it (and clearing the std slot) ends
 // the parent's stdout stream as close(1) does on unix.
 #[cfg(windows)]
-fn close_stdout() {
+fn close_output(fd: i32) {
     extern "system" {
         fn GetStdHandle(n: u32) -> *mut core::ffi::c_void;
         fn SetStdHandle(n: u32, h: *mut core::ffi::c_void) -> i32;
         fn CloseHandle(h: *mut core::ffi::c_void) -> i32;
     }
-    const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+    let std_handle = (-10 - fd) as u32;
     unsafe {
-        let h = GetStdHandle(STD_OUTPUT_HANDLE);
-        SetStdHandle(STD_OUTPUT_HANDLE, core::ptr::null_mut());
+        let h = GetStdHandle(std_handle);
+        SetStdHandle(std_handle, core::ptr::null_mut());
         CloseHandle(h);
     }
 }
 
 #[cfg(not(any(unix, windows)))]
-fn close_stdout() {}
+fn close_output(fd: i32) {}
 
 // SD-LANG-38: a grandchild spawned by std on windows inherits every inheritable handle of the child, including the
 // stdout/stderr pipe ends (unix std marks them close-on-exec). Clearing the inherit flag keeps the grandchild to the
@@ -227,18 +229,24 @@ fn main() {
             }
             std::process::exit(9);
         }
+        "close_both" => {
+            close_output(1);
+            close_output(2);
+            sleep_ms(800);
+        }
         "close_out" => {
-            close_stdout();
+            close_output(1);
             sleep_ms(400);
             std::process::exit(3);
         }
         "close_out_read" => {
-            close_stdout();
+            close_output(1);
             let mut v = Vec::new();
             let _ = std::io::stdin().read_to_end(&mut v);
             std::process::exit(4);
         }
-        "orphan" => {
+        "orphan" | "orphan_out" => {
+            if mode == "orphan_out" { emit(1, num(3)); }
             let me = std::env::current_exe().unwrap();
             let _ = std::process::Command::new(me).args(["nap", &num(2).to_string()]).stdin(std::process::Stdio::null()).spawn();
             std::process::exit(5);

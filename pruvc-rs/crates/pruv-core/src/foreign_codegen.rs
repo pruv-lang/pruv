@@ -964,6 +964,15 @@ impl ForeignGen {
             body
         };
         match op {
+            "proc_run" => {
+                let mut body = vec!["let pruv_r = pruv_proc_run(program, args, cwd, names, values, timeout_ms, cap);".into()];
+                body.extend(self.ens_line("matches!(&pruv_r, Ok(s) if s.len() as u64 <= 1u64 << 40) || matches!(pruv_r, Err(1..=3 | 5..=9))",
+                    "valid stdout or process failure"));
+                let wrapper = self.fn_text(&format!("{name}<'a>"),
+                    "program: &str, args: impl ::std::iter::Iterator<Item=&'a str> + ::std::clone::Clone, cwd: &str, names: &pruv_ProcessArgs, values: &pruv_ProcessArgs, timeout_ms: i64, cap: i64",
+                    Some("::std::result::Result<::std::string::String, i64>"), &with(body, "pruv_r"));
+                Ok(format!("{PROC_RUN}\n{wrapper}"))
+            }
             "proc_args_new" => {
                 let mut body = vec![format!("let pruv_r: {} = pruv_proc_args_new();", A)];
                 body.extend(self.ens_line("pruv_r.args.len() == 0", "proc_args_len(result) == 0"));
@@ -1471,3 +1480,79 @@ fn with_lifetime(text: &str, name: &str, ty: &str) -> String {
     out.push_str(rest);
     out
 }
+
+// Emit only for proc_run. The Rust backend and the LLVM shim share the same worker.
+const PROC_RUN: &str = r#"
+fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a str> + ::std::clone::Clone, cwd: &str,
+    names: &pruv_ProcessArgs, values: &pruv_ProcessArgs, timeout_ms: i64, cap: i64)
+    -> ::std::result::Result<::std::string::String, i64> {
+    use ::std::{marker::Send, result::Result::{self, Ok, Err}, option::Option::{self, Some, None}, vec::Vec};
+    use ::std::{io, process::Stdio, sync::{Arc, Weak, Mutex, atomic::{AtomicI64, Ordering}, mpsc}, time::{Duration, Instant}};
+    if !(1..=1i64 << 40).contains(&timeout_ms) || !(0..=1i64 << 40).contains(&cap) { return Err(1); }
+    let mut cmd = pruv_proc_command(program, args, cwd, &names.args, &values.args)?;
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|_| 2i64)?;
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms as u64);
+    // Each reader sends exactly one completion. Only stdout needs storage. Never
+    // wait for a reader at failure: an inherited pipe may outlive the child.
+    let left = Arc::new(AtomicI64::new(cap));
+    let (tx, rx) = mpsc::channel();
+    // The caller owns stdout. A blocked reader cannot retain it after timeout.
+    let stdout = Arc::new(Mutex::new(Vec::new()));
+    fn reader(mut pipe: impl io::Read + Send + 'static, save: Option<Weak<Mutex<Vec<u8>>>>, left: Arc<AtomicI64>,
+              tx: mpsc::Sender<Result<(), i64>>) -> Result<(), i64> {
+        ::std::thread::Builder::new().spawn(move || {
+            let mut block = [0u8; 16384];
+            let outcome = loop {
+                match pipe.read(&mut block) {
+                    Ok(0) => break Ok(()),
+                    Ok(n) => {
+                        if left.fetch_sub(n as i64, Ordering::Relaxed) < n as i64 { break Err(8); }
+                        if let Some(dst) = &save {
+                            let Some(bytes) = dst.upgrade() else { return };
+                            bytes.lock().unwrap().extend_from_slice(&block[..n]);
+                        }
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(_) => break Err(3),
+                }
+            };
+            let _ = tx.send(outcome);
+        }).map(|_| ()).map_err(|_| 3)
+    }
+    let outcome = (|| {
+        reader(child.stdout.take().unwrap(), Some(Arc::downgrade(&stdout)), left.clone(), tx.clone())?;
+        reader(child.stderr.take().unwrap(), None, left.clone(), tx)?;
+        for _ in 0..2 {
+            let remaining = deadline.checked_duration_since(Instant::now()).ok_or(7i64)?;
+            rx.recv_timeout(remaining).map_err(|e| match e {
+                mpsc::RecvTimeoutError::Timeout => 7i64, _ => 3,
+            })??;
+        }
+        // Both pipes can close before exit. Child::wait has no timeout.
+        loop {
+            let status = child.try_wait().map_err(|_| 5i64)?;
+            if Instant::now() >= deadline { return Err(7); }
+            if let Some(status) = status {
+                return if status.success() { Ok(()) } else { Err(9) };
+            }
+            let remaining = deadline.checked_duration_since(Instant::now()).ok_or(7i64)?;
+            ::std::thread::sleep(remaining.min(Duration::from_millis(2)));
+        }
+    })();
+    match outcome {
+        Ok(()) => {
+            let bytes = Arc::try_unwrap(stdout).unwrap().into_inner().unwrap();
+            let s = ::std::string::String::from_utf8(bytes).unwrap_or_else(|e|
+                ::std::string::String::from_utf8_lossy(e.as_bytes()).into_owned());
+            if s.len() as u64 > 1u64 << 40 { Err(8) } else { Ok(s) }
+        }
+        Err(9) => Err(9),
+        Err(code) => {
+            left.store(-1, Ordering::Relaxed);
+            if child.kill().is_err() && !matches!(child.try_wait(), Ok(Some(_))) { return Err(6); }
+            child.wait().map_err(|_| 5i64)?;
+            Err(code)
+        }
+    }
+}
+"#;

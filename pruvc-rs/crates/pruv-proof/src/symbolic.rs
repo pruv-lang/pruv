@@ -6321,6 +6321,17 @@ impl<'a> FnVerifier<'a> {
         let arg = |i: usize| -> R<&Val> { args.get(i).ok_or_else(|| "not enough values to unpack".to_string()) };
         // ProcessArgs: argc only
         match n {
+            "proc_run" => {
+                let rt = rty.ok_or("missing proc_run type")?;
+                let res = self.try_fresh(n, &rt)?;
+                if let Some(w) = self.wf_of_val(&rt, &res)? { self.assume(st, g, w); }
+                let (a, ty) = dt_arg(&res)?;
+                let o = self.model.res(Some(ty))?;
+                let err = o.eval.apply1(a);
+                self.assume(st, g, o.is_ok.apply1(a).not().implies(
+                    &z.and(&[err.ge_i(1), err.ne_i(4), err.le_i(9)])));
+                return Ok(res);
+            }
             "proc_args_new" => return Ok(Val::PArgs(z.int(0))),
             "proc_args_push" => {
                 let a = arg(0)?.try_pargs()?.clone();

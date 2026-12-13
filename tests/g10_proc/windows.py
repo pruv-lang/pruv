@@ -30,6 +30,7 @@ DEFAULT_RUSTC = r"%USERPROFILE%\.rustup\toolchains\stable-x86_64-pc-windows-msvc
 
 # portable A2 drivers, run unchanged (the first entry of each case's flags matrix)
 PORTABLE = [
+    ("g10p_run", []),
     ("g10p_r01_args", []),
     ("g10p_r03_spawn_errors", []),
     ("g10p_r04_stdin_echo", []),

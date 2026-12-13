@@ -728,6 +728,28 @@ fn proc_consume(var: &str, ty: &str) -> String {
 fn proc_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
     let (p_ty, a_ty) = ("pruv_Process", "pruv_ProcessArgs");
     match op {
+        "proc_run" => {
+            // Native Vec<String> has an array of {data,len,capacity} headers.
+            // Copy the output into runtime-owned storage (also works with malloc).
+            return Ok(fn_text(sym, "p: *const u8, n: i64, argv: *const u8, argc: i64, q: *const u8, m: i64, en: PruvH, ev: PruvH, ms: i64, cap: i64, data: *mut *mut u8, len: *mut i64", Some("i64"),
+                &r#"pruv_g6_guard(|| {
+        extern "C" { fn pruv_copy_v2(src: *const u8, len: i64, size: i64, align: i64) -> *mut u8; }
+        if data.is_null() || len.is_null() { pruv_g6_repr("null output") }
+        // STRINGS_VIEW may start one word into a host String allocation.
+        // Only the first two words of each 24-byte stride are accessible.
+        let count = pruv_g6_nlen(argc);
+        if count != 0 && argv.is_null() { pruv_g6_repr("NULL argv") }
+        let args = (0..count).map(|i| unsafe {
+            let slot = argv.add(i * 24);
+            pruv_g6_str(slot.cast::<*const u8>().read_unaligned(), slot.add(8).cast::<i64>().read_unaligned())
+        });
+        let result = HELPER(pruv_g6_str(p, n), args, pruv_g6_str(q, m), pruv_g6_ref(en), pruv_g6_ref(ev), ms, cap);
+        match result {
+            Ok(s) => unsafe { *len = s.len() as i64; *data = pruv_copy_v2(s.as_ptr(), *len, 1, 1); 0 },
+            Err(e) => unsafe { *len = 0; *data = ::std::ptr::null_mut(); e },
+        }
+    })"#.replace("HELPER", helper)));
+        }
         "proc_args_new" => {
             return Ok(fn_text(sym, "", Some("PruvH"), &format!("pruv_g6_guard(|| pruv_g6_new({}()))", helper)));
         }

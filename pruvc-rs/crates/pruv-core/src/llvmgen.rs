@@ -12736,7 +12736,10 @@ impl<'a> FnGen<'a> {
             if n == "vec_get" && p.ty == crate::gtype::GType::i64() || matches!(n, "map_with_capacity" | "set_with_capacity") {
                 v = self.index_word(v)?;
             }
-            if n == "map_insert" && v.k == Kind::Agg {
+            if n == "proc_run" && p.name == "args" {
+                args.push(("ptr".into(), self.op(format!("extractvalue {ARR} {}, 0", v.a))?));
+                args.push(("i64".into(), self.op(format!("extractvalue {ARR} {}, 1", v.a))?));
+            } else if n == "map_insert" && v.k == Kind::Agg {
                 args.push(("ptr".into(), self.spill(&v)?));
             } else {
                 args.extend(self.g6_arg(&v)?);
@@ -12833,6 +12836,23 @@ impl<'a> FnGen<'a> {
             let x = self.op(format!("load i64, ptr {}", val))?;
             let t1 = self.op(format!("icmp ne i64 {}, 0", t))?;
             return Ok(V::with_b(Kind::Opt, t1, x));
+        }
+        if n == "proc_run" {
+            self.m.g6_v2 = true;
+            let data = self.g6_out("ptr");
+            let len = self.g6_out("i64");
+            args.push(("ptr".into(), data.clone()));
+            args.push(("ptr".into(), len.clone()));
+            let err = self.g6_call(&sym, "i64", &args)?;
+            let ptr = self.op(format!("load ptr, ptr {data}"))?;
+            let size = self.op(format!("load i64, ptr {len}"))?;
+            let ok = self.op(format!("icmp eq i64 {err}, 0"))?;
+            let ty = need_ty(&e.ty)?;
+            let value = self.string_value(&ptr, &size, &size, true)?;
+            let tag = self.insert_sum_tag(ty, false, "zeroinitializer", &ok)?;
+            let result = self.put(&tag, ty, 1, &value, "string", false)?;
+            let result = self.put(&result, ty, 2, &V::new(Kind::I64, err), "i64", false)?;
+            return self.fresh(V::agg(result, ty), owned);
         }
         if n == "proc_bytes" || n == "net_bytes" || n == "ev_bytes" {
             // G10 proc / net A3: a borrowed view of the public buffer, copied at once into a fresh [u8]
