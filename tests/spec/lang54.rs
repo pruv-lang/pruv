@@ -27,6 +27,35 @@ fn check(b: &[u8]) {
 }
 
 fn main() {
+    // Split constrained sequences at vector boundaries, including the first
+    // block after an ASCII run. Check every truncation and a following run.
+    for pad in [0, 1, 13, 14, 15, 16, 29, 30, 31, 61, 62, 63, 64, 79, 127] {
+        for seq in [
+            b"\xc2\x80".as_slice(), b"\xe0\xa0\x80", b"\xed\x9f\xbf",
+            b"\xf0\x90\x80\x80", b"\xf4\x8f\xbf\xbf", b"\xc1\xbf",
+            b"\xe0\x9f\xbf", b"\xed\xa0\x80", b"\xf0\x8f\xbf\xbf",
+            b"\xf4\x90\x80\x80", b"\xf5\x80\x80\x80", b"\xf0\x90\x80!",
+        ] {
+            let mut bytes = vec![b'a'; pad + 1];
+            bytes.extend_from_slice(seq);
+            for end in pad + 2..=bytes.len() { check(&bytes[1..end]); }
+            bytes.extend_from_slice("한🙂".repeat(10).as_bytes());
+            check(&bytes[1..]);
+        }
+    }
+    check(&[0xff; 129]);
+    check("한🙂".repeat(32).as_bytes());
+    for (pad, seq) in [(128, b"\x80".as_slice()), (14, b"\xe1\x80\xc2\xa2"), (15, b"\xe1"), (0, b"\xc3\xa9")] {
+        let mut bytes = vec![b'a'; pad];
+        bytes.extend_from_slice(seq);
+        bytes.extend_from_slice(&[b'a'; 160]);
+        check(&bytes);
+    }
+    // Resume the wide ASCII scan, skip one block, then reject a surrogate.
+    let mut resumed = vec![b'a'; 160];
+    resumed[..2].copy_from_slice("é".as_bytes());
+    resumed[96..99].copy_from_slice(b"\xed\xa0\x80");
+    check(&resumed);
     for b in [b"".as_slice(), b"\0", b"a\0b", b"\xc0\x80", b"\xed\xa0\x80", b"\xf4\x90\x80\x80",
               b"\xe2\x82", b"\xf0\x90\x80", b"\xe2(\xa1", "한🦀".as_bytes(), "\u{10ffff}".as_bytes()] {
         check(b);
