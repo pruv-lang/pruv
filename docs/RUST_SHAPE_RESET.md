@@ -898,3 +898,4 @@ e259: RCALC-VL view-list inout parameters
 e264: RCALC-VL, L3FIX, BM25G, BM25F, SATCAST
 e266: IOA async Node entries and bounded process runs, DOCS2 stack SHA-256 digests and verified text span searches
 e267: IOB process tree control, owned Node handles, bounded command capture
+e268: IOD fallible scoped Rust handles, SQLite request reads
