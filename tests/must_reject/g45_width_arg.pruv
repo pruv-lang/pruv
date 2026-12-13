@@ -1,0 +1,2 @@
+fn zero(n: i64) -> usize { return 0; }
+fn bad() -> bool ensures zero(9223372036854775807 + 1) == 0 { return true; }

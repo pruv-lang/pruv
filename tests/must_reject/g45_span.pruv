@@ -1,0 +1,10 @@
+struct Span { lo: usize, hi: usize }
+struct Table { spans: Vec<Span> }
+fn span_end(t: Table, i: usize, n: usize) -> usize
+  requires i < len(t.spans)
+  requires forall j in 0..len(t.spans): t.spans[j].lo <= t.spans[j].hi && t.spans[j].hi <= n
+  ensures result < n
+{
+  let s: ref Span = vec_get::<Span>(t.spans, i);
+  return s.hi;
+}

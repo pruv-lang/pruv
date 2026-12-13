@@ -336,8 +336,17 @@ fn partial_here(e: &Expr, kind: PKind) -> bool {
 /// R-6p-5), whose domain is the target range.
 fn contract_narrowing(c: &pruv_core::ast::Call) -> Option<&'static IntWidth> {
     let target = intwidth::of(&c.name)?;
+    // A text index yields a byte widened to i64. Its own domain (including
+    // the payload tag and bounds) is checked recursively, even under forall.
+    if target.name == "u8" && matches!(c.args.first(), Some(Expr::Index(x)) if text_index(x)) {
+        return None;
+    }
     let source = expr_int_width(crate::infer::expr_ty(c.args.first()?).map(String::as_str));
     (!source.fits_in(target) && !(source.bits == 64 && target.bits == 64)).then_some(target)
+}
+
+fn text_index(x: &ast::Index) -> bool {
+    matches!(crate::infer::expr_ty(&x.array).map(String::as_str), Some("str" | "string" | "boxed_str"))
 }
 
 /// verify.py `_kids` (line 103).
@@ -1291,6 +1300,8 @@ pub struct FnVerifier<'a> {
     /// Hints for a weaker first query only. A recycled id can at worst omit
     /// an unrelated premise in that attempt, never add one.
     pub(crate) copy_facts: HashSet<u32>,
+    /// Instances of W at text reads, optional for the first proof attempt.
+    pub(crate) utf8_reads: HashSet<u32>,
     /// P18a: an f64 `+ - * /` of two non-constant operands was encoded (an unknown result then names P18b).
     pub(crate) fp_var_arith: bool,
     /// P18b (RUST_PARITY 18): registered FP terms (bit-level term, fresh FP64 constant) in registration order; the
@@ -1870,6 +1881,7 @@ impl<'a> FnVerifier<'a> {
             bv_shadow: HashMap::new(),
             skip_links: HashMap::new(),
             copy_facts: HashSet::new(),
+            utf8_reads: HashSet::new(),
             fp_var_arith: false,
             fp_terms: Vec::new(),
             fp_facts: Vec::new(),
@@ -3964,6 +3976,14 @@ impl<'a> FnVerifier<'a> {
                 let v = arr.a.select(&i);
                 if code {
                     self.instantiate_skip_links(st, &i, &v);
+                }
+                if text_index(x) {
+                    let at = model.utf8_at(None, &arr.n, &i, |j| arr.a.select(j));
+                    let before = st.pc.len();
+                    self.assume_utf8_valid(st, g, at);
+                    if let Some(fact) = st.pc.get(before) {
+                        self.utf8_reads.insert(fact.id());
+                    }
                 }
                 // G2 A5: a bool array yields a Bool value without an in_range assumption
                 if arr.elem == Elem::Bool {
@@ -9001,6 +9021,9 @@ impl<'a> FnVerifier<'a> {
         for (s, guard) in exits.iter().zip(&guards) {
             for p in &s.pc[prefix..] {
                 let fact = guard.implies(p);
+                if self.utf8_reads.contains(&p.id()) {
+                    self.utf8_reads.insert(fact.id());
+                }
                 if self.copy_facts.contains(&p.id()) {
                     self.copy_facts.insert(fact.id());
                 }

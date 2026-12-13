@@ -1,0 +1,3 @@
+fn bad(o: Option<String>) -> bool
+  ensures is_some(o) ==> u8(some_val(o)[0]) <= 255
+{ return true; }

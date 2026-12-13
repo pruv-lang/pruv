@@ -4511,6 +4511,15 @@ impl<'a> Gen<'a> {
                             "bool" => self.c(v)?,
                             "str" => self.ctext_operand(v, false)?,
                             t if crate::intwidth::of(t).is_some() => format!("(({}) as {})", self.c(v)?, t),
+                            t if crate::llvmgen::fieldless_enum(&self.table, t) => {
+                                let value = self.c(v)?;
+                                let Some(TypeDecl::Enum(en)) = self.table.decl(t) else { unreachable!() };
+                                let arms = en.variants.iter().map(|variant| {
+                                    let name = &variant.name;
+                                    format!("pruv_contract__{t}::{name} => {t}::{name}")
+                                }).collect::<Vec<_>>().join(", ");
+                                format!("match {value} {{ {arms} }}")
+                            }
                             "vec<string>" => format!("&({})", self.carr(v)?),
                             _ => format!("&({})[..]", self.carr(v)?),
                         });

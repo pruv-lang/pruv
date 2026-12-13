@@ -1,0 +1,9 @@
+pred fn ordered(v: Vec<i64>) -> bool {
+    return forall j in 1..len(v): v[j-1] <= v[j];
+}
+fn bad() -> Vec<i64> ! alloc
+    ensures ordered(result)
+{
+    let v: Vec<i64> = vec_push::<i64>(vec_new::<i64>(), 2);
+    return vec_push::<i64>(move v, 1);
+}

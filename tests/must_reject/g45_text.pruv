@@ -1,0 +1,4 @@
+pred fn empty(s: str) -> bool { return len(s) == 0; }
+fn bad(o: Option<String>) -> bool
+  ensures is_some(o) ==> empty(some_val(o))
+{ return true; }

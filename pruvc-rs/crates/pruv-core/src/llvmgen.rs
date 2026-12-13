@@ -13861,6 +13861,13 @@ impl<'a> FnGen<'a> {
                     } else if let Some(width) = crate::intwidth::of(&p.ty) {
                         let c = self.cev(v)?;
                         vals.push(if width.bits == 128 { c.a } else { self.op(format!("trunc i128 {} to {}", c.a, width.llvm()))? });
+                    } else if fieldless_enum(tt, &p.ty) {
+                        // Contract tags are i64, even for a byte-sized native enum.
+                        let value = self.cev(v)?;
+                        let tag = self.tag_of(&value, true)?;
+                        let width = enum_tag_type(tt, &p.ty, false);
+                        let tag = if width == "i8" { self.op(format!("trunc i64 {tag} to i8"))? } else { tag };
+                        vals.push(self.op(format!("insertvalue {} zeroinitializer, {width} {tag}, 0", lty(&p.ty)))?);
                     } else {
                         vals.push(self.cev(v)?.a);
                     }
