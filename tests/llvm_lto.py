@@ -61,9 +61,18 @@ def rustc_target_cpu(rustc):
     d = tempfile.mkdtemp(prefix="pruv_lto_cpu_")
     try:
         src = os.path.join(d, "e.rs")
-        open(src, "w").write("pub fn f() {}\n")
-        m = re.search(r'"target-cpu"="([^"]+)"',
-                      _out([rustc, "--crate-type=lib", "--emit=llvm-ir", "-o", "-", src]))
+        with open(src, "w") as f:
+            f.write("pub fn f() {}\n")
+        # With -o - rustc stages stdout.e.*.rcgu.ll in the shared working directory.
+        # Concurrent probes can remove each other's IR and cache a missing CPU.
+        ir = os.path.join(d, "e.ll")
+        try:
+            subprocess.run([rustc, "--crate-type=lib", "--emit=llvm-ir", "-o", ir, src],
+                           capture_output=True, check=True, timeout=60)
+            with open(ir, encoding="utf-8") as f:
+                m = re.search(r'"target-cpu"="([^"]+)"', f.read())
+        except (OSError, subprocess.SubprocessError):
+            return None
         return m.group(1) if m else None
     finally:
         shutil.rmtree(d, ignore_errors=True)
