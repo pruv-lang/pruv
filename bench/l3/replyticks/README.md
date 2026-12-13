@@ -64,26 +64,11 @@ walks a half-open range of `usize` positions. Each iteration pushes one
 plain record and the function transfers the vector to its caller. That shape
 uses one allocation for a legal scale, has no input buffer or output copy, and
 runs in time linear in the count. The Pruv source retains those operations,
-takes the same scalar types and declares the same result shape. Its
-`ensures` specifies an exact result count for the supported range once the
-function can reach proof checking. The reserve uses Pruv's `i64` capacity
-operand (R-6e-19). The generated allocation and copy shape of the full entry
-cannot be established while type checking stops on the cast.
-
-| Probe | Rust release | LLVM release |
-|---|---|---|
-| Exact tick entry, `root.pruv` | R-6z1-4 type error | R-6z1-4 type error |
-| Direct `usize` cast, `gaps/usize-to-f64.pruv` | R-6z1-4 type error | R-6z1-4 type error |
-| Owned all-float record vector, `gaps/f64-record-vec.pruv` | Emits | Emits |
-| Flat float record and scalar float vector, `gaps/f64-host-controls.pruv` | Emits | Emits |
-
-R-6z1-4 allows `f64(i)` for `i64`. Both backends reject the direct cast
-from `usize` even with the upper bound of 10 and report
-`type/type_mismatch: f64 expects i64, found usize`. The hand cast stays
-direct. The all-float record vector compiles on both emitters. The LLVM
-binding exposes `Vec<Tick>` through the native record layout (GAPFIX-16).
-Both generated lanes produced zero geometry results. The timing gate
-remains closed.
+takes the same scalar types and declares the same result shape. The
+postcondition proves the exact count. Each cast from usize is direct, the
+reserve uses i64, and the return moves the completed vector. Both generated
+lanes agree with the pinned JavaScript on all 20,012 cases. The LLVM
+binding exposes Vec<Tick> through the native record layout (GAPFIX-16).
 
 Run the independent probes with the same release compiler:
 

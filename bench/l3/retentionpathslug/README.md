@@ -23,13 +23,10 @@ strip-types evaluates it without loading the module. The default corpus uses
 output bytes and requires all five mutants to be killed. The text boundary
 excludes isolated UTF-16 surrogates.
 
-## Proof gap
+## Proof
 
-SPEC R-6q-6c exposes a byte offset through `index(unit)` in the loop invariant.
-That offset stays unchanged on the pending low-surrogate pass, whereas the
-owned string grows by one byte on every pass. The postponed low-unit state is
-hidden from user invariants. The complete hand-shaped Pruv function and
-`repro_utf16_append.pruv` both fail `verify/invariant_preserved` on Rust and LLVM.
-The driver checks this diagnostic after comparing the hand result to the
-oracle. All Pruv cases are excluded, and performance measurement is gated
-on a proof-checked port.
+The loop reserves one output byte for a pending low surrogate. Under SPEC
+R-6q-6c a high unit advances the byte offset by four and sets the flag.
+The low unit consumes the reserved byte and clears the flag without advancing
+the offset. The smaller `repro_utf16_append.pruv` keeps the original, insufficient
+invariant as a negative control.

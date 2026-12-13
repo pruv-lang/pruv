@@ -1,6 +1,7 @@
 fn contains_prefix(ids: Vec<String>, end: i64, id: str) -> bool
   requires 0 <= end && end <= len(ids)
   ensures result == (exists k in 0..end: string_eq(ids[k], id))
+  ensures end == 0 ==> !result
 {
     let mut j: i64 = 0;
     while j < end
@@ -31,6 +32,7 @@ pub fn merge_holds(known: Vec<String>, incoming: Vec<String>, overflow: bool) ->
     let mut i: i64 = 0;
     while i < len(incoming)
       invariant 0 <= i && i <= len(incoming) && len(out) <= 50
+      invariant len(out) <= i
       invariant forall k in 0..len(out): 0 <= out[k] && out[k] < i
       invariant forall k in 1..len(out): out[k - 1] < out[k]
       invariant forall k in 0..len(out): forall j in 0..out[k]:

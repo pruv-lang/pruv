@@ -2,8 +2,7 @@
 Pruv compared bit-exactly on rs/rust and rs/llvm; mutants of root.pruv; a small perf cell (M/L) against hand.
 usage: run.py [--only verify|cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]
 
-The verified build is reported first (`verify`): the f64 obligations the prover cannot close are gap LMAPF-G3 (NOTES).
-Cases, mutants and perf run the same source built with --no-verify, whose entry `requires` stay as run-time checks.
+Cases and performance runs use verified builds. Only intentional mutants use --no-verify.
 On rs/llvm the @LLVM_LEFT blocks (zoom_layout: Option<f64> parameter; step_zoom: enum parameter next to
 f64; selection_crop: Option result next to f64 parameters; LG-26)
 are cut out and their cases run on the hand lane only."""
@@ -198,7 +197,7 @@ def build(backend, src, tag, verify=False):
     cut = out / 'root.pruv'
     cut.write_text(text)
     (out / 'pruv.json').write_text((HERE / 'pruv.json').read_text())
-    flags = ['--manifest', str(out / 'pruv.json')] + ([] if verify else ['--no-verify'])
+    flags = ['--manifest', str(out / 'pruv.json')] + ([] if src == HERE / 'root.pruv' else ['--no-verify'])
     built = g.compile_pruv('rs', str(cut), str(out), backend, flags)
     if built['rc']:
         return None, built['errors'] or built['stderr']
@@ -259,11 +258,13 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
 
 
 def run_verify():
-    """The verified build: list the obligations left (gap LMAPF-G3) per function; zoom_layout only on rs/rust."""
+    """Report proof failures per function and fail the gate on any rejected build."""
+    failed = False
     for _, backend in c.PAIRS:
         ok, err = build(backend, HERE / 'root.pruv', f'verify_{backend}', verify=True)
         if ok:
             print(f'rs/{backend}: verified'); continue
+        failed = True
         if not isinstance(err, list):
             print(f'rs/{backend}: compile failed: {err}'); continue
         by = {}
@@ -273,6 +274,7 @@ def run_verify():
             by[key] = by.get(key, 0) + 1
         print(f'rs/{backend}: {len(err)} obligations not proved: ' + ', '.join(f'{f} {code} x{n}' for (code, f), n in sorted(by.items(), key=lambda kv: kv[0][1])))
         (WORK / f'verify_{backend}.json').write_text(json.dumps(err, indent=1))
+    return failed
 
 
 def run_cases(cases, expect):
@@ -363,7 +365,7 @@ def run_perf():
 
 failed = False
 if args.only in (None, 'verify'):
-    run_verify()
+    failed |= run_verify()
 if args.only in (None, 'cases', 'mutants'):
     cases, expect = judged_cases()
     if args.only in (None, 'cases'):

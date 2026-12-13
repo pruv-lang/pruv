@@ -27,5 +27,6 @@ Git mode defaults to `~/Projects/lair` or `LAIR_REPO`. Copy mode needs the
 two complete blob files named in `judge.mjs`; it checks their SHA-256 before
 extracting the lines. The default corpus contains 19 fixed and 20,000 seeded
 cases and judges every timestamp. The runner reports blocked verified lanes
-with a nonzero status. The midpoint-to-integer cast currently exhausts the
-solver on both verified backends (SPEC R-6z1-3/4/9), so smoke is gated.
+with a nonzero status. The range assertions bound the step
+by 2^53, the scaled step by 2^56 and the rounded timestamp by 2^58.
+The final cast is inside the signed 64-bit range (SPEC R-6z1-4/9).

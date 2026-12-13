@@ -1,4 +1,4 @@
-trusted rust struct MetricsContext {} = "::board_metrics::MetricsContext";
+pub trusted rust struct MetricsContext {} = "::board_metrics::MetricsContext";
 
 trusted rust fn measure_text(ctx: MetricsContext, candidate: str) -> f64 ! io
   ensures result >= 0.0
@@ -9,10 +9,15 @@ pub fn wrap_lines(ctx: ref MetricsContext, text: str, width: f64) -> Vec<String>
   ensures len(result) > 0
 {
   let mut lines: Vec<String> = vec_new::<String>();
-  for paragraph in text.split('\n') {
+  for paragraph in text.split('\n')
+    invariant len(lines) <= 4097 * index(paragraph)
+    invariant index(paragraph) > 0 ==> len(lines) > 0
+  {
+    ghost let before: i64 = len(lines);
     let mut line: String = string_new();
     for scalar in paragraph.chars()
       invariant len(line) <= index(scalar)
+      invariant len(lines) <= before + index(scalar)
     {
       let previous_len: usize = usize(len(line));
       line = string_push_char(move line, scalar);

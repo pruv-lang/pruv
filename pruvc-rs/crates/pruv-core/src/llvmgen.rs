@@ -14056,6 +14056,8 @@ impl<'a> FnGen<'a> {
                 }
                 if matches!(n, "is_some" | "is_ok" | "some_val" | "ok_val" | "err_val")
                     && (expr_ty(arg(a, 0)?).as_deref().is_some_and(owns_positive)
+                        || matches!(arg(a, 0)?, Expr::FieldAccess(f) if self.is_ext_opt(expr_ty(&f.base))
+                            && f.ty.as_deref().is_some_and(|t| t.starts_with("option<") && self.record_option(t)))
                         || matches!(arg(a, 0)?, Expr::Var(v) if self.f.params.iter().any(|p|
                             p.name == v.name && p.take && self.record_option(&p.ty))))
                 {

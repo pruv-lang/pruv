@@ -3743,6 +3743,12 @@ impl<'a> Gen<'a> {
                     m = rstr(&msg)
                 ))
             }
+            // Keep a nested record borrowed throughout a checked field projection.
+            Expr::Call(x) if x.name == "some_val" && self.is_ext_decl(x.ty.as_deref())
+                && matches!(x.args.as_slice(), [Expr::FieldAccess(f)] if self.contract_record_base(&f.base)) => {
+                let base = self.cx(arg(&x.args, 0)?)?;
+                Ok(format!("({base}).as_ref().unwrap_or_else(|| pruv_ud(\"some_val of None\"))"))
+            }
             Expr::Call(x) if x.name == "some_val" && x.ty.as_deref()
                 .is_some_and(|t| matches!(self.table.decl(t), Some(TypeDecl::Struct(s)) if s.host.is_some())) => {
                 let base = self.c_borrowed(arg(&x.args, 0)?)?;
@@ -3983,6 +3989,19 @@ impl<'a> Gen<'a> {
         })
     }
 
+    // A vector parameter is real storage, not a contract mirror. Restrict
+    // nested option reads to that path so other conversions remain metered.
+    fn contract_record_base(&self, e: &Expr) -> bool {
+        match e {
+            Expr::Index(i) => matches!(&*i.array, Expr::Var(v)
+                if v.ty.as_deref().is_some_and(|t| t.starts_with("vec<"))
+                && self.params.contains(&v.name) && !self.bound.contains(&v.name)),
+            Expr::Call(c) if c.name == "some_val" && self.is_ext_decl(c.ty.as_deref()) =>
+                matches!(c.args.as_slice(), [Expr::FieldAccess(f)] if self.contract_record_base(&f.base)),
+            _ => false,
+        }
+    }
+
     /// GAPFIX-14b S7: an operand that is only borrowed (`is_some`, `is_ok`, the String payload of `some_val` /
     /// `ok_val`): a parameter whose contract value is a plain `.clone()` of it is read in place, no copy
     fn c_borrowed(&mut self, e: &Expr) -> R<String> {
@@ -3990,6 +4009,11 @@ impl<'a> Gen<'a> {
         // Borrow only for tag and text reads. Keep mirrors and metered conversions
         // for other payloads, and evaluate non-parameter expressions as before.
         if let Expr::FieldAccess(x) = e {
+            if self.contract_record_base(&x.base) && x.ty.as_deref()
+                .and_then(crate::llvmgen::host_option_payload)
+                .is_some_and(|t| t == "string" || self.is_ext_decl(Some(t))) {
+                return self.cx(e);
+            }
             if matches!(x.ty.as_deref(), Some("option<string>" | "option<boxed_str>"))
                 && matches!(&*x.base, Expr::Var(v) if self.is_ext(v.ty.as_deref())
                     && self.params.contains(&v.name) && !self.bound.contains(&v.name))

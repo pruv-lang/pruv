@@ -1299,6 +1299,11 @@ pub struct FnVerifier<'a> {
     fp_shapes: Vec<(String, Ast, Ast, Ast)>,
     /// P18b: (FP term, Int term) of each `f64(i)` cast, for the cast mono rule and the `i64(f64(e))` round trip.
     fp_casts: Vec<(Ast, Ast)>,
+    /// Candidate endpoints from comparisons, keyed by (term id, upper).
+    /// These are hints, never premises. Every use checks the operand bounds.
+    fp_endpoints: HashMap<(u32, bool), f64>,
+    /// Repeated assertions and contracts can give the same guarded bound.
+    fp_bounds: HashSet<u32>,
     /// P18b: pairwise mono facts generated so far in this function (at most `FP_PAIR_CAP`).
     fp_pairs: usize,
     /// `s.aggs`: (kind, Tc.sexpr(), len(outer)) → F. Insertion order preserved (`len(aggs)` goes into the F name).
@@ -1866,6 +1871,8 @@ impl<'a> FnVerifier<'a> {
             fp_facts: Vec::new(),
             fp_shapes: Vec::new(),
             fp_casts: Vec::new(),
+            fp_endpoints: HashMap::new(),
+            fp_bounds: HashSet::new(),
             fp_pairs: 0,
             aggs: Vec::new(),
             agg_shapes: Vec::new(),
@@ -3000,6 +3007,29 @@ impl<'a> FnVerifier<'a> {
         self.z.exists(std::slice::from_ref(k), &self.z.and(&[rng, body.clone()]), &[])
     }
 
+    /// For a direct search over store(a,n,v)[k], split off the last
+    /// witness. Only the left read changes under k < n. The RHS may itself
+    /// mention k or the updated array. The lower bound can be above n.
+    fn appended_search(&self, k: &Ast, lo: &Ast, hi: &Ast, body: &Ast) -> Option<Ast> {
+        let sides = body.children();
+        let [read, rhs] = sides.as_slice() else { return None };
+        let args = read.children();
+        let [array, idx] = args.as_slice() else { return None };
+        if idx.id() != k.id() || array.decl_name().as_deref() != Some("store") {
+            return None;
+        }
+        let update = array.children();
+        let [base, n, value] = update.as_slice() else { return None };
+        if !n.sort().is_int() || hi.id() != n.add_i(1).id()
+            || array.id() != base.store(n, value).id() || body.id() != array.select(k).eq(rhs).id()
+        {
+            return None;
+        }
+        let old = self.exists_q(k, lo, n, &base.select(k).eq(rhs));
+        let last = body.substitute(std::slice::from_ref(k), std::slice::from_ref(n));
+        Some(self.z.or(&[old, self.z.and(&[lo.le(n), last])]))
+    }
+
     /// Every element at a valid index falls within the range of its storage type.
     /// P19 (R-6z2-1): `forall i, j {a[i], a[j]}. 0 <= i <= j < n ==> a[i] <= a[j]`. The bound names are fixed so every
     /// `sorted(a)` of the same array (a contract, the arr_binary_search precondition, the arr_sort fact) is one term.
@@ -3358,6 +3388,38 @@ impl<'a> FnVerifier<'a> {
     /// comparisons are IEEE (false on NaN, -0.0 == 0.0). A non-constant product, quotient or sum of two variables is
     /// recorded so that an unknown result names the P18b boundary.
     fn fp_binary(&mut self, op: &str, l: &Ast, r: &Ast, le: &Expr, re: &Expr) -> Val {
+        let literal = |e: &Expr| match e {
+            Expr::IntLit(x) if x.ty.as_deref() == Some("f64") =>
+                x.value.parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0),
+            _ => None,
+        };
+        if matches!(op, "<" | "<=" | ">" | ">=") {
+            let asc = matches!(op, "<" | "<=");
+            for (x, upper, endpoint) in [(l, asc, literal(re)), (r, !asc, literal(le))] {
+                let Some(k) = endpoint else { continue };
+                // A subsequent branch test can be tighter than the input
+                // bound but false on the very path we need to prove.
+                let slot = (x.id(), upper);
+                if self.fp_endpoints.get(&slot) == Some(&k) { continue; }
+                self.fp_endpoints.entry(slot).and_modify(|prev| {
+                    if upper { *prev = prev.max(k); }
+                    else if *prev == 0.0 || (k > 0.0 && k < *prev) { *prev = k; }
+                }).or_insert(k);
+                // A cast to binary64 preserves a weak inequality against an
+                // exactly representable integer. Check the source width first.
+                if k.fract() == 0.0 && k <= (1u64 << 53) as f64 {
+                    if let Some((_, i)) = self.fp_casts.iter().find(|(t, _)| t.id() == x.id()) {
+                        let z = &self.z;
+                        let (pre, post) = if upper {
+                            (z.and(&[i.ge_i(i64::MIN), i.le_i(k as i64)]), x.fp_le(&z.fp_val(k)))
+                        } else {
+                            (z.and(&[i.ge_i(k as i64), i.le_i(i64::MAX)]), x.fp_ge(&z.fp_val(k)))
+                        };
+                        self.fp_bound(pre.implies(&post));
+                    }
+                }
+            }
+        }
         let rne = self.z.fp_rne();
         match op {
             "==" => Val::Bool(l.fp_eq(r)),
@@ -3368,14 +3430,38 @@ impl<'a> FnVerifier<'a> {
             ">=" => Val::Bool(l.fp_ge(r)),
             _ => {
                 let t = l.fp_arith(op, &rne, r);
-                if !fp_constant(le) && !fp_constant(re) {
+                let (lc, rc) = (fp_constant(le), fp_constant(re));
+                if !lc && !rc {
                     self.fp_var_arith = true;
                     self.fp_arith_facts(op, l, r, &t);
                 } else {
                     self.fp_midpoint_facts(op, l, r, le, re, &t);
                 }
+                // Monotonicity on nonnegative intervals. Use the same IEEE
+                // operation and rounding mode as the source at the endpoints.
+                if !(lc && rc) && matches!(op, "+" | "*" | "/") {
+                    let a = literal(le).or_else(|| self.fp_endpoints.get(&(l.id(), true)).copied());
+                    let b = literal(re).or_else(|| self.fp_endpoints.get(&(r.id(), op != "/")).copied());
+                    if let (Some(a), Some(b)) = (a, b.filter(|&v| op != "/" || v > 0.0)) {
+                        if lc || rc {
+                            self.fp_register(&t);
+                        }
+                        let z = &self.z;
+                        let (lo, a, b) = (z.fp_val(0.0), z.fp_val(a), z.fp_val(b));
+                        let end = a.fp_arith(op, &rne, &b).simplify();
+                        let right = if op == "/" { r.fp_ge(&b) } else { z.and(&[r.fp_ge(&lo), r.fp_le(&b)]) };
+                        let pre = z.and(&[l.fp_ge(&lo), l.fp_le(&a), right]);
+                        self.fp_bound(pre.implies(&z.and(&[t.fp_ge(&lo), t.fp_le(&end)])));
+                    }
+                }
                 Val::Fp(t)
             }
+        }
+    }
+
+    fn fp_bound(&mut self, fact: Ast) {
+        if self.fp_bounds.insert(fact.id()) {
+            self.fp_facts.push(fact);
         }
     }
 
@@ -3408,6 +3494,12 @@ impl<'a> FnVerifier<'a> {
             pre.push(r.fp_is_zero().not());
         }
         f.push(z.and(&pre).implies(&nn(t)));
+        if matches!(op, "+" | "-") {
+            // Adding or subtracting a finite value cannot make an infinity NaN.
+            for (x, y) in [(l, r), (r, l)] {
+                f.push(z.and(&[fin(x), nn(y)]).implies(&nn(t)));
+            }
+        }
         // range: bounded finite operands give a finite result
         if op != "/" {
             let k = z.fp_val(if op == "*" { 2f64.powi(511) } else { 2f64.powi(1022) });
@@ -3421,6 +3513,8 @@ impl<'a> FnVerifier<'a> {
                 }
             }
             "-" => {
+                f.push(z.and(&[fin(l), fin(r), l.fp_ge(&zero), r.fp_ge(&zero)])
+                    .implies(&t.fp_abs().fp_le(&z.ite(&l.fp_ge(r), l, r))));
                 f.push(z.and(&[r.fp_ge(&zero), nn(t)]).implies(&t.fp_le(l)));
                 f.push(z.and(&[r.fp_le(&zero), nn(t)]).implies(&t.fp_ge(l)));
                 f.push(z.and(&[l.fp_ge(r), nn(t)]).implies(&t.fp_ge(&zero)));
@@ -3432,9 +3526,22 @@ impl<'a> FnVerifier<'a> {
                 }
             }
             _ => {
-                f.push(z.and(&[l.fp_ge(&zero), r.fp_gt(&zero), nn(t)]).implies(&t.fp_ge(&zero)));
                 let source = |v: &Ast| self.fp_casts.iter().find(|(term, _)| term.id() == v.id()).map(|(_, i)| i);
-                if let (Some(n), Some(d)) = (source(l), source(r)) {
+                let divisor = source(r);
+                // Reserve extra range facts for bounded magnitudes and integer
+                // scales. A zero lower bound alone admits both signed zeros.
+                // Keep the base P18b search intact for unbounded comparisons.
+                if divisor.is_some()
+                    || self.fp_endpoints.get(&(l.id(), true)).is_some_and(|&x| x > 0.0)
+                    || self.fp_endpoints.get(&(r.id(), false)).is_some_and(|&x| x > 0.0)
+                {
+                    f.push(z.and(&[l.fp_ge(&zero), l.fp_le(r), r.fp_gt(&zero), fin(r)])
+                        .implies(&z.and(&[t.fp_ge(&zero), t.fp_le(&one)])));
+                    f.push(z.and(&[fin(l), l.fp_ge(&zero), r.fp_ge(&one)]).implies(&t.fp_le(l)));
+                    f.push(z.and(&[fin(l), r.fp_eq(&one)]).implies(&t.eq(l)));
+                }
+                f.push(z.and(&[l.fp_ge(&zero), r.fp_gt(&zero), nn(t)]).implies(&t.fp_ge(&zero)));
+                if let (Some(n), Some(d)) = (source(l), divisor) {
                     // Both conversions are exact here. RNE preserves the weak order of n/d
                     // against the representable boundaries 0 and 1, including equality.
                     let exact = z.and(&[n.ge_i(0), n.le_i(1 << 53), d.gt_i(0), d.le_i(1 << 53)]);
@@ -3533,6 +3640,8 @@ impl<'a> FnVerifier<'a> {
                 inr(i).implies(&z.and(&[t.fp_ge(&z.fp_val(-9223372036854775808.0)), t.fp_le(&z.fp_val(9223372036854775808.0))])),
                 z.and(&[inr(i), i.ge(&z.int(0))]).implies(&t.fp_ge(&zero)),
                 z.and(&[inr(i), i.le(&z.int(0))]).implies(&t.fp_le(&zero)),
+                z.and(&[inr(i), i.ge_i(1)]).implies(&t.fp_ge(&z.fp_val(1.0))),
+                i.eq(&z.int(1)).implies(&t.eq(&z.fp_val(1.0))),
             ];
             for (t2, j) in &self.fp_casts {
                 if self.fp_pairs >= FP_PAIR_CAP {
@@ -3543,6 +3652,7 @@ impl<'a> FnVerifier<'a> {
                 }
                 f.push(z.and(&[inr(i), inr(j), i.le(j)]).implies(&t.fp_le(t2)));
                 f.push(z.and(&[inr(i), inr(j), j.le(i)]).implies(&t2.fp_le(t)));
+                f.push(z.and(&[inr(i), i.eq(j)]).implies(&t.eq(t2)));
                 self.fp_pairs += 1;
             }
             self.fp_facts.extend(f);
@@ -3991,6 +4101,11 @@ impl<'a> FnVerifier<'a> {
                         Ok(Val::Bool(self.z.forall_multi(std::slice::from_ref(&k), &f, &trig)))
                     }
                 } else {
+                    if trig.is_empty() && matches!(&*x.body, Expr::Binary(b) if b.op == "==" && matches!(&*b.left, Expr::Index(_))) {
+                        if let Some(search) = self.appended_search(&k, &lo, &hi, &body) {
+                            return Ok(Val::Bool(search));
+                        }
+                    }
                     let f = self.z.and(&[rng, body]);
                     if trig.is_empty() {
                         Ok(Val::Bool(self.z.exists(std::slice::from_ref(&k), &f, &[])))
@@ -4217,7 +4332,14 @@ impl<'a> FnVerifier<'a> {
         let rne = z.fp_rne();
         let pick = |a: &Ast, b: &Ast, a_wins: Ast, b_wins: Ast| -> Ast {
             let tie = tie.clone().unwrap_or_else(|| z.bool_val(true));
-            let order = z.ite(&a_wins, a, &z.ite(&b_wins, b, &z.ite(&tie, a, b)));
+            // A tie can affect the bits only at opposite signed zeros. With a
+            // nonzero literal the choice disappears even before abstraction.
+            let tied = if a.fp_is_zero().simplify().is_false() || b.fp_is_zero().simplify().is_false() {
+                a.clone()
+            } else {
+                z.ite(&tie, a, b)
+            };
+            let order = z.ite(&a_wins, a, &z.ite(&b_wins, b, &tied));
             z.ite(&a.fp_is_nan(), b, &z.ite(&b.fp_is_nan(), a, &order))
         };
         let v = match n {
@@ -4245,8 +4367,12 @@ impl<'a> FnVerifier<'a> {
             "f64_to_bits" => {
                 let a = fp(0)?;
                 let nb = nan_bits.clone().ok_or("f64_to_bits fresh")?;
-                let top = z.int_str("18446744073709551616");
-                self.assume(st, g, z.and(&[nb.ge_i(0), nb.lt(&top), nb.int2bv(64).fp_from_bv().fp_is_nan()]));
+                // Exactly the two open intervals above each infinity bit
+                // pattern, with a nonzero fraction. Keep the payload fresh.
+                self.assume(st, g, z.or(&[
+                    z.and(&[nb.gt(&z.int_str("9218868437227405312")), nb.lt(&z.int_str("9223372036854775808"))]),
+                    z.and(&[nb.gt(&z.int_str("18442240474082181120")), nb.lt(&z.int_str("18446744073709551616"))]),
+                ]));
                 Val::Int(z.ite(&a.fp_is_nan(), &nb, &a.fp_to_ieee_bv().bv2int(false)))
             }
             "f64_is_nan" => Val::Bool(fp(0)?.fp_is_nan()),
@@ -4274,7 +4400,15 @@ impl<'a> FnVerifier<'a> {
             // LG-20: Rust f64::floor
             "pruv_round_away" => Val::Fp(fp(0)?.fp_round_integral(&z.fp_rna())),
             "f64_ceil" => Val::Fp(fp(0)?.fp_round_integral(&z.fp_rtp())),
-            "f64_floor" => Val::Fp(fp(0)?.fp_round_integral(&z.fp_rtn())),
+            "f64_floor" => {
+                let x = fp(0)?;
+                let t = x.fp_round_integral(&z.fp_rtn());
+                if self.fp_endpoints.contains_key(&(x.id(), true)) && self.fp_register(&t) {
+                    let zero = self.z.fp_val(0.0);
+                    self.fp_facts.push(x.fp_ge(&zero).implies(&self.z.and(&[t.fp_ge(&zero), t.fp_le(&x)])));
+                }
+                Val::Fp(t)
+            }
             // LG-20: JS Math.round (ties toward +inf): r = floor(x); r + 1 when x - r >= 0.5 (both exact below 2^52,
             // and x - r is 0 above it); a zero result takes the sign of x (Math.round(-0.4) is -0)
             "f64_round" => {
@@ -4371,6 +4505,10 @@ impl<'a> FnVerifier<'a> {
                 self.assume(st, g, small.not().implies(&r.eq(&rounded)));
                 (self.z.or(&[small, range]), r)
             } else {
+                if self.fp_endpoints.contains_key(&(f.id(), true)) {
+                    let pre = self.z.and(&[range.clone(), f.fp_ge(&self.z.fp_val(0.0))]);
+                    self.fp_bound(pre.implies(&rounded.ge_i(0)));
+                }
                 (range, rounded)
             };
             if code {
@@ -9538,6 +9676,20 @@ impl<'a> FnVerifier<'a> {
                     if let Some(width) = a.elem.narrow_width() {
                         pc.push(self.narrow_elem_domain(&a.a, &a.n, width));
                         shape.push(pc[pc.len() - 1].clone());
+                    }
+                    // LANG-49: every initialized record in a borrowed slice
+                    // has the same field domains as a record argument.
+                    if p.nominal_slice {
+                        // The checker normalizes [Record] to a read Vec<Record>.
+                        let ty = a.elem_ty();
+                        if matches!(self.model.nominal_kind(&ty), Some(NomKind::Struct)) {
+                            let k = self.z.fresh_int_const("record_index");
+                            if let Some(wf) = self.try_wf(&ty, &a.a.select(&k))? {
+                                let domain = self.forall_q(&k, &self.z.int(0), &a.n, &wf);
+                                shape.push(domain.clone());
+                                pc.push(domain);
+                            }
+                        }
                     }
                     // P7-1 B: a fixed-array parameter holds values of its element type
                     if let Some(domain) = self.fixed_array_domain(a)? {

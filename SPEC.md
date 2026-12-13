@@ -430,7 +430,10 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     terms that let the verifier use the quantified fact: the verifier instantiates it only for an `i` where all of
     `t1..tn` appear as terms (one multi-pattern). Each `t` is an array read `a[x]` that mentions `i`. Triggers never
     change the meaning of the formula, only which instances the verifier tries, so they cannot make a false contract
-    true. A trigger is a term, not a value: it has no domain obligation. A trigger on `count`/`sum`/`max`/`min`, a
+    true. Without an explicit trigger, a search `exists k in lo..n+1: xs[k] == e` over an array updated
+    at `n` may be split into the search over the old prefix and the case `lo <= n && xs[n] == e[n/k]`.
+    Only the left read uses the old prefix. All reads inside `e` still refer to their original arrays.
+    A trigger is a term, not a value: it has no domain obligation. A trigger on `count`/`sum`/`max`/`min`, a
     trigger that is not an array read, or one that does not mention `i` (also after calls in it are expanded) is
     `type/bad_trigger`. Tests:
     [accept](tests/spec/r6_3_trigger.pruv), [no binder](tests/spec/r6_3_trigger_no_binder.pruv),
@@ -3212,6 +3215,9 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   (each option tag 0 or 1, a `Some` bool payload byte 0 or 1) before the body; an `inout` record with an `Option<String>` (or any other owned
   option) field stays `codegen/unsupported_type` on LLVM. (d) rs/rust: a runtime `requires` may read a field of a
   `Vec<record>` element (`len(items[j].name) <= N`, also under `forall`), lowered as a bounds-checked `get`.
+  The Rust check can also inspect an optional owned record on a vector parameter element and
+  borrow its text or optional text fields through `some_val`. The check rejects an absent payload
+  at an unguarded projection and does not consume the record.
   (e) `Option<E>` where a payload field of `E` is itself an enum with an owned payload (`Ai(s: String, root: Root)`
   with `Root { Remote(id: String, ..) }`, non-recursive) is admitted like the one-level case (R-6e-31g positions) on
   both back ends. See R-6f-3 for direct `Vec<String>` payloads.
@@ -6403,6 +6409,8 @@ read by the checker, the verifier and both backends.
   Both Rust interfaces take `&[T]`. The raw LLVM entry uses the same borrowed descriptor and initialized
   element checks as a read `Vec<T>`. R is a nonempty, non-generic, unsealed record without an invariant or
   borrowed fields, with i64, bool, String or fieldless enum fields. An empty record slice has length zero.
+  At each valid index of a record slice parameter the verifier uses the field domains of the record type,
+  including the full signed range of each i64 field.
   E is a non-generic fieldless enum. Its slice has the implicit precondition `len(xs) > 0` at calls and
   checked entries. The raw entry rejects every tag outside `0..variant_count`, even in an unread element.
   A standalone `Vec<E>` has no such nonempty precondition. Indexing a slice parameter uses the same proof
@@ -6532,8 +6540,9 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   `Vec<T>` with `T` an integer type, `bool` or `f64`, or a fixed array `[T; N]` (P7-1 B, a local, parameter or struct field;
   its `N` elements, typed as `a[k]` is), in index order. `x` is a read-only copy of the element, typed as the
   index read `P[k]` is (`i64` for `[u8]`/`[u16]`, with its range known). In an invariant, `index(x)` is the number of
-  elements already visited (the position of `x` in the body, `len(P)` after the loop); `index` is only defined
-  there, and also names the counter in a quantifier `trigger` of such an invariant (L-gaps 15; tests:
+  elements already visited (the position of `x` in the body, `len(P)` after the loop). For a plain read-only
+  element loop this position is also available inside nested `while` and counted loop invariants unless
+  a function named `index` is in scope. The accessor is invariant-only and also names the counter in a quantifier `trigger` of such an invariant (L-gaps 15; tests:
   [trigger](tests/spec/lgaps15_for_slice_trigger.pruv), [lost fact](tests/spec/lgaps15_for_slice_trigger_lost.pruv)); a
   quantifier that binds the loop's own name shadows it, and `index(x)` there is the ordinary call
   ([shadow](tests/spec/lgaps15_for_slice_trigger_shadow.pruv)). The body holds `P` read-only: assigning, storing into, moving, place-binding (`let d = inout ..`) or passing `inout` an overlapping path,
@@ -6584,6 +6593,9 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   a contiguous UTF-8 slice of the input, with byte length at most `len(text)`. Leading, adjacent and
   trailing matches yield empty pieces. An empty string separator splits on scalar boundaries and
   includes both empty ends. An empty char array yields the whole text once.
+  In a split invariant `index(piece)` is the scan cursor. It starts at zero, increases strictly
+  on every pass and ends at `len(text) + 2`, including after the final empty piece. For
+  `lines()` the corresponding limit is `len(text)`. It is not a count of pieces.
   [Order, boundaries and lengths](tests/spec/lang39_split.pruv), [wrong separator](tests/must_reject/lang39_split_type.pruv).
 - R-6q-4 also supports `for line in text.lines()` on a borrowed UTF-8 string. Each line is a
   borrowed slice of the input. LF terminates a line and an immediately preceding CR is part of
@@ -6733,7 +6745,9 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   step by 1), and the loop runs while `k < len(P)` or `h == 1`. In an invariant `index(u)` is `k` at the start of the
   pass (in the body `index` is `type/unknown_fn`, as for R-6q-6), so a high unit sees the offset of its character and its low unit the offset after it: a unit
   count is not bounded by `index(u)` alone (`verify/invariant_preserved`), but a count of the units outside
-  `0xD800..=0xDFFF` is. When a character is read (no low unit pending), the R-6q-6 facts at `k` hold: the lead byte
+  `0xD800..=0xDFFF` is. Within these invariants `pending_low(u)` denotes the hidden `i64` flag `h`.
+  The stronger invariant `units + pending_low(u) <= index(u)` reserves one byte for the low unit and
+  proves the total unit bound without changing the meaning of `index`. When a character is read (no low unit pending), the R-6q-6 facts at `k` hold: the lead byte
   is ASCII exactly when the character is (and then equals it), else `k + 2 <= len(P)`. A `break` or `continue` may
   end the body. Code: Rust emits `for u in P.encode_utf16() {`; LLVM decodes the scalar with the R-6q-6 decoder at `k`
   and selects the high or low unit (the pending low unit is kept in a local), so the runtime sample runs on both
@@ -8104,7 +8118,8 @@ and R-6z1-7.
 - R-6z1-9 **Range facts (P18b).** Each `+ - * /` of two non-constant `f64` operands, each midpoint
   `(a + b) / 2.0` or `0.5 * (a + b)` (either side) of such a sum, and each `f64(i)` whose `i` is not a known constant adds facts that
   hold for every IEEE input (NaN, both infinities, both zeros, subnormals, ties to even): NaN propagates; finite
-  operands (and a divisor that is not a zero) give no NaN; finite operands of magnitude at most 2^1022 (`+ -`) or
+  operands (and a divisor that is not a zero) give no NaN. Addition and subtraction also give no NaN
+  when one operand is finite and the other is not NaN. Finite operands of magnitude at most 2^1022 (`+ -`) or
   2^511 (`*`) give a finite result; a non-NaN `a + b` is on the side of `a` given by the sign of `b`, likewise
   `a - b`, and `a >= b` gives `a - b >= 0.0`; non-NaN products of non-negative operands and quotients of a
   non-negative by a positive operand are non-negative; `0.0 <= x <= 1.0` and `y >= 0.0` give `x * y <= y` for a non-NaN product; two non-NaN terms of
@@ -8116,7 +8131,16 @@ and R-6z1-7.
   For integers `0 <= n <= 2^53` and `0 < d <= 2^53`, the quotient `f64(n) / f64(d)` is non-negative.
   If `n >= d` the quotient is at least 1.0, and if `n <= d` it is at most 1.0. Both casts are exact and
   rounding the quotient preserves these weak inequalities. Test: [saturating ratio](tests/spec/lang40_attachratio.pruv).
-  At most 64 term pairs per function (shared by arithmetic and casts, two implications each). The lerp upper bound `a + t * (b - a) <= b` is false
+  For finite nonnegative operands the absolute difference is at most the larger operand. Dividing a finite
+  nonnegative value by a divisor of at least one cannot increase it. Division of a finite value by one
+  preserves both zeros. A nonnegative numerator no larger than a positive finite divisor gives a quotient
+  in [0, 1]. Equal i64 values give identical casts. An i64 cast preserves weak bounds at exactly representable
+  nonnegative integer endpoints through 2^53. For nonnegative operands, comparisons with literals can
+  suggest bounds for addition, multiplication and division. Each fact requires the operand bounds, uses
+  a strictly positive lower bound for a divisor and rounds the endpoint operation to nearest, ties to even.
+  The floor of a nonnegative value lies between zero and that value. Truncation of a nonnegative value
+  within the target integer domain yields a nonnegative integer.
+  At most 64 term pairs per function (shared by arithmetic and casts, up to three implications each). The lerp upper bound `a + t * (b - a) <= b` is false
   (`t = 1.0`, `a = 1.0436096431476471e-14`, `b = 3.2483178991742583`); only the lower bound `a <= a + t * (b - a)` follows, for finite `a`, `b` with `a <= b`,
   `0.0 <= t <= 1.0` and a finite `b - a`. Design:
   docs/RUST_PARITY_SPEC.md section 18. Tests: [order and range](tests/spec/r6z1_facts.pruv),
@@ -8140,7 +8164,8 @@ and R-6z1-7.
 - R-6z1-12 **f64 to bits (SD-LANG-4, 2026-12-01).** `f64_to_bits(x: f64) -> u64` is Rust `f64::to_bits(x)`. For a
   non-NaN `x` the proof value is the IEEE 754 binary64 pattern of `x` (`fp.to_ieee_bv`), so `-0.0` and `0.0` differ.
   For a NaN the proof value is an unknown `u64` that decodes to a NaN: the proof sort has one NaN while Rust keeps the
-  payload, so no NaN payload is ever proved. The argument must be one `f64` (`type/type_mismatch`, `type/arity`); a
+  payload, so no NaN payload is ever proved. Each such read has a fresh pattern strictly between
+  the bits of positive infinity and 2^63 or strictly between the bits of negative infinity and 2^64. The argument must be one `f64` (`type/type_mismatch`, `type/arity`); a
   type argument is `type/type_arity` and a function named `f64_to_bits` is `type/reserved`. In a contract the
   result is an integer in `0..2^64`. Both back ends (R-6z1-1, R-6z1-5). Tests: [accept](tests/spec/r6z1_to_bits.pruv),
   [NaN payload](tests/spec/r6z1_to_bits_nan.pruv), [i64 argument](tests/spec/r6z1_to_bits_type.pruv),

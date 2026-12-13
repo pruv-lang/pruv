@@ -514,7 +514,7 @@ struct Checker {
     /// P4: enclosing range `for` loops: (position of the synthesized step, loop variable).
     for_steps: Vec<(i64, i64, String)>,
     /// P5: enclosing while/for loops: (label, map_roots depth, map_iterations depth) at loop entry.
-    loop_frames: Vec<(Option<String>, usize, usize, Option<(i64, i64, String)>)>,
+    loop_frames: Vec<(Option<String>, usize, usize, Option<(i64, i64, ForHead)>)>,
     // ---- G9 A0 metadata ----
     /// recursive type SCCs (names in declaration order), SCC-number order
     type_sccs: Vec<Vec<String>>,
@@ -5938,7 +5938,7 @@ impl Checker {
         }
         // the synthesized step of the innermost `for` follows a jump at the end of its body
         let step_next = match (next, self.loop_frames.last()) {
-            (Some(Stmt::Assign(a)), Some((_, _, _, Some((l, c, n))))) => a.line == *l && a.col == *c && a.name == *n,
+            (Some(Stmt::Assign(a)), Some((_, _, _, Some((l, c, head))))) => a.line == *l && a.col == *c && a.name == head.counter,
             // R-6q-6c: the UTF-16 step is an `if` at the loop's position
             (Some(Stmt::If(i)), Some((_, _, _, Some((l, c, _))))) => i.line == *l && i.col == *c,
             _ => false,
@@ -6370,6 +6370,17 @@ impl Checker {
                 self.check_inout_context(&[&s.cond], InoutContext::WhileCondition)?;
                 self.ckind = "invariant";
                 for i in s.invariants.iter_mut() {
+                    // A nested loop may refer to the current position of an enclosing
+                    // slice loop. Keep ordinary calls to a user-defined index intact.
+                    if !self.funcs.contains_key("index") {
+                        for (_, _, _, step) in &self.loop_frames {
+                            if let Some((_, _, head)) = step {
+                                if head.slice && head.kind == ForKind::Plain && !head.mutable {
+                                    crate::parser::for_index_rewrite(i, &head.var, &head.counter);
+                                }
+                            }
+                        }
+                    }
                     self.expect(i, &boolt(), scope, true, None)?;
                 }
                 self.ckind = "decreases";
@@ -6382,7 +6393,7 @@ impl Checker {
                             "give the inner loop a different label"));
                     }
                 }
-                let step = s.for_head.as_ref().map(|h| (s.line, s.col, h.counter.clone()));
+                let step = s.for_head.clone().map(|h| (s.line, s.col, h));
                 self.loop_frames.push((s.label.clone(), self.map_roots.len(), self.map_iterations.len(), step));
                 let r = self.loop_body(s, scope);
                 self.loop_frames.pop();

@@ -38,7 +38,9 @@ pub fn zoom_layout(width: f64, height: f64, target: Option<f64>, user: f64) -> Z
   ensures result.factor >= 0.25 && result.factor <= 5.0
   ensures !(is_some(target) && some_val(target) != 0.0 && some_val(target) < width) || (result.view_width == some_val(target) && result.offset >= 0)
   ensures (is_some(target) && some_val(target) != 0.0 && some_val(target) < width) || (result.view_width == width && result.offset == 0)
-  ensures !(!is_some(target) || some_val(target) == 0.0 || some_val(target) >= width) || result.factor == f64_clamp(user, 0.25, 5.0)
+  ensures !(is_some(target) && some_val(target) > width) ==> result.factor == f64_clamp(user, 0.25, 5.0)
+  ensures is_some(target) && some_val(target) > width ==>
+    result.factor == f64_clamp((width / some_val(target)) * user, 0.25, 5.0)
   ensures result.css_width >= 0 && result.css_height >= 0
 {
   let mut view_width: f64 = width;
@@ -48,6 +50,8 @@ pub fn zoom_layout(width: f64, height: f64, target: Option<f64>, user: f64) -> Z
     Some(t) if t != 0.0 && t != width => {
       if t < width {
         view_width = t;
+        assert 0.0 <= width - t && width - t <= 1000000.0;
+        assert 0.0 <= (width - t) / 2.0 && (width - t) / 2.0 <= 500000.0;
         offset = i64((width - t) / 2.0);
       } else {
         place = width / t;
@@ -56,6 +60,8 @@ pub fn zoom_layout(width: f64, height: f64, target: Option<f64>, user: f64) -> Z
     _ => {}
   }
   let factor: f64 = f64_min(5.0, f64_max(0.25, place * user));
+  assert 0.25 <= factor && factor <= 5.0;
+  assert 0.0 <= view_width && view_width <= 1000000.0;
   return ZoomLayout {
     view_width: view_width,
     offset: offset,
@@ -119,16 +125,20 @@ pub struct Region { x: f64, y: f64, w: f64, h: f64 }
 pub fn pixel_scale(frame: i64, view: i64) -> f64
   requires frame >= 1 && frame <= 1000000 && view >= 0 && view <= 1000000
   ensures result >= 0.0
+  ensures result <= f64(frame) && result <= 1000000.0
   ensures !(view <= 1) || result == f64(frame)
 {
+  assert f64(frame) <= 1000000.0;
   return f64(frame) / f64(max_i(view, 1));
 }
 
 fn clamp_point(v: f64, view: i64) -> f64
   requires view >= 0 && view <= 1000000 && f64_is_finite(v)
   ensures result >= 0.0 && result <= f64(view)
+  ensures result <= 1000000.0
   ensures !(v >= 0.0 && v <= f64(view)) || result == v
 {
+  assert f64(view) <= 1000000.0;
   return f64_max(0.0, f64_min(f64(view), v));
 }
 
@@ -167,6 +177,10 @@ pub fn selection_crop(frame_w: i64, frame_h: i64, view_w: i64, view_h: i64, ax: 
   let scale_x: f64 = pixel_scale(frame_w, view_w);
   let scale_y: f64 = pixel_scale(frame_h, view_h);
   let r: Region = drag_rect(clamp_point(ax, view_w), clamp_point(ay, view_h), clamp_point(cx, view_w), clamp_point(cy, view_h));
+  assert view_w < 4 ==> f64(view_w) <= 3.0;
+  assert view_h < 4 ==> f64(view_h) <= 3.0;
+  assert view_w < 4 ==> r.w <= 3.0;
+  assert view_h < 4 ==> r.h <= 3.0;
   if r.w < 4.0 || r.h < 4.0 {
     return None;
   }
@@ -199,6 +213,8 @@ pub fn grab_crop(frame_w: i64, frame_h: i64, region: Region) -> Crop
   ensures result.x >= 0 && result.x <= frame_w - 1 && result.w >= 1 && result.x + result.w <= frame_w
   ensures result.y >= 0 && result.y <= frame_h - 1 && result.h >= 1 && result.y + result.h <= frame_h
 {
+  assert 1.0 <= f64(frame_w) && f64(frame_w) <= 1000000.0;
+  assert 1.0 <= f64(frame_h) && f64(frame_h) <= 1000000.0;
   let x: i64 = min_i(frame_w - 1, max_i(0, round_half_up(region.x * f64(frame_w))));
   let y: i64 = min_i(frame_h - 1, max_i(0, round_half_up(region.y * f64(frame_h))));
   let w: i64 = max_i(1, min_i(frame_w - x, round_half_up(region.w * f64(frame_w))));
@@ -234,5 +250,6 @@ pub fn cpu_percent(before: CpuTotals, now: CpuTotals) -> f64
 {
   let busy: f64 = 100.0 * (1.0 - (now.idle - before.idle) / (now.total - before.total));
   let kept: f64 = f64_min(100.0, f64_max(0.0, busy));
+  assert 0.0 <= kept && kept <= 100.0;
   return f64(round_half_up(kept * 10.0)) / 10.0;
 }

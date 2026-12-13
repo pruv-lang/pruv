@@ -21,8 +21,9 @@ call. It compares the complete counts, tests the count bound and every
 singleton, and kills four mutations of the pinned JS declaration.
 The seed is `0x41474d01` with 14 fixed and 20,000 seeded cases.
 
-The equivalent Pruv source and `repro_record_slice.pruv` retain the
-borrowed-record shape. SPEC §6a and R-6q-2 exclude a record element from
-a variable-length slice. Both release backends reject `[Column]` with
-`type/type_argument`; the runner verifies that diagnostic. The generated
-lanes exclude every case and the timing gate stays closed.
+The Pruv source and `repro_record_slice.pruv` retain the borrowed-record
+shape (LANG-49). Both backends must verify both files. The runner links
+each generated port and compares every count with the same JS cases.
+The singleton invariant records the exact visibility test after visiting
+the one column. The endpoint casts use the signed field ranges of the
+borrowed record.

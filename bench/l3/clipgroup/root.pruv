@@ -23,6 +23,27 @@ fn push_sorted(take all: Vec<i64>, ms: [i64], start: i64, index: i64) -> Vec<i64
     return move sorted;
 }
 
+opaque pred fn covered(entries: [i64], groups: i64) -> bool {
+    return forall g in 0..groups: (exists k in g..len(entries): entries[k] == 0 - 1 - g);
+}
+
+pub opaque pred fn packed_groups(out: [i64]) -> bool {
+    return 2 <= len(out) && 0 <= out[1] && out[1] <= out[0] && 2 + out[0] <= len(out) &&
+        (forall b in 0..out[1]: (exists k in 0..out[0]: out[2 + k] == 0 - 1 - b));
+}
+
+lemma fn grouped_entries(out: Vec<i64>, entries: Vec<i64>, groups: i64) -> ()
+  requires 2 + len(entries) <= len(out) && out[0] == len(entries) && out[1] == groups
+  requires 0 <= groups && groups <= len(entries)
+  requires forall a in 0..len(entries): out[2 + a] == entries[a]
+  requires covered(entries, groups)
+  ensures packed_groups(out)
+{
+    reveal covered, packed_groups in {
+        assert packed_groups(out);
+    }
+}
+
 lemma fn distinct_entries(out: Vec<i64>, entries: Vec<i64>) -> ()
   requires 2 + len(entries) <= len(out)
   requires forall a in 0..len(entries): (forall b in a+1..len(entries): entries[a] != entries[b])
@@ -59,7 +80,7 @@ pub fn group_attachments(has_scene: [i64], keys: Vec<String>, ms: [i64], duratio
   ensures result[1] > 0 ==> 0 <= result[(2 + result[0] + 2 * result[1]) - 1] && 0 <= result[(2 + result[0] + 3 * result[1]) - 1] && len(result) == (2 + result[0] + 3 * result[1]) + 2 * (result[(2 + result[0] + 2 * result[1]) - 1] + result[(2 + result[0] + 3 * result[1]) - 1])
   ensures forall j in 0..pending: has_scene[j] == 0 ==> (exists k in 0..result[0]: result[2 + k] == j)
   ensures forall a in 0..result[0]: (forall b in a+1..result[0]: result[2 + a] != result[2 + b])
-  ensures forall b in 0..result[1]: (exists k in 0..result[0]: result[2 + k] == 0 - 1 - b)
+  ensures packed_groups(result)
   ensures result[1] == 0 ==> (forall j in 0..len(keys): has_scene[j] == 0)
   ensures forall b in 0..result[1]: 0 <= result[(2 + result[0] + result[1])+b] && (b > 0 ==> result[(2 + result[0] + result[1])+b-1] <= result[(2 + result[0] + result[1])+b])
   ensures forall b in 0..result[1]: 0 <= result[(2 + result[0] + 2 * result[1])+b] && (b > 0 ==> result[(2 + result[0] + 2 * result[1])+b-1] <= result[(2 + result[0] + 2 * result[1])+b])
@@ -84,7 +105,7 @@ pub fn group_attachments(has_scene: [i64], keys: Vec<String>, ms: [i64], duratio
       invariant forall j in 0..pending: (exists k in 0..len(entries): entries[k] == j) == (j < i && has_scene[j] == 0)
       invariant forall a in 0..len(entries): (forall b in a+1..len(entries): entries[a] != entries[b])
       invariant forall k in 0..len(entries): (0 <= entries[k] && entries[k] < pending && has_scene[entries[k]] == 0) || (0 - len(durations) <= entries[k] && entries[k] < 0)
-      invariant forall g in 0..len(durations): (exists k in 0..len(entries): entries[k] == 0 - 1 - g)
+      invariant forall g in 0..len(durations): (exists k in g..len(entries): entries[k] == 0 - 1 - g)
       decreases n - i
     {
         let mut group: i64 = 0 - 1;
@@ -107,6 +128,7 @@ pub fn group_attachments(has_scene: [i64], keys: Vec<String>, ms: [i64], duratio
     }
 
     let groups: i64 = len(durations);
+    reveal covered in { assert covered(entries, groups); }
     let mut sent_ends: Vec<i64> = vec_new::<i64>();
     vec_reserve::<i64>(inout sent_ends, groups);
     let mut off_ends: Vec<i64> = vec_new::<i64>();
@@ -200,6 +222,7 @@ pub fn group_attachments(has_scene: [i64], keys: Vec<String>, ms: [i64], duratio
         else { out = vec_push::<i64>(move out, vec_get::<i64>(all, i - start_all)); }
         i = i + 1;
     }
+    grouped_entries(out, entries, groups);
     distinct_entries(out, entries);
     scene_segments(out, sent, off, has_scene, pending);
     return move out;

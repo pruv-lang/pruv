@@ -3,14 +3,17 @@
 
 import argparse
 import hashlib
-import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / "tests"))
+import llvm_lto
+
 COMMIT = "351386e5da2f1772219758259002f02ea099e1b4"
 SOURCE = "src/renderer/md-table.ts"
 SHA256 = "a532d2ef4e71055cd9759544988e236bd78dd530486b365fd7e84e58f595f544"
@@ -36,11 +39,11 @@ def compare(exe, cases):
         raise SystemExit(f"Expected {len(cases)} results, got {len(output)}")
     for index, ((label, data, expected), actual) in enumerate(zip(cases, output)):
         if actual != expected:
-            raise SystemExit(f"Hand mismatch {index} {label}: {data}, expected {expected}, got {actual}")
-    print(f"JS/hand: {len(cases)} full counts agree", flush=True)
+            raise SystemExit(f"{exe.name} mismatch {index} {label}: {data}, expected {expected}, got {actual}")
+    print(f"JS/{exe.name}: {len(cases)} full counts agree", flush=True)
 
 
-def probe(compiler, out):
+def probe(compiler, out, rustc, cases):
     probe_dir = out / "repro"
     probe_dir.mkdir()
     (probe_dir / "root.pruv").write_bytes((HERE / "repro_record_slice.pruv").read_bytes())
@@ -52,16 +55,18 @@ def probe(compiler, out):
                     "--manifest", project / "pruv.json", "--emit", fmt,
                     "--proof-cache", out / "proof", "--module-cache", out / "modules",
                     "-o", out / f"{name}.{fmt}"]
-            check = subprocess.run(args, capture_output=True, text=True, check=False)
-            diagnostic = (check.stderr + check.stdout).strip()
-            print(f"{backend}/{name} exit={check.returncode}: {diagnostic}", flush=True)
-            if check.returncode != 1:
-                raise SystemExit(f"{backend}/{name}: record slice rejection changed")
-            detail = json.loads(diagnostic)
-            if (detail["stage"], detail["code"], detail["message"]) != (
-                "type", "type_argument", "crate::Column cannot be an array element"
-            ):
-                raise SystemExit(f"{backend}/{name}: unexpected record slice diagnostic")
+            if backend == "llvm":
+                args += ["--rust-bindings", out / f"{name}_{backend}.rs"]
+            subprocess.run(args, check=True)
+        link = []
+        if backend == "llvm":
+            link = llvm_lto.bench_link_args(os.environ.get("CLANG", "clang"), out / "root.ll",
+                                            REPO / "pruvc/runtime.c", "tablecolumncount", rustc)
+        exe = out / backend
+        bindings = out / ("root_llvm.rs" if backend == "llvm" else "root.rs")
+        subprocess.run([rustc, "--edition=2021", "-O", "--cfg", "generated", HERE / "harness.rs",
+                        "-o", exe, *link], env=dict(os.environ, PIECE_BINDINGS=str(bindings)), check=True)
+        compare(exe, cases)
 
 
 def main():
@@ -83,7 +88,7 @@ def main():
         exe = out / "hand"
         subprocess.run([rustc, "--edition=2021", "-O", HERE / "harness.rs", "-o", exe], check=True)
         compare(exe, cases)
-        probe(compiler, out)
+        probe(compiler, out, rustc, cases)
 
 
 if __name__ == "__main__":

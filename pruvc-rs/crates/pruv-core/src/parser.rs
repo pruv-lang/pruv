@@ -267,14 +267,23 @@ fn negate(v: &str) -> String {
 
 /// P4: in the invariants of `for x in v`, `index(x)` is the number of elements already visited (the hidden counter).
 /// The binder cannot shadow an outer name, so `index(x)` cannot mean a user call on another `x`.
-fn for_index_rewrite(e: &mut Expr, binder: &str, counter: &str) {
+pub(crate) fn for_index_rewrite(e: &mut Expr, binder: &str, counter: &str) {
+    rewrite_loop_counter(e, binder, counter, None);
+}
+
+fn rewrite_loop_counter(e: &mut Expr, binder: &str, counter: &str, pending: Option<&str>) {
     if let Expr::Call(c) = e {
-        if c.name == "index" && c.targs.is_none() && matches!(c.args.as_slice(), [Expr::Var(v)] if v.name == binder) {
-            *e = Expr::Var(Var { line: c.line, col: c.col, name: counter.to_string(), ty: None });
+        let hidden = match c.name.as_str() {
+            "index" => Some(counter),
+            "pending_low" => pending,
+            _ => None,
+        };
+        if let Some(name) = hidden.filter(|_| c.targs.is_none() && matches!(c.args.as_slice(), [Expr::Var(v)] if v.name == binder)) {
+            *e = Expr::Var(Var { line: c.line, col: c.col, name: name.to_string(), ty: None });
             return;
         }
     }
-    let mut go = |x: &mut Expr| for_index_rewrite(x, binder, counter);
+    let go = |x: &mut Expr| rewrite_loop_counter(x, binder, counter, pending);
     match e {
         Expr::Unary(u) => go(&mut u.operand),
         Expr::Binary(b) => { go(&mut b.left); go(&mut b.right); }
@@ -4257,6 +4266,9 @@ impl Parser<'_> {
         outer.push(binding(&cursor, "i64", true, num(0)));
         let mut invariants = vec![bin("&&", bin("<=", num(0), var(&cursor)), bin("<=", var(&cursor), var(&end))),
             bin("==", limit(), var(&end))];
+        for inv in &mut user {
+            for_index_rewrite(inv, &binder.val, &cursor);
+        }
         invariants.extend(user);
         outer.push(Stmt::While(While { line, col, cond: bin("<", var(&cursor), var(&end)), invariants,
             decreases: bin("-", var(&end), var(&cursor)), body, for_head: Some(ForHead { var: binder.val.clone(),
@@ -4697,7 +4709,7 @@ impl Parser<'_> {
             bin("<=", bin("*", lit("4"), var_(&high)), k()),
         ];
         for mut e in invariants_user {
-            for_index_rewrite(&mut e, &x.val, &counter);
+            rewrite_loop_counter(&mut e, &x.val, &counter, Some(&high));
             invariants.push(e);
         }
         let mut lets = lets;

@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
-"""Compare the pinned slug oracle with hand Rust and reproduce the proof gap."""
+"""Compare the pinned slug oracle with hand Rust and both generated ports."""
 import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(REPO / "tests"))
+import llvm_lto
 
 
 def run(argv, *, payload=None, check=True):
@@ -48,19 +53,29 @@ def main():
         print(f"hand: {len(cases)} compared, 0 excluded, 0 differences", flush=True)
 
         for backend in ("rust", "llvm"):
-            for source in ("root.pruv", "repro_utf16_append.pruv"):
-                cmd = [compiler, HERE / source, "--backend", backend, "-o", work / "unused"]
-                if source == "root.pruv":
-                    cmd += ["--manifest", HERE / "pruv.json"]
-                proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=180)
-                combined = proc.stdout + proc.stderr
-                print(f"{backend}/{source}: {combined.strip()}", flush=True)
-                diagnostic = next((json.loads(line) for line in combined.splitlines()
-                                   if line.startswith("{")), {})
-                if (proc.returncode != 1 or diagnostic.get("stage") != "verify"
-                        or diagnostic.get("code") != "invariant_preserved"):
-                    raise RuntimeError(f"{backend}/{source}: expected the recorded proof gap")
-            print(f"{backend}: 0 compared, {len(cases)} excluded (proof gap)", flush=True)
+            negative = run([compiler, HERE / "repro_utf16_append.pruv", "--backend", backend,
+                            "-o", work / "unused"], check=False)
+            diagnostics = [json.loads(line) for line in negative.stdout.splitlines() if line.startswith("{")]
+            if negative.returncode != 1 or not diagnostics or (
+                    diagnostics[0].get("stage"), diagnostics[0].get("code")) != ("verify", "invariant_preserved"):
+                raise RuntimeError(f"{backend}: insufficient invariant was not rejected")
+            binding = work / "solution.rs"
+            cmd = [compiler, HERE / "root.pruv", "--manifest", HERE / "pruv.json", "--backend", backend]
+            link = []
+            rustc = os.environ.get("RUSTC", "rustc")
+            if backend == "llvm":
+                ir = work / "solution.ll"
+                run([*cmd, "-o", ir, "--rust-bindings", binding])
+                link = llvm_lto.bench_link_args(os.environ.get("CLANG", "clang"), ir,
+                                               REPO / "pruvc/runtime.c", "retentionpathslug", rustc)
+            else:
+                run([*cmd, "-o", binding])
+            harness = work / "harness.rs"
+            harness.write_bytes((HERE / "harness.rs").read_bytes())
+            run([rustc, "--edition=2021", "-O", "--cfg", "generated", harness, "-o", exe, *link])
+            if run([exe], payload=payload).stdout.splitlines() != actual:
+                raise RuntimeError(f"{backend}: generated output differs from hand Rust")
+            print(f"{backend}: {len(cases)} compared, 0 excluded, 0 differences", flush=True)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
-#[path = "hand/retentionpathslug.rs"]
-mod hand;
+#[cfg_attr(not(generated), path = "hand/retentionpathslug.rs")]
+#[cfg_attr(generated, path = "solution.rs")]
+mod implementation;
 
 use std::io::{self, BufRead, BufWriter, Write};
 
@@ -13,7 +14,7 @@ fn main() -> io::Result<()> {
             .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
             .collect();
         let input = std::str::from_utf8(&bytes).unwrap();
-        for byte in hand::transform(input).bytes() {
+        for byte in implementation::transform(input).as_str().bytes() {
             write!(output, "{byte:02x}")?;
         }
         writeln!(output)?;
