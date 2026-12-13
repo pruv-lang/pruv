@@ -1,0 +1,77 @@
+// spec: R-6e-7 accept
+struct Item { label: String, id: i64 }
+struct Bucket { items: HashMap<String, Item> }
+struct Words { words: HashMap<String, String> }
+struct Ids { ids: HashMap<String, i64, Fx> }
+
+fn lookup(b: Bucket, k: str) -> i64
+  requires is_some(map_lookup::<String, Item>(b.items, k))
+  requires some_val(map_lookup::<String, Item>(b.items, k)).id > 0
+{
+  match map_get::<String, Item>(b.items, k) {
+    Some(v) => { return v.id; }
+    None => { return -1; }
+  }
+}
+
+pub fn records() -> i64 ! alloc {
+  let mut b: Bucket = Bucket { items: map_new::<String, Item>() };
+  b.items = map_insert::<String, Item>(move b.items, string_from("a"), Item { label: string_from("old"), id: 1 });
+  b.items = map_insert::<String, Item>(move b.items, string_from("a"), Item { label: string_from("new"), id: 2 });
+  b.items = map_insert::<String, Item>(move b.items, string_from("b"), Item { label: string_from("b"), id: 3 });
+  b.items = map_insert::<String, Item>(move b.items, string_from("c"), Item { label: string_from("c"), id: 4 });
+  b.items = map_insert::<String, Item>(move b.items, string_from("d"), Item { label: string_from("d"), id: 5 });
+  let mut buckets: Vec<Bucket> = vec_new::<Bucket>();
+  let copy: Bucket = b;
+  buckets = vec_push::<Bucket>(move buckets, move copy);
+  if lookup(b, "a") != 2 { return -1; }
+  match map_take::<String, Item>(inout b.items, "missing") {
+    Some(v) => { return -2; }
+    None => {}
+  }
+  match map_take::<String, Item>(inout b.items, "a") {
+    Some(v) => {
+      if len(v.label) != 3 || len(b.items) != 3 { return -3; }
+      if map_contains::<String, Item>(b.items, "a") { return -4; }
+      if lookup(b, "d") != 5 { return -5; }
+      return lookup(vec_get::<Bucket>(buckets, 0), "a");
+    }
+    None => { return -6; }
+  }
+}
+
+pub fn words() -> i64 ! alloc {
+  let mut w: Words = Words { words: map_new::<String, String>() };
+  w.words = map_insert::<String, String>(move w.words, string_from("한"), string_from("text"));
+  match map_get::<String, String>(w.words, "한") {
+    Some(s) => { if len(s) != 4 { return -1; } }
+    None => { return -2; }
+  }
+  if map_remove::<String, String>(inout w.words, "한") { return 4; }
+  return -3;
+}
+
+pub fn ids() -> i64 ! alloc {
+  let mut m: Ids = Ids { ids: map_with_capacity::<String, i64, Fx>(1) };
+  m.ids = map_insert::<String, i64, Fx>(move m.ids, string_from(""), 5);
+  match map_get_mut::<String, i64, Fx>(inout m.ids, "") {
+    Some(v) => { v = 9; }
+    None => { return -1; }
+  }
+  match map_take::<String, i64, Fx>(inout m.ids, "") {
+    Some(v) => { if len(m.ids) != 0 { return -2; } return v; }
+    None => { return -3; }
+  }
+}
+
+enum Posting { One(n: i64), Many(v: Vec<i64>) }
+struct Index { entries: HashMap<String, Posting> }
+pub fn postings() -> i64 ! alloc {
+  let mut x: Index = Index { entries: map_new::<String, Posting>() };
+  let a: Vec<i64> = vec_push::<i64>(vec_new::<i64>(), 17);
+  x.entries = map_insert::<String, Posting>(move x.entries, string_from("a"), Posting::Many(move a));
+  match map_take::<String, Posting>(inout x.entries, "a") {
+    Some(p) => { match p { Posting::One(n) => { return n; } Posting::Many(v) => { return len(v); } } }
+    None => { return -1; }
+  }
+}

@@ -1266,10 +1266,10 @@ must_reject|tests/must_reject/gf35_quant.pruv	1 case: ok 1	check=a22991af1cf2
 must_reject|tests/must_reject/gf35_result_binding.pruv	1 case: ok 1	check=df29099cdacb
 must_reject|tests/must_reject/gf35_result_match.pruv	1 case: ok 1	check=fb93dbb3ec24
 must_reject|tests/must_reject/gf35_unpicked_match.pruv	1 case: ok 1	check=7ccb8be8f470
-must_reject|tests/must_reject/l2_str_map_get_mut_llvm.pruv	1 case: ok 1	check=5da43ee560b1
-must_reject|tests/must_reject/l2_str_map_record_llvm.pruv	1 case: ok 1	check=b44aa284b08a
-must_reject|tests/must_reject/l2_str_map_remove_llvm.pruv	1 case: ok 1	check=f909f3fe5ba2
-must_reject|tests/must_reject/l2_str_map_take_llvm.pruv	1 case: ok 1	check=7a6d6bbda615
+must_reject|tests/must_reject/l2_str_map_get_mut_llvm.pruv	1 case: ok 1	check=0cac12a88e89
+must_reject|tests/must_reject/l2_str_map_record_llvm.pruv	1 case: ok 1	check=960b35d0dbc6
+must_reject|tests/must_reject/l2_str_map_remove_llvm.pruv	1 case: ok 1	check=a8e8cdb8dc10
+must_reject|tests/must_reject/l2_str_map_take_llvm.pruv	1 case: ok 1	check=6327cae3ec1f
 must_reject|tests/must_reject/l3_cx_arg_array_type.pruv	1 case: error type/type_mismatch 1	check=5ddde358a671
 must_reject|tests/must_reject/l3_cx_arg_type.pruv	1 case: error type/type_mismatch 1	check=dd976949a318
 must_reject|tests/must_reject/l3_cx_arity.pruv	1 case: error type/arity 1	check=72b80c690631
@@ -3870,10 +3870,10 @@ mutate|tests/must_reject/gf35_quant.pruv	6 cases: error parse/syntax 6	0/check=9
 mutate|tests/must_reject/gf35_result_binding.pruv	6 cases: error parse/syntax 2, error type/unknown_name 2, error parse/bad_char 1	0/check=36de7ab4b965	1/check=935e674fa151	2/check=845c9376530c	3/check=71690166299c	4/check=f2256f7b94c4	5/check=2c9e513b229d
 mutate|tests/must_reject/gf35_result_match.pruv	6 cases: error parse/syntax 4, error type/unknown_type 1, ok 1	0/check=4e808f023bab	1/check=a9a82493dc6b	2/check=0782ead8d019	3/check=a5c61c9edaad	4/check=39f78627a355	5/check=6f63f0f360eb
 mutate|tests/must_reject/gf35_unpicked_match.pruv	6 cases: error parse/reserved_name 3, error parse/syntax 2, error parse/string_c	0/check=79fd5d03cfef	1/check=05c341f335c4	2/check=0fe6368dc9e2	3/check=2dd1813eef77	4/check=e45dd45e21a1	5/check=dac4cb2897c1
-mutate|tests/must_reject/l2_str_map_get_mut_llvm.pruv	6 cases: error parse/syntax 4, ok 2	0/check=f398d4199537	1/check=b960c96e0e6d	2/check=1131419ec1cc	3/check=974bbf91614e	4/check=0e96ca437cb4	5/check=b3395782100d
-mutate|tests/must_reject/l2_str_map_record_llvm.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 1, error type/unknown_t	0/check=a792d5e80e65	1/check=c21f40d84d2b	2/check=912f2015b4f0	3/check=7749ebc6c511	4/check=fd914019f86a	5/check=849183c0e719
-mutate|tests/must_reject/l2_str_map_remove_llvm.pruv	6 cases: error parse/syntax 3, error type/unknown_name 3	0/check=2edbd63a65f3	1/check=9fde11accd67	2/check=70654be0eab1	3/check=81eb2544fc98	4/check=c67292b8eedc	5/check=407cd54f4178
-mutate|tests/must_reject/l2_str_map_take_llvm.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, ok 1	0/check=8d812902effb	1/check=b9cf1e13ee90	2/check=0321ef98b966	3/check=dcd75522fcb1	4/check=f2acbad35123	5/check=9522b022c9c7
+mutate|tests/must_reject/l2_str_map_get_mut_llvm.pruv	6 cases: error parse/syntax 4, ok 2	0/check=9c9ee4f47d66	1/check=34d9c373ee1a	2/check=259e90c1359c	3/check=93cfa21aaf0d	4/check=c8f5f1c2a310	5/check=0514a86d00a9
+mutate|tests/must_reject/l2_str_map_record_llvm.pruv	6 cases: error parse/syntax 2, error parse/reserved_name 1, error type/unknown_n	0/check=fd914019f86a	1/check=18ed1b921323	2/check=526e99117aac	3/check=43cce695cd39	4/check=5311df5aee18	5/check=0dccfff124ab
+mutate|tests/must_reject/l2_str_map_remove_llvm.pruv	6 cases: error parse/syntax 5, error type/unknown_type 1	0/check=b5b6a0e82043	1/check=661f62bb4862	2/check=9b3fa9f35220	3/check=202e75d016fa	4/check=7e54bfa26f3e	5/check=0bc089599e18
+mutate|tests/must_reject/l2_str_map_take_llvm.pruv	6 cases: error parse/syntax 3, ok 2, error parse/bad_char 1	0/check=53a1a49f6f57	1/check=3a0b658662f1	2/check=fd914019f86a	3/check=1459e888edf8	4/check=8ce417293041	5/check=c22a360f876a
 mutate|tests/must_reject/l3_cx_arg_array_type.pruv	6 cases: error parse/syntax 2, error type/type_mismatch 2, error type/unknown_fn	0/check=42e90950ae28	1/check=3750590443d9	2/check=5ec70364c197	3/check=5ddde358a671	4/check=af42677ad61e	5/check=fd914019f86a
 mutate|tests/must_reject/l3_cx_arg_type.pruv	6 cases: error parse/syntax 3, error type/type_mismatch 2, ok 1	0/check=dd976949a318	1/check=fd914019f86a	2/check=dd976949a318	3/check=2da59c3645e6	4/check=5c90feb7edc7	5/check=3039db19b0b5
 mutate|tests/must_reject/l3_cx_arity.pruv	6 cases: error parse/syntax 6	0/check=a597f1959f0c	1/check=11333f5be852	2/check=45f294738097	3/check=fbe6cf5a34e7	4/check=e5e4461634bd	5/check=4b1495af4233
