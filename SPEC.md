@@ -3197,6 +3197,9 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   (each option tag 0 or 1, a `Some` bool payload byte 0 or 1) before the body; an `inout` record with an `Option<String>` (or any other owned
   option) field stays `codegen/unsupported_type` on LLVM. (d) rs/rust: a runtime `requires` may read a field of a
   `Vec<record>` element (`len(items[j].name) <= N`, also under `forall`), lowered as a bounds-checked `get`.
+  The Rust check can also inspect an optional owned record on a vector parameter element and
+  borrow its text or optional text fields through `some_val`. The check rejects an absent payload
+  at an unguarded projection and does not consume the record.
   (e) `Option<E>` where a payload field of `E` is itself an enum with an owned payload (`Ai(s: String, root: Root)`
   with `Root { Remote(id: String, ..) }`, non-recursive) is admitted like the one-level case (R-6e-31g positions) on
   both back ends. See R-6f-3 for direct `Vec<String>` payloads.
