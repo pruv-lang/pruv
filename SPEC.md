@@ -1468,8 +1468,15 @@ fn tree_count(t: Tree) -> i64
   element type is an owned aggregate struct or enum; R-6e-10 extends this to every supported vector element type.
   Other collection types stay `type/inout_type`. Rust emits `match P.get_mut(<usize as ::std::convert::TryFrom<i64>>::try_from(i).unwrap_or(usize::MAX))`, so no target truncates `i` (the qualified `TryFrom` path compiles in every Rust edition). The verifier selects `Some` when
   `0 <= i < len(P)` and writes the final binder back to that index with unchanged length.
-  `map_remove` and the new map types require the Rust backend; `vec_at_mut` and `Vec<S>` run on LLVM for the
-  element types of R-6e-22 (including an element with a `String` field).
+  LLVM uses its native text table for internal `HashMap<String, V>` and `HashMap<String, V, Fx>` values,
+  including owned struct fields and records stored in vectors. Both hashers use the same native hash.
+  This extends the LLVM cases in R-6e-5, R-6e-5b and R-6e-14 to scalar, text and owned aggregate values,
+  including enums with owned vectors. Insert transfers ownership. A named table lends aggregate values
+  to a direct `map_get` or `map_get_mut` match. Where the checker admits `map_take`, the arm owns
+  the removed value. Replacement, `map_remove` and drop release the remaining owners. The existing
+  host boundary and iteration limits still apply. Other map key types require Rust for removal.
+  `vec_at_mut` and `Vec<S>` run on LLVM for the element types of R-6e-22.
+  See the [index](tests/spec/bm25c.pruv) and [table ownership](tests/spec/bm25e.pruv) tests.
 - R-6e-8 **Disjoint field borrows.** Inside the `Some` arm of `map_get_mut` or `vec_at_mut` on the field
   path `P = x.f1...fn`, the arm may use any other field path `x.g1...gm` of the same root that is
   disjoint from `P`: neither path is a prefix of the other. It may read and assign it, pass it as an

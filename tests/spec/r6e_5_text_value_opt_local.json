@@ -1,6 +1,7 @@
 {
   "run": {
-    "backends": ["rust"],
+    "backends": ["rust", "llvm"],
+    "alloc_balance": true,
     "exit": 0,
     "flags_matrix": [[], ["--no-verify"]],
     "stdout_lines": ["12"]

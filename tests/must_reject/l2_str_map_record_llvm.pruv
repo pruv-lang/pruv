@@ -1,7 +1,6 @@
-// L-2 scope: a String-keyed map with a record value stays on the Rust backend (L-3)
-struct Ttl { a: i64, b: i64 }
-fn f() -> i64 ! alloc {
-  let m: HashMap<String, Ttl> = map_new::<String, Ttl>();
+// Native record values do not add a record-map host adapter.
+pub struct Ttl { a: i64, b: i64 }
+
+pub fn f(m: HashMap<String, Ttl>) -> i64 {
   return len(m);
 }
-pub fn main() -> () { return; }
