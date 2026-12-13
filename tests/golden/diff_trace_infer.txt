@@ -2679,7 +2679,7 @@ runtime|tests/runtime/g10n_r14_release.pruv	1 case: obl=84 1	--infer=996030b09fb
 runtime|tests/runtime/g10n_r15_requires_exit.pruv	1 case: obl=8 1	--infer=c773060069d0
 runtime|tests/runtime/g10n_r16_requires_catch.pruv	1 case: obl=30 1	--infer=c5c9807de815
 runtime|tests/runtime/g10n_r17_copy_contract.pruv	1 case: obl=34 1	--infer=c6dca9da78bc
-runtime|tests/runtime/g10p_pid.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+runtime|tests/runtime/g10p_pid.pruv	1 case: obl=1 1	--infer=1eac0860a2f4
 runtime|tests/runtime/g10p_r01_args.pruv	1 case: obl=37 1	--infer=07dd72fb5148
 runtime|tests/runtime/g10p_r02_cwd.pruv	1 case: obl=29 1	--infer=841fea656304
 runtime|tests/runtime/g10p_r03_spawn_errors.pruv	1 case: obl=9 1	--infer=6fb236144ddb
@@ -2704,9 +2704,9 @@ runtime|tests/runtime/g10p_r21_copy_contract.pruv	1 case: obl=32 1	--infer=8290e
 runtime|tests/runtime/g10p_r22_env.pruv	1 case: obl=53 1	--infer=f94ec1000df1
 runtime|tests/runtime/g10p_r23_quiet.pruv	1 case: obl=68 1	--infer=24f641ebe4f7
 runtime|tests/runtime/g10p_r24_env_quiet.pruv	1 case: obl=115 1	--infer=90678a311d5e
-runtime|tests/runtime/g10p_run.pruv	1 case: obl=14 1	--infer=716fbe2b32b9
+runtime|tests/runtime/g10p_run.pruv	1 case: obl=15 1	--infer=ece76f338722
 runtime|tests/runtime/g10p_sdl18_orphan.pruv	1 case: obl=3 1	--infer=0e7e82077b5f
-runtime|tests/runtime/g10p_tree.pruv	1 case: obl=8 1	--infer=0112ac427fa1
+runtime|tests/runtime/g10p_tree.pruv	1 case: obl=9 1	--infer=bcc5bd629c35
 runtime|tests/runtime/g14a_0_field_keys.pruv	1 case: obl=67 1	--infer=de82c3d4c127
 runtime|tests/runtime/g14a_1_string_place_lend.pruv	1 case: obl=60 1	--infer=5bc0a7db2a44
 runtime|tests/runtime/g14a_1b_string_place_edges.pruv	1 case: obl=20 1	--infer=4bc976104e8a

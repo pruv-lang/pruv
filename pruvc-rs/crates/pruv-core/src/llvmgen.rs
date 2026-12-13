@@ -12780,7 +12780,7 @@ impl<'a> FnGen<'a> {
         if matches!(
             n,
             "vec_get" | "set_insert" | "set_contains" | "set_remove" | "map_contains" | "file_close" | "file_ok" | "file_readable" | "file_writable" | "file_size" | "file_byte"
-                | "proc_pid" | "proc_alive" | "proc_group_gone"
+                | "proc_pid" | "proc_alive" | "proc_group_gone" | "proc_signal_raw"
                 | "proc_args_len" | "proc_ok" | "proc_error" | "proc_stdin_open" | "proc_eof" | "proc_size" | "proc_byte"
                 | "net_ok" | "net_error" | "net_write_open" | "net_eof" | "net_size" | "net_byte"
                 | "net_listener_ok" | "net_listener_error" | "net_listener_port" | "ev_ok" | "ev_error" | "ev_cap" | "ev_count" | "ev_last" | "ev_kind" | "ev_eof" | "ev_write_open" | "ev_event_slot" | "ev_event_kind" | "ev_size" | "ev_byte" | "ev_exit" | "ev_now_ms"
@@ -12839,7 +12839,7 @@ impl<'a> FnGen<'a> {
             let t1 = self.op(format!("icmp ne i64 {}, 0", t))?;
             return Ok(V::with_b(Kind::Opt, t1, x));
         }
-        if matches!(n, "proc_run" | "proc_start_id") {
+        if matches!(n, "proc_run" | "proc_start_id" | "proc_start_marker") {
             self.m.g6_v2 = true;
             let data = self.g6_out("ptr");
             let len = self.g6_out("i64");

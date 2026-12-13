@@ -1,6 +1,6 @@
 // Exercise the same operation through the native Rust and LLVM shim paths.
 pub fn run(file: str, a: str, b: str, c: str, cwd: str, ms: i64, cap: i64) -> i64 ! proc, alloc
-  ensures 0 <= result && result <= 11
+  ensures 0 <= result && result <= 12
 {
   let mut args: Vec<String> = vec_new::<String>();
   args = vec_push::<String>(move args, string_from(a));
@@ -13,6 +13,7 @@ pub fn run(file: str, a: str, b: str, c: str, cwd: str, ms: i64, cap: i64) -> i6
     Ok(text) => {
       if string_eq(text, "LC_ALL=C\nLC_ALL=C\n") { return 10; }
       if string_eq(text, "ok") { return 11; }
+      if string_eq(text, "AB") { return 12; }
       return 0;
     }
     Err(code) => { return code; }

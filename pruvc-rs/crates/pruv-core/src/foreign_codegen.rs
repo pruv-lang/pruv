@@ -992,12 +992,18 @@ impl ForeignGen {
             }
             "proc_alive" => Ok(self.fn_text(name, "pid: i64", Some("bool"), &["pruv_tree::alive(pid)".into()])),
             "proc_group_gone" => Ok(self.fn_text(name, "pid: i64", Some("bool"), &["pruv_tree::gone(pid)".into()])),
+            "proc_signal_raw" => {
+                let mut body = vec!["let pruv_r = pruv_tree::raw(pid, group, sig);".into()];
+                body.extend(self.ens_line("(0..=3).contains(&pruv_r)", "valid process outcome"));
+                Ok(self.fn_text(name, "pid: i64, group: bool, sig: i64", Some("i64"), &with(body, "pruv_r")))
+            }
             "proc_signal" => Ok(self.fn_text(name, "pid: i64, group: bool, force: bool",
                 Some("::std::option::Option<bool>"), &["pruv_tree::signal(pid, group, force)".into()])),
             "proc_pause" => Ok(self.fn_text(name, "ms: i64", None,
                 &["::std::thread::sleep(::std::time::Duration::from_millis(ms.clamp(0, 50) as u64))".into()])),
-            "proc_start_id" => {
-                let mut body = vec!["let pruv_r = pruv_tree::start(pid);".into()];
+            "proc_start_id" | "proc_start_marker" => {
+                let method = if op == "proc_start_marker" { "marker" } else { "start" };
+                let mut body = vec![format!("let pruv_r = pruv_tree::{method}(pid);")];
                 body.extend(self.ens_line("matches!(&pruv_r, Ok(s) if s.len() as u64 <= 1u64 << 40) || matches!(pruv_r, Err(1))",
                     "valid start ID or unavailable"));
                 Ok(self.fn_text(name, "pid: i64", Some("::std::result::Result<::std::string::String, i64>"), &with(body, "pruv_r")))
@@ -1532,79 +1538,244 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
     names: &pruv_ProcessArgs, values: &pruv_ProcessArgs, timeout_ms: i64, cap: i64, keep_stdin_open: bool)
     -> ::std::result::Result<::std::string::String, i64> {
     use ::std::{result::Result::{self, Ok, Err}, option::Option::{Some, None}, vec::Vec};
-    use ::std::{io, process::{Child, Stdio}, time::{Duration, Instant}};
+    use ::std::{io, process::{Child, Stdio, ExitStatus}, time::{Duration, Instant}};
 
-    // Observe exit without releasing the Unix group number. The final drain
-    // can still discover a cap violation and must then terminate that group.
-    #[cfg(unix)]
-    fn exited(child: &mut Child) -> Result<bool, i64> {
-        unsafe extern "C" { fn waitid(kind: i32, id: u32, info: *mut u64, flags: i32) -> i32; }
-        #[cfg(target_vendor = "apple")]
-        const FLAGS: i32 = 1 | 4 | 0x20; // WNOHANG | WEXITED | WNOWAIT
-        #[cfg(not(target_vendor = "apple"))]
-        const FLAGS: i32 = 1 | 4 | 0x01000000;
-        // siginfo_t starts with si_signo and fits in 256 aligned bytes on Darwin and Linux.
-        let mut info = [0u64; 32];
-        if unsafe { waitid(1, child.id(), info.as_mut_ptr(), FLAGS) } == 0 {
-            Ok(unsafe { info.as_ptr().cast::<i32>().read() } != 0)
-        } else if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
-            Ok(false)
-        } else { Err(5) }
-    }
-    #[cfg(windows)]
-    fn exited(child: &mut Child) -> Result<bool, i64> {
-        child.try_wait().map(|s| s.is_some()).map_err(|_| 5)
+    fn remaining(deadline: Instant) -> Result<Duration, i64> {
+        deadline.checked_duration_since(Instant::now()).ok_or(7)
     }
 
-    // Only this thread reads each pipe. Read at most the snapshot, including
-    // on exit, so an inherited writer cannot delay the caller or strand a reader.
     #[cfg(unix)]
-    fn pending(pipe: &impl ::std::os::fd::AsRawFd) -> Result<usize, i64> {
-        use ::std::os::raw::c_ulong;
-        unsafe extern "C" { fn ioctl(fd: i32, request: c_ulong, ...) -> i32; }
-        #[cfg(target_vendor = "apple")]
-        const FIONREAD: c_ulong = 0x4004667f;
-        #[cfg(not(target_vendor = "apple"))]
-        const FIONREAD: c_ulong = 0x541b;
-        let mut n = 0i32;
+    #[repr(C)]
+    struct PollFd { fd: i32, events: i16, revents: i16 }
+
+    #[cfg(unix)]
+    fn ready(fds: &mut [PollFd], deadline: Instant, error: i64) -> Result<(), i64> {
+        #[cfg(any(target_os="linux",target_os="android",target_os="solaris",target_os="illumos"))]
+        type Nfds = ::std::os::raw::c_ulong;
+        #[cfg(not(any(target_os="linux",target_os="android",target_os="solaris",target_os="illumos")))]
+        type Nfds = u32;
+        unsafe extern "C" { fn poll(fds: *mut PollFd, n: Nfds, timeout: i32) -> i32; }
         loop {
-            if unsafe { ioctl(pipe.as_raw_fd(), FIONREAD, &mut n as *mut i32) } == 0 {
-                return Ok(n.max(0) as usize);
-            }
-            if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted { return Err(3); }
+            let ms = remaining(deadline)?.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128);
+            let n = unsafe { poll(fds.as_mut_ptr(), fds.len() as Nfds, ms as i32) };
+            // A rounded-up millisecond can deliver an event past the deadline.
+            if n > 0 { return remaining(deadline).map(|_| ()); }
+            if n < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted { return Err(error); }
         }
     }
-    #[cfg(windows)]
-    fn pending(pipe: &impl ::std::os::windows::io::AsRawHandle) -> Result<usize, i64> {
-        use ::std::{ffi::c_void, ptr::null_mut};
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn PeekNamedPipe(h: *mut c_void, buf: *mut c_void, len: u32, read: *mut u32,
-                             available: *mut u32, left: *mut u32) -> i32;
-        }
-        let mut n = 0;
-        if unsafe { PeekNamedPipe(pipe.as_raw_handle(), null_mut(), 0, null_mut(), &mut n, null_mut()) } != 0 {
-            Ok(n as usize)
-        } else {
-            match io::Error::last_os_error().raw_os_error() {
-                Some(109 | 233) => Ok(0), // broken or disconnected
-                _ => Err(3),
+
+    #[cfg(unix)]
+    fn capture(child: &mut Child, deadline: Instant, mut accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
+        -> Result<(), i64> {
+        use ::std::{io::Read, os::fd::AsRawFd};
+        let mut out = child.stdout.take().unwrap();
+        let mut err = child.stderr.take().unwrap();
+        let mut fds = [out.as_raw_fd(), err.as_raw_fd()].map(|fd| PollFd { fd, events: 1, revents: 0 });
+        let mut buf = [0u8; 16384];
+        while fds.iter().any(|p| p.fd >= 0) {
+            ready(&mut fds, deadline, 3)?;
+            // One reader per pipe. HUP can accompany the last bytes, so only a
+            // zero-length read retires the descriptor. Service both on each wake.
+            for (i, p) in fds.iter_mut().enumerate() {
+                if p.revents == 0 { continue; }
+                if p.revents & (1 | 0x10) == 0 { return Err(3); }
+                match if i == 0 { out.read(&mut buf) } else { err.read(&mut buf) } {
+                    Ok(0) => p.fd = -1,
+                    Ok(n) => accept(i, &buf[..n])?,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                    Err(_) => return Err(3),
+                }
             }
-        }
-    }
-    fn drain(pipe: &mut impl io::Read, mut n: usize, left: &mut u64,
-             mut save: ::std::option::Option<&mut Vec<u8>>) -> Result<(), i64> {
-        if n as u64 > *left { return Err(8); }
-        *left -= n as u64;
-        let mut block = [0u8; 16384];
-        while n != 0 {
-            let take = n.min(block.len());
-            pipe.read_exact(&mut block[..take]).map_err(|_| 3i64)?;
-            if let Some(dst) = &mut save { dst.extend_from_slice(&block[..take]); }
-            n -= take;
         }
         Ok(())
     }
+
+    // Only register for exit if both pipes closed before the child exited.
+    #[cfg(target_os = "macos")]
+    fn wait_exit(child: &mut Child, deadline: Instant) -> Result<ExitStatus, i64> {
+        use ::std::{os::fd::{FromRawFd, OwnedFd}, ptr::{null, null_mut}};
+        #[repr(C)]
+        #[derive(Default)]
+        struct Event { ident: u64, filter: i16, flags: u16, fflags: u32, data: i64, udata: u64, ext: [u64; 2] }
+        #[repr(C)]
+        struct Timespec { sec: i64, nsec: i64 }
+        unsafe extern "C" {
+            fn kqueue() -> i32;
+            fn kevent64(q: i32, changes: *const Event, n: i32, events: *mut Event, count: i32,
+                        flags: u32, timeout: *const Timespec) -> i32;
+        }
+        let q = unsafe { kqueue() };
+        if q < 0 { return Err(5); }
+        let _queue = unsafe { OwnedFd::from_raw_fd(q) };
+        // EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT.
+        let change = Event { ident: child.id() as u64, filter: -5, flags: 0x11, fflags: 0x80000000, ..Default::default() };
+        if unsafe { kevent64(q, &change, 1, null_mut(), 0, 0, null()) } < 0 {
+            // Darwin removes the exiting child from the process lookup before
+            // waitpid(WNOHANG) can observe it. ESRCH means only reap remains.
+            if io::Error::last_os_error().raw_os_error() == Some(3) {
+                remaining(deadline)?;
+                return child.wait().map_err(|_| 5);
+            }
+            return Err(5);
+        }
+        remaining(deadline)?;
+        if let Some(status) = child.try_wait().map_err(|_| 5i64)? { return Ok(status); }
+        loop {
+            let left = remaining(deadline)?;
+            let ts = Timespec { sec: left.as_secs() as i64, nsec: left.subsec_nanos() as i64 };
+            let mut event = Event::default();
+            let n = unsafe { kevent64(q, null(), 0, &mut event, 1, 0, &ts) };
+            if n > 0 {
+                remaining(deadline)?;
+                if event.flags & 0x4000 != 0 { return Err(5); }
+                return child.wait().map_err(|_| 5);
+            }
+            if n < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted { return Err(5); }
+        }
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn wait_exit(child: &mut Child, deadline: Instant) -> Result<ExitStatus, i64> {
+        #[cfg(all(target_os = "linux", any(target_arch="x86_64",target_arch="x86",target_arch="aarch64",target_arch="arm",target_arch="riscv64")))]
+        {
+            use ::std::os::{fd::{FromRawFd, OwnedFd}, raw::c_long};
+            unsafe extern "C" { fn syscall(number: c_long, ...) -> c_long; }
+            let fd = unsafe { syscall(434, child.id(), 0u32) } as i32; // pidfd_open
+            if fd >= 0 {
+                let _pidfd = unsafe { OwnedFd::from_raw_fd(fd) };
+                let mut fds = [PollFd { fd, events: 1, revents: 0 }];
+                ready(&mut fds, deadline, 5)?;
+                if fds[0].revents & 1 == 0 { return Err(5); }
+                return child.wait().map_err(|_| 5);
+            }
+        }
+        // Linux before pidfd_open or without syscall access. Block in waitid
+        // without reaping, so timeout cleanup still owns the group number.
+        let pid = child.id();
+        let (tx, rx) = ::std::sync::mpsc::channel();
+        ::std::thread::scope(|scope| {
+            ::std::thread::Builder::new().spawn_scoped(scope, move || {
+                unsafe extern "C" { fn waitid(kind: i32, id: u32, info: *mut u64, flags: i32) -> i32; }
+                let mut info = [0u64; 32];
+                loop {
+                    let ok = unsafe { waitid(1, pid, info.as_mut_ptr(), 4 | 0x01000000) } == 0;
+                    if ok || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                        let _ = tx.send(ok);
+                        break;
+                    }
+                }
+            }).map_err(|_| 5i64)?;
+            match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(true) => { remaining(deadline)?; child.wait().map_err(|_| 5) }
+                Err(::std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    // Wake the waiter before scope joins it. Do not reap until
+                    // the outer timeout path has also killed the group.
+                    let _ = child.kill();
+                    Err(7)
+                }
+                _ => Err(5),
+            }
+        })
+    }
+
+    #[cfg(windows)]
+    fn wait_handles(handles: &[::std::os::windows::io::RawHandle], deadline: Instant, error: i64) -> Result<(), i64> {
+        use ::std::os::windows::io::RawHandle;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn WaitForMultipleObjects(n: u32, handles: *const RawHandle, all: i32, ms: u32) -> u32;
+        }
+        loop {
+            let ms = remaining(deadline)?.as_nanos().div_ceil(1_000_000).min((u32::MAX - 1) as u128);
+            let n = handles.len() as u32;
+            let result = unsafe { WaitForMultipleObjects(n, handles.as_ptr(), 0, ms as u32) };
+            if result < n { return remaining(deadline).map(|_| ()); }
+            if result != 258 { return Err(error); } // WAIT_TIMEOUT, possibly a capped slice
+        }
+    }
+
+    #[cfg(windows)]
+    fn wait_exit(child: &mut Child, deadline: Instant) -> Result<ExitStatus, i64> {
+        use ::std::os::windows::io::AsRawHandle;
+        wait_handles(&[child.as_raw_handle()], deadline, 5)?;
+        child.wait().map_err(|_| 5)
+    }
+
+    #[cfg(windows)]
+    fn capture(child: &mut Child, deadline: Instant, mut accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
+        -> Result<(), i64> {
+        use ::std::{cell::UnsafeCell, os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
+                    ptr::{null, null_mut}};
+        #[repr(C)]
+        #[derive(Default)]
+        struct Overlapped { internal: usize, high: usize, offset: [u32; 2], event: RawHandle }
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn CreateEventW(attr: RawHandle, manual: i32, initial: i32, name: *const u16) -> RawHandle;
+            fn ReadFile(h: RawHandle, buf: *mut u8, n: u32, done: *mut u32, ov: *mut Overlapped) -> i32;
+            fn CancelIoEx(h: RawHandle, ov: *mut Overlapped) -> i32;
+            fn GetOverlappedResult(h: RawHandle, ov: *mut Overlapped, done: *mut u32, wait: i32) -> i32;
+        }
+        // Like ev_proc_write_for, use std's overlapped parent ends. The borrowed
+        // cells cannot move or be freed until both cancellation guards have run.
+        struct Storage { op: UnsafeCell<Overlapped>, buf: UnsafeCell<[u8; 16384]> }
+        struct Pipe<'a> { handle: RawHandle, event: OwnedHandle, data: &'a Storage, pending: bool, eof: bool }
+        impl Drop for Pipe<'_> {
+            fn drop(&mut self) {
+                if self.pending {
+                    unsafe {
+                        CancelIoEx(self.handle, self.data.op.get());
+                        GetOverlappedResult(self.handle, self.data.op.get(), &mut 0, 1);
+                    }
+                }
+            }
+        }
+        fn pipe(handle: RawHandle, data: &Storage) -> Result<Pipe<'_>, i64> {
+            let raw = unsafe { CreateEventW(null_mut(), 1, 0, null()) };
+            if raw.is_null() { return Err(3); }
+            let event = unsafe { OwnedHandle::from_raw_handle(raw) };
+            Ok(Pipe { handle, event, data, pending: false, eof: false })
+        }
+        let storage = [(); 2].map(|_| Storage { op: UnsafeCell::default(), buf: UnsafeCell::new([0; 16384]) });
+        let mut pipes = [pipe(child.stdout.as_ref().unwrap().as_raw_handle(), &storage[0])?,
+                         pipe(child.stderr.as_ref().unwrap().as_raw_handle(), &storage[1])?];
+        while pipes.iter().any(|p| !p.eof) {
+            remaining(deadline)?;
+            let mut events = [null_mut(); 2];
+            let mut count = 0;
+            let mut progress = false;
+            for (i, p) in pipes.iter_mut().enumerate() {
+                if p.eof { continue; }
+                let mut n = 0;
+                let op = p.data.op.get();
+                // Use the OVERLAPPED count for both immediate and deferred
+                // completions. Only the storage cells can outlive this iteration.
+                let started = p.pending || unsafe {
+                    op.write(Overlapped { event: p.event.as_raw_handle(), ..Default::default() });
+                    ReadFile(p.handle, p.data.buf.get().cast(), 16384, null_mut(), op) != 0
+                };
+                if !started || unsafe { GetOverlappedResult(p.handle, op, &mut n, 0) } == 0 {
+                    match io::Error::last_os_error().raw_os_error() {
+                        Some(997 | 996) => { // ERROR_IO_PENDING or ERROR_IO_INCOMPLETE
+                            p.pending = true;
+                            events[count] = p.event.as_raw_handle();
+                            count += 1;
+                            continue;
+                        }
+                        Some(109 | 233) => { p.pending = false; p.eof = true; continue; }
+                        _ => return Err(3),
+                    }
+                }
+                p.pending = false;
+                progress = true;
+                // No outstanding operation can write to this buffer now.
+                accept(i, unsafe { &(&*p.data.buf.get())[..n as usize] })?;
+            }
+            if !progress && count != 0 { wait_handles(&events[..count], deadline, 3)?; }
+        }
+        Ok(())
+    }
+
     if !(1..=1i64 << 40).contains(&timeout_ms) || !(0..=1i64 << 40).contains(&cap) { return Err(1); }
     let mut cmd = pruv_proc_command(program, args, cwd, &names.args, &values.args)?;
     cmd.stdin(if keep_stdin_open { Stdio::piped() } else { Stdio::null() })
@@ -1612,23 +1783,20 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
     let (mut child, tree) = pruv_tree::spawn(&mut cmd).map_err(|_| 2i64)?;
     let deadline = Instant::now() + Duration::from_millis(timeout_ms as u64);
     let mut stdout = Vec::new();
-    let (mut out_left, mut err_left) = (cap as u64, cap as u64);
-    let outcome = (|| {
-        let mut out = child.stdout.take().unwrap();
-        let mut err = child.stderr.take().unwrap();
-        loop {
-            let remaining = deadline.checked_duration_since(Instant::now()).ok_or(7i64)?;
-            let done = exited(&mut child)?;
-            let a = pending(&out)?;
-            let b = pending(&err)?;
-            if a != 0 { drain(&mut out, a, &mut out_left, Some(&mut stdout))?; }
-            if b != 0 { drain(&mut err, b, &mut err_left, None)?; }
-            if done { return child.wait().map_err(|_| 5i64); }
-            if a == 0 && b == 0 {
-                ::std::thread::sleep(remaining.min(Duration::from_millis(1)));
-            }
+    let mut left = [cap as u64; 2];
+    // Defer reap until both EOFs. Even an exited leader reserves the Unix
+    // group number for deadline and cap cleanup while descendants write.
+    let outcome = capture(&mut child, deadline, |i, bytes| {
+        left[i] = left[i].checked_sub(bytes.len() as u64).ok_or(8i64)?;
+        if i == 0 { stdout.extend_from_slice(bytes); }
+        Ok(())
+    }).and_then(|()| {
+        remaining(deadline)?;
+        match child.try_wait().map_err(|_| 5i64)? {
+            Some(status) => Ok(status),
+            None => wait_exit(&mut child, deadline),
         }
-    })();
+    });
     match outcome {
         Ok(status) if !status.success() => Err(9),
         Ok(_) => {

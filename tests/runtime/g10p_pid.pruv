@@ -8,3 +8,9 @@ pub fn stop(pid: i64) -> bool ! proc {
     None => { return false; }
   }
 }
+
+pub fn raw(pid: i64, group: bool, sig: i64) -> i64 ! proc
+  ensures 0 <= result && result <= 3
+{
+  return proc_signal_raw(pid, group, sig);
+}

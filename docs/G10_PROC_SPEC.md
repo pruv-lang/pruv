@@ -773,18 +773,25 @@ Tests:
 See SPEC §6l, R-6l-7. The blocking `proc_run` operation owns the direct child until reap. It
 borrows `Vec<String>` arguments and two `ProcessArgs` environment lists. It has no public
 Process state and never enters a Loop. All spawn paths share argument and environment checks
-and set CREATE_NO_WINDOW on Windows. The caller drains each pipe up to its current
-byte count, using FIONREAD on Unix or PeekNamedPipe on Windows. The raw byte allowance is
-independent per stream. The final snapshot follows observation of direct child exit and
-does not wait for inherited writers. No reader thread survives the call. On Unix waitid
-with WNOWAIT preserves the group number during the final cap check. A deadline or cap
-failure terminates the group or Job. Stdin is either the null device or an open pipe. The LLVM adapter borrows the native vector headers
+and set CREATE_NO_WINDOW on Windows. The caller drains both streams through EOF,
+including output from inherited writers. The raw byte allowance is independent per stream.
+Unix waits in poll and retires each descriptor at EOF. If the child still runs after both
+EOFs, macOS uses EVFILT_PROC and Linux uses a pidfd where available, with a blocking
+waitid helper on older Linux. Windows waits for overlapped pipe reads and then for the
+process handle. Pending reads are cancelled and completed before returning. No pipe
+reader threads are needed. Delaying reap preserves the Unix group number for deadline
+and cap failures, which terminate the group or Job even after direct child exit.
+Stdin is either the null device or an open pipe. The LLVM adapter borrows the native vector headers
 and copies a successful string to the runtime allocator. The proof assumes only a well-formed
 result and the documented error range. See `tests/runtime/g10p_run` and `tests/napi`.
 
 Detached processes and pid operations follow SPEC §6l R-6l-8. Ordinary spawns retain
 the direct-child semantics above. The checked Node boundary in R-7-10 transfers an
-owned Process to a JS handle with explicit close. See `tests/runtime/g10p_tree`.
+owned Process to a JS handle with explicit close or wait. Use `--napi-sync NAME` for immediate
+lookup, signal or detached launch. Keep waits off the JS thread. Detached launch uses null
+stdio and no output collectors. Each handle wait can run independently on the libuv pool.
+`proc_signal_raw` preserves permission denial separately from absence and other errors.
+`proc_start_marker` reads just stat field 22 on Linux for same-boot comparisons. See `tests/runtime/g10p_tree`.
 
 ## 9. Later work
 

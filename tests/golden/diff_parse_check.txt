@@ -5529,7 +5529,7 @@ mutate|tests/runtime/g10n_r14_release.pruv	6 cases: error parse/syntax 4, error 
 mutate|tests/runtime/g10n_r15_requires_exit.pruv	6 cases: error parse/syntax 3, ok 3	0/check=dd51ed28a7c8	1/check=4028bb980de0	2/check=d96591c4e421	3/check=fd914019f86a	4/check=c34b6e571e82	5/check=d96591c4e421
 mutate|tests/runtime/g10n_r16_requires_catch.pruv	6 cases: error parse/syntax 3, error parse/bad_char 1, error type/unknown_type 1	0/check=4552615f2112	1/check=aa007742df8c	2/check=1c9ae579e634	3/check=c4d2ca504b72	4/check=03d201dd69bf	5/check=aae0d7ad758d
 mutate|tests/runtime/g10n_r17_copy_contract.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, ok 1	0/check=94d6d044b1da	1/check=23d977d44986	2/check=6ff6c528ce16	3/check=0ad7a3c21980	4/check=1d2610644805	5/check=c79011bd19a3
-mutate|tests/runtime/g10p_pid.pruv	6 cases: error parse/syntax 3, ok 3	0/check=1b0acf5d6573	1/check=e5b84de252e2	2/check=c02d89ed0ae5	3/check=741cda014af2	4/check=7fbe5f43f6ae	5/check=b44670b7c5cb
+mutate|tests/runtime/g10p_pid.pruv	6 cases: error parse/syntax 3, ok 3	0/check=1b0acf5d6573	1/check=a9cf4b44b478	2/check=4b292b362faa	3/check=fc4291157b8f	4/check=5ebed0fad393	5/check=ab6012a80fec
 mutate|tests/runtime/g10p_r01_args.pruv	6 cases: error parse/syntax 5, ok 1	0/check=76d1f11a089b	1/check=2d1465764128	2/check=2b55d11b6d57	3/check=fd914019f86a	4/check=b1ab3c0cab3b	5/check=974a39ac3991
 mutate|tests/runtime/g10p_r02_cwd.pruv	6 cases: ok 3, error parse/syntax 2, error parse/reserved_name 1	0/check=69730b58d20c	1/check=fd914019f86a	2/check=d5e4641b2dc1	3/check=c30c958cb51f	4/check=e49478fc6a47	5/check=edad77016ab1
 mutate|tests/runtime/g10p_r03_spawn_errors.pruv	6 cases: error parse/syntax 4, error type/unknown_fn 1, error type/unknown_type 	0/check=908595b1321a	1/check=75efffb43868	2/check=5c913d12f4e9	3/check=723d93e923c4	4/check=d874e4a58dc8	5/check=de24f7a7b24d
@@ -5554,9 +5554,9 @@ mutate|tests/runtime/g10p_r21_copy_contract.pruv	6 cases: error parse/syntax 6	0
 mutate|tests/runtime/g10p_r22_env.pruv	6 cases: error parse/syntax 4, error type/unknown_fn 1, ok 1	0/check=e83dec12e092	1/check=bf3e1580d3cd	2/check=6f06b64917ec	3/check=a058f1326199	4/check=fd914019f86a	5/check=afe75d1e094e
 mutate|tests/runtime/g10p_r23_quiet.pruv	6 cases: ok 3, error parse/syntax 2, error type/unknown_name 1	0/check=913b9955b18e	1/check=fd914019f86a	2/check=913b9955b18e	3/check=055cce2b93ee	4/check=670490d87c60	5/check=1d358c1ef290
 mutate|tests/runtime/g10p_r24_env_quiet.pruv	6 cases: error parse/syntax 2, error type/unknown_name 2, error parse/reserved_n	0/check=ed2d462d430f	1/check=f8a8b1b4798b	2/check=8718c1a8c45b	3/check=3d344a339043	4/check=018adee3075f	5/check=c30f3ff60933
-mutate|tests/runtime/g10p_run.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, error type/unknown_name 1	0/check=cff0c4d1abf0	1/check=5aa4c3e1d069	2/check=374dba8acd73	3/check=916eb4c0cc89	4/check=9147562c737f	5/check=4f384be977f5
+mutate|tests/runtime/g10p_run.pruv	6 cases: error parse/syntax 3, error parse/bad_char 1, error parse/reserved_name	0/check=343108a8698e	1/check=f278db4b4c0d	2/check=374dba8acd73	3/check=916eb4c0cc89	4/check=822d07ed8f2e	5/check=6a763ac72008
 mutate|tests/runtime/g10p_sdl18_orphan.pruv	6 cases: error parse/syntax 2, error parse/reserved_name 1, error type/unknown_n	0/check=80daae806194	1/check=a4c7136d0dfa	2/check=673fbf481835	3/check=f328d569de58	4/check=fd914019f86a	5/check=e97fadcfcb6f
-mutate|tests/runtime/g10p_tree.pruv	6 cases: error parse/syntax 2, error parse/reserved_name 1, error type/unknown_f	0/check=9f526ff2e6c6	1/check=7f0f21baa6b1	2/check=5a69351e9de2	3/check=eae020a9040a	4/check=2ddafeae00c3	5/check=45d23884d736
+mutate|tests/runtime/g10p_tree.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 1, error type/unknown_f	0/check=54ff1cfac70a	1/check=30ca9c02ae16	2/check=78a32c17b7d0	3/check=4d86a2aef9c6	4/check=aae34d719ddd	5/check=1feddee9e3b5
 mutate|tests/runtime/g14a_0_field_keys.pruv	6 cases: error parse/syntax 5, error parse/bad_char 1	0/check=de49ee80a1d8	1/check=f95edaca18a8	2/check=038b6fa1d199	3/check=00eaa131a3b1	4/check=59fefb3edec1	5/check=073ba83e59da
 mutate|tests/runtime/g14a_1_string_place_lend.pruv	6 cases: ok 3, error parse/syntax 2, error type/unknown_type 1	0/check=3087396308c5	1/check=51077f1dbf5c	2/check=6f4163eee10b	3/check=3087396308c5	4/check=e0853cc0bca3	5/check=3087396308c5
 mutate|tests/runtime/g14a_1b_string_place_edges.pruv	6 cases: error parse/syntax 5, error type/borrow_signature 1	0/check=24098a2df9a0	1/check=8cd0aacee781	2/check=3d57efe7c3f9	3/check=322184e7dba5	4/check=1d23ec086ae9	5/check=3ae2258e3380
@@ -6572,7 +6572,7 @@ runtime|tests/runtime/g10n_r14_release.pruv	1 case: ok 1	check=610256180b3f
 runtime|tests/runtime/g10n_r15_requires_exit.pruv	1 case: ok 1	check=d96591c4e421
 runtime|tests/runtime/g10n_r16_requires_catch.pruv	1 case: ok 1	check=b75f6ae0f1fa
 runtime|tests/runtime/g10n_r17_copy_contract.pruv	1 case: ok 1	check=6ff6c528ce16
-runtime|tests/runtime/g10p_pid.pruv	1 case: ok 1	check=ffd69a750061
+runtime|tests/runtime/g10p_pid.pruv	1 case: ok 1	check=d4f59b5efe5f
 runtime|tests/runtime/g10p_r01_args.pruv	1 case: ok 1	check=34a357bbf420
 runtime|tests/runtime/g10p_r02_cwd.pruv	1 case: ok 1	check=e49478fc6a47
 runtime|tests/runtime/g10p_r03_spawn_errors.pruv	1 case: ok 1	check=74797cc8e9ce
@@ -6597,9 +6597,9 @@ runtime|tests/runtime/g10p_r21_copy_contract.pruv	1 case: ok 1	check=58e5a312fb8
 runtime|tests/runtime/g10p_r22_env.pruv	1 case: ok 1	check=41f2487b8cc1
 runtime|tests/runtime/g10p_r23_quiet.pruv	1 case: ok 1	check=37758c086063
 runtime|tests/runtime/g10p_r24_env_quiet.pruv	1 case: ok 1	check=c046b2e998b2
-runtime|tests/runtime/g10p_run.pruv	1 case: ok 1	check=f9cc8940b3b5
+runtime|tests/runtime/g10p_run.pruv	1 case: ok 1	check=4a7f80ab72b9
 runtime|tests/runtime/g10p_sdl18_orphan.pruv	1 case: ok 1	check=059a62383bfc
-runtime|tests/runtime/g10p_tree.pruv	1 case: ok 1	check=1d2fdcbaafaf
+runtime|tests/runtime/g10p_tree.pruv	1 case: ok 1	check=f97f0cd266de
 runtime|tests/runtime/g14a_0_field_keys.pruv	1 case: ok 1	check=f8210e5a1484
 runtime|tests/runtime/g14a_1_string_place_lend.pruv	1 case: ok 1	check=3087396308c5
 runtime|tests/runtime/g14a_1b_string_place_edges.pruv	1 case: ok 1	check=b3e33e7ebdd5

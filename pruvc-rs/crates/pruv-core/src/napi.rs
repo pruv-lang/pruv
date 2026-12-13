@@ -275,7 +275,9 @@ impl Emitter<'_> {
         } else if let Some(class) = self.handle(ty) {
             if !worker || !unwrap.is_empty() { return Err(ty.into()); }
             Mapping { expr: format!("{class} {{ value: std::sync::Arc::new(std::sync::Mutex::new(Some(answer))) }}"), js: class }
-        } else if ty == "pruv_Process" && worker && serial {
+        } else if ty == "pruv_Process" && serial {
+            // Even a handle returned synchronously has async wait and close.
+            if self.emitted.insert("#task".into()) { self.records.push_str(TASK); }
             if self.emitted.insert("#process".into()) { self.records.push_str(PROCESS); }
             Mapping {
                 js: "ProcessHandle".into(),
@@ -315,13 +317,14 @@ fn normalize(ty: &str) -> String {
         .replace("::std::option::", "").replace("::std::result::", "")
 }
 
-pub fn glue(rs: &str, program: &Program) -> Result<String, PruvError> {
+pub fn glue(rs: &str, program: &Program, sync: &[String]) -> Result<String, PruvError> {
     let headers: HashMap<_, _> = rs.lines().filter_map(parse_header).map(|h| (h.name.clone(), h)).collect();
     // Legacy impl members are lowered into functions, then moved back into impl blocks.
     let methods: HashSet<_> = program.methods.iter().map(|m| m.func.as_str()).collect();
     let mut emitter = Emitter { program, records: String::new(), emitted: HashSet::new() };
     let mut names = HashSet::new();
     let mut wrappers = String::new();
+    let mut immediate: HashSet<_> = sync.iter().map(String::as_str).collect();
     for (i, f) in program.functions.iter().enumerate() {
         let name = &f.name;
         if let Some(x) = &program.explicit {
@@ -342,7 +345,18 @@ pub fn glue(rs: &str, program: &Program) -> Result<String, PruvError> {
         if js.is_empty() || !names.insert(js.clone()) {
             return Err(error(format!("ambiguous JS name {js:?}")));
         }
-        wrappers.push_str(&emitter.wrapper(header, &js, f.effects.iter().any(|e| e != "alloc"), f.effects.iter().any(|e| e == "proc")).map_err(|ty| error(format!("unsupported type {ty}")))?);
+        let proc = f.effects.iter().any(|e| e == "proc");
+        let public_name = if name == crate::lexer::REF_IDENT { "ref" } else { name.as_str() };
+        let inline = immediate.remove(public_name);
+        if inline && (!proc || f.effects.iter().any(|e| e != "proc" && e != "alloc")) {
+            return Err(error("--napi-sync requires a proc entry with no other effects except alloc".into()));
+        }
+        let worker = !inline && f.effects.iter().any(|e| e != "alloc");
+        wrappers.push_str(&emitter.wrapper(header, &js, worker, proc).map_err(|ty| error(format!("unsupported type {ty}")))?);
+    }
+    if let Some(name) = immediate.into_iter().min() {
+        return Err(PruvError::new("codegen", 0, 0, "napi_glue",
+            format!("--napi-sync: no exported entry named {name}"), "use the public Pruv function name"));
     }
     Ok(format!("{PRELUDE}{}{wrappers}}}\n", emitter.records))
 }
@@ -572,8 +586,8 @@ impl pruv_Process {
     pub(super) fn node_poll(&mut self) -> ::std::io::Result<bool> {
         pruv_proc_poll(self)
     }
-    pub(super) fn node_close(self) -> ::std::result::Result<i64, i64> {
-        pruv_proc_finish(self, true)
+    pub(super) fn node_finish(self, kill: bool) -> ::std::result::Result<i64, i64> {
+        pruv_proc_finish(self, kill)
     }
 }
 "#.replace("START_READER", start)
@@ -602,10 +616,18 @@ const PROCESS: &str = r#"
                 .map_err(|e| napi::Error::from_reason(e.to_string()))
         }
 
+        // Each wait owns its child and bypasses the per-entry submission queue.
+        #[napi]
+        pub fn wait(&mut self, env: Env) -> napi::Result<PromiseRaw<'static, f64>> {
+            let child = self.child.take().ok_or_else(closed)?;
+            submit(env, None, move || child.node_finish(false).map(|code| code as f64)
+                .map_err(|e| napi::Error::from_reason(format!("Process wait error: {e}"))))
+        }
+
         #[napi]
         pub fn close(&mut self, env: Env) -> napi::Result<PromiseRaw<'static, ()>> {
             let child = self.child.take().ok_or_else(closed)?;
-            submit(env, None, move || child.node_close().map(|_| ())
+            submit(env, None, move || child.node_finish(true).map(|_| ())
                 .map_err(|e| napi::Error::from_reason(format!("Process close error: {e}"))))
         }
     }

@@ -11,6 +11,7 @@ pub fn control(file: str, group: bool, force: bool) -> bool ! proc, alloc {
   }
   let alive: bool = proc_alive(pid);
   let absent: bool = proc_group_gone(pid);
+  let probe: i64 = proc_signal_raw(pid, group, 0);
   let stamp: Result<String, i64> = proc_start_id(pid);
   let mut identified: bool = false;
   match stamp {
@@ -30,7 +31,7 @@ pub fn control(file: str, group: bool, force: bool) -> bool ! proc, alloc {
   let status: Result<i64> = proc_wait(move p);
   proc_pause(1);
   match status {
-    Ok(code) => { return code != 0 && identified && alive && !absent && !proc_alive(pid); }
+    Ok(code) => { return code != 0 && identified && alive && probe == 0 && !absent && !proc_alive(pid); }
     Err(err) => { return false; }
   }
 }
@@ -50,5 +51,16 @@ pub fn close_exited(file: str) -> bool ! proc, alloc {
   match status {
     Ok(code) => { return empty && pid > 0; }
     Err(err) => { return false; }
+  }
+}
+
+pub fn marker(pid: i64, expected: str) -> bool ! proc, alloc {
+  let stamp: Result<String, i64> = proc_start_marker(pid);
+  match stamp {
+    Ok(text) => {
+      if len(expected) > 0 { return string_eq(text, expected); }
+      return len(text) > 0;
+    }
+    Err(code) => { assert code == 1; return false; }
   }
 }
