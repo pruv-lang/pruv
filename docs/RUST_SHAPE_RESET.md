@@ -893,3 +893,4 @@ e131 gate: GAPFIX-14b part 1
 e255: BM25C owned enum Vec elements + moved-String proof read regression fix
 e256: rcalc ASCII fast path for Unicode class helpers
 e257: BM25D optional string vectors, owned enum map iteration, boxed strings
+e258: BM25E LLVM map fields + DOCS1 documents chain
