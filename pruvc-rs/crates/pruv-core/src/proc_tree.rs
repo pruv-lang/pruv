@@ -1,4 +1,16 @@
 // Emitted verbatim in both the Rust program and the LLVM host shim.
+// The command already has CREATE_NO_WINDOW on Windows. Only detached
+// launches request a new group and (on Windows) a suspended start and Job.
+fn pruv_proc_launch(cmd: &mut ::std::process::Command, detached: bool)
+    -> ::std::io::Result<(::std::process::Child, Option<pruv_tree::Tree>)>
+{
+    if detached {
+        pruv_tree::spawn(cmd).map(|(child, tree)| (child, Some(tree)))
+    } else {
+        cmd.spawn().map(|child| (child, None))
+    }
+}
+
 #[cfg(unix)]
 #[allow(dead_code)]
 mod pruv_tree {

@@ -567,6 +567,13 @@ fn pruv_proc_pid(p: &pruv_Process) -> i64 {
 }
 #[allow(dead_code)]
 fn pruv_proc_spawn_detached(program: &str, args: &pruv_ProcessArgs, cwd: &str) -> pruv_Process {
+    pruv_proc_spawn_null(program, args, cwd, true)
+}
+#[allow(dead_code)]
+fn pruv_proc_spawn_direct(program: &str, args: &pruv_ProcessArgs, cwd: &str) -> pruv_Process {
+    pruv_proc_spawn_null(program, args, cwd, false)
+}
+fn pruv_proc_spawn_null(program: &str, args: &pruv_ProcessArgs, cwd: &str, detached: bool) -> pruv_Process {
     use ::std::process::Stdio;
     let mut cmd = match pruv_proc_command(program, args.args.iter(), cwd, &pruv_ArgStorage::EMPTY, &pruv_ArgStorage::EMPTY) {
         Ok(c) => c,
@@ -574,10 +581,10 @@ fn pruv_proc_spawn_detached(program: &str, args: &pruv_ProcessArgs, cwd: &str) -
     };
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     let mut p = pruv_proc_failed(0);
-    match pruv_tree::spawn(&mut cmd) {
+    match pruv_proc_launch(&mut cmd, detached) {
         Ok((child, tree)) => {
             p.child = Some(child);
-            p.tree = Some(tree);
+            p.tree = tree;
             p
         }
         Err(_) => pruv_proc_failed(2),

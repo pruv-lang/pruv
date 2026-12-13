@@ -6456,7 +6456,7 @@ impl<'a> FnVerifier<'a> {
         let pr: Option<ProcV> = if n.starts_with("proc_spawn") { None } else { Some(arg(0)?.try_proc()?.clone()) };
         let no_p = || "not enough values to unpack".to_string();
         match n {
-            "proc_spawn" | "proc_spawn_env" | "proc_spawn_quiet" | "proc_spawn_env_quiet" | "proc_spawn_detached" => {}
+            "proc_spawn" | "proc_spawn_env" | "proc_spawn_quiet" | "proc_spawn_env_quiet" | "proc_spawn_detached" | "proc_spawn_direct" => {}
             "proc_write_str" | "proc_write_bytes" | "proc_close_stdin" => {
                 let p = pr.as_ref().ok_or_else(no_p)?;
                 self.proc_need(st, g, e, code, &what, z.and(&[p.error.raw_eq(&z.int(0)), p.stdin_open.clone()]));
@@ -6494,8 +6494,8 @@ impl<'a> FnVerifier<'a> {
         let ok = rp.error.raw_eq(&z.int(0));
         let mut facts: Vec<Ast> = Vec::new();
         match n {
-            "proc_spawn" | "proc_spawn_env" | "proc_spawn_quiet" | "proc_spawn_env_quiet" | "proc_spawn_detached" => {
-                facts.push(if n == "proc_spawn_detached" { rp.stdin_open.not() } else { ok.implies(&rp.stdin_open) });
+            "proc_spawn" | "proc_spawn_env" | "proc_spawn_quiet" | "proc_spawn_env_quiet" | "proc_spawn_detached" | "proc_spawn_direct" => {
+                facts.push(if matches!(n, "proc_spawn_detached" | "proc_spawn_direct") { rp.stdin_open.not() } else { ok.implies(&rp.stdin_open) });
                 facts.push(ok.not().implies(&z.and(&[
                     rp.stdin_open.not(),
                     z.or(&[rp.error.raw_eq(&z.int(1)), rp.error.raw_eq(&z.int(2))]),

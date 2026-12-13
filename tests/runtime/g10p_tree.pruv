@@ -76,3 +76,39 @@ pub fn start_matches(pid: i64, expected: str) -> bool ! proc, alloc {
     Err(code) => { return false; }
   }
 }
+
+// Null streams with no new group. Test a real wait, direct kill and both spawn errors.
+pub fn direct(file: str, mode: str, cwd: str, stop: bool) -> i64 ! proc, alloc {
+  let p: Process = proc_spawn_direct(file, proc_args_push(proc_args_new(), mode), cwd);
+  assert !proc_stdin_open(p);
+  assert proc_size(p, 1) == 0 && proc_size(p, 2) == 0;
+  assert !proc_eof(p, 1) && !proc_eof(p, 2);
+  let pid: i64 = proc_pid(p);
+  if !proc_ok(p) {
+    let err: i64 = proc_error(p);
+    assert err == 1 || err == 2;
+    let failed: Result<i64> = proc_wait(move p);
+    match failed {
+      Err(e) => { if pid == 0 && e == err { return -e; } return 99; }
+      Ok(code) => { return 99; }
+    }
+  }
+  let output: Process = proc_read_all(move p);
+  if pid == 0 || !proc_ok(output) || !proc_eof(output, 1) || !proc_eof(output, 2)
+      || proc_size(output, 1) != 0 || proc_size(output, 2) != 0 {
+    let cleanup: Result<i64> = proc_kill(move output);
+    return 99;
+  }
+  if stop {
+    let killed: Result<i64> = proc_kill(move output);
+    match killed {
+      Err(e) => { return 99; }
+      Ok(code) => { return code; }
+    }
+  }
+  let waited: Result<i64> = proc_wait(move output);
+  match waited {
+    Err(e) => { return 99; }
+    Ok(code) => { return code; }
+  }
+}

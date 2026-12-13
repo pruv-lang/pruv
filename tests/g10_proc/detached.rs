@@ -3,6 +3,10 @@
 // fn main() { pruv_impl::check_detached(); } at crate root.
 // Compile with rustc -O --edition=2021 (add --cfg event_loop for g10a).
 // Run with --baseline to print counts without enforcing the allocation budget.
+// For Windows peak RSS, alternate fresh parents with --plain and --job.
+// Each waits for one identical self-spawn. --job includes the new group,
+// suspension, kill-on-close Job, assignment and resume. --direct runs Pruv.
+// Compare the parent only, with the same binary and external RSS sampler.
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -87,13 +91,27 @@ fn hand_spawn(cmd: &mut Command) -> (std::process::Child, std::os::windows::io::
     (child, job)
 }
 
-fn hand(path: &str, args: &[&str], stop: bool) -> usize {
+fn hand_direct(cmd: &mut Command) -> std::process::Child {
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(cmd, 0x0800_0000);
+    cmd.spawn().unwrap()
+}
+
+fn hand(path: &str, args: &[&str], stop: bool, direct: bool) -> usize {
     CALLS.store(0, Relaxed);
     let mut cmd = Command::new(path);
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    if direct {
+        let mut child = hand_direct(&mut cmd);
+        if stop {
+            child.kill().unwrap();
+        }
+        assert_eq!(child.wait().unwrap().success(), !stop);
+        return CALLS.load(Relaxed);
+    }
     #[cfg(unix)]
     let mut child = std::os::unix::process::CommandExt::process_group(&mut cmd, 0)
         .spawn()
@@ -127,11 +145,15 @@ fn args_for(args: &[&str]) -> pruv_ProcessArgs {
         .fold(pruv_proc_args_new(), |a, text| pruv_proc_args_push(a, text))
 }
 
-fn generated(path: &str, args: &[&str], kill: bool) -> [usize; 3] {
+fn generated(path: &str, args: &[&str], kill: bool, direct: bool) -> [usize; 3] {
     CALLS.store(0, Relaxed);
     let a = args_for(args);
     let build = CALLS.swap(0, Relaxed);
-    let p = pruv_proc_spawn_detached(path, &a, "");
+    let p = if direct {
+        pruv_proc_spawn_direct(path, &a, "")
+    } else {
+        pruv_proc_spawn_detached(path, &a, "")
+    };
     let spawn = CALLS.swap(0, Relaxed);
     let status = pruv_proc_finish(p, kill).unwrap();
     assert_eq!(status == 0, !kill);
@@ -153,19 +175,58 @@ pub fn check_detached() {
     let exe = std::env::current_exe().unwrap();
     let path = exe.to_str().unwrap();
     let baseline = arg.as_deref() == Some("--baseline");
-    for args in [&["/PID", "4294967295", "/T", "/F"][..], &["hold"][..]] {
-        let kill = args[0] == "hold";
-        for round in 0..9 {
-            let reference = hand(path, args, kill);
-            let actual = generated(path, args, kill);
-            println!("{round} kill={kill} hand={reference} args/spawn/finish={actual:?}");
-            if !baseline && round > 0 {
-                assert_eq!(actual[0], 0);
-                assert_eq!(actual[2], 0);
-                assert!(actual.iter().sum::<usize>() <= reference);
+    let switches = &["/PID", "4294967295", "/T", "/F"][..];
+    match arg.as_deref() {
+        Some("--plain") => {
+            hand(path, switches, false, true);
+            return;
+        }
+        #[cfg(windows)]
+        Some("--job") => {
+            hand(path, switches, false, false);
+            return;
+        }
+        Some("--direct") => {
+            generated(path, switches, false, true);
+            return;
+        }
+        None | Some("--baseline") => {}
+        _ => panic!("unknown mode"),
+    }
+    for direct in [false, true] {
+        for args in [switches, &["hold"][..]] {
+            let kill = args[0] == "hold";
+            for round in 0..9 {
+                let reference = hand(path, args, kill, direct);
+                let actual = generated(path, args, kill, direct);
+                println!("{round} direct={direct} kill={kill} hand={reference} args/spawn/finish={actual:?}");
+                if !baseline && round > 0 {
+                    assert_eq!(actual[0], 0);
+                    assert_eq!(actual[2], 0);
+                    assert!(actual.iter().sum::<usize>() <= reference);
+                }
             }
         }
     }
+    let mut p = pruv_proc_spawn_direct(path, &args_for(&["hold"]), "");
+    assert!(p.tree.is_none() && p.outq.is_none() && p.errq.is_none() && p.stdin.is_none());
+    assert!(!pruv_proc_poll(&mut p).unwrap());
+    let pid = pruv_proc_pid(&p);
+    #[cfg(unix)]
+    {
+        unsafe extern "C" {
+            fn getpgid(pid: i32) -> i32;
+            fn getpgrp() -> i32;
+        }
+        assert_eq!(unsafe { getpgid(pid as i32) }, unsafe { getpgrp() });
+    }
+    #[cfg(windows)]
+    assert_eq!(pruv_tree::raw(pid, true, 0), 3);
+    assert_ne!(pruv_proc_finish(p, true).unwrap(), 0);
+    let mut p = pruv_proc_spawn_direct(path, &args_for(switches), "");
+    p.child.as_mut().unwrap().wait().unwrap();
+    assert!(pruv_proc_poll(&mut p).unwrap());
+    assert_eq!(pruv_proc_finish(p, false), Ok(0));
     let short = ["", "é", "1234567890123456789012", "", ""];
     for input in [
         &short[..],
@@ -187,29 +248,36 @@ pub fn check_detached() {
         pruv_proc_spawn_detached(path, &args_for(&["a\0b"]), "").error,
         1
     );
-    let spawn =
-        || pruv_proc_spawn_detached(path, &args_for(&["/PID", "4294967295", "/T", "/F"]), "");
-    let mut p = spawn();
-    assert!(!p.stdout_eof && !p.stderr_eof);
-    p = pruv_proc_read(p, 1, 1);
-    assert!(p.stdout_eof && !p.stderr_eof);
-    for stream in [2, 1] {
-        p = pruv_proc_read(p, stream, 1);
-    }
-    assert!(p.stdout_eof && p.stderr_eof);
-    assert_eq!(pruv_proc_finish(pruv_proc_read_all(p), false), Ok(0));
-    #[cfg(event_loop)]
-    {
-        let l = pruv_ev_process(pruv_ev_new(1), spawn());
-        assert_eq!(l.public[0].ends, [false, true]);
-        assert!(!l.public[0].eof);
-        let l = pruv_ev_wait(l, 1000);
-        assert_eq!(l.event_kind, 3);
-        let l = pruv_ev_wait(l, 0);
-        assert_eq!(l.event_kind, 0);
-        let l = pruv_ev_read(l, 0, 1, 1, true);
-        assert!(l.public[0].eof);
-        assert!(pruv_ev_close(l).is_ok());
+    for direct in [false, true] {
+        let spawn = || {
+            if direct {
+                pruv_proc_spawn_direct(path, &args_for(switches), "")
+            } else {
+                pruv_proc_spawn_detached(path, &args_for(switches), "")
+            }
+        };
+        let mut p = spawn();
+        assert!(!p.stdout_eof && !p.stderr_eof);
+        p = pruv_proc_read(p, 1, 1);
+        assert!(p.stdout_eof && !p.stderr_eof);
+        for stream in [2, 1] {
+            p = pruv_proc_read(p, stream, 1);
+        }
+        assert!(p.stdout_eof && p.stderr_eof);
+        assert_eq!(pruv_proc_finish(pruv_proc_read_all(p), false), Ok(0));
+        #[cfg(event_loop)]
+        {
+            let l = pruv_ev_process(pruv_ev_new(1), spawn());
+            assert_eq!(l.public[0].ends, [false, true]);
+            assert!(!l.public[0].eof);
+            let l = pruv_ev_wait(l, 1000);
+            assert_eq!(l.event_kind, 3);
+            let l = pruv_ev_wait(l, 0);
+            assert_eq!(l.event_kind, 0);
+            let l = pruv_ev_read(l, 0, 1, 1, true);
+            assert!(l.public[0].eof);
+            assert!(pruv_ev_close(l).is_ok());
+        }
     }
     #[cfg(windows)]
     {

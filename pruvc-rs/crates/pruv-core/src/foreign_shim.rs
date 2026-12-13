@@ -785,7 +785,7 @@ fn proc_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
             return Ok(fn_text(sym, "a: PruvH", Some("i64"),
                 &format!("pruv_g6_guard(|| {}(pruv_g6_ref::<{}>(a)))", helper, a_ty)));
         }
-        "proc_spawn" | "proc_spawn_quiet" | "proc_spawn_detached" => {
+        "proc_spawn" | "proc_spawn_quiet" | "proc_spawn_detached" | "proc_spawn_direct" => {
             return Ok(fn_text(sym, "p: *const u8, n: i64, a: PruvH, q: *const u8, m: i64", Some("PruvH"), &format!(
                 "pruv_g6_guard(|| {{ let pruv_prog: &str = pruv_g6_str(p, n); let pruv_cwd: &str = pruv_g6_str(q, m); \
                  pruv_g6_new({}(pruv_prog, pruv_g6_ref::<{}>(a), pruv_cwd)) }})", helper, a_ty)));

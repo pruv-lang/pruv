@@ -2721,7 +2721,7 @@ runtime|tests/runtime/g10p_r23_quiet.pruv	1 case: obl=68 1	--infer=24f641ebe4f7
 runtime|tests/runtime/g10p_r24_env_quiet.pruv	1 case: obl=115 1	--infer=90678a311d5e
 runtime|tests/runtime/g10p_run.pruv	1 case: obl=17 1	--infer=9d10c79f6619
 runtime|tests/runtime/g10p_sdl18_orphan.pruv	1 case: obl=3 1	--infer=0e7e82077b5f
-runtime|tests/runtime/g10p_tree.pruv	1 case: obl=9 1	--infer=1e1fdc654f56
+runtime|tests/runtime/g10p_tree.pruv	1 case: obl=20 1	--infer=f9e5b2e3cfbc
 runtime|tests/runtime/g14a_0_field_keys.pruv	1 case: obl=67 1	--infer=de82c3d4c127
 runtime|tests/runtime/g14a_1_string_place_lend.pruv	1 case: obl=60 1	--infer=25426e0acdb3
 runtime|tests/runtime/g14a_1b_string_place_edges.pruv	1 case: obl=20 1	--infer=4bc976104e8a

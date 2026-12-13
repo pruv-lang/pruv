@@ -41,7 +41,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 165] = [
+pub const CATALOG_NAMES: [&str; 166] = [
     "vec_new",
     "vec_with_capacity",
     "vec_push",
@@ -109,6 +109,7 @@ pub const CATALOG_NAMES: [&str; 165] = [
     "file_byte",
     "proc_run",
     "proc_spawn_detached",
+    "proc_spawn_direct",
     "proc_pid",
     "proc_signal_raw",
     "proc_signal",
@@ -665,7 +666,7 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
         "proc_pause" => CatFn { requires: vec![], ensures: vec![],
             params: vec![p("ms", GType::i64(), false)], ret: GType::unit(), effects: proc(), tparams: vec![],
         },
-        "proc_spawn" | "proc_spawn_detached" => CatFn { requires: vec![], ensures: vec![],
+        "proc_spawn" | "proc_spawn_detached" | "proc_spawn_direct" => CatFn { requires: vec![], ensures: vec![],
             params: vec![p("program", GType::str(), false), p("args", process_args_t(), false), p("cwd", GType::str(), false)],
             ret: process_t(),
             effects: proc_alloc(),

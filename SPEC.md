@@ -5241,6 +5241,7 @@ UTF-8 arguments with the same placement rules, affine with auto-drop; an argumen
 |---|---|---|
 | `proc_args_new() -> ProcessArgs`, `proc_args_push(take a, arg: str) -> ProcessArgs` | alloc | build the list; `proc_args_len` counts it; push requires `proc_args_len(a) < 2^40` and adds one (R-6l-2) |
 | `proc_run(program: str, args: Vec<String>, cwd: str, env_names: ProcessArgs, env_values: ProcessArgs, timeout_ms: i64, cap: i64, keep_stdin_open: bool) -> Result<String, i64>` | proc, alloc | blocking capture with a deadline and independent decoded UTF-8 byte limits (R-6l-7) |
+| `proc_spawn_direct(program: str, args: ProcessArgs, cwd: str) -> Process` | proc, alloc | direct child only, null streams, closed stdin, must consume (R-6l-9) |
 | `proc_spawn_detached(program: str, args: ProcessArgs, cwd: str) -> Process` | proc, alloc | new group, null streams, closed stdin, must consume (R-6l-8) |
 | `proc_pid(p: Process) -> i64` | proc | borrowed child pid in 0..4294967295, zero if spawn failed |
 | `proc_signal(pid: i64, group: bool, force: bool) -> Option<bool>` | proc | group or individual, KILL if force else TERM. Some(true) sent, Some(false) gone, None denied or indeterminate |
@@ -5318,6 +5319,16 @@ whatever a descendant holds (R-6l-5).
   the leader. Releasing the last Windows Job handle also terminates surviving members.
   Tests [accept](tests/spec/r6l_8_tree.pruv), [reject](tests/spec/r6l_8_stdin.pruv),
   [runtime](tests/runtime/g10p_tree.pruv).
+- R-6l-9 Use `proc_spawn_direct` for a helper whose lifetime is independent of any descendants.
+  It has the validation, errors, inherited environment, cwd and initial handle state of
+  `proc_spawn_detached` (R-6l-8). All three streams use the null device. No pipes or collectors
+  are created. Stdin is closed, both buffers start empty with EOF flags false and reads
+  immediately reach EOF. There is no precondition. Unlike a quiet spawn it cannot exchange
+  data. Unlike detached spawn it creates no process group and no Windows Job. Unix inherits
+  the caller's group. Windows uses CREATE_NO_WINDOW without suspension or a new group.
+  Wait, exit polling and kill cover only the direct child. Its PID does not identify a new
+  group for signalling. Descendants receive no cleanup guarantee.
+  Tests [runtime and proof](tests/runtime/g10p_tree.pruv), [hand Rust](tests/g10_proc/detached.rs).
 - R-6l-1 A `proc_read` whose `max` is not proved to be in `1..=2^40` is `verify/call_requires`. Tests:
   [accept](tests/spec/r6l_1_read_max_ok.pruv), [reject](tests/spec/r6l_1_read_max_zero.pruv).
 - R-6l-2 `proc_args_push(take a, arg)` requires `proc_args_len(a) < 2^40` and ensures the count is one more; a

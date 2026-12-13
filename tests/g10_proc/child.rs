@@ -15,6 +15,7 @@
 //   flood N M         write N pattern bytes to both stdout and stderr (alternating 4096-byte blocks) BEFORE reading
 //                     stdin, then read stdin to EOF; exit 0 when it is exactly M pattern(0) bytes, 17 otherwise
 //   exit CODE         exit with CODE at once
+//   direct            check stdin EOF, write to both null outputs and exit 7
 //   quick             exit 0 at once without reading stdin (a later stdin write hits a closed pipe)
 //   hold              print "ready" and LF on stdout, then sleep until killed (gives up after two minutes with exit 9)
 //   sleep             like hold without the output
@@ -236,6 +237,12 @@ fn main() {
         }
         "exit" => {
             std::process::exit(num(2) as i32);
+        }
+        "direct" => {
+            assert_eq!(std::io::stdin().read(&mut [0u8]).unwrap(), 0);
+            put(1, b"out");
+            put(2, b"err");
+            std::process::exit(7);
         }
         "quick" => {}
         "hold" => {
