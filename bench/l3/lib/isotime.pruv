@@ -70,6 +70,9 @@ pub fn iso_from_ms(ms: i64) -> String ! alloc
   let mi: i64 = (t / 60000) % 60;
   let s: i64 = (t / 1000) % 60;
   let f: i64 = t % 1000;
+  assert 0 <= t && t < DAY_MS && ms == ISO_MIN_MS + n * DAY_MS + t;
+  assert t / 60000 == h * 60 + mi && t / 1000 == (t / 60000) * 60 + s && t == (t / 1000) * 1000 + f;
+  assert t == h * 3600000 + mi * 60000 + s * 1000 + f;
   assert y + 400 - (14 - m) / 12 == yoe + era * 400 && (m + 9) % 12 == mp;
   assert (yoe + era * 400) / 400 == era && (yoe + era * 400) % 400 == yoe;
   assert days_are(y, m, d, n - EPOCH_DAYS);
