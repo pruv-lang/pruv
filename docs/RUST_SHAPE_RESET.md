@@ -903,3 +903,4 @@ e269: GAPFIX-44 shared buffer continuations
 e270: IOB2 late descendant output, blocking waits
 e271: GAPFIX-45 integer and collection contracts
 e272: MACLTO isolated rustc CPU probes
+e273: NAPISYNC-FS synchronous fs and SQLite entries
