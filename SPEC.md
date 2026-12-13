@@ -1243,8 +1243,8 @@ fn tree_count(t: Tree) -> i64
 - R-6e-3 **Collections of owned aggregates.** For internal vectors and map values an owned aggregate is a
   non-generic, non-recursive struct or enum whose fields are scalars, plain value types, R-6e-1 owned fields or
   `[u8]`, `[u16]` or `[i64]` buffer fields. Enum payloads must own their storage. R-6e-20 separately covers
-  recursive vector edges. The enum extension applies to vector elements and map values. Entry signatures,
-  deque elements and the iteration rules of R-6e-13 and R-6e-13a keep their existing type restrictions. A buffer
+  recursive vector edges. The enum extension applies to vector elements and map values. R-6e-13 and R-6e-13a also admit these enum values. Entry signatures and
+  deque elements keep their existing type restrictions. A buffer
   field keeps the §6e buffer rules (a fresh buffer or `copy(view)` to build it, reads by index and `len`, no
   element store) and is `Vec<u8>`, `Vec<u16>` or `Vec<i64>` in Rust, so session bytes stay bytes and are not
   widened to `Vec<i64>`. The owner may be a child or package module (4.4w-VD, L-gaps 13: a JSON document of
@@ -1312,7 +1312,8 @@ fn tree_count(t: Tree) -> i64
   unchanged. When the R-6d-2 condition holds (verified build, foreign checks not `all`, no trusted Rust
   function), R-6e-2's `P.f = vec_push::<T>(move P.f, x)` emits `P.f.push(x);` without `mem::take`.
 - R-6e-5 **Text-keyed maps.** `HashMap<String, V>` supports `i64`, `bool` and owned aggregate values
-  wherever the corresponding `HashMap<i64, V>` is allowed. R-6p-23 adds `usize` values for String keys. `map_get`, `map_get_mut`, `map_remove`, `map_take`
+  wherever the corresponding `HashMap<i64, V>` is allowed. R-6p-23 adds `usize` values for String keys. Internal text-keyed maps also allow `u32` values
+  and `Box<str>` keys (R-6e-29a). `map_get`, `map_get_mut`, `map_remove`, `map_take`
   and contract-only `map_lookup` borrow a key of type `str` or a read of a `String` binding or field.
   Rust passes the `&str` directly or uses `.as_str()` for a `String` read. A borrowed literal allocates
   no buffer. R-6g9-22 also permits tables with borrowed keys. Read-only iteration is specified by R-6e-13. `map_insert` takes an
@@ -1697,13 +1698,13 @@ fn tree_count(t: Tree) -> i64
   `sdlang_5_move_borrowed`, `sdlang_5_no_move`.
 - R-6e-13 **Read-only text-keyed map iteration.** The statement
   `for (k, v) in P invariant <bool>* { body }` iterates over a binding or field path `P` of type
-  `HashMap<String, V>`, with `V` equal to `i64`, `bool` or an owned aggregate struct (including R-6e-6
-  records). Maps with owned enum values support lookup and mutation under R-6e-3, but both read-only and
-  consuming iteration reject them with `type/foreign_owned_type`. Here `for` is contextual at the start of a statement and must be followed by `(`.
+  `HashMap<K, V>` with a `String` or `Box<str>` key. Values may be `i64`, `u32`, `bool` or an owned
+  aggregate struct or enum (R-6e-3, R-6e-6). Matching an [enum value](tests/spec/bm25d_enum.pruv)
+  borrows its payloads. Moving a borrowed binder is [type/foreign_move](tests/spec/bm25d_enum_move.pruv). Here `for` is contextual at the start of a statement and must be followed by `(`.
   A non-place expression is `type/foreign_contract` and an unsupported place type is
   `type/foreign_owned_type`; an array, view or `Vec` place is `type/for_enumerate` (R-6q-3). The loop may have zero or more invariants and has no `decreases` clause.
   Invariants are checked in the enclosing scope. In the body, fresh names `k` and `v` bind a borrowed
-  `String` view and the current value, respectively. Scalar values are copied and aggregate values
+  text view and the current value, respectively. Scalar values are copied and aggregate values
   are borrowed as in a `map_get` arm. The key can be read as an R-6e-5 key or passed to `string_eq`,
   `len` and `str` parameters. The binders cannot be moved, stored, returned or passed `inout`.
   Assigning a binder is `type/immutable`.
@@ -1719,20 +1720,20 @@ fn tree_count(t: Tree) -> i64
   again forgets the same assignments, preserves `P`, and assumes the invariants. Each iteration
   adds one unit as for `while`.
   Rust emits `for (k, &v) in P.iter()` for scalar values and `for (k, v) in P.iter()` for aggregates.
-  The key is a `&String` and Rust uses `k.as_str()` where a `&str` is required.
+  Rust borrows the key as `&String` or `&Box<str>` and lends its `&str` view for text reads.
   LLVM rejects map iteration with `codegen/unsupported_type`.
 - R-6e-13a **Consuming text-keyed map iteration.** `for (k, v) in move P { body }` takes an
   owned map binding or field before the first iteration, even when empty. The types of R-6e-13
   and also `usize`, `String` and `Option<String>` values are supported. Borrowed maps cannot be
   consumed and subsequent use of a moved place is `type/foreign_move`. A field move leaves
-  disjoint fields live. Each iteration binds a fresh owned String and value, which can be moved.
+  disjoint fields live. Each iteration binds a fresh owned key and value, both movable, including an entire enum value.
   The loop restrictions and invariant rules of R-6e-13 apply, except that the verifier selects
   an arbitrary entry of the original map without preserving the consumed place. No order,
   distinctness or trip count is assumed. Rust emits `for (k, v) in P`, dropping remaining
   entries and the allocation when the iterator is dropped. LLVM reports `codegen/unsupported_type`.
 - R-6e-14 **Taking a map entry.** `map_take::<K, V>(inout P, k) -> Option<V>` removes the
   entry at `k` and supplies its former value in `Some(v)`, or supplies `None` if the key was absent.
-  `K` is `i64` or `String`, and `V` is `i64`, `bool` or an owned aggregate struct, including
+  `K` is `i64`, `String` or `Box<str>`, and `V` is `i64`, `bool`, `u32` (text keys only) or an owned aggregate, including
   R-6e-6 records with nested collections. Unsupported types are `type/foreign_owned_type`.
   The mutable place `P` follows R-6e-4 and R-6e-7, including a nested map field of a mutable
   collection binder. The key is evaluated once and borrows text under R-6e-5 and R-6e-9.
@@ -1898,12 +1899,17 @@ fn tree_count(t: Tree) -> i64
   `match` of a read `Result<String, E>` / `Result<Option<String>, E>` parameter stays `type/foreign_move`), and a use after
   a move is `type/foreign_move`. A tuple component of a private function parameter (`(i64, Option<String>)`) is accepted
   as a value (R-6e-31a). A non-generic enum may own an `Option<String>` payload (R-6f-3).
-  A Rust host entry read parameter `Vec<Option<String>>` borrows the vector as `&Vec<Option<String>>`. Its length includes
-  every slot, including `None`. Ownership stays with the caller. Only the vector length is available.
-  Element access in contracts is rejected. LLVM has no descriptor for this input and rejects it with
-  `codegen/unsupported_type`. See [runtime](tests/runtime/lang51_read.pruv).
-  An owned vector of these elements, `Option<Option<String>>` and generic declaration arguments of this
-  owned option type stay `type/foreign_owned_type`.
+  An owned `Vec<Option<String>>` uses plain Rust optional slots. `vec_new`, `vec_with_capacity`, `len` and
+  `vec_push` work as for owned text. Push moves the option. A direct match on `vec_get::<Option<String>>(v, i)`
+  borrows the slot with `.as_deref()` and binds the Some payload as `str`. The checker rejects
+  [copying a slot](tests/spec/bm25d_copy.pruv) with `type/foreign_owned_type` and
+  [overlapping mutation](tests/spec/bm25d_alias.pruv) with `type/recursive_borrow`. Use
+  `replace(inout v[i], value)` to take the old option, or assign through a `vec_at_mut` slot to drop it.
+  A Rust host entry read parameter borrows the vector as `&Vec<Option<String>>`. Its length counts every slot,
+  including `None`. Host ownership transfer and contract indexing are `type/foreign_owned_type`, as are
+  `Option<Option<String>>` and generic declaration arguments of this owned option type.
+  LLVM rejects [these vectors](tests/spec/bm25d_vec_llvm.pruv) with `codegen/unsupported_type`.
+  See [host input](tests/runtime/lang51_read.pruv).
   `Option<str>` is `type/type_argument`. Rust prints `Option<String>` / `Result<Option<String>, E>` and passes a
   read parameter as `&Option<String>`. The proof story is the LG11 one: the verifier models the value as an
   Option / Result of a `String` value, and the ownership pass (not the verifier) rules out a use after a move. LLVM
@@ -1916,6 +1922,17 @@ fn tree_count(t: Tree) -> i64
   [read param](tests/spec/r6e_29_read_param_match.pruv), [Vec element](tests/spec/r6e_29_vec_elem.pruv),
   [nested Option](tests/spec/r6e_29_nested_option.pruv), [LLVM value error](tests/spec/r6e_29_llvm_value_error.pruv),
   [LLVM String error](tests/spec/r6e_29_llvm_owned_error.pruv).
+- R-6e-29a **Boxed UTF-8 text.** In the absence of a user declaration named `Box`, `Box<str>` is immutable
+  owned text. The builtins follow the source-to-destination naming of `str_into_string`.
+  `string_into_boxed_str(move s)` takes a String and requires `! alloc` because removing spare capacity
+  may reallocate. `boxed_str_into_string(move b)` takes the box without allocation. Both preserve the length
+  and every byte. An owned call result may also be passed directly. [Reuse after move](tests/spec/bm25d_box_move.pruv)
+  is `type/foreign_move`. A [String mutation](tests/spec/bm25d_box_mut.pruv) is `type/type_mismatch`.
+  Internal functions can use the box as a binding, field, parameter, result, vector element, optional text
+  slot (R-6e-29) or map key (R-6e-5, including Fx). Reads borrow its `str` view, including comparisons,
+  `len`, byte indexing, `string_byte` and lookup by `ref str`. Insertion takes the owned key. Rust emits
+  [Box<str> and Vec<Option<Box<str>>>](tests/spec/bm25d_box.pruv) directly. LLVM reports
+  [codegen/unsupported_type](tests/spec/bm25d_box_llvm.pruv).
 - R-6e-29b **Untyped constructors of an owned `String` value (SD-LANG-2, 2026-12-01).** Where the expected type
   (a `let` annotation, a `return`, an argument, a field, an assignment target or an enclosing constructor's payload)
   is `Option<String>`, `Result<String, E>` or `Result<Option<String>, E>`, an untyped `Some(x)` / `None` / `Ok(x)` /

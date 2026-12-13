@@ -279,6 +279,7 @@ fn rty_name(t: &str, param: bool) -> String {
             if param { "&pruv_Listener".to_string() } else { "pruv_Listener".to_string() }
         }
         // G6: String is owned; a borrowed parameter is a reference
+        "boxed_str" => if param { "&::std::boxed::Box<str>".into() } else { "::std::boxed::Box<str>".into() },
         "string" => {
             if param { "&::std::string::String".to_string() } else { "::std::string::String".to_string() }
         }
@@ -346,6 +347,7 @@ fn try_cty_name(t: &str) -> Result<String, String> {
         "f64" => Ok("f64".to_string()),
         "option" => Ok("::std::option::Option<i128>".to_string()),
         "result" => Ok("::std::result::Result<i128, i128>".to_string()),
+        "boxed_str" => Ok("::std::boxed::Box<str>".into()),
         "string" => Ok("::std::string::String".to_string()),
         _ if is_user_type(t) => Ok(format!("pruv_contract__{}", t)),
         _ => Err(format!("codegen: type {} has no contract representation", type_repr(t))),
@@ -409,7 +411,7 @@ fn try_conv_name(t: &str, x: &str) -> Result<String, String> {
         "bool" | "f64" => Ok(x.to_string()),
         "option" => Ok(format!("{}.map(|v| v as i128)", x)),
         "result" => Ok(format!("{}.map(|v| v as i128).map_err(|v| v as i128)", x)),
-        "string" => Ok(x.to_string()),
+        "string" | "boxed_str" => Ok(x.to_string()),
         _ if is_user_type(t) => Ok(format!("pruv_to_c__{}({})", t, x)),
         _ => Err(format!("codegen: type {} has no contract representation", type_repr(t))),
     }

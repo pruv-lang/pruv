@@ -2200,7 +2200,7 @@ impl<'a> Gen<'a> {
             } else if is_move && expr_ty(xa).as_deref().is_some_and(is_array_name) {
                 args.push(self.e(xa)?);
             } else if callee.is_some_and(|c| c.params.get(i).is_some_and(|p| p.ty == "str"))
-                && expr_ty(xa).as_deref() == Some("string") {
+                && matches!(expr_ty(xa).as_deref(), Some("string" | "boxed_str")) {
                 args.push(self.borrowed_map_key(xa)?);
             } else if self.fmap.get(n).and_then(|c| c.params.get(i)).is_some_and(|p| {
                 expr_ty(xa).as_deref().is_some_and(|ty| crate::gtype::key_is_fixed_borrow(ty, &p.ty))
@@ -2724,11 +2724,11 @@ impl<'a> Gen<'a> {
             // G9: the G2 helpers are emitted by usage; uses_array_type / uses_str look at parameters, results and lets only
             u8_used = u8_used || self.field_uses("array_u8");
             bool_used = bool_used || self.field_uses("array_bool");
-            str_used = str_used || self.field_uses("str") || self.field_uses("string");
+            str_used = str_used || self.field_uses("str") || self.field_uses("string") || self.field_uses("boxed_str");
         }
         if self.g6 && !str_used {
             // G6: a String parameter can be indexed in a runtime requires (pruv_cidx_str)
-            str_used = uses_array_type(self.prog, "string");
+            str_used = uses_array_type(self.prog, "string") || uses_array_type(self.prog, "boxed_str");
         }
         if !str_used {
             // R-6f-15: a `Some(r)` arm over an `Option<String>` parameter binds a str (indexed with pruv_get_str);
@@ -3739,7 +3739,7 @@ impl<'a> Gen<'a> {
             Expr::Call(x) if x.name == "some_val" && self.is_ext(x.ty.as_deref())
                 && matches!(x.args.first(), Some(Expr::Call(lookup)) if lookup.name == "map_lookup"
                     && !self.fmap.contains_key(&lookup.name)
-                    && lookup.args.first().and_then(|m| map_type_args(m).ok()).is_some_and(|(k, _)| k.to_key() == "string"))
+                    && lookup.args.first().and_then(|m| map_type_args(m).ok()).is_some_and(|(k, _)| k.is_owned_text()))
                 => self.c(e),
             Expr::EnumCtor(_) | Expr::StructLit(_) => Ok(format!("(&{})", self.g9_real(e, None)?)),
             _ => Err(self.g9_unsupported(e, "this expression as an aggregate operand")),
@@ -3950,7 +3950,7 @@ impl<'a> Gen<'a> {
         Ok(match expr_ty(e).as_deref() {
             Some("array_u8") => format!("&({value})[..]"),
             _ if bytes => format!("({value}).as_bytes()"),
-            Some("string") => format!("::core::convert::AsRef::<str>::as_ref(&({value}))"),
+            Some("string" | "boxed_str") => format!("::core::convert::AsRef::<str>::as_ref(&({value}))"),
             // a `take s: str` parameter is an owned String in Rust
             Some("str") if matches!(e, Expr::Var(v) if self.take_params.contains(&v.name)) =>
                 format!("::core::convert::AsRef::<str>::as_ref(&({value}))"),
@@ -4165,7 +4165,7 @@ impl<'a> Gen<'a> {
                 if aty.map_or(false, |t| key_name(t) == "vec") {
                     // G6: checked read of a vector element
                     let et = x.ty.as_deref().ok_or_else(|| "codegen: vector index without a type".to_string())?;
-                    if matches!(et, "str" | "string") {
+                    if matches!(et, "str" | "string" | "boxed_str") {
                         // LMAPEI-C3 (R-6-6): a text element is read in place as a `&str` (no copy)
                         return Ok(format!(
                             "({{ let pruv_i: i128 = {}; if pruv_i >= 0 && pruv_i < ({}.len() as i128) {{ {}[pruv_i as usize].as_str() }} else {{ pruv_ud(\"vector index out of range\") }} }})",
@@ -4191,7 +4191,7 @@ impl<'a> Gen<'a> {
                     let conv = if matches!(et.name.as_str(), "bool" | "str" | "f64") { "" } else { " as i128" };
                     return Ok(format!("{{ let pruv_a = &({}); let pruv_i: i128 = {}; if pruv_i >= 0 && pruv_i < pruv_a.len() as i128 {{ pruv_a[pruv_i as usize]{} }} else {{ pruv_ud(\"array index out of range\") }} }}", a, i, conv));
                 }
-                if aty == Some("string") {
+                if matches!(aty, Some("string" | "boxed_str")) {
                     // G6
                     return Ok(format!("pruv_cidx_str(&{}, {})", a, i));
                 }
@@ -4550,7 +4550,7 @@ impl<'a> Gen<'a> {
                     }
                     // contract text: the key renders with the contract printer, borrowed like map_lookup
                     let key = self.carr(k)?;
-                    let borrowed = if expr_ty(k).as_deref() == Some("string")
+                    let borrowed = if expr_ty(k).as_deref() == Some("boxed_str") { format!("({key}).as_ref()") } else if expr_ty(k).as_deref() == Some("string")
                         || matches!(k, Expr::FieldAccess(_) | Expr::VariantField(_)) { format!("{key}.as_str()") } else { key };
                     return Ok(format!("({s}).contains({borrowed})"));
                 }
@@ -4562,9 +4562,9 @@ impl<'a> Gen<'a> {
                     if kt == GType::i64() {
                         return Ok(format!("i64::try_from({}).ok().is_some_and(|pruv_k| ({m0}).contains_key(&pruv_k))", self.c(k)?));
                     }
-                    if kt.to_key() == "string" {
+                    if kt.is_owned_text() {
                         let key = self.carr(k)?;
-                        let borrowed = if expr_ty(k).as_deref() == Some("string")
+                        let borrowed = if expr_ty(k).as_deref() == Some("boxed_str") { format!("({key}).as_ref()") } else if expr_ty(k).as_deref() == Some("string")
                             || matches!(k, Expr::FieldAccess(_) | Expr::VariantField(_)) {
                             // a field may be an owned String or a borrowed `ref str` (&str): coerce both to &str
                             format!("::core::convert::AsRef::<str>::as_ref(&({key}))")
@@ -4577,13 +4577,13 @@ impl<'a> Gen<'a> {
                     // G6: finite-map lookup, Option mirror of the stored value
                     let (kt, vt) = map_type_args(arg(a, 0)?)?;
                     let key_arg = arg(a, 1)?;
-                    let text_key = kt.to_key() == "string";
+                    let text_key = kt.is_owned_text();
                     let key = if text_key { self.carr(key_arg)? } else { self.c(key_arg)? };
                     let m0 = self.carr(arg(a, 0)?)?;
                     let look = if kt == GType::i64() {
                         format!("i64::try_from({}).ok().and_then(|pruv_k| {}.get(&pruv_k).copied())", key, m0)
                     } else if text_key {
-                        let borrowed = if expr_ty(key_arg).as_deref() == Some("string")
+                        let borrowed = if expr_ty(key_arg).as_deref() == Some("boxed_str") { format!("({key}).as_ref()") } else if expr_ty(key_arg).as_deref() == Some("string")
                             || matches!(key_arg, Expr::FieldAccess(_) | Expr::VariantField(_)) {
                             format!("{key}.as_str()")
                         } else { key };
@@ -4649,7 +4649,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 if n == "eq_range" {
                     // R-6-2f (GAPFIX-14b S3): a[i..i+n] == b[j..j+n] in a run-time requires; outside the operands it is
                     // undefined, as the contract domain says
-                    let bytes = |e: &Expr| matches!(expr_ty(e).as_deref(), Some("array_u8" | "str" | "string")) || matches!(e, Expr::StrLit(_));
+                    let bytes = |e: &Expr| matches!(expr_ty(e).as_deref(), Some("array_u8" | "str" | "string" | "boxed_str")) || matches!(e, Expr::StrLit(_));
                     // GAPFIX-14b audit B-02: a string literal operand is compared by its UTF-8 bytes
                     let mut bop = |g: &mut Self, e: &Expr| -> R<String> {
                         match e {
@@ -5780,7 +5780,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         let receiver = self.e(place)?;
         let (types, src) = crate::foreign_shim::inst_types(call);
         // SD-LANG-31 R-6e-5a: a [u16] key is borrowed as a `&[u16]` view like a String key as `&str`
-        let text_key = !vector && matches!(types[0].to_key().as_str(), "string" | "array_u16");
+        let text_key = !vector && matches!(types[0].to_key().as_str(), "string" | "boxed_str" | "array_u16");
         let mut key = if pop { String::new() } else if text_key { self.borrowed_map_key(&call.args[1])? } else { self.e(&call.args[1])? };
         self.fg_mut()?.record_inline_catalog(&call.name, &src);
         let simple = if pop {
@@ -6474,14 +6474,14 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 let place = self.e(&x.place)?;
                 let place_ty = GType::from_key(expr_ty(&x.place).as_deref().unwrap_or(""));
                 let val_ty = place_ty.args[1].to_key();
-                let scalar = matches!(val_ty.as_str(), "i64" | "bool");
+                let scalar = matches!(val_ty.as_str(), "i64" | "bool" | "u32");
                 let consuming = matches!(x.place, Expr::Move(_));
                 let pattern = if scalar && !consuming { "&" } else { "" };
                 let iter = if consuming { "" } else { ".iter()" };
                 self.emit(ind, &format!("for ({}, {}{}) in {}{} {{", x.key, pattern, x.val, place, iter));
                 let saved_vars = self.vars.clone();
                 let saved_refs = self.refs.clone();
-                self.vars.insert(x.key.clone(), "string".into());
+                self.vars.insert(x.key.clone(), place_ty.args[0].to_key());
                 self.vars.insert(x.val.clone(), val_ty.clone());
                 if !consuming { self.refs.insert(x.key.clone()); }
                 if !scalar && !consuming {
@@ -6570,7 +6570,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 // (SD-LANG-14: an `Option<Vec<T>>` payload is viewed as `&Vec<T>`, `as_ref()`)
                 let vec_view = scrutinee_ty.as_ref().and_then(|t| t.args.first()).is_some_and(|a| a.owner.is_none() && a.name == "vec"
                     // GAPFIX-18 (LMAPVZ-G1): an `Option<R>` / `Option<E>` field payload is viewed as `&R` / `&E`
-                    || !a.is_array() && a.name != "string" && !a.has_string_value());
+                    || !a.is_array() && !a.is_owned_text() && !a.has_string_value());
                 let s = if x.borrow { format!("{}.{}()", s, if vec_view { "as_ref" } else { "as_deref" }) } else { s };
                 // P8: `if let` / `let ... else` print as written; arm 0 is the pattern, the other arms all carry a copy
                 // of the else block (check::expand_match_forms)
@@ -7007,7 +7007,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
             // GAPFIX-14a S1 (R-6d-3d): a `take` String parameter is an owned `String`, borrowed as `&b`
             if !self.params.contains(&x.name) || self.take_arrays.contains(&x.name)
-                || self.take_params.contains(&x.name) && self.vars.get(&x.name).is_some_and(|t| t == "string")
+                || self.take_params.contains(&x.name) && self.vars.get(&x.name).is_some_and(|t| matches!(t.as_str(), "string" | "boxed_str"))
             {
                 return Ok(format!("&{}", x.name));
             }
@@ -7079,7 +7079,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
     }
 
     fn borrowed_map_key(&mut self, key: &Expr) -> R<String> {
-        if expr_ty(key).as_deref() == Some("string") {
+        if expr_ty(key).as_deref() == Some("boxed_str") {
+            Ok(format!("({}).as_ref()", self.e(key)?))
+        } else if expr_ty(key).as_deref() == Some("string") {
             Ok(format!("{}.as_str()", self.e(key)?))
         } else {
             self.arr_ref(key)
@@ -7162,6 +7164,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         }
         let cat = catalog_fn(&x.name).ok_or_else(|| repr_str(&x.name))?;
         let (low, src) = crate::foreign_shim::inst_types(x);
+        if matches!(x.name.as_str(), "string_into_boxed_str" | "boxed_str_into_string") {
+            self.fg_mut()?.record_inline_catalog(&x.name, &src);
+            let method = if x.name == "string_into_boxed_str" { "into_boxed_str" } else { "into_string" };
+            return Ok(format!("({}).{method}()", self.e(&x.args[0])?));
+        }
         // SD-LANG-17 (R-6e-32b, gap 57): hand the deque to Vec::from unless the checked wrapper is needed.
         if x.name == "vec_from_deque" && !self.cost && !self.fg_mut()?.ens {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
@@ -7209,7 +7216,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             // LGSET1-F1: Rust `m.contains_key(k)`, the key borrowed as for map_get
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let m = self.e(&x.args[0])?;
-            let k = if matches!(low[0].to_key().as_str(), "string" | "array_u16") { self.borrowed_map_key(&x.args[1])? } else { format!("&({})", self.e(&x.args[1])?) };
+            let k = if matches!(low[0].to_key().as_str(), "string" | "boxed_str" | "array_u16") { self.borrowed_map_key(&x.args[1])? } else { format!("&({})", self.e(&x.args[1])?) };
             return Ok(format!("({m}).contains_key({k})"));
         }
         if x.name == "set_insert" {
@@ -7229,7 +7236,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         if matches!(x.name.as_str(), "map_remove" | "set_remove") {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             if let Expr::InoutArg(place) = &x.args[0] {
-                let key = if matches!(low[0].to_key().as_str(), "string" | "array_u16") {
+                let key = if matches!(low[0].to_key().as_str(), "string" | "boxed_str" | "array_u16") {
                     self.borrowed_map_key(&x.args[1])?
                 } else {
                     format!("&{}", self.e(&x.args[1])?)
@@ -7267,7 +7274,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     // a `str` parameter or a view local is already `&str` (an `inout` `str` is rejected earlier)
                     // GAPFIX-14a: a `take` String parameter is owned, so it is borrowed like a local (`l.push(&t)`)
                     Expr::Var(v) if self.refs.contains(&v.name) || (self.params.contains(&v.name)
-                        && !(self.take_params.contains(&v.name) && self.vars.get(&v.name).is_some_and(|t| t == "string"))) => v.name.clone(),
+                        && !(self.take_params.contains(&v.name) && self.vars.get(&v.name).is_some_and(|t| matches!(t.as_str(), "string" | "boxed_str")))) => v.name.clone(),
                     // an owned `String` local or field is borrowed, as hand `parts.push(&head)`
                     a @ Expr::Var(_) => format!("&{}", self.e(a)?),
                     a @ Expr::FieldAccess(_) if !self.is_ref_value(a) => format!("&{}", self.e(a)?),
@@ -7478,20 +7485,21 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let v = self.e(&x.args[0])?;
             let pos = &x.args[1];
+            let view = if low[0].name == "boxed_str" { "as_ref" } else { "as_str" };
             if self.napi_streams.get(&self.function_name) == Some(&v) {
                 return Ok(format!("({v}.read({} as u32).as_str())", self.e(pos)?));
             }
             if self.unchecked_collections() {
                 let i = self.idx_usize(pos)?;
-                return Ok(format!("(unsafe {{ ({v}).get_unchecked({i}) }}.as_str())"));
+                return Ok(format!("(unsafe {{ ({v}).get_unchecked({i}) }}.{view}())"));
             }
             let index = self.checked_vec_index(pos)?;
             if self.verified {
-                return Ok(format!("(({v})[{index}].as_str())"));
+                return Ok(format!("(({v})[{index}].{view}())"));
             }
-            return Ok(format!(r#"(({v}).get({index}).unwrap_or_else(|| pruv_g6_req("vec_get", "0 <= i && i < len(v)")).as_str())"#));
+            return Ok(format!(r#"(({v}).get({index}).unwrap_or_else(|| pruv_g6_req("vec_get", "0 <= i && i < len(v)")).{view}())"#));
         }
-        if x.name == "vec_get" && low.first().is_some_and(|elem| self.is_recursive(&elem.to_key())) {
+        if x.name == "vec_get" && low.first().is_some_and(|elem| elem.is_text_option() || self.is_recursive(&elem.to_key())) {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let v = self.e(arg(&x.args, 0)?)?;
             let pos = arg(&x.args, 1)?;
@@ -7583,7 +7591,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     continue;
                 }
             }
-            if x.name == "map_get" && p.name == "k" && matches!(low[0].to_key().as_str(), "string" | "array_u16") {
+            if x.name == "map_get" && p.name == "k" && matches!(low[0].to_key().as_str(), "string" | "boxed_str" | "array_u16") {
                 args.push(self.borrowed_map_key(xa)?);
             } else if p.ty.is_collection() {
                 if p.take {
@@ -7651,7 +7659,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             let compare = all && low.first().is_some_and(|t|
                 !self.is_ext(Some(&t.to_key())) && !self.holds_f64_payload(t, &mut Vec::new()));
             // LG7-5 (R-6e-22b): a moved row is not compared after the push (pruv_x is gone)
-            let compare_last = compare && low.first().is_some_and(|t| t.to_key() != "string" && !crate::check::nested_row(t));
+            let compare_last = compare && low.first().is_some_and(|t| !t.is_owned_text() && !t.is_text_option() && !crate::check::nested_row(t));
             let mut code = format!("{{ let pruv_x = {value}; let pruv_n = {place}.len();");
             if requires {
                 code.push_str(r#" if (pruv_n as u64) >= (1u64 << 40) { pruv_g6_req("vec_push", "len(v) < 2^40"); }"#);
@@ -8178,7 +8186,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 }
                 Ok(format!("(*{binder})"))
             }
-            Expr::Index(x) if matches!(expr_ty(&x.array).as_deref(), Some("str" | "string")) => {
+            Expr::Index(x) if matches!(expr_ty(&x.array).as_deref(), Some("str" | "string" | "boxed_str")) => {
                 let byte = x.ty.as_deref() == Some("u8");
                 if !self.verified {
                     let a = self.arr_ref(&x.array)?;
@@ -9048,7 +9056,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     let lo = self.idx_i64(arg(a, 1)?)?;
                     let hi = self.idx_i64(arg(a, 2)?)?;
                     if x.ty.as_deref() == Some("str") {
-                        let string_source = matches!(expr_ty(source).as_deref(), Some("str" | "string"));
+                        let string_source = matches!(expr_ty(source).as_deref(), Some("str" | "string" | "boxed_str"));
                         if self.verified && !string_source {
                             return Ok(format!("unsafe {{ ::core::str::from_utf8_unchecked(({}).get_unchecked((({}) as usize)..(({}) as usize))) }}", b, lo, hi));
                         }
@@ -10039,7 +10047,7 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
     fn visit(ty: &GType, path: &str, g: &Gen, helpers: &mut std::collections::BTreeMap<String, String>, touch: &Touch) -> Vec<String> {
         let mut lines = Vec::new();
         let kind = match ty.name.as_str() {
-            "string" | "str" => Some("str"),
+            "string" | "boxed_str" | "str" => Some("str"),
             "vec" | "vecdeque" | "hashmap" | "hashset" => Some("array"),
             _ if ty.is_array() => Some("array"),
             _ => None,
@@ -10156,8 +10164,7 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
                 return vec![format!("if ({0}.len() as u64) > (1u64 << 40) {{ panic!(\"pruv: invalid representation: {{}} (array length)\", {0}.len()); }}", p.name),
                     format!("for pruv_elem in {}.iter() {{ if (pruv_elem.len() as u64) > (1u64 << 40) {{ panic!(\"pruv: invalid representation: {{}} (array length)\", pruv_elem.len()); }} }}", p.name)];
             }
-            if p.ty == "vec<option<string>>" || g.lazy_elems.contains(&(f.name.clone(), p.name.clone())) {
-                // R-6e-29: optional text slots are inaccessible.
+            if g.lazy_elems.contains(&(f.name.clone(), p.name.clone())) {
                 // PERFRM4-E1: the elements are checked where they are read; only the vector length here
                 return vec![format!("if ({}.len() as u64) > (1u64 << 40) {{ panic!(\"pruv: invalid representation: {{}} (array length)\", {}.len()); }}", p.name, p.name)];
             }
@@ -10262,6 +10269,7 @@ pub(crate) fn eq_elem_reads(
     (eq_indices, reads == eq_reads)
 }
 
+/// Optional text vectors qualify for length-only uses. A matched slot needs payload guards.
 /// PERFRM4-E1: the `Vec<String>` parameters of host entries whose elements need no per-call loop in the entry glue.
 /// The model bounds every str by 2^40, and the entry glue used to establish that for each element of a host vector with
 /// an O(n) loop that hand Rust does not have. An element that the program never reads cannot change its result, so it
@@ -10273,7 +10281,7 @@ fn lazy_elem_params(prog: &Program, entries: &HashSet<String>) -> (HashSet<(Stri
     let fns: HashMap<&str, &Function> = prog.functions.iter().map(|f| (f.name.as_str(), f)).collect();
     let plain = |f: &Function, q: &str| -> bool {
         f.foreign.is_none() && !f.trusted()
-            && f.params.iter().any(|p| p.name == q && p.ty == "vec<string>" && !p.take && p.mode_pos.is_none() && !p.by_ref)
+            && f.params.iter().any(|p| p.name == q && matches!(p.ty.as_str(), "vec<string>" | "vec<option<string>>") && !p.take && p.mode_pos.is_none() && !p.by_ref)
     };
     // the callee parameters `q` is passed to whole, or None when some mention does not qualify
     let local = |f: &Function, q: &str| -> Option<(Vec<(String, String)>, bool)> {

@@ -1284,7 +1284,7 @@ must_reject|tests/must_reject/lang50_index.pruv	1 case: obl=1 1	default=abdd5f06
 must_reject|tests/must_reject/lang50_mix.pruv	1 case: obl=0 1	default=cec4a9cd2286
 must_reject|tests/must_reject/lang50_option.pruv	1 case: obl=2 1	default=d60cb8f0cd85
 must_reject|tests/must_reject/lang51_borrow.pruv	1 case: obl=0 1	default=e2c4bd65c5c3
-must_reject|tests/must_reject/lang51_index.pruv	1 case: obl=0 1	default=f0ae409cb9b9
+must_reject|tests/must_reject/lang51_index.pruv	1 case: obl=0 1	default=c685f3ab7c7c
 must_reject|tests/must_reject/lang51_llvm.pruv	1 case: obl=1 1	default=88b1c26b91a6
 must_reject|tests/must_reject/lang51_move.pruv	1 case: obl=0 1	default=75bd52add5dd
 must_reject|tests/must_reject/lang51_take.pruv	1 case: obl=0 1	default=ed0469239488

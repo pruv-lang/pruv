@@ -1255,7 +1255,7 @@ impl Analysis<'_> {
                 }
                 // GAPFIX-14a S1 (R-6d-3d): a String field of `vec_get::<S>(P, i)` borrows the root of the list place P
                 // LG7-4 (R-6e-31h): and so does a read-matched `Option<String>` / `Option<Vec<T>>` field (its Some binder)
-                Expr::FieldAccess(_) if crate::check::vec_elem_field(e) && expr_ty(e).as_deref().is_some_and(|t| t == "string"
+                Expr::FieldAccess(_) if crate::check::vec_elem_field(e) && expr_ty(e).as_deref().is_some_and(|t| matches!(t, "string" | "boxed_str")
                     || GType::from_key(t).name == "option") => {
                     let mut base = e;
                     while let Expr::FieldAccess(f) = base { base = &f.base; }
@@ -1293,7 +1293,7 @@ impl Analysis<'_> {
                     && c.targs.as_ref().and_then(|t| t.first()).is_some_and(crate::check::nested_row) => return self.provenance(&c.args[0], locals),
                 // LG-BORROW-F (R-6e-9): `let e: ref str = vec_get::<String>(P, i)` borrows the String element of the list place P
                 Expr::Call(c) if c.name == "vec_get" && c.args.len() == 2 && !self.functions.contains_key("vec_get")
-                    && c.targs.as_ref().and_then(|t| t.first()).is_some_and(|t| t.name == "string") => return self.provenance(&c.args[0], locals),
+                    && c.targs.as_ref().and_then(|t| t.first()).is_some_and(|t| t.is_owned_text() || t.is_text_option()) => return self.provenance(&c.args[0], locals),
                 Expr::Call(c) => {
                     let Some(f) = self.functions.get(c.name.as_str()) else {
                         return Err(signature(e.line(), e.col()));

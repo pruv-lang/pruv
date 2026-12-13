@@ -1,0 +1,5 @@
+// spec: R-6e-13 reject
+enum Entry { Empty, Many(items: Vec<i64>) }
+fn bad(m: HashMap<String, Entry>) -> () {
+  for (k, v) in m { let stolen: Entry = move v; }
+}

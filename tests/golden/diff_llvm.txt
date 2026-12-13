@@ -1268,7 +1268,7 @@ must_reject|tests/must_reject/lang50_index.pruv	4 cases: ok 4	VT=d5d405d5a4a7	Vt
 must_reject|tests/must_reject/lang50_mix.pruv	4 cases: error type/type_mismatch 4	VT=4399257a9491	Vt=4399257a9491	vT=4399257a9491	vt=4399257a9491
 must_reject|tests/must_reject/lang50_option.pruv	4 cases: ok 4	VT=883b84e32b0d	Vt=883b84e32b0d	vT=31aebd57a0bb	vt=31aebd57a0bb
 must_reject|tests/must_reject/lang51_borrow.pruv	4 cases: error type/foreign_move 4	VT=952cc2bea97f	Vt=952cc2bea97f	vT=952cc2bea97f	vt=952cc2bea97f
-must_reject|tests/must_reject/lang51_index.pruv	4 cases: error type/foreign_owned_type 4	VT=f0f2cca2675a	Vt=f0f2cca2675a	vT=f0f2cca2675a	vt=f0f2cca2675a
+must_reject|tests/must_reject/lang51_index.pruv	4 cases: error type/foreign_owned_type 4	VT=708e1cce6109	Vt=708e1cce6109	vT=708e1cce6109	vt=708e1cce6109
 must_reject|tests/must_reject/lang51_llvm.pruv	4 cases: error codegen/unsupported_type 4	VT=644121fe9c3b	Vt=644121fe9c3b	vT=644121fe9c3b	vt=644121fe9c3b
 must_reject|tests/must_reject/lang51_move.pruv	4 cases: error type/foreign_move 4	VT=021edae90416	Vt=021edae90416	vT=021edae90416	vt=021edae90416
 must_reject|tests/must_reject/lang51_take.pruv	4 cases: error type/foreign_owned_type 4	VT=cb604d279640	Vt=cb604d279640	vT=cb604d279640	vt=cb604d279640
