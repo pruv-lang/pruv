@@ -7390,10 +7390,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     format!("*{binding}")
                 }
             };
-            if x.name == "vec_sort_by_key" {
-                return Ok(format!("({p}).sort_by_key(|pruv_e| self::{name}({extra}{}))", operand(0, "pruv_e")));
+            let method = x.name.trim_start_matches("vec_");
+            if method.ends_with("_by_key") {
+                return Ok(format!("({p}).{method}(|pruv_e| self::{name}({extra}{}))", operand(0, "pruv_e")));
             }
-            return Ok(format!("({p}).sort_by(|pruv_a, pruv_b| self::{name}({extra}{}, {}).cmp(&0))",
+            return Ok(format!("({p}).{method}(|pruv_a, pruv_b| self::{name}({extra}{}, {}).cmp(&0))",
                 operand(0, "pruv_a"), operand(1, "pruv_b")));
         }
         if matches!(x.name.as_str(), "vec_truncate" | "vec_reverse") {

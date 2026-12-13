@@ -4919,7 +4919,8 @@ impl<'a> FnGen<'a> {
         Ok(V::new(Kind::I1, result))
     }
 
-    /// GAPFIX-5L (R-6z2-5): `vec_sort_by` / `vec_sort_by_key` in place, the stable sort of Rust's `sort_by` /
+    /// R-6z2-5: unstable sorts use insertion sort through 20 elements and in-place heapsort above.
+    /// The stable forms `vec_sort_by` / `vec_sort_by_key` implement Rust's `sort_by` /
     /// `sort_by_key` monomorphised for this element layout. Up to 20 elements: insertion sort, no scratch (as Rust's
     /// driftsort). Longer: insertion sort of 16-element runs, then bottom-up merge passes that alternate between the
     /// Vec and one scratch buffer of `len` slots (a 4 KiB stack buffer when it fits, else one heap block freed at the
@@ -4952,7 +4953,7 @@ impl<'a> FnGen<'a> {
         let hold = self.g6_out(&lt);
         // the heap scratch is released through pruv_free_v2, declared in DECLS_U8
         self.m.g6_v2 = true;
-        let s = SortCb { f, keyed: e.name == "vec_sort_by_key", elem: elem.to_string(), lt, size: size.clone(), hold, extra, caps: captures.len() };
+        let s = SortCb { f, keyed: e.name.ends_with("_by_key"), elem: elem.to_string(), lt, size: size.clone(), hold, extra, caps: captures.len() };
         let small = self.op(format!("icmp ule i64 {n}, 20"))?;
         let short = self.label("sortshort");
         let long = self.label("sortlong");
@@ -4962,6 +4963,28 @@ impl<'a> FnGen<'a> {
         self.sort_insertion(&s, &data, "0", &n)?;
         self.br(&done)?;
         self.place(&long);
+        if e.name.starts_with("vec_sort_unstable_") {
+            // Build a max heap from the last parent upwards. Then put each
+            // maximum at the end and restore the heap on the shorter prefix.
+            let half = self.op(format!("lshr i64 {n}, 1"))?;
+            let limit = self.op(format!("add i64 {half}, 1"))?;
+            g9_range_each(self, "1", &limit, &mut |g, i| {
+                let root = g.op(format!("sub i64 {half}, {i}"))?;
+                let slot = g.sort_at(&s, &data, &root)?;
+                g.sort_move(&s, &s.hold, &slot)?;
+                g.sort_sift(&s, &data, &root, &n)
+            })?;
+            g9_range_each(self, "1", &n, &mut |g, i| {
+                let end = g.op(format!("sub i64 {n}, {i}"))?;
+                let slot = g.sort_at(&s, &data, &end)?;
+                g.sort_move(&s, &s.hold, &slot)?;
+                g.sort_move(&s, &slot, &data)?;
+                g.sort_sift(&s, &data, "0", &end)
+            })?;
+            self.br(&done)?;
+            self.place(&done);
+            return Ok(V::unit());
+        }
         let bytes = self.op(format!("mul i64 {n}, {size}"))?;
         let heap = self.op(format!("icmp ugt i64 {bytes}, 4096"))?;
         let stack = self.tmp();
@@ -5083,7 +5106,7 @@ impl<'a> FnGen<'a> {
         self.op(format!("call i64 {callee}({})", args.join(", ")))
     }
 
-    /// `elem(a) < elem(b)` under the sort's order (strict, so equal elements keep their order).
+    /// `elem(a) < elem(b)` under the sort's strict order.
     fn sort_less(&mut self, s: &SortCb, a: &str, b: &str) -> R<String> {
         if s.keyed {
             let ka = self.sort_callback(s, &[a])?;
@@ -5106,6 +5129,48 @@ impl<'a> FnGen<'a> {
     fn sort_copy(&mut self, s: &SortCb, dst: &str, src: &str, count: &str) -> R<()> {
         let bytes = self.op(format!("mul i64 {count}, {}", s.size))?;
         self.ins(format!("call void @llvm.memcpy.p0.p0.i64(ptr {dst}, ptr {src}, i64 {bytes}, i1 false)"))
+    }
+
+    /// Fill the hole at root with the held element, promoting the larger
+    /// child until the heap order holds. Only one slot lives outside the Vec.
+    fn sort_sift(&mut self, s: &SortCb, data: &str, root: &str, end: &str) -> R<()> {
+        let entry = self.cur.clone();
+        let head = self.label("sift");
+        let children = self.label("children");
+        let both = self.label("both");
+        let compare = self.label("compare");
+        let promote = self.label("promote");
+        let finish = self.label("finish");
+        let next = self.tmp();
+        self.br(&head)?;
+        self.place(&head);
+        let i = self.op(format!("phi i64 [{root}, %{entry}], [{next}, %{promote}]"))?;
+        let hole = self.sort_at(s, data, &i)?;
+        let twice = self.op(format!("shl i64 {i}, 1"))?;
+        let left = self.op(format!("add i64 {twice}, 1"))?;
+        let parent = self.op(format!("icmp ult i64 {left}, {end}"))?;
+        self.condbr(&parent, &children, &finish)?;
+        self.place(&children);
+        let right = self.op(format!("add i64 {left}, 1"))?;
+        let pair = self.op(format!("icmp ult i64 {right}, {end}"))?;
+        self.condbr(&pair, &both, &compare)?;
+        self.place(&both);
+        let a = self.sort_at(s, data, &left)?;
+        let b = self.sort_at(s, data, &right)?;
+        let less = self.sort_less(s, &a, &b)?;
+        let larger = self.op(format!("select i1 {less}, i64 {right}, i64 {left}"))?;
+        let from = self.cur.clone();
+        self.br(&compare)?;
+        self.place(&compare);
+        self.ins(format!("{next} = phi i64 [{left}, %{children}], [{larger}, %{from}]"))?;
+        let child = self.sort_at(s, data, &next)?;
+        let less = self.sort_less(s, &s.hold, &child)?;
+        self.condbr(&less, &promote, &finish)?;
+        self.place(&promote);
+        self.sort_move(s, &hole, &child)?;
+        self.br(&head)?;
+        self.place(&finish);
+        self.sort_move(s, &hole, &s.hold)
     }
 
     /// Stable insertion sort of `data[lo..hi]`: each element moves left past the strictly greater ones.
@@ -11527,7 +11592,7 @@ impl<'a> FnGen<'a> {
                 self.vec_set_len(elem, &ptr, &vec.data, &len)?;
                 self.vec_slot_result(result, owned)
             }
-            "vec_sort_by" | "vec_sort_by_key" => self.vec_sort(e, elem),
+            "vec_sort_by" | "vec_sort_by_key" | "vec_sort_unstable_by" | "vec_sort_unstable_by_key" => self.vec_sort(e, elem),
             "vec_reverse" | "vec_truncate" => {
                 let Expr::InoutArg(place) = arg(&e.args, 0)? else { return Err(IDX_ERR.to_string()) };
                 let ptr = self.inout_place_ptr(&place.expr)?;
@@ -15751,7 +15816,7 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
         // rejected by the checker
         "vec_truncate" | "vec_reverse" | "vec_remove" | "vec_insert" | "vec_pop_owned" if !native_deque(ty) && elem != VIEW_ELEM => Some(elem),
         // GAPFIX-5L (R-6z2-5): a comparator / keyed stable sort of an owned-element Vec
-        "vec_sort_by" | "vec_sort_by_key" if !native_deque(ty) => Some(elem),
+        "vec_sort_by" | "vec_sort_by_key" | "vec_sort_unstable_by" | "vec_sort_unstable_by_key" if !native_deque(ty) => Some(elem),
         "vec_clear" if native_deque(ty) || elem == "string" || elem == VIEW_ELEM || vec_scalar(elem) || nested_row_elem(elem).is_some() => Some(elem),
         "vec_pop_front" | "vec_from_deque" if native_deque(ty) => Some(elem),
         // SD-LANG-17 (R-6e-32, gap 32b): a native Vec / VecDeque drain (a view list is rejected by the checker)

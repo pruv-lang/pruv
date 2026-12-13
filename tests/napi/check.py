@@ -33,6 +33,7 @@ def check(work):
     assert "overlapping byte arguments" in text
     assert "fn export_lookup(a0: std::collections::HashMap<String, String>)" in text
     assert "export_hidden" not in text
+    assert "fn export_check_words(a0: Array<'_>)" in text
     assert "fn export_total_bytes(a0: Array<'_>)" in text
     assert "texts.read(i as u32).as_str()" in text
     assert "fn export_at_text(a0: Vec<String>" in text
@@ -52,6 +53,8 @@ def check(work):
     assert result.returncode == 0, result
     assert "fn export_scan(a0: Array<'_>)" in generated.read_text(encoding="utf-8")
     for body, flags in [
+        (scan.replace("-> i64", "-> Result<i64, i64>").replace("return len(texts);", "return Ok(len(texts));")
+             .replace("texts, i));", "texts, i)); if n > 0 { return Ok(i); }"), ()),
         (scan, ("--no-verify",)),
         (scan, ("--foreign-checks", "all")),
         (scan.replace("! alloc {", "! alloc, io { print(7);"), ()),

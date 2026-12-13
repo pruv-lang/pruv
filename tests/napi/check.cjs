@@ -36,6 +36,12 @@ for (const i of words.slice()) {
 }
 assert.equal(m.totalBytes(words), 3);
 assert.deepEqual(reads, [0, 1, 2]);
+reads.length = 0;
+assert.equal(m.checkWords(['', 'a']), 2);
+Object.defineProperty(words, 3, { get() { throw Error('read after return'); } });
+assert.throws(() => m.checkWords(words), { code: 'GenericFailure', message: /Pruv Err: 2/ });
+assert.deepEqual(reads, [0, 1, 2]);
+assert.throws(() => m.checkWords(['a', 4, 'xx']), invalid);
 const tooMany = Array(1000001);
 Object.defineProperty(tooMany, 0, { get() { throw Error('read before requires'); } });
 assert.throws(() => m.totalBytes(tooMany), { ...invalid, message: /requires/ });
@@ -43,6 +49,8 @@ const badGetter = Error('bad getter');
 const throwing = ['ok', ''];
 Object.defineProperty(throwing, 1, { get() { throw badGetter; } });
 assert.throws(() => m.totalBytes(throwing), e => e === badGetter);
+throwing[0] = 'x';
+assert.throws(() => m.checkWords(throwing), e => e === badGetter);
 
 for (const s of ['', 'a\0한👋e\u0301', '👨‍👩‍👦']) assert.equal(m.tally(s), [...s].length);
 assert.equal(m.larger(-3, -8), -3);

@@ -528,7 +528,7 @@ impl Resolver<'_> {
                         }
                         return Ok(());
                     }
-                    if matches!(owner.name.as_str(), "vec" | "Vec") && matches!(m.as_str(), "truncate" | "reverse" | "sort_by" | "sort_by_key" | "remove" | "insert" | "pop")
+                    if matches!(owner.name.as_str(), "vec" | "Vec") && matches!(m.as_str(), "truncate" | "reverse" | "sort_by" | "sort_by_key" | "sort_unstable_by" | "sort_unstable_by_key" | "remove" | "insert" | "pop")
                         && owner.args.len() == 1 && (m == "pop" || owner.args[0].view_base().is_none())
                     {
                         if c.targs.is_some() {

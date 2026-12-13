@@ -1,12 +1,17 @@
 // spec: R-6e-3 accept
-enum Entry { Empty, Many(items: Vec<i64>) }
+enum Entry { Empty, Many(extra: Vec<i64>, rank: i64, items: Vec<i64>) }
 
 fn extend(inout v: Vec<Entry>, early: bool) -> () ! alloc
   requires len(v) == 1
   requires is_variant(v[0], Entry::Many)
   requires len(variant_field(v[0], Entry::Many, items)) == 0
+  requires variant_field(v[0], Entry::Many, rank) == 5
+  requires len(variant_field(v[0], Entry::Many, extra)) == 1
   ensures len(v) == 1
   ensures is_variant(v[0], Entry::Many)
+  ensures variant_field(v[0], Entry::Many, rank) == 5
+  ensures len(variant_field(v[0], Entry::Many, extra)) == 1
+  ensures variant_field(v[0], Entry::Many, extra)[0] == 5
   ensures len(variant_field(v[0], Entry::Many, items)) == 1
   ensures variant_field(v[0], Entry::Many, items)[0] == 8
 {
@@ -14,9 +19,10 @@ fn extend(inout v: Vec<Entry>, early: bool) -> () ! alloc
     Some(slot) => {
       match slot {
         Entry::Empty => {}
-        Entry::Many(items) => {
+        Entry::Many(extra, rank, items) => {
           items = vec_push::<i64>(move items, 7);
           items[0] = 8;
+          extra[0] = rank;
           if early { return; }
         }
       }
@@ -38,7 +44,7 @@ fn update(inout m: HashMap<String, Entry>, k: str) -> ()
     Some(slot) => {
       match slot {
         Entry::Empty => {}
-        Entry::Many(items) => {
+        Entry::Many(extra, rank, items) => {
           items[0] = 9;
           return;
         }

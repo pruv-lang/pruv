@@ -421,6 +421,8 @@ g5|g5/p15_old_loop_invariants [default]	2 cases: exit 2	llvm=29c9de1c7fa2	rust=5
 g5|g5/p15_old_loop_invariants [infer]	2 cases: exit 2	llvm=29c9de1c7fa2	rust=56d72611109a
 g5|g5/p16_infer_controls [default]	2 cases: exit 2	llvm=4627b2731782	rust=330a7c9513b8
 g5|g5/p16_infer_controls [infer]	2 cases: exit 2	llvm=4627b2731782	rust=330a7c9513b8
+must_reject|must_reject/bm25g_shared.pruv	2 cases: exit 2	llvm=2c7c8147316b	rust=2c7c8147316b
+must_reject|must_reject/bm25g_tie.pruv	2 cases: exit 2	llvm=b82c63cc4187	rust=b82c63cc4187
 must_reject|must_reject/cd01_requires_index.pruv	2 cases: exit 2	llvm=632d869fff44	rust=632d869fff44
 must_reject|must_reject/cd02_requires_order.pruv	2 cases: exit 2	llvm=632d869fff44	rust=632d869fff44
 must_reject|must_reject/cd03_div_zero.pruv	2 cases: exit 2	llvm=4874c4dae287	rust=4874c4dae287
