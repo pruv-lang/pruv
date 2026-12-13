@@ -4258,8 +4258,12 @@ impl<'a> FnVerifier<'a> {
             "f64_to_bits" => {
                 let a = fp(0)?;
                 let nb = nan_bits.clone().ok_or("f64_to_bits fresh")?;
-                let top = z.int_str("18446744073709551616");
-                self.assume(st, g, z.and(&[nb.ge_i(0), nb.lt(&top), nb.int2bv(64).fp_from_bv().fp_is_nan()]));
+                // Exactly the two open intervals above each infinity bit
+                // pattern, with a nonzero fraction. Keep the payload fresh.
+                self.assume(st, g, z.or(&[
+                    z.and(&[nb.gt(&z.int_str("9218868437227405312")), nb.lt(&z.int_str("9223372036854775808"))]),
+                    z.and(&[nb.gt(&z.int_str("18442240474082181120")), nb.lt(&z.int_str("18446744073709551616"))]),
+                ]));
                 Val::Int(z.ite(&a.fp_is_nan(), &nb, &a.fp_to_ieee_bv().bv2int(false)))
             }
             "f64_is_nan" => Val::Bool(fp(0)?.fp_is_nan()),

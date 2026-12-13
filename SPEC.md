@@ -8111,7 +8111,8 @@ and R-6z1-7.
 - R-6z1-12 **f64 to bits (SD-LANG-4, 2026-12-01).** `f64_to_bits(x: f64) -> u64` is Rust `f64::to_bits(x)`. For a
   non-NaN `x` the proof value is the IEEE 754 binary64 pattern of `x` (`fp.to_ieee_bv`), so `-0.0` and `0.0` differ.
   For a NaN the proof value is an unknown `u64` that decodes to a NaN: the proof sort has one NaN while Rust keeps the
-  payload, so no NaN payload is ever proved. The argument must be one `f64` (`type/type_mismatch`, `type/arity`); a
+  payload, so no NaN payload is ever proved. Each such read has a fresh pattern strictly between
+  the bits of positive infinity and 2^63 or strictly between the bits of negative infinity and 2^64. The argument must be one `f64` (`type/type_mismatch`, `type/arity`); a
   type argument is `type/type_arity` and a function named `f64_to_bits` is `type/reserved`. In a contract the
   result is an integer in `0..2^64`. Both back ends (R-6z1-1, R-6z1-5). Tests: [accept](tests/spec/r6z1_to_bits.pruv),
   [NaN payload](tests/spec/r6z1_to_bits_nan.pruv), [i64 argument](tests/spec/r6z1_to_bits_type.pruv),
