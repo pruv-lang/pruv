@@ -8028,7 +8028,7 @@ impl<'a> FnGen<'a> {
                 self.end_temps()
             }
             Stmt::Match(x) if matches!(&x.scrutinee, Expr::Call(c) if (matches!(c.name.as_str(), "map_get_mut" | "map_take")
-                || c.name == "map_get" && native_map_call_ty(c).is_some_and(|ty| native_map_unit(ty) == "record"))
+                || c.name == "map_get" && native_map_call_ty(c).is_some_and(|ty| matches!(native_map_unit(ty), "record" | "stro")))
                 && !self.funcs.contains_key(&c.name) && native_map_call(c).is_some()) => {
                 self.native_map_match(x)
             }
@@ -12219,8 +12219,15 @@ impl<'a> FnGen<'a> {
                     }
                     self.op(format!("call i1 @pruv_{unit}_map_remove(ptr {map}, ptr {node})"))?;
                 } else if let Some(name) = arm.binders.first() {
-                    // The borrow prevents changes to the table until the arm exits.
-                    bindings.push((name.clone(), Bind::Slot(source)));
+                    // A plain record lookup copies the value. A later table mutation in this
+                    // arm must not change the snapshot or leave it pointing into a moved entry.
+                    let binding = if call.name == "map_get" && !self.is_ext(elem) {
+                        let value = self.load(&source)?;
+                        Bind::Ssa(V::agg(value.a, elem))
+                    } else {
+                        Bind::Slot(source)
+                    };
+                    bindings.push((name.clone(), binding));
                 }
             }
             if self.run_block_with_owner(&arm.body, bindings, false, owner)? {
@@ -16555,7 +16562,12 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                 }
                 if let Some(t) = expr_ty(e) {
                     if rust_type(t) { rust_only.push((e.line(), e.col(), "this collection type")); }
-                    if !g6_type_ok(t, &vec_elems, &map_records) {
+                    // A direct map match tests the entry pointer and borrows its Option<String>
+                    // payload. It never materializes an owned Option<Option<String>>.
+                    let text_view = t == "option<option<string>>" && matches!(e, Expr::Call(c)
+                        if c.name == "map_get" && !funcs.contains_key(c.name.as_str())
+                        && native_map_call(c) == Some("option<string>"));
+                    if !text_view && !g6_type_ok(t, &vec_elems, &map_records) {
                         bad.push((e.line(), e.col()));
                     }
                 }

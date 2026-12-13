@@ -75,3 +75,20 @@ pub fn postings() -> i64 ! alloc {
     None => { return -1; }
   }
 }
+
+struct Run { since: i64 }
+struct Runs { items: HashMap<String, Run> }
+pub fn snapshot() -> i64 ! alloc {
+  let mut runs: Runs = Runs { items: map_new::<String, Run>() };
+  runs.items = map_insert::<String, Run>(move runs.items, string_from("a"), Run { since: 1 });
+  match map_get::<String, Run>(runs.items, "a") {
+    Some(old) => {
+      match map_get_mut::<String, Run>(inout runs.items, "a") {
+        Some(current) => { current.since = 9; }
+        None => { return -2; }
+      }
+      return old.since;
+    }
+    None => { return -1; }
+  }
+}
