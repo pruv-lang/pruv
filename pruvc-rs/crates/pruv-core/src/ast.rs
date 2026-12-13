@@ -517,6 +517,10 @@ pub struct StructDecl { pub sealed: bool, pub line: i64, pub col: i64, pub name:
     /// R-6d-4 (LG1-2 G3): `trusted rust struct Name { .. } = "::path";` names the host Rust type; the Rust backend
     /// emits `pub use <path> as Name;` instead of a struct item. None for every ordinary struct. Not emitted in the dump.
     pub host: Option<String> }
+impl StructDecl {
+    /// Only a trusted Rust type is both opaque to Pruv and defined by another crate.
+    pub fn is_handle(&self) -> bool { self.sealed && self.host.is_some() }
+}
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnumDecl { pub borrowing: bool, pub line: i64, pub col: i64, pub name: String, pub variants: Vec<VariantDecl>, pub tparams: Vec<TParam> }
 #[derive(Debug, Clone, PartialEq)]
@@ -905,6 +909,12 @@ pub struct Function {
 }
 
 impl Function {
+    /// A trusted optional owner is unpacked at the call, before it can escape its loan.
+    pub(crate) fn scoped_option(&self) -> Option<&str> {
+        if !self.trusted() || self.borrow_from.is_none() || self.borrowed_result { return None; }
+        self.ret.strip_prefix("option<")?.strip_suffix('>')
+    }
+
     pub fn trusted(&self) -> bool { self.foreign.as_ref().is_some_and(|f| f.path != "@closure" && f.path != "@trait") }
     pub(crate) fn has_places(&self) -> bool {
         fn block(body: &[Stmt]) -> bool {

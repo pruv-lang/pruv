@@ -1,0 +1,204 @@
+pub trusted rust type Connection = "::pruv_sqlite::Connection";
+trusted rust type Statement = "::pruv_sqlite::Statement";
+trusted rust type Rows = "::pruv_sqlite::Rows";
+trusted rust type Row = "::pruv_sqlite::Row";
+trusted rust fn open_read(path: str) -> Option<Connection> ! fs ensures true = "::pruv_sqlite::open_read";
+trusted rust fn prepare(db: Connection, sql: str) -> Option<Statement> from(db) ! fs ensures true = "::pruv_sqlite::prepare";
+trusted rust fn query(inout q: Statement) -> Rows from(q) ! fs ensures true = "::pruv_sqlite::query";
+trusted rust fn step(inout rows: Rows) -> Option<Row> from(rows) ! fs ensures true = "::pruv_sqlite::step";
+trusted rust fn at_end(inout rows: Rows) -> bool ! fs ensures true = "::pruv_sqlite::at_end";
+trusted rust fn release_row(take row: Row) -> () ensures true = "::pruv_sqlite::release_row";
+trusted rust fn text(row: Row, col: i64) -> Option<ref str> from(row)
+  requires 0 <= col ensures true = "::pruv_sqlite::text";
+trusted rust fn finish(take rows: Rows) -> () ! fs ensures true = "::pruv_sqlite::finish";
+trusted rust fn finalize(take q: Statement) -> () ! fs ensures true = "::pruv_sqlite::finalize";
+trusted rust fn close(take db: Connection) -> bool ! fs ensures true = "::pruv_sqlite::close";
+trusted rust fn prepared(q: Statement) -> bool ensures true = "::pruv_sqlite::prepared";
+trusted rust fn bind_text(inout q: Statement, i: i64, v: str) -> bool ! fs ensures true = "::pruv_sqlite::bind_text";
+trusted rust fn bind_int(inout q: Statement, i: i64, v: i64) -> bool ! fs ensures true = "::pruv_sqlite::bind_int";
+trusted rust fn bind_real(inout q: Statement, i: i64, v: f64) -> bool ! fs ensures true = "::pruv_sqlite::bind_real";
+trusted rust fn bind_blob(inout q: Statement, i: i64, v: [u8]) -> bool ! fs ensures true = "::pruv_sqlite::bind_blob";
+trusted rust fn bind_null(inout q: Statement, i: i64) -> bool ! fs ensures true = "::pruv_sqlite::bind_null";
+trusted rust fn kind(row: Row, col: i64) -> i64 ensures -1 <= result && result <= 4 = "::pruv_sqlite::kind";
+trusted rust fn integer(row: Row, col: i64) -> Option<i64> ensures true = "::pruv_sqlite::integer";
+trusted rust fn real(row: Row, col: i64) -> f64 ensures true = "::pruv_sqlite::real";
+trusted rust fn blob_len(row: Row, col: i64) -> i64 ensures result >= -1 = "::pruv_sqlite::blob_len";
+trusted rust fn blob_byte(row: Row, col: i64, idx: i64) -> i64 ensures -1 <= result && result <= 255 = "::pruv_sqlite::blob_byte";
+
+// Appends the body of JSON.stringify(text): runs copied whole, `"` `\` and controls escaped.
+fn push_escaped(inout s: String, text: str) -> () ! alloc
+    requires len(s) + 6 * len(text) + 8 <= 1099511627776
+    ensures len(s) >= len(old(s)) + len(text) && len(s) <= len(old(s)) + 6 * len(text)
+{
+    let mut run: i64 = 0;
+    let bytes: ref [u8] = str_bytes(text);
+    for (k, byte) in bytes.iter().enumerate()
+        invariant 0 <= run && run <= index(byte) && is_char_boundary(text, run)
+        invariant len(s) >= len(old(s)) + run && len(s) <= len(old(s)) + 6 * run
+    {
+        let c: u8 = u8(byte);
+        if c < 32 || c == 34 || c == 92 {
+            s = string_push_str(move s, subview(text, run, k));
+            if c == 34 { s = string_push_str(move s, "\\\""); }
+            else if c == 92 { s = string_push_str(move s, "\\\\"); }
+            else if c == 8 { s = string_push_str(move s, "\\b"); }
+            else if c == 9 { s = string_push_str(move s, "\\t"); }
+            else if c == 10 { s = string_push_str(move s, "\\n"); }
+            else if c == 12 { s = string_push_str(move s, "\\f"); }
+            else if c == 13 { s = string_push_str(move s, "\\r"); }
+            else {
+                s = string_push_str(move s, "\\u00");
+                let digits: ref str = "0123456789abcdef";
+                s = string_push_char(move s, u8(digits[i64(c / 16)]));
+                s = string_push_char(move s, u8(digits[i64(c % 16)]));
+            }
+            run = k + 1;
+        }
+    }
+    s = string_push_str(move s, subview(text, run, len(text)));
+}
+
+// The fixture stores each JSON record in a separate column, as in the range join.
+// A failed read returns an empty buffer. A successful empty response is still JSON.
+fn read_request(db: Connection, sid: str, positions: str, needle: str, search: bool, count: i64) -> Option<[u8]> ! fs, alloc
+  requires 0 <= count && count <= 100000
+{
+  let sql: ref str = if search {
+    "SELECT position,id,record FROM turn_details WHERE session_id=? AND position IN (SELECT value FROM json_each(?)) ORDER BY position"
+  } else {
+    "SELECT t.position,t.id,t.record,d.record FROM turns t JOIN turn_details d ON d.session_id=t.session_id AND d.position=t.position AND d.id=t.id WHERE t.session_id=? AND t.position BETWEEN ? AND ? ORDER BY t.position"
+  };
+  let Some(q) = prepare(db, sql) else { return None; };
+  if !bind_text(inout q, 1, sid) { finalize(move q); return None; }
+  if search {
+    if !bind_text(inout q, 2, positions) { finalize(move q); return None; }
+  } else {
+    if !bind_int(inout q, 2, 0) { finalize(move q); return None; }
+    if !bind_int(inout q, 3, count - 1) { finalize(move q); return None; }
+  }
+  let mut rows: Rows = query(inout q);
+  let head: ref str = if search { "{\"items\":[" } else { "{\"session\":{\"turns\":[" };
+  let mut out: String = string_from(head);
+  let mut hits: i64 = 0;
+  for i in 0..count
+    invariant 0 <= hits && hits <= i && i <= count
+    invariant len(out) <= 100 + 9000000 * i
+  {
+    let Some(row) = step(inout rows) else { finish(move rows); finalize(move q); return None; };
+    let Some(pos) = integer(row, 0) else {
+      release_row(move row); finish(move rows); finalize(move q); return None;
+    };
+    if pos != i {
+      release_row(move row); finish(move rows); finalize(move q); return None;
+    }
+    let Some(id) = text(row, 1) else {
+      release_row(move row); finish(move rows); finalize(move q); return None;
+    };
+    let Some(body) = text(row, 2) else {
+      release_row(move row); finish(move rows); finalize(move q); return None;
+    };
+    if len(id) == 0 || len(body) == 0 || len(id) > 1000000 || len(body) > 1000000 {
+      release_row(move row); finish(move rows); finalize(move q); return None;
+    }
+    if search {
+      if body.contains(needle) {
+        if hits < 60 {
+          if hits > 0 { out = string_push_char(move out, ','); }
+          out = string_push_str(move out, "{\"turnId\":\"");
+          push_escaped(inout out, id);
+          out = string_push_str(move out, "\",\"where\":[\"delivery\"]}");
+        }
+        hits = hits + 1;
+      }
+    } else {
+      let Some(extra) = text(row, 3) else {
+        release_row(move row); finish(move rows); finalize(move q); return None;
+      };
+      if len(extra) == 0 || len(extra) > 1000000 {
+        release_row(move row); finish(move rows); finalize(move q); return None;
+      }
+      if i > 0 { out = string_push_char(move out, ','); }
+      out = string_push_str(move out, "{\"id\":\"");
+      push_escaped(inout out, id);
+      out = string_push_str(move out, "\",\"body\":");
+      out = string_push_str(move out, body);
+      out = string_push_str(move out, ",\"detail\":");
+      out = string_push_str(move out, extra);
+      out = string_push_char(move out, '}');
+    }
+    release_row(move row);
+  }
+  let end: bool = at_end(inout rows);
+  finish(move rows);
+  finalize(move q);
+  if !end { return None; }
+  if search {
+    out = string_push_str(move out, "],\"total\":");
+    out = string_push_int(move out, hits);
+    out = string_push_str(move out, ",\"offset\":0");
+    if hits > 60 { out = string_push_str(move out, ",\"nextOffset\":60"); }
+    out = string_push_char(move out, '}');
+  } else { out = string_push_str(move out, "]}}"); }
+  let result_text: str = string_into_str(move out);
+  return Some(str_into_bytes(move result_text));
+}
+
+pub fn request(path: str, sid: str, positions: str, needle: str, search: bool, count: i64) -> [u8] ! fs, alloc
+  requires 0 <= count && count <= 100000
+{
+  let Some(db) = open_read(path) else { return alloc(0, 0); };
+  let response: Option<[u8]> = read_request(db, sid, positions, needle, search, count);
+  let closed: bool = close(move db);
+  match response {
+    Some(bytes) => { return move bytes; }
+    None => { return alloc(0, 0); }
+  }
+}
+
+pub fn open_store(path: str) -> Option<Connection> ! fs { return open_read(path); }
+
+pub fn held_request(db: Connection, sid: str, positions: str, needle: str, search: bool, count: i64) -> [u8] ! fs, alloc
+  requires 0 <= count && count <= 100000
+{
+  match read_request(db, sid, positions, needle, search, count) {
+    Some(bytes) => { return move bytes; }
+    None => { return alloc(0, 0); }
+  }
+}
+
+pub fn close_store(take db: Connection) -> bool ! fs { return close(move db); }
+
+pub fn column_probe(path: str, data: [u8]) -> bool ! fs, alloc {
+  let Some(db) = open_read(path) else { return false; };
+  let Some(q) = prepare(db, "SELECT ?, ?, ?, ?, ?, CAST(x'FF' AS TEXT)") else {
+    let closed: bool = close(move db); return false;
+  };
+  let init: bool = prepared(q);
+  let a: bool = bind_int(inout q, 1, -42);
+  let b: bool = bind_real(inout q, 2, 2.5);
+  let c: bool = bind_text(inout q, 3, "한글");
+  let d: bool = bind_blob(inout q, 4, data);
+  let e: bool = bind_null(inout q, 5);
+  let mut rows: Rows = query(inout q);
+  let Some(row) = step(inout rows) else {
+    finish(move rows); finalize(move q); let closed: bool = close(move db); return false;
+  };
+  let Some(t) = text(row, 2) else {
+    release_row(move row); finish(move rows); finalize(move q); let closed: bool = close(move db); return false;
+  };
+  let Some(n) = integer(row, 0) else {
+    release_row(move row); finish(move rows); finalize(move q); let closed: bool = close(move db); return false;
+  };
+  let byte: i64 = blob_byte(row, 3, 0);
+  assert -1 <= byte && byte <= 255;
+  let valid: bool = n == -42 && real(row, 1) == 2.5
+    && string_eq(t, "한글") && blob_len(row, 3) == len(data) && byte == 255
+    && kind(row, 0) == 1 && kind(row, 1) == 2 && kind(row, 2) == 3 && kind(row, 3) == 4
+    && kind(row, 4) == 0 && kind(row, 5) == -1 && kind(row, 6) == -1;
+  release_row(move row);
+  let last: bool = at_end(inout rows);
+  finish(move rows);
+  finalize(move q);
+  let done: bool = close(move db);
+  return init && a && b && c && d && e && valid && last && done;
+}

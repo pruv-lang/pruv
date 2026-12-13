@@ -171,7 +171,8 @@ fn g4_token(word: &str, src: &[char], end: usize, toks: &[Tok], depth: usize) ->
                 || attribute_close(toks)
         }
     };
-    if !start {
+    let trusted_type = word == "type" && matches!(toks, [.., a, b] if a.val == "trusted" && b.val == "rust");
+    if !start && !trusted_type {
         return false;
     }
     let q = g4_skip(src, end);

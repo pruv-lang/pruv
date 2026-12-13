@@ -1043,7 +1043,8 @@ impl Parser<'_> {
         }
         let mut j = 0;
         while j < self.t.len() {
-            if !(self.t[j].kind == Kind::Kw && self.t[j].val == "type") {
+            if !(self.t[j].kind == Kind::Kw && self.t[j].val == "type")
+                || j >= 2 && self.t[j-2].val == "trusted" && self.t[j-1].val == "rust" {
                 j += 1;
                 continue;
             }
@@ -2101,11 +2102,16 @@ impl Parser<'_> {
             } else if self.peek(0).kind == Kind::Id && self.peek(0).val == "trusted" {
                 // G6 A0: `trusted rust fn name(..) -> T ensures .. = "::path";`
                 let t = self.peek(0).clone();
-                if self.peek(1).kind == Kind::Id && self.peek(1).val == "rust" && self.at("struct", 2) {
+                if self.at_ident("rust", 1) && (self.at("struct", 2) || self.at("type", 2)) {
                     // R-6d-4 (LG1-2 G3): `trusted rust struct Name { .. } = "::path";` declares a host Rust record
                     self.bump();
                     self.bump();
-                    let mut sd = self.struct_decl()?;
+                    let mut sd = if self.at("type", 0) {
+                        self.bump();
+                        let n = self.ident()?;
+                        StructDecl { sealed: true, line: n.line, col: n.col, name: n.val,
+                            fields: vec![], tparams: vec![], invariants: vec![], invariant_lines: vec![], host: None }
+                    } else { self.struct_decl()? };
                     if !self.at("=", 0) {
                         let t = self.peek(0).clone();
                         return Err(self.foreign_syntax(&t, "missing Rust path", "write `= \"::crate::Name\";` after the fields"));

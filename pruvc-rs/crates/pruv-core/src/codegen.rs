@@ -6713,6 +6713,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     let fold = a.pat_lets > 0 && !string_error_arm && !view_arm;
                     let binders: Vec<String> = a.binders.iter().enumerate().map(|(i, b)| match a.pats.get(i) {
                         Some(Some(p)) if fold => tuple_pat_text(p),
+                        _ if a.ctor == "Some" && scrutinee_ty.as_ref().and_then(|t| t.args.first())
+                            .is_some_and(|t| matches!(self.table.decl(&t.name), Some(TypeDecl::Struct(s)) if s.is_handle()))
+                            => format!("mut {b}"),
                         _ => b.clone(),
                     }).collect();
                     let pat = if a.binders.is_empty() && a.enum_name.is_none() && a.ctor == "Ok" { "Ok(())".to_string() } else if a.binders.is_empty() { name } else { format!("{}({})", name, binders.join(", ")) };
@@ -7823,8 +7826,13 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             "string_push_int" | "string_push_int_pad" | "string_push_uint" => "int",
             _ => return Ok(false),
         };
+        // With a trusted crate, keep representation checks even in off mode.
+        // Appending text or an integer needs no temporary owner of the buffer.
+        let unchecked = self.unchecked_collections();
+        let checked_append = self.verified && self.fg.as_ref().is_some_and(|fg| fg.mode == "off")
+            && (matches!(method, "push_str" | "push") || call.name == "string_push_int");
         if self.fmap.contains_key(&call.name) || self.cost
-            || !self.unchecked_collections()
+            || !(unchecked || checked_append)
             || !matches!(call.args.first(), Some(Expr::Move(m)) if m.name == name && m.fields == fields)
             || !call.args.get(1).is_some_and(|c| {
                 matches!(method, "truncate" | "push_str")
@@ -7843,6 +7851,12 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             // LMAPFN-P1: the decimal (zero-padded) text of `x` written in place from a stack digit buffer; verified code
             // proved `len(s) + 20 <= 2^40` and, for the pad form, `0 <= x` (the width is a literal 1..=19, P17)
             let x = self.e(&call.args[1])?;
+            if !unchecked {
+                self.emit(ind, &format!(
+                    r#"{{ use ::std::fmt::Write as _; let _ = ::std::write!({place}, "{{}}", {x}); }}"#
+                ));
+                return Ok(true);
+            }
             let tail = match call.args.get(2) {
                 Some(Expr::IntLit(w)) => {
                     let Some(w) = w.value.parse::<usize>().ok().filter(|w| (1..=19).contains(w)) else { return Ok(false) };
@@ -7865,7 +7879,12 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         let c = if method == "push_str" {
             self.arr_ref(&call.args[1])?
         } else if matches!(method, "push" | "insert") && expr_ty(&call.args[1]).as_deref() == Some("u8") {
-            format!("{} as char", self.e(&call.args[1])?)
+            let byte = self.e(&call.args[1])?;
+            if unchecked {
+                format!("{byte} as char")
+            } else {
+                format!(r#"{{ let pruv_b = {byte}; if pruv_b >= 128 {{ pruv_g6_repr("char"); }} pruv_b as char }}"#)
+            }
         } else if method != "truncate" && expr_ty(&call.args[1]).as_deref() == Some("i64") {
             // PERF-RS-1: an `i64` scalar; verified code proved it is a Unicode scalar value (R-6g8-2 requires)
             match &call.args[1] {
@@ -7873,6 +7892,10 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     let ch = l.value.parse::<u32>().ok().and_then(char::from_u32).unwrap_or('\0');
                     format!("'{}'", ch.escape_default())
                 }
+                e if !unchecked => format!(
+                    r#"u32::try_from({}).ok().and_then(::std::char::from_u32).unwrap_or_else(|| pruv_g6_repr("char"))"#,
+                    self.e(e)?
+                ),
                 e => format!("unsafe {{ ::std::char::from_u32_unchecked(({}) as u32) }}", self.e(e)?),
             }
         } else {
@@ -7979,7 +8002,13 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
         }
         let args = join_map(&f.params, ", ", |p| p.name.clone());
-        let rt = if crate::foreign::host_view(f) { "&'static str".to_string() } else { rty(&f.ret, false) };
+        let source = f.borrow_from.as_deref().and_then(|names| names.first()).filter(|_| !crate::foreign::host_view(f));
+        let rt = if crate::foreign::host_view(f) { "&'static str".to_string() }
+            else if let Some(handle) = f.scoped_option() { format!("::std::option::Option<{handle}<'a>>") }
+            else if source.is_some() && crate::borrowed::is_option_str_view(&f.ret) { "::std::option::Option<&'a str>".to_string() }
+            else if source.is_some() && f.borrowed_result { "&'a str".to_string() }
+            else if source.is_some() { format!("{}<'a>", f.ret) }
+            else { rty(&f.ret, false) };
         let path = match &f.foreign {
             Some(i) => i.path.as_str(),
             None => return Err("'NoneType' object is not subscriptable".to_string()),
@@ -7998,7 +8027,12 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         body.push("let pruv_fg = pruv_ForeignGuard;".to_string());
         body.push(format!("let result: {} = {}({});", rt, path, args));
         body.push("::std::mem::forget(pruv_fg);".to_string());
-        if key_is_collection(&f.ret) || crate::foreign::host_view(f) {
+        if f.borrowed_result && crate::borrowed::is_option_str_view(&f.ret) {
+            body.push(format!(
+                "if result.is_some_and(|s| (s.len() as u128) > (1u128 << 40)) {{ pruv_g6_repr({}); }}",
+                rstr(&format!("{}: result length", disp))
+            ));
+        } else if key_is_collection(&f.ret) || f.borrowed_result {
             // G6b: an owned result's length fits the 2^40 model in every check mode
             body.push(format!(
                 "if (result.len() as u128) > (1u128 << 40) {{ pruv_g6_repr({}); }}",
@@ -8041,10 +8075,14 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         // R-6d-4: a host record is lent as `&T` (the caller passes `&r`) or moved with `take`
         let host = |ty: &str| matches!(self.table.decl(ty), Some(TypeDecl::Struct(StructDecl { host: Some(_), .. })));
         let ps = join_map(&f.params, ", ", |p| {
-            if let Some(t)=self.closure_type(f,p){format!("{}: {t}",p.name)} else if p.mode_pos.is_some(){format!("{}: &mut {}",p.name,rty(&p.ty,false))} else if host(&p.ty) && !p.take { format!("{}: &{}", p.name, rty(&p.ty, true)) } else { format!("{}: {}", p.name, rty(&p.ty, true)) }
+            if source == Some(&p.name) {
+                let mode = if p.mode_pos.is_some() { "mut " } else { "" };
+                format!("{}: &'a {mode}{}", p.name, p.ty)
+            } else if let Some(t)=self.closure_type(f,p){format!("{}: {t}",p.name)} else if p.mode_pos.is_some(){format!("{}: &mut {}",p.name,rty(&p.ty,false))} else if host(&p.ty) && !p.take { format!("{}: &{}", p.name, rty(&p.ty, true)) } else { format!("{}: {}", p.name, rty(&p.ty, true)) }
         });
         let ret: Option<&str> = if f.ret == "unit" { None } else { Some(rt.as_str()) };
-        Ok(self.fg_mut()?.fn_trusted(name, &ps, ret, &body, &disp, checks > 0))
+        let helper = if source.is_some() { format!("{name}<'a>") } else { name.to_string() };
+        Ok(self.fg_mut()?.fn_trusted(&helper, &ps, ret, &body, &disp, checks > 0))
     }
 
     fn array_resize_expr(&mut self, e: &Expr, call: &Call, place: &str) -> R<String> {
