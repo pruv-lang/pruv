@@ -89,6 +89,7 @@ pub fn png_raw(width: i64, height: i64, kind: i64, data: [u8], step: i64) -> [u8
   let row_bytes: i64 = 1 + out_w * channels;
   let mut raw: [u8] = alloc(row_bytes * out_h, 0);
   if kind == 1 {
+    assert row_bytes == 1 + out_w && row_bytes <= 67108864 && out_h <= 16777216;
     let bit_row: i64 = (width + 7) >> 3;
     let mut white: i64 = 0;
     let mut y: i64 = 0;
@@ -109,11 +110,11 @@ pub fn png_raw(width: i64, height: i64, kind: i64, data: [u8], step: i64) -> [u8
         invariant 0 <= white && white <= y * out_w + x
         decreases out_w - x
       {
+        cell_in(y, 1 + x, out_h, row_bytes);
         sample_in(x, step, width);
         let sx: i64 = x * step;
         cell_in(sy, sx >> 3, height, bit_row);
         let bit: i64 = (data[sy * bit_row + (sx >> 3)] >> (7 - (sx & 7))) & 1;
-        cell_in(y, 1 + x, out_h, row_bytes);
         if bit != 0 {
           raw[at] = 255;
         }
