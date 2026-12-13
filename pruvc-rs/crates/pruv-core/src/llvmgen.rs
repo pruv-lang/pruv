@@ -83,7 +83,7 @@ fn owns_positive(t: &str) -> bool {
             || crate::gtype::key_is_scalar_vec(value)
             || value.strip_prefix("vec<").and_then(|e| e.strip_suffix('>')).is_some_and(|e| crate::emit_common::is_user_key(e) && !e.contains('<')));
     }
-    matches!(value, ARRAY_F64 | "vec<f64>" | "string" | "vec<string>" | "array" | "array_u8" | "array_u16")
+    matches!(value, ARRAY_F64 | "vec<f64>" | "boxed_str" | "string" | "vec<string>" | "array" | "array_u8" | "array_u16")
         || crate::gtype::key_is_scalar_vec(value) || option_record_vec_element(t).is_some()
 }
 
@@ -105,7 +105,11 @@ pub(crate) fn e2_diag(line: i64, col: i64, message: &str) -> String {
 
 /// LGCF-L1: `v[i]` of a `Vec<String>` (a text element read in place by a runtime requires).
 fn is_vec_text_index(e: &Expr) -> bool {
-    matches!(e, Expr::Index(x) if expr_ty(&x.array).as_deref() == Some("vec<string>"))
+    matches!(e, Expr::Index(x) if matches!(expr_ty(&x.array).as_deref(), Some("vec<string>" | "vec<boxed_str>")))
+}
+
+fn text_slot(elem: &str) -> bool {
+    matches!(elem, "boxed_str" | "option<string>" | "option<boxed_str>")
 }
 
 /// Pruv's checked recursive vectors use an inline LLVM vector header.
@@ -113,6 +117,7 @@ pub(crate) fn native_vec_elem(t: &str) -> Option<&str> {
     if t == "vec<f64>" { return Some("f64"); }
     if t == "string" { return Some("u8"); }
     if t == "vec<string>" { return Some("string"); }
+    if let Some(e) = t.strip_prefix("vec<").and_then(|s| s.strip_suffix('>')).filter(|s| text_slot(s)) { return Some(e); }
     let elem = t.strip_prefix("vec<").or_else(|| t.strip_prefix("vecdeque<"))?.strip_suffix('>')?;
     ((crate::emit_common::is_user_key(elem) && !elem.contains('<')) || matches!(elem, VIEW_ELEM | RECORD_REF) || crate::gtype::key_is_scalar_vec(t)
         || scalar_option_elem(elem) || t.starts_with("vec<") && nested_row_elem(elem).is_some()).then_some(elem)
@@ -876,7 +881,7 @@ pub(crate) fn recursive_vec_elements(prog: &Program) -> BTreeSet<String> {
             if let Some(elem) = native_vec_elem(g_arg(t)) { elems.insert(elem.into()); }
         }
         if let Some(elem) = native_vec_elem(t) {
-            if matches!(elem, "u8" | "string") || declared.contains(elem) || vec_scalar(elem) || scalar_option_elem(elem)
+            if text_slot(elem) || matches!(elem, "u8" | "string") || declared.contains(elem) || vec_scalar(elem) || scalar_option_elem(elem)
                 || nested_row_elem(elem).is_some() {
                 elems.insert(elem.to_string());
             }
@@ -914,7 +919,7 @@ pub(crate) fn recursive_vec_elements(prog: &Program) -> BTreeSet<String> {
     for row in elems.clone() {
         if let Some(inner) = nested_row_elem(&row) { elems.insert(inner.to_string()); }
     }
-    if elems.contains("string") { elems.insert("u8".into()); }
+    if elems.contains("string") || elems.contains("option<string>") { elems.insert("u8".into()); }
     elems
 }
 
@@ -1611,7 +1616,7 @@ fn g_args(t: &str) -> (&str, &str) {
 
 /// A user struct/enum (including generated generic instances) or a new Option/Result application.
 pub fn is_agg(t: &str) -> bool {
-    native_vec_elem(t).is_some() || is_gopt(t) || crate::emit_common::is_user_key(t)
+    t == "boxed_str" || native_vec_elem(t).is_some() || is_gopt(t) || crate::emit_common::is_user_key(t)
 }
 
 /// Types whose external word form follows the G3 rules (tag normalization, inactive words zero, enum check).
@@ -1733,6 +1738,7 @@ fn fixed_elem_ir(e: &crate::gtype::GType) -> String {
 
 /// The internal SSA type of a Pruv type
 pub fn lty(t: &str) -> String {
+    if t == "boxed_str" { return VIEW.into(); }
     if t == RECORD_REF { return "ptr".into(); }
     if let Some(f) = fixed_key(t) {
         // P7-1: `[T; N]` is `[N x E]` in memory (bool is i8, char i32)
@@ -1854,6 +1860,7 @@ pub(crate) fn sum_tag_ty(ty: &str, contract: bool) -> &'static str {
 }
 
 pub fn st(t: &str, c: bool) -> String {
+    if t == "boxed_str" { return VIEW.into(); }
     if fixed_key(t).is_some() {
         // P7-1 B: an inline `[T; N]` field is its `[N x E]` memory in both forms (contracts read it in place)
         return lty(t);
@@ -2101,7 +2108,7 @@ fn enum_union_words(tt: &TypeTable, abi_types: &HashSet<String>) -> HashMap<Stri
 
 /// t is an extended user type (G9): recursive, or holding a buffer or an extended type
 pub fn is_ext_t(tt: &TypeTable, t: &str) -> bool {
-    native_vec_elem(t).is_some() || owned_sum(t) || tt.g9_ext.contains(t)
+    t == "boxed_str" || native_vec_elem(t).is_some() || owned_sum(t) || tt.g9_ext.contains(t)
 }
 
 /// G5 A3: some parameter has the inout mode (a mutable borrow of caller storage)
@@ -4410,6 +4417,12 @@ impl<'a> FnGen<'a> {
 
     /// Deep copy of the extended value v (a view) into new owned storage.
     fn clone_val(&mut self, v: &V) -> R<V> {
+        if v.ty.as_deref() == Some("boxed_str") {
+            self.m.g6_v2 = true;
+            let (data, len) = self.string_bytes(v.clone())?;
+            let copy = self.op(format!("call ptr @pruv_copy_v2(ptr {data}, i64 {len}, i64 1, i64 1)"))?;
+            return self.boxed_text(&copy, &len);
+        }
         let src = self.spill(v)?;
         let ty = need_ty(&v.ty)?.to_string();
         let dst = self.new_out(&ty);
@@ -4472,6 +4485,11 @@ impl<'a> FnGen<'a> {
     }
 
     fn drop_agg_slot(&mut self, ty: &str, p: &str) -> R<()> {
+        if ty == "boxed_str" {
+            self.m.g6_v2 = true;
+            let (data, len) = g9_pair(self, p)?;
+            return self.ins(format!("call void @pruv_free_v2(ptr {data}, i64 {len}, i64 1, i64 1)"));
+        }
         if owns_positive(ty) || self.ext_option(ty) {
             let active = self.load_sum_tag(ty, p)?;
             let release = self.label("release");
@@ -4578,7 +4596,14 @@ impl<'a> FnGen<'a> {
             if arm.ctor != "None" && payload != "unit" && (owns || !arm.binders.is_empty()) {
                 // R-6e-31h: the checker types a borrowed String payload binder `str`; read the { data, len, cap }
                 // payload as that view so str operations find its data and length
-                let v = if borrow && payload == "string" {
+                let v = if borrow && payload == "boxed_str" {
+                    let x = self.op(format!("extractvalue {} {}, {idx}", st(ty, false), value.a))?;
+                    let (data, len) = self.string_bytes(V::agg(x, payload))?;
+                    let mut view = V::with_b(Kind::Arr, data, len);
+                    view.ty = Some(STR.into());
+                    view.layout = "i8";
+                    view
+                } else if borrow && payload == "string" {
                     let x = self.op(format!("extractvalue {} {}, {idx}", st(ty, false), value.a))?;
                     self.unpack(&x, STR, false)?
                 } else {
@@ -4637,7 +4662,7 @@ impl<'a> FnGen<'a> {
             args.push(format!("i64 {}", n));
             return Ok(());
         }
-        if prm.ty == STR && expr_ty(x).as_deref() == Some("string") {
+        if prm.ty == STR && matches!(expr_ty(x).as_deref(), Some("string" | "boxed_str")) {
             // SD-LANG 1 (R-6d-3b): a String place lent to a Pruv `str` parameter passes its { data, len }, no copy
             let v = self.ev(x, false)?;
             let (data, len) = self.string_bytes(v)?;
@@ -7934,7 +7959,7 @@ impl<'a> FnGen<'a> {
                 }
                 self.br(if matches!(st, Stmt::Break(_)) { &end } else { &cont })
             }
-            Stmt::ForMap(_) => Err("map iteration needs the Rust backend".into()),
+            Stmt::ForMap(w) => self.native_for_map(w),
             Stmt::Return(x) => {
                 self.begin_temps();
                 let mut v = V::unit();
@@ -9112,7 +9137,7 @@ impl<'a> FnGen<'a> {
             }
             Expr::Index(x) => {
                 let a = self.ev(&x.array, false)?;
-                let a = if a.ty.as_deref() == Some("string") {
+                let a = if matches!(a.ty.as_deref(), Some("string" | "boxed_str")) {
                     let (data, len) = self.string_bytes(a)?;
                     let mut view = V::with_b(Kind::Arr, data, len);
                     view.ty = Some(STR.into());
@@ -9832,6 +9857,9 @@ impl<'a> FnGen<'a> {
                 return Ok(V::new(kind, f.fixed_parts().unwrap().1.to_string()));
             }
             let x = self.ev(arg(a, 0)?, false)?;
+            if x.ty.as_deref() == Some("boxed_str") {
+                return Ok(V::new(kind, self.op(format!("extractvalue {VIEW} {}, 1", x.a))?));
+            }
             if x.ty.as_deref().and_then(native_vec_elem).is_some() {
                 let header = native_vec_header(x.ty.as_deref().is_some_and(native_deque));
                 let len = self.op(format!("extractvalue {header} {}, 1", x.a))?;
@@ -9899,7 +9927,7 @@ impl<'a> FnGen<'a> {
             let v = self.op(format!("extractvalue {{ i1, i64 }} {r}, 1"))?;
             return Ok(V::with_b(Kind::Opt, t, v));
         }
-        if (n.starts_with("string_") || matches!(n, "str_into_string" | "str_cmp")) && crate::foreign::is_catalog(n) && !self.funcs.contains_key(n) {
+        if (n.starts_with("string_") || matches!(n, "str_into_string" | "boxed_str_into_string" | "str_cmp")) && crate::foreign::is_catalog(n) && !self.funcs.contains_key(n) {
             return self.native_string(e, owned);
         }
         if crate::foreign::is_catalog(n) && !crate::foreign::is_catalog_contract_only(n) && !self.funcs.contains_key(n) {
@@ -10550,7 +10578,7 @@ impl<'a> FnGen<'a> {
         if n == "subview" {
             let source = arg(a, 0)?;
             let mut base = self.ev(source, false)?;
-            if expr_ty(source).as_deref() == Some("string") {
+            if matches!(expr_ty(source).as_deref(), Some("string" | "boxed_str")) {
                 base = self.map_key_parts(base)?;
                 base.ty = Some(STR.into());
             }
@@ -10897,7 +10925,17 @@ impl<'a> FnGen<'a> {
         Ok(())
     }
 
+    fn boxed_text(&mut self, data: &str, len: &str) -> R<V> {
+        let p = self.op(format!("insertvalue {VIEW} zeroinitializer, ptr {data}, 0"))?;
+        let pair = self.op(format!("insertvalue {VIEW} {p}, i64 {len}, 1"))?;
+        Ok(V::agg(pair, "boxed_str"))
+    }
+
     fn string_bytes(&mut self, v: V) -> R<(String, String)> {
+        if v.ty.as_deref() == Some("boxed_str") {
+            return Ok((self.op(format!("extractvalue {VIEW} {}, 0", v.a))?,
+                self.op(format!("extractvalue {VIEW} {}, 1", v.a))?));
+        }
         if v.k == Kind::Agg {
             let buf = NativeVec::unpack(self, &v.a, false)?;
             Ok((buf.data, buf.len))
@@ -10908,6 +10946,20 @@ impl<'a> FnGen<'a> {
 
     fn native_string(&mut self, e: &Call, owned: bool) -> R<V> {
         let n = e.name.as_str();
+        if matches!(n, "string_into_boxed_str" | "boxed_str_into_string") {
+            self.m.g6_v2 = true;
+            self.m.vec_elems.insert(("u8".into(), false));
+            let text = self.ev(arg(&e.args, 0)?, true)?;
+            if n == "boxed_str_into_string" {
+                let (data, len) = self.string_bytes(text)?;
+                return self.string_value(&data, &len, &len, owned);
+            }
+            self.m.shrink = true;
+            let buf = NativeVec::unpack(self, &text.a, false)?;
+            let data = self.op(format!("call ptr @pruv_shrink_v2(ptr {}, i64 {}, i64 {}, i64 1, i64 1)", buf.data, buf.cap, buf.len))?;
+            let result = self.boxed_text(&data, &buf.len)?;
+            return self.fresh(result, owned);
+        }
         if n == "string_lowercase" {
             self.m.g6_v2 = true;
             self.m.vec_elems.insert(("u8".into(), false));
@@ -11008,7 +11060,10 @@ impl<'a> FnGen<'a> {
         }
         let capacity = n == "string_with_capacity";
         let header = if capacity { "zeroinitializer" } else { &x.a };
-        let buf = NativeVec::unpack(self, header, false)?;
+        let buf = if x.ty.as_deref() == Some("boxed_str") {
+            let (data, len) = self.string_bytes(x.clone())?;
+            NativeVec { data, cap: len.clone(), len, head: None }
+        } else { NativeVec::unpack(self, header, false)? };
         if matches!(n, "string_into_str" | "string_to_str") {
             if n == "string_to_str" { self.string_charge(n, &buf.len)?; }
             let mut take = n == "string_into_str";
@@ -11685,7 +11740,7 @@ impl<'a> FnGen<'a> {
                     return if elem == "bool" { Ok(V::new(Kind::I1, self.op(format!("icmp ne i8 {value}, 0"))?)) }
                         else { Ok(V::new(vkind(elem), value)) };
                 }
-                if elem == "string" {
+                if matches!(elem, "string" | "boxed_str") {
                     let needs_check = |name: &str| {
                         let key = (self.f.name.clone(), name.to_owned());
                         self.m.lazy_elems.contains(&key) && !self.m.eq_elems.contains(&key)
@@ -11697,9 +11752,7 @@ impl<'a> FnGen<'a> {
                     };
                     // LMAPAU-P1: the ptr and len words only; a read host Vec<String> is the host buffer read from 8
                     // bytes in (bindings STRINGS_VIEW), whose third word is not this element's (past the buffer for the last)
-                    let data = self.op(format!("load ptr, ptr {p}"))?;
-                    let lp = self.op(format!("getelementptr inbounds {ARR}, ptr {p}, i32 0, i32 1"))?;
-                    let len = self.op(format!("load i64, ptr {lp}"))?;
+                    let (data, len) = g9_pair(self, &p)?;
                     if lazy_check {
                         // LG-LLVM-9 (PERFRM4-E1 on LLVM): the `__typed` entry skipped this element's 2^40 bound; check it
                         // here, through the guard failure path so live owners and pending temporaries are released first
@@ -12180,6 +12233,65 @@ impl<'a> FnGen<'a> {
         Ok((map, node))
     }
 
+    fn native_for_map(&mut self, w: &crate::ast::ForMap) -> R<()> {
+        let ty = need_ty(expr_ty(&w.place))?;
+        let elem = native_map_value(ty).ok_or_else(|| IDX_ERR.to_string())?;
+        let key_ty = if ty.starts_with("hashmap<boxed_str,") { "boxed_str" } else { "string" };
+        let unit = self.use_map(ty);
+        let consuming = matches!(w.place, Expr::Move(_));
+        let map = self.ev(&w.place, consuming)?;
+        self.push_scope();
+        if consuming {
+            // The iterator owns all as-yet unvisited entries, including on a guard failure.
+            let owner = self.new_slot("iterator", ty)?;
+            self.store(&owner, &map)?;
+            self.scopes.last_mut().unwrap().arrays.push(owner);
+        }
+        let header = format!("%pruv_{unit}_map");
+        let countp = g9_gep(self, &header, &map.a, 1)?;
+        let count = self.op(format!("load i64, ptr {countp}"))?;
+        let tablep = g9_gep(self, &header, &map.a, 2)?;
+        let table = self.op(format!("load ptr, ptr {tablep}"))?;
+        let entry = format!("%pruv_{unit}_entry");
+        g9_vec_each(self, &count, &mut |g, i| {
+            let node = g.op(format!("getelementptr {entry}, ptr {table}, i64 {i}"))?;
+            let tag = g.op(format!("load i64, ptr {node}"))?;
+            let live = g.op(format!("icmp ne i64 {tag}, 0"))?;
+            let body = g.label("entrybody");
+            let done = g.label("entrydone");
+            g.condbr(&live, &body, &done)?;
+            g.place(&body);
+            g.push_scope();
+            if consuming {
+                // The map is inaccessible now. Vacate without shifting the remaining probe run.
+                g.ins(format!("store i64 0, ptr {node}"))?;
+            }
+            let mut bindings = Vec::new();
+            for (index, name, t) in [(1, &w.key, key_ty), (2, &w.val, elem)] {
+                let addr = g9_gep(g, &entry, &node, index)?;
+                let mut slot = V { k: vkind(t), ..V::agg(addr, t) };
+                if consuming && g.is_ext(t) {
+                    let local = g.new_slot(name, t)?;
+                    let value = g.load(&slot)?;
+                    g.store(&local, &value)?;
+                    g.scopes.last_mut().unwrap().arrays.push(local.clone());
+                    slot = local;
+                }
+                bindings.push((name.clone(), Bind::Slot(slot)));
+            }
+            let reach = g.run_block_in(&w.body, bindings, true)?;
+            g.pop_scope()?;
+            if reach { g.br(&done)?; }
+            g.place(&done);
+            Ok(())
+        })?;
+        if consuming {
+            // Every live slot was transferred. Drop only the backing storage on normal completion.
+            self.ins(format!("store i64 0, ptr {}", map.a))?;
+        }
+        self.pop_scope()
+    }
+
     fn native_map_match(&mut self, m: &Match) -> R<()> {
         let Expr::Call(call) = &m.scrutinee else { return Err(IDX_ERR.to_string()) };
         let elem = native_map_call(call).ok_or_else(|| IDX_ERR.to_string())?;
@@ -12241,6 +12353,10 @@ impl<'a> FnGen<'a> {
 
     // L-2: a String key (a call result or a local read) is a `{ ptr, len, cap }` value; the table takes its parts.
     fn map_key_parts(&mut self, key: V) -> R<V> {
+        if key.ty.as_deref() == Some("boxed_str") {
+            let (data, len) = self.string_bytes(key)?;
+            return Ok(V::with_b(Kind::Arr, data, len));
+        }
         if key.b != "None" || key.ty.as_deref() != Some("string") {
             return Ok(key);
         }
@@ -12254,7 +12370,7 @@ impl<'a> FnGen<'a> {
     /// copied or freed); any other value is returned as it is.
     fn ev_text_view(&mut self, e: &Expr) -> R<V> {
         let v = self.ev(e, false)?;
-        if v.k != Kind::Agg || expr_ty(e).as_deref() != Some("string") || !crate::check::string_place(e) {
+        if v.k != Kind::Agg || !matches!(expr_ty(e).as_deref(), Some("string" | "boxed_str")) || !crate::check::string_place(e) {
             return Ok(v);
         }
         let (data, len) = self.string_bytes(v)?;
@@ -12662,7 +12778,7 @@ impl<'a> FnGen<'a> {
             return Ok(vec![("ptr".into(), self.inout_place_ptr(&arg.expr)?)]);
         }
         let v = self.ev(x, false)?;
-        if ty == STR && expr_ty(x).as_deref() == Some("string") {
+        if ty == STR && matches!(expr_ty(x).as_deref(), Some("string" | "boxed_str")) {
             // LG1 G2 (R-6d-3): a String place lent to a `str` parameter passes its { data, len }, no copy
             if v.k != Kind::Agg {
                 return Err("llvmgen: internal error: a boxed String argument of a str parameter".to_string());
@@ -12871,6 +12987,15 @@ impl<'a> FnGen<'a> {
             Expr::Call(c) if matches!(c.name.as_str(), "some_val" | "ok_val" | "err_val") && self.is_ext_opt(expr_ty(e)) => {
                 let value = self.cev(e)?;
                 self.spill(&value)
+            }
+            Expr::Index(x) if expr_ty(&x.array).as_deref() == Some("boxed_str") => {
+                let (data, len) = self.ctext(&x.array)?;
+                let index = self.cev(&x.index)?;
+                let n = self.op(format!("zext i64 {len} to i128"))?;
+                let ok = self.op(format!("icmp ult i128 {}, {n}", index.a))?;
+                self.guard(&ok, Fail::Panic1("pruv_panic_undefined", "array index out of range".into()), false)?;
+                let i = self.op(format!("trunc i128 {} to i64", index.a))?;
+                self.op(format!("getelementptr inbounds i8, ptr {data}, i64 {i}"))
             }
             // LMAPM-G1: a Vec<record> element is addressed in place too (`v[i].x` in a runtime requires)
             Expr::Index(x) if expr_ty(&x.array).as_deref().is_some_and(|ty| native_deque(ty) || ty == "vec<f64>" || crate::gtype::key_is_owned_descriptor(ty)
@@ -13119,7 +13244,7 @@ impl<'a> FnGen<'a> {
     /// rs/rust), an owned String, or a str view (parameter, literal).
     fn ctext(&mut self, e: &Expr) -> R<(String, String)> {
         if let Expr::Index(x) = e {
-            if expr_ty(&x.array).as_deref() == Some("vec<string>") {
+            if matches!(expr_ty(&x.array).as_deref(), Some("vec<string>" | "vec<boxed_str>")) {
                 let ptr = self.cx(&x.array)?;
                 let h = self.op(format!("load {ARR}, ptr {ptr}"))?;
                 let vec = NativeVec::unpack(self, &h, false)?;
@@ -13128,12 +13253,16 @@ impl<'a> FnGen<'a> {
                 let ok = self.op(format!("icmp ult i128 {}, {ln}", i.a))?;
                 self.guard(&ok, Fail::Panic1("pruv_panic_undefined", "vector index out of range".to_string()), false)?;
                 let ii = self.op(format!("trunc i128 {} to i64", i.a))?;
-                let p = vec.slot(self, &lty("string"), &ii)?;
+                let p = vec.slot(self, &lty(native_vec_elem(need_ty(expr_ty(&x.array))?).unwrap()), &ii)?;
                 let data = self.op(format!("load ptr, ptr {p}"))?;
-                let lp = self.op(format!("getelementptr inbounds {ARR}, ptr {p}, i32 0, i32 1"))?;
+                let lp = self.op(format!("getelementptr inbounds {VIEW}, ptr {p}, i32 0, i32 1"))?;
                 let len = self.op(format!("load i64, ptr {lp}"))?;
                 return Ok((data, len));
             }
+        }
+        if expr_ty(e).as_deref() == Some("boxed_str") {
+            let ptr = self.cx(e)?;
+            return g9_pair(self, &ptr);
         }
         if expr_ty(e).as_deref() == Some("string") {
             let ptr = self.cx(e)?;
@@ -13435,7 +13564,7 @@ impl<'a> FnGen<'a> {
                 view.ty = Some(STR.into());
                 Ok(view)
             }
-            Expr::Index(x) if expr_ty(&x.array).as_deref() == Some("string") => {
+            Expr::Index(x) if matches!(expr_ty(&x.array).as_deref(), Some("string" | "boxed_str")) => {
                 let ptr = self.cx(e)?;
                 let byte = self.op(format!("load i8, ptr {ptr}"))?;
                 Ok(V::new(Kind::I128, self.op(format!("zext i8 {byte} to i128"))?))
@@ -13859,7 +13988,7 @@ impl<'a> FnGen<'a> {
                 }
                 if n == "len" {
                     let operand = arg(a, 0)?;
-                    if is_vec_text_index(operand) {
+                    if is_vec_text_index(operand) || expr_ty(operand).as_deref() == Some("boxed_str") {
                         // LGCF-L1 (R-6-2d): len(v[i]) of a Vec<String> element, read in place
                         let (_, len) = self.ctext(operand)?;
                         return Ok(V::new(Kind::I128, self.op(format!("zext i64 {len} to i128"))?));
@@ -13913,8 +14042,9 @@ impl<'a> FnGen<'a> {
                     let m = self.cev(arg(a, 0)?)?;
                     let k = self.cev(arg(a, 1)?)?;
                     // SD-LANG-16: a String place read in a contract is the address of its header
-                    let k = if expr_ty(arg(a, 1)?).as_deref() == Some("string") && k.k != Kind::Agg {
-                        V::agg(self.op(format!("load {ARR}, ptr {}", k.a))?, "string")
+                    let k = if matches!(expr_ty(arg(a, 1)?).as_deref(), Some("string" | "boxed_str")) && k.k != Kind::Agg {
+                        let t = need_ty(expr_ty(arg(a, 1)?))?;
+                        V::agg(self.op(format!("load {}, ptr {}", lty(t), k.a))?, t)
                     } else {
                         k
                     };
@@ -13972,8 +14102,9 @@ impl<'a> FnGen<'a> {
                     // G2 B2
                     let s = self.cev(arg(a, 0)?)?;
                     // SD-LANG-16 (R-6g8-2d): a String place read in a contract is the address of its header
-                    let s = if expr_ty(arg(a, 0)?).as_deref() == Some("string") && s.k != Kind::Agg {
-                        V::agg(self.op(format!("load {ARR}, ptr {}", s.a))?, "string")
+                    let s = if matches!(expr_ty(arg(a, 0)?).as_deref(), Some("string" | "boxed_str")) && s.k != Kind::Agg {
+                        let t = need_ty(expr_ty(arg(a, 0)?))?;
+                        V::agg(self.op(format!("load {}, ptr {}", lty(t), s.a))?, t)
                     } else {
                         s
                     };
@@ -14941,7 +15072,7 @@ fn g9_clone_text(m: &mut Mod, tt: &TypeTable, d: &TypeDecl) -> R<String> {
                 let a1 = g.op(format!("insertvalue {} {}, ptr {}, 0", ARR, x, np))?;
                 let a2 = g.op(format!("insertvalue {} {}, i64 {}, 2", ARR, a1, n))?; // P3: the new block holds exactly len elements
                 g.ins(format!("store {} {}, ptr {}", ARR, a2, gd))?;
-            } else if owns_positive(ft) || g.record_option(ft) {
+            } else if ft == "boxed_str" || owns_positive(ft) || g.record_option(ft) {
                 let v = g.load(&V::agg(gs, ft))?;
                 let copy = g.clone_val(&v)?;
                 g.ins(format!("store {} {}, ptr {gd}", lty(ft), copy.a))?;
@@ -15124,7 +15255,7 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
     let tag = native_vec_tag(deque);
     let extended = is_ext_t(tt, elem);
     // String and LG7-6 row elements own a buffer: the drop clears (each slot freed once), the clone copies each slot
-    let owned_slot = elem == "string" || nested_row_elem(elem).is_some();
+    let owned_slot = text_slot(elem) || elem == "string" || nested_row_elem(elem).is_some();
     let df = dummy_fn();
     let funcs = HashMap::new();
     let mut out = Vec::new();
@@ -15218,6 +15349,10 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
                 let dp = g.op(format!("getelementptr inbounds {tl}, ptr {dst}, i64 {i}"))?;
                 if let Some(inner) = native_vec_elem(elem).filter(|_| owned_slot) {
                     g.ins(format!("call void @pruv_vclone__{}(ptr {sp}, ptr {dp})", mangle(inner)))
+                } else if text_slot(elem) {
+                    let value = g.load(&V::agg(sp, elem))?;
+                    let copy = g.clone_val(&value)?;
+                    g.ins(format!("store {tl} {}, ptr {dp}", copy.a))
                 } else if extended {
                     g.ins(format!("call void @pruv_clone__{elem}(ptr {sp}, ptr {dp})"))
                 } else {
@@ -15299,7 +15434,7 @@ fn g9_walks(t: &str) -> bool {
 /// budget pointer the size helper charges.
 fn g9_weight(g: &mut FnGen, t: &str, p: &str, bud: &str) -> R<Option<String>> {
     if let Some(elem) = native_vec_elem(t) {
-        if vec_scalar(elem) || matches!(elem, "u8" | "string") || nested_row_elem(elem).is_some() { return Ok(None); }
+        if vec_scalar(elem) || text_slot(elem) || matches!(elem, "u8" | "string") || nested_row_elem(elem).is_some() { return Ok(None); }
         g.m.need_size.insert(elem.to_string());
         let deque = native_deque(t);
         let header = native_vec_header(deque);
@@ -15565,7 +15700,7 @@ fn g9_eq_text(m: &mut Mod, tt: &TypeTable, d: &TypeDecl) -> R<String> {
 fn g9_nominals_in(t: &str) -> Vec<String> {
     if let Some(elem) = native_vec_elem(t) {
         // LG7-6: a row of a native scalar or String has no nominal node
-        return if vec_scalar(elem) || matches!(elem, "u8" | "string") || nested_row_elem(elem).is_some() { Vec::new() } else { vec![elem.to_string()] };
+        return if vec_scalar(elem) || text_slot(elem) || matches!(elem, "u8" | "string") || nested_row_elem(elem).is_some() { Vec::new() } else { vec![elem.to_string()] };
     }
     if is_gopt(t) {
         let mut names = g9_nominals_in(g_arg(t));
@@ -15611,7 +15746,7 @@ fn g9_helper_chunks(m: &mut Mod, tt: &TypeTable, vec_budget: Option<u64>) -> R<V
     for (elem, _) in m.vec_elems.clone() {
         if let Some(inner) = nested_row_elem(&elem) { m.vec_elems.insert((inner.to_string(), false)); }
     }
-    if m.vec_elems.contains(&("string".into(), false)) {
+    if m.vec_elems.contains(&("string".into(), false)) || m.vec_elems.contains(&("option<string>".into(), false)) {
         m.vec_elems.insert(("u8".into(), false));
     }
     for (elem, deque) in m.vec_elems.clone() {
@@ -15726,7 +15861,7 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
         "vec_truncate" | "vec_reverse" | "vec_remove" | "vec_insert" | "vec_pop_owned" if !native_deque(ty) && elem != VIEW_ELEM => Some(elem),
         // GAPFIX-5L (R-6z2-5): a comparator / keyed stable sort of an owned-element Vec
         "vec_sort_by" | "vec_sort_by_key" if !native_deque(ty) => Some(elem),
-        "vec_clear" if native_deque(ty) || elem == "string" || elem == VIEW_ELEM || vec_scalar(elem) || nested_row_elem(elem).is_some() => Some(elem),
+        "vec_clear" if text_slot(elem) || native_deque(ty) || elem == "string" || elem == VIEW_ELEM || vec_scalar(elem) || nested_row_elem(elem).is_some() => Some(elem),
         "vec_pop_front" | "vec_from_deque" if native_deque(ty) => Some(elem),
         // SD-LANG-17 (R-6e-32, gap 32b): a native Vec / VecDeque drain (a view list is rejected by the checker)
         "vec_drain" if elem != VIEW_ELEM && ty != "string" => Some(elem),
@@ -15748,7 +15883,7 @@ fn native_map(ty: &str) -> Option<(&'static str, &str)> {
         return Some(("str", "i64"));
     }
     // Fx changes the Rust hasher only. Both forms share the native string table.
-    let value = ty.strip_prefix("hashmap<string,")?.strip_suffix('>')?;
+    let value = ty.strip_prefix("hashmap<string,").or_else(|| ty.strip_prefix("hashmap<boxed_str,"))?.strip_suffix('>')?;
     let value = value.strip_suffix(",Fx").unwrap_or(value);
     match value {
         "bool" | "f64" => Some(("str", value)),
@@ -15762,7 +15897,7 @@ fn native_map(ty: &str) -> Option<(&'static str, &str)> {
 }
 
 pub(crate) fn native_string_map(ty: &str) -> bool {
-    ty.starts_with("hashmap<string,") && native_map(ty).is_some()
+    (ty.starts_with("hashmap<string,") || ty.starts_with("hashmap<boxed_str,")) && native_map(ty).is_some()
 }
 
 fn native_map_value(ty: &str) -> Option<&str> {
@@ -16307,7 +16442,7 @@ fn g6_type_ok(t: &str, vec_elems: &BTreeSet<String>, records: &HashSet<&str>) ->
     if is_collection(t) {
         return g6_coll_ok(t, records);
     }
-    if owns_positive(t) { return true; }
+    if t == "boxed_str" || owns_positive(t) { return true; }
     if is_owned_result(t) {
         // The typed Result check already requires a value Ok payload.
         return !contains_collection(g_arg(t));
@@ -16549,7 +16684,11 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
         let mut bad: Vec<(i64, i64)> = Vec::new();
         let mut rust_only = Vec::new();
         walk_stmts(&f.body, &mut |n: Node<'_>| match n {
-            Node::ForMap(w) => rust_only.push((w.line, w.col, "map iteration")),
+            Node::ForMap(w) => {
+                if !expr_ty(&w.place).as_deref().is_some_and(native_string_map) {
+                    rust_only.push((w.line, w.col, "map iteration"));
+                }
+            }
             Node::Let(l) => {
                 if !g6_type_ok(&l.ty, &vec_elems, &map_records) {
                     bad.push((l.line, l.col));
@@ -16565,7 +16704,7 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                     // A direct map match tests the entry pointer and borrows its Option<String>
                     // payload. It never materializes an owned Option<Option<String>>.
                     let text_view = t == "option<option<string>>" && matches!(e, Expr::Call(c)
-                        if c.name == "map_get" && !funcs.contains_key(c.name.as_str())
+                        if matches!(c.name.as_str(), "map_get" | "map_take") && !funcs.contains_key(c.name.as_str())
                         && native_map_call(c) == Some("option<string>"));
                     if !text_view && !g6_type_ok(t, &vec_elems, &map_records) {
                         bad.push((e.line(), e.col()));

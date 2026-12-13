@@ -28,6 +28,8 @@ pub fn check() -> i64 ! alloc {
   let mut labels: Vec<Box<str>> = vec_new::<Box<str>>();
   labels = vec_push::<Box<str>>(move labels, string_into_boxed_str(string_from("ok")));
   if !string_eq(vec_get::<Box<str>>(labels, 0), "ok") { return -7; }
+  let copy: String = string_from(vec_get::<Box<str>>(labels, 0));
+  if len(copy) != 2 { return -8; }
   let back: String = boxed_str_into_string(string_into_boxed_str(string_from("text")));
   return len(back);
 }

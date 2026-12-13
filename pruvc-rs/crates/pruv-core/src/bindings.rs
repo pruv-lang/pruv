@@ -1077,6 +1077,7 @@ pub fn owned_collection_abi_error(
                 && !(matches!(d, TypeDecl::Struct(_)) && !crate::gtype::is_tuple_name(d.name())
                     && (crate::llvmgen::compound_map_type(&f.ty, &map_records)
                         || crate::llvmgen::native_string_map(&f.ty)))
+                && f.ty != "boxed_str"
                 && !crate::gtype::key_is_owned_descriptor(&f.ty)
                 && !crate::llvmgen::native_vec_elem(&f.ty).is_some_and(|elem| vec_elems.contains(elem))
         }) {

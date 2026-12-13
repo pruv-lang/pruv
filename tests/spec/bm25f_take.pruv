@@ -1,0 +1,50 @@
+// spec: R-6e-5 R-6e-13 R-6e-13a R-6e-14 accept
+struct Words { words: HashMap<String, String> }
+pub fn check() -> i64 ! alloc {
+  let mut w: Words = Words { words: map_new::<String, String>() };
+  w.words = map_insert::<String, String>(move w.words, string_from("한"), string_from("text"));
+  match map_take::<String, String>(inout w.words, "한") {
+    Some(s) => {
+      let t: String = move s;
+      return len(t) + len(w.words);
+    }
+    None => { return -1; }
+  }
+}
+
+struct Row { text: Option<String> }
+pub fn borrowed() -> i64 ! alloc {
+  let mut m: HashMap<String, Row> = map_new::<String, Row>();
+  m = map_insert::<String, Row>(move m, string_from("k"), Row { text: Some::<String>(string_from("ok")) });
+  let mut seen: bool = false;
+  for (k, v) in m {
+    match v.text {
+      Some(s) => { seen = string_eq(k, "k") && len(s) == 2; }
+      None => {}
+    }
+  }
+  if !seen { return -1; }
+  match map_get::<String, Row>(m, "k") {
+    Some(r) => { match r.text { Some(t) => { return len(t); } None => { return -2; } } }
+    None => { return -3; }
+  }
+}
+
+pub fn optional() -> i64 ! alloc {
+  let mut m: HashMap<Box<str>, Option<String>> = map_new::<Box<str>, Option<String>>();
+  m = map_insert::<Box<str>, Option<String>>(move m, string_into_boxed_str(string_from("a")), None::<String>);
+  match map_take::<Box<str>, Option<String>>(inout m, "a") {
+    Some(o) => { match o { Some(s) => { return -1; } None => {} } }
+    None => { return -2; }
+  }
+  match map_take::<Box<str>, Option<String>>(inout m, "a") {
+    Some(p) => { return -3; }
+    None => {}
+  }
+  m = map_insert::<Box<str>, Option<String>>(move m, string_into_boxed_str(string_from("b")), Some::<String>(string_from("yes")));
+  let mut n: i64 = 0;
+  for (key, value) in move m {
+    match value { Some(text) => { n = len(text); } None => {} }
+  }
+  return n;
+}

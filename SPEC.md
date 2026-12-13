@@ -1331,7 +1331,7 @@ fn tree_count(t: Tree) -> i64
   String-keyed table: `map_insert` moves the owned value buffer in (an overwrite frees the old one), `map_get` reads a
   borrowed `str` view of the stored bytes (UTF-8, no copy) and the map drop frees each value once
   ([runtime](tests/runtime/lgmapl3_text_value.pruv)); that view is only lowered as the scrutinee of a `match` on a
-  named map (a variable or field), and any other `map_get` on a text-value map, an `Option<String>`-value `map_get`
+  named map (a variable or field), and any other `map_get` on a text-value map
   and an `i64`-keyed map with `String` values stay `codegen/unsupported_type`
   ([LLVM](tests/spec/r6e_5_text_value_llvm.pruv)).
   `[u8]` keys are `type/foreign_owned_type` or an argument type mismatch. The verifier uses an integer map index `strkey(n, a)`, where `n`
@@ -1343,11 +1343,8 @@ fn tree_count(t: Tree) -> i64
   ([runtime](tests/runtime/p17b_rt_text_i64.pruv), [accept](tests/spec/r6e_5_llvm.pruv)). `map_insert` checks
   `k in m || len(m) < 2^40` (not under `--foreign-checks off`) and, under `--foreign-checks all`, charges the contract budget `len(m) + len(result)` as the
   Rust shim does, without re-checking the shim's postconditions ([budget](tests/runtime/p17b_rt_text_budget.pruv)).
-  `map_remove`, `map_get_mut`, `map_take`, iteration and record values stay `codegen/unsupported_type` "needs the Rust
-  backend"
-  ([remove](tests/must_reject/l2_str_map_remove_llvm.pruv), [get_mut](tests/must_reject/l2_str_map_get_mut_llvm.pruv),
-  [take](tests/must_reject/l2_str_map_take_llvm.pruv), [record value](tests/must_reject/l2_str_map_record_llvm.pruv),
-  [iteration](tests/spec/r6e_13_llvm.pruv)).
+  Native tables also support removal and mutable access (R-6e-7), [iteration](tests/spec/r6e_13_llvm.pruv)
+  and [taking an owned text value](tests/spec/bm25f_take.pruv) (R-6e-14).
   `map_contains(m, k) -> bool` (LG-16, 2026-12-05) is a read membership test on `HashMap<i64, V>` and
   `HashMap<String, V>`: it borrows the key like `map_get`, Rust prints `m.contains_key(k)`, and the verifier models it
   as "`map_get(m, k)` is `Some`", so the two always agree; it may also appear in contracts. LLVM (LG-MAP-L,
@@ -1474,7 +1471,7 @@ fn tree_count(t: Tree) -> i64
   including enums with owned vectors. Insert transfers ownership. A named table lends aggregate values
   to a direct `map_get` or `map_get_mut` match. Where the checker admits `map_take`, the arm owns
   the removed value. Replacement, `map_remove` and drop release the remaining owners. The existing
-  host boundary and iteration limits still apply. Other map key types require Rust for removal.
+  host boundary limits still apply. Other map key types require Rust for removal.
   `vec_at_mut` and `Vec<S>` run on LLVM for the element types of R-6e-22.
   See the [index](tests/spec/bm25c.pruv) and [table ownership](tests/spec/bm25e.pruv) tests.
 - R-6e-8 **Disjoint field borrows.** Inside the `Some` arm of `map_get_mut` or `vec_at_mut` on the field
@@ -1728,7 +1725,7 @@ fn tree_count(t: Tree) -> i64
   adds one unit as for `while`.
   Rust emits `for (k, &v) in P.iter()` for scalar values and `for (k, v) in P.iter()` for aggregates.
   Rust borrows the key as `&String` or `&Box<str>` and lends its `&str` view for text reads.
-  LLVM rejects map iteration with `codegen/unsupported_type`.
+  LLVM scans occupied slots in the native text table and borrows the entries in place.
 - R-6e-13a **Consuming text-keyed map iteration.** `for (k, v) in move P { body }` takes an
   owned map binding or field before the first iteration, even when empty. The types of R-6e-13
   and also `usize`, `String` and `Option<String>` values are supported. Borrowed maps cannot be
@@ -1737,10 +1734,11 @@ fn tree_count(t: Tree) -> i64
   The loop restrictions and invariant rules of R-6e-13 apply, except that the verifier selects
   an arbitrary entry of the original map without preserving the consumed place. No order,
   distinctness or trip count is assumed. Rust emits `for (k, v) in P`, dropping remaining
-  entries and the allocation when the iterator is dropped. LLVM reports `codegen/unsupported_type`.
+  entries and the allocation when the iterator is dropped. LLVM transfers each occupied slot to
+  the loop bindings and skips transferred slots on table cleanup.
 - R-6e-14 **Taking a map entry.** `map_take::<K, V>(inout P, k) -> Option<V>` removes the
   entry at `k` and supplies its former value in `Some(v)`, or supplies `None` if the key was absent.
-  `K` is `i64`, `String` or `Box<str>`, and `V` is `i64`, `bool`, `u32` (text keys only) or an owned aggregate, including
+  `K` is `i64`, `String` or `Box<str>`, and `V` is `i64`, `bool`, `u32` (text keys only), `String`, `Option<String>` or an owned aggregate, including
   R-6e-6 records with nested collections. Unsupported types are `type/foreign_owned_type`.
   The mutable place `P` follows R-6e-4 and R-6e-7, including a nested map field of a mutable
   collection binder. The key is evaluated once and borrows text under R-6e-5 and R-6e-9.
@@ -1748,14 +1746,14 @@ fn tree_count(t: Tree) -> i64
   overlaps an active collection borrow or map iteration is `type/recursive_borrow`.
   The call is allowed only as the direct scrutinee of a `match` statement (`type/foreign_contract`
   elsewhere), so its result cannot be discarded. The call needs no `alloc` effect.
-  `Some(v)` binds an owned mutable local. It can be assigned or passed `inout`; an aggregate
+  `Some(v)` binds an owned mutable local. It can be assigned or passed `inout`; an owned text or aggregate
   binder can be moved, and a scalar binder is copied (an explicit `move` of it is `type/foreign_move`).
   A read view of a different map field does not overlap `P`; a read view of `P` itself does.
   Both arms can use the map again and can return, break or continue where the surrounding
   context allows. The verifier binds the old value, clears the key's presence, and decreases the
   map length by one exactly when the key was present. Changes to the binder stay local to the arm.
   Rust emits a single `match P.remove(key)` with `Some(mut v)`, borrowing the key as for
-  `map_remove`. LLVM rejects the call with `codegen/unsupported_type`.
+  `map_remove`. LLVM moves the payload before removing the entry from a native text table.
   Tests cover [record](tests/spec/r6e_14_take_record.pruv), [scalars](tests/spec/r6e_14_take_scalar.pruv),
   [mutable binder](tests/spec/r6e_14_take_mut_binder.pruv), [nested map](tests/spec/r6e_14_take_nested.pruv),
   [mutable view](tests/spec/r6e_14_take_in_get_mut.pruv), [read view](tests/spec/r6e_14_take_in_get_arm.pruv),
@@ -1915,7 +1913,7 @@ fn tree_count(t: Tree) -> i64
   A Rust host entry read parameter borrows the vector as `&Vec<Option<String>>`. Its length counts every slot,
   including `None`. Host ownership transfer and contract indexing are `type/foreign_owned_type`, as are
   `Option<Option<String>>` and generic declaration arguments of this owned option type.
-  LLVM rejects [these vectors](tests/spec/bm25d_vec_llvm.pruv) with `codegen/unsupported_type`.
+  LLVM stores [these internal vectors](tests/spec/bm25d_vec_llvm.pruv) with inline tagged slots.
   See [host input](tests/runtime/lang51_read.pruv).
   `Option<str>` is `type/type_argument`. Rust prints `Option<String>` / `Result<Option<String>, E>` and passes a
   read parameter as `&Option<String>`. The proof story is the LG11 one: the verifier models the value as an
@@ -1938,8 +1936,9 @@ fn tree_count(t: Tree) -> i64
   Internal functions can use the box as a binding, field, parameter, result, vector element, optional text
   slot (R-6e-29) or map key (R-6e-5, including Fx). Reads borrow its `str` view, including comparisons,
   `len`, byte indexing, `string_byte` and lookup by `ref str`. Insertion takes the owned key. Rust emits
-  [Box<str> and Vec<Option<Box<str>>>](tests/spec/bm25d_box.pruv) directly. LLVM reports
-  [codegen/unsupported_type](tests/spec/bm25d_box_llvm.pruv).
+  [Box<str> and Vec<Option<Box<str>>>](tests/spec/bm25d_box.pruv) directly. LLVM stores a
+  [boxed string](tests/spec/bm25d_box_llvm.pruv) as a pointer and byte length. Conversion shrinks
+  excess capacity. The native table uses the length as the capacity of an inserted boxed key.
 - R-6e-29b **Untyped constructors of an owned `String` value (SD-LANG-2, 2026-12-01).** Where the expected type
   (a `let` annotation, a `return`, an argument, a field, an assignment target or an enclosing constructor's payload)
   is `Option<String>`, `Result<String, E>` or `Result<Option<String>, E>`, an untyped `Some(x)` / `None` / `Ok(x)` /

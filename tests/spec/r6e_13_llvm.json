@@ -1,1 +1,3 @@
-{"stage":"codegen","code":"unsupported_type","backend":"llvm"}
+{
+  "backend": "llvm"
+}

@@ -7632,7 +7632,7 @@ impl Checker {
         let view_payload_ok = t.owner.is_none() && t.name == "option"
             && (t.has_string_value() || t.args.first().is_some_and(|a| a.owner.is_none() && (a.is_array() || a.name == "vec")));
         m.borrow = m.borrow || view_payload_ok && (elem_read.is_some() || place_root(&m.scrutinee)
-            .and_then(|r| scope.get(r)).is_some_and(|e| matches!(e.kind, "param" | "ref_local" | "map_view" | "map_inout")));
+            .and_then(|r| scope.get(r)).is_some_and(|e| matches!(e.kind, "param" | "ref_local" | "map_iter" | "map_view" | "map_inout")));
         // GAPFIX-18 (LMAPVZ-G1): an `Option<R>` / `Option<E>` field (R, E own storage) of a read parameter or a `ref`
         // local is matched in place too; the Some binder borrows the payload (Rust `a.f.as_ref()`)
         let record_payload_ok = t.owner.is_none() && t.name == "option"
@@ -7642,7 +7642,7 @@ impl Checker {
         m.borrow = m.borrow || record_payload_ok && matches!(m.scrutinee, Expr::FieldAccess(_) | Expr::Var(_))
             && !field_place(&m.scrutinee).1.iter().any(|f| f.starts_with(|c: char| c.is_ascii_digit()))
             && (elem_read.is_some() || matches!(field_place(&m.scrutinee).0, Expr::Var(_))
-                && place_root(&m.scrutinee).and_then(|r| scope.get(r)).is_some_and(|e| matches!(e.kind, "param" | "ref_local")));
+                && place_root(&m.scrutinee).and_then(|r| scope.get(r)).is_some_and(|e| matches!(e.kind, "param" | "ref_local" | "map_iter")));
         let root = if m.borrow && !user {
             elem_read.or_else(|| place_root(&m.scrutinee).map(str::to_string))
         } else if let Some(mut call) = vec_read {
@@ -12532,8 +12532,8 @@ impl Checker {
                 if *key != i64t() && !key.is_owned_text() {
                     return Err(terr(line, col, "foreign_owned_type", "map_take requires i64 or String keys", ""));
                 }
-                if *value != i64t() && *value != boolt() && value.name != "u32" && !self.collection_aggregate(value) {
-                    return Err(terr(line, col, "foreign_owned_type", "map_take requires i64, bool or owned aggregate values", ""));
+                if *value != i64t() && *value != boolt() && value.name != "u32" && !text_value(value) && !self.collection_aggregate(value) {
+                    return Err(terr(line, col, "foreign_owned_type", "map_take requires scalar, owned text or owned aggregate values", ""));
                 }
             }
         }

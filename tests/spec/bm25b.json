@@ -9,7 +9,8 @@
   ],
   "run": {
     "backends": [
-      "rust"
+      "rust",
+      "llvm"
     ],
     "exit": 0,
     "flags_matrix": [
@@ -20,6 +21,8 @@
     ],
     "stdout_lines": [
       "alpha,zeta"
-    ]
+    ],
+    "alloc_balance": true,
+    "alloc_adopted": 3
   }
 }

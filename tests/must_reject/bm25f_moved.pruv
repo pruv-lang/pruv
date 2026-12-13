@@ -1,0 +1,6 @@
+fn bad(take m: HashMap<Box<str>, u32, Fx>) -> () ! alloc {
+  for (key, id) in move m {
+    let s: String = boxed_str_into_string(move key);
+    let n: i64 = len(key);
+  }
+}
