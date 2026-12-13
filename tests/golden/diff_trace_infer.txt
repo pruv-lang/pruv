@@ -2795,7 +2795,7 @@ runtime|tests/runtime/g18_rt_ref_str_literal.pruv	1 case: obl=1 1	--infer=c78946
 runtime|tests/runtime/g18_rt_requires_option_record.pruv	1 case: obl=3 1	--infer=71a78bd38ca0
 runtime|tests/runtime/g18_rt_string_push_uint.pruv	1 case: obl=11 1	--infer=a683b32cda35
 runtime|tests/runtime/g18_rt_vec_option_requires.pruv	1 case: obl=5 1	--infer=4d7806316c22
-runtime|tests/runtime/g18_rt_vec_option_usize.pruv	1 case: obl=1867 1	--infer=fb95db7101f1
+runtime|tests/runtime/g18_rt_vec_option_usize.pruv	1 case: obl=161 1	--infer=96e502c7b600
 runtime|tests/runtime/g19_rt_nested_record_entries.pruv	1 case: obl=40 1	--infer=594cdc1e1f32
 runtime|tests/runtime/g19_rt_value_enum_option_param.pruv	1 case: obl=29 1	--infer=dead0d94deae
 runtime|tests/runtime/g1_r01_copy.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
@@ -3181,7 +3181,7 @@ runtime|tests/runtime/lgmapl_set_param.pruv	1 case: obl=101 1	--infer=9d45e567b3
 runtime|tests/runtime/lgset1_set.pruv	1 case: obl=141 1	--infer=363e3158ffba
 runtime|tests/runtime/lmapai_rt_nested_vec_contract.pruv	1 case: obl=15 1	--infer=80ba2a410bad
 runtime|tests/runtime/lmapai_rt_nested_vec_drop.pruv	1 case: obl=73 1	--infer=b946661a5b50
-runtime|tests/runtime/lmapai_rt_nested_vec_entry.pruv	1 case: obl=502 1	--infer=c878152cf387
+runtime|tests/runtime/lmapai_rt_nested_vec_entry.pruv	1 case: obl=502 1	--infer=50ea2f2a1fc7
 runtime|tests/runtime/lmapai_rt_nested_vec_ghost_let.pruv	1 case: obl=2 1	--infer=4a945e6f8bb4
 runtime|tests/runtime/lmapai_rt_nested_vec_ghost_read.pruv	1 case: obl=46 1	--infer=29ae763a7c75
 runtime|tests/runtime/lmapai_rt_nested_vec_len_bound.pruv	1 case: obl=2 1	--infer=114503749ec4
@@ -3230,7 +3230,7 @@ runtime|tests/runtime/p2_rt_words.pruv	1 case: obl=115 1	--infer=2212f0a9844a
 runtime|tests/runtime/p2_rt_wrap.pruv	1 case: obl=20 1	--infer=4d29244f561e
 runtime|tests/runtime/p31f_inout_field.pruv	1 case: obl=2 1	--infer=56bbb87ef243
 runtime|tests/runtime/p31f_map_iter.pruv	1 case: obl=14 1	--infer=3e4be683b9e3
-runtime|tests/runtime/p31f_nested_record_map.pruv	1 case: obl=11 1	--infer=7742334b0f30
+runtime|tests/runtime/p31f_nested_record_map.pruv	1 case: obl=11 1	--infer=312a2d3d6818
 runtime|tests/runtime/p3_f1_budget.pruv	1 case: obl=51 1	--infer=6be37f46e912
 runtime|tests/runtime/p3_f1_len.pruv	1 case: obl=51 1	--infer=0f878e3cab74
 runtime|tests/runtime/p3_f1_map.pruv	1 case: obl=103 1	--infer=5362c9a5cd37
@@ -3265,7 +3265,7 @@ runtime|tests/runtime/p3_v1_prefilter.pruv	1 case: obl=7 1	--infer=d41ddd394c28
 runtime|tests/runtime/p4_rt_for.pruv	1 case: obl=277 1	--infer=c5dac67a2dd8
 runtime|tests/runtime/p4_rt_for_layout.pruv	1 case: obl=68 1	--infer=30ad2dc90eb3
 runtime|tests/runtime/p4_rt_for_vec.pruv	1 case: obl=47 1	--infer=b2ef7d8998f9
-runtime|tests/runtime/p5_rt_exit.pruv	1 case: obl=572 1	--infer=97c510369b13
+runtime|tests/runtime/p5_rt_exit.pruv	1 case: obl=216 1	--infer=9a5f4e9c9004
 runtime|tests/runtime/p5_rt_loop.pruv	1 case: obl=224 1	--infer=1ba804032603
 runtime|tests/runtime/p6_rt_owned.pruv	1 case: obl=76 1	--infer=f21409ede5ef
 runtime|tests/runtime/p6_rt_result.pruv	1 case: obl=22 1	--infer=59a1f98d4691
@@ -3296,7 +3296,7 @@ runtime|tests/runtime/p7_rt_fixed_oob_unverified.pruv	1 case: obl=1 1	--infer=25
 runtime|tests/runtime/p7_rt_fixed_oob_write.pruv	1 case: obl=4 1	--infer=f5e9c2ddef2b
 runtime|tests/runtime/p7_rt_fixed_param.pruv	1 case: obl=44 1	--infer=4ce4ce86c161
 runtime|tests/runtime/p7_rt_fixed_place.pruv	1 case: obl=14 1	--infer=6fe9f2345d6e
-runtime|tests/runtime/p7_rt_fixed_place_if.pruv	1 case: obl=24 1	--infer=6cbb12a4a2b1
+runtime|tests/runtime/p7_rt_fixed_place_if.pruv	1 case: obl=24 1	--infer=cd67e1c1156a
 runtime|tests/runtime/p7_rt_fixed_proven.pruv	1 case: obl=17 1	--infer=917f2c1ced00
 runtime|tests/runtime/p7_rt_fixed_r1.pruv	1 case: obl=30 1	--infer=bf7095face86
 runtime|tests/runtime/p7_rt_fixed_range.pruv	1 case: obl=18 1	--infer=59cfafce3238
@@ -3325,7 +3325,7 @@ runtime|tests/runtime/p9_rt_match_call_lit.pruv	1 case: obl=7 1	--infer=63a3e3bb
 runtime|tests/runtime/p9_rt_match_generic.pruv	1 case: obl=1 1	--infer=195b74e56d4b
 runtime|tests/runtime/p9_rt_match_order.pruv	1 case: obl=19 1	--infer=a60cc8cbcc68
 runtime|tests/runtime/p9_rt_match_owned.pruv	1 case: obl=26 1	--infer=275296152e72
-runtime|tests/runtime/p9_rt_match_scrutinee.pruv	1 case: obl=69 1	--infer=2fe5b3b4b78e
+runtime|tests/runtime/p9_rt_match_scrutinee.pruv	1 case: obl=69 1	--infer=7d400a6fc150
 runtime|tests/runtime/p9_rt_match_take.pruv	1 case: obl=26 1	--infer=5c01334bbbb9
 runtime|tests/runtime/p9_rt_match_tuple_slice.pruv	1 case: obl=51 1	--infer=af5b5d7ec13f
 runtime|tests/runtime/p9_rt_match_unchecked.pruv	1 case: obl=2 1	--infer=d432d4238edd
@@ -3343,7 +3343,7 @@ runtime|tests/runtime/p9_rt_value_match_mut.pruv	1 case: obl=4 1	--infer=60655dc
 runtime|tests/runtime/p9_rt_value_match_vec_mut.pruv	1 case: obl=2 1	--infer=aeae1d835fe3
 runtime|tests/runtime/p9b2_rt_panic_name.pruv	1 case: obl=2 1	--infer=f2253db38eac
 runtime|tests/runtime/p9b2_rt_trait_names.pruv	1 case: obl=12 1	--infer=a8fca41241e1
-runtime|tests/runtime/p9b3_rt_generic.pruv	1 case: obl=45 1	--infer=de9e86bb361f
+runtime|tests/runtime/p9b3_rt_generic.pruv	1 case: obl=45 1	--infer=4319aae4ddee
 runtime|tests/runtime/p9b3_rt_panic_free.pruv	1 case: obl=1 1	--infer=fe51ee896ab5
 runtime|tests/runtime/p9b3_rt_panic_name.pruv	1 case: obl=2 1	--infer=b0d2871fc37d
 runtime|tests/runtime/p9b_rt_counter.pruv	1 case: obl=10 1	--infer=e6543c669f85
@@ -3569,7 +3569,7 @@ runtime|tests/runtime/sdl33_rt_f64_compound.pruv	1 case: obl=10 1	--infer=a35978
 runtime|tests/runtime/sdl33_rt_f64_contract_index.pruv	1 case: obl=2 1	--infer=b01584fc2988
 runtime|tests/runtime/sdl33_rt_f64_host_len.pruv	1 case: obl=1 1	--infer=3f9be2dd2695
 runtime|tests/runtime/sdl33_rt_f64_scalar.pruv	1 case: obl=2 1	--infer=fc4b50883688
-runtime|tests/runtime/sdl33_rt_f64_text.pruv	1 case: obl=20 1	--infer=2ba08bf36176
+runtime|tests/runtime/sdl33_rt_f64_text.pruv	1 case: obl=20 1	--infer=2e4fa76aa30f
 runtime|tests/runtime/sdl33_rt_f64_vec.pruv	1 case: obl=153 1	--infer=a231ace6ac05
 runtime|tests/runtime/sdl33_rt_vec_string_mixed.pruv	1 case: obl=34 1	--infer=d199d2905e5e
 runtime|tests/runtime/sdl34_rt_f64_host_str.pruv	1 case: obl=2 1	--infer=4c8e618f4ac6

@@ -27,6 +27,9 @@ use crate::sys::{Ast, Sat, Solver, ZModel};
 /// P18b (RUST_PARITY 18.1): the `run_attempt` stage of the abstract attempt over registered FP terms and its rlimit.
 const FP_ABSTRACT: u8 = 9;
 const FP_ABSTRACT_RLIMIT: u32 = 4_000_000;
+/// Limit the extra work before a content proof falls back to the exact query.
+const WITHOUT_COPIES: u8 = 10;
+const WITHOUT_COPIES_RLIMIT: u32 = 1_000_000;
 
 /// verify.py `query_status`: verdict + `reason_unknown` → status for recording.
 pub fn query_status(result: Sat, reason: Option<&str>) -> &'static str {
@@ -319,6 +322,18 @@ impl<'a> FnVerifier<'a> {
         if !self.fp_terms.is_empty() && self.run_attempt(&st.pc, g, ob, FP_ABSTRACT, idx).1 == Sat::Unsat {
             return;
         }
+        // Long builders accumulate two quantified byte-copy facts per append.
+        // First try the length proof without these expensive assumptions. Only
+        // UNSAT transfers to the full query; keep the normal stages for models,
+        // content proofs and resource exhaustion.
+        if self.copy_facts.len() >= 8 && matches!(code, "call_requires" | "ensures") {
+            let reduced: Vec<_> = st.pc.iter().filter(|p| !self.copy_facts.contains(&p.id())).cloned().collect();
+            if st.pc.len() - reduced.len() >= 8
+                && self.run_attempt(&reduced, g, ob, WITHOUT_COPIES, idx).1 == Sat::Unsat
+            {
+                return;
+            }
+        }
         let mut relaxed: Option<Vec<(String, Json)>> = None;
         let (mut sol, mut r);
         if self.agg_goal(ob, code, st) {
@@ -577,13 +592,18 @@ impl<'a> FnVerifier<'a> {
     }
 
     /// `stage`: 0 without lemmas, 1 with the aggregate lemmas, 2 with those and the count range split (verify.py
-    /// `run(2)`); the trace records `lemmas` as `stage > 0`, as verify.py `bool(with_lemmas)`.
+    /// `run(2)`). The two abstract stages use no lemmas and have their own resource caps.
     /// `FP_ABSTRACT` (P18b, RUST_PARITY 18.1): no lemmas, the FP facts added, every registered FP term replaced by its
     /// fresh constant, rlimit at most `FP_ABSTRACT_RLIMIT`.
     fn run_attempt(&mut self, pc: &[Ast], g: &[Ast], ob: &Ast, stage: u8, idx: Option<usize>) -> (Solver, Sat) {
         let abs = stage == FP_ABSTRACT;
-        let with_lemmas = stage > 0 && !abs;
-        let rlimit = if abs { Some(self.qcfg.rlimit.map_or(FP_ABSTRACT_RLIMIT, |r| r.min(FP_ABSTRACT_RLIMIT))) } else { self.qcfg.rlimit };
+        let with_lemmas = matches!(stage, 1 | 2);
+        let capped = |cap| Some(self.qcfg.rlimit.map_or(cap, |r| r.min(cap)));
+        let rlimit = match stage {
+            FP_ABSTRACT => capped(FP_ABSTRACT_RLIMIT),
+            WITHOUT_COPIES => capped(WITHOUT_COPIES_RLIMIT),
+            _ => self.qcfg.rlimit,
+        };
         let q = &self.qcfg;
         let mut sol = Solver::with_options(&self.z, q.timeout_ms, rlimit, q.seed);
         let (from, to): (Vec<Ast>, Vec<Ast>) = if abs { self.fp_terms.iter().rev().cloned().unzip() } else { (Vec::new(), Vec::new()) };

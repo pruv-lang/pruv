@@ -1288,6 +1288,9 @@ pub struct FnVerifier<'a> {
     bv_shadow: HashMap<u32, (Ast, Ast, Vec<Ast>)>,
     /// R-6-3a: templates keyed by the exact quantified formula. Membership here does not assert the formula.
     skip_links: HashMap<u32, SkipLinks>,
+    /// Hints for a weaker first query only. A recycled id can at worst omit
+    /// an unrelated premise in that attempt, never add one.
+    pub(crate) copy_facts: HashSet<u32>,
     /// P18a: an f64 `+ - * /` of two non-constant operands was encoded (an unknown result then names P18b).
     pub(crate) fp_var_arith: bool,
     /// P18b (RUST_PARITY 18): registered FP terms (bit-level term, fresh FP64 constant) in registration order; the
@@ -1866,6 +1869,7 @@ impl<'a> FnVerifier<'a> {
             view_term_sums: HashMap::new(),
             bv_shadow: HashMap::new(),
             skip_links: HashMap::new(),
+            copy_facts: HashSet::new(),
             fp_var_arith: false,
             fp_terms: Vec::new(),
             fp_facts: Vec::new(),
@@ -7549,10 +7553,20 @@ impl<'a> FnVerifier<'a> {
                 let body1 = res.a.select(&k).eq(&sv.a.select(&k));
                 let f1 = z.forall(std::slice::from_ref(&k), &rng1.implies(&body1), &[]);
                 self.assume(st, g, f1);
-                let rng2 = z.and(&[k.ge_i(0), k.lt(&t.n)]);
-                let body2 = res.a.select(&sv.n.add(&k)).eq(&t.a.select(&k));
+                self.copy_facts.insert(st.pc.last().unwrap().id());
+                // For a lambda-backed slice, index the copy by destination.
+                // A read of res[k] can instantiate it even with a symbolic
+                // prefix. Substituting k = sv.n + j gives the same byte law.
+                let (rng2, body2) = if t.a.is_quantifier() {
+                    (z.and(&[k.ge(&sv.n), k.lt(&res.n)]),
+                     res.a.select(&k).eq(&t.a.select(&k.sub(&sv.n))))
+                } else {
+                    (z.and(&[k.ge_i(0), k.lt(&t.n)]),
+                     res.a.select(&sv.n.add(&k)).eq(&t.a.select(&k)))
+                };
                 let f2 = z.forall(std::slice::from_ref(&k), &rng2.implies(&body2), &[]);
                 self.assume(st, g, f2);
+                self.copy_facts.insert(st.pc.last().unwrap().id());
                 Ok(Val::Arr(res))
             }
             "str_char_span" => {
@@ -8744,7 +8758,7 @@ impl<'a> FnVerifier<'a> {
     }
 
     fn place_ite(&self, cond: &Ast, a: &Val, b: &Val) -> R<Val> {
-        let ite = |a: &Ast, b: &Ast| self.z.ite(cond, a, b);
+        let ite = |a: &Ast, b: &Ast| if a.same(b) { a.clone() } else { self.z.ite(cond, a, b) };
         let arr = |a: &Arr, b: &Arr| a.like(ite(&a.a, &b.a), ite(&a.n, &b.n), &a.name);
         Ok(match (a, b) {
             (Val::Arr(a), Val::Arr(b)) => Val::Arr(arr(a, b)),
@@ -8923,8 +8937,108 @@ impl<'a> FnVerifier<'a> {
         Ok(())
     }
 
+    /// Recognize either a direct Vec length or a String length defined by
+    /// an unconditional equality. Check the entire term by structural identity.
+    fn literal_growth(old: &Ast, new: &Ast, facts: &[Ast]) -> Option<i64> {
+        if old.same(new) { return Some(0); }
+        let delta = |sum: &Ast| {
+            let k = sum.children().last()?.numeral_string()?.parse::<i64>().ok()?;
+            (k >= 0 && sum.same(&old.add_i(k))).then_some(k)
+        };
+        delta(new).or_else(|| facts.iter().find_map(|p| {
+            let args = p.children();
+            let rhs = args.get(1)?;
+            if !args[0].same(new) { return None; }
+            let k = delta(rhs)?;
+            p.same(&new.eq(rhs)).then_some(k)
+        }))
+    }
+
+    /// Share the continuation of a sequence of buffer updates. A fresh selector
+    /// chooses one *surviving* exit, including its entire path suffix. Tests need
+    /// not be disjoint or exhaustive (an arm may return, break or branch again).
+    /// The same selector chooses all the live values, including array contents.
+    fn join_buffers(&mut self, mut base: State, exits: &[State]) -> Option<State> {
+        use std::rc::Rc;
+        let prefix = base.pc.len();
+        if exits.len() < 2 || exits.iter().any(|s| {
+            s.pc.len() < prefix || !base.pc.iter().zip(&s.pc).all(|(a, b)| a.same(b))
+                || !Rc::ptr_eq(&s.rev, &base.rev) || !Rc::ptr_eq(&s.apps, &base.apps)
+                || !Rc::ptr_eq(&s.rev_scoped, &base.rev_scoped) || !Rc::ptr_eq(&s.unscoped, &base.unscoped)
+        }) {
+            return None;
+        }
+        // Keep only the incoming observation and let caches. Facts first seen
+        // on one exit are guarded, so they cannot suppress later observations.
+        let mut changed = false;
+        // Bindings are ordered. Check the shared prefix once instead of
+        // searching each exit's environment for every live variable.
+        for (i, (name, v)) in base.env.0.iter().enumerate() {
+            for s in exits {
+                let (key, value) = s.env.0.get(i)?;
+                if key != name { return None; }
+                match (v, value) {
+                    (Val::Arr(a), Val::Arr(b)) if a.elem == b.elem && a.ety == b.ety && a.fix == b.fix => {
+                        // Closed view lists have a distinct prefix-sum function
+                        // per array term. An ITE would lose the arm's sum facts.
+                        if !a.a.same(&b.a) && (self.view_term_sums.contains_key(&a.a.id())
+                            || self.view_term_sums.contains_key(&b.a.id())) {
+                            return None;
+                        }
+                        changed |= !a.a.same(&b.a) || !a.n.same(&b.n);
+                    }
+                    (Val::Int(_), Val::Int(_)) | (Val::Bool(_), Val::Bool(_)) | (Val::Unit, Val::Unit) => {}
+                    (Val::Dt(_, a), Val::Dt(_, b)) if a == b => {}
+                    _ => return None,
+                }
+            }
+        }
+        if !changed { return None; }
+        let choice = self.z.fresh_int_const("exit");
+        let guards: Vec<_> = (0..exits.len()).map(|i| choice.eq(&self.z.int(i as i64))).collect();
+        base.pc.push(self.z.or(&guards));
+        for (s, guard) in exits.iter().zip(&guards) {
+            for p in &s.pc[prefix..] {
+                let fact = guard.implies(p);
+                if self.copy_facts.contains(&p.id()) {
+                    self.copy_facts.insert(fact.id());
+                }
+                base.pc.push(fact);
+            }
+        }
+        for (i, (_, v)) in base.env.0.iter_mut().enumerate() {
+            let mut merged = exits.last()?.env.0[i].1.clone();
+            for (s, guard) in exits.iter().zip(&guards).rev().skip(1) {
+                merged = self.place_ite(guard, &s.env.0[i].1, &merged).ok()?;
+            }
+            if let (Val::Arr(old), Val::Arr(new)) = (&*v, &mut merged) {
+                if !old.n.same(&new.n) {
+                    let len = self.z.fresh_int_const("joined_len");
+                    base.pc.push(len.eq(&new.n));
+                    // Give linear arithmetic a bound without forcing a case
+                    // split on every preceding optional literal append.
+                    let growth = exits.iter().try_fold(0, |max, s| {
+                        let n = &s.env.0[i].1.try_arr().ok()?.n;
+                        let delta = Self::literal_growth(&old.n, n, &s.pc[prefix..])?;
+                        Some(max.max(delta))
+                    });
+                    if let Some(max) = growth {
+                        base.pc.push(len.le(&old.n.add_i(max)));
+                    }
+                    new.n = len;
+                }
+            }
+            *v = merged;
+        }
+        Some(base)
+    }
+
     /// Execute a block and discard its local place bindings and width metadata on scope exit.
     pub(crate) fn exec_block(&mut self, stmts: &[Stmt], st: State) -> R<Vec<State>> {
+        // Keep small forks separate. Four binary branches already duplicate
+        // the tail sixteen times, outweighing the cost of conditional terms.
+        let branch = |s: &Stmt| matches!(s, Stmt::If(_) | Stmt::Match(_));
+        let join = stmts.iter().filter(|s| branch(s)).nth(3).is_some();
         let outer_places = st.places.clone();
         let outer_widths = st.narrow_bindings.clone();
         let mut states = vec![st];
@@ -8935,7 +9049,16 @@ impl<'a> FnVerifier<'a> {
             }
             let mut nxt: Vec<State> = Vec::new();
             for cur in states {
-                nxt.extend(self.exec(stmt, cur)?);
+                if join && branch(stmt) {
+                    let exits = self.exec(stmt, cur.clone())?;
+                    if let Some(merged) = self.join_buffers(cur, &exits) {
+                        nxt.push(merged);
+                    } else {
+                        nxt.extend(exits);
+                    }
+                } else {
+                    nxt.extend(self.exec(stmt, cur)?);
+                }
             }
             states = nxt;
             if states.is_empty() {
