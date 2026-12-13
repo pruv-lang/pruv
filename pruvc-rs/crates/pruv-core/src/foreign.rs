@@ -41,7 +41,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 148] = [
+pub const CATALOG_NAMES: [&str; 150] = [
     "vec_new",
     "vec_with_capacity",
     "vec_push",
@@ -89,6 +89,8 @@ pub const CATALOG_NAMES: [&str; 148] = [
     "string_to_str",
     "string_into_str",
     "str_into_string",
+    "string_into_boxed_str",
+    "boxed_str_into_string",
     "file_open_read",
     "file_create",
     "file_read_all",
@@ -541,6 +543,13 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
             ret: GType::str(),
             effects: vec![],
             tparams: vec![],
+        },
+        // R-6e-29a: shrinking a String can allocate. Converting back reuses the buffer.
+        "string_into_boxed_str" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![p("s", string_t(), true)], ret: GType::from_key("boxed_str"), effects: alloc(), tparams: vec![],
+        },
+        "boxed_str_into_string" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![p("s", GType::from_key("boxed_str"), true)], ret: string_t(), effects: vec![], tparams: vec![],
         },
         // R-6e-23b (SD-LANG-15, gap 55): the inverse, consume an owned str and hand its buffer over as the String
         "str_into_string" => CatFn { requires: vec![], ensures: vec![],
@@ -1391,7 +1400,7 @@ impl<'a> Ownership<'a> {
                 Ok(Some(st))
             }
             Stmt::Let(l) if l.borrowed && l.ty == "str" && crate::check::string_place(&l.value)
-                && crate::llvmgen::expr_ty(&l.value).as_deref() == Some("string")
+                && matches!(crate::llvmgen::expr_ty(&l.value).as_deref(), Some("string" | "boxed_str"))
                 || l.borrowed && (l.ty == "str" || key_is_array(&l.ty))
                     && matches!(&l.value, Expr::Call(c) if crate::ast::ValueIf::matches(c)) => {
                 // GAPFIX-14a S1 (R-6d-3d): `let x: ref str = P` reads the String place P in place (LB2 checks the
@@ -1771,7 +1780,7 @@ impl<'a> Ownership<'a> {
             // LG8: a record or enum root consumed by a field or binder move is checked too
             if v.ty.as_deref().is_some_and(|t| key_is_array(t) || t == "str")
                 || (st.contains(&v.name)
-                    && v.ty.as_ref().is_some_and(|t| self.enums.contains(t) || (t == "string" && self.consumed_binders.contains(&v.name)) || t.starts_with("hashmap<") || GType::from_key(t).owns_string()))
+                    && v.ty.as_ref().is_some_and(|t| self.enums.contains(t) || t == "boxed_str" || (t == "string" && self.consumed_binders.contains(&v.name)) || t.starts_with("hashmap<") || GType::from_key(t).owns_string()))
             {
                 self.use_(&v.name, v.line, v.col, st)?;
             }
@@ -2347,8 +2356,8 @@ impl<'a> Ownership<'a> {
                 if i == 1 && crate::borrowed::key_call(e) { return false; }
                 if i == 1 && e.name == "vec_push" && matches!(&e.args[0], Expr::InoutArg(a)
                     if matches!(&*a.expr, Expr::Var(v) if self.view_lists.contains(&v.name))) { return false; }
-                p.take || (e.name == "set_insert" && i == 1 && matches!(&e.args[i], Expr::Move(_) | Expr::Call(_))) || (e.name == "map_insert" && i == 1 && matches!(crate::llvmgen::expr_ty(&e.args[i]).as_deref(), Some("string" | "array_u16"))) || (i + 1 == e.args.len() && matches!(e.name.as_str(), "vec_push" | "map_insert")
-                    && crate::llvmgen::expr_ty(&e.args[i]).as_ref().is_some_and(|t| t == "string" || self.aggregates.contains(t)
+                p.take || (e.name == "set_insert" && i == 1 && matches!(&e.args[i], Expr::Move(_) | Expr::Call(_))) || (e.name == "map_insert" && i == 1 && matches!(crate::llvmgen::expr_ty(&e.args[i]).as_deref(), Some("string" | "boxed_str" | "array_u16"))) || (i + 1 == e.args.len() && matches!(e.name.as_str(), "vec_push" | "map_insert")
+                    && crate::llvmgen::expr_ty(&e.args[i]).as_ref().is_some_and(|t| matches!(t.as_str(), "string" | "boxed_str" | "option<string>" | "option<boxed_str>") || self.aggregates.contains(t)
                         // LG7-5 (R-6e-22b): a pushed row of `Vec<Vec<T>>` moves into the outer vector
                         || e.name == "vec_push" && crate::check::nested_row(&GType::from_key(t))))
             }).collect(),

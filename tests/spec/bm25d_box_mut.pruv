@@ -1,0 +1,4 @@
+// spec: R-6e-29a reject
+fn bad(take b: Box<str>) -> String ! alloc {
+  return string_push_str(move b, "x");
+}

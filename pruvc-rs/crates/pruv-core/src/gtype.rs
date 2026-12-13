@@ -142,6 +142,14 @@ impl GType {
         self.owner.is_none() && collection_arity(&self.name).is_some()
     }
 
+    pub(crate) fn is_text_option(&self) -> bool {
+        self.owner.is_none() && self.name == "option" && matches!(self.args.as_slice(), [a] if a.is_owned_text())
+    }
+
+    pub(crate) fn is_owned_text(&self) -> bool {
+        self.owner.is_none() && self.args.is_empty() && matches!(self.name.as_str(), "string" | "boxed_str")
+    }
+
     pub(crate) fn has_string_error(&self) -> bool {
         self.result_error().is_some_and(|e| e.owner.is_none() && e.name == "string" && e.args.is_empty())
     }
@@ -151,7 +159,7 @@ impl GType {
     pub(crate) fn has_string_value(&self) -> bool {
         let plain_string = |t: &GType| t.owner.is_none() && t.name == "string" && t.args.is_empty();
         match (self.owner.as_ref(), self.name.as_str(), self.args.first()) {
-            (None, "option", Some(a)) => plain_string(a),
+            (None, "option", Some(a)) => a.is_owned_text(),
             (None, "result", Some(a)) => plain_string(a)
                 || (a.owner.is_none() && a.name == "option" && a.args.first().is_some_and(plain_string)),
             _ => false,
@@ -222,7 +230,7 @@ impl GType {
     pub(crate) fn string_record_map_value(&self) -> Option<&GType> {
         match (self.owner.as_ref(), self.name.as_str(), self.args.as_slice()) {
             (None, "hashmap", [k, v, ..])
-                if k.to_key() == "string" && v.args.is_empty() && v.is_user_type() => Some(v),
+                if k.is_owned_text() && v.args.is_empty() && v.is_user_type() => Some(v),
             _ => None,
         }
     }
@@ -377,7 +385,7 @@ pub fn collection_arity(name: &str) -> Option<usize> {
     match name {
         "vec" | "vecdeque" | "hashset" => Some(1),
         "hashmap" => Some(2),
-        "string" => Some(0),
+        "string" | "boxed_str" => Some(0),
         "file" => Some(0), // G10 A0
         "process" | "process_args" => Some(0), // G10 proc A0
         "socket" | "listener" | "loop" => Some(0),      // G10 net A0
@@ -393,6 +401,7 @@ pub fn collection_spelling(name: &str) -> Option<&'static str> {
         "hashset" => Some("HashSet"),
         "hashmap" => Some("HashMap"),
         "string" => Some("String"),
+        "boxed_str" => Some("Box<str>"),
         "file" => Some("File"), // G10 A0
         "process" => Some("Process"), // G10 proc A0
         "process_args" => Some("ProcessArgs"),
@@ -439,10 +448,10 @@ pub(crate) fn key_is_nested_collection_field(key: &str) -> bool {
     // LG7-5 (R-6e-22b): a `Vec<Vec<T>>` field holds nested owned rows like a `Vec<String>` field
     if let Some(args) = key.strip_prefix("hashmap<").and_then(|s| s.strip_suffix('>')) {
         let args = args.strip_suffix(",Fx").unwrap_or(args);
-        return matches!(args.split_once(','), Some(("string" | "i64" | "bool" | "array_u16", "bool" | "i64"))
-            | Some(("string", "usize")) | Some(("i64" | "bool", "f64")));
+        return matches!(args.split_once(','), Some(("string" | "boxed_str" | "i64" | "bool" | "array_u16", "bool" | "i64"))
+            | Some(("string" | "boxed_str", "usize" | "u32")) | Some(("i64" | "bool", "f64")));
     }
-    matches!(key, "vec<string>"
+    matches!(key, "vec<string>" | "vec<boxed_str>" | "vec<option<string>>" | "vec<option<boxed_str>>"
         | "vec<vec<string>>" | "vec<vec<i64>>" | "vec<vec<bool>>")
 }
 
@@ -450,7 +459,7 @@ pub(crate) fn key_is_nested_collection_field(key: &str) -> bool {
 pub(crate) fn key_is_owned_field(key: &str, tt: &crate::typeinfo::TypeTable) -> bool {
     // R-6e-29: an `Option<String>` field owns its String like a String field
     // R-6e-31: an `Option<[i64]>` / `Option<Vec<i64>>` field owns its buffer the same way
-    key_is_scalar_vec(key) || crate::llvmgen::host_vec_enum(tt, key).is_some() || key == "string" || key == "option<string>" || key_is_nested_collection_field(key)
+    key_is_scalar_vec(key) || crate::llvmgen::host_vec_enum(tt, key).is_some() || matches!(key, "string" | "boxed_str" | "option<string>" | "option<boxed_str>") || key_is_nested_collection_field(key)
         || GType::try_from_key(key).is_ok_and(|t| t.has_buffer_value())
 }
 
@@ -944,6 +953,7 @@ pub fn encode(ty: &GType) -> Result<String, String> {
     if let Some(n) = ty.const_value() {
         return Ok(format!("k{}", n));
     }
+    if ty.owner.is_none() && ty.name == "boxed_str" && ty.args.is_empty() { return Ok(ty.name.clone()); }
     if *ty == GType::i64() {
         return Ok("i".to_string());
     }

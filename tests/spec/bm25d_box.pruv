@@ -1,0 +1,39 @@
+// spec: R-6e-29a R-6e-13a accept
+struct Index { ids: HashMap<Box<str>, u32, Fx>, title: Box<str> }
+fn lookup(i: Index, token: str) -> bool {
+  return map_contains::<Box<str>, u32, Fx>(i.ids, token);
+}
+pub fn check() -> i64 ! alloc {
+  let text: String = string_from("red");
+  let mut idx: Index = Index { ids: map_new::<Box<str>, u32, Fx>(), title: string_into_boxed_str(move text) };
+  if len(idx.title) != 3 || idx.title[0] != 114 || !string_eq(idx.title, "red") { return -1; }
+  idx.ids = map_insert::<Box<str>, u32, Fx>(move idx.ids, string_into_boxed_str(string_from("red")), 0);
+  if len(idx.title) > 0 {
+    let title: ref str = idx.title;
+    if string_byte(idx.title, 0) != 114 || !lookup(idx, title) { return -2; }
+  } else { return -2; }
+  match map_get::<Box<str>, u32, Fx>(idx.ids, idx.title) {
+    Some(id) => { if id != 0 { return -3; } }
+    None => { return -4; }
+  }
+  let mut names: Vec<Option<Box<str>>> = vec_with_capacity::<Option<Box<str>>>(1);
+  names = vec_push::<Option<Box<str>>>(move names, None::<Box<str>>);
+  for (name, pos) in move idx.ids invariant len(names) == 1 {
+    if pos == 0 { replace(inout names[0], Some::<Box<str>>(move name)); }
+  }
+  match vec_get::<Option<Box<str>>>(names, 0) {
+    Some(s) => { if !string_eq(s, idx.title) { return -5; } }
+    None => { return -6; }
+  }
+  let mut labels: Vec<Box<str>> = vec_new::<Box<str>>();
+  labels = vec_push::<Box<str>>(move labels, string_into_boxed_str(string_from("ok")));
+  if !string_eq(vec_get::<Box<str>>(labels, 0), "ok") { return -7; }
+  let back: String = boxed_str_into_string(string_into_boxed_str(string_from("text")));
+  return len(back);
+}
+
+fn lookup_range(m: HashMap<Box<str>, u32>, k: str) -> i64
+  ensures is_some(map_lookup::<Box<str>, u32>(m, k)) ==> 0 <= some_val(map_lookup::<Box<str>, u32>(m, k))
+{
+  return len(m);
+}

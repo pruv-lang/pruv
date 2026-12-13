@@ -2545,6 +2545,7 @@ impl Checker {
                 "HashSet" => "hashset".to_string(),
                 "HashMap" => "hashmap".to_string(),
                 "String" => "string".to_string(),
+                "Box" if args == [strt()] => return GType::from_key("boxed_str"),
                 "File" => "file".to_string(), // G10 A0
                 "Process" => "process".to_string(), // G10 proc A0
                 "ProcessArgs" => "process_args".to_string(),
@@ -2582,7 +2583,7 @@ impl Checker {
 
     /// `norm_type` on an AST type key that may need normalization.
     fn norm_key(&self, key: &str) -> String {
-        if !(key.contains("Vec") || key.contains("HashSet") || key.contains("HashMap") || key.contains("String") || key.contains("File") || key.contains("Process")
+        if !(key.contains("Vec") || key.contains("HashSet") || key.contains("HashMap") || key.contains("String") || key.contains("Box<") || key.contains("File") || key.contains("Process")
             || key.contains("Socket") || key.contains("Listener") || key.contains("Loop") || key.contains("result<")
             || key.contains(crate::gtype::TUPLE_PREFIX))
         {
@@ -3020,7 +3021,7 @@ impl Checker {
         }
         let key_skip = usize::from(u16_key_map(ty)); // R-6e-5a: the key slot is checked by u16_key_map
         if ty.view_base().is_none() && !u16_option(ty) && !wide_int_wrapper(ty) && !option_wide_vec(ty) && !vec_wide_option(ty) && ty.args[key_skip.min(ty.args.len())..].iter().any(contains_unsupported_small_int_arg)
-            && !self.u64_result(ty) && !matches!(ty.to_key().as_str(), "hashmap<string,usize>" | "hashmap<string,usize,Fx>") {
+            && !self.u64_result(ty) && !(ty.name == "hashmap" && matches!(ty.args.as_slice(), [k, v, ..] if k.is_owned_text() && matches!(v.name.as_str(), "usize" | "u32"))) {
             return Err(small_int_unsupported(line, col, "non-i64 integer and [u16] type arguments require P11", "use i64"));
         }
         if ty.view_payload().is_some() {
@@ -3078,7 +3079,7 @@ impl Checker {
                 if nested_row(&ty.args[0]) {
                     return Ok(());
                 }
-                if ty.args[0].to_key() != "string" && !vec_wide_option(ty) {
+                if !ty.args[0].is_owned_text() && !ty.args[0].is_text_option() && !vec_wide_option(ty) {
                     self.collection_payload(line, col, &ty.args[0], "a Vec element")?;
                 }
             } else if ty.name == "vecdeque" && ty.args.len() == 1 {
@@ -3089,7 +3090,7 @@ impl Checker {
                 }
             } else if ty.name == "hashmap" && (ty.args.len() == 2 || ty.is_fx_map()) {
                 let k = &ty.args[0];
-                let text_key = k.to_key() == "string";
+                let text_key = k.is_owned_text();
                 if k.owner.is_none() && k.name == "array_u16" {
                     // SD-LANG-31 R-6e-5a: a [u16] key holds an i64 or bool value
                     if !u16_key_map(ty) {
@@ -3108,7 +3109,7 @@ impl Checker {
                 }
                 let v = &ty.args[1];
                 // LG16-F2: an owned `String` or `Option<String>` value, Rust `HashMap<K, String>` (i64 or String keys)
-                if text_key && v.to_key() == "usize" { return Ok(()); }
+                if text_key && matches!(v.to_key().as_str(), "usize" | "u32") { return Ok(()); }
                 if text_value(v) {
                     if !text_key && *k != i64t() {
                         return Err(terr(line, col, "foreign_owned_type", "String map values require i64 or String keys", ""));
@@ -3420,10 +3421,10 @@ impl Checker {
         }
         let catalog_collection = what.strip_prefix("function ").filter(|n|
             !self.funcs.contains_key(*n) && (collection_catalog(n)
-                || *n == "map_lookup" && targs[0].to_key() == "string"));
+                || *n == "map_lookup" && targs[0].is_owned_text()));
         if let Some(name) = catalog_collection {
             // R-6e-5 (LG-16): map_contains keys are String or i64 only
-            if name == "map_contains" && targs[0] != i64t() && targs[0].to_key() != "string" {
+            if name == "map_contains" && targs[0] != i64t() && !targs[0].is_owned_text() {
                 return Err(terr(line, col, "type_mismatch", "map_contains requires String or i64 keys", ""));
             }
             if name == "vec_extend_from_slice" && targs[0] != i64t() && targs[0] != boolt() && !self.is_struct(&targs[0]) {
@@ -3563,9 +3564,8 @@ impl Checker {
         for (i, f) in prog.functions.iter().enumerate() {
             self.enter(&fn_owner(&f.name), &f.tparams);
             for p in &f.params {
-                // R-6e-29: only a read entry parameter, with no element access or ownership transfer.
-                if p.ty == "vec<option<string>>" && !p.take && p.mode_pos.is_none() && self.host_entry.get(i) == Some(&true) {
-                    continue;
+                if p.ty == "vec<option<string>>" && (p.take || p.mode_pos.is_some()) && self.host_entry.get(i) == Some(&true) {
+                    self.collection_payload(f.line, f.col, &GType::from_key("option<string>"), "a Vec element")?;
                 }
                 if !p.borrowed_keys {
                     self.check_type(f.line, f.col, &GType::from_key(&p.ty))?;
@@ -4038,7 +4038,7 @@ impl Checker {
             ("hashset", [k]) => *k == i64t() || k.to_key() == "string",
             ("vecdeque", [v]) => self.owned_aggregate(v),
             ("vec", [v]) => self.collection_aggregate(v) || self.recursive_vec_element(v),
-            ("hashmap", [k, v, ..]) => (*k == i64t() || k.to_key() == "string") && (self.collection_aggregate(v) || text_value(v)),
+            ("hashmap", [k, v, ..]) => (*k == i64t() || k.is_owned_text()) && (self.collection_aggregate(v) || text_value(v)),
             _ => false,
         }
     }
@@ -4836,7 +4836,7 @@ impl Checker {
             let opt_struct = pt.owner.is_none() && pt.name == "option" && pt.args.len() == 1
                 && self.is_extended(&pt.args[0])
                 && (self.owned_aggregate(&pt.args[0]) || self.plain_collection_struct(&pt.args[0]));
-            if p.take && !pt.is_array() && !pt.is_collection_owner() && !self.owned_aggregate(&pt)
+            if p.take && !pt.is_array() && !pt.is_collection_owner() && !self.collection_aggregate(&pt)
                 && !self.plain_collection_struct(&pt) && !opt_struct
                 && !(host && crate::llvmgen::host_record_param(&self.tt, p).is_some())
                 && !(host && (crate::llvmgen::host_enum(&self.tt, &p.ty).is_some() || crate::llvmgen::host_tuple(&self.tt, &p.ty).is_some())) {
@@ -6108,7 +6108,7 @@ impl Checker {
                 self.check_borrow(s.line, s.col, &s.name, &[])?; // G9 A0
                 let scalar_binder = v.scalar_mut_binder();
                 let record_binder = v.kind == "map_inout"
-                    && (self.collection_aggregate(&v.ty) || self.recursive_vec_element(&v.ty));
+                    && (self.collection_aggregate(&v.ty) || self.recursive_vec_element(&v.ty) || v.ty.is_text_option());
                 let scalar_inout = v.kind == "inout" && (v.ty.int_width().is_some() || v.ty == boolt());
                 if s.deref && !(scalar_binder || record_binder) {
                     return Err(terr(s.line, s.col, "type_mismatch",
@@ -6165,7 +6165,8 @@ impl Checker {
                 self.array_replace = None;
                 self.inout_vec_move = None;
                 checked?;
-                if record_binder && !matches!(&s.value, Expr::StructLit(_) | Expr::EnumCtor(_) | Expr::Call(_))
+                if record_binder && !(v.ty.is_text_option() && matches!(&s.value, Expr::Ctor(_)))
+                    && !matches!(&s.value, Expr::StructLit(_) | Expr::EnumCtor(_) | Expr::Call(_))
                     && !matches!(&s.value, Expr::Move(m) if m.fields.is_empty()
                         && scope.get(&m.name).is_some_and(|entry| matches!(entry.kind, "local" | "take")))
                 {
@@ -7623,7 +7624,7 @@ impl Checker {
         // R-6e-31h (SD-LANG-12): an owned String / array payload read through a borrowed place (a read parameter,
         // a field of a borrowed record or of a `vec_get` element) is viewed, not moved: Rust `match x.as_deref()`
         let elem_read = match field_place(&m.scrutinee) {
-            (Expr::Call(c), path) if c.name == "vec_get" && !path.is_empty() && !self.funcs.contains_key(&c.name)
+            (Expr::Call(c), path) if c.name == "vec_get" && (!path.is_empty() || t.is_text_option()) && !self.funcs.contains_key(&c.name)
                 && !c.args.is_empty() => place_root(&c.args[0]).map(str::to_string),
             _ => None,
         };
@@ -7631,7 +7632,7 @@ impl Checker {
         let view_payload_ok = t.owner.is_none() && t.name == "option"
             && (t.has_string_value() || t.args.first().is_some_and(|a| a.owner.is_none() && (a.is_array() || a.name == "vec")));
         m.borrow = m.borrow || view_payload_ok && (elem_read.is_some() || place_root(&m.scrutinee)
-            .and_then(|r| scope.get(r)).is_some_and(|e| matches!(e.kind, "param" | "ref_local" | "map_view")));
+            .and_then(|r| scope.get(r)).is_some_and(|e| matches!(e.kind, "param" | "ref_local" | "map_view" | "map_inout")));
         // GAPFIX-18 (LMAPVZ-G1): an `Option<R>` / `Option<E>` field (R, E own storage) of a read parameter or a `ref`
         // local is matched in place too; the Some binder borrows the payload (Rust `a.f.as_ref()`)
         let record_payload_ok = t.owner.is_none() && t.name == "option"
@@ -7772,7 +7773,7 @@ impl Checker {
                 let payload = if a.ctor == "Err" { t.result_error() } else { t.view_payload().or_else(|| t.args.first()) };
                 let payload = payload.cloned().unwrap_or_else(i64t);
                 // R-6e-31h: the Some binder of a borrowed read views the String payload as `str`
-                let payload = if (view || text_read) && a.ctor == "Some" && payload.name == "string" { strt() } else { payload };
+                let payload = if (view || text_read) && a.ctor == "Some" && payload.is_owned_text() { strt() } else { payload };
                 if a.ctor == "Ok" && payload == unitt() && a.binders.len() == 1 && a.binders[0].starts_with("pruv_else_") {
                     a.binders.clear(); // P8: the synthesized complement of `Err(e)` for Result<(), E>
                 }
@@ -8058,8 +8059,8 @@ impl Checker {
         let ty = self.expr(&mut st.place, scope, false)?;
         self.field_move = saved;
         let val = match (ty.owner.is_none(), ty.name.as_str(), ty.args.as_slice()) {
-            (true, "hashmap", [k, v, ..]) if k.to_key() == "string"
-                && (*v == i64t() || *v == boolt() || self.owned_aggregate(v)
+            (true, "hashmap", [k, v, ..]) if k.is_owned_text()
+                && (*v == i64t() || *v == boolt() || v.name == "u32" || self.collection_aggregate(v)
                     || consuming && (v.name == "usize" || text_value(v))) => v.clone(),
             _ if ty.is_array() || ty.view_base().is_some() || ty.is_vector() =>
                 return Err(terr(st.line, st.col, "for_enumerate",
@@ -8074,7 +8075,7 @@ impl Checker {
         }
         self.ckind = "code";
         let mut inner = scope.clone();
-        for (name, ty) in [(&st.key, GType::from_key("string")), (&st.val, val)] {
+        for (name, ty) in [(&st.key, ty.args[0].clone()), (&st.val, val)] {
             if inner.contains_key(name) {
                 return Err(terr(st.line, st.col, "shadow", format!("{} is already defined", name), "use a new name"));
             }
@@ -8156,7 +8157,7 @@ impl Checker {
             let utf16 = kind == crate::ast::ForKind::Utf16;
             let ct = self.text_expr(&mut place.clone(), scope, false)?;
             let base = ct.view_base().cloned().unwrap_or_else(|| ct.clone());
-            if base != strt() && base.to_key() != "string" {
+            if base != strt() && !base.is_owned_text() {
                 return Err(terr(line, col, "for_iterable",
                     format!("`{}` iterates a str or String, found {}", if utf16 { "encode_utf16()" } else if kind == ForKind::CharIndices { "char_indices()" } else { "chars()" }, tn(&ct)),
                     "iterate an array with `v.iter()`"));
@@ -8219,11 +8220,11 @@ impl Checker {
 
     fn expect_str_arg(&mut self, e: &mut Expr, scope: &Scope, contract: bool, view: bool) -> Res<()> {
         let got = self.text_expr(e, scope, contract)?;
-        if got.to_key() == "string" && Self::is_iteration_binder(e, scope) {
+        if got.is_owned_text() && Self::is_iteration_binder(e, scope) {
             return Ok(());
         }
         // GAPFIX-14a S1 (R-6d-3d): a String place is a `str` view in a view position (hand `&r.name` / `v[i].f.as_str()`)
-        if view && self.string_place_view && !contract && got.to_key() == "string" && string_place(e) {
+        if view && self.string_place_view && !contract && got.is_owned_text() && string_place(e) {
             return Ok(());
         }
         self.check_expected_type(e, &strt(), None, got)?;
@@ -8422,7 +8423,7 @@ impl Checker {
                 let source_is_place = place_root(&x.args[0]).is_some() || string_view && self.string_place_view && vec_elem_field(&x.args[0]);
                 let string_element = string_view && matches!(&x.args[0], Expr::Call(call)
                     if call.name == "vec_get" && !self.funcs.contains_key("vec_get")
-                        && call.targs.as_ref().is_some_and(|args| args.len() == 1 && args[0].name == "string"));
+                        && call.targs.as_ref().is_some_and(|args| args.len() == 1 && args[0].is_owned_text()));
                 self.in_view = true;
                 let r = (|| -> Res<()> {
                     // Check the source first so a nested view is reported where it is.
@@ -8435,7 +8436,7 @@ impl Checker {
                         if !source_is_place && !string_element {
                             return Err(Self::view_context(x));
                         }
-                        if got != GType::array_u8() && !((string_key || !c && self.string_place_view && string_place(&x.args[0])) && got.to_key() == "string") {
+                        if got != GType::array_u8() && !((string_key || !c && self.string_place_view && string_place(&x.args[0])) && got.is_owned_text()) {
                             self.check_expected_type(&x.args[0], ty, None, got)?;
                         }
                     } else {
@@ -8486,7 +8487,7 @@ impl Checker {
         // A direct byte argument can use the stored byte, just like a byte comparison.
         // Never narrow an i64 place, arithmetic result or non-byte element.
         if ty.name == "u8" && ty.owner.is_none() && got == i64t()
-            && matches!(e, Expr::Index(i) if matches!(expr_ty(&i.array).as_deref(), Some("array_u8" | "str" | "string")))
+            && matches!(e, Expr::Index(i) if matches!(expr_ty(&i.array).as_deref(), Some("array_u8" | "str" | "string" | "boxed_str")))
         {
             set_ty(e, ty);
             return Ok(false);
@@ -9111,7 +9112,7 @@ impl Checker {
                         } else {
                             self.scalar_left(x, scope, c)?
                         };
-                        let text = |t: &GType| t.owner.is_none() && matches!(t.name.as_str(), "str" | "string");
+                        let text = |t: &GType| t.owner.is_none() && matches!(t.name.as_str(), "str" | "string" | "boxed_str");
                         if text(&lt) {
                             let right = if matches!(&*x.right, Expr::StrLit(l) if !l.empty) {
                                 set_ty(&mut x.right, &strt());
@@ -9325,7 +9326,7 @@ impl Checker {
                     ));
                 }
                 let it = self.expect_index(&mut x.index, scope, c)?;
-                if at == strt() || at.to_key() == "string" {
+                if at == strt() || at.is_owned_text() {
                     return Ok(if !c && it != i64t() { GType::from_key("u8") } else { i64t() });
                 }
                 if at.is_collection() {
@@ -9340,7 +9341,7 @@ impl Checker {
                         ));
                     }
                     if at.name == "vec" && at.args.first().is_some_and(|a| a.has_string_value()) {
-                        return Err(terr(x.line, x.col, "foreign_owned_type", "only the length of Vec<Option<String>> is available", ""));
+                        return Err(terr(x.line, x.col, "foreign_owned_type", "optional text elements cannot be indexed in contracts", ""));
                     }
                     // LMAPCF-G2: a contract reads a Vec<String> element as text (`str`), e.g. a set / map key walk
                     // Only trusted `result[i]` stays unread (R-6d-1: a trusted Vec<String> result states its length only)
@@ -10328,7 +10329,7 @@ impl Checker {
             Some(ty) => ty,
             None => self.text_expr(arg, scope, c)?,
         };
-        if actual == strt() || actual.to_key() == "string" && matches!(arg, Expr::Var(_) | Expr::FieldAccess(_) | Expr::VariantField(_)) {
+        if actual == strt() || actual.is_owned_text() && matches!(arg, Expr::Var(_) | Expr::FieldAccess(_) | Expr::VariantField(_)) {
             return Ok(());
         }
         Err(terr(arg.line(), arg.col(), "type_mismatch",
@@ -10357,7 +10358,7 @@ impl Checker {
         for g in &got {
             if g.name == "hashmap" && g.owner.is_none() {
                 if let (Some(k0), Some(kt)) = (g.args.first(), got.get(kidx)) {
-                    if k0 != kt && !(e.name == "map_lookup" && k0.to_key() == "string") {
+                    if k0 != kt && !(e.name == "map_lookup" && k0.is_owned_text()) {
                         return Err(terr(
                             e.args[kidx].line(),
                             e.args[kidx].col(),
@@ -10371,7 +10372,7 @@ impl Checker {
         }
         for ((arg, g), prm) in e.args.iter_mut().zip(got.iter()).zip(cf.params.iter()) {
             let want = substitute(&prm.ty, m);
-            if e.name == "map_lookup" && prm.name == "k" && want.to_key() == "string" {
+            if e.name == "map_lookup" && prm.name == "k" && want.is_owned_text() {
                 self.check_text_key(arg, scope, c, Some(g.clone()))?;
             } else if *g != want {
                 return Err(terr(
@@ -10478,9 +10479,9 @@ impl Checker {
                 }
                 if crate::borrowed::key_call(e) && n == "set_insert" && i == 1 {
                     self.borrowed_insert_key(&mut e.args[i], scope, c)?;
-                } else if n == "set_insert" && want.to_key() == "string" && matches!(&e.args[i], Expr::Move(_) | Expr::Call(_)) {
+                } else if n == "set_insert" && want.is_owned_text() && matches!(&e.args[i], Expr::Move(_) | Expr::Call(_)) {
                     self.expect(&mut e.args[i], &want, scope, c, None)?;
-                } else if collection_place && n != "vec_insert" && want.to_key() == "string" {
+                } else if collection_place && n != "vec_insert" && want.is_owned_text() {
                     self.check_text_key(&mut e.args[i], scope, c, None)?;
                 } else if !user_call && n == "vec_extend_from_slice" && i == 1
                     && want.args.first().is_some_and(|element| self.is_struct(element))
@@ -10495,7 +10496,7 @@ impl Checker {
                     // Rust `f(&mut c, &t.prompt)`; the inout_alias check below rejects a lent place that overlaps
                     // an inout place
                     let got = self.text_expr(&mut e.args[i], scope, c)?;
-                    if got.to_key() != "string" {
+                    if !got.is_owned_text() {
                         self.check_expected_type(&e.args[i], &want, None, got)?;
                     }
                 } else if user_call {
@@ -12096,7 +12097,7 @@ impl Checker {
                     if matches!(operand, Expr::StrLit(_)) { self.static_lit = true; }
                     let ty = self.text_expr(operand, scope, false)?;
                     let base = ty.view_base().unwrap_or(&ty);
-                    if *base != strt() && base.name != "string" {
+                    if *base != strt() && !base.is_owned_text() {
                         return Err(terr(line, col, "type_mismatch", "expected a text operand", ""));
                     }
                 }
@@ -12114,7 +12115,7 @@ impl Checker {
                     if matches!(&e.args[0], Expr::StrLit(_)) { self.static_lit = true; }
                     let ty = self.text_expr(&mut e.args[0], scope, c)?;
                     let base = ty.view_base().unwrap_or(&ty);
-                    if *base != strt() && base.name != "string" {
+                    if *base != strt() && !base.is_owned_text() {
                         return Err(terr(line, col, "type_mismatch", "lines requires a text receiver", ""));
                     }
                 }
@@ -12125,7 +12126,7 @@ impl Checker {
             }
             name if name.starts_with("pruv_split_") => {
                 let text = self.text_expr(&mut e.args[0], scope, c)?;
-                if text != strt() && text.to_key() != "string" {
+                if text != strt() && !text.is_owned_text() {
                     return Err(terr(line, col, "for_iterable", "split iterates a str or String place", ""));
                 }
                 for (index, operand) in e.args[1..].iter_mut().enumerate() {
@@ -12140,7 +12141,7 @@ impl Checker {
                 arity(2)?;
                 let t = self.text_expr(&mut e.args[0], scope, c)?;
                 let base = t.view_base().cloned().unwrap_or(t);
-                if base != strt() && base.to_key() != "string" {
+                if base != strt() && !base.is_owned_text() {
                     return Err(terr(line, col, "type_mismatch", format!("expected str, found {}", tn(&base)), ""));
                 }
                 self.expect(&mut e.args[1], &i64t(), scope, c, None)?;
@@ -12153,7 +12154,7 @@ impl Checker {
                 arity(if n == "pruv_str_utf16" { 4 } else { 2 })?;
                 let t = self.text_expr(&mut e.args[0], scope, c)?;
                 let base = t.view_base().cloned().unwrap_or(t);
-                if base != strt() && base.to_key() != "string" {
+                if base != strt() && !base.is_owned_text() {
                     return Err(terr(line, col, "type_mismatch", format!("expected str, found {}", tn(&base)), ""));
                 }
                 for a in e.args.iter_mut().skip(1) {
@@ -12165,7 +12166,7 @@ impl Checker {
                 arity(2)?;
                 // SD-LANG-16 (R-6g8-2d): a String is read like its str (the boundary `string_truncate` needs)
                 let sty = self.expr(&mut e.args[0], scope, c)?;
-                if sty != strt() && sty != GType::new("string", vec![]) {
+                if sty != strt() && !sty.is_owned_text() {
                     return Err(terr(e.args[0].line(), e.args[0].col(), "type_mismatch",
                         format!("expected str, found {}", tn(&sty)), ""));
                 }
@@ -12299,7 +12300,7 @@ impl Checker {
                 }
                 arity(2)?;
                 let sty = self.expr(&mut e.args[0], scope, c)?;
-                if sty != strt() && sty != GType::new("string", vec![]) {
+                if sty != strt() && !sty.is_owned_text() {
                     return Err(terr(e.args[0].line(), e.args[0].col(), "type_mismatch",
                         format!("expected str, found {}", tn(&sty)), ""));
                 }
@@ -12528,10 +12529,10 @@ impl Checker {
         // G3_SPEC 3.4: resolve + arity + admissibility + bounds, substitute the signature, check the arguments
         if cat.is_some() && n == "map_take" {
             if let Some([key, value]) = targs.as_deref() {
-                if *key != i64t() && key.to_key() != "string" {
+                if *key != i64t() && !key.is_owned_text() {
                     return Err(terr(line, col, "foreign_owned_type", "map_take requires i64 or String keys", ""));
                 }
-                if *value != i64t() && *value != boolt() && !self.collection_aggregate(value) {
+                if *value != i64t() && *value != boolt() && value.name != "u32" && !self.collection_aggregate(value) {
                     return Err(terr(line, col, "foreign_owned_type", "map_take requires i64, bool or owned aggregate values", ""));
                 }
             }
@@ -12565,15 +12566,18 @@ impl Checker {
         }
         let direct = self.read_context == call_site;
         let string_element = cat.is_some() && n == "vec_get"
-            && targs.as_ref().unwrap()[0].to_key() == "string";
+            && targs.as_ref().unwrap()[0].is_owned_text();
+        if cat.is_some() && n == "vec_get" && targs.as_ref().unwrap()[0].is_text_option() && direct && place_root(&e.args[0]).is_none() {
+            return Err(terr(line, col, "foreign_borrow", "a borrowed optional text element needs a vector place", ""));
+        }
         if cat.is_some() && matches!(n.as_str(), "map_get_mut" | "vec_at_mut") && !direct {
             return Err(terr(line, col, "foreign_contract", format!("{n} is only allowed as a direct match scrutinee"), ""));
         }
         if cat.is_some() && !direct && (matches!(n.as_str(), "vec_get" | "map_get")
-            || n == "map_lookup" && targs.as_ref().unwrap()[0].to_key() != "string") {
+            || n == "map_lookup" && !targs.as_ref().unwrap()[0].is_owned_text()) {
             let payload = targs.as_ref().and_then(|a| a.last()).unwrap();
             // LG7-5 (R-6e-22b): a row of `Vec<Vec<T>>` is read in place too (`ref Vec<T>` local or read argument)
-            if !string_element && (self.is_extended(payload) || nested_row(payload)) {
+            if !string_element && (self.is_extended(payload) || nested_row(payload) || n == "vec_get" && payload.is_text_option()) {
                 return Err(terr(line, col, "foreign_owned_type", format!("{} cannot copy {}", n, tn(payload)), ""));
             }
         }
@@ -12601,7 +12605,7 @@ impl Checker {
                         continue;
                     }
                     let got = self.text_comparison_arg(arg, scope, c, &n)?;
-                    if !matches!(got.to_key().as_str(), "string" | "str" | "array_u8") || matches!(arg, Expr::Move(_)) {
+                    if !matches!(got.to_key().as_str(), "string" | "boxed_str" | "str" | "array_u8") || matches!(arg, Expr::Move(_)) {
                         return Err(terr(arg.line(), arg.col(), "type_mismatch",
                             format!("expected String, str or [u8], found {}", tn(&got)), ""));
                     }
@@ -12615,7 +12619,10 @@ impl Checker {
             _ => {
                 for (i, (arg, p)) in e.args.iter_mut().zip(f.params.iter()).enumerate() {
                     let want = substitute(p, &m);
-                    if n == "string_with_capacity" && cat.is_some() {
+                    if n == "string_byte" && i == 0 && cat.is_some() {
+                        let got = self.expr(arg, scope, c)?;
+                        if !got.is_owned_text() { self.check_expected_type(arg, &want, None, got)?; }
+                    } else if n == "string_with_capacity" && cat.is_some() {
                         self.text_position(arg, scope, c)?;
                     } else if i == 1 && matches!(n.as_str(), "string_contains_text" | "string_replace") && cat.is_some()
                     {
@@ -12626,7 +12633,7 @@ impl Checker {
                             let actual = self.text_expr(arg, scope, c)?;
                             if actual.to_key() == "char" {
                                 if n == "string_contains_text" { e.name = "string_contains_char".into(); }
-                            } else if !(actual.to_key() == "string" && string_place(arg)) {
+                            } else if !(actual.is_owned_text() && string_place(arg)) {
                                 self.check_expected_type(arg, &want, None, actual)?;
                             }
                         }
@@ -12634,7 +12641,7 @@ impl Checker {
                         self.string_place_view_value(arg, &want, scope, c)?;
                     } else if key_table && n == "map_insert" && i == 1 {
                         self.borrowed_insert_key(arg, scope, c)?;
-                    } else if cat.is_some() && matches!(n.as_str(), "map_get" | "set_contains" | "map_contains") && want.to_key() == "string" {
+                    } else if cat.is_some() && matches!(n.as_str(), "map_get" | "set_contains" | "map_contains") && want.is_owned_text() {
                         self.check_text_key(arg, scope, c, None)?;
                     } else if cat.is_some() && is_text_view_op(&n) && want == strt() && matches!(arg, Expr::Call(x) if x.name == "subview") {
                         self.expect_user_arg(arg, &want, scope, c, true)?; // LB7 (R-6g6-3): a borrowed str range, no copy
@@ -12644,7 +12651,7 @@ impl Checker {
                         // LG1 G2 (R-6d-3): a String local, parameter or field is lent to a trusted `str` parameter
                         // as `&str` (Rust `s.as_str()` / `&p.f`), with no copy
                         let got = self.text_expr(arg, scope, c)?;
-                        if got.to_key() != "string" {
+                        if !got.is_owned_text() {
                             self.check_expected_type(arg, &want, None, got)?;
                         }
                     } else if cat.is_none() {
@@ -12657,12 +12664,12 @@ impl Checker {
                         self.expect(arg, &GType::new("vecdeque", want.args), scope, c, None)?;
                     } else if !c && want == strt() && (n == "string_from" && i == 0 || n == "string_push_str" && i == 1)
                         && (string_place(arg) || matches!(arg, Expr::Call(read) if read.name == "vec_get"
-                            && read.targs.as_deref().is_some_and(|ts| ts.len() == 1 && ts[0].to_key() == "string")))
+                            && read.targs.as_deref().is_some_and(|ts| ts.len() == 1 && ts[0].is_owned_text())))
                     {
                         // GAPFIX-14a S1 (R-6d-3d): a String place is read in place as the copied / appended text
                         // (hand `String::from(&r.name)` / `s.push_str(&r.name)`), no extra copy
                         let got = self.text_expr(arg, scope, c)?;
-                        if got.to_key() != "string" {
+                        if !got.is_owned_text() {
                             self.check_expected_type(arg, &want, None, got)?;
                         }
                     } else if i == 1 && n == "vec_get" {
@@ -12702,13 +12709,13 @@ impl Checker {
             let elem = &targs.as_ref().unwrap()[0];
             // GAPFIX-18 (LMAPWC-G1): a `Vec<Option<s>>` element of a scalar `s` is written in place as well
             if !crate::intwidth::is_wide_arg(&elem.name) && !self.collection_aggregate(elem) && !self.recursive_vec_element(elem)
-                && !crate::llvmgen::scalar_option_elem(&elem.to_key()) {
+                && !elem.is_text_option() && !crate::llvmgen::scalar_option_elem(&elem.to_key()) {
                 return Err(terr(line, col, "foreign_owned_type", "vec_at_mut requires an owned aggregate element", ""));
             }
         }
         if cat.is_some() && n == "map_remove" {
             let key = &targs.as_ref().unwrap()[0];
-            if *key != i64t() && !matches!(key.to_key().as_str(), "string" | "array_u16") {
+            if *key != i64t() && !matches!(key.to_key().as_str(), "string" | "boxed_str" | "array_u16") {
                 return Err(terr(line, col, "foreign_owned_type", "map_remove requires i64, String or [u16] keys", ""));
             }
         }
@@ -12725,7 +12732,7 @@ impl Checker {
             return Ok(strt());
         }
         if cat.is_some() && matches!(n.as_str(), "vec_push" | "map_insert") {
-            if !key_table && targs.as_ref().unwrap()[0].to_key() == "string" {
+            if !key_table && targs.as_ref().unwrap()[0].is_owned_text() {
                 let arg = &e.args[1];
                 if !matches!(arg, Expr::Call(_)) && !matches!(arg, Expr::Move(v) if v.fields.is_empty()) {
                     return Err(terr(arg.line(), arg.col(), "foreign_move", "an owned String argument needs a call result or move", ""));
@@ -12783,6 +12790,12 @@ impl Checker {
                 {
                     return Err(terr(arg.line(), arg.col(), "foreign_move",
                         "a take Option<P> argument needs Some(..), None, a call result or move", ""));
+                }
+                if *take && self.owned_element_enum(&pt)
+                    && !matches!(arg, Expr::Move(_) | Expr::EnumCtor(_) | Expr::Call(_))
+                {
+                    return Err(terr(arg.line(), arg.col(), "foreign_move",
+                        "a take enum argument needs a constructor, call result or move", ""));
                 }
                 if !*take || !self.is_struct(&pt) {
                     continue;

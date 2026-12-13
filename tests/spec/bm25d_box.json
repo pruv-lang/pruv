@@ -1,0 +1,29 @@
+{
+  "gen_contains": [
+    "HashMap<::std::boxed::Box<str>, u32, ::std::hash::BuildHasherDefault<pruv_FxHasher>>",
+    "Vec<::std::option::Option<::std::boxed::Box<str>>>",
+    ".into_boxed_str()",
+    ".into_string()",
+    ".as_deref()",
+    "for (name, pos) in idx.ids {"
+  ],
+  "gen_absent": [
+    ".clone()",
+    "Clone::clone("
+  ],
+  "run": {
+    "backends": [
+      "rust"
+    ],
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
+    "exit": 0,
+    "stdout_lines": [
+      "4"
+    ]
+  }
+}

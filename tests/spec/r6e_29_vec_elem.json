@@ -1,1 +1,26 @@
-{"stage": "type", "code": "foreign_owned_type", "line": 4}
+{
+  "gen_contains": [
+    "Vec<::std::option::Option<::std::string::String>>",
+    ".as_deref()",
+    "::std::mem::replace"
+  ],
+  "gen_absent": [
+    ".clone()",
+    "Clone::clone("
+  ],
+  "run": {
+    "backends": [
+      "rust"
+    ],
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
+    "exit": 0,
+    "stdout_lines": [
+      "5"
+    ]
+  }
+}

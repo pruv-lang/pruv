@@ -492,7 +492,7 @@ impl ForeignGen {
                     body.push("pruv_g6_charge(&mut pruv_budget, 1);".to_string()); // one visited element (G6_SPEC 12.3)
                 }
                 // LG7-5 (R-6e-22b): a pushed row moved into the vector is not compared afterwards (it is no longer `x`)
-                if self.ens && (owned_payload || deque || g(0)?.to_key() == "string" || crate::check::nested_row(g(0)?)) {
+                if self.ens && (owned_payload || deque || g(0)?.is_owned_text() || g(0)?.is_text_option() || crate::check::nested_row(g(0)?)) {
                     body.extend(self.ens_line("v.get(pruv_snap.len()).is_some()", "result contains the pushed value"));
                 } else {
                     body.extend(self.ens_line("v[pruv_snap.len()] == x", "result[len(v)] == x"));
@@ -539,7 +539,7 @@ impl ForeignGen {
                 let m = rty_g(&GType::new("hashmap", low.to_vec()), false);
                 let opt = rty_g(&mk_option(g(1)?.clone()), false);
                 let (key, key_type) = match g(0)?.to_key().as_str() {
-                    "string" => ("k", "&str"),
+                    "string" | "boxed_str" => ("k", "&str"),
                     "array_u16" => ("k", "&[u16]"), // SD-LANG-31 R-6e-5a: hand `m.get(&k[..])`
                     _ => ("&k", k.as_str()),
                 };
@@ -562,9 +562,9 @@ impl ForeignGen {
                 let k = rty_g(g(0)?, false);
                 let t = rty_g(g(1)?, false);
                 let m = rty_g(&GType::new("hashmap", low.to_vec()), false);
-                if matches!(g(0)?.to_key().as_str(), "string" | "array_u16") {
+                if matches!(g(0)?.to_key().as_str(), "string" | "boxed_str" | "array_u16") {
                     // SD-LANG-31 R-6e-5a: an owned [u16] key moves in like a String key; checks borrow it as a slice
-                    let view = if g(0)?.to_key() == "string" { "as_str" } else { "as_slice" };
+                    let view = match g(0)?.name.as_str() { "string" => "as_str", "boxed_str" => "as_ref", _ => "as_slice" };
                     let mut body = self.proved_line(&format!("(m.len() as u64) < (1u64 << 40) || m.contains_key(k.{view}())"), "k in m || len(m) < 2^40");
                     if self.ens {
                         body.extend(self.snap(&m, "m"));
@@ -844,7 +844,7 @@ impl ForeignGen {
                     "result == s[i]",
                 ));
                 body.push("pruv_r".to_string());
-                Ok(self.fn_text(name, &format!("s: &{}, i: i64", STRING), Some("i64"), &body))
+                Ok(self.fn_text(name, "s: &str, i: i64", Some("i64"), &body))
             }
             "string_into_str" => {
                 // L-gaps 3: both String and str are a Rust String, so the handover is the value itself

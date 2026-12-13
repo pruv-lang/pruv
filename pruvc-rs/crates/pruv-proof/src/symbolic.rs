@@ -4752,7 +4752,7 @@ impl<'a> FnVerifier<'a> {
                 let sv = arg(0)?.try_arr()?.clone();
                 let i = arg(1)?.try_ast()?.clone();
                 // SD-LANG-28: a `String` argument too (hand Rust `&String` derefs to `&str`; every String is valid UTF-8)
-                if matches!(crate::infer::expr_ty(&x.args[0]).map(String::as_str), Some("str" | "string")) {
+                if matches!(crate::infer::expr_ty(&x.args[0]).map(String::as_str), Some("str" | "string" | "boxed_str")) {
                     let valid = self.model.utf8_valid(&sv.n, &sv.a);
                     self.assume_utf8_valid(st, g, valid);
                 }
@@ -4768,7 +4768,7 @@ impl<'a> FnVerifier<'a> {
                     self.prove_core(&st, g, &i.ge_i(0), pos(e), "index_oob", &format!("floor_char_boundary 0 <= i for {}", sv.name), None);
                 }
                 // SD-LANG-28: a `String` argument assumes W too, as `is_char_boundary` (R-6b-5a)
-                let utf8 = matches!(crate::infer::expr_ty(&x.args[0]).map(String::as_str), Some("str" | "string"));
+                let utf8 = matches!(crate::infer::expr_ty(&x.args[0]).map(String::as_str), Some("str" | "string" | "boxed_str"));
                 if utf8 {
                     let valid = self.model.utf8_valid(&sv.n, &sv.a);
                     self.assume_utf8_valid(st, g, valid);
@@ -5265,8 +5265,8 @@ impl<'a> FnVerifier<'a> {
                 let ob = self.z.and(&[lo.ge_i(0), lo.le(hi), hi.le(&base.n)]);
                 let string_view = x.ty.as_deref() == Some("str");
                 let string_source = string_view && match &x.args[0] {
-                    Expr::Var(v) => matches!(v.ty.as_deref(), Some("str" | "string")),
-                    Expr::FieldAccess(f) => matches!(f.ty.as_deref(), Some("str" | "string")),
+                    Expr::Var(v) => matches!(v.ty.as_deref(), Some("str" | "string" | "boxed_str")),
+                    Expr::FieldAccess(f) => matches!(f.ty.as_deref(), Some("str" | "string" | "boxed_str")),
                     Expr::Call(c) => c.name == "vec_get" && c.ty.as_deref() == Some("str"),
                     _ => false,
                 };
@@ -7176,9 +7176,10 @@ impl<'a> FnVerifier<'a> {
             "map_get" | "map_lookup" => {
                 let m = argv(0)?.try_map()?.clone();
                 let k = self.map_key(&m.kty, argv(1)?)?;
-                if m.vty.name == "usize" {
+                if matches!(m.vty.name.as_str(), "usize" | "u32") {
                     // An absent key has no value. Preserve the path and any enclosing quantifiers.
-                    let range = in_int_range(&z, &m.a.select(&k), &intwidth::USIZE);
+                    let width = if m.vty.name == "u32" { &intwidth::U32 } else { &intwidth::USIZE };
+                    let range = in_int_range(&z, &m.a.select(&k), width);
                     let fact = m.d.select(&k).implies(&range);
                     if self.qstack.is_empty() {
                         self.assume(st, g, fact);
@@ -7325,6 +7326,7 @@ impl<'a> FnVerifier<'a> {
                 self.assume_str_utf8(st, g, &Ty::Str, &value);
                 Ok(value)
             }
+            "string_into_boxed_str" | "boxed_str_into_string" => Ok(argv(0)?.clone()),
             "string_from" | "str_into_string" => {
                 // R-6e-23b: str_into_string has the string_from facts without the copy
                 let t = argv(0)?.try_arr()?;
@@ -7859,7 +7861,7 @@ impl<'a> FnVerifier<'a> {
     }
 
     fn map_key(&self, ty: &GType, value: &Val) -> R<Ast> {
-        if ty.to_key() == "string" {
+        if matches!(ty.to_key().as_str(), "string" | "boxed_str") {
             let key = value.try_arr()?;
             Ok(self.model.text_map_key(&key.n, &key.a))
         } else if ty.to_key() == "array_u16" {

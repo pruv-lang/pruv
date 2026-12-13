@@ -1,0 +1,4 @@
+// spec: R-6e-29 reject
+fn bad(v: Vec<Option<String>>) -> Option<String> {
+  return vec_get::<Option<String>>(v, 0);
+}

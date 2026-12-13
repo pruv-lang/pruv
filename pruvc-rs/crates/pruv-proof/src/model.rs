@@ -123,6 +123,8 @@ impl Ty {
             "f64" => Ty::F64,
             "unit" => Ty::Unit,
             "str" => Ty::Str,
+            // The two owned UTF-8 layouts have the same logical length and byte array.
+            "boxed_str" => Ty::User("string".into()),
             "option" => Ty::Opt,
             "result" => Ty::Res,
             other if pruv_core::intwidth::of(other).is_some() => Ty::Narrow(pruv_core::intwidth::of(other).unwrap()),
@@ -1551,7 +1553,7 @@ impl Model {
 
     /// `Model.try_sort_of` (Python `sort_of` raises `KeyError(name)` when there is no sort).
     pub fn map_key_sort(&self, ty: &GType) -> Result<Sort, String> {
-        if matches!(ty.to_key().as_str(), "string" | "array_u16") { Ok(self.int_sort.clone()) } else { self.try_sort_of(&Ty::from_gtype(ty)) }
+        if matches!(ty.to_key().as_str(), "string" | "boxed_str" | "array_u16") { Ok(self.int_sort.clone()) } else { self.try_sort_of(&Ty::from_gtype(ty)) }
     }
 
     pub fn utf8_valid(&self, len: &Ast, bytes: &Ast) -> Ast {
