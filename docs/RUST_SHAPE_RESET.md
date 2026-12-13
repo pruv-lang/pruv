@@ -900,3 +900,4 @@ e266: IOA async Node entries and bounded process runs, DOCS2 stack SHA-256 diges
 e267: IOB process tree control, owned Node handles, bounded command capture
 e268: IOD fallible scoped Rust handles, SQLite request reads
 e269: GAPFIX-44 shared buffer continuations
+e270: IOB2 late descendant output, blocking waits
