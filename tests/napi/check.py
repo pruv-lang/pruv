@@ -70,6 +70,8 @@ def check(work):
     bad = work / "bad.pruv"
     for body, code in [
         ("pub fn f(b: [u8]) -> [u8] { return sha256(b); }", "missing_effect"),
+        ("pub fn f(b: [u8]) -> [u8] ! alloc cost 32 { return sha256(b); }", "cost_bound"),
+        ("pub fn f(s: str) -> i64 { return len(string_trim::<i64>(s)); }", "type_arity"),
         ("pub fn f(b: [i64]) -> [u8] ! alloc { return sha256(b); }", "type_mismatch"),
         ("pub fn f(b: [u8]) -> [u8] ! alloc ensures len(result) == 31 { return sha256(b); }", "ensures"),
         ("pub fn f(s: str) -> str { return s.trim_matches(' '); }", "view_context"),

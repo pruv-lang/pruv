@@ -1,1 +1,1 @@
-{"gen_contains": ["return s.to_lowercase();"]}
+{"gen_contains": ["return s.to_lowercase();", "return s.chars().count();"]}

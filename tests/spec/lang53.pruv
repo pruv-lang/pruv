@@ -79,5 +79,6 @@ pub fn slice_bytes(s: str, i: i64) -> i64
 
 pub fn trim_reads(s: str) -> bool {
   return is_char_boundary(s.trim(), 0) && s.trim_matches(' ').starts_with("é")
-      && subview(s, 0, len(s)).ends_with(" ") && string_eq(s.trim(), "é");
+      && subview(s, 0, len(s)).ends_with(" ") && string_eq(s.trim(), "é")
+      && s.trim() == "é" && s.trim_matches(' ') != "x" && "é" == s.trim();
 }

@@ -4962,7 +4962,7 @@ appear only in `invariant` and `assert` of a function with `cost`. `cost` and
 Units: each `while` iteration adds 1 before the body; a call `f(args)` adds
 `1 + C_f` evaluated on the actual arguments (the callee's stated bound, not its
 real spending); `alloc(n, v)` adds `1 + n`; `copy(a)` adds `1 + len(a)`; `truncate(a, m)` adds `1 + m`;
-`resize(a, n, v)` adds `1 + n`; `par`
+`resize(a, n, v)` adds `1 + n`; `sha256(b)` adds 33 for the 32-byte result buffer; `par`
 adds every branch's call units once at group entry from the captured arguments.
 Everything else costs 0. Every return must satisfy `spent <= C`, where `C` is the
 bound at entry. A function without `cost` is unchanged.

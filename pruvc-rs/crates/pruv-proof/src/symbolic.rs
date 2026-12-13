@@ -4549,6 +4549,7 @@ impl<'a> FnVerifier<'a> {
                 return Ok(Val::Bool(z.func_decl(name, &[z.int_sort()], &z.bool_sort()).apply(&[c])));
             }
             "sha256" => {
+                self.spend(st, g, self.z.int(33));
                 let digest = self.try_fresh("sha256", &Ty::Array(Elem::U8))?;
                 let bytes = digest.try_arr()?;
                 self.assume(st, g, bytes.n.eq(&self.z.int(32)));

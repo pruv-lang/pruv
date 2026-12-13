@@ -423,7 +423,8 @@ impl Resolver<'_> {
                             self.expr(&mut iter.args[0], scopes)?;
                             if self.value_type(&iter.args[0], scopes).is_some_and(|key| {
                                 let ty = GType::from_key(&key);
-                                matches!(ty.name.as_str(), "str" | "String" | "string") || ty.view_base() == Some(&GType::str())
+                                matches!(ty.name.as_str(), "str" | "string") || ty.view_base() == Some(&GType::str())
+                                    || (ty.name == "String" && !self.types.contains_key("String"))
                             }) {
                                 c.name = consumer.into();
                                 c.args = iter.args.clone();

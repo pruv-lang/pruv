@@ -8397,6 +8397,9 @@ impl Checker {
                 if !borrow_vector || *ty != strt() || c || self.in_view {
                     return Err(Self::view_context(x));
                 }
+                if x.targs.is_some() {
+                    return Err(terr(x.line, x.col, "type_arity", format!("{} takes no type arguments", x.name), "remove the `::<...>`"));
+                }
                 match (x.name.as_str(), &mut x.args[..]) {
                     ("string_trim", [text]) => self.string_place_view_value(text, &strt(), scope, false)?,
                     ("string_trim_char", [text, pat]) => {
@@ -9125,7 +9128,7 @@ impl Checker {
                         let (lt, rt) = if matches!(&*x.left, Expr::StrLit(l) if !l.empty) {
                             set_ty(&mut x.left, &strt());
                             (strt(), None)
-                        } else if matches!(&*x.left, Expr::Call(call) if matches!(call.name.as_str(), "vec_get" | "subview")) {
+                        } else if matches!(&*x.left, Expr::Call(call) if matches!(call.name.as_str(), "vec_get" | "subview" | "string_trim" | "string_trim_char")) {
                             (self.text_comparison_arg(&mut x.left, scope, c, &op)?, None)
                         } else {
                             self.scalar_left(x, scope, c)?
