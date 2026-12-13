@@ -729,6 +729,27 @@ impl ForeignGen {
                 let params = if pad { format!("mut s: {}, x: i64, w: i64", STRING) } else { format!("mut s: {}, x: {xty}", STRING) };
                 Ok(self.fn_text(name, &params, Some(STRING), &body))
             }
+            "str_char_span" => {
+                let mut body = self.proved_line("0 <= start && start <= end", "0 <= start <= end");
+                // Clamp before narrowing, including on 32-bit hosts. nth consumes its hit.
+                body.push("let mut it = s.char_indices();".into());
+                body.push("let lo = it.nth(start.min(s.len() as i64) as usize).map_or(s.len(), |x| x.0);".into());
+                body.push("let hi = if start == end { lo } else { it.nth((end - start - 1).min(s.len() as i64) as usize).map_or(s.len(), |x| x.0) };".into());
+                body.extend(self.ens_line("lo <= hi && hi <= s.len() && s.is_char_boundary(lo) && s.is_char_boundary(hi)",
+                    "ordered UTF-8 boundaries within s"));
+                body.push("(lo as i64, hi as i64)".into());
+                Ok(self.fn_text(name, "s: &str, start: i64, end: i64", Some("(i64, i64)"), &body))
+            }
+            "str_rfind_byte" => {
+                let mut body = self.proved_line("0 <= lo && lo <= hi && hi <= s.len() as i64 && 0 <= byte && byte <= 255",
+                    "0 <= lo <= hi <= len(s) and 0 <= byte <= 255");
+                body.push("let bytes = &s.as_bytes()[lo as usize..hi as usize];".into());
+                body.push("let at = bytes.iter().rposition(|&c| c == byte as u8).map_or(hi, |i| lo + i as i64);".into());
+                body.extend(self.ens_line("lo <= at && at <= hi && (at == hi || s.as_bytes()[at as usize] == byte as u8)",
+                    "in-range match or hi"));
+                body.push("at".into());
+                Ok(self.fn_text(name, "s: &str, byte: i64, lo: i64, hi: i64", Some("i64"), &body))
+            }
             "str_parse_i64" => {
                 // P17 (R-6e-28): `t.parse::<i64>().ok()` as hand Rust writes it
                 Ok(self.fn_text(name, "t: &str", Some("::std::option::Option<i64>"), &["t.parse::<i64>().ok()".to_string()]))

@@ -7318,7 +7318,7 @@ impl<'a> FnGen<'a> {
         self.begin_temps();
         // n is a literal (no code); the fill value is evaluated here, once
         let fill = match &x.value {
-            Expr::Call(c) => &c.args[1],
+            Expr::Call(c) if c.name == "alloc" => &c.args[1],
             _ => return Err("llvmgen: stack array without alloc".to_string()),
         };
         self.moving = self.nested_moves(&x.value, Some(&x.name), false); // LG37: a last-use take inside the fill value
@@ -16842,6 +16842,8 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                         "set_remove" if !funcs.contains_key(c.name.as_str()) && native_map_call(c).is_some() => rust_only.push((c.line, c.col, "set_remove")),
                         "map_remove" if native_map_call_ty(c).is_none() => rust_only.push((c.line, c.col, "map_remove")),
                         "map_take" if !native_map_call_ty(c).is_some_and(native_string_map) => rust_only.push((c.line, c.col, "map_take")),
+                        "str_char_span" | "str_rfind_byte" if !funcs.contains_key(c.name.as_str()) =>
+                            bad.push((c.line, c.col)),
                         "vec_at_mut" => rust_only.push((c.line, c.col, "vec_at_mut")),
                         "vec_truncate" | "vec_reverse" if !funcs.contains_key(c.name.as_str()) && native_vec_call_elem(c).is_none() => {
                             rust_only.push((c.line, c.col, if c.name == "vec_reverse" { "vec_reverse" } else { "vec_truncate" }));

@@ -7545,6 +7545,35 @@ impl<'a> FnVerifier<'a> {
                 self.assume(st, g, f2);
                 Ok(Val::Arr(res))
             }
+            "str_char_span" => {
+                let text = argv(0)?.try_arr()?;
+                let start = argv(1)?.try_ast()?;
+                let end = argv(2)?.try_ast()?;
+                if code {
+                    self.prove_core(st, g, &z.and(&[start.ge_i(0), start.le(end)]), pos(e), "call_requires", &what, None);
+                }
+                let ty = rty.ok_or("missing span type")?;
+                let lo = z.fresh_int_const("span_start");
+                let hi = z.fresh_int_const("span_end");
+                self.assume(st, g, z.and(&[lo.ge_i(0), lo.le(&hi), hi.le(&text.n),
+                    self.str_boundary(text, &lo), self.str_boundary(text, &hi),
+                    start.eq(end).implies(&lo.eq(&hi))]));
+                Ok(Val::Dt(self.model.struct_info(&ty)?.ctor.apply(&[lo, hi]), ty))
+            }
+            "str_rfind_byte" => {
+                let text = argv(0)?.try_arr()?;
+                let byte = argv(1)?.try_ast()?;
+                let lo = argv(2)?.try_ast()?;
+                let hi = argv(3)?.try_ast()?;
+                if code {
+                    let ok = z.and(&[lo.ge_i(0), lo.le(hi), hi.le(&text.n), byte.ge_i(0), byte.le_i(255)]);
+                    self.prove_core(st, g, &ok, pos(e), "call_requires", &what, None);
+                }
+                let at = self.fresh(n, &Ty::I64);
+                let i = at.ast();
+                self.assume(st, g, z.and(&[lo.le(i), i.le(hi), i.lt(hi).implies(&text.a.select(i).eq(byte))]));
+                Ok(at)
+            }
             "str_parse_i64" => {
                 // P17 (R-6e-28): `t.parse::<i64>().ok()`; exact for up to 19 digits, range only beyond
                 let t = argv(0)?.try_arr()?.clone();

@@ -233,6 +233,7 @@ g6|tests/g6/proof/p25_trusted_owned_results.pruv	1 case: obl=20 1	default=2c5624
 g6|tests/g6/proof/t2_cd20_map_new.pruv	1 case: obl=2 1	default=6a218f4c6c7b
 g6|tests/g6/proof/t2_cd21_map_get.pruv	1 case: obl=6 1	default=8ca3693a2173
 g6|tests/g6/proof/t2_cd22_string_to_str.pruv	1 case: obl=5 1	default=05ba1c729b7d
+g6|tests/g6/proof/text_offsets.pruv	1 case: obl=4 1	default=3eba25f4c7ae
 g9|tests/g9/frontend/a01_list_enum.pruv	1 case: obl=4 1	default=2ad974b2d33d
 g9|tests/g9/frontend/a02_tree_contains.pruv	1 case: obl=13 1	default=3b56bcab4df3
 g9|tests/g9/frontend/a03_list_builder.pruv	1 case: obl=5 1	default=e76fbe5ad34a
@@ -2252,6 +2253,8 @@ must_reject|tests/must_reject/refine_syntax_expr_bound.pruv	1 case: obl=0 1	defa
 must_reject|tests/must_reject/refine_syntax_halfopen.pruv	1 case: obl=0 1	default=fe401abdd538
 must_reject|tests/must_reject/refine_syntax_len_noop.pruv	1 case: obl=0 1	default=390fd4e8318f
 must_reject|tests/must_reject/refine_while_return.pruv	1 case: obl=5 1	default=9ce1ff79dfc3
+must_reject|tests/must_reject/rfind_byte_range.pruv	1 case: obl=1 1	default=3650401bd695
+must_reject|tests/must_reject/rfind_outside.pruv	1 case: obl=2 1	default=48715e6439d4
 must_reject|tests/must_reject/s5_before_decreases.pruv	1 case: obl=0 1	default=a3eca6f64405
 must_reject|tests/must_reject/s5_before_effects.pruv	1 case: obl=0 1	default=a3eca6f64405
 must_reject|tests/must_reject/s5_before_ensures.pruv	1 case: obl=0 1	default=a3eca6f64405
@@ -2565,6 +2568,8 @@ must_reject|tests/must_reject/sdlang_5_use_after_take.pruv	1 case: obl=0 1	defau
 must_reject|tests/must_reject/sdlang_6_arith.pruv	1 case: obl=0 1	default=0fa8c136103e
 must_reject|tests/must_reject/sdlang_6_requires.pruv	1 case: obl=1 1	default=e39aa5cd47a4
 must_reject|tests/must_reject/sdlang_6_wrong_ensures.pruv	1 case: obl=2 1	default=4b46ba6e7c6b
+must_reject|tests/must_reject/span_negative.pruv	1 case: obl=1 1	default=6e18473ba5e5
+must_reject|tests/must_reject/span_reversed.pruv	1 case: obl=1 1	default=1ceeaa707db6
 must_reject|tests/must_reject/t01_nested_assign.pruv	1 case: obl=9 1	default=04839cc25675
 must_reject|tests/must_reject/t02_match_in_loop.pruv	1 case: obl=10 1	default=4532a684d3df
 must_reject|tests/must_reject/t03_array_len_loop.pruv	1 case: obl=9 1	default=aa36274ba533
@@ -3614,3 +3619,4 @@ runtime|tests/runtime/sort_pairs.pruv	1 case: obl=2 1	default=c14f452374e2
 runtime|tests/runtime/t0_r01_len_i64.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/t0_r02_len_str.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/t0_r03_len_edge.pruv	1 case: obl=1 1	default=6f3716b281b3
+runtime|tests/runtime/text_span.pruv	1 case: obl=21 1	default=fca62ac5dab6

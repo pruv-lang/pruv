@@ -107,7 +107,7 @@ fn pruv_m_f_1_9_hex_digit__pruv_body(n: i64) -> i64 {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline]
 fn sha256_hex__pruv_body(s: &str) -> ::std::string::String {
-    let hash: ::std::vec::Vec<u8> = <::sha2::Sha256 as ::sha2::Digest>::digest((s).as_bytes()).to_vec();
+    let hash: [u8; 32] = <::sha2::Sha256 as ::sha2::Digest>::digest((s).as_bytes()).into();
     let mut out: ::std::string::String = pruv_g6_string_with_capacity(64i64);
     for i in 0i64..32i64 {
         out.push(unsafe { ::std::char::from_u32_unchecked((pruv_m_f_1_9_hex_digit__pruv_body((((unsafe { *hash.get_unchecked((i) as usize) }) as i64) / 16i64))) as u32) });
