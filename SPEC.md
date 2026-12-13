@@ -5260,7 +5260,8 @@ whatever a descendant holds (R-6l-5).
 - R-6l-7 All Windows process launches use CREATE_NO_WINDOW. Outside a Loop, `proc_run` borrows an
   argument vector, inherits cwd and environment with the overrides and validation of `proc_spawn_env`,
   and drains stdout and stderr on the calling thread. With `keep_stdin_open` true the child
-  receives a pipe held open without input until exit or cancellation. False connects stdin to
+  receives a pipe held open without input until the direct child's exit is observed or the call is
+  cancelled, then closed so descendants that inherited it read EOF while output is still drained. False connects stdin to
   the null device (immediate EOF). No preconditions. The verifier gives a well-formed String on
   success or a code in 1..3 or 5..9 inclusive. Bad input (1) includes a timeout outside
   1..=2^40 milliseconds or a cap outside 0..=2^40 bytes. Errors 2, 3, 5 and 6 mean spawn, read,

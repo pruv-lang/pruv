@@ -288,6 +288,18 @@ fn main() {
             }
             leaf.spawn().unwrap();
         }
+        "stdin_late" => {
+            // The leader exits after A. The leaf inherits stdin and writes B
+            // only after stdin EOF, so the parent must close its write end.
+            put(1, b"A");
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("stdin_write").stderr(std::process::Stdio::null()).spawn().unwrap();
+        }
+        "stdin_write" => {
+            let mut v = Vec::new();
+            let _ = std::io::stdin().read_to_end(&mut v);
+            put(1, b"B");
+        }
         "late_write" => {
             sleep_ms(200);
             if args[2] == "out" { put(1, b"B"); } else { put(2, b"BC"); }

@@ -1576,11 +1576,15 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
         // if we saw the exit before the deadline and a pipe is still open.
         remaining(deadline)?;
         *exited = exit_fd < 0;
+        // Like execFile, descendants that inherited stdin see EOF once the
+        // direct child is gone: drop our write end at the observed exit.
+        if *exited { drop(child.stdin.take()); }
         while fds.iter().any(|p| p.fd >= 0) {
             ready(&mut fds, deadline, 3)?;
             if fds[2].revents != 0 {
                 if fds[2].revents & 1 == 0 { return Err(5); }
                 *exited = true;
+                drop(child.stdin.take());
                 fds[2].fd = -1;
             }
             // One reader per pipe. HUP can accompany the last bytes, so only a
@@ -1737,6 +1741,8 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
             if !*exited && child.try_wait().map_err(|_| 5i64)?.is_some() {
                 remaining(deadline)?;
                 *exited = true;
+                // Descendants holding the inherited stdin see EOF now.
+                drop(child.stdin.take());
             }
             events[0] = child.as_raw_handle();
             let mut count = if *exited { 0 } else { 1 };
