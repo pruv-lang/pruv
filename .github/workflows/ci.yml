@@ -181,11 +181,12 @@ jobs:
                       sys.exit(f"No Rust runtime rows for {name}")
           PY
 
-      - name: Opaque SQLite handles and Node-API request bytes
+      - name: Opaque SQLite handles, Node-API request bytes and trusted host calls
         run: |
           compiler=pruvc-rs/target/release/pruvc
           if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
           python tests/iod/check.py "$compiler"
+          python tests/iod/host.py "$compiler"
 
       - name: Node-API tasks, process handles and tree cleanup (Linux and Windows)
         if: runner.os != 'macOS'

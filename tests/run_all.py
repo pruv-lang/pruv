@@ -749,10 +749,17 @@ def codegen_boundaries_jobs():
         c = subprocess.run([CD.pinned_python(), os.path.join(ROOT, "tests/napi/check.py"), _driver().path],
                            capture_output=True, text=True, timeout=120)
         return c.returncode == 0, c.stdout + c.stderr
+    def host_checks():
+        c = subprocess.run([CD.pinned_python(), os.path.join(ROOT, "tests/iod/host.py"), _driver().path, "--emit-only"],
+                           capture_output=True, text=True, timeout=120)
+        return c.returncode == 0, c.stdout + c.stderr
     jobs = [safe("codegen_boundaries/limits", boundary_checks,
                  {"sample": "tests/check_codegen_boundaries.py", "backend": None, "flags": [],
                   "mode": "codegen", "group": "codegen_boundaries"})]
     if _driver().kind == "rs":
+        jobs.append(safe("codegen_boundaries/host", host_checks,
+                         {"sample": "tests/iod/host.pruv", "backend": None, "only_compiler": "rs", "flags": ["--rust-extern", "pruv_host=adapter"],
+                          "mode": "codegen", "group": "codegen_boundaries"}))
         jobs.append(safe("codegen_boundaries/napi", napi_checks,
                          {"sample": "tests/napi/entries.pruv", "backend": None, "only_compiler": "rs", "flags": ["--emit", "napi"],
                           "mode": "codegen", "group": "codegen_boundaries"}))

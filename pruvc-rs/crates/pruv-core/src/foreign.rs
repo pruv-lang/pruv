@@ -1006,7 +1006,7 @@ pub fn check_foreign_decl(f: &Function, externs: &[String], types: &crate::typei
         if record(&elem.to_key()).is_some_and(|s| s.host.is_some()));
     let handle = record(&f.ret).is_some_and(|s| s.is_handle());
     if !handle && !(f.borrowed_result && (f.ret == "str" || crate::borrowed::is_option_str_view(&f.ret)))
-        && !allowed_result(&ret) && !host_container {
+        && !allowed_result(&ret) && !host_container && f.ret != "option<array_u8>" {
         return Err(err(
             fl,
             fc,
@@ -1014,6 +1014,12 @@ pub fn check_foreign_decl(f: &Function, externs: &[String], types: &crate::typei
             format!("result type {} is not allowed on a trusted rust fn", format_type(&ret)),
             "return bool, f64, a signed or unsigned integer (i8..i64, u8..u64), a value tuple of those, (), Option<i64|bool|f64>, Result<i64|bool|f64>, String, Vec<i64>, Vec<String> or a `ref str from(host)` view; convert other results in a Rust adapter",
         ));
+    }
+    // An Option is not itself a collection, but Some transfers a byte allocation.
+    if f.ret == "option<array_u8>" && !f.effects.iter().any(|e| e == "alloc") {
+        return Err(PruvError::new("effect", fl, fc, "missing_effect",
+            format!("trusted rust fn {} returns Option<[u8]> and must declare `alloc`", f.name),
+            "add `alloc` to the function's effects"));
     }
     for prm in &f.params {
         let pt = GType::from_key(&prm.ty);

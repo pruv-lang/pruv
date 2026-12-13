@@ -1040,7 +1040,9 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   (section 7, length bound). A trusted `Vec<String>` result requires the Rust backend and the same
   length limit applies to each returned String. On the Rust backend, a trusted function can also return
   `Option<H>` or `Vec<H>` for a declared host record `H` (R-6d-4). `Vec<H>` requires `! alloc` and has the
-  same length bound. The Rust function transfers the native result to its caller.
+  same length bound. The Rust backend also accepts a trusted `Option<[u8]>` result with `! alloc`.
+  The `Some` payload has the same length bound, checked even with foreign checks off.
+  The Rust function transfers the native result to its caller.
   Other result types outside the trusted signature, such as `[i64]`, are `type/foreign_signature`.
   A drop guard reports a panic while the foreign call unwinds. The LLVM adapter catches the unwind and exits 101. Tests:
   [accept](tests/spec/r6d_1_owned_results.pruv), [reject](tests/spec/r6d_1_array_result.pruv),
@@ -1253,6 +1255,33 @@ borrowing entries of one handle type share a submission queue per Node thread. A
 before calling the checked entry. Later tasks on that JS object reject, including a second close.
 The class owns the Rust value until a take or garbage collection. A scoped handle cannot cross
 the Node boundary.
+
+### Raw DEFLATE and local time (Rust backend)
+
+[pruv_host](bridge/host/src/lib.rs) provides two independent host calls. Register the crate with
+`--rust-extern pruv_host=PATH` and link it into the Rust host.
+
+```pruv
+trusted rust fn inflate_raw(data: [u8], cap: i64) -> Option<[u8]> ! alloc
+  ensures is_some(result) ==> len(some_val(result)) <= cap
+  = "::pruv_host::inflate_raw";
+trusted rust fn local_offset_minutes(epoch_ms: i64) -> i64 ! fs, alloc
+  ensures -1440 <= result && result <= 1440
+  = "::pruv_host::local_offset_minutes";
+```
+
+- `inflate_raw` borrows compressed bytes and moves an `Option<Vec<u8>>` into Pruv. A negative or
+  unrepresentable byte cap, malformed stream or output exceeding the cap gives `None`. A valid empty
+  stream fits a zero cap. Choose a memory budget independently of the claimed ZIP size. Decoding stops
+  at the end of the first raw stream. ZIP metadata, trailing bytes and CRC validation belong to the caller.
+- `local_offset_minutes` returns UTC minus local time at the given Unix millisecond, in whole minutes
+  truncated toward zero, like JavaScript's `Date.getTimezoneOffset()` (New York winter +300, Seoul −540).
+  It uses the IANA name in `TZ` (also accepting `:`, `posix/` and `right/` prefixes)
+  or the system zone identified on first use with `TZ` unset. Zone lookup
+  can read system files (§6h) and allocate, hence `fs, alloc`. Only the system zone identity is cached.
+  Each instant uses its own transition rules. An unknown zone or failed lookup falls back to UTC.
+  Results depend on the timezone database version, which can differ from Node's.
+  See the [declarations](tests/iod/host.pruv) and [runtime comparison](tests/iod/host.py).
 
 ## 6e. Recursion, recursive types and buffer fields (G9)
 Full contract: `docs/G9_SPEC.md` (§10–§14 are the implemented decisions). Examples: `examples/g9_*.pruv`.
