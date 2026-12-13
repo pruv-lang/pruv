@@ -699,7 +699,7 @@ must_reject|must_reject/g16_elem_nested_view_cause.pruv	2 cases: exit 2	llvm=ec0
 must_reject|must_reject/g16_option_enum_double_move.pruv	2 cases: exit 2	llvm=bc9eec69e2e1	rust=bc9eec69e2e1
 must_reject|must_reject/g16_result_elem_view_cause.pruv	2 cases: exit 2	llvm=f2dbce3a4874	rust=f2dbce3a4874
 must_reject|must_reject/g17_f64_enum_vec_cause.pruv	2 cases: exit 2	llvm=c1862a1900d2	rust=c1862a1900d2
-must_reject|must_reject/g17_option_enum_contract.pruv	2 cases: exit 2	llvm=a65e5f5ad391	rust=51073d7c585a
+must_reject|must_reject/g17_option_enum_contract.pruv	2 cases: exit 2	llvm=1208960e43dc	rust=1208960e43dc
 must_reject|must_reject/g17_option_option_enum_cause.pruv	2 cases: exit 2	llvm=92e70436c696	rust=92e70436c696
 must_reject|must_reject/g17_option_record_vec_result.pruv	2 cases: exit 2	llvm=681d0621a057	rust=fe8372e86e54
 must_reject|must_reject/g17_vec_option_enum_cause.pruv	2 cases: exit 2	llvm=898b067d3da4	rust=898b067d3da4
@@ -707,7 +707,7 @@ must_reject|must_reject/g17_word_native_enum_nested.pruv	2 cases: exit 2	llvm=79
 must_reject|must_reject/g17_word_native_enum_option.pruv	2 cases: exit 2	llvm=949a267494f9	rust=3227e0a35ec9
 must_reject|must_reject/g17_word_native_enum_record.pruv	2 cases: exit 2	llvm=68c9bc014691	rust=9cacce3a55c6
 must_reject|must_reject/g18_option_enum_u32_result.pruv	2 cases: exit 2	llvm=28e7ab3da7d5	rust=a7bf896368c1
-must_reject|must_reject/g18_option_record_contract.pruv	2 cases: exit 2	llvm=7cdae32addca	rust=44c52dbf81a1
+must_reject|must_reject/g18_option_record_contract.pruv	2 cases: exit 2	llvm=f165b8e92d97	rust=f165b8e92d97
 must_reject|must_reject/g19_native_holder_in_record.pruv	2 cases: exit 2	llvm=9d3d2df13b67	rust=9d3d2df13b67
 must_reject|must_reject/g19_native_holder_option_result.pruv	2 cases: exit 2	llvm=46e5475cd176	rust=46e5475cd176
 must_reject|must_reject/g19_vec_option_record_field.pruv	2 cases: exit 2	llvm=d302e2e5e418	rust=d302e2e5e418
@@ -3136,8 +3136,8 @@ runtime|runtime/g17_rt_f64_value_shapes [--no-verify]	2 cases: exit 2	llvm=607a8
 runtime|runtime/g17_rt_f64_value_shapes [default]	2 cases: exit 2	llvm=af2302a0cdc7	rust=4999ecb61eca
 runtime|runtime/g17_rt_option_deep_result [--no-verify]	2 cases: exit 2	llvm=fb8f20eab3d3	rust=11fc87a1bcdf
 runtime|runtime/g17_rt_option_deep_result [default]	2 cases: exit 2	llvm=fb8f20eab3d3	rust=6d2a1aea4024
-runtime|runtime/g17_rt_option_enum_param [--no-verify]	2 cases: exit 2	llvm=6aded9221c02	rust=1aa7e03ce397
-runtime|runtime/g17_rt_option_enum_param [default]	2 cases: exit 2	llvm=6aded9221c02	rust=5b20f646b7b1
+runtime|runtime/g17_rt_option_enum_param [--no-verify]	2 cases: exit 2	llvm=2f62ae149c6f	rust=87d2c86384f3
+runtime|runtime/g17_rt_option_enum_param [default]	2 cases: exit 2	llvm=2f62ae149c6f	rust=2f22733c3246
 runtime|runtime/g17_rt_usize_payload_enum [--no-verify]	2 cases: exit 2	llvm=7e9fe34d74dd	rust=1be474276bff
 runtime|runtime/g17_rt_usize_payload_enum [default]	2 cases: exit 2	llvm=201b3aed151b	rust=af96dafe0d56
 runtime|runtime/g17_rt_value_child_records [--no-verify]	2 cases: exit 2	llvm=5721cdb0af55	rust=02b5b42b82b7
@@ -3156,8 +3156,8 @@ runtime|runtime/g18_rt_raw_enum_inner_tag [--no-verify]	2 cases: exit 2	llvm=67f
 runtime|runtime/g18_rt_raw_enum_inner_tag [default]	2 cases: exit 2	llvm=67fedf159399	rust=cebd18f09db5
 runtime|runtime/g18_rt_ref_str_literal [--no-verify]	2 cases: exit 2	llvm=0c74b87633c3	rust=ec551e0312a5
 runtime|runtime/g18_rt_ref_str_literal [default]	2 cases: exit 2	llvm=edf3766c4f5c	rust=950c03836fde
-runtime|runtime/g18_rt_requires_option_record [--no-verify]	2 cases: exit 2	llvm=dbe5489b4af6	rust=300b06680225
-runtime|runtime/g18_rt_requires_option_record [default]	2 cases: exit 2	llvm=3f03bb885ee8	rust=492d173a854f
+runtime|runtime/g18_rt_requires_option_record [--no-verify]	2 cases: exit 2	llvm=7947f4e8b56f	rust=cc98a2bd9d47
+runtime|runtime/g18_rt_requires_option_record [default]	2 cases: exit 2	llvm=311bd53530df	rust=a66917533ab7
 runtime|runtime/g18_rt_string_push_uint [--no-verify]	2 cases: exit 2	llvm=12996dbdb6fe	rust=2a1ca28aee08
 runtime|runtime/g18_rt_string_push_uint [default]	2 cases: exit 2	llvm=12996dbdb6fe	rust=f0ea9c17e3c9
 runtime|runtime/g18_rt_vec_option_requires [--no-verify]	2 cases: exit 2	llvm=8e1bd326994b	rust=957e9bcc17dd

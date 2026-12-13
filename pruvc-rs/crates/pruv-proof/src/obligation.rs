@@ -253,6 +253,47 @@ fn set_key(kv: &mut Vec<(String, Json)>, key: &str, v: Json) {
 }
 
 impl<'a> FnVerifier<'a> {
+    // Universals about ordering and membership can share arrays but need
+    // very different instantiations. Only UNSAT from a weaker query transfers.
+    fn prove_mixed(&mut self, pc: &[Ast], g: &[Ast], ob: &Ast, idx: Option<usize>) -> bool {
+        let Some(latest) = pc.iter().rev().find(|p| self.witnessed.contains(&p.id())) else { return false };
+        if !pc.iter().any(|p| p.is_quantifier() && !self.witnessed.contains(&p.id())) {
+            return false;
+        }
+        // A repeated assertion can have a fresh binder name. Ask the
+        // solver about the complete formulas, never just their bodies.
+        if ob.is_quantifier() {
+            if let Some(p) = pc.iter().rev().find(|p| p.same_quantifier_body(ob)) {
+                if self.run_attempt(std::slice::from_ref(p), &[], ob, WITHOUT_COPIES, idx).1 == Sat::Unsat {
+                    return true;
+                }
+            }
+        }
+        let witness = self.witnessed.contains(&ob.id());
+        let instances = if !witness && ob.is_quantifier() && ob.applies_any(&HashSet::from(["store"]), 3) {
+            ob.matching_instances(pc)
+        } else { None };
+        if witness || instances.is_some() {
+            // Keep scalar bounds and the innermost membership invariant.
+            // For an array update, use a same-range premise at the fresh
+            // arbitrary index of the universal goal instead.
+            let ops = HashSet::from(["select", "mod", "div"]);
+            let mut local: Vec<_> = pc.iter().filter(|p| (witness && p.same(latest))
+                || (!p.is_quantifier() && !p.applies_any(&ops, 2))).cloned().collect();
+            let goal = if let Some((premise, goal)) = instances {
+                local.push(premise);
+                goal
+            } else { ob.clone() };
+            if self.run_attempt(&local, g, &goal, WITHOUT_COPIES, idx).1 == Sat::Unsat {
+                return true;
+            }
+        }
+        let keep = |p: &&Ast| !p.is_quantifier() || self.witnessed.contains(&p.id()) == witness;
+        let reduced: Vec<_> = pc.iter().filter(keep).cloned().collect();
+        let guards: Vec<_> = g.iter().filter(keep).cloned().collect();
+        self.run_attempt(&reduced, &guards, ob, WITHOUT_COPIES, idx).1 == Sat::Unsat
+    }
+
     /// Prototype path: the error wording (`what`) is left empty.
     pub fn prove(&mut self, st: &State, g: &[Ast], ob: &Ast, node: Pos, code: &str, key_extra: Option<&str>) {
         self.prove_core(st, g, ob, node, code, "", key_extra);
@@ -320,6 +361,9 @@ impl<'a> FnVerifier<'a> {
         // P18b (RUST_PARITY 18.1): the abstract attempt over the registered FP terms; only its unsat counts, anything
         // else runs the exact stages unchanged
         if !self.fp_terms.is_empty() && self.run_attempt(&st.pc, g, ob, FP_ABSTRACT, idx).1 == Sat::Unsat {
+            return;
+        }
+        if !self.witnessed.is_empty() && self.prove_mixed(&st.pc, g, ob, idx) {
             return;
         }
         // Long builders accumulate two quantified byte-copy facts per append.

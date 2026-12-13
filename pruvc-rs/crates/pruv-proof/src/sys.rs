@@ -944,6 +944,39 @@ impl Ast {
             self.z.wrap(nn(z::Z3_get_app_arg(self.z.raw(), app, i as c_uint)))
         }
     }
+    /// A premise selection hint only. Equal bodies do not imply equal
+    /// quantifiers (the quantifier kinds or sorts may differ).
+    pub(crate) fn same_quantifier_body(&self, other: &Ast) -> bool {
+        self.is_quantifier() && other.is_quantifier() && self.body().same(&other.body())
+    }
+    /// Open a single universal integer binder at a fresh, arbitrary
+    /// index and instantiate a premise with the same range there too.
+    pub(crate) fn matching_instances(&self, pc: &[Ast]) -> Option<(Ast, Ast)> {
+        fn ranged(q: &Ast) -> Option<Ast> {
+            if !q.is_quantifier() { return None; }
+            let c = q.z.raw();
+            // SAFETY: S1 S2. Check the binder count before reading its sort.
+            let sort = unsafe {
+                if !z::Z3_is_quantifier_forall(c, q.raw) || z::Z3_get_quantifier_num_bound(c, q.raw) != 1 {
+                    return None;
+                }
+                Sort { z: q.z.clone(), raw: nn(z::Z3_get_quantifier_bound_sort(c, q.raw, 0)) }
+            };
+            if !sort.is_int() { return None; }
+            let body = q.body();
+            (body.decl_name().as_deref() == Some("=>") && body.num_args() == 2).then_some(body)
+        }
+        let goal = ranged(self)?;
+        let range = goal.arg(0);
+        let premise = pc.iter().rev().filter_map(ranged).find(|p| p.arg(0).same(&range))?;
+        let index = self.z.fresh_int_const("index");
+        // SAFETY: S1 S2. Both bodies have exactly one free de Bruijn
+        // variable of sort Int. Z3 shifts it through nested binders.
+        let at = |body: Ast| unsafe {
+            self.z.wrap(nn(z::Z3_substitute_vars(self.z.raw(), body.raw, 1, &index.raw)))
+        };
+        Some((at(premise), at(goal)))
+    }
     fn body(&self) -> Ast {
         // SAFETY: S1 S2 — kind()==QUANTIFIER.
         unsafe { self.z.wrap(nn(z::Z3_get_quantifier_body(self.z.raw(), self.raw))) }

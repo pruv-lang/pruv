@@ -1,5 +1,5 @@
-// GAPFIX-17 audit: a contract that reads a read Option<E> host parameter is refused on llvm
+// An unguarded payload read still needs a domain proof.
 pub enum E { N, S(s: String) }
 pub fn f(e: Option<E>, n: i64) -> i64
-    requires n > 0 && is_some(e)
+    ensures (is_variant(some_val(e), E::N)) == (is_variant(some_val(e), E::N))
 { return n; }

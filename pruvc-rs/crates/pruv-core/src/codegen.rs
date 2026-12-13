@@ -3800,7 +3800,7 @@ impl<'a> Gen<'a> {
             }
             // Keep a nested record borrowed throughout a checked field projection.
             Expr::Call(x) if x.name == "some_val" && self.is_ext_decl(x.ty.as_deref())
-                && matches!(x.args.as_slice(), [Expr::FieldAccess(f)] if self.contract_record_base(&f.base)) => {
+                && self.contract_record_base(e) => {
                 let base = self.cx(arg(&x.args, 0)?)?;
                 Ok(format!("({base}).as_ref().unwrap_or_else(|| pruv_ud(\"some_val of None\"))"))
             }
@@ -4044,7 +4044,7 @@ impl<'a> Gen<'a> {
         })
     }
 
-    // A vector parameter is real storage, not a contract mirror. Restrict
+    // Vector and extended option parameters have native storage. Restrict
     // nested option reads to that path so other conversions remain metered.
     fn contract_record_base(&self, e: &Expr) -> bool {
         match e {
@@ -4052,7 +4052,11 @@ impl<'a> Gen<'a> {
                 if v.ty.as_deref().is_some_and(|t| t.starts_with("vec<"))
                 && self.params.contains(&v.name) && !self.bound.contains(&v.name)),
             Expr::Call(c) if c.name == "some_val" && self.is_ext_decl(c.ty.as_deref()) =>
-                matches!(c.args.as_slice(), [Expr::FieldAccess(f)] if self.contract_record_base(&f.base)),
+                match c.args.as_slice() {
+                    [Expr::FieldAccess(f)] => self.contract_record_base(&f.base),
+                    [Expr::Var(v)] => self.params.contains(&v.name) && !self.bound.contains(&v.name),
+                    _ => false,
+                },
             _ => false,
         }
     }
@@ -4080,8 +4084,6 @@ impl<'a> Gen<'a> {
             let tn = v.ty.as_deref().map(key_name).unwrap_or("");
             // audit C4: the tag and the String payload read the parameter itself, whatever its error type
             if matches!(tn, "option" | "result") && self.params.contains(&v.name) && !self.bound.iter().any(|b| b == &v.name)
-                && (!self.is_ext(v.ty.as_deref()) || v.ty.as_deref().and_then(crate::llvmgen::host_option_payload)
-                        .is_some_and(|t| matches!(self.table.decl(t), Some(TypeDecl::Struct(s)) if s.host.is_some())))
             {
                 return Ok(if self.inouts.contains(&v.name) { format!("(*{})", v.name) } else { v.name.clone() });
             }
@@ -4792,6 +4794,11 @@ if pruv_i < 0 || pruv_j < 0 || pruv_n < 0 || pruv_i > (pruv_a.len() as i128) - p
 {{ pruv_ud(\"eq_range outside its operands\") }} \
 pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usize)..((pruv_j + pruv_n) as usize)] }} }}"
                     ));
+                }
+                if matches!(n, "pruv_starts_with" | "pruv_ends_with") {
+                    let lhs = self.ctext_operand(arg(a, 0)?, true)?;
+                    let rhs = self.ctext_operand(arg(a, 1)?, true)?;
+                    return Ok(format!("({lhs}).{}({rhs})", &n[5..]));
                 }
                 if matches!(n, "str_cmp" | "string_eq") {
                     let bytes = n == "string_eq" || byte_comparison(x);

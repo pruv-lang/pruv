@@ -620,7 +620,7 @@ must_reject|tests/must_reject/g16_elem_nested_view_cause.pruv	1 case: obl=0 1	de
 must_reject|tests/must_reject/g16_option_enum_double_move.pruv	1 case: obl=0 1	default=412f5dcf82c9
 must_reject|tests/must_reject/g16_result_elem_view_cause.pruv	1 case: obl=0 1	default=c6c315f96401
 must_reject|tests/must_reject/g17_f64_enum_vec_cause.pruv	1 case: obl=0 1	default=8c90abf92b87
-must_reject|tests/must_reject/g17_option_enum_contract.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+must_reject|tests/must_reject/g17_option_enum_contract.pruv	1 case: obl=2 1	default=45f678580a1e
 must_reject|tests/must_reject/g17_option_option_enum_cause.pruv	1 case: obl=0 1	default=3e7a35e26a9d
 must_reject|tests/must_reject/g17_option_record_vec_result.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/g17_vec_option_enum_cause.pruv	1 case: obl=0 1	default=aa79eb2ed25c
@@ -628,7 +628,7 @@ must_reject|tests/must_reject/g17_word_native_enum_nested.pruv	1 case: obl=0 1	d
 must_reject|tests/must_reject/g17_word_native_enum_option.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/g17_word_native_enum_record.pruv	1 case: obl=1 1	default=af1357c67b43
 must_reject|tests/must_reject/g18_option_enum_u32_result.pruv	1 case: obl=0 1	default=c0f6163aeb7a
-must_reject|tests/must_reject/g18_option_record_contract.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+must_reject|tests/must_reject/g18_option_record_contract.pruv	1 case: obl=2 1	default=7a92dbbf34e4
 must_reject|tests/must_reject/g19_native_holder_in_record.pruv	1 case: obl=0 1	default=70f06c00f9bb
 must_reject|tests/must_reject/g19_native_holder_option_result.pruv	1 case: obl=0 1	default=f0df57cdc9ff
 must_reject|tests/must_reject/g19_vec_option_record_field.pruv	1 case: obl=0 1	default=55f5b95b2c26
@@ -2807,7 +2807,7 @@ runtime|tests/runtime/g18_rt_option_nested_result.pruv	1 case: obl=3 1	default=7
 runtime|tests/runtime/g18_rt_raw_enum_inner_flag.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/g18_rt_raw_enum_inner_tag.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/g18_rt_ref_str_literal.pruv	1 case: obl=1 1	default=0663062d9766
-runtime|tests/runtime/g18_rt_requires_option_record.pruv	1 case: obl=3 1	default=ceb1975aba7e
+runtime|tests/runtime/g18_rt_requires_option_record.pruv	1 case: obl=4 1	default=fe0238fb0268
 runtime|tests/runtime/g18_rt_string_push_uint.pruv	1 case: obl=11 1	default=1b36ee74fe32
 runtime|tests/runtime/g18_rt_vec_option_requires.pruv	1 case: obl=5 1	default=9680367d7b70
 runtime|tests/runtime/g18_rt_vec_option_usize.pruv	1 case: obl=123 1	default=ecea585d50ab
@@ -3159,7 +3159,7 @@ runtime|tests/runtime/lg6_rt_field_inout.pruv	1 case: obl=17 1	default=4a325bbd5
 runtime|tests/runtime/lg6_rt_view.pruv	1 case: obl=31 1	default=7a7212d3cef8
 runtime|tests/runtime/lg7_rt_bitops.pruv	1 case: obl=14 1	default=816274f56218
 runtime|tests/runtime/lg7_rt_field_gep.pruv	1 case: obl=29 1	default=fc4e158a4cdf
-runtime|tests/runtime/lg7_rt_read_into.pruv	1 case: obl=586 1	default=a990ebe2c4df
+runtime|tests/runtime/lg7_rt_read_into.pruv	1 case: obl=217 1	default=a29b2ac7322a
 runtime|tests/runtime/lg8_rt_copy_subview.pruv	1 case: obl=24 1	default=654c61375845
 runtime|tests/runtime/lg8_rt_inout_vec.pruv	1 case: obl=12 1	default=6c1469c7ce2a
 runtime|tests/runtime/lg8_rt_match_move.pruv	1 case: obl=14 1	default=c30a4e392f2e
