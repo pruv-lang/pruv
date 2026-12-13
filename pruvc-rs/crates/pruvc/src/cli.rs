@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 
 // The usage line on stdout is kept the same as Python pruvc.py (except for the executable name) (audit must-fix 3). New options are reported on stderr.
 pub const USAGE: &str = "usage: pruvc in.pruv -o OUT [--no-verify] [--trust-callers] [--proven-entries] [--backend rust|llvm] [--rust-bindings PATH] [--infer [--show-inferred]] [--rust-extern NAME=PATH] [--rust-search PATH] [--lib DIR] [--proof-cache DIR] [--module-cache DIR] [--foreign-checks requires|all|off]";
-pub const USAGE_MORE: &str = "       [--emit exe|obj|ll|rs|napi] [--napi-sync NAME] [--target TRIPLE] [-mcpu=CPU] [--wasm-glue PATH.mjs]";
+pub const USAGE_MORE: &str = "       [--emit exe|obj|ll|rs|napi] [--napi-entry PATH] [--napi-sync NAME] [--target TRIPLE] [-mcpu=CPU] [--wasm-glue PATH.mjs]";
 
 /// Internal output kind (the result of the backend x emit decision table).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +39,7 @@ pub struct Args {
     pub kind: Kind,
     pub verify: bool,
     pub trust_callers: bool,
+    pub napi_entry: Vec<String>,
     pub napi_sync: Vec<String>,
     pub proven_entries: bool,
     /// --infer: turns on Houdini invariant inference.
@@ -89,7 +90,7 @@ pub fn usage_error(msg: &str) -> i32 {
 }
 
 // Option names and the number of values they take. The declaration order is also the order of argparse's abbreviation-ambiguity message.
-static OPTS: [(&str, usize); 24] = [
+static OPTS: [(&str, usize); 25] = [
     ("-o", 1),
     ("--no-verify", 0),
     ("--trust-callers", 0),
@@ -106,6 +107,7 @@ static OPTS: [(&str, usize); 24] = [
     ("--contract-budget", 1),
     ("--also-llvm", 2),
     ("--emit", 1),
+    ("--napi-entry", 1),
     ("--napi-sync", 1),
     ("--target", 1),
     ("--lib", 1),
@@ -145,6 +147,7 @@ struct Raw {
     budget: Option<i128>,
     also_llvm: Option<(String, String)>,
     emit: Option<Kind>,
+    napi_entry: Vec<String>,
     napi_sync: Vec<String>,
     target: Option<String>,
     mcpu: Option<String>,
@@ -341,6 +344,7 @@ fn parse_raw(argv: &[String]) -> Result<Raw, String> {
                     _ => return Err(format!("argument --backend: invalid choice: '{v}' (choose from 'rust', 'llvm')")),
                 });
             }
+            "--napi-entry" => r.napi_entry.extend(vals.pop()),
             "--napi-sync" => r.napi_sync.extend(vals.pop()),
             "--emit" => {
                 let v = vals.pop().unwrap_or_default();
@@ -500,6 +504,9 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
         return Err(format!("unrecognized arguments: {}", r.extras.join(" ")));
     }
     let kind = kind_res?;
+    if kind != Kind::Napi && !r.napi_entry.is_empty() {
+        return Err("--napi-entry requires --emit napi".into());
+    }
     if kind != Kind::Napi && !r.napi_sync.is_empty() {
         return Err("--napi-sync requires --emit napi".into());
     }
@@ -691,6 +698,7 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
         kind,
         verify: !r.no_verify,
         trust_callers: r.trust_callers,
+        napi_entry: r.napi_entry,
         napi_sync: r.napi_sync,
         proven_entries: r.proven_entries,
         infer: r.infer,

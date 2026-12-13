@@ -331,6 +331,42 @@ fn normalize(ty: &str) -> String {
         .replace("::std::option::", "").replace("::std::result::", "")
 }
 
+// Pruv escapes the Rust keyword ref in every component, including module names.
+fn source_path(identity: &str) -> std::borrow::Cow<'_, str> {
+    if !identity.contains(crate::lexer::REF_IDENT) {
+        return identity.into();
+    }
+    identity.split("::").map(crate::lexer::source_ident)
+        .collect::<Vec<_>>().join("::").into()
+}
+
+// Resolve before selecting, but select before any boundary checks or monomorphization.
+// Keep the encoded Rust stem for child entries, even if two JS names will collide.
+pub fn select_entries(program: &mut Program, graph: Option<&mut crate::modules::G4>, paths: &[String]) -> Result<(), PruvError> {
+    let mut pending: HashSet<_> = paths.iter().map(String::as_str).collect();
+    if let Some(g) = graph {
+        crate::modules::resolve(program, g)?;
+        let methods: HashSet<_> = program.methods.iter().map(|m| m.func.as_str()).collect();
+        for (f, meta) in program.functions.iter().zip(&mut g.fn_meta) {
+            if meta.pkg.is_some() || g.modules[meta.module].path.is_empty() || !meta.is_pub
+                || !f.tparams.is_empty() || f.foreign.is_some() || f.pred || f.lemma || methods.contains(f.name.as_str())
+            {
+                continue;
+            }
+            if pending.remove(source_path(&f.name).as_ref()) {
+                meta.host_entry = true;
+                g.entries.push(f.name.clone());
+            }
+        }
+    }
+    if let Some(path) = pending.into_iter().min() {
+        return Err(PruvError::new("codegen", 0, 0, "napi_glue",
+            format!("--napi-entry: no eligible child entry named {path}"),
+            "use crate::module::name for a public non-generic free function"));
+    }
+    Ok(())
+}
+
 pub fn glue(rs: &str, program: &Program, sync: &[String]) -> Result<String, PruvError> {
     let headers: HashMap<_, _> = rs.lines().filter_map(parse_header).map(|h| (h.name.clone(), h)).collect();
     // Legacy impl members are lowered into functions, then moved back into impl blocks.
@@ -350,24 +386,30 @@ pub fn glue(rs: &str, program: &Program, sync: &[String]) -> Result<String, Pruv
         {
             continue;
         }
+        let child = program.explicit.as_ref().map(|x| &x.fns[i].disp)
+            .filter(|path| path.strip_prefix("crate::").is_some_and(|rest| rest.contains("::")));
+        let public_name = source_path(child.unwrap_or(name));
+        let js = js_name(public_name.rsplit("::").next().unwrap());
         let error = |detail: String| PruvError::new("codegen", f.line, f.col, "napi_glue",
-            format!("cannot export {name} to Node-API: {detail}"), "use a supported checked Rust entry signature");
+            format!("cannot export {public_name} to Node-API: {detail}"), "use a supported checked Rust entry signature");
         let Some(header) = headers.get(name) else {
             return Err(error(format!("no checked public Rust header for ({}) -> {}", f.params.iter().map(|p| p.ty.as_str()).collect::<Vec<_>>().join(", "), f.ret)));
         };
-        let js = js_name(name);
         if js.is_empty() || !names.insert(js.clone()) {
             return Err(error(format!("ambiguous JS name {js:?}")));
         }
         let proc = f.effects.iter().any(|e| e == "proc");
-        let public_name = if name == crate::lexer::REF_IDENT { "ref" } else { name.as_str() };
-        let inline = immediate.remove(public_name);
+        let inline = immediate.remove(public_name.as_ref());
         let sync_fs = inline && f.effects.iter().any(|e| e == "fs");
         if inline && (!(proc || sync_fs) || f.effects.iter().any(|e| !matches!(e.as_str(), "proc" | "fs" | "alloc"))) {
             return Err(error("--napi-sync requires proc or fs with no other effects except alloc".into()));
         }
         let worker = !inline && f.effects.iter().any(|e| e != "alloc");
         wrappers.push_str(&emitter.wrapper(header, &js, worker, proc, sync_fs).map_err(|ty| error(format!("unsupported type {ty}")))?);
+    }
+    if emitter.emitted.contains("#process") && names.contains("ProcessHandle") {
+        return Err(PruvError::new("codegen", 0, 0, "napi_glue",
+            "ambiguous JS name ProcessHandle", "rename the entry that conflicts with the Process class"));
     }
     if let Some(name) = immediate.into_iter().min() {
         return Err(PruvError::new("codegen", 0, 0, "napi_glue",

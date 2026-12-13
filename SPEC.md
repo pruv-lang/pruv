@@ -2966,11 +2966,11 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   checking and verification are unchanged. Other attributes and arguments are `parse/unknown_attribute`.
   A recognized attribute before `pub fn`, `opaque fn`, `trusted rust fn`, a type, `mod`, another attribute or the
   end of the file, and any `#[` inside a body, is `parse/attribute_position`.
-- **Host entries.** In explicit mode only root `pub` non-generic functions are host entries. A parameter of
+- **Host entries.** In explicit mode only root `pub` non-generic functions are host entries by default. Node-API may also select individual child entries (R-7-9). A parameter of
   collection, recursive or buffer-field type, or an `inout` parameter (section 6g, Host limits), is
   `type/entry_signature`, subject to R-6p-8, R-6e-5, R-6e-6, R-6f-2, R-6f-4, R-6f-6, R-6f-9, R-6f-11, R-6f-15 and R-6e-31m. The same restriction applies to results, subject to R-6p-8, R-6f-1, R-6f-3, R-6f-7, R-6f-8, R-6f-12 and R-6f-23. Ordinary entries can be
   exported through `--rust-bindings` and the LLVM
-  `pruv_abi_<name>` interface. Child `pub` functions are for Pruv callers only. An optional root `main`
+  `pruv_abi_<name>` interface. Unselected child `pub` functions are for Pruv callers only. An optional root `main`
   must be `pub fn main() -> ()`. A child `main` is an ordinary function.
 - R-6f-1 **Vector entry results.** In explicit mode a root `pub` non-generic function may return `Vec<i64>` or
   `Vec<bool>`. The generated Rust module exposes it like any other host entry (`pub fn`, or `pub(crate) fn` under
@@ -8923,7 +8923,33 @@ docs/G4B_SPEC.md).
 
 ### Node-API output (`--emit napi`)
 
-R-7-9 The Rust driver wraps checked entries. Pure entries and entries with only `alloc` stay
+R-7-9 The Rust driver wraps checked entries. In explicit mode it exports the root
+entries from §6f. Repeat `--napi-entry crate::module::name` to add individual public
+non-generic free functions from declared child modules in this package. Use the full
+source path, including any intermediate modules. The compiler applies the same host
+signature, representation and contract checks to each selected entry. A child that
+forwards a fallible handle constructor must be selected (§6d). Repeating a path is
+idempotent. A missing or ineligible path (including a root function, method, predicate,
+private helper or package dependency) fails with `codegen/napi_glue`. The flag requires
+`--emit napi`. Legacy files retain their usual implicit exports.
+
+JS names share one flat namespace. Drop the module path, remove underscores and
+uppercase the ASCII letter immediately following each run of underscores. Thus
+`crate::tree_unix::signal_raw` exports `signalRaw`. Empty or duplicate names fail
+with `codegen/napi_glue`, including collisions with root entries or the generated
+`ProcessHandle` class. Rename a function
+or select only one of the conflicting entries. The bare result `Option<[u8]>` is
+also supported for Node-API entries and maps to Buffer or null.
+
+For target-specific APIs the build selects a root file for the intended target.
+Each root declares common modules and just its own platform module. Pass the
+corresponding entry paths and repeat `--rust-extern NAME=PATH` for each adapter.
+The [combined build](tests/napi/multi/check.py) uses one Cargo cdylib, one
+`napi_build::setup()` and one dependency each on `pruv_sqlite` and `pruv_host`.
+See the [Unix](tests/napi/multi/unix.pruv) and [Windows](tests/napi/multi/windows.pruv)
+roots and the [Node test](tests/napi/multi/check.cjs).
+
+Pure entries and entries with only `alloc` stay
 synchronous. By default any other declared effect selects a napi-rs Task on the libuv pool, returning a Promise
 of the same converted value. Arguments are converted on the JS thread before submission. Conversion
 errors there can throw synchronously. Byte inputs are copied and asynchronous `inout [u8]` is rejected
@@ -8937,7 +8963,9 @@ entries are independent. Calls from inside Pruv remain ordinary calls. No separa
 needed. Each active call occupies a libuv worker for its duration. Waiting calls hold their
 converted arguments in memory and do not occupy pool threads. The queue has no built-in size limit.
 
-With `--emit napi`, repeat `--napi-sync NAME` for individual public Pruv functions that declare
+With `--emit napi`, repeat `--napi-sync NAME` using the bare Pruv name for a root
+entry or the exact `--napi-entry` path for a selected child, never the JS spelling.
+This flag does not add exports. It accepts individual public Pruv functions that declare
 `proc`, `fs`, or both, optionally with `alloc`. Any other effect (including `io`, `net` or `async`),
 pure or allocation-only functions, and unknown names fail with `codegen/napi_glue`.
 The checked call runs immediately on the JS thread, bypassing both queue and pool. It returns the

@@ -1,0 +1,11 @@
+pub fn capture_start_id(pid: i64) -> Option<String> ! proc, alloc {
+  let id: Result<String, i64> = proc_start_marker(pid);
+  match id {
+    Ok(value) => { return Some::<String>(move value); }
+    Err(code) => { return None::<String>; }
+  }
+}
+
+pub fn signal_raw(pid: i64, group: bool, sig: i64) -> i64 ! proc {
+  return proc_signal_raw(pid, group, sig);
+}

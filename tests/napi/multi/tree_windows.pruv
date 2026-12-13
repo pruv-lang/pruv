@@ -1,0 +1,4 @@
+pub fn taskkill(file: str, arg: str) -> Process ! proc, alloc {
+  let args: ProcessArgs = proc_args_push(proc_args_new(), arg);
+  return proc_spawn_detached(file, args, "");
+}

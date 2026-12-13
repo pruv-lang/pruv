@@ -1,0 +1,32 @@
+pub trusted rust type Connection = "::pruv_sqlite::Connection";
+trusted rust type Statement = "::pruv_sqlite::Statement";
+trusted rust type Rows = "::pruv_sqlite::Rows";
+trusted rust type Row = "::pruv_sqlite::Row";
+trusted rust fn open_read(path: str) -> Option<Connection> ! fs ensures true = "::pruv_sqlite::open_read";
+trusted rust fn prepare(db: Connection, sql: str) -> Option<Statement> from(db) ! fs ensures true = "::pruv_sqlite::prepare";
+trusted rust fn query(inout q: Statement) -> Rows from(q) ! fs ensures true = "::pruv_sqlite::query";
+trusted rust fn step(inout rows: Rows) -> Option<Row> from(rows) ! fs ensures true = "::pruv_sqlite::step";
+trusted rust fn release_row(take row: Row) -> () ensures true = "::pruv_sqlite::release_row";
+trusted rust fn text(row: Row, col: i64) -> Option<ref str> from(row)
+  requires 0 <= col ensures true = "::pruv_sqlite::text";
+trusted rust fn finish(take rows: Rows) -> () ! fs ensures true = "::pruv_sqlite::finish";
+trusted rust fn finalize(take q: Statement) -> () ! fs ensures true = "::pruv_sqlite::finalize";
+trusted rust fn close(take db: Connection) -> bool ! fs ensures true = "::pruv_sqlite::close";
+
+pub fn open_store(path: str) -> Option<Connection> ! fs { return open_read(path); }
+
+pub fn read_value(db: Connection) -> Option<String> ! fs, alloc {
+  let Some(q) = prepare(db, "SELECT value FROM sample LIMIT 1") else { return None; };
+  let mut rows: Rows = query(inout q);
+  let Some(row) = step(inout rows) else { finish(move rows); finalize(move q); return None; };
+  let Some(value) = text(row, 0) else {
+    release_row(move row); finish(move rows); finalize(move q); return None;
+  };
+  let copy: String = string_from(value);
+  release_row(move row);
+  finish(move rows);
+  finalize(move q);
+  return Some::<String>(move copy);
+}
+
+pub fn close_store(take db: Connection) -> bool ! fs { return close(move db); }
