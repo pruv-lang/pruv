@@ -1,0 +1,269 @@
+fn cjk(c: char) -> bool {
+  return c.is_hangul() || c.is_han() || c.is_hiragana() || c.is_katakana();
+}
+
+pub fn needs_code_point_index(json: str) -> bool {
+  let mut state: i64 = 0;
+  for c in json.chars() {
+    if c == '"' { state = 1; }
+    else if state == 1 && i64(c) > 65535 && cjk(c) { state = 2; }
+    else if state == 2 { state = 3; }
+    else if state == 3 { return true; }
+    else { state = 0; }
+  }
+  return false;
+}
+
+fn emit(s: str, east: bool, count: i64, inout out: Vec<ref str>) -> () from(s) ! alloc ensures len(out) <= 1099511627776 {
+  if (!east || count <= 8) && len(out) < 1099511627776 {
+    vec_push::<ref str>(inout out, s);
+  }
+  if east && count > 2 {
+    let mut prev: i64 = 0;
+    for (i, c) in s.char_indices()
+      invariant 0 <= prev && prev <= index(c) && is_char_boundary(s, prev)
+    {
+      if i > 0 && len(out) < 1099511627776 {
+        vec_push::<ref str>(inout out, subview(s, prev, i + i64(c.len_utf8())));
+      }
+      prev = i;
+    }
+  }
+}
+
+fn tokens(s: str, inout out: Vec<ref str>) -> () from(s) ! alloc ensures len(out) <= 1099511627776 {
+  let mut start: i64 = 0;
+  let mut count: i64 = 0;
+  let mut east: bool = false;
+  for (i, c) in s.char_indices()
+    invariant 0 <= start && start <= index(c) && is_char_boundary(s, start)
+    invariant 0 <= count && count <= index(c)
+  {
+    let word: bool = c.is_letter() || c.is_numeric();
+    let e: bool = word && cjk(c);
+    if count > 0 && (!word || e != east) {
+      emit(subview(s, start, i), east, count, inout out);
+      count = 0;
+    }
+    if word {
+      if count == 0 { start = i; east = e; }
+      count = count + 1;
+    }
+  }
+  if count > 0 { emit(subview(s, start, len(s)), east, count, inout out); }
+}
+
+pub fn tokenize(text: str) -> Vec<String> ! alloc {
+  let lower: String = text.to_lowercase();
+  let mut parts: Vec<ref str> = vec_new::<ref str>();
+  tokens(lower, inout parts);
+  let mut out: Vec<String> = vec_with_capacity::<String>(usize(len(parts)));
+  for i in 0..len(parts) invariant len(out) == i {
+    out = vec_push::<String>(move out, string_from(vec_get::<ref str>(parts, i)));
+  }
+  return move out;
+}
+
+pub struct Posting { cell: i64, tf: i64 }
+pub struct List { postings: Vec<Posting> }
+struct Index { count: i64, avg: f64, lens: Vec<i64>, ids: HashMap<String, i64>, lists: Vec<List> }
+
+fn add(inout idx: Index, key: str, cell: i64) -> () ! alloc
+  ensures len(idx.lens) == old(len(idx.lens))
+{
+  match map_get::<String, i64>(idx.ids, key) {
+    Some(slot) => {
+      if slot >= 0 {
+        match vec_at_mut::<List>(inout idx.lists, slot) {
+          Some(list) => {
+            let n: i64 = len(list.postings);
+            if n > 0 {
+              match vec_at_mut::<Posting>(inout list.postings, n - 1) {
+                Some(last) => {
+                  if last.cell == cell {
+                    if last.tf < 1099511627776 { last.tf = last.tf + 1; }
+                    return;
+                  }
+                }
+                None => {}
+              }
+            }
+            if len(list.postings) < 1099511627776 {
+              list.postings = vec_push::<Posting>(move list.postings, Posting { cell: cell, tf: 1 });
+            }
+          }
+          None => {}
+        }
+      }
+    }
+    None => {
+      if len(idx.ids) < 1099511627776 && len(idx.lists) < 1099511627776 {
+        let slot: i64 = len(idx.lists);
+        idx.ids = map_insert::<String, i64>(move idx.ids, string_from(key), slot);
+        let v: Vec<Posting> = vec_push::<Posting>(vec_new::<Posting>(), Posting { cell: cell, tf: 1 });
+        idx.lists = vec_push::<List>(move idx.lists, List { postings: move v });
+      }
+    }
+  }
+}
+
+fn build(texts: Vec<String>) -> Index ! alloc
+  requires len(texts) <= 1000000
+{
+  let mut idx: Index = Index { count: len(texts), avg: 1.0, lens: vec_with_capacity::<i64>(usize(len(texts))), ids: map_new::<String, i64>(), lists: vec_new::<List>() };
+  let mut total: i64 = 0;
+  for i in 0..len(texts)
+    invariant len(idx.lens) == i && 0 <= total && total <= i * 1099511627776
+  {
+    let text: ref str = vec_get::<String>(texts, i);
+    let lower: String = text.to_lowercase();
+    let mut parts: Vec<ref str> = vec_new::<ref str>();
+    tokens(lower, inout parts);
+    for j in 0..len(parts) invariant len(idx.lens) == i {
+      add(inout idx, vec_get::<ref str>(parts, j), i);
+    }
+    idx.lens = vec_push::<i64>(move idx.lens, len(parts));
+    total = total + len(parts);
+  }
+  if total > len(texts) && len(texts) > 0 { idx.avg = f64(total) / f64(len(texts)); }
+  return idx;
+}
+
+pub struct Score { cell: i64, score: f64 }
+
+fn score_index(idx: Index, query: str) -> Vec<Score> ! alloc {
+  let lower: String = query.to_lowercase();
+  let mut parts: Vec<ref str> = vec_new::<ref str>();
+  tokens(lower, inout parts);
+  let mut seen: HashMap<ref str, bool> = map_new::<ref str, bool>();
+  let mut scores: Vec<Score> = vec_new::<Score>();
+  let mut slots: HashMap<i64, i64> = map_new::<i64, i64>();
+  for i in 0..len(parts) invariant len(seen) <= i {
+    let token: ref str = vec_get::<ref str>(parts, i);
+    if map_contains::<ref str, bool>(seen, token) { continue; }
+    seen = map_insert::<ref str, bool>(move seen, token, true);
+    match map_get::<String, i64>(idx.ids, token) {
+      Some(slot) => {
+        if slot < 0 || slot >= len(idx.lists) { continue; }
+        let list: ref List = vec_get::<List>(idx.lists, slot);
+        let df: f64 = f64(len(list.postings));
+        let idf: f64 = f64_ln(1.0 + (f64(idx.count) - df + 0.5) / (df + 0.5));
+        for j in 0..len(list.postings) {
+          let p: Posting = vec_get::<Posting>(list.postings, j);
+          if p.cell < 0 || p.cell >= len(idx.lens) { continue; }
+          let tf: f64 = f64(p.tf);
+          let norm: f64 = tf + 1.2 * (0.25 + 0.75 * f64(vec_get::<i64>(idx.lens, p.cell)) / idx.avg);
+          let delta: f64 = idf * tf * 2.2 / norm;
+          match map_get::<i64, i64>(slots, p.cell) {
+            Some(k) => {
+              if k >= 0 {
+                match vec_at_mut::<Score>(inout scores, k) {
+                  Some(hit) => { hit.score = hit.score + delta; }
+                  None => {}
+                }
+              }
+            }
+            None => {
+              if len(scores) < 1099511627776 && len(slots) < 1099511627776 {
+                slots = map_insert::<i64, i64>(move slots, p.cell, len(scores));
+                scores = vec_push::<Score>(move scores, Score { cell: p.cell, score: delta });
+              }
+            }
+          }
+        }
+      }
+      None => {}
+    }
+  }
+  return move scores;
+}
+
+pub fn search(texts: Vec<String>, query: str) -> Vec<Score> ! alloc
+  requires len(texts) <= 1000000
+{
+  let idx: Index = build(texts);
+  return score_index(idx, query);
+}
+
+// ECMAScript object keys that denote array indices precede ordinary keys.
+struct Numeric { value: i64, slot: i64 }
+fn order(k: Numeric) -> i64 { return k.value; }
+
+fn array_index(s: str) -> i64 {
+  if len(s) > 10 || len(s) == 0 || (len(s) > 1 && s[0] == 48) { return -1; }
+  match str_parse_i64(s) {
+    Some(n) => { if 0 <= n && n < 4294967295 { return n; } }
+    None => {}
+  }
+  return -1;
+}
+
+fn write_term(take buf: String, key: str, list: List, comma: bool) -> String ! alloc {
+  let mut out: String = move buf;
+  if len(out) + len(key) > 1099511627700 { return move out; }
+  if comma { out = string_push_char(move out, ','); }
+  out = string_push_char(move out, '"');
+  out = string_push_str(move out, key);
+  out = string_push_str(move out, "\":[");
+  for i in 0..len(list.postings) {
+    let p: Posting = vec_get::<Posting>(list.postings, i);
+    if len(out) > 1099511627700 { return move out; }
+    if i > 0 { out = string_push_char(move out, ','); }
+    out = string_push_int(move out, p.cell);
+    out = string_push_char(move out, ',');
+    out = string_push_int(move out, p.tf);
+  }
+  if len(out) <= 1099511627772 { out = string_push_char(move out, ']'); }
+  return move out;
+}
+
+pub fn build_index(texts: Vec<String>) -> String ! alloc
+  requires len(texts) <= 1000000
+{
+  let idx: Index = build(texts);
+  let mut out: String = string_from("{\"v\":1,\"count\":");
+  out = string_push_int(move out, idx.count);
+  out = string_push_str(move out, ",\"avg\":");
+  out = string_push_f64(move out, idx.avg);
+  out = string_push_str(move out, ",\"lens\":[");
+  for i in 0..len(idx.lens) {
+    if len(out) > 1099511627700 { return move out; }
+    if i > 0 { out = string_push_char(move out, ','); }
+    out = string_push_int(move out, vec_get::<i64>(idx.lens, i));
+  }
+  if len(out) > 1099511627700 { return move out; }
+  out = string_push_str(move out, "],\"terms\":{");
+  let mut names: Vec<String> = vec_with_capacity::<String>(usize(len(idx.ids)));
+  let mut nums: Vec<Numeric> = vec_new::<Numeric>();
+  for i in 0..len(idx.ids) invariant len(names) == i {
+    names = vec_push::<String>(move names, string_new());
+  }
+  for (key, slot) in move idx.ids {
+    if slot >= 0 && slot < len(names) {
+      let n: i64 = array_index(key);
+      if n >= 0 && len(nums) < 1099511627776 {
+        nums = vec_push::<Numeric>(move nums, Numeric { value: n, slot: slot });
+      }
+      let previous: String = replace(inout names[slot], move key);
+    }
+  }
+  nums.sort_unstable_by_key(order);
+  let mut comma: bool = false;
+  for i in 0..len(nums) {
+    let k: i64 = vec_get::<Numeric>(nums, i).slot;
+    if k >= 0 && k < len(names) && k < len(idx.lists) {
+      let name: String = replace(inout names[k], string_new());
+      out = write_term(move out, name, vec_get::<List>(idx.lists, k), comma);
+      comma = true;
+    }
+  }
+  for i in 0..len(names) {
+    let name: ref str = vec_get::<String>(names, i);
+    if len(name) > 0 && i < len(idx.lists) {
+      out = write_term(move out, name, vec_get::<List>(idx.lists, i), comma);
+      comma = true;
+    }
+  }
+  if len(out) <= 1099511627774 { out = string_push_str(move out, "}}"); }
+  return move out;
+}

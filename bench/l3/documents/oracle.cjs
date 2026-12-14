@@ -25,6 +25,11 @@ async function oracle(c) {
       return [api.splitText(s,n),api.chunkPage(7,s,n,ocr),api.chunkImage(s,n,ocr),
               api.chunkLines(c.lines,n),api.chunkBlocks(c.lines.map((text,i)=>({n:3*i+2,text})),n)];
     }
+    case 'search': {
+      const bytes=api.buildIndex(c.texts).toString('utf8');
+      return [api.needsCodePointIndex(c.legacy),api.tokenize(c.query),bytes,
+        [...api.scoreIndex(JSON.parse(bytes),c.query)].map(([n,v])=>[n,Math.round(v*1e10)])];
+    }
     default: throw Error(piece);
   }
 }

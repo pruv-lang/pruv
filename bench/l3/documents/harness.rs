@@ -1,4 +1,4 @@
-#![allow(dead_code, unused_imports, unused_variables, unused_macros)]
+#![allow(unused_parens, dead_code, unused_imports, unused_variables, unused_macros)]
 #[path = "@sol@"] mod sol;
 #[path = "@hand@"] mod hand;
 
@@ -71,6 +71,17 @@ fn main() {
                 }).collect::<Vec<_>>();
                 json!([$m::split_text(&s,n),show($m::chunk_page(7,&s,n,ocr)),show($m::chunk_image(&s,n,ocr)),
                     show($m::chunk_lines(&lines,n)),show($m::chunk_blocks(&items,n))])
+            }}}
+            println!("{}",json!([run!(hand),run!(sol)]));
+        }
+        #[cfg(search)] {
+            let texts:Vec<String>=serde_json::from_value(c["texts"].clone()).unwrap();
+            let q=c["query"].as_str().unwrap();
+            bench!(big, 1, hand::build_index(black_box(&texts)),sol::build_index(black_box(&texts)));
+            let legacy=c["legacy"].as_str().unwrap();
+            macro_rules! run { ($m:ident) => {{
+                let scores=$m::search(&texts,q).iter().map(|s|(s.cell,(s.score*1e10).round() as i64)).collect::<Vec<_>>();
+                json!([$m::needs_code_point_index(legacy),$m::tokenize(q),$m::build_index(&texts),scores])
             }}}
             println!("{}",json!([run!(hand),run!(sol)]));
         }

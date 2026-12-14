@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess as sp
 import tempfile
 import sys
+import re
 
 sys.dont_write_bytecode = True
 import generate
@@ -35,6 +36,14 @@ def judge(tmp, piece, args):
     sol, exe = tmp / 'sol.rs', tmp / 'check'
     sp.run([PRUVC, HERE / (piece+'.pruv'), '--emit', 'rs', '-o', sol], check=True)
     driver = (HERE/'harness.rs').read_text().replace('@sol@',str(sol)).replace('@ks@',str(HERE/'ks.bin')).replace('@hand@',str(HERE/'hand'/(piece+'.rs')))
+    if piece == 'search':
+        # Both Rust programs use the repository's Unicode 17 property tables.
+        src = (HERE.parents[2]/'pruvc-rs/crates/pruv-core/src/unicode.rs').read_text()
+        tables = re.findall(r'"(is_\w+)" => "([^"]+)"', src)
+        driver += '\nmod unicode {\n' + ''.join(
+            f'#[inline(always)] pub fn {name}(c:char)->bool {{ let v=c as u32; if v<128 {{matches!(v,{ranges})}} else {{{name}_wide(v)}} }}'
+            f'#[inline(never)] fn {name}_wide(v:u32)->bool {{matches!(v,{ranges})}}\n'
+            for name,ranges in tables) + '}\n'
     (tmp/'main.rs').write_text(driver)
     deps = PRUVC.parent/'deps'
     serde = max(deps.glob('libserde_json-*.rlib'), key=lambda p:p.stat().st_mtime)
@@ -62,7 +71,7 @@ def judge(tmp, piece, args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('pieces',nargs='*',default=['zip','chunker','decode'])
+    parser.add_argument('pieces',nargs='*',default=['zip','search','chunker','decode'])
     parser.add_argument('--timing',action='store_true')
     parser.add_argument('--hashes',action='store_true')
     args = parser.parse_args()

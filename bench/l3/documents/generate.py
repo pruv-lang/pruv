@@ -76,3 +76,18 @@ def chunker_cases():
                       [''.join(rng.choices('abcd \t\n가😀\u3000\ufeff\u0085', k=rng.randrange(50))) for _ in range(15)]):
             yield dict(limit=n, lines=lines, ocr=n%2 == 0)
     yield dict(limit=1500, lines=samples*800, ocr=True, big=True)
+
+
+def search_cases():
+    import random
+    rng = random.Random(912)
+    words = ['한국어검색', '한글', 'A.B', '영어ABC123', '𠀀漢文', 'ひらカナ', '東京',
+             '一二三四五六七八九十', 'İΣ', 'AΣ', 'a\u0301', '١٢٣', '29', '0', '2',
+             '001', '4294967294', '4294967295', '𠀀𠀁', '𠀀𠀁𠀂', '😄', '']
+    for i, q in enumerate(words):
+        for texts in ([], [''], words, [q, q+' '+q, q.upper(), ' ', q+q]):
+            yield dict(texts=texts, query=q+' '+q, legacy='"'+q+'"')
+    for i in range(55):
+        yield dict(texts=[' '.join(rng.choices(words,k=rng.randrange(1,40))) for _ in range(i)],
+                   query=' '.join(rng.choices(words,k=7)), legacy='{"𠀀AB":1}')
+    yield dict(texts=[' '.join(words)*3]*1200, query='𠀀漢文 한국어검색 29', legacy='"𠀀"', big=True)
