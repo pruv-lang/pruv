@@ -1146,3 +1146,231 @@ fn shifted(take a: String) -> String ! alloc
 }
 "#, Some("ensures"));
 }
+
+#[test]
+fn text_comparisons_borrow_guarded_contract_slices() {
+    let src = r#"
+pub fn same(s: str, lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(s)
+  requires is_char_boundary(s, lo) && is_char_boundary(s, hi)
+  requires string_eq(subview(s, lo, hi), "é")
+  ensures result && str_cmp("é", subview(s, lo, hi)) == 0
+{ return string_eq(subview(s, lo, hi), "é"); }
+pub fn full(s: str) -> bool
+  ensures forall j in 0..len(s): is_char_boundary(s, j) ==> string_eq(subview(s, j, j), "")
+  ensures result == string_eq(subview(s, 0, len(s)), "")
+{ return len(s) == 0; }
+"#;
+    check(src, None);
+    check(&src.replace("return len(s) == 0", "return true"), Some("ensures"));
+    check(&src.replace("is_char_boundary(s, j) ==> ", ""), Some("contract_domain"));
+    check(&src.replace("0, len(s)", "0, len(s) + 1"), Some("contract_domain"));
+    let cuts = r#"
+pub fn cuts(s: str) -> bool
+  requires string_eq(s, "é")
+  ensures !is_char_boundary(s, 1) || string_eq(subview(s, 1, 2), "")
+  ensures string_eq(subview(s, 0, 2), "é")
+{ return true; }
+"#;
+    check(cuts, None);
+    check(&cuts.replace("s, 0, 2", "s, 1, 2"), Some("contract_domain"));
+    check(&cuts.replace("s, 0, 2", "s, 0, 1"), Some("contract_domain"));
+    check("fn bad(a: [u8]) -> bool ensures string_eq(subview(a, 0, 0), \"\") { return true; }", Some("type_mismatch"));
+}
+
+#[test]
+fn length_budget_covers_the_next_piece() {
+    let src = r#"
+pub fn join(items: Vec<String>) -> String ! alloc
+  requires sum(k in 0..len(items): len(items[k]) + 1) <= 1099511627776
+{
+    let mut out: String = string_new();
+    let mut i: i64 = 0;
+    while i < len(items)
+      invariant 0 <= i && i <= len(items)
+      invariant len(out) <= sum(k in 0..i: len(items[k]) + 1)
+      decreases len(items) - i
+    {
+        let item: ref str = vec_get::<String>(items, i);
+        out = string_push_str(move out, item);
+        out = string_push_str(move out, "\n");
+        i = i + 1;
+    }
+    return move out;
+}
+"#;
+    check(src, None);
+    // A negative suffix can cancel an earlier item.
+    check(r#"
+fn signed(items: Vec<String>) -> bool
+  requires len(items) == 2 && len(items[0]) == 2 && len(items[1]) == 0
+  ensures sum(k in 0..1: len(items[k]) + (-1)) <= sum(k in 0..len(items): len(items[k]) + (-1))
+{ return true; }
+"#, Some("ensures"));
+}
+
+#[test]
+fn group_lengths_bound_distinct_insertions() {
+    check(r#"
+pub struct Group { urls: Vec<String> }
+pub fn unique(groups: Vec<Group>) -> i64 ! alloc
+  requires sum(k in 0..len(groups): len(groups[k].urls)) <= 1099511627776
+  ensures result <= sum(k in 0..len(groups): len(groups[k].urls))
+{
+    let mut seen: HashSet<ref str> = set_new::<ref str>();
+    let mut g: i64 = 0;
+    while g < len(groups)
+      invariant 0 <= g && g <= len(groups)
+      invariant len(seen) <= sum(k in 0..g: len(groups[k].urls))
+      decreases len(groups) - g
+    {
+        let group: ref Group = vec_get::<Group>(groups, g);
+        let n: i64 = len(group.urls);
+        let mut i: i64 = 0;
+        while i < n
+          invariant 0 <= i && i <= n
+          invariant len(seen) <= sum(k in 0..g: len(groups[k].urls)) + i
+          decreases n - i
+        {
+            let url: ref str = vec_get::<String>(group.urls, i);
+            let added: bool = set_insert::<ref str>(inout seen, url);
+            i = i + 1;
+        }
+        g = g + 1;
+    }
+    return len(seen);
+}
+"#, None);
+}
+
+#[test]
+fn nested_group_indices_reuse_each_index_guard() {
+    let index = (0..20).fold("k".to_owned(), |i, _| format!("len(groups[{i}].urls)"));
+    let src = format!(r#"
+pub struct Group {{ urls: Vec<String> }}
+pub fn nested(groups: Vec<Group>) -> bool
+  requires len(groups) == 1 && len(groups[0].urls) == 0
+  ensures forall k in 0..1: {index} >= 0
+{{ return true; }}
+"#);
+    check(&src, None);
+    check(&src.replace(&index, "len(groups[k + 1].urls)"), Some("contract_domain"));
+}
+
+#[test]
+fn nonnegative_half_up_rounding_error_is_asymmetric() {
+    let src = r#"
+pub fn confidence_round(confidence: f64) -> usize
+    requires confidence >= 0.0 && confidence <= 100.0
+    ensures f64(i64(result)) - confidence <= 0.5 && confidence - f64(i64(result)) < 0.5
+{
+    let whole: f64 = f64_floor(confidence);
+    return usize(i64(if confidence - whole >= 0.5 { whole + 1.0 } else { whole }));
+}
+"#;
+    check(src, None);
+    let tie = src.replace("confidence <= 100.0", "confidence == 0.5");
+    check(&tie.replace("whole >= 0.5", "whole > 0.5"), Some("ensures"));
+    check(&tie.replace("confidence <= 0.5", "confidence < 0.5"), Some("ensures"));
+}
+
+#[test]
+fn moved_input_length_is_still_an_entry_fact_in_a_loop() {
+    let src = r#"
+pub fn append(take initial: String, n: usize) -> String ! alloc
+  requires n <= 100 && len(initial) <= 100
+  ensures len(result) == len(initial) + n
+{
+    let mut out: String = move initial;
+    let mut i: usize = 0;
+    while i < n
+      invariant i <= n && len(out) == len(initial) + i
+      decreases n - i
+    {
+        out = string_push_str(move out, "!");
+        i = i + 1;
+    }
+    return move out;
+}
+"#;
+    check(src, None);
+    check(&src.replace("return move out", "return move initial"), Some("foreign_move"));
+}
+
+#[test]
+fn enum_payload_preserves_the_computed_float_bits() {
+    let src = r#"
+pub enum Verdict { Snap(target: f64), Ease(target: f64) }
+pub fn scroll(top: f64, height: f64, client: f64) -> Verdict
+  requires f64_is_finite(top) && f64_is_finite(height) && f64_is_finite(client)
+  ensures !(height - client - top < 1.0) ==>
+    (is_variant(result, Verdict::Ease) &&
+     f64_to_bits(variant_field(result, Verdict::Ease, target)) ==
+       f64_to_bits(top + f64_max((height - client - top) * 0.18, 1.0)))
+{
+    let gap: f64 = height - client - top;
+    if gap < 1.0 { return Verdict::Snap(height); }
+    return Verdict::Ease(top + f64_max(gap * 0.18, 1.0));
+}
+"#;
+    check(src, None);
+}
+
+#[test]
+fn midpoint_has_a_finite_integer_conversion() {
+    check(r#"
+pub fn time(from: f64, to: f64, frames: i64, index: i64) -> i64
+  requires 0.0 <= from && from < to && to <= 9007199254740991.0
+  requires 1 <= frames && frames <= 8 && 0 <= index && index < frames
+{
+    assert from <= 9007199254740992.0;
+    let step: f64 = (to - from) / f64(frames);
+    assert 0.0 <= step && step <= 9007199254740992.0;
+    assert 0.0 <= f64(index) && f64(index) <= 7.0;
+    assert f64(index) + 0.5 <= 8.0;
+    assert step * (f64(index) + 0.5) <= 72057594037927936.0;
+    let midpoint: f64 = from + step * (f64(index) + 0.5);
+    assert 0.0 <= midpoint && midpoint <= 144115188075855872.0;
+    let lower: f64 = f64_floor(midpoint);
+    assert 0.0 <= lower && lower <= 144115188075855872.0;
+    let rounded: f64 = if midpoint - lower >= 0.5 { lower + 1.0 } else { lower };
+    assert 0.0 <= rounded && rounded <= 288230376151711744.0;
+    return i64(rounded);
+}
+"#, None);
+}
+
+#[test]
+fn saved_pin_position_is_the_filtered_prefix_length() {
+    check(r#"
+pub fn save_pins(agent: [bool], web: [bool], pinned: [bool]) -> Vec<i64> ! alloc
+    requires len(agent) == len(web) && len(agent) == len(pinned)
+    ensures forall k in 0..len(agent): !agent[k] && web[k] && pinned[k] ==> count(j in 0..k: !agent[j] && web[j] && pinned[j]) < len(result) && result[count(j in 0..k: !agent[j] && web[j] && pinned[j])] == count(j in 0..k: !agent[j] && web[j])
+    ensures len(result) == count(k in 0..len(agent): !agent[k] && web[k] && pinned[k])
+    ensures forall k in 0..len(result): 0 <= result[k] && result[k] < count(j in 0..len(agent): !agent[j] && web[j])
+    ensures forall k in 1..len(result): result[k - 1] < result[k]
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, len(agent));
+    let mut kept: i64 = 0;
+    let mut i: usize = 0;
+    while i < len(agent)
+        invariant 0 <= i && i <= len(agent) && 0 <= kept && kept <= i
+        invariant kept == count(k in 0..i64(i): !agent[k] && web[k])
+        invariant len(out) == count(k in 0..i64(i): !agent[k] && web[k] && pinned[k])
+        invariant forall k in 0..len(out): 0 <= out[k] && out[k] < kept
+        invariant forall k in 1..len(out): out[k - 1] < out[k]
+        invariant forall k in 0..i64(i): !agent[k] && web[k] && pinned[k] ==> count(j in 0..k: !agent[j] && web[j] && pinned[j]) < len(out) && out[count(j in 0..k: !agent[j] && web[j] && pinned[j])] == count(j in 0..k: !agent[j] && web[j])
+        decreases len(agent) - i
+    {
+        if !agent[i] && web[i] {
+            if pinned[i] { out = vec_push::<i64>(move out, kept); }
+            kept = kept + 1;
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+"#, None);
+}

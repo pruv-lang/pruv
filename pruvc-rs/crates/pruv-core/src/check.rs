@@ -457,6 +457,8 @@ struct FuncInfo {
     view_output: Option<usize>,
 }
 
+enum ViewUse { Argument, Key, Comparison }
+
 struct Checker {
     funcs: HashMap<String, Rc<FuncInfo>>,
     decls: HashMap<String, TypeDecl>, // first declaration
@@ -8524,10 +8526,10 @@ impl Checker {
 
     /// `expect_user_arg`, answering whether a `Vec` place was taken as an array slice argument.
     fn user_arg_slices(&mut self, e: &mut Expr, ty: &GType, scope: &Scope, c: bool, borrow_vector: bool) -> Res<bool> {
-        self.user_arg_slices_inner(e, ty, scope, c, borrow_vector, false)
+        self.user_arg_slices_inner(e, ty, scope, c, borrow_vector, ViewUse::Argument)
     }
 
-    fn user_arg_slices_inner(&mut self, e: &mut Expr, ty: &GType, scope: &Scope, c: bool, borrow_vector: bool, string_key: bool) -> Res<bool> {
+    fn user_arg_slices_inner(&mut self, e: &mut Expr, ty: &GType, scope: &Scope, c: bool, borrow_vector: bool, usage: ViewUse) -> Res<bool> {
         let fixed_borrow = std::mem::take(&mut self.fixed_borrow);
         if let Expr::Call(x) = e {
             if matches!(x.name.as_str(), "string_trim_char" | "string_trim") {
@@ -8553,7 +8555,7 @@ impl Checker {
         if let Expr::Call(x) = e {
             if x.name == "subview" {
                 let string_view = *ty == strt();
-                if c || !borrow_vector || !(ty.is_array() || string_view) || self.in_view {
+                if (c && !matches!(usage, ViewUse::Comparison)) || !borrow_vector || !(ty.is_array() || string_view) || self.in_view {
                     return Err(Self::view_context(x));
                 }
                 if x.targs.is_some() {
@@ -8580,7 +8582,7 @@ impl Checker {
                         if !source_is_place && !string_element {
                             return Err(Self::view_context(x));
                         }
-                        if got != GType::array_u8() && !((string_key || !c && self.string_place_view && string_place(&x.args[0])) && got.is_owned_text()) {
+                        if got != GType::array_u8() && !((matches!(usage, ViewUse::Key) || !c && self.string_place_view && string_place(&x.args[0])) && got.is_owned_text()) {
                             self.check_expected_type(&x.args[0], ty, None, got)?;
                         }
                     } else {
@@ -9084,7 +9086,7 @@ impl Checker {
         // R-6g6-3a (LMAPCA-G1): a borrowed `subview` str range is compared in place (hand
         // `s.as_bytes()[a..b] == *b"lit"`), no copy
         if matches!(arg, Expr::Call(x) if x.name == "subview") {
-            self.expect_user_arg(arg, &strt(), scope, c, true)?;
+            self.user_arg_slices_inner(arg, &strt(), scope, c, true, ViewUse::Comparison)?;
             // only a `str` source; a `[u8]` subview has no str range to compare
             if let Expr::Call(x) = &*arg {
                 if expr_ty(&x.args[0]).as_deref() != Some("str") {
@@ -10499,7 +10501,7 @@ impl Checker {
 
     fn borrowed_insert_key(&mut self, arg: &mut Expr, scope: &Scope, c: bool) -> Res<()> {
         if matches!(arg, Expr::Call(x) if x.name == "subview") {
-            return self.user_arg_slices_inner(arg, &strt(), scope, c, true, true).map(|_| ());
+            return self.user_arg_slices_inner(arg, &strt(), scope, c, true, ViewUse::Key).map(|_| ());
         }
         self.check_text_key(arg, scope, c, None).map_err(|_| terr(arg.line(), arg.col(), "borrow_signature",
             "a borrowed table key must be a text view", ""))
@@ -12108,7 +12110,7 @@ impl Checker {
                         continue;
                     }
                     // R-6g6-3a (LMAPCA-G1): string_eq(subview(s, lo, hi), t), either side
-                    if matches!(n.as_str(), "string_eq" | "str_cmp") && !c && !self.in_view && !self.funcs.contains_key(&n) {
+                    if matches!(n.as_str(), "string_eq" | "str_cmp") && !self.in_view && !self.funcs.contains_key(&n) {
                         continue;
                     }
                     return Err(Self::view_context(x));

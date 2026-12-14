@@ -324,7 +324,7 @@ fn partial_here(e: &Expr, kind: PKind) -> bool {
         Expr::Binary(b) => matches!(b.op.as_str(), "/" | "%" | "@div" | "@rem") || bit_operator(&b.op),
         Expr::Call(c) => {
             is_tag_fn(&c.name) || c.name == "file_byte" || is_bit_z3(&c.name) || matches!(c.name.as_str(), "load_be" | "load_le") || is_proc_dom(&c.name)
-                || is_net_dom(&c.name) || is_async_dom(&c.name) || matches!(c.name.as_str(), "f64" | "f64_clamp" | "div_euclid" | "rem_euclid" | "eq_range")
+                || is_net_dom(&c.name) || is_async_dom(&c.name) || matches!(c.name.as_str(), "f64" | "f64_clamp" | "div_euclid" | "rem_euclid" | "eq_range" | "subview")
                 || contract_narrowing(c).is_some() || c.ens_c
         }
         Expr::Quant(q) => q.kind == "max" || q.kind == "min",
@@ -3328,6 +3328,10 @@ impl<'a> FnVerifier<'a> {
     }
 
     pub fn aggregate(&mut self, kind: &str, k: &Ast, lo: &Ast, hi: &Ast, t: &Ast) -> Ast {
+        self.aggregate_range(kind, k, lo, hi, t, false)
+    }
+
+    fn aggregate_range(&mut self, kind: &str, k: &Ast, lo: &Ast, hi: &Ast, t: &Ast, length_sum: bool) -> Ast {
         let z = self.z.clone();
         let outer: Vec<Ast> = self.qstack.iter().filter(|c| t.occurs(c)).cloned().collect();
         let k0 = z.int_const("agg!k");
@@ -3450,6 +3454,18 @@ impl<'a> FnVerifier<'a> {
         let mut facts: Vec<Ast> = Vec::new();
         if kind == "count" {
             facts.push(lo.lt(hi).implies(&z.and(&[app.ge_i(0), app.le(&hi.sub(lo))])));
+        }
+        if length_sum && self.qstack.is_empty() {
+            // A loop may spend the current item's budget as well as the earlier prefix.
+            // Lengths outside an array are unconstrained. Require nonnegativity over
+            // this exact interval, even for a sum that looks like a length calculation.
+            let m = z.int_const("agg!prefix");
+            let in_range = z.and(&[lo.le(&m), m.lt(hi)]);
+            let item = val(&m);
+            let prefix = fa(lo, &m);
+            let nonnegative = z.forall(std::slice::from_ref(&m), &in_range.implies(&item.ge_i(0)), &[]);
+            let fits = in_range.implies(&prefix.add(&item).le(&app));
+            facts.push(nonnegative.implies(&z.forall(&[m], &fits, &[prefix])));
         }
         let bound_lo = self.qstack.iter().any(|c| lo.occurs(c));
         let bound_hi = self.qstack.iter().any(|c| hi.occurs(c));
@@ -3779,6 +3795,26 @@ impl<'a> FnVerifier<'a> {
                 z.and(&[inr(i), i.ge_i(1)]).implies(&t.fp_ge(&z.fp_val(1.0))),
                 i.eq(&z.int(1)).implies(&t.eq(&z.fp_val(1.0))),
             ];
+            // Half-up rounding followed by an i64 conversion and a cast back to f64.
+            // Below 2^52 both adjacent integers are exact. The fraction is exact by
+            // Sterbenz for x >= 1 (otherwise subtracting zero), and the selected
+            // integer and x are within a factor of two unless the integer is zero.
+            // Thus both signed errors are exact, with the half tie on the upper side.
+            for (op, x, floor, frac) in self.fp_shapes.iter().rev().take(FP_PAIR_CAP) {
+                if op != "-" || !floor.same(&x.fp_round_integral(&z.fp_rtn())) { continue; }
+                let half = z.fp_val(0.5);
+                let up = frac.fp_ge(&half);
+                let next = floor.fp_arith("+", &z.fp_rne(), &z.fp_val(1.0));
+                let cast = |v: &Ast| v.fp_to_sbv(&z.fp_rtz(), 64).bv2int(true);
+                let branch = if i.same(&cast(&z.ite(&up, &next, floor))) { z.bool_val(true) }
+                    else if i.same(&cast(floor)) { up.not() }
+                    else if i.same(&cast(&next)) { up }
+                    else { continue };
+                let pre = z.and(&[x.fp_ge(&zero), x.fp_lt(&z.fp_val((1u64 << 52) as f64)), branch]);
+                let error = z.and(&[t.fp_arith("-", &z.fp_rne(), x).fp_le(&half),
+                    x.fp_arith("-", &z.fp_rne(), t).fp_lt(&half)]);
+                f.push(pre.implies(&error));
+            }
             for (t2, j) in &self.fp_casts {
                 if self.fp_pairs >= FP_PAIR_CAP {
                     break;
@@ -3803,6 +3839,13 @@ impl<'a> FnVerifier<'a> {
 
     /// verify.py `ev(e, st, g, code, env)`. code=True: checks executable arithmetic and cast ranges.
     pub(crate) fn ev(&mut self, e: &Expr, st: &mut State, g: &[Ast], code: bool, env: &Env) -> R<Val> {
+        self.ev_with_index(e, st, g, code, env, None)
+    }
+
+    // A direct projection can reuse its record index guard without walking the index
+    // again. Nested expressions use ev, so they never overwrite the outer guard.
+    fn ev_with_index(&mut self, e: &Expr, st: &mut State, g: &[Ast], code: bool, env: &Env,
+                     index_guard: Option<&mut Option<Ast>>) -> R<Val> {
         let model: &'a Model = self.model;
         let value: R<Val> = match e {
             Expr::Spent(_) => Ok(st.env.get("spent").clone()),
@@ -4144,6 +4187,9 @@ impl<'a> FnVerifier<'a> {
                     return Ok(row);
                 }
                 if arr.elem == Elem::Abs {
+                    if let Some(guard) = index_guard {
+                        *guard = Some(self.z.and(&[i.ge_i(0), i.lt(&arr.n)]));
+                    }
                     if !code && (model.has_vec_sums() || matches!(arr.elem_ty(), Ty::Narrow(_))) {
                         self.observe_vec_element(st, g, &arr, &i)?;
                     }
@@ -4227,7 +4273,10 @@ impl<'a> FnVerifier<'a> {
                     return Err(er);
                 }
                 if matches!(x.kind.as_str(), "sum" | "count" | "max" | "min") {
-                    return Ok(Val::Int(self.aggregate(&x.kind, &k, &lo, &hi, &body)));
+                    let length = |e: &Expr| matches!(e, Expr::Call(c) if c.name == "len");
+                    let length_sum = x.kind == "sum" && length(&x.hi) && (length(&x.body)
+                        || matches!(&*x.body, Expr::Binary(b) if b.op == "+" && (length(&b.left) || length(&b.right))));
+                    return Ok(Val::Int(self.aggregate_range(&x.kind, &k, &lo, &hi, &body, length_sum)));
                 }
                 let rng = self.z.and(&[k.ge(&lo), k.lt(&hi)]);
                 if x.kind == "forall" {
@@ -4344,7 +4393,11 @@ impl<'a> FnVerifier<'a> {
                 Ok(Val::Dt(vf.ctor.apply(&vals), ety))
             }
             Expr::FieldAccess(x) => {
-                let v = self.ev(&x.base, st, g, code, env)?;
+                let mut bounds = None;
+                let projected = !code && !self.qstack.is_empty()
+                    && matches!(&*x.base, Expr::Index(ix) if matches!(&*ix.array, Expr::Var(_)))
+                    && x.ty.as_deref().is_some_and(|ty| ty.starts_with("vec<"));
+                let v = self.ev_with_index(&x.base, st, g, code, env, projected.then_some(&mut bounds))?;
                 let Val::Dt(va, sty) = &v else { return Err("field access on a non-struct value".to_string()) };
                 let sf = model.struct_info(sty)?;
                 let idx = model.field_index_of(sty, &x.field, None)?;
@@ -4354,6 +4407,14 @@ impl<'a> FnVerifier<'a> {
                     let r = sf.accs[idx].apply1(va);
                     self.observe(st, va, Some(sty), false)?; // the parent's one-step wf/size equations give the field's own facts
                     let rv = self.field_val(&fty, r, &x.field)?;
+                    // The vector header in a selected record has a nonnegative length.
+                    // Keep both the path and the index domain under the same binders.
+                    if let Some(domain) = bounds {
+                        let mut valid = g.to_vec();
+                        valid.push(domain);
+                        let fact = self.z.and(&valid).implies(&rv.try_arr()?.n.ge_i(0));
+                        st.pc.push(self.z.forall(&self.qstack, &fact, &[]));
+                    }
                     self.assume_str_utf8(st, g, &fty, &rv);
                     if let Val::Dt(a, t) = &rv {
                         self.observe(st, a, Some(t), false)?;
@@ -5614,11 +5675,16 @@ impl<'a> FnVerifier<'a> {
                     _ => false,
                 };
                 let range_code = if string_source { "string_slice_range" } else { "index_oob" };
-                self.prove_core(st, g, &ob, pos(e), range_code,
-                    &format!("subview range 0 <= lo <= hi <= len({})", base.name), None);
                 let p = self.z.int_const("subview!p");
                 let body = base.a.select(&lo.add(&p));
                 let slice = self.z.lambda(&[p], &body);
+                // A contract slice is a pure term, including under a quantifier. dom checks its cuts
+                // only where the enclosing short-circuit expression evaluates the comparison.
+                if !code {
+                    return Ok(Val::Arr(base.like(slice, hi.sub(lo), "subview")));
+                }
+                self.prove_core(st, g, &ob, pos(e), range_code,
+                    &format!("subview range 0 <= lo <= hi <= len({})", base.name), None);
                 if string_view {
                     let boundaries = self.z.and(&[self.str_boundary(base, lo), self.str_boundary(base, hi)]);
                     if string_source {
@@ -8474,6 +8540,14 @@ impl<'a> FnVerifier<'a> {
                     // R-6-2e (GAPFIX-14b S1c): a contract Euclidean operation is exact, its one domain is divisor != 0
                     let r = self.ev_ast(&x.args[1], st, g, false, env)?;
                     parts.push(Some(r.ne_i(0)));
+                }
+                if wo && x.name == "subview" {
+                    let source = self.ev(&x.args[0], st, g, false, env)?;
+                    let base = source.try_arr()?;
+                    let lo = self.ev_ast(&x.args[1], st, g, false, env)?;
+                    let hi = self.ev_ast(&x.args[2], st, g, false, env)?;
+                    parts.push(Some(self.z.and(&[lo.ge_i(0), lo.le(&hi), hi.le(&base.n),
+                        self.str_boundary(base, &lo), self.str_boundary(base, &hi)])));
                 }
                 if wo && x.name == "eq_range" && x.args.len() == 5 {
                     // R-6-2f (GAPFIX-14b S3): the code obligations of eq_range, as contract domain, left to right
