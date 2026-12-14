@@ -1,0 +1,238 @@
+fn choice(code: i64, index: i64) -> Vec<i64> ! alloc
+    ensures len(result) == 2 && result[0] == code && result[1] == index
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, 2);
+    out = vec_push::<i64>(move out, code);
+    out = vec_push::<i64>(move out, index);
+    return move out;
+}
+
+pub fn pick(has_same: bool, same_alive: bool, has_last: bool, last_alive: bool,
+            run_alive: [i64], done: bool, chat_none: bool) -> Vec<i64> ! alloc
+    ensures len(result) == 2
+    ensures done || chat_none ==> result[0] == 0 && result[1] == -1
+    ensures !done && !chat_none && has_same && same_alive ==> result[0] == 1 && result[1] == -1
+    ensures !done && !chat_none && !(has_same && same_alive) && has_last && last_alive
+        ==> result[0] == 2 && result[1] == -1
+    ensures !done && !chat_none && !(has_same && same_alive) && !(has_last && last_alive) ==> (
+        (result[0] == 0 && result[1] == -1 && (forall k in 0..len(run_alive): run_alive[k] != 1)) ||
+        (result[0] == 3 && 0 <= result[1] && result[1] < len(run_alive) &&
+            run_alive[result[1]] == 1 && (forall k in 0..result[1]: run_alive[k] != 1)))
+{
+    if done || chat_none { return choice(0, -1); }
+    if has_same && same_alive { return choice(1, -1); }
+    if has_last && last_alive { return choice(2, -1); }
+    let mut i: i64 = 0;
+    while i < len(run_alive)
+        invariant 0 <= i && i <= len(run_alive)
+        invariant forall k in 0..i: run_alive[k] != 1
+        decreases len(run_alive) - i
+    {
+        if run_alive[i] == 1 { return choice(3, i); }
+        i = i + 1;
+    }
+    return choice(0, -1);
+}
+
+pub fn mark_kind(has_same: bool, picked_equals_same: bool) -> i64
+    ensures has_same && picked_equals_same ==> result == 0
+    ensures !has_same || !picked_equals_same ==> result == 1
+{
+    if has_same && picked_equals_same { return 0; }
+    return 1;
+}
+
+fn own(id: str) -> String ! alloc
+    ensures string_eq(result, id)
+{
+    return string_from(id);
+}
+
+fn empty(id: str) -> bool
+    ensures result == string_eq(id, "")
+{
+    return string_eq(id, "");
+}
+
+struct Groups { group_of: Vec<i64>, members: [i64] }
+
+// Proof only (erased). `a` holds one group number per row, -1 for a skipped row.
+lemma fn none_below_zero(a: Vec<i64>, hi: i64) -> ()
+    requires 0 <= hi && hi <= len(a)
+    ensures count(j in 0..hi: 0 <= a[j] && a[j] < 0) == 0
+    decreases hi
+{
+    if hi > 0 { none_below_zero(a, hi - 1); }
+}
+
+// The rows below bucket m + 1 are the rows below m plus the rows of m, and all of them are grouped rows.
+lemma fn below_next(a: Vec<i64>, hi: i64, m: i64) -> ()
+    requires 0 <= hi && hi <= len(a) && 0 <= m && m <= len(a)
+    ensures count(j in 0..hi: 0 <= a[j] && a[j] < m + 1) ==
+        count(j in 0..hi: 0 <= a[j] && a[j] < m) + count(j in 0..hi: a[j] == m)
+    ensures count(j in 0..hi: 0 <= a[j] && a[j] < m + 1) <= count(j in 0..hi: a[j] >= 0)
+    decreases hi
+{
+    if hi > 0 { below_next(a, hi - 1, m); }
+}
+
+fn group(ids: Vec<String>, flags: [bool], skip_flag: bool) -> Groups ! alloc
+    requires len(ids) == len(flags)
+    requires len(ids) <= 549755813888
+    ensures len(result.group_of) == len(ids)
+    ensures len(result.members) <= len(ids)
+    ensures forall k in 0..len(ids): (result.group_of[k] == -1) == (flags[k] == skip_flag || string_eq(ids[k], ""))
+    ensures forall k in 0..len(result.members): 0 <= result.members[k] && result.members[k] < len(ids)
+    ensures forall k in 0..len(ids): result.group_of[k] >= -1
+    ensures len(result.members) == count(k in 0..len(ids): result.group_of[k] >= 0)
+{
+    let n: i64 = len(ids);
+    let mut by_id: HashMap<String, i64> = map_new::<String, i64>();
+    let mut group_of: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout group_of, n);
+    let mut counts: [i64] = alloc(n, 0);
+    let mut groups: i64 = 0;
+    let mut total: i64 = 0;
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= groups && groups <= total && total <= i && i <= n
+        invariant len(group_of) == i && len(counts) == n && len(by_id) <= groups
+        invariant forall k in 0..n: is_some(map_lookup::<String, i64>(by_id, ids[k])) ==>
+            (0 <= some_val(map_lookup::<String, i64>(by_id, ids[k])) && some_val(map_lookup::<String, i64>(by_id, ids[k])) < groups)
+        invariant forall k in 0..i: -1 <= group_of[k] && group_of[k] < groups
+        invariant forall k in 0..i: (group_of[k] == -1) == (flags[k] == skip_flag || string_eq(ids[k], ""))
+        invariant forall g in 0..n: counts[g] == count(k in 0..i: group_of[k] == g)
+        invariant total == count(k in 0..i: group_of[k] >= 0)
+        decreases n - i
+    {
+        let mut g: i64 = -1;
+        if flags[i] != skip_flag && !empty(vec_get::<String>(ids, i)) {
+            match map_get::<String, i64>(by_id, vec_get::<String>(ids, i)) {
+                Some(existing) => { g = existing; }
+                None => {
+                    g = groups;
+                    by_id = map_insert::<String, i64>(move by_id, own(vec_get::<String>(ids, i)), g);
+                    groups = groups + 1;
+                }
+            }
+            counts[g] = counts[g] + 1;
+            total = total + 1;
+        }
+        group_of = vec_push::<i64>(move group_of, g);
+        i = i + 1;
+    }
+
+    let mut offsets: [i64] = alloc(groups, 0);
+    let mut start: i64 = 0;
+    let mut bucket: i64 = 0;
+    none_below_zero(group_of, n);
+    while bucket < groups
+        invariant 0 <= bucket && bucket <= groups && len(offsets) == groups
+        invariant 0 <= start && start <= total
+        invariant start == count(j in 0..n: 0 <= group_of[j] && group_of[j] < bucket)
+        invariant forall k in 0..bucket: offsets[k] == count(j in 0..n: 0 <= group_of[j] && group_of[j] < k)
+        invariant forall k in 0..bucket: offsets[k] + counts[k] <= total
+        decreases groups - bucket
+    {
+        below_next(group_of, n, bucket);
+        offsets[bucket] = start;
+        start = start + counts[bucket];
+        bucket = bucket + 1;
+    }
+
+    let mut members: [i64] = alloc(total, 0);
+    i = 0;
+    while i < n
+        invariant 0 <= i && i <= n && len(members) == total && len(offsets) == groups
+        invariant forall k in 0..groups: offsets[k] ==
+            count(j in 0..n: 0 <= group_of[j] && group_of[j] < k) + count(j in 0..i: group_of[j] == k)
+        invariant forall k in 0..groups:
+            count(j in 0..n: 0 <= group_of[j] && group_of[j] < k) + counts[k] <= total
+        invariant forall k in 0..total: 0 <= members[k] && members[k] < n
+        decreases n - i
+    {
+        let g: i64 = vec_get::<i64>(group_of, i);
+        if g >= 0 {
+            assert count(j in 0..n: group_of[j] == g) ==
+                count(j in 0..i + 1: group_of[j] == g) + count(j in i + 1..n: group_of[j] == g);
+            let position: i64 = offsets[g];
+            members[position] = i;
+            offsets[g] = position + 1;
+        }
+        i = i + 1;
+    }
+    return Groups { group_of: move group_of, members: move members };
+}
+
+pub fn group_marks(session_ids: Vec<String>, has: [bool]) -> Vec<i64> ! alloc
+    requires len(session_ids) == len(has) ==> len(session_ids) <= 549755813888
+    ensures len(session_ids) != len(has) ==> len(result) == 0
+    ensures len(session_ids) == len(has) ==> (
+        len(result) == len(session_ids) + count(k in 0..len(session_ids): result[k] >= 0) &&
+        (forall k in 0..len(session_ids): result[k] >= -1) &&
+        (forall k in 0..len(session_ids): (result[k] == -1) == (!has[k] || string_eq(session_ids[k], ""))) &&
+        (forall k in len(session_ids)..len(result): 0 <= result[k] && result[k] < len(session_ids)))
+{
+    let n: i64 = len(session_ids);
+    if n != len(has) { return vec_new::<i64>(); }
+    let grouped: Groups = group(session_ids, has, false);
+    let mut out: Vec<i64> = move grouped.group_of;
+    let members: [i64] = move grouped.members;
+    let mut i: i64 = 0;
+    while i < len(members)
+        invariant 0 <= i && i <= len(members) && len(members) <= n && len(out) == n + i
+        invariant len(members) == count(k in 0..n: out[k] >= 0)
+        invariant forall k in 0..n: out[k] >= -1
+        invariant forall k in 0..n: (out[k] == -1) == (!has[k] || string_eq(session_ids[k], ""))
+        invariant forall k in n..len(out): 0 <= out[k] && out[k] < n
+        decreases len(members) - i
+    {
+        out = vec_push::<i64>(move out, members[i]);
+        i = i + 1;
+    }
+    return move out;
+}
+
+fn seen_in_group(seen: HashMap<String, i64>, id: str, group: i64) -> bool
+{
+    match map_get::<String, i64>(seen, id) {
+        Some(last) => { return last == group; }
+        None => { return false; }
+    }
+}
+
+pub fn group_linked(same_ids: Vec<String>, schedule_ids: Vec<String>, skip: [bool]) -> Vec<i64> ! alloc
+    requires len(same_ids) == len(schedule_ids) && len(same_ids) == len(skip) ==> len(same_ids) <= 549755813888
+    ensures len(same_ids) != len(schedule_ids) || len(same_ids) != len(skip) ==> len(result) == 0
+    ensures len(same_ids) == len(schedule_ids) && len(same_ids) == len(skip) ==> (
+        len(same_ids) <= len(result) && len(result) <= len(same_ids) + count(k in 0..len(same_ids): result[k] >= 0) &&
+        (forall k in 0..len(same_ids): result[k] >= -1) &&
+        (forall k in 0..len(same_ids): (result[k] == -1) == (skip[k] || string_eq(same_ids[k], ""))) &&
+        (forall k in len(same_ids)..len(result): 0 <= result[k] && result[k] < len(same_ids)))
+{
+    let n: i64 = len(same_ids);
+    if n != len(schedule_ids) || n != len(skip) { return vec_new::<i64>(); }
+    let grouped: Groups = group(same_ids, skip, true);
+    let mut out: Vec<i64> = move grouped.group_of;
+    let members: [i64] = move grouped.members;
+    let mut seen: HashMap<String, i64> = map_new::<String, i64>();
+    let mut i: i64 = 0;
+    while i < len(members)
+        invariant 0 <= i && i <= len(members) && len(members) <= n && n <= len(out) && len(out) <= n + i && len(seen) <= i
+        invariant len(members) == count(k in 0..n: out[k] >= 0)
+        invariant forall k in 0..n: out[k] >= -1
+        invariant forall k in 0..n: (out[k] == -1) == (skip[k] || string_eq(same_ids[k], ""))
+        invariant forall k in n..len(out): 0 <= out[k] && out[k] < n
+        decreases len(members) - i
+    {
+        let member: i64 = members[i];
+        let group: i64 = vec_get::<i64>(out, member);
+        if !seen_in_group(seen, vec_get::<String>(schedule_ids, member), group) {
+            seen = map_insert::<String, i64>(move seen, own(vec_get::<String>(schedule_ids, member)), group);
+            out = vec_push::<i64>(move out, member);
+        }
+        i = i + 1;
+    }
+    return move out;
+}

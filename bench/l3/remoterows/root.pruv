@@ -1,0 +1,319 @@
+mod schedmarks;
+mod folderorder;
+
+pub struct Id { text: Option<String> }
+pub enum Input { Undefined, Null, Array, Other }
+pub struct Session {
+    id: String, pinned: Option<bool>, updated_at: String, temporary: bool, hidden: bool,
+    project_path: String, title: String, preview: String, comments: i64, open_comments: i64,
+    foreign: bool, draft: Draft
+}
+pub struct Draft { text: String, revision: i64, temporary: Option<bool> }
+pub struct Status { path: String, missing: Option<bool>, branch: Option<String>, commit: Option<String>, worktree: Option<bool> }
+pub struct SessionFolder { id: String, name: String, path: Option<String>, auto: Option<bool>, created_at: String, order: Option<i64> }
+pub struct Project {
+    id: String, name: String, path: String, has_folders: bool, folders: Vec<String>, default_folder_id: Option<String>,
+    created_at: String, group_id: Option<String>, role_policy: Option<String>, policy_state: Option<String>,
+    policy_revision: Option<String>, auto_compact: Option<i64>
+}
+pub struct Tag { id: String, color: String, name: Option<String> }
+pub struct Schedule {
+    id: String, name: String, local: bool, script: bool, done: bool, no_chat: bool,
+    same: Option<String>, last: Option<String>, runs: Vec<String>, next_at: Option<String>, paused: bool
+}
+pub struct Deps {
+    sessions: Vec<Session>, schedules: Vec<Schedule>, folders: Vec<SessionFolder>,
+    projects: Vec<Project>, tags: Vec<Tag>, workspace: Option<String>, project_paths: Vec<String>,
+    statuses: Vec<Status>, visible_state: String, hidden_state: String
+}
+pub struct Mark { id: String, name: String, same: bool, next_at: Option<String>, paused: bool }
+pub struct Row { id: String, title: String, preview: String, comments: i64, marks: Vec<Mark> }
+pub struct WireError { code: String, text: String }
+pub struct Rows {
+    rows: Vec<Row>, missing: Vec<String>, all: bool, folders: Vec<SessionFolder>, projects: Vec<Project>,
+    tags: Vec<Tag>, statuses: Vec<Status>, paths: Vec<String>, error: Option<WireError>
+}
+pub struct Open { state: String, row: Option<Row>, draft: Option<Draft>, status: Option<Status>, paths: Vec<String> }
+
+fn identifier(s: str) -> bool {
+    if len(s) != 36 { return false; }
+    for i in 0..36 {
+        let b: i64 = s[i];
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if b != 45 { return false; }
+        } else if !((48 <= b && b <= 57) || (65 <= b && b <= 70) || (97 <= b && b <= 102)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn valid(input: Input, ids: [Id]) -> bool
+    ensures result && input == Input::Array ==> len(ids) <= 1000
+{
+    if input == Input::Undefined || input == Input::Null { return true; }
+    if input == Input::Other || len(ids) > 1000 { return false; }
+    for i in 0..len(ids) {
+        let id: ref Id = ids[i];
+        match id.text {
+            Some(s) => { if !identifier(s) { return false; } }
+            None => { return false; }
+        }
+    }
+    return true;
+}
+
+
+fn lookup(by_id: HashMap<ref str, i64>, id: str, n: i64) -> Option<i64>
+    ensures is_some(result) ==> 0 <= some_val(result) && some_val(result) < n
+{
+    match map_get::<ref str, i64>(by_id, id) {
+        Some(i) => { if 0 <= i && i < n { return Some(i); } }
+        None => {}
+    }
+    return None;
+}
+
+fn present(o: Option<i64>) -> bool ensures result == is_some(o) {
+    match o { Some(i) => { return true; } None => { return false; } }
+}
+fn live_session(d: Deps, by_id: HashMap<ref str, i64>, id: str) -> Option<i64>
+    ensures is_some(result) ==> 0 <= some_val(result) && some_val(result) < len(d.sessions)
+{
+    if len(id) != 0 {
+        match lookup(by_id, id, len(d.sessions)) {
+            Some(i) => { if !vec_get::<Session>(d.sessions, i).hidden { return Some(i); } }
+            None => {}
+        }
+    }
+    return None;
+}
+
+fn same_id(s: Schedule) -> ref str from(s)
+    ensures len(result) > 0 ==> is_some(s.same) && string_eq(result, some_val(s.same))
+{
+    match s.same { Some(x) => { return x; } None => { return ""; } }
+}
+fn last_id(s: Schedule) -> ref str from(s)
+    ensures len(result) > 0 ==> is_some(s.last) && string_eq(result, some_val(s.last))
+{
+    match s.last { Some(x) => { return x; } None => { return ""; } }
+}
+
+struct Bucket { items: Vec<Mark> }
+fn schedule_marks_of(d: Deps, by_id: HashMap<ref str, i64>) -> HashMap<String, Bucket> ! alloc {
+    let mut marks: HashMap<String, Bucket> = map_new::<String, Bucket>();
+    for i in 0..len(d.schedules)
+        invariant len(marks) <= i
+        invariant forall k in 0..len(d.sessions): is_some(map_lookup::<String, Bucket>(marks, d.sessions[k].id)) ==>
+            len(some_val(map_lookup::<String, Bucket>(marks, d.sessions[k].id)).items) <= i
+    {
+        let s: ref Schedule = vec_get::<Schedule>(d.schedules, i);
+        if s.local || s.script || s.done || s.no_chat { continue; }
+        let same: ref str = same_id(s);
+        let last: ref str = last_id(s);
+        let a: Option<i64> = live_session(d, by_id, same);
+        let mut b: Option<i64> = None;
+        if !present(a) { b = live_session(d, by_id, last); }
+        let mut flags: [i64] = alloc(0, 0);
+        let mut run: Option<i64> = None;
+        if !present(a) && !present(b) {
+            for j in 0..len(s.runs) invariant len(flags) == j && !is_some(run) {
+                run = live_session(d, by_id, vec_get::<String>(s.runs, j));
+                arr_push(inout flags, if present(run) { 1 } else { 0 });
+                if present(run) { break; }
+            }
+        }
+        let choice: Vec<i64> = crate::schedmarks::pick(len(same) != 0, present(a), len(last) != 0, present(b), flags, s.done, s.no_chat);
+        let code: i64 = vec_get::<i64>(choice, 0);
+        let mut selected: Option<i64> = None;
+        if code == 1 { selected = a; }
+        if code == 2 { selected = b; }
+        if code == 3 { selected = run; }
+        let mut pos: i64 = 0;
+        match selected { Some(k) => { pos = k; } None => { continue; } }
+        let id: ref str = vec_get::<Session>(d.sessions, pos).id;
+        let mut next_at: Option<String> = None;
+        match s.next_at { Some(t) => { next_at = Some(string_from(t)); } None => {} }
+        let mark: Mark = Mark { id: string_from(s.id), name: string_from(s.name),
+            same: crate::schedmarks::mark_kind(len(same) != 0, string_eq(id, same)) == 0,
+            next_at: move next_at, paused: s.paused };
+        match map_get_mut::<String, Bucket>(inout marks, id) {
+            Some(list) => { list.items = vec_push::<Mark>(move list.items, move mark); }
+            None => {
+                let mut items: Vec<Mark> = vec_with_capacity::<Mark>(1);
+                items.push(move mark);
+                marks = map_insert::<String, Bucket>(move marks, string_from(id), Bucket { items: move items });
+            }
+        }
+    }
+    return move marks;
+}
+
+fn row(s: Session, marks: HashMap<String, Bucket>, listed: bool) -> Row ! alloc {
+    let mut items: Vec<Mark> = vec_new::<Mark>();
+    match map_get::<String, Bucket>(marks, s.id) {
+        Some(list) => { vec_extend_from_slice::<Mark>(inout items, list.items); }
+        None => {}
+    }
+    return Row { id: string_from(s.id), title: string_from(s.title), preview: string_from(s.preview),
+        comments: if listed { s.comments } else { s.open_comments }, marks: move items };
+}
+
+fn pinned(v: Option<bool>) -> bool {
+    match v { Some(x) => { return x; } None => { return false; } }
+}
+fn compare(a: Session, b: Session) -> i64 {
+    let x: bool = pinned(a.pinned);
+    let y: bool = pinned(b.pinned);
+    if x != y { return if x { -1 } else { 1 }; }
+    return str_cmp(b.updated_at, a.updated_at);
+}
+
+fn clone_folder(f: SessionFolder) -> SessionFolder ! alloc { return f; }
+fn clone_draft(d: Draft) -> Draft ! alloc { return d; }
+fn clone_status(s: Status) -> Status ! alloc { return s; }
+fn ordered_folders(folders: [SessionFolder]) -> Vec<SessionFolder> ! alloc
+    requires len(folders) < 1073741824
+    ensures len(result) == len(folders)
+{
+    let mut keys: Vec<crate::folderorder::Folder> = vec_with_capacity::<crate::folderorder::Folder>(usize(len(folders)));
+    for i in 0..len(folders) invariant len(keys) == i {
+        let f: ref SessionFolder = folders[i];
+        keys.push(crate::folderorder::Folder { id: string_from(f.id), created_at: string_from(f.created_at), order: f.order });
+    }
+    let order: Vec<usize> = crate::folderorder::sorted_folders(keys);
+    let mut out: Vec<SessionFolder> = vec_with_capacity::<SessionFolder>(usize(len(order)));
+    for j in 0..len(order) invariant len(out) == j {
+        out.push(clone_folder(folders[vec_get::<usize>(order, j)]));
+    }
+    return move out;
+}
+
+fn empty_rows(all: bool) -> Rows ! alloc
+    ensures len(result.rows) == 0 && len(result.paths) == 0 && len(result.missing) == 0
+    ensures len(result.projects) == 0 && len(result.tags) == 0 && len(result.statuses) == 0
+{
+    return Rows { rows: vec_new::<Row>(), missing: vec_new::<String>(), all: all,
+        folders: vec_new::<SessionFolder>(), projects: vec_new::<Project>(), tags: vec_new::<Tag>(),
+        statuses: vec_new::<Status>(), paths: vec_new::<String>(), error: None };
+}
+
+fn base_paths(d: Deps, folders: [SessionFolder]) -> Vec<String> ! alloc
+    requires len(folders) < 1073741824 && len(d.project_paths) < 1073741824
+    ensures len(result) <= len(d.project_paths) + 1 + len(folders)
+{
+    let mut paths: Vec<String> = vec_new::<String>();
+    match d.workspace {
+        Some(w) => { paths = vec_push::<String>(move paths, string_from(w)); }
+        None => { paths = vec_push::<String>(move paths, string_new()); }
+    }
+    for i in 0..len(d.project_paths) invariant len(paths) == i + 1 {
+        paths = vec_push::<String>(move paths, string_from(vec_get::<String>(d.project_paths, i)));
+    }
+    for i in 0..len(folders) invariant len(paths) <= len(d.project_paths) + 1 + i {
+        let f: ref SessionFolder = folders[i];
+        match f.path {
+            Some(path) => {
+                if len(path) != 0 { paths = vec_push::<String>(move paths, string_from(path)); }
+            }
+            None => {}
+        }
+    }
+    return move paths;
+}
+
+pub fn read_remote_rows(input: Input, ids: [Id], d: Deps) -> Rows ! alloc
+    requires len(d.folders) < 1073741824 && len(d.sessions) < 1073741824 && len(d.project_paths) < 1073741824
+{
+    let all: bool = input == Input::Undefined || input == Input::Null;
+    let mut out: Rows = empty_rows(all);
+    if !valid(input, ids) {
+        out.error = Some(WireError { code: string_from("wireRequests.comments.badRequest"), text: string_from("잘못된 요청이야.") });
+        return move out;
+    }
+    let mut by_id: HashMap<ref str, i64> = map_new::<ref str, i64>();
+    for k in 0..len(d.sessions) invariant len(by_id) <= k {
+        by_id = map_insert::<ref str, i64>(move by_id, vec_get::<Session>(d.sessions, k).id, k);
+    }
+    let mut missing: Vec<String> = vec_new::<String>();
+    let mut chosen: Vec<ref Session> = vec_new::<ref Session>();
+    if all {
+        for i in 0..len(d.sessions) invariant len(chosen) <= i {
+            if !vec_get::<Session>(d.sessions, i).temporary {
+                vec_push::<ref Session>(inout chosen, vec_get::<Session>(d.sessions, i));
+            }
+        }
+        vec_sort_by::<ref Session>(inout chosen, compare);
+    } else {
+        for j in 0..len(ids) invariant len(chosen) <= j && len(missing) <= j {
+            let arg: ref Id = ids[j];
+            match arg.text {
+                Some(id) => {
+                    match lookup(by_id, id, len(d.sessions)) {
+                        Some(pos) => {
+                            let s: ref Session = vec_get::<Session>(d.sessions, pos);
+                            if !s.temporary { vec_push::<ref Session>(inout chosen, vec_get::<Session>(d.sessions, pos)); }
+                            if !s.hidden { continue; }
+                        }
+                        None => {}
+                    }
+                    missing = vec_push::<String>(move missing, string_from(id));
+                }
+                None => {}
+            }
+        }
+    }
+    let marks: HashMap<String, Bucket> = schedule_marks_of(d, by_id);
+    let mut rows: Vec<Row> = vec_with_capacity::<Row>(usize(len(chosen)));
+    for i in 0..len(chosen) invariant len(rows) == i {
+        let s: ref Session = vec_get::<ref Session>(chosen, i);
+        rows = vec_push::<Row>(move rows, row(s, marks, true));
+    }
+    out.rows = move rows;
+    out.missing = move missing;
+    if !all { return move out; }
+    out.folders = ordered_folders(d.folders);
+    vec_extend_from_slice::<Project>(inout out.projects, d.projects);
+    vec_extend_from_slice::<Tag>(inout out.tags, d.tags);
+    let mut paths: Vec<String> = base_paths(d, out.folders);
+    for i in 0..len(chosen) invariant len(paths) <= len(d.project_paths) + 1 + len(out.folders) + i {
+        let s: ref Session = vec_get::<ref Session>(chosen, i);
+        paths = vec_push::<String>(move paths, string_from(s.project_path));
+    }
+    out.paths = move paths;
+    vec_extend_from_slice::<Status>(inout out.statuses, d.statuses);
+    return move out;
+}
+
+pub fn read_remote_open(arg: Id, is_temporary: bool, d: Deps) -> Open ! alloc {
+    let mut out: Open = Open { state: string_new(), row: None, draft: None, status: None, paths: vec_new::<String>() };
+    match arg.text {
+        Some(id) => {
+            if is_temporary { out.state = string_from(d.hidden_state); return move out; }
+            let mut by_id: HashMap<ref str, i64> = map_new::<ref str, i64>();
+            for k in 0..len(d.sessions) invariant len(by_id) <= k {
+                by_id = map_insert::<ref str, i64>(move by_id, vec_get::<Session>(d.sessions, k).id, k);
+            }
+            match lookup(by_id, id, len(d.sessions)) {
+                Some(pos) => {
+                    let s: ref Session = vec_get::<Session>(d.sessions, pos);
+                    let marks: HashMap<String, Bucket> = schedule_marks_of(d, by_id);
+                    out.row = Some(row(s, marks, false));
+                    out.draft = Some(clone_draft(s.draft));
+                    if !s.foreign {
+                        out.paths = vec_push::<String>(move out.paths, string_from(s.project_path));
+                        for i in 0..len(d.statuses) {
+                            let st: ref Status = vec_get::<Status>(d.statuses, i);
+                            if string_eq(st.path, s.project_path) { out.status = Some(clone_status(st)); break; }
+                        }
+                    }
+                }
+                None => {}
+            }
+        }
+        None => {}
+    }
+    out.state = string_from(d.visible_state);
+    return move out;
+}
