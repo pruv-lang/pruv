@@ -1,82 +1,40 @@
-# LMAP-QL: GitHub-events pure parts (Lair 5f14b25b)
+# GitHub event shadow
 
-Port of the pure parts of Lair `src/backend/github-events.ts` (Lair commit `5f14b25b`, repo `~/Projects/lair`): the
-constants, `needsOf`, `mergeNeeds`, `pollQuery`, `repoParts`, `writesAllowed`, `draftKey`, `matchEvents`, `mergeSeen`.
-The host keeps `pollRepo`, `permission` / `cachedPermission`, timers, `Date.now`, logging, JSON reads (`readPr`), and
-`Date.parse` (it hands the parsed ms in as `Option<i64>`); `new Date(now).toISOString()` is host-made too (`now_iso`,
-`stamp`).
+Source: src/backend/github-events.ts at ff223ee4f. This updates the existing
+LMAP-QL port. Run `PRUVC_RS=/path/to/pruvc python3 bench/l3/ghevents/run.py`
+with rustc and clang on PATH. Use LAIR_REPO or --lair-copy DIR to select the
+archive source. --only cases skips timing. --only mutants is separate.
 
-## Files
+Expected with seed 1: **3199** TS = hand Rust = Pruv cases per backend.
+The runner keeps per-case SHA-256 values in work/hashes-{rust,llvm}.json.
+It runs unmodified TS ranges via Node. The generator supplies permission
+answers and clock milliseconds, never credentials. Polling, caches and gh are
+outside this pure module. Transport fixtures also contain date expectations
+for Node assertions. Neither implementation receives parsed date fields or
+formatted clock strings. The Pruv module uses ../lib/isotime.pruv via --lib,
+and the hand uses ../isotime/hand/isotime.rs.
 
-| File | What |
+The cases cover every consumed poll, event, state and permission field,
+missing optionals, empty and invalid dates, long Korean text, Unicode author
+and label case, duplicates, drafts, seven- and ninety-day boundaries, window
+limits, queue overflow and the 2000-key limit. Judge domain: GitHub ISO dates
+(R-6k-1), current clock years 0000–9999, integer PR numbers, no ICU-sensitive
+key ties. Byte comparison differs from localeCompare for some ties. No
+substitute oracle is used.
+
+| Function | Structure relative to hand Rust |
 |---|---|
-| `hand/ghevents.rs` | hand Rust: `enum EventKind / Verdict / Skip`, structs, `Vec<Event>`, `&[T]` slices, stable `sort_by`, `HashSet<&str>` |
-| `root.pruv` | the Pruv port, same functions and the same record shapes where the language allows (rows below) |
-| `pruv.json` | manifest |
-| `harness.rs` | parses case lines into the hand structs, runs the hand and the Pruv lane, prints both the same way; `perf` mode (counting allocator, peak heap, RSS) |
-| `judge.mjs` | Node judge over the Lair lines (`lair.ts`) and the port's rules (`spec.ts`) |
-| `run.py` | build (`--proof-cache`, `--module-cache`, rs/llvm link through `llvm_lto.bench_link_args`), cases, mutants, perf |
+| needs_of, writes_allowed | 0, enum/boolean decisions, no allocation |
+| merge_needs | One scan in Pruv versus three short-circuit scans over a slice |
+| poll_query, pr_fields | One string builder versus formatted parts and join |
+| repo_parts, part_ok | Indexed byte validation and tagged record versus split and Option |
+| draft_key, key_of | Same owned text, push operations versus format |
+| own, copy_event, copy_seen, pr_event, label_event | String and record copies, explicit in Pruv |
+| lower_field, lowered_list, has_text, has_lower, known_has, verdict_of | Unicode lowercase, list and borrowed-set probes, indexed loops versus iterators |
+| by_time, by_time_desc, sort_events, sort_events_desc, pr_number | Stable sort, parsed ISO time then number and binary key |
+| on_pr, on_label, age_class, push_need, clamp_ms | Extracted match branches, accumulator and time guards |
+| match_events, concat_events | Consumes State, copies aged candidates where hand moves them. Pending prefix drained in place. See gaps/consume.pruv and gaps/collate.pruv |
+| merge_seen | Borrowed keys, cloned survivors and prefix drain, Vec read parameters versus slices, explicit loops |
 
-## Lair lines judged (re-verified against `git show 5f14b25b:src/backend/github-events.ts`)
-
-run.py asserts the first line of each range; the ranges are the judged lines (175 lines).
-
-| Piece | Lines |
-|---|---|
-| constants | 13-28 (`EVENT_OLD_MS` 13, `EVENT_FORGET_MS` 15, `SEEN_MAX` 16, `PENDING_MAX` 17, `POLL_EVERY_MS` 19, windows 23-26); `PR_FIELDS` 62 |
-| `needsOf` | 35-39 |
-| `mergeNeeds` | 41-43 |
-| `pollQuery` | 64-72 |
-| `repoParts` | 75-79 |
-| `writesAllowed` | 152 |
-| `draftKey` (+ `lower`, `isoOrUndefined`) | 224 (226-227) |
-| `matchEvents` | 237-359 |
-| `mergeSeen` | 362-369 |
-
-The brief's numbers (constants 14-34, pollQuery 64-73, repoParts 75-80, matchEvents 237-360) are off by a line or
-more at this commit; the table is what the file has.
-
-## How to run
-
-```
-python3 bench/l3/ghevents/run.py                      # cases, mutants, perf (both back ends)
-python3 bench/l3/ghevents/run.py --only cases [--seed N] [--random N]
-python3 bench/l3/ghevents/run.py --only mutants [--mutant NAME]
-python3 bench/l3/ghevents/run.py --only perf [--rounds 9] [--sizes 2000,20000]
-python3 bench/l3/ghevents/run.py --lair-copy DIR      # DIR/src/backend/github-events.ts at 5f14b25b (no Lair repo)
-```
-
-`PRUVC_RS` is the compiler (the shared bench setup picks it up). The cases are boundary pins (ages 7 d / 90 d +-1 ms,
-`armedAt` +-1 ms, drafts, ready transitions, checks, permissions, pending 19-25, windows 29/30, seen 1999-2501) plus
-random `matchEvents` / `mergeSeen` / `repoParts` inputs. Both back ends run hand and Pruv against the judge; the run
-fails on any difference not explained below.
-
-## Known differences (KD)
-
-- KD-1: `lower()` in Pruv folds ASCII only; hand and Lair use full Unicode lowercase. Two pins (non-ASCII capitals in
-  an author and a label) are judged hand-vs-Lair, Pruv-vs-spec.
-- KD-2: the key tie-break of `byTime` (`localeCompare` in Lair) is byte order in hand and Pruv. `spec.ts` swaps it in;
-  the generated keys do not reach a tie where ICU order and byte order differ.
-- KD-3: `Date.parse` is the host's. A time is `[text, ms or null]`; the judge asserts `Date.parse(text)` is that ms.
-- KD-4: a comparator mixing NaN and numbers is not transitive and its sorted order depends on the sort algorithm; bad
-  times are generated only in cases that sort at most two events.
-- KD-5: Pruv clamps ms to the Date range (+-8.64e15) before arithmetic; hand does not (not reachable from a real
-  `Date.parse`).
-- KD-6: text longer than 1 GiB hits a guard in Pruv (list elements are read from a file of a few MiB).
-- KD-7: the permission callback is a `perms` table the host fills for the logins it knows; `Retry` and an absent login
-  are different (absent goes to `needPermission`), as in Lair.
-
-## Shape differences (Pruv vs hand; each has a GAPS row)
-
-Hand Rust is not reshaped. Records, enum fields, `Option` fields and `Vec` fields are the hand shape (R-6p-21, GAPFIX-3):
-`Event { kind: EventKind, at_ms: Option<i64>, .. }`, `State { latest: Option<Event>, pending: Vec<Event>, .. }`,
-`SkipLine { event: Option<Event>, .. }`. `sort_by` is `vec_sort_by` with the `by_time` comparator on rs/rust and rs/llvm (R-6z2-5, GAPFIX-5 / GAPFIX-5L;
-LMAPQL-G4 closed, rs/llvm build checked in REPORT-2). What is still different (`work/lgapplan/GAPS.md`):
-
-- `match_events` returns `MatchOutput` and `merge_seen` returns `MergedSeen`, one entry each as in hand Rust (R-6f-21, GAPFIX-4).
-- the accumulator `Acc` is an `inout` record (an `inout Vec<T>` parameter cannot be grown: `immutable`, no whole reassignment), hand pushes into `&mut Vec`.
-- the entries take `take state: State`: `match state.latest { Some(e) => .. }` on a read param is `type/foreign_borrow`
-  (GAPFIX3B-G1).
-- closure verdict -> `Vec<Perm>` table.
-- PRs use a stable sort of borrowed records. Events still use `copy_event` where a borrowed element must become an owned one.
-- The known-key set borrows pending event keys directly.
+Only writes_allowed is timed (nine alternating pairs). Match and merge
+timings are withheld. No trusted product functions.

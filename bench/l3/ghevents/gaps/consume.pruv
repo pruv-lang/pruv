@@ -1,0 +1,6 @@
+pub struct Event { key: String }
+pub fn consume(take events: Vec<Event>) -> Vec<String> ! alloc {
+  let mut keys: Vec<String> = vec_new::<String>();
+  for event in events.into_iter() { keys=vec_push::<String>(move keys,move event.key); }
+  return move keys;
+}

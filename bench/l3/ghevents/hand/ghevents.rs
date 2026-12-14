@@ -1,6 +1,6 @@
-// Hand Rust for the pure parts of Lair src/backend/github-events.ts (Lair commit 5f14b25b), written the way a Rust
-// programmer would write it: enums, structs, Vec/HashSet, stable sort_by. The host (pollRepo, permission, timers,
-// Date.now, logging, JSON reads) only does I/O; it parses Date.parse values (Option<i64> ms) and passes them in.
+// Pure GitHub events, Lair ff223ee4f.
+#[path="../../isotime/hand/isotime.rs"] mod isotime;
+use isotime::{iso_parse,iso_text};
 use std::collections::HashSet;
 
 pub const EVENT_OLD_MS: i64 = 7 * 24 * 60 * 60_000;
@@ -82,14 +82,14 @@ pub fn draft_key(repo: &str, number: i64) -> String { format!("draft:{}#{}", rep
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct PolledPr {
     pub number: i64, pub title: String, pub url: String, pub is_draft: bool,
-    pub created_at: String, pub created_ms: Option<i64>, pub updated_ms: Option<i64>,
+    pub created_at: String, pub updated_at: String,
     pub author: String, pub base_ref: String, pub head_ref: String, pub head_oid: String,
     pub rollup: String, pub rollup_oid: String,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct PolledLabel {
-    pub id: String, pub created_at: String, pub created_ms: Option<i64>, pub label: String, pub actor: String,
+    pub id: String, pub created_at: String, pub label: String, pub actor: String,
     pub number: i64, pub title: String, pub url: String,
 }
 
@@ -99,15 +99,14 @@ pub struct PollResult {
     pub updated: Vec<PolledPr>,
     pub labels: Vec<PolledLabel>,
     pub issue_count: i64,
-    pub issue_last_updated_ms: Option<i64>,
-    /// Date.parse of each full label window's oldest event time (unparsable ones left out by the host)
-    pub label_window_full_ms: Vec<i64>,
+    pub issue_last_updated: String,
+    pub label_window_full: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Event {
     pub kind: EventKind, pub repo: String, pub key: String, pub number: i64, pub title: String, pub url: String,
-    pub actor: String, pub at: String, pub at_ms: Option<i64>, pub base_branch: String, pub head_branch: String,
+    pub actor: String, pub at: String, pub base_branch: String, pub head_branch: String,
     pub head_oid: String, pub ready: bool, pub label: String,
 }
 
@@ -126,13 +125,13 @@ pub struct Repeat {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct State {
     pub seen_keys: Vec<String>, pub pending: Vec<Event>, pub latest: Option<Event>, pub partial: bool,
-    pub armed: i64, pub primed: bool,
+    pub armed: String, pub primed: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct MatchInput {
     pub repeat: Repeat, pub repo: String, pub state: State, pub poll: PollResult,
-    pub now: i64, pub now_iso: String, pub since: Option<i64>, pub perms: Vec<Perm>,
+    pub now: i64, pub since: Option<i64>, pub perms: Vec<Perm>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -141,14 +140,14 @@ pub struct MatchOutput {
     pub partial: bool, pub latest: Option<Event>, pub need_permission: Vec<String>,
 }
 
-fn pr_event(pr: &PolledPr, kind: EventKind, repo: &str, key: String, at: &str, at_ms: Option<i64>) -> Event {
+fn pr_event(pr: &PolledPr, kind: EventKind, repo: &str, key: String, at: &str) -> Event {
     Event { kind, repo: repo.to_string(), key, number: pr.number, title: pr.title.clone(), url: pr.url.clone(),
-        actor: pr.author.clone(), at: at.to_string(), at_ms, base_branch: pr.base_ref.clone(),
+        actor: pr.author.clone(), at: at.to_string(), base_branch: pr.base_ref.clone(),
         head_branch: pr.head_ref.clone(), head_oid: pr.head_oid.clone(), ready: false, label: String::new() }
 }
 
 fn by_time(a: &Event, b: &Event) -> std::cmp::Ordering {
-    if let (Some(x), Some(y)) = (a.at_ms, b.at_ms) {
+    if let (Some(x), Some(y)) = (iso_parse(&a.at), iso_parse(&b.at)) {
         if x != y { return x.cmp(&y); }
     }
     a.number.cmp(&b.number).then_with(|| a.key.cmp(&b.key))
@@ -160,7 +159,8 @@ fn verdict_of(perms: &[Perm], login: &str) -> Option<Verdict> {
 
 pub fn match_events(input: &MatchInput) -> MatchOutput {
     let (repeat, repo, state, poll, now) = (&input.repeat, &input.repo, &input.state, &input.poll, input.now);
-    let armed = state.armed;
+    let now_iso=iso_text(now);
+    let armed=iso_parse(&state.armed).unwrap_or(0);
     let primed = state.primed;
     let known: HashSet<&str> = state.seen_keys.iter().map(|k| k.as_str()).chain(state.pending.iter().map(|p| p.key.as_str())).collect();
     let authors: Vec<String> = repeat.authors.iter().map(|a| a.to_lowercase()).collect();
@@ -189,18 +189,18 @@ pub fn match_events(input: &MatchInput) -> MatchOutput {
                 }
                 let key = format!("pr:{}#{}", repo, pr.number);
                 if known.contains(key.as_str()) {
-                    old.push(pr_event(pr, EventKind::PrOpened, repo, key, &pr.created_at, pr.created_ms));
+                    old.push(pr_event(pr, EventKind::PrOpened, repo, key, &pr.created_at));
                     continue;
                 }
                 if !repeat.drafts && known.contains(draft_key(repo, pr.number).as_str()) {
-                    if !primed && matches!(pr.created_ms, Some(c) if c <= armed) { seen.push(key); continue; }
-                    let mut e = pr_event(pr, EventKind::PrOpened, repo, key, &input.now_iso, Some(now));
+                    if !primed && matches!(iso_parse(&pr.created_at), Some(c) if c <= armed) { seen.push(key); continue; }
+                    let mut e = pr_event(pr, EventKind::PrOpened, repo, key, &now_iso);
                     e.ready = true;
                     fresh.push(e);
                     continue;
                 }
-                if matches!(pr.created_ms, Some(c) if c > armed) {
-                    fresh.push(pr_event(pr, EventKind::PrOpened, repo, key, &pr.created_at, pr.created_ms));
+                if matches!(iso_parse(&pr.created_at), Some(c) if c > armed) {
+                    fresh.push(pr_event(pr, EventKind::PrOpened, repo, key, &pr.created_at));
                 } else if !primed {
                     seen.push(key);
                 }
@@ -209,11 +209,11 @@ pub fn match_events(input: &MatchInput) -> MatchOutput {
                 if !(pr.rollup == "FAILURE" || pr.rollup == "ERROR") || pr.head_oid.is_empty() || pr.rollup_oid != pr.head_oid { continue; }
                 let key = format!("checks:{}#{}@{}", repo, pr.number, pr.head_oid);
                 if known.contains(key.as_str()) {
-                    old.push(pr_event(pr, EventKind::ChecksFailed, repo, key, &input.now_iso, Some(now)));
+                    old.push(pr_event(pr, EventKind::ChecksFailed, repo, key, &now_iso));
                 } else if !primed {
                     seen.push(key);
                 } else {
-                    fresh.push(pr_event(pr, EventKind::ChecksFailed, repo, key, &input.now_iso, Some(now)));
+                    fresh.push(pr_event(pr, EventKind::ChecksFailed, repo, key, &now_iso));
                 }
             }
         }
@@ -224,10 +224,10 @@ pub fn match_events(input: &MatchInput) -> MatchOutput {
             let key = format!("label:{}", item.id);
             let info = Event { kind: EventKind::IssueLabeled, repo: repo.clone(), key: key.clone(), number: item.number,
                 title: item.title.clone(), url: item.url.clone(), actor: item.actor.clone(), at: item.created_at.clone(),
-                at_ms: item.created_ms, base_branch: String::new(), head_branch: String::new(), head_oid: String::new(),
+                base_branch: String::new(), head_branch: String::new(), head_oid: String::new(),
                 ready: false, label: item.label.clone() };
             if known.contains(key.as_str()) { old.push(info); continue; }
-            match item.created_ms { Some(at) if at > armed => fresh.push(info), _ => continue }
+            match iso_parse(&item.created_at) { Some(at) if at > armed => fresh.push(info), _ => continue }
         }
     }
 
@@ -236,7 +236,7 @@ pub fn match_events(input: &MatchInput) -> MatchOutput {
     for info in fresh {
         let timed = info.kind != EventKind::ChecksFailed && !info.ready;
         if timed {
-            if let Some(at) = info.at_ms {
+            if let Some(at) = iso_parse(&info.at) {
                 if now - at > EVENT_FORGET_MS { continue; }
                 if now - at > EVENT_OLD_MS {
                     seen.push(info.key.clone());
@@ -293,10 +293,10 @@ pub fn match_events(input: &MatchInput) -> MatchOutput {
     let mut partial = false;
     if let Some(since) = input.since {
         let after = |v: Option<i64>| matches!(v, Some(t) if t > since);
-        if poll.opened.len() as i64 >= PR_WINDOW_CREATED && after(poll.opened.last().and_then(|p| p.created_ms)) { partial = true; }
-        if poll.updated.len() as i64 >= PR_WINDOW_UPDATED && after(poll.updated.last().and_then(|p| p.updated_ms)) { partial = true; }
-        if poll.issue_count >= ISSUE_WINDOW && after(poll.issue_last_updated_ms) { partial = true; }
-        if poll.label_window_full_ms.iter().any(|t| *t > since) { partial = true; }
+        if poll.opened.len() as i64 >= PR_WINDOW_CREATED && after(poll.opened.last().and_then(|p| iso_parse(&p.created_at))) { partial = true; }
+        if poll.updated.len() as i64 >= PR_WINDOW_UPDATED && after(poll.updated.last().and_then(|p| iso_parse(&p.updated_at))) { partial = true; }
+        if poll.issue_count >= ISSUE_WINDOW && after(iso_parse(&poll.issue_last_updated)) { partial = true; }
+        if poll.label_window_full.iter().any(|t| after(iso_parse(t))) { partial = true; }
     }
     if partial && !state.partial { skipped.push(SkipLine { skip: Skip::Partial, count: 0, event: None }); }
 
@@ -304,20 +304,22 @@ pub fn match_events(input: &MatchInput) -> MatchOutput {
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct SeenEntry { pub key: String, pub at: String, pub at_ms: Option<i64> }
+pub struct SeenEntry { pub key: String, pub at: String }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct MergedSeen { pub seen: Vec<SeenEntry>, pub overflow: i64 }
 
 /// 90-day forgetting, new keys stamped `stamp`, cap SEEN_MAX (oldest dropped first).
-pub fn merge_seen(current: &[SeenEntry], keys: &[String], now: i64, stamp: &str) -> MergedSeen {
+pub fn merge_seen(current: &[SeenEntry], keys: &[String], now: i64) -> MergedSeen {
+    let stamp=iso_text(now);
     let mut have: HashSet<&str> = current.iter().map(|e| e.key.as_str()).collect();
-    let mut fresh: Vec<SeenEntry> = current.iter().filter(|e| match e.at_ms { None => true, Some(t) => now - t <= EVENT_FORGET_MS }).cloned().collect();
+    let mut fresh: Vec<SeenEntry> = current.iter().filter(|e| match iso_parse(&e.at) { None => true, Some(t) => now - t <= EVENT_FORGET_MS }).cloned().collect();
     for key in keys {
         if have.insert(key.as_str()) {
-            fresh.push(SeenEntry { key: key.clone(), at: stamp.to_string(), at_ms: Some(now) });
+            fresh.push(SeenEntry { key: key.clone(), at: stamp.to_string() });
         }
     }
     let overflow = fresh.len().saturating_sub(SEEN_MAX);
-    MergedSeen { seen: fresh.split_off(overflow), overflow: overflow as i64 }
+    fresh.drain(..overflow);
+    MergedSeen { seen: fresh, overflow: overflow as i64 }
 }
