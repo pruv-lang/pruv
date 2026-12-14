@@ -47,7 +47,7 @@ pub fn current(c: Collector) -> i64
 pub fn begin(inout c: Collector, prompt: str, take created: Option<String>) -> () ! alloc
   requires ok(c) && c.begun < 1000000000000
   requires is_some(created) ==> len(some_val(created)) == 24
-  requires len(prompt) <= 100000000
+  requires len(prompt) <= 1000000000
   ensures ok(c)
   ensures c.begun == old(c).begun + 1 && c.active && !c.lost
   ensures len(c.drafts[len(c.drafts) - 1].prompt) <= len(prompt) && is_char_boundary(prompt, len(c.drafts[len(c.drafts) - 1].prompt))
@@ -66,7 +66,7 @@ pub fn begin_bytes(inout c: Collector, prompt: [u8], take created: Option<String
   requires ok(c) && c.begun < 1000000000000
   requires utf8_valid_span(prompt, 0, len(prompt))
   requires is_some(created) ==> len(some_val(created)) == 24
-  requires len(prompt) <= 100000000
+  requires len(prompt) <= 1000000000
   ensures ok(c)
   ensures c.begun == old(c).begun + 1 && c.active && !c.lost
   ensures len(c.drafts[len(c.drafts) - 1].prompt) <= len(prompt) && byte_boundary(prompt, len(c.drafts[len(c.drafts) - 1].prompt))
@@ -143,7 +143,7 @@ pub fn tool(inout c: Collector, n: i64) -> ()
 pub fn answer(inout c: Collector, text: str, take at: Option<String>) -> () ! alloc
   requires ok(c)
   requires is_some(at) ==> len(some_val(at)) == 24
-  requires len(text) <= 100000000
+  requires len(text) <= 1000000000
   ensures ok(c) && c.begun == old(c).begun && c.active == old(c).active && c.lost == old(c).lost
   ensures len(c.drafts) == len(old(c).drafts)
   ensures (c.active && is_some(at)) ==> is_some(c.drafts[len(c.drafts) - 1].completed)
@@ -161,7 +161,7 @@ pub fn answer_bytes(inout c: Collector, text: [u8], take at: Option<String>) -> 
   requires ok(c)
   requires utf8_valid_span(text, 0, len(text))
   requires is_some(at) ==> len(some_val(at)) == 24
-  requires len(text) <= 100000000
+  requires len(text) <= 1000000000
   ensures ok(c) && c.begun == old(c).begun && c.active == old(c).active && c.lost == old(c).lost
   ensures len(c.drafts) == len(old(c).drafts)
   ensures (c.active && is_some(at)) ==> is_some(c.drafts[len(c.drafts) - 1].completed)
@@ -345,7 +345,7 @@ pub fn byte_boundary(s: [u8], i: i64) -> bool
 
 fn clip_len(s: [u8], max: i64) -> i64
   requires 0 <= max && max <= 100_000_000
-  requires len(s) <= 100_000_000
+  requires len(s) <= 1_000_000_000
   ensures result <= max
   ensures result <= len(s)
   ensures byte_boundary(s, result)

@@ -79,7 +79,7 @@ fn read_turn(d: crate::json::JsonDocument, turn: i64) -> RawTurn ! alloc
   ensures 0 <= result.tools && result.tools <= len(d.tape)
   ensures len(result.created) == 0 || len(result.created) == 24
   ensures len(result.completed) == 0 || len(result.completed) == 24
-  ensures forall j in 0..len(result.replies): len(result.replies[j]) <= 100000000
+  ensures forall j in 0..len(result.replies): len(result.replies[j]) <= 1000000000
 {
   let mut prompt: String = string_new();
   let mut replies: Vec<String> = vec_new::<String>();
@@ -90,7 +90,7 @@ fn read_turn(d: crate::json::JsonDocument, turn: i64) -> RawTurn ! alloc
   while item >= 0
     invariant -1 <= item && item < len(d.tape)/6
     invariant item >= 0 ==> (tools <= item && len(replies) <= item && len(prompt) <= 7 * d.tape[6*item+1])
-    invariant forall j in 0..len(replies): len(replies[j]) <= 100000000
+    invariant forall j in 0..len(replies): len(replies[j]) <= 1000000000
     invariant 0 <= reply_bytes && reply_bytes <= 32768
     invariant 0 <= tools && tools <= len(d.tape)
     decreases if item < 0 { 0 } else { len(d.tape) - item }
@@ -138,7 +138,7 @@ pred fn ready(turn: RawTurn) -> bool {
   return 0 <= turn.tools && turn.tools <= 1000000000000000 && len(turn.prompt) <= 2097152 &&
     (len(turn.created) == 0 || len(turn.created) == 24) &&
     (len(turn.completed) == 0 || len(turn.completed) == 24) &&
-    (forall j in 0..len(turn.replies): len(turn.replies[j]) <= 100000000);
+    (forall j in 0..len(turn.replies): len(turn.replies[j]) <= 1000000000);
 }
 
 fn collect_turn(inout c: crate::turns::Collector, turn: RawTurn) -> () ! alloc
@@ -301,6 +301,7 @@ fn message_parts(d: crate::json::JsonDocument, parts: i64, skip_marked: bool) ->
   requires crate::json::doc_members(d) && crate::json::doc_strings(d)
   requires crate::json::doc_parents(d) && crate::json::doc_ordered(d) && d.tape[4] == -1
   ensures 0 <= result.tools && result.tools <= len(d.tape)/6
+  ensures result.tools > 0 ==> (0 <= parts && parts < len(d.tape)/6 && result.tools < d.tape[6*parts+3] - parts)
   ensures len(result.body) <= 5 * len(d.source)
 {
   let mut body: String = string_new();
@@ -311,6 +312,8 @@ fn message_parts(d: crate::json::JsonDocument, parts: i64, skip_marked: bool) ->
     invariant 0 <= tools && tools <= len(d.tape)/6
     invariant len(body) <= 5 * len(d.source)
     invariant part >= 0 ==> (tools <= part && len(body) <= 5 * d.tape[6*part+1])
+    invariant part >= 0 ==> (part > 0 && d.tape[6*part+4] == parts && tools <= part - parts - 1)
+    invariant tools > 0 ==> (0 <= parts && parts < len(d.tape)/6 && tools < d.tape[6*parts+3] - parts)
     decreases if part < 0 { 0 } else { len(d.tape) - part }
   {
     if crate::data::kind(d, part) == 6 {
@@ -348,7 +351,7 @@ pub fn opencode(d: crate::json::JsonDocument, fallback: str) -> crate::data::Rec
   while message >= 0
     invariant -1 <= message && message < len(d.tape)/6
     invariant message >= 0 ==> c.begun <= message
-    invariant message >= 0 ==> crate::turns::tools_within(c, 16777216 * message)
+    invariant message >= 0 ==> crate::turns::tools_within(c, message)
     invariant crate::turns::ok(c)
     invariant open ==> c.active
     decreases if message < 0 { 0 } else { len(d.tape) - message }

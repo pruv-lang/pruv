@@ -37,15 +37,16 @@ file descriptor opened by TS. Engine errors are compared by code.
 
 | Runner | Compared | Equal | Missing Claude plan | Binding cases excluded |
 | --- | ---: | ---: | ---: | ---: |
-| Hand Rust | 198 | 198 | 0 | 0 |
-| Pruv via Rust | 198 | 198 | 0 | 0 |
-| Pruv via LLVM | 198 | 198 | 0 | 0 |
+| Hand Rust | 199 | 199 | 0 | 0 |
+| Pruv via Rust | 199 | 199 | 0 | 0 |
+| Pruv via LLVM | 199 | 199 | 0 | 0 |
 
-The generator emits 44 Claude, 37 Grok, 41 Qwen, 23 Codex, 30 OpenCode,
+The generator emits 44 Claude, 37 Grok, 41 Qwen, 23 Codex, 31 OpenCode,
 6 binding, 14 policy and 3 directory cases. These include current and older
 shapes, blank and invalid records, bad UTF-8, truncated and oversized lines,
-a disjoint 9 MiB file, ancestry cycles, plan changes, turn and byte limits,
-RPC failures and database metadata. Three directories test the distinct
+a disjoint 9 MiB file, a 21 MiB OpenCode export with real content (a 12 MiB
+prompt, a 9 MiB reply and 20000 tool parts), ancestry cycles, plan changes,
+turn and byte limits, RPC failures and database metadata. Three directories test the distinct
 Claude, Qwen and Grok rules for choosing 50 items.
 
 The three `claude-utf16-*` cases exercise both the title after whitespace
@@ -57,9 +58,9 @@ the pinned TS slice followed by removal of a trailing high surrogate.
 `work/hashes.json` holds SHA-256 digests for every case and available runner.
 Objects are sorted by key and serialized as compact ASCII-escaped JSON. Array
 order matters. Fixture home prefixes normalize to `/home`. Every selected runner must match the entire TS result on all
-198 cases, including `read.lastPlan` and all six binding cases. The verified
+199 cases, including `read.lastPlan` and all six binding cases. The verified
 four-column ledger at this pin has SHA-256
-`81f01fa19b7358a5819e14873e7713d1c91e3ba7fe092a1818f85eea3c91a2c7`.
+`e7cca10b75304d2fe0a952cd95896eaeab38bac3483b9f1bd3adaaa6710bc0db`.
 The Rust-only run omits the LLVM column and produces a different file digest.
 
 ## Inputs, outputs and implementation

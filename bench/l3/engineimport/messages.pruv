@@ -268,13 +268,13 @@ fn grok_prompt(s: str, indexed: bool) -> ref str from(s)
 fn consume_grok(d: crate::json::JsonDocument, inout c: crate::turns::Collector, at: str) -> () ! alloc
   requires crate::json::doc_members(d) && crate::json::doc_strings(d)
   requires crate::turns::ok(c) && c.begun < 1000000000000
-  requires crate::turns::tools_within(c, 1000000000000000 - len(d.tape))
+  requires crate::turns::tools_within(c, 1000000000000000 - len(d.tape)/6)
   requires len(at) == 0 || len(at) == 24
   ensures crate::turns::ok(c)
   requires crate::json::doc_parents(d) && crate::json::doc_ordered(d) && d.tape[4] == -1
   ensures c.begun <= old(c).begun + 1
-  ensures c.active && !old(c).active ==> crate::turns::tools_within(c, len(d.tape))
-  ensures c.active && old(c).active ==> crate::turns::tools_within(c, old(c).drafts[len(old(c).drafts)-1].tools + len(d.tape))
+  ensures c.active && !old(c).active ==> crate::turns::tools_within(c, len(d.tape)/6)
+  ensures c.active && old(c).active ==> crate::turns::tools_within(c, old(c).drafts[len(old(c).drafts)-1].tools + len(d.tape)/6)
 {
   if crate::data::is(d, 0, "type", "user") {
     let reason: i64 = crate::data::field(d, 0, "synthetic_reason");
@@ -295,8 +295,8 @@ fn consume_grok(d: crate::json::JsonDocument, inout c: crate::turns::Collector, 
       let mut count: i64 = 0;
       let mut i: i64 = crate::data::first(d, calls);
       while i >= 0
-        invariant -1 <= i && i < len(d.tape)
-        invariant 0 <= count && count <= len(d.tape)
+        invariant -1 <= i && i < len(d.tape)/6
+        invariant 0 <= count && count <= len(d.tape)/6
         invariant i >= 0 ==> count <= i
         decreases if i < 0 { 0 } else { len(d.tape) - i }
       {
@@ -312,21 +312,21 @@ fn consume_parts(d: crate::json::JsonDocument, parts: i64, qwen: bool,
                  inout c: crate::turns::Collector, at: str) -> () ! alloc
   requires crate::json::doc_members(d) && crate::json::doc_strings(d)
   requires crate::turns::ok(c)
-  requires crate::turns::tools_within(c, 1000000000000000 - len(d.tape))
+  requires crate::turns::tools_within(c, 1000000000000000 - len(d.tape)/6)
   requires len(at) == 0 || len(at) == 24
   ensures crate::turns::ok(c)
   ensures c.begun == old(c).begun && c.active == old(c).active && c.lost == old(c).lost
   ensures c.begun <= old(c).begun + 1
-  ensures c.active && !old(c).active ==> crate::turns::tools_within(c, len(d.tape))
-  ensures c.active && old(c).active ==> crate::turns::tools_within(c, old(c).drafts[len(old(c).drafts)-1].tools + len(d.tape))
+  ensures c.active && !old(c).active ==> crate::turns::tools_within(c, len(d.tape)/6)
+  ensures c.active && old(c).active ==> crate::turns::tools_within(c, old(c).drafts[len(old(c).drafts)-1].tools + len(d.tape)/6)
 {
   let mut i: i64 = crate::data::first(d, parts);
   while i >= 0
-    invariant -1 <= i && i < len(d.tape)
+    invariant -1 <= i && i < len(d.tape)/6
     invariant crate::turns::ok(c)
     invariant c.begun == old(c).begun && c.active == old(c).active && c.lost == old(c).lost
-    invariant c.active ==> crate::turns::tools_within(c, old(c).drafts[len(old(c).drafts)-1].tools + (if i < 0 { len(d.tape) } else { i }))
-    invariant i >= 0 ==> crate::turns::tools_within(c, 1000000000000000 - len(d.tape) + i)
+    invariant c.active ==> crate::turns::tools_within(c, old(c).drafts[len(old(c).drafts)-1].tools + (if i < 0 { len(d.tape)/6 } else { i }))
+    invariant i >= 0 ==> crate::turns::tools_within(c, 1000000000000000 - len(d.tape)/6 + i)
     decreases if i < 0 { 0 } else { len(d.tape) - i }
   {
     if crate::data::kind(d, i) == 6 {
@@ -359,12 +359,12 @@ pub fn consume(d: crate::json::JsonDocument, engine: str,
                inout plan: crate::data::Plan) -> () ! alloc
   requires crate::json::doc_members(d) && crate::json::doc_strings(d)
   requires crate::turns::ok(c) && c.begun < 1000000000000
-  requires crate::turns::tools_within(c, 1000000000000000 - len(d.tape))
+  requires crate::turns::tools_within(c, 1000000000000000 - len(d.tape)/6)
   ensures crate::turns::ok(c)
   requires crate::json::doc_parents(d) && crate::json::doc_ordered(d) && d.tape[4] == -1
   ensures c.begun <= old(c).begun + 1
-  ensures c.active && !old(c).active ==> crate::turns::tools_within(c, len(d.tape))
-  ensures c.active && old(c).active ==> crate::turns::tools_within(c, old(c).drafts[len(old(c).drafts)-1].tools + len(d.tape))
+  ensures c.active && !old(c).active ==> crate::turns::tools_within(c, len(d.tape)/6)
+  ensures c.active && old(c).active ==> crate::turns::tools_within(c, old(c).drafts[len(old(c).drafts)-1].tools + len(d.tape)/6)
 {
   let grok: bool = len(engine) == 4 && literal_at(engine, 0, "grok");
   let qwen: bool = len(engine) == 4 && literal_at(engine, 0, "qwen");

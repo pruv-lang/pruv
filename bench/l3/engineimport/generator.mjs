@@ -1116,6 +1116,15 @@ function* opencodeCases() {
     openAnswer('r'.repeat(REPLY)),
   ]).flat(), { messages: 66 });
 
+  // About 21 MiB of real content (JSON32): a 12 MiB prompt, a 9 MiB reply and 20000 tool parts.
+  yield openFixture('export-content', [
+    openUser('p'.repeat(12 * MiB) + '😀'),
+    openAnswer([
+      openText('界'.repeat(3 * MiB)),
+      ...range(20000, () => ({ type: 'tool', tool: 'read' })),
+    ]),
+  ]);
+
   // Trailing JSON whitespace keeps the export valid at either size.
   for (const [suffix, size] of [
     ['export-exact', 32 * MiB],
