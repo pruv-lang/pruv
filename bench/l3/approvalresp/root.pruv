@@ -1,0 +1,665 @@
+// Node zero is the root. Direct children occupy [lo, hi) in Object.keys or array
+// order. A missing lookup returns len(doc). An invalid span has lo == hi == 0.
+pub enum Value { Null, Flag(b: bool), Number(n: f64), Text(s: String), Array(lo: usize, hi: usize), Object(lo: usize, hi: usize) }
+pub struct Node { key: String, value: Value }
+pub struct Answer { key: String, value: String }
+pub struct Question { question: String, header: String, options: Vec<QuestionOption>, multi_select: bool }
+pub struct QuestionOption { label: String, description: String }
+struct Span { lo: usize, hi: usize }
+fn span(doc: Vec<Node>, i: usize, object: bool) -> Span
+  ensures result.lo <= result.hi && result.hi <= len(doc)
+{
+  if i < usize(len(doc)) {
+    match vec_get::<Node>(doc,i).value {
+      Value::Object(a,b) => {
+        if object && a > 0 && a <= b && b <= usize(len(doc)) { return Span { lo:a, hi:b }; }
+      }
+      Value::Array(a,b) => {
+        if !object && a > 0 && a <= b && b <= usize(len(doc)) { return Span { lo:a, hi:b }; }
+      }
+      _ => {}
+    }
+  }
+  return Span { lo:0, hi:0 };
+}
+fn find(doc: Vec<Node>, i: usize, key: str) -> usize
+  ensures result <= len(doc)
+{
+  let r: Span = span(doc,i,true);
+  for j in r.lo..r.hi { if vec_get::<Node>(doc,j).key == key { return j; } }
+  return usize(len(doc));
+}
+fn nonblank(s: str) -> bool {
+  for c in s.chars() {
+    if c != '\u{feff}' && (c == '\u{85}' || !c.is_whitespace()) { return true; }
+  }
+  return false;
+}
+fn short_text(doc: Vec<Node>, i: usize, max: usize, filled: bool) -> bool
+  ensures result ==> i < len(doc)
+{
+  if i < usize(len(doc)) {
+    if let Value::Text(s) = vec_get::<Node>(doc,i).value {
+      return (!filled || nonblank(s)) && s.encode_utf16().count() <= max;
+    }
+  }
+  return false;
+}
+pub fn valid_answers(qs: Vec<Question>, doc: Vec<Node>) -> bool {
+  let a: Span = span(doc,0,true);
+  if a.lo == 0 || a.hi - a.lo != usize(len(qs)) { return false; }
+  for q in &qs { if !short_text(doc,find(doc,0,q.question),4000,true) { return false; } }
+  return true;
+}
+// At most four distinct answer keys. Undefined compares equal to the empty map.
+pub fn same_answers(left: Option<Vec<Answer>>, right: Option<Vec<Answer>>) -> bool {
+  let Some(a) = left else {
+    if let Some(other) = right { return len(other) == 0; }
+    return true;
+  };
+  let Some(b) = right else { return len(a) == 0; };
+  if len(a) != len(b) { return false; }
+  for x in &a {
+    let mut found: bool = false;
+    for y in &b {
+      if x.key == y.key {
+        if x.value != y.value { return false; }
+        found = true;
+        break;
+      }
+    }
+    if !found { return false; }
+  }
+  return true;
+}
+
+pub const COMMAND_ALLOWS_MAX: i64 = 50;
+pub const COMMAND_ALLOW_COMMAND_MAX: i64 = 4000;
+pub const COMMAND_ALLOWS_PAGE: i64 = 20;
+
+// `from?: AnsweredFrom`: absent, 'local', 'device'
+pub const FROM_NONE: i64 = 0;
+pub const FROM_LOCAL: i64 = 1;
+pub const FROM_DEVICE: i64 = 2;
+
+// `nextOffset` absent
+pub const NO_NEXT: i64 = -1;
+
+// Number.MAX_SAFE_INTEGER
+pub const SAFE_MAX: i64 = 9007199254740991;
+
+// The contracts take lists shorter than this (a list is read from a file of at most a few MiB).
+pub const LIST_LIMIT: i64 = 1073741824;
+
+pub struct CommandAllow { id: String, engine: String, tool: String, command: String, cwd: String, at: String, from: i64 }
+
+// ---------------------------------------------------------------- sameCommandAllowKey
+pub fn same_command_allow_key(a_engine: str, a_tool: str, a_command: str, a_cwd: str,
+                              b_engine: str, b_tool: str, b_command: str, b_cwd: str) -> bool
+  ensures !result || (len(a_engine) == len(b_engine) && len(a_tool) == len(b_tool))
+  ensures !result || (len(a_command) == len(b_command) && len(a_cwd) == len(b_cwd))
+{
+  return string_eq(a_engine, b_engine) && string_eq(a_tool, b_tool) && string_eq(a_command, b_command)
+    && string_eq(a_cwd, b_cwd);
+}
+// ---------------------------------------------------------------- findCommandAllow
+// The index of the first item with the key, -1 for undefined.
+pub fn find_command_allow(list: Vec<CommandAllow>, engine: str, tool: str, command: str, cwd: str) -> i64
+  requires len(list) < LIST_LIMIT
+  ensures -1 <= result && result < len(list)
+{
+  let mut i: i64 = 0;
+  while i < len(list)
+    invariant 0 <= i && i <= len(list)
+    decreases len(list) - i
+  {
+    if same_command_allow_key(vec_get::<CommandAllow>(list, i).engine, vec_get::<CommandAllow>(list, i).tool,
+                              vec_get::<CommandAllow>(list, i).command, vec_get::<CommandAllow>(list, i).cwd,
+                              engine, tool, command, cwd) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// ---------------------------------------------------------------- addCommandAllow
+// `a < b` on `at`, by bytes (KD-1: the TS compares UTF-16 units).
+fn at_less(a: str, b: str) -> bool
+  ensures !result || len(a) > 0 || len(b) > 0
+  ensures len(a) != 0 || result == (len(b) > 0)
+{
+  return str_cmp(a, b) < 0;
+}
+
+// One field of `{ ...item }`: a String field passed here is lent as `str`, so the copy is one allocation.
+fn own(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{
+  return string_from(s);
+}
+
+// `{ ...item }`, with `at` / `from` replaced for the item that has the key of `next`.
+fn copy_allow(a: CommandAllow, at: str, from: i64) -> CommandAllow ! alloc
+  ensures result.from == from && len(result.at) == len(at)
+{
+  return CommandAllow { id: own(a.id), engine: own(a.engine), tool: own(a.tool), command: own(a.command),
+                        cwd: own(a.cwd), at: own(at), from: from };
+}
+
+// `next` comes as its fields. The copy loop writes the found item's new `at` / `from` (`same.at = next.at`, `from`
+// set or deleted); the first item with the key is the one `find` returns.
+pub fn add_command_allow(list: Vec<CommandAllow>, id: str, engine: str, tool: str, command: str, cwd: str,
+                         at: str, from: i64) -> Vec<CommandAllow> ! alloc
+  requires len(list) < LIST_LIMIT
+  ensures 1 <= len(result) && len(result) <= COMMAND_ALLOWS_MAX && len(result) <= len(list) + 1
+  ensures len(result) == COMMAND_ALLOWS_MAX || len(result) >= len(list)
+{
+  let same: i64 = find_command_allow(list, engine, tool, command, cwd);
+  let mut items: Vec<CommandAllow> = vec_new::<CommandAllow>();
+  let mut k: i64 = 0;
+  while k < len(list)
+    invariant 0 <= k && k <= len(list) && len(items) == k
+    decreases len(list) - k
+  {
+    if k == same {
+      items = vec_push::<CommandAllow>(move items, copy_allow(vec_get::<CommandAllow>(list, k), at, from));
+    } else {
+      items = vec_push::<CommandAllow>(move items, copy_allow(vec_get::<CommandAllow>(list, k),
+        vec_get::<CommandAllow>(list, k).at, vec_get::<CommandAllow>(list, k).from));
+    }
+    k = k + 1;
+  }
+  if same < 0 {
+    items = vec_push::<CommandAllow>(move items, CommandAllow { id: own(id), engine: own(engine), tool: own(tool),
+      command: own(command), cwd: own(cwd), at: own(at), from: from });
+  }
+  while len(items) > COMMAND_ALLOWS_MAX
+    invariant 1 <= len(items) && len(items) <= len(list) + 1
+    invariant len(items) >= len(list) || len(items) >= COMMAND_ALLOWS_MAX
+    decreases len(items)
+  {
+    let mut oldest: i64 = 0;
+    let mut i: i64 = 1;
+    while i < len(items)
+      invariant 1 <= i && i <= len(items) && 0 <= oldest && oldest < i
+      decreases len(items) - i
+    {
+      if at_less(vec_get::<CommandAllow>(items, i).at, vec_get::<CommandAllow>(items, oldest).at) {
+        oldest = i;
+      }
+      i = i + 1;
+    }
+    vec_drain::<CommandAllow>(inout items, oldest, oldest + 1);
+  }
+  return move items;
+}
+
+pub struct Arg { name: String, value: String, numeric: bool }
+pub struct Wire { key: String, args: Vec<Arg> }
+fn is(s: Option<String>, value: str) -> bool {
+  if let Some(v) = s { return string_eq(v, value); }
+  return false;
+}
+// JS whitespace and Markdown prefixes shared with browserappr.
+// Byte length of a JS white space / line terminator char starting at k, 0 if none.
+fn space_at(t: str, k: usize) -> usize
+  requires k < len(t)
+  ensures result <= 3 && k + result <= len(t)
+{
+  let n: usize = len(t);
+  let c: i64 = i64(t[k]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && k + 1 < n && t[k + 1] == 160 { return 2; }
+  if k + 2 < n {
+    let d: i64 = i64(t[k + 1]);
+    let e: i64 = i64(t[k + 2]);
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+// Byte length of a JS white space / line terminator char ending at hi (lo < hi), 0 if none.
+fn space_before(t: str, lo: usize, hi: usize) -> usize
+  requires lo < hi && hi <= len(t)
+  ensures result <= 3 && lo + result <= hi
+{
+  let c: i64 = i64(t[hi - 1]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 { return 2; }
+  if hi - lo >= 3 {
+    let a: i64 = i64(t[hi - 3]);
+    let d: i64 = i64(t[hi - 2]);
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+
+fn trim_lo(t: str) -> usize
+  ensures result <= len(t)
+{
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t)
+    decreases len(t) - i
+  {
+    let w: usize = space_at(t, i);
+    if w == 0 { break; }
+    i = i + w;
+  }
+  return i;
+}
+
+fn trim_hi(t: str, lo: usize) -> usize
+  requires lo <= len(t)
+  ensures lo <= result && result <= len(t)
+{
+  let mut hi: usize = len(t);
+  while hi > lo
+    invariant lo <= hi && hi <= len(t)
+    decreases hi - lo
+  {
+    let w: usize = space_before(t, lo, hi);
+    if w == 0 { break; }
+    hi = hi - w;
+  }
+  return hi;
+}
+
+// JS `trim()`.
+fn trimmed(t: str) -> ref str from(t)
+  ensures len(result) <= len(t)
+{
+  let lo: usize = trim_lo(t);
+  let hi: usize = trim_hi(t, lo);
+  if is_char_boundary(t, i64(lo)) && is_char_boundary(t, i64(hi)) { return subview(t, i64(lo), i64(hi)); }
+  return subview(t, 0, 0);
+}
+fn set_progress(inout t: Turn, take text: String, take msg: Option<Wire>) -> () ! alloc {
+  t.progress = move text;
+  t.progress_wire = move msg;
+}
+
+pub struct Ai { session: String, turn_id: String }
+pub struct Sender { via: String, device: String, ai: bool, scheduled: bool, session: String, turn_id: String, payload: String }
+pub struct Approval {
+  id: String, attempt: String, kind: String, status: String, cwd: String, command: String,
+  tool: Option<String>, plan: Option<String>, mcp: bool, remember: bool,
+  questions: Vec<Question>, answers: Option<Vec<Answer>>, scope: Option<String>,
+  allowed: bool, agent: bool, raised: Option<String>, resolved: Option<String>,
+  by: Option<String>, device: Option<String>, source: i64, author: Option<Ai>, payload: String
+}
+pub struct Turn {
+  id: String, attempt: String, status: String, execution: bool, engine: String, mode: Option<String>,
+  approvals: Vec<Approval>, sender: Option<Sender>, progress: String, progress_wire: Option<Wire>, payload: String
+}
+pub struct Session { id: String, path: String, settings: bool, policy: Option<String>, turns: Vec<Turn>, allows: Vec<CommandAllow> }
+pub struct Request {
+  session: String, turn_id: String, attempt: String, approval_id: String, decision: String,
+  scope: Option<String>, allow: Option<String>, handoff: Option<String>, raise: bool, remember: bool,
+  content: bool, by: Option<String>, device: Option<String>, source: Option<String>, author: Option<Ai>
+}
+pub struct Deps {
+  found: bool, current: bool, aborted: bool, waiting: bool, consent: bool, plan_stop: bool,
+  claim: Option<Sender>, action_scope: String, fail_check: i64, check_error: Message, fail_save: bool,
+  now: String, uuid: String, sender: Option<Sender>
+}
+pub struct Labels { ko: String, en: String }
+pub struct Message { code: Option<String>, key: String, fallback: String, ko: String, en: String }
+pub struct Edit { index: usize, turn: Turn, labels: Labels, full: bool, allows: Option<Vec<CommandAllow>> }
+pub struct Call { name: String, arg: String }
+pub struct Outcome {
+  calls: Vec<Call>, error: Option<Message>, snapshot: Option<String>, adopted: bool,
+  decision: Option<String>, edit: Option<Edit>, committed: bool, elicited_by: Option<Ai>
+}
+fn message(key: str, fallback: str, ko: str, en: str) -> Message ! alloc {
+  return Message {code: None, key: string_from(key), fallback: string_from(fallback), ko: string_from(ko), en: string_from(en)};
+}
+fn not_found() -> Message ! alloc {
+  return message("wireRequests.approval.notFound", "이 실행에 해당하는 승인 요청을 찾을 수 없어.", "이 실행에 해당하는 승인 요청을 찾을 수 없습니다.", "No approval request matches this run.");
+}
+fn command_denied() -> Message ! alloc {
+  return message("wireWork.commandAllows.notAllowed", "이 승인은 이 대화에서 계속 허용으로 받을 수 없습니다.", "이 승인은 이 대화에서 계속 허용으로 받을 수 없습니다.", "This approval cannot be accepted as always allowed in this conversation.");
+}
+fn handoff_denied() -> Message ! alloc {
+  return message("wireWork.handoffAgent.notAllowed", "AI 가 이어서 하기는 브라우저 넘겨받기를 수락할 때만 보낼 수 있습니다.", "AI 가 이어서 하기는 브라우저 넘겨받기를 수락할 때만 보낼 수 있습니다.", "Let AI continue can only be sent when accepting a browser handoff.");
+}
+fn plan_not_stoppable() -> Message ! alloc {
+  return message("wireRequests.approval.planNotStoppable", "이미 끝났거나 멈출 수 없는 계획이야.", "이미 끝났거나 멈출 수 없는 계획입니다.", "This plan has already finished or cannot be stopped.");
+}
+fn no_cancel_or_content() -> Message ! alloc {
+  return message("wireRequests.approval.noCancelOrContent", "이 승인에는 취소나 입력값을 보낼 수 없어.", "이 승인에는 취소나 입력값을 보낼 수 없습니다.", "This approval cannot take a cancel or input value.");
+}
+fn other_choice() -> Message ! alloc {
+  return message("wireWork.commandAllows.otherChoice", "이미 다른 선택으로 처리됐습니다.", "이미 다른 선택으로 처리됐습니다.", "It was already handled with a different choice.");
+}
+fn other_answer() -> Message ! alloc {
+  return message("wireRequests.approval.otherAnswer", "이미 다른 답으로 처리됐어.", "이미 다른 답으로 처리됐습니다.", "It was already handled with a different answer.");
+}
+fn answer_all() -> Message ! alloc {
+  return message("wireRequests.approval.answerAll", "모든 질문에 답해 줘.", "모든 질문에 답해 주세요.", "Please answer every question.");
+}
+fn not_question() -> Message ! alloc {
+  return message("wireRequests.approval.notQuestion", "답을 받는 질문이 아니야.", "답을 받는 질문이 아닙니다.", "This is not a question that takes answers.");
+}
+fn handoff_choice_only() -> Message ! alloc {
+  return message("wireRequests.approval.handoffChoiceOnly", "브라우저 넘겨받기에는 다 했어·그만두기만 답할 수 있어.", "브라우저 넘겨받기에는 다 했어요·그만두기만 답할 수 있습니다.", "A browser handoff can only be answered with \"Done\" or \"Drop\".");
+}
+fn already_handled() -> Message ! alloc {
+  return message("wireRequests.approval.alreadyHandled", "이미 처리됐거나 끝난 실행의 승인이야. 현재 상태를 다시 확인해 줘.", "이미 처리됐거나 끝난 실행의 승인입니다. 현재 상태를 다시 확인해 주세요.", "This approval belongs to a run that is already handled or finished. Please check the current state again.");
+}
+fn raise_kind() -> Message ! alloc {
+  return message("wireWork.sessionApproval.raiseKind", "명령이나 파일 변경 승인에서만 이 대화를 전체 허용으로 바꿀 수 있습니다.", "명령이나 파일 변경 승인에서만 이 대화를 전체 허용으로 바꿀 수 있습니다.", "This conversation can be changed to Allow all only from a command or file change approval.");
+}
+fn fixed() -> Message ! alloc {
+  return message("wireWork.sessionApproval.fixed", "이 대화는 승인 방식이 정해져 있어 바꿀 수 없습니다.", "이 대화는 승인 방식이 정해져 있어 바꿀 수 없습니다.", "This conversation has a fixed approval mode and cannot be changed.");
+}
+fn no_consent() -> Message ! alloc {
+  return message("wireWork.sessionApproval.noConsent", "전체 허용을 아직 승인하지 않았습니다. 설정의 승인 방식에서 전체 허용을 골라 한 번 승인해 주십시오.", "전체 허용을 아직 승인하지 않았습니다. 설정의 승인 방식에서 전체 허용을 골라 한 번 승인해 주십시오.", "Allow all has not been confirmed yet. Choose Allow all under Approval mode in Settings to confirm it once.");
+}
+fn handoff_agent(inout t: Turn) -> Labels ! alloc { progress(inout t, "wireWork.progress.handoffAgent", "브라우저 일을 AI 에게 맡겼고 결과를 기다리고 있습니다.");
+  return Labels {ko: string_from("브라우저 일을 AI 에게 맡겼고 결과를 기다리고 있습니다."), en: string_from("You handed the browser task to the AI. Waiting for the result.")};
+}
+fn handoff_done(inout t: Turn) -> Labels ! alloc { progress(inout t, "wireWork.progress.handoffDone", "사용자가 브라우저 일을 끝냈다고 했고 결과를 기다리고 있어.");
+  return Labels {ko: string_from("사용자가 브라우저 일을 끝냈다고 했고 결과를 기다리고 있습니다."), en: string_from("You said the browser task is done. Waiting for the result.")};
+}
+fn handoff_dropped(inout t: Turn) -> Labels ! alloc { progress(inout t, "wireWork.progress.handoffDropped", "넘겨받기를 그만뒀고 다음 응답을 기다리고 있어.");
+  return Labels {ko: string_from("넘겨받기를 그만뒀고 다음 응답을 기다리고 있습니다."), en: string_from("Handoff stopped. Waiting for the next response.")};
+}
+fn question_answered(inout t: Turn) -> Labels ! alloc { progress(inout t, "wireWork.progress.questionAnswered", "질문에 답했고 다음 응답을 기다리고 있어.");
+  return Labels {ko: string_from("질문에 답했고 다음 응답을 기다리고 있습니다."), en: string_from("Question answered. Waiting for the next response.")};
+}
+fn question_skipped(inout t: Turn) -> Labels ! alloc { progress(inout t, "wireWork.progress.questionSkipped", "질문에 답하지 않았고 다음 응답을 기다리고 있어.");
+  return Labels {ko: string_from("질문에 답하지 않았고 다음 응답을 기다리고 있습니다."), en: string_from("Question skipped. Waiting for the next response.")};
+}
+fn allowed(inout t: Turn) -> Labels ! alloc { progress(inout t, "wireWork.progress.allowed", "이번 행동을 허용했고 실행 결과를 기다리고 있어.");
+  return Labels {ko: string_from("이번 행동을 허용했고 실행 결과를 기다리고 있습니다."), en: string_from("Action allowed. Waiting for the run result.")};
+}
+fn declined(inout t: Turn) -> Labels ! alloc { progress(inout t, "wireWork.progress.declined", "행동을 거절했고 다음 응답을 기다리고 있어.");
+  return Labels {ko: string_from("행동을 거절했고 다음 응답을 기다리고 있습니다."), en: string_from("Action declined. Waiting for the next response.")};
+}
+fn answer_save_failed() -> Message ! alloc {
+  return message("wireRequests.approval.answerSaveFailed", "질문의 답을 저장하지 못해 실행을 중단했어.", "질문의 답을 저장하지 못해 실행을 중단했습니다.", "The answer to the question could not be saved, so the run was stopped.");
+}
+fn save_failed() -> Message ! alloc {
+  return message("wireRequests.approval.saveFailed", "승인 응답을 저장하지 못해 실행을 중단했어.", "승인 응답을 저장하지 못해 실행을 중단했습니다.", "The approval response could not be saved, so the run was stopped.");
+}
+fn progress(inout t: Turn, key: str, text: str) -> () ! alloc {
+  set_progress(inout t, string_from(text), Some(Wire {key: string_from(key), args: vec_new::<Arg>()}));
+}
+fn identifier(s: str) -> bool {
+  if len(s) != 36 { return false; }
+  for i in 0..36 {
+    let b: i64 = s[i];
+    if i == 8 || i == 13 || i == 18 || i == 23 {
+      if b != 45 { return false; }
+    } else if !((48 <= b && b <= 57) || (65 <= b && b <= 70) || (97 <= b && b <= 102)) {
+      return false;
+    }
+  }
+  return true;
+}
+fn clipped(s: str) -> String ! alloc {
+  let mut left: usize = 80;
+  for (i, c) in s.char_indices() {
+    let w: usize = c.len_utf16();
+    if w > left { return string_from(subview(s,0,i)); }
+    left = left - w;
+  }
+  return string_from(s);
+}
+fn with_ai_answerer(r: Request, from: Option<Sender>) -> Option<Ai> ! alloc {
+  if let Some(f) = from {
+    if f.via == "ai" { return Some(Ai {session: string_from(f.session), turn_id: string_from(f.turn_id)}); }
+  }
+  return r.author;
+}
+fn stamp_answered(inout a: Approval, r: Request, take author: Option<Ai>) -> () ! alloc {
+  if let Some(name) = r.by {
+    let n: ref str = trimmed(name);
+    if len(n) > 0 { a.by = Some(clipped(n)); }
+  }
+  if let Some(device) = r.device {
+    if identifier(device) { a.device = Some(string_from(device)); }
+  }
+  if is(r.source,"local") { a.source = FROM_LOCAL; }
+  if is(r.source,"device") { a.source = FROM_DEVICE; }
+  if let Some(who) = author { a.author = Some(move who); }
+}
+fn adoptable(f: Sender, claim: Option<Sender>) -> bool {
+  if f.via != "local" && (f.via != "remote" || f.ai) { return false; }
+  if let Some(c) = claim {
+    if c.via != f.via { return false; }
+    if f.via == "local" { return f.scheduled == c.scheduled; }
+    return !c.ai && c.device == f.device;
+  }
+  return true;
+}
+fn adopt_answer_origin(inout t: Turn, accepted: bool, d: Deps) -> bool ! alloc {
+  if accepted {
+    if has_sender(t.sender) { return false; }
+    if let Some(f) = d.sender {
+      if adoptable(f,d.claim) { t.sender = d.sender; return true; }
+    }
+  }
+  return false;
+}
+fn mark_origin_adopted(inout out: Outcome) -> () ! alloc { out.adopted = true; }
+pub fn copy_approval_turn(t: Turn) -> Turn ! alloc { return t; }
+fn answer_map(doc: Vec<Node>) -> Option<Vec<Answer>> ! alloc {
+  let area: Span = span(doc,0,true);
+  if area.lo == 0 { return None; }
+  let mut rows: Vec<Answer> = vec_with_capacity::<Answer>(area.hi-area.lo);
+  for i in area.lo..area.hi invariant len(rows) <= i {
+    let row: ref Node = vec_get::<Node>(doc,i);
+    if let Value::Text(v) = row.value {
+      rows.push(Answer {key:string_from(row.key), value:string_from(v)});
+    } else { return None; }
+  }
+  return Some(move rows);
+}
+// Malformed answer values are not an empty answer set on a retry.
+fn same_submitted(left: Option<Vec<Answer>>, doc: Vec<Node>) -> bool ! alloc {
+  let right: Option<Vec<Answer>> = answer_map(doc);
+  if !has_answers(right) && len(doc) > 0 {
+    match vec_get::<Node>(doc,0).value {
+      Value::Object(_,_) => { return false; }
+      Value::Array(lo,hi) => { if lo != hi { return false; } }
+      Value::Text(v) => { if len(v) != 0 { return false; } }
+      _ => {}
+    }
+  }
+  return same_answers(left,right);
+}
+fn has_answers(o: Option<Vec<Answer>>) -> bool {
+  if let Some(_) = o { return true; }
+  return false;
+}
+fn call(inout out: Outcome, name: str, arg: str) -> () ! alloc
+  requires len(out.calls) < 1099511627776
+  ensures len(out.calls) == len(old(out).calls) + 1
+{
+  out.calls = vec_push::<Call>(move out.calls, Call {name:string_from(name), arg:string_from(arg)});
+}
+fn fail(inout out: Outcome, take error: Message) -> () ! alloc { out.error = Some(move error); }
+fn snapshot(inout out: Outcome, id: str) -> () ! alloc
+  requires len(out.calls) < 1099511627776
+{
+  call(inout out,"snapshot",id);
+  out.snapshot = Some(string_from("snapshot"));
+}
+fn answered(inout t: Turn, handoff: bool, agent: bool, asking: bool, accept: bool) -> Labels ! alloc {
+  t.status = string_from("running");
+  for item in &t.approvals {
+    if item.status == "pending" { t.status = string_from("waiting-approval"); break; }
+  }
+  if handoff {
+    if !accept { return handoff_dropped(inout t); }
+    else if agent { return handoff_agent(inout t); }
+    else { return handoff_done(inout t); }
+  } else if asking {
+    if accept { return question_answered(inout t); } else { return question_skipped(inout t); }
+  } else if accept { return allowed(inout t); } else { return declined(inout t); }
+}
+fn has_sender(o: Option<Sender>) -> bool {
+  if let Some(_) = o { return true; }
+  return false;
+}
+fn defined(o: Option<String>) -> bool {
+  if let Some(_) = o { return true; }
+  return false;
+}
+fn stage(s: Session, t: Turn, index: usize, j: usize, r: Request, doc: Vec<Node>, d: Deps,
+         take author: Option<Ai>, decision: str, inout out: Outcome) -> () ! alloc
+  requires j < len(t.approvals) && len(s.allows) < LIST_LIMIT && len(out.calls) < 20
+{
+  let mut updated: Turn = copy_approval_turn(t);
+  let mut allows: Option<Vec<CommandAllow>> = None;
+  let mut promote: bool = false;
+  let accept: bool = r.decision == "accept";
+  let a: ref Approval = vec_get::<Approval>(t.approvals,j);
+  let asking: bool = a.kind == "question";
+  let handoff: bool = a.kind == "browser-handoff";
+  let agent: bool = is(r.handoff,"agent");
+  if let Some(u) = vec_at_mut::<Approval>(inout updated.approvals,i64(j)) {
+    u.status = string_from(decision);
+    u.resolved = Some(string_from(d.now));
+    stamp_answered(inout u,r,move author);
+    if is(r.allow,"session") {
+      if len(t.engine) == 0 || len(u.command) == 0 { fail(inout out,command_denied()); return; }
+      let Some(tool) = a.tool else { fail(inout out,command_denied()); return; };
+      u.allowed = true;
+      allows = Some(add_command_allow(s.allows,d.uuid,t.engine,tool,u.command,u.cwd,d.now,u.source));
+    }
+    if r.raise && t.execution && !is(t.mode,"full") {
+      if let Some(mode) = t.mode { u.raised = Some(string_from(mode)); }
+      else { u.raised = Some(string_from("ask")); }
+      promote = true;
+    }
+    if handoff && agent { u.agent = true; }
+    if asking && accept { u.answers = answer_map(doc); }
+    call(inout out,"activeClaim",s.id);
+    if a.kind == "browser-origin" && accept {
+      if is(r.scope,"project") || is(r.scope,"project-all") { u.scope = Some(string_from("project")); }
+      else { u.scope = Some(string_from("once")); }
+    }
+    if a.kind == "browser-action" && accept {
+      if let Some(scope) = r.scope { call(inout out,"actionScope",scope); }
+      else { call(inout out,"actionScope",""); }
+      u.scope = Some(string_from(d.action_scope));
+    }
+    if a.kind == "mcp-tool" && accept && r.remember && !defined(r.device) && u.mcp { u.remember = true; }
+  }
+  if promote { updated.mode = Some(string_from("full")); }
+  let adopted: bool = adopt_answer_origin(inout updated,asking && accept,d);
+  let labels: Labels = answered(inout updated,handoff,agent,asking,accept);
+  out.edit = Some(Edit {index:index, turn:move updated, labels:move labels, full:r.raise || is(s.policy,"full"), allows:move allows});
+  call(inout out,"save",s.id);
+  if d.fail_save {
+    call(inout out,"storageFault","fault");
+    call(inout out,"stop",s.id);
+    if asking { fail(inout out,answer_save_failed()); } else { fail(inout out,save_failed()); }
+    return;
+  }
+  out.committed = true;
+  call(inout out,"releaseApproval",a.id);
+  out.decision = Some(string_from(r.decision));
+  call(inout out,"changed",s.id);
+  snapshot(inout out,s.id);
+  if adopted { mark_origin_adopted(inout out); }
+}
+fn handle(s: Session, t: Turn, index: usize, j: usize, r: Request, doc: Vec<Node>, d: Deps,
+          take author: Option<Ai>, inout out: Outcome) -> () ! alloc
+  requires j < len(t.approvals) && len(s.allows) < LIST_LIMIT && len(out.calls) <= 2
+{
+  let a: ref Approval = vec_get::<Approval>(t.approvals,j);
+  if a.attempt != r.attempt || t.attempt != r.attempt { fail(inout out,not_found()); return; }
+  let allow: bool = is(r.allow,"session");
+  let agent: bool = is(r.handoff,"agent");
+  let handoff: bool = a.kind == "browser-handoff";
+  let accept: bool = r.decision == "accept";
+  if defined(r.allow) && (!allow || a.kind != "command" || !defined(a.tool) || !accept) {
+    fail(inout out,command_denied()); return;
+  }
+  if defined(r.handoff) && (!agent || !handoff || !accept) { fail(inout out,handoff_denied()); return; }
+  if a.kind == "elicitation" {
+    call(inout out,"respondElicitation",a.id);
+    out.elicited_by = move author;
+    out.snapshot = Some(string_from("elicitation"));
+    return;
+  }
+  if a.kind == "app-action" && r.decision == "cancel" && is(a.plan,"running") && !r.content {
+    call(inout out,"requestPlanStop",a.id);
+    if !d.plan_stop { fail(inout out,plan_not_stoppable()); return; }
+    snapshot(inout out,s.id); return;
+  }
+  if r.decision == "cancel" || r.content { fail(inout out,no_cancel_or_content()); return; }
+  let decision: str = if accept { "accepted" } else { "declined" };
+  let asking: bool = a.kind == "question";
+  if a.status == decision {
+    if a.allowed != allow || (handoff && accept && a.agent != agent) { fail(inout out,other_choice()); return; }
+    if asking && accept && !same_submitted(a.answers,doc) { fail(inout out,other_answer()); return; }
+    if r.raise && !defined(a.raised) && !(is(s.policy,"full") && is(t.mode,"full")) {
+      fail(inout out,other_choice()); return;
+    }
+    snapshot(inout out,s.id); return;
+  }
+  if asking && accept && !valid_answers(a.questions,doc) { fail(inout out,answer_all()); return; }
+  if !asking && len(doc) != 0 { fail(inout out,not_question()); return; }
+  if handoff && defined(r.scope) { fail(inout out,handoff_choice_only()); return; }
+  if a.status != "pending" { fail(inout out,already_handled()); return; }
+  call(inout out,"isCurrent",t.id);
+  if !d.current { fail(inout out,already_handled()); return; }
+  call(inout out,"activeAborted",s.id);
+  if d.aborted { fail(inout out,already_handled()); return; }
+  call(inout out,"waiting",a.id);
+  if !d.waiting { fail(inout out,already_handled()); return; }
+  if r.raise {
+    if a.kind != "command" && a.kind != "file-change" { fail(inout out,raise_kind()); return; }
+    if s.settings { fail(inout out,fixed()); return; }
+    call(inout out,"approvalConsent","");
+    if !d.consent { fail(inout out,no_consent()); return; }
+  }
+  if accept && !asking && a.kind != "browser-origin" && !handoff && a.kind != "browser-action" {
+    call(inout out,"checkedProject",s.path);
+    if d.fail_check == 1 { let err: Message = d.check_error; fail(inout out,move err); return; }
+    call(inout out,"checkedProject",a.cwd);
+    if d.fail_check == 2 { let err: Message = d.check_error; fail(inout out,move err); return; }
+  }
+  stage(s,t,index,j,r,doc,d,move author,decision,inout out);
+}
+pub fn respond(s: Session, r: Request, doc: Vec<Node>, d: Deps) -> Outcome ! alloc
+  requires len(s.allows) < LIST_LIMIT
+{
+  let mut out: Outcome = Outcome { calls: vec_new::<Call>(), error: None, snapshot: None, adopted: false,
+    decision: None, edit: None, committed: false, elicited_by: None };
+  let author: Option<Ai> = with_ai_answerer(r,d.sender);
+  call(inout out,"session",r.session);
+  if d.found {
+    for i in 0..len(s.turns) invariant len(out.calls) == 1 {
+      let t: ref Turn = vec_get::<Turn>(s.turns,i);
+      if t.id != r.turn_id { continue; }
+      call(inout out,"fillTurn",t.id);
+      for j in 0..len(t.approvals) invariant len(out.calls) == 2 {
+        if vec_get::<Approval>(t.approvals,j).id == r.approval_id {
+          handle(s,t,usize(i),usize(j),r,doc,d,move author,inout out);
+          return move out;
+        }
+      }
+      break;
+    }
+  }
+  fail(inout out,not_found());
+  return move out;
+}
