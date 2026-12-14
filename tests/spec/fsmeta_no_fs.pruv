@@ -1,0 +1,8 @@
+// spec: R-6d-4 reject
+trusted rust struct Entry { name: String, kind: i64 } = "::pruv_fs::Entry";
+trusted rust fn readdir(path: str, inout err: i64) -> Vec<Entry> ! fs, alloc ensures true = "::pruv_fs::readdir";
+pub fn count(path: str) -> i64 ! alloc {
+  let mut err: i64 = 0;
+  let entries: Vec<Entry> = readdir(path, inout err);
+  return len(entries);
+}
