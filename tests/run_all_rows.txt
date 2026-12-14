@@ -6344,6 +6344,8 @@
 {"backend": null, "compiler": "rs", "flags": ["--backend", "llvm", "--emit", "ll", "--rust-bindings", "/tmp/pruv_p6_llvm_owned_bindings.rs"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p6_llvm_owned.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--backend", "llvm", "--emit", "ll", "--rust-bindings", "/tmp/pruv_sdl34_fm_map_field_llvm_bindings.rs"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/sdl34_fm_map_field_llvm.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--backend", "llvm", "--emit", "ll", "--rust-bindings", "/tmp/pruv_sdl38_f64_nested17_llvm_bindings.rs"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/sdl38_f64_nested17_llvm.pruv"}
+{"backend": null, "compiler": "rs", "flags": ["--backend", "llvm", "--emit", "ll", "--rust-bindings", "pruvc-rs/target/entry_bytes_llvm_bindings.rs"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/entry_bytes_llvm.pruv"}
+{"backend": null, "compiler": "rs", "flags": ["--backend", "llvm", "--emit", "ll", "--rust-bindings", "pruvc-rs/target/entry_index_llvm_bindings.rs"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/entry_index_llvm.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--backend", "llvm", "--emit", "obj", "--manifest", "tests/must_reject/r6p_9_raw_manifest.json"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/r6p_9_raw_u8.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--backend", "llvm", "--emit", "obj"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g2a_scalar_i32.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--backend", "llvm", "--emit", "obj"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p12b_llvm_tuple.pruv"}
@@ -7280,6 +7282,10 @@
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/cd38_ev_error.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/cd39_ev_event_slot.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/cd40_ev_exit.pruv"}
+{"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/entry_bound_call.pruv"}
+{"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/entry_bytes_param.pruv"}
+{"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/entry_event_take.pruv"}
+{"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/entry_index_map.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g10_borrow_close.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g10_branch_move.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g10_double_close.pruv"}

@@ -88,7 +88,8 @@ def judge(tmp, piece, args):
         raise ValueError('KS grid differs from the pinned repertoire')
     guard()
     sol, exe = tmp / 'sol.rs', tmp / 'check'
-    sp.run([PRUVC, HERE / (piece+'.pruv'), '--emit', 'rs', '-o', sol], check=True)
+    flags = ['--proven-entries'] if piece in ('archive', 'decode', 'png', 'search') else []
+    sp.run([PRUVC, HERE / (piece+'.pruv'), *flags, '--emit', 'rs', '-o', sol], check=True)
     driver = (HERE/'harness.rs').read_text().replace('@sol@',str(sol)).replace('@ks@',str(HERE/'ks.bin')).replace('@hand@',str(HERE/'hand'/(piece+'.rs')))
     driver = driver.replace("@search@",str(HERE/"hand/search.rs")).replace("@archive@",str(HERE/"archive_test.rs"))
     if piece in ('search','archive'):

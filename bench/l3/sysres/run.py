@@ -104,10 +104,14 @@ def run(tmp, pieces, args):
         pruv.write_text(code)
         out = tmp/(name+'.rs')
         guard()
-        result = sp.run([PRUVC, pruv, '--emit', 'rs', '-o', out], capture_output=True, text=True)
+        flags = ['--proven-entries'] if name in ('disks', 'gate') else []
+        result = sp.run([PRUVC, pruv, *flags, '--emit', 'rs', '-o', out], capture_output=True, text=True)
         if result.returncode:
             raise SystemExit(name+' '+(result.stdout+result.stderr)[:2500])
         judge = (root/'judge.rs').read_text()
+        if name == 'disks':
+            aliases += 'macro_rules! read { ($($arg:expr),* $(,)?) => { pruv_bind_read_disks($($arg),*)() }; }'
+            hand += '\nmacro_rules! read { ($($arg:expr),* $(,)?) => { read_disks($($arg),*) }; }'
         src += [f'mod {name} {{', 'pub mod hand {', hand, judge, '}',
                 'pub mod generated {', out.read_text(), aliases, judge, '}}']
         arms.append(f'"{name}" => ({name}::hand::judge(v), {name}::generated::judge(v)),')

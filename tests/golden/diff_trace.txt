@@ -388,6 +388,12 @@ must_reject|tests/must_reject/cd37_ev_proc_wait.pruv	1 case: obl=3 1	default=a54
 must_reject|tests/must_reject/cd38_ev_error.pruv	1 case: obl=1 1	default=48faca866ab7
 must_reject|tests/must_reject/cd39_ev_event_slot.pruv	1 case: obl=1 1	default=2efda1a38cd2
 must_reject|tests/must_reject/cd40_ev_exit.pruv	1 case: obl=1 1	default=1d48fe5c4a2f
+must_reject|tests/must_reject/entry_bound_call.pruv	1 case: obl=2 1	default=0c6060c6024d
+must_reject|tests/must_reject/entry_bytes_llvm.pruv	1 case: obl=2 1	default=1d3a8d329d10
+must_reject|tests/must_reject/entry_bytes_param.pruv	1 case: obl=0 1	default=26b3d8151b3c
+must_reject|tests/must_reject/entry_event_take.pruv	1 case: obl=0 1	default=bd8d4f8328bc
+must_reject|tests/must_reject/entry_index_llvm.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+must_reject|tests/must_reject/entry_index_map.pruv	1 case: obl=0 1	default=de14c5b95e3f
 must_reject|tests/must_reject/g10_borrow_close.pruv	1 case: obl=0 1	default=0f4be36f7f37
 must_reject|tests/must_reject/g10_branch_move.pruv	1 case: obl=0 1	default=8804471b52cc
 must_reject|tests/must_reject/g10_double_close.pruv	1 case: obl=0 1	default=019cb176b9b3

@@ -678,6 +678,10 @@ def main(work, rs, py, vs_py=False, gargs=None):
     assert result.returncode == 0, result.stderr
     result = run([str(work / "host")])
     assert result.returncode == 0, result.stderr
+    # Rust-only host shapes. Reusing the checked call cannot substitute
+    # a different slice, mutate an element, or bypass the contract at binding.
+    if drivers[0].kind == "rs":
+        check_bound_inputs(work, drivers[0], rustc)
     check_fixed_prefix(work, ctx, rustc)
     if g is not None and not g.finish():
         return 1
@@ -688,6 +692,51 @@ def main(work, rs, py, vs_py=False, gargs=None):
     print("P18b/P18c: %s in 3 compiler modes and 2 manifest modes, 3 host runs, privacy, %d body rejects, %d macro shadows and diagnostics pass"
           % ("golden" + (" + rs == py" if vs_py else "") if g is not None else "single compiler", rejects, shadows))
     return 0
+
+
+def check_bound_inputs(work, driver, rustc):
+    source = Path(__file__).resolve().parents[2] / "spec" / "r6f_3a_host_values.pruv"
+    for flags in ((), ("--proven-entries", "--no-verify"), ("--proven-entries", "--trust-callers")):
+        assert b"pruv_bind_" not in compile_source(driver, source, work / "bound.rs", flags)
+    code = compile_source(driver, source, work / "bound.rs", ("--proven-entries",))
+    assert b"fn pruv_bind_clear" not in code
+    assert b"pruv_elem.request.message.as_ref()" in code
+    assert b"fn first__pruv_body(parts: &[Part])" in code
+    assert b"fn through__pruv_body(parts: &[Part])" in code
+    for fn in (b"first", b"through", b"byte_count"):
+        binder = code.split(b"fn pruv_bind_" + fn + b"<", 1)[1].split(b"\n}", 1)[0]
+        checks, call = binder.split(b"move || ")
+        assert b"requires violated" in checks and b"invalid representation" in checks
+        assert call.startswith(fn + b"__pruv_body(") and b"if " not in call
+    host = '''include!("bound.rs");
+fn main() {
+    let item = || Item { request: Request { message: Some("ok".into()) } };
+    assert_eq!(inspect(&Event::Admit(item(), vec![item()])), 2);
+    assert_eq!(inspect(&Event::Admit(item(), vec![Item { request: Request { message: None } }])), 0);
+    let parts = [Part { text: "hello".into() }, Part { text: "ab".into() }];
+    let read = pruv_bind_through(&parts[1..]);
+    assert_eq!((read(), read()), (2, 2));
+    assert_eq!(pruv_bind_byte_count(&[1,2])(), 2);
+    assert!(std::panic::catch_unwind(|| { let _ = pruv_bind_byte_count(&[1,2,3]); }).is_err());
+    assert!(std::panic::catch_unwind(|| { let _ = pruv_bind_first(&[]); }).is_err());
+    assert!(std::panic::catch_unwind(|| first(&[])).is_err());
+    let index = build();
+    assert!(index.avg == 1.0 && index.ids.is_empty());
+    assert_eq!(encode(true), Some(vec![42]));
+    assert_eq!(encode(false), None);
+}'''
+    (work / "main.rs").write_text(host, encoding="utf-8")
+    result = run([rustc, "--edition", "2021", str(work / "main.rs"), "-o", str(work / "host")])
+    assert result.returncode == 0, result.stderr
+    result = run([str(work / "host")])
+    assert result.returncode == 0, result.stderr
+    host_rejects(rustc, work, '''include!("bound.rs");
+fn main() {
+    let mut parts = [Part { text: "hi".into() }];
+    let read = pruv_bind_first(&parts);
+    parts[0].text.clear();
+    read();
+}''', ("E0502",))
 
 
 if __name__ == "__main__":

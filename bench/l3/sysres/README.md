@@ -112,6 +112,10 @@ implementations fails the run.
 * Timing is limited to whole suites with matching structure. The previous
   process microbenchmark covered only a subset. The other 14 suites still
   have differences, including checks in verified Rust entry wrappers.
+  The gate and disks judges use `--proven-entries`. The gate borrows sessions
+  as a slice and keeps the normal host checks for mutable state and events.
+  Request messages retain their optional text in both the policy and gate.
+  The disks judge binds immutable inputs once before invoking the kernel.
   The normal judge still runs all suites. `gaps/repro.py` compiles independent
   examples and checks the current diagnostic or emitted Rust for each gap.
   Pass one or more IDs such as `ENTRY-VEC SLICE ENUM` to narrow the check.

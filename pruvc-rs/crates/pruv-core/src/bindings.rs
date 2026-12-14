@@ -1102,6 +1102,9 @@ pub fn owned_collection_abi_error(
             prog.explicit.as_ref().and_then(|e| e.fns.get(i)).filter(|m| m.host_entry).map(|m| m.disp.as_str())
         };
         if let Some(name) = name {
+            if f.ret == "option<array_u8>" {
+                return Some(err(f.line, f.col, format!("host entry {name} returns Option<[u8]>, which has no C ABI")));
+            }
             let expanded = |ty: &str| crate::llvmgen::option_record_vec_element(ty).is_some()
                 || crate::llvmgen::host_vec_enum(&tt, ty).is_some()
                 || crate::llvmgen::host_record_result(&tt, ty).is_some()

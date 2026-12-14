@@ -232,7 +232,7 @@ fn zlib(raw: &[u8]) -> Vec<u8> {
     out.extend_from_slice(&(((b << 16) | a) as u32).to_be_bytes());
     out
 }
-fn encode_png(w: i64, h: i64, k: i64, d: &[u8], max: i64) -> Option<Vec<u8>> {
+pub fn encode_png(w: i64, h: i64, k: i64, d: &[u8], max: i64) -> Option<Vec<u8>> {
     let step = png_step(w, h, k, max);
     if step == 0 {
         return None;
@@ -269,7 +269,4 @@ fn render(w: i64, h: i64, k: i64, d: &[u8], step: i64) -> Vec<u8> {
     out.extend_from_slice(&idat);
     out.extend_from_slice(&iend);
     out
-}
-pub fn png_bytes(w: i64, h: i64, k: i64, d: &[u8], max: i64) -> Vec<u8> {
-    encode_png(w, h, k, d, max).unwrap_or_default()
 }

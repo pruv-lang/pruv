@@ -66,7 +66,7 @@ pub fn tokenize(text: str) -> Vec<String> ! alloc {
 
 pub struct Posting { cell: i64, tf: i64 }
 pub struct List { postings: Vec<Posting> }
-struct Index { count: i64, avg: f64, lens: Vec<i64>, ids: HashMap<String, i64>, lists: Vec<List> }
+pub struct Index { count: i64, avg: f64, lens: Vec<i64>, ids: HashMap<String, i64>, lists: Vec<List> }
 
 fn add(inout idx: Index, key: str, cell: i64) -> () ! alloc
   ensures len(idx.lens) == old(len(idx.lens))
@@ -107,7 +107,7 @@ fn add(inout idx: Index, key: str, cell: i64) -> () ! alloc
   }
 }
 
-fn build(texts: Vec<String>) -> Index ! alloc
+pub fn build(texts: Vec<String>) -> Index ! alloc
   requires len(texts) <= 1000000
 {
   let mut idx: Index = Index { count: len(texts), avg: 1.0, lens: vec_with_capacity::<i64>(usize(len(texts))), ids: map_new::<String, i64>(), lists: vec_new::<List>() };
@@ -131,7 +131,7 @@ fn build(texts: Vec<String>) -> Index ! alloc
 
 pub struct Score { cell: i64, score: f64 }
 
-fn score_index(idx: Index, query: str) -> Vec<Score> ! alloc {
+pub fn score_index(idx: Index, query: str) -> Vec<Score> ! alloc {
   let lower: String = query.to_lowercase();
   let mut parts: Vec<ref str> = vec_new::<ref str>();
   tokens(lower, inout parts);

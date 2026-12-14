@@ -118,8 +118,9 @@ def check_admission_limits(compiler, work):
         ("recursive_type", "pub enum Bad { Next(child: Bad) } pub fn f(x: Bad) -> i64 { return 0; }"),
         ("foreign_owned_type", "pub struct Stored { name: str, n: i64 } "
          "pub fn f(v: Vec<Stored>) -> i64 { return len(v); }"),
-        ("entry_signature", "pub struct FileMap { files: HashMap<String, i64> } "
-         "pub fn f() -> FileMap ! alloc { return FileMap { files: map_new::<String, i64>() }; }"),
+        # R-6f-3a admits a String-to-i64 index on Rust, but not a boolean map.
+        ("entry_signature", "pub struct FileMap { files: HashMap<String, bool> } "
+         "pub fn f() -> FileMap ! alloc { return FileMap { files: map_new::<String, bool>() }; }"),
         ("small_int_unsupported", "pub enum E { Bad(n: i64) } "
          "pub fn f(n: u64) -> Result<u64, E> { return Ok::<u64, E>(n); }"),
         ("small_int_unsupported", "pub fn f() -> i64 ! alloc { "
