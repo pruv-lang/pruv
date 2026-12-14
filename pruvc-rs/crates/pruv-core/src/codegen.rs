@@ -7468,7 +7468,10 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             Ok(format!("&({})[..]", self.arr_ref(key)?))
         } else if expr_ty(key).as_deref() == Some("boxed_str") {
             Ok(format!("({}).as_ref()", self.e(key)?))
-        } else if expr_ty(key).as_deref() == Some("string") {
+        } else if expr_ty(key).as_deref() == Some("string")
+            // An owned str local is a String. Generic lookups need &str, not &String.
+            || matches!(key, Expr::Var(v) if v.ty.as_deref() == Some("str") && !self.params.contains(&v.name)
+                && !self.refs.contains(&v.name) && !self.try_values.contains_key(&v.name)) {
             Ok(format!("{}.as_str()", self.e(key)?))
         } else {
             self.arr_ref(key)

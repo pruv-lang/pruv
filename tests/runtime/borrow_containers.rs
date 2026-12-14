@@ -11,6 +11,25 @@ fn main() {
     for (item, i) in chosen.iter().zip([0, 3]) {
         assert!(std::ptr::eq(*item, &batches.batches[i].items.as_ref().unwrap()[0]));
     }
+    let d = Direct { items: input.clone() };
+    assert!(std::ptr::eq(direct(&d)[0], &d.items[1]));
+    for extra in [None, Some(vec![]), Some(input.clone())] {
+        let m = Mixed { items: input.clone(), extra };
+        let chosen = mixed(&m);
+        let expected = m.extra.iter().flatten().take(1).chain(&m.items[1..]);
+        let expected: Vec<_> = expected.collect();
+        assert_eq!(chosen.len(), expected.len());
+        for (actual, original) in chosen.into_iter().zip(expected) {
+            assert!(std::ptr::eq(actual, original));
+        }
+    }
+    let row = |n| Numbered { id: "same".into(), n };
+    let a = vec![row(9)];
+    let picked = pick(&a, &Some(vec![row(1), row(2)]));
+    assert_eq!(picked.len(), 1);
+    assert!(std::ptr::eq(picked[0], &a[0]));
+    assert!(pick(&a, &Some(vec![row(2), row(1)])).is_empty());
+    assert!(pick(&a, &None).is_empty());
     let b = "saved".to_string();
     let saved = last(&String::from("old"), &b);
     assert_eq!(saved, Some("saved"));

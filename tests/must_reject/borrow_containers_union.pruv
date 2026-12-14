@@ -1,0 +1,10 @@
+pub fn bad(other: str, replace: bool) -> i64 ! alloc {
+    let mut owner: String = string_from("old");
+    let v: ref str = owner;
+    let mut o: Option<ref str> = None;
+    o = Some(v);
+    if replace { o = Some(other); }
+    owner = string_new();
+    if let Some(s) = o { return len(s); }
+    return 0;
+}

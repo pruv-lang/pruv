@@ -17971,6 +17971,15 @@ fn requires_bound_elems(f: &Function, q: &str) -> bool {
     })
 }
 
+// A host view projects each element into a reusable scratch slot. A list
+// retaining the projection needs stable slots for both parameters and Some binders.
+fn retains_host_element(c: &Call, source: &str) -> bool {
+    c.name == "vec_push" && matches!(c.args.first(), Some(Expr::InoutArg(_)))
+        && matches!(c.args.get(1), Some(Expr::Call(get)) if get.name == "vec_get"
+            && matches!(get.args.first(), Some(Expr::Var(v)) if v.name == source)
+            && get.ty.as_deref().is_some_and(crate::typeinfo::is_user_type))
+}
+
 /// GAPFIX-23 (design H, first part): the read `Vec<record>` parameters of verified host entries that the Rust binding
 /// passes as a host view: a `{data, len, len}` descriptor over the hand `&Vec<T>`'s own buffer (host layout, never
 /// read by the LLVM body directly). A parameter qualifies when its contracts mention it only as `len(p)` and its body
@@ -17998,11 +18007,7 @@ pub(crate) fn host_view_params(prog: &Program, tt: &TypeTable, verified: bool) -
         let mut edges = Vec::new();
         let contract = std::cell::Cell::new(true);
         let mut visit = |n: Node<'_>| match n {
-            // A projected host element occupies a reusable scratch slot. Retained
-            // references require a stable native buffer throughout the sort.
-            Node::Expr(Expr::Call(c)) if c.name == "vec_push" && matches!(c.args.first(), Some(Expr::InoutArg(_)))
-                && matches!(c.args.get(1), Some(Expr::Call(get)) if get.name == "vec_get"
-                    && get.args.first().is_some_and(whole) && get.ty.as_deref().is_some_and(crate::typeinfo::is_user_type)) => bad = true,
+            Node::Expr(Expr::Call(c)) if retains_host_element(c, q) => bad = true,
             Node::Let(l) if l.name == q => bad = true,
             Node::Expr(Expr::Var(v)) if v.name == q => total += 1,
             Node::Expr(Expr::Move(v)) if v.name == q => bad = true,
@@ -18110,6 +18115,7 @@ pub(crate) fn hv_option_binder(f: &Function, q: &str) -> Option<String> {
         Node::Expr(Expr::Var(v)) if v.name == q => q_uses += 1,
         Node::Expr(Expr::Move(v)) if v.name == q || v.name == binder => bad = true,
         Node::Expr(Expr::Var(v)) if !binder.is_empty() && v.name == binder => b_uses += 1,
+        Node::Expr(Expr::Call(c)) if !binder.is_empty() && retains_host_element(c, &binder) => bad = true,
         Node::Expr(Expr::Call(c)) if !binder.is_empty() && c.args.first().is_some_and(is_b)
             && (c.name == "len" && c.args.len() == 1 || c.name == "vec_get" && c.args.len() == 2 && !is_b(&c.args[1])) => b_ok += 1,
         _ => {}
