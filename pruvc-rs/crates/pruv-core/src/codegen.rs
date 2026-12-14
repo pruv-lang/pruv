@@ -1764,6 +1764,7 @@ fn literal_only(e: &Expr) -> bool {
     match e {
         Expr::IntLit(l) => l.kind != LitKind::Float,
         Expr::Unary(u) => u.op == "-" && literal_only(&u.operand),
+        Expr::Call(c) if width_call(&c.name) => c.args.iter().all(literal_only),
         Expr::Call(c) => matches!(c.name.as_str(), "usize" | "isize") && c.args.len() == 1 && literal_only(&c.args[0]),
         Expr::Binary(b) => literal_only(&b.left) && literal_only(&b.right),
         _ => false,
@@ -1776,6 +1777,15 @@ fn literal_value(e: &Expr) -> Option<i128> {
         Expr::IntLit(l) if l.kind != LitKind::Float => l.value.parse().ok(),
         Expr::Unary(u) if u.op == "-" => literal_value(&u.operand)?.checked_neg(),
         Expr::Call(c) if matches!(c.name.as_str(), "usize" | "isize") && c.args.len() == 1 => literal_value(&c.args[0]),
+        Expr::Call(c) if width_call(&c.name) && c.args.len() == 2 => {
+            let (l, r) = (literal_value(&c.args[0])?, literal_value(&c.args[1])?);
+            match c.name.as_str() {
+                "pruv_int_min" => Some(l.min(r)),
+                "pruv_int_max" => Some(l.max(r)),
+                _ if l >= 0 && r > 0 => Some((l + r - 1) / r),
+                _ => None,
+            }
+        }
         Expr::Binary(b) => {
             let (l, r) = (literal_value(&b.left)?, literal_value(&b.right)?);
             match b.op.as_str() {
@@ -1796,13 +1806,35 @@ fn literal_value(e: &Expr) -> Option<i128> {
     }
 }
 
-/// A literal-only subtree is 32-bit safe when its exact value fits the 32-bit form of its type. Any other value,
-/// or one not computable here, takes the 64-bit evaluation (`isize(1) << 63` is `i64::MIN` there, as in LLVM).
-fn literal_fits_32(ty: &str, e: &Expr) -> bool {
-    literal_value(e).is_some_and(|v| match ty {
-        "usize" => (0..=u32::MAX as i128).contains(&v),
-        _ => (i32::MIN as i128..=i32::MAX as i128).contains(&v),
-    })
+/// A literal-only subtree is 32-bit safe when every usize/isize value in it, intermediates included, fits the 32-bit
+/// form of its type. Any other value, or one not computable here, takes the 64-bit evaluation (`isize(1) << 63` is
+/// `i64::MIN` there, as in LLVM; `isize(H + H)` with `H = 2^30` is 2^31).
+fn literal_fits_32(e: &Expr) -> bool {
+    let fits = match expr_ty(e).as_deref() {
+        Some("usize") => literal_value(e).is_some_and(|v| (0..=u32::MAX as i128).contains(&v)),
+        Some("isize") => literal_value(e).is_some_and(|v| (i32::MIN as i128..=i32::MAX as i128).contains(&v)),
+        _ => true,
+    };
+    fits && match e {
+        Expr::Unary(u) => literal_fits_32(&u.operand),
+        Expr::Call(c) => c.args.iter().all(literal_fits_32),
+        Expr::Binary(b) => literal_fits_32(&b.left) && literal_fits_32(&b.right),
+        _ => true,
+    }
+}
+
+/// A shift of a 32-bit usize/isize is exact only for a count known to be below 32; other counts shift at 64 bits.
+fn shift_count_below_32(count: &Expr) -> bool {
+    literal_only(count) && literal_value(count).is_some_and(|k| (0..32).contains(&k))
+}
+
+/// A conversion to usize/isize whose result feeds another conversion: it converts at the wide width.
+fn size_conversion(e: &Expr) -> Option<&'static str> {
+    match e {
+        Expr::Call(c) if c.args.len() == 1 && expr_ty(&c.args[0]).as_deref().and_then(crate::intwidth::of).is_some_and(|w| !w.is_char()) =>
+            match c.name.as_str() { "usize" => Some("u64"), "isize" => Some("i64"), _ => None },
+        _ => None,
+    }
 }
 
 /// Min, max and div_ceil compute in the evaluation width of their arguments.
@@ -1815,8 +1847,11 @@ fn wide_size(e: &Expr) -> Option<&'static str> {
     let wide = match ty { "usize" => "u64", "isize" => "i64", _ => return None };
     match e {
         Expr::IntLit(l) if large_size_literal(ty, &l.value) => Some(wide),
-        // A literal-only product or shift may exceed 32 bits although each literal fits.
-        Expr::Binary(_) if literal_only(e) && !literal_fits_32(ty, e) => Some(wide),
+        // A literal or constant expression (with min, max, div_ceil and conversions) may leave the 32-bit range in
+        // its result or in an intermediate although each literal fits.
+        Expr::Binary(_) | Expr::Unary(_) | Expr::Call(_) if literal_only(e) && !literal_fits_32(e) => Some(wide),
+        // A shift by a count that may reach 32 shifts at 64 bits.
+        Expr::Binary(b) if matches!(b.op.as_str(), "<<" | ">>") && !shift_count_below_32(&b.right) => Some(wide),
         // Shift counts have their own type and form a separate expression.
         Expr::Binary(b) if matches!(b.op.as_str(), "<<" | ">>") => wide_size(&b.left),
         Expr::Binary(b) => wide_size(&b.left).or_else(|| wide_size(&b.right)),
@@ -8595,7 +8630,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
 
     // A conversion consumes the arithmetic result directly, without a pointer-sized temporary.
     fn cast_operand(&mut self, src: &Expr) -> R<String> {
-        self.e_inner(src, wide_size(src))
+        self.e_inner(src, wide_size(src).or_else(|| size_conversion(src)))
     }
 
     fn e_inner(&mut self, e: &Expr, wide: Option<&'static str>) -> R<String> {

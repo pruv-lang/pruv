@@ -3702,4 +3702,4 @@ runtime|tests/runtime/t0_r01_len_i64.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/t0_r02_len_str.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/t0_r03_len_edge.pruv	1 case: obl=1 1	--infer=4adf654f3fb9
 runtime|tests/runtime/text_span.pruv	1 case: obl=21 1	--infer=78bad6358e20
-runtime|tests/runtime/wasm32_rt_sizes.pruv	1 case: obl=40 1	--infer=b39b76472914
+runtime|tests/runtime/wasm32_rt_sizes.pruv	1 case: obl=47 1	--infer=21b9b231d51d

@@ -4338,8 +4338,8 @@ runtime|runtime/p3_r_udiv_zero [--no-verify --trust-callers]	2 cases: exit 2	llv
 runtime|runtime/p3_r_udiv_zero [--no-verify]	2 cases: exit 2	llvm=508ae5a4889f	rust=b1e95e59382a
 runtime|runtime/p3_r_underflow_i8 [--no-verify --trust-callers]	2 cases: exit 2	llvm=029062395580	rust=860c0aad5d50
 runtime|runtime/p3_r_underflow_i8 [--no-verify]	2 cases: exit 2	llvm=029062395580	rust=860c0aad5d50
-runtime|runtime/p3_r_unsigned_ops [--no-verify]	2 cases: exit 2	llvm=673af9a50440	rust=d8f4de486320
-runtime|runtime/p3_r_unsigned_ops [default]	2 cases: exit 2	llvm=600169f0b7f1	rust=872ffd2aa616
+runtime|runtime/p3_r_unsigned_ops [--no-verify]	2 cases: exit 2	llvm=673af9a50440	rust=976ea5e7f24a
+runtime|runtime/p3_r_unsigned_ops [default]	2 cases: exit 2	llvm=600169f0b7f1	rust=89351fea82ca
 runtime|runtime/p3_r_widths [--no-verify]	2 cases: exit 2	llvm=1be6efc37d0d	rust=dae9ca3ebd34
 runtime|runtime/p3_r_widths [default]	2 cases: exit 2	llvm=fb2363e2f33c	rust=423446352351
 runtime|runtime/p3_s1_stack [--no-verify]	2 cases: exit 2	llvm=3e51d659502c	rust=c38833299e32
@@ -5009,5 +5009,5 @@ runtime|runtime/t0_r03_len_edge [--trust-callers]	2 cases: exit 2	llvm=0f9f53f48
 runtime|runtime/t0_r03_len_edge [default]	2 cases: exit 2	llvm=c6046ef82f55	rust=73d81133073d
 runtime|runtime/text_span [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=245be24ae987	rust=497556199f89
 runtime|runtime/text_span [default]	2 cases: exit 2	llvm=245be24ae987	rust=7fc81bafb522
-runtime|runtime/wasm32_rt_sizes [--no-verify]	2 cases: exit 2	llvm=5a4cd23673bb	rust=88c6a223059c
-runtime|runtime/wasm32_rt_sizes [default]	2 cases: exit 2	llvm=0c6bdfd65069	rust=7a8028ff5af0
+runtime|runtime/wasm32_rt_sizes [--no-verify]	2 cases: exit 2	llvm=cf359fec7eae	rust=cb1a75df7805
+runtime|runtime/wasm32_rt_sizes [default]	2 cases: exit 2	llvm=0e26dc95d0cb	rust=a06c8c7395e5

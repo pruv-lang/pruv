@@ -9518,12 +9518,16 @@ engine's trap message when none was recorded, as for an allocation failure) and 
 
 `usize` and `isize` keep their 64-bit meaning (R-6p-5) in these Rust backend expressions on wasm32. A "large literal"
 is a `usize` literal above `u32::MAX` or an `isize` literal outside the `i32` range (also a typed constant), including
-an expression made only of literals whose value leaves that range (`65536 * 65536`, `(131072 / 2) * 65536`,
-`usize(1) << 40`, `isize(1) << 63`):
+an expression made only of literals, casts and `min`/`max`/`div_ceil` calls of which any intermediate value leaves
+that range (`65536 * 65536`, `(131072 / 2) * 65536`, `usize(1) << 40`, `isize(1) << 63`, `isize(H + H) / 2` with
+`H = 2^30`, `min(A, A) * A` with `A = 65536`):
 - A comparison or arithmetic expression containing a large literal is evaluated in `u64` or `i64` on both sides, and
   so are `min`, `max` and `div_ceil` calls with such an operand. A sum compared to a 2^40 cap cannot wrap at 2^32.
+- A shift of a `usize`/`isize` value whose count is not a literal below 32 (`n >> 40`, `n >> k`, `ONE >> K` with
+  `K = 32`) is evaluated in `u64`/`i64`, so the count uses the 64-bit shift width.
 - A cast between `usize`, `isize` and the other integer types inside such an expression (`isize(n + 4294967296)`),
-  and a cast of a `usize`/`isize` cast (`i64(isize(usize(x)))`), converts the 64-bit value; as on 64-bit machines,
+  and a cast of a `usize`/`isize` cast (`i64(isize(usize(x)))`, `i64(isize(x))` with `x: u32`), converts the 64-bit
+  value; as on 64-bit machines,
   a source value that does not fit the target is a verifier error (`verify/cast_range`) and traps under `--no-verify`.
 - Runtime `requires` checks compare a `usize`/`isize` field with a large literal in `u64`/`i64`, and contract bit
   operations (`|`, `&`, `^`, shifts) on `usize`/`isize` compute in `u64`/`i64`.

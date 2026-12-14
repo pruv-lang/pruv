@@ -6362,7 +6362,7 @@ mutate|tests/runtime/t0_r01_len_i64.pruv	12 cases: ok 8, error parse/syntax 4	0/
 mutate|tests/runtime/t0_r02_len_str.pruv	12 cases: error parse/syntax 8, ok 4	0/VT=867cdea92d38	0/Vt=867cdea92d38	0/vT=867cdea92d38	0/vt=867cdea92d38	1/VT=c514c753c758	1/Vt=c514c753c758	1/vT=c514c753c758	1/vt=c514c753c758	2/VT=ed51fa5bb8bc	2/Vt=ed51fa5bb8bc	2/vT=6e359c8d47c4	2/vt=6e359c8d47c4
 mutate|tests/runtime/t0_r03_len_edge.pruv	12 cases: ok 8, error parse/syntax 4	0/VT=6fbb6023f63d	0/Vt=6fbb6023f63d	0/vT=6fbb6023f63d	0/vt=6fbb6023f63d	1/VT=6c63ffad1edf	1/Vt=18f91785fd73	1/vT=d2e80892f61f	1/vt=9b870cb62657	2/VT=6c63ffad1edf	2/Vt=18f91785fd73	2/vT=d2e80892f61f	2/vt=9b870cb62657
 mutate|tests/runtime/text_span.pruv	12 cases: error parse/syntax 8, ok 4	0/VT=805a82e00572	0/Vt=805a82e00572	0/vT=805a82e00572	0/vt=805a82e00572	1/VT=5b65cdb28f7b	1/Vt=5b65cdb28f7b	1/vT=5b65cdb28f7b	1/vt=5b65cdb28f7b	2/VT=520efc575183	2/Vt=0f7bbdac471b	2/vT=8be5220a77f6	2/vt=6496a731be98
-mutate|tests/runtime/wasm32_rt_sizes.pruv	12 cases: error parse/syntax 12	0/VT=cf65584ab8e7	0/Vt=cf65584ab8e7	0/vT=cf65584ab8e7	0/vt=cf65584ab8e7	1/VT=554bdd94b6c4	1/Vt=554bdd94b6c4	1/vT=554bdd94b6c4	1/vt=554bdd94b6c4	2/VT=d3be9fa9c4a1	2/Vt=d3be9fa9c4a1	2/vT=d3be9fa9c4a1	2/vt=d3be9fa9c4a1
+mutate|tests/runtime/wasm32_rt_sizes.pruv	12 cases: error parse/syntax 8, ok 4	0/VT=3fe772f35480	0/Vt=a13f77355dfc	0/vT=73992389b16f	0/vt=f7c39ec4253c	1/VT=79b5332f507e	1/Vt=79b5332f507e	1/vT=79b5332f507e	1/vt=79b5332f507e	2/VT=ea1877ab7b25	2/Vt=ea1877ab7b25	2/vT=ea1877ab7b25	2/vt=ea1877ab7b25
 runtime|tests/runtime/borrow_containers.pruv	4 cases: ok 4	VT=4c092f416600	Vt=dc8d670ff805	vT=d30ce4f33681	vt=d30ce4f33681
 runtime|tests/runtime/cd_ensures_prev.pruv	4 cases: ok 4	VT=69038d03138f	Vt=ea3f9df77ed2	vT=8848594bbe9b	vt=2544b2981cb7
 runtime|tests/runtime/cd_euclid_mod.pruv	4 cases: ok 4	VT=da415611fbc0	Vt=e014708bc95c	vT=5732d46dd726	vt=cb0e34ea9941
@@ -7031,7 +7031,7 @@ runtime|tests/runtime/p3_r_srem_zero.pruv	4 cases: ok 4	VT=af00159a0f30	Vt=af001
 runtime|tests/runtime/p3_r_sub_u64.pruv	4 cases: ok 4	VT=b5ee29407389	Vt=b5ee29407389	vT=52b202541655	vt=52b202541655
 runtime|tests/runtime/p3_r_udiv_zero.pruv	4 cases: ok 4	VT=45d3739f4da5	Vt=45d3739f4da5	vT=11988164318f	vt=11988164318f
 runtime|tests/runtime/p3_r_underflow_i8.pruv	4 cases: ok 4	VT=152bfb05e770	Vt=152bfb05e770	vT=b772755b0c47	vt=b772755b0c47
-runtime|tests/runtime/p3_r_unsigned_ops.pruv	4 cases: ok 4	VT=f91aa2b6c670	Vt=7691ffdd1796	vT=8ac010777450	vt=d7fce3bc99ec
+runtime|tests/runtime/p3_r_unsigned_ops.pruv	4 cases: ok 4	VT=9ecd366fd92a	Vt=d5700cc36452	vT=b01921c176e8	vt=c1e54ad037e0
 runtime|tests/runtime/p3_r_widths.pruv	4 cases: ok 4	VT=56d5d916b288	Vt=ddbea914271b	vT=c8e131f5e87e	vt=aba06661693d
 runtime|tests/runtime/p3_s1_stack.pruv	4 cases: ok 4	VT=8166c9c98597	Vt=651b542b0421	vT=bc1fb9c3b88d	vt=fa12497ea5d2
 runtime|tests/runtime/p3_v1_budget.pruv	5 cases: ok 5	B1000=33e2245595a1	VT=df837a6bf8ea	Vt=ecf3cf4320b0	vT=1ce51b869596	vt=7c1bdd48fc1b
@@ -7399,4 +7399,4 @@ runtime|tests/runtime/t0_r01_len_i64.pruv	4 cases: ok 4	VT=3dfebef4c4e5	Vt=3dfeb
 runtime|tests/runtime/t0_r02_len_str.pruv	4 cases: ok 4	VT=6ea234efdad1	Vt=6ea234efdad1	vT=50ff325a170e	vt=50ff325a170e
 runtime|tests/runtime/t0_r03_len_edge.pruv	4 cases: ok 4	VT=6c63ffad1edf	Vt=18f91785fd73	vT=d2e80892f61f	vt=9b870cb62657
 runtime|tests/runtime/text_span.pruv	4 cases: ok 4	VT=eefe0f073896	Vt=1463e968d423	vT=37a5db643d98	vt=6cc1b97b3dfd
-runtime|tests/runtime/wasm32_rt_sizes.pruv	4 cases: ok 4	VT=66eb5a5c20e4	Vt=01d0afcb2db0	vT=3dd93f899fb9	vt=ecc7dacf9542
+runtime|tests/runtime/wasm32_rt_sizes.pruv	4 cases: ok 4	VT=97142a043bb2	Vt=3271ec4e8b6e	vT=fe0597e6a10e	vt=e34803e6d6ec

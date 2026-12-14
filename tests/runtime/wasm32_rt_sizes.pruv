@@ -64,6 +64,18 @@ pub fn cast_store(x: u64) -> isize requires x <= 4294967296 { return isize(usize
 pub fn cap_cast() -> bool { return isize(CAP) > 0; }
 pub fn ufield(r: U) -> usize requires r.x < 4294967296 { return r.x; }
 pub fn ufield_above(r: U) -> usize requires r.x > 4294967296 { return r.x; }
+// Confirmation-audit cases: shift counts of 32 or more, a constant converted past the 32-bit range, a nested
+// conversion ending in a fixed width, and min inside a constant product.
+const ONE: usize = 1;
+const K: i64 = 32;
+const H: usize = 1073741824;
+const A: usize = 65536;
+pub fn tz_rshift() -> i64 { return trailing_zeros(ONE >> K); }
+pub fn rshift_lit(n: usize) -> usize { return n >> 40; }
+pub fn rshift_by(n: usize, k: i64) -> usize requires 0 <= k && k < 64 { return n >> k; }
+pub fn const_half() -> i64 { return i64(isize(H + H) / 2); }
+pub fn fixed_chain(x: u32) -> i64 { return i64(isize(x)); }
+pub fn min_product(n: usize) -> bool { return n < min(A, A) * A; }
 pub fn tz_zero() -> i64 { return trailing_zeros(usize(0)); }
 pub fn tz(n: usize) -> i64 { return trailing_zeros(n); }
 pub fn tz_signed(n: isize) -> i64 { return trailing_zeros(n); }

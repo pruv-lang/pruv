@@ -6288,7 +6288,7 @@ mutate|tests/runtime/t0_r01_len_i64.pruv	12 cases: ok 8, error parse/syntax 4	0/
 mutate|tests/runtime/t0_r02_len_str.pruv	12 cases: error parse/syntax 8, ok 4	0/VT=867cdea92d38	0/Vt=867cdea92d38	0/vT=867cdea92d38	0/vt=867cdea92d38	1/VT=c514c753c758	1/Vt=c514c753c758	1/vT=c514c753c758	1/vt=c514c753c758	2/VT=194d4959d4a4	2/Vt=194d4959d4a4	2/vT=194d4959d4a4	2/vt=194d4959d4a4
 mutate|tests/runtime/t0_r03_len_edge.pruv	12 cases: ok 8, error parse/syntax 4	0/VT=6fbb6023f63d	0/Vt=6fbb6023f63d	0/vT=6fbb6023f63d	0/vt=6fbb6023f63d	1/VT=b61fbe390bb5	1/Vt=c80ebed18063	1/vT=213a5efbca89	1/vt=5f4f329f8a4a	2/VT=b61fbe390bb5	2/Vt=c80ebed18063	2/vT=213a5efbca89	2/vt=5f4f329f8a4a
 mutate|tests/runtime/text_span.pruv	12 cases: error parse/syntax 8, error codegen/unsupported_type 4	0/VT=805a82e00572	0/Vt=805a82e00572	0/vT=805a82e00572	0/vt=805a82e00572	1/VT=5b65cdb28f7b	1/Vt=5b65cdb28f7b	1/vT=5b65cdb28f7b	1/vt=5b65cdb28f7b	2/VT=25943490fc86	2/Vt=25943490fc86	2/vT=25943490fc86	2/vt=25943490fc86
-mutate|tests/runtime/wasm32_rt_sizes.pruv	12 cases: error parse/syntax 12	0/VT=cf65584ab8e7	0/Vt=cf65584ab8e7	0/vT=cf65584ab8e7	0/vt=cf65584ab8e7	1/VT=554bdd94b6c4	1/Vt=554bdd94b6c4	1/vT=554bdd94b6c4	1/vt=554bdd94b6c4	2/VT=d3be9fa9c4a1	2/Vt=d3be9fa9c4a1	2/vT=d3be9fa9c4a1	2/vt=d3be9fa9c4a1
+mutate|tests/runtime/wasm32_rt_sizes.pruv	12 cases: error parse/syntax 8, ok 4	0/VT=f62d4ceb573f	0/Vt=9c2e88f199bf	0/vT=08f18c5fc92d	0/vt=b67cdf9cf93e	1/VT=79b5332f507e	1/Vt=79b5332f507e	1/vT=79b5332f507e	1/vt=79b5332f507e	2/VT=ea1877ab7b25	2/Vt=ea1877ab7b25	2/vT=ea1877ab7b25	2/vt=ea1877ab7b25
 runtime|tests/runtime/borrow_containers.pruv	4 cases: ok 4	VT=31c06782fd22	Vt=31c06782fd22	vT=d84fd370359b	vt=d84fd370359b
 runtime|tests/runtime/cd_ensures_prev.pruv	4 cases: ok 4	VT=260caeca1867	Vt=2df780a80b6e	vT=b0e8f6cfac17	vt=471923b348e8
 runtime|tests/runtime/cd_euclid_mod.pruv	4 cases: ok 4	VT=abe53d8969be	Vt=fc33a1aaed08	vT=abe53d8969be	vt=fc33a1aaed08
@@ -7325,4 +7325,4 @@ runtime|tests/runtime/t0_r01_len_i64.pruv	4 cases: ok 4	VT=a2074dbd6b4d	Vt=a2074
 runtime|tests/runtime/t0_r02_len_str.pruv	4 cases: ok 4	VT=c22e444c374c	Vt=c22e444c374c	vT=c22e444c374c	vt=c22e444c374c
 runtime|tests/runtime/t0_r03_len_edge.pruv	4 cases: ok 4	VT=b61fbe390bb5	Vt=c80ebed18063	vT=213a5efbca89	vt=5f4f329f8a4a
 runtime|tests/runtime/text_span.pruv	4 cases: error codegen/unsupported_type 4	VT=3dbea0e7233c	Vt=3dbea0e7233c	vT=3dbea0e7233c	vt=3dbea0e7233c
-runtime|tests/runtime/wasm32_rt_sizes.pruv	4 cases: ok 4	VT=e2cb15dbf5c4	Vt=81826f9d32e5	vT=768a80899c34	vt=9dea0fc317c2
+runtime|tests/runtime/wasm32_rt_sizes.pruv	4 cases: ok 4	VT=7f335d13fec7	Vt=c130c326354d	vT=31b588d5fa00	vt=874607cfe8f6
