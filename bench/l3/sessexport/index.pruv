@@ -1,0 +1,378 @@
+pub trusted rust type Connection = "::pruv_sqlite::Connection";
+trusted rust type Statement = "::pruv_sqlite::Statement";
+trusted rust type Rows = "::pruv_sqlite::Rows";
+trusted rust type Row = "::pruv_sqlite::Row";
+trusted rust fn open_read(path: str) -> Option<Connection> ! fs ensures true = "::pruv_sqlite::open_read";
+trusted rust fn prepare(db: Connection, sql: str) -> Option<Statement> from(db) ! fs ensures true = "::pruv_sqlite::prepare";
+trusted rust fn query(inout q: Statement) -> Rows from(q) ! fs ensures true = "::pruv_sqlite::query";
+trusted rust fn step(inout rows: Rows) -> Option<Row> from(rows) ! fs ensures true = "::pruv_sqlite::step";
+trusted rust fn at_end(inout rows: Rows) -> bool ! fs ensures true = "::pruv_sqlite::at_end";
+trusted rust fn release_row(take row: Row) -> () ensures true = "::pruv_sqlite::release_row";
+trusted rust fn text(row: Row, col: i64) -> Option<ref str> from(row)
+  requires 0 <= col ensures true = "::pruv_sqlite::text";
+trusted rust fn finish(take rows: Rows) -> () ! fs ensures true = "::pruv_sqlite::finish";
+trusted rust fn finalize(take q: Statement) -> () ! fs ensures true = "::pruv_sqlite::finalize";
+trusted rust fn close(take db: Connection) -> bool ! fs ensures true = "::pruv_sqlite::close";
+trusted rust fn bind_text(inout q: Statement, i: i64, v: str) -> bool ! fs ensures true = "::pruv_sqlite::bind_text";
+trusted rust fn bind_int(inout q: Statement, i: i64, v: i64) -> bool ! fs ensures true = "::pruv_sqlite::bind_int";
+trusted rust fn integer(row: Row, col: i64) -> Option<i64> ensures true = "::pruv_sqlite::integer";
+
+trusted rust type Session = "::adapter::Session";
+trusted rust type Turn = "::adapter::Turn";
+trusted rust type Output = "::adapter::Output";
+trusted rust fn session(json: str) -> Option<Session> ! alloc ensures true = "::adapter::session";
+trusted rust fn release_session(take s: Session) -> () ensures true = "::adapter::release_session";
+trusted rust fn decode(row: Row) -> Option<Turn> from(row) ! alloc ensures true = "::adapter::decode";
+trusted rust fn release_turn(take t: Turn) -> () ensures true = "::adapter::release_turn";
+trusted rust fn output(n: i64) -> Output ! alloc ensures true = "::adapter::output";
+trusted rust fn finish_text(take o: Output) -> String ! alloc ensures true = "::adapter::finish_text";
+trusted rust fn add(inout o: Output, x: str) -> () ! alloc ensures true = "::adapter::add";
+trusted rust fn label(inout o: Output, e: bool, x: str, y: str) -> () ! alloc ensures true = "::adapter::label";
+trusted rust fn num(inout o: Output, i: i64) -> () ! alloc ensures true = "::adapter::num";
+trusted rust fn grouped(inout o: Output, i: i64) -> () ! alloc ensures true = "::adapter::grouped";
+trusted rust fn stamp(inout o: Output, x: str) -> () ! alloc, fs ensures true = "::adapter::stamp";
+trusted rust fn origin(inout o: Output, e: bool, x: str) -> () ! alloc ensures true = "::adapter::origin";
+trusted rust fn first(inout o: Output, x: str, i: i64) -> () ! alloc ensures true = "::adapter::first";
+trusted rust fn code(inout o: Output, x: str, i: i64) -> () ! alloc ensures true = "::adapter::code";
+trusted rust fn prompt_block(inout o: Output, x: str, e: bool) -> () ! alloc ensures true = "::adapter::prompt_block";
+trusted rust fn steer_line(inout o: Output, x: str, e: bool) -> () ! alloc ensures true = "::adapter::steer_line";
+trusted rust fn reply_block(inout o: Output, x: str, e: bool) -> () ! alloc ensures true = "::adapter::reply_block";
+trusted rust fn nonblank(x: str) -> bool ensures true = "::adapter::nonblank";
+trusted rust fn sid(s: Session) -> ref str from(s) ensures true = "::adapter::sid";
+trusted rust fn title(s: Session) -> ref str from(s) ensures true = "::adapter::title";
+trusted rust fn folder(s: Session) -> ref str from(s) ensures true = "::adapter::folder";
+trusted rust fn created(s: Session) -> ref str from(s) ensures true = "::adapter::created";
+trusted rust fn updated(s: Session) -> ref str from(s) ensures true = "::adapter::updated";
+trusted rust fn now(s: Session) -> ref str from(s) ensures true = "::adapter::now";
+trusted rust fn engine(s: Session) -> ref str from(s) ensures true = "::adapter::engine";
+trusted rust fn english(s: Session) -> bool ensures true = "::adapter::english";
+trusted rust fn no_folder(s: Session) -> bool ensures true = "::adapter::no_folder";
+trusted rust fn pending(s: Session) -> i64 ensures true = "::adapter::pending";
+trusted rust fn count(s: Session) -> i64 ensures true = "::adapter::count";
+trusted rust fn expected(s: Session, i: i64) -> ref str from(s) ensures true = "::adapter::expected";
+trusted rust fn memory_count(s: Session) -> i64 ensures true = "::adapter::memory_count";
+trusted rust fn memory(s: Session, i: i64) -> ref str from(s) ensures true = "::adapter::memory";
+trusted rust fn key(t: Turn) -> ref str from(t) ensures true = "::adapter::key";
+trusted rust fn started(t: Turn) -> ref str from(t) ensures true = "::adapter::started";
+trusted rust fn ended(t: Turn) -> ref str from(t) ensures true = "::adapter::ended";
+trusted rust fn status(t: Turn) -> ref str from(t) ensures true = "::adapter::status";
+trusted rust fn prompt(t: Turn) -> ref str from(t) ensures true = "::adapter::prompt";
+trusted rust fn reply(t: Turn) -> ref str from(t) ensures true = "::adapter::reply";
+trusted rust fn error_text(t: Turn) -> ref str from(t) ensures true = "::adapter::error_text";
+trusted rust fn model(t: Turn) -> ref str from(t) ensures true = "::adapter::model";
+trusted rust fn has_engine(t: Turn) -> bool ensures true = "::adapter::has_engine";
+trusted rust fn turn_engine(t: Turn) -> ref str from(t) ensures true = "::adapter::turn_engine";
+trusted rust fn handoff_chars(t: Turn) -> i64 ensures true = "::adapter::handoff_chars";
+trusted rust fn from_count(t: Turn) -> i64 ensures true = "::adapter::from_count";
+trusted rust fn source_engine(t: Turn, i: i64) -> ref str from(t) ensures true = "::adapter::source_engine";
+trusted rust fn delivery_count(t: Turn) -> i64 ensures true = "::adapter::delivery_count";
+trusted rust fn input_tokens(t: Turn) -> i64 ensures true = "::adapter::input_tokens";
+trusted rust fn output_tokens(t: Turn) -> i64 ensures true = "::adapter::output_tokens";
+trusted rust fn dropped(t: Turn) -> i64 ensures true = "::adapter::dropped";
+trusted rust fn attachment_count(t: Turn) -> i64 ensures true = "::adapter::attachment_count";
+trusted rust fn attachment_name(t: Turn, i: i64) -> ref str from(t) ensures true = "::adapter::attachment_name";
+trusted rust fn attachment_path(t: Turn, i: i64) -> ref str from(t) ensures true = "::adapter::attachment_path";
+trusted rust fn attachment_mode(t: Turn, i: i64) -> ref str from(t) ensures true = "::adapter::attachment_mode";
+trusted rust fn steer_count(t: Turn) -> i64 ensures true = "::adapter::steer_count";
+trusted rust fn steer_created(t: Turn, i: i64) -> ref str from(t) ensures true = "::adapter::steer_created";
+trusted rust fn steer_text(t: Turn, i: i64) -> ref str from(t) ensures true = "::adapter::steer_text";
+trusted rust fn approval_count(t: Turn) -> i64 ensures true = "::adapter::approval_count";
+trusted rust fn approval_kind(t: Turn, i: i64) -> ref str from(t) ensures true = "::adapter::approval_kind";
+trusted rust fn approval_status(t: Turn, i: i64) -> ref str from(t) ensures true = "::adapter::approval_status";
+trusted rust fn approval_command(t: Turn, i: i64) -> ref str from(t) ensures true = "::adapter::approval_command";
+trusted rust fn change_count(t: Turn) -> i64 ensures true = "::adapter::change_count";
+trusted rust fn change_path(t: Turn, i: i64) -> ref str from(t) ensures true = "::adapter::change_path";
+trusted rust fn change_kind(t: Turn, i: i64) -> ref str from(t) ensures true = "::adapter::change_kind";
+trusted rust fn change_added(t: Turn, i: i64) -> i64 ensures true = "::adapter::change_added";
+trusted rust fn change_removed(t: Turn, i: i64) -> i64 ensures true = "::adapter::change_removed";
+trusted rust fn file_count(t: Turn) -> i64 ensures true = "::adapter::file_count";
+trusted rust fn file_path(t: Turn, i: i64) -> ref str from(t) ensures true = "::adapter::file_path";
+trusted rust fn file_source(t: Turn, i: i64) -> ref str from(t) ensures true = "::adapter::file_source";
+trusted rust fn question_count(t: Turn, i: i64) -> i64 ensures true = "::adapter::question_count";
+trusted rust fn question(t: Turn, i: i64, j: i64) -> ref str from(t) ensures true = "::adapter::question";
+trusted rust fn answered(t: Turn, i: i64, j: i64) -> bool ensures true = "::adapter::answered";
+trusted rust fn answer(t: Turn, i: i64, j: i64) -> ref str from(t) ensures true = "::adapter::answer";
+trusted rust fn report_count(t: Turn, i: i64) -> i64 ensures true = "::adapter::report_count";
+trusted rust fn report_line(t: Turn, i: i64, j: i64) -> ref str from(t) ensures true = "::adapter::report_line";
+trusted rust type Paths = "::adapter::Paths";
+trusted rust fn paths(t: Turn) -> Paths from(t) ! alloc ensures true = "::adapter::paths";
+trusted rust fn release_paths(take seen: Paths) -> () ensures true = "::adapter::release_paths";
+trusted rust fn changed(seen: Paths, path: str) -> bool ensures true = "::adapter::changed";
+trusted rust fn delegation_count(s: Session, i: i64) -> i64 ensures true = "::adapter::delegation_count";
+trusted rust fn delegation_engine(s: Session, i: i64, j: i64) -> ref str from(s) ensures true = "::adapter::delegation_engine";
+trusted rust fn delegation_model(s: Session, i: i64, j: i64) -> ref str from(s) ensures true = "::adapter::delegation_model";
+trusted rust fn delegation_mode(s: Session, i: i64, j: i64) -> ref str from(s) ensures true = "::adapter::delegation_mode";
+trusted rust fn delegation_status(s: Session, i: i64, j: i64) -> ref str from(s) ensures true = "::adapter::delegation_status";
+trusted rust fn delegation_task(s: Session, i: i64, j: i64) -> ref str from(s) ensures true = "::adapter::delegation_task";
+trusted rust fn compaction_count(s: Session, i: i64) -> i64 ensures true = "::adapter::compaction_count";
+trusted rust fn compaction_created_at(s: Session, i: i64, j: i64) -> ref str from(s) ensures true = "::adapter::compaction_created_at";
+trusted rust fn compaction_trigger(s: Session, i: i64, j: i64) -> ref str from(s) ensures true = "::adapter::compaction_trigger";
+trusted rust fn compaction_status(s: Session, i: i64, j: i64) -> ref str from(s) ensures true = "::adapter::compaction_status";
+
+fn heading(inout o: Output, s: Session, en:bool) -> () ! alloc, fs {
+    add(inout o,"# ");
+    if nonblank(title(s)) {first(inout o,title(s),300); } else {label(inout o,en,"제목 없음","Untitled"); }
+    add(inout o,"\n\n");
+    if no_folder(s) {label(inout o,en,"- 작업 폴더 없음","- No work folder"); }
+    else {label(inout o,en,"- 작업 폴더: ","- Working folder: "); code(inout o,folder(s),0); }
+    label(inout o,en,"\n- 대화 시작 ","\n- Chat started ");
+    stamp(inout o,created(s));
+    label(inout o,en," · 마지막 변경 "," · last changed ");
+    stamp(inout o,updated(s));
+    label(inout o,en," · 요청 "," · requests: ");
+    grouped(inout o,count(s));
+    label(inout o,en,"개\n- 내보낸 시각: ","\n- Exported: ");
+    stamp(inout o,now(s));
+    add(inout o," · Lair\n");
+    label(inout o,en,"- 담은 것: 요청과 답, 첨부 이름과 경로, 실행 중 추가 지시, 승인과 질문, 작업 결과 보고, 바꾼 파일과 결과 파일 경로, 위임 지시, 엔진 인계와 문맥 압축 표시, 사용량\n","- Included: requests and replies, attachment names and paths, steering added while running, approvals and questions, agent reports, changed and result file paths, delegation instructions, engine handoff and context compaction marks, usage\n");
+    label(inout o,en,"- 담지 않은 것: 첨부·결과 파일의 내용, 진행 기록(도구 출력), 위임 결과 전문, 인계 글과 압축 요약 전문","- Not included: contents of attached and result files, progress log (tool output), full delegation results, full handoff text and compaction summaries");
+    if pending(s)>0{label(inout o,en,", 보내지 않은 대기 ",", queued requests not sent: "); num(inout o,pending(s));if !en{add(inout o,"개"); }}
+    add(inout o,"\n\n");
+}
+
+fn memories(inout o: Output, s: Session, en:bool) -> () ! alloc, fs {
+    if memory_count(s)>0{
+        label(inout o,en,"---\n\n## 이 대화 기억\n\n","---\n\n## Memories of this chat\n\n");
+        for i in 0..memory_count(s) {
+            add(inout o,"- "); first(inout o,memory(s,i),1000); add(inout o,"\n");
+        }
+    }
+}
+
+fn state(inout o: Output, en:bool, x: str) -> () ! alloc, fs {
+    if string_eq(x, "running") {label(inout o,en,"진행 중","Running"); }
+    else if string_eq(x, "waiting-approval") {label(inout o,en,"진행 중(확인 대기)","Running (waiting for approval)"); }
+    else if string_eq(x, "stopping") {label(inout o,en,"멈추는 중","Stopping"); }
+    else if string_eq(x, "completed") {label(inout o,en,"완료","Completed"); }
+    else if string_eq(x, "failed") {label(inout o,en,"실패","Failed"); }
+    else if string_eq(x, "interrupted") {label(inout o,en,"중단됨","Interrupted"); }
+    else if string_eq(x, "unknown") {label(inout o,en,"결과 불명","Result unknown"); }
+    else {add(inout o,x); }
+}
+
+fn request(inout o: Output, s: Session, t: Turn, en:bool, i:i64) -> () ! alloc, fs
+    requires i < 9223372036854775807 {
+    label(inout o,en,"---\n\n## 요청 ","---\n\n## Request ");
+    num(inout o,i+1);
+    add(inout o," · "); stamp(inout o,started(t));
+    if has_engine(t) {
+        if !string_eq(turn_engine(t), "") {
+            add(inout o," · "); origin(inout o,en,turn_engine(t));
+            if !string_eq(model(t), "") {add(inout o," "); add(inout o,model(t)); }
+        }
+    } else if !string_eq(engine(s), "") {
+        add(inout o," · "); origin(inout o,en,engine(s));
+        if !string_eq(model(t), "") {add(inout o," "); add(inout o,model(t)); }
+    }
+    add(inout o,"\n\n");
+    if handoff_chars(t)>=0{
+        label(inout o,en,"> ","> Continued from the ");
+        for j in 0..from_count(t) {
+            if j>0{add(inout o,"·"); }
+            origin(inout o,en,source_engine(t,j));
+        }
+        label(inout o,en," 기록을 이어받아 인계 글("," history; a handoff text (");
+        grouped(inout o,handoff_chars(t));
+        label(inout o,en,"자)을 이 요청 앞에 붙여 보냈습니다.\n\n"," characters) was sent ahead of this request.\n\n");
+    }
+    if delivery_count(t)>=0{
+        label(inout o,en,"> 위임 결과 ","> Delegation results sent ahead of this request: ");
+        num(inout o,delivery_count(t));
+        label(inout o,en,"건을 이 요청 앞에 실어 보냈습니다.\n\n",".\n\n");
+    }
+    if nonblank(prompt(t)) {prompt_block(inout o,prompt(t),en); }
+    if attachment_count(t)>0{
+        label(inout o,en,"첨부:\n","Attachments:\n");
+        for j in 0..attachment_count(t) {
+            add(inout o,"- "); add(inout o,attachment_name(t,j)); add(inout o," ("); code(inout o,attachment_path(t,j),0);
+            if string_eq(attachment_mode(t,j), "copy") {label(inout o,en,", 앱이 보관한 사본",", copy kept by the app"); }
+            add(inout o,")\n");
+        }
+        add(inout o,"\n");
+    }
+    if steer_count(t)>0{
+        label(inout o,en,"실행 중 추가 지시:\n","Steering added while running:\n");
+        for j in 0..steer_count(t) {
+            add(inout o,"- "); stamp(inout o,steer_created(t,j)); add(inout o," · ");steer_line(inout o,steer_text(t,j),en); add(inout o,"\n");
+        }
+        add(inout o,"\n");
+    }
+}
+
+fn decisions(inout o: Output, t: Turn, en:bool) -> () ! alloc, fs {
+    let mut shown: bool = false;
+    for i in 0..approval_count(t) {
+        let kind: ref str = approval_kind(t,i);
+        let x: ref str = approval_status(t,i);
+        if !string_eq(kind, "question")||question_count(t,i)>0{
+            if !shown{label(inout o,en,"승인과 질문:\n","Approvals and questions:\n");shown=true; }
+            if string_eq(kind, "question") {
+                for j in 0..question_count(t,i) {
+                    label(inout o,en,"- 질문 \"","- Question \""); first(inout o,question(t,i,j),300); add(inout o,"\" → ");
+                    if answered(t,i,j) {first(inout o,answer(t,i,j),500); }
+                    else if string_eq(x, "declined") {label(inout o,en,"답하지 않음","Not answered"); }
+                    else if string_eq(x, "pending") {label(inout o,en,"답 기다리는 중","Waiting for an answer"); }
+                    else {label(inout o,en,"답하기 전에 끝남","Ended before an answer"); }
+                    add(inout o,"\n");
+                }
+            } else {
+                if string_eq(kind, "command") {label(inout o,en,"- 명령 실행 ","- Command run "); }
+                else {label(inout o,en,"- 파일 변경 ","- File change "); }
+                if string_eq(x, "accepted") {label(inout o,en,"허용함","allowed"); }
+                else if string_eq(x, "pending") {label(inout o,en,"기다리는 중","waiting"); }
+                else if string_eq(x, "declined") {label(inout o,en,"거절함","declined"); }
+                else {label(inout o,en,"만료","expired"); }
+                if !string_eq(approval_command(t,i), "") {add(inout o,": "); code(inout o,approval_command(t,i),300); }
+                add(inout o,"\n");
+            }
+        }
+    }
+    if shown{add(inout o,"\n"); }
+}
+
+fn response(inout o: Output, t: Turn, en:bool) -> () ! alloc, fs {
+    let x: ref str = status(t);
+    label(inout o,en,"### 답 · ","### Reply · "); state(inout o,en,x);
+    if !string_eq(ended(t), "") {add(inout o," · "); stamp(inout o,ended(t)); }
+    add(inout o,"\n\n");
+    reply_block(inout o,reply(t),string_eq(x, "running")||string_eq(x, "waiting-approval")||string_eq(x, "stopping"));
+    if !string_eq(error_text(t), "") {
+        if string_eq(x, "interrupted") {label(inout o,en,"> 중단 이유: ","> Why it was interrupted: "); }
+        else if string_eq(x, "unknown") {label(inout o,en,"> 결과 불명 이유: ","> Why the result is unknown: "); }
+        else {label(inout o,en,"> 실패 이유: ","> Why it failed: "); }
+        first(inout o,error_text(t),1000); add(inout o,"\n\n");
+    }
+    if report_count(t,0)>0||report_count(t,1)>0||report_count(t,2)>0{
+        label(inout o,en,"작업 결과 보고:\n","Agent report:\n");
+        for i in 0..3{
+            for j in 0..report_count(t,i) {
+                if i==0{label(inout o,en,"- 확인한 것: ","- Checked: "); }
+                else if i==1{label(inout o,en,"- 확인하지 못한 것: ","- Not checked: "); }
+                else {label(inout o,en,"- 남은 일: ","- Remaining: "); }
+                first(inout o,report_line(t,i,j),1000); add(inout o,"\n");
+            }
+        }
+        add(inout o,"\n");
+    }
+}
+
+fn files(inout o: Output, t: Turn, en:bool) -> () ! alloc, fs {
+    if change_count(t)>0{
+        label(inout o,en,"바꾼 파일:\n","Changed files:\n");
+        for i in 0..change_count(t) {
+            add(inout o,"- "); code(inout o,change_path(t,i),0); add(inout o," · ");
+            let kind: ref str = change_kind(t,i);
+            if string_eq(kind, "added") {label(inout o,en,"추가","added"); }
+            else if string_eq(kind, "deleted") {label(inout o,en,"삭제","deleted"); }
+            else if string_eq(kind, "renamed") {label(inout o,en,"이름 바꿈","renamed"); }
+            else if string_eq(kind, "modified") {label(inout o,en,"수정","modified"); }
+            else {add(inout o,kind); }
+            add(inout o," (+"); num(inout o,change_added(t,i)); add(inout o," −"); num(inout o,change_removed(t,i)); add(inout o,")\n");
+        }
+        if dropped(t)>0{
+            label(inout o,en,"- 그 밖에 ","- "); num(inout o,dropped(t)); label(inout o,en,"개\n"," more\n");
+        }
+        add(inout o,"\n");
+    }
+    let mut shown: bool = false;
+    let seen: Paths = paths(t);
+    for j in 0..file_count(t) {
+        if !changed(seen,file_path(t,j)) {
+            if !shown{label(inout o,en,"결과 파일:\n","Result files:\n");shown=true; }
+            add(inout o,"- "); code(inout o,file_path(t,j),0);
+            if string_eq(file_source(t,j), "changed") {label(inout o,en," · 바꾼 파일"," · changed file"); }
+            add(inout o,"\n");
+        }
+    }
+    if shown{add(inout o,"\n"); }
+    release_paths(move seen);
+}
+
+fn history(inout o: Output, s: Session, t: Turn, en:bool, i:i64) -> () ! alloc, fs {
+    if delegation_count(s,i)>0{
+        label(inout o,en,"위임:\n","Delegations:\n");
+        for j in 0..delegation_count(s,i) {
+            add(inout o,"- "); origin(inout o,en,delegation_engine(s,i,j)); add(inout o," "); add(inout o,delegation_model(s,i,j)); add(inout o," · ");
+            let mode: ref str = delegation_mode(s,i,j);
+            if string_eq(mode, "research") {label(inout o,en,"조사","Research"); }
+            else if string_eq(mode, "generate") {label(inout o,en,"생성","Generate"); }
+            else if string_eq(mode, "command") {label(inout o,en,"명령","Command"); }
+            else if string_eq(mode, "write") {label(inout o,en,"쓰기","Write"); }
+            else {label(inout o,en,"실제 확인","Real check"); }
+            add(inout o," · ");
+            let x: ref str = delegation_status(s,i,j);
+            if string_eq(x, "timeout") {label(inout o,en,"시간 초과","Timed out"); }
+            else if string_eq(x, "stopped") {label(inout o,en,"중지","Stopped"); }
+            else if string_eq(x, "interrupted") {label(inout o,en,"앱 종료로 중단","Interrupted by app exit"); }
+            else {state(inout o,en,x); }
+            add(inout o,": "); first(inout o,delegation_task(s,i,j),300); add(inout o,"\n");
+        }
+        add(inout o,"\n");
+    }
+    if input_tokens(t)>=0{
+        label(inout o,en,"사용량: 입력 ","Usage: input "); grouped(inout o,input_tokens(t));
+        label(inout o,en," · 출력 "," · output "); grouped(inout o,output_tokens(t)); label(inout o,en," 토큰\n\n"," tokens\n\n");
+    }
+    for j in 0..compaction_count(s,i) {
+        add(inout o,"> "); stamp(inout o,compaction_created_at(s,i,j));
+        label(inout o,en," 여기서 문맥을 줄였습니다(", " Context was compacted here (");
+        if string_eq(compaction_trigger(s,i,j), "auto") {label(inout o,en,"자동","automatic"); }
+        else {label(inout o,en,"수동","manual"); }
+        add(inout o,", "); state(inout o,en,compaction_status(s,i,j));
+        label(inout o,en,"). 요약 글은 담지 않았습니다.\n\n","). The summary text is not included.\n\n");
+    }
+}
+
+fn section(row: Row, s: Session, i: i64, inout o: Output) -> bool ! alloc, fs
+    requires i < 9223372036854775807
+{
+    let Some(pos) = integer(row,0) else { return false; };
+    let Some(id) = text(row,1) else { return false; };
+    if pos != i || !string_eq(id,expected(s,i)) { return false; }
+    let Some(t) = decode(row) else { return false; };
+    if !string_eq(key(t),id) { release_turn(move t); return false; }
+    let en: bool = english(s);
+    request(inout o,s,t,en,i);
+    decisions(inout o,t,en);
+    response(inout o,t,en);
+    files(inout o,t,en);
+    history(inout o,s,t,en,i);
+    release_turn(move t);
+    return true;
+}
+
+fn export_rows(db: Connection, s: Session, inout o: Output) -> bool ! alloc, fs {
+    let sql: str = "SELECT t.position,t.id,t.record,d.record FROM turns t JOIN turn_details d ON d.session_id=t.session_id AND d.position=t.position AND d.id=t.id WHERE t.session_id=? AND t.position BETWEEN 0 AND ? ORDER BY t.position";
+    let n: i64 = count(s);
+    if n < 0 { return false; }
+    let Some(q) = prepare(db,sql) else { return false; };
+    if !bind_text(inout q,1,sid(s)) { finalize(move q); return false; }
+    if !bind_int(inout q,2,n-1) { finalize(move q); return false; }
+    let mut rows: Rows = query(inout q);
+    heading(inout o,s,english(s));
+    for i in 0..n {
+        let Some(row) = step(inout rows) else { finish(move rows); finalize(move q); return false; };
+        let ok: bool = section(row,s,i,inout o);
+        release_row(move row);
+        if !ok { finish(move rows); finalize(move q); return false; }
+    }
+    let end: bool = at_end(inout rows);
+    finish(move rows);
+    finalize(move q);
+    if !end { return false; }
+    memories(inout o,s,english(s));
+    return true;
+}
+
+pub fn parsed(path: str, json: str) -> [u8] ! alloc, fs {
+    let Some(s) = session(json) else { return alloc(0,0); };
+    let Some(db) = open_read(path) else { release_session(move s); return alloc(0,0); };
+    let mut o: Output = output(count(s));
+    let ok: bool = export_rows(db,s,inout o);
+    let closed: bool = close(move db);
+    release_session(move s);
+    let doc: String = finish_text(move o);
+    if !ok || !closed { return alloc(0,0); }
+    let body: str = string_into_str(move doc);
+    return str_into_bytes(move body);
+}
