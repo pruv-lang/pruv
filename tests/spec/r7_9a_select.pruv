@@ -1,0 +1,3 @@
+// spec: R-7-9a accept
+pub fn measure(n: i64) -> i64 requires n >= 0 { return n; }
+pub fn pick(x: i64) -> Option<i64> ! alloc { if x > 0 { return Some(x); } return None::<i64>; }

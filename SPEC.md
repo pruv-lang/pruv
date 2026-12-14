@@ -9420,6 +9420,53 @@ before using it synchronously.
 Tests [accept](tests/spec/r7_9_task.pruv), [reject](tests/spec/r7_9_inout.pruv),
 [concurrency](tests/napi/check.cjs).
 
+R-7-9a With `--emit napi`, repeat `--napi-async NAME` to run an exported pure or allocation-only checked entry
+independently on the libuv pool. Names follow `--napi-sync`. The option adds no exports. Duplicate selections are
+idempotent. Conflicting or ineligible selections fail with `codegen/napi_glue`.
+The entry returns a Promise and keeps the checked call and result conversions of R-7-9: a contract failure
+rejects with `InvalidArg`, an outer Err with `GenericFailure`, and None resolves to null. Calls bypass the
+`proc` queue and handle queues. A `Vec<String>` input converts eagerly instead of streaming from the JS array.
+Like other options, the flag without `--emit napi` is a usage error (exit 2).
+
+R-7-9b An explicitly asynchronous entry accepts immutable native `PruvBytes` for each borrowed byte slice.
+Submission retains the native storage without copying its bytes. Mutable, consuming and nested byte inputs are
+unsupported. Other arguments use eager conversion. Default asynchronous exports retain their copying behavior.
+`PruvBytes` is an opaque, type-tagged class with a single `byteLength` getter. A Buffer, typed array, detached or
+shared buffer or any other object in its place throws `InvalidArg` synchronously. One object can serve many
+concurrent calls. When an entry is selected, the addon also exports `emptyPruvBytes()` (one shared empty object)
+and `copyPruvBytes(source, limit?)`, an explicit one-time copy of a Buffer, typed array or ArrayBuffer with no
+built-in size cap. With `--rust-extern pruv_fs=PATH` it also exports
+`readPruvBytes(pathOrFd, { expectId?, head?, tail?, signal? })`. The reader opens the path without following a
+final link (`IsLink`), stats the open handle (`NotAFile` unless a regular file), compares `{ dev, ino }` with
+`expectId` (`IdentityMismatch`), takes `head` bytes from the start and `tail` bytes from the end of the handle
+size without overlap, reads them positionally from the same handle into one buffer and closes it. It resolves
+to `{ bytes, size, mtimeMs, id }`. Invalid options or out-of-range sizes throw `InvalidArg`. Open and read failures
+(`NotFound`, `ReadFailed`, `ShortRead`) reject the Promise and expose no partial buffer. Requires Node-API 8.
+
+R-7-9c The final optional `AbortSignal` controls delivery of the result. Cancellation before execution skips the
+checked call. Cancellation observed before completion rejects with `AbortError` and exposes no partial result.
+Running computation may finish before rejection. Cancellation after completion has no effect.
+An already aborted signal submits nothing. Each call listens on its own derived signal
+(`AbortSignal.any`, Node 20.3 or later), so the caller's `onabort` and other calls sharing the signal are
+unaffected. The rejection is an Error with `name` `AbortError` and `code` `Cancelled`. The Promise settles
+once, and the call releases its inputs on every path. A running checked call is not interrupted.
+
+R-7-9d With `--emit napi`, repeat `--napi-state TYPE` to keep a public plain owned struct as an opaque native
+state object. An exported entry that returns the struct creates the object. An entry may take the struct as its
+first parameter: a borrow reads it, `inout` updates it in place and `take` consumes it. Elsewhere the struct
+fails with `codegen/napi_glue`, as does a selection that no exported entry uses. The object holds the Pruv
+value directly, so each call converts nothing. One call may use a state at a time; another throws `state busy`
+synchronously and a consumed state throws `state consumed`. A cancellation that skips an `inout` call leaves
+the state unchanged. If an `inout` call fails or is cancelled after it started, the state becomes unusable
+(`state failed`). A borrow always leaves the state usable. A take consumes the state before the call.
+
+Tests [selection](tests/spec/r7_9a_select.pruv), [JS name](tests/spec/r7_9a_name.pruv),
+[effect](tests/spec/r7_9a_effect.pruv), [bytes](tests/spec/r7_9b_bytes.pruv),
+[mutable bytes](tests/spec/r7_9b_inout.pruv), [signal](tests/spec/r7_9c_signal.pruv),
+[state](tests/spec/r7_9d_state.pruv), [state position](tests/spec/r7_9d_position.pruv),
+[Node](tests/napi/check_async.cjs) (run by [tests/napi/check.py](tests/napi/check.py) with `--node`),
+[engine import](tests/napi/engineimport/check.py) (`inspect` and the incremental Codex reader).
+
 R-7-10 A checked public `! proc, alloc` entry under `--emit napi` can return a bare `Process`.
 Its Promise transfers ownership to an opaque ProcessHandle or rejects on spawn failure.
 A `--napi-sync` export returns the handle immediately or throws on spawn failure.

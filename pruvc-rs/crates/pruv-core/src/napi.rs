@@ -96,7 +96,15 @@ struct Emitter<'a> {
     program: &'a Program,
     records: String,
     emitted: HashSet<String>,
+    /// --napi-state: Rust type name -> JS class name.
+    states: HashMap<String, String>,
+    /// The current entry's first Pruv parameter is `take`. A small borrowed struct can also pass by value.
+    taking: bool,
 }
+
+// How an entry receives a native state: take, a shared borrow or inout.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Access { Take, Read, Write }
 
 impl Emitter<'_> {
     fn map(&mut self, ty: &str, value: &str, input: bool) -> Result<Mapping, String> {
@@ -145,6 +153,9 @@ impl Emitter<'_> {
             };
             return make(&format!("Vec<{}>", m.js), expr);
         }
+        if self.states.contains_key(ty) {
+            return Err(format!("{ty} (a native state must be a top-level parameter or the result)"));
+        }
         let Some(TypeDecl::Struct(record)) = self.program.types.iter().find(|d| d.name() == ty) else {
             return Err(ty.into());
         };
@@ -173,6 +184,40 @@ impl Emitter<'_> {
             writeln!(self.records, "    #[napi(object)]\n    pub struct {name} {{\n{fields}    }}\n    fn convert_{name}(v: {from}) -> napi::Result<{to}> {{\n        Ok({to} {{\n{init}        }})\n    }}").unwrap();
         }
         make(&name, format!("convert_{name}({value})?"))
+    }
+
+    // R-7-9d: the class owns a Pruv value between calls. A lease moves it out for one call.
+    fn state(&mut self, ty: &str) -> Option<(String, Access)> {
+        let (access, inner) = match ty.strip_prefix("&mut ") {
+            Some(inner) => (Access::Write, inner),
+            None => match ty.strip_prefix('&') {
+                Some(inner) => (Access::Read, inner),
+                None => (Access::Take, ty),
+            },
+        };
+        let js = self.states.get(inner)?.clone();
+        let class = format!("PruvState_{inner}");
+        if self.emitted.insert(class.clone()) {
+            if self.emitted.insert("#state".into()) {
+                self.records.push_str(STATE);
+            }
+            writeln!(self.records, r#"
+    #[napi(js_name = {js:?})]
+    pub struct {class} {{
+        slot: pruv_state::Shared<super::pruv_impl::{inner}>,
+    }}"#).unwrap();
+        }
+        Some((class, access))
+    }
+
+    // A state parameter: its class, the lease access and the argument expression.
+    fn state_param(&mut self, ty: &str) -> Option<(String, Access, &'static str)> {
+        let (class, access) = self.state(ty)?;
+        Some(match access {
+            Access::Take if self.taking => (class, access, "a0.take()"),
+            Access::Take => (class, Access::Read, "a0.get().clone()"),
+            _ => (class, access, "a0.get()"),
+        })
     }
 
     // The class owns the resource. Only an Arc travels across the worker boundary.
@@ -207,9 +252,19 @@ impl Emitter<'_> {
         if mutable_bytes && self.emitted.insert("&mut [u8]".into()) {
             self.records.push_str(BYTE_VIEW);
         }
+        let mut lease = None;
         for (i, (_, raw)) in h.params.iter().enumerate() {
             let ty = normalize(raw);
             let n = format!("a{i}");
+            if let Some((class, access, arg)) = self.state_param(&ty) {
+                if worker || i != 0 {
+                    return Err(format!("{ty} (a native state must be the first parameter of a pure entry)"));
+                }
+                params.push(format!("a0: &{class}"));
+                args.push(arg.into());
+                lease = Some(access);
+                continue;
+            }
             if let Some(class) = self.handle(ty.trim_start_matches('&')) {
                 if !(worker || sync_fs) || i != 0 { return Err(ty); }
                 params.push(format!("a0: &{class}"));
@@ -276,13 +331,25 @@ impl Emitter<'_> {
                 }
             }
         }
+        // Lease last: a failed argument conversion must not touch the state.
+        let restore = match lease {
+            None => "",
+            Some(access) => {
+                let mode = if access == Access::Take { "" } else { "mut " };
+                writeln!(bindings, "        let {mode}a0 = pruv_state::lease(&a0.slot, pruv_state::Access::{access:?})?;").unwrap();
+                if access == Access::Take { "" } else { "        a0.restore();\n" }
+            }
+        };
         let ret = normalize(&h.ret);
         let (ty, unwrap) = match ret.strip_prefix("Result<").and_then(|s| s.strip_suffix('>')) {
             Some(parts) => (split_params(parts)[0], r#".map_err(|e| napi::Error::new(napi::Status::GenericFailure, format!("Pruv Err: {:?}", e)))?"#),
             None => (ret.as_str(), ""),
         };
         let optional = ty.strip_prefix("Option<").and_then(|t| t.strip_suffix('>'));
-        let m = if let Some(class) = optional.and_then(|t| self.handle(t)) {
+        let state = self.state(ty).filter(|(_, access)| *access == Access::Take);
+        let m = if let Some((class, _)) = state {
+            Mapping { expr: format!("{class} {{ slot: pruv_state::new(answer) }}"), js: class }
+        } else if let Some(class) = optional.and_then(|t| self.handle(t)) {
             if !(worker || sync_fs) || !unwrap.is_empty() { return Err(ty.into()); }
             Mapping {
                 expr: format!(r#"{class} {{ value: std::sync::Arc::new(std::sync::Mutex::new(Some(answer.ok_or_else(|| napi::Error::from_reason("handle creation failed"))?))) }}"#),
@@ -321,7 +388,102 @@ impl Emitter<'_> {
     }}
 "#, params.join(", "), m.js, args.join(", "), m.expr));
         }
-        Ok(format!("    #[napi(js_name = {js:?}{ts})]\n    pub fn export_{name}({}) -> napi::Result<{}> {{\n{bindings}{acquire}        let answer = checked(|| super::pruv_impl::{name}({}))?{unwrap};\n        Ok({})\n    }}\n", params.join(", "), m.js, args.join(", "), m.expr))
+        Ok(format!("    #[napi(js_name = {js:?}{ts})]\n    pub fn export_{name}({}) -> napi::Result<{}> {{\n{bindings}{acquire}        let answer = checked(|| super::pruv_impl::{name}({}))?{unwrap};\n{restore}        Ok({})\n    }}\n", params.join(", "), m.js, args.join(", "), m.expr))
+    }
+
+    // R-7-9a/b: one independent libuv task per call, without a FIFO or handle lane.
+    // Borrowed byte slices arrive as PruvBytes. Each task holds an Arc clone.
+    fn async_wrapper(&mut self, h: &Header, js: &str) -> Result<String, String> {
+        let mut params = vec!["env: napi::Env".to_string()];
+        let mut args = Vec::new();
+        let mut bindings = String::new();
+        let mut lease = None;
+        for (i, (_, raw)) in h.params.iter().enumerate() {
+            let ty = normalize(raw);
+            let n = format!("a{i}");
+            if let Some((class, access, arg)) = self.state_param(&ty) {
+                if i != 0 {
+                    return Err(format!("{ty} (a native state must be the first parameter)"));
+                }
+                params.push(format!("a0: &{class}"));
+                args.push(arg.into());
+                lease = Some(access);
+                continue;
+            }
+            if ty == "&[u8]" {
+                self.emitted.insert("#bytes".into());
+                params.push(format!("#[napi(ts_arg_type = \"PruvBytes\")] {n}: &pruv_async::PruvBytes"));
+                writeln!(bindings, "        let {n} = {n}.bytes.clone();").unwrap();
+                args.push(format!("{n}.as_slice()"));
+                continue;
+            }
+            let inner = ty.trim_start_matches('&');
+            match inner {
+                "mut [u8]" => return Err("inout [u8] (unsupported by --napi-async)".into()),
+                "Vec<u8>" => return Err("take [u8] (unsupported by --napi-async)".into()),
+                _ if ty == STRINGS || self.handle(inner).is_some() => return Err(format!("{ty} (unsupported by --napi-async)")),
+                _ if self.has_bytes(inner, &mut HashSet::new()) => return Err(format!("{inner} (nested byte input unsupported by --napi-async)")),
+                _ => {}
+            }
+            let m = self.map(inner, &n, true)?;
+            params.push(format!("{n}: {}", m.js));
+            if m.expr != n {
+                writeln!(bindings, "        let {n} = {};", m.expr).unwrap();
+            }
+            args.push(if ty.starts_with('&') { format!("&{n}") } else { n });
+        }
+        params.push("#[napi(ts_arg_type = \"AbortSignal\")] signal: Option<napi::bindgen_prelude::Object<'_>>".into());
+        let ret = normalize(&h.ret);
+        let (ty, unwrap) = match ret.strip_prefix("Result<").and_then(|s| s.strip_suffix('>')) {
+            Some(parts) => (split_params(parts)[0], r#".map_err(|e| napi::Error::new(napi::Status::GenericFailure, format!("Pruv Err: {:?}", e)))?"#),
+            None => (ret.as_str(), ""),
+        };
+        let inner = ty.strip_prefix("Option<").and_then(|t| t.strip_suffix('>')).unwrap_or(ty);
+        if self.handle(inner).is_some() || ty == "pruv_Process" {
+            return Err(ty.into());
+        }
+        let m = match self.state(ty).filter(|(_, access)| *access == Access::Take) {
+            Some((class, _)) => Mapping { expr: format!("{class} {{ slot: pruv_state::new(answer) }}"), js: class },
+            None => self.map(ty, "answer", false)?,
+        };
+        // A borrowed state returns to its class on the JS thread, only when the
+        // result is delivered. Otherwise the dropped lease marks the state failed.
+        let (value, deliver) = match lease {
+            Some(access) if access != Access::Take => {
+                writeln!(bindings, "        let mut a0 = pruv_state::lease(&a0.slot, pruv_state::Access::{access:?})?;").unwrap();
+                (format!("({}, a0)", m.expr), "pruv_state::settle")
+            }
+            Some(_) => {
+                bindings.push_str("        let a0 = pruv_state::lease(&a0.slot, pruv_state::Access::Take)?;\n");
+                (m.expr.clone(), "pruv_async::keep")
+            }
+            None => (m.expr.clone(), "pruv_async::keep"),
+        };
+        let name = &h.name;
+        // Results convert to their owned JS representation on the pool, before
+        // the task drops its inputs. Only the JS thread reads the cancel flag's outcome.
+        Ok(format!(r#"    #[napi(js_name = {js:?})]
+    pub fn export_{name}({}) -> napi::Result<napi::bindgen_prelude::PromiseRaw<'static, {}>> {{
+{bindings}        pruv_async::start(env, signal, move || {{
+            let answer = checked(|| super::pruv_impl::{name}({}))?{unwrap};
+            Ok({value})
+        }}, {deliver})
+    }}
+"#, params.join(", "), m.js, args.join(", ")))
+    }
+
+    fn has_bytes(&self, ty: &str, seen: &mut HashSet<String>) -> bool {
+        let ty = ty.trim_start_matches('&');
+        if matches!(ty, "Vec<u8>" | "[u8]" | "mut [u8]") {
+            return true;
+        }
+        let item = ["Option<", "Vec<"].iter().find_map(|p| ty.strip_prefix(p).and_then(|s| s.strip_suffix('>')))
+            .or_else(|| ty.strip_prefix('[').and_then(|s| s.strip_suffix(']')));
+        if let Some(item) = item {
+            return self.has_bytes(item, seen);
+        }
+        let Some(TypeDecl::Struct(record)) = self.program.types.iter().find(|d| d.name() == ty) else { return false };
+        seen.insert(ty.into()) && record.fields.iter().any(|f| self.has_bytes(&normalize(&crate::emit_common::rty(&f.ty, false)), seen))
     }
 }
 
@@ -367,15 +529,44 @@ pub fn select_entries(program: &mut Program, graph: Option<&mut crate::modules::
     Ok(())
 }
 
-pub fn glue(rs: &str, program: &Program, sync: &[String]) -> Result<String, PruvError> {
-    let headers: HashMap<_, _> = rs.lines().filter_map(parse_header).map(|h| (h.name.clone(), h)).collect();
+pub struct Options<'a> {
+    /// --napi-sync public names.
+    pub sync: &'a [String],
+    /// Internal names of the entries selected by --napi-async (see select_async).
+    pub asynchronous: &'a HashSet<String>,
+    /// pruv_fs is registered with --rust-extern, so readPruvBytes can reuse it.
+    pub fs_reader: bool,
+    /// --napi-state public struct names.
+    pub states: &'a [String],
+}
+
+// R-7-9d: map each --napi-state name to its Rust type and JS class name.
+fn select_states(program: &Program, names: &[String]) -> Result<HashMap<String, String>, PruvError> {
+    let mut states = HashMap::new();
+    for name in names {
+        let fail = |detail: &str| PruvError::new("codegen", 0, 0, "napi_glue",
+            format!("--napi-state {name}: {detail}"), "name a public plain struct, as crate::module::Type for a child module");
+        let found = program.types.iter().enumerate().find(|(_, d)| {
+            let rust = d.name();
+            rust == name || program.explicit.as_ref().and_then(|x| x.tdisp.get(rust)).is_some_and(|disp| source_path(disp) == *name)
+        });
+        let Some((i, TypeDecl::Struct(record))) = found else { return Err(fail("no struct with this name")) };
+        if program.explicit.as_ref().is_some_and(|x| !x.type_pub[i]) {
+            return Err(fail("the struct is not public"));
+        }
+        if record.sealed || record.host.is_some() || record.is_handle() || record.fields.iter().any(|f| f.borrowed) {
+            return Err(fail("only a plain owned struct can be a native state"));
+        }
+        states.insert(record.name.clone(), name.rsplit("::").next().unwrap().to_string());
+    }
+    Ok(states)
+}
+
+// Every exported entry with the public Pruv name that --napi-sync and --napi-async use.
+fn exported(program: &Program) -> Vec<(usize, std::borrow::Cow<'_, str>)> {
     // Legacy impl members are lowered into functions, then moved back into impl blocks.
     let methods: HashSet<_> = program.methods.iter().map(|m| m.func.as_str()).collect();
-    let mut emitter = Emitter { program, records: String::new(), emitted: HashSet::new() };
-    let mut names = HashSet::new();
-    let mut wrappers = String::new();
-    let mut workers = 0;
-    let mut immediate: HashSet<_> = sync.iter().map(String::as_str).collect();
+    let mut out = Vec::new();
     for (i, f) in program.functions.iter().enumerate() {
         let name = &f.name;
         if let Some(x) = &program.explicit {
@@ -389,7 +580,50 @@ pub fn glue(rs: &str, program: &Program, sync: &[String]) -> Result<String, Pruv
         }
         let child = program.explicit.as_ref().map(|x| &x.fns[i].disp)
             .filter(|path| path.strip_prefix("crate::").is_some_and(|rest| rest.contains("::")));
-        let public_name = source_path(child.unwrap_or(name));
+        out.push((i, source_path(child.unwrap_or(name))));
+    }
+    out
+}
+
+// R-7-9a: resolve --napi-async names before Rust generation, which must not
+// stream a JS array into a pool task. Returns the selected internal names.
+pub fn select_async(program: &Program, sync: &[String], names: &[String]) -> Result<HashSet<String>, PruvError> {
+    let entries = exported(program);
+    let mut selected = HashSet::new();
+    let fail = |line, col, message: String, hint: &str| PruvError::new("codegen", line, col, "napi_glue", message, hint);
+    for name in names {
+        let Some(&(i, _)) = entries.iter().find(|(_, public)| public == name) else {
+            let hint = if entries.iter().any(|(_, public)| js_name(public.rsplit("::").next().unwrap()) == *name && public != name) {
+                "use the Pruv name, not the JS spelling"
+            } else {
+                "use the public Pruv name of an exported entry"
+            };
+            return Err(fail(0, 0, format!("--napi-async: no exported entry named {name}"), hint));
+        };
+        let f = &program.functions[i];
+        if sync.contains(name) {
+            return Err(fail(f.line, f.col, format!("--napi-async {name} conflicts with --napi-sync {name}"), "select each entry for at most one Node calling mode"));
+        }
+        if let Some(effect) = f.effects.iter().find(|e| *e != "alloc") {
+            return Err(fail(f.line, f.col, format!("--napi-async {name}: effect {effect} is not allowed"), "select a pure or allocation-only checked entry"));
+        }
+        selected.insert(f.name.clone());
+    }
+    Ok(selected)
+}
+
+pub fn glue(rs: &str, program: &Program, options: &Options<'_>) -> Result<String, PruvError> {
+    let headers: HashMap<_, _> = rs.lines().filter_map(parse_header).map(|h| (h.name.clone(), h)).collect();
+    let states = select_states(program, options.states)?;
+    let mut emitter = Emitter { program, records: String::new(), emitted: HashSet::new(), states, taking: false };
+    let mut names = HashSet::new();
+    let mut wrappers = String::new();
+    let mut workers = 0;
+    let mut tasks = 0;
+    let mut immediate: HashSet<_> = options.sync.iter().map(String::as_str).collect();
+    for (i, public_name) in exported(program) {
+        let f = &program.functions[i];
+        let name = &f.name;
         let js = js_name(public_name.rsplit("::").next().unwrap());
         let error = |detail: String| PruvError::new("codegen", f.line, f.col, "napi_glue",
             format!("cannot export {public_name} to Node-API: {detail}"), "use a supported checked Rust entry signature");
@@ -398,6 +632,12 @@ pub fn glue(rs: &str, program: &Program, sync: &[String]) -> Result<String, Pruv
         };
         if js.is_empty() || !names.insert(js.clone()) {
             return Err(error(format!("ambiguous JS name {js:?}")));
+        }
+        emitter.taking = f.params.first().is_some_and(|p| p.take);
+        if options.asynchronous.contains(name) {
+            tasks += 1;
+            wrappers.push_str(&emitter.async_wrapper(header, &js).map_err(|ty| error(format!("unsupported type {ty}")))?);
+            continue;
         }
         let proc = f.effects.iter().any(|e| e == "proc");
         let inline = immediate.remove(public_name.as_ref());
@@ -409,9 +649,21 @@ pub fn glue(rs: &str, program: &Program, sync: &[String]) -> Result<String, Pruv
         workers += usize::from(worker);
         wrappers.push_str(&emitter.wrapper(header, &js, worker, proc, sync_fs).map_err(|ty| error(format!("unsupported type {ty}")))?);
     }
-    if emitter.emitted.contains("#process") && names.contains("ProcessHandle") {
+    let bytes = emitter.emitted.contains("#bytes");
+    let reader = bytes && options.fs_reader;
+    let generated = [("ProcessHandle", emitter.emitted.contains("#process")), ("PruvBytes", bytes),
+        ("emptyPruvBytes", bytes), ("copyPruvBytes", bytes), ("readPruvBytes", reader)];
+    let classes: Vec<_> = emitter.states.iter().filter(|(ty, _)| emitter.emitted.contains(&format!("PruvState_{ty}")))
+        .map(|(_, js)| (js.as_str(), true)).collect();
+    if let Some((_, js)) = emitter.states.iter().find(|(ty, _)| !emitter.emitted.contains(&format!("PruvState_{ty}"))) {
         return Err(PruvError::new("codegen", 0, 0, "napi_glue",
-            "ambiguous JS name ProcessHandle", "rename the entry that conflicts with the Process class"));
+            format!("--napi-state {js}: no exported entry creates or receives it"), "return the struct from an exported entry"));
+    }
+    for (class, used) in generated.into_iter().chain(classes) {
+        if used && names.contains(class) {
+            return Err(PruvError::new("codegen", 0, 0, "napi_glue",
+                format!("ambiguous JS name {class}"), "rename the entry that conflicts with the generated export"));
+        }
     }
     if let Some(name) = immediate.into_iter().min() {
         return Err(PruvError::new("codegen", 0, 0, "napi_glue",
@@ -422,6 +674,12 @@ pub fn glue(rs: &str, program: &Program, sync: &[String]) -> Result<String, Pruv
         // A single closure fits directly in napi-rs's AsyncWork allocation.
         // Keep sharing the task implementation by result type across exports.
         emitter.records.push_str(if workers == 1 { "    use self::submit_job as submit;\n" } else { SHARED_SUBMIT });
+    }
+    if tasks != 0 {
+        emitter.records.push_str(ASYNC);
+        if bytes { emitter.records.push_str(BYTES); }
+        if reader { emitter.records.push_str(READER); }
+        emitter.records.push_str("    }\n");
     }
     Ok(format!("{PRELUDE}{}{wrappers}}}\n", emitter.records))
 }
@@ -633,6 +891,526 @@ const SHARED_SUBMIT: &str = r#"
         let run: Box<dyn FnOnce() -> napi::Result<T> + Send> = Box::new(run);
         submit_job(env, queue, run)
     }
+"#;
+
+// R-7-9d: a native state class owns its Pruv value between calls. Each call
+// leases the value: a take consumes it, a borrow returns it after the call. A
+// call that fails or is cancelled after it received a mutable borrow leaves the
+// state failed. A call that never started gives the value back.
+const STATE: &str = r#"
+    mod pruv_state {
+        use std::sync::{Arc, Mutex, MutexGuard};
+
+        pub enum Slot<S> { Ready(S), Busy, Failed, Consumed }
+        pub type Shared<S> = Arc<Mutex<Slot<S>>>;
+
+        #[derive(Clone, Copy, PartialEq)]
+        pub enum Access { Take, Read, Write }
+
+        pub fn new<S>(value: S) -> Shared<S> {
+            Arc::new(Mutex::new(Slot::Ready(value)))
+        }
+
+        fn lock<S>(slot: &Shared<S>) -> MutexGuard<'_, Slot<S>> {
+            slot.lock().unwrap_or_else(|e| e.into_inner())
+        }
+
+        pub struct Lease<S> {
+            slot: Shared<S>,
+            value: Option<S>,
+            access: Access,
+            lent: bool,
+        }
+
+        pub fn lease<S>(slot: &Shared<S>, access: Access) -> napi::Result<Lease<S>> {
+            let mut guard = lock(slot);
+            let held = if access == Access::Take { Slot::Consumed } else { Slot::Busy };
+            match std::mem::replace(&mut *guard, held) {
+                Slot::Ready(value) => Ok(Lease { slot: slot.clone(), value: Some(value), access, lent: false }),
+                other => {
+                    let reason = match &other {
+                        Slot::Busy => "state busy",
+                        Slot::Failed => "state failed",
+                        _ => "state consumed",
+                    };
+                    *guard = other;
+                    Err(napi::Error::new(napi::Status::InvalidArg, reason.to_owned()))
+                }
+            }
+        }
+
+        impl<S> Lease<S> {
+            pub fn get(&mut self) -> &mut S {
+                self.lent = true;
+                self.value.as_mut().unwrap()
+            }
+            pub fn take(mut self) -> S {
+                self.lent = true;
+                self.value.take().unwrap()
+            }
+            pub fn restore(mut self) {
+                if let Some(value) = self.value.take() {
+                    *lock(&self.slot) = Slot::Ready(value);
+                }
+            }
+        }
+
+        impl<S> Drop for Lease<S> {
+            fn drop(&mut self) {
+                if let Some(value) = self.value.take() {
+                    let intact = !self.lent || self.access == Access::Read;
+                    *lock(&self.slot) = if intact { Slot::Ready(value) } else { Slot::Failed };
+                }
+            }
+        }
+
+        pub fn settle<J, S>(_: &napi::Env, (value, lease): (J, Lease<S>)) -> napi::Result<J> {
+            lease.restore();
+            Ok(value)
+        }
+    }
+"#;
+
+// R-7-9a/c: each --napi-async call is one libuv task with no FIFO. A per-call
+// AbortSignal.any keeps the caller's onabort. The flag only controls delivery:
+// a checked call that has started runs to completion, then its result is dropped.
+const ASYNC: &str = r#"
+    pub mod pruv_async {
+        use napi::bindgen_prelude::{AbortSignal, AsyncTask, FromNapiValue, JsObjectValue, Object, PromiseRaw, ToNapiValue, TypeName, Unknown};
+        use napi::{check_status, sys, Env, JsValue};
+        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+
+        pub struct Call<T, J, F> {
+            run: Option<F>,
+            deliver: fn(&Env, T) -> napi::Result<J>,
+            cancelled: Arc<AtomicBool>,
+            signal: SignalRef,
+        }
+
+        // The derived signal. Only the JS thread creates or deletes this reference.
+        struct SignalRef(sys::napi_ref);
+        unsafe impl Send for SignalRef {}
+
+        fn cancelled() -> napi::Error {
+            napi::Error::new(napi::Status::Cancelled, "AbortError".to_owned())
+        }
+
+        // The same shape as napi-rs's rejection for work cancelled before it ran.
+        fn abort_value(env: sys::napi_env) -> napi::Result<sys::napi_value> {
+            let env = Env::from_raw(env);
+            let mut error = env.create_error(cancelled())?;
+            error.set_named_property("name", "AbortError")?;
+            Ok(error.raw())
+        }
+
+        fn abort_error(env: &Env) -> napi::Error {
+            match abort_value(env.raw()).and_then(|v| unsafe { Unknown::from_napi_value(env.raw(), v) }) {
+                Ok(error) => napi::Error::from(error),
+                Err(e) => e,
+            }
+        }
+
+        impl<T: Send + 'static, J: ToNapiValue + TypeName, F: FnOnce() -> napi::Result<T> + Send> napi::Task for Call<T, J, F> {
+            type Output = T;
+            type JsValue = J;
+            fn compute(&mut self) -> napi::Result<T> {
+                let run = self.run.take().unwrap();
+                if self.cancelled.load(Ordering::Acquire) {
+                    return Err(cancelled());
+                }
+                let value = run();
+                if self.cancelled.load(Ordering::Acquire) {
+                    return Err(cancelled());
+                }
+                value
+            }
+            fn resolve(&mut self, env: Env, value: T) -> napi::Result<J> {
+                if self.cancelled.load(Ordering::Acquire) {
+                    drop(value);
+                    return Err(abort_error(&env));
+                }
+                (self.deliver)(&env, value)
+            }
+            fn reject(&mut self, env: Env, error: napi::Error) -> napi::Result<J> {
+                Err(if self.cancelled.load(Ordering::Acquire) { abort_error(&env) } else { error })
+            }
+            fn finally(self, env: Env) -> napi::Result<()> {
+                release(env.raw(), &self.signal);
+                Ok(())
+            }
+        }
+
+        // napi-rs installed an onabort listener on the derived signal. Clear it, so a
+        // long-lived caller signal does not keep completed calls reachable.
+        fn release(env: sys::napi_env, signal: &SignalRef) {
+            if signal.0.is_null() {
+                return;
+            }
+            unsafe {
+                let mut value = std::ptr::null_mut();
+                let mut null = std::ptr::null_mut();
+                if sys::napi_get_reference_value(env, signal.0, &mut value) == sys::Status::napi_ok && !value.is_null()
+                    && sys::napi_get_null(env, &mut null) == sys::Status::napi_ok
+                {
+                    sys::napi_set_named_property(env, value, c"onabort".as_ptr(), null);
+                }
+                sys::napi_delete_reference(env, signal.0);
+            }
+        }
+
+        pub fn keep<T>(_: &Env, value: T) -> napi::Result<T> {
+            Ok(value)
+        }
+
+        fn rejected<J>(env: sys::napi_env) -> napi::Result<PromiseRaw<'static, J>> {
+            let mut deferred = std::ptr::null_mut();
+            let mut promise = std::ptr::null_mut();
+            check_status!(unsafe { sys::napi_create_promise(env, &mut deferred, &mut promise) })?;
+            let reason = abort_value(env)?;
+            check_status!(unsafe { sys::napi_reject_deferred(env, deferred, reason) })?;
+            Ok(PromiseRaw::new(env, promise))
+        }
+
+        // AbortSignal.any validates the caller's signal (TypeError) and returns a
+        // per-call signal that napi-rs may own.
+        fn derive(env: sys::napi_env, signal: sys::napi_value) -> napi::Result<sys::napi_value> {
+            unsafe {
+                let mut global = std::ptr::null_mut();
+                let mut class = std::ptr::null_mut();
+                let mut any = std::ptr::null_mut();
+                let mut list = std::ptr::null_mut();
+                let mut derived = std::ptr::null_mut();
+                check_status!(sys::napi_get_global(env, &mut global))?;
+                check_status!(sys::napi_get_named_property(env, global, c"AbortSignal".as_ptr(), &mut class))?;
+                check_status!(sys::napi_get_named_property(env, class, c"any".as_ptr(), &mut any))?;
+                check_status!(sys::napi_create_array_with_length(env, 1, &mut list))?;
+                check_status!(sys::napi_set_element(env, list, 0, signal))?;
+                check_status!(sys::napi_call_function(env, class, any, 1, &list, &mut derived))?;
+                Ok(derived)
+            }
+        }
+
+        fn aborted(env: sys::napi_env, signal: sys::napi_value) -> napi::Result<bool> {
+            let mut value = std::ptr::null_mut();
+            let mut flag = false;
+            check_status!(unsafe { sys::napi_get_named_property(env, signal, c"aborted".as_ptr(), &mut value) })?;
+            check_status!(unsafe { sys::napi_get_value_bool(env, value, &mut flag) })?;
+            Ok(flag)
+        }
+
+        pub fn start<T, J, F>(env: Env, signal: Option<Object<'_>>, run: F, deliver: fn(&Env, T) -> napi::Result<J>)
+            -> napi::Result<PromiseRaw<'static, J>>
+        where
+            T: Send + 'static,
+            J: ToNapiValue + TypeName + 'static,
+            F: FnOnce() -> napi::Result<T> + Send + 'static,
+        {
+            let raw = env.raw();
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let mut reference = std::ptr::null_mut();
+            let abort = match signal {
+                None => None,
+                Some(signal) => {
+                    let derived = derive(raw, signal.raw())?;
+                    if aborted(raw, derived)? {
+                        // Never submit. Dropping the closure releases its inputs now.
+                        drop(run);
+                        return rejected(raw);
+                    }
+                    let abort = unsafe { AbortSignal::from_napi_value(raw, derived) }?;
+                    let flag = cancelled.clone();
+                    abort.on_abort(move || flag.store(true, Ordering::Release));
+                    check_status!(unsafe { sys::napi_create_reference(raw, derived, 1, &mut reference) })?;
+                    Some(abort)
+                }
+            };
+            let call = Call { run: Some(run), deliver, cancelled, signal: SignalRef(reference) };
+            match unsafe { ToNapiValue::to_napi_value(raw, AsyncTask::with_optional_signal(call, abort)) } {
+                Ok(promise) => Ok(PromiseRaw::new(raw, promise)),
+                Err(e) => {
+                    release(raw, &SignalRef(reference));
+                    Err(e)
+                }
+            }
+        }
+"#;
+
+// R-7-9b: immutable native bytes. Instances are frozen, type-tagged (Node-API 8)
+// and expose only byteLength. Every empty value is one shared object per env.
+const BYTES: &str = r#"
+        use napi_derive::napi;
+        // PruvBytes needs object type tags: build the addon with napi8 or later.
+        #[allow(unused_imports)]
+        use napi::sys::napi_check_object_type_tag as _;
+
+        #[napi]
+        pub struct PruvBytes {
+            pub(super) bytes: Arc<Vec<u8>>,
+        }
+
+        #[napi]
+        impl PruvBytes {
+            #[napi(getter, js_name = "byteLength")]
+            pub fn byte_length(&self) -> f64 {
+                self.bytes.len() as f64
+            }
+        }
+
+        thread_local! { static SHARED: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) }; }
+
+        unsafe extern "C" fn forget(env: *mut std::ffi::c_void) {
+            let _ = SHARED.try_with(|s| s.borrow_mut().retain(|&(e, _)| e != env as usize));
+        }
+
+        fn instance(env: sys::napi_env, bytes: Arc<Vec<u8>>) -> napi::Result<sys::napi_value> {
+            let value = unsafe { ToNapiValue::to_napi_value(env, PruvBytes { bytes }) }?;
+            check_status!(unsafe { sys::napi_object_freeze(env, value) })?;
+            Ok(value)
+        }
+
+        fn empty(env: sys::napi_env) -> napi::Result<sys::napi_value> {
+            let mut value = std::ptr::null_mut();
+            if let Some(r) = SHARED.with(|s| s.borrow().iter().find(|&&(e, _)| e == env as usize).map(|&(_, r)| r)) {
+                check_status!(unsafe { sys::napi_get_reference_value(env, r as sys::napi_ref, &mut value) })?;
+                return Ok(value);
+            }
+            value = instance(env, Arc::new(Vec::new()))?;
+            let mut r = std::ptr::null_mut();
+            check_status!(unsafe { sys::napi_create_reference(env, value, 1, &mut r) })?;
+            check_status!(unsafe { sys::napi_add_env_cleanup_hook(env, Some(forget), env.cast()) })?;
+            SHARED.with(|s| s.borrow_mut().push((env as usize, r as usize)));
+            Ok(value)
+        }
+
+        pub fn bytes(env: sys::napi_env, bytes: Arc<Vec<u8>>) -> napi::Result<sys::napi_value> {
+            if bytes.is_empty() { empty(env) } else { instance(env, bytes) }
+        }
+
+        fn invalid(message: &str) -> napi::Error {
+            napi::Error::new(napi::Status::InvalidArg, message.to_owned())
+        }
+
+        // A non-negative safe integer, or None for undefined.
+        pub fn count(value: Option<f64>, what: &str) -> napi::Result<Option<u64>> {
+            match value {
+                None => Ok(None),
+                Some(n) if (0.0..=9007199254740991.0).contains(&n) && n as u64 as f64 == n => Ok(Some(n as u64)),
+                Some(_) => Err(invalid(&format!("expected a non-negative safe integer {what}"))),
+            }
+        }
+
+        #[napi(js_name = "emptyPruvBytes", ts_return_type = "PruvBytes")]
+        pub fn empty_pruv_bytes(env: Env) -> napi::Result<Unknown<'static>> {
+            let value = empty(env.raw())?;
+            unsafe { Unknown::from_napi_value(env.raw(), value) }
+        }
+
+        // The one explicit copy. Only the caller's limit caps the length.
+        #[napi(js_name = "copyPruvBytes", ts_return_type = "PruvBytes")]
+        pub fn copy_pruv_bytes(env: Env, #[napi(ts_arg_type = "Uint8Array")] source: Unknown<'_>, limit: Option<f64>) -> napi::Result<Unknown<'static>> {
+            let limit = count(limit, "limit")?;
+            let a = source.value();
+            let mut kind = 0;
+            let mut len = 0;
+            let mut data = std::ptr::null_mut();
+            let mut buffer = std::ptr::null_mut();
+            let mut ordinary = false;
+            let valid = unsafe {
+                sys::napi_get_typedarray_info(a.env, a.value, &mut kind, &mut len, &mut data,
+                    &mut buffer, std::ptr::null_mut()) == sys::Status::napi_ok
+                    && kind == sys::TypedarrayType::uint8_array
+                    && sys::napi_is_arraybuffer(a.env, buffer, &mut ordinary) == sys::Status::napi_ok
+                    && ordinary
+            };
+            if !valid || len > isize::MAX as usize || (len != 0 && data.is_null()) {
+                return Err(invalid("expected a non-shared Uint8Array"));
+            }
+            if limit.is_some_and(|limit| len as u64 > limit) {
+                return Err(invalid("byte length exceeds the limit"));
+            }
+            let mut copy = Vec::new();
+            copy.try_reserve_exact(len).map_err(|_| invalid("byte length exceeds available memory"))?;
+            // No JS runs between reading the view and this copy.
+            copy.extend_from_slice(if len == 0 { &[] } else { unsafe { std::slice::from_raw_parts(data.cast::<u8>(), len) } });
+            let value = bytes(env.raw(), Arc::new(copy))?;
+            unsafe { Unknown::from_napi_value(env.raw(), value) }
+        }
+"#;
+
+// readPruvBytes reuses pruv_fs's no-follow open and handle stat. One buffer of the
+// final size receives positional reads of both spans from that same handle.
+const READER: &str = r#"
+        pub enum Source {
+            Path(String),
+            File(std::fs::File),
+        }
+
+        pub struct Read {
+            bytes: Arc<Vec<u8>>,
+            size: u64,
+            mtime_ms: f64,
+            dev: u64,
+            ino: u64,
+        }
+
+        type ReadResult = Result<Read, (&'static str, String)>;
+
+        fn os_code(err: i64) -> (&'static str, String) {
+            match err {
+                ::pruv_fs::NOT_FOUND => ("NotFound", "file not found".into()),
+                ::pruv_fs::IS_LINK => ("IsLink", "refusing to follow a final link".into()),
+                _ => ("ReadFailed", "file read failed".into()),
+            }
+        }
+
+        fn read_at(file: &std::fs::File, mut buf: &mut [u8], mut offset: u64) -> Result<(), (&'static str, String)> {
+            while !buf.is_empty() {
+                #[cfg(unix)]
+                let read = std::os::unix::fs::FileExt::read_at(file, buf, offset);
+                #[cfg(windows)]
+                let read = std::os::windows::fs::FileExt::seek_read(file, buf, offset);
+                match read {
+                    Ok(0) => return Err(("ShortRead", "file ended before the requested span".into())),
+                    Ok(n) => {
+                        buf = &mut buf[n..];
+                        offset += n as u64;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => return Err(("ReadFailed", "file read failed".into())),
+                }
+            }
+            Ok(())
+        }
+
+        pub fn read(source: Source, expect: Option<(u64, u64)>, head: Option<u64>, tail: Option<u64>) -> ReadResult {
+            let mut err = 0;
+            let file = match source {
+                Source::Path(path) => ::pruv_fs::open_read(&path, &mut err).ok_or_else(|| os_code(err))?,
+                Source::File(file) => file,
+            };
+            let info = ::pruv_fs::stat(&file, &mut err).ok_or_else(|| os_code(err))?;
+            let dev = (info.dev_hi as u64) << 32 | info.dev_lo as u64;
+            let ino = (info.ino_hi as u64) << 32 | info.ino_lo as u64;
+            if expect.is_some_and(|id| id != (dev, ino)) {
+                return Err(("IdentityMismatch", "file identity does not match expectId".into()));
+            }
+            if info.kind != ::pruv_fs::FILE {
+                return Err(("NotAFile", "not a regular file".into()));
+            }
+            let size = info.size as u64;
+            // Spans come from the open handle's size. When small, they do not overlap.
+            let (head, tail) = match (head, tail) {
+                (None, None) => (size, 0),
+                (head, tail) => {
+                    let head = head.unwrap_or(0).min(size);
+                    (head, tail.unwrap_or(0).min(size - head))
+                }
+            };
+            let total = usize::try_from(head + tail).ok().filter(|&n| n <= isize::MAX as usize)
+                .ok_or(("InvalidArg", "span length exceeds the address space".to_string()))?;
+            let mut bytes = Vec::new();
+            bytes.try_reserve_exact(total).map_err(|_| ("InvalidArg", "span length exceeds available memory".to_string()))?;
+            bytes.resize(total, 0);
+            let (front, back) = bytes.split_at_mut(head as usize);
+            read_at(&file, front, 0)?;
+            read_at(&file, back, size - tail)?;
+            Ok(Read { bytes: Arc::new(bytes), size, mtime_ms: info.mtime_ms, dev, ino })
+        }
+
+        fn deliver(env: &Env, result: ReadResult) -> napi::Result<Unknown<'static>> {
+            let raw = env.raw();
+            let read = match result {
+                Ok(read) => read,
+                Err((code, message)) => {
+                    let mut error = std::ptr::null_mut();
+                    let code = unsafe { napi::bindgen_prelude::ToNapiValue::to_napi_value(raw, code) }?;
+                    let message = unsafe { ToNapiValue::to_napi_value(raw, message) }?;
+                    check_status!(unsafe { sys::napi_create_error(raw, code, message, &mut error) })?;
+                    return Err(napi::Error::from(unsafe { Unknown::from_napi_value(raw, error) }?));
+                }
+            };
+            let mut id = Object::new(env)?;
+            id.set_named_property("dev", napi::bindgen_prelude::BigInt::from(read.dev))?;
+            id.set_named_property("ino", napi::bindgen_prelude::BigInt::from(read.ino))?;
+            let mut out = Object::new(env)?;
+            out.set_named_property("bytes", unsafe { Unknown::from_napi_value(raw, bytes(raw, read.bytes)?) }?)?;
+            out.set_named_property("size", read.size as f64)?;
+            out.set_named_property("mtimeMs", read.mtime_ms)?;
+            out.set_named_property("id", id)?;
+            unsafe { Unknown::from_napi_value(raw, out.raw()) }
+        }
+
+        fn property<'a>(options: &Option<Object<'a>>, key: &str) -> napi::Result<Option<Unknown<'a>>> {
+            let Some(options) = options else { return Ok(None) };
+            let value: Unknown<'a> = options.get_named_property(key)?;
+            Ok(match value.get_type()? {
+                napi::ValueType::Undefined => None,
+                _ => Some(value),
+            })
+        }
+
+        fn number(value: Option<Unknown<'_>>, what: &str) -> napi::Result<Option<u64>> {
+            match value {
+                None => Ok(None),
+                Some(v) if v.get_type()? == napi::ValueType::Number => count(Some(unsafe { f64::from_napi_value(v.value().env, v.raw()) }?), what),
+                Some(_) => Err(invalid(&format!("expected a non-negative safe integer {what}"))),
+            }
+        }
+
+        fn identity(value: Unknown<'_>, what: &str) -> napi::Result<u64> {
+            if value.get_type()? != napi::ValueType::BigInt {
+                return number(Some(value), what)?.ok_or_else(|| invalid(what));
+            }
+            let mut n = 0;
+            let mut lossless = false;
+            check_status!(unsafe { sys::napi_get_value_bigint_uint64(value.value().env, value.raw(), &mut n, &mut lossless) })?;
+            if !lossless {
+                return Err(invalid(&format!("expected an unsigned 64-bit {what}")));
+            }
+            Ok(n)
+        }
+
+        fn descriptor(fd: u64) -> napi::Result<std::fs::File> {
+            let fd = i32::try_from(fd).map_err(|_| invalid("expected an open file descriptor"))?;
+            #[cfg(unix)]
+            let owned = unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) }.try_clone_to_owned();
+            #[cfg(windows)]
+            let owned = {
+                unsafe extern "C" { fn _get_osfhandle(fd: i32) -> isize; }
+                let handle = unsafe { _get_osfhandle(fd) };
+                if handle == -1 {
+                    return Err(invalid("expected an open file descriptor"));
+                }
+                unsafe { std::os::windows::io::BorrowedHandle::borrow_raw(handle as std::os::windows::io::RawHandle) }.try_clone_to_owned()
+            };
+            owned.map(std::fs::File::from).map_err(|_| invalid("expected an open file descriptor"))
+        }
+
+        // path or descriptor -> { bytes, size, mtimeMs, id }. Argument errors are synchronous.
+        #[napi(js_name = "readPruvBytes", ts_args_type = "source: string | number, options?: { expectId?: { dev: bigint | number, ino: bigint | number }, head?: number, tail?: number, signal?: AbortSignal }",
+            ts_return_type = "Promise<{ bytes: PruvBytes, size: number, mtimeMs: number, id: { dev: bigint, ino: bigint } }>")]
+        pub fn read_pruv_bytes(env: Env, source: Unknown<'_>, options: Option<Object<'_>>) -> napi::Result<PromiseRaw<'static, Unknown<'static>>> {
+            let source = match source.get_type()? {
+                napi::ValueType::String => Source::Path(unsafe { String::from_napi_value(env.raw(), source.raw()) }?),
+                napi::ValueType::Number => Source::File(descriptor(number(Some(source), "descriptor")?.unwrap())?),
+                _ => return Err(invalid("expected a path or a file descriptor")),
+            };
+            let expect = match property(&options, "expectId")? {
+                None => None,
+                Some(id) if id.get_type()? == napi::ValueType::Object => {
+                    let id = unsafe { Object::from_napi_value(env.raw(), id.raw()) }?;
+                    Some((identity(id.get_named_property("dev")?, "expectId.dev")?, identity(id.get_named_property("ino")?, "expectId.ino")?))
+                }
+                Some(_) => return Err(invalid("expected expectId to be { dev, ino }")),
+            };
+            let head = number(property(&options, "head")?, "head")?;
+            let tail = number(property(&options, "tail")?, "tail")?;
+            let signal = match property(&options, "signal")? {
+                None => None,
+                Some(s) => Some(unsafe { Object::from_napi_value(env.raw(), s.raw()) }?),
+            };
+            start(env, signal, move || Ok(read(source, expect, head, tail)), deliver)
+        }
 "#;
 
 // Keep the native child and the Job private to the generated implementation.

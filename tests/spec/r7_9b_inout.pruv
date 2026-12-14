@@ -1,0 +1,2 @@
+// spec: R-7-9b R-7-9c reject
+pub fn wipe(inout b: [u8]) -> () { if len(b) > 0 { b[0] = 0; } }

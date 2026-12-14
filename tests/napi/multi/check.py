@@ -126,6 +126,16 @@ pub fn root_fn() -> bool { return true; }
     for name in ("get_id", "getId", "crate::b::get_id"):
         probe(*entry, "--napi-sync", name, error="napi_glue")
     probe("--napi-sync", path, error="napi_glue")
+    # R-7-9a: --napi-async uses the same names as --napi-sync.
+    child = "crate::a::child::ref"
+    text = probe(*entry, "--napi-entry", child, "--napi-async", child, "--napi-async", "root_fn")
+    assert text.count("pruv_async::start(env, signal,") == 2 and "fn export_root_fn(env: napi::Env, " in text
+    assert text == probe(*entry, "--napi-entry", child, "--napi-async", child, "--napi-async", child,
+                         "--napi-async", "root_fn")
+    for args in (("--napi-async", "ref"), ("--napi-async", "crate::a::child::Ref"), ("--napi-async", path),
+                 ("--napi-async", child, "--napi-sync", child), ("--napi-async", "crate::a::hidden")):
+        probe(*entry, "--napi-entry", child, *args, error="napi_glue")
+    probe("--napi-async", child, error="napi_glue")
     probe("--napi-entry", "crate::a::child::restricted", error="entry_signature")
     (work / "ref").mkdir()
     (work / "ref.pruv").write_text("mod ref;", encoding="utf-8")

@@ -9964,7 +9964,7 @@ pub fn gen_rust_concrete_with_entries(
     externs: &[(String, String)],
     proven_entries: bool,
 ) -> Result<(String, Option<String>), GenError> {
-    gen_rust_concrete_core(prog, verified, trust_callers, budget, foreign_checks, externs, proven_entries, false).map(|(s, m, _)| (s, m))
+    gen_rust_concrete_core(prog, verified, trust_callers, budget, foreign_checks, externs, proven_entries, None).map(|(s, m, _)| (s, m))
 }
 
 /// G4b-2: one `trusted rust fn` of the concrete program, as the trust report lists it.
@@ -9999,7 +9999,7 @@ pub fn gen_rust_trust_data(
     foreign_checks: &str,
     externs: &[(String, String)],
 ) -> Result<TrustData, GenError> {
-    gen_rust_concrete_core(prog, verified, trust_callers, budget, foreign_checks, externs, false, false)
+    gen_rust_concrete_core(prog, verified, trust_callers, budget, foreign_checks, externs, false, None)
         .map(|(_, _, t)| t)
 }
 
@@ -10009,8 +10009,9 @@ pub fn gen_rust_napi(
     budget: u64,
     foreign_checks: &str,
     externs: &[(String, String)],
+    asynchronous: &HashSet<String>,
 ) -> Result<(String, Option<String>), GenError> {
-    gen_rust_concrete_core(prog, verified, false, budget, foreign_checks, externs, false, true).map(|(s, m, _)| (s, m))
+    gen_rust_concrete_core(prog, verified, false, budget, foreign_checks, externs, false, Some(asynchronous)).map(|(s, m, _)| (s, m))
 }
 
 fn gen_rust_concrete_core(
@@ -10021,7 +10022,8 @@ fn gen_rust_concrete_core(
     foreign_checks: &str,
     externs: &[(String, String)],
     proven_entries: bool,
-    napi: bool,
+    // Some under --emit napi, with the entries selected by --napi-async.
+    napi: Option<&HashSet<String>>,
 ) -> Result<(String, Option<String>, TrustData), GenError> {
     if !matches!(foreign_checks, "requires" | "all" | "off") {
         return Err(GenError::Msg("foreign_checks must be requires, all or off".to_string()));
@@ -10084,8 +10086,10 @@ fn gen_rust_concrete_core(
     crate::emit_common::set_type_disp(prog.explicit.as_ref().map(|x| x.tdisp.clone()).unwrap_or_default());
     let mut g = Gen::new(prog, verified, trust_callers, budget, foreign_checks);
     g.proven_entries = proven_entries;
-    if napi && g.unchecked_collections() && prog.raw_entries.is_none() {
+    if let Some(asynchronous) = napi.filter(|_| g.unchecked_collections() && prog.raw_entries.is_none()) {
         g.napi_streams = crate::napi::streams(prog, &g.lazy_elems);
+        // R-7-9a: a pool task cannot read a JS array, so selected entries convert eagerly.
+        g.napi_streams.retain(|f, _| !asynchronous.contains(f));
     }
     // PERF-14 S1 (R-6d-2): Rust source helpers drop catalog range obligations the verifier proved at each call site.
     // Not under trust_callers (host values reach the body unchecked), raw_entries, or for LLVM shims (other Gen::new).
@@ -10100,7 +10104,7 @@ fn gen_rust_concrete_core(
         }
         g.plan_fp();
     }
-    let node_process = napi && prog.functions.iter().any(|f| f.ret == "process");
+    let node_process = napi.is_some() && prog.functions.iter().any(|f| f.ret == "process");
     let mut mark = 0usize;
     let res: R<()> = (|| {
         g.prelude(node_process && !g.ev)?;

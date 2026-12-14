@@ -465,8 +465,14 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
         // Stage 7: the Rust-source backend. Like Python compile_file, all the text (rs, and with --also-llvm also ll and bindings)
         // is produced first and only then are files written (on a generator error no file is written). Write order: OUT, LL, RS.
         Kind::Rs | Kind::Napi => {
+            // Resolve --napi-async before generation: selected entries convert every argument eagerly.
+            let napi_async = if a.kind == Kind::Napi {
+                pruv_core::napi::select_async(gprog, &a.napi_sync, &a.napi_async).map_err(|e| Fail::Lang(vec![e]))?
+            } else {
+                Default::default()
+            };
             let (rs_text, manifest) = if a.kind == Kind::Napi {
-                pruv_core::codegen::gen_rust_napi(gprog, a.verify, a.budget, &a.foreign_checks, &a.rust_extern_specs)
+                pruv_core::codegen::gen_rust_napi(gprog, a.verify, a.budget, &a.foreign_checks, &a.rust_extern_specs, &napi_async)
             } else {
                 pruv_core::codegen::gen_rust_concrete_with_entries(
                     gprog,
@@ -490,7 +496,13 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
             // WASMOUT: the wasm32 wrappers go after the generated source (cfg-gated, so the file still builds natively)
             let mut rs_text = rs_text;
             if a.kind == Kind::Napi {
-                let wrappers = pruv_core::napi::glue(&rs_text, gprog, &a.napi_sync).map_err(|e| Fail::Lang(vec![e]))?;
+                let options = pruv_core::napi::Options {
+                    sync: &a.napi_sync,
+                    asynchronous: &napi_async,
+                    states: &a.napi_state,
+                    fs_reader: a.rust_extern.iter().any(|name| name == "pruv_fs"),
+                };
+                let wrappers = pruv_core::napi::glue(&rs_text, gprog, &options).map_err(|e| Fail::Lang(vec![e]))?;
                 rs_text.push_str(&wrappers);
             }
             let glue = match &a.wasm_glue {

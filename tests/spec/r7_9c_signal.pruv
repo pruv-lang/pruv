@@ -1,0 +1,2 @@
+// spec: R-7-9c accept
+pub fn twice(n: i64) -> i64 requires n >= 0 && n <= 1000 { return n * 2; }

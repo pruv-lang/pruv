@@ -62,7 +62,7 @@ fn item_text(d: crate::json::JsonDocument, item: i64) -> String ! alloc
   return move out;
 }
 
-struct RawTurn {
+pub struct RawTurn {
   prompt: String,
   replies: Vec<String>,
   tools: i64,
@@ -190,106 +190,187 @@ fn has_phrase(s: str, phrase: str) -> bool {
   return false;
 }
 
-pub fn codex(d: crate::json::JsonDocument, folder: str) -> crate::data::Record ! alloc
+// The thread fields checked before any page is requested.
+pub struct CodexHead { failure: String, title: String, model: String }
+
+pub fn codex_missing(code: str) -> CodexHead ! alloc {
+  return CodexHead { failure: string_from(code), title: string_new(), model: string_new() };
+}
+
+pub fn codex_head(d: crate::json::JsonDocument, folder: str) -> CodexHead ! alloc
   requires crate::json::doc_members(d) && crate::json::doc_strings(d)
   requires crate::json::doc_parents(d) && crate::json::doc_ordered(d) && d.tape[4] == -1
 {
   let meta: i64 = crate::data::field(d, 0, "thread");
   let cwd_id: i64 = crate::data::field(d, meta, "cwd");
   if crate::data::kind(d,crate::data::field(d,meta,"rpcError")) == 6 || crate::data::kind(d, meta) != 6 || crate::data::kind(d, cwd_id) != 4 {
-    return crate::data::fail("not-found");
+    return codex_missing("not-found");
   }
   let cwd: String = crate::data::text(d, cwd_id);
   if !crate::data::same_folder(cwd, folder) {
-    return crate::data::fail("not-found");
-  }
-
-  let mut last_plan: crate::data::Plan = crate::data::empty_plan();
-  let mut plan_seen: bool = false;
-  let mut newest: Vec<RawTurn> = vec_new::<RawTurn>();
-  let mut bytes: i64 = 0;
-  let mut more: bool = false;
-  let mut page_count: i64 = 0;
-  let mut page: i64 = array_start(d, crate::data::field(d, 0, "pages"));
-
-  while page >= 0 && page_count < 40
-    invariant -1 <= page && page < len(d.tape)
-    invariant 0 <= page_count && page_count <= 40
-    invariant len(newest) <= 200
-    invariant forall k in 0..len(newest): ready(newest[k])
-    invariant 0 <= bytes && bytes <= 2097152
-    decreases 40 - page_count
-  {
-    page_count = page_count + 1;
-    let err: i64 = crate::data::field(d,page,"rpcError");
-    if crate::data::kind(d,err) == 6 {
-      if crate::data::num(d,crate::data::field(d,err,"code"),0) == -32601 { return crate::data::fail("codex-unsupported"); }
-      let msg: String = crate::data::get(d,err,"message");
-      if has_phrase(msg,"not found") || has_phrase(msg,"no rollout") || has_phrase(msg,"unknown thread") {
-        return crate::data::fail("not-found");
-      }
-      return crate::data::fail("read-failed");
-    }
-    let data: i64 = crate::data::field(d, page, "data");
-    let mut turn: i64 = array_start(d, data);
-    let has_data: bool = turn >= 0;
-    while turn >= 0
-      invariant -1 <= turn && turn < len(d.tape)
-      invariant len(newest) <= 200
-      invariant forall k in 0..len(newest): ready(newest[k])
-      invariant 0 <= bytes && bytes <= 2097152
-      decreases if turn < 0 { 0 } else { len(d.tape) - turn }
-    {
-      if crate::data::kind(d, turn) == 6 {
-        let raw: RawTurn = read_turn(d, turn);
-
-        // Inspect plans before filtering turns or applying the budget.
-        if !plan_seen && len(raw.plan_text) > 0 {
-          plan_seen = true;
-          if len(raw.completed) > 0 {
-            last_plan = crate::plan::codex_plan(raw.plan_text, raw.completed);
-          } else {
-            last_plan = crate::plan::codex_plan(raw.plan_text, raw.created);
-          }
-        }
-
-        if len(raw.prompt) > 0 || len(raw.replies) > 0 {
-          let size: i64 = len(raw.prompt) + raw.reply_bytes;
-          if len(newest) >= 200 || bytes + size > 2097152 {
-            more = true;
-            break;
-          }
-          bytes = bytes + size;
-          newest = vec_push::<RawTurn>(move newest, move raw);
-        }
-      }
-      turn = crate::data::next(d, turn);
-    }
-    if more { break; }
-    let cursor: String = crate::data::get(d, page, "nextCursor");
-    if len(cursor) == 0 || !has_data { break; }
-    if page_count == 40 {
-      more = true;
-      break;
-    }
-    page = crate::data::next(d, page);
-  }
-
-  let mut c: crate::turns::Collector = crate::turns::new_collector();
-  let mut left: usize = len(newest);
-  while left > 0
-    invariant left <= len(newest) && len(newest) <= 200
-    invariant crate::turns::ok(c)
-    invariant c.begun + left == len(newest)
-    decreases left
-  {
-    left = left - 1;
-    collect_turn(inout c, vec_get::<RawTurn>(newest, left));
+    return codex_missing("not-found");
   }
   let model: String = codex_model(d, meta);
   let name: String = crate::data::get(d, meta, "name");
   let title: String = crate::data::line(crate::text::trim(name));
-  return crate::data::finish(move c, more, move title, move model, move last_plan);
+  return CodexHead { failure: string_new(), title: move title, model: move model };
+}
+
+// The turns read so far, newest first. Pages arrive newest first, one at a time.
+// A stopped reader requests no further page. A failure replaces the record.
+pub struct CodexAcc {
+  last_plan: crate::data::Plan,
+  plan_seen: bool,
+  newest: Vec<RawTurn>,
+  bytes: i64,
+  more: bool,
+  pages: i64,
+  stopped: bool,
+  failure: String,
+}
+
+pub pred fn acc_ok(a: CodexAcc) -> bool {
+  return len(a.newest) <= 200 && (forall k in 0..len(a.newest): ready(a.newest[k])) &&
+    0 <= a.bytes && a.bytes <= 2097152 && 0 <= a.pages && a.pages <= 40 && (!a.stopped ==> a.pages < 40);
+}
+
+pub fn codex_acc() -> CodexAcc ! alloc
+  ensures acc_ok(result) && !result.stopped
+{
+  return CodexAcc {
+    last_plan: crate::data::empty_plan(), plan_seen: false, newest: vec_new::<RawTurn>(), bytes: 0,
+    more: false, pages: 0, stopped: false, failure: string_new(),
+  };
+}
+
+pub fn codex_halt(inout a: CodexAcc, code: str) -> () ! alloc
+  requires acc_ok(a)
+  ensures acc_ok(a) && a.stopped
+{
+  a.stopped = true;
+  a.failure = string_from(code);
+}
+
+// Reads one page object. Returns true when the next older page is needed.
+pub fn codex_step(inout a: CodexAcc, d: crate::json::JsonDocument, page: i64) -> bool ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+  requires crate::json::doc_parents(d) && crate::json::doc_ordered(d) && d.tape[4] == -1
+  requires acc_ok(a) && !a.stopped
+  ensures acc_ok(a)
+  ensures result == !a.stopped
+  ensures result ==> a.pages == old(a).pages + 1
+{
+  a.pages = a.pages + 1;
+  let err: i64 = crate::data::field(d,page,"rpcError");
+  if crate::data::kind(d,err) == 6 {
+    a.stopped = true;
+    if crate::data::num(d,crate::data::field(d,err,"code"),0) == -32601 {
+      codex_halt(inout a, "codex-unsupported");
+      return false;
+    }
+    let msg: String = crate::data::get(d,err,"message");
+    if has_phrase(msg,"not found") || has_phrase(msg,"no rollout") || has_phrase(msg,"unknown thread") {
+      codex_halt(inout a, "not-found");
+      return false;
+    }
+    codex_halt(inout a, "read-failed");
+    return false;
+  }
+  let data: i64 = crate::data::field(d, page, "data");
+  let mut turn: i64 = array_start(d, data);
+  let has_data: bool = turn >= 0;
+  while turn >= 0
+    invariant -1 <= turn && turn < len(d.tape)
+    invariant len(a.newest) <= 200
+    invariant forall k in 0..len(a.newest): ready(a.newest[k])
+    invariant 0 <= a.bytes && a.bytes <= 2097152
+    invariant a.pages == old(a).pages + 1 && 0 < a.pages && a.pages <= 40 && !a.stopped
+    decreases if turn < 0 { 0 } else { len(d.tape) - turn }
+  {
+    if crate::data::kind(d, turn) == 6 {
+      let raw: RawTurn = read_turn(d, turn);
+
+      // Inspect plans before filtering turns or applying the budget.
+      if !a.plan_seen && len(raw.plan_text) > 0 {
+        a.plan_seen = true;
+        if len(raw.completed) > 0 {
+          a.last_plan = crate::plan::codex_plan(raw.plan_text, raw.completed);
+        } else {
+          a.last_plan = crate::plan::codex_plan(raw.plan_text, raw.created);
+        }
+      }
+
+      if len(raw.prompt) > 0 || len(raw.replies) > 0 {
+        let size: i64 = len(raw.prompt) + raw.reply_bytes;
+        if len(a.newest) >= 200 || a.bytes + size > 2097152 {
+          a.more = true;
+          a.stopped = true;
+          return false;
+        }
+        a.bytes = a.bytes + size;
+        a.newest = vec_push::<RawTurn>(move a.newest, move raw);
+      }
+    }
+    turn = crate::data::next(d, turn);
+  }
+  let cursor: String = crate::data::get(d, page, "nextCursor");
+  if len(cursor) == 0 || !has_data {
+    a.stopped = true;
+    return false;
+  }
+  if a.pages == 40 {
+    a.more = true;
+    a.stopped = true;
+    return false;
+  }
+  return true;
+}
+
+pub fn codex_close(take a: CodexAcc, take head: CodexHead) -> crate::data::Record ! alloc
+  requires acc_ok(a)
+{
+  if len(head.failure) > 0 { return crate::data::fail(head.failure); }
+  if len(a.failure) > 0 { return crate::data::fail(a.failure); }
+  let mut h: CodexHead = move head;
+  let mut acc: CodexAcc = move a;
+  let mut c: crate::turns::Collector = crate::turns::new_collector();
+  let mut left: usize = len(acc.newest);
+  while left > 0
+    invariant left <= len(acc.newest) && len(acc.newest) <= 200
+    invariant forall k in 0..len(acc.newest): ready(acc.newest[k])
+    invariant crate::turns::ok(c)
+    invariant c.begun + left == len(acc.newest)
+    decreases left
+  {
+    left = left - 1;
+    collect_turn(inout c, vec_get::<RawTurn>(acc.newest, left));
+  }
+  let title: String = replace(inout h.title, string_new());
+  let model: String = replace(inout h.model, string_new());
+  let plan: crate::data::Plan = replace(inout acc.last_plan, crate::data::empty_plan());
+  return crate::data::finish(move c, acc.more, move title, move model, move plan);
+}
+
+// The one-shot reader feeds the pages of one document through the same steps.
+pub fn codex(d: crate::json::JsonDocument, folder: str) -> crate::data::Record ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+  requires crate::json::doc_parents(d) && crate::json::doc_ordered(d) && d.tape[4] == -1
+{
+  let head: CodexHead = codex_head(d, folder);
+  if len(head.failure) > 0 {
+    return crate::data::fail(head.failure);
+  }
+  let mut a: CodexAcc = codex_acc();
+  let mut page: i64 = array_start(d, crate::data::field(d, 0, "pages"));
+  while page >= 0
+    invariant -1 <= page && page < len(d.tape)
+    invariant acc_ok(a) && !a.stopped
+    decreases 40 - a.pages
+  {
+    if !codex_step(inout a, d, page) { break; }
+    page = crate::data::next(d, page);
+  }
+  return codex_close(move a, move head);
 }
 
 struct MessageParts {

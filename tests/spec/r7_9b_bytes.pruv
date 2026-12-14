@@ -1,0 +1,2 @@
+// spec: R-7-9b accept
+pub fn total(a: [u8], b: [u8]) -> i64 { return len(a) + len(b); }
