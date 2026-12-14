@@ -1,0 +1,101 @@
+pub enum Arg { Text(name: String, value: String), Number(name: String, value: f64) }
+pub enum Wire { Null, Msg(key: String, args: Vec<Arg>) }
+pub struct Sheet { name: String, rows: i64, cols: i64 }
+pub struct Summary { units: i64, confidence: f64, blurry: i64 }
+pub struct DocRef { version: String, root: Option<String> }
+pub struct Status {
+  kind: String, state: String, source: Option<String>, version: Option<String>, doc: Option<DocRef>,
+  chunks: Option<i64>, chars: Option<i64>, loc_kind: Option<String>,
+  missing: Vec<String>, notes: Vec<String>, missing_i18n: Option<Vec<Wire>>, notes_i18n: Option<Vec<Wire>>,
+  reason: Option<String>, reason_i18n: Wire, pages: Option<i64>, blocks: Option<i64>, lines: Option<i64>,
+  sheets: Option<Vec<Sheet>>, ocr: Option<Summary>, size: Option<i64>
+}
+
+fn message(inout j: Json, m: Wire) -> () ! alloc {
+  match m {
+    Wire::Null => { lit(inout j, "null"); }
+    Wire::Msg(key, args) => {
+      lit(inout j, "{\"key\":"); quoted(inout j, key);
+      if len(args) > 0 {
+        lit(inout j, ",\"args\":{");
+        for i in 0..len(args) {
+          if i > 0 { lit(inout j, ","); }
+          match vec_get::<Arg>(args, i) {
+            Arg::Text(k, t) => { quoted(inout j, k); lit(inout j, ":"); quoted(inout j, t); }
+            Arg::Number(k, n) => { quoted(inout j, k); lit(inout j, ":"); decimal(inout j, n); }
+          }
+        }
+        lit(inout j, "}");
+      }
+      lit(inout j, "}");
+    }
+  }
+}
+fn wires(inout j: Json, items: Vec<Wire>) -> () ! alloc {
+  lit(inout j, "[");
+  for i in 0..len(items) {
+    if i > 0 { lit(inout j, ","); }
+    message(inout j, vec_get::<Wire>(items, i));
+  }
+  lit(inout j, "]");
+}
+fn strings(inout j: Json, items: Vec<String>) -> () ! alloc {
+  lit(inout j, "[");
+  for i in 0..len(items) {
+    if i > 0 { lit(inout j, ","); }
+    quoted(inout j, vec_get::<String>(items, i));
+  }
+  lit(inout j, "]");
+}
+fn optional_number(inout j: Json, name: str, value: Option<i64>) -> () ! alloc {
+  if let Some(n) = value { lit(inout j, name); number(inout j, n); }
+}
+pub fn meta_json(extractor: str, now: i64, bytes: i64, s: Status) -> String ! alloc {
+  let mut j: Json = Json { text: string_from("{\"v\":1,\"codePointIndex\":true,\"extractor\":") };
+  quoted(inout j, extractor);
+  lit(inout j, ",\"createdAt\":"); number(inout j, now);
+  lit(inout j, ",\"bytes\":"); number(inout j, bytes);
+  lit(inout j, ",\"status\":{\"kind\":"); quoted(inout j, s.kind);
+  lit(inout j, ",\"state\":"); quoted(inout j, s.state);
+  if let Some(source) = s.source { lit(inout j, ",\"sourceVersion\":"); quoted(inout j, source); }
+  if let Some(version) = s.version { lit(inout j, ",\"version\":"); quoted(inout j, version); }
+  if let Some(doc) = s.doc {
+    lit(inout j, ",\"ref\":{\"version\":"); quoted(inout j, doc.version);
+    if let Some(root) = doc.root { lit(inout j, ",\"root\":"); quoted(inout j, root); }
+    lit(inout j, "}");
+  }
+  optional_number(inout j, ",\"chunkCount\":", s.chunks);
+  optional_number(inout j, ",\"charCount\":", s.chars);
+  if let Some(loc) = s.loc_kind { lit(inout j, ",\"locKind\":"); quoted(inout j, loc); }
+  lit(inout j, ",\"missing\":"); strings(inout j, s.missing);
+  lit(inout j, ",\"notes\":"); strings(inout j, s.notes);
+  if let Some(missing) = s.missing_i18n { lit(inout j, ",\"missingI18n\":"); wires(inout j, missing); }
+  if let Some(notes) = s.notes_i18n { lit(inout j, ",\"notesI18n\":"); wires(inout j, notes); }
+  if let Some(reason) = s.reason { lit(inout j, ",\"reason\":"); quoted(inout j, reason); }
+  match s.reason_i18n {
+    Wire::Null => {}
+    Wire::Msg(key, args) => { lit(inout j, ",\"reasonI18n\":"); message(inout j, s.reason_i18n); }
+  }
+  optional_number(inout j, ",\"pages\":", s.pages);
+  optional_number(inout j, ",\"blocks\":", s.blocks);
+  optional_number(inout j, ",\"lines\":", s.lines);
+  if let Some(sheets) = s.sheets {
+    lit(inout j, ",\"sheets\":[");
+    for i in 0..len(sheets) {
+      let sheet: ref Sheet = vec_get::<Sheet>(sheets, i);
+      if i > 0 { lit(inout j, ","); }
+      lit(inout j, "{\"name\":"); quoted(inout j, sheet.name);
+      lit(inout j, ",\"rows\":"); number(inout j, sheet.rows);
+      lit(inout j, ",\"cols\":"); number(inout j, sheet.cols); lit(inout j, "}");
+    }
+    lit(inout j, "]");
+  }
+  if let Some(o) = s.ocr {
+    lit(inout j, ",\"ocr\":{\"units\":"); number(inout j, o.units);
+    lit(inout j, ",\"confidence\":"); decimal(inout j, o.confidence);
+    lit(inout j, ",\"blurry\":"); number(inout j, o.blurry); lit(inout j, "}");
+  }
+  optional_number(inout j, ",\"size\":", s.size);
+  lit(inout j, "}}");
+  return move j.text;
+}

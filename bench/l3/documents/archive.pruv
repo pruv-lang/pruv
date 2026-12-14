@@ -1,0 +1,475 @@
+mod search;
+
+pub struct Ocr { confidence: f64, blurry: bool }
+pub enum Loc { Page(page: i64), Lines(first: i64, last: i64), Block(first: i64, last: i64), Cells(sheet: String, range: String, row1: i64, row2: i64, col1: i64, col2: i64), Image }
+pub struct Chunk { loc: Loc, text: String, ocr: Option<Ocr> }
+
+pub fn repair_index(json: str, v: i64, status_present: bool, current: bool, rows: Vec<Row>, bin: [u8]) -> String ! alloc
+  requires len(rows) <= 1000000
+{
+  if !(valid_meta(v, status_present) && current) && crate::search::needs_code_point_index(json) {
+    let mut texts: Vec<String> = vec_with_capacity::<String>(usize(len(rows)));
+    for i in 0..len(rows) invariant len(texts) <= i {
+      let r: ref Row = vec_get::<Row>(rows, i);
+      if r.o >= 0 && r.o <= len(bin) && r.b >= 0 && r.b <= len(bin) - r.o {
+        texts = vec_push::<String>(move texts, decode_text(subview(bin, r.o, r.o + r.b)));
+      }
+    }
+    return crate::search::build_index(texts);
+  }
+  return string_from(json);
+}
+pub fn binary(chunks: Vec<Chunk>) -> [u8] ! alloc {
+  let mut bin: [u8] = alloc(0, 0);
+  for i in 0..len(chunks) {
+    let chunk: ref Chunk = vec_get::<Chunk>(chunks, i);
+    if len(bin) + len(chunk.text) <= 1099511627776 {
+      let text: ref str = chunk.text; arr_append(inout bin, text, 0, len(chunk.text));
+    }
+  }
+  return move bin;
+}
+fn hex_char(n: i64) -> i64
+  requires n >= 0 && n <= 15
+  ensures result >= 48 && result <= 102
+{
+  if n < 10 { return 48 + n; }
+  return 87 + n;
+}
+
+fn quote(take prefix: String, s: str) -> String ! alloc
+  requires len(prefix) <= 100000000000 && len(s) <= 1000000000
+  ensures len(result) <= len(prefix) + 7 * len(s) + 2
+{
+  let plen: usize = len(prefix);
+  let bytes: ref [u8] = str_bytes(s);
+  let n: usize = len(bytes);
+  let mut out: String = string_push_char(move prefix, 34);
+  let mut start: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && start <= i && len(out) <= plen + 1 + 7 * start
+    decreases n - i
+  {
+    let b: u8 = bytes[i];
+    if b < 32 || b == 34 || b == 92 {
+      // An ASCII byte in UTF-8 starts and ends on a character boundary.
+      if !is_char_boundary(s, i64(start)) || !is_char_boundary(s, i64(i)) { return move out; }
+      out = string_push_str(move out, subview(s, start, i));
+      if b == 34 { out = string_push_str(move out, "\\\""); }
+      else if b == 92 { out = string_push_str(move out, "\\\\"); }
+      else if b == 8 { out = string_push_str(move out, "\\b"); }
+      else if b == 12 { out = string_push_str(move out, "\\f"); }
+      else if b == 10 { out = string_push_str(move out, "\\n"); }
+      else if b == 13 { out = string_push_str(move out, "\\r"); }
+      else if b == 9 { out = string_push_str(move out, "\\t"); }
+      else {
+        out = string_push_str(move out, "\\u00");
+        out = string_push_char(move out, hex_char(i64(b) / 16));
+        out = string_push_char(move out, hex_char(i64(b) % 16));
+      }
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if !is_char_boundary(s, i64(start)) || !is_char_boundary(s, i64(n)) { return move out; }
+  out = string_push_str(move out, subview(s, start, n));
+  out = string_push_char(move out, 34);
+  return move out;
+}
+struct Json { text: String }
+fn lit(inout j: Json, s: str) -> () ! alloc {
+  if len(j.text) + len(s) <= 1099511627776 { j.text = string_push_str(move j.text, s); }
+}
+fn number(inout j: Json, n: i64) -> () ! alloc {
+  if len(j.text) <= 1099511627700 { j.text = string_push_int(move j.text, n); }
+}
+fn decimal(inout j: Json, n: f64) -> () ! alloc {
+  if len(j.text) <= 1099511627000 { j.text = string_push_f64(move j.text, n); }
+}
+fn quoted(inout j: Json, s: str) -> () ! alloc {
+  if len(j.text) <= 100000000000 && len(s) <= 1000000000 { j.text = quote(move j.text, s); }
+}
+fn units(s: str) -> i64 {
+  let mut n: i64 = 0;
+  for c in s.chars() invariant 0 <= n && n <= 2 * index(c) { n = n + i64(c.len_utf16()); }
+  return n;
+}
+fn loc_json(inout j: Json, loc: Loc) -> () ! alloc {
+  match loc {
+    Loc::Page(page) => { lit(inout j, "{\"kind\":\"page\",\"page\":"); number(inout j, page); }
+    Loc::Lines(first, last) => {
+      lit(inout j, "{\"kind\":\"lines\",\"from\":"); number(inout j, first);
+      lit(inout j, ",\"to\":"); number(inout j, last);
+    }
+    Loc::Block(first, last) => {
+      lit(inout j, "{\"kind\":\"block\",\"from\":"); number(inout j, first);
+      lit(inout j, ",\"to\":"); number(inout j, last);
+    }
+    Loc::Cells(sheet, range, r1, r2, c1, c2) => {
+      lit(inout j, "{\"kind\":\"cells\",\"sheet\":"); quoted(inout j, sheet);
+      lit(inout j, ",\"range\":"); quoted(inout j, range);
+      lit(inout j, ",\"row1\":"); number(inout j, r1);
+      lit(inout j, ",\"row2\":"); number(inout j, r2);
+      lit(inout j, ",\"col1\":"); number(inout j, c1);
+      lit(inout j, ",\"col2\":"); number(inout j, c2);
+    }
+    Loc::Image => { lit(inout j, "{\"kind\":\"image\""); }
+  }
+  lit(inout j, "}");
+}
+pub fn chunk_table(chunks: Vec<Chunk>) -> String ! alloc {
+  let mut j: Json = Json { text: string_from("[") };
+  let mut offset: i64 = 0;
+  for i in 0..len(chunks) invariant 0 <= offset && offset <= 1099511627776 {
+    let c: ref Chunk = vec_get::<Chunk>(chunks, i);
+    if i > 0 { lit(inout j, ","); }
+    lit(inout j, "{\"n\":"); number(inout j, i + 1);
+    lit(inout j, ",\"loc\":"); loc_json(inout j, c.loc);
+    lit(inout j, ",\"chars\":"); number(inout j, units(c.text));
+    match c.ocr {
+      Some(o) => {
+        lit(inout j, ",\"ocr\":{\"confidence\":"); decimal(inout j, o.confidence);
+        if o.blurry { lit(inout j, ",\"blurry\":true}"); } else { lit(inout j, ",\"blurry\":false}"); }
+      }
+      None => {}
+    }
+    lit(inout j, ",\"o\":"); number(inout j, offset);
+    lit(inout j, ",\"b\":"); number(inout j, len(c.text));
+    lit(inout j, "}");
+    if offset + len(c.text) > 1099511627776 { break; }
+    offset = offset + len(c.text);
+  }
+  lit(inout j, "]");
+  return move j.text;
+}
+
+pub struct Block { n: i64, kind: String, chars: i64 }
+pub fn block_table(rows: Vec<Block>) -> String ! alloc {
+  let mut j: Json = Json { text: string_from("[") };
+  for i in 0..len(rows) {
+    let b: ref Block = vec_get::<Block>(rows, i);
+    if i > 0 { lit(inout j, ","); }
+    lit(inout j, "{\"n\":"); number(inout j, b.n);
+    lit(inout j, ",\"kind\":"); quoted(inout j, b.kind);
+    lit(inout j, ",\"chars\":"); number(inout j, b.chars); lit(inout j, "}");
+  }
+  lit(inout j, "]");
+  return move j.text;
+}
+
+// archive.ts:137 `under`: path === root || path.startsWith(root.endsWith(sep) ? root : root + sep).
+pub fn under(path: str, root: str, sep: u8) -> bool {
+  let pb: ref [u8] = str_bytes(path);
+  let rb: ref [u8] = str_bytes(root);
+  let pn: usize = usize(len(path));
+  let rn: usize = usize(len(root));
+  if pn < rn {
+    return false;
+  }
+  let mut k: usize = 0;
+  while k < rn
+    invariant k <= rn && rn <= pn && pn <= usize(len(pb)) && rn <= usize(len(rb))
+    decreases rn - k
+  {
+    if u8(pb[k]) != u8(rb[k]) {
+      return false;
+    }
+    k = k + 1;
+  }
+  if pn == rn {
+    return true;
+  }
+  if rn > 0 && u8(rb[rn - 1]) == sep {
+    return true;
+  }
+  return u8(pb[rn]) == sep;
+}
+
+// archive.ts:86 `isRootEnded`.
+pub fn root_ended(path: str, roots: Vec<String>, sep: u8) -> bool {
+  let mut i: usize = 0;
+  while i < usize(len(roots))
+    invariant i <= usize(len(roots))
+    decreases usize(len(roots)) - i
+  {
+    if under(path, vec_get::<String>(roots, i64(i)), sep) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+
+// ---------------------------------------------------------------- evict (archive.ts:163-194) as a plan
+pub struct Entry { name: String, is_dir: bool, mtime: f64, v: i64, status_present: bool, bytes: f64 }
+pub enum Act { Skip, RemoveStale, Count }
+pub struct ActRow { act: Act }
+pub struct EvictPlan { acts: Vec<ActRow>, remove: Vec<usize> }
+struct Counted { mtime: f64, index: usize }
+
+fn hex_digit(b: u8) -> bool {
+  return (b >= 48 && b <= 57) || (b >= 97 && b <= 102);
+}
+
+// VERSION_PATTERN /^[0-9a-f]{64}$/
+pub fn is_version(name: str) -> bool {
+  if len(name) != 64 {
+    return false;
+  }
+  let bytes: ref [u8] = str_bytes(name);
+  let mut i: usize = 0;
+  while i < 64
+    invariant i <= 64 && usize(len(bytes)) >= 64
+    decreases 64 - i
+  {
+    if !hex_digit(u8(bytes[i])) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// /^\.(tmp|old)-/
+fn is_temp_name(name: str) -> bool {
+  if len(name) < 5 {
+    return false;
+  }
+  let b: ref [u8] = str_bytes(name);
+  if u8(b[0]) != 46 || u8(b[4]) != 45 {
+    return false;
+  }
+  let tmp: bool = u8(b[1]) == 116 && u8(b[2]) == 109 && u8(b[3]) == 112;
+  let old: bool = u8(b[1]) == 111 && u8(b[2]) == 108 && u8(b[3]) == 100;
+  return tmp || old;
+}
+
+fn by_mtime(a: Counted, b: Counted) -> i64 {
+  if a.mtime < b.mtime { return -1; }
+  if a.mtime > b.mtime { return 1; }
+  return 0;
+}
+
+pub fn evict_plan(entries: Vec<Entry>, now: i64, limit: f64, pinned: Vec<String>, keep: str) -> EvictPlan ! alloc
+  requires len(entries) <= 1048576 && len(pinned) <= 1048576 && 0 <= now && now <= 1152921504606846976
+{
+  let mut acts: Vec<ActRow> = vec_new::<ActRow>();
+  vec_reserve::<ActRow>(inout acts, len(entries));
+  let mut counted: Vec<Counted> = vec_new::<Counted>();
+  let mut total: f64 = 0.0;
+  let mut i: usize = 0;
+  while i < usize(len(entries))
+    invariant i <= usize(len(entries)) && len(acts) == i64(i) && len(counted) <= i64(i)
+    decreases usize(len(entries)) - i
+  {
+    let e: ref Entry = vec_get::<Entry>(entries, i64(i));
+    let stale: bool = f64(now) - e.mtime > 3600000.0;
+    let mut act: Act = Act::Skip;
+    if e.is_dir {
+      if !is_version(e.name) {
+        if is_temp_name(e.name) && stale {
+          act = Act::RemoveStale;
+        }
+      } else if !valid_meta(e.v, e.status_present) {
+        if stale {
+          act = Act::RemoveStale;
+        }
+      } else {
+        act = Act::Count;
+        total = total + e.bytes;
+        counted = vec_push::<Counted>(move counted, Counted { mtime: e.mtime, index: i });
+      }
+    }
+    acts = vec_push::<ActRow>(move acts, ActRow { act: act });
+    i = i + 1;
+  }
+  vec_sort_by::<Counted>(inout counted, by_mtime);
+  let mut remove: Vec<usize> = vec_new::<usize>();
+  let mut pins: HashMap<ref str, bool> = map_new::<ref str, bool>();
+  if total > limit {
+    for j in 0..len(pinned) invariant len(pins) <= j {
+      let key: ref str = vec_get::<String>(pinned, j);
+      pins = map_insert::<ref str, bool>(move pins, key, true);
+    }
+  }
+  let mut k: usize = 0;
+  while k < usize(len(counted)) && total > limit
+    invariant k <= usize(len(counted)) && len(remove) <= i64(k)
+    decreases usize(len(counted)) - k
+  {
+    let idx: usize = vec_get::<Counted>(counted, i64(k)).index;
+    if idx < usize(len(entries)) {
+      let e: ref Entry = vec_get::<Entry>(entries, i64(idx));
+      if !string_eq(e.name, keep) && !map_contains::<ref str, bool>(pins, e.name) {
+        remove = vec_push::<usize>(move remove, idx);
+        total = total - e.bytes;
+      }
+    }
+    k = k + 1;
+  }
+  return EvictPlan { acts: move acts, remove: move remove };
+}
+
+pub fn valid_meta(v: i64, status_present: bool) -> bool {
+  return v == 1 && status_present;
+}
+
+pub fn archive_bytes(bin: [u8], table: str, index: str, blocks: Option<String>, preview: Option<String>) -> i64 {
+  let mut size: i64 = len(bin) + len(table) + len(index);
+  if let Some(b) = blocks { size = size + len(b); }
+  if let Some(p) = preview { size = size + len(p); }
+  return size;
+}
+
+pub struct Row { n: i64, loc: Loc, chars: i64, ocr: Option<Ocr>, o: i64, b: i64 }
+pub struct Span { start: i64, end: i64 }
+pub struct Read { n: i64, loc: Loc, chars: i64, ocr: Option<Ocr>, text: Option<String> }
+
+pub fn read_span(rows: Vec<Row>, first: i64, last: i64) -> Option<Span> {
+  let mut start: i64 = -1;
+  let mut end: i64 = 0;
+  for i in 0..len(rows) {
+    let r: ref Row = vec_get::<Row>(rows, i);
+    if r.n < first || r.n > last { continue; }
+    if r.o < 0 || r.o > 1099511627776 || r.b < 0 || r.b > 1099511627776 { return None; }
+    if start < 0 { start = r.o; }
+    end = r.o + r.b;
+  }
+  if start < 0 || start > end { return None; }
+  return Some(Span { start: start, end: end });
+}
+
+fn own_loc(loc: Loc) -> Loc ! alloc {
+  match loc {
+    Loc::Page(page) => { return Loc::Page(page); }
+    Loc::Lines(a, b) => { return Loc::Lines(a, b); }
+    Loc::Block(a, b) => { return Loc::Block(a, b); }
+    Loc::Image => { return Loc::Image; }
+    Loc::Cells(sheet, range, a, b, c, d) => { return Loc::Cells(string_from(sheet), string_from(range), a, b, c, d); }
+  }
+}
+
+fn decode_text(s: [u8]) -> String ! alloc { return string_from_utf8_lossy(s); }
+
+pub fn read_chunks(rows: Vec<Row>, first: i64, last: i64, start: i64, span: [u8], heads: bool) -> Vec<Read> ! alloc
+  requires 0 <= start && start <= 1099511627776
+{
+  let mut out: Vec<Read> = vec_new::<Read>();
+  for i in 0..len(rows) invariant len(out) <= i {
+    let r: ref Row = vec_get::<Row>(rows, i);
+    if !heads && (r.n < first || r.n > last) { continue; }
+    if heads {
+      out = vec_push::<Read>(move out, Read { n: r.n, loc: own_loc(r.loc), chars: r.chars, ocr: r.ocr, text: None });
+    } else if r.o >= start && r.o - start <= len(span) && r.b >= 0 && r.b <= len(span) - (r.o - start) {
+      let text: String = decode_text(subview(span, r.o - start, r.o - start + r.b));
+      out = vec_push::<Read>(move out, Read { n: r.n, loc: own_loc(r.loc), chars: r.chars, ocr: r.ocr, text: Some(move text) });
+    }
+  }
+  return move out;
+}
+
+pub struct Stamp { path: String, mtime: f64 }
+pub struct Cache { rows: Vec<Stamp> }
+pub struct Caches { ended: Vec<String>, tables: Cache, indexes: Cache }
+pub enum Access { Ended, Hit(slot: i64), Miss, Fill(slot: i64, evicted: bool) }
+
+pub fn set_ended(inout state: Caches, root: str, ended: bool) -> () ! alloc {
+  if len(root) == 0 { return; }
+  let n: i64 = len(state.ended); for i in 0..n invariant len(state.ended) == n {
+    if string_eq(vec_get::<String>(state.ended, i), root) {
+      if !ended { let gone: String = vec_remove::<String>(inout state.ended, i); }
+      return;
+    }
+  }
+  if ended && len(state.ended) < 1099511627776 {
+    state.ended = vec_push::<String>(move state.ended, string_from(root));
+  }
+}
+
+fn access(inout cache: Cache, path: str, time: f64, cap: i64, fill: bool) -> Access ! alloc
+  requires cap > 0 && cap <= 8
+{
+  let n: i64 = len(cache.rows);
+  for i in 0..n invariant len(cache.rows) == n {
+    if string_eq(vec_get::<Stamp>(cache.rows, i).path, path) {
+      if !fill {
+        if vec_get::<Stamp>(cache.rows, i).mtime == time { return Access::Hit(i); }
+        return Access::Miss;
+      }
+      match vec_at_mut::<Stamp>(inout cache.rows, i) {
+        Some(e) => { e.mtime = time; }
+        None => {}
+      }
+      return Access::Fill(i, false);
+    }
+  }
+  if !fill { return Access::Miss; }
+  if n >= cap { let gone: Stamp = vec_remove::<Stamp>(inout cache.rows, 0); }
+  let slot: i64 = len(cache.rows);
+  if slot >= 1099511627776 { return Access::Miss; }
+  cache.rows = vec_push::<Stamp>(move cache.rows, Stamp { path: string_from(path), mtime: time });
+  return Access::Fill(slot, n >= cap);
+}
+
+// Probe before IO, then check ended roots again at completion.
+pub fn cache_access(inout state: Caches, dir: str, path: str, time: f64, index: bool, fill: bool, sep: u8) -> Access ! alloc {
+  if root_ended(dir, state.ended, sep) { return Access::Ended; }
+  if index { return access(inout state.indexes, path, time, 4, fill); }
+  return access(inout state.tables, path, time, 8, fill);
+}
+
+fn drop_paths(inout cache: Cache, root: str, sep: u8) -> i64 ! alloc
+  ensures 0 <= result && result <= 1099511627776
+{
+  let mut n: i64 = len(cache.rows);
+  let mut dropped: i64 = 0;
+  while n > 0
+    invariant 0 <= n && n <= len(cache.rows) && 0 <= dropped && dropped + n <= 1099511627776
+    decreases n
+  {
+    n = n - 1;
+    if under(vec_get::<Stamp>(cache.rows, n).path, root, sep) {
+      let gone: Stamp = vec_remove::<Stamp>(inout cache.rows, n);
+      dropped = dropped + 1;
+    }
+  }
+  return dropped;
+}
+
+pub fn drop_caches(inout state: Caches, root: str, sep: u8) -> i64 ! alloc {
+  let tables: i64 = drop_paths(inout state.tables, root, sep);
+  let indexes: i64 = drop_paths(inout state.indexes, root, sep);
+  return tables + indexes;
+}
+
+pub fn cache_sizes(state: Caches) -> (i64, i64) {
+  return (len(state.tables.rows), len(state.indexes.rows));
+}
+
+// IO actions are ordered. The caller stops on an IO error, except for
+// ENOENT on a destination stat. Data and metadata have separate write slots.
+pub enum Action { Remove(path: String), Make(path: String), Write(dir: String, name: String), Rename(src: String, dst: String) }
+pub fn write_plan(tmp: str, version: str, has_blocks: bool, has_html: bool, replacing: bool) -> Vec<Action> ! alloc
+  requires len(tmp) <= 4096 && len(version) <= 4096
+{
+  let mut actions: Vec<Action> = vec_with_capacity::<Action>(11);
+  actions = vec_push::<Action>(move actions, Action::Remove(string_from(tmp)));
+  actions = vec_push::<Action>(move actions, Action::Make(string_from(tmp)));
+  actions = vec_push::<Action>(move actions, Action::Write(string_from(tmp), string_from("chunks.bin")));
+  actions = vec_push::<Action>(move actions, Action::Write(string_from(tmp), string_from("chunks.json")));
+  actions = vec_push::<Action>(move actions, Action::Write(string_from(tmp), string_from("index.json")));
+  if has_blocks { actions = vec_push::<Action>(move actions, Action::Write(string_from(tmp), string_from("blocks.json"))); }
+  if has_html { actions = vec_push::<Action>(move actions, Action::Write(string_from(tmp), string_from("preview.html"))); }
+  actions = vec_push::<Action>(move actions, Action::Write(string_from(tmp), string_from("meta.json")));
+  if replacing {
+    let old_name: String = string_push_str(string_from(".old-"), tmp);
+    actions = vec_push::<Action>(move actions, Action::Rename(string_from(version), string_from(old_name)));
+    actions = vec_push::<Action>(move actions, Action::Rename(string_from(tmp), string_from(version)));
+    actions = vec_push::<Action>(move actions, Action::Remove(move old_name));
+  } else {
+    actions = vec_push::<Action>(move actions, Action::Rename(string_from(tmp), string_from(version)));
+  }
+  return move actions;
+}
