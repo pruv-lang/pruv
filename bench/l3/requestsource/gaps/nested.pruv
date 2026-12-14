@@ -1,0 +1,7 @@
+pub struct Part { attachment_ids: Option<Vec<String>> }
+pub struct Turn { merged: Option<Vec<Part>> }
+pub fn has_merged(turn: Turn) -> bool {
+    if let Some(parts) = turn.merged { return true; }
+    return false;
+}
+// Diagnostic: {"stage": "type", "line": 2, "col": 19, "code": "foreign_owned_type", "message": "Vec<crate::Part> cannot be a type argument", "fix": "keep collections in their own bindings; Vec<T> and HashMap<K, V> are the only places they appear", "file": "nested.pruv"}

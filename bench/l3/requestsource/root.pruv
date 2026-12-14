@@ -1,0 +1,290 @@
+fn space_at(t: str, k: usize) -> usize
+  requires k < len(t)
+  ensures result <= 3 && k + result <= len(t)
+{
+  let n: usize = len(t);
+  let c: i64 = i64(t[k]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && k + 1 < n && t[k + 1] == 160 { return 2; }
+  if k + 2 < n {
+    let d: i64 = i64(t[k + 1]);
+    let e: i64 = i64(t[k + 2]);
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+fn space_before(t: str, lo: usize, hi: usize) -> usize
+  requires lo < hi && hi <= len(t)
+  ensures result <= 3 && lo + result <= hi
+{
+  let c: i64 = i64(t[hi - 1]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 { return 2; }
+  if hi - lo >= 3 {
+    let a: i64 = i64(t[hi - 3]);
+    let d: i64 = i64(t[hi - 2]);
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+
+fn trim_start(t: str, a: usize, b: usize) -> usize
+  requires a <= b && b <= len(t)
+  ensures a <= result && result <= b
+{
+  let mut i: usize = a;
+  while i < b
+    invariant a <= i && i <= b
+    decreases b - i
+  {
+    let n: usize = space_at(t, i);
+    if n == 0 || i + n > b { break; }
+    i = i + n;
+  }
+  return i;
+}
+fn trim_end(t: str, a: usize, b: usize) -> usize
+  requires a <= b && b <= len(t)
+  ensures a <= result && result <= b
+{
+  let mut i: usize = b;
+  while i > a
+    invariant a <= i && i <= b
+    decreases i - a
+  {
+    let n: usize = space_before(t, a, i);
+    if n == 0 { break; }
+    i = i - n;
+  }
+  return i;
+}
+
+fn part(s: str, lo: usize, hi: usize) -> ref str from(s)
+  ensures len(result) <= len(s)
+{
+  if lo <= hi && hi <= len(s) && is_char_boundary(s, i64(lo)) && is_char_boundary(s, i64(hi)) {
+    return subview(s, i64(lo), i64(hi));
+  }
+  return subview(s, 0, 0);
+}
+fn trim(s: str) -> ref str from(s) ensures len(result) <= len(s) {
+    let lo: usize = trim_start(s, 0, len(s));
+    return part(s, lo, trim_end(s, lo, len(s)));
+}
+
+pub const REQUEST_TITLE_MAX: i64 = 120;
+struct Run { start: usize, end: usize }
+
+fn failure_table(pattern: str) -> Vec<usize> ! alloc
+    requires len(pattern) > 0
+    ensures len(result) == len(pattern)
+    ensures forall j in 0..len(result): 0 <= result[j] && result[j] <= j
+{
+    let mut fail: Vec<usize> = vec_with_capacity::<usize>(usize(len(pattern)));
+    fail.push(0);
+    let mut k: usize = 0;
+    for i in usize(1)..usize(len(pattern))
+        invariant 0 <= k && k < i && len(fail) == i
+        invariant forall j in 0..len(fail): 0 <= fail[j] && fail[j] <= j
+    {
+        while k > 0 && pattern[i] != pattern[k]
+            invariant 0 <= k && k < i
+            decreases k
+        { k = vec_get::<usize>(fail, k - 1); }
+        if pattern[i] == pattern[k] { k = k + 1; }
+        fail.push(k);
+    }
+    return move fail;
+}
+
+// KMP over UTF-8. Coalesce adjacent or overlapping hits as they arrive.
+fn occurrence_runs(text: str, form: str, start: usize) -> Vec<Run> ! alloc
+    requires len(form) > 0 && start <= len(text)
+    ensures len(result) <= len(text)
+{
+    let fail: Vec<usize> = failure_table(form);
+    let mut runs: Vec<Run> = vec_new::<Run>();
+    let mut pending: Run = Run { start: 0, end: 0 };
+    let mut k: usize = 0;
+    for i in start..usize(len(text))
+        invariant 0 <= k && k < len(form) && k <= i && len(runs) <= i && (pending.end > 0 ==> len(runs) < i)
+    {
+        while k > 0 && text[i] != form[k]
+            invariant 0 <= k && k < len(form) && k <= i
+            decreases k
+        { k = vec_get::<usize>(fail, k - 1); }
+        if text[i] == form[k] { k = k + 1; }
+        if k == len(form) {
+            let lo: usize = i + 1 - k;
+            if pending.end > 0 && pending.end < lo { runs.push(Run { start: pending.start, end: pending.end }); }
+            if pending.end == 0 || pending.end < lo { pending.start = lo; }
+            pending.end = i + 1;
+            k = vec_get::<usize>(fail, k - 1);
+        }
+    }
+    if pending.end > 0 { runs.push(Run { start: pending.start, end: pending.end }); }
+    return move runs;
+}
+
+fn merge_runs(a: [Run], b: [Run]) -> Vec<Run> ! alloc
+    ensures len(result) <= len(a) + len(b)
+{
+    let mut out: Vec<Run> = vec_new::<Run>();
+    let mut x: usize = 0;
+    let mut y: usize = 0;
+    while x < len(a) || y < len(b)
+        invariant 0 <= x && x <= len(a) && 0 <= y && y <= len(b) && len(out) <= x + y
+        decreases len(a) + len(b) - i64(x) - i64(y)
+    {
+        let mut next: Run = Run { start: 0, end: 0 };
+        if y >= len(b) || (x < len(a) && vec_get::<Run>(a,x).start <= vec_get::<Run>(b,y).start) {
+            next = vec_get::<Run>(a,x);
+            x = x + 1;
+        } else {
+            next = vec_get::<Run>(b,y);
+            y = y + 1;
+        }
+        let mut joined: bool = false;
+        let tail: i64 = len(out) - 1;
+        if let Some(last) = vec_at_mut::<Run>(inout out, tail) {
+            if last.end >= next.start {
+                last.end = max(last.end, next.end);
+                joined = true;
+            }
+        }
+        if !joined { out.push(move next); }
+    }
+    return move out;
+}
+
+pub fn redact_provider_keys(text: str, keys: [String]) -> String ! alloc {
+    let mut runs: Vec<Run> = vec_new::<Run>();
+    for form in keys.iter() {
+        if len(form) == 0 { continue; }
+        if let Some(start) = text.find(form) {
+            let next: Vec<Run> = occurrence_runs(text, form, start);
+            if len(runs) == 0 { runs = move next; }
+            else { runs = merge_runs(runs, next); }
+        }
+    }
+    if len(runs) == 0 { return string_from(text); }
+    let mut out: String = string_new();
+    let mut last: usize = 0;
+    for run in runs.iter() {
+        out.push_str(part(text, last, run.start));
+        out.push_str("<redacted>");
+        last = run.end;
+    }
+    out.push_str(part(text, last, len(text)));
+    return move out;
+}
+
+fn first_line(s: str) -> ref str from(s) {
+    if let Some(end) = s.find("\n") {
+        if end > 0 && s[end-1] == 13 { return part(s, 0, end-1); }
+        return part(s, 0, end);
+    }
+    return s;
+}
+
+pub fn request_title(text: str, keys: [String]) -> String ! alloc {
+    let mut title: String = redact_provider_keys(first_line(trim(text)), keys);
+    let mut units: i64 = 0;
+    let mut cut: usize = len(title);
+    for (i, c) in title.char_indices()
+        invariant units <= REQUEST_TITLE_MAX && 0 <= units
+        invariant 0 <= cut && cut <= len(title) && is_char_boundary(title, cut)
+    {
+        units = units + 1;
+        if i64(c) > 65535 { units = units + 1; }
+        if units > REQUEST_TITLE_MAX { cut = usize(i); break; }
+    }
+    title = string_truncate(move title, i64(cut));
+    return move title;
+}
+
+fn first_sentence(s: str) -> ref str from(s) {
+    let mut ascii_stop: bool = false;
+    let mut wide_stop: bool = false;
+    for (i, c) in s.char_indices() {
+        if wide_stop || (ascii_stop && space_at(s, usize(i)) > 0) { return part(s, 0, usize(i)); }
+        ascii_stop = c == '.' || c == '!' || c == '?';
+        wide_stop = c == '。' || c == '！' || c == '？';
+    }
+    return s;
+}
+
+fn summary(text: str, title: Option<String>, keys: [String]) -> String ! alloc {
+    if let Some(value) = title {
+        let line: String = request_title(value, keys);
+        if len(line) > 0 { return move line; }
+    }
+    return request_title(first_sentence(trim(text)), keys);
+}
+pub enum Kind { Schedule, Parent, Session, DelegationResult }
+pub struct RequestSource { kind: Kind, id: String, session_id: Option<String>, sender_title: Option<String>, title: String }
+pub struct RemoteAi { session_title: Option<String>, session_id: Option<String> }
+pub struct Remote { device: String, name: Option<String>, ai: Option<RemoteAi> }
+pub enum SentFrom { Unknown, Local, Ai(id: String, title: Option<String>), Remote(data: Remote) }
+
+fn sender_title(remote: Remote, ai: RemoteAi) -> String ! alloc {
+    let mut label: String = string_new();
+    if let Some(name) = remote.name { label.push_str(name); }
+    if len(label) == 0 { label.push_str(remote.device); }
+    if let Some(extra) = ai.session_title {
+        if len(extra) > 0 {
+            if len(label) > 0 { label.push_str(" · "); }
+            label.push_str(extra);
+        }
+    }
+    return move label;
+}
+
+fn remote_id(device: str, ai: RemoteAi) -> String ! alloc {
+    if let Some(id) = ai.session_id { return string_from(id); }
+    return string_from(device);
+}
+
+fn copy_title(name: Option<String>) -> Option<String> ! alloc {
+    if let Some(n) = name { return Some(string_from(n)); }
+    return None;
+}
+
+fn remote_source(remote: Remote, text: str, title: Option<String>, keys: [String]) -> Option<RequestSource> ! alloc {
+    if let Some(ai) = remote.ai {
+        return Some(RequestSource { kind: Kind::Session, id: remote_id(remote.device, ai),
+            session_id: None, sender_title: Some(sender_title(remote, ai)), title: summary(text, title, keys) });
+    }
+    return None;
+}
+
+// Incoming fields can only contain a message.
+pub fn incoming_request_source(parent: Option<String>, sender: SentFrom, text: str,
+    title: Option<String>, scheduled: Option<RequestSource>, keys: [String]) -> Option<RequestSource> ! alloc
+{
+    if let Some(schedule) = scheduled { return scheduled; }
+    match sender {
+        SentFrom::Ai(id, name) => {
+            let mut kind: Kind = Kind::Session;
+            if let Some(p) = parent { if p == id { kind = Kind::Parent; } }
+            return Some(RequestSource { kind: kind, id: string_from(id), session_id: Some(string_from(id)),
+                sender_title: copy_title(name), title: summary(text, title, keys) });
+        }
+        SentFrom::Remote(remote) => {
+            return remote_source(remote, text, title, keys);
+        }
+        _ => { return None; }
+    }
+}
