@@ -1,3 +1,49 @@
+macro_rules! archive_decoders {
+    ($m:ident,$loc:ident,$ocr:ident) => {
+        let s = |v: &Value| v.as_str().unwrap().to_owned();
+        let num = |v: &Value| v.as_i64().unwrap();
+        let yes = |v: &Value| v.as_bool().unwrap();
+        let $loc = |l: &Value| match l["kind"].as_str().unwrap() {
+            "page" => Loc::Page(num(&l["page"])),
+            "block" => Loc::Block(num(&l["from"]), num(&l["to"])),
+            "lines" => Loc::Lines(num(&l["from"]), num(&l["to"])),
+            "image" => Loc::Image,
+            "cells" => Loc::Cells(
+                s(&l["sheet"]),
+                s(&l["range"]),
+                num(&l["row1"]),
+                num(&l["row2"]),
+                num(&l["col1"]),
+                num(&l["col2"]),
+            ),
+            _ => panic!(),
+        };
+        let $ocr = |o: &Value| {
+            (!o.is_null()).then(|| Ocr {
+                confidence: o["confidence"].as_f64().unwrap(),
+                blurry: yes(&o["blurry"]),
+            })
+        };
+    };
+}
+macro_rules! archive_chunks {
+    ($m:ident,$d:expr) => {{
+        use $m::*;
+        let d = $d;
+        let s = |v: &Value| v.as_str().unwrap().to_owned();
+        archive_decoders!($m, loc, ocr);
+        d["chunks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| Chunk {
+                loc: loc(&x["loc"]),
+                text: s(&x["text"]),
+                ocr: ocr(&x["ocr"]),
+            })
+            .collect::<Vec<_>>()
+    }};
+}
 // Test-only JSON <-> typed records, and synthetic IO around the pure functions.
 macro_rules! archive_run {
     ($m:ident,$c:expr,$big:expr) => {{
@@ -23,44 +69,43 @@ macro_rules! archive_run {
             let n=num(&c["n"]);
             let sizes=|st:&Caches|{let(t,i)=cache_sizes(st);json!({"tables":t,"indexes":i})};
             let mut result=vec![];
-            for i in 0..n{
+            for item in c["reads"].as_array().unwrap(){
+                let i=num(&item[0]);
+                let stamp=item[1].as_f64().unwrap();
                 let dir=format!("/base/{i}");
+                let mut ops=vec![];
                 for index in [true,false]{
-                    let path=format!("{dir}/{}",if index{"index.json"}else{"chunks.json"});
-                    assert!(matches!(cache_access(&mut state,&dir,&path,1,index,false,b'/'),Access::Miss));
-                    assert!(matches!(cache_access(&mut state,&dir,&path,1,index,true,b'/'),Access::Fill(..)));
-                    assert!(matches!(cache_access(&mut state,&dir,&path,1,index,false,b'/'),Access::Hit(_)));
-                    assert!(matches!(cache_access(&mut state,&dir,&path,2,index,false,b'/'),Access::Miss));
-                    assert!(matches!(cache_access(&mut state,&dir,&path,2,index,true,b'/'),Access::Fill(_,false)));
+                    let name=if index{"index.json"}else{"chunks.json"};
+                    let path=format!("{dir}/{name}");
+                    match cache_access(&mut state,&dir,&path,stamp,index,false,b'/'){
+                        Access::Miss=>{
+                            ops.push(json!(["readFile",format!("{i}/{name}")]));
+                            assert!(matches!(cache_access(&mut state,&dir,&path,stamp,index,true,b'/'),Access::Fill(..)));
+                        }
+                        Access::Hit(_)=>{}
+                        _=>panic!()
+                    }
                 }
-                result.push(sizes(&state));
+                result.push(json!([sizes(&state),ops]));
             }
             set_ended(&mut state,"/base",true);
-            let rejected=matches!(cache_access(&mut state,"/base/0","/base/0/index.json",1,true,false,b'/'),Access::Ended);
-            assert!(matches!(cache_access(&mut state,"/base/0","/base/0/index.json",1,true,true,b'/'),Access::Ended));
+            let rejected=matches!(cache_access(&mut state,"/base/0","/base/0/index.json",1.0,true,false,b'/'),Access::Ended);
+            assert!(matches!(cache_access(&mut state,"/base/0","/base/0/index.json",1.0,true,true,b'/'),Access::Ended));
             set_ended(&mut state,"/base",false);
             let drops=(0..n).map(|i|drop_caches(&mut state,&format!("/base/{i}"),b'/')).collect::<Vec<_>>();
             json!([result,rejected,drops,sizes(&state)])
         }
         "evict"=>{
-            let entries=c["entries"].as_array().unwrap().iter().map(|e|Entry{name:s(&e["name"]),is_dir:yes(&e["is_dir"]),mtime:num(&e["mtime"]),v:num(&e["v"]),status_present:yes(&e["status"]),bytes:e["bytes"].as_u64().unwrap()}).collect::<Vec<_>>();
-            let plan=evict_plan(&entries,num(&c["now"]),c["limit"].as_u64().unwrap(),&strings(&c["pinned"]),&s(&c["keep"]));
+            let entries=c["entries"].as_array().unwrap().iter().map(|e|Entry{name:s(&e["name"]),is_dir:yes(&e["is_dir"]),mtime:e["mtime"].as_f64().unwrap(),v:num(&e["v"]),status_present:yes(&e["status"]),bytes:e["bytes"].as_f64().unwrap()}).collect::<Vec<_>>();
+            let plan=evict_plan(&entries,num(&c["now"]),c["limit"].as_f64().unwrap(),&strings(&c["pinned"]),&s(&c["keep"]));
             let erased=entries.iter().enumerate().filter(|(i,_)|matches!(plan.acts[*i].act,Act::RemoveStale)||plan.remove.contains(i)).map(|(_,e)|&e.name).collect::<Vec<_>>();
             let valid=entries.iter().map(|e|is_version(&e.name)).collect::<Vec<_>>();
             json!([plan.remove.len(),erased,valid])
         }
         "doc"=>{
             let d=&c["data"];
-            let loc=|l:&Value|match l["kind"].as_str().unwrap(){
-                "page"=>Loc::Page(num(&l["page"])),
-                "block"=>Loc::Block(num(&l["from"]),num(&l["to"])),
-                "lines"=>Loc::Lines(num(&l["from"]),num(&l["to"])),
-                "image"=>Loc::Image,
-                "cells"=>Loc::Cells(s(&l["sheet"]),s(&l["range"]),num(&l["row1"]),num(&l["row2"]),num(&l["col1"]),num(&l["col2"])),
-                _=>panic!(),
-            };
-            let ocr=|o:&Value|(!o.is_null()).then(||Ocr{confidence:o["confidence"].as_f64().unwrap(),blurry:yes(&o["blurry"])});
-            let chunks=d["chunks"].as_array().unwrap().iter().map(|x|Chunk{loc:loc(&x["loc"]),text:s(&x["text"]),ocr:ocr(&x["ocr"])}).collect::<Vec<_>>();
+            archive_decoders!($m,loc,ocr);
+            let chunks=archive_chunks!($m,d);
             let bin=binary(&chunks);
             let table=chunk_table(&chunks);
             let blocks=d["blocks"].as_array().map(|items|block_table(&items.iter().map(|b|Block{n:num(&b["n"]),kind:s(&b["kind"]),chars:num(&b["chars"])}).collect::<Vec<_>>()));
@@ -100,4 +145,79 @@ macro_rules! archive_run {
         _=>panic!(),
         }
     }};
+}
+
+use serde_json::Value;
+
+// The optional vector fields block DOC-3. Never substitute this result for a Pruv value.
+pub fn hand_meta(c: &Value, bytes: i64) -> String {
+    use crate::hand::*;
+    let d = &c["data"];
+    let s = &d["status"];
+    let text = |v: &Value| v.as_str().unwrap().to_owned();
+    let opt = |v: &Value| v.as_str().map(str::to_owned);
+    let n = |v: &Value| v.as_i64().unwrap();
+    let strings = |v: &Value| v.as_array().unwrap().iter().map(text).collect();
+    let msg = |v: &Value| {
+        if v.is_null() {
+            return Wire::Null;
+        }
+        let args = v["args"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(k, a)| {
+                if let Some(n) = a.as_f64() {
+                    Arg::Number(k.clone(), n)
+                } else {
+                    Arg::Text(k.clone(), text(a))
+                }
+            })
+            .collect();
+        Wire::Msg(text(&v["key"]), args)
+    };
+    let wires = |v: &Value| v.as_array().map(|a| a.iter().map(msg).collect());
+    let status = Status {
+        kind: text(&s["kind"]),
+        state: text(&s["state"]),
+        source: opt(&s["sourceVersion"]),
+        version: opt(&s["version"]),
+        doc: s["ref"].as_object().map(|r| DocRef {
+            version: text(&r["version"]),
+            root: opt(&r["root"]),
+        }),
+        chunks: s["chunkCount"].as_i64(),
+        chars: s["charCount"].as_i64(),
+        loc_kind: opt(&s["locKind"]),
+        missing: strings(&s["missing"]),
+        notes: strings(&s["notes"]),
+        missing_i18n: wires(&s["missingI18n"]),
+        notes_i18n: wires(&s["notesI18n"]),
+        reason: opt(&s["reason"]),
+        reason_i18n: msg(&s["reasonI18n"]),
+        pages: s["pages"].as_i64(),
+        blocks: s["blocks"].as_i64(),
+        lines: s["lines"].as_i64(),
+        sheets: s["sheets"].as_array().map(|a| {
+            a.iter()
+                .map(|x| Sheet {
+                    name: text(&x["name"]),
+                    rows: n(&x["rows"]),
+                    cols: n(&x["cols"]),
+                })
+                .collect()
+        }),
+        ocr: s["ocr"].as_object().map(|o| Summary {
+            units: n(&o["units"]),
+            confidence: o["confidence"].as_f64().unwrap(),
+            blurry: n(&o["blurry"]),
+        }),
+        size: s["size"].as_i64(),
+    };
+    meta_json(
+        d["extractor"].as_str().unwrap(),
+        n(&c["now"]),
+        bytes,
+        &status,
+    )
 }

@@ -15,7 +15,7 @@ require("node:module").registerHooks({resolve(name, ctx, next) {
 let trace;
 if (piece==='archive') {
   const fsp=require('node:fs/promises');
-  for(const name of ['rm','mkdir','writeFile','rename']) {
+  for(const name of ['rm','mkdir','writeFile','rename','readFile']) {
     const actual=fsp[name];
     fsp[name]=function(...args) {
       if (trace) {
@@ -46,7 +46,7 @@ async function oracle(c) {
     case 'search': {
       const bytes=api.buildIndex(c.texts).toString('utf8');
       return [api.needsCodePointIndex(c.legacy),api.tokenize(c.query),bytes,
-        [...api.scoreIndex(JSON.parse(bytes),c.query)].map(([n,v])=>[n,Math.round(v*1e10)])];
+        [...api.scoreIndex(JSON.parse(bytes),c.query)]];
     }
     case 'png': {
       const out=api.encodePng({width:c.w,height:c.h,kind:c.k,data:Buffer.from(c.hex,'hex')},c.cap);
@@ -77,12 +77,19 @@ async function archiveCase(c) {
     }
     if (c.op==='cache') {
       const result=[];
-      for(let i=0;i<c.n;i++){
+      for(let i=0;i<c.n;i++) fs.mkdirSync(file(String(i)));
+      for (const [i,stamp] of c.reads) {
         const d=file(String(i));
-        fs.mkdirSync(d);
-        for (const name of ['chunks.json','index.json']) fs.writeFileSync(path.join(d,name),'[]');
-        await api.readIndex(d); await api.readChunkHeads(d);
-        result.push(api.archiveCacheSizes());
+        for (const name of ['index.json','chunks.json']) {
+          const p=path.join(d,name);
+          if (!fs.existsSync(p)) fs.writeFileSync(p,'[]');
+          fs.utimesSync(p,1700000000+stamp,1700000000+stamp);
+        }
+        trace={base,ops:[]};
+        await api.readIndex(d);
+        await api.readChunkHeads(d);
+        result.push([api.archiveCacheSizes(),trace.ops]);
+        trace=undefined;
       }
       api.markRootEnded(base);
       const rejected=await api.readIndex(file('0')).then(()=>false,()=>true);
@@ -103,6 +110,7 @@ async function archiveCase(c) {
       const erased=c.entries.filter(e=>!fs.existsSync(file(e.name))).map(e=>e.name);
       return [removed,erased,c.entries.map(e=>load('versions').VERSION_PATTERN.test(e.name))];
     }
+    Date.now=()=>c.now;
     const {version,index}=c.data;
     if (c.replacing)fs.mkdirSync(file(version));
     trace={base,ops:[]};
@@ -110,7 +118,8 @@ async function archiveCase(c) {
     const ops=trace.ops;
     trace=undefined;
     const d=file(version);
-    const meta=JSON.parse(read(version,'meta.json'));
+    const original=read(version,'meta.json');
+    const meta=JSON.parse(original);
     if(c.mode==='legacy')delete meta.codePointIndex;
     if(c.mode==='invalid')meta.v=2;
     if(c.mode==='missing')delete meta.status;
@@ -120,8 +129,12 @@ async function archiveCase(c) {
     const rows=await api.readChunks(d,c.first,c.last);
     const repaired=await api.readIndex(d);
     const blocks=c.data.blocks?read(version,'blocks.json'):null;
+    if (blocks!==null && JSON.stringify(await api.readBlocks(d))!==blocks) throw Error("block read mismatch");
+    if (c.data.previewHtml!==undefined && await api.readPreviewHtml(d)!==c.data.previewHtml)
+      throw Error("preview mismatch");
+    if (read(version,'index.json')!==index) throw Error("index mutated");
     return [bytes,fs.readFileSync(file(version,'chunks.bin')).toString('hex'),read(version,'chunks.json'),
-            blocks,heads,rows,JSON.stringify(repaired),accepted,ops];
+            blocks,heads,rows,JSON.stringify(repaired),accepted,ops,original];
   } finally {
     Date.now=save;
     api.dropArchiveCaches(base);

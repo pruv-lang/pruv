@@ -203,11 +203,11 @@ pub fn root_ended(path: str, roots: Vec<String>, sep: u8) -> bool {
 
 
 // ---------------------------------------------------------------- evict (archive.ts:163-194) as a plan
-pub struct Entry { name: String, is_dir: bool, mtime: i64, v: i64, status_present: bool, bytes: u64 }
+pub struct Entry { name: String, is_dir: bool, mtime: f64, v: i64, status_present: bool, bytes: f64 }
 pub enum Act { Skip, RemoveStale, Count }
 pub struct ActRow { act: Act }
 pub struct EvictPlan { acts: Vec<ActRow>, remove: Vec<usize> }
-struct Counted { mtime: i64, index: usize }
+struct Counted { mtime: f64, index: usize }
 
 fn hex_digit(b: u8) -> bool {
   return (b >= 48 && b <= 57) || (b >= 97 && b <= 102);
@@ -246,56 +246,26 @@ fn is_temp_name(name: str) -> bool {
   return tmp || old;
 }
 
-fn stale_ms() -> i64 {
-  return 3600000;
-}
-
-fn clamp_bytes(b: u64) -> u64
-  ensures result <= 1099511627776
-{
-  if b > 1099511627776 {
-    return 1099511627776;
-  }
-  return b;
-}
-
 fn by_mtime(a: Counted, b: Counted) -> i64 {
   if a.mtime < b.mtime { return -1; }
   if a.mtime > b.mtime { return 1; }
   return 0;
 }
 
-fn pinned_or_keep(pinned: Vec<String>, keep: str, name: str) -> bool {
-  if string_eq(name, keep) {
-    return true;
-  }
-  let mut j: usize = 0;
-  while j < usize(len(pinned))
-    invariant j <= usize(len(pinned))
-    decreases usize(len(pinned)) - j
-  {
-    if string_eq(vec_get::<String>(pinned, i64(j)), name) {
-      return true;
-    }
-    j = j + 1;
-  }
-  return false;
-}
-
-pub fn evict_plan(entries: Vec<Entry>, now: i64, limit: u64, pinned: Vec<String>, keep: str) -> EvictPlan ! alloc
+pub fn evict_plan(entries: Vec<Entry>, now: i64, limit: f64, pinned: Vec<String>, keep: str) -> EvictPlan ! alloc
   requires len(entries) <= 1048576 && len(pinned) <= 1048576 && 0 <= now && now <= 1152921504606846976
 {
   let mut acts: Vec<ActRow> = vec_new::<ActRow>();
   vec_reserve::<ActRow>(inout acts, len(entries));
   let mut counted: Vec<Counted> = vec_new::<Counted>();
-  let mut total: u64 = 0;
+  let mut total: f64 = 0.0;
   let mut i: usize = 0;
   while i < usize(len(entries))
-    invariant i <= usize(len(entries)) && len(acts) == i64(i) && len(counted) <= i64(i) && total <= 1099511627776 * u64(i)
+    invariant i <= usize(len(entries)) && len(acts) == i64(i) && len(counted) <= i64(i)
     decreases usize(len(entries)) - i
   {
     let e: ref Entry = vec_get::<Entry>(entries, i64(i));
-    let stale: bool = e.mtime < now - stale_ms();
+    let stale: bool = f64(now) - e.mtime > 3600000.0;
     let mut act: Act = Act::Skip;
     if e.is_dir {
       if !is_version(e.name) {
@@ -308,7 +278,7 @@ pub fn evict_plan(entries: Vec<Entry>, now: i64, limit: u64, pinned: Vec<String>
         }
       } else {
         act = Act::Count;
-        total = total + clamp_bytes(e.bytes);
+        total = total + e.bytes;
         counted = vec_push::<Counted>(move counted, Counted { mtime: e.mtime, index: i });
       }
     }
@@ -317,6 +287,13 @@ pub fn evict_plan(entries: Vec<Entry>, now: i64, limit: u64, pinned: Vec<String>
   }
   vec_sort_by::<Counted>(inout counted, by_mtime);
   let mut remove: Vec<usize> = vec_new::<usize>();
+  let mut pins: HashMap<ref str, bool> = map_new::<ref str, bool>();
+  if total > limit {
+    for j in 0..len(pinned) invariant len(pins) <= j {
+      let key: ref str = vec_get::<String>(pinned, j);
+      pins = map_insert::<ref str, bool>(move pins, key, true);
+    }
+  }
   let mut k: usize = 0;
   while k < usize(len(counted)) && total > limit
     invariant k <= usize(len(counted)) && len(remove) <= i64(k)
@@ -325,12 +302,9 @@ pub fn evict_plan(entries: Vec<Entry>, now: i64, limit: u64, pinned: Vec<String>
     let idx: usize = vec_get::<Counted>(counted, i64(k)).index;
     if idx < usize(len(entries)) {
       let e: ref Entry = vec_get::<Entry>(entries, i64(idx));
-      if !pinned_or_keep(pinned, keep, e.name) {
+      if !string_eq(e.name, keep) && !map_contains::<ref str, bool>(pins, e.name) {
         remove = vec_push::<usize>(move remove, idx);
-        let b: u64 = clamp_bytes(e.bytes);
-        if b <= total {
-          total = total - b;
-        }
+        total = total - e.bytes;
       }
     }
     k = k + 1;
@@ -396,7 +370,7 @@ pub fn read_chunks(rows: Vec<Row>, first: i64, last: i64, start: i64, span: [u8]
   return move out;
 }
 
-pub struct Stamp { path: String, mtime: i64 }
+pub struct Stamp { path: String, mtime: f64 }
 pub struct Cache { rows: Vec<Stamp> }
 pub struct Caches { ended: Vec<String>, tables: Cache, indexes: Cache }
 pub enum Access { Ended, Hit(slot: i64), Miss, Fill(slot: i64, evicted: bool) }
@@ -414,7 +388,7 @@ pub fn set_ended(inout state: Caches, root: str, ended: bool) -> () ! alloc {
   }
 }
 
-fn access(inout cache: Cache, path: str, time: i64, cap: i64, fill: bool) -> Access ! alloc
+fn access(inout cache: Cache, path: str, time: f64, cap: i64, fill: bool) -> Access ! alloc
   requires cap > 0 && cap <= 8
 {
   let n: i64 = len(cache.rows);
@@ -440,7 +414,7 @@ fn access(inout cache: Cache, path: str, time: i64, cap: i64, fill: bool) -> Acc
 }
 
 // Probe before IO, then check ended roots again at completion.
-pub fn cache_access(inout state: Caches, dir: str, path: str, time: i64, index: bool, fill: bool, sep: u8) -> Access ! alloc {
+pub fn cache_access(inout state: Caches, dir: str, path: str, time: f64, index: bool, fill: bool, sep: u8) -> Access ! alloc {
   if root_ended(dir, state.ended, sep) { return Access::Ended; }
   if index { return access(inout state.indexes, path, time, 4, fill); }
   return access(inout state.tables, path, time, 8, fill);

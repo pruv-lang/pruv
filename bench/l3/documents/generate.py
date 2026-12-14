@@ -87,6 +87,8 @@ def search_cases():
     for i, q in enumerate(words):
         for texts in ([], [''], words, [q, q+' '+q, q.upper(), ' ', q+q]):
             yield dict(texts=texts, query=q+' '+q, legacy='"'+q+'"')
+    for key in ('𠀀漢文', r'\ud840\udc00漢文', '漢𠀀文'):
+        yield dict(texts=['𠀀漢文'],query='𠀀漢',legacy='{"'+key+'":[0,1]}')
     for i in range(55):
         yield dict(texts=[' '.join(rng.choices(words,k=rng.randrange(1,40))) for _ in range(i)],
                    query=' '.join(rng.choices(words,k=7)), legacy='{"𠀀AB":1}')
@@ -142,7 +144,7 @@ def archive_cases():
                 if mode in ('current','legacy'):
                     data.update(blocks=blocks,previewHtml='<p>🐈</p>' if mode=='current' else '')
                 data['status'] = dict(data['status'],chunkCount=count,charCount=sum(len(r['text'].encode('utf-16le'))//2 for r in rows))
-                yield dict(op='doc',mode=mode,replacing=first==2,data=data,first=first,last=last,big=count==2500,
+                yield dict(op='doc',now=1800000000000,mode=mode,replacing=first==2,data=data,first=first,last=last,big=count==2500,
                            metadata=dict(v=2 if mode=='invalid' else 1,status=mode!='missing',current=mode!='legacy'))
     now = 1800000000000
     entries = []
@@ -153,7 +155,20 @@ def archive_cases():
     for limit in (0,100,230,330,440,550,10000):
         for pinned in ([],['1'*64,'4'*64]):
             yield dict(op='evict',entries=entries,now=now,limit=limit,pinned=pinned,keep='2'*64)
+    yield dict(op='evict',entries=entries,now=now,limit=0,pinned=[e['name'] for e in entries],keep='')
+    # Sub-millisecond ordering reverses name order. A large entry must not be clamped.
+    precise = [dict(entries[4],mtime=now-0.25,bytes=2**40+5),
+               dict(entries[6],mtime=now-0.75,bytes=1)]
+    for limit in (2**40+5,2**40+1):
+        yield dict(op='evict',entries=precise,now=now,limit=limit,pinned=[],keep='')
     for root in ('/root','/root/','/','/문서',''):
         yield dict(op='roots',root=root,paths=[root,root+'2',root+'/a',root+'/',root+'/서브/file','/other',''])
     for n in (0,1,4,5,8,9,12):
-        yield dict(op='cache',n=n)
+        reads = []
+        for i in range(n):
+            if i in (4,8):
+                reads.append((0,1))
+            reads.append((i,1))
+        if n:
+            reads.extend([(0,1), (0,2), (0,2)])
+        yield dict(op='cache',n=n,reads=reads)

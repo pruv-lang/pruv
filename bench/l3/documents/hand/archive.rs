@@ -159,10 +159,10 @@ pub fn root_ended(path: &str, roots: &[String], sep: u8) -> bool {
 pub struct Entry {
     pub name: String,
     pub is_dir: bool,
-    pub mtime: i64,
+    pub mtime: f64,
     pub v: i64,
     pub status_present: bool,
-    pub bytes: u64,
+    pub bytes: f64,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Act {
@@ -178,7 +178,7 @@ pub struct EvictPlan {
     pub remove: Vec<usize>,
 }
 struct Counted {
-    mtime: i64,
+    mtime: f64,
     index: usize,
 }
 
@@ -195,20 +195,20 @@ fn is_temp_name(name: &str) -> bool {
     name.starts_with(".tmp-") || name.starts_with(".old-")
 }
 
-const STALE_MS: i64 = 3_600_000;
+const STALE_MS: f64 = 3_600_000.0;
 
 pub fn evict_plan(
     entries: &[Entry],
     now: i64,
-    limit: u64,
+    limit: f64,
     pinned: &[String],
     keep: &str,
 ) -> EvictPlan {
     let mut acts = Vec::with_capacity(entries.len());
     let mut counted = Vec::new();
-    let mut total: u64 = 0;
+    let mut total: f64 = 0.0;
     for (i, e) in entries.iter().enumerate() {
-        let stale = e.mtime < now - STALE_MS;
+        let stale = now as f64 - e.mtime > STALE_MS;
         let act = if !e.is_dir {
             Act::Skip
         } else if !is_version(&e.name) {
@@ -233,14 +233,20 @@ pub fn evict_plan(
         };
         acts.push(ActRow { act });
     }
-    counted.sort_by(|a, b| a.mtime.cmp(&b.mtime));
+    counted.sort_by(|a, b| a.mtime.partial_cmp(&b.mtime).unwrap());
     let mut remove = Vec::new();
+    let mut pins = std::collections::HashMap::new();
+    if total > limit {
+        for key in pinned {
+            pins.insert(key.as_str(), true);
+        }
+    }
     for c in &counted {
         if total <= limit {
             break;
         }
         let e = &entries[c.index];
-        if pinned.iter().any(|p| *p == e.name) || e.name == keep {
+        if e.name == keep || pins.contains_key(e.name.as_str()) {
             continue;
         }
         remove.push(c.index);
@@ -338,7 +344,7 @@ pub fn read_chunks(
 }
 pub struct Stamp {
     pub path: String,
-    pub mtime: i64,
+    pub mtime: f64,
 }
 pub struct Cache {
     pub rows: Vec<Stamp>,
@@ -366,7 +372,7 @@ pub fn set_ended(s: &mut Caches, root: &str, ended: bool) {
         s.ended.push(root.to_owned())
     }
 }
-fn access(cache: &mut Cache, path: &str, time: i64, cap: usize, fill: bool) -> Access {
+fn access(cache: &mut Cache, path: &str, time: f64, cap: usize, fill: bool) -> Access {
     let n = cache.rows.len();
     for (i, e) in cache.rows.iter_mut().enumerate() {
         if e.path == path {
@@ -398,7 +404,7 @@ pub fn cache_access(
     s: &mut Caches,
     dir: &str,
     path: &str,
-    time: i64,
+    time: f64,
     index: bool,
     fill: bool,
     sep: u8,
@@ -466,4 +472,172 @@ pub fn write_plan(
         actions.push(Rename(tmp.into(), version.into()))
     }
     actions
+}
+
+// DOC-3. This reference is checked separately against TypeScript.
+pub enum Arg {
+    Text(String, String),
+    Number(String, f64),
+}
+pub enum Wire {
+    Null,
+    Msg(String, Vec<Arg>),
+}
+pub struct Sheet {
+    pub name: String,
+    pub rows: i64,
+    pub cols: i64,
+}
+pub struct Summary {
+    pub units: i64,
+    pub confidence: f64,
+    pub blurry: i64,
+}
+pub struct DocRef {
+    pub version: String,
+    pub root: Option<String>,
+}
+pub struct Status {
+    pub kind: String,
+    pub state: String,
+    pub source: Option<String>,
+    pub version: Option<String>,
+    pub doc: Option<DocRef>,
+    pub chunks: Option<i64>,
+    pub chars: Option<i64>,
+    pub loc_kind: Option<String>,
+    pub missing: Vec<String>,
+    pub notes: Vec<String>,
+    pub missing_i18n: Option<Vec<Wire>>,
+    pub notes_i18n: Option<Vec<Wire>>,
+    pub reason: Option<String>,
+    pub reason_i18n: Wire,
+    pub pages: Option<i64>,
+    pub blocks: Option<i64>,
+    pub lines: Option<i64>,
+    pub sheets: Option<Vec<Sheet>>,
+    pub ocr: Option<Summary>,
+    pub size: Option<i64>,
+}
+fn message(out: &mut String, wire: &Wire) {
+    let Wire::Msg(key, args) = wire else {
+        out.push_str("null");
+        return;
+    };
+    out.push_str(r#"{"key":"#);
+    quote(out, key);
+    if !args.is_empty() {
+        out.push_str(r#","args":{"#);
+        for (i, arg) in args.iter().enumerate() {
+            if i > 0 {
+                out.push(',')
+            }
+            match arg {
+                Arg::Text(k, t) => {
+                    quote(out, k);
+                    out.push(':');
+                    quote(out, t);
+                }
+                Arg::Number(k, n) => {
+                    quote(out, k);
+                    write!(out, ":{n}").unwrap();
+                }
+            }
+        }
+        out.push('}');
+    }
+    out.push('}');
+}
+fn array<T>(out: &mut String, items: &[T], emit: impl Fn(&mut String, &T)) {
+    out.push('[');
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 {
+            out.push(',')
+        }
+        emit(out, item);
+    }
+    out.push(']');
+}
+fn optional_number(out: &mut String, key: &str, n: Option<i64>) {
+    if let Some(n) = n {
+        write!(out, r#","{key}":{n}"#).unwrap();
+    }
+}
+pub fn meta_json(extractor: &str, now: i64, bytes: i64, s: &Status) -> String {
+    let mut out = String::from(r#"{"v":1,"codePointIndex":true,"extractor":"#);
+    let j = &mut out;
+    quote(j, extractor);
+    write!(
+        j,
+        r#","createdAt":{now},"bytes":{bytes},"status":{{"kind":"#
+    )
+    .unwrap();
+    quote(j, &s.kind);
+    j.push_str(r#","state":"#);
+    quote(j, &s.state);
+    if let Some(source) = &s.source {
+        j.push_str(r#","sourceVersion":"#);
+        quote(j, source);
+    }
+    if let Some(version) = &s.version {
+        j.push_str(r#","version":"#);
+        quote(j, version);
+    }
+    if let Some(doc) = &s.doc {
+        j.push_str(r#","ref":{"version":"#);
+        quote(j, &doc.version);
+        if let Some(root) = &doc.root {
+            j.push_str(r#","root":"#);
+            quote(j, root);
+        }
+        j.push('}');
+    }
+    optional_number(j, "chunkCount", s.chunks);
+    optional_number(j, "charCount", s.chars);
+    if let Some(loc) = &s.loc_kind {
+        j.push_str(r#","locKind":"#);
+        quote(j, loc);
+    }
+    j.push_str(r#","missing":"#);
+    array(j, &s.missing, |out, t| quote(out, t));
+    j.push_str(r#","notes":"#);
+    array(j, &s.notes, |out, t| quote(out, t));
+    if let Some(w) = &s.missing_i18n {
+        j.push_str(r#","missingI18n":"#);
+        array(j, w, message);
+    }
+    if let Some(w) = &s.notes_i18n {
+        j.push_str(r#","notesI18n":"#);
+        array(j, w, message);
+    }
+    if let Some(reason) = &s.reason {
+        j.push_str(r#","reason":"#);
+        quote(j, reason);
+    }
+    if !matches!(s.reason_i18n, Wire::Null) {
+        j.push_str(r#","reasonI18n":"#);
+        message(j, &s.reason_i18n);
+    }
+    optional_number(j, "pages", s.pages);
+    optional_number(j, "blocks", s.blocks);
+    optional_number(j, "lines", s.lines);
+    if let Some(sheets) = &s.sheets {
+        j.push_str(r#","sheets":"#);
+        array(j, sheets, |out, sheet| {
+            out.push_str(r#"{"name":"#);
+            quote(out, &sheet.name);
+            write!(out, r#","rows":{},"cols":{}}}"#, sheet.rows, sheet.cols).unwrap();
+        });
+    }
+    if let Some(o) = &s.ocr {
+        write!(
+            j,
+            r#","ocr":{{"units":{},"confidence":{},"blurry":{}}}"#,
+            o.units, o.confidence, o.blurry
+        )
+        .unwrap();
+    }
+    optional_number(j, "size", s.size);
+    j.push_str("}}");
+    out
 }

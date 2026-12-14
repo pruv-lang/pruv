@@ -132,7 +132,7 @@ pub fn png_ihdr(out_w: i64, out_h: i64, kind: i64) -> Vec<u8> {
 }
 
 // ---------------------------------------------------------------- chunk
-// The CRC-32 table (reflected polynomial 0xEDB88320) as a fn, as in root.pruv.
+// The CRC-32 table (reflected polynomial 0xEDB88320) as a fn, as in png.pruv.
 fn crc_table() -> [i64; 256] {
     [
         0, 1996959894, 3993919788, 2567524794, 124634137, 1886057615, 3915621685, 2657392035,

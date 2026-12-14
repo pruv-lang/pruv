@@ -2,12 +2,14 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import subprocess as sp
 import tempfile
 import sys
 import re
+import shutil
 import zlib
 
 sys.dont_write_bytecode = True
@@ -56,6 +58,8 @@ def png_payload(encoded):
 
 
 def judge(tmp, piece, args):
+    if piece == 'decode' and (HERE/'ks.bin').read_bytes() != generate.ks_table():
+        raise ValueError('KS grid differs from the pinned repertoire')
     guard()
     sol, exe = tmp / 'sol.rs', tmp / 'check'
     sp.run([PRUVC, HERE / (piece+'.pruv'), '--emit', 'rs', '-o', sol], check=True)
@@ -73,7 +77,7 @@ def judge(tmp, piece, args):
     deps = PRUVC.parent/'deps'
     serde = max(deps.glob('libserde_json-*.rlib'), key=lambda p:p.stat().st_mtime)
     guard()
-    sp.run(['rustc','--edition=2021','-O','-C','lto=fat','--cfg',piece,'-L',f'dependency={deps}',
+    sp.run([shutil.which('rustc') or Path.home()/'.cargo/bin/rustc','--edition=2021','-O','-C','lto=fat','--cfg',piece,'-L',f'dependency={deps}',
             '--extern',f'serde_json={serde}',tmp/'main.rs','-o',exe], check=True)
     cases = list(getattr(generate,piece+'_cases')())
     lines = ''.join(json.dumps(c)+'\n' for c in cases)
@@ -83,12 +87,32 @@ def judge(tmp, piece, args):
     both = sp.check_output([exe],input=lines,text=True).rstrip('\n').split('\n')
     assert len(cases) == len(oracle) == len(both) > 0
     hashes = []
+    metadata = []
     different = 0
+    largest_delta = 0
     for i,(ref,pair) in enumerate(zip(oracle,both)):
         results = [json.loads(ref),*json.loads(pair)]
-        if piece == 'png':
+        if piece == 'archive' and cases[i]['op'] == 'doc':
+            # DOC-3 has a separate two-way check. Pruv never receives this output.
+            ts_meta, rust_meta = (json.loads(r.pop()) for r in results[:2])
+            assert ts_meta == rust_meta, ('metadata', i, ts_meta, rust_meta)
+            metadata.append(digest(ts_meta))
+            if args.hashes:
+                print('metadata-hand-only', i, metadata[-1])
+        if piece in ('search', 'png'):
             assert results[1] == results[2]
-            different += results[0] != results[2]
+            if results[0] != results[2]:
+                different += 1
+                if args.hashes:
+                    print(piece, i, 'raw TS and Rust/Pruv', digest(results[0]), digest(results[2]))
+        if piece == 'search':
+            for (_, ref_score), (_, score) in zip(results[0][-1], results[2][-1]):
+                diff = abs(ref_score - score)
+                largest_delta = max(largest_delta, diff)
+                assert diff <= 8 * math.ulp(float(ref_score)), (i, ref_score, score)
+            for result in results:
+                result[-1] = [[cell, math.floor(score * 1e10 + 0.5)] for cell, score in result[-1]]
+        if piece == 'png':
             results = list(map(png_payload, results))
         h = list(map(digest,results))
         if len(set(h)) != 1:
@@ -96,20 +120,26 @@ def judge(tmp, piece, args):
         if args.hashes:
             print(piece,i,h[0])
         hashes.append(h[0])
+    if metadata:
+        print('metadata-hand-only',len(metadata),'matched',digest(metadata))
     if different:
-        print(piece,different,'different encodings')
+        print(piece, different, 'different encodings' if piece == 'png' else f'score differences, max {largest_delta}')
     print(piece,len(hashes),'matched',digest(hashes),flush=True)
 
 
 if __name__ == '__main__':
+    if not __debug__:
+        raise SystemExit('Run without -O so all oracle checks are enabled')
     parser = argparse.ArgumentParser()
     parser.add_argument('pieces',nargs='*',default=['zip','decode','chunker','search','png','archive'])
     parser.add_argument('--timing',action='store_true')
     parser.add_argument('--hashes',action='store_true')
     args = parser.parse_args()
+    os.environ.pop('TIMING',None)
     if args.timing:
         os.environ['TIMING']='1'
     with tempfile.TemporaryDirectory(prefix='shadowdoc_',suffix='_lair',dir='/tmp') as d:
+        print('Temporary archive:', d, flush=True)
         with sp.Popen(['git','-C',LAIR,'archive',REV,'src/documents','src/shared/document-limits.ts'],stdout=sp.PIPE) as archive:
             sp.run(['tar','-x','-C',d],stdin=archive.stdout,check=True)
             if archive.wait():

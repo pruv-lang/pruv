@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------- step (encodePng's null check and thinning step)
 // 0 when encodePng returns null; else the smallest s >= 1 with s * s * max_pixels >= width * height (1 when the image
-// fits). `Math.ceil(Math.sqrt(w * h / max))` (f64) is this integer search (README "Exactness").
+// fits). `Math.ceil(Math.sqrt(w * h / max))` (f64) is this integer search (README, PNG exactness).
 pub fn png_step(width: i64, height: i64, kind: i64, max_pixels: i64) -> i64
   requires width <= 16777216 && height <= 16777216
   requires 1 <= max_pixels && max_pixels <= 281474976710656
@@ -65,7 +65,7 @@ lemma fn cell_in(y: i64, x: i64, rows: i64, size: i64) -> ()
 
 // The filtered rows (filter byte 0 + pixels) of the image thinned by `step`; kind 1 = 1-bit (MSB first, rows padded
 // to bytes; inverted when fewer than half the sampled bits are set), 2 = RGB, 3 = RGBA over white. `step` comes from
-// png_step; `data` holds the full image (a shorter buffer reads `undefined` in TS: README KD row).
+// png_step; `data` holds the full image (a shorter buffer reads `undefined` in TS: see encode_png).
 pub fn png_raw(width: i64, height: i64, kind: i64, data: [u8], step: i64) -> [u8] ! alloc
   requires 1 <= width && width <= 16777216 && 1 <= height && height <= 16777216
   requires width * height <= 274877906944
