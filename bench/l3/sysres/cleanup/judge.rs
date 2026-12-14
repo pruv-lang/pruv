@@ -54,5 +54,6 @@ pub fn judge(v: &serde_json::Value) -> serde_json::Value {
     );
     json!({"summary":{"count":picked.items.len(),"memory":picked.memory},"ids":picked.items.iter().map(|p|rows[p.row].pid).collect::<Vec<_>>(),
         "result":c.as_ref().map(|x|json!({"stopped":x.stopped,"skipped":x.skipped})),
+        "grace":c.as_ref().and_then(|x|x.grace),"killWait":c.as_ref().and_then(|x|x.kill_wait),
         "term":c.as_ref().map(|x|&x.term[..]).unwrap_or_default(),"kill":c.as_ref().map(|x|&x.kill[..]).unwrap_or_default()})
 }

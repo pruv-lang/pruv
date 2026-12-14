@@ -9,10 +9,10 @@ export default async function cases(load,add) {
     ['kill-reused',{last:'sent',finalStart:'other'}],['kill-unknown',{last:'denied'}],
     ['late-only',{},],['old-only',{}],['owner-running',{}],['owner-return',{}],['owner-kill',{}],['root-alive',{}],
     ['root-reused',{}],['self',{}],['live',{}],['missing',{}],['stale',{}],['no-table',{}],['no-starts',{}],
-    ['windows',{}],['cap',{}],['duplicates',{}],['no-end',{}],['not-leader',{}],['no-start',{}]
+    ['windows',{}],['cap',{}],['mixed',{}],['duplicates',{}],['no-end',{}],['not-leader',{}],['no-start',{}]
   ]){
     const platform=name==='windows'?'win32':'darwin', pid=name==='self'?9000:81;
-    const ids=name==='cap'?Array.from({length:202},(_,i)=>81+i):[pid];
+    const ids=name==='cap'?Array.from({length:202},(_,i)=>81+i):name==='mixed'?[81,82,83,84]:[pid];
     const table=name==='no-table'?null:name==='no-start'?'81 1 80 10 1 invalid':ids.map(line).join('\n')+(name==='root-alive'?'\n'+line(80):'');
     const ended=[{...root}];
     if(name==='late-only')ended[0].endedAtMs=time-3000;
@@ -23,8 +23,9 @@ export default async function cases(load,add) {
     const live=name==='live'?[{...root,pid}]:[], free=name==='root-reused'?[]:[80];
     const snapshot=name==='no-starts'?null:name==='missing'?'':name==='stale'?'81 Other':ids.map(i=>i+' '+stamp).join('\n');
     const probes=ids.map(i=>({...probe(i),...changes}));
+    if(name==='mixed'){probes[0].term='denied';probes[1].alive='gone';probes[3].last='denied';}
     const running=name==='owner-running'?['owner']:[],atTerm=name==='owner-return'?['owner']:[],atKill=name==='owner-kill'?['owner']:[];
-    const term=[],kill=[];
+    const term=[],kill=[],waits=[];
     let stage=0,owners=running;
     const proc={pid:9000,kill(id,sig){
       const p=probes.find(x=>x.pid===id);
@@ -49,13 +50,13 @@ export default async function cases(load,add) {
     stubs['./processes']=load('processes',{platform,stubs});
     const left=stubs['./leftovers']=load('leftovers',{platform,process:proc});
     const picked=left.selectLeftovers(stubs['./processes'].parsePs(table??''),ended,live,id=>running.includes(id));
-    const globals={setTimeout:(fn,delay)=>{stage++;if(delay!==(stage===1?2000:300))throw Error('delay');owners=atKill;fn();return {unref(){}};}};
+    const globals={setTimeout:(fn,delay)=>{waits.push(delay);stage++;if(stage>2)throw Error('delay');owners=atKill;fn();return {unref(){}};}};
     const c=load('cleanup',{platform,stubs,process:proc,globals});
     const result=await c.cleanupLeftovers(id=>owners.includes(id)).catch(e=>{
       if(e.message!=='wireEngine.local.processTableUnavailable')throw e;
       return null;
     });
     add(name,{platform,table,ended,live,running,atTerm,atKill,free,snapshot,probes},
-      {summary:left.summarizeLeftovers(picked),ids:picked.map(x=>x.pid),result,term,kill});
+      {summary:left.summarizeLeftovers(picked),ids:picked.map(x=>x.pid),result,term,kill,grace:waits[0]??null,killWait:waits[1]??null});
   }
 }
