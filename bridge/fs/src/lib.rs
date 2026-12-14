@@ -1,6 +1,7 @@
-//! Read-only filesystem boundary for Pruv. See SPEC.md for the wire values.
+//! Filesystem boundary for Pruv. See SPEC.md for the wire values.
 use std::fs::{self, File, OpenOptions};
 use std::io;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod path;
@@ -13,6 +14,8 @@ pub const OTHER: i64 = 4;
 pub const NOT_FOUND: i64 = 1;
 pub const READ_FAILED: i64 = 2;
 pub const IS_LINK: i64 = 3;
+pub const EXISTS: i64 = 4;
+pub const CANCELLED: i64 = 5;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Info {
@@ -77,6 +80,7 @@ fn output<T>(result: io::Result<T>, err: &mut i64) -> Option<T> {
     *err = match &result {
         Ok(_) => 0,
         Err(e) if e.kind() == io::ErrorKind::NotFound => NOT_FOUND,
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => EXISTS,
         Err(_) => READ_FAILED,
     };
     result.ok()
@@ -316,14 +320,180 @@ pub fn readdir(path: &str, err: &mut i64) -> Vec<Entry> {
             let kind = kind(e.file_type()?);
             #[cfg(windows)]
             let kind = win::entry_kind(&e.metadata()?);
+            // Node replaces invalid sequences with U+FFFD, so callers that
+            // match exact names skip such entries instead of failing the scan.
             Ok(Entry {
-                name: utf8(e.file_name())?,
+                name: e.file_name().to_string_lossy().into_owned(),
                 kind,
             })
         })
         .collect()
     });
     output(result, err).unwrap_or_default()
+}
+
+pub fn mkdir(path: &str, recursive: bool, err: &mut i64) {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    output(builder.recursive(recursive).create(path), err);
+}
+
+pub struct WriteFile(File);
+
+pub fn create_new(path: &str, err: &mut i64) -> Option<WriteFile> {
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    output(options.write(true).create_new(true).open(path), err).map(WriteFile)
+}
+
+pub fn write_all(file: &mut WriteFile, bytes: &[u8], err: &mut i64) {
+    use io::Write;
+    output(file.0.write_all(bytes), err);
+}
+
+pub fn close_write(file: WriteFile) {
+    drop(file);
+}
+
+/// Cancellation shared with the host. Any thread may call `cancel`. A positive
+/// count from `new_cancel` lets that many checks pass before the flag sets
+/// itself, so fixtures can stop at a fixed point. Only the copying thread checks.
+pub struct Cancel {
+    set: AtomicBool,
+    remaining: AtomicI64,
+}
+
+impl Cancel {
+    pub fn cancel(&self) {
+        self.set.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Negative never trips by itself, zero starts cancelled.
+pub fn new_cancel(after: i64) -> Cancel {
+    Cancel {
+        set: AtomicBool::new(after == 0),
+        remaining: AtomicI64::new(after),
+    }
+}
+
+pub fn cancelled(flag: &Cancel) -> bool {
+    if flag.set.load(Ordering::Relaxed) {
+        return true;
+    }
+    match flag.remaining.load(Ordering::Relaxed) {
+        n if n < 0 => false,
+        0 => {
+            flag.cancel();
+            true
+        }
+        n => {
+            flag.remaining.store(n - 1, Ordering::Relaxed);
+            false
+        }
+    }
+}
+
+pub fn copy_stream(input: &mut File, dest: &mut WriteFile, cancel: &Cancel, err: &mut i64) {
+    copy_with_cancel(input, dest, || cancelled(cancel), err);
+}
+
+pub fn copy_with_cancel(
+    input: &mut File,
+    dest: &mut WriteFile,
+    mut cancelled: impl FnMut() -> bool,
+    err: &mut i64,
+) {
+    use io::Read;
+    let mut buf = [0; 64 * 1024];
+    loop {
+        if cancelled() {
+            *err = CANCELLED;
+            return;
+        }
+        let n = match input.read(&mut buf) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            result => match output(result, err) {
+                None | Some(0) => return,
+                Some(n) => n,
+            },
+        };
+        write_all(dest, &buf[..n], err);
+        if *err != 0 {
+            return;
+        }
+    }
+}
+
+#[cfg(windows)]
+fn move_new(from: &str, to: &str) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+    fn wide(path: &str) -> io::Result<Vec<u16>> {
+        use std::os::windows::ffi::OsStrExt;
+        if path.contains('\0') {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        Ok(std::ffi::OsStr::new(path)
+            .encode_wide()
+            .chain([0])
+            .collect())
+    }
+    let from = wide(from)?;
+    let to = wide(to)?;
+    // SAFETY: both buffers are NUL-terminated and live through the call.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+pub fn rename_exclusive(from: &str, to: &str, err: &mut i64) {
+    #[cfg(unix)]
+    {
+        use rustix::fs::{renameat_with, RenameFlags, CWD};
+        output(
+            renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(Into::into),
+            err,
+        );
+    }
+    #[cfg(windows)]
+    output(move_new(from, to), err);
+}
+
+pub fn remove_tree(path: &str, force: bool, err: &mut i64) {
+    let path = entry_path(path);
+    let result = fs::symlink_metadata(path).and_then(|m| {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
+            if win::entry_kind(&m) == LINK && m.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0 {
+                return fs::remove_dir(path);
+            }
+        }
+        if m.is_dir() {
+            fs::remove_dir_all(path)
+        } else {
+            fs::remove_file(path)
+        }
+    });
+    output(result, err);
+    if force && *err == NOT_FOUND {
+        *err = 0;
+    }
+}
+
+pub fn temp_suffix(err: &mut i64) -> String {
+    let mut bytes = [0; 6];
+    if getrandom::fill(&mut bytes).is_err() {
+        *err = READ_FAILED;
+        return String::new();
+    }
+    *err = 0;
+    let [a, b, c, d, e, f] = bytes;
+    format!("{a:02x}{b:02x}{c:02x}{d:02x}{e:02x}{f:02x}")
 }
 
 #[cfg(test)]
@@ -342,6 +512,17 @@ mod tests {
             millis(Duration::new(4, 666_666_700)),
             -5000.0 + 333_333_300.0 / 1e6
         );
+    }
+
+    #[test]
+    fn cancel_counts() {
+        let checks = |flag: &Cancel| (0..4).map(|_| cancelled(flag)).collect::<Vec<_>>();
+        assert_eq!(checks(&new_cancel(2)), [false, false, true, true]);
+        assert_eq!(checks(&new_cancel(0)), [true; 4]);
+        let flag = new_cancel(-1);
+        assert_eq!(checks(&flag), [false; 4]);
+        flag.cancel();
+        assert!(cancelled(&flag));
     }
 
     #[test]
