@@ -174,3 +174,5 @@ pub fn unload(urls: Vec<Server>, host: str, base: Option<String>, name: str, lis
   }
   return Unload { target: None, sent: false, ok: false };
 }
+
+pub fn limits() -> (i64,i64) { return (1500,3000); }

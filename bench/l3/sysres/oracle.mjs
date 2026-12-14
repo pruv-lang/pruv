@@ -8,7 +8,8 @@ const [, , src, ...pieces] = process.argv;
 const sources = new Map();
 function load(name, opts = {}) {
   if (!sources.has(name)) {
-    const ts = readFileSync(resolve(src, name === 'resource-hardware' ? '../../logic/resource-hardware.ts' : name + '.ts'), 'utf8');
+    const ts = readFileSync(resolve(src, name === 'resource-hardware' ? '../../logic/resource-hardware.ts' :
+      name === 'local-model-ports' ? '../../shared/local-model-ports.ts' : name + '.ts'), 'utf8');
     const names = [];
     const js = stripTypeScriptTypes(ts.replace('constructor(private get: (id: string) => Session | undefined, private wake: () => void) {}',
       'constructor(get, wake) { this.get=get; this.wake=wake; }'))

@@ -38,7 +38,7 @@ pub fn judge(v: &serde_json::Value) -> serde_json::Value {
         &lists,
         v["success"] == true,
     );
-    json!({"urls":urls.iter().map(|s|&s.origin).collect::<Vec<_>>(),
+    json!({"limits":limits(),"urls":urls.iter().map(|s|&s.origin).collect::<Vec<_>>(),
         "loaded":models.iter().map(|m|json!({"name":m.name,"size":m.size,"sizeVram":m.vram,"baseUrl":m.base})).collect::<Vec<_>>(),
         "target":action.target,"sent":action.sent,"ok":action.ok})
 }

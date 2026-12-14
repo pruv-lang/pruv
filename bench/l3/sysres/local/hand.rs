@@ -247,3 +247,7 @@ pub fn unload(
         ok: false,
     }
 }
+
+pub fn limits() -> (i64, i64) {
+    (1500, 3000)
+}

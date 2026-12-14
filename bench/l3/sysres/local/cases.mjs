@@ -1,4 +1,5 @@
 export default async function cases(load,add) {
+  const ports=load('local-model-ports');
   const fallback='http://127.0.0.1:11434', other='https://[::1]:4545';
   const providers=[
     {id:'test',name:'Local',kind:'ollama',baseUrl:other,enabled:false},
@@ -22,17 +23,17 @@ export default async function cases(load,add) {
   ].entries()){
     let sent=false,target=null;
     const stubs={
-      '../../shared/local-model-ports':{LOCAL_LOOPBACK_HOSTS:['localhost','127.0.0.1','[::1]','::1'],LOCAL_PORT_PRODUCTS:[[11434,'ollama']]},
+      '../../shared/local-model-ports':ports,
       '../local-providers':{
         listOllamaLoaded:async origin=>{target=origin;const list=lists.find(x=>x.origin===origin);if(!list)throw Error();return list.models},
         unloadOllamaModel:async (origin,name)=>{if(name!==model||origin!==target)throw Error();sent=true;if(!success)throw Error();}
       }
     };
-    const m=load('local-model',{stubs,process:{env:{OLLAMA_HOST:host}}});
+    const m=load('local-model',{stubs, expose:['LIST_LIMIT_MS','UNLOAD_LIMIT_MS'],process:{env:{OLLAMA_HOST:host}}});
     const loaded=await m.loadedOllamaModels(providers);
     target=null;
     const result=await m.unloadLocalModel({kind:'local-model-unload',provider:'ollama',model,baseUrl},providers);
     add('server-'+i,{host,baseUrl,model,success,providers,lists},
-      {urls:m.localOllamaUrls(providers),loaded,target,sent,ok:result.ok});
+      {limits:[m.LIST_LIMIT_MS,m.UNLOAD_LIMIT_MS],urls:m.localOllamaUrls(providers),loaded,target,sent,ok:result.ok});
   }
 }

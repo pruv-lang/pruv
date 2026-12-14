@@ -61,7 +61,11 @@ def run(tmp, pieces, args):
     guard()
     data = sp.check_output(['node', '--disable-warning=ExperimentalWarning', 'oracle.mjs', tmp/SRC, *pieces],
                            text=True, env=dict(os.environ, TZ='UTC'))
-    cases = [json.loads(line) for line in data.splitlines()]
+    cases = [json.loads(line) for line in data.split('\n') if line]
+    missing = {key for key in DIFFERENCES if key.split('/')[0] in pieces}
+    missing.difference_update(c['piece']+'/'+c['name'] for c in cases)
+    if missing:
+        raise SystemExit(f'Missing known cases: {sorted(missing)}')
     src = ['#![allow(warnings)]', 'use serde_json::Value;', 'use std::io::BufRead;']
     arms = []
     for name in pieces:
@@ -118,7 +122,7 @@ def run(tmp, pieces, args):
             '--extern',f'sha2={sha}','-C','lto=thin','-O', tmp/'main.rs','-o',tmp/'judge'], check=True)
     # Send inputs alone, including when the TS result contains an unpaired surrogate.
     inputs = ''.join(json.dumps({'piece': c['piece'], 'input': c['input']})+'\n' for c in cases)
-    lines = sp.check_output([tmp/'judge'], input=inputs, text=True).splitlines()
+    lines = sp.check_output([tmp/'judge'], input=inputs, text=True).rstrip('\n').split('\n')
     if len(cases) != len(lines):
         raise SystemExit(f'Expected {len(cases)} outputs, got {len(lines)}')
     failures = 0
