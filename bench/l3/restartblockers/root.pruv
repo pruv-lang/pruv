@@ -1,0 +1,776 @@
+// Read projections. Blockers refer to the original session by stable row index.
+pub struct Write { outcome: bool, unknown: Vec<bool> }
+pub struct Delegation {
+  id: String, mode: String, status: String, task: String,
+  origin: Option<String>, process: Option<String>, released: Option<String>,
+  delivered: Option<String>, corrected: Option<String>, correction_delivery: Option<String>,
+  canceled: bool, restart: bool, interruption: Option<String>,
+  result: Option<String>, has_result: bool, archived_result: bool, write: Option<Write>,
+}
+pub struct Queued {
+  state: String, stuck: Option<String>, delivery: Vec<String>, has_delivery: bool,
+  text: String, attachments: usize, metadata: String,
+}
+pub struct Steer { status: String, delivery: Vec<String> }
+pub struct Ask { next: String, metadata: String }
+pub struct Turn { id: String, status: String, steers: Vec<Steer>, ask: Option<Ask> }
+pub struct Session { items: Vec<Delegation>, queue: Vec<Queued>, turns: Vec<Turn> }
+pub struct Blockers { running: Vec<usize>, waiting: Vec<usize>, notices: Vec<usize>, parked: Vec<usize> }
+pub struct Language { korean: bool, keys: Vec<String>, escaped: Vec<String> }
+
+fn present(s: Option<String>) -> bool {
+  if let Some(v) = s { return len(v) > 0; }
+  return false;
+}
+fn is(s: Option<String>, value: str) -> bool {
+  if let Some(v) = s { return string_eq(v, value); }
+  return false;
+}
+pub fn write_settled(item: Option<ref Delegation>) -> bool {
+  if let Some(d) = item { return settled_write(d); }
+  return false;
+}
+fn settled_write(d: Delegation) -> bool {
+  if d.mode != "write" { return false; }
+  if let Some(w) = d.write {
+    if w.outcome { return true; }
+    for unknown in &w.unknown { if unknown { return true; } }
+  }
+  return false;
+}
+fn defined(x: Option<String>) -> bool { if let Some(v) = x { return true; } return false; }
+fn missing(x: Option<usize>) -> bool { if let Some(v) = x { return false; } return true; }
+fn pending(d: Delegation) -> bool {
+  return !d.canceled && (!present(d.delivered) || (defined(d.corrected) && !defined(d.correction_delivery)));
+}
+fn undelivered(d: Delegation, flight: bool) -> bool {
+  return d.status != "running" && (d.status != "interrupted" || d.restart) && pending(d) && !flight;
+}
+fn auto_queued(q: Queued) -> bool {
+  return q.state == "pending" || (q.state == "waiting" && !present(q.stuck));
+}
+fn live(t: Turn) -> bool {
+  return t.status == "running" || t.status == "waiting-approval" || t.status == "stopping";
+}
+fn partial(d: Delegation) -> bool {
+  return present(d.result) || d.has_result || d.archived_result;
+}
+enum Group { Skip, Running, Waiting, Notice, Parked }
+fn group(d: Delegation, auto_ids: HashSet<ref str>, listed: HashSet<ref str>,
+         flight: HashSet<ref str>, unconfirmed: HashSet<ref str>) -> Group {
+  if is(d.origin, "direct") { return Group::Skip; }
+  if d.status == "running" { return Group::Running; }
+  if d.status == "unknown" && d.mode != "write" {
+    if !is(d.process, "gone") && !present(d.released) { return Group::Running; }
+    if !present(d.delivered) { return Group::Notice; }
+    return Group::Skip;
+  }
+  let flying: bool = set_contains::<ref str>(flight, d.id);
+  if d.mode == "write" {
+    if settled_write(d) || present(d.delivered) { return Group::Skip; }
+    if d.status == "interrupted" || undelivered(d, flying) || flying || set_contains::<ref str>(unconfirmed, d.id) {
+      return Group::Waiting;
+    }
+    return Group::Skip;
+  }
+  if !pending(d) { return Group::Skip; }
+  let on_auto: bool = set_contains::<ref str>(auto_ids, d.id) || flying;
+  if d.status == "interrupted" {
+    if d.restart && is(d.interruption, "app-exit") && !partial(d) { return Group::Notice; }
+    if on_auto { return Group::Waiting; }
+    if set_contains::<ref str>(listed, d.id) || set_contains::<ref str>(unconfirmed, d.id) {
+      return Group::Parked;
+    }
+    return Group::Notice;
+  }
+  if on_auto { return Group::Waiting; }
+  if undelivered(d, flying) { return Group::Parked; }
+  return Group::Skip;
+}
+fn wait_at(inout rows: Vec<usize>, slot: Option<usize>, i: usize) -> () ! alloc {
+  if let Some(k) = slot {
+    if k < len(rows) { rows[k] = i; }
+  } else { rows.push(i); }
+}
+fn find_item(s: Session, id: str) -> Option<usize> {
+  for i in 0..len(s.items) {
+    if string_eq(vec_get::<Delegation>(s.items, i).id, id) { return Some(usize(i)); }
+  }
+  return None;
+}
+pub fn restart_blockers(s: Session) -> Blockers ! alloc
+  requires len(s.items) <= 1000000 && len(s.queue) <= 1000000 && len(s.turns) <= 100000
+  requires forall a in 0..len(s.queue): len(s.queue[a].delivery) <= 10000
+  requires forall a in 0..len(s.turns): len(s.turns[a].steers) <= 1000
+  requires forall a in 0..len(s.turns): forall b in 0..len(s.turns[a].steers): len(s.turns[a].steers[b].delivery) <= 10000
+{
+  let mut auto_ids: HashSet<ref str> = set_new::<ref str>();
+  let mut listed: HashSet<ref str> = set_new::<ref str>();
+  let mut flight: HashSet<ref str> = set_new::<ref str>();
+  let mut unconfirmed: HashSet<ref str> = set_new::<ref str>();
+  for qi in 0..len(s.queue)
+    invariant len(listed) <= qi * 10000
+    invariant len(auto_ids) <= qi * 10000
+  {
+    let q: ref Queued = vec_get::<Queued>(s.queue, qi);
+    for idi in 0..len(q.delivery)
+      invariant len(listed) <= qi * 10000 + idi
+      invariant len(auto_ids) <= qi * 10000 + idi
+    {
+      let id: ref str = vec_get::<String>(q.delivery, idi);
+      let seen: bool = set_insert::<ref str>(inout listed, id);
+      if auto_queued(q) { let added: bool = set_insert::<ref str>(inout auto_ids, id); }
+    }
+  }
+  for ti in 0..len(s.turns)
+    invariant len(flight) <= ti * 10000000
+    invariant len(unconfirmed) <= ti * 10000000
+  {
+    let t: ref Turn = vec_get::<Turn>(s.turns, ti);
+    for sti in 0..len(t.steers)
+      invariant len(flight) <= ti * 10000000 + sti * 10000
+      invariant len(unconfirmed) <= ti * 10000000 + sti * 10000
+    {
+      let st: ref Steer = vec_get::<Steer>(t.steers, sti);
+      if st.status == "delivered" { continue; }
+      let active: bool = live(t);
+      for idi in 0..len(st.delivery)
+        invariant len(flight) <= ti * 10000000 + sti * 10000 + idi
+        invariant len(unconfirmed) <= ti * 10000000 + sti * 10000 + idi
+      {
+        let id: ref str = vec_get::<String>(st.delivery, idi);
+        let seen: bool = set_insert::<ref str>(inout unconfirmed, id);
+        if active { let added: bool = set_insert::<ref str>(inout flight, id); }
+      }
+    }
+  }
+  // Preserve the first slot for each waiting ID even if its value changes.
+  let mut slots: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  let mut settled: HashSet<ref str> = set_new::<ref str>();
+  let mut running: Vec<usize> = vec_new::<usize>();
+  let mut waiting: Vec<usize> = vec_new::<usize>();
+  let mut notices: Vec<usize> = vec_new::<usize>();
+  let mut parked: Vec<usize> = vec_new::<usize>();
+  for i in 0..len(s.items)
+    invariant len(settled) <= i
+    invariant len(slots) <= i
+  {
+    let d: ref Delegation = vec_get::<Delegation>(s.items, i);
+    match group(d, auto_ids, listed, flight, unconfirmed) {
+      Group::Skip => {},
+      Group::Running => { running.push(usize(i)); },
+      Group::Notice => { notices.push(usize(i)); let added: bool = set_insert::<ref str>(inout settled, d.id); },
+      Group::Parked => { parked.push(usize(i)); let added: bool = set_insert::<ref str>(inout settled, d.id); },
+      Group::Waiting => {
+        let slot: Option<usize> = map_get::<ref str, usize>(slots, d.id);
+        if missing(slot) { slots = map_insert::<ref str, usize>(move slots, d.id, usize(len(waiting))); }
+        wait_at(inout waiting, slot, usize(i));
+      },
+    }
+  }
+  // Queued corrections may still be pending after an initial delivery.
+  for qi in 0..len(s.queue)
+    invariant len(slots) <= len(s.items) + qi * 10000
+  {
+    let q: ref Queued = vec_get::<Queued>(s.queue, qi);
+    for idi in 0..len(q.delivery)
+      invariant len(slots) <= len(s.items) + qi * 10000 + idi
+    {
+      let id: ref str = vec_get::<String>(q.delivery, idi);
+      if let Some(i) = find_item(s, id) {
+        if i >= len(s.items) { continue; }
+        let d: ref Delegation = vec_get::<Delegation>(s.items, i);
+        if is(d.origin, "direct") || set_contains::<ref str>(settled, id) || settled_write(d)
+          || !undelivered(d, set_contains::<ref str>(flight, id)) { continue; }
+        if d.mode == "write" || auto_queued(q) {
+          let slot: Option<usize> = map_get::<ref str, usize>(slots, id);
+          if missing(slot) { slots = map_insert::<ref str, usize>(move slots, id, usize(len(waiting))); }
+          wait_at(inout waiting, slot, i);
+        }
+      }
+    }
+  }
+  return Blockers { running: move running, waiting: move waiting, notices: move notices, parked: move parked };
+}
+// JS whitespace and Markdown prefixes shared with browserappr.
+// Byte length of a JS white space / line terminator char starting at k, 0 if none.
+fn space_at(t: str, k: usize) -> usize
+  requires k < len(t)
+  ensures result <= 3 && k + result <= len(t)
+{
+  let n: usize = len(t);
+  let c: i64 = i64(t[k]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && k + 1 < n && t[k + 1] == 160 { return 2; }
+  if k + 2 < n {
+    let d: i64 = i64(t[k + 1]);
+    let e: i64 = i64(t[k + 2]);
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+// Byte length of a JS white space / line terminator char ending at hi (lo < hi), 0 if none.
+fn space_before(t: str, lo: usize, hi: usize) -> usize
+  requires lo < hi && hi <= len(t)
+  ensures result <= 3 && lo + result <= hi
+{
+  let c: i64 = i64(t[hi - 1]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 { return 2; }
+  if hi - lo >= 3 {
+    let a: i64 = i64(t[hi - 3]);
+    let d: i64 = i64(t[hi - 2]);
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+
+fn trim_lo(t: str) -> usize
+  ensures result <= len(t)
+{
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t)
+    decreases len(t) - i
+  {
+    let w: usize = space_at(t, i);
+    if w == 0 { break; }
+    i = i + w;
+  }
+  return i;
+}
+
+fn trim_hi(t: str, lo: usize) -> usize
+  requires lo <= len(t)
+  ensures lo <= result && result <= len(t)
+{
+  let mut hi: usize = len(t);
+  while hi > lo
+    invariant lo <= hi && hi <= len(t)
+    decreases hi - lo
+  {
+    let w: usize = space_before(t, lo, hi);
+    if w == 0 { break; }
+    hi = hi - w;
+  }
+  return hi;
+}
+
+// JS `trim()`.
+fn trimmed(t: str) -> ref str from(t)
+  ensures len(result) <= len(t)
+{
+  let lo: usize = trim_lo(t);
+  let hi: usize = trim_hi(t, lo);
+  if is_char_boundary(t, i64(lo)) && is_char_boundary(t, i64(hi)) { return subview(t, i64(lo), i64(hi)); }
+  return subview(t, 0, 0);
+}
+
+// Byte count of the markdown prefix `#{1,6}\s+`, `[-*>]\s+` or `\d+\.\s+` of a trimmed line, 0 if none.
+fn md_prefix(t: str) -> usize
+  ensures result <= len(t)
+{
+  let n: usize = len(t);
+  if n == 0 { return 0; }
+  let c: i64 = i64(t[0]);
+  let mut k: usize = 0;
+  if c == 35 {
+    while k < n && k < 7 && t[k] == 35
+      invariant k <= n && k <= 7
+      decreases n - k
+    { k = k + 1; }
+    if k > 6 { return 0; }
+  } else if c == 45 || c == 42 || c == 62 {
+    k = 1;
+  } else if c >= 48 && c <= 57 {
+    while k < n && t[k] >= 48 && t[k] <= 57
+      invariant k <= n
+      decreases n - k
+    { k = k + 1; }
+    if k >= n || t[k] != 46 { return 0; }
+    k = k + 1;
+  } else { return 0; }
+  if k >= n { return 0; }
+  if space_at(t, k) == 0 { return 0; }
+  while k < n
+    invariant k <= n
+    decreases n - k
+  {
+    let w: usize = space_at(t, k);
+    if w == 0 { break; }
+    k = k + w;
+  }
+  return k;
+}
+
+fn stripped(line: str) -> ref str from(line)
+  ensures len(result) <= len(line)
+{
+  let k: usize = md_prefix(line);
+  if is_char_boundary(line, i64(k)) { return subview(line, i64(k), len(line)); }
+  return line;
+}
+fn cut(text: str, limit: usize) -> usize
+  ensures 0 <= result && result <= len(text) && is_char_boundary(text, result)
+{
+  let mut left: usize = limit;
+  for (i, c) in text.char_indices() {
+    let n: usize = c.len_utf16();
+    if n > left { return usize(i); }
+    left = left - n;
+  }
+  return usize(len(text));
+}
+fn first_line(inout out: String, text: str, l: Language) -> () ! alloc
+  requires len(text) <= 1073741824
+{
+  let masked: String = redact_provider_keys(text, l.keys, l.escaped);
+  for raw in masked.split("\n") {
+    let line: ref str = trimmed(raw);
+    if len(line) == 0 { continue; }
+    let body: ref str = stripped(line);
+    let clean: String = body.replace("**", "");
+    let plain: ref str = trimmed(clean);
+    let end: usize = cut(plain, 60);
+    out.push_str(subview(plain, 0, i64(end)));
+    if end < len(plain) { out.push_str("…"); }
+    return;
+  }
+}
+fn label(inout out: String, ko: bool, parked: bool, unknown: bool, has: bool) -> () ! alloc {
+  if parked && ko { out.push_str("결과가 아직 전달되지 않은 위임(결과는 이전 대화의 위임 카드에 남아 있음. 그 대화에 멈춘 전달이 있으면 사람이 이어서 실행해 그 대화로 받을 수 있음): "); }
+  else if parked { out.push_str("Delegation whose result has not been delivered (the result remains in the previous chat's delegation card; if that chat has a paused delivery, a person can resume it to receive the result there): "); }
+  else if unknown && ko && has { out.push_str("결과를 알 수 없는 위임(프로세스는 없음, 출력 일부가 위임 카드에 남아 있음): "); }
+  else if unknown && ko { out.push_str("결과를 알 수 없는 위임(프로세스는 없음, 종료 기록 없음): "); }
+  else if unknown && has { out.push_str("Delegation with unknown result (process is gone, partial output remains in the delegation card): "); }
+  else if unknown { out.push_str("Delegation with unknown result (process is gone, no end record): "); }
+  else if ko && has { out.push_str("중단된 위임(출력 일부가 위임 카드에 남아 있음): "); }
+  else if ko { out.push_str("앱 종료로 중단된 위임(결과 없음): "); }
+  else if has { out.push_str("Interrupted delegation (partial output remains in the delegation card): "); }
+  else { out.push_str("Delegation interrupted by app exit (no result): "); }
+}
+fn append_line(inout out: String, d: Delegation, parked: bool, l: Language) -> () ! alloc
+  requires len(d.task) <= 1073741824
+{
+  label(inout out, l.korean, parked, d.status == "unknown", partial(d));
+  if parked { out.push_str(d.id); }
+  else { out.push_str(subview(d.id, 0, i64(cut(d.id, 8)))); }
+  out.push_str(" ");
+  first_line(inout out, d.task, l);
+  out.push_str("\n");
+}
+fn lines(s: Session, b: Blockers, l: Language, known: HashSet<ref str>, next: Option<ref str>) -> String ! alloc
+  requires forall k in 0..len(s.items): len(s.items[k].task) <= 1073741824
+{
+  let mut out: String = string_new();
+  for i in &b.notices {
+    if i < len(s.items) {
+      let d: ref Delegation = vec_get::<Delegation>(s.items, i);
+      if !set_contains::<ref str>(known, d.id) { append_line(inout out, d, false, l); }
+    }
+  }
+  for i in &b.parked {
+    if i < len(s.items) {
+      let d: ref Delegation = vec_get::<Delegation>(s.items, i);
+      if let Some(n) = next { if n.contains(d.id) { continue; } }
+      append_line(inout out, d, true, l);
+    }
+  }
+  if len(out) > 0 { out.push_str("\n"); }
+  return move out;
+}
+pub fn restart_notice_lines(s: Session, b: Blockers, l: Language) -> String ! alloc
+  requires forall k in 0..len(s.items): len(s.items[k].task) <= 1073741824
+{
+  let ids: HashSet<ref str> = set_new::<ref str>();
+  return lines(s, b, l, ids, None);
+}
+pub fn ask_with_fresh_notices(s: Session, b: Blockers, l: Language, a: Ask, known: Vec<String>) -> Option<Ask> ! alloc
+  requires forall k in 0..len(s.items): len(s.items[k].task) <= 1073741824
+{
+  let mut ids: HashSet<ref str> = set_new::<ref str>();
+  for i in 0..len(known) invariant len(ids) <= i {
+    let added: bool = set_insert::<ref str>(inout ids, vec_get::<String>(known, i));
+  }
+  let previous: ref str = a.next;
+  let mut fresh: String = lines(s, b, l, ids, Some(previous));
+  if len(fresh) == 0 { return None; }
+  fresh.push_str(a.next);
+  return Some(Ask { next: move fresh, metadata: string_from(a.metadata) });
+}
+pub fn prepare_save(s: Session, turn_id: str, a: Ask) -> Session ! alloc {
+  let mut copy: Session = s;
+  for i in 0..len(copy.turns) {
+    let mut found: bool = false;
+    if let Some(t) = vec_at_mut::<Turn>(inout copy.turns, i) {
+      if string_eq(t.id, turn_id) {
+        t.ask = Some(Ask { next: string_from(a.next), metadata: string_from(a.metadata) });
+        found = true;
+      }
+    }
+    if found { break; }
+  }
+  return move copy;
+}
+
+fn notice_ids(s: Session, noticed: Vec<String>) -> HashSet<ref str> from(noticed) ! alloc
+  requires len(s.items) <= 1000000 && len(s.queue) <= 1000000 && len(s.turns) <= 100000
+  requires forall a in 0..len(s.queue): len(s.queue[a].delivery) <= 10000
+  requires forall a in 0..len(s.turns): len(s.turns[a].steers) <= 1000
+  requires forall a in 0..len(s.turns): forall b in 0..len(s.turns[a].steers): len(s.turns[a].steers[b].delivery) <= 10000
+{
+  let b: Blockers = restart_blockers(s);
+  let mut current: HashSet<ref str> = set_new::<ref str>();
+  for j in 0..len(b.notices) invariant len(current) <= j {
+    let i: usize = vec_get::<usize>(b.notices, j);
+    if i < len(s.items) {
+      let added: bool = set_insert::<ref str>(inout current, vec_get::<Delegation>(s.items, i).id);
+    }
+  }
+  let mut ids: HashSet<ref str> = set_new::<ref str>();
+  for i in 0..len(noticed) invariant len(ids) <= i {
+    let id: ref str = vec_get::<String>(noticed, i);
+    if set_contains::<ref str>(current, id) {
+      let added: bool = set_insert::<ref str>(inout ids, id);
+    }
+  }
+  return move ids;
+}
+fn keep(inout q: Queued, ids: HashSet<ref str>) -> bool ! alloc {
+  let mut w: i64 = 0;
+  let n: i64 = len(q.delivery);
+  for i in 0..n invariant 0 <= w && w <= i && len(q.delivery) == n {
+    if !set_contains::<ref str>(ids, vec_get::<String>(q.delivery, i)) {
+      if w < i { swap(inout q.delivery[w], inout q.delivery[i]); }
+      w = w + 1;
+    }
+  }
+  if w == n { return true; }
+  vec_drain::<String>(inout q.delivery, w, n);
+  if w > 0 { return true; }
+  q.has_delivery = false;
+  return len(q.text) > 0 || q.attachments != 0;
+}
+fn settle_queue(inout queue: Vec<Queued>, ids: HashSet<ref str>) -> () ! alloc {
+  let mut w: i64 = 0;
+  let n: i64 = len(queue);
+  for i in 0..n invariant 0 <= w && w <= i && len(queue) == n {
+    let mut retained: bool = false;
+    if let Some(q) = vec_at_mut::<Queued>(inout queue, i) { retained = keep(inout q, ids); }
+    if retained {
+      if w < i { swap(inout queue[w], inout queue[i]); }
+      w = w + 1;
+    }
+  }
+  vec_drain::<Queued>(inout queue, w, n);
+}
+fn settle_restart_notices(inout s: Session, noticed: Vec<String>, turn_id: str) -> () ! alloc
+  requires len(s.items) <= 1000000 && len(s.queue) <= 1000000 && len(s.turns) <= 100000
+  requires forall a in 0..len(s.queue): len(s.queue[a].delivery) <= 10000
+  requires forall a in 0..len(s.turns): len(s.turns[a].steers) <= 1000
+  requires forall a in 0..len(s.turns): forall b in 0..len(s.turns[a].steers): len(s.turns[a].steers[b].delivery) <= 10000
+{
+  let ids: HashSet<ref str> = notice_ids(s, noticed);
+  if len(ids) == 0 { return; }
+  for i in 0..len(s.items) {
+    if let Some(d) = vec_at_mut::<Delegation>(inout s.items, i) {
+      if set_contains::<ref str>(ids, d.id) { d.delivered = Some(string_from(turn_id)); }
+    }
+  }
+  settle_queue(inout s.queue, ids);
+}
+
+// Storage reads the snapshot. Return the original storage error unchanged.
+trait Store {
+  fn save(inout self, copy: Session) -> Option<String> ! alloc;
+}
+fn save_restart_ask<S: Store>(inout store: S, s: Session, turn_id: str, a: Ask) -> Option<String> ! alloc {
+  let copy: Session = prepare_save(s, turn_id, a);
+  return store.save(copy);
+}
+
+// Redaction subset from bench/l3/keyredact, shared algorithm in hand Rust.
+const MAX_TEXT: usize = 1073741824;
+
+// one [start, end) byte run to mask
+struct Run {
+  start: usize,
+  end: usize,
+}
+// REDACTED (l27)
+fn redacted() -> str ! alloc
+  ensures len(result) == 10
+{
+  return "<redacted>";
+}
+// out += t[a..b] (a and b are always char boundaries: the cuts are at ASCII bytes or run ends)
+fn push_span(take out: String, t: str, a: usize, b: usize) -> String ! alloc
+  requires len(out) <= MAX_TEXT * 8
+  ensures len(result) == len(out) || (a <= b && len(result) == len(out) + (b - a))
+  ensures len(result) == len(out) || len(result) <= MAX_TEXT
+{
+  let mut o: String = move out;
+  if a <= b && b <= len(t) && is_char_boundary(t, i64(a)) && is_char_boundary(t, i64(b)) && len(o) + (b - a) <= MAX_TEXT {
+    o = string_push_str(move o, subview(t, i64(a), i64(b)));
+  }
+  return move o;
+}
+
+// text.indexOf(form, from) over bytes (form not empty)
+fn index_of(text: [u8], form: [u8], from: usize) -> Option<usize>
+  requires 0 < len(form) && len(form) <= MAX_TEXT && len(text) <= MAX_TEXT && from <= len(text)
+  ensures is_some(result) ==> from <= some_val(result) && some_val(result) + len(form) <= len(text)
+{
+  let mut i: usize = from;
+  while i + len(form) <= len(text)
+    invariant from <= i && i <= len(text)
+    decreases len(text) - i
+  {
+    if text[i] == form[0] {
+      let mut k: usize = 1;
+      while k < len(form) && text[i + k] == form[k]
+        invariant 1 <= k && k <= len(form)
+        decreases len(form) - k
+      {
+        k = k + 1;
+      }
+      if k == len(form) {
+        return Some(i);
+      }
+    }
+    i = i + 1;
+  }
+  return None;
+}
+
+// failureTable (l331) over the bytes of the pattern; fail[i] is written in order, so a push per i
+fn failure_table(pattern: str) -> Vec<usize> ! alloc
+  requires len(pattern) <= MAX_TEXT
+  ensures len(result) == len(pattern)
+  ensures forall j in 0..len(result): result[j] <= j
+{
+  let p: ref [u8] = str_bytes(pattern);
+  let mut fail: Vec<usize> = vec_new::<usize>();
+  vec_reserve::<usize>(inout fail, len(pattern));
+  if len(pattern) > 0 {
+    fail = vec_push::<usize>(move fail, 0);
+  }
+  let mut k: usize = 0;
+  let mut i: usize = 1;
+  while i < len(pattern)
+    invariant 1 <= i && i <= len(pattern) || len(pattern) == 0
+    invariant len(pattern) > 0 ==> len(fail) == i
+    invariant len(pattern) == 0 ==> len(fail) == 0
+    invariant k < i
+    invariant forall j in 0..len(fail): fail[j] <= j
+    decreases len(pattern) - i
+  {
+    while k > 0 && p[i] != p[k]
+      invariant k < i
+      decreases k
+    {
+      k = vec_get::<usize>(fail, k - 1);
+    }
+    if p[i] == p[k] {
+      k = k + 1;
+    }
+    fail = vec_push::<usize>(move fail, k);
+    i = i + 1;
+  }
+  return move fail;
+}
+
+// occurrenceRuns: every occurrence (overlapping ones too) of form, touching / overlapping ones merged
+fn occurrence_runs(text: str, form: str) -> Vec<Run> ! alloc
+  requires 0 < len(form) && len(form) <= MAX_TEXT && len(text) <= MAX_TEXT
+{
+  let t: ref [u8] = str_bytes(text);
+  let f: ref [u8] = str_bytes(form);
+  let mut runs: Vec<Run> = vec_new::<Run>();
+  let mut i: usize = 0;
+  match index_of(t, f, 0) {
+    None => { return move runs; }
+    Some(first) => { i = first; }
+  }
+  let fail: Vec<usize> = failure_table(form);
+  let mut q: usize = 0;
+  let mut open: bool = false;
+  let mut begin: usize = 0;
+  let mut end: usize = 0;
+  while i < len(text)
+    invariant i <= len(text) && q < len(form) && q <= i
+    invariant len(fail) == len(form)
+    invariant forall j in 0..len(fail): fail[j] <= j
+    invariant open ==> begin < end && end <= i && len(runs) <= begin
+    invariant !open ==> len(runs) == 0
+    decreases len(text) - i
+  {
+    if q == 0 {
+      match index_of(t, f, i) {
+        None => { break; }
+        Some(next) => { i = next; }
+      }
+    }
+    while q > 0 && f[q] != t[i]
+      invariant q < len(form) && q <= i
+      decreases q
+    {
+      q = vec_get::<usize>(fail, q - 1);
+    }
+    if f[q] == t[i] {
+      q = q + 1;
+    }
+    i = i + 1;
+    if q == len(form) {
+      let start: usize = i - len(form);
+      if open && end >= start {
+        end = i;
+      } else {
+        if open {
+          runs = vec_push::<Run>(move runs, Run { start: begin, end: end });
+        }
+        open = true;
+        begin = start;
+        end = i;
+      }
+      q = vec_get::<usize>(fail, q - 1);
+    }
+  }
+  if open {
+    runs = vec_push::<Run>(move runs, Run { start: begin, end: end });
+  }
+  return move runs;
+}
+
+// mergeRunLists: two start-sorted run lists, overlapping or touching runs become one
+fn merge_run_lists(a: Vec<Run>, b: Vec<Run>) -> Vec<Run> ! alloc
+  requires len(a) <= MAX_TEXT && len(b) <= MAX_TEXT
+  ensures len(a) == 0 && len(b) == 0 ==> len(result) == 0
+{
+  let mut out: Vec<Run> = vec_new::<Run>();
+  let mut x: usize = 0;
+  let mut y: usize = 0;
+  let mut open: bool = false;
+  let mut lo: usize = 0;
+  let mut hi: usize = 0;
+  while x < len(a) || y < len(b)
+    invariant x <= len(a) && y <= len(b)
+    invariant open ==> len(out) + 1 <= x + y
+    invariant !open ==> len(out) == 0 && x == 0 && y == 0
+    decreases (len(a) - x) + (len(b) - y)
+  {
+    let mut start: usize = 0;
+    let mut end: usize = 0;
+    if y >= len(b) || (x < len(a) && vec_get::<Run>(a, x).start <= vec_get::<Run>(b, y).start) {
+      let r: ref Run = vec_get::<Run>(a, x);
+      start = r.start;
+      end = r.end;
+      x = x + 1;
+    } else {
+      let r: ref Run = vec_get::<Run>(b, y);
+      start = r.start;
+      end = r.end;
+      y = y + 1;
+    }
+    if open && start <= hi {
+      if end > hi {
+        hi = end;
+      }
+    } else {
+      if open {
+        out = vec_push::<Run>(move out, Run { start: lo, end: hi });
+      }
+      open = true;
+      lo = start;
+      hi = end;
+    }
+  }
+  if open {
+    out = vec_push::<Run>(move out, Run { start: lo, end: hi });
+  }
+  return move out;
+}
+
+// one step of the loop of redactFoundValues: a non-empty form's runs merged into runs
+fn form_runs(text: str, form: str, take runs0: Vec<Run>) -> Vec<Run> ! alloc
+  requires len(text) <= MAX_TEXT
+{
+  let mut runs: Vec<Run> = move runs0;
+  if len(form) > 0 && len(form) <= MAX_TEXT {
+    let next: Vec<Run> = occurrence_runs(text, form);
+    if len(next) > 0 {
+      if len(runs) > 0 && len(runs) <= MAX_TEXT && len(next) <= MAX_TEXT {
+        runs = merge_run_lists(runs, next);
+      } else {
+        runs = move next;
+      }
+    }
+  }
+  return move runs;
+}
+
+fn runs_of(text: str, forms: Vec<String>, take runs0: Vec<Run>) -> Vec<Run> ! alloc
+  requires len(text) <= MAX_TEXT
+{
+  let mut runs: Vec<Run> = move runs0;
+  let mut k: usize = 0;
+  while k < len(forms)
+    invariant k <= len(forms)
+    decreases len(forms) - k
+  {
+    runs = form_runs(text, vec_get::<String>(forms, k), move runs);
+    k = k + 1;
+  }
+  return move runs;
+}
+
+// replaceRuns
+fn replace_runs(text: str, runs: Vec<Run>, mark: str) -> String ! alloc
+  requires len(text) <= MAX_TEXT
+{
+  let mut out: String = string_with_capacity(i64(len(text)));
+  let mut last: usize = 0;
+  let mut k: usize = 0;
+  while k < len(runs)
+    invariant k <= len(runs) && len(out) <= MAX_TEXT
+    decreases len(runs) - k
+  {
+    let r: ref Run = vec_get::<Run>(runs, k);
+    out = push_span(move out, text, last, r.start);
+    let filled: usize = len(out);
+    if filled + len(mark) <= MAX_TEXT {
+      out = string_push_str(move out, mark);
+    }
+    last = r.end;
+    k = k + 1;
+  }
+  return push_span(move out, text, last, len(text));
+}
+
+// redactProviderKeys (l249): keys = everKeys, escaped = everKeysEscaped
+fn redact_provider_keys(text: str, keys: Vec<String>, escaped: Vec<String>) -> String ! alloc
+  requires len(text) <= MAX_TEXT
+{
+  if len(keys) == 0 || len(text) == 0 {
+    return string_from(text);
+  }
+  let runs: Vec<Run> = runs_of(text, keys, vec_new::<Run>());
+  let all: Vec<Run> = runs_of(text, escaped, move runs);
+  if len(all) == 0 {
+    return string_from(text);
+  }
+  let mark: str = redacted();
+  return replace_runs(text, all, mark);
+}
