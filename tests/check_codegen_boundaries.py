@@ -12,6 +12,7 @@ from pathlib import Path
 import json
 import re
 import shutil
+import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
@@ -111,6 +112,108 @@ def check_nodes_ok(drv, work, name):
     assert out.exists(), "out.rs not written"
 
 
+def check_edition_2024(drv, work):
+    """Compile the generated FFI declarations and exports, including cfg-gated Wasm glue."""
+    work.mkdir(parents=True, exist_ok=True)
+    rustc = shutil.which("rustc") or Path.home() / ".cargo/bin/rustc"
+
+    def emit(src, name, markers, *flags, llvm=False):
+        out = work / (name + ".rs")
+        args = (["--emit", "ll", "-o", work / (name + ".ll"), "--rust-bindings", out]
+                if llvm else ["--emit", "rs", "-o", out])
+        subprocess.run([drv.path, src, "--no-verify", *args, *flags], check=True)
+        text = out.read_text(encoding="utf-8")
+        for marker in markers:
+            assert marker in text, (name, marker)
+        assert not re.search(r'(?<!unsafe )extern "(?:C|system)" \{', text), name
+        # Type-check the portable glue on the host without requiring a wasm32 target.
+        if name == "wasm":
+            guard = '#[cfg(target_arch = "wasm32")]\n'
+            assert text.count(guard) == 1
+            out.write_text(text.replace(guard, ""), encoding="utf-8")
+        subprocess.run([rustc, "--edition=2024", "--crate-type=lib", "--emit=metadata",
+                        "--out-dir", work, out], check=True)
+
+    find = HERE / "runtime/sdl32_rt_find_byte.pruv"
+    emit(find, "wasm", ["fn memchr(", "fn pruv_w_probe("], "--wasm-glue", work / "glue.mjs")
+    emit(HERE / "g10_proc/frontend/borrows.pruv", "proc", ["fn signal(signum:"])
+    emit(HERE / "g10_async/frontend/relay.pruv", "relay",
+         ["fn signal(signum:", "fn poll(", "fn WriteFile("])
+    emit(HERE / "g7/frontend/pub_single_file.pruv", "parallel", ["fn pruv_g7_v1_run("], llvm=True)
+    emit(HERE / "runtime/s5_call.pruv", "cost", ["fn pruv_panic_cost("], llvm=True)
+    emit(HERE / "runtime/g10p_tree.pruv", "tree", ["fn pruv_copy_v2("], llvm=True)
+    emit(HERE / "runtime/lg1_g2_string_str.pruv", "trusted", ["mod pruv_g6_alloc {"], llvm=True)
+    src = work / "entry.pruv"
+    src.write_text("""pub fn pass_vec(take x: Vec<f64>) -> Vec<f64> ! alloc { return move x; }
+pub fn lower(s: str) -> String ! alloc { return s.to_lowercase(); }
+""")
+    emit(src, "wrapper", ["fn entry(", "fn pruv_copy_v2("], llvm=True)
+    manifest = work / "pruv.json"
+    manifest.write_text(json.dumps(dict(name="edtest", version="0.1.0", root=src.name, raw_entries="c")))
+    src.write_text("""pub fn calc(st: [i64], x: i64) -> i64 ! alloc {
+  let m: HashMap<i64, i64> = map_new::<i64, i64>();
+  let a: Option<i64> = map_get::<i64, i64>(m, x);
+  return x;
+}
+""")
+    emit(src, "handle", ["__pruv_handle_new(", "__pruv_g6_bridge_v1:"], "--manifest", manifest, llvm=True)
+
+    # A 32-bit sum would wrap before comparing it with the length cap.
+    sizes = work / "sizes.pruv"
+    sizes.write_text("""const CAPS: [usize; 2] = [1, 4294967296];
+pub fn cell(n: usize) -> bool requires n <= 4294967295 { return n + CAPS[0] == CAPS[1]; }
+pub fn unit() -> usize { return CAPS[0]; }
+pub fn over(n: usize, m: usize) -> bool
+  requires n <= 1099511627776 && m <= 1099511627776
+{ return n + m > 1099511627776; }
+pub fn below(n: isize) -> bool { return -2147483649 > n; }
+pub fn fits(n: usize) -> bool { return n == 4294967295; }
+pub fn wide(n: usize) -> u64 requires n <= 10 { return u64(n + 1099511627776); }
+pub fn value(n: usize) -> bool ! alloc {
+  let m: HashMap<i64, i64> = map_new::<i64, i64>();
+  return (match map_get::<i64, i64>(m, 1) { Some(x) => n, None => usize(0) }) > 4294967296;
+}
+pub fn same(n: usize) -> bool requires n <= 4294967295 { return usize(n + 1) == 4294967296; }
+pub fn real(n: usize) -> f64 requires n <= 10 { return f64(n + 4294967296); }
+pub fn pair(n: usize, b: bool) -> bool {
+  return (match (b, n) { (true, x) => x, _ => usize(0) }) < 4294967296;
+}
+""")
+    out = work / "sizes.rs"
+    exe = work / ("sizes.exe" if sys.platform == "win32" else "sizes")
+    for flags in ([], ["--no-verify"]):
+        subprocess.run([drv.path, sizes, "--emit", "rs", "-o", out, *flags], check=True)
+        text = out.read_text(encoding="utf-8")
+        assert "4294967295usize" in text and "1099511627776usize" not in text
+        assert "(-2147483649i64) > (n as i64)" in text
+        assert "size out of range" not in text
+        assert ("pruv_add_u64((n as u64), 1u64)" if flags else "((n as u64) + 1u64)") in text
+        assert ("pruv_add_u64((n as u64), (m as u64))" if flags else
+                "((n as u64) + (m as u64))") in text
+        with out.open("a", encoding="utf-8") as f:
+            f.write("""
+fn main() {
+    assert_eq!(unit(), 1);
+    assert!(cell(u32::MAX as usize));
+    assert!(same(u32::MAX as usize));
+    assert_eq!(real(1), 4294967297.0);
+    assert!(pair(1, true));
+    assert!(!value(1));
+    assert!(fits(u32::MAX as usize));
+    assert_eq!(wide(1), (1u64 << 40) + 1);
+    #[cfg(target_pointer_width = "64")]
+    {
+        let cap = 1usize << 40;
+        assert!(!over(cap - 1, 1));
+        assert!(over(cap - 1, 2));
+        assert!(below(-2147483650));
+    }
+}
+""")
+        subprocess.run([rustc, "--edition=2024", out, "-o", exe], check=True)
+        subprocess.run([exe], check=True)
+
+
 def main(work, kind, path):
     work = Path(work)
     drv = CD.make_driver(kind, path)
@@ -127,6 +230,8 @@ def main(work, kind, path):
         ("type_nodes_65537", lambda n: check_limit_reject(
             drv, work, n, nodes_source(2), f"more than {MAX_TYPE_NODES} nodes")),
     ]
+    if kind == "rs":
+        cases.append(("edition_2024", lambda n: check_edition_2024(drv, work / "codegen_boundaries" / n)))
     failures = []
     for name, fn in cases:
         try:

@@ -141,7 +141,7 @@ impl ::std::ops::Drop for pruv_Process {
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 #[cfg(unix)]
 fn pruv_proc_sigpipe() {
-    extern "C" { fn signal(signum: i32, handler: usize) -> usize; }
+    unsafe extern "C" { fn signal(signum: i32, handler: usize) -> usize; }
     static PRUV_PROC_ONCE: ::std::sync::Once = ::std::sync::Once::new();
     // a write to a closed pipe is the error 4, never a SIGPIPE death of the Pruv process (SIGPIPE = 13, SIG_IGN = 1)
     PRUV_PROC_ONCE.call_once(|| { unsafe { signal(13, 1); } });
@@ -1749,6 +1749,36 @@ fn expr_ty(e: &Expr) -> &Option<String> {
     }
 }
 
+// A Pruv pointer-sized integer is 64 bits. Choose the evaluation width once for
+// the whole arithmetic tree, before emitting either side of a comparison.
+fn large_size_literal(ty: &str, value: &str) -> bool {
+    match ty {
+        "usize" => value.parse::<u64>().is_ok_and(|v| v > u32::MAX as u64),
+        "isize" => value.parse::<i64>().is_ok_and(|v| i32::try_from(v).is_err()),
+        _ => false,
+    }
+}
+
+fn wide_size(e: &Expr) -> Option<&'static str> {
+    let ty = expr_ty(e).as_deref()?;
+    let wide = match ty { "usize" => "u64", "isize" => "i64", _ => return None };
+    match e {
+        Expr::IntLit(l) if large_size_literal(ty, &l.value) => Some(wide),
+        // Shift counts have their own type and form a separate expression.
+        Expr::Binary(b) if matches!(b.op.as_str(), "<<" | ">>") => wide_size(&b.left),
+        Expr::Binary(b) => wide_size(&b.left).or_else(|| wide_size(&b.right)),
+        Expr::Unary(u) => wide_size(&u.operand),
+        Expr::Call(c) if crate::ast::ValueIf::matches(c) || ValueMatch::matches(c) =>
+            c.args[1..].iter().find_map(wide_size),
+        Expr::Call(c) if c.name == ty => match c.args.first()? {
+            Expr::IntLit(l) if large_size_literal(ty, &l.value) => Some(wide),
+            src if expr_ty(src).as_deref() == Some(ty) => wide_size(src),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// G6: (K, V) of a `hashmap<K,V>` typed expression (Python `a.ty.args[0], a.ty.args[1]`)
 fn map_type_args(e: &Expr) -> R<(GType, GType)> {
     let t = expr_ty(e).as_deref().ok_or_else(|| "'NoneType' object has no attribute 'args'".to_string())?;
@@ -2115,6 +2145,8 @@ struct ProductInput<'a> {
 
 struct Gen<'a> {
     prog: &'a Program,
+    // A fixed table may mix large and ordinary size constants.
+    wide_tables: HashSet<&'a str>,
     /// L-gaps M (R-6g8-5): names a field move takes from in the function being emitted (`mem::take` needs `mut`)
     field_moved: HashSet<String>,
     storage: crate::storage::StoragePlan,
@@ -2131,6 +2163,8 @@ struct Gen<'a> {
     /// (a literal prints as its `&'static str`); `static_yield` carries it to the arm values of a statement-form match
     static_arm: bool,
     static_yield: bool,
+    /// Evaluation width inherited only by the tail values of a statement-form value match.
+    wide_yield: Option<&'static str>,
     /// the value `match` being printed is the whole value of a `return` (P9a-6 remaining; its dead local may move)
     value_sole: bool,
     budget: u64,
@@ -2433,6 +2467,8 @@ impl<'a> Gen<'a> {
             view_yield: false,
             static_arm: false,
             static_yield: false,
+            wide_yield: None,
+            wide_tables: HashSet::new(),
             value_sole: false,
             prog,
             explicit,
@@ -5867,7 +5903,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         Ok(())
     }
 
-    fn product_value(&mut self, shape: &ProductShape, root: &Expr) -> R<String> {
+    fn product_value(&mut self, shape: &ProductShape, root: &Expr, wide: Option<&'static str>) -> R<String> {
         let mut tree = root;
         let mut inputs = Vec::new();
         for _ in 0..shape.columns + usize::from(shape.whole) {
@@ -5896,7 +5932,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 let Stmt::Return(r) = &wrapper[0] else { unreachable!() };
                 value = r.value.as_ref().unwrap();
             }
-            let v = if static_arm { self.static_arm_e(value)? } else { self.e(value)? };
+            let v = if static_arm { self.static_arm_e(value)? }
+                else if wide.is_some() { self.e_inner(value, wide)? }
+                else { self.e(value)? };
             out.push_str(&format!(" {pat} => {{ "));
             for binding in copies { out.push_str(&binding); out.push(' '); }
             out.push_str(&format!("{v} }},"));
@@ -6901,7 +6939,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 // P9a-6 remaining: the arm value of a value `match` printed through the statement form (tail expression)
                 let view = std::mem::take(&mut self.view_yield);
                 let st = std::mem::take(&mut self.static_yield); // LG7-12
-                let t = if view { self.borrowed_value(&c.args[0]) } else if st { self.static_arm_e(&c.args[0]) } else { self.e(&c.args[0]) };
+                let t = if view { self.borrowed_value(&c.args[0]) } else if st { self.static_arm_e(&c.args[0]) }
+                    else if self.wide_yield.is_some() { self.e_inner(&c.args[0], self.wide_yield) }
+                    else { self.e(&c.args[0]) };
                 self.static_yield = st;
                 self.view_yield = view;
                 let t = t?;
@@ -8451,6 +8491,49 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
     }
 
     fn e(&mut self, e: &Expr) -> R<String> {
+        if let Expr::Binary(b) = e {
+            if b.ty.as_deref() == Some("bool") {
+                let wide = wide_size(&b.left).or_else(|| wide_size(&b.right));
+                return self.e_inner(e, wide);
+            }
+        }
+        if let Some(wide) = wide_size(e) {
+            let value = self.e_inner(e, Some(wide))?;
+            // The ABI and storage still use usize/isize. Never silently truncate a
+            // wide result at that boundary on a 32-bit target.
+            let ty = if wide == "u64" { "usize" } else { "isize" };
+            return Ok(format!("<{ty} as ::std::convert::TryFrom<{wide}>>::try_from({value}).expect(\"size out of range\")"));
+        }
+        self.e_inner(e, None)
+    }
+
+    // A conversion consumes the arithmetic result directly, without a pointer-sized temporary.
+    fn cast_operand(&mut self, src: &Expr) -> R<String> {
+        self.e_inner(src, wide_size(src))
+    }
+
+    fn e_inner(&mut self, e: &Expr, wide: Option<&'static str>) -> R<String> {
+        // Only the numeric operands inherit this width. Calls, indices and
+        // conditions inside a leaf start independent expressions.
+        let operand = |g: &mut Self, v: &Expr| {
+            if matches!(expr_ty(v).as_deref(), Some("usize" | "isize")) { g.e_inner(v, wide) } else { g.e(v) }
+        };
+        if let Some(ty) = wide {
+            match e {
+                Expr::Binary(_) | Expr::Unary(_) => {}
+                Expr::Call(c) if crate::ast::ValueIf::matches(c) || ValueMatch::matches(c) => {}
+                Expr::Call(c) if matches!(c.name.as_str(), "usize" | "isize")
+                    && expr_ty(&c.args[0]).as_deref() == Some(c.name.as_str()) =>
+                    return self.e_inner(&c.args[0], wide),
+                Expr::Call(c) if matches!(c.name.as_str(), "usize" | "isize")
+                    && matches!(&c.args[0], Expr::IntLit(l) if large_size_literal(&c.name, &l.value)) =>
+                    return Ok(format!("({} as {ty})", self.e(&c.args[0])?)),
+                Expr::IntLit(l) => return Ok(if l.value.starts_with('-') {
+                    format!("({}{ty})", l.value)
+                } else { format!("{}{ty}", l.value) }),
+                _ => return Ok(format!("({} as {ty})", self.e_inner(e, None)?)),
+            }
+        }
         match e {
             Expr::Spent(_) => Err("cost_unavailable: Stage 5 cost verification is not implemented yet".into()),
             Expr::Var(x) if self.try_values.contains_key(&x.name) => Ok(self.try_values.remove(&x.name).unwrap_or_default()),
@@ -8493,11 +8576,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 Ok(format!("(if {} {{ {} }} else {})", cond?, then, els))
             }
             Expr::Call(c) if crate::ast::ValueIf::matches(c) => Ok(format!("(if {} {{ {} }} else {{ {} }})",
-                self.e(&c.args[0])?, self.e(&c.args[1])?, self.e(&c.args[2])?)),
+                self.e(&c.args[0])?, operand(self, &c.args[1])?, operand(self, &c.args[2])?)),
             Expr::Call(c) if ValueMatch::product_binding(c).is_some() => {
                 let name = ValueMatch::product_binding(c).unwrap();
                 let shape = self.product_shape(name).ok_or("missing product match shape")?;
-                self.product_value(shape, e)
+                self.product_value(shape, e, wide)
             }
             Expr::Call(c) if crate::ast::ValueMatch::matches(c) => {
                 // LG7-12 (R-6g8-3): the arms of a static text local's value match are static, its scrutinee is not
@@ -8516,7 +8599,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     let sole = sole_flag && matches!(&c.args[0], Expr::Var(v)
                         if c.args[1..].iter().all(|a| { let mut n = HashSet::new(); crate::refine::expr_names(a, &mut n); !n.contains(&v.name) }));
                     let view = std::mem::replace(&mut self.value_view, !sole);
+                    let outer = std::mem::replace(&mut self.wide_yield, wide);
                     let r = self.stmt(&Stmt::Match(crate::ast::ValueMatch::as_match(c)), 0);
+                    self.wide_yield = outer;
                     self.value_view = view;
                     self.static_yield = yields;
                     let body = std::mem::replace(&mut self.out, saved);
@@ -8529,7 +8614,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     let v = if st && static_select(v) {
                         let t = self.static_arm_e(v)?;
                         t.strip_prefix('(').and_then(|v| v.strip_suffix(')')).map_or(t.clone(), str::to_string)
-                    } else if st { self.static_arm_e(v)? } else { self.e(v)? };
+                    } else if st { self.static_arm_e(v)? } else { operand(self, v)? };
                     out.push_str(&format!(" {} => {{ {} }},", value_arm_pattern(a), v));
                 }
                 out.push_str(" })");
@@ -8540,7 +8625,13 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 match &x.kind {
                     crate::ast::LitKind::Char => return Ok(rust_char_lit(&x.value, false)),
                     crate::ast::LitKind::Byte => return Ok(rust_char_lit(&x.value, true)),
-                    crate::ast::LitKind::Const(name) => return Ok(name.clone()),
+                    crate::ast::LitKind::Const(name) => {
+                        // Large cells were handled above. A small cell of a widened table still fits.
+                        if !self.wide_tables.is_empty() && name.split_once('[').is_some_and(|(id, _)| self.wide_tables.contains(id)) {
+                            return Ok(format!("({name} as {})", x.ty.as_deref().unwrap()));
+                        }
+                        return Ok(name.clone());
+                    }
                     crate::ast::LitKind::Float => return Ok(format!("{}_f64", x.value)),
                     crate::ast::LitKind::Int => {}
                 }
@@ -8564,19 +8655,19 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             Expr::Var(x) => Ok(x.name.clone()),
             Expr::Unary(x) => {
                 if !self.verified && x.op == "-" && expr_ty(&x.operand).as_deref() != Some("f64") {
-                    return Ok(format!("pruv_neg({})", self.e(&x.operand)?));
+                    return Ok(format!("pruv_neg({})", operand(self, &x.operand)?));
                 }
-                Ok(format!("({}{})", if x.op == "~" { "!" } else { &x.op }, self.e(&x.operand)?))
+                Ok(format!("({}{})", if x.op == "~" { "!" } else { &x.op }, operand(self, &x.operand)?))
             }
             Expr::Binary(x) if x.ty.as_deref().and_then(crate::intwidth::native_bit_width).is_some() && contract_op_name(&x.op).is_some() => {
-                let l = self.e(&x.left)?;
-                let r = self.e(&x.right)?;
+                let l = operand(self, &x.left)?;
                 let op = &x.op;
+                let r = if matches!(op.as_str(), "<<" | ">>") { self.e(&x.right)? } else { operand(self, &x.right)? };
                 if self.verified || !matches!(op.as_str(), "<<" | ">>") {
                     return Ok(format!("({l} {op} {r})"));
                 }
                 let width = x.ty.as_deref().and_then(crate::intwidth::of).unwrap();
-                let (ty, bits) = (width.name, width.bits);
+                let (ty, bits) = (wide.unwrap_or(width.name), width.bits);
                 Ok(format!("{{ let (a, k): ({ty}, _) = ({l}, {r}); if (k as u128) >= {bits} {{ pruv_ovf(\"shift count outside 0..{bits}\") }} a.wrapping_{}(k as u32) }}", if op == "<<" { "shl" } else { "shr" }))
             }
             Expr::Binary(x) if x.ty.as_deref() == Some("u64") && matches!(x.op.as_str(), "&" | "|" | "^" | "<<" | ">>") => {
@@ -8606,17 +8697,17 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         return Ok(format!("{}({}, {})", f, l, r));
                     }
                     if let Some((method, message)) = safe_arith(&x.op) {
-                        let l = self.e(&x.left)?;
-                        let r = self.e(&x.right)?;
-                        if let Some(width) = x.ty.as_deref().and_then(crate::intwidth::of).filter(|width| width.name != "i64") {
+                        let l = operand(self, &x.left)?;
+                        let r = operand(self, &x.right)?;
+                        if let Some(width) = wide.or(x.ty.as_deref()).and_then(crate::intwidth::of).filter(|width| width.name != "i64") {
                             self.small_int_helpers.insert((method, width.name, message));
                             return Ok(format!("pruv_{method}_{}({l}, {r})", width.name));
                         }
                         return Ok(format!("pruv_{method}({l}, {r})"));
                     }
                 }
-                let l = self.e(&x.left)?;
-                let r = self.e(&x.right)?;
+                let l = operand(self, &x.left)?;
+                let r = operand(self, &x.right)?;
                 Ok(format!("({} {} {})", l, x.op, r))
             }
             Expr::Index(x) if !self.mut_slots.is_empty() && self.mut_slot(&place_key(&x.array)).is_some() => {
@@ -8847,7 +8938,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     return Ok(format!("({} as {t})", self.e(arg(a, 0)?)?));
                 }
                 if f64_method(n, &[]).is_some() {
-                    let xs = f64_args(n, a, |s| self.e(s))?;
+                    let xs = f64_args(n, a, |s| if n == "f64" { self.cast_operand(s) } else { self.e(s) })?;
                     return Ok(f64_method(n, &xs).unwrap_or_default());
                 }
                 if let Some(target) = crate::intwidth::of(n) {
@@ -8865,7 +8956,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         }
                     }
                     let source = expr_ty(src).as_deref().and_then(crate::intwidth::of).unwrap_or(&crate::intwidth::I64);
-                    let value = self.e(src)?;
+                    let value = self.cast_operand(src)?;
                     return if target.name == "usize" && matches!(src, Expr::Call(c) if c.name == "len" && source == target) {
                         Ok(value)
                     } else if !self.verified && !source.fits_in(target) {
@@ -9048,7 +9139,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     // SD-LANG-32 (R-6g5-3a): libc memchr as on LLVM and in hand std `read_until` (std links libc; no
                     // crate); an empty range has no match and never reaches memchr
                     return Ok(format!(
-                        "{}let pruv_s: &[u8] = {}; if pruv_s.is_empty() {{ pruv_hi }} else {{ extern \"C\" {{ fn memchr(s: *const u8, c: i32, n: usize) -> *const u8; }} let pruv_q = unsafe {{ memchr(pruv_s.as_ptr(), (pruv_b as u8) as i32, pruv_s.len()) }}; if pruv_q.is_null() {{ pruv_hi }} else {{ pruv_lo + (pruv_q as usize - pruv_s.as_ptr() as usize) as i64 }} }} }}",
+                        "{}let pruv_s: &[u8] = {}; if pruv_s.is_empty() {{ pruv_hi }} else {{ #[cfg(target_arch = \"wasm32\")] {{ pruv_s.iter().position(|&b| b == pruv_b as u8).map_or(pruv_hi, |i| pruv_lo + i as i64) }} #[cfg(not(target_arch = \"wasm32\"))] {{ unsafe extern \"C\" {{ fn memchr(s: *const u8, c: i32, n: usize) -> *const u8; }} let pruv_q = unsafe {{ memchr(pruv_s.as_ptr(), (pruv_b as u8) as i32, pruv_s.len()) }}; if pruv_q.is_null() {{ pruv_hi }} else {{ pruv_lo + (pruv_q as usize - pruv_s.as_ptr() as usize) as i64 }} }} }} }}",
                         head, sl
                     ));
                 }
@@ -10022,6 +10113,10 @@ fn gen_rust_concrete_core(
                 let (elem, len) = ty.fixed_parts().unwrap();
                 let (item, values) = if *elem == GType::str() {
                     ("&str", cells.iter().map(|s| lit_str(s.as_bytes())).collect::<Vec<_>>().join(", "))
+                } else if matches!(elem.name.as_str(), "usize" | "isize")
+                    && cells.iter().any(|v| large_size_literal(&elem.name, v)) {
+                    g.wide_tables.insert(c.name.as_str());
+                    (if elem.name == "usize" { "u64" } else { "i64" }, cells.join(", "))
                 } else { (elem.name.as_str(), cells.join(", ")) };
                 let values = if cells.len() == 1 && len != 1 { format!("{values}; {len}") } else { values };
                 g.out.push(format!("#[allow(dead_code)]\nconst {}: [{item}; {len}] = [{values}];", c.name));
@@ -10035,7 +10130,12 @@ fn gen_rust_concrete_core(
                 ("f64", "-inf") => "f64::NEG_INFINITY".into(),
                 _ => c.value.clone(),
             };
-            g.out.push(format!("#[allow(dead_code)]\nconst {}: {} = {};", c.name, c.ty, v));
+            let ty = match c.ty.as_str() {
+                "usize" if large_size_literal("usize", &v) => "u64",
+                "isize" if large_size_literal("isize", &v) => "i64",
+                ty => ty,
+            };
+            g.out.push(format!("#[allow(dead_code)]\nconst {}: {} = {};", c.name, ty, v));
         }
         // P9: the used non-generic aliases of scalar, fixed-array and tuple types (uses print expanded, row P9a-2)
         for a in &prog.aliases {
@@ -12299,7 +12399,7 @@ mod pruv_ev_sys {
             if ::std::io::Error::last_os_error().kind() != ::std::io::ErrorKind::Interrupted { return false; }
         }
     }
-    extern "C" { pub fn fcntl(fd: i32, cmd: i32, ...) -> i32; pub fn poll(fds: *mut PollFd, n: Nfds, timeout: i32) -> i32; pub fn read(fd: i32, buf: *mut u8, n: usize) -> isize; }
+    unsafe extern "C" { pub fn fcntl(fd: i32, cmd: i32, ...) -> i32; pub fn poll(fds: *mut PollFd, n: Nfds, timeout: i32) -> i32; pub fn read(fd: i32, buf: *mut u8, n: usize) -> isize; }
 }
 // 0: all written, 1: write error, 2: deadline passed with bytes left
 #[cfg(unix)]
@@ -12503,7 +12603,7 @@ mod pruv_ev_win {
     #[repr(C)] pub struct Overlapped { pub internal: usize, pub internal_high: usize, pub offset: u32, pub offset_high: u32, pub event: H }
     pub const ERROR_IO_PENDING: u32 = 997; pub const WAIT_OBJECT_0: u32 = 0; pub const WAIT_TIMEOUT: u32 = 258; pub const INFINITE: u32 = 0xFFFF_FFFF;
     #[link(name = "kernel32")]
-    extern "system" {
+    unsafe extern "system" {
         pub fn WriteFile(h: H, buf: *const u8, n: u32, done: *mut u32, ov: *mut Overlapped) -> i32;
         pub fn CreateEventW(attr: *mut ::std::ffi::c_void, manual: i32, initial: i32, name: *const u16) -> H;
         pub fn WaitForSingleObject(h: H, ms: u32) -> u32;
@@ -12793,7 +12893,7 @@ impl ::std::ops::Drop for pruv_Process {
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 #[cfg(unix)]
 fn pruv_proc_sigpipe() {
-    extern "C" { fn signal(signum: i32, handler: usize) -> usize; }
+    unsafe extern "C" { fn signal(signum: i32, handler: usize) -> usize; }
     static PRUV_PROC_ONCE: ::std::sync::Once = ::std::sync::Once::new();
     // a write to a closed pipe is the error 4, never a SIGPIPE death of the Pruv process (SIGPIPE = 13, SIG_IGN = 1)
     PRUV_PROC_ONCE.call_once(|| { unsafe { signal(13, 1); } });

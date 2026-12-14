@@ -3,8 +3,8 @@
 //! `build_shim` returns the text of `mod pruv_g6_shim { .. }`, which `bindings::gen_bindings_with` appends to the generated
 //! Rust host bindings of a G6 program. The module contains the contract/G6 preludes the helpers need, the bridge runtime,
 //! exactly the A2 boundary helpers the program uses (texts produced by `codegen::shim_helpers`, i.e. a Gen created for the
-//! same program and check mode), one `#[no_mangle] pub extern "C"` adapter per helper named `pruv_g6_v1_<helper name>`,
-//! one `pruv_g6_v1_drop__<C>` and `pruv_g6_v1_len__<C>` per opaque collection type <C>, and `#[no_mangle] pub static pruv_g6_bridge_v1: u8 = 1;`.
+//! same program and check mode), one `#[unsafe(no_mangle)] pub extern "C"` adapter per helper named `pruv_g6_v1_<helper name>`,
+//! one `pruv_g6_v1_drop__<C>` and `pruv_g6_v1_len__<C>` per opaque collection type <C>, and `#[unsafe(no_mangle)] pub static pruv_g6_bridge_v1: u8 = 1;`.
 //! <C> is the G3 structural encoding of the collection type: vec__i, vec__b, hashmap__i__b, string.
 //! Output must be byte-identical to Python's.
 
@@ -361,13 +361,13 @@ fn collect<'a>(prog: &'a Program) -> R<(Cats, Colls, HashMap<String, &'a Functio
 // bridge runtime text
 // ---------------------------------------------------------------------------
 const BRIDGE_RUNTIME: &str = r##"mod pruv_g6_c {
-    extern "C" {
+    unsafe extern "C" {
         pub fn fflush(stream: *mut ::std::ffi::c_void) -> i32;
         pub fn atexit(cb: extern "C" fn()) -> i32;
     }
 }
 type PruvH = *mut ::std::ffi::c_void;
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub static pruv_g6_bridge_v1: u8 = 1;
 static PRUV_G6_LIVE: ::std::sync::atomic::AtomicI64 = ::std::sync::atomic::AtomicI64::new(0);
 static PRUV_G6_ONCE: ::std::sync::Once = ::std::sync::Once::new();
@@ -438,7 +438,7 @@ fn pruv_g6_out(p: *mut i64) -> *mut i64 { if p.is_null() { pruv_g6_repr("null ou
 // P3 M3: a taken String buffer is freed by pruv_free_v2, which is the Rust allocator only under
 // -DPRUV_RUST_ALLOCATOR; the take adapter references the runtime marker so a malloc runtime fails to link.
 const TAKE_RUNTIME: &str = r##"mod pruv_g6_alloc {
-    extern "C" {
+    unsafe extern "C" {
         pub fn pruv_runtime_rust_allocator_v2();
     }
 }
@@ -479,7 +479,7 @@ fn fn_text(sym: &str, params: &str, ret: Option<&str>, body: &str) -> String {
         None => String::new(),
         Some(r) => format!(" -> {}", r),
     };
-    format!("#[no_mangle]\npub extern \"C\" fn {}({}){} {{\n    {}\n}}\n", sym, params, r, body)
+    format!("#[unsafe(no_mangle)]\npub extern \"C\" fn {}({}){} {{\n    {}\n}}\n", sym, params, r, body)
 }
 
 fn low_at(low: &[GType], i: usize) -> R<&GType> {
@@ -764,7 +764,7 @@ fn proc_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
             };
             return Ok(fn_text(sym, &format!("{params}, data: *mut *mut u8, len: *mut i64"), Some("i64"),
                 &r#"pruv_g6_guard(|| {
-        extern "C" { fn pruv_copy_v2(src: *const u8, len: i64, size: i64, align: i64) -> *mut u8; }
+        unsafe extern "C" { fn pruv_copy_v2(src: *const u8, len: i64, size: i64, align: i64) -> *mut u8; }
         if data.is_null() || len.is_null() { pruv_g6_repr("null output") }
         CALL
         match result {

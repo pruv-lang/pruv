@@ -8,7 +8,7 @@ pub struct Pruv__Tagged { pub tag: i64, pub value: i64 }
 #[allow(dead_code, non_snake_case, unused, unexpected_cfgs)]
 mod pruv_host {
 #[cfg(not(pruv_shared_host = ""))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pruv_host_alloc(len: i64) -> *mut i64 {
     let layout = unsafe { ::std::alloc::Layout::from_size_align_unchecked((len as usize) * 8, 8) };
     let p = unsafe { ::std::alloc::alloc(layout) } as *mut i64;
@@ -17,7 +17,7 @@ pub unsafe extern "C" fn pruv_host_alloc(len: i64) -> *mut i64 {
 }
 
 #[cfg(not(pruv_shared_host = ""))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pruv_host_alloc_zeroed(len: i64) -> *mut i64 {
     let layout = unsafe { ::std::alloc::Layout::from_size_align_unchecked((len as usize) * 8, 8) };
     let p = unsafe { ::std::alloc::alloc_zeroed(layout) } as *mut i64;
@@ -26,19 +26,19 @@ pub unsafe extern "C" fn pruv_host_alloc_zeroed(len: i64) -> *mut i64 {
 }
 
 #[cfg(not(pruv_shared_host = ""))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pruv_host_flush() {
     let _ = ::std::io::Write::flush(&mut ::std::io::stdout());
 }
 
 #[cfg(not(pruv_shared_host = ""))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pruv_host_free(data: *mut i64, len: i64) {
     unsafe { ::std::alloc::dealloc(data as *mut u8, ::std::alloc::Layout::from_size_align_unchecked((len as usize) * 8, 8)) };
 }
 
 #[cfg(not(pruv_shared_host = ""))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pruv_host_alloc_v2(len: i64, size: i64, align: i64) -> *mut u8 {
     let layout = unsafe { ::std::alloc::Layout::from_size_align_unchecked((len as usize) * (size as usize), align as usize) };
     let p = unsafe { ::std::alloc::alloc(layout) };
@@ -47,7 +47,7 @@ pub unsafe extern "C" fn pruv_host_alloc_v2(len: i64, size: i64, align: i64) -> 
 }
 
 #[cfg(not(pruv_shared_host = ""))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pruv_host_alloc_zeroed_v2(len: i64, size: i64, align: i64) -> *mut u8 {
     let layout = unsafe { ::std::alloc::Layout::from_size_align_unchecked((len as usize) * (size as usize), align as usize) };
     let p = unsafe { ::std::alloc::alloc_zeroed(layout) };
@@ -56,13 +56,13 @@ pub unsafe extern "C" fn pruv_host_alloc_zeroed_v2(len: i64, size: i64, align: i
 }
 
 #[cfg(not(pruv_shared_host = ""))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pruv_host_free_v2(data: *mut u8, len: i64, size: i64, align: i64) {
     unsafe { ::std::alloc::dealloc(data, ::std::alloc::Layout::from_size_align_unchecked((len as usize) * (size as usize), align as usize)) };
 }
 
 #[cfg(not(pruv_shared_host = ""))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pruv_host_realloc_v2(data: *mut u8, len: i64, m: i64, size: i64, align: i64) -> *mut u8 {
     let layout = unsafe { ::std::alloc::Layout::from_size_align_unchecked((len as usize) * (size as usize), align as usize) };
     let p = unsafe { ::std::alloc::realloc(data, layout, (m as usize) * (size as usize)) };
@@ -109,7 +109,7 @@ pub mod pruv_owned {
                 return Self::from(s.as_str());
             }
             // This marker is only defined when the runtime uses the Rust allocator.
-            extern "C" { fn pruv_runtime_rust_allocator_v2(); }
+            unsafe extern "C" { fn pruv_runtime_rust_allocator_v2(); }
             let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
             let mut bytes = ::std::mem::ManuallyDrop::new(s.into_bytes());
             let raw = PruvOwnedRaw { data: bytes.as_mut_ptr(), len: bytes.len() as i64, cap: bytes.capacity() as i64 };
@@ -149,7 +149,7 @@ pub mod pruv_owned {
     pub struct PruvOwnedRaw { pub data: *mut u8, pub len: i64, pub cap: i64 }
 
     #[allow(dead_code)]
-    extern "C" {
+    unsafe extern "C" {
         static pruv_owned_abi_version: i64;
         fn pruv_owned_alloc_v1(cap: i64, size: i64, align: i64) -> *mut u8;
         fn pruv_owned_free_v1(data: *mut u8, cap: i64, size: i64, align: i64);
@@ -233,7 +233,7 @@ pub mod pruv_owned {
 }
 #[allow(dead_code, non_snake_case, unused)]
 unsafe fn pruv__adopt_vec<T: ::core::marker::Copy>(data: *mut T, len: i64, cap: i64) -> ::std::vec::Vec<T> {
-    extern "C" { fn pruv_runtime_rust_allocator_v2(); }
+    unsafe extern "C" { fn pruv_runtime_rust_allocator_v2(); }
     let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
     assert!(0 <= len && len <= cap || cap == 0 && len >= 0, "pruv: bad owned buffer");
     if cap == 0 {
@@ -243,7 +243,7 @@ unsafe fn pruv__adopt_vec<T: ::core::marker::Copy>(data: *mut T, len: i64, cap: 
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
-extern "C" {
+unsafe extern "C" {
     fn pruv_abi_min_u8__typed(p0: u8, p1: u8) -> u8;
     fn pruv_abi_max_u8__typed(p0: u8, p1: u8) -> u8;
     fn pruv_abi_min_u16__typed(p0: u16, p1: u16) -> u16;
@@ -501,13 +501,13 @@ fn pruv_g6_repr(what: &str) -> ! { panic!("pruv: invalid representation: {}", wh
 fn pruv_g6_charge(budget: &mut i64, n: usize) { let n: i64 = if n > (i64::MAX as usize) { i64::MAX } else { n as i64 }; *budget = budget.saturating_sub(n); if *budget < 0 { pruv_ud("budget") } }
 
 mod pruv_g6_c {
-    extern "C" {
+    unsafe extern "C" {
         pub fn fflush(stream: *mut ::std::ffi::c_void) -> i32;
         pub fn atexit(cb: extern "C" fn()) -> i32;
     }
 }
 type PruvH = *mut ::std::ffi::c_void;
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub static pruv_g6_bridge_v1: u8 = 1;
 static PRUV_G6_LIVE: ::std::sync::atomic::AtomicI64 = ::std::sync::atomic::AtomicI64::new(0);
 static PRUV_G6_ONCE: ::std::sync::Once = ::std::sync::Once::new();
@@ -846,122 +846,122 @@ fn pruv_m_f_1_11_equal_units(a: &[u16], b: &[u16]) -> bool {
     result
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pruv_g6_v1_pruv_m_f_1_11_rust_min_u8(a0: u8, a1: u8) -> u8 {
     pruv_g6_guard(|| pruv_m_f_1_11_rust_min_u8(a0, a1))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pruv_g6_v1_pruv_m_f_1_11_rust_max_u8(a0: u8, a1: u8) -> u8 {
     pruv_g6_guard(|| pruv_m_f_1_11_rust_max_u8(a0, a1))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pruv_g6_v1_pruv_m_f_1_12_rust_min_u16(a0: u16, a1: u16) -> u16 {
     pruv_g6_guard(|| pruv_m_f_1_12_rust_min_u16(a0, a1))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pruv_g6_v1_pruv_m_f_1_12_rust_max_u16(a0: u16, a1: u16) -> u16 {
     pruv_g6_guard(|| pruv_m_f_1_12_rust_max_u16(a0, a1))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pruv_g6_v1_pruv_m_f_1_12_rust_min_u32(a0: u32, a1: u32) -> u32 {
     pruv_g6_guard(|| pruv_m_f_1_12_rust_min_u32(a0, a1))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pruv_g6_v1_pruv_m_f_1_12_rust_max_u32(a0: u32, a1: u32) -> u32 {
     pruv_g6_guard(|| pruv_m_f_1_12_rust_max_u32(a0, a1))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pruv_g6_v1_pruv_m_f_1_12_rust_min_u64(a0: u64, a1: u64) -> u64 {
     pruv_g6_guard(|| pruv_m_f_1_12_rust_min_u64(a0, a1))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pruv_g6_v1_pruv_m_f_1_12_rust_max_u64(a0: u64, a1: u64) -> u64 {
     pruv_g6_guard(|| pruv_m_f_1_12_rust_max_u64(a0, a1))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pruv_g6_v1_pruv_m_f_1_14_rust_min_usize(a0: usize, a1: usize) -> usize {
     pruv_g6_guard(|| pruv_m_f_1_14_rust_min_usize(a0, a1))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pruv_g6_v1_pruv_m_f_1_14_rust_max_usize(a0: usize, a1: usize) -> usize {
     pruv_g6_guard(|| pruv_m_f_1_14_rust_max_usize(a0, a1))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pruv_g6_v1_pruv_m_f_1_11_rust_min_i8(a0: i8, a1: i8) -> i8 {
     pruv_g6_guard(|| pruv_m_f_1_11_rust_min_i8(a0, a1))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pruv_g6_v1_pruv_m_f_1_11_rust_max_i8(a0: i8, a1: i8) -> i8 {
     pruv_g6_guard(|| pruv_m_f_1_11_rust_max_i8(a0, a1))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pruv_g6_v1_pruv_m_f_1_12_rust_min_i16(a0: i16, a1: i16) -> i16 {
     pruv_g6_guard(|| pruv_m_f_1_12_rust_min_i16(a0, a1))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pruv_g6_v1_pruv_m_f_1_12_rust_max_i16(a0: i16, a1: i16) -> i16 {
     pruv_g6_guard(|| pruv_m_f_1_12_rust_max_i16(a0, a1))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pruv_g6_v1_pruv_m_f_1_12_rust_min_i32(a0: i32, a1: i32) -> i32 {
     pruv_g6_guard(|| pruv_m_f_1_12_rust_min_i32(a0, a1))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pruv_g6_v1_pruv_m_f_1_12_rust_max_i32(a0: i32, a1: i32) -> i32 {
     pruv_g6_guard(|| pruv_m_f_1_12_rust_max_i32(a0, a1))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pruv_g6_v1_pruv_m_f_1_14_rust_min_isize(a0: isize, a1: isize) -> isize {
     pruv_g6_guard(|| pruv_m_f_1_14_rust_min_isize(a0, a1))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pruv_g6_v1_pruv_m_f_1_14_rust_max_isize(a0: isize, a1: isize) -> isize {
     pruv_g6_guard(|| pruv_m_f_1_14_rust_max_isize(a0, a1))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pruv_g6_v1_pruv_m_f_1_3_add(a0: u8, a1: u8, out: *mut i64) {
     pruv_g6_guard(|| { let result = pruv_m_f_1_3_add(a0, a1); let mut words = [0i64; 2]; words[0] = (result.0) as i64; words[1] = (result.1) as i64; unsafe { out.cast::<[i64; 2]>().write(words); } })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pruv_g6_v1_pruv_m_f_1_3_sub(a0: i32, a1: i32, out: *mut i64) {
     pruv_g6_guard(|| { let result = pruv_m_f_1_3_sub(a0, a1); let mut words = [0i64; 2]; words[0] = (result.0) as i64; words[1] = (result.1) as i64; unsafe { out.cast::<[i64; 2]>().write(words); } })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pruv_g6_v1_pruv_m_f_1_12_rust_min_i64(a0: i64, a1: i64) -> i64 {
     pruv_g6_guard(|| pruv_m_f_1_12_rust_min_i64(a0, a1))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pruv_g6_v1_pruv_m_f_1_12_rust_max_i64(a0: i64, a1: i64) -> i64 {
     pruv_g6_guard(|| pruv_m_f_1_12_rust_max_i64(a0, a1))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pruv_g6_v1_pruv_m_f_1_4_nest(a0: *const i64, out: *mut i64) {
     pruv_g6_guard(|| { let result = pruv_m_f_1_4_nest({ let words = pruv_g6_slice(a0, 3); ((words[0], (words[1] != 0)), words[2] as u8) }); let mut words = [0i64; 3]; words[0] = result.0.0; words[1] = (result.0.1) as i64; words[2] = (result.1) as i64; unsafe { out.cast::<[i64; 3]>().write(words); } })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pruv_g6_v1_pruv_m_f_1_11_equal_units(a0: *const u16, n0: i64, a1: *const u16, n1: i64) -> i64 {
     pruv_g6_guard(|| { let pruv_r: bool = pruv_m_f_1_11_equal_units(pruv_g6_slice::<u16>(a0, n0), pruv_g6_slice::<u16>(a1, n1)); pruv_r as i64 })
 }

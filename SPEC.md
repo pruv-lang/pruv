@@ -4263,15 +4263,16 @@ borrowed value is live.
   `0 <= lo`, `lo <= hi`, `hi <= len(a)` (`verify/index_oob`) and `0 <= b <= 255` (`verify/elem_range`).
   The result `r` then satisfies `lo <= r <= hi`, `forall k in lo..r: a[k] != b`, and `r < hi ==> a[r] == b`:
   it is the first match, or `hi` when there is none. A non-byte array is `type/type_mismatch`. Both
-  backends call `memchr` on a non-empty range (R-6g5-3a). Safe mode checks the range and the byte value at
+  native backends call `memchr` on a non-empty range (R-6g5-3a). Safe mode checks the range and the byte value at
   run time.
   Tests: [find byte](tests/spec/r6g5_3_find_byte.pruv), [contract](tests/spec/r6g5_3_find_contract.pruv),
   [i64 array](tests/spec/r6g5_3_find_words.pruv), [range](tests/spec/r6g5_3_find_range.pruv),
   [byte value](tests/spec/r6g5_3_find_value.pruv), [result bound](tests/spec/r6g5_3_find_past.pruv).
-- R-6g5-3a **`find_byte` code shape.** Rust emits the C library `memchr` (declared in a local
-  `extern "C"` block; std already links the C library, no crate) on `a[lo..hi]` (unchecked slicing when
+- R-6g5-3a **`find_byte` code shape.** Native Rust emits the C library `memchr` (declared in a local
+  `unsafe extern "C"` block; std already links the C library, no crate) on `a[lo..hi]` (unchecked slicing when
   verified), the shape of hand `BufRead::read_until`; an empty range returns `hi` without the call, and a
   null result is `hi`, else `lo` plus the match offset. LLVM emits the same call (`declare ptr @memchr`).
+  On wasm32 the Rust emitter uses `slice.iter().position(...)` with the same offset and no-match rules.
   The proof contract is R-6g5-3 unchanged. Tests: [shape](tests/spec/r6g5_3a_find_memchr.pruv), [no match
   is `hi`](tests/spec/r6g5_3a_find_memchr_reject.pruv), [runtime both backends, verified and safe mode, empty
   range, match at `lo` and at `hi - 1`, bytes 0 and 254, string literal](tests/runtime/sdl32_rt_find_byte.pruv).
@@ -9445,11 +9446,21 @@ before any wasm allocation (TypeError / RangeError), copied once into wasm memor
 argument is moved into Rust); a vector or string result is copied out and freed. A failed call (a violated runtime
 `requires`, an arithmetic stop, out of memory) traps; the glue throws an `Error` with the Pruv panic message (the
 engine's trap message when none was recorded, as for an allocation failure) and replaces the instance, so no allocation of the failed call survives. The wasm exports (`pruv_alloc`, `pruv_free`,
-`pruv_w_<name>`, ...) trust their caller and are meant for the glue only. Generated length stops compare in `u64`, so
-the 2^40 limits are the same on a 32-bit `usize` target. Known limit: other generated conversions still assume a
-64-bit `usize` (`alloc` / `resize` / `reserve` / `truncate` lengths, `floor_char_boundary` offsets, Pruv
-`usize`/`isize` values, event-loop slots), so on wasm32 a length, offset or slot of 2^32 or more gives a wrong result
-instead of a stop; programs whose sizes stay below 2^32 are unaffected. Tests: tests/wasm/check.mjs (results equal the Node-API
+`pruv_w_<name>`, ...) trust their caller and are meant for the glue only. Generated length stops compare in `u64`. In a source comparison or
+arithmetic expression containing a `usize` literal above `u32::MAX` or an `isize` literal outside the `i32` range,
+the Rust backend widens the operands to `u64` or `i64` before arithmetic on both sides. A sum compared to a 2^40
+cap therefore cannot wrap at 2^32. The wasm32 implementation of `find_byte` needs no libc.
+
+Known limits:
+- Storage and function signatures still use target-sized `usize` and `isize`. A widened result that does not fit
+  when stored in such a value traps. Ordinary target-sized arithmetic and conversions (including `alloc`, `resize`,
+  `reserve`, `truncate`, `floor_char_boundary` and event-loop slots) still assume 64-bit sizes and can give a wrong
+  result for out-of-range values on wasm32.
+- The process, network and event-loop runtimes require host OS support (including Unix signals and polling or
+  Windows APIs). LLVM bindings and their foreign, parallel and Unicode shims require the native runtime and host
+  libraries. These are outside the standalone wasm32 Rust output path.
+
+Tests: tests/wasm/check.mjs (results equal the Node-API
 bridge and the TS ports), examples/wasm-mv3 (a Chrome MV3 extension page; its CSP needs `'wasm-unsafe-eval'`).
 
 ## 7a. Refinement types (STAGE 1, bundle A)

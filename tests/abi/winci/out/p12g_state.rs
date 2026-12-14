@@ -157,7 +157,7 @@ mod pruv_conv {
         }
         if v.capacity() as u64 > 1u64 << 40 { v.shrink_to_fit(); }
         assert!(v.capacity() as u64 <= 1u64 << 40, "pruv: owned capacity above 2^40");
-        extern "C" { fn pruv_runtime_rust_allocator_v2(); }
+        unsafe extern "C" { fn pruv_runtime_rust_allocator_v2(); }
         let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
         unsafe { PruvOwned::from_pruv(PruvOwnedRaw { data: v.as_mut_ptr() as *mut u8, len: v.len() as i64, cap: v.capacity() as i64 }) }
     }
@@ -169,7 +169,7 @@ mod pruv_conv {
 #[allow(dead_code, non_snake_case, unused, unexpected_cfgs)]
 mod pruv_host {
 #[cfg(not(pruv_shared_host = ""))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pruv_host_alloc(len: i64) -> *mut i64 {
     let layout = unsafe { ::std::alloc::Layout::from_size_align_unchecked((len as usize) * 8, 8) };
     let p = unsafe { ::std::alloc::alloc(layout) } as *mut i64;
@@ -178,7 +178,7 @@ pub unsafe extern "C" fn pruv_host_alloc(len: i64) -> *mut i64 {
 }
 
 #[cfg(not(pruv_shared_host = ""))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pruv_host_alloc_zeroed(len: i64) -> *mut i64 {
     let layout = unsafe { ::std::alloc::Layout::from_size_align_unchecked((len as usize) * 8, 8) };
     let p = unsafe { ::std::alloc::alloc_zeroed(layout) } as *mut i64;
@@ -187,19 +187,19 @@ pub unsafe extern "C" fn pruv_host_alloc_zeroed(len: i64) -> *mut i64 {
 }
 
 #[cfg(not(pruv_shared_host = ""))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pruv_host_flush() {
     let _ = ::std::io::Write::flush(&mut ::std::io::stdout());
 }
 
 #[cfg(not(pruv_shared_host = ""))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pruv_host_free(data: *mut i64, len: i64) {
     unsafe { ::std::alloc::dealloc(data as *mut u8, ::std::alloc::Layout::from_size_align_unchecked((len as usize) * 8, 8)) };
 }
 
 #[cfg(not(pruv_shared_host = ""))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pruv_host_alloc_v2(len: i64, size: i64, align: i64) -> *mut u8 {
     let layout = unsafe { ::std::alloc::Layout::from_size_align_unchecked((len as usize) * (size as usize), align as usize) };
     let p = unsafe { ::std::alloc::alloc(layout) };
@@ -208,7 +208,7 @@ pub unsafe extern "C" fn pruv_host_alloc_v2(len: i64, size: i64, align: i64) -> 
 }
 
 #[cfg(not(pruv_shared_host = ""))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pruv_host_alloc_zeroed_v2(len: i64, size: i64, align: i64) -> *mut u8 {
     let layout = unsafe { ::std::alloc::Layout::from_size_align_unchecked((len as usize) * (size as usize), align as usize) };
     let p = unsafe { ::std::alloc::alloc_zeroed(layout) };
@@ -217,13 +217,13 @@ pub unsafe extern "C" fn pruv_host_alloc_zeroed_v2(len: i64, size: i64, align: i
 }
 
 #[cfg(not(pruv_shared_host = ""))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pruv_host_free_v2(data: *mut u8, len: i64, size: i64, align: i64) {
     unsafe { ::std::alloc::dealloc(data, ::std::alloc::Layout::from_size_align_unchecked((len as usize) * (size as usize), align as usize)) };
 }
 
 #[cfg(not(pruv_shared_host = ""))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pruv_host_realloc_v2(data: *mut u8, len: i64, m: i64, size: i64, align: i64) -> *mut u8 {
     let layout = unsafe { ::std::alloc::Layout::from_size_align_unchecked((len as usize) * (size as usize), align as usize) };
     let p = unsafe { ::std::alloc::realloc(data, layout, (m as usize) * (size as usize)) };
@@ -270,7 +270,7 @@ pub mod pruv_owned {
                 return Self::from(s.as_str());
             }
             // This marker is only defined when the runtime uses the Rust allocator.
-            extern "C" { fn pruv_runtime_rust_allocator_v2(); }
+            unsafe extern "C" { fn pruv_runtime_rust_allocator_v2(); }
             let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
             let mut bytes = ::std::mem::ManuallyDrop::new(s.into_bytes());
             let raw = PruvOwnedRaw { data: bytes.as_mut_ptr(), len: bytes.len() as i64, cap: bytes.capacity() as i64 };
@@ -310,7 +310,7 @@ pub mod pruv_owned {
     pub struct PruvOwnedRaw { pub data: *mut u8, pub len: i64, pub cap: i64 }
 
     #[allow(dead_code)]
-    extern "C" {
+    unsafe extern "C" {
         static pruv_owned_abi_version: i64;
         fn pruv_owned_alloc_v1(cap: i64, size: i64, align: i64) -> *mut u8;
         fn pruv_owned_free_v1(data: *mut u8, cap: i64, size: i64, align: i64);
@@ -405,7 +405,7 @@ impl pruv_owned::PruvOwned<u8> {
 }
 #[allow(dead_code, non_snake_case, unused)]
 unsafe fn pruv__adopt_vec<T: ::core::marker::Copy>(data: *mut T, len: i64, cap: i64) -> ::std::vec::Vec<T> {
-    extern "C" { fn pruv_runtime_rust_allocator_v2(); }
+    unsafe extern "C" { fn pruv_runtime_rust_allocator_v2(); }
     let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
     assert!(0 <= len && len <= cap || cap == 0 && len >= 0, "pruv: bad owned buffer");
     if cap == 0 {
@@ -415,7 +415,7 @@ unsafe fn pruv__adopt_vec<T: ::core::marker::Copy>(data: *mut T, len: i64, cap: 
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
-extern "C" {
+unsafe extern "C" {
     fn pruv_abi_update__typed(p0: *mut ::std::ffi::c_void) -> i64;
     fn pruv_abi_read__typed(p0: *mut ::std::ffi::c_void, p1: *const u8, p2: i64) -> i64;
     fn pruv_abi_other__typed(p0: *mut ::std::ffi::c_void, p1: *mut u8, p2: i64) -> i64;
@@ -482,7 +482,7 @@ unsafe extern "C" fn pruv_hl_7records_1v__t(base: *const ::std::ffi::c_void, i: 
     (out as *mut pruv_elements::Item).write(unsafe { use pruv_conv::*; use pruv_elements as pe; pe::Item { text: view_str("") } });
 }
 #[allow(dead_code, non_snake_case, unused_attributes, clippy::all)]
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(always)]
 pub unsafe extern "C" fn pruv_hl_7records_1v(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, _t: *const ::std::ffi::c_void, m: u64) {
     pruv_hl_7records_1v__t(base, i, out, k, m)

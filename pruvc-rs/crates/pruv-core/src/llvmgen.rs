@@ -17262,7 +17262,7 @@ fn float_adapter(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target
         body.push_str("  %handoff.prev = load ptr, ptr @pruv_handoffs\n");
     }
     if takes_vec || f.ret == "vec<f64>" {
-        prelude.push_str("extern \"C\" { fn pruv_runtime_rust_allocator_v2(); } pruv_runtime_rust_allocator_v2(); ");
+        prelude.push_str("unsafe extern \"C\" { fn pruv_runtime_rust_allocator_v2(); } pruv_runtime_rust_allocator_v2(); ");
     }
     for (i, p) in f.params.iter().enumerate() {
         params.push(format!("a{i}: {}", float_param_type(p)));
@@ -17470,7 +17470,7 @@ fn float_adapter(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target
     // Let Rust inline the text-to-scalar binding before ThinLTO imports the
     // checked kernel. Otherwise the caller can still pay for a binding call.
     let inline = if typed && !result_record && f.params.iter().any(|p| p.ty == "str") { "#[inline]\n" } else { "" };
-    let rust = format!("\n{inline}{visibility} fn {}({}) -> {public_ret} {{\n    extern \"C\" {{ #[link_name = \"{symbol}\"] fn entry({}) -> {rust_rt}; }}\n    unsafe {{ {prelude}entry({}){conversion} }}\n}}\n",
+    let rust = format!("\n{inline}{visibility} fn {}({}) -> {public_ret} {{\n    unsafe extern \"C\" {{ #[link_name = \"{symbol}\"] fn entry({}) -> {rust_rt}; }}\n    unsafe {{ {prelude}entry({}){conversion} }}\n}}\n",
         f.name, params.join(", "), rust_params.join(", "), args.join(", "));
     (ir, rust, !bool_checks.is_empty() || !utf8_checks.is_empty())
 }
@@ -18572,7 +18572,7 @@ fn hv_clone(text: &str, def: &str, to_def: &str, callee: &str, to: &str) -> R<St
     Ok(out + "\n")
 }
 
-/// GAPFIX-23: the shim symbol a host-view parameter's `vec_get` calls (GAPFIX-24: the binding's strong `#[no_mangle]`
+/// GAPFIX-23: the shim symbol a host-view parameter's `vec_get` calls (GAPFIX-24: the binding's strong `#[unsafe(no_mangle)]`
 /// shim, else the module's weak forwarder through slot `j` of the shim table, `j` = the parameter's position among the
 /// entry's host-view parameters, in parameter order, as the binding builds the table).
 pub(crate) fn host_view_shim(sym_pre: &str, f: &str, p: &str) -> String {
@@ -18920,7 +18920,7 @@ fn gen_llvm_body(
                     }
                     for (j, sym) in slots.iter().enumerate() {
                         // GAPFIX-24 (GAPFIX23-A): weak forwarder through slot `j` of the binding's shim table: a C-only
-                        // link resolves the symbol, and a link that leaves the binding's strong `#[no_mangle]` shim out
+                        // link resolves the symbol, and a link that leaves the binding's strong `#[unsafe(no_mangle)]` shim out
                         // (an unextracted archive member) still reaches the shim. The strong one prevails when linked
                         // and, being a direct call, inlines under (Thin)LTO.
                         chunks.push(format!("define weak void @{sym}(ptr %b, i64 %i, ptr %o, ptr %k, ptr %t, i64 %m) {{\n  %p = getelementptr inbounds ptr, ptr %t, i64 {j}\n  %f = load ptr, ptr %p, align 8, !invariant.load !{{}}\n  call void %f(ptr %b, i64 %i, ptr %o, ptr %k, i64 %m)\n  ret void\n}}"));
@@ -19214,7 +19214,7 @@ done:
         ir.push_str("declare void @pruv_panic_cost() noreturn cold nounwind\n");
         ir.push_str("declare { i128, i1 } @llvm.uadd.with.overflow.i128(i128, i128)\n");
         shim.get_or_insert_with(String::new).push_str(r#"
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pruv_panic_cost() -> ! {
     eprintln!("pruv: cost exceeded");
     ::std::process::exit(101);
