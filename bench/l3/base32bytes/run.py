@@ -72,7 +72,7 @@ def build_runner(directory, rustc, artifact=None):
             sys.path.insert(0, str(REPO / "tests"))
             import llvm_lto
             clang = os.environ.get("PRUV_CLANG", "clang")
-            args += llvm_lto.bench_link_args(clang, artifact, REPO / "pruvc/runtime.c", rustc=rustc)
+            args += llvm_lto.bench_link_args(clang, artifact, REPO / "pruvc/runtime.c", rustc=rustc, native=True)
     exe = directory / f"runner{SUFFIX}"
     run([*args, harness, "-o", exe])
     return exe

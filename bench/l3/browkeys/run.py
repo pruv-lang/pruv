@@ -121,7 +121,8 @@ def build(g2, backend, directory, root=ROOT, manifest=MANIFEST):
         return None, compiled["errors"] or compiled["stderr"]
     extra = []
     if compiled["ll"]:
-        extra, error = g2.build_llvm_objects(compiled["ll"], "browkeys", str(directory))
+        extra, error = g2.llvm_lto.host_objects(
+            g2.RUSTC, g2.CLANG, compiled["ll"], Path(g2.ROOT) / "pruvc/runtime.c", str(directory), "browkeys", native=True)
         if error:
             raise RuntimeError(error)
     return harness(g2.RUSTC, directory, compiled["rs"], extra), None

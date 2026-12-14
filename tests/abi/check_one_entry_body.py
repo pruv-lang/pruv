@@ -81,14 +81,17 @@ def main():
     src.write_text(SRC)
     nm = shutil.which("llvm-nm") or shutil.which("nm")
     problems = []
-    c = subprocess.run([pruvc, str(src), "--backend", "llvm", "-o", str(work / "a.ll")], capture_output=True, text=True)
+    # Verified vector reads get a distinct __hostview body. Exercise the two
+    # wrappers that actually share the same body here.
+    flags = ["--backend", "llvm", "--no-verify"]
+    c = subprocess.run([pruvc, str(src), *flags, "-o", str(work / "a.ll")], capture_output=True, text=True)
     ll = (work / "a.ll").read_text() if c.returncode == 0 else ""
     if c.returncode != 0:
         problems.append(f"pruvc --emit ll: {c.stdout}{c.stderr}")
     big_def = [l for l in ll.splitlines() if l.startswith("define") and "@big__pruv_body(" in l]
     if not big_def or not big_def[0].endswith(" alwaysinline {") or " noinline {" in ll:
         problems.append(f"ll output changed: the LTO input must keep the alwaysinline body: {big_def}")
-    builds = [("pruvc --emit obj", [pruvc, src, "--backend", "llvm", "--emit", "obj", "-o", work / "a.o"], work / "a.o")]
+    builds = [("pruvc --emit obj", [pruvc, src, *flags, "--emit", "obj", "-o", work / "a.o"], work / "a.o")]
     if os.path.exists(tool):
         builds.append(("pruvc-ir-tool obj", [tool, "obj", work / "a.ll", "-o", work / "b.o"], work / "b.o"))
     else:

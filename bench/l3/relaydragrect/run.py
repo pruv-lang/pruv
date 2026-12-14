@@ -73,7 +73,7 @@ def build(args, folder, backend, mutant_root=None):
     template = (HERE / "harness.rs").read_text()
     source.write_text(template.replace("@HAND@", str(HERE / "hand.rs")).replace("@SOLUTION@", str(binding)))
     extra = [] if backend == "rust" else llvm_lto.bench_link_args(
-        args.clang, ir, REPO / "pruvc/runtime.c", rustc=args.rustc,
+        args.clang, ir, REPO / "pruvc/runtime.c", rustc=args.rustc, native=True,
     )
     executable = folder / "runner"
     run(args.rustc, "--edition=2021", "-O", "-C", "target-cpu=native",

@@ -133,7 +133,8 @@ def build(driver, src, location, backend):
         return None, built["errors"] or built["stderr"]
     extra = []
     if built["ll"]:
-        extra, err = driver.build_llvm_objects(built["ll"], "srcbundle", str(location))
+        extra, err = driver.llvm_lto.host_objects(
+            driver.RUSTC, driver.CLANG, built["ll"], Path(driver.ROOT) / "pruvc/runtime.c", str(location), "srcbundle", native=True)
         if err:
             raise RuntimeError(err)
     harness = location / "main.rs"

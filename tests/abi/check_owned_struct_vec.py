@@ -170,6 +170,44 @@ def check_nested_reader(work, compiler):
 
     assert "second_thread__hv_n0_" in definition("passed_whole__hv__pruv_body")
 
+    # Only repr(C) scalar records share their mirror layout. A String still needs the shim.
+    plain = work / "plain.pruv"
+    plain.write_text("""pub struct Point { x: i32, y: u32 }
+pub struct Named { name: String, x: i32 }
+pub struct Three { x: f64, y: f64, z: f64 }
+pub struct Four { x: f64, y: f64, z: f64, w: f64 }
+pub fn three(p: Three) -> Three { return p; }
+pub fn four(p: Four) -> Four { return p; }
+pub fn reflect(p: Point) -> Point { return p; }
+pub fn second(rows: Vec<Point>) -> u32 requires len(rows) > 1 { return vec_get::<Point>(rows, 1).y; }
+pub fn named(rows: Vec<Named>) -> i32 requires len(rows) > 0 { return vec_get::<Named>(rows, 0).x; }
+""")
+    subprocess.run([compiler, plain, "--backend", "llvm", "--emit", "ll", "-o", ll,
+                    "--rust-bindings", work / "plain.rs"], check=True)
+    ir = ll.read_text()
+    direct = definition("second__hv__pruv_body")
+    assert "getelementptr inbounds %pruv_t_Point" in direct and "@pruv_hl_" not in direct, direct
+    assert "@pruv_hl_" in definition("named__hv__pruv_body")
+    assert "pub use super::Point;" in (work / "plain.rs").read_text()
+    subprocess.run(["clang", "-O2", "-c", ll, "-o", work / "plain.o"], check=True)
+    caller = work / "plain_caller.rs"
+    caller.write_text("""mod plain;
+use plain::{Point, Three, Four};
+fn main() {
+    let p = Point { x: i32::MIN, y: u32::MAX };
+    assert_eq!(plain::reflect(p), p);
+    assert_eq!(plain::second(&vec![Point { x: 1, y: 0 }, p]), p.y);
+    let a = plain::three(Three { x: -0.0, y: 1.5, z: -2.0 });
+    assert_eq!((a.x.to_bits(), a.y, a.z), ((-0.0f64).to_bits(), 1.5, -2.0));
+    let b = plain::four(Four { x: 9.0, y: -4.0, z: 0.5, w: -0.0 });
+    assert_eq!((b.x, b.y, b.z, b.w.to_bits()), (9.0, -4.0, 0.5, (-0.0f64).to_bits()));
+}
+""")
+    exe = work / "plain_caller"
+    subprocess.run([RUSTC, "--edition=2021", caller, "-o", exe, "-C", f"link-arg={work / 'plain.o'}",
+                    "-C", f"link-arg={work / 'rt.o'}"], check=True)
+    subprocess.run([exe], check=True)
+
     review = ROOT / "tests/runtime/gapfix36_rt_results.pruv"
     subprocess.run([compiler, review, "--backend", "llvm", "--emit", "ll", "-o", ll,
                     "--rust-bindings", work / "review.rs"], check=True)

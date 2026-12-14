@@ -77,7 +77,7 @@ def build(backend, work, env):
         if is_llvm:
             # The helper also reads the parent process's PRUVC_RS / PRUV_IR_TOOL.
             flags = llvm_lto.bench_link_args(env.get("CLANG", "clang"), out / "solution.ll",
-                                            REPO / "pruvc/runtime.c", rustc=rustc)
+                                            REPO / "pruvc/runtime.c", rustc=rustc, native=True)
     exe = out / "runner"
     run([rustc, "--edition=2021", "-O", "-C", "target-cpu=native", "harness.rs", "-o", exe, *flags],
         env, cwd=out)

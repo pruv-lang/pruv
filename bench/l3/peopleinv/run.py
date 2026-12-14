@@ -112,7 +112,7 @@ def build(g, llvm_lto, root, backend, out):
     link = []
     if backend == "llvm":
         link = ["--cfg", "llvm", *llvm_lto.bench_link_args(
-            os.environ.get("CLANG", "clang"), built["ll"], REPO / "pruvc/runtime.c", rustc=g.RUSTC)]
+            os.environ.get("CLANG", "clang"), built["ll"], REPO / "pruvc/runtime.c", rustc=g.RUSTC, native=True)]
     main = out / "main.rs"
     main.write_text((HERE / "harness.rs").read_text(encoding="utf-8")
                     .replace("@SOL@", built["rs"]).replace("@HAND@", str(HAND)), encoding="utf-8")

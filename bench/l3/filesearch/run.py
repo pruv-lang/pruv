@@ -96,7 +96,8 @@ def build(g, backend, path, root=ROOT, manifest=MANIFEST):
         return None, result['errors'] or result['stderr']
     extra = []
     if result['ll']:
-        extra, error = g.build_llvm_objects(result['ll'], 'filesearch', str(path))
+        extra, error = g.llvm_lto.host_objects(
+            g.RUSTC, g.CLANG, result['ll'], Path(g.ROOT) / "pruvc/runtime.c", str(path), 'filesearch', native=True)
         if error:
             raise RuntimeError(error)
     return harness(path, g.RUSTC, result['rs'], extra), None

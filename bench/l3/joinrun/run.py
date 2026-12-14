@@ -127,7 +127,8 @@ def build(g2, backend, out, root):
         return None, result['errors'] or result['stderr'] or result['rc']
     extra = []
     if result['ll']:
-        extra, error = g2.build_llvm_objects(result['ll'], 'joinrun', str(out))
+        extra, error = g2.llvm_lto.host_objects(
+            g2.RUSTC, g2.CLANG, result['ll'], Path(g2.ROOT) / "pruvc/runtime.c", str(out), 'joinrun', native=True)
         if error:
             raise RuntimeError(error)
     return rust_runner(g2.RUSTC, out, result['rs'], extra), None

@@ -55,7 +55,7 @@ def build(backend, work, compiler, rustc, inspect):
     link = []
     if backend == "llvm":
         link = llvm_lto.bench_link_args(os.environ.get("PRUV_CLANG", "clang"), ir,
-                                       REPO / "pruvc/runtime.c", rustc=rustc)
+                                       REPO / "pruvc/runtime.c", rustc=rustc, native=True)
     main = work / "main.rs"
     harness = (HERE / "harness.rs").read_text()
     main.write_text(harness.replace("@SOL@", str(binding)).replace("@HAND@", str(HERE / "hand" / f"{PIECE}.rs")))

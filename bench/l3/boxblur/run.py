@@ -124,7 +124,8 @@ def execute(args, work):
             return built, []
         extra = []
         if built["ll"]:
-            extra, error = compiler.build_llvm_objects(built["ll"], "boxblur", str(directory))
+            extra, error = compiler.llvm_lto.host_objects(
+                compiler.RUSTC, compiler.CLANG, built["ll"], Path(compiler.ROOT) / "pruvc/runtime.c", str(directory), "boxblur", native=True)
             if error:
                 raise RuntimeError(error)
         return built, extra

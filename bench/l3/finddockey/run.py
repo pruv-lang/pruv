@@ -120,7 +120,7 @@ def check_native(args, scratch, inputs, expected):
 
                 clang = os.environ.get("PRUV_CLANG", "clang")
                 os.environ.setdefault("PRUVC_RS", str(compiler))
-                link = llvm_lto.bench_link_args(clang, artifact, REPO / "pruvc/runtime.c", rustc=rustc)
+                link = llvm_lto.bench_link_args(clang, artifact, REPO / "pruvc/runtime.c", rustc=rustc, native=True)
         check_lane(lane, lane_dir, rustc, inputs, expected, link)
 
 

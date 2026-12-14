@@ -180,7 +180,7 @@ def check_pruv(work, args, compiler, rustc, rows, payload):
             link = []
             if backend == 'llvm':
                 clang = os.environ.get('CLANG', 'clang')
-                link = llvm_lto.bench_link_args(clang, artifact, REPO / 'pruvc/runtime.c', rustc=rustc)
+                link = llvm_lto.bench_link_args(clang, artifact, REPO / 'pruvc/runtime.c', rustc=rustc, native=True)
             executable = rust_executable(binding.parent, binding, rustc, link)
             check_lane(f'rs/{backend}', executable, rows, payload)
             if args.show_entries:

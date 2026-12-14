@@ -98,7 +98,7 @@ def build_verified(directory, compiler, backend, source, *, verify=True, expecte
     link = []
     if backend == "llvm":
         clang = os.environ.get("PRUV_CLANG", "clang")
-        link = llvm_lto.bench_link_args(clang, artifact, REPO / "pruvc/runtime.c")
+        link = llvm_lto.bench_link_args(clang, artifact, REPO / "pruvc/runtime.c", native=True)
     return build_host(directory, binding, link)
 
 

@@ -111,7 +111,7 @@ def build(backend, work, env, *, mutant=None, adapter=False, show_entries=False)
                     if line.startswith("define ") and "pruv_abi_" in line and re.search(entries, line):
                         print(f"{lane} LLVM: {line}", flush=True)
             flags += llvm_lto.bench_link_args(env.get("CLANG", "clang"), folder / "solution.ll",
-                                              REPO / "pruvc/runtime.c", rustc=rustc)
+                                              REPO / "pruvc/runtime.c", rustc=rustc, native=True)
     exe = folder / "runner"
     run([rustc, "--edition=2021", "-O", "-C", "target-cpu=native", HARNESS, "-o", exe, *flags],
         cwd=folder, env=env)
