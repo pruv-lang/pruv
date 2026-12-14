@@ -1,0 +1,8 @@
+pub struct Delivery { ids: Vec<String> }
+pub struct Plan { redeliver: Option<Delivery> }
+pub struct Refusal { key: String }
+pub fn plan_account_continue() -> Result<Plan, Refusal> ! alloc {
+  return Ok(Plan { redeliver: None });
+}
+// type/foreign_owned_type (4:5) crate::Plan cannot be a type argument
+// fix: keep collections in their own bindings; Vec<T> and HashMap<K, V> are the only places they appear

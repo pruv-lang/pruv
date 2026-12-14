@@ -1,0 +1,256 @@
+mod isotime;
+
+pub struct Model { id: String, resolved: Option<String>, efforts: Vec<String> }
+pub struct Window { id: String, checked: String, minutes: Option<i64>, used: f64, scope: Option<String>, resets: String }
+pub struct Info { state: String, reset: String, windows: Vec<Window>, models: Vec<Model>, credits: bool, unlimited: bool }
+pub struct Read { account: bool, timeout_ms: i64 }
+pub struct Body { ids: Vec<String>, children: Vec<String>, text: Option<String> }
+pub struct Item { id: String, delivery: Option<Body> }
+pub struct Execution { engine: String, model: String, account: Option<String>, effort: Option<String> }
+pub struct Turn {
+  id: String, execution: Option<Execution>, status: String, failure: Option<String>,
+  persistence: Option<String>, copied: bool, imported: bool
+}
+pub struct Session { temporary: bool, run_as: bool, turns: Vec<Item> }
+pub struct Deps {
+  idle: bool, pickable: bool, ready: bool, credit: bool, info: Option<Info>,
+  now: i64, origin: String, slot: Option<String>
+}
+pub struct Delivery { ids: Vec<String>, children: Vec<String>, text: String, chars: usize }
+pub enum Carry { Empty, Missing, TooLarge, Ready(value: Delivery) }
+pub struct Plan {
+  turn: String, engine: String, model: String, account: Option<String>,
+  slot: Option<String>, effort: Option<String>, redeliver: Option<Delivery>
+}
+pub struct Refusal { key: String, arg: Option<String>, message: String, local: String }
+
+// The host races the selected read against the timer, then supplies its snapshot.
+pub fn read_limits_capped(account: Option<String>) -> Read
+  ensures result.timeout_ms == 30000
+{
+  return Read { account: nonempty(account), timeout_ms: 30000 };
+}
+
+pub fn recovery_reset_at(info: Option<Info>, now: i64) -> Option<i64>
+  ensures is_some(result) ==> some_val(result) > now
+{
+  let Some(data) = info else { return None; };
+  let mut latest: i64 = now;
+  for w in &data.windows {
+    if nonempty(w.scope) || w.used < 100.0 { continue; }
+    if let Some(t) = crate::isotime::ms_from_iso(w.resets) {
+      if t > latest { latest = t; }
+    }
+  }
+  if latest > now { return Some(latest); }
+  if let Some(t) = crate::isotime::ms_from_iso(data.reset) {
+    if t > now { return Some(t); }
+  }
+  return None;
+}
+
+fn utf16_units(s: str) -> usize
+  requires len(s) <= 360000
+  ensures result <= 2 * len(s) && len(s) <= 4 * result
+{
+  let mut units: usize = 0;
+  for (i,c) in s.char_indices() invariant units <= 2 * index(c) && index(c) <= 4 * units {
+    units = units + c.len_utf16();
+  }
+  return units;
+}
+
+pub fn chain_delivery(turns: Vec<Item>, turn: str, origin: str) -> Carry ! alloc {
+  let mut last: Option<usize> = None;
+  for i in usize(0)..usize(len(turns))
+    invariant is_some(last) ==> some_val(last) < len(turns)
+  {
+    if vec_get::<Item>(turns,i).id == turn { last = Some(i); break; }
+  }
+  let mut from: usize = 0;
+  let mut end: usize = usize(len(turns));
+  if let Some(j) = last { from = j; end = j + 1; }
+  for i in usize(0)..usize(len(turns)) {
+    if vec_get::<Item>(turns,i).id == origin { from = i; break; }
+  }
+  // Decide which items are superseded before checking combined storage limits.
+  let mut seen: HashSet<ref str> = set_new::<ref str>();
+  let mut kept: Vec<ref Item> = vec_new::<ref Item>();
+  let mut carried: bool = false;
+  while end > from
+    invariant 0 <= from && end <= len(turns) && len(kept) + end <= len(turns)
+    decreases end - from
+  {
+    end = end - 1;
+    let item: ref Item = vec_get::<Item>(turns,end);
+    let Some(d) = item.delivery else { continue; };
+    carried = true;
+    let mut fresh: bool = false;
+    for id in &d.ids {
+      if len(seen) >= 1099511627776 { return Carry::TooLarge; }
+      if set_insert::<ref str>(inout seen, id) { fresh = true; }
+    }
+    if !fresh { continue; }
+    if !nonempty(d.text) { return Carry::Missing; }
+    vec_push::<ref Item>(inout kept, vec_get::<Item>(turns,end));
+  }
+  // A legacy empty id list still counts as a delivery.
+  if !carried { return Carry::Empty; }
+  let mut ids: Vec<String> = vec_new::<String>();
+  let mut children: Vec<String> = vec_new::<String>();
+  let mut id_set: HashSet<ref str> = set_new::<ref str>();
+  let mut child_set: HashSet<ref str> = set_new::<ref str>();
+  let mut text: String = string_new();
+  let mut chars: usize = 0;
+  let mut k: usize = usize(len(kept));
+  while k > 0
+    invariant 0 <= k && k <= len(kept) && chars <= 90000 && len(text) <= 4 * chars
+    invariant len(ids) <= 50 && len(children) <= 50 && len(id_set) == len(ids) && len(child_set) == len(children)
+    decreases k
+  {
+    k = k - 1;
+    let item: ref Item = vec_get::<ref Item>(kept,k);
+    let Some(d) = item.delivery else { continue; };
+    for id in &d.ids invariant len(ids) <= 50 && len(id_set) == len(ids) {
+      if set_insert::<ref str>(inout id_set, id) {
+        if len(ids) == 50 { return Carry::TooLarge; }
+        ids.push(string_from(id));
+      }
+    }
+    for child in &d.children invariant len(children) <= 50 && len(child_set) == len(children) {
+      if set_insert::<ref str>(inout child_set, child) {
+        if len(children) == 50 { return Carry::TooLarge; }
+        children.push(string_from(child));
+      }
+    }
+    if let Some(s) = d.text {
+      if len(text) > 0 {
+        text = string_push_str(move text, "\n\n");
+        chars = chars + 2;
+      }
+      if len(s) > 360000 { return Carry::TooLarge; }
+      chars = chars + utf16_units(s);
+      if chars > 90000 { return Carry::TooLarge; }
+      text = string_push_str(move text, s);
+    }
+  }
+  return Carry::Ready(Delivery { ids: move ids, children: move children, text: move text, chars: chars });
+}
+
+fn supported(info: Info, id: str, effort: str) -> bool {
+  let i: i64 = listed_model(info.models,id);
+  if i < 0 || i >= len(info.models) { return true; }
+  let m: ref Model = vec_get::<Model>(info.models,i);
+  return len(m.efforts) == 0 || has(m.efforts,effort);
+}
+
+enum Reason { Invalid, Same, Limited, Missing, Large, Busy, Pick, Target, Effort }
+
+fn refuse(reason: Reason, en: bool, effort: str) -> Refusal ! alloc
+  requires len(effort) <= 549755813888
+{
+  match reason {
+    Reason::Invalid => {
+      return Refusal { key: string_from("wireWork.recovery.notLimitRequest"), arg: None,
+        message: string_from("다른 계정으로 이어 갈 수 있는 사용 한도 요청이 아니야."),
+        local: if en { string_from("This isn't a usage-limit request that can continue with another account.") } else { string_from("다른 계정으로 이어 갈 수 있는 사용 한도 요청이 아닙니다.") } };
+    },
+    Reason::Same => {
+      return Refusal { key: string_from("wireWork.recovery.sameAccount"), arg: None,
+        message: string_from("지금 쓰던 계정이야. 다른 계정을 골라 줘."),
+        local: if en { string_from("That's the account already in use. Pick a different account.") } else { string_from("지금 쓰던 계정입니다. 다른 계정을 고르세요.") } };
+    },
+    Reason::Limited => {
+      return Refusal { key: string_from("wireWork.recovery.accountLimited"), arg: None,
+        message: string_from("고른 계정이 지금 사용 한도에 걸려 있어 이어 가지 않았어. 한도가 풀린 뒤 다시 눌러 줘."),
+        local: if en { string_from("The chosen account is at its usage limit right now, so nothing was continued. Try again after the limit resets.") } else { string_from("고른 계정이 지금 사용 한도에 걸려 있어 이어 가지 않았습니다. 한도가 풀린 뒤 다시 누르세요.") } };
+    },
+    Reason::Missing => {
+      return Refusal { key: string_from("wireWork.recovery.deliveryTextMissing"), arg: None,
+        message: string_from("이 요청이 실은 위임 결과 글을 읽지 못해 다른 계정으로 넘기지 않았어."),
+        local: if en { string_from("The delegation result text this request carried could not be read, so it was not handed off to another account.") } else { string_from("이 요청이 실은 위임 결과 글을 읽지 못해 다른 계정으로 넘기지 않았습니다.") } };
+    },
+    Reason::Large => {
+      return Refusal { key: string_from("wireWork.recovery.deliveryTooLarge"), arg: None,
+        message: string_from("다시 실을 위임 결과가 너무 커서 다른 계정으로 넘기지 않았어."),
+        local: if en { string_from("The delegation results to carry again are too large, so the request was not handed off to another account.") } else { string_from("다시 실을 위임 결과가 너무 커서 다른 계정으로 넘기지 않았습니다.") } };
+    },
+    Reason::Busy => {
+      return Refusal { key: string_from("busy"), arg: None,
+        message: string_from(""),
+        local: string_new() };
+    },
+    Reason::Pick => {
+      return Refusal { key: string_from("pick"), arg: None,
+        message: string_from(""),
+        local: string_new() };
+    },
+    Reason::Target => {
+      return Refusal { key: string_from("target"), arg: None,
+        message: string_from(""),
+        local: string_new() };
+    },
+    Reason::Effort => {
+      let mut message: String = string_from("새 계정에서는 원래 요청의 생각 강도 ");
+      message = string_push_str(move message, effort);
+      message = string_push_str(move message, "을(를) 지원하지 않아. 강도를 바꾼 뒤 다시 보내 줘.");
+      let mut local: String = if en { string_from("The new account does not support the original request's effort ") } else { string_from("새 계정에서는 원래 요청의 생각 강도 ") };
+      local = string_push_str(move local, effort);
+      if en { local = string_push_str(move local, ". Change the effort and send again."); }
+      else { local = string_push_str(move local, "을(를) 지원하지 않습니다. 강도를 바꾼 뒤 다시 보내 주십시오."); }
+      return Refusal { key: string_from("wireWork.recovery.effortUnsupported"), arg: Some(string_from(effort)), message: move message, local: move local };
+    },
+  }
+}
+
+pub enum Decision { Allowed(plan: Plan), Refused(error: Refusal) }
+pub fn plan_account_continue(s: Session, turn: Option<Turn>, account: Option<String>, deps: Deps, en: bool) -> Decision ! alloc
+  requires 0 - JS_TIME_MAX <= deps.now && deps.now <= JS_TIME_MAX
+  requires is_some(account) ==> len(some_val(account)) <= 549755813888
+{
+  let Some(t) = turn else { return Decision::Refused(refuse(Reason::Invalid,en,"")); };
+  let Some(x) = t.execution else { return Decision::Refused(refuse(Reason::Invalid,en,"")); };
+  if len(s.turns) == 0 || vec_get::<Item>(s.turns,len(s.turns)-1).id != t.id ||
+      t.status != "failed" || !usage_limit(t.failure) ||
+      s.temporary || s.run_as || nonempty(t.persistence) || copied_turn(t.copied,t.imported) {
+    return Decision::Refused(refuse(Reason::Invalid,en,""));
+  }
+  if !deps.idle { return Decision::Refused(refuse(Reason::Busy,en,"")); }
+  if same(x.account,account) { return Decision::Refused(refuse(Reason::Same,en,"")); }
+  let named: bool = nonempty(account);
+  if named && !deps.pickable { return Decision::Refused(refuse(Reason::Pick,en,"")); }
+  if !deps.ready { return Decision::Refused(refuse(Reason::Target,en,"")); }
+  if let Some(info) = deps.info {
+    if blocks(x.engine,info,deps.now,deps.credit) { return Decision::Refused(refuse(Reason::Limited,en,"")); }
+    if let Some(e) = x.effort {
+      if len(e) > 0 && !supported(info,x.model,e) {
+        if len(e) > 549755813888 { return Decision::Refused(refuse(Reason::Invalid,en,"")); }
+        return Decision::Refused(refuse(Reason::Effort,en,e));
+      }
+    }
+  }
+  let mut slot: Option<String> = None;
+  let mut delivery: Option<Delivery> = None;
+  let carried: Carry = chain_delivery(s.turns,t.id,deps.origin);
+  match carried {
+    Carry::Empty => { slot = owned(deps.slot); },
+    Carry::Missing => { return Decision::Refused(refuse(Reason::Missing,en,"")); },
+    Carry::TooLarge => { return Decision::Refused(refuse(Reason::Large,en,"")); },
+    Carry::Ready(d) => {
+      if len(x.engine) > 549755813887 { return Decision::Refused(refuse(Reason::Invalid,en,"")); }
+      slot = Some(thread_slot(x.engine,account));
+      delivery = Some(move d);
+    },
+  }
+  let mut target: Option<String> = None;
+  let mut effort: Option<String> = None;
+  if named { target = owned(account); }
+  if nonempty(x.effort) { effort = owned(x.effort); }
+  return Decision::Allowed(Plan { turn: string_from(t.id), engine: string_from(x.engine), model: string_from(x.model),
+    account: move target, slot: move slot, effort: move effort, redeliver: move delivery });
+}
+
+fn usage_limit(failure: Option<String>) -> bool {
+  if let Some(f) = failure { return f == "usage-limit"; }
+  return false;
+}
