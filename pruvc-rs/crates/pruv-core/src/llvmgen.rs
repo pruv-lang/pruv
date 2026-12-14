@@ -17327,7 +17327,10 @@ fn float_adapter(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target
     let attr = if typed { " alwaysinline" } else { "" };
     let ir = format!("define {rt} @{symbol}({}){attr} {{\n{body}\n}}", external.join(", "));
     let visibility = if raw { "pub(crate)" } else { "pub" };
-    let rust = format!("\n{visibility} fn {}({}) -> {public_ret} {{\n    extern \"C\" {{ #[link_name = \"{symbol}\"] fn entry({}) -> {rust_rt}; }}\n    unsafe {{ {prelude}entry({}){conversion} }}\n}}\n",
+    // Let Rust inline the text-to-scalar binding before ThinLTO imports the
+    // checked kernel. Otherwise the caller can still pay for a binding call.
+    let inline = if typed && !result_record && f.params.iter().any(|p| p.ty == "str") { "#[inline]\n" } else { "" };
+    let rust = format!("\n{inline}{visibility} fn {}({}) -> {public_ret} {{\n    extern \"C\" {{ #[link_name = \"{symbol}\"] fn entry({}) -> {rust_rt}; }}\n    unsafe {{ {prelude}entry({}){conversion} }}\n}}\n",
         f.name, params.join(", "), rust_params.join(", "), args.join(", "));
     (ir, rust, !bool_checks.is_empty() || !utf8_checks.is_empty())
 }
@@ -19217,6 +19220,7 @@ mod tests {
                 requires len(s) == 7
             { return a; }
             pub fn mixed(a: f64) -> Mixed { return Mixed { value: a, code: 0 }; }
+            pub fn score(s: str, x: f64) -> f64 requires len(s) == 7 { return x; }
         ").unwrap();
         crate::check::check(&mut prog).unwrap();
         let tt = new_tt(&prog);
@@ -19242,6 +19246,11 @@ mod tests {
             assert!(!raw_binding.contains("__typed"));
             let (mixed, _) = float_entry(&prog.functions[1], &tt, &mut Mod::new(), None, target, false);
             assert!(!mixed.contains("__typed"));
+            let score = &prog.functions[2];
+            let (_, text) = float_entry(score, &tt, &mut Mod::new(), Some(&mut String::new()), target, false);
+            assert!(text.contains("#[inline]\npub fn score(") && text.contains("score__typed"));
+            let (_, c) = float_entry(score, &tt, &mut Mod::new(), Some(&mut String::new()), target, true);
+            assert!(!c.contains("#[inline]") && !c.contains("__typed"));
         }
     }
 

@@ -3084,8 +3084,8 @@ runtime|runtime/g14c4_rt_f64_desc_overlap [--no-verify]	2 cases: exit 2	llvm=198
 runtime|runtime/g14c4_rt_f64_desc_overlap [default]	2 cases: exit 2	llvm=15668bb30e3d	rust=81efe71ba3d1
 runtime|runtime/g14c4_rt_f64_overlap_name [--no-verify]	2 cases: exit 2	llvm=bf2a9205f1f7	rust=c1c51355af63
 runtime|runtime/g14c4_rt_f64_overlap_name [default]	2 cases: exit 2	llvm=cde553b57ae2	rust=f79982ca6edf
-runtime|runtime/g14c4_rt_f64_str_utf8 [--no-verify]	2 cases: exit 2	llvm=4f3834523ce4	rust=cf88bc72491f
-runtime|runtime/g14c4_rt_f64_str_utf8 [default]	2 cases: exit 2	llvm=4f3834523ce4	rust=1d88868e15eb
+runtime|runtime/g14c4_rt_f64_str_utf8 [--no-verify]	2 cases: exit 2	llvm=0c5614b70798	rust=cf88bc72491f
+runtime|runtime/g14c4_rt_f64_str_utf8 [default]	2 cases: exit 2	llvm=0c5614b70798	rust=1d88868e15eb
 runtime|runtime/g14c4_rt_f64_vec_check_order [--no-verify]	2 cases: exit 2	llvm=3a8a82590aa9	rust=e09ee010a5ae
 runtime|runtime/g14c4_rt_f64_vec_check_order [default]	2 cases: exit 2	llvm=8b6e2108dd43	rust=83bf605b536f
 runtime|runtime/g14c4_rt_optvec_check_order [--no-verify]	2 cases: exit 2	llvm=3c9231ae51c0	rust=072abf894af3
@@ -4829,9 +4829,9 @@ runtime|runtime/sdl33_rt_f64_vec [--no-verify]	2 cases: exit 2	llvm=fac89ef0f978
 runtime|runtime/sdl33_rt_f64_vec [default]	2 cases: exit 2	llvm=63544efe6485	rust=f0c851977dcd
 runtime|runtime/sdl33_rt_vec_string_mixed [--no-verify]	2 cases: exit 2	llvm=e52bef49ef64	rust=b1fab4b531c5
 runtime|runtime/sdl33_rt_vec_string_mixed [default]	2 cases: exit 2	llvm=09a4a8aabd32	rust=1dbdd286a636
-runtime|runtime/sdl34_rt_f64_host_str [--no-verify]	2 cases: exit 2	llvm=00d31b2860d6	rust=a353b59ee5af
-runtime|runtime/sdl34_rt_f64_host_str [--trust-callers]	2 cases: exit 2	llvm=00d31b2860d6	rust=8d4aee374c30
-runtime|runtime/sdl34_rt_f64_host_str [default]	2 cases: exit 2	llvm=00d31b2860d6	rust=8d4aee374c30
+runtime|runtime/sdl34_rt_f64_host_str [--no-verify]	2 cases: exit 2	llvm=08764023bec7	rust=a353b59ee5af
+runtime|runtime/sdl34_rt_f64_host_str [--trust-callers]	2 cases: exit 2	llvm=08764023bec7	rust=8d4aee374c30
+runtime|runtime/sdl34_rt_f64_host_str [default]	2 cases: exit 2	llvm=08764023bec7	rust=8d4aee374c30
 runtime|runtime/sdl34_rt_f64_map [--no-verify]	2 cases: exit 2	llvm=55a5de8e2d33	rust=d772665d2a35
 runtime|runtime/sdl34_rt_f64_map [default]	2 cases: exit 2	llvm=55a5de8e2d33	rust=3afa2e37bd45
 runtime|runtime/sdl34_rt_field_move_late [--no-verify]	2 cases: exit 2	llvm=42add41fe05b	rust=e583913ccb05
