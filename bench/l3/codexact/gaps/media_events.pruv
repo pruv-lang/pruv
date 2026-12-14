@@ -1,0 +1,8 @@
+// type/foreign_owned_type at Vec<Emission>. Keep the native activity, web and image emissions typed.
+// "crate::Emission cannot be a Vec or HashMap element: it is recursive or holds an array/str"
+pub struct Activity { title:String, completed:Option<i64> }
+pub struct ResultRow { url:String }
+pub struct Web { url:String, results:Vec<ResultRow> }
+pub struct Image { path:String }
+pub enum Emission { Activity(row:Activity), Web(row:Web), Image(row:Image), Dropped }
+pub fn run()->Vec<Emission> ! alloc {return vec_new::<Emission>();}

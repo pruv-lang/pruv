@@ -1,0 +1,4 @@
+{
+  "name": "media", "version": "0.1.0", "root": "media.pruv",
+  "dependencies": { "text": { "path": "../pkgs/text", "version": "0.1" } }
+}

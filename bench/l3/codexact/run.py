@@ -17,15 +17,15 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE / "root.pruv"
 HAND = HERE / "hand/codexact.rs"
 LAIR = Path(os.environ.get("LAIR_REPO", Path.home() / "Projects/lair"))
-LAIR_COMMIT = "dc75b4738"
+LAIR_COMMIT = "ff223ee4f"
 SOURCE = "src/backend/codex-activity.ts"
 SHARED = "src/shared/session-run.ts"
 # (path, first line, last line, sha256 of those lines joined by "\n"): the whole judged module, its host-return line
 # (the judge adds an inspection call before it) and ACTIVITY_READ_PATHS_MAX.
 RANGES = [
-    (SOURCE, 1, 635, "9166763b39c5ebe270f7c79425c7bdb69a4b7f4c59b1e3923cc9938d41c4f22a"),
-    (SOURCE, 634, 634, "e2b4dd2261f598e90be34ed57cdafd5870f80f44d2f885c57edd8dd4c502a197"),
-    (SHARED, 131, 131, "2867f6c689a8c82d02e4bb660ba85cd3f3d5b43ff9a2e4717c1df285189d406a"),
+    (SOURCE, 1, 636, "07e085be97405882243889cdc2779bfcd3bdb3f452d4da1c96fd54ffe59aecfc"),
+    (SOURCE, 635, 635, "e2b4dd2261f598e90be34ed57cdafd5870f80f44d2f885c57edd8dd4c502a197"),
+    (SHARED, 139, 139, "2867f6c689a8c82d02e4bb660ba85cd3f3d5b43ff9a2e4717c1df285189d406a"),
 ]
 CELLS = ("agent_next", "title_cut_range", "web_kind", "read_paths", "command_action")
 MUTANTS = (
@@ -119,8 +119,8 @@ def lair_sources(work, lair_copy):
         if lair_copy:
             texts[path] = (lair_copy / path).read_bytes()
         else:
-            texts[path] = subprocess.run(["git", "-C", LAIR, "show", f"{LAIR_COMMIT}:{path}"],
-                                         capture_output=True, check=True, timeout=30).stdout
+            archive = subprocess.check_output(["git", "-C", LAIR, "archive", LAIR_COMMIT, path], timeout=30)
+            texts[path] = subprocess.check_output(["tar", "-xOf", "-", path], input=archive)
         texts[path] = texts[path].decode().replace("\r\n", "\n")
     cuts = []
     for path, first, last, digest in RANGES:
@@ -274,4 +274,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:3] == ['--only', 'streams']:
+        sys.exit(subprocess.call([sys.executable, HERE/'streams.py', *sys.argv[3:]]))
     sys.exit(main())

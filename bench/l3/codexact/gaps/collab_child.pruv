@@ -1,0 +1,6 @@
+// type/inout_type: inout parameter models cannot have the type HashMap<String, String>
+fn child(inout models: HashMap<String,String>, thread:str, model:str) -> () ! alloc {
+    if len(models)<200 {
+        models = map_insert::<String,String>(move models,string_from(thread),string_from(model));
+    }
+}

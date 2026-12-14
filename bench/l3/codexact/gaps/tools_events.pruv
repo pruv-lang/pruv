@@ -1,0 +1,5 @@
+// type/foreign_owned_type at Vec<Emission>: a nested optional timestamp in the owned payload.
+// "crate::Emission cannot be a Vec or HashMap element: it is recursive or holds an array/str"
+pub struct ToolRow { title: String, completed: Option<i64> }
+pub enum Emission { Activity(row: ToolRow), Dropped }
+pub fn emitted() -> Vec<Emission> ! alloc { return vec_new::<Emission>(); }

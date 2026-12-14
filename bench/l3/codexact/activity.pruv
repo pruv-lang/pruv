@@ -1,0 +1,231 @@
+mod root;
+pub enum Method { Note, Reason, Message, Summary, Tick, Close }
+pub struct Event {
+    method: Method, id: String, phase: String, text: String, summary: Vec<String>,
+    index: i64, done: bool, now: i64, start: i64, end: i64,
+}
+pub struct Row {
+    id:String, note:bool, title:String, detail:String, truncated:bool,
+    start:i64, end:i64, dropped:bool,
+}
+struct Part { text:String }
+struct Limits {
+    starts:usize, commentary:usize, drafts:usize, summaries:usize, dropped:usize,
+}
+struct Slot {
+    id:String, note:bool, collecting:bool, draft:String, parts:Vec<Part>, body:String,
+    start:i64, end:i64, sent:i64, timer:i64, visible:bool, dropped:bool,
+}
+fn time(ms:i64,now:i64)->i64 {
+    if ms>0 && ms<8640000000000000 {return ms;}
+    return now;
+}
+fn extend(inout dst:String,delta:str)->() ! alloc {
+    let mut units:usize=dst.encode_utf16().count();
+    if units>4000 {
+        let mut seen:usize=0;
+        let mut stop:usize=0;
+        for (i,c) in dst.char_indices()
+            invariant seen<=4000 && stop<=len(dst) && is_char_boundary(dst,i64(stop))
+        {
+            seen=seen+c.len_utf16();
+            if seen>4000 {break;}
+            stop=usize(i)+c.len_utf8();
+        }
+        dst=string_truncate(move dst,i64(stop));
+        return;
+    }
+    if units==4000 {return;}
+    for c in delta.chars()
+        invariant units<=4000
+    {
+        units=units+c.len_utf16();
+        if len(dst)>1099511627772 || units>4000 {break;}
+        dst=string_push_char(move dst,i64(c));
+    }
+}
+fn reason(parts:Vec<Part>,summary:Vec<String>,done:bool)->String ! alloc {
+    let mut body:String=string_new();
+    if done && len(summary)>0 {
+        for text in summary.iter() {
+            if len(text)>0 && len(body)<274877906944 && len(text)<274877906944 {
+                if len(body)>0 {body=string_push_str(move body,"\n\n");}
+                body=string_push_str(move body,text);
+            }
+        }
+    } else {
+        for part in parts.iter() {
+            if len(part.text)>0 && len(body)<274877906944 && len(part.text)<274877906944 {
+                if len(body)>0 {body=string_push_str(move body,"\n\n");}
+                body=string_push_str(move body,part.text);
+            }
+        }
+    }
+    return crate::root::message_body(body,"",true);
+}
+fn update(inout s:Slot,e:Event,inout limits:Limits)->bool ! alloc {
+    if e.method==Method::Note {
+        if !string_eq(e.phase,"commentary") {return false;}
+        if e.done {
+            if s.collecting && limits.commentary>0 {limits.commentary=limits.commentary-1;}
+            s.collecting=false;
+        } else if !s.collecting && limits.commentary<10000 {
+            limits.commentary=limits.commentary+1;
+            s.collecting=true;
+        }
+        let body:String=crate::root::message_body(e.text,s.draft,e.done);
+        if e.done {
+            if len(s.draft)>0 && limits.drafts>0 {limits.drafts=limits.drafts-1;}
+            s.draft=string_new();}
+        else if crate::root::draft_replace(false,body,s.draft,limits.drafts) {
+            if len(s.draft)==0 && limits.drafts<10000 {limits.drafts=limits.drafts+1;}
+            s.draft=string_from(e.text);}
+        if len(body)==0 {return false;}
+        s.body=move body;
+        s.note=true;
+    } else if e.method==Method::Message {
+        if !s.collecting || len(e.text)==0 {return false;}
+        if len(s.draft)==0 && limits.drafts<100000 {limits.drafts=limits.drafts+1;}
+        extend(inout s.draft,e.text);
+        let body:String=crate::root::message_body(s.draft,"",true);
+        if len(body)==0 {return false;}
+        s.body=move body;
+        s.note=true;
+    } else {
+        if e.method==Method::Summary {
+            if e.index<0 || e.index>100 || len(e.text)==0 {return false;}
+            if len(s.parts)==0 {
+                if limits.summaries>=1000 {return false;}
+                limits.summaries=limits.summaries+1;
+            }
+            while len(s.parts)<=e.index
+                invariant e.index>=0 && e.index<=100
+                decreases e.index+1-len(s.parts)
+            {s.parts=vec_push::<Part>(move s.parts,Part{text:string_new()});}
+            match vec_at_mut::<Part>(inout s.parts,e.index) {
+                Some(p)=>{extend(inout p.text,e.text);}
+                None=>{}
+            }
+        }
+        let body:String=reason(s.parts,e.summary,e.done);
+        if e.done {
+            if len(s.parts)>0 && limits.summaries>0 {limits.summaries=limits.summaries-1;}
+            s.parts=vec_new::<Part>();}
+        if len(body)==0 {return false;}
+        s.body=move body;
+        s.note=false;
+    }
+    s.end=if e.done {time(e.end,e.now)} else {0};
+    return true;
+}
+fn take_head(body:str,n:usize)->String ! alloc requires n<=len(body) requires is_char_boundary(body,i64(n)) {return string_from(subview(body,0,i64(n)));}
+fn flush(inout s:Slot,now:i64)->Row ! alloc {
+    s.timer=0;
+    s.sent=now;
+    let mut n:usize=0;
+    if s.note || crate::root::text_entry_needs_detail(s.body) {n=crate::root::head_len(s.body);}
+    let mut title:String=string_new();
+    if len(s.body)<=1099511627773 {title=crate::root::title(s.body);}
+    return Row{id:string_from(s.id),note:s.note,title:move title,detail:take_head(s.body,n),
+        truncated:n>0 && n<len(s.body),start:s.start,end:s.end,dropped:s.dropped};
+}
+pub fn activity_stream(events:Vec<Event>)->Vec<Row> ! alloc
+    requires len(events)<=100000
+{
+    let mut slots:Vec<Slot> = vec_new::<Slot>();
+    let mut by_id:HashMap<String,usize> = map_new::<String,usize>();
+    let mut out:Vec<Row> = vec_new::<Row>();
+    let mut visible:Vec<usize> = vec_new::<usize>();
+    let mut limits:Limits=Limits{starts:0,commentary:0,drafts:0,summaries:0,dropped:0};
+    let mut sequence:i64=0;
+    for e in events.iter()
+        invariant len(slots)<=index(e) && len(by_id)<=index(e)
+        invariant len(out)<=100001*index(e) && len(visible)<=200 && 0<=sequence && sequence<=index(e)
+    {
+        if e.method==Method::Close {
+            let size:i64=len(visible);
+            let before:i64=len(out);
+            for j in 0..size
+                invariant len(out)<=before+j
+            {
+                let k:usize=vec_get::<usize>(visible,j);
+                if k>=len(slots) {continue;}
+                match vec_at_mut::<Slot>(inout slots,i64(k)) {
+                    Some(slot)=>{
+                        if slot.visible && slot.note && slot.end==0 {
+                            slot.end=e.now;
+                            out=vec_push::<Row>(move out,flush(inout slot,e.now));
+                        }
+                    }
+                    None=>{}
+                }
+            }
+            break;
+        }
+        if e.method==Method::Tick {
+            let size:i64=len(visible);
+            let before:i64=len(out);
+            for passes in 0..size
+                invariant len(out)<=before+passes
+                invariant len(visible)==size
+            {
+                let mut next:i64=len(slots);
+                let mut first:i64=9223372036854775807;
+                let mut sent:i64=9223372036854775807;
+                for ix in visible.iter() {
+                    if ix>=len(slots) {continue;}
+                    let j:i64=i64(ix);
+                    let s:ref Slot=vec_get::<Slot>(slots,j);
+                    if s.timer>0 && (s.sent<sent || (s.sent==sent && s.timer<first)) && s.sent<=9223372036854775607 && e.now>=s.sent+200 {
+                        next=j;first=s.timer;sent=s.sent;
+                    }
+                }
+                if next==len(slots) {break;}
+                match vec_at_mut::<Slot>(inout slots,next) {
+                    Some(slot)=>{out=vec_push::<Row>(move out,flush(inout slot,e.now));}
+                    None=>{}
+                }
+            }
+            continue;
+        }
+        if !crate::root::item_accept(e.id) {continue;}
+        let mut i:usize=len(slots);
+        match map_get::<String,usize>(by_id,e.id) {
+            Some(k)=>{i=k;}
+            None=>{
+                if e.method==Method::Message {continue;}
+                by_id=map_insert::<String,usize>(move by_id,string_from(e.id),i);
+                slots=vec_push::<Slot>(move slots,Slot{id:string_from(e.id),note:false,collecting:false,draft:string_new(),parts:vec_new::<Part>(),body:string_new(),
+                    start:0,end:0,sent:0,timer:0,visible:false,dropped:false});
+            }
+        }
+        if i>=len(slots) {continue;}
+        match vec_at_mut::<Slot>(inout slots,i64(i)) {
+            Some(s)=>{
+                if !s.dropped {
+                    if !e.done && (e.method==Method::Note || e.method==Method::Reason) && s.start==0 && limits.starts<10000 {
+                        limits.starts=limits.starts+1;
+                        s.start=time(e.start,e.now);
+                    }
+                    let changed:bool=update(inout s,e,inout limits);
+                    if changed {
+                        if s.start==0 {s.start=time(if e.start!=-1 {e.start} else {e.end},e.now);}
+                        if !s.visible && len(visible)>=200 {
+                            if limits.dropped<10000 {s.dropped=true;limits.dropped=limits.dropped+1;}
+                            let mut row:Row=flush(inout s,e.now);
+                            row.dropped=true;
+                            out=vec_push::<Row>(move out,move row);
+                        } else {
+                            if !s.visible {s.visible=true;visible=vec_push::<usize>(move visible,i);}
+                            if e.done || e.method==Method::Reason || (s.sent<=9223372036854775607 && e.now>=s.sent+200) {
+                                out=vec_push::<Row>(move out,flush(inout s,e.now));
+                            } else if s.timer==0 {sequence=sequence+1;s.timer=sequence;}
+                        }
+                    }
+                }
+            }
+            None=>{}
+        }
+    }
+    return move out;
+}

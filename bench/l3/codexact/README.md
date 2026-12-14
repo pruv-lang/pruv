@@ -1,3 +1,60 @@
+# Codex activity streams at Lair ff223ee4f
+
+Use a release compiler, Node with TypeScript and module hooks, rustc and LLVM 22.
+Set `PRUVC_RS` to the compiler and `LAIR_REPO` to a local Lair checkout if needed.
+Run from this directory.
+
+```sh
+python3 run.py --only streams
+python3 run.py --only streams --lane commands --timing
+python3 ../codexact/shape.py codexact
+python3 run.py --only cases
+```
+
+The streams runner archives the pinned source under /tmp and removes it on exit.
+Pass `--lair-copy DIR` to reuse an archive. It imports the activity factory and
+its display dependencies with a synthetic clock, and isolates the unused account
+imports. Each *_cases.mjs builds sequences of raw calls. Each *_test.rs only decodes
+the corresponding typed projections and serializes snapshots. Host fixture transport,
+time injection, comparison, reference code and timing are outside the Pruv product.
+No tool is invoked. All command inputs and account values are synthetic.
+
+`work/<lane>_hashes.json` contains the SHA-256 of compact sorted-key JSON per case
+for TS, hand Rust and the verified Rust and LLVM backends. Array order matters.
+ISO times are compared as milliseconds. Each timing sample uses a predecoded batch
+and 10 iterations, with 9 alternating pairs per backend. The shape check compares
+generated and hand parameter/result ownership and types, treating borrowed vectors
+and slices as read-only sequences. It also checks explicit loops. Small inline
+operations are inventoried in shape.py. Allocation sites are reviewed manually.
+
+## Expected results
+
+625 sequences, all raw hashes equal. The activity lane covers commentary, reasoning,
+live updates, timer ordering, close and limits (73). Native agent snapshots and
+observations (88) and collaboration activity rows (109) are judged separately.
+Commands (92) include output deltas, read paths, plain search and shell delegation.
+Tools (102) cover dynamic calls, MCP, browser and app display. Media (134) covers
+web actions, file changes, image views, generated images and compaction. Notices
+(27) cover plan, retry and rerouting with a string reason.
+
+The oracle checks all 21 EngineEvent kinds against engine-contract.ts. These are
+output records. Replay cases inject each populated record between valid calls to
+check that it does not become an extra raw item. The input side uses the actual
+factory methods. The dictionary fixtures exercise all 818 bilingual action names.
+The browser projection uses canonical HTTP(S) fixtures. It does not implement full
+WHATWG URL normalization. The tool argument type supports ordered scalar members,
+records and lists of records, with safe integers and string arrays. Arbitrary
+recursive JSON and the mixed emission type have compiler repros in gaps/.
+The tool lane is limited to 200 distinct accepted IDs. Each family owns its state.
+Cross-family ID collisions, a shared mixed limit and interleaving all output types
+are outside this check.
+
+The separate decision suite has 7,305 cases, including its original KD-1/2/3
+classifications. Its extracted ranges and stubs are used only for that suite.
+The sections below describe the earlier decision benchmark at its historical pin.
+
+---
+
 # LMAP-HG · Codex activity verdicts (re-pinned by LMAP-AAN)
 
 Source: Lair commit **dc75b4738**, **src/backend/codex-activity.ts** (`createCodexActivity` and its module tables)

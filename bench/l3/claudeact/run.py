@@ -14,7 +14,7 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
-COMMIT = 'fc7754176'
+COMMIT = 'ff223ee4f'
 SOURCE = 'src/backend/claude-activity.ts'
 # Judge only: the key redaction the host runs before the port (bench/l3/keyredact ports it).
 KEY_SOURCE = 'src/backend/provider-accounts.ts'
@@ -103,7 +103,8 @@ def case_wire(args, work):
                 raise RuntimeError(f'missing pinned source: {source}')
         else:
             source = work / Path(path).name
-            source.write_text(invoke(['git', '-C', LAIR, 'show', f'{COMMIT}:{path}']), encoding='utf-8')
+            archive = subprocess.check_output(['git', '-C', LAIR, 'archive', COMMIT, path], timeout=30)
+            source.write_bytes(subprocess.check_output(['tar', '-xOf', '-', path], input=archive))
         sources.append(source)
     wire = work / 'cases.txt'
     print(invoke(['node', HERE / 'judge.mjs', *sources, wire, str(args.random), str(args.seed)]), end='', flush=True)
@@ -254,4 +255,6 @@ def main():
 
 
 if __name__ == '__main__':
+    if sys.argv[1:3] == ['--only', 'streams']:
+        sys.exit(subprocess.call([sys.executable, HERE/'streams.py', *sys.argv[3:]]))
     sys.exit(main())

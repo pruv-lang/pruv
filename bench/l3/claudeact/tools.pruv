@@ -1,0 +1,309 @@
+// Caller-supplied epoch milliseconds and an empty provider-key set.
+// Fields carries the typed tool arguments and input preserves ordered display members.
+mod root;
+mod display;
+mod codexact;
+mod browdisp;
+
+pub enum Method { Start, Use, Result, Close }
+pub struct Question { question: String }
+pub struct Fields {
+    prompt: String, description: Option<String>, subject: Option<String>, task_id: String, status: String,
+    mode: String, command: String, task: String, reason: String, next: String,
+    questions: Vec<Question>, todos: Vec<crate::root::Todo>
+}
+pub struct ToolCall {
+    method: Method, id: String, name: String, note: String, fields: Fields, input: crate::display::Input,
+    body: Option<String>, parts: Vec<crate::codexact::ContentPart>, error: bool, declined: bool, now: i64
+}
+pub enum Kind { Tool, Plan, Agent }
+pub enum Status { Running, Completed, Failed, Declined }
+pub enum TitleWire {
+    Plain(key: String), Text(key: String, text: String), Counts(key: String, done: i64, total: i64),
+    Preparing(key: String, ko: String, en: String), Action(title: crate::display::TitleWire)
+}
+pub struct Row {
+    id: String, note: String, kind: Kind, asks: bool, status: Status,
+    started: i64, completed: Option<i64>, duration: Option<i64>,
+    title: String, wire: Option<TitleWire>, detail: String,
+    translated: Option<crate::display::DetailWire>, truncated: bool
+}
+fn title(s: str) -> String ! alloc {
+    let span: crate::root::TitleRange=crate::root::title_range(s);
+    let mut t: String=string_new();
+    if is_char_boundary(s,i64(span.start)) && is_char_boundary(s,i64(span.end)) {
+        t=string_from(subview(s,i64(span.start),i64(span.end)));
+    }
+    if span.ellipsis {crate::display::add(inout t,"…");}
+    return move t;
+}
+fn clip(inout out: String) -> bool ! alloc {
+    let end: usize=crate::root::head_len(out);
+    if end==len(out) {return false;}
+    out=string_truncate(move out,i64(end));
+    return true;
+}
+fn head(inout row: Row,body: str) -> () ! alloc {
+    let n: usize=crate::root::head_len(body);
+    row.detail=string_from(subview(body,0,i64(n)));
+    row.truncated=n<len(body);
+}
+fn text_title(inout row: Row,key: str,prefix: str,s: str) -> () ! alloc {
+    let mut value: String=string_from(prefix);
+    crate::display::add(inout value,s);
+    row.title=title(value);
+    row.wire=Some(TitleWire::Text(string_from(key),title(s)));
+}
+fn preparing(inout row: Row,ko: str,en: str) -> () ! alloc {
+    row.title=string_from(ko);
+    crate::display::add(inout row.title," 준비 중");
+    row.wire=Some(TitleWire::Preparing(string_from("wireWork.activity.preparing"),string_from(ko),string_from(en)));
+}
+fn action(inout row: Row,take wire: crate::display::TitleWire) -> () ! alloc {
+    row.title=string_from("앱 동작 실행");
+    crate::display::add(inout row.title,wire.suffix_ko);
+    row.wire=Some(TitleWire::Action(move wire));
+}
+fn provisional(inout row: Row,name: str,labels: Vec<crate::display::Label>) -> () ! alloc {
+    if crate::display::app_title(name) {action(inout row,crate::display::suffix(labels,""));}
+    else if name=="AskUserQuestion" {preparing(inout row,"질문","Question");}
+    else if name=="mcp__lair_app__restart_and_continue" {preparing(inout row,"새로 시작 예약","Fresh start");}
+    else if name=="ExitPlanMode" {preparing(inout row,"계획 넘김","Plan handoff");}
+    else if name=="TodoWrite" {preparing(inout row,"할 일","Task");}
+    else if (row.kind==Kind::Agent) {preparing(inout row,"위임","Delegation");}
+    else if (row.kind==Kind::Plan) {preparing(inout row,"계획","Plan");}
+    else {preparing(inout row,"도구","Tool");}
+}
+fn todo(inout row: Row,todos: Vec<crate::root::Todo>) -> () ! alloc {
+    let mut done: i64=0;
+    for i in 0..len(todos) invariant 0<=done && done<=i {
+        if string_eq(vec_get::<crate::root::Todo>(todos,i).status,"completed") {done=done+1;}
+    }
+    let total: i64=len(todos);
+    let mut text: String=string_push_int(string_new(),total);
+    text=string_push_str(move text,"단계 중 ");
+    text=string_push_int(move text,done);
+    row.title=string_push_str(move text,"단계 완료");
+    row.wire=Some(TitleWire::Counts(string_from("wireWork.activity.stepsDone"),done,total));
+    if total<=1000000 {row.detail=crate::root::todo_detail(todos);}
+    let cut: bool=clip(inout row.detail);
+    row.truncated=cut;
+}
+fn line(s: str) -> ref str from(s) {
+    let n: usize=crate::root::first_line_end(s,0,usize(len(s)));
+    return subview(s,0,i64(n));
+}
+fn command_label(inout row: Row,s: str) -> () ! alloc {
+    let clean: ref str=crate::display::trim(s);
+    let first: ref str=line(clean);
+    let value: ref str=crate::display::trim(first);
+    text_title(inout row,"wireWork.activity.delegatedCommand","위임 맡김 · 명령 · ",value);
+}
+fn describe(inout row: Row,name: str,f: Fields) -> () ! alloc {
+    if name=="Task" || name=="Agent" {
+        match f.description {
+            Some(desc) => {row.title=title(desc);}
+            None => {row.title=title(f.prompt);}
+        }
+        head(inout row,f.prompt);
+    }
+    else if name=="TodoWrite" {todo(inout row,f.todos);}
+    else if name=="ExitPlanMode" {
+        row.title=string_from("계획을 앱에 넘겼어");
+        row.wire=Some(TitleWire::Plain(string_from("wireWork.activity.planHandedOff")));
+    }
+    else if name=="TaskCreate" {
+        match f.subject {
+            Some(subject) => {text_title(inout row,"wireWork.activity.taskAdd","할 일 추가 · ",subject);}
+            None => {match f.description {
+                Some(desc) => {text_title(inout row,"wireWork.activity.taskAdd","할 일 추가 · ",desc);}
+                None => {text_title(inout row,"wireWork.activity.taskAdd","할 일 추가 · ","");}
+            }}
+        }
+    }
+    else if name=="TaskUpdate" {
+        let mut change: String=string_from(f.task_id);
+        if len(f.status)>0 {crate::display::add(inout change," → ");crate::display::add(inout change,f.status);}
+        text_title(inout row,"wireWork.activity.taskUpdate","할 일 갱신 · ",change);
+    }
+    else if name=="AskUserQuestion" {
+        if len(f.questions)>0 {text_title(inout row,"wireWork.activity.question","질문 · ",vec_get::<Question>(f.questions,0).question);}
+        else {text_title(inout row,"wireWork.activity.question","질문 · ","");}
+    }
+    else if name=="mcp__lair_app__delegate" {
+        if string_eq(f.mode,"command") {
+            match f.description {
+                Some(description) => {
+                    let raw: ref str=description;
+                    let desc: ref str=crate::display::trim(raw);
+                    if len(desc)>0 {command_label(inout row,desc);}
+                    else {command_label(inout row,f.command);}
+                }
+                None => {command_label(inout row,f.command);}
+            }
+        }
+        else {
+            let first: ref str=line(f.task);
+            text_title(inout row,"wireWork.activity.delegated","위임 맡김 · ",first);
+            head(inout row,f.task);
+        }
+    }
+    else if name=="mcp__lair_app__restart_and_continue" {
+        let reason: ref str=f.reason;
+        let why: ref str=crate::display::trim(reason);
+        if len(why)>0 {text_title(inout row,"wireWork.activity.restartScheduled","새로 시작 예약 · ",why);}
+        else {
+            let next: ref str=f.next;
+            let clean: ref str=crate::display::trim(next);
+            let first: ref str=line(clean);
+            text_title(inout row,"wireWork.activity.restartScheduled","새로 시작 예약 · ",first);
+        }
+        head(inout row,f.next);
+    }
+}
+
+fn mcp_title(name: str) -> String ! alloc {
+    if name.starts_with("mcp__") && !name.contains("\n") && !name.contains("\r") && !name.contains(" ") && !name.contains(" ") && len(name)>8 {
+        for i in 6..len(name)-2 {
+            if name[i]==95 && name[i+1]==95 && is_char_boundary(name,5) {
+                let mut s: String=string_from(subview(name,5,i));
+                crate::display::add(inout s,".");crate::display::add(inout s,subview(name,i+2,len(name)));
+                return title(s);
+            }
+        }
+    }
+    return title(name);
+}
+// A split surrogate consumed the final UTF-16 slot even if UTF-8 kept one fewer unit.
+fn join(inout out: String,s: str,tool: str,browser: bool,en: bool,already_cut: bool) -> bool ! alloc {
+    if already_cut {return len(s)>0 || (browser && tool=="browser_evaluate");}
+    if len(out)>0 && (len(s)>0 || (browser && tool=="browser_evaluate")) {crate::display::add(inout out,"\n\n");}
+    if browser {crate::display::result_text(inout out,s,tool,en);} else {crate::display::add(inout out,s);}
+    return clip(inout out);
+}
+fn generic(inout row: Row,name: str,input: crate::display::Input,labels: Vec<crate::display::Label>,body: str) -> () ! alloc {
+    if crate::display::app_title(name) {action(inout row,crate::display::app_wire(input,labels));}
+    else {row.title=mcp_title(name);}
+    let start: usize=crate::browdisp::short_name(name);
+    if !is_char_boundary(name,i64(start)) {return;}
+    let short: ref str=subview(name,i64(start),len(name));
+    let browser: bool=crate::display::allowed(short,"tabId") || short=="browser_list" || short=="browser_open";
+    let prefixed: bool=name.starts_with("mcp__lair_app__browser_");
+    let mut en: String=string_new();
+    if browser {
+        crate::display::arguments(inout row.detail,input,short,true,false);
+        crate::display::arguments(inout en,input,short,true,true);
+    } else {crate::display::arguments(inout row.detail,input,name,false,false);}
+    let cut: bool=clip(inout row.detail);
+    row.truncated=cut;
+    let mut en_cut: bool=clip(inout en);
+    if (row.status!=Status::Running) {
+        let final_cut: bool=join(inout row.detail,body,short,prefixed,false,cut);
+        row.truncated=final_cut;
+        if browser && prefixed && !en_cut {
+            en_cut=join(inout en,body,short,true,true,false);
+        }
+    }
+    if browser && crate::browdisp::detail_i18n(row.detail,en) {
+        row.truncated=row.truncated || en_cut;
+        row.translated=Some(crate::display::DetailWire{key:string_from("wireWork.browserDetail"),ko:string_from(row.detail),en:move en});
+    }
+}
+fn body(inout row: Row,source: ToolCall,labels: Vec<crate::display::Label>,output: str) -> () ! alloc {
+    let name: ref str=source.name;
+    let empty: bool=source.method==Method::Start;
+    if row.kind==Kind::Tool && !row.asks {
+        let mut object: bool=false;
+        match source.input {
+            crate::display::Input::Args(items) => {object=true;}
+            _ => {}
+        }
+        if empty || !object {
+            let input: crate::display::Input=crate::display::Input::Args(vec_new::<crate::display::Member>());
+            generic(inout row,name,input,labels,output);
+        } else {generic(inout row,name,source.input,labels,output);}
+        return;
+    }
+    if empty {
+        let fields: Fields=Fields{prompt:string_new(),description:None,subject:None,task_id:string_new(),status:string_new(),
+            mode:string_new(),command:string_new(),task:string_new(),reason:string_new(),next:string_new(),
+            questions:vec_new::<Question>(),todos:vec_new::<crate::root::Todo>()};
+        describe(inout row,name,fields);
+    } else {describe(inout row,name,source.fields);}
+    if row.status!=Status::Running && row.kind!=Kind::Plan && !(name=="mcp__lair_app__delegate" && row.status==Status::Completed) {
+        let prior_cut: bool=row.truncated;
+        let cut: bool=join(inout row.detail,output,name,false,false,prior_cut);
+        row.truncated=cut;
+    }
+}
+struct Use {source:i64,note:i64,started:i64,provisional:bool,settled:bool}
+fn activity(source: ToolCall,ev: ToolCall,note: str,started: i64,labels: Vec<crate::display::Label>) -> Row ! alloc {
+    let name: ref str=source.name;
+    let mut kind: Kind=Kind::Tool;
+    match crate::root::tool_class(name) {
+        crate::root::ToolClass::Agent => {kind=Kind::Agent;}
+        crate::root::ToolClass::Plan => {kind=Kind::Plan;}
+        _ => {}
+    }
+    let mut row: Row=Row{id:string_from(ev.id),note:string_from(note),kind:kind,asks:crate::root::asks_user(name),status:Status::Running,started:started,
+        completed:None,duration:None,title:string_new(),wire:None,detail:string_new(),translated:None,truncated:false};
+    if (ev.method==Method::Start) {provisional(inout row,name,labels);}
+    else if (ev.method==Method::Result) {
+        row.completed=Some(ev.now);
+        if started>=0 && ev.now>=started {row.duration=Some(ev.now-started);} else {row.duration=Some(0);}
+        if ev.declined {row.status=Status::Declined;}
+        else if ev.error && name!="ExitPlanMode" {row.status=Status::Failed;}
+        else {row.status=Status::Completed;}
+        match ev.body {
+            Some(raw) => {body(inout row,source,labels,raw);}
+            None => {
+                let text: String=crate::codexact::content_text(ev.parts);
+                body(inout row,source,labels,text);
+            }
+        }
+    }
+    else {body(inout row,source,labels,"");}
+    return move row;
+}
+// Borrow stream entries by index and retain only the source, note and timing of each use.
+pub fn tools_stream(events: Vec<ToolCall>,labels: Vec<crate::display::Label>) -> Vec<Row> ! alloc {
+    let mut uses: HashMap<String,Use> = map_new::<String,Use>();
+    let mut rows: Vec<Row> = vec_new::<Row>();
+    for i in 0..len(events) invariant len(rows)<=i {
+        let ev: ref ToolCall=vec_get::<ToolCall>(events,i);
+        if (ev.method==Method::Close) {break;}
+        let id: ref str=ev.id;
+        if len(id)==0 || id.encode_utf16().count()>200 || (ev.method!=Method::Result && len(ev.name)==0) {continue;}
+        let mut source: i64=i;
+        let mut note: i64=i;
+        let mut started: i64=ev.now;
+        let mut accepted: bool=false;
+        match map_get_mut::<String,Use>(inout uses,id) {
+            Some(state) => {
+                if !state.settled && (ev.method==Method::Result || (ev.method==Method::Use && state.provisional)) {
+                    accepted=true;
+                    if (ev.method==Method::Result) {
+                        state.settled=true;
+                        source=state.source;
+                    } else {
+                        state.source=source;
+                        state.provisional=false;
+                        if len(ev.note)>0 {state.note=note;}
+                    }
+                    note=state.note;
+                    started=state.started;
+                }
+            }
+            None => {
+                if ev.method==Method::Result || len(uses)>=200 {continue;}
+                accepted=true;
+                uses=map_insert::<String,Use>(move uses,string_from(id),Use{source:source,note:note,started:started,provisional:ev.method==Method::Start,settled:false});
+            }
+        }
+        if accepted && source>=0 && source<len(events) && note>=0 && note<len(events) {
+            let row: Row=activity(vec_get::<ToolCall>(events,source),ev,vec_get::<ToolCall>(events,note).note,started,labels);
+            rows=vec_push::<Row>(move rows,move row);
+        }
+    }
+    return move rows;
+}

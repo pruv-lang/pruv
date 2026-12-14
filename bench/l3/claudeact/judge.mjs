@@ -13,24 +13,24 @@ function judged(path, total, ranges) {
   const selected = [];
   for (const [start, end, digest] of ranges) {
     const part = lines.slice(start - 1, end);
-    assert.equal(createHash('sha256').update(part.join('\n')).digest('hex'), digest, 'Lair fc7754176 ' + path + ' lines ' + start + '-' + end);
+    assert.equal(createHash('sha256').update(part.join('\n')).digest('hex'), digest, 'Lair ff223ee4f ' + path + ' lines ' + start + '-' + end);
     selected.push(...part);
   }
   return selected;
 }
-// src/backend/claude-activity.ts at fc7754176.
+// src/backend/claude-activity.ts at ff223ee4f.
 const RANGES = [
   [12, 13, '1a1d51c5278a329d961ff1d28038b1a69a25825a06a55aaa38ac7f381e284d3d'],
   [15, 16, '7e8c72bc11b7aca22af5b7a01a58f5be537f9e456bf54f95aab8bbf0d9bfce56'],
   [19, 61, 'e6ca193621c0dd24e75b3168ad817102c4fac8d9c4b17c11ad43fdbb9e95f6b4'],
-  [64, 108, '5e1373a987c3eac7d6d920e229ed66ab75678e7ec4588ed7ec756b341bef4444'],
-  [114, 131, 'cfaaf06abedd10dd2b9be538e1b9236cb3638cc0ab8af15a3eccb762f9cd5115'],
-  [143, 170, '87f694fc9e5071fcbefdd3c560a595d08bdc36b08009c5722209398af00e0fa2'],
-  [189, 193, '7459710a2397edabf8b81ab1773a9822aba77837fff7385fcf848a40515c91a3'],
-  [196, 223, '940f9b08cf4e12bc356f1d940c6ed56f9d2b31e7aab06630d7a87152bc6f43c8'],
-  [225, 304, '9638d6edb20cbd86a0a983cff9749654b60bfe4c1262f21209940cc87568d33f'],
+  [64, 110, '7140baeebc9e3e85ad2128c3421c3fcad65b8124f5a4f7c7ade7306565f1d935'],
+  [116, 133, 'cfaaf06abedd10dd2b9be538e1b9236cb3638cc0ab8af15a3eccb762f9cd5115'],
+  [145, 172, '87f694fc9e5071fcbefdd3c560a595d08bdc36b08009c5722209398af00e0fa2'],
+  [191, 195, '7459710a2397edabf8b81ab1773a9822aba77837fff7385fcf848a40515c91a3'],
+  [198, 225, '940f9b08cf4e12bc356f1d940c6ed56f9d2b31e7aab06630d7a87152bc6f43c8'],
+  [227, 306, 'ab48d46ea5bed56f06230b2b04948b4efcd6684fcbf7bc67805e890e8210b065'],
 ];
-// src/backend/provider-accounts.ts at fc7754176: only the key redaction the host runs before the port.
+// src/backend/provider-accounts.ts at ff223ee4f: only the key redaction the host runs before the port.
 const KEY_RANGES = [
   [15, 16, '38fb5824cdabdd5ade7d7161ae165b4126a81de02e8d5255d1cfbd1c9ef156ab'],
   [27, 27, 'd19d71ae39058f7c754042f4b1fb1170bdeb6841284de1f8f64554008e338fa4'],
@@ -52,8 +52,9 @@ const moduleText = [
   'const wire = (key: string, args?: unknown) => ({key, args});',
   'const shellDelegationMark = () => undefined;',
   'const browserInputForDisplay = () => undefined;',
+  'const appActionRunTitle = () => undefined;',
   'const appActionInputForDisplay = () => undefined;',
-  ...judged(source, 426, RANGES),
+  ...judged(source, 428, RANGES),
   '  const browserI18n = () => ({});',
   '  return {describe, put, dropped, entries, close: () => { closed = true; }};',
   '}',
@@ -439,4 +440,4 @@ K.setKeys([]);
 
 writeFileSync(out, rows.join('\n')+'\n');
 writeFileSync(out + '.raw', rawRows.join('\n')+'\n');
-console.log(rows.length + ' cases from Lair fc7754176 (' + (rows.length - generated) + ' fixed, of which ' + (rows.length - keyless) + ' with registered keys)');
+console.log(rows.length + ' cases from Lair ff223ee4f (' + (rows.length - generated) + ' fixed, of which ' + (rows.length - keyless) + ' with registered keys)');

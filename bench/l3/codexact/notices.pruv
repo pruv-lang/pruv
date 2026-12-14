@@ -1,0 +1,124 @@
+mod root;
+mod text;
+pub enum Method { Plan, Retry, Rerouted, Close }
+pub struct Step { status:String, text:String }
+pub struct Event {
+    method:Method, now:i64, steps:Vec<Step>, explanation:String,
+    retry:bool, message:String, old_model:String, new_model:String, reason:String,
+}
+pub struct Arg { name:String, value:String, number:Option<i64> }
+pub struct Row {
+    id:String, kind:String, start:i64, end:i64, title:String,
+    key:String, args:Vec<Arg>, detail:String, truncated:bool, dropped:bool,
+}
+fn title(s:str)->String ! alloc {
+    if len(s)>1099511627773 {return string_new();}
+    return crate::root::title(s);
+}
+fn arg_text(inout args:Vec<Arg>,name:str,take value:String)->() ! alloc {
+    if len(args)<3 {args=vec_push::<Arg>(move args,Arg{name:string_from(name),value:move value,number:None::<i64>});}
+}
+fn number(inout args:Vec<Arg>,name:str,n:i64)->() ! alloc {
+    if len(args)<3 {args=vec_push::<Arg>(move args,Arg{name:string_from(name),value:string_new(),number:Some::<i64>(n)});}
+}
+fn append(inout dst:String,s:str)->() ! alloc {
+    if len(dst)+len(s)<=1099511627776 {dst=string_push_str(move dst,s);}
+}
+fn plan(inout row:Row,e:Event)->() ! alloc {
+    row.kind=string_from("plan");
+    row.id=string_from("plan");
+    let explanation:ref str=crate::text::trim(e.explanation);
+    let mut body:String=string_from(explanation);
+    let mut done:i64=0;
+    let total:i64=len(e.steps);
+    for i in 0..total
+        invariant 0<=done && done<=i
+    {
+        let step:ref Step=vec_get::<Step>(e.steps,i);
+        if i>0 {append(inout body,"\n");} else if len(body)>0 {append(inout body,"\n\n");}
+        if string_eq(step.status,"completed") {done=done+1;append(inout body,"[x] ");}
+        else if string_eq(step.status,"inProgress") {append(inout body,"[>] ");}
+        else {append(inout body,"[ ] ");}
+        append(inout body,step.text);
+    }
+    let mut shown:String=string_push_int(string_new(),total);
+    shown=string_push_str(move shown,"단계 중 ");
+    shown=string_push_int(move shown,done);
+    shown=string_push_str(move shown,"단계 완료");
+    number(inout row.args,"done",done);
+    number(inout row.args,"total",total);
+    if len(explanation)>0 {
+        let first:String=title(explanation);
+        append(inout shown," · ");
+        append(inout shown,first);
+        arg_text(inout row.args,"explanation",move first);
+        row.key=string_from("wireWork.activity.stepsDoneExplained");
+    } else {row.key=string_from("wireWork.activity.stepsDone");}
+    row.title=title(shown);
+    let end:usize=crate::root::head_len(body);
+    row.truncated=end<len(body);
+    body=string_truncate(move body,i64(end));
+    row.detail=move body;
+}
+fn retry(inout row:Row,e:Event)->() ! alloc {
+    let message:ref str=crate::text::trim(e.message);
+    let mut shown:String=string_from("Codex가 다시 시도하고 있어.");
+    arg_text(inout row.args,"engine",string_from("Codex"));
+    if len(message)>0 {
+        append(inout shown," ");
+        append(inout shown,message);
+        arg_text(inout row.args,"reason",title(message));
+        row.key=string_from("wireWork.activity.retryingReason");
+    } else {row.key=string_from("wireWork.activity.retrying");}
+    row.title=title(shown);
+}
+fn rerouted(inout row:Row,e:Event)->() ! alloc {
+    let reason:String=title(e.reason);
+    let mut shown:String=string_from("모델이 ");
+    let mut key:String=string_from("wireWork.activity.rerouted");
+    if len(e.old_model)>0 {
+        append(inout shown,e.old_model);
+        arg_text(inout row.args,"from",title(e.old_model));
+    } else {append(inout shown,"알 수 없는 모델");append(inout key,"Unknown");}
+    append(inout shown,"에서 ");
+    append(inout shown,e.new_model);
+    append(inout shown,"(으)로 바뀌었어.");
+    arg_text(inout row.args,"to",title(e.new_model));
+    if len(e.reason)>0 {append(inout shown," 이유: ");append(inout shown,e.reason);}
+    if len(reason)>0 {append(inout key,"Reason");arg_text(inout row.args,"reason",move reason);}
+    row.key=move key;
+    row.title=title(shown);
+}
+pub fn notices(events:Vec<Event>)->Vec<Row> ! alloc requires len(events)<=1000000 {
+    let mut rows:Vec<Row> = vec_new::<Row>();
+    let mut notices:i64=0;
+    let mut start:i64=0;
+    let mut visible:i64=0;
+    for e in events.iter()
+        invariant len(rows)<=index(e) && 0<=notices && notices<=index(e) && visible<=200
+    {
+        if e.method==Method::Close {break;}
+        if e.method==Method::Retry && !e.retry || e.method==Method::Rerouted && len(e.new_model)==0 {continue;}
+        let mut row:Row=Row{id:string_new(),kind:string_new(),start:e.now,end:e.now,title:string_new(),
+            key:string_new(),args:vec_new::<Arg>(),detail:string_new(),truncated:false,dropped:false};
+        if e.method==Method::Plan {
+            if start==0 {
+                if visible>=200 {start=-1;row.dropped=true;}
+                else {visible=visible+1;start=e.now;}
+            } else if start==-1 {continue;}
+            row.start=start;
+            if !row.dropped {plan(inout row,e);}
+        } else {
+            notices=notices+1;
+            if visible>=200 {row.dropped=true;}
+            else {
+                visible=visible+1;
+                row.kind=string_from("notice");
+                row.id=string_push_int(string_from("notice:"),notices);
+                if e.method==Method::Retry {retry(inout row,e);} else {rerouted(inout row,e);}
+            }
+        }
+        rows=vec_push::<Row>(move rows,move row);
+    }
+    return move rows;
+}

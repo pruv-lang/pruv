@@ -1,0 +1,320 @@
+mod root;
+mod shellcheck;
+mod text;
+
+pub enum Method { Start, Complete, Output, Tick, Close }
+pub struct Event {
+    method: Method, id: String, command: String, parts: Vec<crate::root::CommandPart>,
+    status: String, aggregate: Option<String>, delta: String, now: i64,
+    started: Option<i64>, completed: Option<i64>, duration: Option<f64>, exit: Option<f64>
+}
+
+pub struct Row {
+    dropped: bool, id: String, started: i64, completed: Option<i64>,
+    duration: Option<f64>, exit: Option<i64>, status: Option<crate::root::ActivityState>,
+    action: Option<crate::root::CommandAction>, title: String, title_cut: bool, paths: Vec<String>,
+    search_exempt: bool, delegation: Option<String>, detail: String, truncated: bool
+}
+
+struct Slot { row: Row, sent: i64, pending: bool, order: i64, collected: bool }
+
+fn skip_space(s: str, from: usize) -> usize
+    requires 0 <= from && from <= len(s)
+    ensures from <= result && result <= len(s)
+{
+    let mut i: usize = from;
+    while i < len(s)
+        invariant from <= i && i <= len(s)
+        decreases len(s) - i
+    {
+        let k: usize = usize(crate::text::space_len(s,i64(i)));
+        if k == 0 { break; }
+        i = i + k;
+    }
+    return i;
+}
+fn word_end(s: str, from: usize) -> usize
+    requires 0 <= from && from <= len(s)
+    ensures from <= result && result <= len(s)
+{
+    let mut i: usize = from;
+    while i < len(s) && crate::text::space_len(s,i64(i)) == 0
+        invariant from <= i && i <= len(s)
+        decreases len(s) - i
+    { i = i + 1; }
+    return i;
+}
+fn unquote(s: str) -> ref str from(s) {
+    let n: usize = len(s);
+    if n >= 2 && (s[0] == 34 || s[0] == 39) && s[0] == i64(s[n-1]) && is_char_boundary(s,i64(1)) && is_char_boundary(s,i64(n-1)) {
+        return subview(s,i64(1),i64(n-1));
+    }
+    return s;
+}
+fn basename(token: str) -> String ! alloc {
+    let s: ref str = unquote(token);
+    let mut i: usize = len(s);
+    while i > 0 && s[i-1] != 47 && s[i-1] != 92
+        invariant 0 <= i && i <= len(s)
+        decreases i
+    { i = i - 1; }
+    let mut end: usize = len(s);
+    if end - i >= 4 && s[end-4] == 46 && (s[end-3] == 69 || s[end-3] == 101)
+        && (s[end-2] == 88 || s[end-2] == 120) && (s[end-1] == 69 || s[end-1] == 101) {
+        end = end - 4;
+    }
+    if is_char_boundary(s,i64(i)) && is_char_boundary(s,i64(end)) {
+        let stem: ref str = subview(s,i64(i),i64(end));
+        return stem.to_lowercase();
+    }
+    return string_new();
+}
+fn shell_body(s: str, end: usize) -> Option<usize> ! alloc
+    requires 0 <= end && end <= len(s)
+    ensures is_some(result) ==> (0 <= some_val(result) && some_val(result) <= len(s))
+{
+    if !is_char_boundary(s,i64(end)) { return None; }
+    let name: String = basename(subview(s,i64(0),i64(end)));
+    if !string_eq(name,"sh") && !string_eq(name,"bash") && !string_eq(name,"zsh") { return None; }
+    let mut p: usize = end;
+    while p < len(s)
+        invariant end <= p && p <= len(s)
+        decreases len(s) - p
+    {
+        let flag: usize = skip_space(s,p);
+        if flag == p || flag >= len(s) || s[flag] != 45 { break; }
+        p = flag + 1;
+        while p < len(s) && ((65 <= s[p] && s[p] <= 90) || (97 <= s[p] && s[p] <= 122))
+            invariant flag < p && p <= len(s)
+            decreases len(s) - p
+        { p = p + 1; }
+        if p == flag + 1 || p == len(s) || crate::text::space_len(s,i64(p)) == 0 { break; }
+        if s[p-1] == 99 { return Some(skip_space(s,p)); }
+    }
+    return None;
+}
+fn unwrap_shell(s: str) -> ref str from(s) ! alloc {
+    if len(s) > 0 && (s[0] == 34 || s[0] == 39) {
+        let mut i: usize = 1;
+        while i < len(s) && i64(s[i]) != s[0]
+            invariant 1 <= i && i <= len(s)
+            decreases len(s) - i
+        { i = i + 1; }
+        if i > 1 && i < len(s) {
+            match shell_body(s,i+1) {
+                Some(p) => { if is_char_boundary(s,i64(p)) { return unquote(subview(s,i64(p),len(s))); } }
+                None => {}
+            }
+        }
+    }
+    match shell_body(s,word_end(s,0)) {
+        Some(p) => { if is_char_boundary(s,i64(p)) { return unquote(subview(s,i64(p),len(s))); } }
+        None => {}
+    }
+    return s;
+}
+fn plain_search(command: str) -> bool ! alloc {
+    let trimmed: ref str = crate::text::trim(command);
+    let s: ref str = unwrap_shell(trimmed);
+    for i in 0..len(s) {
+        let c: u8 = s[usize(i)];
+        if c == 124 || c == 59 || c == 38 || c == 60 || c == 62 || c == 96 || c == 10 || c == 13
+            || (c == 36 && i+1 < len(s) && (s[i+1] == 40 || s[i+1] == 123)) { return false; }
+    }
+    let start: usize = skip_space(s,0);
+    let end: usize = word_end(s,start);
+    if !is_char_boundary(s,i64(start)) || !is_char_boundary(s,i64(end)) { return false; }
+    let name: String = basename(subview(s,i64(start),i64(end)));
+    if string_eq(name,"git") {
+        let k: usize = skip_space(s,end);
+        let j: usize = word_end(s,k);
+        return is_char_boundary(s,i64(k)) && is_char_boundary(s,i64(j)) && string_eq(subview(s,i64(k),i64(j)),"grep");
+    }
+    return string_eq(name,"grep") || string_eq(name,"egrep") || string_eq(name,"fgrep")
+        || string_eq(name,"rg") || string_eq(name,"ag") || string_eq(name,"findstr");
+}
+
+fn at(value: Option<i64>, now: i64) -> i64 {
+    match value {
+        Some(v) => { if v > 0 && v < 8640000000000000 { return v; } }
+        None => {}
+    }
+    return now;
+}
+fn paths(parts: Vec<crate::root::CommandPart>) -> Vec<String> ! alloc {
+    let mut out: Vec<String> = vec_new::<String>();
+    let selected: Vec<usize> = crate::root::read_paths(parts);
+    for i in 0..len(selected)
+        invariant len(out) <= i
+    {
+        let j: usize = vec_get::<usize>(selected,i);
+        if j < len(parts) {
+            match vec_get::<crate::root::CommandPart>(parts,j).path {
+                Some(path) => { out = vec_push::<String>(move out,string_from(path)); }
+                None => {}
+            }
+        }
+    }
+    return move out;
+}
+fn dropped() -> Row ! alloc {
+    return Row { dropped:true, id:string_new(), started:0, completed:None, duration:None, exit:None,
+        status:None, action:None, title:string_new(), title_cut:false, paths:vec_new::<String>(),
+        search_exempt:false, delegation:None, detail:string_new(), truncated:false };
+}
+
+fn item(e: Event, started: i64, keys: Vec<String>) -> Row ! alloc {
+    let done: bool = e.method == Method::Complete;
+    let join: bool = crate::root::command_shown_source(e.parts) == crate::root::ShownSource::Joined;
+    let mut joined: String = string_new();
+    if join { joined = crate::root::command_join(e.parts); }
+    let shown: ref str = if join { joined } else { e.command };
+    let mut duration: Option<f64> = None;
+    match e.duration {
+        Some(d) => { if f64_is_finite(d) && d >= 0.0 { duration = Some(f64_round(d)); } }
+        None => {}
+    }
+    let mut exit: Option<i64> = None;
+    match e.exit {
+        Some(v) => { if f64_fract(v) == 0.0 && f64_abs(v) <= 9007199254740991.0 { exit = Some(i64(v)); } }
+        None => {}
+    }
+    let mut completed: Option<i64> = None;
+    if done { completed = Some(at(e.completed,e.now)); }
+    if len(shown) > 1073741824 { return dropped(); }
+    let mut row: Row = Row {
+        dropped:false, id:string_from(e.id), started:started, completed:completed, duration:duration, exit:exit,
+        status:crate::root::status(e.status,done), action:crate::root::command_action(e.parts),
+        title:crate::root::title(shown), title_cut:crate::root::command_cut(shown), paths:paths(e.parts),
+        search_exempt:crate::root::command_search_precondition(e.parts) && plain_search(e.command),
+        delegation:crate::shellcheck::shell_delegation_mark(shown,false,keys), detail:string_new(), truncated:false
+    };
+    if done {
+        match e.aggregate {
+            Some(s) => {
+                let i: usize = crate::root::tail_start(s);
+                row.detail = string_from(subview(s,i64(i),len(s)));
+                row.truncated = i > 0;
+            }
+            None => {}
+        }
+    }
+    return move row;
+}
+fn flush(inout slot: Slot, now: i64, inout out: Vec<Row>) -> () ! alloc {
+    slot.pending = false;
+    slot.sent = now;
+    if len(out) < 1099511627776 { let snapshot: Row = slot.row; out = vec_push::<Row>(move out,move snapshot); }
+}
+fn ready(sent: i64, now: i64) -> bool {
+    return sent <= 9223372036854775607 && now >= sent + 200;
+}
+fn due(slots: Vec<Slot>, now: i64) -> Option<usize>
+    ensures is_some(result) ==> some_val(result) < len(slots)
+{
+    let mut best: Option<usize> = None;
+    let mut sent: i64 = 0;
+    let mut order: i64 = 0;
+    for i in 0..len(slots)
+        invariant is_some(best) ==> some_val(best) < i
+    {
+        let slot: ref Slot = vec_get::<Slot>(slots,i);
+        if slot.pending && ready(slot.sent,now)
+            && (best == None || slot.sent < sent || (slot.sent == sent && slot.order < order)) {
+            best = Some(usize(i));
+            sent = slot.sent;
+            order = slot.order;
+        }
+    }
+    return best;
+}
+
+fn update(inout slot: Slot, e: Event, order: i64, keys: Vec<String>, inout out: Vec<Row>) -> () ! alloc {
+    if e.method == Method::Output {
+        if len(e.delta) == 0 || slot.row.status != Some(crate::root::ActivityState::Running) { return; }
+        // Only the last 2000 UTF-16 units can ever appear in a later snapshot.
+        if !slot.collected { slot.row.detail = string_new(); slot.row.truncated = false; }
+        slot.collected = true;
+        if len(slot.row.detail) + len(e.delta) > 1099511627776 { return; }
+        slot.row.detail = string_push_str(move slot.row.detail,e.delta);
+        let start: usize = crate::root::tail_start(slot.row.detail);
+        if start > 0 {
+            let source: ref str = slot.row.detail;
+            let trimmed: String = string_from(subview(source,i64(start),len(source)));
+            slot.row.detail = move trimmed;
+            slot.row.truncated = true;
+        }
+        if !ready(slot.sent,e.now) {
+            if !slot.pending { slot.pending = true; slot.order = order; }
+            return;
+        }
+    } else {
+        let done: bool = e.method == Method::Complete;
+        let mut row: Row = item(e,slot.row.started,keys);
+        let mut override_output: bool = false;
+        match e.aggregate { Some(s) => { override_output = done; } None => {} }
+        if slot.collected && !override_output {
+            let prior: String = replace(inout slot.row.detail,string_new());
+            row.detail = move prior;
+            row.truncated = slot.row.truncated;
+        }
+        if done { slot.collected = false; }
+        slot.row = move row;
+    }
+    flush(inout slot,e.now,inout out);
+}
+pub fn commands(events: Vec<Event>, keys: Vec<String>) -> Vec<Row> ! alloc {
+    let mut out: Vec<Row> = vec_new::<Row>();
+    let mut slots: Vec<Slot> = vec_new::<Slot>();
+    let mut index_by_id: HashMap<String,i64> = map_new::<String,i64>();
+    for order in 0..len(events) {
+        let e: ref Event = vec_get::<Event>(events,order);
+        if e.method == Method::Close { break; }
+        if e.method == Method::Tick {
+            let n: i64 = len(slots);
+            for k in 0..n {
+                match due(slots,e.now) {
+                    Some(i) => {
+                        match vec_at_mut::<Slot>(inout slots,i64(i)) {
+                            Some(slot) => { flush(inout slot,e.now,inout out); }
+                            None => {}
+                        }
+                    }
+                    None => { break; }
+                }
+            }
+            continue;
+        }
+        if !crate::root::item_accept(e.id) { continue; }
+        match map_get::<String,i64>(index_by_id,e.id) {
+            Some(i) => {
+                if i >= 0 {
+                    match vec_at_mut::<Slot>(inout slots,i) {
+                        Some(slot) => { update(inout slot,e,order,keys,inout out); }
+                        None => {}
+                    }
+                }
+                continue;
+            }
+            None => {}
+        }
+        if e.method == Method::Output { continue; }
+        if len(slots) >= 200 {
+            if len(index_by_id) < 10200 {
+                index_by_id = map_insert::<String,i64>(move index_by_id,string_from(e.id),-1);
+            }
+            if len(out) < 1099511627776 { out = vec_push::<Row>(move out,dropped()); }
+            continue;
+        }
+        let mut start: Option<i64> = e.started;
+        if e.method == Method::Complete && start == None { start = e.completed; }
+        let row: Row = item(e,at(start,e.now),keys);
+        if len(index_by_id) < 1099511627776 {
+            index_by_id = map_insert::<String,i64>(move index_by_id,string_from(e.id),len(slots));
+        }
+        let snapshot: Row = row;
+        if len(out) < 1099511627776 { out = vec_push::<Row>(move out,move snapshot); }
+        slots = vec_push::<Slot>(move slots,Slot { row:move row, sent:e.now, pending:false, order:0, collected:false });
+    }
+    return move out;
+}
