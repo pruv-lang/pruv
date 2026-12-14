@@ -41,7 +41,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 166] = [
+pub const CATALOG_NAMES: [&str; 167] = [
     "vec_new",
     "vec_with_capacity",
     "vec_push",
