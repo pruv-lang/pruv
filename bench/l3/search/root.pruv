@@ -27,6 +27,18 @@ pub struct Group {
 pub struct Results { query: String, sessions: Vec<Group>, truncated: bool, skipped: i64 }
 struct Scan { hits: Vec<Hit>, count: i64, first: String }
 
+fn trim_query(s: str) -> ref str from(s) {
+  let mut start: i64=0;
+  let mut end: i64=0;
+  for (i,c) in s.char_indices()
+    invariant 0<=start && start<=end && end<=index(c) && is_char_boundary(s,start) && is_char_boundary(s,end)
+  {
+    if (c.is_whitespace() && i64(c)!=133) || i64(c)==65279 { continue; }
+    if end==0 { start=i; }
+    end=i+i64(c.len_utf8());
+  }
+  return subview(s,start,end);
+}
 fn fold(c: u8) -> i64 {
   if 65<=c && c<=90 { return i64(c)+32; }
   return i64(c);
@@ -111,7 +123,7 @@ fn newest(a: Session,b: Session) -> i64 { return str_cmp(b.updated,a.updated); }
 pub fn search(p: Display,list: Vec<Session>, query: str, participant: bool, skip: i64) -> Results ! alloc
   requires len(list)<1073741824 && skip>=0
 {
-  let q: ref str=query.trim();
+  let q: ref str=trim_query(query);
   let mut rows: Vec<Group> = vec_new::<Group>();
   if len(q)==0 || q.encode_utf16().count()>200 {
     return Results { query:string_new(),sessions:move rows,truncated:false,skipped:0 };
@@ -155,7 +167,7 @@ pub fn search(p: Display,list: Vec<Session>, query: str, participant: bool, skip
 fn found(s: str,q: str) -> bool { return match spot(s,q) { Some(x)=>true,None=>false }; }
 
 pub struct Detail {
-  turn: String, area: String, delivery: bool, delivery_match: bool, chars: i64,
+  turn: String, areas: Vec<String>, delivery: bool, chars: i64,
   task_count: i64, child_count: i64, tasks: Vec<Named>, children: Vec<Named>
 }
 
@@ -186,7 +198,7 @@ fn name(s: Session,id: str) -> String ! alloc {
 }
 
 pub fn find(p: Display,s: Session,query: str,participant: bool,detail: bool) -> Vec<Detail> ! alloc {
-  let q: ref str=query.trim();
+  let q: ref str=trim_query(query);
   let mut items: Vec<Detail> = vec_new::<Detail>();
   if (!detail && len(q)==0) || q.encode_utf16().count()>200 || (participant && !s.allowed) { return move items; }
   for i in 0..len(s.turns)
@@ -220,8 +232,13 @@ pub fn find(p: Display,s: Session,query: str,participant: bool,detail: bool) -> 
         }
       }
     }
-    let area: String=move a.first;
-    items=vec_push::<Detail>(move items,Detail { turn:string_from(t.id),area:move area,delivery:show,delivery_match:matched,chars:t.chars,
+    let mut areas: Vec<String> = vec_new::<String>();
+    if detail && len(a.first)>0 {
+      let area: String=move a.first;
+      areas=vec_push::<String>(move areas,move area);
+    }
+    if matched { areas=vec_push::<String>(move areas,string_from("delivery")); }
+    items=vec_push::<Detail>(move items,Detail { turn:string_from(t.id),areas:move areas,delivery:show,chars:t.chars,
       task_count:len(t.ids)-len(t.children),child_count:len(t.children),tasks:move tasks,children:move children });
   }
   return move items;

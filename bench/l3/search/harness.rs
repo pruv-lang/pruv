@@ -91,14 +91,7 @@ fn result(r: Results) -> V {
     v
 }
 fn item(d: Detail) -> V {
-    let mut areas = vec![];
-    if !d.area.is_empty() {
-        areas.push(d.area)
-    }
-    if d.delivery_match {
-        areas.push("delivery".into())
-    }
-    let mut v = json!({"turnId":d.turn,"where":areas});
+    let mut v = json!({"turnId":d.turn,"where":d.areas});
     if d.delivery {
         let tasks: Vec<_> = d
             .tasks

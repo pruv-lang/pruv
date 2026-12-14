@@ -4,7 +4,7 @@ Lair ff223ee4f, src/backend/requests/search.ts and src/logic/search-match.ts.
 Run `PRUVC_RS=/path/to/pruvc python3 bench/l3/search/run.py` after a release build
 (with its serde_json dependency and pinned rustc available). Set LAIR_REPO or use
 `--lair-copy DIR` with that revision archived. Node strips types from the original
-functions. No Lair process, account or data is used. Expected output is 53 equal
+functions. No Lair process, account or data is used. Expected output is 213 equal
 cases in each lane. See work/hashes.json for SHA-256 per case and lane.
 
 The product consumes typed projections of sessions, turns, actions, delegations,
@@ -17,7 +17,7 @@ as IEEE-754 bits. Only scoring is timed (nine alternating pairs).
 
 ## Scope and shape
 
-- search, newest, fields, field, find, member, name and clip use borrowed rows and
+- trim_query, search, newest, fields, field, find, member, name and clip use borrowed rows and
   strings, a sorted vector of references, forward/reverse passes, owned output
   vectors and snippet/target builders. The task lookup scans the session's task
   slice per turn in both versions. This is potentially quadratic for long sessions.

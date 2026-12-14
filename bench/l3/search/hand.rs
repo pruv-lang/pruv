@@ -92,9 +92,8 @@ struct Scan {
 }
 pub struct Detail {
     turn: String,
-    area: String,
+    areas: Vec<String>,
     delivery: bool,
-    delivery_match: bool,
     chars: i64,
     task_count: i64,
     child_count: i64,
@@ -105,6 +104,9 @@ pub struct Score {
     tokens: Vec<String>,
     matched: Option<i64>,
     path: Option<f64>,
+}
+fn trim_query(s: &str) -> &str {
+    s.trim_matches(|c: char| c.is_whitespace() && c != '\u{85}' || c == '\u{feff}')
 }
 fn fold(c: u8) -> u8 {
     c.to_ascii_lowercase()
@@ -233,7 +235,7 @@ fn newest(a: &Session, b: &Session) -> std::cmp::Ordering {
     b.updated.cmp(&a.updated)
 }
 fn search(p: &Display, list: &Vec<Session>, query: &str, participant: bool, skip: i64) -> Results {
-    let q = query.trim();
+    let q = trim_query(query);
     let mut rows = Vec::new();
     if q.is_empty() || q.encode_utf16().count() > 200 {
         return Results {
@@ -342,7 +344,7 @@ fn name(s: &Session, id: &str) -> String {
     clip(id)
 }
 fn find(p: &Display, s: &Session, query: &str, participant: bool, detail: bool) -> Vec<Detail> {
-    let q = query.trim();
+    let q = trim_query(query);
     let mut items = vec![];
     if (!detail && q.is_empty()) || q.encode_utf16().count() > 200 || (participant && !s.allowed) {
         return items;
@@ -390,11 +392,17 @@ fn find(p: &Display, s: &Session, query: &str, participant: bool, detail: bool) 
                 }
             }
         }
+        let mut areas = vec![];
+        if detail && !a.first.is_empty() {
+            areas.push(a.first)
+        }
+        if matched {
+            areas.push("delivery".into())
+        }
         items.push(Detail {
             turn: t.id.clone(),
-            area: a.first,
+            areas,
             delivery: show,
-            delivery_match: matched,
             chars: t.chars,
             task_count: t.ids.len() as i64 - t.children.len() as i64,
             child_count: t.children.len() as i64,

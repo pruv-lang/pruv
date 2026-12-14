@@ -24,3 +24,13 @@ for(const english of [false,true]) for(const q of ['violet','question','질문',
 for(const q of ['dummyabc','visible','한글','dummyabcabc']){
  cases.push({q,participant:false,skip:0,hide:true,keys:['dummyabc','abcabcab'],escaped:['synthetic'],list:[{...session,title:'dummyabc visible',turns:[{...turn,prompt:'dummyabcabcab visible '+ref,reply:'synthetic visible'}]}]});
 }
+// Deterministic, mixed current and historical field projections. Do not use
+// random UUIDs, a clock, or live sessions to vary the judge.
+const fragments=['',' ','hello','한글','😀','[]()','\\','<tool key="val">hidden</tool>','z'.repeat(405),ref,
+  '@[a\\]b](chat:12345678-1234-1234-1234-123456789abc)','one\n\ntwo','\tA\tB','<!-- -->','<x>','</x>'];
+for(let i=0;i<160;i++){
+ const prompt=[fragments[i%16],fragments[(i*3+1)%16],'Marker',fragments[(i*5+3)%16],fragments[15-i%16]].join(i%2?' ':'');
+ const q=['Marker','\\','한글','hello','😀','[','tool','chat:','\ufeffMarker\ufeff','\u0085Marker',' Marker '][i%11];
+ const full={...turn,id:'new',prompt,reply:fragments[(i*9)%16],steers:[{id:'st',text:prompt}],delivery:{...turn.delivery,text:prompt}};
+ cases.push({q,list:[{...session,turns:[full,...session.turns]},old],skip:i%7===0?1:0,participant:i%5===0,hide:i%3===0});
+}
