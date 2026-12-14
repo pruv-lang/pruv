@@ -6259,7 +6259,9 @@ read by the checker, the verifier and both backends.
   (`u8 u16 u32 u64 usize`); the verifier proves `0 <= i < len(a)` as for `i64`. `len(a)` defaults to `i64` and keeps the
   2^40 cap (TIDY_SPEC 4.2-3) and takes `usize` in the contexts of R-6p-5e. `Vec`, `str` and `String`
   also accept unsigned positions as in R-6p-5e. A signed index other than `i64` is `type/small_int_unsupported`.
-  Hash maps use keyed operations without bracket syntax. Numeric range bounds are P4.
+  Hash maps use keyed operations without bracket syntax. Numeric range bounds are P4. On a 32-bit Rust target (wasm32) the Rust
+  backend keeps these 64-bit answers for the expressions listed under "wasm32 output"; a value stored in a
+  target-sized `usize`/`isize` that does not fit traps there instead of wrapping (see the known limits there).
   **Measures:** a `decreases` measure may be of any integer type. **Arrays** of these widths (`[u32]`, `[usize]`, ...)
   are `parse/small_int_unsupported` (parity row P3-1), except for a read parameter `[usize]` (R-6p-21). Code: Rust spells each type by its name, proven arithmetic is
   plain operators, and a proven `usize` index is `*a.get_unchecked(i)` (other unsigned widths add `as usize`); LLVM
@@ -6806,7 +6808,7 @@ read by the checker, the verifier and both backends.
   decreases yield `type/effect_in_contract`. It has no effects or proof obligations. For argument width W
   (64 for `isize` and `usize`), the verifier assumes `0 <= r && r <= W` and `(x == 0) == (r == W)`.
   The count for zero is W. Rust emits `((ARG as T).trailing_zeros() as i64)` with the argument type T
-  in both verification modes. LLVM: `llvm.cttz.iW` at the argument's own width with zero defined (`i1 false`, so zero gives W), zero-extended to i64. Tests:
+  (`u64` for `usize` and `i64` for `isize`, so the count is 64-bit on wasm32 too) in both verification modes. LLVM: `llvm.cttz.iW` at the argument's own width with zero defined (`i1 false`, so zero gives W), zero-extended to i64. Tests:
   [r6p_20b_trailing_zeros.pruv](tests/spec/r6p_20b_trailing_zeros.pruv),
   [r6p_20b_trailing_zeros.json](tests/spec/r6p_20b_trailing_zeros.json),
   [r6p_20b_trailing_zeros_reject.pruv](tests/spec/r6p_20b_trailing_zeros_reject.pruv),
@@ -9512,16 +9514,36 @@ before any wasm allocation (TypeError / RangeError), copied once into wasm memor
 argument is moved into Rust); a vector or string result is copied out and freed. A failed call (a violated runtime
 `requires`, an arithmetic stop, out of memory) traps; the glue throws an `Error` with the Pruv panic message (the
 engine's trap message when none was recorded, as for an allocation failure) and replaces the instance, so no allocation of the failed call survives. The wasm exports (`pruv_alloc`, `pruv_free`,
-`pruv_w_<name>`, ...) trust their caller and are meant for the glue only. Generated length stops compare in `u64`. In a source comparison or
-arithmetic expression containing a `usize` literal above `u32::MAX` or an `isize` literal outside the `i32` range,
-the Rust backend widens the operands to `u64` or `i64` before arithmetic on both sides. A sum compared to a 2^40
-cap therefore cannot wrap at 2^32. The wasm32 implementation of `find_byte` needs no libc.
+`pruv_w_<name>`, ...) trust their caller and are meant for the glue only. Generated length stops compare in `u64`.
+
+`usize` and `isize` keep their 64-bit meaning (R-6p-5) in these Rust backend expressions on wasm32. A "large literal"
+is a `usize` literal above `u32::MAX` or an `isize` literal outside the `i32` range (also a typed constant), including
+an expression made only of literals, casts and `min`/`max`/`div_ceil` calls of which any intermediate value leaves
+that range (`65536 * 65536`, `(131072 / 2) * 65536`, `usize(1) << 40`, `isize(1) << 63`, `isize(H + H) / 2` with
+`H = 2^30`, `min(A, A) * A` with `A = 65536`):
+- A comparison or arithmetic expression containing a large literal is evaluated in `u64` or `i64` on both sides, and
+  so are `min`, `max` and `div_ceil` calls with such an operand. A sum compared to a 2^40 cap cannot wrap at 2^32.
+- A shift of a `usize`/`isize` value whose count is not a literal below 32 (`n >> 40`, `n >> k`, `ONE >> K` with
+  `K = 32`) is evaluated in `u64`/`i64`, so the count uses the 64-bit shift width.
+- A cast between `usize`, `isize` and the other integer types inside such an expression (`isize(n + 4294967296)`),
+  and a cast of a `usize`/`isize` cast (`i64(isize(usize(x)))`, `i64(isize(x))` with `x: u32`), converts the 64-bit
+  value; as on 64-bit machines,
+  a source value that does not fit the target is a verifier error (`verify/cast_range`) and traps under `--no-verify`.
+- Runtime `requires` checks compare a `usize`/`isize` field with a large literal in `u64`/`i64`, and contract bit
+  operations (`|`, `&`, `^`, shifts) on `usize`/`isize` compute in `u64`/`i64`.
+- A large literal in a tuple `match` pattern becomes a guard comparing the component in `u64`/`i64`; a top-level
+  `match` on a large literal is lowered to `if` and follows the comparison rule.
+- `trailing_zeros` of `usize`/`isize` counts 64 bits (R-6p-20b).
+The wasm32 implementation of `find_byte` needs no libc. `tests/check_codegen_boundaries.py` builds
+`tests/runtime/wasm32_rt_sizes.pruv` for `wasm32-unknown-unknown` (editions 2021 and 2024, with and without
+`--no-verify`) and runs it under Node.
 
 Known limits:
-- Storage and function signatures still use target-sized `usize` and `isize`. A widened result that does not fit
-  when stored in such a value traps. Ordinary target-sized arithmetic and conversions (including `alloc`, `resize`,
-  `reserve`, `truncate`, `floor_char_boundary` and event-loop slots) still assume 64-bit sizes and can give a wrong
-  result for out-of-range values on wasm32.
+- Storage and function signatures still use target-sized `usize` and `isize`. A widened result, cast or large
+  literal that does not fit when stored in such a value (including a `match` scrutinee) traps. Arithmetic without a
+  large literal, a single conversion of a 64-bit value (`usize(x)` with `x: u64`, written `x as usize` like hand
+  Rust), and `alloc`, `resize`, `reserve`, `truncate`, `floor_char_boundary` and event-loop slots still assume 64-bit
+  sizes and can give a wrong result for out-of-range values on wasm32.
 - The process, network and event-loop runtimes require host OS support (including Unix signals and polling or
   Windows APIs). LLVM bindings and their foreign, parallel and Unicode shims require the native runtime and host
   libraries. These are outside the standalone wasm32 Rust output path.

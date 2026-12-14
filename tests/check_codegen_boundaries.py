@@ -117,11 +117,11 @@ def check_edition_2024(drv, work):
     work.mkdir(parents=True, exist_ok=True)
     rustc = shutil.which("rustc") or Path.home() / ".cargo/bin/rustc"
 
-    def emit(src, name, markers, *flags, llvm=False):
+    def emit(src, name, markers, *flags, llvm=False, verify=False):
         out = work / (name + ".rs")
         args = (["--emit", "ll", "-o", work / (name + ".ll"), "--rust-bindings", out]
                 if llvm else ["--emit", "rs", "-o", out])
-        subprocess.run([drv.path, src, "--no-verify", *args, *flags], check=True)
+        subprocess.run([drv.path, src, *([] if verify else ["--no-verify"]), *args, *flags], check=True)
         text = out.read_text(encoding="utf-8")
         for marker in markers:
             assert marker in text, (name, marker)
@@ -132,6 +132,7 @@ def check_edition_2024(drv, work):
             assert text.count(guard) == 1
             out.write_text(text.replace(guard, ""), encoding="utf-8")
         subprocess.run([rustc, "--edition=2024", "--crate-type=lib", "--emit=metadata",
+                        "-D", "warnings", "-A", "unused", "-D", "unused_unsafe",
                         "--out-dir", work, out], check=True)
 
     find = HERE / "runtime/sdl32_rt_find_byte.pruv"
@@ -143,6 +144,8 @@ def check_edition_2024(drv, work):
     emit(HERE / "runtime/s5_call.pruv", "cost", ["fn pruv_panic_cost("], llvm=True)
     emit(HERE / "runtime/g10p_tree.pruv", "tree", ["fn pruv_copy_v2("], llvm=True)
     emit(HERE / "runtime/lg1_g2_string_str.pruv", "trusted", ["mod pruv_g6_alloc {"], llvm=True)
+    emit(HERE / "abi/winci/src/p12g_option.pruv", "host_view", ["fn pruv__view_host<", "m: u64) {"],
+         "--owned-header", work / "host_view.h", llvm=True, verify=True)  # host views need the proofs
     src = work / "entry.pruv"
     src.write_text("""pub fn pass_vec(take x: Vec<f64>) -> Vec<f64> ! alloc { return move x; }
 pub fn lower(s: str) -> String ! alloc { return s.to_lowercase(); }
@@ -214,6 +217,145 @@ fn main() {
         subprocess.run([exe], check=True)
 
 
+WASM_SIZES = HERE / "runtime/wasm32_rt_sizes.pruv"   # also a native runtime row on both backends
+
+# Each probe returns 1 when the result equals the 64-bit (LLVM) answer. A wrong answer is 0, a stop traps.
+WASM_PROBES = {
+    "min_big": "min_big(7) == 7 && min_big(u32::MAX as usize) == u32::MAX as usize",
+    "max_cmp": "max_cmp(u32::MAX as usize) && !max_cmp(5)",
+    "min_sum": "min_sum(0) == 0 && min_sum(3) == 1",
+    "ceil_big": "ceil_big(0) == 0 && ceil_big(5) == 1 && ceil_big(u32::MAX as usize) == 1",
+    "product": "product(u32::MAX as usize)",
+    "product_sum": "product_sum(0)",
+    "shifted": "shifted(u32::MAX as usize)",
+    "nested_cast": "nested_cast()",
+    "cast_sum": "cast_sum(0) && !cast_sum(1)",
+    "field_below": "field_below(R { x: 7 }) == 7 && field_below(R { x: i32::MAX as isize }) == i32::MAX as isize",
+    "field_above": "field_above(R { x: i32::MIN as isize }) == i32::MIN as isize",
+    "bits": "bits(0) == 0",
+    "tuple": "tuple(u32::MAX as usize, true) == 2 && tuple(0, true) == 2",
+    "tuple_value": "tuple_value(u32::MAX as usize, true) == 2 && tuple_value(0, true) == 2",
+    "tuple_option": "tuple_option(Some(u32::MAX as usize), true) == 2 && tuple_option(Some(0), true) == 2 && tuple_option(None, true) == 2",
+    "tuple_signed": "tuple_signed(i32::MIN as isize, true) == 2 && tuple_signed(i32::MAX as isize, true) == 2",
+    "tuple_local": "tuple_local(0, true) == 2",
+    "top": "top(u32::MAX as usize) == 2 && top(0) == 2",
+    "top_value": "top_value(i32::MIN as isize) == 2",
+    "tz_zero": "tz_zero() == 64",
+    "tz": "tz(0) == 64 && tz(8) == 3",
+    "tz_signed": "tz_signed(0) == 64 && tz_signed(-8) == 3",
+    "tz_big": "tz_big(0) == 32 && tz_big(1) == 0",
+    "tz_shift": "tz_shift() == 63 && tz_ishift() == 63",
+    "product_div": "product_div(u32::MAX as usize) && product_rem(u32::MAX as usize)",
+    "nested_pos": "nested_pos()",
+    "cast_chain": "cast_chain(5) == 5",
+    "cast_store": "cast_store(5) == 5",
+    "cap_cast": "cap_cast()",
+    "ufield": "ufield(U { x: u32::MAX as usize }) == u32::MAX as usize",
+    "tz_rshift": "tz_rshift() == 64",
+    "rshift_lit": "rshift_lit(u32::MAX as usize) == 0",
+    "rshift_by": "rshift_by(u32::MAX as usize, 32) == 0 && rshift_by(8, 3) == 1",
+    "const_half": "const_half() == 1073741824",
+    "fixed_chain": "fixed_chain(2147483648) == 2147483648 && fixed_chain(7) == 7",
+    "min_product": "min_product(u32::MAX as usize)",
+    "find_empty": "find(10, 3, 0, 4, 4) == 4",
+    "find_first": "find(10, 3, 7, 3, 10) == 3",
+    "find_last": "find(10, 9, 7, 0, 10) == 9",
+    "find_miss": "find(10, 3, 0, 4, 10) == 10 && find(10, 9, 7, 0, 9) == 9",
+    "find_255": "find(10, 5, 255, 0, 10) == 5 && find(10, 5, 255, 6, 10) == 10",
+}
+
+# On wasm32 these must stop: a 64-bit result stored in a 32-bit usize/isize, or a violated requires.
+WASM_TRAPS = {
+    "ufield_above": "ufield_above(U { x: u32::MAX as usize }) == 0",
+}
+# Exported for wasm32 only, where these u64 inputs reach the 64-bit conversion chain.
+WASM_ONLY = {
+    "cast_chain_big": "cast_chain(4294967296) == 4294967296",
+}
+WASM_ONLY_TRAPS = {
+    "cast_store_big": "cast_store(4294967296) == 0",
+}
+
+# Only a 64-bit target can hold these inputs.
+WASM_NATIVE_ONLY = """
+    let big = 1usize << 32;
+    assert!(min_big(big + 1) == big && tuple(big, true) == 1 && tuple(big + 1, true) == 3);
+    assert!(tuple_value(big, true) == 1 && tuple_option(Some(big), true) == 1 && tuple_local(big, true) == 1);
+    assert!(tuple_signed(i32::MIN as isize - 1, true) == 1 && tz(big) == 32 && ceil_big(big + 1) == 2);
+    assert!(top(big) == 1 && top(big + 4) == 3 && top(big + 5) == 2 && top_value(i32::MIN as isize - 1) == 1);
+    assert!(cast_chain(1 << 32) == 1 << 32 && cast_store(1 << 32) == 1 << 32 && ufield(U { x: big - 1 }) == big - 1);
+    assert!(ufield_above(U { x: big + 1 }) == big + 1 && !product_div(big) && !product_rem(big));
+"""
+
+WASM_RUNNER = """
+const fs = require("fs");
+const [wasmPath, ...names] = process.argv.slice(2);
+const wasmModule = new WebAssembly.Module(fs.readFileSync(wasmPath));
+const out = { imports: WebAssembly.Module.imports(wasmModule).map((i) => i.module + "." + i.name), results: {} };
+for (const name of names) {
+  const instance = new WebAssembly.Instance(wasmModule, {});
+  try { out.results[name] = String(instance.exports["probe_" + name]()); }
+  catch (e) { out.results[name] = "trap: " + e.message; }
+}
+console.log(JSON.stringify(out));
+"""
+
+
+def check_wasm32(drv, work):
+    """Pointer-sized arithmetic, contracts, patterns and find_byte built for wasm32-unknown-unknown and run in Node.
+
+    Each probe must give the 64-bit (LLVM) answer on both targets, in both editions and both proof modes.
+    """
+    work.mkdir(parents=True, exist_ok=True)
+    rustc = shutil.which("rustc") or Path.home() / ".cargo/bin/rustc"
+    node = shutil.which("node")
+    assert node, "node is required for the wasm32 run"
+    src = WASM_SIZES
+    (work / "run.cjs").write_text(WASM_RUNNER)
+    probe = "\n{}#[unsafe(no_mangle)]\npub extern \"C\" fn probe_{}() -> i32 {{ ({}) as i32 }}\n"
+    wasm_only = '#[cfg(target_arch = "wasm32")]\n'
+    probes = "".join(probe.format("", k, v) for k, v in {**WASM_PROBES, **WASM_TRAPS}.items()) + \
+        "".join(probe.format(wasm_only, k, v) for k, v in {**WASM_ONLY, **WASM_ONLY_TRAPS}.items())
+    names = [*WASM_PROBES, *WASM_TRAPS, *WASM_ONLY, *WASM_ONLY_TRAPS]
+    traps = {*WASM_TRAPS, *WASM_ONLY_TRAPS}
+    calls = "".join(f"    assert_eq!(probe_{k}(), 1, \"{k}\");\n" for k in WASM_PROBES)
+    main = f"\n#[cfg(not(target_arch = \"wasm32\"))]\nfn main() {{\n{calls}{WASM_NATIVE_ONLY}}}\n"
+    failures = []
+    for mode, flags in (("verified", []), ("unverified", ["--no-verify"])):
+        out = work / f"{mode}.rs"
+        subprocess.run([drv.path, src, "--emit", "rs", "-o", out, *flags], check=True)
+        text = out.read_text(encoding="utf-8")
+        out.write_text(text + probes + main, encoding="utf-8")
+        for edition in ("2021", "2024"):
+            tag = f"{mode}/{edition}"
+            exe = work / f"{mode}_{edition}{'.exe' if sys.platform == 'win32' else ''}"
+            native = subprocess.run([rustc, f"--edition={edition}", "-O", out, "-o", exe], capture_output=True, text=True)
+            if native.returncode != 0:
+                failures.append(f"{tag} native build: {native.stderr[-1500:]}")
+            else:
+                run = subprocess.run([exe], capture_output=True, text=True)
+                if run.returncode != 0:
+                    failures.append(f"{tag} native run: {run.stderr[-600:]}")
+            wasm = work / f"{mode}_{edition}.wasm"
+            build = subprocess.run([rustc, f"--edition={edition}", "--crate-type=cdylib", "-O",
+                                    "--target", "wasm32-unknown-unknown", out, "-o", wasm],
+                                   capture_output=True, text=True)
+            if build.returncode != 0:
+                failures.append(f"{tag} wasm32 build: {build.stderr[-1500:]}")
+                continue
+            run = subprocess.run([node, work / "run.cjs", wasm, *names], capture_output=True, text=True)
+            if run.returncode != 0:
+                failures.append(f"{tag} node: {run.stderr[-600:]}")
+                continue
+            got = json.loads(run.stdout)
+            if any("memchr" in i for i in got["imports"]):
+                failures.append(f"{tag} wasm32 imports memchr: {got['imports']}")
+            bad = {k: v for k, v in got["results"].items() if v.startswith("trap") != (k in traps) or (k not in traps and v != "1")}
+            if bad:
+                failures.append(f"{tag} wasm32 results: {bad}")
+    assert not failures, "\n".join(failures)
+
+
 def main(work, kind, path):
     work = Path(work)
     drv = CD.make_driver(kind, path)
@@ -232,6 +374,7 @@ def main(work, kind, path):
     ]
     if kind == "rs":
         cases.append(("edition_2024", lambda n: check_edition_2024(drv, work / "codegen_boundaries" / n)))
+        cases.append(("wasm32_sizes", lambda n: check_wasm32(drv, work / "codegen_boundaries" / n)))
     failures = []
     for name, fn in cases:
         try:

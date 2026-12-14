@@ -1759,20 +1759,112 @@ fn large_size_literal(ty: &str, value: &str) -> bool {
     }
 }
 
+/// An integer subtree made only of literals (`65536 * 65536`, `usize(1) << 40`).
+fn literal_only(e: &Expr) -> bool {
+    match e {
+        Expr::IntLit(l) => l.kind != LitKind::Float,
+        Expr::Unary(u) => u.op == "-" && literal_only(&u.operand),
+        Expr::Call(c) if width_call(&c.name) => c.args.iter().all(literal_only),
+        Expr::Call(c) => matches!(c.name.as_str(), "usize" | "isize") && c.args.len() == 1 && literal_only(&c.args[0]),
+        Expr::Binary(b) => literal_only(&b.left) && literal_only(&b.right),
+        _ => false,
+    }
+}
+
+/// The exact value of a literal-only subtree; None when it is not computable here (overflow, division by zero).
+fn literal_value(e: &Expr) -> Option<i128> {
+    match e {
+        Expr::IntLit(l) if l.kind != LitKind::Float => l.value.parse().ok(),
+        Expr::Unary(u) if u.op == "-" => literal_value(&u.operand)?.checked_neg(),
+        Expr::Call(c) if matches!(c.name.as_str(), "usize" | "isize") && c.args.len() == 1 => literal_value(&c.args[0]),
+        Expr::Call(c) if width_call(&c.name) && c.args.len() == 2 => {
+            let (l, r) = (literal_value(&c.args[0])?, literal_value(&c.args[1])?);
+            match c.name.as_str() {
+                "pruv_int_min" => Some(l.min(r)),
+                "pruv_int_max" => Some(l.max(r)),
+                _ if l >= 0 && r > 0 => Some((l + r - 1) / r),
+                _ => None,
+            }
+        }
+        Expr::Binary(b) => {
+            let (l, r) = (literal_value(&b.left)?, literal_value(&b.right)?);
+            match b.op.as_str() {
+                "+" => l.checked_add(r),
+                "-" => l.checked_sub(r),
+                "*" => l.checked_mul(r),
+                "/" => l.checked_div(r),
+                "%" => l.checked_rem(r),
+                "&" => Some(l & r),
+                "|" => Some(l | r),
+                "^" => Some(l ^ r),
+                "<<" if (0..64).contains(&r) => l.checked_mul(1 << r),
+                ">>" if (0..64).contains(&r) => Some(l >> r),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// A literal-only subtree is 32-bit safe when every usize/isize value in it, intermediates included, fits the 32-bit
+/// form of its type. Any other value, or one not computable here, takes the 64-bit evaluation (`isize(1) << 63` is
+/// `i64::MIN` there, as in LLVM; `isize(H + H)` with `H = 2^30` is 2^31).
+fn literal_fits_32(e: &Expr) -> bool {
+    let fits = match expr_ty(e).as_deref() {
+        Some("usize") => literal_value(e).is_some_and(|v| (0..=u32::MAX as i128).contains(&v)),
+        Some("isize") => literal_value(e).is_some_and(|v| (i32::MIN as i128..=i32::MAX as i128).contains(&v)),
+        _ => true,
+    };
+    fits && match e {
+        Expr::Unary(u) => literal_fits_32(&u.operand),
+        Expr::Call(c) => c.args.iter().all(literal_fits_32),
+        Expr::Binary(b) => literal_fits_32(&b.left) && literal_fits_32(&b.right),
+        _ => true,
+    }
+}
+
+/// A shift of a 32-bit usize/isize is exact only for a count known to be below 32; other counts shift at 64 bits.
+fn shift_count_below_32(count: &Expr) -> bool {
+    literal_only(count) && literal_value(count).is_some_and(|k| (0..32).contains(&k))
+}
+
+/// A conversion to usize/isize whose result feeds another conversion: it converts at the wide width.
+fn size_conversion(e: &Expr) -> Option<&'static str> {
+    match e {
+        Expr::Call(c) if c.args.len() == 1 && expr_ty(&c.args[0]).as_deref().and_then(crate::intwidth::of).is_some_and(|w| !w.is_char()) =>
+            match c.name.as_str() { "usize" => Some("u64"), "isize" => Some("i64"), _ => None },
+        _ => None,
+    }
+}
+
+/// Min, max and div_ceil compute in the evaluation width of their arguments.
+fn width_call(name: &str) -> bool {
+    matches!(name, "pruv_int_min" | "pruv_int_max" | "pruv_div_ceil")
+}
+
 fn wide_size(e: &Expr) -> Option<&'static str> {
     let ty = expr_ty(e).as_deref()?;
     let wide = match ty { "usize" => "u64", "isize" => "i64", _ => return None };
     match e {
         Expr::IntLit(l) if large_size_literal(ty, &l.value) => Some(wide),
+        // A literal or constant expression (with min, max, div_ceil and conversions) may leave the 32-bit range in
+        // its result or in an intermediate although each literal fits.
+        Expr::Binary(_) | Expr::Unary(_) | Expr::Call(_) if literal_only(e) && !literal_fits_32(e) => Some(wide),
+        // A shift by a count that may reach 32 shifts at 64 bits.
+        Expr::Binary(b) if matches!(b.op.as_str(), "<<" | ">>") && !shift_count_below_32(&b.right) => Some(wide),
         // Shift counts have their own type and form a separate expression.
         Expr::Binary(b) if matches!(b.op.as_str(), "<<" | ">>") => wide_size(&b.left),
         Expr::Binary(b) => wide_size(&b.left).or_else(|| wide_size(&b.right)),
         Expr::Unary(u) => wide_size(&u.operand),
         Expr::Call(c) if crate::ast::ValueIf::matches(c) || ValueMatch::matches(c) =>
             c.args[1..].iter().find_map(wide_size),
+        Expr::Call(c) if width_call(&c.name) => c.args.iter().find_map(wide_size),
         Expr::Call(c) if c.name == ty => match c.args.first()? {
             Expr::IntLit(l) if large_size_literal(ty, &l.value) => Some(wide),
-            src if expr_ty(src).as_deref() == Some(ty) => wide_size(src),
+            // A conversion of a pointer-sized conversion (`isize(usize(x))`) keeps the 64-bit value between them.
+            Expr::Call(inner) if matches!(inner.name.as_str(), "usize" | "isize") && inner.args.len() == 1 => Some(wide),
+            // A conversion between the two pointer-sized types keeps the wide source value.
+            src if matches!(expr_ty(src).as_deref(), Some("usize" | "isize")) => wide_size(src).map(|_| wide),
             _ => None,
         },
         _ => None,
@@ -4319,9 +4411,15 @@ impl<'a> Gen<'a> {
     fn entry_cmp(&self, x: &Binary) -> Option<String> {
         let param = |n: &str| self.params.contains(n) && !self.bound.iter().any(|b| b == n);
         if let Some((base, field, w, n, reverse)) = entry_field_cmp(x).filter(|p| param(p.0)) {
-            let lit = format!("({n}{})", w.name);
-            return Some(if reverse { format!("({lit} {} {base}.{field})", x.op) }
-                        else { format!("({base}.{field} {} {lit})", x.op) });
+            // A pointer-sized field compared with a literal beyond 32 bits compares at 64 bits (wasm32).
+            let (value, ty) = match w.name {
+                "usize" if large_size_literal("usize", &n.to_string()) => (format!("({base}.{field} as u64)"), "u64"),
+                "isize" if large_size_literal("isize", &n.to_string()) => (format!("({base}.{field} as i64)"), "i64"),
+                t => (format!("{base}.{field}"), t),
+            };
+            let lit = format!("({n}{ty})");
+            return Some(if reverse { format!("({lit} {} {value})", x.op) }
+                        else { format!("({value} {} {lit})", x.op) });
         }
         let plan = entry_cmp(x, param)?;
         let ty = if plan.signed { "i64" } else { "u64" };
@@ -4455,13 +4553,15 @@ impl<'a> Gen<'a> {
                 }
                 if let Some(w) = x.ty.as_deref().and_then(crate::intwidth::native_bit_width).filter(|_| contract_op_name(op).is_some()) {
                     let ty = w.name;
+                    // usize and isize operate at 64 bits on every target (LLVM does too), never at 32 bits.
+                    let rty = match ty { "usize" => "u64", "isize" => "i64", t => t };
                     let (min, max, bits) = (w.min, w.max, w.bits);
                     let right = if matches!(op, "<<" | ">>") {
                         format!("if b < 0 || b >= {bits} {{ pruv_ud(\"shift count outside 0..{bits} in {op}\") }}")
                     } else {
                         format!("if b < {min} || b > {max} {{ pruv_ud(\"argument outside {ty} in {op}\") }}")
                     };
-                    return Ok(format!("{{ let (a, b): (i128, i128) = ({l}, {r}); if a < {min} || a > {max} {{ pruv_ud(\"argument outside {ty} in {op}\") }} {right} ((a as {ty}) {op} (b as {ty})) as i128 }}"));
+                    return Ok(format!("{{ let (a, b): (i128, i128) = ({l}, {r}); if a < {min} || a > {max} {{ pruv_ud(\"argument outside {ty} in {op}\") }} {right} ((a as {rty}) {op} (b as {rty})) as i128 }}"));
                 }
                 if contract_op_name(op).is_some() && x.ty.as_deref() == Some("u64") {
                     // SD-LANG-4 (R-6p-20): the low 64 bits as the proof's int2bv(64); `<<` drops high bits as bvshl
@@ -5804,7 +5904,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         }
     }
 
-    fn product_pattern(&mut self, pat: &SubPat, ty: &GType, borrowed: bool, copies: &mut Vec<String>) -> R<String> {
+    fn product_pattern(&mut self, pat: &SubPat, ty: &GType, borrowed: bool, copies: &mut Vec<String>, guards: &mut Vec<String>) -> R<String> {
         if borrowed {
             if let SubPat::Bind(name) | SubPat::At(name, _) = pat {
                 let value = if ty.int_width().is_some() || *ty == GType::bool() || ty.name == "f64" {
@@ -5818,6 +5918,20 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         Ok(match pat {
             SubPat::Wild => "_".into(),
             SubPat::Bool(b) => b.to_string(),
+            // A usize/isize literal past 32 bits is not a valid Rust pattern on
+            // wasm32, so it binds the component and tests it at 64 bits in a guard.
+            SubPat::Int(n) if large_size_literal(&ty.name, n) => {
+                let wide = if ty.name == "usize" { "u64" } else { "i64" };
+                let bind = format!("pruv_wide{}", guards.len());
+                guards.push(format!("({bind}.clone() as {wide}) == ({n}{wide})"));
+                bind
+            }
+            SubPat::Range(lo, hi) if large_size_literal(&ty.name, lo) || large_size_literal(&ty.name, hi) => {
+                let wide = if ty.name == "usize" { "u64" } else { "i64" };
+                let bind = format!("pruv_wide{}", guards.len());
+                guards.push(format!("({lo}{wide}..=({hi}{wide})).contains(&({bind}.clone() as {wide}))"));
+                bind
+            }
             SubPat::Int(n) => n.clone(),
             SubPat::Range(lo, hi) => format!("{lo}..={hi}"),
             SubPat::Str(bytes) => lit_str(bytes),
@@ -5832,7 +5946,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
             SubPat::At(n, sub) => {
                 self.vars.insert(n.clone(), ty.to_key());
-                format!("{} @ {}", n, self.product_pattern(sub, ty, borrowed, copies)?)
+                format!("{} @ {}", n, self.product_pattern(sub, ty, borrowed, copies, guards)?)
             }
             SubPat::Variant(en, ctor, subs) => {
                 // The constructor's type comes from the specialized scrutinee.
@@ -5847,7 +5961,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 } else {
                     vec![ty.args.first().cloned().unwrap_or_else(GType::i64)]
                 };
-                let pats = subs.iter().zip(&fields).map(|(p, t)| self.product_pattern(p, t, borrowed, copies)).collect::<R<Vec<_>>>()?;
+                let pats = subs.iter().zip(&fields).map(|(p, t)| self.product_pattern(p, t, borrowed, copies, guards)).collect::<R<Vec<_>>>()?;
                 format!("{}({})", name, pats.join(", "))
             }
         })
@@ -5855,13 +5969,18 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
 
     fn product_arm_pattern(&mut self, shape: &ProductShape, copies: &mut Vec<String>, arm: &ProductArm, inputs: &[ProductInput<'_>]) -> R<String> {
         let mut parts = Vec::new();
+        let mut guards = Vec::new();
         let constructed = shape.literal || inputs.iter().any(|i| i.as_str_view);
         for (p, input) in arm.patterns.iter().zip(inputs) {
             let viewed = constructed && self.is_ext(Some(input.ty))
                 && matches!(input.value, Expr::Var(v) if self.refs.contains(&v.name));
-            parts.push(self.product_pattern(p, &GType::from_key(input.ty), viewed, copies)?);
+            parts.push(self.product_pattern(p, &GType::from_key(input.ty), viewed, copies, &mut guards)?);
         }
-        Ok(format!("({})", parts.join(", ")))
+        if guards.is_empty() {
+            Ok(format!("({})", parts.join(", ")))
+        } else {
+            Ok(format!("({}) if {}", parts.join(", "), guards.join(" && ")))
+        }
     }
 
     fn product_stmt(&mut self, shape: &ProductShape, stmts: &[Stmt], ind: usize) -> R<()> {
@@ -8511,7 +8630,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
 
     // A conversion consumes the arithmetic result directly, without a pointer-sized temporary.
     fn cast_operand(&mut self, src: &Expr) -> R<String> {
-        self.e_inner(src, wide_size(src))
+        self.e_inner(src, wide_size(src).or_else(|| size_conversion(src)))
     }
 
     fn e_inner(&mut self, e: &Expr, wide: Option<&'static str>) -> R<String> {
@@ -8523,13 +8642,34 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         if let Some(ty) = wide {
             match e {
                 Expr::Binary(_) | Expr::Unary(_) => {}
-                Expr::Call(c) if crate::ast::ValueIf::matches(c) || ValueMatch::matches(c) => {}
+                Expr::Call(c) if crate::ast::ValueIf::matches(c) || ValueMatch::matches(c) || width_call(&c.name) => {}
                 Expr::Call(c) if matches!(c.name.as_str(), "usize" | "isize")
                     && expr_ty(&c.args[0]).as_deref() == Some(c.name.as_str()) =>
                     return self.e_inner(&c.args[0], wide),
+                // A large literal (also a typed constant) is written at the wide width, never stored in usize/isize.
                 Expr::Call(c) if matches!(c.name.as_str(), "usize" | "isize")
-                    && matches!(&c.args[0], Expr::IntLit(l) if large_size_literal(&c.name, &l.value)) =>
-                    return Ok(format!("({} as {ty})", self.e(&c.args[0])?)),
+                    && matches!(&c.args[0], Expr::IntLit(l) if large_size_literal(&c.name, &l.value)) => {
+                    let Expr::IntLit(l) = &c.args[0] else { unreachable!() };
+                    let own = if c.name == "usize" { "u64" } else { "i64" };
+                    let lit = if l.value.starts_with('-') { format!("({}{own})", l.value) } else { format!("{}{own}", l.value) };
+                    return Ok(if own == ty { lit } else { format!("({lit} as {ty})") });
+                }
+                // Any other integer conversion to a pointer-sized type converts straight to the wide type, with
+                // the 64-bit range check, instead of passing through a 32-bit usize/isize.
+                Expr::Call(c) if matches!(c.name.as_str(), "usize" | "isize") && c.args.len() == 1
+                    && expr_ty(&c.args[0]).as_deref().and_then(crate::intwidth::of).is_some_and(|w| !w.is_char()) => {
+                    let src = &c.args[0];
+                    let source = expr_ty(src).as_deref().and_then(crate::intwidth::of).unwrap();
+                    let value = match source.name {
+                        "usize" => self.e_inner(src, Some("u64"))?,
+                        "isize" => self.e_inner(src, Some("i64"))?,
+                        _ => self.cast_operand(src)?,
+                    };
+                    let target = crate::intwidth::of(&c.name).unwrap();
+                    return Ok(if !self.verified && !source.fits_in(target) {
+                        format!("{ty}::try_from({value}).unwrap_or_else(|_| pruv_ovf(\"cast out of range\"))")
+                    } else { format!("({value} as {ty})") });
+                }
                 Expr::IntLit(l) => return Ok(if l.value.starts_with('-') {
                     format!("({}{ty})", l.value)
                 } else { format!("{}{ty}", l.value) }),
@@ -9289,6 +9429,16 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     }
                     return Ok(format!("(({text}).chars().count() as i64)"));
                 }
+                if width_call(n) && wide.is_some() {
+                    // Inside a widened tree (see wide_size) both arguments compute at the wide width.
+                    let (lhs, rhs) = (operand(self, &a[0])?, operand(self, &a[1])?);
+                    return Ok(match n {
+                        "pruv_int_max" => format!("::core::cmp::max({lhs}, {rhs})"),
+                        "pruv_int_min" => format!("::core::cmp::min({lhs}, {rhs})"),
+                        _ if self.verified => format!("({lhs}).div_ceil({rhs})"),
+                        _ => format!("{{ let (pruv_a, pruv_b): ({0}, {0}) = ({lhs}, {rhs}); if pruv_b == 0 {{ pruv_ovf(\"division outside domain\") }} pruv_a.div_ceil(pruv_b) }}", wide.unwrap()),
+                    });
+                }
                 if n == "pruv_int_max" {
                     return Ok(format!("::core::cmp::max({}, {})", self.e(&a[0])?, self.e(&a[1])?));
                 }
@@ -9511,7 +9661,12 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     let input = arg(a, 0)?;
                     let ty = crate::check::expr_ty(input).as_deref()
                         .ok_or_else(|| "missing trailing_zeros argument type".to_string())?;
-                    let value = self.e(input)?;
+                    // usize and isize count 64 bits (R-6p-20b) on every target, without a 32-bit temporary.
+                    let (value, ty) = match ty {
+                        "usize" => (self.cast_operand(input)?, "u64"),
+                        "isize" => (self.cast_operand(input)?, "i64"),
+                        _ => (self.e(input)?, ty),
+                    };
                     return Ok(format!("(({value} as {ty}).trailing_zeros() as i64)"));
                 }
                 if n == "is_char_boundary" {
@@ -12401,7 +12556,7 @@ mod pruv_ev_sys {
             if ::std::io::Error::last_os_error().kind() != ::std::io::ErrorKind::Interrupted { return false; }
         }
     }
-    unsafe extern "C" { pub fn fcntl(fd: i32, cmd: i32, ...) -> i32; pub fn poll(fds: *mut PollFd, n: Nfds, timeout: i32) -> i32; pub fn read(fd: i32, buf: *mut u8, n: usize) -> isize; }
+    unsafe extern "C" { pub fn fcntl(fd: i32, cmd: i32, ...) -> i32; pub fn poll(fds: *mut PollFd, n: Nfds, timeout: i32) -> i32; pub fn read(fd: i32, buf: *mut ::std::ffi::c_void, n: usize) -> isize; }
 }
 // 0: all written, 1: write error, 2: deadline passed with bytes left
 #[cfg(unix)]
@@ -12524,7 +12679,7 @@ fn pruv_ev_pipe_read_raw(st: &mut Option<PruvProcStream>, dst: *mut u8, len: usi
     let Some(f)=q.pipe.as_ref() else { return Ok(None) };
     let fd=::std::os::unix::io::AsRawFd::as_raw_fd(f);
     loop {
-        let n=unsafe { pruv_ev_sys::read(fd,dst,len) };
+        let n=unsafe { pruv_ev_sys::read(fd,dst.cast(),len) };
         if n>0 { return Ok(Some(n as usize)); }
         if n==0 { q.pipe=None; return Ok(Some(0)); }
         match ::std::io::Error::last_os_error().kind() {
