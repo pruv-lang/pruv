@@ -43,7 +43,29 @@ pub fn detail_limit() -> usize { return 2000; }
 pub fn error_limit() -> usize { return 200; }
 pub fn image_limit() -> usize { return 4096; }
 
-fn space(c: u8) -> bool { return c == 32 || (9 <= c && c <= 13); }
+// ECMAScript whitespace, including BOM and excluding U+0085.
+fn ws_at(head: &str, p: usize) -> usize {
+    if p >= head.len() { return 0; }
+    let b: u8 = byte(head, p);
+    if (9 <= b && b <= 13) || b == 32 { return 1; }
+    if b == 194 {
+        if p + 1 < head.len() && byte(head, p + 1) == 160 { return 2; }
+        return 0;
+    }
+    if b != 225 && b != 226 && b != 227 && b != 239 { return 0; }
+    if head.len() - p < 3 { return 0; }
+    let c: u8 = byte(head, p + 1);
+    if b == 225 && c == 154 && byte(head, p + 2) == 128 { return 3; }
+    if b == 226 {
+        let d: u8 = byte(head, p + 2);
+        if c == 128 && ((128 <= d && d <= 138) || d == 168 || d == 169 || d == 175) { return 3; }
+        if c == 129 && d == 159 { return 3; }
+    }
+    if b == 227 && c == 128 && byte(head, p + 2) == 128 { return 3; }
+    if b == 239 && c == 187 && byte(head, p + 2) == 191 { return 3; }
+    return 0;
+}
+
 fn unit(c: u8) -> usize {
     if c >= 240 { return 2; }
     if c >= 192 || c < 128 { return 1; }
@@ -86,15 +108,20 @@ pub fn first_line_end(s: &str, lo: usize, hi: usize) -> usize {
 }
 fn trim_start(s: &str, lo: usize, hi: usize) -> usize {
     let mut i: usize = lo;
-    while i < hi && space(byte(s, i)) {
-        i = i + 1;
+    while i < hi {
+        let width: usize = ws_at(s, i);
+        if width == 0 || width > hi - i { break; }
+        i = i + width;
     }
     return i;
 }
 fn trim_end(s: &str, lo: usize, hi: usize) -> usize {
     let mut i: usize = hi;
-    while i > lo && space(byte(s, i - 1)) {
-        i = i - 1;
+    while i > lo {
+        if ws_at(s, i - 1) == 1 { i = i - 1; }
+        else if i - lo >= 2 && ws_at(s, i - 2) == 2 { i = i - 2; }
+        else if i - lo >= 3 && ws_at(s, i - 3) == 3 { i = i - 3; }
+        else { break; }
     }
     return i;
 }

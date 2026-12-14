@@ -9,7 +9,12 @@ export function cases() {
   const reasoning = (summary,done=true)=>item('reasoning','r',{summary},done);
   const tick = n=>['tick',n], close=['close'];
   const pending=Array.from({length:1000},(_,i)=>['reasoningSummary',{itemId:'hold'+i,delta:' ',summaryIndex:0}]);
+  const split = ' '.repeat(3999)+'😀';
   const data = [
+    [note(''),delta(split),delta('!'),tick(200),close],
+    [note(''),delta(split),note('x'.repeat(3999)),delta('!'),tick(200),close],
+    [note('x'+' '.repeat(3998)+'😀'),delta('!'),delta('x'),tick(200),close],
+    [summary(split),summary('!'),summary('next',1),tick(200),reasoning([])],
     [note(''),note('second',false,'n2'),delta('first'),close],
     [summary('',0),tick(200),summary('first'),tick(200),reasoning([])],
     [...pending,summary('ignored'),item('reasoning','hold3',{summary:[]},true),tick(300),summary('visible')],

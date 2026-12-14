@@ -24,6 +24,7 @@ export function cases(labels) {
   rows.push([event(full,true,{ko:'안 됨',en:'cannot proceed'})]);
   rows.push([event({...full,arguments:'',contentItems:[],error:undefined},true,{ko:'가',en:'b'.repeat(2001)})]);
   rows.push([event({...full,arguments:'',contentItems:[],error:undefined},true,{ko:'same',en:'same'})]);
+  rows.push([event(dynamic('browser_handoff',{tabId:'t',reason:'x'.repeat(299)+'😃'}))]);
   const inputs = {
     list:{candidates:true}, open:{url:'https://user:demo@example.test/path?token=fixture&other=7#top',keep:true,target:'lair',browserId:'b'},
     navigate:{tabId:'t',url:'https://example.test',action:'back'}, read:{tabId:'t',mode:'tree',offset:7,whole:true,ref:'r',selector:'a'},

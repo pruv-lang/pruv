@@ -14,7 +14,7 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
-COMMIT = 'ff223ee4f'
+COMMIT = 'a7f495457'
 SOURCE = 'src/backend/claude-activity.ts'
 # Judge only: the key redaction the host runs before the port (bench/l3/keyredact ports it).
 KEY_SOURCE = 'src/backend/provider-accounts.ts'

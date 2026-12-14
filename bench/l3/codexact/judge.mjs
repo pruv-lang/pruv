@@ -7,7 +7,7 @@ import { stripTypeScriptTypes } from 'node:module';
 // the number of the host-return line: no Lair text is kept here.
 const [sourcePath, maxPath, hookLine, wire, seed, random] = process.argv.slice(2);
 const source = readFileSync(sourcePath, 'utf8').replaceAll('\r\n', '\n');
-const digest = 'c754c12d7b2062c4ad9f159230c4076b84702172cb126c136b54fb59168078d7';
+const digest = '9306aac9fc4a973a6efc5f833fe25f8d57beac5098f33c85bd1ac6b94b74586e';
 if (createHash('sha256').update(source).digest('hex') !== digest) throw Error('Pinned Lair source mismatch');
 const maxLine = readFileSync(maxPath, 'utf8').replace(/^export /, '');
 const hook = source.split('\n')[Number(hookLine) - 1];
@@ -31,7 +31,6 @@ const init = () => {
 
 const rows = [];
 const hex = s => Buffer.from(s).toString('hex') || '~';
-const repair = s => s.replace(/[\uD800-\uDBFF]$|^[\uDC00-\uDFFF]/g, '');
 const str = s => typeof s === 'string' ? s : '';
 const state = ['', 'starting', 'running', 'completed', 'failed', 'interrupted', 'closed', 'unconfirmed', 'declined'];
 const actionCode = x => ['','read','search','list'].indexOf(x ?? '');
@@ -47,11 +46,8 @@ for (let i = 0; i < 8; i++) row('terminal', [i], [L.NATIVE_TERMINAL.has(state[i]
 
 function scans(s) {
   const title = L.titleOf(s), h = L.headOf(s), t = L.tailOf(s);
-  const cleanTitle = title.replace(/[\uD800-\uDBFF](?=…$)/, '');
-  row('scan', [s], [cleanTitle, repair(h.detail ?? ''), repair(t.detail ?? ''),
-    !!h.truncated, !!t.truncated, Object.hasOwn(L.textEntry(s), 'detail')],
-  title !== cleanTitle || h.detail && h.detail !== repair(h.detail) ||
-    t.detail && t.detail !== repair(t.detail) ? 'KD-1' : '-');
+  row('scan', [s], [title, h.detail ?? '', t.detail ?? '',
+    !!h.truncated, !!t.truncated, Object.hasOwn(L.textEntry(s), 'detail')]);
 }
 function content(entries) {
   row('content', [entries.length, ...entries.flatMap(e => [...option(e.text), ...option(e.type)])],
@@ -109,11 +105,10 @@ for (const id of ['', 'x'.repeat(200), 'x'.repeat(201), '😀'.repeat(100), '�
 function web(type, aq, vq, first, url, pattern, failed, results) {
   const event = L.webEventOf('web', {action: {type, query: aq, queries: [123, first, 'later'], url, pattern},
     query: vq, status: failed ? 'failed' : 'completed', results});
-  const raw = event?.query ?? '';
-  const query = repair(raw);
+  const query = event?.query ?? '';
   const known = L.webEventOf('web', {action: {type, url: 'sentinel'}, query: vq});
   const code = ['', 'search', 'open', 'find'].indexOf(known?.action ?? '');
-  const selected = code === 1 && raw ? [aq, vq, first].findIndex(s => s.startsWith(raw)) + 1 : 0;
+  const selected = code === 1 && query ? [aq, vq, first].findIndex(s => s.startsWith(query)) + 1 : 0;
   const verdict = ['', 'failed', 'ok', 'empty', 'unknown'].indexOf(event?.status ?? '');
   let resultIndex = 0;
   const masks = results.map(r => {
@@ -123,7 +118,7 @@ function web(type, aq, vq, first, url, pattern, failed, results) {
   });
   row('web', [type, aq, vq, first, url, pattern, failed, results.length,
     ...results.flatMap(r => [str(r.url), str(r.title), str(r.snippet)])],
-  [code, selected, verdict, query, event?.results?.length ?? 0, ...masks], raw === query ? '-' : 'KD-1');
+  [code, selected, verdict, query, event?.results?.length ?? 0, ...masks]);
 }
 
 function item(type, payload, done, id, draft, draftCount, collected, summaries) {
@@ -176,14 +171,13 @@ function command(done, actions, command, aggregatedOutput, collected) {
   const listed = emitted.readPaths ?? [];
   const kept = listed.filter((path, i) => listed.findIndex(other => bytes(other) === bytes(path)) === i);
   const indices = kept.map(path => actions.findIndex(a => typeof a.path === 'string' && bytes(a.path) === bytes(path)));
-  const kd = inherited ? 'KD-2' : kept.length !== listed.length ? 'KD-3'
-    : emitted.detail && emitted.detail !== repair(emitted.detail) ? 'KD-1' : '-';
+  const kd = inherited ? 'KD-2' : kept.length !== listed.length ? 'KD-3' : '-';
   row('command', [done, str(command), aggregatedOutput !== undefined, str(aggregatedOutput),
     collected !== undefined, str(collected), actions.length,
     ...actions.flatMap(a => [...option(a.type), ...option(a.command), ...option(a.path)])],
   [shown.title === 'fallback' ? 0 : 1, actualShown, emitted.title, emitted.titleCut, inherited ? 0 : actionCode(emitted.action),
     !!emitted.searchExempt, out.detail === 'aggregated' ? 1 : out.detail === 'collected' ? 2 : 0,
-    repair(emitted.detail ?? ''), indices.length, ...indices], kd);
+    emitted.detail ?? '', indices.length, ...indices], kd);
 }
 for (const s of ['', ' \r\n \uFEFF', '#', '# \u00a0**中**', '##\r**x**', '***x***', '****',
   '**x\ry**', '**x\u2028y**', '**x\u2029y**', '  …  ', '**…**', '\u0085x', 'hello\n \nworld',

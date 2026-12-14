@@ -646,7 +646,7 @@ fn resolved_account(t: &Target, main: &Target, reps: &Vec<Assignment>) -> String
     }
     return String::from("default");
 }
-// Message data from the service, role and delegation tables at ff223ee4f.
+// Message data from the service, role and delegation tables at a7f495457.
 fn msg_target_shape(en: bool) -> String {
     if en {
         return String::from(

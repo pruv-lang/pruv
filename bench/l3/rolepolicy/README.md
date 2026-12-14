@@ -1,6 +1,6 @@
 # Role policy shadow
 
-This offline judge compares Lair `ff223ee4f` with hand Rust and verified Pruv on
+This offline judge compares Lair `a7f495457` with hand Rust and verified Pruv on
 both backends. It exercises `src/backend/role-policy-resolve.ts`, the policy and
 model helpers used in resolution, account and engine start selection, live limit
 evidence and model scopes. The English and Korean message tables are fixed data.
@@ -26,10 +26,10 @@ the Pruv root with `--emit rs --also-llvm`. Both products and the independent
 hand reference use the same test-only typed binary codec. `--reuse` skips
 compilation and is only for unchanged sources and binaries.
 
-Expect **1,980/1,980** per executable. `work/hashes.json` contains SHA-256
+Expect **1,990/1,990** per executable. `work/hashes.json` contains SHA-256
 values for every typed result in all four columns. The SHA-256 of Python's
 sorted-key JSON encoding of that ledger is
-`900ed02f1728979b0f08f4491c86a33516098ab5f52720ee7ad55f4168ca000c`.
+`762bd09956a6160e2977e0a19135a48d014313dfb1e454b1affd4407b2ee33e0`.
 The runner rejects missing entries, duplicate keys, changes in inventory or
 hashes, and extra result bytes.
 
@@ -37,14 +37,14 @@ hashes, and extra result bytes.
 |---|---:|
 | Policy merge, app role use, role and mode defaults | 29 |
 | Project identity and recovery order | 63 |
-| Target and folder parsing | 70 |
+| Target and folder parsing | 74 |
 | Matchers, permission, refusal, account key and account precedence | 117 |
 | Listed models, including Claude family, stored IDs and context suffix | 39 |
 | Readiness and reason text / wire payloads | 139 |
 | Start account, regular and available-only | 50 |
-| Role selection and spreading | 365 |
-| Delegation given a resolved policy | 746 |
-| Policy layers through final delegation | 362 |
+| Role selection and spreading | 367 |
+| Delegation given a resolved policy | 748 |
+| Policy layers through final delegation | 364 |
 
 The corpus covers all nine roles, four modes, ten engine IDs, current lists,
 legacy first/second slots, explicit clears and inheritance, per-engine null
@@ -87,8 +87,9 @@ fields. A deterministic mixed-state matrix checks interacting rules. Case
   decomposed input is blocked by `gaps/project_nfc.pruv`
   (`type/unknown_method`). Windows drive and UNC path conversion, relative
   paths, and non-UTC reset display are outside the tested boundary. A UTF-16
-  cut inside a surrogate pair keeps only the complete scalars preceding it
-  in both UTF-8 ports. JS can retain an isolated surrogate in that case.
+  cut keeps only complete scalars in all lanes. The tests split a pair
+  at unit 40 in target keys and engines, and at unit 1,900 in the fallback
+  reason after folding a CRLF sequence.
 - Timing runs nine alternating rounds. Each process decodes each input once,
   evaluates and serializes the result, then times only repeated calls with
   black-box inputs and outputs. LLVM includes its Rust bindings. These are

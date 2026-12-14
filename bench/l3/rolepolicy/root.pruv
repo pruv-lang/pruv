@@ -477,7 +477,7 @@ fn resolved_account(t: Target, main: Target, reps: Vec<Assignment>) -> String ! 
   if main.engine == t.engine { return account_key(main.account); }
   return string_from("default");
 }
-// Message data from the service, role and delegation tables at ff223ee4f.
+// Message data from the service, role and delegation tables at a7f495457.
 fn msg_target_shape(en: bool) -> String ! alloc {
   if en {
     return string_from("target must be an object {engine?, model?, effort?, account?, speed?}.");

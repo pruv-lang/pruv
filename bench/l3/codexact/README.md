@@ -1,4 +1,4 @@
-# Codex activity streams at Lair ff223ee4f
+# Codex activity streams at Lair a7f495457
 
 Use a release compiler, Node with TypeScript and module hooks, rustc and LLVM 22.
 Set `PRUVC_RS` to the compiler and `LAIR_REPO` to a local Lair checkout if needed.
@@ -29,18 +29,18 @@ operations are inventoried in shape.py. Allocation sites are reviewed manually.
 
 ## Expected results
 
-625 sequences, all raw hashes equal. The activity lane covers commentary, reasoning,
-live updates, timer ordering, close and limits (73). Native agent snapshots and
-observations (88) and collaboration activity rows (109) are judged separately.
-Commands (92) include output deltas, read paths, plain search and shell delegation.
-Tools (102) cover dynamic calls, MCP, browser and app display. Media (134) covers
+634 sequences, all raw hashes equal. The activity lane covers commentary, reasoning,
+live updates, timer ordering, close and limits (77). Native agent snapshots and
+observations (89) and collaboration activity rows (109) are judged separately.
+Commands (93) include output deltas, read paths, plain search and shell delegation.
+Tools (103) cover dynamic calls, MCP, browser and app display. Media (136) covers
 web actions, file changes, image views, generated images and compaction. Notices
 (27) cover plan, retry and rerouting with a string reason.
 
 The oracle checks all 21 EngineEvent kinds against engine-contract.ts. These are
 output records. Replay cases inject each populated record between valid calls to
 check that it does not become an extra raw item. The input side uses the actual
-factory methods. The dictionary fixtures exercise all 818 bilingual action names.
+factory methods. The dictionary fixtures exercise all 820 bilingual action names.
 The browser projection uses canonical HTTP(S) fixtures. It does not implement full
 WHATWG URL normalization. The tool argument type supports ordered scalar members,
 records and lists of records, with safe integers and string arrays. Arbitrary
@@ -49,16 +49,22 @@ The tool lane is limited to 200 distinct accepted IDs. Each family owns its stat
 Cross-family ID collisions, a shared mixed limit and interleaving all output types
 are outside this check.
 
-The separate decision suite has 7,305 cases, including its original KD-1/2/3
-classifications. Its extracted ranges and stubs are used only for that suite.
-The sections below describe the earlier decision benchmark at its historical pin.
+A draft or summary part that splits a pair at 4,000 UTF-16 units keeps a
+full-buffer flag. Its visible text contains only complete scalars. Later deltas
+cannot fill the discarded half, and replacing a draft compares against its raw
+trimmed length. Tests also split pairs in native task, answer and error text,
+command tails, browser arguments, web queries and image prompts.
+
+The separate decision suite has 7,305 cases with no UTF-16 cut exceptions.
+It uses extracted ranges and stubs. The default seed still exercises 25 inherited
+object keys and one path collision at the UTF-8 input boundary, as described below.
 
 ---
 
 # LMAP-HG · Codex activity verdicts (re-pinned by LMAP-AAN)
 
-Source: Lair commit **dc75b4738**, **src/backend/codex-activity.ts** (`createCodexActivity` and its module tables)
-with `ACTIVITY_READ_PATHS_MAX` from **src/shared/session-run.ts** line 131. Pruv base: **e74c5b16**.
+Source: Lair commit **a7f495457**, **src/backend/codex-activity.ts** (`createCodexActivity` and its module tables)
+with `ACTIVITY_READ_PATHS_MAX` from **src/shared/session-run.ts** line 139.
 run.py checks every judged range by line number and sha256 (`RANGES`); the Node judge strips TypeScript syntax and
 runs the source with host stubs. It records real item emissions, draft writes, and agent transitions. The harness
 compares the oracle with hand Rust and both Pruv back ends. The numbers of the case file exist only in the harness.
@@ -81,11 +87,10 @@ piece only when it or the text built so far is over 2^38 bytes, which no real in
 too (a run-time `requires` cannot read an `Option<String>` field of a record). Host effects and event assembly stay in
 Lair. The port uses Node's whitespace set and counts UTF-16 units over borrowed UTF-8 data.
 
-## Known differences
+## Decision-only boundary cases
 
 | ID | Pinned Lair behavior | Spec oracle |
 | --- | --- | --- |
-| KD-1 | A UTF-16 slice can retain one half of a supplementary character. | Remove only the orphaned surrogate at the cut, keeping the truncation flag. Includes both directions and search/find clipping. |
 | KD-2 | Lookup tables inherit names such as `toString` from Object.prototype. | Apply the same fallback as for an unknown key. |
 | KD-3 | Two read paths that differ only in lone surrogates are two `Set` members. | The host passes UTF-8, where both are U+FFFD: dedupe by host bytes. One fixed case; random paths hold no lone surrogate. |
 
@@ -100,7 +105,7 @@ python3 work/gapfix14c7/prep_lair_copy.py bench/l3/codexact   # a host without t
 python3 bench/l3/codexact/run.py --lair-copy DIR --only cases
 ```
 
-Lair is read from `$LAIR_REPO` (default `~/Projects/lair`) with `git show`. `--lair-copy DIR` must hold both
+Lair is read from `$LAIR_REPO` (default `~/Projects/lair`) with `git archive`. `--lair-copy DIR` must hold both
 `DIR/src/backend/codex-activity.ts` and `DIR/src/shared/session-run.ts`. Use a Node version with
 `stripTypeScriptTypes` and a built Rust compiler for Pruv (`PRUVC_RS`). Perf cells: 1,000,000 calls of `agent_next`
 and `web_kind`, 100,000 of `title_cut_range`, 200 of `read_paths` and 2,000 of `command_action` over 1,000 parts.
@@ -158,4 +163,4 @@ Ratios are Pruv over hand Rust, 11 rounds per run: smoke, PC Linux. No cell reac
 LMAPFR-G2 applies to the Unicode proof boundary. The verifier cannot infer
 all UTF-8 byte relationships from a str parameter. The spans use explicit UTF-8
 boundary checks where needed (mirrored in hand Rust), and the oracle covers exact
-Unicode trim and cut behavior, including KD-1.
+Unicode trim and cut behavior.

@@ -35,6 +35,7 @@ pub struct Row {
 }
 struct Part {
     text: String,
+    split: bool,
 }
 struct Limits {
     starts: usize,
@@ -48,6 +49,7 @@ struct Slot {
     note: bool,
     collecting: bool,
     draft: String,
+    split: bool,
     parts: Vec<Part>,
     body: String,
     start: i64,
@@ -64,31 +66,35 @@ fn time(ms: i64, now: i64) -> i64 {
         now
     }
 }
-fn extend(dst: &mut String, delta: &str) {
+// True when a split pair filled the last raw slot. Later deltas cannot reuse it.
+fn extend(dst: &mut String, delta: &str) -> bool {
     let mut units = dst.encode_utf16().count();
     if units > 4000 {
         let mut seen = 0;
         let mut stop = 0;
+        let mut split = false;
         for (i, c) in dst.char_indices() {
             seen += c.len_utf16();
             if seen > 4000 {
+                split = seen == 4001 && c.len_utf16() == 2;
                 break;
             }
             stop = i + c.len_utf8();
         }
         dst.truncate(stop);
-        return;
+        return split;
     }
     if units == 4000 {
-        return;
+        return false;
     }
     for c in delta.chars() {
         units += c.len_utf16();
         if units > 4000 {
-            break;
+            return units == 4001 && c.len_utf16() == 2;
         }
         dst.push(c);
     }
+    false
 }
 fn reason(parts: &[Part], summary: &[String], done: bool) -> String {
     let mut body = String::new();
@@ -133,11 +139,13 @@ fn update(s: &mut Slot, e: &Event, limits: &mut Limits) -> bool {
                 limits.drafts = limits.drafts - 1;
             }
             s.draft = String::new();
-        } else if root::draft_replace(false, &body, &s.draft, limits.drafts) {
+            s.split = false;
+        } else if root::draft_replace(false, &body, s.split, &s.draft, limits.drafts) {
             if s.draft.len() == 0 && limits.drafts < 10000 {
                 limits.drafts = limits.drafts + 1;
             }
             s.draft = e.text.clone();
+            s.split = false;
         }
         if body.is_empty() {
             return false;
@@ -151,7 +159,9 @@ fn update(s: &mut Slot, e: &Event, limits: &mut Limits) -> bool {
         if s.draft.len() == 0 && limits.drafts < 100000 {
             limits.drafts = limits.drafts + 1;
         }
-        extend(&mut s.draft, &e.text);
+        if !s.split {
+            s.split = extend(&mut s.draft, &e.text);
+        }
         let body = root::message_body(&s.draft, "", true);
         if body.is_empty() {
             return false;
@@ -172,9 +182,13 @@ fn update(s: &mut Slot, e: &Event, limits: &mut Limits) -> bool {
             while s.parts.len() <= e.index as usize {
                 s.parts.push(Part {
                     text: String::new(),
+                    split: false,
                 });
             }
-            extend(&mut s.parts[e.index as usize].text, &e.text);
+            let p = &mut s.parts[e.index as usize];
+            if !p.split {
+                p.split = extend(&mut p.text, &e.text);
+            }
         }
         let body = reason(&s.parts, &e.summary, e.done);
         if e.done {
@@ -271,6 +285,7 @@ pub fn activity_stream(events: &[Event]) -> Vec<Row> {
                     note: false,
                     collecting: false,
                     draft: String::new(),
+                    split: false,
                     parts: Vec::new(),
                     body: String::new(),
                     start: 0,

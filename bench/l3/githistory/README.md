@@ -1,6 +1,6 @@
 # Git history shadow
 
-The source is Lair ff223ee4f, `src/backend/git-history.ts`. The oracle loads the
+The source is Lair a7f495457, `src/backend/git-history.ts`. The oracle loads the
 archived TypeScript and replaces the Git transport with synthetic byte streams
 and exit statuses. No subprocess runs Git against a fixture repository. No
 network, account, user history or worktree is involved.
@@ -9,7 +9,7 @@ Run `PRUVC_RS=/path/to/pruvc python3 bench/l3/githistory/run.py` with the releas
 compiler, its Cargo dependency directory, the pinned Rust toolchain, LLVM 22
 and Node with type stripping. Set LAIR_REPO or supply `--lair-copy DIR`. The
 runner shares the verification and linking steps in ../search/run.py. It checks
-**171** outputs in each lane. SHA-256 values for the TS, hand, generated Rust
+**173** outputs in each lane. SHA-256 values for the TS, hand, generated Rust
 and LLVM lanes are saved in work/hashes.json.
 
 ## Contract
@@ -28,7 +28,9 @@ and LLVM lanes are saved in work/hashes.json.
   marks and tip scopes. These components are judged individually, including
   cached and uncached output. No asynchronous command orchestration is timed.
 - The scope is Git's integer output within the JS safe range and valid UTF-8
-  paths. The open UTF-16 half-pair boundary is documented in gaps/surrogate.pruv.
+  paths. The first diagnostic line and the commit body drop a split pair
+  at 300 and 20,000 UTF-16 units respectively. The latter still reports
+  truncation. Both boundaries have dedicated cases.
   Optional borrowed field extraction is documented in gaps/get.pruv. There
   are no trusted product helpers. ../githist supplies the shared OID, path,
   track-count, decoration and name-status routines.

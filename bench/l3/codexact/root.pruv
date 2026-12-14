@@ -730,14 +730,19 @@ fn trimmed(s: str) -> String ! alloc
     return move out;
 }
 
-pub fn draft_replace(done: bool, body: str, draft: str, count: usize) -> bool
-    ensures !done && count < 10000 && len(draft) == 0 && len(body) == 1 && body[0] < 128 ==> result
+pub fn draft_replace(done: bool, body: str, split: bool, draft: str, count: usize) -> bool
+    ensures !done && !split && count < 10000 && len(draft) == 0 && len(body) == 1 && body[0] < 128 ==> result
     ensures done || len(body) == 0 || count >= 10000 ==> !result
 {
     if done || len(body) == 0 || count >= 10000 { return false; }
     let range: Span = trim(draft, 0, len(draft));
     if !is_char_boundary(draft, i64(range.start)) || !is_char_boundary(draft, i64(range.end)) {
         return false;
+    }
+    // A split pair occupies one final unit in the raw draft and prevents right trimming.
+    if split {
+        let end: usize = len(draft);
+        return units(body) > units(subview(draft, i64(range.start), i64(end))) + 1;
     }
     return units(body) > units(subview(draft, i64(range.start), i64(range.end)));
 }

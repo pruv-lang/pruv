@@ -71,6 +71,8 @@ const close = ['close'];
 
 export function cases() {
   const rows = [
+    [collab('spawnAgent',['x'],{}, {prompt:'x'.repeat(19999)+'🍀'}),
+      message('x'.repeat(199999)+'🍀'),turn('failed','x'.repeat(499)+'🍀'),close],
     [], [close,close], [['child','x','hint'], close],
     [thread('x'),thread('x'),thread('y','x'),thread('z','other'),thread('root'),close,close,start],
     [thread('x','other'),sub('completed'),sub('started'),thread('x','other'),sub('interacted'),sub('interrupted'),close],

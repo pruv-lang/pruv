@@ -15,8 +15,8 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 WORK = HERE / 'work'
-PIN = 'ff223ee4f'
-EXPECTED = '900ed02f1728979b0f08f4491c86a33516098ab5f52720ee7ad55f4168ca000c'
+PIN = 'a7f495457'
+EXPECTED = '762bd09956a6160e2977e0a19135a48d014313dfb1e454b1affd4407b2ee33e0'
 RUSTC = shutil.which('rustc') or str(Path.home() / '.cargo/bin/rustc')
 CLANG = os.getenv('CLANG') or next((str(p) for p in [Path('/opt/homebrew/opt/llvm@22/bin/clang'),
                                                    Path('/usr/bin/clang-22')] if p.exists()), 'clang')
@@ -160,7 +160,7 @@ def judge(rows, repeat):
                 print(row)
             raise SystemExit(f'{len(failures)} differences')
     ledger = digest(json.dumps(hashes, sort_keys=True).encode())
-    if len(rows) != 1980 or ledger != EXPECTED:
+    if len(rows) != 1990 or ledger != EXPECTED:
         raise SystemExit(f'Unexpected inventory or ledger: {len(rows)}, {ledger}')
     print('All equal', ledger)
     if repeat:
