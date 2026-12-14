@@ -1,0 +1,11 @@
+// Append to root.pruv to check export of the in-place operation.
+pub fn settle_entry(inout s: Session, noticed: Vec<String>, turn_id: str) -> () ! alloc
+  requires len(s.items) <= 1000000 && len(s.queue) <= 1000000 && len(s.turns) <= 100000
+  requires forall a in 0..len(s.queue): len(s.queue[a].delivery) <= 10000
+  requires forall a in 0..len(s.turns): len(s.turns[a].steers) <= 1000
+  requires forall a in 0..len(s.turns): forall b in 0..len(s.turns[a].steers): len(s.turns[a].steers[b].delivery) <= 10000
+{
+  settle_restart_notices(inout s, noticed, turn_id);
+}
+// LLVM codegen/unsupported_type (778:5 in the combined file) crate::settle_entry has an inout struct parameter, which needs the Rust backend
+// fix: use the Rust backend
