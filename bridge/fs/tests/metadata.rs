@@ -103,3 +103,128 @@ fn read_snapshot() {
     assert!(open_read(alias, &mut err).is_none());
     assert_eq!(err, IS_LINK);
 }
+
+#[test]
+fn stage_and_publish() {
+    let mut err = -1;
+    let suffix = temp_suffix(&mut err);
+    assert_eq!(err, 0);
+    assert_eq!(suffix.len(), 12);
+    assert!(suffix
+        .bytes()
+        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
+    let root = std::env::temp_dir().join(format!("pruv_copy_{suffix}"));
+    fs::create_dir(&root).unwrap();
+    struct Cleanup<'a>(&'a Path);
+    impl Drop for Cleanup<'_> {
+        fn drop(&mut self) {
+            fs::remove_dir_all(self.0).unwrap();
+        }
+    }
+    let _cleanup = Cleanup(&root);
+    let path = |leaf: &str| root.join(leaf).into_os_string().into_string().unwrap();
+    let source = path("source");
+    let parent = path("new/parent");
+    let temp = path("new/parent/tmp");
+    let file = path("new/parent/tmp/data");
+    let target = path("new/parent/final");
+    let bytes: Vec<u8> = (0..200_003).map(|i| i as u8).collect();
+    let mut writer = create_new(&source, &mut err).unwrap();
+    write_all(&mut writer, &bytes, &mut err);
+    assert_eq!(err, 0);
+    close_write(writer);
+    assert!(create_new(&source, &mut err).is_none());
+    assert_eq!(err, EXISTS);
+    let dangling = path("dangling");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(path("absent"), &dangling).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(path("absent"), &dangling).unwrap();
+    assert!(create_new(&dangling, &mut err).is_none());
+    assert_eq!(err, EXISTS);
+    assert!(!root.join("absent").exists());
+    for _ in 0..2 {
+        mkdir(&parent, true, &mut err);
+        assert_eq!(err, 0);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for p in [&source, &parent, &path("new")] {
+            assert_eq!(fs::metadata(p).unwrap().permissions().mode() & 0o077, 0);
+        }
+    }
+    for cancel in [true, false] {
+        mkdir(&temp, false, &mut err);
+        assert_eq!(err, 0);
+        mkdir(&temp, false, &mut err);
+        assert_eq!(err, EXISTS);
+        let expected = lstat(&source, &mut err).unwrap();
+        let mut input = open_read(&source, &mut err).unwrap();
+        assert!(same_file(&expected, &stat(&input, &mut err).unwrap()));
+        let mut dest = create_new(&file, &mut err).unwrap();
+        if cancel {
+            copy_with_cancel(
+                &mut input,
+                &mut dest,
+                || fs::metadata(&file).unwrap().len() > 0,
+                &mut err,
+            );
+            assert_eq!(err, CANCELLED);
+        } else {
+            fs::rename(&source, path("original")).unwrap();
+            fs::write(&source, "replacement").unwrap();
+            copy_stream(&mut input, &mut dest, &false.into(), &mut err);
+            assert_eq!(err, 0);
+        }
+        close_write(dest);
+        close(input);
+        if cancel {
+            let partial = fs::read(&file).unwrap();
+            assert!((1..=65536).contains(&partial.len()));
+            assert!(bytes.starts_with(&partial));
+            assert_eq!(fs::read_dir(&parent).unwrap().count(), 1);
+            remove_tree(&temp, true, &mut err);
+            assert_eq!(err, 0);
+            assert_eq!(fs::read_dir(&parent).unwrap().count(), 0);
+        }
+    }
+    mkdir(&target, false, &mut err);
+    assert_eq!(err, 0);
+    let sentinel = path("new/parent/final/keep");
+    for empty in [true, false] {
+        if !empty {
+            fs::write(&sentinel, "keep").unwrap();
+        }
+        rename_exclusive(&temp, &target, &mut err);
+        assert_eq!(err, EXISTS);
+        assert_eq!(fs::read(&file).unwrap(), bytes);
+    }
+    assert_eq!(fs::read(&sentinel).unwrap(), b"keep");
+    fs::remove_dir_all(&target).unwrap();
+    rename_exclusive(&temp, &target, &mut err);
+    assert_eq!(err, 0);
+    assert_eq!(fs::read(path("new/parent/final/data")).unwrap(), bytes);
+    let outside = path("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(path("outside/keep"), "keep").unwrap();
+    let link = path("new/parent/final/link");
+    for top in [true, false] {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(&outside, &link).unwrap();
+        let entry = if top {
+            format!("{link}///")
+        } else {
+            target.clone()
+        };
+        remove_tree(&entry, true, &mut err);
+        assert_eq!(err, 0);
+        assert_eq!(fs::read(path("outside/keep")).unwrap(), b"keep");
+    }
+    remove_tree(&target, false, &mut err);
+    assert_eq!(err, NOT_FOUND);
+    remove_tree(&target, true, &mut err);
+    assert_eq!(err, 0);
+}

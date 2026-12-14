@@ -79,3 +79,72 @@ for (const win of [false, true]) {
   }
 }
 console.log('Matched both path grammars on', inputs.length, 'distinct inputs');
+
+// Same fixture and outcomes as copyGrokSession/removeGrokCopy at 7baf64c01.
+// The host has selected Grok and encoded the folder before entering Pruv.
+const source = path.resolve('source');
+const dest = path.resolve('dest');
+const folder = encodeURIComponent('/project/한글');
+const thread = 'example-1';
+const parentOf = home => path.join(home, 'sessions', folder);
+const session = home => path.join(parentOf(home), thread);
+const from = session(source);
+const target = session(dest);
+fs.mkdirSync(from, {recursive: true});
+const payload = Buffer.alloc(200003, 0xe7);
+fs.writeFileSync(path.join(from, 'chat_history.jsonl'), payload);
+fs.writeFileSync(path.join(from, 'summary.json'), '{}');
+fs.writeFileSync(path.join(from, 'auth.json'), 'excluded');
+fs.writeFileSync(path.join(from, 'session.lock'), '');
+fs.mkdirSync(path.join(from, 'usage.json'));
+fs.symlinkSync(path.join(from, 'summary.json'), path.join(from, 'events.jsonl'), 'file');
+const copy = (verified, abort, id = thread) => m.copyGrokSession(source, dest, folder, id, verified, abort);
+const remove = home => m.removeGrokCopy(home, source, folder, thread);
+const dirLink = (dir, name) => fs.symlinkSync(dir, name, process.platform === 'win32' ? 'junction' : 'dir');
+assert.equal(copy(true, false, '../other'), -1);
+assert.equal(copy(true, false, 'missing'), -1);
+assert.equal(copy(true, true), -5);
+assert.deepEqual(fs.readdirSync(parentOf(dest)), []);
+assert.equal(copy(false, false), -6);
+assert.deepEqual(fs.readdirSync(parentOf(dest)), []);
+assert.equal(copy(true, false), 4);
+assert.deepEqual(fs.readdirSync(parentOf(dest)), [thread]);
+assert.deepEqual(fs.readdirSync(target).sort(), ['chat_history.jsonl', 'summary.json']);
+assert.deepEqual(fs.readFileSync(path.join(target, 'chat_history.jsonl')), payload);
+fs.writeFileSync(path.join(target, 'summary.json'), 'preserve');
+assert.equal(copy(true, false), -4);
+assert.equal(fs.readFileSync(path.join(target, 'summary.json'), 'utf8'), 'preserve');
+assert.equal(remove(dest), true);
+assert.equal(remove(dest), true);
+assert.equal(remove(source), false);
+dirLink(from, target);
+assert.equal(remove(dest), false);
+assert.equal(copy(true, false), -4);
+assert.equal(fs.lstatSync(target).isSymbolicLink(), true);
+const redirected = path.resolve('redirected');
+fs.mkdirSync(path.join(redirected, 'sessions'), {recursive: true});
+dirLink(parentOf(source), parentOf(redirected));
+assert.equal(remove(redirected), false);
+const nested = path.join(source, 'nested');
+fs.mkdirSync(session(nested), {recursive: true});
+assert.equal(remove(nested), false);
+assert.equal(fs.existsSync(session(nested)), true);
+assert.deepEqual(fs.readFileSync(path.join(from, 'chat_history.jsonl')), payload);
+dirLink(from, path.join(parentOf(source), 'linked'));
+assert.equal(copy(true, false, 'linked'), -1);
+const orphan = path.resolve('orphan');
+fs.mkdirSync(session(orphan), {recursive: true});
+assert.equal(m.removeGrokCopy(orphan, path.resolve('absent-home'), folder, thread), true);
+assert.equal(fs.existsSync(session(orphan)), false);
+// Additional guards beyond the reference fixture.
+fs.mkdirSync(path.join(parentOf(source), 'empty'));
+assert.equal(copy(true, true, 'empty'), -5);
+assert.deepEqual(fs.readdirSync(parentOf(dest)), [thread]);
+const overlap = path.resolve('overlap');
+const inside = path.join(session(overlap), 'original');
+fs.mkdirSync(inside, {recursive: true});
+for (const original of [session(overlap), inside]) {
+  assert.equal(m.removeGrokCopy(overlap, original, folder, thread), false);
+  assert.equal(fs.existsSync(inside), true);
+}
+console.log('Session copy, cancellation, collision and rollback checks passed');
