@@ -150,7 +150,9 @@ mod pruv_node {
 
     #[allow(dead_code)]
     fn integer(n: f64, lo: f64, hi: f64) -> napi::Result<f64> {
-        if n.fract() != 0.0 || n < lo || n > hi {
+        // Both bounds are within JS's safe integers. An i64 round trip
+        // rejects fractions and NaN without calling the Windows CRT trunc.
+        if n < lo || n > hi || n as i64 as f64 != n {
             return Err(napi::Error::new(napi::Status::InvalidArg, "expected a safe integer in range"));
         }
         Ok(n)
