@@ -3029,7 +3029,7 @@ impl Default for Mod {
 /// These inout parameters borrow the mutable slot itself.
 fn inout_slot_param(param: &Param, resize: bool) -> bool {
     param.mode_pos.is_some() && (crate::intwidth::of(&param.ty).is_some() || matches!(param.ty.as_str(), "bool" | "f64")
-        || is_agg(&param.ty) || (is_array_name(&param.ty) && resize))
+        || is_agg(&param.ty) || param.ty.starts_with("hashmap<") || (is_array_name(&param.ty) && resize))
 }
 
 /// Internal parameter list [(type, name)]
@@ -6518,7 +6518,11 @@ impl<'a> FnGen<'a> {
             } else if is_collection(&p.ty) {
                 // G6 A3
                 self.bridge |= native_map_value(&p.ty).is_none();
-                if p.take {
+                if p.mode_pos.is_some() && p.ty.starts_with("hashmap<") {
+                    // map_insert takes and restores the handle in the caller's slot.
+                    let sl = V { ty: Some(p.ty.clone()), ..V::new(Kind::Coll, format!("%p.{n}")) };
+                    names.insert(p.name.clone(), Bind::Slot(sl));
+                } else if p.take {
                     // consuming parameter: an owner slot (the callee drops it unless it is moved out)
                     let sl = self.new_slot(&p.name, &p.ty)?;
                     self.ins(format!("store ptr %p.{}.h, ptr {}", n, sl.a))?;
@@ -13134,6 +13138,10 @@ impl<'a> FnGen<'a> {
             } else if p.ty == "f64" || crate::intwidth::of(&p.ty).is_some() {
                 let param = V::new(vkind(&p.ty), format!("%p.{n}"));
                 self.cenv.insert(p.name.clone(), param);
+            } else if p.mode_pos.is_some() && p.ty.starts_with("hashmap<") {
+                let sl = V { ty: Some(p.ty.clone()), ..V::new(Kind::Coll, format!("%p.{n}")) };
+                let value = self.load(&sl)?;
+                self.cenv.insert(p.name.clone(), value);
             } else if is_collection(&p.ty) {
                 // G6 A3: only len(c) is evaluable in a requires on LLVM
                 self.cenv.insert(

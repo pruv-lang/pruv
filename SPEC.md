@@ -1606,9 +1606,17 @@ fn tree_count(t: Tree) -> i64
   `.remove(&k).is_some()` for `i64` and uses the borrowed key of R-6e-5 for `String`. The verifier clears
   the presence bit and subtracts one from the length only when the key was present.
   `vec_at_mut::<S>(inout P, i)` on `Vec<S>` for an owned aggregate uses the direct match and
-  arm rules of R-6e-4. Non-entry functions may take `inout` map and vector parameters whose value or
-  element type is an owned aggregate struct or enum; R-6e-10 extends this to every supported vector element type.
-  Other collection types stay `type/inout_type`. Rust emits `match P.get_mut(<usize as ::std::convert::TryFrom<i64>>::try_from(i).unwrap_or(usize::MAX))`, so no target truncates `i` (the qualified `TryFrom` path compiles in every Rust edition). The verifier selects `Some` when
+  arm rules of R-6e-4. Non-entry functions may take `inout` vector parameters under R-6e-10.
+  They may also take `inout m: HashMap<K, V>` for supported owned maps except the UTF-16 key
+  tables of R-6e-5a. Rust passes `&mut HashMap<K, V>`. LLVM passes the caller's handle slot.
+  The single store-back `m = map_insert::<K, V>(move m, k, v)` permits insertion and replacement
+  without moving the map out of the caller. Neither key nor value may read the same map.
+  A whole `old(m)` denotes the immutable entry map in postconditions. After a call, the caller
+  gets a fresh well-formed map including fresh length, membership and values, constrained by
+  the callee's postconditions. A length guarantee alone does not preserve any key.
+  [Forwarding and replacement](tests/runtime/lgmapl_map_contains.pruv),
+  [stale membership](tests/must_reject/gapfixe2_map_havoc.pruv).
+  Rust emits `match P.get_mut(<usize as ::std::convert::TryFrom<i64>>::try_from(i).unwrap_or(usize::MAX))`, so no target truncates `i` (the qualified `TryFrom` path compiles in every Rust edition). The verifier selects `Some` when
   `0 <= i < len(P)` and writes the final binder back to that index with unchanged length.
   LLVM uses its native text table for internal `HashMap<String, V>` and `HashMap<String, V, Fx>` values,
   including owned struct fields and records stored in vectors. Both hashers use the same native hash.

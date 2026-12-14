@@ -20,16 +20,12 @@ fn at(value: Option<i64>, now:i64) -> i64 {
     }
     return now;
 }
-struct State {
-    models: HashMap<String,String>, starts: HashMap<String,i64>,
-    visible: HashMap<String,i64>, dropped: HashMap<String,bool>
-}
-fn child(inout state:State, thread:str, model:str) -> () ! alloc {
+fn child(inout models:HashMap<String,String>, thread:str, model:str) -> () ! alloc {
     if !crate::root::item_accept(thread) { return; }
-    let known: bool = map_contains::<String,String>(state.models,thread);
-    if !known && len(state.models) >= 200 { return; }
-    if (len(model) > 0 || !known) && len(state.models) < 1099511627776 {
-        state.models = map_insert::<String,String>(move state.models,string_from(thread),string_from(model));
+    let known: bool = map_contains::<String,String>(models,thread);
+    if !known && len(models) >= 200 { return; }
+    if len(model) > 0 || !known {
+        models = map_insert::<String,String>(move models,string_from(thread),string_from(model));
     }
 }
 fn action(tag:str, sub:bool, english:bool) -> ref str from(tag) {
@@ -125,49 +121,49 @@ fn blank() -> Row ! alloc {
         detail:string_new(), truncated:false, detail_wire:wire("") };
 }
 pub fn collab(events:Vec<Event>) -> Vec<Row> ! alloc {
-    let mut state: State = State {
-        models:map_new::<String,String>(), starts:map_new::<String,i64>(),
-        visible:map_new::<String,i64>(), dropped:map_new::<String,bool>()
-    };
+    let mut models: HashMap<String,String> = map_new::<String,String>();
+    let mut starts: HashMap<String,i64> = map_new::<String,i64>();
+    let mut visible: HashMap<String,i64> = map_new::<String,i64>();
+    let mut dropped: HashMap<String,bool> = map_new::<String,bool>();
     let mut out: Vec<Row> = vec_new::<Row>();
     for i in 0..len(events)
         invariant len(out) <= i
     {
         let e: ref Event = vec_get::<Event>(events,i);
         if e.method == Method::Close { break; }
-        if e.method == Method::Child { child(inout state,e.thread,e.model); continue; }
+        if e.method == Method::Child { child(inout models,e.thread,e.model); continue; }
         if !crate::root::item_accept(e.id) { continue; }
-        if !e.done && len(state.starts) < 10000 && !map_contains::<String,i64>(state.starts,e.id) {
-            state.starts = map_insert::<String,i64>(move state.starts,string_from(e.id),at(e.start,e.now));
+        if !e.done && len(starts) < 10000 && !map_contains::<String,i64>(starts,e.id) {
+            starts = map_insert::<String,i64>(move starts,string_from(e.id),at(e.start,e.now));
         }
         let mut id: String = string_from(e.id);
         if e.method == Method::Sub {
-            child(inout state,e.thread,"");
+            child(inout models,e.thread,"");
             append(inout id,":");
             append(inout id,e.kind);
         } else {
-            for receiver in e.receivers.iter() { child(inout state,receiver,e.model); }
+            for receiver in e.receivers.iter() { child(inout models,receiver,e.model); }
         }
         let mut start: i64 = 0;
-        match map_get::<String,i64>(state.visible,id) {
+        match map_get::<String,i64>(visible,id) {
             Some(prior) => { start = prior; }
             None => {
-                if map_contains::<String,bool>(state.dropped,id) { continue; }
-                if len(state.visible)>=200 {
-                    if len(state.dropped)<10000 {
-                        state.dropped=map_insert::<String,bool>(move state.dropped,move id,true);
+                if map_contains::<String,bool>(dropped,id) { continue; }
+                if len(visible)>=200 {
+                    if len(dropped)<10000 {
+                        dropped=map_insert::<String,bool>(move dropped,move id,true);
                     }
                     out=vec_push::<Row>(move out,blank());
                     continue;
                 }
-                match map_get::<String,i64>(state.starts,id) {
+                match map_get::<String,i64>(starts,id) {
                     Some(ms) => { start = ms; }
                     None => {
                         let stamp: Option<i64> = if e.start == None { e.end } else { e.start };
                         start = at(stamp,e.now);
                     }
                 }
-                state.visible=map_insert::<String,i64>(move state.visible,string_from(id),start);
+                visible=map_insert::<String,i64>(move visible,string_from(id),start);
             }
         }
         let mut row: Row = blank();
@@ -176,7 +172,7 @@ pub fn collab(events:Vec<Event>) -> Vec<Row> ! alloc {
         row.start = start;
         if e.done { row.end = Some(at(e.end,e.now)); }
         if e.method==Method::Sub {
-            match map_get::<String,String>(state.models,e.thread) {
+            match map_get::<String,String>(models,e.thread) {
                 Some(model) => { sub(inout row,e,model); }
                 None => { sub(inout row,e,""); }
             }

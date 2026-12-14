@@ -24,7 +24,7 @@ The stages are `oracle`, `verify`, `hand`, `generated`, `native`, `judge`, in or
 Use `--stage NAME` to run one. `verify` assembles the source units into one
 namespace under work/, imports the existing Pruv ECMAScript trim library and
 emits verified Rust and LLVM together. No verification opt-out. The optional
-`gaps` stage expects the exact four diagnostics recorded in gaps/. The timing
+`gaps` stage expects the exact three diagnostics recorded in gaps/. The timing
 option measures only budget_refusal in optimized binaries over eleven
 alternating rounds, each with a warm-up and five batches of 100,000 calls.
 
@@ -49,7 +49,7 @@ running delegations. Budgets, counts, state, actions, display parts, cards and
 messages use typed records, enums and owned collections. There is no trusted
 Rust product code. The host performs no text clipping, translation or budget
 policy. The test harness only encodes fields and invokes the typed operations.
-The hand lane additionally exercises the two map mutations listed below.
+Only the hand lane also updates the per-turn activity map.
 
 The session header carries card presence and the working author's ID. On a
 successful validation the card payload is produced separately by make_card,
@@ -83,17 +83,18 @@ ABI, proof clauses, and library internals such as decimal formatting.
 | valid_text, count_ok, valid_state, working_author, target_number | 0 | Borrowed Unicode trim, UTF-16 unit count or scalar predicates, no heap |
 | run_state, first_activity | 0 | One scan of the borrowed map, one set insertion owning a key |
 | action, actions, stopped_ids | 0 | Scalar action, one output vector with ordered pushes and one ID loop, copied halt IDs |
-| update_run | G1 | Mutable scalar-valued map parameter rejected |
+| update_run | 0 | Mutable map, one owned key on start, borrowed key on wait and end, in-place value update |
 | note_tool, forget_turn | G2 | A set as map value is rejected |
 | valid_lines, clean_lines | G3 | Borrowed Vec of strings in emitted Rust vs a slice in hand Rust |
 | valid_checks, clean_checks | G4 | Borrowed Vec of check records vs a slice |
 | check_card, make_card | G3, G4 | Same validation passes and owned outputs, both input borrow differences |
 
-The first two gaps are missing functions. The generator gives the Pruv test
-entries independent per-event run snapshots, a change flag and per-turn prior
-activity keys. Hand Rust updates both maps from the commands and asserts the
-run snapshots and changes. The Pruv lanes exercise run_state, first_activity
-and all downstream decisions, **not** map lifecycle parity. The last two
-are interface gaps. The card logic runs on both backends, but its emitted
-borrow types differ. None of these paths are timed. replay.pruv contains
-test-only ABI projections, including preserving absent vs empty vectors.
+All three compiled lanes execute update_run on the same commands and check
+the full run map and the change flag against independent fixture expectations.
+The Pruv test entry replays commands since the last clock reset so no mutable
+map crosses the host boundary. It computes run_state from the resulting map.
+For G2 the Pruv lanes still receive per-turn prior activity keys and exercise
+first_activity and downstream decisions. Only hand Rust maintains the outer
+turn map. G3 and G4 are interface gaps. The card logic runs on both backends,
+but its emitted borrow types differ. None of these paths are timed. replay.pruv
+contains test-only ABI projections, including preserving absent vs empty vectors.

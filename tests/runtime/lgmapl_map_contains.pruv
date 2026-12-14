@@ -25,11 +25,27 @@ fn count(t: HashMap<String, i64>, n: HashMap<i64, bool>, w: str, k: i64) -> i64
   return r;
 }
 
+fn put(inout m: HashMap<String, i64>, k: str, value: i64) -> () ! alloc
+  requires len(m) < 1099511627776
+  ensures len(m) <= len(old(m)) + 1 && map_contains::<String, i64>(m, k)
+{
+  m = map_insert::<String, i64>(move m, string_from(k), value);
+}
+
+fn forward(inout m: HashMap<String, i64>) -> () ! alloc
+  requires len(m) == 0
+  ensures map_contains::<String, i64>(m, "x")
+{
+  put(inout m, "x", 3);
+  put(inout m, "x", 7);
+}
+
 pub fn run(k: i64) -> i64 ! alloc
   requires k >= 0 && k < 1000
 {
   let mut t: HashMap<String, i64> = map_new::<String, i64>();
-  t = map_insert::<String, i64>(move t, string_from("x"), 7);
+  forward(inout t);
+  assert map_contains::<String, i64>(t, "x");
   let mut n: HashMap<i64, bool> = map_new::<i64, bool>();
   n = map_insert::<i64, bool>(move n, k, true);
   let a: i64 = count(t, n, "x", k) + count(t, n, "y", k + 1) * 100;

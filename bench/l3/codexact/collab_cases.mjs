@@ -16,6 +16,8 @@ export function cases() {
     [call('spawnAgent',full,false,{startedAtMs:21}),['tick',201],sub('started'),
       call('spawnAgent',{...full,status:'completed'},true,{completedAtMs:100}),sub('completed',{},true)],
     [child('x','demo'),child('x',''),sub('started'),child('x','new'),sub('completed'),sub('interacted')],
+    [child('x','first'),child('y','second'),call('sendMessage',{receiverThreadIds:['x'],model:'third'}),
+      sub('interacted',{agentThreadId:'y'}),sub('completed'),sub('started',{agentThreadId:'y'})],
     [child('x','model'),sub('started',{agentPath:''}),sub('started',{agentPath:'\n'})],
     [child('','empty'),sub('started',{agentThreadId:''})],
     [child('🌑'.repeat(101),'ignored'),sub('started',{agentThreadId:'🌑'.repeat(101)})],

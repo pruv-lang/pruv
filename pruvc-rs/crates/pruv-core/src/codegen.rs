@@ -8422,7 +8422,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             Expr::Var(x) if self.try_values.contains_key(&x.name) => Ok(self.try_values.remove(&x.name).unwrap_or_default()),
             // GAPFIX-25: an inout String hands its buffer over in `*s = f(move s, ..)` (the result is stored back)
             Expr::Move(x) if x.fields.is_empty() && (self.resizable_inouts.contains(&x.name)
-                || self.inouts.contains(&x.name) && x.ty.as_deref() == Some("string")) =>
+                || self.inouts.contains(&x.name) && x.ty.as_deref().is_some_and(|t| t == "string" || t.starts_with("hashmap<"))) =>
                 Ok(format!("::std::mem::take({})", x.name)),
             Expr::Move(x) if x.fields.is_empty() => Ok(x.name.clone()),
             // LB9 (R-6g8-4): a consuming match binder owns its payload

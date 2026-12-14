@@ -1,0 +1,15 @@
+// The caller knows the length, but the old key need not survive the call.
+fn replace(inout m: HashMap<String, bool>) -> () ! alloc
+  requires len(m) == 1 && map_contains::<String, bool>(m, "x")
+  ensures len(m) == len(old(m))
+{
+  let removed: bool = map_remove::<String, bool>(inout m, "x");
+  m = map_insert::<String, bool>(move m, string_from("y"), true);
+}
+
+fn stale() -> () ! alloc {
+  let mut m: HashMap<String, bool> = map_new::<String, bool>();
+  m = map_insert::<String, bool>(move m, string_from("x"), true);
+  replace(inout m);
+  assert map_contains::<String, bool>(m, "x");
+}

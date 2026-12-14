@@ -29,9 +29,11 @@ operations are inventoried in shape.py. Allocation sites are reviewed manually.
 
 ## Expected results
 
-634 sequences, all raw hashes equal. The activity lane covers commentary, reasoning,
+635 sequences, all raw hashes equal. The activity lane covers commentary, reasoning,
 live updates, timer ordering, close and limits (77). Native agent snapshots and
-observations (89) and collaboration activity rows (109) are judged separately.
+observations (89) and collaboration activity rows (110) are judged separately.
+The collaboration stream lends only the model map to child updates. Cases
+check replacement and retention across distinct threads and at the 200-ID limit.
 Commands (93) include output deltas, read paths, plain search and shell delegation.
 Tools (103) cover dynamic calls, MCP, browser and app display. Media (136) covers
 web actions, file changes, image views, generated images and compaction. Notices
