@@ -1,0 +1,318 @@
+pub enum FontKind { Ttf, Otf, Woff2, Unknown }
+
+pub fn sniff_font(bytes: [u8]) -> FontKind {
+  if len(bytes) < 12 { return FontKind::Unknown; }
+  if eq_range(bytes, 0, "wOF2", 0, 4) { return FontKind::Woff2; }
+  if eq_range(bytes, 0, "OTTO", 0, 4) { return FontKind::Otf; }
+  if eq_range(bytes, 0, "true", 0, 4) || load_be(bytes, 0, 4) == 65536 { return FontKind::Ttf; }
+  return FontKind::Unknown;
+}
+
+struct FontTables { name: ref [u8], os2: ref [u8], has_name: bool, has_os2: bool }
+
+fn sfnt_tables(bytes: [u8]) -> FontTables from(bytes)
+  ensures result.has_name || len(result.name) == 0
+  ensures result.has_os2 || len(result.os2) == 0
+  ensures len(result.name) <= len(bytes) && len(result.os2) <= len(bytes)
+{
+  let mut out: FontTables = FontTables {
+    name: subview(bytes, 0, 0), os2: subview(bytes, 0, 0), has_name: false, has_os2: false
+  };
+  if len(bytes) < 12 { return move out; }
+  let count: i64 = load_be(bytes, 4, 2);
+  for index in 0..count
+    invariant out.has_name || len(out.name) == 0
+    invariant out.has_os2 || len(out.os2) == 0
+    invariant len(out.name) <= len(bytes) && len(out.os2) <= len(bytes)
+  {
+    let at: i64 = 12 + index * 16;
+    if at + 16 > len(bytes) { break; }
+    let is_name: bool = eq_range(bytes, at, "name", 0, 4);
+    if !is_name && !eq_range(bytes, at, "OS/2", 0, 4) { continue; }
+    let offset: i64 = load_be(bytes, at + 8, 4);
+    let end: i64 = offset + load_be(bytes, at + 12, 4);
+    if end > len(bytes) { continue; }
+    if is_name {
+      out.name = subview(bytes, offset, end);
+      out.has_name = true;
+    } else {
+      out.os2 = subview(bytes, offset, end);
+      out.has_os2 = true;
+    }
+  }
+  return move out;
+}
+
+// Test projection: preserve both absent and present empty tables.
+pub fn table_view(bytes: [u8], name: bool) -> Option<ref [u8]> from(bytes) {
+  let t: FontTables = sfnt_tables(bytes);
+  if name {
+    if t.has_name { return Some::<ref [u8]>(t.name); }
+  } else if t.has_os2 { return Some::<ref [u8]>(t.os2); }
+  return None;
+}
+
+pub enum Tag { Name, Os2, Outline, Other }
+pub struct Woff2Table { tag: Tag, offset: i64, length: i64 }
+
+pub struct Woff2Layout { data_at: i64, data_length: i64, tables: Vec<Woff2Table> }
+
+struct Cursor { at: i64 }
+
+// The base128 closure mutates `at`: a private function over an inout cursor record.
+fn base128(bytes: [u8], inout cur: Cursor) -> Option<i64>
+  requires 0 <= cur.at && cur.at <= len(bytes)
+  ensures old(cur.at) <= cur.at && cur.at <= len(bytes)
+  ensures !is_some(result) || (0 <= some_val(result) && some_val(result) < 34359738368)
+{
+  let mut value: i64 = 0;
+  let mut i: i64 = 0;
+  while i < 5
+    invariant 0 <= i && i <= 5
+    invariant old(cur.at) <= cur.at && cur.at <= len(bytes)
+    invariant 0 <= value && value < 1 << (7 * i)
+    decreases 5 - i
+  {
+    if cur.at >= len(bytes) {
+      return None;
+    }
+    let byte: i64 = bytes[cur.at];
+    cur.at = cur.at + 1;
+    value = value * 128 + (byte & 127);
+    if byte & 128 == 0 {
+      return Some(value);
+    }
+    i = i + 1;
+  }
+  return None;
+}
+
+// Only these four WOFF2 dictionary entries affect layout.
+fn known_tag(index: i64) -> Tag {
+  if index == 5 { return Tag::Name; }
+  if index == 6 { return Tag::Os2; }
+  if index == 10 || index == 11 { return Tag::Outline; }
+  return Tag::Other;
+}
+
+fn custom_tag(b: [u8], at: i64) -> Tag
+  requires 0 <= at && at + 4 <= len(b)
+{
+  if eq_range(b, at, "name", 0, 4) { return Tag::Name; }
+  if eq_range(b, at, "OS/2", 0, 4) { return Tag::Os2; }
+  if eq_range(b, at, "glyf", 0, 4) || eq_range(b, at, "loca", 0, 4) { return Tag::Outline; }
+  return Tag::Other;
+}
+
+pub fn woff2_layout(bytes: [u8]) -> Option<Woff2Layout> ! alloc
+  ensures !is_some(result) || (len(bytes) >= 48 && some_val(result).data_at >= 48 && some_val(result).data_length == load_be(bytes, 20, 4))
+  ensures !is_some(result) || len(some_val(result).tables) <= load_be(bytes, 12, 2)
+{
+  let n: i64 = len(bytes);
+  if n < 48 {
+    return None;
+  }
+  let num_tables: i64 = load_be(bytes, 12, 2);
+  let compressed: i64 = load_be(bytes, 20, 4);
+  let mut cur: Cursor = Cursor { at: 48 };
+  let mut offset: i64 = 0;
+  let mut tables: Vec<Woff2Table> = vec_new::<Woff2Table>();
+  let mut index: i64 = 0;
+  while index < num_tables
+    invariant 0 <= index && index <= num_tables
+    invariant 48 <= cur.at && cur.at <= n
+    invariant 0 <= offset && offset <= index * 34359738368
+    invariant len(tables) <= index
+    decreases num_tables - index
+  {
+    if cur.at >= n {
+      return None;
+    }
+    let flags: i64 = bytes[cur.at];
+    cur.at = cur.at + 1;
+    let known: i64 = flags & 63;
+    let mut tag: Tag = Tag::Other;
+    if known == 63 {
+      if cur.at + 4 > n {
+        return None;
+      }
+      tag = custom_tag(bytes, cur.at);
+      cur.at = cur.at + 4;
+    } else {
+      tag = known_tag(known);
+    }
+    let mut length: i64 = 0;
+    match base128(bytes, inout cur) {
+      Some(v) => { length = v; }
+      None => { return None; }
+    }
+    let version: i64 = flags >> 6;
+    let mut transformed: bool = version != 0;
+    if tag == Tag::Outline {
+      transformed = version == 0;
+    }
+    if transformed {
+      match base128(bytes, inout cur) {
+        Some(v) => { length = v; }
+        None => { return None; }
+      }
+    }
+    if (tag == Tag::Name || tag == Tag::Os2) && !transformed {
+      tables = vec_push::<Woff2Table>(move tables, Woff2Table { tag: tag, offset: offset, length: length });
+    }
+    offset = offset + length;
+    index = index + 1;
+  }
+  return Some(Woff2Layout { data_at: cur.at, data_length: compressed, tables: move tables });
+}
+
+// Only lone UTF-16 surrogates require a sidecar. Offsets are UTF-8 byte positions.
+pub struct Unit { offset: i64, code: i64 }
+pub struct Family { text: String, units: Vec<Unit> }
+pub struct FontInfo { family: Family, weight: i64, italic: bool }
+
+fn space(c: i64) -> bool {
+  return (9 <= c && c <= 13) || c == 32 || c == 160 || c == 5760
+    || (8192 <= c && c <= 8202) || c == 8232 || c == 8233 || c == 8239
+    || c == 8287 || c == 12288 || c == 65279;
+}
+
+fn mac_roman(raw: [u8]) -> Family ! alloc
+  requires len(raw) <= 512
+{
+  let high: [i64; 128] = [
+    196, 197, 199, 201, 209, 214, 220, 225, 224, 226, 228, 227, 229, 231, 233, 232,
+    234, 235, 237, 236, 238, 239, 241, 243, 242, 244, 246, 245, 250, 249, 251, 252,
+    8224, 176, 162, 163, 167, 8226, 182, 223, 174, 169, 8482, 180, 168, 8800, 198, 216,
+    8734, 177, 8804, 8805, 165, 181, 8706, 8721, 8719, 960, 8747, 170, 186, 937, 230, 248,
+    191, 161, 172, 8730, 402, 8776, 8710, 171, 187, 8230, 160, 192, 195, 213, 338, 339,
+    8211, 8212, 8220, 8221, 8216, 8217, 247, 9674, 255, 376, 8260, 8364, 8249, 8250, 64257, 64258,
+    8225, 183, 8218, 8222, 8240, 194, 202, 193, 203, 200, 205, 206, 207, 204, 211, 212,
+    63743, 210, 218, 219, 217, 305, 710, 732, 175, 728, 729, 730, 184, 733, 731, 711
+  ];
+  let mut start: i64 = 0;
+  let mut end: i64 = len(raw);
+  // Only 0xca maps to a non-ASCII ECMAScript whitespace character.
+  while start < end && (raw[start] == 202 || (raw[start] < 128 && space(raw[start])))
+    invariant 0 <= start && start <= end
+    decreases end - start
+  { start = start + 1; }
+  while end > start && (raw[end-1] == 202 || (raw[end-1] < 128 && space(raw[end-1])))
+    invariant start <= end && end <= len(raw)
+    decreases end - start
+  { end = end - 1; }
+  let mut text: String = string_with_capacity(end - start);
+  for i in start..end
+    invariant len(text) <= 3 * (i - start)
+  {
+    let byte: i64 = raw[i];
+    let mut c: i64 = byte;
+    if byte >= 128 { c = high[byte - 128]; }
+    text = string_push_char(move text, c);
+  }
+  return Family { text: move text, units: vec_new::<Unit>() };
+}
+
+fn utf16be(raw: [u8]) -> Family ! alloc
+  requires len(raw) <= 512
+{
+  let mut i: i64 = 0;
+  let mut end: i64 = len(raw) - len(raw) % 2;
+  while i + 1 < end && space(load_be(raw, i, 2))
+    invariant 0 <= i && i <= end
+    decreases end - i
+  { i = i + 2; }
+  while end >= i + 2 && space(load_be(raw, end - 2, 2))
+    invariant i <= end && end <= len(raw)
+    decreases end - i
+  { end = end - 2; }
+  let mut text: String = string_with_capacity(end - i);
+  let mut units: Vec<Unit> = vec_new::<Unit>();
+  while i + 1 < end
+    invariant 0 <= i && i <= end
+    invariant len(text) <= 2 * i && len(units) <= i
+    decreases end - i
+  {
+    let u: i64 = load_be(raw, i, 2);
+    let mut c: i64 = u;
+    if u >= 55296 && u <= 56319 && i + 3 < end {
+      let w: i64 = load_be(raw, i + 2, 2);
+      if w >= 56320 && w <= 57343 {
+        c = 65536 + (u - 55296) * 1024 + (w - 56320);
+        i = i + 2;
+      }
+    }
+    if c >= 55296 && c <= 57343 {
+      units.push(Unit { offset: len(text), code: c });
+      c = 65533;
+    }
+    text = string_push_char(move text, c);
+    i = i + 2;
+  }
+  return Family { text: move text, units: move units };
+}
+
+// Defer decoding until selection. The budget is charged even for unsupported encodings.
+struct Candidate { raw: ref [u8], rank: i64 }
+
+fn read_name(table: [u8]) -> Family ! alloc {
+  if len(table) < 6 { return Family { text: string_new(), units: vec_new::<Unit>() }; }
+  let count: i64 = load_be(table, 2, 2);
+  let strings_at: i64 = load_be(table, 4, 2);
+  let mut best: Candidate = Candidate { raw: subview(table, 0, 0), rank: 0 };
+  let mut budget: i64 = 65536;
+  for index in 0..count
+    invariant 0 <= budget && budget <= 65536
+    invariant len(best.raw) <= 512
+  {
+    let at: i64 = 6 + index * 12;
+    if at + 12 > len(table) { break; }
+    let platform: i64 = load_be(table, at, 2);
+    let encoding: i64 = load_be(table, at + 2, 2);
+    let id: i64 = load_be(table, at + 6, 2);
+    let size: i64 = load_be(table, at + 8, 2);
+    let off: i64 = strings_at + load_be(table, at + 10, 2);
+    if (id != 1 && id != 16) || size > 512 || off + size > len(table) { continue; }
+    if size > budget { break; }
+    budget = budget - size;
+    let mac: bool = platform == 1 && encoding == 0;
+    let unicode: bool = platform == 0 || (platform == 3 && (encoding == 0 || encoding == 1 || encoding == 10));
+    if (!mac && !unicode) || size == 0 || (unicode && size < 2) { continue; }
+    // ID 16 outranks ID 1. First Mac wins, last Unicode wins.
+    let mut rank: i64 = 1;
+    if id == 16 { rank = rank + 2; }
+    if unicode { rank = rank + 1; }
+    if rank > best.rank || (unicode && rank == best.rank) {
+      best.raw = subview(table, off, off + size);
+      best.rank = rank;
+    }
+  }
+  if best.rank == 1 || best.rank == 3 { return mac_roman(best.raw); }
+  return utf16be(best.raw);
+}
+
+fn read_font_info(t: FontTables) -> FontInfo ! alloc
+  ensures 1 <= result.weight && result.weight <= 1000
+  ensures result.italic == (len(t.os2) >= 64 && load_be(t.os2, 62, 2) % 2 == 1)
+  ensures result.weight == 400 || (len(t.os2) >= 64 && result.weight == load_be(t.os2, 4, 2))
+  ensures !(len(t.os2) >= 64 && 1 <= load_be(t.os2, 4, 2) && load_be(t.os2, 4, 2) <= 1000) || result.weight == load_be(t.os2, 4, 2)
+{
+  let mut weight: i64 = 400;
+  let mut italic: bool = false;
+  if len(t.os2) >= 64 {
+    let klass: i64 = load_be(t.os2, 4, 2);
+    if klass >= 1 && klass <= 1000 { weight = klass; }
+    italic = load_be(t.os2, 62, 2) % 2 == 1;
+  }
+  return FontInfo { family: read_name(t.name), weight: weight, italic: italic };
+}
+
+pub fn sfnt_info(bytes: [u8]) -> FontInfo ! alloc {
+  let t: FontTables = sfnt_tables(bytes);
+  return read_font_info(t);
+}
+
+pub fn table_info(name: [u8], os2: [u8]) -> FontInfo ! alloc {
+  let t: FontTables = FontTables { name: name, os2: os2, has_name: true, has_os2: true };
+  return read_font_info(t);
+}
