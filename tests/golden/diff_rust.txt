@@ -418,7 +418,7 @@ must_reject|tests/must_reject/cd38_ev_error.pruv	4 cases: ok 4	VT=3c0b640127f7	V
 must_reject|tests/must_reject/cd39_ev_event_slot.pruv	4 cases: ok 4	VT=4132c93a8357	Vt=4132c93a8357	vT=64ea166dcb46	vt=64ea166dcb46
 must_reject|tests/must_reject/cd40_ev_exit.pruv	4 cases: ok 4	VT=d329a9d60321	Vt=d329a9d60321	vT=57d08399b333	vt=57d08399b333
 must_reject|tests/must_reject/entry_bound_call.pruv	4 cases: ok 4	VT=f061faf5cd7c	Vt=4994bd1f1577	vT=22192dc23330	vt=8cb2b44b2c5a
-must_reject|tests/must_reject/entry_bytes_llvm.pruv	4 cases: ok 4	VT=d8e7caa3b663	Vt=d8e7caa3b663	vT=3e6fdfc775fc	vt=3e6fdfc775fc
+must_reject|tests/must_reject/entry_bytes_llvm.pruv	4 cases: ok 4	VT=d8e7caa3b663	Vt=d8e7caa3b663	vT=fea97a0701cf	vt=fea97a0701cf
 must_reject|tests/must_reject/entry_bytes_param.pruv	4 cases: error type/entry_signature 4	VT=efcfc0d95f56	Vt=efcfc0d95f56	vT=efcfc0d95f56	vt=efcfc0d95f56
 must_reject|tests/must_reject/entry_event_take.pruv	4 cases: error type/entry_signature 4	VT=dea413b4ebab	Vt=dea413b4ebab	vT=dea413b4ebab	vt=dea413b4ebab
 must_reject|tests/must_reject/entry_index_llvm.pruv	4 cases: ok 4	VT=dd09e7f7119b	Vt=dd09e7f7119b	vT=84c08151b2db	vt=84c08151b2db

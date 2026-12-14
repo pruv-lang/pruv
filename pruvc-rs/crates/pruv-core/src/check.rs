@@ -4727,6 +4727,7 @@ impl Checker {
             // DOC-1: a direct Rust result can move a String-keyed posting
             // index as a whole. Do not widen option, parameter or map-value rules.
             let index_record = !napi && ret.is_user_type() && ret.args.is_empty()
+                && !crate::gtype::is_tuple_name(&ret.name)
                 && self.struct_decl(&f.ret).is_some_and(|d| d.tparams.is_empty() && d.host.is_none()
                     && d.fields.iter().any(|a| a.ty == "hashmap<string,i64>")
                     && d.fields.iter().all(|a| matches!(a.ty.as_str(), "hashmap<string,i64>" | "i64" | "f64")

@@ -18,6 +18,9 @@ pub fn first(parts: Vec<Part>) -> i64 requires len(parts) > 0 {
     return len(vec_get::<Part>(parts, 0).text);
 }
 pub fn through(parts: Vec<Part>) -> i64 requires len(parts) > 0 { return first(parts); }
+pub fn positive(v: Vec<i64>) -> i64 requires len(v) > 0 requires v[0] > 0 {
+    return vec_get::<i64>(v, 0);
+}
 pub fn byte_count(bytes: [u8]) -> i64 requires len(bytes) <= 2 { return len(bytes); }
 pub fn clear(inout bytes: [u8]) -> () requires len(bytes) > 0 { bytes[0] = 0; }
 pub struct Index { avg: f64, ids: HashMap<String, i64> }

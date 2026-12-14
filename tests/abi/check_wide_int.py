@@ -121,6 +121,9 @@ def check_admission_limits(compiler, work):
         # R-6f-3a admits a String-to-i64 index on Rust, but not a boolean map.
         ("entry_signature", "pub struct FileMap { files: HashMap<String, bool> } "
          "pub fn f() -> FileMap ! alloc { return FileMap { files: map_new::<String, bool>() }; }"),
+        # A synthesized tuple is not a named index record.
+        ("entry_signature", "pub fn f() -> (HashMap<String, i64>, i64) ! alloc { "
+         "return (map_new::<String, i64>(), 0); }"),
         ("small_int_unsupported", "pub enum E { Bad(n: i64) } "
          "pub fn f(n: u64) -> Result<u64, E> { return Ok::<u64, E>(n); }"),
         ("small_int_unsupported", "pub fn f() -> i64 ! alloc { "

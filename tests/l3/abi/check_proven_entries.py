@@ -695,7 +695,8 @@ def main(work, rs, py, vs_py=False, gargs=None):
 
 
 def check_bound_inputs(work, driver, rustc):
-    source = Path(__file__).resolve().parents[2] / "spec" / "r6f_3a_host_values.pruv"
+    tests = Path(__file__).resolve().parents[2]
+    source = tests / "spec" / "r6f_3a_host_values.pruv"
     for flags in ((), ("--proven-entries", "--no-verify"), ("--proven-entries", "--trust-callers")):
         assert b"pruv_bind_" not in compile_source(driver, source, work / "bound.rs", flags)
     code = compile_source(driver, source, work / "bound.rs", ("--proven-entries",))
@@ -703,13 +704,32 @@ def check_bound_inputs(work, driver, rustc):
     assert b"pruv_elem.request.message.as_ref()" in code
     assert b"fn first__pruv_body(parts: &[Part])" in code
     assert b"fn through__pruv_body(parts: &[Part])" in code
-    for fn in (b"first", b"through", b"byte_count"):
+    assert b"fn positive__pruv_body(v: &[i64])" in code
+    for fn in (b"first", b"through", b"byte_count", b"positive"):
         binder = code.split(b"fn pruv_bind_" + fn + b"<", 1)[1].split(b"\n}", 1)[0]
         checks, call = binder.split(b"move || ")
         assert b"requires violated" in checks and b"invalid representation" in checks
         assert call.startswith(fn + b"__pruv_body(") and b"if " not in call
+    # Keep the fused return in the ordinary entry, never in the binder.
+    add = (tests / "runtime" / "p3_f1_order.pruv").read_text(encoding="utf-8")
+    (work / "fused.pruv").write_text(add.replace("fn add(", "pub fn add("), encoding="utf-8")
+    fused = compile_source(driver, work / "fused.pruv", work / "fused.rs", ("--proven-entries",))
+    wrapper, binder = fused.split(b"pub fn pruv_bind_add", 1)
+    assert b"return pruv_fc" in wrapper and b"pruv_fc" not in binder
+    # No other byte arrays may pull in the fallback helpers for this source.
+    compile_source(driver, tests / "must_reject" / "entry_bytes_llvm.pruv", work / "fallback.rs", ("--no-verify",))
     host = '''include!("bound.rs");
+mod fused;
+mod fallback;
 fn main() {
+    let sum = fused::pruv_bind_add(&[1, 2], &[3, 4]);
+    assert_eq!(sum(), vec![4, 6]);
+    assert_eq!(sum(), fused::add(&[1, 2], &[3, 4]));
+    assert!(std::panic::catch_unwind(|| { let _ = fused::pruv_bind_add(&[0, 2000], &[5000, 0]); }).is_err());
+    assert_eq!(fallback::encode(true), Some(vec![0]));
+    assert_eq!(fallback::encode(false), None);
+    assert_eq!(pruv_bind_positive(&[0, 7][1..])(), 7);
+    assert!(std::panic::catch_unwind(|| { let _ = pruv_bind_positive(&[0]); }).is_err());
     let item = || Item { request: Request { message: Some("ok".into()) } };
     assert_eq!(inspect(&Event::Admit(item(), vec![item()])), 2);
     assert_eq!(inspect(&Event::Admit(item(), vec![Item { request: Request { message: None } }])), 0);
@@ -730,6 +750,7 @@ fn main() {
     assert result.returncode == 0, result.stderr
     result = run([str(work / "host")])
     assert result.returncode == 0, result.stderr
+    assert "forall t in 0..len(a)" in result.stderr, result.stderr
     host_rejects(rustc, work, '''include!("bound.rs");
 fn main() {
     let mut parts = [Part { text: "hi".into() }];

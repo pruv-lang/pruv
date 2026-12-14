@@ -2874,8 +2874,8 @@ impl<'a> Gen<'a> {
         }
         if !self.verified {
             self.out.push(SAFE_PRELUDE.to_string());
-            // A match binder can be the only byte array in the program.
-            if u8_used || self.prog.functions.iter().any(|f| f.trusted() && f.ret == "option<array_u8>") {
+            // A match binder or Some(alloc(...)) can be the only byte array.
+            if u8_used || self.prog.functions.iter().any(|f| f.ret == "option<array_u8>") {
                 self.out.push(SAFE_PRELUDE_U8.to_string());
             }
             if uses_array_type(self.prog, "array_u16") || self.field_uses("array_u16") {
@@ -3561,7 +3561,8 @@ impl<'a> Gen<'a> {
         let mut guard = if is_pub && self.raw.as_deref() != Some("crate") { len_guard(f, host_entry) } else { Vec::new() };
         let mut owned = if is_pub && host_entry { owned_len_guards(f, self) } else { Vec::new() };
         let guarded: Vec<&str> = if guard.is_empty() { Vec::new() } else { len_params(f, host_entry).iter().map(|p| p.name.as_str()).collect() };
-        self.req_skip = if checked && self.fuse_plan(f).is_none() {
+        let fusion = if checked { self.fuse_plan(f) } else { None };
+        self.req_skip = if checked && fusion.is_none() {
             f.requires.iter().map(|r| self.req_implied(f, r, &guarded)).collect()
         } else {
             Vec::new()
@@ -3584,6 +3585,7 @@ impl<'a> Gen<'a> {
             }
         }
         let checks_start = self.out.len();
+        let mut fused_line = None;
         for line in &guard {
             self.emit(1, line);
         }
@@ -3599,11 +3601,11 @@ impl<'a> Gen<'a> {
                 self.emit(1, line);
             }
             // GAPFIX-14b S7: the budget only when a generated check reads it (quantifiers, structural ==, sizes)
-            if checks.iter().any(|c| uses_budget(c)) || self.fuse_plan(f).is_some() {
+            if checks.iter().any(|c| uses_budget(c)) || fusion.is_some() {
                 let line = format!("let mut pruv_budget: i64 = {};", fmt_underscore(self.budget));
                 self.emit(1, &line);
             }
-            match self.fuse_plan(f) {
+            match fusion {
                 None => {
                     for line in &checks {
                         self.emit(1, line);
@@ -3615,6 +3617,7 @@ impl<'a> Gen<'a> {
                         self.emit(1, line);
                     }
                     let text = self.fuse_text(f, &plan)?;
+                    fused_line = Some(self.out.len());
                     self.emit(1, &text);
                     for line in &checks[plan.start..] {
                         self.emit(1, line);
@@ -3646,7 +3649,11 @@ impl<'a> Gen<'a> {
             let result = ret.strip_prefix(" -> ").unwrap_or("()");
             self.bound_entries.push_str(&format!(
                 "\n{allow}\n#[inline]\npub fn pruv_bind_{name}<'a>({inputs}) -> impl ::std::ops::Fn() -> {result} + 'a {{\n"));
-            for check in &self.out[checks_start..] {
+            // The fused branch computes and returns the result. Binding only
+            // validates inputs, using the original ordered requires below it.
+            for i in checks_start..self.out.len() {
+                if Some(i) == fused_line { continue; }
+                let check = &self.out[i];
                 self.bound_entries.push_str(check);
                 self.bound_entries.push('\n');
             }
@@ -10835,6 +10842,7 @@ fn slice_reads(prog: &Program, fns: &HashMap<String, &Function>) -> HashSet<(Str
             let mut visit = |node: Node<'_>| match node {
                 Node::Expr(e) if whole(e) => uses += 1,
                 Node::ForMap(w) if whole(&w.place) => allowed += 1,
+                Node::Expr(Expr::Index(x)) if whole(&x.array) => allowed += 1,
                 Node::Expr(Expr::Call(c)) => {
                     if let Some(h) = fns.get(&c.name) {
                         for (arg, dest) in c.args.iter().zip(&h.params) {

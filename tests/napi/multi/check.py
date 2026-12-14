@@ -156,9 +156,9 @@ pub fn root_fn() -> bool { return true; }
     probe("--napi-entry", "crate::tree_windows::taskkill", "--napi-entry", "crate::a::ProcessHandle", error="napi_glue")
     root.write_text("fn legacy() -> bool { return true; }", encoding="utf-8")
     probe(*entry, error="napi_glue")
-    root.write_text("pub fn bad() -> Option<[u8]> ! alloc { return None; }", encoding="utf-8")
-    probe(kind="rs", error="entry_signature")
-    probe()
+    root.write_text("pub fn optional_bytes() -> Option<[u8]> ! alloc { return None; }", encoding="utf-8")
+    assert "pub fn optional_bytes() -> ::std::option::Option<::std::vec::Vec<u8>>" in probe(kind="rs")
+    assert "pub fn export_optional_bytes() -> napi::Result<Option<Buffer>>" in probe()
     # Standalone fallible constructors must be selected before signature checks.
     root.write_text("mod request;", encoding="utf-8")
     shutil.copy(HERE.parents[1] / "iod/request.pruv", work)
