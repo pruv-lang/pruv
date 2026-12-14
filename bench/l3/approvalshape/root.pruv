@@ -1,0 +1,388 @@
+// Node zero is the root. Direct children occupy [lo, hi) in Object.keys or array
+// order. A missing lookup returns len(doc). An invalid span has lo == hi == 0.
+pub enum Value { Null, Flag(b: bool), Number(n: f64), Text(s: String), Array(lo: usize, hi: usize), Object(lo: usize, hi: usize) }
+pub struct Node { key: String, value: Value }
+pub fn plain(doc: Vec<Node>, i: usize) -> bool {
+  if i >= usize(len(doc)) { return false; }
+  match vec_get::<Node>(doc,i).value {
+    Value::Object(_,_) => { return true; }
+    _ => { return false; }
+  }
+}
+pub struct Choice { value: String, label: String }
+pub enum DefaultValue { Missing, Flag(b: bool), Number(n: f64), Text(s: String), Many(items: Vec<String>) }
+pub struct Field {
+  name: String, label: String, description: Option<String>, required: bool,
+  kind: String, options: Vec<Choice>, format: Option<String>,
+  min_length: Option<f64>, max_length: Option<f64>, minimum: Option<f64>, maximum: Option<f64>,
+  min_items: Option<f64>, max_items: Option<f64>, initial: DefaultValue
+}
+pub struct Answer { key: String, value: String }
+pub struct Question { question: String, header: String, options: Vec<QuestionOption>, multi_select: bool }
+pub struct QuestionOption { label: String, description: String }
+const ELICITATION_TEXT: usize = 4000;
+
+struct Span { lo: usize, hi: usize }
+fn span(doc: Vec<Node>, i: usize, object: bool) -> Span
+  ensures result.lo <= result.hi && result.hi <= len(doc)
+{
+  if i < usize(len(doc)) {
+    match vec_get::<Node>(doc,i).value {
+      Value::Object(a,b) => {
+        if object && a > 0 && a <= b && b <= usize(len(doc)) { return Span { lo:a, hi:b }; }
+      }
+      Value::Array(a,b) => {
+        if !object && a > 0 && a <= b && b <= usize(len(doc)) { return Span { lo:a, hi:b }; }
+      }
+      _ => {}
+    }
+  }
+  return Span { lo:0, hi:0 };
+}
+fn find(doc: Vec<Node>, i: usize, key: str) -> usize
+  ensures result <= len(doc)
+{
+  let r: Span = span(doc,i,true);
+  for j in r.lo..r.hi { if vec_get::<Node>(doc,j).key == key { return j; } }
+  return usize(len(doc));
+}
+fn is(doc: Vec<Node>, i: usize, s: str) -> bool {
+  if i < usize(len(doc)) {
+    if let Value::Text(t) = vec_get::<Node>(doc,i).value { return t == s; }
+  }
+  return false;
+}
+fn nonblank(s: str) -> bool {
+  for c in s.chars() {
+    if c != '\u{feff}' && (c == '\u{85}' || !c.is_whitespace()) { return true; }
+  }
+  return false;
+}
+fn short_text(doc: Vec<Node>, i: usize, max: usize, filled: bool) -> bool
+  ensures result ==> i < len(doc)
+{
+  if i < usize(len(doc)) {
+    if let Value::Text(s) = vec_get::<Node>(doc,i).value {
+      return (!filled || nonblank(s)) && s.encode_utf16().count() <= max;
+    }
+  }
+  return false;
+}
+fn flag(doc: Vec<Node>, i: usize) -> bool {
+  if i < usize(len(doc)) {
+    if let Value::Flag(_) = vec_get::<Node>(doc,i).value { return true; }
+  }
+  return false;
+}
+fn truthy(doc: Vec<Node>, i: usize) -> bool {
+  if i >= usize(len(doc)) { return false; }
+  match vec_get::<Node>(doc,i).value {
+    Value::Null => { return false; }
+    Value::Flag(b) => { return b; }
+    Value::Number(n) => { return n != 0.0; }
+    Value::Text(s) => { return len(s) > 0; }
+    _ => { return true; }
+  }
+}
+pub fn valid_questions(doc: Vec<Node>) -> bool {
+  let qs: Span = span(doc,0,false);
+  if qs.hi == qs.lo || qs.hi - qs.lo > 4 { return false; }
+  for i in qs.lo..qs.hi {
+    let q: usize = find(doc,i,"question");
+    if !short_text(doc,q,2000,true) { return false; }
+    if let Value::Text(s) = vec_get::<Node>(doc,q).value {
+      for j in qs.lo..i { if is(doc,find(doc,j,"question"),s) { return false; } }
+    }
+    if !short_text(doc,find(doc,i,"header"),60,false) || !flag(doc,find(doc,i,"multiSelect")) { return false; }
+    let opts: Span = span(doc,find(doc,i,"options"),false);
+    if opts.hi - opts.lo < 2 || opts.hi - opts.lo > 4 { return false; }
+    for j in opts.lo..opts.hi {
+      if !short_text(doc,find(doc,j,"label"),200,true) || !short_text(doc,find(doc,j,"description"),1000,false) { return false; }
+    }
+  }
+  return true;
+}
+pub fn valid_answers(qs: Vec<Question>, doc: Vec<Node>) -> bool {
+  let a: Span = span(doc,0,true);
+  if a.lo == 0 || a.hi - a.lo != usize(len(qs)) { return false; }
+  for q in &qs { if !short_text(doc,find(doc,0,q.question),4000,true) { return false; } }
+  return true;
+}
+// At most four distinct answer keys. Undefined compares equal to the empty map.
+pub fn same_answers(left: Option<Vec<Answer>>, right: Option<Vec<Answer>>) -> bool {
+  let Some(a) = left else {
+    if let Some(other) = right { return len(other) == 0; }
+    return true;
+  };
+  let Some(b) = right else { return len(a) == 0; };
+  if len(a) != len(b) { return false; }
+  for x in &a {
+    let mut found: bool = false;
+    for y in &b {
+      if x.key == y.key {
+        if x.value != y.value { return false; }
+        found = true;
+        break;
+      }
+    }
+    if !found { return false; }
+  }
+  return true;
+}
+fn name_ok(s: str) -> bool {
+  if len(s) == 0 || s.encode_utf16().count() > 200 || s == "__proto__" || s == "constructor" || s == "prototype" { return false; }
+  for c in s.chars() { if c < ' ' || c == '\u{7f}' { return false; } }
+  return true;
+}
+fn number(doc: Vec<Node>, i: usize, integer: bool, count: bool) -> Option<f64> {
+  if i < usize(len(doc)) {
+    if let Value::Number(n) = vec_get::<Node>(doc,i).value {
+      if f64_is_finite(n) && (!integer || f64_fract(n) == 0.0) && (!count || (n >= 0.0 && n <= 9007199254740991.0)) { return Some(n); }
+    }
+  }
+  return None;
+}
+
+fn only_keys(doc: Vec<Node>, i: usize, mode: str) -> bool {
+  let r: Span = span(doc,i,true);
+  for j in r.lo..r.hi {
+    let k: ref str = vec_get::<Node>(doc,j).key;
+    if mode == "schema" {
+      if k != "type" && k != "$schema" && k != "properties" && k != "required" { return false; }
+    } else if mode == "item" {
+      if k != "type" && k != "enum" { return false; }
+    } else if mode == "any" {
+      if k != "anyOf" { return false; }
+    } else if mode == "pair" {
+      if k != "const" && k != "title" { return false; }
+    } else if k != "type" && k != "description" && k != "title" && k != "default"
+      && !(mode == "number" && (k == "minimum" || k == "maximum"))
+      && !(mode == "array" && (k == "items" || k == "minItems" || k == "maxItems"))
+      && !(mode == "string" && (k == "format" || k == "minLength" || k == "maxLength"))
+      && !(mode == "one" && k == "oneOf")
+      && !(mode == "enum" && (k == "enum" || k == "enumNames")) { return false; }
+  }
+  return true;
+}
+fn contains(options: Vec<Choice>, doc: Vec<Node>, i: usize) -> bool {
+  for o in &options { if is(doc,i,o.value) { return true; } }
+  return false;
+}
+fn choices(doc: Vec<Node>, list: usize, titles: usize, pairs: bool, stored: bool) -> Option<Vec<Choice>> ! alloc {
+  let a: Span = span(doc,list,false);
+  let t: Span = span(doc,titles,false);
+  if a.hi == a.lo || a.hi - a.lo > 100
+    || (titles < usize(len(doc)) && (t.lo == 0 || t.hi - t.lo != a.hi - a.lo)) { return None; }
+  let mut out: Vec<Choice> = vec_new::<Choice>();
+  for j in a.lo..a.hi invariant len(out) <= j - a.lo {
+    let mut v: usize = j;
+    let mut l: usize = usize(len(doc));
+    if pairs {
+      if !stored && !only_keys(doc,j,"pair") { return None; }
+      v = if stored { find(doc,j,"value") } else { find(doc,j,"const") };
+      l = if stored { find(doc,j,"label") } else { find(doc,j,"title") };
+    } else if t.lo != 0 { l = t.lo + (j - a.lo); }
+    if !short_text(doc,v,500,false) || contains(out,doc,v) || ((pairs || t.lo != 0) && !short_text(doc,l,500,false)) { return None; }
+    if let Value::Text(s) = vec_get::<Node>(doc,v).value {
+      let mut label: String = string_new();
+      if l < usize(len(doc)) {
+        if let Value::Text(x) = vec_get::<Node>(doc,l).value { label = string_from(x); }
+      }
+      if len(label) == 0 { label = string_from(s); }
+      out = vec_push::<Choice>(move out,Choice { value:string_from(s), label:move label });
+    }
+  }
+  return Some(move out);
+}
+
+// Read fieldSchema's projection directly, without building a second JSON tree.
+fn field_schema(doc: Vec<Node>, i: usize, name: str, required: bool, stored: bool) -> Option<Field> ! alloc {
+  if !name_ok(name) || !plain(doc,i) { return None; }
+  let n: usize = usize(len(doc));
+  let title: usize = if stored { find(doc,i,"label") } else { find(doc,i,"title") };
+  let d: usize = find(doc,i,"description");
+  let mut label: String = string_new();
+  if title < n {
+    if !short_text(doc,title,500,false) { return None; }
+    if let Value::Text(s) = vec_get::<Node>(doc,title).value { if nonblank(s) { label = string_from(s); } }
+  }
+  if len(label) == 0 { label = string_from(name); }
+  let mut description: Option<String> = None;
+  if d < n && (!stored || truthy(doc,d)) {
+    if !short_text(doc,d,ELICITATION_TEXT,false) { return None; }
+    if let Value::Text(s) = vec_get::<Node>(doc,d).value { if len(s) > 0 { description = Some(string_from(s)); } }
+  }
+  let f: Field = Field {
+    name:string_from(name), label:move label, description:move description, required:required,
+    kind:string_new(), options:vec_new::<Choice>(), format:None, min_length:None, max_length:None,
+    minimum:None, maximum:None, min_items:None, max_items:None, initial:DefaultValue::Missing
+  };
+  let ty: usize = find(doc,i,"type");
+  let def: usize = find(doc,i,"default");
+  if is(doc,ty,"boolean") {
+    return boolean_field(doc,i,def,stored,move f);
+  } else if is(doc,ty,"number") || is(doc,ty,"integer") {
+    return numeric_field(doc,i,ty,def,stored,move f);
+  } else if (stored && is(doc,ty,"multiselect")) || (!stored && is(doc,ty,"array")) {
+    return multi_field(doc,i,def,stored,move f);
+  } else if stored || is(doc,ty,"string") {
+    return string_field(doc,i,ty,def,stored,move f);
+  } else { return None; }
+}
+
+fn boolean_field(doc: Vec<Node>, i: usize, def: usize, stored: bool, take field: Field) -> Option<Field> ! alloc {
+  let n: usize = usize(len(doc));
+  let mut f: Field = move field;
+  if !stored && !only_keys(doc,i,"boolean") { return None; }
+  f.kind = string_from("boolean");
+  if def < n {
+    if let Value::Flag(b) = vec_get::<Node>(doc,def).value { f.initial = DefaultValue::Flag(b); }
+    else { return None; }
+  }
+  return Some(move f);
+}
+
+fn numeric_field(doc: Vec<Node>, i: usize, ty: usize, def: usize, stored: bool, take field: Field) -> Option<Field> ! alloc {
+  let n: usize = usize(len(doc));
+  let mut f: Field = move field;
+  if !stored && !only_keys(doc,i,"number") { return None; }
+  let int: bool = is(doc,ty,"integer");
+  f.kind = if int { string_from("integer") } else { string_from("number") };
+  let lo: usize = find(doc,i,"minimum");
+  let hi: usize = find(doc,i,"maximum");
+  if lo < n { let Some(x) = number(doc,lo,int,false) else { return None; }; f.minimum = Some(x); }
+  if hi < n { let Some(x) = number(doc,hi,int,false) else { return None; }; f.maximum = Some(x); }
+  if def < n { let Some(x) = number(doc,def,int,false) else { return None; }; f.initial = DefaultValue::Number(x); }
+  return Some(move f);
+}
+
+fn multi_field(doc: Vec<Node>, i: usize, def: usize, stored: bool, take field: Field) -> Option<Field> ! alloc {
+  let n: usize = usize(len(doc));
+  let mut f: Field = move field;
+  let mut list: usize = n;
+  let mut pairs: bool = true;
+  if stored {
+    list = find(doc,i,"options");
+  } else {
+    if !only_keys(doc,i,"array") { return None; }
+    let items: usize = find(doc,i,"items");
+    if !plain(doc,items) { return None; }
+    list = find(doc,items,"anyOf");
+    if span(doc,list,false).lo == 0 || !only_keys(doc,items,"any") {
+      if !is(doc,find(doc,items,"type"),"string") || !only_keys(doc,items,"item") { return None; }
+      list = find(doc,items,"enum");
+      pairs = false;
+    }
+  }
+  let Some(opts) = choices(doc,list,n,pairs,stored) else { return None; };
+  f.options = move opts;
+  f.kind = string_from("multiselect");
+  let lo: usize = find(doc,i,"minItems");
+  let hi: usize = find(doc,i,"maxItems");
+  if lo < n { let Some(x) = number(doc,lo,true,true) else { return None; }; f.min_items = Some(x); }
+  if hi < n { let Some(x) = number(doc,hi,true,true) else { return None; }; f.max_items = Some(x); }
+  if def < n {
+    let a: Span = span(doc,def,false);
+    if a.lo == 0 { return None; }
+    let mut values: Vec<String> = vec_new::<String>();
+    for j in a.lo..a.hi invariant len(values) <= j - a.lo {
+      if !contains(f.options,doc,j) { return None; }
+      if let Value::Text(s) = vec_get::<Node>(doc,j).value {
+        for v in &values { if v == s { return None; } }
+        values = vec_push::<String>(move values,string_from(s));
+      }
+    }
+    f.initial = DefaultValue::Many(move values);
+  }
+  return Some(move f);
+}
+
+fn string_field(doc: Vec<Node>, i: usize, ty: usize, def: usize, stored: bool, take field: Field) -> Option<Field> ! alloc {
+  let n: usize = usize(len(doc));
+  let mut f: Field = move field;
+  let one: usize = if stored { find(doc,i,"options") } else { find(doc,i,"oneOf") };
+  let enums: usize = find(doc,i,"enum");
+  let pairs: bool = if stored { is(doc,ty,"select") } else { span(doc,one,false).lo != 0 };
+  if pairs || (!stored && span(doc,enums,false).lo != 0) {
+    if !stored && !(if pairs { only_keys(doc,i,"one") } else { only_keys(doc,i,"enum") }) { return None; }
+    let list: usize = if pairs { one } else { enums };
+    let titles: usize = if pairs { n } else { find(doc,i,"enumNames") };
+    let Some(opts) = choices(doc,list,titles,pairs,stored) else { return None; };
+    f.options = move opts;
+    f.kind = string_from("select");
+    if def < n && !contains(f.options,doc,def) { return None; }
+  } else {
+    if !stored && !only_keys(doc,i,"string") { return None; }
+    f.kind = string_from("string");
+    let fmt: usize = find(doc,i,"format");
+    if fmt < n && (!stored || truthy(doc,fmt)) {
+      if !is(doc,fmt,"email") && !is(doc,fmt,"date") && !is(doc,fmt,"date-time") { return None; }
+      if let Value::Text(s) = vec_get::<Node>(doc,fmt).value { f.format = Some(string_from(s)); }
+    }
+    let lo: usize = find(doc,i,"minLength");
+    let hi: usize = find(doc,i,"maxLength");
+    if lo < n { let Some(x) = number(doc,lo,true,true) else { return None; }; f.min_length = Some(x); }
+    if hi < n { let Some(x) = number(doc,hi,true,true) else { return None; }; f.max_length = Some(x); }
+    if def < n && !short_text(doc,def,ELICITATION_TEXT,false) { return None; }
+  }
+  if def < n {
+    if let Value::Text(s) = vec_get::<Node>(doc,def).value { f.initial = DefaultValue::Text(string_from(s)); }
+  }
+  return Some(move f);
+}
+
+pub fn parse_schema(doc: Vec<Node>) -> Option<Vec<Field>> ! alloc {
+  if !plain(doc,0) || !is(doc,find(doc,0,"type"),"object") || !only_keys(doc,0,"schema") { return None; }
+  let props: usize = find(doc,0,"properties");
+  let schema: usize = find(doc,0,"$schema");
+  if !plain(doc,props) || (schema < usize(len(doc)) && !short_text(doc,schema,500,false)) { return None; }
+  let p: Span = span(doc,props,true);
+  if p.hi - p.lo > 50 { return None; }
+  let required: usize = find(doc,0,"required");
+  let r: Span = span(doc,required,false);
+  if required < usize(len(doc)) && r.lo == 0 { return None; }
+  for j in r.lo..r.hi {
+    if let Value::Text(s) = vec_get::<Node>(doc,j).value {
+      if find(doc,props,s) == usize(len(doc)) { return None; }
+    } else { return None; }
+  }
+  let mut fields: Vec<Field> = vec_new::<Field>();
+  for i in p.lo..p.hi invariant len(fields) <= i - p.lo {
+    let name: ref str = vec_get::<Node>(doc,i).key;
+    let mut req: bool = false;
+    for j in r.lo..r.hi { if is(doc,j,name) { req = true; break; } }
+    let Some(f) = field_schema(doc,i,name,req,false) else { return None; };
+    fields = vec_push::<Field>(move fields,move f);
+  }
+  return Some(move fields);
+}
+
+pub fn valid_elicitation(doc: Vec<Node>) -> bool ! alloc {
+  let server: usize = find(doc,0,"serverName");
+  if !plain(doc,0) || !short_text(doc,server,200,false) || is(doc,server,"")
+    || !short_text(doc,find(doc,0,"message"),ELICITATION_TEXT,false) { return false; }
+  let mode: usize = find(doc,0,"mode");
+  if is(doc,mode,"form") {
+    let fields: Span = span(doc,find(doc,0,"fields"),false);
+    if fields.lo == 0 || fields.hi - fields.lo > 50 { return false; }
+    for i in fields.lo..fields.hi {
+      let key: usize = find(doc,i,"name");
+      if key >= usize(len(doc)) { return false; }
+      if let Value::Text(name) = vec_get::<Node>(doc,key).value {
+        let mut replaced: bool = false;
+        for j in (i + 1)..fields.hi {
+          if is(doc,find(doc,j,"name"),name) { replaced = true; break; }
+        }
+        if !replaced {
+          let Some(f) = field_schema(doc,i,name,truthy(doc,find(doc,i,"required")),true) else { return false; };
+        }
+      } else { return false; }
+    }
+    return true;
+  }
+  if is(doc,mode,"url") {
+    let url: usize = find(doc,0,"url");
+    return short_text(doc,url,4096,false) && !is(doc,url,"") && short_text(doc,find(doc,0,"elicitationId"),500,false);
+  }
+  return is(doc,mode,"unsupported");
+}
