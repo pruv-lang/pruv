@@ -8404,8 +8404,8 @@ and R-6z1-7.
   `-2.5` gives `-2.0`) and `0.49999999999999994` gives `0.0`. A zero result keeps the sign of `x` (`-0.4`
   gives `-0.0`). Both builtins pass through NaN and infinities. Each takes one `f64` (`type/arity`,
   `type/type_mismatch`), is pure and total, and is allowed in contracts. Both names are reserved (`type/reserved`).
-  Both back ends support these builtins. Rust uses `f64::floor` and LLVM uses `llvm.floor.f64`. For `f64_round`,
-  both apply the formula above, using `copysign` on a zero result. Tests:
+  Rust and LLVM use `f64::floor` and `llvm.floor.f64` respectively, with `copysign` to preserve signed zero in `f64_round`.
+  Inside `f64_max` with a positive literal, both can use native rounding because the bound hides negative half ties. Tests:
   [both back ends](tests/spec/r6z1_14_floor_round.pruv), [ties](tests/spec/r6z1_14_round_ties.pruv),
   [negative tie](tests/spec/r6z1_14_round_neg_tie.pruv), [LLVM intrinsics](tests/spec/r6z1_14_floor_round_llvm.pruv),
   [reserved name](tests/must_reject/r6z1_14_reserved_round.pruv),
