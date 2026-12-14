@@ -1,8 +1,8 @@
 # Request source shadow
 
 Lair revision `83dad069e3e24d5f852730adfaa91eec2cee399d`, module `src/backend/request-source.ts`.
-Two of its six entries and the provider redactor run on both Pruv backends.
-Four entries have hand Rust and compiler repros only. No trusted functions
+Three of its six entries and the provider redactor run on both Pruv backends.
+Three entries have hand Rust and compiler repros only. No trusted functions
 implement any part of the port.
 
 ## Run
@@ -31,11 +31,11 @@ outside the timer. Only ratios at or above 1.5x get flagged.
 | incomingRequestSource | 1,903 | hand, Rust, LLVM |
 | reproducedRequestSource | 240 | hand |
 | queuedDeliveriesForStart | 24 | hand |
-| clearBranchSource | 14 | hand |
+| clearBranchSource | 14 | hand, Rust, LLVM |
 | applyTurnDelivery | 650 | hand |
 
 - All 3,099 output rows, SHA-256 `273447616b0494d29bb3f37e900be0a03c50520c52f24b35ec051628a3bb9e39`.
-- The 2,171 shared output rows, SHA-256 `2d31287197b609a8b548eb4d0c50e8d68192e0a2e19332154e0f17e463aca23f`.
+- The 2,185 shared output rows, SHA-256 `4149fd7d72030132222cbc0d5a3aaff4b0e51abbaa0437d14d1faf6d2a900ff9`.
 
 ## Boundary and shapes
 
@@ -60,18 +60,20 @@ projected first record or both the session and turn plus the carried flag.
 The wire codec lives exclusively in the judge. Generated drivers reject any
 unported operation.
 
-The six shared types and 19 functions have zero reviewed shape differences.
+The ten shared types and 20 functions have zero reviewed shape differences.
 The runner checks layouts, signatures, loop and allocation counts and the
-implicit clone of a borrowed scheduled source. See `gaps/` for the four blocked
+implicit clone of a borrowed scheduled source. The clear entry borrows the optional first record
+exclusively, clears the same fields and uses no loops or allocations. G1 and G3
+are positive tests in `gaps/nested.pruv` and `gaps/inout.pruv`.
+See `gaps/` for the three blocked
 entries and minimal examples of the following compiler restrictions.
 
 | ID | Restriction | Minimal example | Affected entries |
 | --- | --- | --- | --- |
-| SHADOW-REQSRC-G1 | An optional record vector with an optional string vector in its element | nested.pruv | reproduce, queue, clear, apply |
 | SHADOW-REQSRC-G2 | Returning a vector of references to records borrowed from an input | borrowed.pruv | queue |
-| SHADOW-REQSRC-G3 | Mutating an optional owned record through an inout parameter | inout.pruv | clear |
 | SHADOW-REQSRC-G4 | Removing a borrowed text key from a set | remove.pruv | apply |
+| SHADOW-REQSRC-G5 | Cloning an optional vector from a borrowed field | reproduce.pruv:20 | reproduce |
 
-Each repro records the first emitted diagnostic. Additional restrictions may
-surface after these are lifted. There are no Pruv measurements for the 928
+Each negative repro records the first emitted diagnostic. Additional restrictions may
+surface after these are lifted. There are no Pruv measurements for the 914
 hand-only cases.

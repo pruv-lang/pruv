@@ -16,8 +16,8 @@ WORK = HERE / 'work'
 PIN = '83dad069e'
 SOURCES = ['src/backend/request-source.ts', 'src/backend/provider-accounts.ts', 'src/shared/request-source.ts']
 EXPECTED = '273447616b0494d29bb3f37e900be0a03c50520c52f24b35ec051628a3bb9e39'
-PORT = '2d31287197b609a8b548eb4d0c50e8d68192e0a2e19332154e0f17e463aca23f'
-OPS = (b'redact', b'title', b'incoming')
+PORT = '4149fd7d72030132222cbc0d5a3aaff4b0e51abbaa0437d14d1faf6d2a900ff9'
+OPS = (b'redact', b'title', b'incoming', b'clear')
 LANES = ('hand', 'rust', 'llvm')
 
 
@@ -87,7 +87,7 @@ def judge():
     if len(rows) != len(inputs) or len(rows) != 3099 or hashlib.sha256(b''.join(rows)).hexdigest() != EXPECTED:
         raise RuntimeError('TS cases changed')
     selected = [i for i, x in enumerate(inputs) if x.split(b' ', 1)[0] in OPS]
-    if len(selected) != 2171 or hashlib.sha256(b''.join(rows[i] for i in selected)).hexdigest() != PORT:
+    if len(selected) != 2185 or hashlib.sha256(b''.join(rows[i] for i in selected)).hexdigest() != PORT:
         raise RuntimeError('Pruv subset changed')
     for lane in LANES:
         resources(4)
@@ -106,9 +106,12 @@ def judge():
 
 
 def shape(path):
-    # Compare the shared implementation only. The last four hand entries
-    # have no corresponding executable Pruv functions.
-    text = (HERE / path).read_text(encoding='utf8').split('// The remaining four entries')[0]
+    text = (HERE / path).read_text(encoding='utf8')
+    if path.endswith('.rs'):
+        # Include all types reachable from clear, but no hand-only entries.
+        text = (text[:text.index('pub struct Turn {')]
+                + text[text.index('pub struct BranchFirst {'):text.index('pub struct Branch {')]
+                + text[text.index('pub fn clear_branch_source('):text.index('pub fn apply_turn_delivery(')])
     text = re.sub(r'//[^\n]*', '', text)
     compact = lambda s: re.sub(r'\bpub\b|\s', '', s).rstrip(',')
     types = {}
@@ -126,13 +129,14 @@ def shape(path):
         if path.endswith('.rs'):
             # Pruv read parameters borrow text, records, slices and owned options.
             # Preserve the difference between a borrowed and an owned parameter.
-            if '&mut' in args or re.search(r': (?:Option<|Remote|SentFrom|String|Vec<)', args):
+            if re.search(r': (?:Option<|Remote|SentFrom|String|Vec<)', args):
                 raise RuntimeError(f'Review ownership of {name}')
+            args = re.sub(r'(\w+): &mut ', r'inout \1: ', args)
             args = re.sub(r'&|\bmut\b', '', args)
         ret = re.split(r'!|requires|ensures|from\(', ret)[0].replace('ref str','&str')
         # Returning a read Option<Record> clones it (checked in generated.rs).
         body = body.replace('return scheduled;', 'return scheduled.clone();')
-        functions[name] = compact(args), compact(ret), tuple(len(re.findall(p,body)) for p in operations)
+        functions[name] = compact(args), compact(ret) or '->()', tuple(len(re.findall(p,body)) for p in operations)
     return types, functions
 
 
@@ -142,22 +146,28 @@ def structure():
         for name in sorted(a.keys() | b.keys()):
             if a.get(name) != b.get(name):
                 raise RuntimeError(f'Structure: {name}: {a.get(name)} vs {b.get(name)}')
-    if (len(hand[0]),len(hand[1])) != (6,19):
+    if (len(hand[0]),len(hand[1])) != (10,20):
         raise RuntimeError('Incomplete structure check')
-    print('6 types and 19 functions match. Excluded: reproduce, queue, clear, apply.')
+    print('10 types and 20 functions match. Excluded: reproduce, queue, apply.')
 
 
 def gaps(compiler):
     files = sorted((HERE/'gaps').glob('*.pruv'))
-    if len(files) != 8:
-        raise RuntimeError('Expected four blocked entries and four minimal repros')
+    if len(files) != 7:
+        raise RuntimeError('Expected three blocked entries and four minimal repros')
     for path in files:
-        expected = json.loads(path.read_text(encoding='utf8').split('// Diagnostic: ')[1])
+        positive = path.stem in ('nested', 'inout')
+        expected = None if positive else json.loads(path.read_text(encoding='utf8').split('// Diagnostic: ')[1])
         for backend in ['rs', 'll']:
             proc = subprocess.run([compiler, path, '--emit', backend, '-o', WORK/('gap.'+backend)],
                                   cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            if proc.returncode != 1 or json.loads(proc.stdout) != expected:
+            if positive and proc.returncode == 0:
+                continue
+            if positive or proc.returncode != 1 or json.loads(proc.stdout) != expected:
                 raise RuntimeError(f'Changed gap {path.name} {backend}: {proc.stdout[:500]!r}')
+        if positive:
+            print(path.name, 'accepted')
+            continue
         print(path.name, expected['stage'], expected['code'], expected['line'], expected['col'])
 
 

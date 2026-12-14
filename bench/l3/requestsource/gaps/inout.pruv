@@ -2,4 +2,3 @@ pub struct BranchFirst { id: String }
 pub fn clear(inout first: Option<BranchFirst>) -> () ! alloc {
     if let Some(f) = first { f.id = string_new(); }
 }
-// Diagnostic: {"stage": "type", "line": 2, "col": 14, "code": "inout_type", "message": "inout parameter first cannot have the type Option<crate::BranchFirst>", "fix": "use a scalar, an array, a String, a non-generic struct, or a vector or an owned map with scalar or String keys, or remove inout", "file": "inout.pruv"}

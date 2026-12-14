@@ -331,7 +331,7 @@ pub fn incoming_request_source(
     }
 }
 
-// The remaining four entries have typed Pruv repros under gaps/.
+// Additional source records. Three entries still have repros under gaps/.
 use std::collections::{HashMap, HashSet};
 #[derive(Clone, Default)]
 pub struct Sources {

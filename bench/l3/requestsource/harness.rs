@@ -110,6 +110,11 @@ record!(RequestSource, kind, id, session_id, sender_title, title);
 record!(RemoteAi, session_title, session_id);
 record!(Remote, device, name, ai);
 
+record!(Sources, message, results);
+record!(Part, id, text, created_at, attachment_ids, request_source);
+record!(Delivery, delegation_ids, chars, text, child_ids);
+record!(BranchFirst, id, request_source, merged, delivery);
+
 #[cfg(hand)]
 mod extra {
     use super::*;
@@ -121,12 +126,8 @@ mod extra {
     );
     record!(Attachment, id);
     record!(Item, id, state, text, delivery, attachments);
-    record!(Sources, message, results);
-    record!(Part, id, text, created_at, attachment_ids, request_source);
-    record!(Delivery, delegation_ids, chars, text, child_ids);
     record!(IncomingDelivery, included, text, child_ids, sources);
     record!(Turn, id, request_source, merged, delivery);
-    record!(BranchFirst, id, request_source, merged, delivery);
     record!(Branch, first);
     record!(Session, parent, queue, branch, turns);
     record!(Recovery, origin, redeliver);
@@ -161,11 +162,6 @@ mod extra {
                 for item in items {
                     item.write(o);
                 }
-            }
-            "clear" => {
-                let mut first = Option::read(i);
-                clear_branch_source(&mut first, bool::read(i));
-                first.write(o);
             }
             "apply" => {
                 let mut session = Session::read(i);
@@ -242,6 +238,11 @@ fn main() {
                 }
                 incoming_request_source(&parent, &sender, &text, &title, &scheduled, &keys)
                     .write(&mut o);
+            }
+            "clear" => {
+                let mut first = Option::read(i);
+                clear_branch_source(&mut first, bool::read(i));
+                first.write(&mut o);
             }
             #[cfg(hand)]
             _ => extra::judge(op, i, &mut o),
