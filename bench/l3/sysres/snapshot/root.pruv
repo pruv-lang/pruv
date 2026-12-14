@@ -1,0 +1,81 @@
+mod cards;
+mod cim;
+pub struct Capture {
+  arm: bool, ioreg: String, usage: Option<String>, inventory: String, counters: String, registry: String,
+}
+pub struct Cold { state: Sampler, calls: Vec<Command> }
+
+fn real(n: Option<i64>) -> Option<f64> {
+  if let Some(x) = n { return Some(f64(x)); }
+  return None;
+}
+fn devices(rows: Vec<crate::cards::GpuSample>) -> Vec<GpuSample> ! alloc
+  ensures len(result)==len(rows)
+{
+  let mut out: Vec<GpuSample> = vec_new::<GpuSample>();
+  for r in &rows
+    invariant len(out)==index(r)
+  {
+    out = vec_push::<GpuSample>(move out,GpuSample {name:string_from(r.name),vendor:string_from(r.vendor),
+      busy:real(r.busy),used:real(r.used),total:real(r.total),unified:r.unified});
+  }
+  return move out;
+}
+fn adapters(rows: Vec<crate::cim::GpuSample>) -> Vec<GpuSample> ! alloc
+  ensures len(result)==len(rows)
+{
+  let mut out: Vec<GpuSample> = vec_new::<GpuSample>();
+  for r in &rows
+    invariant len(out)==index(r)
+  {
+    out = vec_push::<GpuSample>(move out,GpuSample {name:string_from(r.name),vendor:string_from(r.vendor),
+      busy:r.busy_percent,used:r.memory_used,total:r.memory_total,unified:r.unified});
+  }
+  return move out;
+}
+fn request(inout calls: Vec<Command>,kind: str,platform: str,shell: str) -> () ! alloc
+  requires len(calls)<1099511627776
+  ensures len(calls)<=len(old(calls))+1
+{
+  if let Some(cmd) = command(kind,platform,shell,"",0) {
+    calls = vec_push::<Command>(move calls,move cmd);
+  }
+}
+
+pub fn cold(take input: Observation, raw: Capture, take sysfs: Vec<crate::cards::Card>, shell: str) -> Cold ! alloc
+  requires input.at>=0 && len(sysfs)<=65536 && len(input.nvidia)==0 && len(input.amd)==0 && len(input.windows_without_nvidia)==0
+  requires len(raw.ioreg)<=2097152 && len(raw.inventory)<=2097152
+  requires is_some(raw.usage) ==> len(some_val(raw.usage))<=2097152
+  ensures len(result.calls)<=4
+{
+  let mut obs: Observation = move input;
+  let mut calls: Vec<Command> = vec_new::<Command>();
+  if obs.platform=="darwin" && raw.arm {
+    request(inout calls,"apple",obs.platform,shell);
+    let apple: Vec<crate::cards::GpuSample> = crate::cards::apple_gpus(raw.ioreg,raw.arm);
+    obs.apple = devices(apple);
+  } else if obs.platform=="win32" || obs.platform=="linux" {
+    request(inout calls,"usage",obs.platform,shell);
+    if let Some(usage) = raw.usage {
+      request(inout calls,"devices",obs.platform,shell);
+      let nv: Vec<crate::cards::GpuSample> = crate::cards::nvidia_gpus(usage,raw.inventory);
+      obs.nvidia = devices(nv);
+    }
+    if obs.platform=="linux" {
+      let amd: crate::cards::AmdRead = crate::cards::amd_gpus(move sysfs);
+      obs.amd = devices(amd.gpus);
+    } else {
+      request(inout calls,"counters",obs.platform,shell);
+      request(inout calls,"inventory",obs.platform,shell);
+      let skip: bool = len(obs.nvidia)>0;
+      let counters: ref str = subview(raw.counters,0,len(raw.counters));
+      let registry: ref str = subview(raw.registry,0,len(raw.registry));
+      let read: crate::cim::WindowsGpuRead = crate::cim::windows_gpu(Some(counters),Some(registry),skip);
+      if skip { obs.windows_without_nvidia = adapters(read.gpus); }
+      else { obs.windows = adapters(read.gpus); }
+    }
+  }
+  let mut state: Sampler = new_sampler();
+  sample(inout state,obs);
+  return Cold { state: move state, calls: move calls };
+}

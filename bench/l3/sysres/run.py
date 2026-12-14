@@ -51,6 +51,15 @@ def run(tmp, pieces, args):
         root = HERE/name
         code = (root/'root.pruv').read_text()
         hand = (root/'hand.rs').read_text()
+        aliases = ''
+        if name == 'snapshot':
+            for module, folder in [('cards','gpu'),('cim','windows')]:
+                (tmp/(module+'.pruv')).write_text((HERE/folder/'root.pruv').read_text())
+                hand = 'mod '+module+' {\n'+(HERE/folder/'hand.rs').read_text()+'\n}\n'+hand
+            for folder in ('summary','commands'):
+                code = (HERE/folder/'root.pruv').read_text()+'\n'+code
+                hand = (HERE/folder/'hand.rs').read_text()+'\n'+hand
+            aliases = 'use self::pruv_m_t_2_5_cards_4_Card as Card;'
         if name == 'gate':
             code = (HERE/'policy/root.pruv').read_text() + '\n' + code
             hand = (HERE/'policy/hand.rs').read_text() + '\n' + hand
@@ -69,7 +78,7 @@ def run(tmp, pieces, args):
             raise SystemExit(name+' '+(result.stdout+result.stderr)[:2500])
         judge = (root/'judge.rs').read_text()
         src += [f'mod {name} {{', 'pub mod hand {', hand, judge, '}',
-                'pub mod generated {', out.read_text(), judge, '}}']
+                'pub mod generated {', out.read_text(), aliases, judge, '}}']
         arms.append(f'"{name}" => ({name}::hand::judge(v), {name}::generated::judge(v)),')
     if args.time:
         if 'process' not in pieces:
