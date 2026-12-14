@@ -1,7 +1,8 @@
 # System resources shadow
 
-The target is all 16 files in Lair's `src/backend/system-resources` at
-`8df146059`. This is an offline differential judge for typed kernels. It
+The target is all 16 files in Lair's `src/backend/system-resources`. The
+`detail` suite uses Lair `8529fd6d7` and the other 14 use `8df146059`.
+This is an offline differential judge for typed kernels. It
 does not attach to a running Lair instance. The neighboring input, request
 and shared types establish the public shapes for `system-resources`,
 `system-resources-cleanup` and `local-model-unload`. Request validation
@@ -23,12 +24,11 @@ python3 bench/l3/sysres/run.py --time cache
 python3 bench/l3/sysres/gaps/repro.py
 ```
 
-Expected full result: **511/512** match across all three implementations
-in 15 suites. Hand Rust and Pruv agree on **512/512**. The remaining
-case must reproduce both pinned digests. The cache-only run checks
+All three implementations should agree on **512/512** cases across 15
+suites. The detail-only run checks 19 cases. The cache-only run checks
 7 cases before timing. The timing has no pass threshold.
 
-Each run extracts a fresh Git archive in a temporary directory. Node
+Each run extracts a separate Git archive for each requested revision. Node
 loads the archived TS in separate VM contexts, strips types, lowers one
 constructor with parameter properties and replaces imports with explicit
 fixtures. The test clock, PID, process table, filesystem results, command
@@ -39,8 +39,8 @@ emission, compiles both versions into one optimized executable and uses
 the same typed adapter for both. Canonical JSON sorts object keys, keeps
 array order and nulls, renders integral floats as integers, escapes
 non-ASCII and disallows nonfinite numbers. Each case gets its own SHA-256.
-A missing pinned case, a changed digest on either side of it, a mismatch
-elsewhere or a disagreement between the Rust implementations fails the run.
+A missing surrogate regression case or any mismatch between the three
+implementations fails the run.
 
 ## Export and output map
 
@@ -84,13 +84,13 @@ elsewhere or a disagreement between the Rust implementations fails the run.
   The fixed revision uses file reads for AMD data. Neither rocm-smi nor
   vm_stat occurs in its command list.
 
-## Limits and known difference
+## Limits and regression coverage
 
 * **SYS-UTF16-1** — `detail/detail-split-surrogate` supplies 119 ASCII
-  characters and a supplementary character. TS slices at 120 UTF-16 units,
-  leaving a lone high surrogate. A valid UTF-8 Rust String cannot hold
-  that result. Both kernels return the 119 complete characters. The fixture
-  in `detail/cases.mjs` and both digests in `run.py` pin this distinction.
+  characters and a supplementary character. At `8529fd6d7`, TS drops
+  the trailing high surrogate after cutting at 120 UTF-16 units. All
+  three implementations return the 119 complete characters. This case
+  uses the same equality check as every other fixture.
 * TS local dates are judged in UTC. The process parser assumes that zone.
   The URL parser covers loopback origins and numeric IPv4 forms, with no
   general IDNA or WHATWG normalization. GPU text assumes tool-style ASCII

@@ -14,11 +14,6 @@ HERE = Path(__file__).resolve().parent
 LAIR = Path(os.environ.get('LAIR', '/Users/spica4345/Projects/lair'))
 PRUVC = Path(os.environ.get('PRUVC', HERE.parents[2]/'pruvc-rs/target/release/pruvc')).resolve()
 SRC = 'src/backend/system-resources'
-DIFFERENCES = {
-    'detail/detail-split-surrogate': (
-        '01e48c99ef2e7c3f6ad142e2872f8ef00266a28adaef1f0dcae2d8cbbbde0634',
-        '6b94fd7785812ed6d5ec4cd57123c84fed03550836af682221413ee52d51876e'),
-}
 
 
 def guard(gb=1):
@@ -52,20 +47,34 @@ def verify_pairs(name, code, hand):
         raise SystemExit(f'{name}: unexpected host declaration')
 
 
+def oracle_cases(tmp, pieces):
+    groups = {}
+    for name in pieces:
+        revision = '8529fd6d7' if name == 'detail' else '8df146059'
+        groups.setdefault(revision, []).append(name)
+    cases = {name: [] for name in pieces}
+    for revision, names in groups.items():
+        root = tmp/revision
+        root.mkdir()
+        archive = sp.check_output(['git', '-C', LAIR, 'archive', revision, SRC,
+                                   'src/backend/inputs/system-resources.ts', 'src/backend/requests/system-resources.ts',
+                                   'src/shared/requests/system-resources.ts', 'src/shared/local-model-ports.ts',
+                                   'src/logic/resource-hardware.ts'])
+        sp.run(['tar', '-x', '-C', root], input=archive, check=True)
+        guard()
+        data = sp.check_output(['node', '--disable-warning=ExperimentalWarning', 'oracle.mjs', root/SRC, *names],
+                               text=True, env=dict(os.environ, TZ='UTC'))
+        for line in data.split('\n'):
+            if line:
+                case = json.loads(line)
+                cases[case['piece']].append(case)
+    if 'detail' in cases and not any(c['name'] == 'detail-split-surrogate' for c in cases['detail']):
+        raise SystemExit('Missing detail/detail-split-surrogate regression case')
+    return [case for group in cases.values() for case in group]
+
+
 def run(tmp, pieces, args):
-    archive = sp.check_output(['git', '-C', LAIR, 'archive', '8df146059', SRC,
-                               'src/backend/inputs/system-resources.ts', 'src/backend/requests/system-resources.ts',
-                               'src/shared/requests/system-resources.ts', 'src/shared/local-model-ports.ts',
-                               'src/logic/resource-hardware.ts'])
-    sp.run(['tar', '-x', '-C', tmp], input=archive, check=True)
-    guard()
-    data = sp.check_output(['node', '--disable-warning=ExperimentalWarning', 'oracle.mjs', tmp/SRC, *pieces],
-                           text=True, env=dict(os.environ, TZ='UTC'))
-    cases = [json.loads(line) for line in data.split('\n') if line]
-    missing = {key for key in DIFFERENCES if key.split('/')[0] in pieces}
-    missing.difference_update(c['piece']+'/'+c['name'] for c in cases)
-    if missing:
-        raise SystemExit(f'Missing known cases: {sorted(missing)}')
+    cases = oracle_cases(tmp, pieces)
     src = ['#![allow(warnings)]', 'use serde_json::Value;', 'use std::io::BufRead;']
     arms = []
     for name in pieces:
@@ -114,29 +123,24 @@ def run(tmp, pieces, args):
     guard(2)
     sp.run(['rustc','--edition=2021','-L',f'dependency={deps}','--extern',f'serde_json={serde}',
             '--extern',f'sha2={sha}','-C','lto=thin','-O', tmp/'main.rs','-o',tmp/'judge'], check=True)
-    # Send inputs alone, including when the TS result contains an unpaired surrogate.
     inputs = ''.join(json.dumps({'piece': c['piece'], 'input': c['input']})+'\n' for c in cases)
     lines = sp.check_output([tmp/'judge'], input=inputs, text=True).rstrip('\n').split('\n')
     if len(cases) != len(lines):
         raise SystemExit(f'Expected {len(cases)} outputs, got {len(lines)}')
     failures = 0
-    differences = 0
     for case, line in zip(cases, lines):
         hand, generated = json.loads(line)
         label = case['piece']+'/'+case['name']
         expected = case['expected']
         actual = digest(generated)
         oracle = digest(expected)
-        if digest(hand) == actual and (oracle, actual) == DIFFERENCES.get(label):
-            print('KNOWN', label, oracle, actual)
-            differences += 1
-        elif digest(hand) != oracle or actual != oracle or label in DIFFERENCES:
+        if digest(hand) != oracle or actual != oracle:
             print('HASH', label, oracle, actual)
             print('FAIL', label, str(expected)[:600], str(hand)[:600], str(generated)[:600])
             failures += 1
         elif args.verbose:
-            print(label, digest(expected))
-    print(f'{len(cases)-failures-differences}/{len(cases)} matching TS, hand Rust and Pruv across {len(pieces)} suites, {differences} known differences')
+            print(label, oracle)
+    print(f'{len(cases)-failures}/{len(cases)} matching TS, hand Rust and Pruv across {len(pieces)} suites')
     if failures:
         raise SystemExit(1)
     if args.time:
