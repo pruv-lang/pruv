@@ -1,0 +1,16 @@
+[package]
+name = "search-reference"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "hand"
+path = "harness.rs"
+
+[dependencies]
+unicode-normalization = "=0.1.25"
+serde_json = "=1.0.154"
+
+[profile.release]
+lto = "thin"

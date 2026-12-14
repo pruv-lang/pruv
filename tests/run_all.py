@@ -1547,10 +1547,6 @@ def runtime_job(j, t, spec, flags, name, suffix, llvm):
         # G6 A2 (G6_SPEC 12.5): "rust_externs": {"NAME": "tests/runtime/FILE.rs"} -> an rlib per job, passed to
         # pruvc as --rust-extern NAME=RLIB and to the final rustc as --extern NAME=RLIB
         xflags, xlink = [], []
-        if spec.get("unicode_normalization"):
-            deps = os.path.join(os.path.dirname(_driver().path), "deps")
-            lib = max(glob.glob(os.path.join(deps, "libunicode_normalization-*.rlib")), key=os.path.getmtime)
-            xlink += ["--extern", "unicode_normalization=" + lib, "-L", "dependency=" + deps]
         for xname, xsrc in sorted((spec.get("rust_externs") or {}).items()):
             rlib = os.path.join(work, "lib%s_%s%s%s.rlib" % (xname, t, suffix, "_llvm" if llvm else ""))
             r = subprocess.run([RUSTC, "-O", "--edition", "2021", "--crate-type", "rlib", "--crate-name", xname,
@@ -1626,10 +1622,6 @@ def runtime_job(j, t, spec, flags, name, suffix, llvm):
             link, err = bindings_rlib(gen, key, work, link, xlink)
             if err:
                 return False, err
-        # Release Cargo dependencies may be LLVM bitcode. Let rustc link them
-        # unless the LLVM lane already uses the matching linker plugin.
-        if spec.get("unicode_normalization") and "linker-plugin-lto" not in link:
-            xlink += ["-Clto=thin"]
         with open(main, "w") as fh:
             if rlib:
                 fh.write('#![allow(dead_code, unused_imports)]\n')

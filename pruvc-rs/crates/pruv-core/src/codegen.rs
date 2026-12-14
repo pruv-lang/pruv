@@ -7805,6 +7805,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     return Ok(format!(r#"{{ let pruv_bytes: &[u8] = {text}; let pruv_out = ::std::string::String::from_utf8_lossy(pruv_bytes); if pruv_out.len() as u64 > (1u64 << 40) {{ panic!("pruv: invalid representation: string length exceeds 2^40") }} pruv_out.into_owned() }}"#));
                 }
                 "string_nfc" => {
+                    self.unicode_tables.insert("nfc".into());
                     let normalize = crate::unicode::NFC;
                     return Ok(format!(r#"{{ let pruv_text: &str = {text}; let pruv_out = {normalize}; if pruv_out.len() as u64 > (1u64 << 40) {{ panic!("pruv: invalid representation: string length exceeds 2^40") }} pruv_out }}"#));
                 }

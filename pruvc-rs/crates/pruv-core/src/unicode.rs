@@ -177,6 +177,7 @@ pub(crate) fn ranges(method: &str) -> Option<&'static str> {
 /// The Rust emitter's helper for a range predicate. ASCII scalars take a short inline test (LLVM folds the set
 /// below 0x80); wider scalars test the full set out of line, so a hot loop over mostly-ASCII text stays small.
 pub(crate) fn rust_helper(method: &str) -> String {
+    if method == "nfc" { return NFC_SOURCE.to_owned(); }
     let ranges = ranges(method).unwrap();
     format!("#[inline(always)] fn pruv_unicode_{method}(c: char) -> bool {{ let v = c as u32; \
 if v < 0x80 {{ matches!(v, {ranges}) }} else {{ pruv_unicode_{method}_wide(v) }} }}
@@ -184,7 +185,13 @@ if v < 0x80 {{ matches!(v, {ranges}) }} else {{ pruv_unicode_{method}_wide(v) }}
 }
 
 // Keep the generated Rust and the LLVM Rust binding on the same normalization path.
-pub(crate) const NFC: &str = r#"{ use ::unicode_normalization::UnicodeNormalization as _; if pruv_text.is_ascii() { pruv_text.to_owned() } else { pruv_text.nfc().collect::<::std::string::String>() } }"#;
+const NFC_SOURCE: &str = concat!(
+    "mod pruv_unicode_normalizer {\n",
+    include_str!("nfc.rs"),
+    include_str!(concat!(env!("OUT_DIR"), "/nfc_tables.rs")),
+    "}\n",
+);
+pub(crate) const NFC: &str = "pruv_unicode_normalizer::normalize(pruv_text)";
 
 pub(crate) fn emit_binding(ir: &mut String, bindings: &mut String, sym: &str, method: &str) {
     if method == "trim" {
@@ -202,7 +209,10 @@ pub unsafe extern "C" fn {sym}(p: *const u8, len: i64, out: *mut i64) -> *const 
         return;
     }
     if matches!(method, "string" | "nfc") {
-        let convert = if method == "nfc" { NFC } else { "pruv_text.to_lowercase()" };
+        let convert = if method == "nfc" {
+            bindings.push_str(NFC_SOURCE);
+            NFC
+        } else { "pruv_text.to_lowercase()" };
         ir.push_str(&format!("declare void @{sym}(ptr, i64, ptr)\n"));
         // The runtime owns the output even for hosts that do not use Rust's allocator.
         bindings.push_str(&format!(r#"

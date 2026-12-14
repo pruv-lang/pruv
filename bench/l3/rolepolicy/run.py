@@ -64,12 +64,13 @@ def guard(percent):
 
 def build(pruvc):
     codec()
-    deps = pruvc.parent / 'deps'
-    nfc = max(deps.glob('libunicode_normalization-*.rlib'), key=lambda f: f.stat().st_mtime)
-    rust = [RUSTC, '--edition=2021', '-O', '-Clto=thin', '-Awarnings', 'harness.rs',
-            '--extern', f'unicode_normalization={nfc}', '-L', f'dependency={deps}']
+    rust = [RUSTC, '--edition=2021', '-O', '-Clto=thin', '-Awarnings', 'harness.rs']
     guard(4)
-    run(*rust, '--cfg', 'hand', '-o', 'work/hand')
+    cargo = shutil.which('cargo') or str(Path.home() / '.cargo/bin/cargo')
+    run(cargo, 'rustc', '--locked', '--release', '--target-dir', 'work/target', '--bin', 'hand',
+        '--', '--cfg', 'hand', '-Awarnings')
+    suffix = '.exe' if os.name == 'nt' else ''
+    shutil.copy2(WORK / 'target/release' / ('hand' + suffix), WORK / ('hand' + suffix))
     guard(2)
     run(pruvc, 'root.pruv', '--lib', '../lib', '--proof-cache', 'work/proofs',
         '--emit', 'rs', '-o', 'work/gen.rs', '--also-llvm', 'work/gen.ll', 'work/llvm.rs')

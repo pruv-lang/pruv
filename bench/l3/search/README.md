@@ -2,7 +2,9 @@
 
 Lair ff223ee4f, src/backend/requests/search.ts and src/logic/search-match.ts.
 Run `PRUVC_RS=/path/to/pruvc python3 bench/l3/search/run.py` after a release build
-(with its serde_json and unicode-normalization dependencies and pinned rustc available). Set LAIR_REPO or use
+with serde_json for the harness and the pinned Rust toolchain. Cargo builds
+the hand reference from the local lockfile. Both generated lanes include
+their own NFC source. Set LAIR_REPO or use
 `--lair-copy DIR` with that revision archived. Node strips types from the original
 functions. No Lair process, account or data is used. Expected output is 222 equal
 cases in each lane. See work/hashes.json for SHA-256 per case and lane.

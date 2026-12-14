@@ -1,0 +1,15 @@
+[package]
+name = "rolepolicy-reference"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "hand"
+path = "harness.rs"
+
+[dependencies]
+unicode-normalization = "=0.1.25"
+
+[profile.release]
+lto = "thin"
