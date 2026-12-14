@@ -7363,9 +7363,10 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             if self.inouts.contains(&x.name) {
                 return Ok(format!("&*{}", x.name)); // G5: a shared reborrow of an inout parameter
             }
-            // GAPFIX-14a S1 (R-6d-3d): a `take` String parameter is an owned `String`, borrowed as `&b`
+            // A checked subview binds its input before evaluating the range.
+            // Borrow owned take parameters so the range can still read them.
             if !self.params.contains(&x.name) || self.take_arrays.contains(&x.name)
-                || self.take_params.contains(&x.name) && self.vars.get(&x.name).is_some_and(|t| matches!(t.as_str(), "string" | "boxed_str"))
+                || self.take_params.contains(&x.name) && self.vars.get(&x.name).is_some_and(|t| matches!(t.as_str(), "string" | "boxed_str") || t.starts_with("vec<"))
             {
                 return Ok(format!("&{}", x.name));
             }
@@ -7383,6 +7384,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
     /// a collection expression in a borrow position (G6 section 12.1)
     fn cref(&mut self, x: &Expr) -> R<String> {
         if let Expr::Var(v) = x {
+            // Metered calls bind arguments to locals before passing them on.
+            // Keep the mutable reference usable after this shared read.
+            if self.cost && self.inouts.contains(&v.name) {
+                return Ok(format!("&*{}", v.name));
+            }
             return Ok(if self.borrowed.contains(&v.name) || self.refs.contains(&v.name) {
                 v.name.clone()
             } else {

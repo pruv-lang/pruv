@@ -6777,12 +6777,17 @@ read by the checker, the verifier and both backends.
   [vector field move](tests/must_reject/lang49_entry_move.pruv).
 
   A read `[usize]` borrows the initialized prefix of a `Vec<usize>` or a host slice.
-  The index and length rules above apply. Owned, taken and mutable `[usize]` arrays remain unsupported.
+  The index and length rules above apply. `xs.iter().count()` returns the length as `usize`.
+  A subview of a taken `Vec<usize>` borrows the vector while evaluating the range.
+  Owned, taken and mutable `[usize]` arrays remain unsupported.
   An internal function may borrow `inout xs: [R]` for a non-generic record satisfying the
   read-slice restrictions above with only `i64` fields. It accepts a mutable vector place
   or a reborrow of a mutable slice. Use `vec_at_mut::<R>(inout xs, i)` to edit an element.
-  The slice cannot be moved, replaced, resized, or passed as a vector. It has no host entry ABI.
-  See [runtime](tests/runtime/e5_slices.pruv), [read forwarding](tests/must_reject/e5_usize.pruv)
+  The slice cannot be moved, replaced, resized, or passed as a vector. A place binding cannot
+  alias the slice, either [directly](tests/must_reject/e6_slice_place.pruv) or through
+  [a conditional place](tests/must_reject/e6_slice_choice.pruv). Passing it to a read slice
+  parameter reborrows it even when a cost clause is checked at runtime. It has no host entry ABI.
+  See [slices and cost checks](tests/runtime/e5_slices.pruv), [read forwarding](tests/must_reject/e5_usize.pruv)
   and [resize rejection](tests/must_reject/e5_resize.pruv).
 
   A native `Vec<E>` can also hold a non-generic enum owning text. Alongside empty variants and i64, bool,
@@ -8682,6 +8687,7 @@ docs/RUST_PARITY_SPEC.md section 17.
   non-decreasing, with **no** order guaranteed for ties. Rust uses the corresponding unstable slice methods.
   LLVM uses insertion sort through 20 elements and max-heapsort above that, with one held element,
   no heap scratch and O(n log n) worst-case comparisons. See [both backends and allocation counts](tests/spec/bm25g_sort.pruv),
+  [nested host captures at the 20-element boundary](tests/runtime/e6_host_sort.pruv),
   [caller proof](tests/spec/r6z2_vec_sort_proof.pruv) and [unprovable tie order](tests/spec/bm25g_tie.pruv).
   Tests are [runtime](tests/runtime/r6z2_vec_sort_run.pruv), [merge path](tests/runtime/r6z2_vec_sort_merge_run.pruv),
   [enum elements](tests/runtime/r6z2_vec_sort_enum_run.pruv),

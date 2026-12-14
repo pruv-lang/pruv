@@ -1,0 +1,37 @@
+pub struct Item { key: String }
+pub struct Input { items: Vec<Item> }
+
+fn rank(inputs: [Input], i: usize) -> i64 {
+  if i >= len(inputs) { return -1; }
+  let row: ref Input = inputs[i];
+  if len(row.items) == 0 { return 0; }
+  return len(vec_get::<Item>(row.items, 0).key);
+}
+
+fn reorder(inout ids: Vec<usize>, inputs: [Input], fallback: [Input], by_key: bool) -> () {
+  if by_key {
+    ids.sort_unstable_by_key(|i: usize| -> i64 {
+      if i >= len(inputs) { return -1; }
+      let row: ref Input = inputs[i];
+      if len(row.items) == 0 { return rank(fallback, i); }
+      return len(vec_get::<Item>(row.items, 0).key);
+    });
+  } else {
+    ids.sort_unstable_by(|a: usize, b: usize| -> i64 {
+      let x: i64 = rank(inputs, a);
+      let y: i64 = rank(inputs, b);
+      if x < y { return -1; }
+      if x > y { return 1; }
+      if rank(fallback, a) < rank(fallback, b) { return -1; }
+      if rank(fallback, a) > rank(fallback, b) { return 1; }
+      return 0;
+    });
+  }
+}
+
+pub fn order(inputs: [Input], fallback: [Input], by_key: bool) -> Vec<usize> ! alloc {
+  let mut ids: Vec<usize> = vec_new::<usize>();
+  for i in 0..len(inputs) { ids.push(usize(i)); }
+  reorder(inout ids, inputs, fallback, by_key);
+  return move ids;
+}

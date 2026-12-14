@@ -2862,6 +2862,12 @@ impl Checker {
             (root, path) = field_place(&i.array);
         }
         let Expr::Var(v) = root else { unreachable!("resolved place root") };
+        // A nominal slice is normalized to a vector for element operations.
+        // A new place binding would expose that vector's header to the alias.
+        if self.nominal_slices.get(&self.cur_name).is_some_and(|names| names.contains(&v.name)) {
+            return Err(terr(v.line, v.col, "place_binding", "a slice cannot be bound as a vector place",
+                "pass the slice directly or edit an element with vec_at_mut"));
+        }
         let entry = self.lookup(v.line, v.col, &v.name, scope, &[])?;
         if !(entry.kind == "inout" || entry.kind == "local" && entry.mutable) {
             return Err(Self::bad_place(v.line, v.col, format!("{} is not a `let mut` local or an inout parameter", v.name)));
@@ -12446,6 +12452,12 @@ impl Checker {
                 if c { return Err(terr(line, col, "contract_call", "iterator reductions are code expressions", "")); }
                 let recv = self.expr(&mut e.args[0], scope, false)?;
                 let ty = recv.view_base().unwrap_or(&recv);
+                if n == "pruv_slice_count" && ty.name == "vec" && matches!(ty.args.as_slice(), [el] if el.name == "usize")
+                    && matches!(&e.args[0], Expr::Var(v) if self.nominal_slices.get(&self.cur_name).is_some_and(|xs| xs.contains(&v.name))) {
+                    // Use the vector descriptor's length for normalized [usize] slices.
+                    e.name = "len".into();
+                    return Ok(GType::from_key("usize"));
+                }
                 if ty.array_elem().is_none() || ty.fixed_parts().is_some() || (n == "pruv_slice_sum" && *ty != GType::array()) {
                     return Err(terr(line, col, "for_iterable", "expected a slice (an i64 slice for sum)", ""));
                 }

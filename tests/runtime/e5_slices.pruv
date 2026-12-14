@@ -17,3 +17,23 @@ fn first(xs: [usize]) -> usize {
   return xs[0];
 }
 pub fn page(xs: [usize]) -> usize { return first(xs); }
+
+fn width(xs: [usize]) -> i64 { return len(xs); }
+pub fn span(take v: Vec<usize>) -> i64 {
+  return width(subview(v, 0, len(v)));
+}
+pub fn count(xs: [usize]) -> usize ensures result == usize(len(xs)) {
+  return xs.iter().count();
+}
+
+fn measure(xs: [Score]) -> i64 cost 0 { return len(xs); }
+fn probe(inout xs: [Score]) -> bool cost 1 {
+  let n: i64 = measure(xs);
+  return n == len(xs);
+}
+pub fn metered() -> bool ! alloc {
+  let mut scores: Vec<Score> = vec_new::<Score>();
+  if !probe(inout scores) { return false; }
+  scores.push(Score{total:1});
+  return probe(inout scores);
+}

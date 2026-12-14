@@ -477,6 +477,8 @@ must_reject|must_reject/e6_host.pruv	2 cases: exit 2	llvm=2cd59144c0db	rust=2cd5
 must_reject|must_reject/e6_index.pruv	2 cases: exit 2	llvm=844687666b71	rust=844687666b71
 must_reject|must_reject/e6_live.pruv	2 cases: exit 2	llvm=58e259b626f7	rust=58e259b626f7
 must_reject|must_reject/e6_proof.pruv	2 cases: exit 2	llvm=bd2653ef16b6	rust=bd2653ef16b6
+must_reject|must_reject/e6_slice_choice.pruv	2 cases: exit 2	llvm=bea643038bb2	rust=bea643038bb2
+must_reject|must_reject/e6_slice_place.pruv	2 cases: exit 2	llvm=e11cba63c566	rust=e11cba63c566
 must_reject|must_reject/entry_bound_call.pruv	2 cases: exit 2	llvm=d7fd3d52a65c	rust=d7fd3d52a65c
 must_reject|must_reject/entry_bytes_llvm.pruv	2 cases: exit 2	llvm=b9500bda45bf	rust=f678d9c95811
 must_reject|must_reject/entry_bytes_param.pruv	2 cases: exit 2	llvm=2d441004cd2a	rust=2d441004cd2a
@@ -2731,10 +2733,12 @@ runtime|runtime/cd_reach_index [--no-verify]	2 cases: exit 2	llvm=c73ac1a1d8d8	r
 runtime|runtime/cd_reach_index [default]	2 cases: exit 2	llvm=c73ac1a1d8d8	rust=fd2a5a624592
 runtime|runtime/e4_nested_state [--no-verify]	2 cases: exit 2	llvm=ee7080c2789e	rust=adb8d6bc7035
 runtime|runtime/e4_nested_state [default]	2 cases: exit 2	llvm=65c31a7b9332	rust=b09319156d7b
-runtime|runtime/e5_slices [--no-verify]	2 cases: exit 2	llvm=58b5fd36a76a	rust=e4c22eb8865e
-runtime|runtime/e5_slices [default]	2 cases: exit 2	llvm=fbac8ae55f1a	rust=b832c15d77a1
+runtime|runtime/e5_slices [--no-verify]	2 cases: exit 2	llvm=a521b9aaf537	rust=f26b9fd67926
+runtime|runtime/e5_slices [default]	2 cases: exit 2	llvm=1212ee3ca743	rust=170d41977c76
 runtime|runtime/e6_host [--no-verify]	2 cases: exit 2	llvm=2d768e47af2d	rust=f479d9420ec2
 runtime|runtime/e6_host [default]	2 cases: exit 2	llvm=b16041a4c1a6	rust=7a25009eff8d
+runtime|runtime/e6_host_sort [--no-verify]	2 cases: exit 2	llvm=b484f08e2367	rust=bd0e2276f292
+runtime|runtime/e6_host_sort [default]	2 cases: exit 2	llvm=685a77a2e42d	rust=c20d478bf5a1
 runtime|runtime/e6_index [--no-verify]	2 cases: exit 2	llvm=f95698b76940	rust=e0fe505b82e2
 runtime|runtime/e6_index [default]	2 cases: exit 2	llvm=f95698b76940	rust=4e98e032ade9
 runtime|runtime/e6_owned [--no-verify]	2 cases: exit 2	llvm=ef326bd521bb	rust=1d7a2b84d577

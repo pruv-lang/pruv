@@ -398,6 +398,8 @@ must_reject|tests/must_reject/e6_host.pruv	1 case: obl=1 1	default=a8c819f15ae5
 must_reject|tests/must_reject/e6_index.pruv	1 case: obl=0 1	default=ae9bf6bffae8
 must_reject|tests/must_reject/e6_live.pruv	1 case: obl=0 1	default=50ffb6f9f815
 must_reject|tests/must_reject/e6_proof.pruv	1 case: obl=2 1	default=d737833a921b
+must_reject|tests/must_reject/e6_slice_choice.pruv	1 case: obl=0 1	default=5209fb4f6714
+must_reject|tests/must_reject/e6_slice_place.pruv	1 case: obl=0 1	default=dd8320a28267
 must_reject|tests/must_reject/entry_bound_call.pruv	1 case: obl=2 1	default=0c6060c6024d
 must_reject|tests/must_reject/entry_bytes_llvm.pruv	1 case: obl=2 1	default=1d3a8d329d10
 must_reject|tests/must_reject/entry_bytes_param.pruv	1 case: obl=0 1	default=26b3d8151b3c
@@ -2648,8 +2650,9 @@ runtime|tests/runtime/cd_ensures_prev.pruv	1 case: obl=4 1	default=a60aa83edc05
 runtime|tests/runtime/cd_euclid_mod.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/cd_reach_index.pruv	1 case: obl=1 1	default=77d9c47d11c0
 runtime|tests/runtime/e4_nested_state.pruv	1 case: obl=36 1	default=bdd24fdf7613
-runtime|tests/runtime/e5_slices.pruv	1 case: obl=15 1	default=ad083f28e7a2
+runtime|tests/runtime/e5_slices.pruv	1 case: obl=21 1	default=baa5f4abaa26
 runtime|tests/runtime/e6_host.pruv	1 case: obl=4 1	default=953a5eda5e77
+runtime|tests/runtime/e6_host_sort.pruv	1 case: obl=15 1	default=3ef433191585
 runtime|tests/runtime/e6_index.pruv	1 case: obl=4 1	default=dd8a17293973
 runtime|tests/runtime/e6_owned.pruv	1 case: obl=2 1	default=25f7bcf200d1
 runtime|tests/runtime/fz01_index_assign_order.pruv	1 case: obl=4 1	default=7c992e6f7c12
