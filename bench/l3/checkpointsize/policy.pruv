@@ -1,0 +1,102 @@
+// Checkpoint size policy. A probe id identifies the promise created by a caller.
+pub const MAX_FILE_BYTES: i64 = 20 * 1024 * 1024;
+pub const CROSS_EDIT_LIMIT: i64 = 50;
+pub const LARGE_FOLDER_RECHECK_MS: i64 = 30 * 60000;
+const KEY_MAX: i64 = 256;
+pub const NOTICE_MAX: i64 = 2048;
+
+pub struct State {
+    large_at: HashMap<String, i64>,
+    folders: Vec<String>,
+    noticed: HashSet<String>,
+    sessions: Vec<String>,
+    probing: HashMap<String, i64>,
+    invariant len(folders) <= KEY_MAX && len(sessions) <= NOTICE_MAX
+}
+
+pub fn new_state() -> State ! alloc
+    ensures len(result.large_at) == 0 && len(result.noticed) == 0 && len(result.probing) == 0
+{
+    return State {
+        large_at: map_new::<String, i64>(), folders: vec_new::<String>(),
+        noticed: set_new::<String>(), sessions: vec_new::<String>(),
+        probing: map_new::<String, i64>()
+    };
+}
+
+pub fn is_large_folder(inout s: State, key: str, now: i64) -> bool
+    requires now >= -9007199254740991
+    ensures len(s.large_at) <= len(old(s).large_at)
+    ensures len(s.probing) == len(old(s).probing) && len(s.noticed) == len(old(s).noticed)
+{
+    match map_get::<String, i64>(s.large_at, key) {
+        None => { return false; }
+        Some(at) => { if at > now - LARGE_FOLDER_RECHECK_MS { return true; } }
+    }
+    let removed: bool = map_remove::<String, i64>(inout s.large_at, key);
+    let mut i: usize = 0;
+    while i < len(s.folders)
+        invariant i <= len(s.folders)
+        invariant len(s.folders) <= KEY_MAX && len(s.sessions) <= NOTICE_MAX
+        invariant len(s.large_at) <= len(old(s).large_at)
+        invariant len(s.probing) == len(old(s).probing) && len(s.noticed) == len(old(s).noticed)
+        decreases len(s.folders) - i64(i)
+    {
+        if vec_get::<String>(s.folders, i) == key {
+            let expired: String = vec_remove::<String>(inout s.folders, i64(i));
+            break;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+pub fn note_large_folder(inout s: State, key: str, reason: Option<String>, now: i64) -> bool ! alloc
+    requires len(s.large_at) < 1099511627776
+    ensures len(s.large_at) <= len(old(s).large_at) + 1
+    ensures len(s.probing) == len(old(s).probing) && len(s.noticed) == len(old(s).noticed)
+{
+    match reason {
+        None => { return false; }
+        Some(r) => {
+            if r != "wireWork.checkpoint.tooManyFiles" && r != "wireWork.checkpoint.totalTooBig" {
+                return false;
+            }
+        }
+    }
+    match map_get_mut::<String, i64>(inout s.large_at, key) {
+        Some(at) => { at = now; return true; }
+        None => {}
+    }
+    if len(s.folders) >= KEY_MAX {
+        let oldest: String = vec_remove::<String>(inout s.folders, 0);
+        let removed: bool = map_remove::<String, i64>(inout s.large_at, oldest);
+    }
+    s.folders = vec_push::<String>(move s.folders, string_from(key));
+    s.large_at = map_insert::<String, i64>(move s.large_at, string_from(key), now);
+    return true;
+}
+
+pub fn pending_probe(s: State, key: str) -> Option<i64> {
+    return map_get::<String, i64>(s.probing, key);
+}
+
+pub fn begin_probe(inout s: State, key: str, id: i64) -> bool ! alloc
+    requires len(s.probing) < 1099511627776
+    ensures len(s.probing) <= len(old(s).probing) + 1
+    ensures len(s.large_at) == len(old(s).large_at) && len(s.noticed) == len(old(s).noticed)
+{
+    if map_contains::<String, i64>(s.probing, key) { return false; }
+    s.probing = map_insert::<String, i64>(move s.probing, string_from(key), id);
+    return true;
+}
+
+// The caller keeps the key and the ownership bit captured at begin time.
+pub fn done_probe(inout s: State, key: str, mine: bool) -> ()
+    ensures len(s.probing) <= len(old(s).probing)
+    ensures len(s.large_at) == len(old(s).large_at) && len(s.noticed) == len(old(s).noticed)
+{
+    if mine {
+        let removed: bool = map_remove::<String, i64>(inout s.probing, key);
+    }
+}
