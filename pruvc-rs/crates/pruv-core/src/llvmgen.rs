@@ -2816,7 +2816,7 @@ pub struct Mod {
     /// some host wrapper of an inout entry calls @pruv_overlap (module gets DECLS_OVERLAP)
     pub overlap: bool,
     pub record_checks: bool,
-    /// GAPFIX-14c3 audit: a raw f64 entry checks bool bytes of flat record fields (module declares @pruv_check_bool)
+    /// A raw f64 entry checks individual bool bytes of flat records.
     pub bool_checks: bool,
     /// GAPFIX-3C: a tuple entry calls @pruv_nested_overlap_v1 (module declares it)
     pub nested_overlap: bool,
@@ -9563,8 +9563,20 @@ impl<'a> FnGen<'a> {
             | "f64_is_nan" | "f64_is_infinite" | "f64_is_finite" | "f64_min" | "f64_max" | "f64_clamp" | "f64_floor" | "f64_ceil" | "f64_round" | "pruv_round_away" | "f64_pow" | "f64_ln" | "f64_sqrt") {
             return Ok(None);
         }
-        let args = call.args.iter().map(|e| if contract { self.cev(e) } else { self.ev(e, false) })
-            .collect::<R<Vec<_>>>()?;
+        // JS round and llvm.round differ on negative half ties. A strictly positive
+        // lower bound hides every such difference (including -0). Both yield NaN
+        // for NaN, which maximumNumber discards. Evaluate the operand just once.
+        let bounded_round = matches!((name, call.args.as_slice()),
+            ("f64_max", [Expr::Call(r), Expr::IntLit(k)] | [Expr::IntLit(k), Expr::Call(r)])
+                if r.name == "f64_round" && k.value.parse::<f64>().is_ok_and(|v| v > 0.0));
+        let args = call.args.iter().map(|e| {
+            if let (true, Expr::Call(r)) = (bounded_round, e) {
+                let v = if contract { self.cev(&r.args[0]) } else { self.ev(&r.args[0], false) }?;
+                self.m.round_used = true;
+                return Ok(V::new(Kind::F64, self.op(format!("call double @llvm.round.f64(double {})", v.a))?));
+            }
+            if contract { self.cev(e) } else { self.ev(e, false) }
+        }).collect::<R<Vec<_>>>()?;
         self.m.float_intrinsics |= matches!(name, "f64_abs" | "f64_fract" | "f64_is_finite" | "f64_is_infinite");
         let x = &args[0].a;
         let mut kind = Kind::F64;
@@ -9634,9 +9646,9 @@ impl<'a> FnGen<'a> {
                 let up = self.op(format!("fcmp oge double {fraction}, 0.5"))?;
                 let next = self.op(format!("fadd double {floor}, 1.0"))?;
                 let rounded = self.op(format!("select i1 {up}, double {next}, double {floor}"))?;
-                let zero = self.op(format!("fcmp oeq double {rounded}, 0.0"))?;
-                let signed = self.op(format!("call double @llvm.copysign.f64(double {rounded}, double {x})"))?;
-                format!("select i1 {zero}, double {signed}, double {rounded}")
+                // A nonzero rounded number already has x's sign. Restore the sign
+                // of zero without a second comparison and select.
+                format!("call double @llvm.copysign.f64(double {rounded}, double {x})")
             }
             "f64_abs" => format!("call double @llvm.fabs.f64(double {x})"),
             "f64_fract" => {
@@ -17144,7 +17156,7 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: 
                 flat_bool_fields(tt, ty, &mut vec![], &mut paths);
                 for (k, path) in paths.iter().enumerate() {
                     let idx: String = path.iter().map(|j| format!(", i32 {j}")).collect();
-                    bool_checks.push_str(&format!("  %bf{i}.{k} = getelementptr {lt}, ptr %a{i}, i32 0{idx}\n  call void @pruv_check_bool(ptr %bf{i}.{k}, i64 1)\n"));
+                    bool_checks.push_str(&format!("  %bf{i}.{k} = getelementptr {lt}, ptr %a{i}, i32 0{idx}\n  call void @pruv_check_bool_field(ptr %bf{i}.{k})\n"));
                     m.bool_checks = true;
                 }
                 regions.push((format!("%a{i}"), "1".into(), format!("ptrtoint (ptr getelementptr ({lt}, ptr null, i32 1) to i64)"), p.mode_pos.is_some()));
@@ -18908,6 +18920,26 @@ fn gen_llvm_body(
     if chunks.iter().any(|chunk| chunk.contains("call i64 @pruv_split_")) {
         chunks.push(include_str!("split.ll").to_string());
     }
+    if m.bool_checks {
+        // Specialize runtime.c's pruv_check_bool(data, 1) even without cross-language
+        // LTO. Check the full byte before the record load can truncate it to i1.
+        m.uses_repr = true;
+        let what = m.string("bool 0..=1");
+        chunks.push(format!("define internal void @pruv_check_bool_field(ptr %data) alwaysinline nounwind {{
+  %null = icmp eq ptr %data, null
+  br i1 %null, label %done, label %read
+read:
+  %byte = load i8, ptr %data
+  %invalid = icmp ugt i8 %byte, 1
+  br i1 %invalid, label %bad, label %done
+bad:
+  %value = zext i8 %byte to i64
+  call void @pruv_panic_repr(i64 %value, ptr {what})
+  unreachable
+done:
+  ret void
+}}"));
+    }
     let alloc_narrow = narrowed || m.alloc_narrow;
     if chunks.iter().any(|chunk| chunk.contains("call ") && chunk.contains("@pruv_text_")) {
         chunks.push(include_str!("string_patterns.ll").to_string());
@@ -19062,6 +19094,26 @@ mod tests {
         assert_eq!(lty("Point"), "%pruv_t_Point");
         assert_eq!(st("i64", true), "i128");
         assert_eq!(st("Point", true), "%pruv_c_Point");
+    }
+
+    #[test]
+    fn round_away_only_under_a_positive_lower_bound() {
+        for (expr, native) in [
+            ("f64_max(f64_round(x), 1.0)", true),
+            ("f64_max(0.25, f64_round(x))", true),
+            ("f64_max(f64_round(x), 0.0)", false),
+            ("f64_max(f64_round(x), -1.0)", false),
+            ("f64_max(f64_round(x), x)", false),
+            ("f64_min(f64_round(x), 1.0)", false),
+            ("f64_round(x)", false),
+        ] {
+            let src = format!("pub fn test(x: f64) -> f64 {{ return {expr}; }}");
+            let mut prog = crate::parser::parse_source(&src).unwrap();
+            crate::check::check(&mut prog).unwrap();
+            let ir = gen_llvm(&prog, true, false, 1000).unwrap().0;
+            assert_eq!(ir.contains("call double @llvm.round.f64"), native, "{expr}");
+            assert_eq!(ir.contains("call double @llvm.copysign.f64"), !native, "{expr}");
+        }
     }
 
     #[test]

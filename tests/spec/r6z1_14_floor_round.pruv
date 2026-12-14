@@ -24,6 +24,13 @@ pub fn enclosing(x: f64) -> f64
   return f64_ceil(x);
 }
 
+pub fn bounded(x: f64) -> f64
+  requires f64_max(0.25, f64_round(x)) >= 0.25
+  ensures result == f64_max(f64_round(x), 0.25)
+{
+  return f64_max(f64_round(x), 0.25);
+}
+
 pub fn run() -> i64 {
   let z: f64 = 0.0;
   if enclosing(4503599627370495.5) != 4503599627370496.0 || enclosing(4503599627370497.0) != 4503599627370497.0 { return 0; }
@@ -31,6 +38,10 @@ pub fn run() -> i64 {
   if f64_to_bits(enclosing(-0.5)) != f64_to_bits(-0.0) || f64_to_bits(enclosing(-0.0)) != f64_to_bits(-0.0) || f64_to_bits(enclosing(z)) != f64_to_bits(z) { return 0; }
   if !f64_is_nan(enclosing(z / z)) || enclosing(1.0 / z) != 1.0 / z || enclosing(-1.0 / z) != -1.0 / z { return 0; }
   let a: f64 = 0.49999999999999994;
+  if f64_to_bits(f64_round(-0.5)) != f64_to_bits(-0.0) || f64_max(0.25, f64_round(-2.5)) != 0.25 { return 0; }
+  if bounded(a) != 0.25 || bounded(0.5) != 1.0 || bounded(-0.5) != 0.25 || bounded(-2.5) != 0.25 { return 0; }
+  if bounded(z / z) != 0.25 || bounded(-1.0 / z) != 0.25 || bounded(1.0 / z) != 1.0 / z { return 0; }
+  if bounded(4503599627370497.0) != 4503599627370497.0 || f64_max(-4.0, f64_round(-2.5)) != -2.0 { return 0; }
   if f64_floor(-1.5) != -2.0 || f64_floor(2.0) != 2.0 || f64_floor(-2.5) != -3.0 { return 0; }
   if f64_round(2.5) != 3.0 || f64_round(-2.5) != -2.0 || f64_round(-2.6) != -3.0 || f64_round(a) != 0.0 { return 0; }
   if f64_to_bits(f64_round(-0.4)) != f64_to_bits(-0.0) || f64_to_bits(f64_round(0.4)) != f64_to_bits(0.0) { return 0; }
