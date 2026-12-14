@@ -3179,6 +3179,9 @@ impl<'a> FnVerifier<'a> {
         let shape = arr_shape(tc);
         let arity = 2 + ps.len();
         let mut new_lemmas = Vec::new();
+        // A histogram after slots[i] = v differs from the old histogram
+        // only at i. Look for the direct indexed read once per new body.
+        let update = if kind == "count" && !ps.is_empty() { count_update(tc, k0, ps) } else { None };
         for (kind2, f2, tc2, shape2, arity2) in self.agg_shapes.iter() {
             if kind2 != kind {
                 continue;
@@ -3226,10 +3229,21 @@ impl<'a> FnVerifier<'a> {
             let mut to = vec![w.clone()];
             from.extend(ps.iter().cloned());
             to.extend(os.iter().cloned());
-            let b1 = tc2.substitute(&from, &to);
-            let b2 = tc.substitute(&from, &to);
             let a1 = f2.apply(&args);
             let a2 = f.apply(&args);
+            if let Some((old, i)) = &update {
+                if old.same(tc2) {
+                    to[0] = i.clone();
+                    let at = |b: &Ast| z.ite(&b.substitute(&from, &to), &z.int(1), &z.int(0));
+                    let delta = at(tc).sub(&at(tc2));
+                    let inside = z.and(&[x.le(i), i.lt(&y)]);
+                    let exact = a2.eq(&a1.add(&z.ite(&inside, &delta, &z.int(0))));
+                    new_lemmas.push(z.forall(&args, &exact, &[a2]));
+                    continue;
+                }
+            }
+            let b1 = tc2.substitute(&from, &to);
+            let b2 = tc.substitute(&from, &to);
             let body = x.lt(&y).implies(&z.or(&[a1.eq(&a2), z.and(&[x.le(&w), w.lt(&y), b1.ne(&b2)])]));
             new_lemmas.push(z.forall_multi(&args, &body, &[a1, a2]));
         }
@@ -3454,6 +3468,13 @@ impl<'a> FnVerifier<'a> {
         let mut facts: Vec<Ast> = Vec::new();
         if kind == "count" {
             facts.push(lo.lt(hi).implies(&z.and(&[app.ge_i(0), app.le(&hi.sub(lo))])));
+            // A matching slot witnesses a positive category count even
+            // when it is in the middle of the range.
+            if !outer.is_empty() && t.decl_name().as_deref() == Some("=") {
+                let inside = z.and(&[lo.le(k), k.lt(hi)]);
+                let absent = z.forall(std::slice::from_ref(k), &inside.implies(&t.not()), &[]);
+                facts.push(app.eq(&z.int(0)).implies(&absent));
+            }
         }
         if length_sum && self.qstack.is_empty() {
             // A loop may spend the current item's budget as well as the earlier prefix.
@@ -3464,8 +3485,10 @@ impl<'a> FnVerifier<'a> {
             let item = val(&m);
             let prefix = fa(lo, &m);
             let nonnegative = z.forall(std::slice::from_ref(&m), &in_range.implies(&item.ge_i(0)), &[]);
-            let fits = in_range.implies(&prefix.add(&item).le(&app));
-            facts.push(nonnegative.implies(&z.forall(&[m], &fits, &[prefix])));
+            // When several budgets share one limit, no other group
+            // can cancel this one, even at an arbitrary starting row.
+            let fits = in_range.implies(&z.and(&[prefix.ge_i(0), prefix.add(&item).le(&app)]));
+            facts.push(nonnegative.implies(&z.and(&[app.ge_i(0), z.forall(&[m], &fits, &[prefix])])));
         }
         let bound_lo = self.qstack.iter().any(|c| lo.occurs(c));
         let bound_hi = self.qstack.iter().any(|c| hi.occurs(c));
@@ -5072,7 +5095,11 @@ impl<'a> FnVerifier<'a> {
                 if name.starts_with("pruv_split_next") {
                     let next = z.fresh_int_const("split_next");
                     let limit = if name.ends_with("_lines") { text.n.clone() } else { text.n.add_i(2) };
-                    self.assume(st, g, z.and(&[next.gt(cursor), next.le(&limit)]));
+                    // The lowering passes the scanned end after all pattern operands.
+                    // The next read skips the delimiter or reaches the end sentinel.
+                    // An unterminated final line can end exactly at the next cursor.
+                    let hi = arg(args.len() - 1)?.try_ast()?;
+                    self.assume(st, g, z.and(&[next.gt(cursor), next.ge(hi), next.le(&limit)]));
                     return Ok(Val::Int(next));
                 }
                 self.assume(st, g, z.and(&[lo.ge_i(0), lo.le(&text.n), self.str_boundary(text, &lo)]));
@@ -10426,6 +10453,34 @@ mod tests {
         assert_eq!(norm_int("-12"), "-12");
         assert_eq!(norm_int("9223372036854775808"), "9223372036854775808");
     }
+}
+
+/// Undo one store only at reads indexed by the counted variable. The
+/// full resulting predicate must match a previous aggregate body. In
+/// particular a shifted read cannot use the same point correction.
+fn count_update(body: &Ast, k: &Ast, params: &[Ast]) -> Option<(Ast, Ast)> {
+    let mut todo = vec![body.clone()];
+    let mut seen = HashSet::new();
+    while let Some(term) = todo.pop() {
+        if !seen.insert(term.id()) { continue; }
+        let args = term.children();
+        if let [array, index] = args.as_slice() {
+            if index.same(k) && term.decl_name().as_deref() == Some("select")
+                && array.decl_name().as_deref() == Some("store")
+            {
+                let update = array.children();
+                let [base, i, value] = update.as_slice() else { return None };
+                if !i.sort().is_int() || i.occurs(k) || params.iter().any(|p| i.occurs(p))
+                    || !array.same(&base.store(i, value)) || !term.same(&array.select(k))
+                {
+                    return None;
+                }
+                return Some((body.substitute(&[term], &[base.select(k)]), i.clone()));
+            }
+        }
+        todo.extend(args);
+    }
+    None
 }
 
 /// LG4 (verify.py `_arr_shape`): an aggregate body with every array-sorted subterm replaced by `A`.

@@ -1374,3 +1374,439 @@ pub fn save_pins(agent: [bool], web: [bool], pinned: [bool]) -> Vec<i64> ! alloc
 
 "#, None);
 }
+
+#[test]
+fn split_cursor_covers_each_piece() {
+    let src = r#"
+fn used(s: str) -> i64
+{
+    let mut total: i64 = 0;
+    for piece in s.split('\0')
+        invariant 0 <= total && total <= index(piece)
+    {
+        total = total + len(piece);
+    }
+    return total;
+}
+"#;
+    check(src, None);
+    let lines = src.replace("split('\\0')", "lines()");
+    check(&lines, None);
+    // A final line need not have a terminator.
+    check(&lines.replace("+ len(piece)", "+ len(piece) + 1"), Some("invariant_preserved"));
+    check(&src.replace("+ len(piece)", "+ 2 * len(piece)"), Some("invariant_preserved"));
+}
+
+#[test]
+fn nested_lengths_share_a_limit_at_any_start() {
+    let src = r#"
+fn budget(xs: Vec<Vec<String>>, ys: Vec<Vec<String>>, start: i64) -> bool
+  requires 0 <= start && start <= len(ys)
+  requires sum(k in 0..len(xs): len(xs[k])) + sum(k in 0..len(ys): len(ys[k])) <= 1099511627776
+  ensures sum(k in 0..len(xs): len(xs[k])) <= 1099511627776
+  ensures sum(k in 0..start: len(ys[k])) >= 0
+{ return true; }
+"#;
+    check(src, None);
+    check(r#"
+fn signed(xs: Vec<String>) -> bool
+  requires len(xs) == 1 && len(xs[0]) == 0
+  ensures sum(k in 0..len(xs): len(xs[k]) + (-1)) >= 0
+{ return true; }
+"#, Some("ensures"));
+}
+
+#[test]
+fn changing_a_slot_updates_exactly_the_affected_counts() {
+    let src = r#"
+fn shift(inout slots: Vec<usize>, inout counts: Vec<usize>, pos: usize, to: usize) -> ()
+  requires pos < len(slots) && to < len(counts)
+  requires forall k in 0..len(slots): slots[k] < len(counts)
+  requires forall c in 0..len(counts): counts[c] == count(k in 0..len(slots): slots[k] == c)
+  ensures forall c in 0..len(counts): counts[c] == count(k in 0..len(slots): slots[k] == c)
+{
+  let from: usize = vec_get::<usize>(slots, pos);
+  let old_count: usize = vec_get::<usize>(counts, from);
+  counts[from] = old_count - 1;
+  let new_count: usize = vec_get::<usize>(counts, to);
+  counts[to] = new_count + 1;
+  slots[pos] = to;
+}
+"#;
+    check(src, None);
+    let wrong = src.replace("slots[pos] = to;", "slots[pos] = from;")
+        .replace("  requires pos", "  requires len(slots) == 1 && len(counts) == 2 && pos == 0 && slots[0] == 0 && to == 1\n  requires pos");
+    check(&wrong, Some("ensures"));
+}
+
+#[test]
+fn trimmed_ranges_cover_every_nonblank_unit_in_order() {
+    check(r#"
+pub fn is_ws(c: i64) -> bool
+  ensures result == ((9 <= c && c <= 13) || c == 32 || c == 160 || c == 5760 || (8192 <= c && c <= 8202) || c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288 || c == 65279)
+{
+  if (9 <= c && c <= 13) || c == 32 || c == 160 || c == 5760 { return true; }
+  if 8192 <= c && c <= 8202 { return true; }
+  return c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288 || c == 65279;
+}
+
+fn last_of(s: [u16], x: i64, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi < len(s)
+  ensures result == -1 || (lo <= result && result <= hi && s[result] == x)
+  ensures forall k in lo..hi+1: s[k] == x ==> k <= result
+{
+  let mut j: i64 = hi;
+  while j >= lo
+    invariant lo - 1 <= j && j <= hi
+    invariant forall k in j+1..hi+1: s[k] != x
+    decreases j - lo + 1
+  {
+    if s[j] == x { return j; }
+    j = j - 1;
+  }
+  return -1;
+}
+
+pub fn split_bounds(s: [u16], max: i64) -> [i64] ! alloc
+  requires 2 <= max && max <= 1099511627776
+  requires len(s) <= 500000000000
+    ensures len(result) % 2 == 0
+    ensures forall j in 0..len(result) / 2: 0 <= result[2*j] && result[2*j] < result[2*j+1] && result[2*j+1] <= len(s) && result[2*j+1] - result[2*j] <= max && !is_ws(s[result[2*j]]) && !is_ws(s[result[2*j+1]-1])
+    ensures forall j in 1..len(result) / 2: result[2*j-1] <= result[2*j]
+    ensures forall q in 0..len(s): !is_ws(s[q]) ==> (exists j in 0..len(result) / 2: result[2*j] <= q && q < result[2*j+1])
+{
+  let mut out: [i64] = alloc(0, 0);
+  let mut b: i64 = len(s);
+  while b > 0 && is_ws(s[b - 1])
+    invariant 0 <= b && b <= len(s)
+    invariant forall q in b..len(s): is_ws(s[q])
+    decreases b
+  {
+    b = b - 1;
+  }
+  let mut a: i64 = 0;
+  while a < b && is_ws(s[a])
+    invariant 0 <= a && a <= b
+    invariant forall q in 0..a: is_ws(s[q])
+    decreases b - a
+  {
+    a = a + 1;
+  }
+  let lo: i64 = (max + 1) / 2;
+  while b - a > max
+    invariant 0 <= a && a <= b && b <= len(s)
+    invariant len(out) <= 2 * a
+    invariant a < b ==> !is_ws(s[a])
+    invariant len(out) % 2 == 0
+    invariant forall j in 0..len(out) / 2: 0 <= out[2*j] && out[2*j] < out[2*j+1] && out[2*j+1] <= a && out[2*j+1] - out[2*j] <= max && !is_ws(s[out[2*j]]) && !is_ws(s[out[2*j+1]-1])
+    invariant forall j in 1..len(out) / 2: out[2*j-1] <= out[2*j]
+    invariant forall q in 0..a: !is_ws(s[q]) ==> (exists j in 0..len(out) / 2: out[2*j] <= q && q < out[2*j+1])
+    decreases b - a
+  {
+    let mut c: i64 = max;
+    let nl: i64 = last_of(s, 10, a + lo, a + max);
+    if nl >= 0 {
+      c = nl - a;
+    } else {
+      let sp: i64 = last_of(s, 32, a + lo, a + max);
+      if sp >= 0 { c = sp - a; }
+    }
+    if c > 1 && 55296 <= s[a + c - 1] && s[a + c - 1] <= 56319 { c = c - 1; }
+    let mut e: i64 = a + c;
+    while e > a && is_ws(s[e - 1])
+      invariant a < e && e <= a + c
+      invariant forall q in e..a+c: is_ws(s[q])
+      decreases e
+    {
+      e = e - 1;
+    }
+    arr_push(inout out, a, e);
+    let mut n: i64 = a + c;
+    while n < b && is_ws(s[n])
+      invariant a + c <= n && n <= b
+      invariant forall q in e..n: is_ws(s[q])
+      decreases b - n
+    {
+      n = n + 1;
+    }
+    a = n;
+  }
+  if a < b { arr_push(inout out, a, b); }
+  return out;
+}
+"#, None);
+}
+
+#[test]
+fn last_valid_windows_have_consecutive_suffix_ranks() {
+    check(r#"
+pub fn max_windows() -> usize ensures result == 12 { return 12; }
+pub struct Rect { x: i64, y: i64, width: i64, height: i64 }
+pub struct RawWindow { target_ok: bool, numbers_ok: bool, bounds: Rect, maximized: bool, slot: Option<i64> }
+pub fn coordinate_limit() -> i64 ensures result == 100000 { return 100000; }
+pub fn min_size() -> i64 ensures result == 100 { return 100; }
+pub fn finite(v: i64) -> bool
+  ensures result == (-coordinate_limit() <= v && v <= coordinate_limit())
+{ return -coordinate_limit() <= v && v <= coordinate_limit(); }
+
+pub fn window_ok(w: RawWindow) -> bool
+  ensures result == (w.target_ok && w.numbers_ok && finite(w.bounds.x) && finite(w.bounds.y) && finite(w.bounds.width) && finite(w.bounds.height)
+    && w.bounds.width >= min_size() && w.bounds.height >= min_size())
+{
+    return w.target_ok && w.numbers_ok && finite(w.bounds.x) && finite(w.bounds.y) && finite(w.bounds.width) && finite(w.bounds.height)
+        && w.bounds.width >= min_size() && w.bounds.height >= min_size();
+}
+
+pub fn window_plan(ws: Vec<RawWindow>) -> Vec<usize> ! alloc
+  ensures len(result) <= max_windows()
+  ensures len(result) == max_windows() || len(result) == count(j in 0..len(ws): window_ok(ws[j]))
+  ensures forall j in 0..len(result): count(k in i64(result[j])..len(ws): window_ok(ws[k])) == len(result) - j
+  ensures forall j in 0..len(result): result[j] < len(ws) && window_ok(ws[result[j]])
+  ensures forall j in 1..len(result): result[j - 1] < result[j]
+  ensures len(result) == 0 ==> (forall j in 0..len(ws): !window_ok(ws[j]))
+{
+    let mut start: usize = len(ws);
+    let mut count: usize = 0;
+    while start > 0 && count < max_windows()
+      invariant start <= len(ws)
+      invariant count <= max_windows()
+      invariant count == count(j in i64(start)..len(ws): window_ok(ws[j]))
+      invariant count == max_windows() ==> start < len(ws) && window_ok(ws[start])
+      decreases start
+    {
+        start = start - 1;
+        let w: ref RawWindow = vec_get::<RawWindow>(ws, start);
+        if window_ok(w) {
+            count = count + 1;
+        }
+    }
+    let mut output: Vec<usize> = vec_new::<usize>();
+    let mut i: usize = start;
+    while i < len(ws) && len(output) < max_windows()
+      invariant start <= i && i <= len(ws)
+      invariant start == 0 || (start < len(ws) && window_ok(ws[start]))
+      invariant len(output) <= max_windows()
+      invariant len(output) + count(k in i64(i)..len(ws): window_ok(ws[k])) == count
+      invariant forall j in 0..len(output): count(k in i64(output[j])..len(ws): window_ok(ws[k])) == i64(count) - j
+      invariant forall j in 0..len(output): start <= output[j] && output[j] < i && window_ok(ws[output[j]])
+      invariant forall j in 1..len(output): output[j - 1] < output[j]
+      invariant len(output) == 0 ==> (forall j in i64(start)..i64(i): !window_ok(ws[j]))
+      decreases len(ws) - i
+    {
+        let w: ref RawWindow = vec_get::<RawWindow>(ws, i);
+        if window_ok(w) {
+            output = vec_push::<usize>(move output, i);
+        }
+        i = i + 1;
+    }
+    return move output;
+}
+"#, None);
+}
+
+#[test]
+fn focus_prefers_the_first_match_then_searches_backwards() {
+    check(r#"
+pub fn none_code() -> i64 ensures result == 0 { return 0; }
+pub fn host_code() -> i64 ensures result == 1 { return 1; }
+pub fn act_code() -> i64 ensures result == 2 { return 2; }
+pub fn open_code() -> i64 ensures result == 3 { return 3; }
+pub fn open_act() -> i64 ensures result == 0 { return 0; }
+
+pub struct Target { code: i64, row: i64 }
+
+pub pred fn control(row: i64, ends: [i64], acts: [i64], disabled: [bool], act: i64, enabled_only: bool) -> bool {
+    return 0 <= (if row == 0 { 0 } else { ends[row-1] }) && (if row == 0 { 0 } else { ends[row-1] }) <= ends[row] && ends[row] <= len(acts) &&
+        (exists q in (if row == 0 { 0 } else { ends[row-1] })..ends[row]: acts[q] == act && (!enabled_only || !disabled[q]));
+}
+
+fn has_control(row: i64, ends: [i64], acts: [i64], disabled: [bool], act: i64, enabled_only: bool) -> bool
+    requires 0 <= row && row < len(ends) && len(acts) == len(disabled)
+    ensures result == control(row, ends, acts, disabled, act, enabled_only)
+{
+    let mut start: i64 = 0;
+    if row > 0 { start = ends[row - 1]; }
+    let end: i64 = ends[row];
+    if start < 0 || end < start || end > len(acts) { return false; }
+    let mut i: i64 = start;
+    while i < end
+        invariant 0 <= start && start <= i && i <= end && end <= len(acts)
+        invariant forall k in start..i: acts[k] != act || (enabled_only && disabled[k])
+        decreases end - i
+    {
+        if acts[i] == act && (!enabled_only || !disabled[i]) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+pub fn restore_target(focus_key: i64, still_focused: bool, focus_index: i64, wanted_act: i64,
+                      row_keys: [i64], row_ends: [i64], act_ids: [i64], disabled: [bool]) -> Target
+    requires len(row_keys) == len(row_ends) && len(act_ids) == len(disabled)
+    requires len(row_keys) <= 1000000 && len(act_ids) <= 1000000
+    ensures (result.code == 0) == (focus_key < 0 || still_focused)
+    ensures result.code == 0 || result.code == 1 || result.code == 2 || result.code == 3
+    ensures focus_key >= 0 && !still_focused ==> (forall j in 0..len(row_keys): row_keys[j] == focus_key && (forall k in 0..j: row_keys[k] != focus_key) ==>
+        ((result.code == 2) == (wanted_act >= 0 && control(j, row_ends, act_ids, disabled, wanted_act, true)) &&
+         (result.code != 2 ==> (result.code == 3) == control(j, row_ends, act_ids, disabled, 0, false)) && (result.code >= 2 ==> result.row == j)))
+    ensures focus_key >= 0 && !still_focused && (forall k in 0..len(row_keys): row_keys[k] != focus_key) ==> ((result.code == 3) == (exists j in 0..len(row_keys): control(j, row_ends, act_ids, disabled, 0, false)))
+    ensures result.code == 3 && (forall k in 0..len(row_keys): row_keys[k] != focus_key) ==> (control(result.row, row_ends, act_ids, disabled, 0, false) && (forall j in 0..len(row_keys): control(j, row_ends, act_ids, disabled, 0, false) ==> ((j <= focus_index ==> j <= result.row && result.row <= focus_index) && (j > focus_index ==> result.row <= j))))
+    ensures result.code <= 1 ==> result.row == -1
+    ensures result.code >= 2 ==> (0 <= result.row && result.row < len(row_keys))
+    ensures result.code == 2 ==> (wanted_act >= 0 && row_keys[result.row] == focus_key)
+
+{
+    if focus_key < 0 || still_focused { return Target { code: none_code(), row: -1 }; }
+    let n: i64 = len(row_keys);
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n
+        invariant forall k in 0..i: row_keys[k] != focus_key
+        decreases n - i
+    {
+        if row_keys[i] == focus_key {
+            if wanted_act >= 0 && has_control(i, row_ends, act_ids, disabled, wanted_act, true) {
+                return Target { code: act_code(), row: i };
+            }
+            if has_control(i, row_ends, act_ids, disabled, open_act(), false) {
+                return Target { code: open_code(), row: i };
+            }
+            return Target { code: host_code(), row: -1 };
+        }
+        i = i + 1;
+    }
+    assert forall k in 0..n: row_keys[k] != focus_key;
+    let mut start: i64 = focus_index;
+    if start >= n { start = n - 1; }
+    if start < -1 { start = -1; }
+    i = start;
+    while i >= 0
+        invariant -1 <= i && i <= start && start < n
+        invariant forall j in i+1..start+1: !control(j, row_ends, act_ids, disabled, 0, false)
+        decreases i + 1
+    {
+        if has_control(i, row_ends, act_ids, disabled, open_act(), false) {
+            return Target { code: open_code(), row: i };
+        }
+        i = i - 1;
+    }
+    i = start + 1;
+    while i < n
+        invariant 0 <= i && i <= n && start < i
+        invariant forall j in 0..i: !control(j, row_ends, act_ids, disabled, 0, false)
+        decreases n - i
+    {
+        if has_control(i, row_ends, act_ids, disabled, open_act(), false) {
+            return Target { code: open_code(), row: i };
+        }
+        i = i + 1;
+    }
+    return Target { code: host_code(), row: -1 };
+}
+"#, None);
+}
+
+#[test]
+fn utf16_limits_count_four_byte_leads_twice() {
+    check(r#"
+fn width(c: u8) -> usize
+    ensures result <= 2
+    ensures (result == 0) == (128 <= c && c < 192)
+    ensures (result == 2) == (c >= 240)
+    ensures c < 128 ==> result == 1
+{
+    if c >= 128 && c < 192 { return 0; }
+    if c >= 240 { return 2; }
+    return 1;
+}
+
+pub fn utf16_fits(s: str, max: usize) -> bool
+    ensures usize(len(s)) <= max ==> result
+    ensures result == (len(s) <= i64(max) || (count(k in 0..len(s): s[k] < 128 || s[k] >= 192) + count(k in 0..len(s): s[k] >= 240)) <= i64(max))
+{
+    let n: usize = usize(len(s));
+    if n <= max { return true; }
+    let mut units: usize = 0;
+    let mut i: usize = 0;
+    while i < n
+        invariant n == usize(len(s)) && i <= n && units <= max && max < n
+        invariant i64(units) == (count(k in 0..i64(i): s[k] < 128 || s[k] >= 192) + count(k in 0..i64(i): s[k] >= 240))
+        decreases n - i
+    {
+        let w: usize = width(s[i]);
+        if w > max - units { return false; }
+        units = units + w;
+        i = i + 1;
+    }
+    return true;
+}
+"#, None);
+}
+
+#[test]
+fn every_import_key_respects_the_utf16_cap() {
+    check(r#"
+fn width(c: i64) -> i64
+    ensures 0 <= result && result <= 2
+    ensures (result == 0) == (128 <= c && c < 192)
+    ensures (result == 2) == (c >= 240)
+{
+    if c >= 128 && c < 192 { return 0; }
+    if c >= 240 { return 2; }
+    return 1;
+}
+
+fn utf16_fits(s: str, max: i64) -> bool
+    requires 0 <= max
+    ensures len(s) <= max ==> result
+    ensures result == (len(s) <= max || (count(k in 0..len(s): s[k] < 128 || s[k] >= 192) + count(k in 0..len(s): s[k] >= 240)) <= max)
+{
+    let n: i64 = len(s);
+    if n <= max { return true; }
+    let mut units: i64 = 0;
+    let mut i: i64 = 0;
+    while i < n
+        invariant n == len(s) && 0 <= i && i <= n && 0 <= units && units <= max && max < n
+        invariant units == (count(k in 0..i: s[k] < 128 || s[k] >= 192) + count(k in 0..i: s[k] >= 240))
+        decreases n - i
+    {
+        let w: i64 = width(s[i]);
+        if w > max - units { return false; }
+        units = units + w;
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn key_max() -> i64
+    ensures result == 1200
+{
+    return 1200;
+}
+
+fn key_ok(s: str) -> bool
+    ensures result == (len(s) > 0 && (len(s) <= 1200 || (count(k in 0..len(s): s[k] < 128 || s[k] >= 192) + count(k in 0..len(s): s[k] >= 240)) <= 1200))
+{
+    return len(s) > 0 && utf16_fits(s, key_max());
+}
+
+pub fn import_count_max() -> i64 ensures result == 64 { return 64; }
+pub fn import_keys_ok(keys: Vec<String>, original_len: usize) -> bool
+    ensures result == (1 <= original_len && original_len <= 64 && usize(len(keys)) <= original_len && (forall j in 0..len(keys): len(keys[j]) > 0 && (len(keys[j]) <= 1200 || (count(k in 0..len(keys[j]): keys[j][k] < 128 || keys[j][k] >= 192) + count(k in 0..len(keys[j]): keys[j][k] >= 240)) <= 1200)))
+{
+    let n: i64 = len(keys);
+    if original_len < 1 || original_len > usize(import_count_max()) || usize(n) > original_len { return false; }
+    let mut i: i64 = 0;
+    while i < n
+        invariant n == len(keys) && 0 <= i && i <= n
+        invariant forall j in 0..i: len(keys[j]) > 0 && (len(keys[j]) <= 1200 || (count(k in 0..len(keys[j]): keys[j][k] < 128 || keys[j][k] >= 192) + count(k in 0..len(keys[j]): keys[j][k] >= 240)) <= 1200)
+        decreases n - i
+    {
+        let key: ref str = vec_get::<String>(keys, i);
+        if !key_ok(key) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+"#, None);
+}
