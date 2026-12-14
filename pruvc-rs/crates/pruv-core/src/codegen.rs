@@ -1655,6 +1655,21 @@ fn contract_bit_helper(n: &str, op: &str) -> String {
 
 // ---------- helpers ----------
 
+/// In either operand order a positive lower bound hides negative half ties
+/// and signed zero. Both versions of round yield NaN for NaN, so max returns
+/// the bound. Keep the same evaluation order in bodies and entry contracts.
+fn f64_args(n: &str, args: &[Expr], mut emit: impl FnMut(&Expr) -> R<String>) -> R<Vec<String>> {
+    let bounded = matches!((n, args),
+        ("f64_max", [Expr::Call(r), Expr::IntLit(k)] | [Expr::IntLit(k), Expr::Call(r)])
+            if r.name == "f64_round" && k.value.parse::<f64>().is_ok_and(|v| v > 0.0));
+    args.iter().map(|e| {
+        if let (true, Expr::Call(r)) = (bounded, e) {
+            return Ok(format!("({}).round()", emit(arg(&r.args, 0)?)?));
+        }
+        emit(e)
+    }).collect()
+}
+
 /// P18a (R-6z1): the f64 builtins as Rust f64 methods; `None` when `n` is not one of them
 fn f64_method(n: &str, a: &[String]) -> Option<String> {
     let at = |i: usize| a.get(i).cloned().unwrap_or_default();
@@ -3537,23 +3552,39 @@ impl<'a> Gen<'a> {
         }
         // T0 also applies under trust_callers. The same-crate adapter owns it in raw_entries = "crate".
         let host_entry = self.fmarks.get(&f.name).is_some_and(|m| m.host_entry);
-        let guard = if is_pub && self.raw.as_deref() != Some("crate") { len_guard(f, host_entry) } else { Vec::new() };
-        for line in &guard {
-            self.emit(1, line);
-        }
-        let body_start = self.out.len();
-        // A proven slice does not establish any of the nested bounds.
-        if is_pub && host_entry {
-            for line in owned_len_guards(f, self) {
-                self.emit(1, &line);
-            }
-        }
+        let mut guard = if is_pub && self.raw.as_deref() != Some("crate") { len_guard(f, host_entry) } else { Vec::new() };
+        let mut owned = if is_pub && host_entry { owned_len_guards(f, self) } else { Vec::new() };
         let guarded: Vec<&str> = if guard.is_empty() { Vec::new() } else { len_params(f, host_entry).iter().map(|p| p.name.as_str()).collect() };
         self.req_skip = if checked && self.fuse_plan(f).is_none() {
             f.requires.iter().map(|r| self.req_implied(f, r, &guarded)).collect()
         } else {
             Vec::new()
         };
+        // A successful length equality can prove one bound. On mismatch
+        // diagnose the original representation error before the contract.
+        let mut twin_check = None;
+        if self.req_skip.first() == Some(&false) && !guarded.is_empty() {
+            if let Some((test, direct)) = self.length_equality(f, &guarded, &owned) {
+                let msg = rstr(&format!("pruv: requires violated: {}: {}", self.disp_of(&f.name), show(&f.requires[0])));
+                let checks = if direct { &mut guard } else { &mut owned };
+                for line in checks.iter_mut() { line.insert_str(0, "    "); }
+                checks.insert(0, format!("if {test} {{"));
+                checks.push(format!("    panic!(\"{{}}\", {msg});"));
+                checks.push("}".into());
+                if direct && self.proven_entries {
+                    twin_check = Some(format!("    if {test} {{ panic!(\"{{}}\", {msg}); }}"));
+                }
+                self.req_skip[0] = true;
+            }
+        }
+        for line in &guard {
+            self.emit(1, line);
+        }
+        let body_start = self.out.len();
+        // A proven slice does not establish any of the nested bounds.
+        for line in &owned {
+            self.emit(1, line);
+        }
         if checked {
             let (conversions, checks) = self.req_checks(f)?;
             self.req_skip.clear();
@@ -3595,6 +3626,7 @@ impl<'a> Gen<'a> {
         // P9b: impl functions are not host entries (even `pub` ones, R-6x-5), so they get no proven twin
         if self.proven_entries && !guard.is_empty() && !self.prog.methods.iter().any(|m| m.func == f.name) {
             if let Some(mut twin) = ProvenEntry::new(f, param_types, vis, name, ret, header, host_entry) {
+                twin.body.extend(twin_check);
                 twin.body.extend_from_slice(&self.out[body_start..]);
                 self.proven_items.push(twin);
             }
@@ -3602,6 +3634,35 @@ impl<'a> Gen<'a> {
         self.emit(0, "}");
         self.emit(0, "");
         Ok(())
+    }
+
+    /// Return the mismatch test and whether it subsumes the direct guard.
+    /// Only move a whole guard block if equality establishes every bound in it.
+    fn length_equality(&self, f: &Function, guarded: &[&str], owned: &[String]) -> Option<(String, bool)> {
+        fn len(e: &Expr) -> Option<&str> {
+            let Expr::Call(c) = e else { return None };
+            let [Expr::Var(v)] = c.args.as_slice() else { return None };
+            (c.name == "len").then_some(&v.name)
+        }
+        let Expr::Binary(b) = f.requires.first()? else { return None };
+        if b.op != "==" { return None; }
+        for (lhs, rhs) in [(&*b.left, &*b.right), (&*b.right, &*b.left)] {
+            let Some(a) = len(lhs).filter(|a| guarded.contains(a)) else { continue };
+            if let Some(n) = entry_literal(rhs) {
+                if guarded.len() == 1 && owned.is_empty() && (0..=(1i128 << 40)).contains(&n) {
+                    return Some((format!("({a}.len() as u64) != {n}u64"), true));
+                }
+            } else if let Some(v) = len(rhs) {
+                // A lazy vector has just its outer bound here. Never move a
+                // nested walk or another parameter's representation check.
+                if owned.len() == 1 && self.lazy_elems.contains(&(f.name.clone(), v.to_string()))
+                    && f.params.iter().any(|p| p.name == v && p.ty.starts_with("vec<"))
+                {
+                    return Some((format!("{a}.len() != {v}.len()"), false));
+                }
+            }
+        }
+        None
     }
 
     /// P3-F1: fuse_map(f) of a verified build whose result and parameter arrays are plain i64 heap arrays, else None
@@ -4621,10 +4682,7 @@ impl<'a> Gen<'a> {
                     return Ok(format!("({} as {t} as i128)", self.c(arg(a, 0)?)?));
                 }
                 if f64_method(n, &[]).is_some() {
-                    let mut xs = Vec::new();
-                    for s in a {
-                        xs.push(self.c(s)?);
-                    }
+                    let xs = f64_args(n, a, |s| self.c(s))?;
                     if n == "f64" {
                         let w = expr_ty(arg(a, 0)?).as_deref().and_then(crate::intwidth::of).unwrap_or(&crate::intwidth::I64);
                         return Ok(format!("({{ let pruv_cv: i128 = {}; if pruv_cv < ({}i128) || pruv_cv > ({}i128) {{ pruv_ud({}) }} pruv_cv as f64 }})",
@@ -8718,10 +8776,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     return Ok(format!("({} as {t})", self.e(arg(a, 0)?)?));
                 }
                 if f64_method(n, &[]).is_some() {
-                    let mut xs = Vec::new();
-                    for s in a {
-                        xs.push(self.e(s)?);
-                    }
+                    let xs = f64_args(n, a, |s| self.e(s))?;
                     return Ok(f64_method(n, &xs).unwrap_or_default());
                 }
                 if let Some(target) = crate::intwidth::of(n) {
@@ -11121,6 +11176,27 @@ mod tests {
     }
 
     #[test]
+    fn native_round_needs_a_positive_lower_bound() {
+        for (expr, native) in [
+            ("f64_max(f64_round(x), 1.0)", true),
+            ("f64_max(0.25, f64_round(x))", true),
+            ("f64_max(f64_round(x), 0.0)", false),
+            ("f64_max(-1.0, f64_round(x))", false),
+            ("f64_max(f64_round(x), x)", false),
+            ("f64_min(f64_round(x), 1.0)", false),
+            ("f64_round(x)", false),
+        ] {
+            let mut p = crate::parse(&format!(
+                "pub fn test(x: f64) -> f64 requires {expr} >= 0.0 {{ return {expr}; }}"
+            )).unwrap();
+            crate::check::check(&mut p).unwrap();
+            let rust = gen_rust(&p, true, false, 100).unwrap();
+            assert_eq!(rust.matches(".round()").count(), if native { 2 } else { 0 }, "{expr}");
+            assert_eq!(rust.matches(".copysign(").count(), if native { 0 } else { 2 }, "{expr}");
+        }
+    }
+
+    #[test]
     fn bounded_float_and_stored_element_emission() {
         let mut p = crate::parse("
             pub fn bounded(x: f64) -> f64
@@ -11164,6 +11240,55 @@ mod tests {
             let code = rust.split_once(&format!("fn {name}__pruv_body(")).unwrap().1.split_once("\n}").unwrap().0;
             assert!(code.contains("get_unchecked") && !code.contains("as i64"), "{code}");
         }
+    }
+
+    #[test]
+    fn length_equality_preserves_diagnostics_and_proven_contracts() {
+        for (pred, fold) in [
+            ("len(s) == 7", true),
+            ("1099511627776 == len(s)", true),
+            ("len(s) == 1099511627777", false),
+            ("len(s) == -1", false),
+            ("len(s) <= 7", false),
+            ("len(s) % 4 == 0", false),
+        ] {
+            let mut p = crate::parse(&format!("pub fn check_text(s: str) -> i64 requires {pred} {{ return 0; }}")).unwrap();
+            crate::check::check(&mut p).unwrap();
+            for (verified, trust) in [(true, false), (false, false), (true, true)] {
+                let code = gen_rust_concrete_with_entries(&p, verified, trust, 100, "requires", &[], true).unwrap().0;
+                let (entry, twins) = code.split_once("pub mod pruv_proven {").unwrap();
+                assert_eq!(entry.contains("if (s.len() as u64) !="), fold && !trust, "{pred}");
+                assert!(entry.contains("fn pruv_len_slow("));
+                assert!(!twins.contains("pruv_len_slow"));
+                assert_eq!(twins.contains("pruv: requires violated:"), !trust);
+                if !trust {
+                    assert!(entry.find("fn pruv_len_slow(").unwrap() < entry.find("pruv: requires violated:").unwrap());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn matched_lengths_only_subsume_a_lazy_outer_bound() {
+        let mut p = crate::parse("
+            pub fn paired(s: [u8], v: Vec<String>) -> i64
+              requires len(v) == len(s) { return 0; }
+            pub fn more(s: [u8], v: Vec<String>, w: Vec<i64>) -> i64
+              requires len(s) == len(v) { return 0; }
+        ").unwrap();
+        crate::check::check(&mut p).unwrap();
+        p.explicit = Some(Explicit {
+            fns: p.functions.iter().map(|f| FnMark { is_pub: true, host_entry: true, disp: f.name.clone() }).collect(),
+            ..Explicit::default()
+        });
+        let rust = gen_rust_concrete(&p, true, false, 100).unwrap();
+        let paired = rust.split_once("pub fn paired(").unwrap().1.split_once("\n}").unwrap().0;
+        let more = rust.split_once("pub fn more(").unwrap().1.split_once("\n}").unwrap().0;
+        let (direct, mismatch) = paired.split_once("if s.len() != v.len() {").unwrap();
+        assert!(direct.contains("pruv_len_slow"));
+        assert!(mismatch.contains("if (v.len() as u64) > (1u64 << 40)"));
+        assert!(!more.contains("if s.len() != v.len() {"));
+        assert!(more.contains("if (w.len() as u64) > (1u64 << 40)"));
     }
 
     #[test]
