@@ -3149,6 +3149,8 @@ impl<'a> Gen<'a> {
             format!(" -> ::std::option::Option<&'a {record}>")
         } else if let Some(base) = result.view_payload() {
             format!(" -> {}", crate::emit_common::view_wrapper_rty(&result, base, "'a "))
+        } else if let Some(record) = crate::borrowed::record_list_result(f) {
+            format!(" -> ::std::vec::Vec<&'a {record}>")
         } else if crate::borrowed::text_list_result(f) {
             " -> ::std::vec::Vec<&'a str>".into()
         } else if f.borrowed_result && crate::borrowed::table_type(&f.ret) {
@@ -5504,6 +5506,8 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
     /// Rust `&T` for an extended expression in a READ position (argument, match scrutinee): no clone, no alloc.
     fn view(&mut self, e: &Expr) -> R<String> {
         match e {
+            // A metered call saves the read in a local, just as in cref.
+            Expr::Var(x) if self.cost && self.inouts.contains(&x.name) => Ok(format!("&*{}", x.name)),
             Expr::Var(x) => Ok(if self.refs.contains(&x.name) { x.name.clone() } else { format!("&{}", x.name) }),
             Expr::FieldAccess(x) => {
                 let deref = if self.field_boxed(expr_ty(&x.base), &x.field) { "*" } else { "" };
@@ -5516,6 +5520,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
     /// an expression in an OWNING position (let, assignment, constructor field, return). A named value or a field path is
     /// cloned explicitly; a fresh temporary (constructor, literal, call) moves. Other types: plain self.e.
     fn own_e(&mut self, e: &Expr) -> R<String> {
+        if matches!(e, Expr::FieldAccess(f) if f.ty.as_deref().and_then(crate::llvmgen::option_record_vec_element).is_some()) {
+            return Ok(format!("::std::clone::Clone::clone(&{})", self.e(e)?));
+        }
         if let Expr::Var(v) = e {
             if !self.ext.is_empty() && self.is_ext(expr_ty(e).as_deref()) && self.moving.contains(&v.name) {
                 return self.e(e);
@@ -6547,7 +6554,15 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 let v = self.own_e(&x.value);
                 self.moving.clear();
                 let v = v?;
-                let target = if self.inouts.contains(&x.name) { format!("*{}", x.name) } else { x.name.clone() };
+                // A straight-line replacement starts a new lifetime. A nested
+                // write must still update the binding visible after the join.
+                let target = if self.inouts.contains(&x.name) {
+                    format!("*{}", x.name)
+                } else if self.frames.len() == 1 && self.vars.get(&x.name).is_some_and(|ty| crate::borrowed::is_option_str_view(ty)) {
+                    format!("let mut {}", x.name)
+                } else {
+                    x.name.clone()
+                };
                 self.emit(ind, &format!("{} = {};", target, v));
             }
             Stmt::FieldAssign(x) => {

@@ -3628,7 +3628,13 @@ impl Checker {
                             "fields are i64, bool, Option<i64>, Result<i64> or a user struct/enum",
                         ));
                     }
-                    self.check_type(f.line, f.col, &ft)?;
+                    // A native optional child can itself expose an optional record.
+                    // This field layout does not make a holder a legal result payload.
+                    let nested_option = ft.name == "option" && ft.args.len() == 1
+                        && crate::llvmgen::host_record_any(&self.tt, d.name()).is_some()
+                        && crate::llvmgen::host_record_any(&self.tt, &ft.args[0].name).is_some_and(|child|
+                            child.fields.iter().any(|field| crate::llvmgen::owning_record_option(&self.tt, &field.ty)));
+                    self.check_type(f.line, f.col, if nested_option { &ft.args[0] } else { &ft })?;
                     let holder_field = self.holder_records.contains(d.name())
                         && !self.holder_records.contains(&ft.name) && self.nested_child_type(&ft);
                     // GAPFIX-19 (LMAPPLAN117-G1): a record the entry classifier lays out natively (direct record
@@ -3638,7 +3644,9 @@ impl Checker {
                     let native_holder_field = self.native_holders.contains(d.name())
                         && self.native_holder_child(&ft);
                     if crate::llvmgen::host_record(&self.tt, d.name()).is_none()
-                        && crate::llvmgen::host_field_enum(&self.tt, d.name()).is_none() && !self.state_collection(&ft) && !holder_field && !native_holder_field && self.depends_on_nested_record(&ft) {
+                        && crate::llvmgen::host_field_enum(&self.tt, d.name()).is_none() && !self.state_collection(&ft) && !holder_field && !native_holder_field
+                        && !(ft.name == "option" && crate::llvmgen::host_record_any(&self.tt, d.name()).is_some())
+                        && self.depends_on_nested_record(&ft) {
                         return Err(terr(f.line, f.col, "foreign_owned_type", "a record with nested collection fields cannot be a direct field", ""));
                     }
                     let nested_field = matches!(d, TypeDecl::Struct(_))
@@ -6667,10 +6675,11 @@ impl Checker {
                             let got = self.ctor(c, scope, false, true)?;
                             set_ty(v, &got);
                             self.check_expected_type(v, &ret, None, got).map(|_| ())
-                        } else if self.borrowed_result && ret.to_key() == "vec<string>" {
+                        } else if self.borrowed_result && ret.name == "vec" {
+                            let kind = if ret.to_key() == "vec<string>" { "view_list" } else { "record_list" };
                             if !matches!(&*v, Expr::Move(m) if m.fields.is_empty()
-                                && scope.get(&m.name).is_some_and(|e| e.kind == "view_list")) {
-                                return Err(terr(s.line, s.col, "borrow_escape", "return move of a local Vec<ref str>", ""));
+                                && scope.get(&m.name).is_some_and(|e| e.kind == kind)) {
+                                return Err(terr(s.line, s.col, "borrow_escape", "return move of a local view list", ""));
                             }
                             self.expect(v, &ret, scope, false, None).map(|_| ())
                         } else if self.borrowed_result && ret == strt()
@@ -8232,7 +8241,8 @@ impl Checker {
                 }
             }
             // R-6e-31g: copying an Option over an extended struct clones the payload
-            if matches!((t.name.as_str(), t.args.as_slice()), ("option", [x]) if t.owner.is_none() && self.is_extended(x))
+            if (matches!((t.name.as_str(), t.args.as_slice()), ("option", [x]) if t.owner.is_none() && self.is_extended(x))
+                || matches!(value, Expr::FieldAccess(_)) && crate::llvmgen::option_record_vec_element(k).is_some())
                 && !matches!(value, Expr::Ctor(_) | Expr::Call(_) | Expr::Move(_)) {
                 self.used_effects.insert("alloc".to_string());
                 self.note_clone(value, scope);
@@ -11990,7 +12000,8 @@ impl Checker {
         }
         if record.is_some() && n == "vec_push" {
             if !matches!(&e.args[1], Expr::Call(get) if get.name == "vec_get" && !self.funcs.contains_key("vec_get")
-                && get.args.first().and_then(place_root).and_then(|r| scope.get(r)).is_some_and(|b| b.kind == "param")) {
+                && get.args.first().and_then(place_root).is_some_and(|r| scope.get(r).is_some_and(|b| b.kind == "param"
+                    || self.borrowed_result && b.kind == "ref_local" && self.arm_binders.contains(r) && b.ty.name == "vec"))) {
                 return Err(bad(line, col, "a record view must borrow a vector element of a read parameter"));
             }
         }

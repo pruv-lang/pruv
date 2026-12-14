@@ -1,0 +1,8 @@
+struct Item { id: String }
+struct Batch { items: Option<Vec<Item>> }
+fn bad(b: Batch) -> i64 {
+  let mut items: Option<Vec<Item>> = None;
+  items = b.items;
+  if let Some(xs) = items { return len(xs); }
+  return 0;
+}

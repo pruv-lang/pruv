@@ -1,0 +1,6 @@
+struct Turn { key: String }
+fn bad(a: Turn, b: Turn) -> HashSet<ref str> from(a) ! alloc {
+  let mut ids: HashSet<ref str> = set_new::<ref str>();
+  let fresh: bool = set_insert::<ref str>(inout ids, b.key);
+  return move ids;
+}

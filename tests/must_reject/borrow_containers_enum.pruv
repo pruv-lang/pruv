@@ -1,0 +1,7 @@
+pub enum Cell { Null, Num(value: f64), Text(value: String), Blob(value: [u8]) }
+pub struct Row { cells: Vec<Cell> }
+pub struct Table { rows: Vec<Row> }
+pub fn bad(t: Table) -> Vec<Cell> ! alloc requires len(t.rows) > 0 {
+  let row: ref Row = vec_get::<Row>(t.rows, 0);
+  return move row.cells;
+}

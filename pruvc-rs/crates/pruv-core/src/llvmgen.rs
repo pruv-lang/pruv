@@ -181,6 +181,7 @@ pub(crate) fn text_enum<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a EnumDecl>
         if f.borrowed { return false; }
         match f.ty.as_str() {
             "i64" | "bool" | "u64" | "usize" => true,
+            "f64" | "array_u8" if !tt.raw_c => true,
             "string" => { text = true; true }
             t => matches!(tt.decl(t), Some(TypeDecl::Struct(s)) if !s.sealed && s.host.is_none()
                 && s.tparams.is_empty() && s.invariants.is_empty() && !crate::gtype::is_tuple_name(t)
@@ -2315,7 +2316,7 @@ pub(crate) fn vec_string_typed_only(f: &Function) -> bool {
         || host_nested_vec_ret(f).is_some()
         // The outer buffer alone is owned. Do not expose a raw Vec<String>
         // whose elements a C caller could try to free.
-        || crate::borrowed::text_list_result(f) || crate::borrowed::record_result(f).is_some()
+        || crate::borrowed::text_list_result(f) || crate::borrowed::record_result(f).is_some() || crate::borrowed::record_list_result(f).is_some()
         // LG7-8 (R-6f-12b): a nested parameter's row views come from the Rust binding only
         || f.params.iter().any(|p| host_nested_param(f, p))
         // LG7-9 (R-6g-14a): a growable inout buffer is for the Rust binding only
@@ -3144,11 +3145,11 @@ pub fn sig_text_deref(params: &[(String, String)], f: Option<&Function>, deref: 
                     // Moves provide distinct storage; raw ABI wrappers copy each taken slot before calling.
                     "ptr noalias"
                 } else if t == "ptr" && n != "%out" && !n.ends_with(".h") && !taken_buffers.contains(n) {
-                    let esc = escapes.contains(n) || f.is_some_and(|f| crate::borrowed::record_result(f).is_some()
+                    let esc = escapes.contains(n) || f.is_some_and(|f| (crate::borrowed::record_result(f).is_some() || crate::borrowed::record_list_result(f).is_some())
                         && f.borrow_from.iter().flatten().any(|p| *n == format!("%p.{}", mangle(p))));
                     if mut_names.contains(n) {
                         if esc { "ptr noalias" } else { "ptr noalias nocapture" }
-                    } else if read_vec_names.contains(n) {
+                    } else if read_vec_names.contains(n) && !esc {
                         "ptr nocapture readonly"
                     } else if esc {
                         "ptr noalias readonly"
@@ -12837,7 +12838,7 @@ impl<'a> FnGen<'a> {
                 }
                 map.a
             }
-            "map_remove" => {
+            "map_remove" | "set_remove" => {
                 let (map, node) = self.native_map_lookup(e, &unit)?;
                 let removed = self.op(format!("call i1 @pruv_{unit}_map_remove(ptr {map}, ptr {node})"))?;
                 return Ok(V::new(Kind::I1, removed));
@@ -17044,7 +17045,7 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                     // conversion here: both lower to the same `{ data, len, cap }` header with the same element layout
                     match c.name.as_str() {
                         // LG-SET-1: String sets use the native table (no remove yet); i64 sets use the host HashSet
-                        "set_remove" if !funcs.contains_key(c.name.as_str()) && native_map_call(c).is_some() => rust_only.push((c.line, c.col, "set_remove")),
+                        "set_remove" if !funcs.contains_key(c.name.as_str()) && !crate::borrowed::key_call(c) && native_map_call(c).is_some() => rust_only.push((c.line, c.col, "set_remove")),
                         "map_remove" if native_map_call_ty(c).is_none() => rust_only.push((c.line, c.col, "map_remove")),
                         "map_take" if !native_map_call_ty(c).is_some_and(native_string_map) => rust_only.push((c.line, c.col, "map_take")),
                         "str_char_span" | "str_rfind_byte" if !funcs.contains_key(c.name.as_str()) =>
@@ -17988,6 +17989,10 @@ pub(crate) fn host_view_params(prog: &Program, tt: &TypeTable, verified: bool) -
     };
     // the callee parameters `q` is passed to whole, or None when some mention does not qualify
     let local = |f: &Function, q: &str, ty: &str| -> Option<Vec<(String, String)>> {
+        // A returned list resolves even an empty result against stable mirror slots.
+        if crate::borrowed::record_list_result(f).is_some() && f.borrow_from.iter().flatten().any(|name| name == q) {
+            return None;
+        }
         let whole = |a: &Expr| matches!(a, Expr::Var(v) if v.name == q);
         let (mut total, mut ok, mut bad) = (0usize, 0usize, false);
         let mut edges = Vec::new();

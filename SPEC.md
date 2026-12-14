@@ -2560,6 +2560,10 @@ fn tree_count(t: Tree) -> i64
   [payload bytes](tests/spec/r6e_31k_some_call_bytes.pruv), rejected: [wrong byte](tests/spec/r6e_31k_some_call_bytes_wrong.pruv),
   [binder used after](tests/must_reject/sdl17_some_binder_used.pruv), [local used after](tests/must_reject/sdl17_some_binder_scrut_live.pruv),
   [read parameter](tests/must_reject/sdl17_some_binder_borrowed.pruv).
+  A whole assignment from an `Option<Vec<R>>` record field to an owned optional
+  vector clones the present vector and its records. It requires `alloc` and leaves
+  the source available. [Missing effect](tests/must_reject/borrow_containers_clone.pruv).
+
 - R-6e-31l **`Option<ref str>` view local of an `Option<String>` place (SD-LANG-30, 2026-12-03).** An immutable
   `let o: Option<ref str> = P`, where `P` is a name or field path of type `Option<String>` (a local, a read
   parameter, or a field of one, including a field of an `inout` struct parameter, whose root is then frozen the same
@@ -4611,7 +4615,7 @@ borrowed value is live.
     storage-owning plain record R. Match it by reference. The Rust argument is `Option<&R>` and LLVM
     reads the usual optional record mirror. This entry is callable only from the host.
     See [optional record reads](tests/spec/lang56.pruv).
-    A wrapper in another parameter position, or anywhere else (`let mut`, field, nested in another type, a typed error
+    Except for the mutable text option below, a wrapper in another parameter position or elsewhere (a field, a nested type, a typed error
     `Result<V, E>`, a `Vec` or user generic argument, a host boundary outside this input case and R-6f-7, or a foreign boundary) is `type/borrow_signature`.
   - *Provenance.* A wrapper is a borrow local like a view (R-6g9-4: its own liveness bit). `Some::<V>(e)` /
     `Ok::<V>(e)` take the provenance of the view `e`; `None` / `Err` borrow nothing; a `from` call that yields a
@@ -4634,6 +4638,15 @@ borrowed value is live.
     [`let mut`](tests/spec/r6g9_8_let_mut.pruv), [parameter](tests/spec/r6g9_8_param.pruv),
     [field](tests/spec/r6g9_8_field.pruv), [typed error](tests/spec/r6g9_8_typed_err.pruv),
     [nested](tests/spec/r6g9_8_nested.pruv), [inside a generic function](tests/spec/r6g9_8_generic.pruv).
+  A mutable optional text view starts with `let mut o: Option<ref str> = None;`.
+  Reassignments may select different text roots. The checker accumulates them
+  across branches and loops, requiring every owner to outlive the binding.
+  A straight-line replacement in the function body after the last conditional
+  or loop write retains only the new roots. Assigning None there clears the
+  loan. A present empty string is distinct from absence. [Runtime](tests/runtime/borrow_containers.pruv),
+  [late owner](tests/must_reject/borrow_containers_escape.pruv),
+  [unlisted branch](tests/must_reject/borrow_containers_join.pruv),
+  [write while live](tests/must_reject/borrow_containers_option.pruv).
 - R-6g9-10 **Local lists of `str` views (4.4b-NV).** `let mut parts: Vec<ref str> = vec_new::<ref str>();` declares a
   list of borrowed `str` views local to its function (hand `let mut parts: Vec<&str> = Vec::new();`).
   - *Operations.* Only `vec_push::<ref str>(inout parts, v)`, `vec_get::<ref str>(parts, i)` (a `ref str` view),
@@ -4674,13 +4687,25 @@ borrowed value is live.
 - R-6g9-10a **Local lists of record references.** In a non-generic function a local
   `let mut rows: Vec<ref R> = vec_new::<ref R>();` borrows elements of `Vec<R>` or `VecDeque<R>` for a non-generic,
   non-borrowing record R. The source in `vec_push::<ref R>(inout rows, vec_get::<R>(source, i))`
-  is a read parameter or a field path rooted in one. The list never escapes. Its roots are the
+  is a read parameter or a field path rooted in one. A list can leave only through the typed result below. Its roots are the
   union of the sources, as in R-6g9-10. Read an element with
   `let row: ref R = vec_get::<ref R>(rows, i);`. Other operations are `len`, `vec_reserve` and
   the two stable sorts of R-6z2-5. Proofs use whole logical records. Rust stores shared references
   and LLVM stores non-owning pointers into stable buffers. Dropping the list frees only its slots.
   [Runtime examples](tests/runtime/ref_sort.pruv), [escape](tests/must_reject/ref_sort_element.pruv),
   [mutable source](tests/must_reject/ref_sort_mutable.pruv).
+  A non-generic typed Rust entry may return `Vec<ref R> from(p)` by moving a local
+  reference list. The single source is a read `Vec<R>` or a read record with owned
+  storage. R must own storage. A read match on an optional vector in that record
+  may supply its elements. Each retained element must be rooted in p, including
+  through fields and read matches. The same source rule applies to a set of text
+  keys returned from a record under R-6g9-22. The LLVM binding resolves each slot
+  against the original argument before the mirror expires. Neither value equality
+  nor text identity determines which record was selected. The entry cannot be
+  called internally or through the raw C ABI.
+  [Slot identity](tests/runtime/borrow_containers.rs),
+  [wrong source](tests/must_reject/borrow_containers_from.pruv),
+  [local copy](tests/must_reject/borrow_containers_local.pruv).
 - R-6g9-10b **One inout list of text views.** A non-generic Pruv function returning unit may declare one
   `inout out: Vec<ref str>`. Its mandatory `from(s)` after `-> ()` names exactly one direct read `str` parameter.
   For example, `fn tokens(s: str, inout out: Vec<ref str>) -> () from(s) ! alloc` becomes
@@ -5010,6 +5035,10 @@ borrowed value is live.
     `m = map_insert::<ref str, V>(move m, k, v)`, or use `set_insert::<ref str>(inout s, k)`.
     Read with `len`, `map_get`, `map_contains`, `set_contains` or contract-only `map_lookup`.
     Typed operations use the declared key and value arguments.
+    A mutable local `HashSet<ref str>` also supports `set_remove::<ref str>(inout s, key)`.
+    It returns the previous membership bit and removes the key without retaining
+    the lookup argument. The original insertion loans remain conservative.
+    [Read-only set](tests/must_reject/borrow_containers_remove.pruv).
   - **Parameters.** An unmarked parameter accepts a shared borrow of a local or read parameter of the same
     borrowed-key type. The callee may read the table or forward it to another identical read parameter.
     Moving, returning or inserting into a read parameter is forbidden. `inout` and `take` parameter
@@ -5024,6 +5053,10 @@ borrowed value is live.
     reaches another user function, in the body or a contract, only as the same kind of parameter
     (`type/borrow_signature`, [pass](tests/spec/r6g9_22_from_pass.pruv),
     [contract](tests/spec/r6g9_22_from_contract.pruv)). The caller binds the result to a borrowed table local.
+    A text set can also borrow from a read record named in `from`, including text in
+    an optional field of a vector element. A caller must keep the record stable
+    while the set is live. [Unlisted record](tests/must_reject/borrow_containers_key.pruv),
+    [owner mutation](tests/must_reject/borrow_containers_mutate.pruv).
     Other escapes are `type/borrow_escape`; unsupported operations are `type/borrow_signature`.
   - **Byte keys.** Supply a byte slice or a borrowed subview. A `split_byte` piece keeps the
     input as its root even after the loop. Equality and hashing use the length and the bytes in
@@ -6703,6 +6736,10 @@ read by the checker, the verifier and both backends.
   record under every R-6e-6 holder rule: it may not be a direct field of another record or an `Option` / `Result`
   payload ([field](tests/must_reject/g19_native_holder_in_record.pruv),
   [option](tests/must_reject/g19_native_holder_option_result.pruv)).
+  A native optional record field may itself contain an optional owning record.
+  This field layout permits read matches down the optional path, while a
+  holder used as an optional entry result retains the restriction above
+  ([result](tests/must_reject/l3_g38_optional_holder_result/root.pruv)).
   A flat record owning only String or [u8] buffers uses native read and take parameters and R-6f-16 word
   results, except for the layout-compatible full-word integer and String combination described above. GAPFIX-19 (LMAPPLAN116-G1): so does a record that keeps the R-6f-16 word result ABI for a payload value enum
   beside a String (`e: ExitCode` with `Code(n: i64)`) and also has an owned `Option` field (`Option<String>`): the word
@@ -6760,6 +6797,10 @@ read by the checker, the verifier and both backends.
   unsealed and free of invariants, host handles and borrowed fields. Owned String, optional
   String, optional numeric and vector fields are allowed. Both Rust interfaces take `&[T]`. The LLVM
   entry uses the read vector descriptor and initialized element checks.
+  A typed entry can borrow nested record vectors with text-bearing enum cells
+  whose variants also carry f64 and byte buffers. Matching an indexed cell
+  borrows the active payload. [Read](tests/runtime/borrow_containers.pruv),
+  [move rejected](tests/must_reject/borrow_containers_enum.pruv).
   A caller lends a vector place or another slice directly, or passes `subview(v, lo, hi)`
   for the half-open range. The range must prove `0 <= lo <= hi <= len(v)`. Its length is
   `hi - lo` and element `i` is `v[lo + i]`, with the element's field domains preserved.

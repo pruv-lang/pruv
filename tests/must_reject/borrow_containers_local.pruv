@@ -1,0 +1,11 @@
+pub struct Item { id: String }
+pub struct Batch { items: Option<Vec<Item>> }
+pub fn bad(b: Batch) -> Vec<ref Item> from(b) ! alloc {
+    let mut local: Option<Vec<Item>> = None;
+    local = b.items;
+    let mut out: Vec<ref Item> = vec_new::<ref Item>();
+    if let Some(items) = local {
+        if len(items) > 0 { vec_push::<ref Item>(inout out, vec_get::<Item>(items, 0)); }
+    }
+    return move out;
+}

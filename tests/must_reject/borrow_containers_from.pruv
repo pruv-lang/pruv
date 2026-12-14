@@ -1,0 +1,6 @@
+pub struct Item { id: String }
+pub fn bad(a: Vec<Item>, b: Vec<Item>) -> Vec<ref Item> from(a) ! alloc {
+  let mut out: Vec<ref Item> = vec_new::<ref Item>();
+  if len(b) > 0 { vec_push::<ref Item>(inout out, vec_get::<Item>(b, 0)); }
+  return move out;
+}

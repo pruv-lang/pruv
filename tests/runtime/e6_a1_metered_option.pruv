@@ -1,0 +1,8 @@
+pub struct Row { id: String, n: i64 }
+fn peek(o: Option<Row>) -> i64 cost 0 { if let Some(r) = o { return r.n; } return 0; }
+fn bump(inout o: Option<Row>) -> i64 ! alloc cost 2 {
+  let a: i64 = peek(o);
+  if let Some(f) = o { f.n = 1; }
+  return peek(o);
+}
+pub fn run(inout o: Option<Row>) -> i64 ! alloc { return bump(inout o); }
