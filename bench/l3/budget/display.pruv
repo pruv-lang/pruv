@@ -1,0 +1,38 @@
+pub enum PartKind { Time, Delegations, Commands, Reviews, Checks, Tools, Failures, Retries }
+pub struct Part { kind:PartKind, used:i64, limit:Option<i64> }
+pub struct Display { parts:Vec<Part>, hints:Vec<Part> }
+fn minutes(active:i64,since:Option<i64>,now:i64)->i64
+  requires 0<=active && active<=100000000000000000 && now>=0 && now<=10000000000000000
+  requires !is_some(since) || some_val(since)>=0
+  ensures result>=active/60000
+{
+  match since {Some(start)=>{if now>start {return (active+now-start)/60000;}} None=>{}}
+  return active/60000;
+}
+fn part(kind:PartKind,used:i64,limit:i64,unlimited:bool)->Part {
+  return Part{kind:kind,used:used,limit:if unlimited {None} else {Some(limit)}};
+}
+pub fn display(b:ref Meter,since:Option<i64>,full:bool,now:i64)->Display ! alloc
+  requires 0<=b.used.active_ms && b.used.active_ms<=100000000000000000 && now>=0 && now<=10000000000000000
+  requires !is_some(since) || some_val(since)>=0
+  ensures 5<=len(result.parts) && len(result.parts)<=8 && len(result.hints)<=2
+  ensures full ==> len(result.hints)==0
+{
+  let u:ref Usage=b.used;
+  let l:ref Limits=b.limits;
+  let mut parts:Vec<Part> =vec_new::<Part>();
+  let mut hints:Vec<Part> =vec_new::<Part>();
+  parts=vec_push::<Part>(move parts,part(PartKind::Time,minutes(u.active_ms,since,now),l.time_minutes,b.unlimited));
+  parts=vec_push::<Part>(move parts,part(PartKind::Delegations,u.delegations,l.delegations,b.unlimited));
+  parts=vec_push::<Part>(move parts,part(PartKind::Commands,u.commands,l.commands,b.unlimited));
+  parts=vec_push::<Part>(move parts,part(PartKind::Reviews,u.reviews,l.reviews,b.unlimited));
+  parts=vec_push::<Part>(move parts,part(PartKind::Checks,u.checks,l.checks,b.unlimited));
+  let tools:Part=part(PartKind::Tools,u.tools,0,true);
+  if full{parts=vec_push::<Part>(move parts,move tools);}else{hints=vec_push::<Part>(move hints,move tools);}
+  if u.failures>0{parts=vec_push::<Part>(move parts,part(PartKind::Failures,u.failures,0,true));}
+  if u.retries>0{
+    let retries:Part=part(PartKind::Retries,u.retries,0,true);
+    if full{parts=vec_push::<Part>(move parts,move retries);}else{hints=vec_push::<Part>(move hints,move retries);}
+  }
+  return Display{parts:move parts,hints:move hints};
+}

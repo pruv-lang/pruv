@@ -1,0 +1,325 @@
+fn current(b:ref Session,e:ref Event)->bool
+  ensures result == (b.state!=State::Missing && e.owner==e.target && b.id==e.budget)
+{
+  return b.state!=State::Missing && e.owner==e.target && b.id==e.budget;
+}
+pub fn is_halted(b:ref Session,e:ref Event)->bool { return current(b,e) && b.state==State::Halted; }
+pub fn has_card(b:ref Session,e:ref Event)->bool { return current(b,e) && b.card; }
+
+pub fn default_size(u:Option<Unit>)->Size {
+  match u { Some(v)=>{ if v.default_unlimited {return Size::Unlimited;} } None=>{} }
+  return Size::One;
+}
+fn factor(s:Size)->i64 ensures 1<=result && result<=8 {
+  match s {
+    Size::Two=>{return 2;} Size::Four=>{return 4;} Size::Eight=>{return 8;}
+    Size::One=>{return 1;} Size::Unlimited=>{return 1;}
+  }
+}
+fn scaled(l:Limits,s:Size)->Limits
+  requires 0 <= l.time_minutes && l.time_minutes <= 1000000
+  requires 0 <= l.delegations && l.delegations <= 1000000
+  requires 0 <= l.commands && l.commands <= 1000000
+  requires 0 <= l.reviews && l.reviews <= 1000000
+  requires 0 <= l.checks && l.checks <= 1000000
+  ensures 0 <= result.time_minutes && result.time_minutes <= 8000000
+  ensures 0 <= result.delegations && result.delegations <= 8000000
+  ensures 0 <= result.commands && result.commands <= 8000000
+  ensures 0 <= result.reviews && result.reviews <= 8000000
+  ensures 0 <= result.checks && result.checks <= 8000000
+{
+  let n:i64=factor(s);
+  return Limits{time_minutes:l.time_minutes*n,delegations:l.delegations*n,commands:l.commands*n,reviews:l.reviews*n,checks:l.checks*n};
+}
+fn open(inout b:Session,e:ref Event,inout f:Effects) -> ()
+  requires 0 <= e.unit.limits.time_minutes && e.unit.limits.time_minutes <= 1000000
+  requires 0 <= e.unit.limits.delegations && e.unit.limits.delegations <= 1000000
+  requires 0 <= e.unit.limits.commands && e.unit.limits.commands <= 1000000
+  requires 0 <= e.unit.limits.reviews && e.unit.limits.reviews <= 1000000
+  requires 0 <= e.unit.limits.checks && e.unit.limits.checks <= 1000000
+  ensures b.state==State::Open && b.id==e.uuid && b.meter.used.active_ms==0
+{
+  let size:Size=match e.size {Some(v)=>v,None=>default_size(Some(e.unit))};
+  f.drop_clock=b.state!=State::Missing;
+  f.changed=true;
+  b=Session{id:e.uuid,opened:e.now,origin:e.origin,state:State::Open,
+    meter:Meter{used:Usage{active_ms:0,delegations:0,commands:0,reviews:0,checks:0,tools:0,failures:0,retries:0},
+    limits:scaled(e.unit.limits,size),unlimited:size==Size::Unlimited},
+    since:None,active_since:None,timer:None,reason:None,halted_at:None,ended:None,ended_at:None,follows:None,
+    card:false,working_by:None,continuation:None};
+}
+fn settle(inout b:Session,now:i64) -> ()
+  requires 0<=now && now<=10000000000000000
+  requires !is_some(b.since) || some_val(b.since)>=0
+  requires 0<=b.meter.used.active_ms && b.meter.used.active_ms<=100000000000000000
+  ensures !is_some(b.since) && !is_some(b.timer)
+  ensures 0<=b.meter.used.active_ms && b.meter.used.active_ms<=old(b.meter.used.active_ms)+now
+  ensures b.meter.limits.time_minutes==old(b.meter.limits.time_minutes)
+  ensures b.meter.used.delegations==old(b.meter.used.delegations)
+  ensures b.meter.used.commands==old(b.meter.used.commands)
+  ensures b.meter.used.reviews==old(b.meter.used.reviews)
+  ensures b.meter.used.checks==old(b.meter.used.checks)
+  ensures b.meter.used.retries==old(b.meter.used.retries)
+{
+  b.timer=None;
+  match b.since {
+    Some(start)=>{
+      b.since=None; b.active_since=None;
+      if now>start { b.meter.used.active_ms=b.meter.used.active_ms+now-start; }
+    }
+    None=>{}
+  }
+}
+fn close(inout b:Session,how:End,now:i64,inout f:Effects) -> ()
+  requires 0<=now && now<=10000000000000000
+  requires !is_some(b.since) || some_val(b.since)>=0
+  requires 0<=b.meter.used.active_ms && b.meter.used.active_ms<=100000000000000000
+  ensures b.state==State::Closed
+{
+  settle(inout b,now);
+  b.state=State::Closed;
+  b.ended=Some(how); b.ended_at=Some(now);
+  f.drop_clock=true; f.changed=true;
+}
+fn halt(inout b:Session,reason:Counter,now:i64,inout f:Effects) -> ()
+  requires 0<=now && now<=10000000000000000
+  requires !is_some(b.since) || some_val(b.since)>=0
+  requires 0<=b.meter.used.active_ms && b.meter.used.active_ms<=100000000000000000
+  ensures old(b.state)==State::Open ==> b.state==State::Halted && f.halt
+  ensures b.meter.used.delegations==old(b.meter.used.delegations)
+  ensures b.meter.used.commands==old(b.meter.used.commands)
+  ensures b.meter.used.reviews==old(b.meter.used.reviews)
+  ensures b.meter.used.checks==old(b.meter.used.checks)
+  ensures b.meter.used.retries==old(b.meter.used.retries)
+{
+  if b.state!=State::Open{return;}
+  settle(inout b,now);
+  b.state=State::Halted; b.reason=Some(reason); b.halted_at=Some(now);
+  f.halt=true;
+}
+// Acceptance updates every requested count. A refusal leaves all five intact.
+fn charge(inout b:Session,q:Charge,now:i64,inout r:Reply) -> ()
+  requires 0<=now && now<=10000000000000000
+  requires !is_some(b.since) || some_val(b.since)>=0
+  requires 0<=b.meter.used.active_ms && b.meter.used.active_ms<=100000000000000000
+  requires -10000000000000000 <= b.meter.used.delegations && b.meter.used.delegations <= 10000000000000000
+  requires -10000000000000000 <= b.meter.used.commands && b.meter.used.commands <= 10000000000000000
+  requires -10000000000000000 <= b.meter.used.reviews && b.meter.used.reviews <= 10000000000000000
+  requires -10000000000000000 <= b.meter.used.checks && b.meter.used.checks <= 10000000000000000
+  requires -10000000000000000 <= b.meter.used.retries && b.meter.used.retries <= 10000000000000000
+  requires -10000000000000000 <= q.delegations && q.delegations <= 10000000000000000
+  requires -10000000000000000 <= q.commands && q.commands <= 10000000000000000
+  requires -10000000000000000 <= q.reviews && q.reviews <= 10000000000000000
+  requires -10000000000000000 <= q.checks && q.checks <= 10000000000000000
+  requires -10000000000000000 <= q.retries && q.retries <= 10000000000000000
+  requires r.status==Status::Ok && b.state!=State::Missing
+  ensures r.status==Status::Refused ==> b.state==State::Halted && is_some(r.refusal)
+  ensures old(b.state)==State::Halted ==> r.status==Status::Refused
+  ensures old(b.state)==State::Open && old(b.meter.unlimited) ==> r.status==Status::Ok
+  ensures b.meter.used.delegations==old(b.meter.used.delegations)+(if old(b.state)==State::Open && r.status==Status::Ok {q.delegations} else {0})
+  ensures b.meter.used.commands==old(b.meter.used.commands)+(if old(b.state)==State::Open && r.status==Status::Ok {q.commands} else {0})
+  ensures b.meter.used.reviews==old(b.meter.used.reviews)+(if old(b.state)==State::Open && r.status==Status::Ok {q.reviews} else {0})
+  ensures b.meter.used.checks==old(b.meter.used.checks)+(if old(b.state)==State::Open && r.status==Status::Ok {q.checks} else {0})
+  ensures b.meter.used.retries==old(b.meter.used.retries)+(if old(b.state)==State::Open && r.status==Status::Ok {q.retries} else {0})
+{
+  if b.state==State::Closed{return;}
+  if b.state==State::Halted{
+    r.status=Status::Refused;
+    r.refusal=Some(match b.reason {Some(c)=>c,None=>Counter::Delegations});
+    return;
+  }
+  if !b.meter.unlimited {
+    let u:ref Usage=b.meter.used;
+    let l:ref Limits=b.meter.limits;
+    let reason:Option<Counter> =if q.delegations>0 && u.delegations+q.delegations>l.delegations {Some(Counter::Delegations)}
+      else if q.commands>0 && u.commands+q.commands>l.commands {Some(Counter::Commands)}
+      else if q.reviews>0 && u.reviews+q.reviews>l.reviews {Some(Counter::Reviews)}
+      else if q.checks>0 && u.checks+q.checks>l.checks {Some(Counter::Checks)}
+      else {None};
+    match reason {
+      Some(c)=>{
+        halt(inout b,c,now,inout r.effects);
+        r.status=Status::Refused; r.refusal=Some(c); return;
+      }
+      None=>{}
+    }
+  }
+  b.meter.used.delegations=b.meter.used.delegations+q.delegations;
+  b.meter.used.commands=b.meter.used.commands+q.commands;
+  b.meter.used.reviews=b.meter.used.reviews+q.reviews;
+  b.meter.used.checks=b.meter.used.checks+q.checks;
+  b.meter.used.retries=b.meter.used.retries+q.retries;
+}
+fn begin(inout b:Session,now:i64,inout f:Effects) -> ()
+  requires 0<=now && now<=10000000000000000
+  requires !is_some(b.since) || some_val(b.since)>=0
+  requires 0<=b.meter.used.active_ms && b.meter.used.active_ms<=100000000000000000
+  requires 0 <= b.meter.limits.time_minutes && b.meter.limits.time_minutes <= 10000000000000
+{
+  b.since=Some(now); b.active_since=Some(now);
+  if b.meter.unlimited{return;}
+  let left:i64=b.meter.limits.time_minutes*60000-b.meter.used.active_ms;
+  if left<=0{halt(inout b,Counter::Time,now,inout f);}else{b.timer=Some(now+left);}
+}
+fn refresh(inout b:Session,e:ref Event,inout f:Effects) -> ()
+  requires 0<=e.now && e.now<=10000000000000000
+  requires !is_some(b.since) || some_val(b.since)>=0
+  requires 0<=b.meter.used.active_ms && b.meter.used.active_ms<=100000000000000000
+  requires 0 <= b.meter.limits.time_minutes && b.meter.limits.time_minutes <= 10000000000000
+{
+  let consuming:bool=b.state==State::Open && e.runs.consuming;
+  if consuming==(b.since!=None){return;}
+  if consuming{begin(inout b,e.now,inout f);}else{settle(inout b,e.now);}
+}
+fn fire(inout b:Session,e:ref Event,inout f:Effects) -> ()
+  requires 0<=e.now && e.now<=10000000000000000
+  requires !is_some(b.since) || some_val(b.since)>=0
+  requires 0<=b.meter.used.active_ms && b.meter.used.active_ms<=90000000000000000
+  requires 0 <= b.meter.limits.time_minutes && b.meter.limits.time_minutes <= 10000000000000
+{
+  b.timer=None;
+  if b.state!=State::Open || b.meter.unlimited{return;}
+  settle(inout b,e.now);
+  if e.runs.any && b.meter.used.active_ms<b.meter.limits.time_minutes*60000{begin(inout b,e.now,inout f);}
+  else{halt(inout b,Counter::Time,e.now,inout f);}
+}
+fn raise(inout b:Session,e:ref Event,inout r:Reply) -> ()
+  requires 0<=e.now && e.now<=10000000000000000
+  requires !is_some(b.since) || some_val(b.since)>=0
+  requires 0<=b.meter.used.active_ms && b.meter.used.active_ms<=90000000000000000
+  requires 0 <= b.meter.limits.time_minutes && b.meter.limits.time_minutes <= 10000000000000
+  requires 0 <= e.unit.limits.time_minutes && e.unit.limits.time_minutes <= 1000000
+  requires 0 <= e.unit.limits.delegations && e.unit.limits.delegations <= 1000000
+  requires 0 <= e.unit.limits.commands && e.unit.limits.commands <= 1000000
+  requires 0 <= e.unit.limits.reviews && e.unit.limits.reviews <= 1000000
+  requires 0 <= e.unit.limits.checks && e.unit.limits.checks <= 1000000
+{
+  let s:Size=match e.size {Some(v)=>v,None=>Size::One};
+  if b.state==State::Closed || s==Size::One{r.status=Status::No; return;}
+  if s==Size::Unlimited{
+    if b.meter.unlimited{r.status=Status::No;return;}
+    b.meter.unlimited=true; b.timer=None;
+  }else{
+    let n:Limits=scaled(e.unit.limits,s);
+    let l:ref Limits=b.meter.limits;
+    let time:bool=n.time_minutes>l.time_minutes;
+    if !time && n.delegations<=l.delegations && n.commands<=l.commands && n.reviews<=l.reviews && n.checks<=l.checks{r.status=Status::No;return;}
+    if time {b.meter.limits.time_minutes=n.time_minutes;}
+    if n.delegations>b.meter.limits.delegations {b.meter.limits.delegations=n.delegations;}
+    if n.commands>b.meter.limits.commands {b.meter.limits.commands=n.commands;}
+    if n.reviews>b.meter.limits.reviews {b.meter.limits.reviews=n.reviews;}
+    if n.checks>b.meter.limits.checks {b.meter.limits.checks=n.checks;}
+    if time && b.since!=None && !b.meter.unlimited {settle(inout b,e.now);refresh(inout b,e,inout r.effects);}
+  }
+  r.effects.changed=true;
+}
+fn decide(inout b:Session,e:ref Event,inout r:Reply) -> ()
+  requires 0<=e.now && e.now<=10000000000000000
+  requires !is_some(b.since) || some_val(b.since)>=0
+  requires 0<=b.meter.used.active_ms && b.meter.used.active_ms<=90000000000000000
+  requires 0 <= b.meter.limits.time_minutes && b.meter.limits.time_minutes <= 1000000000000
+  requires 0 <= b.meter.limits.delegations && b.meter.limits.delegations <= 1000000000000
+  requires 0 <= b.meter.limits.commands && b.meter.limits.commands <= 1000000000000
+  requires 0 <= b.meter.limits.reviews && b.meter.limits.reviews <= 1000000000000
+  requires 0 <= b.meter.limits.checks && b.meter.limits.checks <= 1000000000000
+  requires 0 <= e.unit.limits.time_minutes && e.unit.limits.time_minutes <= 1000000
+  requires 0 <= e.unit.limits.delegations && e.unit.limits.delegations <= 1000000
+  requires 0 <= e.unit.limits.commands && e.unit.limits.commands <= 1000000
+  requires 0 <= e.unit.limits.reviews && e.unit.limits.reviews <= 1000000
+  requires 0 <= e.unit.limits.checks && e.unit.limits.checks <= 1000000
+{
+  if b.state!=State::Halted {r.status=Status::NotHalted;return;}
+  r.effects.save=true;r.effects.changed=true;
+  if e.op==Op::Finish{close(inout b,End::UserEnd,e.now,inout r.effects);r.effects.drop_held=true;return;}
+  let s:Size=match e.size {Some(v)=>v,None=>Size::One};
+  if s==Size::Unlimited {b.meter.unlimited=true;}
+  else{
+    let n:Limits=scaled(e.unit.limits,s);
+    b.meter.limits.time_minutes=b.meter.limits.time_minutes+n.time_minutes;
+    b.meter.limits.delegations=b.meter.limits.delegations+n.delegations;
+    b.meter.limits.commands=b.meter.limits.commands+n.commands;
+    b.meter.limits.reviews=b.meter.limits.reviews+n.reviews;
+    b.meter.limits.checks=b.meter.limits.checks+n.checks;
+  }
+  r.effects.queue=b.reason;b.reason=None;b.halted_at=None;b.state=State::Open;
+  refresh(inout b,e,inout r.effects);r.effects.release=true;r.effects.wake=!e.released;
+}
+fn stop_auto(inout b:Session,actor:i64,inout f:Effects) -> () {
+  if b.state!=State::Open{return;}
+  match b.continuation {
+    Some(a)=>{
+      if a.session!=actor || a.stopped{return;}
+      b.continuation=Some(Auto{session:a.session,turn:a.turn,count:a.count,last:a.last,stopped:true});
+    }
+    None=>{
+      if b.working_by!=Some(actor){return;}
+      b.continuation=Some(Auto{session:actor,turn:0,count:0,last:None,stopped:true});
+    }
+  }
+  f.save=true;f.changed=true;
+}
+fn apply(inout b:Session,e:ref Event)->Reply
+  requires 0<=e.now && e.now<=10000000000000000
+  requires !is_some(b.since) || some_val(b.since)>=0
+  requires 0<=b.meter.used.active_ms && b.meter.used.active_ms<=90000000000000000
+  requires 0 <= b.meter.limits.time_minutes && b.meter.limits.time_minutes <= 1000000000000
+  requires 0 <= b.meter.limits.delegations && b.meter.limits.delegations <= 1000000000000
+  requires 0 <= b.meter.limits.commands && b.meter.limits.commands <= 1000000000000
+  requires 0 <= b.meter.limits.reviews && b.meter.limits.reviews <= 1000000000000
+  requires 0 <= b.meter.limits.checks && b.meter.limits.checks <= 1000000000000
+  requires 0 <= e.unit.limits.time_minutes && e.unit.limits.time_minutes <= 1000000
+  requires 0 <= e.unit.limits.delegations && e.unit.limits.delegations <= 1000000
+  requires 0 <= e.unit.limits.commands && e.unit.limits.commands <= 1000000
+  requires 0 <= e.unit.limits.reviews && e.unit.limits.reviews <= 1000000
+  requires 0 <= e.unit.limits.checks && e.unit.limits.checks <= 1000000
+  requires -10000000000000000 <= b.meter.used.delegations && b.meter.used.delegations <= 10000000000000000
+  requires -10000000000000000 <= b.meter.used.commands && b.meter.used.commands <= 10000000000000000
+  requires -10000000000000000 <= b.meter.used.reviews && b.meter.used.reviews <= 10000000000000000
+  requires -10000000000000000 <= b.meter.used.checks && b.meter.used.checks <= 10000000000000000
+  requires -10000000000000000 <= b.meter.used.retries && b.meter.used.retries <= 10000000000000000
+  requires -10000000000000000 <= e.charge.delegations && e.charge.delegations <= 10000000000000000
+  requires -10000000000000000 <= e.charge.commands && e.charge.commands <= 10000000000000000
+  requires -10000000000000000 <= e.charge.reviews && e.charge.reviews <= 10000000000000000
+  requires -10000000000000000 <= e.charge.checks && e.charge.checks <= 10000000000000000
+  requires -10000000000000000 <= e.charge.retries && e.charge.retries <= 10000000000000000
+  requires b.meter.used.failures < 9223372036854775807 && b.meter.used.tools < 9223372036854775807
+{
+  let mut r:Reply=Reply{status:Status::Ok,refusal:None,effects:Effects{save:false,changed:false,drop_clock:false,halt:false,carry:None,drop_held:false,release:false,queue:None,wake:false}};
+  if e.op==Op::Attach || e.op==Op::Replace{
+    if e.op==Op::Replace && b.state==State::Halted{
+      let previous:i64=b.id;
+      close(inout b,End::UserMessage,e.now,inout r.effects);open(inout b,e,inout r.effects);
+      if e.origin!=Origin::Schedule {b.follows=Some(previous);r.effects.carry=Some(previous);}
+    }else if b.state==State::Missing || b.state==State::Closed{open(inout b,e,inout r.effects);}
+  }else if e.op==Op::Close{
+    if b.state==State::Open && !e.runs.any && e.quiet{close(inout b,End::Quiet,e.now,inout r.effects);}
+    else{r.status=Status::No;}
+  }else if e.op==Op::Boot || e.op==Op::Forget || e.op==Op::Dispose{
+    b.since=None;b.timer=None;
+    if e.op==Op::Boot {b.active_since=None;}r.effects.drop_clock=true;
+  }else if e.op==Op::StopAuto{
+    if current(b,e)||e.owner==e.actor{stop_auto(inout b,e.actor,inout r.effects);}
+  }else if !current(b,e){
+    if e.op==Op::Finish || e.op==Op::Extend {r.status=Status::NotFound;}
+    else if e.op==Op::Raise || e.op==Op::Reopen || e.op==Op::RecordAuto || e.op==Op::SetCard {r.status=Status::No;}
+  }else if e.op==Op::Charge{charge(inout b,e.charge,e.now,inout r);}
+  else if e.op==Op::Failure{b.meter.used.failures=b.meter.used.failures+1;}
+  else if e.op==Op::Tool{if e.fresh{b.meter.used.tools=b.meter.used.tools+1;}}
+  else if e.op==Op::Halt{halt(inout b,e.reason,e.now,inout r.effects);}
+  else if e.op==Op::Reopen{
+    if b.state==State::Closed && b.ended==Some(End::Quiet){
+      b.state=State::Open;b.ended=None;b.ended_at=None;r.effects.changed=true;
+    }else{r.status=Status::No;}
+  }else if e.op==Op::Raise{raise(inout b,e,inout r);}
+  else if e.op==Op::Extend || e.op==Op::Finish{decide(inout b,e,inout r);}
+  else if e.op==Op::Refresh{if e.runs.changed{refresh(inout b,e,inout r.effects);}}
+  else if e.op==Op::Fire{fire(inout b,e,inout r.effects);}
+  else if e.op==Op::ClearAuto{b.continuation=None;}
+  else if e.op==Op::RecordAuto{b.continuation=e.record;}
+  else if e.op==Op::SetCard{
+    if b.state!=State::Closed{
+      b.card=true;b.working_by=e.working_by;r.effects.save=true;r.effects.changed=true;
+    }else{r.status=Status::No;}
+  }
+  return r;
+}

@@ -1,0 +1,6 @@
+{
+  "name": "budget",
+  "version": "0.1.0",
+  "root": "work/all.pruv",
+  "dependencies": {"text": {"path": "../pkgs/text", "version": "0.1"}}
+}

@@ -1,0 +1,9 @@
+pub struct Check {label:String,status:String}
+fn valid_checks(items:[Check])->bool {
+  if len(items)>5{return false;}
+  for i in 0..len(items) {
+    if len(items[i].label)==0{return false;}
+  }
+  return true;
+}
+// type/type_argument 2:1 crate::Check cannot be an array element
