@@ -1,0 +1,5 @@
+pub fn known_count(known: [String]) -> usize {
+  return usize(len(known));
+}
+// type/foreign_owned_type (1:5) an array cannot hold the collection type String
+// fix: arrays hold i64, u8, u16, bool, f64 or an Element type parameter

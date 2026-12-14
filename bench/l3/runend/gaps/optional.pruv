@@ -1,0 +1,6 @@
+pub struct Spec { batch: Vec<usize> }
+pub fn selection() -> Option<Spec> ! alloc {
+  return Some(Spec { batch: vec_new::<usize>() });
+}
+// LLVM codegen/small_int_unsupported (2:5) unsupported host integer or buffer position (including take/inout [u16] and buffer fields); narrow payloads await P11
+// fix: use the Rust backend

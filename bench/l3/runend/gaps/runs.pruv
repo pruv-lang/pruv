@@ -1,0 +1,6 @@
+pub struct Run { start: usize, end: usize }
+pub fn run_count(runs: [Run]) -> usize {
+  return usize(len(runs));
+}
+// type/type_argument (2:5) crate::Run cannot be an array element
+// fix: arrays hold i64, u8, u16, bool, f64 or an Element type parameter

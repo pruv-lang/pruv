@@ -1,0 +1,55 @@
+
+// Judge-only setup, snapshots and adapters for in-place actions.
+pub struct Changes { held: bool, before_cancel: Session, cancelled: bool, after_cancel: Session, released: Session }
+pub fn observe_changes(s: Session, origin: str, end: str, id: str) -> Changes ! alloc {
+  let mut copy: Session = s;
+  let held: bool = hold_for_recovery(inout copy, origin);
+  let before: Session = copy;
+  let cancelled: bool = cancel_recovery_in(inout copy, end);
+  supersede_pending_plans(inout copy, id);
+  let mut released: Session = s;
+  release_hold_text(inout released, origin);
+  return Changes { held: held, before_cancel: move before, cancelled: cancelled, after_cancel: move copy, released: move released };
+}
+pub fn observe_failure(t: Turn, e: Failure, local: bool, parsed: Parsed, l: Language) -> Turn ! alloc
+  requires len(e.message) <= MAX_TEXT
+{
+  let mut copy: Turn = t;
+  settle_turn_failure(inout copy, e, local, parsed, l);
+  return move copy;
+}
+pub struct Progress { text: String, msg: Option<Wire> }
+pub fn observe_progress(t: Turn, take p: Progress) -> Turn ! alloc {
+  let mut copy: Turn = t;
+  let mut data: Progress = move p;
+  let mut text: String = string_new();
+  let mut msg: Option<Wire> = None;
+  swap(inout text, inout data.text);
+  swap(inout msg, inout data.msg);
+  set_progress(inout copy, move text, move msg);
+  return move copy;
+}
+pub struct Selection { spec: Option<Spec> }
+pub struct Refs { items: Vec<Receipt> }
+pub fn observe_spec(s: Session, user_first: bool, waiting: str, take input: Refs) -> Selection ! alloc
+  requires len(s.queue) <= 1000000
+  requires forall i in 0..len(s.queue): len(s.queue[i].files) <= 1000000
+{
+  let mut data: Refs = move input;
+  let batch: Vec<usize> = take_queue_batch(s, user_first, waiting);
+  if len(batch) > 1000000 { return Selection { spec: None }; }
+  let mut receipts: Vec<Receipt> = vec_new::<Receipt>();
+  swap(inout receipts, inout data.items);
+  return Selection { spec: queued_turn_spec(s, move batch, move receipts) };
+}
+pub struct Attention { origin: Option<Origin>, notice: Option<Notice> }
+pub fn observe_attention(s: Session, at: usize, ids: Vec<String>, v: View, reasons: Reasons, l: Language) -> Attention ! alloc
+  requires at < len(s.turns) && len(s.turns) <= 1000000 && len(ids) <= 1000000
+  requires len(reasons.ko) <= MAX_TEXT && len(reasons.en) <= MAX_TEXT
+{
+  let mut running: HashSet<ref str> = set_new::<ref str>();
+  for i in 0..len(ids) invariant len(running) <= i {
+    let inserted: bool = set_insert::<ref str>(inout running, vec_get::<String>(ids, i));
+  }
+  return Attention { origin: auto_origin(s, at, running), notice: turn_end_notice(s, at, running, v, reasons, l) };
+}

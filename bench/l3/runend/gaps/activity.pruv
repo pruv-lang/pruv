@@ -1,0 +1,6 @@
+pub struct Activity { title: String, suggestions: Vec<String> }
+pub fn count(activity: [Activity]) -> usize {
+  return usize(len(activity));
+}
+// type/type_argument (2:5) crate::Activity cannot be an array element
+// fix: arrays hold i64, u8, u16, bool, f64 or an Element type parameter
