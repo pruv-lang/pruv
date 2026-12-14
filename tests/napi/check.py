@@ -62,18 +62,24 @@ def check(work):
 """
     probe = work / "scan.pruv"
     generated = work / "scan.rs"
-    launch = """pub fn launch(file: str, script: str) -> Process ! proc, alloc {
+    launch = """pub fn launch(file: str, script: str) -> Process ! proc, alloc
+  ensures !proc_stdin_open(result) && proc_size(result, 1) == 0 && !proc_eof(result, 2)
+{
   let mut args: ProcessArgs = proc_args_push(proc_args_new(), "-e");
   args = proc_args_push(move args, script);
-  return proc_spawn_direct(file, args, "");
+  let child: Process = proc_spawn_direct(file, args, "");
+  let pid: i64 = proc_pid(child);
+  return move child;
 }
 """
     probe.write_text(launch, encoding="utf-8")
-    result = compile_entry(probe, "--napi-sync", "launch", dest=generated)
+    result = compile_entry(probe, "--napi-sync", "launch", "--foreign-checks", "all", dest=generated)
     assert result.returncode == 0, result
     compact = generated.read_text(encoding="utf-8")
     assert "struct pruv_NodeProcess(" in compact and "type Lane =" not in compact
-    assert compact.count("env.spawn(task)?.promise_object()") == 2
+    assert "PruvProcStream" not in compact and "pruv_proc_wf(&pruv_r)" in compact
+    assert "impl napi::Task for ProcessTask {" in compact
+    assert compact.count("env.spawn(task)?.promise_object()") == 1
     # A second entry can return a different handle even if the first is direct.
     probe.write_text(launch + launch.replace("launch(", "group(").replace("spawn_direct", "spawn_detached"),
                      encoding="utf-8")
@@ -81,6 +87,7 @@ def check(work):
     assert result.returncode == 0, result
     mixed = generated.read_text(encoding="utf-8")
     assert "type pruv_NodeProcess = pruv_Process" in mixed and "type Lane =" in mixed
+    assert "PruvProcStream" in mixed
     probe.write_text("pub fn ref(pid: i64) -> i64 ! proc { return proc_signal_raw(pid, false, 0); }",
                      encoding="utf-8")
     result = compile_entry(probe, "--napi-sync", "ref", dest=generated)

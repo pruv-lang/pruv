@@ -8,7 +8,9 @@ if (process.argv[3] === 'compact') {
 }
 
 async function directLaunch() {
-  assert.throws(() => m.launch('', ''), /Process spawn error/);
+  assert.throws(() => m.launch('', ''), /Process spawn error: 1/);
+  assert.throws(() => m.launch(process.execPath, 'a\0b'), /Process spawn error: 1/);
+  assert.throws(() => m.launch(process.execPath + '.missing', ''), /Process spawn error: 2/);
   const child = m.launch(process.execPath, 'process.exit(23)');
   assert(child.pid() > 1);
   await eventually(() => child.poll(), 'direct child did not exit');
@@ -38,6 +40,11 @@ assert.throws(() => m.echoPoint({ ...point, leftX: 2147483648 }), invalid);
 assert.equal(m.maybeValue(null), null);
 assert.equal(m.maybeValue(undefined), null);
 assert.equal(m.maybeValue(-42), -42);
+assert.equal(m.maybeValue(Number.MIN_SAFE_INTEGER), Number.MIN_SAFE_INTEGER);
+assert.equal(m.maybeValue(-0), 0);
+for (const n of [NaN, -Infinity, -1.25, -Number.MIN_VALUE, Number.MIN_VALUE, -(2 ** 53)]) {
+  assert.throws(() => m.maybeValue(n), invalid);
+}
 for (const f of [m.countValue, m.wideValue]) {
   assert.equal(f(Number.MAX_SAFE_INTEGER), Number.MAX_SAFE_INTEGER);
   for (const n of [-1, NaN, Infinity, 1.1, 2 ** 53]) assert.throws(() => f(n), invalid);
