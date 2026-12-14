@@ -19175,7 +19175,7 @@ pub extern "C" fn pruv_panic_cost() -> ! {
     }
     let mut bindings = crate::bindings::gen_bindings_with(prog, shim.as_deref(), verified)?;
     bindings.push_str(&float_bindings);
-    if m.unicode_ops.iter().any(|op| crate::unicode::ranges(op).is_some()) {
+    if m.unicode_ops.iter().any(|op| op == "nfc" || crate::unicode::ranges(op).is_some()) {
         bindings.push_str(&format!("\n{}\n", crate::unicode::NOTICE));
     }
     for method in &m.unicode_ops {

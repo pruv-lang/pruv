@@ -10,4 +10,6 @@ description = "Pruv frontend (AST, lexer, parser, check) and shared output code.
 [dependencies]
 # PR1: module proof record digests (the same pinned version pruv-proof uses for G4b-3)
 sha2 = "=0.10.9"
+
+[build-dependencies]
 unicode-normalization = "=0.1.25"

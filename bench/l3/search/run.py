@@ -50,10 +50,6 @@ def run_suite(here, sources, count, timing=False, *, nfc=False):
     run(clang, '-O2', '-c', 'work/gen.ll', '-o', 'work/gen.o')
     run(clang, '-O2', '-std=c11', '-DPRUV_RUST_ALLOCATOR', '-c', repo / 'pruvc/runtime.c', '-o', 'work/rt.o')
     deps = compiler.parent / 'deps'
-    extern = []
-    if nfc:
-        lib = max(deps.glob('libunicode_normalization-*.rlib'), key=lambda f: f.stat().st_mtime)
-        extern = ['--extern', f'unicode_normalization={lib}']
     serde = max(deps.glob('libserde_json-*.rlib'), key=lambda f: f.stat().st_mtime)
     rustc = shutil.which('rustc') or str(Path.home() / '.cargo/bin/rustc')
     lanes = ['hand', 'generated', 'native']
@@ -62,9 +58,16 @@ def run_suite(here, sources, count, timing=False, *, nfc=False):
     hashes = [{'ts': digest(case)} for case in expected]
     for lane in lanes:
         extra = ['-C', 'link-arg=work/gen.o', '-C', 'link-arg=work/rt.o'] if lane == 'native' else []
-        run(rustc, '--edition=2021', '-Awarnings', '-O', '-Clto=thin', '--cfg', lane, '--extern', f'serde_json={serde}',
-            *extern, '-L', f'dependency={deps}', 'harness.rs', *extra, '-o', work / lane,
-            env=dict(os.environ, RUSTUP_TOOLCHAIN=(repo / 'pruvc-rs/rust-toolchain.toml').read_text().split('"')[1]))
+        env = dict(os.environ, RUSTUP_TOOLCHAIN=(repo / 'pruvc-rs/rust-toolchain.toml').read_text().split('"')[1])
+        if nfc and lane == 'hand':
+            cargo = shutil.which('cargo') or str(Path.home() / '.cargo/bin/cargo')
+            run(cargo, 'rustc', '--locked', '--release', '--target-dir', 'work/target', '--bin', 'hand',
+                '--', '--cfg', 'hand', '-Awarnings', env=env)
+            suffix = '.exe' if os.name == 'nt' else ''
+            shutil.copy2(work / 'target/release' / ('hand' + suffix), work / ('hand' + suffix))
+        else:
+            run(rustc, '--edition=2021', '-Awarnings', '-O', '-Clto=thin', '--cfg', lane, '--extern',
+                f'serde_json={serde}', '-L', f'dependency={deps}', 'harness.rs', *extra, '-o', work / lane, env=env)
         output = subprocess.check_output([work / lane]).splitlines()
         assert len(output) == count
         for i, line in enumerate(output):

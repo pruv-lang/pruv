@@ -1,7 +1,11 @@
 fn main() {
-    assert_eq!(unicode_normalization::UNICODE_VERSION, (17, 0, 0));
     for (input, want) in [("", ""), ("ASCII\0", "ASCII\0"), ("e\u{301}", "é"),
         ("한", "한"), ("a\u{315}\u{300}", "à\u{315}"), ("\u{344}", "\u{308}\u{301}"),
+        ("각", "각"), ("각", "각"), ("가\u{11a7}", "가\u{11a7}"),
+        ("a\u{305}\u{301}", "a\u{305}\u{301}"), ("A\u{30a}\u{301}", "Ǻ"),
+        ("\u{315}\u{300}b", "\u{300}\u{315}b"), ("\u{9c7}\u{9be}", "\u{9cb}"),
+        ("\u{212b}", "Å"), ("\u{1d15e}", "\u{1d157}\u{1d165}"),
+        ("\u{1611e}\u{1611e}\u{1611f}", "\u{16126}"),
         ("ﬀ", "ﬀ"), ("é😀", "é😀")] {
         assert_eq!(sol::normalize(input).as_str(), want);
         assert_eq!(sol::normalize_owned(input).as_str(), want);

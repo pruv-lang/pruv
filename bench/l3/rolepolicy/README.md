@@ -9,8 +9,8 @@ It never invokes a worker, signs in or uses live policy records.
 ## Reproduce
 
 From the Pruv checkout, use Python 3.9+, Git, tar, Node 26, rustc and LLVM 22
-clang. Build the release compiler with unicode-normalization first or supply
-`PRUVC` with its Cargo `deps` directory. The default Lair
+clang. Cargo builds the hand reference from the local lockfile. Both generated
+lanes include their own NFC source. The default Lair
 repository is `~/Projects/lair`. Override it with `LAIR_REPO` and the compiler
 driver with `CLANG`.
 
