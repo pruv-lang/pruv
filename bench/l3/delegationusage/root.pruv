@@ -1,0 +1,321 @@
+pub struct Usage {
+  input: f64,
+  cached: Option<f64>,
+  output: f64,
+  written: Option<f64>,
+}
+pub struct Account {
+  id: String,
+  name: String,
+}
+pub struct Execution {
+  engine: Option<String>,
+  account: Option<Account>,
+  usage: Option<Usage>,
+  usd: Option<f64>,
+}
+pub struct Attempt {
+  status: String,
+  started: bool,
+  default_account: bool,
+  models: Vec<String>,
+  prior: Vec<Execution>,
+  current: Execution,
+}
+pub struct Delegation {
+  mode: String,
+  status: String,
+  role: Option<String>,
+  current: Execution,
+  prior: Vec<Execution>,
+  attempts: Vec<Attempt>,
+}
+pub struct Turn {
+  engine: Option<String>,
+  copied: bool,
+  imported: bool,
+  dispatch: Option<String>,
+  interruption: Option<String>,
+  status: String,
+  usage: Option<Usage>,
+  usd: Option<f64>,
+}
+pub struct Compaction {
+  kind: Option<String>,
+  status: String,
+  reused: Option<String>,
+  new_work: bool,
+  usage: Option<Usage>,
+  usd: Option<f64>,
+}
+pub struct Session {
+  turns: Vec<Turn>,
+  saved: Vec<Row>,
+  items: Vec<Delegation>,
+  compactions: Vec<Compaction>,
+}
+
+pub struct Tally {
+  runs: f64,
+  known: f64,
+  input: f64,
+  cached: f64,
+  output: f64,
+  written: Option<f64>,
+  usd: Option<f64>,
+  priced: Option<f64>,
+}
+pub struct Row {
+  key: String,
+  tally: Tally,
+}
+pub struct AccountRow {
+  engine: String,
+  account: Option<Account>,
+  tally: Tally,
+}
+pub struct Groups {
+  engines: Vec<Row>,
+  roles: Vec<Row>,
+  accounts: Vec<AccountRow>,
+}
+pub struct SessionUsage {
+  direct: Vec<Row>,
+  groups: Groups,
+  summaries: Tally,
+  compactions: f64,
+}
+pub struct Detail {
+  runs: f64,
+  known: f64,
+  input: f64,
+  cached: Option<f64>,
+  output: f64,
+  written: Option<f64>,
+}
+fn zero() -> Tally {
+  return Tally { runs:0.0, known:0.0, input:0.0, cached:0.0, output:0.0,
+                 written:None, usd:None, priced:None };
+}
+fn value(x: Option<f64>) -> f64 {
+  if let Some(n) = x { return n; }
+  return 0.0;
+}
+fn rounded(usd: f64) -> f64 {
+  return f64_round(usd * 1000000.0) / 1000000.0;
+}
+fn add_usage(inout t: Tally, u: Option<Usage>, usd: Option<f64>, write: bool) -> () {
+  t.runs = t.runs + 1.0;
+  if let Some(x) = u {
+    t.known = t.known + 1.0;
+    t.input = t.input + x.input;
+    t.cached = t.cached + value(x.cached);
+    t.output = t.output + x.output;
+    if write {
+      if let Some(n) = x.written { t.written = Some(value(t.written) + n); }
+    }
+  }
+  if let Some(c) = usd {
+    t.usd = Some(rounded(value(t.usd) + c));
+    t.priced = Some(value(t.priced) + 1.0);
+  }
+}
+
+trait Visitor {
+  fn visit(inout self, e: Execution, a: Option<Account>, role: Option<String>) -> () ! alloc;
+}
+impl Visitor for Tally {
+  fn visit(inout self, e: Execution, a: Option<Account>, role: Option<String>) -> () ! alloc {
+    add_usage(inout self, e.usage, e.usd, true);
+  }
+}
+fn complete(a: Option<f64>, b: Option<f64>) -> Option<f64> {
+  if let Some(x) = a {
+    if let Some(y) = b { return Some(x + y); }
+  }
+  return None;
+}
+impl Visitor for Detail {
+  fn visit(inout self, e: Execution, a: Option<Account>, role: Option<String>) -> () ! alloc {
+    self.runs = self.runs + 1.0;
+    if let Some(u) = e.usage {
+      self.known = self.known + 1.0;
+      self.input = self.input + u.input;
+      self.output = self.output + u.output;
+      self.cached = complete(self.cached, u.cached);
+      self.written = complete(self.written, u.written);
+    }
+  }
+}
+fn attempt_live(a: Attempt) -> bool {
+  return a.status == "preparing" || a.status == "running";
+}
+fn inherit_account(a: Attempt) -> bool {
+  if let Some(ac) = a.current.account { return false; }
+  return !a.default_account && len(a.prior) == 0;
+}
+fn executed(a: Attempt) -> bool {
+  if let Some(u) = a.current.usage { return true; }
+  if let Some(c) = a.current.usd { return true; }
+  return a.started || len(a.models) > 0 || a.status == "completed";
+}
+fn usage_executions<V: Visitor>(d: Delegation, inout v: V) -> f64 ! alloc {
+  if d.mode == "command" { return 0.0; }
+  if d.mode != "write" {
+    for e in &d.prior { v.visit(e, e.account, d.role); }
+    if d.status == "running" { return 1.0; }
+    v.visit(d.current, d.current.account, d.role);
+    return 0.0;
+  }
+  let mut live: f64 = 0.0;
+  for a in &d.attempts {
+    for e in &a.prior { v.visit(e, e.account, d.role); }
+    if attempt_live(a) {
+      if a.started { live = live + 1.0; }
+    } else if executed(a) {
+      if inherit_account(a) { v.visit(a.current, d.current.account, d.role); }
+      else { v.visit(a.current, a.current.account, d.role); }
+    }
+  }
+  return live;
+}
+pub fn delegation_usage_total(d: Delegation) -> Option<Tally> ! alloc {
+  if d.mode == "command" { return None; }
+  let mut t: Tally = zero();
+  let live: f64 = usage_executions::<Tally>(d, inout t);
+  return Some(t);
+}
+pub fn delegation_row_usage(d: Delegation) -> Option<Detail> ! alloc {
+  let mut t: Detail = Detail { runs:0.0, known:0.0, input:0.0,
+                               cached:Some(0.0), output:0.0, written:Some(0.0) };
+  let live: f64 = usage_executions::<Detail>(d, inout t);
+  if t.known == 0.0 { return None; }
+  t.runs = t.runs + live;
+  return Some(t);
+}
+
+fn same_id(a: Option<Account>, b: Option<Account>) -> bool {
+  if let Some(x) = a {
+    if let Some(y) = b { return string_eq(x.id, y.id); }
+    return len(x.id) == 0;
+  }
+  if let Some(y) = b { return len(y.id) == 0; }
+  return true;
+}
+fn copy_account(a: Option<Account>) -> Option<Account> ! alloc {
+  if let Some(x) = a {
+    return Some(Account { id:string_from(x.id), name:string_from(x.name) });
+  }
+  return None;
+}
+fn record_account(inout rows: Vec<AccountRow>, key: str, a: Option<Account>, e: Execution) -> () ! alloc {
+  for i in 0..len(rows) {
+    if let Some(r) = vec_at_mut::<AccountRow>(inout rows, i) {
+      if string_eq(r.engine, key) && same_id(r.account, a) {
+        add_usage(inout r.tally, e.usage, e.usd, false);
+        return;
+      }
+    }
+  }
+  let mut t: Tally = zero();
+  add_usage(inout t, e.usage, e.usd, false);
+  rows.push(AccountRow { engine:string_from(key), account:copy_account(a), tally:t });
+}
+fn record(inout rows: Vec<Row>, key: str, e: Execution) -> () ! alloc {
+  for i in 0..len(rows) {
+    if let Some(r) = vec_at_mut::<Row>(inout rows, i) {
+      if string_eq(r.key, key) {
+        add_usage(inout r.tally, e.usage, e.usd, false);
+        return;
+      }
+    }
+  }
+  let mut t: Tally = zero();
+  add_usage(inout t, e.usage, e.usd, false);
+  rows.push(Row { key:string_from(key), tally:t });
+}
+impl Visitor for Groups {
+  fn visit(inout self, e: Execution, a: Option<Account>, role: Option<String>) -> () ! alloc {
+    if let Some(key) = e.engine {
+      if len(key) > 0 {
+        record(inout self.engines, key, e);
+        if let Some(k) = role { record(inout self.roles, k, e); }
+        else { record(inout self.roles, "none", e); }
+        record_account(inout self.accounts, key, a, e);
+      }
+    }
+  }
+}
+fn copied_turn(t: Turn) -> bool { return t.copied || t.imported; }
+fn running(s: str) -> bool { return s == "running" || s == "waiting-approval" || s == "stopping"; }
+fn is_text(x: Option<String>, s: str) -> bool {
+  if let Some(t) = x { return string_eq(t, s); }
+  return false;
+}
+fn usage_row_of(t: Turn, inout rows: Vec<Row>) -> Option<usize> ! alloc {
+  if let Some(key) = t.engine {
+    if copied_turn(t) || len(key) == 0 || is_text(t.dispatch,"pending") ||
+       is_text(t.interruption,"app-exit") || running(t.status) { return None; }
+    let mut pos: usize = usize(len(rows));
+    for i in 0..len(rows) invariant pos <= usize(len(rows)) {
+      if string_eq(vec_get::<Row>(rows, i).key, key) { pos = usize(i); break; }
+    }
+    if pos == usize(len(rows)) { rows.push(Row { key:string_from(key), tally:zero() }); }
+    if let Some(r) = vec_at_mut::<Row>(inout rows, i64(pos)) {
+      add_usage(inout r.tally, t.usage, None, false);
+      if let Some(c) = t.usd {
+        let amount: f64 = rounded(c);
+        if let Some(prev) = r.tally.usd { r.tally.usd = Some(rounded(prev + amount)); }
+        else { r.tally.usd = Some(amount); }
+        r.tally.priced = Some(value(r.tally.priced) + 1.0);
+      }
+    }
+    return Some(pos);
+  }
+  return None;
+}
+fn add_usage_row(inout rows: Vec<Row>, line: Row) -> () ! alloc {
+  for i in 0..len(rows) {
+    if let Some(r) = vec_at_mut::<Row>(inout rows, i) {
+      if string_eq(r.key, line.key) {
+        r.tally.runs = r.tally.runs + line.tally.runs;
+        r.tally.known = r.tally.known + line.tally.known;
+        r.tally.input = r.tally.input + line.tally.input;
+        r.tally.cached = r.tally.cached + line.tally.cached;
+        r.tally.output = r.tally.output + line.tally.output;
+        if let Some(c) = line.tally.usd { r.tally.usd = Some(rounded(value(r.tally.usd) + c)); }
+        if let Some(n) = line.tally.priced { r.tally.priced = Some(value(r.tally.priced) + n); }
+        return;
+      }
+    }
+  }
+  rows.push(Row { key:string_from(line.key), tally:line.tally });
+}
+fn seed(inout rows: Vec<Row>, line: Row) -> () ! alloc {
+  for i in 0..len(rows) {
+    if let Some(r) = vec_at_mut::<Row>(inout rows, i) {
+      if string_eq(r.key, line.key) { r.tally = line.tally; return; }
+    }
+  }
+  rows.push(Row { key:string_from(line.key), tally:line.tally });
+}
+pub fn direct_usage_of(s: Session) -> Vec<Row> ! alloc {
+  let mut rows: Vec<Row> = vec_new::<Row>();
+  for line in &s.saved { seed(inout rows, line); }
+  for t in &s.turns { let index: Option<usize> = usage_row_of(t, inout rows); }
+  return move rows;
+}
+fn present(s: Option<String>) -> bool {
+  if let Some(x) = s { return len(x) > 0; }
+  return false;
+}
+fn finish(s: Session, take direct: Vec<Row>, take groups: Groups) -> SessionUsage {
+  let mut summaries: Tally = zero();
+  let mut compactions: f64 = 0.0;
+  for c in &s.compactions {
+    if c.status != "completed" { continue; }
+    if !is_text(c.kind,"summary") { compactions = compactions + 1.0; }
+    else if !present(c.reused) && !c.new_work { add_usage(inout summaries, c.usage, c.usd, false); }
+  }
+  return SessionUsage { direct:move direct, groups:move groups, summaries:summaries, compactions:compactions };
+}

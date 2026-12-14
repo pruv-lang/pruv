@@ -1,0 +1,66 @@
+// Only in the test root. Replay TS callback arguments to test the group
+// consumer in isolation while SHADOW-USAGE-G1 blocks its caller.
+pub struct Event { execution: Execution, role: Option<String> }
+pub fn observe_groups(s: Session, events: Vec<Event>) -> SessionUsage ! alloc {
+  let mut g: Groups = Groups { engines:vec_new::<Row>(), roles:vec_new::<Row>(), accounts:vec_new::<AccountRow>() };
+  for event in &events { g.visit(event.execution, event.execution.account, event.role); }
+  return finish(s, direct_usage_of(s), move g);
+}
+pub fn observe_turn(t: Turn) -> Vec<Row> ! alloc {
+  let mut rows: Vec<Row> = vec_new::<Row>();
+  let index: Option<usize> = usage_row_of(t, inout rows);
+  return move rows;
+}
+pub fn observe_merged(s: Session) -> Vec<Row> ! alloc {
+  let mut rows: Vec<Row> = vec_new::<Row>();
+  for line in &s.saved { add_usage_row(inout rows, line); }
+  return move rows;
+}
+pub fn observe_account(d: Delegation, a: Attempt) -> Option<Account> ! alloc {
+  if inherit_account(a) { return copy_account(d.current.account); }
+  return copy_account(a.current.account);
+}
+
+// Check the producer independently before replay. Hash all fields the
+// consumer sees, including the selected account and the exact cost bits.
+struct Trace { digest: i64 }
+fn mix(h: i64, n: i64) -> i64 { return wrapping_mul(bxor(h,n), 1099511628211); }
+fn mix_text(h: i64, s: str) -> i64 {
+  let mut acc: i64 = mix(h,len(s));
+  for i in 0..len(s) { acc = mix(acc,s[i]); }
+  return acc;
+}
+fn mix_optional(h: i64, s: Option<String>) -> i64 {
+  if let Some(t) = s { return mix_text(h,t); }
+  return mix(h,-1);
+}
+fn mix_number(h: i64, n: f64) -> i64 {
+  let bits: u64 = f64_to_bits(n);
+  if bits <= u64(9223372036854775807) { return mix(h,i64(bits)); }
+  return mix(h,wrapping_add(-9223372036854775808,i64(bits - u64(9223372036854775807) - u64(1))));
+}
+fn mix_amount(h: i64, n: Option<f64>) -> i64 {
+  if let Some(x) = n { return mix_number(mix(h,1),x); }
+  return mix(h,0);
+}
+impl Visitor for Trace {
+  fn visit(inout self, e: Execution, a: Option<Account>, role: Option<String>) -> () ! alloc {
+    let mut h: i64 = mix_optional(mix_optional(self.digest,e.engine),role);
+    if let Some(ac) = a { h = mix_text(mix_text(h,ac.id),ac.name); }
+    else { h = mix(h,-1); }
+    if let Some(u) = e.usage {
+      h = mix_number(mix(h,1),u.input);
+      h = mix_amount(h,u.cached);
+      h = mix_number(h,u.output);
+      h = mix_amount(h,u.written);
+    } else { h = mix(h,0); }
+    self.digest = mix_amount(h,e.usd);
+  }
+}
+pub fn trace_matches(s: Session, events: Vec<Event>) -> bool ! alloc {
+  let mut actual: Trace = Trace { digest:1 };
+  for d in &s.items { let live: f64 = usage_executions::<Trace>(d, inout actual); }
+  let mut expected: Trace = Trace { digest:1 };
+  for event in &events { expected.visit(event.execution, event.execution.account, event.role); }
+  return actual.digest == expected.digest;
+}
