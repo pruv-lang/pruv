@@ -13,8 +13,8 @@ ROOT = HERE.parents[2]
 WORK = HERE / 'work'
 PIN = '078253dbb'
 SOURCES = ['src/backend/session-summary.ts', 'src/backend/sub-sessions.ts']
-EXPECTED = '850c18b3527c683490c101b5d4a2c8c0a01a21e77ae4e33b43629a94d22b5409'
-COUNT = 267
+EXPECTED = '3e52f948ead820a13b560821317e3ec415b9a6696e01cf4aec7857eeccf1ea18'
+COUNT = 279
 LANES = ('hand', 'rust', 'llvm')
 
 

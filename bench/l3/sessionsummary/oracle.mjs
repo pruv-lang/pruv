@@ -36,12 +36,14 @@ function entry({session:s,attention:a,parts:p,canDelete}) {
     p.commentCount,str(p.syncForeign),str(p.approval),str(p.locked.lockedReason),opaque(p.locked.lockedReasonI18n),
     bit(p.ending),str(p.sourceRoot),bit(p.parentLive),bit(p.running),num(p.effectiveAutoCompact),bit(canDelete)];
 }
+function marks(r) {
+  return [flag(r.unread),...optional(r.unreadOutcome,v=>[str(v.at),bit(v.answerOnly)]),flag(r.asking)];
+}
 function row(r) {
   return [str(r.id),str(r.title),flag(r.temporary),flag(r.settingsAssistant),flag(r.ending),flag(r.pinned),
     str(r.folderId),str(r.projectId),str(r.tagId),flag(r.noFolder),str(r.projectPath),str(r.engine),str(r.model),
     str(r.createdAt),str(r.updatedAt),str(r.status),str(r.approval),str(r.lockedReason),opaque(r.lockedReasonI18n),
-    str(r.chatFolderPath),str(r.worktreeId),str(r.sourceRoot),flag(r.unread),
-    ...optional(r.unreadOutcome,v=>[str(v.at),bit(v.answerOnly)]),flag(r.asking),opaque(r.branch),
+    str(r.chatFolderPath),str(r.worktreeId),str(r.sourceRoot),...marks(r),opaque(r.branch),
     str(r.parentId),num(r.autoCompactTokens),num(r.effectiveAutoCompactTokens),flag(r.openQuestion),
     str(r.syncForeign),flag(r.syncConflict),opaque(r.conflictTitleI18n),
     ...optional(r.scheduled,v=>[...schedule(v),flag(v.onlyScheduled)]),str(r.approvalOverride),
@@ -68,7 +70,9 @@ for(const {entries,hide,reuse} of cases()){
     return api.sessionSummary(s,e.attention,()=>e.canDelete,e.parts,reuse);
   },reuse);
   inputs.push([bit(hide),...list(entries,entry)].join(' '));
-  oracle.push(list(rows,row).join(' '));
+  // Check the public timing entry independently, including hidden sessions.
+  const direct=list(entries,e=>marks(api.sessionSummary(e.session,e.attention,()=>e.canDelete,e.parts,false)));
+  oracle.push([...list(rows,row),...direct].join(' '));
   count+=rows.length;
 }
 for(const [name,lines] of Object.entries({inputs,oracle})) writeFileSync('work/'+name,lines.join('\n')+'\n');

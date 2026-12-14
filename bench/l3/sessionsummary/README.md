@@ -20,12 +20,13 @@ strips TS types, stages the shared lib/isotime.pruv in work/ and verifies
 both backends with one --emit rs --also-llvm invocation. The LLVM executable
 links the generated bindings and the compiler runtime. It does not build pruvc.
 
-Expected TS, hand, Rust backend and LLVM backend: **267 snapshots, 594 visible
+Expected TS, hand, Rust backend and LLVM backend: **279 snapshots, 606 visible
 rows**, SHA-256 of the complete newline-delimited stream
-`850c18b3527c683490c101b5d4a2c8c0a01a21e77ae4e33b43629a94d22b5409`.
+`3e52f948ead820a13b560821317e3ec415b9a6696e01cf4aec7857eeccf1ea18`.
 Each snapshot is independently hash-checked, including row order, all output
 fields, optional nested records and null effective compact threshold.
-There are no exemptions.
+The same hashes include 738 direct checks of the timed attention_marks entry,
+including hidden sessions. There are no exemptions.
 
 ## Boundary and fixtures
 
@@ -69,7 +70,7 @@ and equivalent inline Rust operations are included with their callers.
 | copied, nonempty, when | Optional string clone, conditional in the latter two | 0 |
 | compare | Two borrowed entries, compare pins then timestamps. Rust Ordering corresponds to Pruv's signed comparator result | G3 |
 | has_open_question | Borrow session, check last turn and question list length | 0 |
-| attention_marks | Borrow Entry, single pass with optional usize winner, parse dates on competition, copy only the winning timestamp | 0 |
+| attention_marks | Borrow Entry, single pass with optional usize winner, parse each competing date once, copy only the winning timestamp | 0 |
 | activity | Last turn plus one pass each over compactions and delegations. Copy status and final start once. Mutable optional borrowed start differs | G2 |
 | folder_path, engine_name | Borrow session, one conditional path clone or one engine string | 0 |
 | schedule, run_as, terminal_view | Borrow session, construct optional output records with copies of included strings | 0 |
@@ -92,7 +93,7 @@ for f in gaps/*.pruv; do "$PRUVC" "$f" --emit ll -o work/probe.ll; done
 
 Only attention_marks was timed. Ten alternating pairs per backend on a
 loaded Mac, 20,000 calls per sample, fixture decoding outside timing.
-Median paired Pruv / hand Rust was 1.038x (Rust) and **9.941x (LLVM)**.
+Median paired Pruv / hand Rust was 1.040x (Rust) and **9.447x (LLVM)**.
 Only LLVM exceeds 1.5x. The LLVM binding calls view_Entry and view_Session
 on each invocation, including temporary vectors of nested views for data
 the function never reads. The ratio includes that cost, which was not

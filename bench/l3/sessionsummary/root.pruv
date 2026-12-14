@@ -91,6 +91,9 @@ pub fn attention_marks(e: Entry) -> Marks ! alloc {
   let mut asking: bool = false;
   let mut conflict: bool = false;
   let mut outcome: Option<usize> = None;
+  // Defer parsing until a second candidate. Invalid first dates never lose.
+  let mut compared: bool = false;
+  let mut latest: Option<i64> = None;
   for i in 0..usize(len(e.attention))
     invariant is_some(outcome) ==> some_val(outcome) < i
   {
@@ -101,9 +104,14 @@ pub fn attention_marks(e: Entry) -> Marks ! alloc {
     }
     if item.kind != "result" && item.kind != "failed" && item.kind != "unknown" { continue; }
     if let Some(j) = outcome {
+      if !compared {
+        latest = crate::isotime::ms_from_iso(vec_get::<Attention>(e.attention,j).at);
+        compared = true;
+      }
+      let Some(prev) = latest else { continue; };
       let Some(next) = crate::isotime::ms_from_iso(item.at) else { continue; };
-      let Some(prev) = crate::isotime::ms_from_iso(vec_get::<Attention>(e.attention,j).at) else { continue; };
       if next <= prev { continue; }
+      latest = Some(next);
     }
     outcome = Some(i);
   }

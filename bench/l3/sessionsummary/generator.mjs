@@ -122,7 +122,9 @@ export function* cases() {
     e.attention=[{...attention(kind,1),sync:'conflict'}];
     yield* repeat([e]);
   }
-  for(const times of [[at(2),at(1)],[at(1),at(2)],[at(1),at(1)],[at(1),'2026-12-01T09:00:01+09:00'],['bad',at(2)],[at(2),'bad'],
+  e.attention=[{...attention('sync',1),sync:'failing'}];
+  yield* repeat([e]);
+  for(const times of [[at(1),at(5),at(2),at(3)],['bad',at(2),at(4)],[at(1),'bad',at(3)],[at(2),at(1)],[at(1),at(2)],[at(1),at(1)],[at(1),'2026-12-01T09:00:01+09:00'],['bad',at(2)],[at(2),'bad'],
     ['2026-12-01T08:00:00+09:00',at(1)],[at(1),'2026-11-30T23:00:00-04:00']]) {
     e.attention=times.map((at,i)=>({...attention(i?'failed':'result',i),at}));
     yield* repeat([e]);

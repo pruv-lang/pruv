@@ -206,6 +206,8 @@ pub fn attention_marks(e: &Entry) -> Marks {
     let mut asking = false;
     let mut conflict = false;
     let mut outcome: Option<usize> = None;
+    let mut compared = false;
+    let mut latest = None;
     for (i, item) in e.attention.iter().enumerate() {
         if item.kind == "question" {
             asking = true;
@@ -217,15 +219,20 @@ pub fn attention_marks(e: &Entry) -> Marks {
             continue;
         }
         if let Some(j) = outcome {
-            let Some(next) = isotime::iso_parse(&item.at) else {
+            if !compared {
+                latest = isotime::iso_parse(&e.attention[j].at);
+                compared = true;
+            }
+            let Some(prev) = latest else {
                 continue;
             };
-            let Some(prev) = isotime::iso_parse(&e.attention[j].at) else {
+            let Some(next) = isotime::iso_parse(&item.at) else {
                 continue;
             };
             if next <= prev {
                 continue;
             }
+            latest = Some(next);
         }
         outcome = Some(i);
     }

@@ -182,6 +182,17 @@ fn num(out: &mut String, v: Option<impl std::fmt::Display>) {
         out.push_str(" -")
     }
 }
+fn marks(out: &mut String, m: &Marks) {
+    flag_value(out, m.unread);
+    if let Some(v) = &m.outcome {
+        out.push_str(" 1");
+        text(out, &v.at);
+        flag_value(out, Some(v.answer_only));
+    } else {
+        out.push_str(" 0")
+    }
+    flag_value(out, m.asking);
+}
 fn row(out: &mut String, r: &Summary) {
     let a = &r.activity;
     text(out, &r.id);
@@ -213,15 +224,7 @@ fn row(out: &mut String, r: &Summary) {
     ] {
         opt(out, v)
     }
-    flag_value(out, r.marks.unread);
-    if let Some(v) = &r.marks.outcome {
-        out.push_str(" 1");
-        text(out, &v.at);
-        flag_value(out, Some(v.answer_only));
-    } else {
-        out.push_str(" 0")
-    }
-    flag_value(out, r.marks.asking);
+    marks(out, &r.marks);
     opt(out, &r.branch);
     opt(out, &r.parent_id);
     num(out, r.auto_compact_tokens);
@@ -285,6 +288,10 @@ fn main() {
         let mut out = rows.len().to_string();
         for item in &rows {
             row(&mut out, item)
+        }
+        write!(&mut out, " {}", entries.len()).unwrap();
+        for e in &entries {
+            marks(&mut out, &attention_marks(e));
         }
         println!("{out}");
     }
