@@ -2,13 +2,13 @@
 ; Count first, then write into the final allocation. Each invalid maximal subpart
 ; consumes the lead and exactly the continuation bytes accepted so far. The
 ; rejected byte (if any) starts the next sequence. Copy valid runs in bulk.
-define internal i64 @pruv_lossy_pass(ptr readonly %src, i64 %len, ptr writeonly %out) alwaysinline nounwind {
+define internal i64 @pruv_lossy_pass(ptr readonly %src, i64 %len, i64 %prefix, ptr writeonly %out) alwaysinline nounwind {
 entry:
   %write = icmp ne ptr %out, null
   br label %head
 
 head:
-  %i = phi i64 [ 0, %entry ], [ %next, %lead ], [ %j, %check ], [ %stop, %resume ]
+  %i = phi i64 [ %prefix, %entry ], [ %next, %lead ], [ %j, %check ], [ %stop, %resume ]
   %start = phi i64 [ 0, %entry ], [ %start, %lead ], [ %start, %check ], [ %stop, %resume ]
   %written = phi i64 [ 0, %entry ], [ %written, %lead ], [ %written, %check ], [ %after, %resume ]
   %done = icmp eq i64 %i, %len
@@ -63,13 +63,15 @@ flush:
   %stop = phi i64 [ %i, %head ], [ %next, %width ], [ %j, %room ], [ %j, %tail ]
   %run = sub i64 %i, %start
   %total = add i64 %written, %run
-  br i1 %write, label %copy, label %count
+  %nonempty = icmp ne i64 %run, 0
+  %copy_run = and i1 %write, %nonempty
+  br i1 %copy_run, label %copy, label %count
 
 copy:
   %from = getelementptr inbounds i8, ptr %src, i64 %start
   %to = getelementptr inbounds i8, ptr %out, i64 %written
   call void @llvm.memcpy.p0.p0.i64(ptr %to, ptr %from, i64 %run, i1 false)
-  br i1 %done, label %finish, label %replace
+  br label %count
 
 replace:
   %r0 = getelementptr inbounds i8, ptr %out, i64 %total
@@ -81,7 +83,10 @@ replace:
   br label %resume
 
 count:
-  br i1 %done, label %finish, label %resume
+  br i1 %done, label %finish, label %emit
+
+emit:
+  br i1 %write, label %replace, label %resume
 
 resume:
   ; The count is at most 3 * 2^40, so i64 cannot overflow.
@@ -100,7 +105,10 @@ entry:
 none:
   ret { ptr, i64, i64 } zeroinitializer
 size:
-  %n = call i64 @pruv_lossy_pass(ptr %src, i64 %len, ptr null)
+  ; Both passes skip the validated prefix. For valid text they immediately
+  ; flush one whole run, with no second validation or temporary allocation.
+  %prefix = call i64 @pruv_utf8_prefix(ptr %src, i64 %len)
+  %n = call i64 @pruv_lossy_pass(ptr %src, i64 %len, i64 %prefix, ptr null)
   %big = icmp ugt i64 %n, 1099511627776
   br i1 %big, label %fail, label %alloc
 fail:
@@ -108,7 +116,7 @@ fail:
   unreachable
 alloc:
   %data = call ptr @pruv_raw_alloc_v3(i64 %n, i64 1, i64 1)
-  call i64 @pruv_lossy_pass(ptr %src, i64 %len, ptr %data)
+  call i64 @pruv_lossy_pass(ptr %src, i64 %len, i64 %prefix, ptr %data)
   %a = insertvalue { ptr, i64, i64 } zeroinitializer, ptr %data, 0
   %b = insertvalue { ptr, i64, i64 } %a, i64 %n, 1
   %result = insertvalue { ptr, i64, i64 } %b, i64 %n, 2

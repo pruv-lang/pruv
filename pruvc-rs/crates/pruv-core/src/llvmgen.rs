@@ -18984,8 +18984,8 @@ fn gen_llvm_body(
     if m.uses_utf8_lossy {
         ir.push_str(include_str!("utf8_lossy.ll"));
     }
-    if m.uses_utf8_valid {
-        ir.push_str(include_str!("../../../../pruvc/utf8_valid.ll"));
+    if m.uses_utf8_valid || m.uses_utf8_lossy {
+        ir.push_str(include_str!("utf8_valid.ll"));
     }
     if m.uses_utf8_panic {
         ir.push_str("declare void @pruv_panic_utf8(i64) noreturn cold nounwind\n");
