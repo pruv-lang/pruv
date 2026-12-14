@@ -3468,9 +3468,11 @@ impl<'a> FnVerifier<'a> {
         let mut facts: Vec<Ast> = Vec::new();
         if kind == "count" {
             facts.push(lo.lt(hi).implies(&z.and(&[app.ge_i(0), app.le(&hi.sub(lo))])));
-            // A matching slot witnesses a positive category count even
-            // when it is in the middle of the range.
-            if !outer.is_empty() && t.decl_name().as_deref() == Some("=") {
+            // A matching slot witnesses a positive category count. On shifted
+            // reads the extra quantifier can keep generating new indices.
+            if outer.len() == 1 && t.decl_name().as_deref() == Some("=")
+                && t.children().iter().any(|side| side.same(&outer[0])) && direct_slot_reads(t, k)
+            {
                 let inside = z.and(&[lo.le(k), k.lt(hi)]);
                 let absent = z.forall(std::slice::from_ref(k), &inside.implies(&t.not()), &[]);
                 facts.push(app.eq(&z.int(0)).implies(&absent));
@@ -10453,6 +10455,28 @@ mod tests {
         assert_eq!(norm_int("-12"), "-12");
         assert_eq!(norm_int("9223372036854775808"), "9223372036854775808");
     }
+}
+
+/// Allow projections and classification of slots[k], but require every
+/// use of k to be a direct array index. Visit shared subexpressions once.
+fn direct_slot_reads(body: &Ast, k: &Ast) -> bool {
+    let mut todo = vec![body.clone()];
+    let mut seen = HashSet::new();
+    let mut found = false;
+    while let Some(term) = todo.pop() {
+        if !seen.insert(term.id()) { continue; }
+        if term.same(k) || term.is_quantifier() { return false; }
+        let args = term.children();
+        if let [array, index] = args.as_slice() {
+            if index.same(k) && term.decl_name().as_deref() == Some("select") {
+                found = true;
+                todo.push(array.clone());
+                continue;
+            }
+        }
+        todo.extend(args);
+    }
+    found
 }
 
 /// Undo one store only at reads indexed by the counted variable. The

@@ -1440,6 +1440,20 @@ fn shift(inout slots: Vec<usize>, inout counts: Vec<usize>, pos: usize, to: usiz
 }
 
 #[test]
+fn shifted_count_changes_when_the_last_slot_is_written() {
+    // The write at 2 affects k = 1 even though 2 is outside 0..2.
+    check(r#"
+fn update(inout a: Vec<usize>) -> ()
+  requires len(a) == 3 && a[0] == 0 && a[1] == 0 && a[2] == 0
+  requires forall c in 0..2: count(k in 0..2: a[k + 1] == c) == (if c == 0 { 2 } else { 0 })
+  ensures forall c in 0..2: count(k in 0..2: a[k + 1] == c) == (if c == 0 { 2 } else { 0 })
+{
+  a[2] = 1;
+}
+"#, Some("ensures"));
+}
+
+#[test]
 fn trimmed_ranges_cover_every_nonblank_unit_in_order() {
     check(r#"
 pub fn is_ws(c: i64) -> bool
