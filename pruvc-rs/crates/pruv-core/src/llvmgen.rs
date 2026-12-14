@@ -276,7 +276,7 @@ pub(crate) fn typed_large_result(tt: &TypeTable, f: &Function) -> bool {
 /// Private binding ABI for copy-only returns. Raw callers keep the original out pointer.
 /// Restrict inputs to the ordinary read path without ownership, overlap or record walks.
 pub(crate) fn direct_typed_words(tt: &TypeTable, f: &Function) -> Option<usize> {
-    let n = if f.ret == "option<usize>" {
+    let n = if f.ret == "option<usize>" || f.borrowed_result && matches!(f.ret.as_str(), "str" | "array_u8") {
         2
     } else {
         let TypeDecl::Struct(s) = tt.decl(&f.ret)? else { return None };
@@ -292,6 +292,15 @@ pub(crate) fn direct_typed_words(tt: &TypeTable, f: &Function) -> Option<usize> 
             || crate::intwidth::of(&p.ty).is_some() || fieldless_enum(tt, &p.ty))).then_some(n)
 }
 
+/// Read-only scalar options cross the private twin as a tag and an initialized
+/// value. Compound entries keep the record walk and the raw descriptor ABI.
+pub(crate) fn split_option_inputs(f: &Function) -> bool {
+    matches!(f.ret.as_str(), "bool" | "f64" | "i64" | "usize")
+        && f.params.iter().any(|p| matches!(p.ty.as_str(), "option<usize>" | "option<f64>"))
+        && f.params.iter().all(|p| !p.take && p.mode_pos.is_none()
+            && matches!(p.ty.as_str(), "bool" | "i64" | "usize" | "f64" | ARRAY_F64 | "option<usize>" | "option<f64>"))
+}
+
 /// Finish the typed twin after the common checks. The C ABI returns two words
 /// in registers on SysV, and uses a hidden first result pointer for larger
 /// records and on Win64. Never expose an inactive Option payload to Rust.
@@ -300,17 +309,7 @@ pub(crate) fn direct_typed_return(
     mut ext: Vec<String>, mut body: Vec<String>,
 ) -> (&'static str, Vec<String>, Vec<String>) {
     ext.pop(); // raw output
-    let mut slots = ext.iter_mut();
-    for p in f.params.iter().filter(|p| p.ty == "option<usize>") {
-        let q = mangle(&p.name);
-        let ptr = format!("ptr %a.{q}");
-        let slot = slots.find(|arg| **arg == ptr).expect("raw option parameter");
-        *slot = format!("i64 %a.{q}.tag, i64 %a.{q}.value");
-        body.push(format!("  %direct.{q}.t = icmp ne i64 %a.{q}.tag, 0"));
-        body.push(format!("  %direct.{q}.o = insertvalue {{ i1, i64 }} poison, i1 %direct.{q}.t, 0"));
-        body.push(format!("  %record.arg.{q} = insertvalue {{ i1, i64 }} %direct.{q}.o, i64 %a.{q}.value, 1"));
-    }
-    let ty = lty(&f.ret);
+    let ty = if view_ret(f) { VIEW.to_string() } else { lty(&f.ret) };
     body.push(format!("  %direct = call {ty} {entry}({args})"));
     // Match rustc's aggregate coercion exactly so LTO can inline the typed twin.
     let pair = if target == AbiTarget::AppleArm64 { "[2 x i64]" } else { "{ i64, i64 }" };
@@ -322,6 +321,14 @@ pub(crate) fn direct_typed_return(
         body.push("  %value = select i1 %present, i64 %payload, i64 0".into());
         body.push(format!("  %first = insertvalue {pair} poison, i64 %tag, 0"));
         body.push(format!("  %pair = insertvalue {pair} %first, i64 %value, 1"));
+        (pair, "%pair")
+    } else if view_ret(f) && !indirect {
+        // rustc coerces a two-word repr(C) descriptor to integer registers.
+        body.push(format!("  %data = extractvalue {ty} %direct, 0"));
+        body.push("  %addr = ptrtoint ptr %data to i64".into());
+        body.push(format!("  %len = extractvalue {ty} %direct, 1"));
+        body.push(format!("  %first = insertvalue {pair} poison, i64 %addr, 0"));
+        body.push(format!("  %pair = insertvalue {pair} %first, i64 %len, 1"));
         (pair, "%pair")
     } else if indirect {
         (ty.as_str(), "%direct")
@@ -374,10 +381,13 @@ fn scalar_option_record(s: &StructDecl) -> bool {
 /// take params, results, their Option payloads) also admit direct record fields (GAPFIX-7b), nested to any depth
 /// along an acyclic path (GAPFIX-16, GAPFIX15-T1).
 #[derive(Clone, Copy, PartialEq)]
-enum FieldForms { Declaration, Elements, Entry }
+enum FieldForms { Declaration, EnumPayload, Elements, Entry }
 
 fn record_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>, forms: FieldForms) -> Option<&'a StructDecl> {
     let entry_fields = forms == FieldForms::Entry;
+    // An enum payload adds optional scalar vectors only at the first level.
+    let enum_payload = forms == FieldForms::EnumPayload;
+    let forms = if enum_payload { FieldForms::Declaration } else { forms };
     let enum_options = forms != FieldForms::Declaration;
     let TypeDecl::Struct(s) = tt.decl(ty)? else { return None };
     if s.sealed || s.host.is_some() || crate::gtype::is_tuple_name(ty) || ty.starts_with(G3_TYPE_PREFIX)
@@ -396,9 +406,10 @@ fn record_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>, f
         || host_vec_enum(tt, &f.ty).is_some() || record_vector_field(tt, &f.ty, path, forms)
         || host_option_payload(&f.ty).is_some_and(|t|
             matches!(t, "i64" | "bool" | "string") || t == "f64" && f64_ok || crate::intwidth::is_wide_arg(t) || t == "u8" || record_on_path(tt, t, path, forms).is_some()
-                || enum_options && enum_on_path(tt, t, path).is_some()
+                || enum_options && (enum_on_path(tt, t, path).is_some()
+                    || entry_fields && !tt.raw_c && value_enum(tt, t).is_some() && s.fields.iter().any(|f| f.ty.starts_with("vec<")))
                 // GAPFIX-30: an `Option<Vec<R|E>>` field of an element or entry record (native `{ i1, { ptr, len, cap } }`)
-                || entry_fields && matches!(t, "vec<i64>" | "vec<bool>")
+                || (entry_fields || enum_payload && !tt.raw_c) && matches!(t, "vec<i64>" | "vec<bool>")
                 || enum_options && (host_vec_enum(tt, t).is_some() || t.strip_prefix("vec<").and_then(|e| e.strip_suffix('>'))
                     .is_some_and(|e| matches!(tt.decl(e), Some(TypeDecl::Struct(_)))) && record_vector_field(tt, t, path, forms)))
         || direct(f, path)
@@ -509,7 +520,9 @@ fn holds_f64(tt: &TypeTable, ty: &str, seen: &mut HashSet<String>) -> bool {
 
 fn native_record_result(tt: &TypeTable, s: &StructDecl) -> bool {
     expanded_host_record(s) && !scalar_option_record(s) && !word_value_enum_record(tt, s)
-        && (s.fields.iter().any(|f| field_owns_storage(tt, &f.ty)) || host_record(tt, &s.name).is_some())
+        && (s.fields.iter().any(|f| field_owns_storage(tt, &f.ty)) || host_record(tt, &s.name).is_some()
+            || !tt.raw_c && s.fields.iter().any(|f| host_option_payload(&f.ty).and_then(|t| tt.decl(t))
+                .is_some_and(|d| crate::emit_common::f64_map_record(d, &tt.decls))))
 }
 
 /// GAPFIX-7b stage C: a record with a direct record field that owns storage. Such a record is native only as a
@@ -590,7 +603,7 @@ fn enum_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>) -> 
         if wide_option(&f.ty) || matches!(f.ty.as_str(), "string" | "array_u8" | "option<string>")
             || record_vector_field(tt, &f.ty, path, FieldForms::Declaration) {
             owned = true;
-        } else if let Some(s) = record_on_path(tt, &f.ty, path, FieldForms::Declaration) {
+        } else if let Some(s) = record_on_path(tt, &f.ty, path, FieldForms::EnumPayload) {
             owned |= s.fields.iter().any(|f| f.ty != "bool" && crate::intwidth::of(&f.ty).is_none());
         } else if enum_on_path(tt, &f.ty, path).is_some_and(|n| n.variants.iter().any(|v| !v.fields.is_empty())) {
             // GAPFIX-30 (LMAPPLAN185-G1): a native payload enum field (`id: TextField`, `Text(value: String)`) nests
@@ -646,7 +659,7 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
         });
         found
     }
-    if !shim && !prog.functions.iter().any(|f| f.params.iter().any(|p| p.view_source.is_some()) || has(&f.body)) {
+    if !shim && !prog.functions.iter().any(|f| f.params.iter().any(|p| p.view_source.is_some() || crate::borrowed::read_text_list(p)) || has(&f.body)) {
         return None;
     }
     fn is_view(e: &Expr, names: &BTreeSet<String>) -> bool {
@@ -856,7 +869,7 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
         }
         let mut names = BTreeSet::new();
         if !shim {
-            for p in f.params.iter_mut().filter(|p| p.view_source.is_some()) {
+            for p in f.params.iter_mut().filter(|p| p.view_source.is_some() || crate::borrowed::read_text_list(p)) {
                 names.insert(p.name.clone());
                 p.ty = VIEW_LIST.into();
             }
@@ -1975,9 +1988,12 @@ pub fn new_tt(prog: &Program) -> TypeTable {
     for ty in &reachable {
         if let Some(s) = host_record_any(&tt, ty) {
             for f in &s.fields {
-                // GAPFIX-30 audit: and the element enum of an `Option<Vec<E>>` field
+                // An optional value enum beside a vector also uses repr(C)'s
+                // union, not a separate slot for every variant.
                 if let Some(e) = value_enum(&tt, &f.ty).or_else(|| host_vec_enum(&tt, &f.ty))
-                    .or_else(|| host_option_payload(&f.ty).and_then(|t| host_vec_enum(&tt, t))) {
+                    .or_else(|| host_option_payload(&f.ty).and_then(|t| host_vec_enum(&tt, t)))
+                    .or_else(|| host_option_payload(&f.ty).filter(|_| s.fields.iter().any(|f| f.ty.starts_with("vec<")))
+                        .and_then(|t| value_enum(&tt, t))) {
                     native_values.insert(e.name.clone());
                 }
             }
@@ -2268,6 +2284,9 @@ pub(crate) fn vec_string_typed_only(f: &Function) -> bool {
     f.params.iter().any(|p| host_vec_string(f, p) && !host_vec_string_c(f, p)) || opt_string_typed_only(f)
         // LG7-7 (R-6f-12a): a `Vec<Vec<T>>` result has no C ABI (no C free walks three levels); only the Rust binding
         || host_nested_vec_ret(f).is_some()
+        // The outer buffer alone is owned. Do not expose a raw Vec<String>
+        // whose elements a C caller could try to free.
+        || crate::borrowed::text_list_result(f) || crate::borrowed::record_result(f).is_some()
         // LG7-8 (R-6f-12b): a nested parameter's row views come from the Rust binding only
         || f.params.iter().any(|p| host_nested_param(f, p))
         // LG7-9 (R-6g-14a): a growable inout buffer is for the Rust binding only
@@ -2490,6 +2509,7 @@ pub fn host_unsupported_ext(f: &Function, tt: &TypeTable) -> bool {
 
 /// internal LLVM result type: an extended (G9) aggregate result goes through explicit output storage
 pub fn ir_ret(tt: &TypeTable, f: &Function) -> String {
+    if crate::borrowed::record_result(f).is_some() { return "ptr".into(); }
     if is_ext_t(tt, &f.ret) || fixed_key(&f.ret).is_some() {
         "void".to_string()
     } else if view_ret(f) {
@@ -2789,6 +2809,7 @@ pub struct Mod {
     copysign_used: bool,
     f64_text: bool,
     pub uses_utf8_valid: bool,
+    uses_utf8_lossy: bool,
     pub uses_utf8_panic: bool,
     /// P3: some external array-return wrapper normalizes cap to len with @pruv_shrink_v2
     pub shrink: bool,
@@ -2905,6 +2926,7 @@ impl Mod {
             copysign_used: false,
             f64_text: false,
             uses_utf8_valid: false,
+            uses_utf8_lossy: false,
             uses_utf8_panic: false,
             shrink: false,
             overlap: false,
@@ -3008,7 +3030,7 @@ fn inout_slot_param(param: &Param, resize: bool) -> bool {
 /// caller-owned storage (see sig_text for its attributes).
 pub fn ir_params(f: &Function, tt: &TypeTable, resizes: &HashSet<(String, usize)>) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    if is_ext_t(tt, &f.ret) || fixed_key(&f.ret).is_some() {
+    if crate::borrowed::record_result(f).is_none() && (is_ext_t(tt, &f.ret) || fixed_key(&f.ret).is_some()) {
         // P7-1: a fixed-array result is written into caller storage too
         out.push(("ptr".to_string(), "%out".to_string()));
     }
@@ -3093,7 +3115,8 @@ pub fn sig_text_deref(params: &[(String, String)], f: Option<&Function>, deref: 
                     // Moves provide distinct storage; raw ABI wrappers copy each taken slot before calling.
                     "ptr noalias"
                 } else if t == "ptr" && n != "%out" && !n.ends_with(".h") && !taken_buffers.contains(n) {
-                    let esc = escapes.contains(n);
+                    let esc = escapes.contains(n) || f.is_some_and(|f| crate::borrowed::record_result(f).is_some()
+                        && f.borrow_from.iter().flatten().any(|p| *n == format!("%p.{}", mangle(p))));
                     if mut_names.contains(n) {
                         if esc { "ptr noalias" } else { "ptr noalias nocapture" }
                     } else if read_vec_names.contains(n) {
@@ -7945,6 +7968,11 @@ impl<'a> FnGen<'a> {
                 self.begin_temps();
                 let c = self.ev(&x.cond, false)?;
                 self.end_temps()?;
+                if x.capacity_guard {
+                    self.guard(&c.a, Fail::Panic1("pruv_panic_arith", "push length exceeds 2^40".into()), false)?;
+                    self.run_block(&x.then, Vec::new())?;
+                    return Ok(());
+                }
                 let thn = self.label("then");
                 let end = self.label("endif");
                 let has_else = !x.els.is_empty();
@@ -8049,7 +8077,25 @@ impl<'a> FnGen<'a> {
                     Some(val) => self.truncate_move(val)?,
                     None => None,
                 };
-                if let (true, Some(val)) = (view_ret(self.f), x.value.as_ref()) {
+                if let (Some(_), Some(Expr::Ctor(c))) = (crate::borrowed::record_result(self.f), x.value.as_ref()) {
+                    // Never spill a temporary. The result identifies storage in the
+                    // caller's mirror, which the binding maps back to the original.
+                    let ptr = match c.arg.as_deref() {
+                        None => "null".to_owned(),
+                        Some(a @ Expr::Call(_)) => self.ev(a, false)?.p.ok_or("missing borrowed element address")?,
+                        Some(a) => {
+                            let (root, fields) = crate::check::field_place(a);
+                            let Expr::Var(root) = root else { return Err("missing borrowed place".into()) };
+                            let slot = V::agg(format!("%p.{}", mangle(&root.name)), need_ty(&root.ty)?);
+                            self.field_ptr_ty(&slot, &fields)?.0
+                        }
+                    };
+                    self.end_temps()?;
+                    for i in (0..self.scopes.len()).rev() {
+                        self.free_scope(&self.scopes[i].arrays.clone())?;
+                    }
+                    return self.term(format!("ret ptr {ptr}"));
+                } else if let (true, Some(val)) = (view_ret(self.f), x.value.as_ref()) {
                     // R-6g9-1: a view result borrows its `from` sources; nothing moves out
                     v = match val {
                         // LG7-4 (R-6g9-24): a value match of views returns the chosen arm's view
@@ -11087,17 +11133,22 @@ impl<'a> FnGen<'a> {
             let result = self.boxed_text(&data, &buf.len)?;
             return self.fresh(result, owned);
         }
-        if matches!(n, "string_lowercase" | "string_from_utf8_lossy") {
+        if n == "string_from_utf8_lossy" {
+            let bytes = self.ev(arg(&e.args, 0)?, false)?;
+            self.m.uses_utf8_lossy = true;
+            self.m.uses_repr = true;
             self.m.g6_v2 = true;
             self.m.vec_elems.insert(("u8".into(), false));
-            let (method, text) = if n == "string_from_utf8_lossy" {
-                ("lossy", self.ev(arg(&e.args, 0)?, false)?)
-            } else {
-                ("string", self.ev_text_view(arg(&e.args, 0)?)?)
-            };
-            self.m.unicode_ops.insert(method.into());
+            let header = self.op(format!("call {ARR} @pruv_utf8_lossy(ptr {}, i64 {})", bytes.a, bytes.b))?;
+            return self.fresh(V::agg(header, "string"), owned);
+        }
+        if n == "string_lowercase" {
+            self.m.g6_v2 = true;
+            self.m.vec_elems.insert(("u8".into(), false));
+            let text = self.ev_text_view(arg(&e.args, 0)?)?;
+            self.m.unicode_ops.insert("string".into());
             let slot = self.g6_out(ARR);
-            self.ins(format!("call void @{}pruv_unicode_{method}(ptr {}, i64 {}, ptr {slot})", self.m.sym_pre, text.a, text.b))?;
+            self.ins(format!("call void @{}pruv_unicode_string(ptr {}, i64 {}, ptr {slot})", self.m.sym_pre, text.a, text.b))?;
             let header = self.op(format!("load {ARR}, ptr {slot}"))?;
             return self.fresh(V::agg(header, "string"), owned);
         }
@@ -16676,9 +16727,11 @@ fn f64_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
             // the typed entry (float_signature off) takes every f64-holding type on the native layout and plain f64
             // values; any other f64 form (slices, vectors, flat word records) keeps the float adapter's rules below
             let typed = native_layout_type(tt, None, &f.ret) || f.params.iter().any(|p| native_layout_type(tt, Some(p), &p.ty))
-                || host && prog.raw_entries.as_deref() != Some("c") && typed_f64_scalars(f, tt);
+                || host && prog.raw_entries.as_deref() != Some("c") && (typed_f64_scalars(f, tt) || mixed_record_options(f, tt));
             let native = |p: Option<&Param>, ty: &str| !holds(&crate::gtype::GType::from_key(ty), &records)
-                || native_layout_type(tt, p, ty) || ty == "f64" && p.map_or(true, |p| p.mode_pos.is_none() && !p.take);
+                || native_layout_type(tt, p, ty)
+                || p.is_none_or(|p| !p.take && p.mode_pos.is_none()) && flat(ty)
+                || ty == "f64" && p.map_or(true, |p| p.mode_pos.is_none() && !p.take);
             let supported = if f.foreign.is_some() {
                 // SD-LANG-37 R-6z1-7e: an Option / Result of scalars may be the result next to f64 arguments
                 (f.ret == "unit" || crate::foreign::trusted_value(&f.ret)
@@ -16690,7 +16743,10 @@ fn f64_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                     p.mode_pos.is_none() && scalar(&p.ty) || matches!(p.ty.as_str(), "array" | "array_u8" | "array_bool" | "str")
                 ))
             } else if host && typed && !sealed_signature(f, tt) {
-                native(None, &f.ret) && f.params.iter().all(|p| native(Some(p), &p.ty))
+                // A shared f64 slice uses the normal pointer/length path. Restrict
+                // the mixed entry to read parameters so no new overlap form arises.
+                let read = f.params.iter().all(|p| !p.take && p.mode_pos.is_none());
+                native(None, &f.ret) && f.params.iter().all(|p| native(Some(p), &p.ty) || read && p.ty == ARRAY_F64)
             } else {
                 !host || sealed_signature(f, tt) || (matches!(f.ret.as_str(), "unit" | "vec<f64>") || scalar(&f.ret) || flat(&f.ret))
                     && f.params.iter().all(|p| {
@@ -16958,12 +17014,19 @@ fn is_coll_fn(f: &Function) -> bool {
     f.params.iter().any(|p| is_collection(&p.ty)) || is_collection(&f.ret)
 }
 
+// The float adapter has no Option<R> argument. The ordinary typed
+// boundary preserves every f64 word of a read-only flat record.
+fn mixed_record_options(f: &Function, tt: &TypeTable) -> bool {
+    !tt.raw_c && f.params.iter().any(|p| !p.take && p.mode_pos.is_none()
+        && host_option_payload(&p.ty).and_then(|t| tt.decl(t)).is_some_and(|d| crate::emit_common::flat_abi_record(d, &tt.decls)))
+}
+
 pub(crate) fn float_signature(f: &Function, tt: &TypeTable) -> bool {
     !sealed_signature(f, tt) && std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|ty|
         matches!(ty.as_str(), "f64" | ARRAY_F64 | "vec<f64>") || tt.decl(ty).is_some_and(|d| crate::emit_common::f64_map_record(d, &tt.decls)))
         // GAPFIX-16: a signature with a native-layout type takes the typed entry, f64 scalars included
         && !native_layout_type(tt, None, &f.ret) && !f.params.iter().any(|p| native_layout_type(tt, Some(p), &p.ty))
-        && !typed_f64_scalars(f, tt)
+        && !typed_f64_scalars(f, tt) && !mixed_record_options(f, tt)
 }
 
 /// GAPFIX-33 (LMAPBT-G1): a signature whose only f64 positions are plain `f64` values (the result, read params) and
@@ -17564,8 +17627,10 @@ pub fn gen_llvm_with_specializations(
         // P12a: only a host entry or a foreign fn is a host boundary; a module `pub` function is internal
         // An owned Rust entry has no C layout even when a record also contains narrow fields.
         let owned_host = mark.is_some_and(|m| m.host_entry)
-            && (std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| { let tt = tt0.get_or_insert_with(|| crate::emit_common::make_type_table(prog)); sealed_record(tt, if t.starts_with("option<") { g_arg(t) } else { t }).is_some() || host_enum(tt,t).is_some() || host_tuple(tt,t).is_some() || enum_error_record(tt,t).is_some() || host_record_result(tt,t).is_some() })
+            && (crate::borrowed::record_result(f).is_some() || std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| { let tt = tt0.get_or_insert_with(|| crate::emit_common::make_type_table(prog)); sealed_record(tt, if t.starts_with("option<") { g_arg(t) } else { t }).is_some() || host_enum(tt,t).is_some() || host_tuple(tt,t).is_some() || enum_error_record(tt,t).is_some() || host_record_result(tt,t).is_some() })
                 || entry_record_result(tt0.get_or_insert_with(|| crate::emit_common::make_type_table(prog)), f).is_some()
+                || tt0.as_ref().is_some_and(|tt| !tt.raw_c &&
+                    host_record_any(tt, host_option_payload(&f.ret).unwrap_or(&f.ret)).is_some_and(flat_owned_param_record))
                 || crate::gtype::key_is_collection(&f.ret) || f.params.iter().any(|p|
                 crate::gtype::key_is_collection(&p.ty)
                     || p.mode_pos.is_some() && !crate::gtype::GType::from_key(&p.ty).is_array()));
@@ -18916,6 +18981,9 @@ fn gen_llvm_body(
     if !m.vec_elems.is_empty() && (m.foreign_requires || m.vec_elems.iter().any(|(elem, _)| vec_scalar(elem))) {
         ir.push_str("declare void @pruv_panic_vec_push_v1(i64) noreturn cold nounwind\n");
     }
+    if m.uses_utf8_lossy {
+        ir.push_str(include_str!("utf8_lossy.ll"));
+    }
     if m.uses_utf8_valid {
         ir.push_str(include_str!("../../../../pruvc/utf8_valid.ll"));
     }
@@ -19092,6 +19160,7 @@ mod tests {
         let mut prog = crate::parser::parse_source("
             pub struct Pair { a: i64, b: i64 }
             pub struct Span { a: usize, b: usize, c: usize }
+            pub fn borrowed(s: str) -> ref str from(s) { return s; }
             pub fn choose(x: Option<usize>) -> Option<usize> { return x; }
             pub fn pair() -> Pair { return Pair { a: 1, b: 2 }; }
             pub fn span() -> Span { return Span { a: 1, b: 2, c: 3 }; }
@@ -19114,6 +19183,30 @@ mod tests {
                     assert!(typed.starts_with(pair) && !typed.contains("store "));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn optional_view_and_float_entries() {
+        let mut prog = crate::parser::parse_source("
+            pub fn text(b: [u8]) -> Option<ref str> from(b) { return str_from_utf8_view(b); }
+            pub fn get(b: [f64], at: Option<usize>, x: Option<f64>) -> bool { return len(b) != 0; }
+        ").unwrap();
+        crate::check::check(&mut prog).unwrap();
+        let tt = new_tt(&prog);
+        for target in [AbiTarget::SysV, AbiTarget::AppleArm64, AbiTarget::WinX64] {
+            let text = crate::abi::abi_of(&prog.functions[0], &tt, target, &mut Mod::new()).unwrap();
+            for entry in text.split("\n\ndefine ") {
+                assert!(entry.contains("store i64 %tag64, ptr %out"));
+                assert!(entry.contains("select i1 %present, { ptr, i64 } %payload, { ptr, i64 } zeroinitializer"));
+                assert!(entry.contains("getelementptr inbounds i64, ptr %out, i64 1"));
+            }
+            let get = crate::abi::abi_of(&prog.functions[1], &tt, target, &mut Mod::new()).unwrap();
+            let (raw, typed) = get.split_once("\n\ndefine ").unwrap();
+            assert!(raw.contains("load i8") && raw.contains("@pruv_panic_repr"));
+            assert!(typed.contains("i64 %a.at.tag, i64 %a.at.value"));
+            assert!(typed.contains("i64 %a.x.tag, double %a.x.value"));
+            assert!(!typed.contains("load i8"));
         }
     }
 

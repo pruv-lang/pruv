@@ -115,12 +115,23 @@ pub(crate) fn has_llvm_unsupported_int_sig(f: &Function, tt: &TypeTable) -> bool
             return false;
         }
         if let Some(TypeDecl::Struct(s)) = payload.and_then(|p| tt.decl(p)) {
+            // The word serializer handles a full-width optional integer
+            // and zero-extends unsigned scalar fields of flat text records.
+            if ret && !tt.raw_c && !s.sealed && s.host.is_none() && !crate::gtype::is_tuple_name(&s.name)
+                && !s.fields.iter().any(|f| f.borrowed) {
+                if s.fields.iter().all(|f| matches!(f.ty.as_str(),
+                    "i64" | "bool" | "u64" | "usize" | "option<u64>" | "option<usize>")) { return false; }
+                if s.fields.iter().any(|f| f.ty == "string") &&
+                    s.fields.iter().all(|f| matches!(f.ty.as_str(), "string" | "bool" | "i64" | "usize" | "u64" | "u16")) { return false; }
+            }
             return s.fields.iter().any(|field| !matches!(field.ty.as_str(), "u64" | "usize") && has_narrow(tt, &field.ty, &mut Default::default(), true));
         }
         has_narrow(tt, ty, &mut Default::default(), true)
     }
     let mut seen = Default::default();
-    (f.ret != "array_u16" && crate::llvmgen::enum_error_record(tt, &f.ret).is_none() && unsupported(&f.ret, tt, &mut seen, true))
+    // The borrowed entry returns a slot pointer. Still check every argument.
+    (crate::borrowed::record_result(f).is_none() && f.ret != "array_u16"
+        && crate::llvmgen::enum_error_record(tt, &f.ret).is_none() && unsupported(&f.ret, tt, &mut seen, true))
         || f.params.iter().any(|p| if p.ty == "array_u16" {
             p.take || p.mode_pos.is_some()
         } else if crate::llvmgen::host_opt_u16(f, p) || crate::llvmgen::owning_record_option(tt, &p.ty) || crate::llvmgen::host_record_param(tt, p).is_some() {

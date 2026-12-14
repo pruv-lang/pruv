@@ -19,6 +19,127 @@ fn terr(line: i64, col: i64, code: &str, msg: String, fix: &str) -> PruvError {
 /// (type/method_receiver).
 type Scopes = Vec<HashMap<String, Option<String>>>;
 
+const MAX_LEN: u64 = 1 << 40;
+
+// Use the same conservative room as the builder contracts, including the sign
+// for i64::MIN and the twentieth digit for usize::MAX.
+fn string_push(method: &str) -> Option<(&'static str, Option<u64>)> {
+    Some(match method {
+        "push_str" => ("string_push_str", None),
+        "push" => ("string_push_char", Some(4)),
+        "push_int" => ("string_push_int", Some(20)),
+        "push_uint" => ("string_push_uint", Some(20)),
+        "push_int_pad" => ("string_push_int_pad", Some(20)),
+        _ => return None,
+    })
+}
+
+struct At { line: i64, col: i64 }
+
+impl At {
+    fn var(&self, name: &str) -> Expr {
+        Expr::Var(Var { line: self.line, col: self.col, name: name.into(), ty: None })
+    }
+    fn int(&self, n: u64) -> Expr {
+        Expr::IntLit(IntLit { line: self.line, col: self.col, value: n.to_string(), ty: None, kind: LitKind::Int })
+    }
+    fn len(&self, x: Expr) -> Expr {
+        crate::closures::call(self.line, self.col, "len", vec![x])
+    }
+    fn bin(&self, op: &str, left: Expr, right: Expr) -> Expr {
+        Expr::Binary(Binary { line: self.line, col: self.col, op: op.into(),
+            left: Box::new(left), right: Box::new(right), ty: None })
+    }
+}
+
+fn literal(e: &Expr) -> Option<u64> {
+    match e {
+        Expr::IntLit(n) if n.kind == LitKind::Int => n.value.parse().ok(),
+        _ => None,
+    }
+}
+
+// Compare the text in a length test with the text appended on that path.
+// A repeated vec_get must read the same vector and the same index.
+fn same_text(a: &Expr, b: &Expr) -> bool {
+    if crate::check::same_place(a, b) { return true; }
+    let ((a, af), (b, bf)) = (crate::check::field_place(a), crate::check::field_place(b));
+    let (Expr::Call(a), Expr::Call(b)) = (a, b) else { return false };
+    af == bf && a.name == "vec_get" && b.name == a.name && a.targs == b.targs
+        && matches!((a.args.as_slice(), b.args.as_slice()), ([v, i], [w, j])
+            if crate::check::same_place(v, w) && crate::check::same_place(i, j))
+}
+
+fn tested_length(test: &Expr, yes: bool, arg: &Expr) -> Option<u64> {
+    let Expr::Binary(b) = test else { return None };
+    match (b.op.as_str(), yes) {
+        ("&&", true) | ("||", false) =>
+            tested_length(&b.left, yes, arg).or_else(|| tested_length(&b.right, yes, arg)),
+        ("<=" | "<" | "==", true) | (">" | ">=", false) => {
+            let Expr::Call(c) = &*b.left else { return None };
+            if c.name != "len" || !matches!(c.args.as_slice(), [t] if same_text(t, arg)) { return None; }
+            literal(&b.right)
+        }
+        _ => None,
+    }
+}
+
+fn read_only(e: &Expr) -> bool {
+    !matches!(e, Expr::Move(_) | Expr::InoutArg(_))
+        && !matches!(e, Expr::Call(c) if c.name.starts_with(METHOD_CALL) || c.name == "@closure")
+        && crate::refine::kids(e).into_iter().all(read_only)
+}
+
+// Recognize only one builder and no other writes before the counter step.
+// In particular a call passing inout, a second counter update or a nested
+// loop cannot inherit an earlier test on the length of the appended text.
+fn append_growth<'a>(
+    body: &'a [Stmt], dest: &mut Option<&'a str>, tests: &mut Vec<(&'a Expr, bool)>, is_for: bool,
+) -> Option<u64> {
+    let depth = tests.len();
+    let mut total = 0u64;
+    for s in body {
+        let (out, method, args) = match s {
+            Stmt::Let(l) if read_only(&l.value) => continue,
+            Stmt::Assert(_) => continue,
+            Stmt::Continue(j) if is_for && j.label.is_none() => break,
+            Stmt::If(b) if read_only(&b.cond) => {
+                tests.push((&b.cond, true));
+                let yes = append_growth(&b.then, dest, tests, is_for)?;
+                tests.pop();
+                tests.push((&b.cond, false));
+                let no = append_growth(&b.els, dest, tests, is_for)?;
+                total = total.checked_add(yes.max(no))?;
+                // for ... { if len(item) > limit { continue; } ... }
+                if !matches!(b.then.last(), Some(Stmt::Continue(_))) { tests.pop(); }
+                continue;
+            }
+            Stmt::ExprStmt(ExprStmt { expr: Expr::Call(c), .. }) => {
+                let [Expr::Var(v), args @ ..] = c.args.as_slice() else { return None };
+                (v.name.as_str(), c.name.strip_prefix(METHOD_CALL)?, args)
+            }
+            Stmt::Assign(Assign { name, value: Expr::Call(c), deref: false, .. }) => {
+                let [Expr::Move(m), args @ ..] = c.args.as_slice() else { return None };
+                if m.name != *name || !m.fields.is_empty() { return None; }
+                let method = if c.name == "string_push_char" { "push" } else { c.name.strip_prefix("string_")? };
+                if string_push(method)?.0 != c.name { return None; }
+                (name.as_str(), method, args)
+            }
+            _ => return None,
+        };
+        if dest.is_some_and(|name| name != out) || !args.iter().all(read_only) { return None; }
+        *dest = Some(out);
+        let bytes = match (string_push(method)?.1, args.first()?) {
+            (Some(width), _) => width,
+            (None, Expr::StrLit(text)) => text.value.len() as u64,
+            (None, text) => tests.iter().find_map(|(e, yes)| tested_length(e, *yes, text))?,
+        };
+        total = total.checked_add(bytes)?;
+    }
+    tests.truncate(depth);
+    Some(total)
+}
+
 struct Resolver<'a> {
     literals: std::cell::RefCell<&'a mut Vec<(Vec<Param>, String, Vec<Stmt>)>>,
     /// (owner, method name) -> (function, receiver, `pub`)
@@ -124,16 +245,158 @@ pub fn resolve(prog: &mut Program) -> Result<(), PruvError> {
 }
 
 impl Resolver<'_> {
-    fn block(&self, stmts: &mut [Stmt], scopes: &mut Scopes) -> Result<(), PruvError> {
+    fn block(&self, stmts: &mut Vec<Stmt>, scopes: &mut Scopes) -> Result<(), PruvError> {
         scopes.push(HashMap::new());
-        for s in stmts.iter_mut() {
+        let mut snapshots = Vec::new();
+        for k in 0..stmts.len() {
+            let (before, rest) = stmts.split_at_mut(k);
+            let s = &mut rest[0];
+            if let Some(snapshot) = self.append_invariant(s, before.last(), scopes) {
+                snapshots.push((k, snapshot));
+            }
             self.stmt(s, scopes)?;
+        }
+        if !snapshots.is_empty() {
+            // Insert all ghost bindings in one pass even for many consecutive loops.
+            let mut merged = Vec::with_capacity(stmts.len() + snapshots.len());
+            let mut pending = snapshots.into_iter().peekable();
+            for (k, stmt) in stmts.drain(..).enumerate() {
+                if let Some((_, snapshot)) = pending.next_if(|(at, _)| *at == k) {
+                    merged.push(snapshot);
+                }
+                merged.push(stmt);
+            }
+            *stmts = merged;
         }
         scopes.pop();
         Ok(())
     }
 
+    // Infer len(out) <= entry_length + counter * max_bytes_per_iteration.
+    // The checker and verifier must prove this ordinary invariant on entry
+    // and every back edge. No precondition or runtime check is removed.
+    fn append_invariant(&self, stmt: &mut Stmt, prev: Option<&Stmt>, scopes: &Scopes) -> Option<Stmt> {
+        let w = match stmt {
+            Stmt::While(w) if w.for_head.is_none() => w,
+            Stmt::If(b) if crate::check::for_loop_of(b).is_some() => {
+                let (Stmt::While(w), init) = b.then.split_last_mut()? else { return None };
+                let h = w.for_head.as_ref()?;
+                if h.rev || !matches!(h.kind, ForKind::Plain | ForKind::Shared | ForKind::Enumerate | ForKind::Zip) {
+                    return None;
+                }
+                if !h.slice {
+                    let [Stmt::Let(start), Stmt::Let(end), _] = init else { return None };
+                    if literal(&start.value) != Some(0) || !read_only(&end.value) { return None; }
+                    if literal(&end.value).is_none() && !matches!(&end.value, Expr::Call(c) if c.name == "len")
+                        && !matches!(self.value_type(&end.value, scopes).as_deref(), Some("i64" | "usize")) {
+                        return None;
+                    }
+                }
+                w
+            }
+            _ => return None,
+        };
+        let (Stmt::Assign(step), body) = w.body.split_last()? else { return None };
+        let i = &step.name;
+        if !matches!(&step.value, Expr::Binary(b) if b.op == "+" && literal(&b.right) == Some(1)
+            && matches!(&*b.left, Expr::Var(v) if v.name == *i)) { return None; }
+        if w.for_head.is_none() {
+            if !matches!(prev, Some(Stmt::Let(l)) if l.name == *i && literal(&l.value) == Some(0)
+                && matches!(l.ty.as_str(), "i64" | "usize")) || !read_only(&w.cond) { return None; }
+        }
+        let mut dest = None;
+        let growth = append_growth(body, &mut dest, &mut Vec::new(), w.for_head.is_some())?;
+        let out = dest?;
+        if !(1..=MAX_LEN).contains(&growth)
+            || !matches!(Self::lookup(scopes, out).flatten().as_deref(), Some("string" | "String"))
+            || self.types.contains_key("String")
+            || w.invariants.iter().any(|e| crate::check::mentions(e, out)) {
+            return None;
+        }
+        let (line, col) = (w.line, w.col);
+        let at = At { line, col };
+        let saved = format!("__pruv_push_start_{line}_{col}");
+        // Stop multiplying when the bound is already vacuous, even if a
+        // usize iteration count is larger than i64::MAX.
+        let k = crate::closures::call(line, col, "i64", vec![at.var(i)]);
+        let limit = at.bin("+", at.var(&saved), at.bin("*", k, at.int(growth)));
+        let bound = at.bin("<=", at.len(at.var(out)), limit);
+        let large = at.bin(">", at.var(i), at.int(MAX_LEN / growth));
+        w.invariants.push(at.bin("&&", at.bin(">=", at.var(i), at.int(0)), at.bin("||", large, bound)));
+        Some(Stmt::Let(Let { ghost: true, borrowed: false, line, col, name: saved, mutable: false,
+            ty: "i64".into(), value: at.len(at.var(out)), refine: None }))
+    }
+
+    // Lower push methods before checking ownership. The ordinary assignment is proved
+    // under the room condition. Modeling the stop as a no-op in proofs over-approximates
+    // the returning paths, so a postcondition cannot assume an unchecked length increase.
+    fn checked_push(&self, e: &ExprStmt, scopes: &Scopes) -> Option<Stmt> {
+        let Expr::Call(c) = &e.expr else { return None };
+        let method = c.name.strip_prefix(METHOD_CALL)?;
+        let [receiver @ Expr::Var(v), arg, rest @ ..] = c.args.as_slice() else { return None };
+        if c.targs.is_some() || rest.len() != usize::from(method == "push_int_pad") { return None; }
+        let (text_name, width) = string_push(method)?;
+        let ty = GType::from_key(&self.value_type(receiver, scopes)?);
+        let (name, targs, width) = match (method, ty.name.as_str()) {
+            ("push", "vec" | "Vec") if ty.args.len() == 1 && ty.args[0].name != "@ref" =>
+                ("vec_push", Some(ty.args), Some(1)),
+            (_, "string" | "String") => (text_name, None, width),
+            _ => return None,
+        };
+        if ty.owner.is_some() || self.fn_ret.contains_key(name) || self.types.contains_key(&ty.name) { return None; }
+        let (line, col) = (e.line, e.col);
+        let at = At { line, col };
+        // A subview, element read or call can evaluate code. Bind it once in
+        // a fresh lexical scope shared by the capacity check and append.
+        let mut binding = None;
+        let mut source = arg.clone();
+        if width.is_none() && !Self::is_place(arg) && !matches!(arg, Expr::StrLit(_)) {
+            let owned = match arg {
+                Expr::Call(call) if call.name != "vec_get" =>
+                    matches!(self.value_type(arg, scopes).as_deref(), Some("string" | "String"))
+                    || crate::foreign::catalog_fn(&call.name).is_some_and(|f| f.ret.to_key() == "string"),
+                _ => false,
+            };
+            let tmp = format!("__pruv_push_text_{line}_{col}");
+            // borrowed::prepare still has to normalize this source-level annotation.
+            binding = Some(Stmt::Let(Let { ghost: false, borrowed: false, line, col, name: tmp.clone(),
+                mutable: false, ty: if owned { "String" } else { "@ref<str>" }.into(), value: source, refine: None }));
+            source = at.var(&tmp);
+        }
+        let extra = width.map_or_else(|| at.len(source.clone()), |n| at.int(n));
+        let cond = at.bin("<=", at.bin("+", at.len(receiver.clone()), extra), at.int(MAX_LEN));
+        let dest = Expr::Move(Move { line, col, name: v.name.clone(), fields: vec![], ty: None });
+        let mut args = vec![dest, source];
+        args.extend_from_slice(rest);
+        let mut value = crate::closures::call(line, col, name, args);
+        if let Expr::Call(call) = &mut value { call.targs = targs; }
+        let push = Stmt::Assign(Assign { line, col, name: v.name.clone(), value, deref: false });
+        let guarded = Stmt::If(If { capacity_guard: true, line, col, cond, then: vec![push], els: vec![] });
+        Some(match binding {
+            Some(bind) => Stmt::If(If { capacity_guard: false, line, col,
+                cond: Expr::BoolLit(BoolLit { line, col, value: true, ty: None }),
+                then: vec![bind, guarded], els: vec![] }),
+            None => guarded,
+        })
+    }
+
     fn stmt(&self, s: &mut Stmt, scopes: &mut Scopes) -> Result<(), PruvError> {
+        if let Stmt::ExprStmt(e) = s {
+            // Resolve the text expression before deciding whether the temporary
+            // owns a String or borrows a str. The generated guard and assignment
+            // contain only builtins and places, so this is the only traversal.
+            if let Expr::Call(c) = &mut e.expr {
+                if c.name.strip_prefix(METHOD_CALL) == Some("push_str") && c.args.len() == 2
+                    && matches!(&c.args[0], Expr::Var(v) if matches!(Self::lookup(scopes, &v.name).flatten().as_deref(), Some("String" | "string"))) {
+                    self.expr(&mut c.args[1], scopes)?;
+                    if let Some(push) = self.checked_push(e, scopes) {
+                        *s = push;
+                        return Ok(());
+                    }
+                }
+            }
+            if let Some(push) = self.checked_push(e, scopes) { *s = push; }
+        }
         match s {
             Stmt::Let(l) => {
                 self.expr(&mut l.value, scopes)?;
@@ -314,7 +577,8 @@ impl Resolver<'_> {
             Expr::StrLit(l) if !l.empty => Some("str".into()),
             Expr::Call(c) if matches!(c.name.as_str(), "string_trim_char" | "string_trim") => Some("str".into()),
             Expr::Call(c) if c.name == "str_from_utf8_view" => Some("option<@ref<str>>".into()),
-            Expr::Call(c) if matches!(c.name.as_str(), "string_replace" | "string_lowercase" | "string_from_utf8_lossy") => Some("string".into()),
+            Expr::Call(c) if matches!(c.name.as_str(), "string_new" | "string_from" | "string_with_capacity"
+                | "string_replace" | "string_lowercase" | "string_from_utf8_lossy") && !self.fn_ret.contains_key(&c.name) => Some("string".into()),
             Expr::FieldAccess(fa) => {
                 let base = GType::from_key(&self.value_type(&fa.base, scopes)?);
                 let f = self.fields.get(&base.name).and_then(|fs| fs.get(&fa.field))?;
@@ -681,5 +945,52 @@ impl Resolver<'_> {
             Expr::Spent(_) | Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StrLit(_) | Expr::Var(_) | Expr::Move(_) => {}
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checked_append_keeps_builder_rules() {
+        for (code, src) in [
+            ("type_mismatch", "fn f(inout s: String) -> () ! alloc { s.push_int(true); }"),
+            ("type_mismatch", "fn f(inout s: String, n: i64) -> () ! alloc { s.push_uint(n); }"),
+            ("int_text_width", "fn f(inout s: String) -> () ! alloc { s.push_int_pad(1, 20); }"),
+            ("int_text_width", "fn f(inout s: String, w: i64) -> () ! alloc { s.push_int_pad(1, w); }"),
+            ("missing_effect", "fn f(inout s: String) -> () { s.push_int(1); }"),
+            ("immutable", "fn f() -> () ! alloc { let s: String = string_new(); s.push_int(1); }"),
+            ("foreign_borrow", "fn f(inout s: String) -> () ! alloc { s.push_int(s[0]); }"),
+            ("borrow_conflict", "fn f(inout s: String) -> () ! alloc { s.push_str(subview(s, 0, len(s))); }"),
+            ("unknown_method", "fn f(inout s: String) -> () ! alloc { s.push_uint(1, 2); }"),
+        ] {
+            let mut p = crate::parse(src).unwrap();
+            assert_eq!(crate::check::check(&mut p).unwrap_err().code, code, "{src}");
+        }
+    }
+
+    #[test]
+    fn infer_only_for_bounded_append_paths() {
+        let inferred = |body: &str| {
+            let mut p = crate::parse(&format!(r#"
+                fn f(a: str, b: str, rows: Vec<String>, j: i64) -> () ! alloc {{
+                    let mut out: String = string_new();
+                    for i in 0..5 {{ {body} }}
+                }}
+            "#)).unwrap();
+            resolve(&mut p).unwrap();
+            p.functions[0].body.iter().any(|s| matches!(s, Stmt::Let(l) if l.ghost))
+        };
+        assert!(inferred(r#"if len(a) > 8 { continue; } out.push_str(a);"#));
+        assert!(inferred(r#"out = string_push_int(move out, i);"#));
+        assert!(!inferred("if len(a) <= 8 { out.push_str(b); }"));
+        assert!(!inferred("if len(a) <= 8 || len(b) <= 8 { out.push_str(a); }"));
+        assert!(!inferred("out.push_str(a);"));
+        assert!(inferred("if len(vec_get::<String>(rows, i)) <= 8 { out.push_str(vec_get::<String>(rows, i)); }"));
+        assert!(!inferred("if len(vec_get::<String>(rows, i)) <= 8 { out.push_str(vec_get::<String>(rows, j)); }"));
+        assert!(!inferred("out.push_int(i); out = string_from(a);"));
+        assert!(!inferred("out.push_int(i); edit(inout out);"));
+        assert!(!inferred("out.push_int(i); for j in 0..5 { out.push_int(j); }"));
     }
 }

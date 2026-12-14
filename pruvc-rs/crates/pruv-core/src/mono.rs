@@ -848,7 +848,7 @@ impl<'a> Mono<'a> {
                 let cond = self.cp_e(&x.cond)?;
                 let then = self.cp_stmts(&x.then)?;
                 let els = self.cp_stmts(&x.els)?;
-                Stmt::If(If { line: x.line, col: x.col, cond, then, els })
+                Stmt::If(If { capacity_guard: x.capacity_guard, line: x.line, col: x.col, cond, then, els })
             }
             Stmt::While(x) => {
                 let cond = self.cp_e(&x.cond)?;

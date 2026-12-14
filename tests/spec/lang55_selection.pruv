@@ -1,0 +1,4 @@
+// spec: R-6g9-8 reject
+pub fn selected(s: str, c: bool) -> Option<ref str> from(s) ! alloc {
+  return Some::<ref str>(if c { "a" } else { "b" });
+}

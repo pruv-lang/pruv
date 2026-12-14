@@ -458,7 +458,7 @@ struct Checker {
     /// P13: closure value stub -> the function it runs
     closure_targets: HashMap<String, String>,
     sort_callbacks_with_contract: HashSet<String>,
-    sort_host_entries: HashSet<String>,
+    excluded_sort_callbacks: HashSet<String>,
     /// G6: function name -> `take` flags of its parameters (for the ownership checker)
     takes: Takes,
     /// Location of the field move allowed in the current field assignment.
@@ -705,7 +705,7 @@ pub fn check_explicit_target(
     prog.uses_inout = Some(c.uses_inout); // G5 A0: lets the staging guard skip its walk for inout-free programs
     c.explicit = true;
     c.host_entry = hosts.clone();
-    c.sort_host_entries.extend(prog.functions.iter().zip(&hosts)
+    c.excluded_sort_callbacks.extend(prog.functions.iter().zip(&hosts)
         .filter(|(_, host)| **host).map(|(f, _)| f.name.clone()));
     c.run(prog, napi)?;
     for (i, decl) in prog.types.iter().enumerate().skip(g4.ty_meta.len()) {
@@ -1939,7 +1939,10 @@ impl Checker {
                 f.requires.iter().any(|e| !matches!(e, Expr::BoolLit(b) if b.value))
                     || f.params.iter().any(|p| p.refine.is_some())
             ).map(|f| f.name.clone()).collect(),
-            sort_host_entries: prog.functions.iter().enumerate().filter(|(i, _)|
+            // The sort passes owned element slots. A slice of views cannot
+            // stand in for a Vec<String> despite its identical logical type.
+            excluded_sort_callbacks: prog.functions.iter().enumerate().filter(|(i, f)|
+                f.params.iter().any(crate::borrowed::read_text_list) ||
                 prog.explicit.as_ref().and_then(|e| e.fns.get(*i)).is_some_and(|m| m.host_entry)
             ).map(|(_, f)| f.name.clone()).collect(),
             takes,
@@ -4928,7 +4931,7 @@ impl Checker {
                 ));
             }
             // G5 A0: an inout parameter allows element stores but, like every parameter, never whole reassignment
-            let kind = if p.view_source.is_some() { "view_list" } else if p.mode_pos.is_some() { "inout" } else if p.take { "take" } else { "param" };
+            let kind = if p.view_source.is_some() || crate::borrowed::read_text_list(p) { "view_list" } else if p.mode_pos.is_some() { "inout" } else if p.take { "take" } else { "param" };
             scope.insert(p.name.clone(), Entry { ty: pt, mutable: p.view_source.is_some(), kind });
         }
         if f.pred {
@@ -5548,7 +5551,7 @@ impl Checker {
         let init = Expr::BoolLit(BoolLit { line, col, value: b.op != "&&", ty: None });
         Ok(vec![
             Stmt::Let(Let { ghost: false, borrowed: false, line, col, name: name.clone(), mutable: true, ty: boolt().to_key(), value: init, refine: None }),
-            Stmt::If(If { line, col, cond, then: vec![Stmt::Assign(Assign { line, col, name, value: *b.right, deref: false })],
+            Stmt::If(If { capacity_guard: false, line, col, cond, then: vec![Stmt::Assign(Assign { line, col, name, value: *b.right, deref: false })],
                 els: Vec::new() }),
         ])
     }
@@ -5613,6 +5616,17 @@ impl Checker {
         Ok(lowered)
     }
 
+    /// A record field moves by a Rust partial move, never by mem::take through a borrowed place.
+    /// Use the existing owned aggregate layouts: their emptied LLVM slots can be dropped in place.
+    fn movable_record_field(&self, source: &Entry, m: &Move, ty: &GType) -> bool {
+        self.is_extended(ty) && !crate::gtype::is_tuple_name(&ty.name)
+            && matches!(source.kind, "local" | "take") && !self.arm_binders.contains(&m.name)
+            && [&source.ty, ty].iter().all(|t| self.struct_decl(&t.name).is_some_and(|d|
+                d.tparams.is_empty() && d.host.is_none() && !d.sealed && !d.fields.iter().any(|f| f.borrowed))
+                && !self.type_sccs.iter().any(|s| s.contains(&t.name)))
+            && (self.owned_aggregate(ty) || self.plain_collection_struct(ty))
+    }
+
     /// LG9 (G-LG8-1): `f(move d.a)` as a let initializer, call statement or return value, the field move a direct
     /// argument of a take parameter, consumes d like `let t = move d.a;` (no restore follows; no other argument
     /// mentions d). Python `field_move_arg`.
@@ -5650,9 +5664,6 @@ impl Checker {
         if !take || call.args.iter().enumerate().any(|(j, arg)| j != i && mentions(arg, &m.name)) {
             return Ok(None);
         }
-        if matches!(next, Some(Stmt::FieldAssign(r)) if r.name == m.name && r.fields == m.fields) {
-            return Ok(None);
-        }
         self.check_borrow(m.line, m.col, &m.name, &m.fields)?;
         let source = self.lookup(m.line, m.col, &m.name, scope, &m.fields)?;
         // L-gaps M (R-6g8-5): an immutable local is a move source too (a Rust partial move)
@@ -5665,6 +5676,12 @@ impl Checker {
                 return Ok(None);
             }
             ty = self.field_type(m.line, m.col, &ty, field)?;
+        }
+        if self.movable_record_field(&source, m, &ty) {
+            return Ok(Some((m.line, m.col)));
+        }
+        if matches!(next, Some(Stmt::FieldAssign(r)) if r.name == m.name && r.fields == m.fields) {
+            return Ok(None);
         }
         let typed = matches!(ty.to_key().as_str(), "string" | "str" | "vec<i64>" | "vec<bool>")
             || (ty.args.is_empty() && crate::typeinfo::is_array_name(&ty.name))
@@ -5734,6 +5751,11 @@ impl Checker {
         }
         if self.ref_path(&source.ty, &m.fields) {
             return Err(terr(m.line, m.col, "array_alias", "a borrowed view cannot be moved", ""));
+        }
+        // The ownership pass checks the RHS of a reinitialization with this path still moved,
+        // even for a record literal immediately following the move.
+        if target.is_none() && self.movable_record_field(&source, m, ty) {
+            return Ok(Some((m.line, m.col)));
         }
         let typed = matches!(ty.to_key().as_str(), "string" | "str" | "vec<i64>" | "vec<bool>")
             || (ty.args.is_empty() && crate::typeinfo::is_array_name(&ty.name))
@@ -6530,7 +6552,21 @@ impl Checker {
                             return Err(terr(s.line, s.col, "return_type", "function returns (); use `return;`", ""));
                         }
                         self.boundary = boundary_of(v);
-                        let checked = if self.borrowed_result && ret == strt()
+                        let checked = if self.borrowed_result && ret.name == "option" && ret.view_payload().is_none() {
+                            fill_ctor_targs(v, &ret);
+                            let Expr::Ctor(c) = v else {
+                                return Err(terr(s.line, s.col, "borrow_escape", "return Some(record place) or None", ""));
+                            };
+                            let got = self.ctor(c, scope, false, true)?;
+                            set_ty(v, &got);
+                            self.check_expected_type(v, &ret, None, got).map(|_| ())
+                        } else if self.borrowed_result && ret.to_key() == "vec<string>" {
+                            if !matches!(&*v, Expr::Move(m) if m.fields.is_empty()
+                                && scope.get(&m.name).is_some_and(|e| e.kind == "view_list")) {
+                                return Err(terr(s.line, s.col, "borrow_escape", "return move of a local Vec<ref str>", ""));
+                            }
+                            self.expect(v, &ret, scope, false, None).map(|_| ())
+                        } else if self.borrowed_result && ret == strt()
                             && matches!(&*v, Expr::Call(x) if ValueMatch::matches(x))
                         {
                             // LG7-4 (R-6g9-24): a value match returns the chosen arm's view
@@ -7336,7 +7372,7 @@ impl Checker {
                 out.insert(0, Stmt::Let(Let { ghost: false, borrowed: false, line: m.line, col: m.col, name: format!("pruv_pat{}", self.pat_tmp),
                     mutable: false, ty: t.to_key(), value: m.scrutinee.clone(), refine: None }));
             }
-            return Ok(vec![Stmt::If(If { line: m.line, col: m.col,
+            return Ok(vec![Stmt::If(If { capacity_guard: false, line: m.line, col: m.col,
                 cond: Expr::BoolLit(BoolLit { line: m.line, col: m.col, value: true, ty: None }), then: out, els: Vec::new() })]);
         }
         let Some(st) = out.pop() else { unreachable!("a lowered match") };
@@ -7520,7 +7556,7 @@ impl Checker {
             ty: t.to_key(), value: m.scrutinee.clone(), refine: None })];
         lower_arm_pat(&tmp, ps, &t, *l, *c, &mut then)?;
         then.extend(a.body.iter().cloned());
-        Ok(Stmt::If(If { line: m.line, col: m.col,
+        Ok(Stmt::If(If { capacity_guard: false, line: m.line, col: m.col,
             cond: Expr::BoolLit(BoolLit { line: m.line, col: m.col, value: true, ty: None }), then, els: Vec::new() }))
     }
 
@@ -7624,10 +7660,10 @@ impl Checker {
             let op = if slice_arm_shape(&a.ctor).is_some_and(|r| r.is_some()) { ">=" } else { "==" };
             let cond = Expr::Binary(Binary { line: a.line, col: a.col, op: op.into(), left: Box::new(len()),
                 right: Box::new(int(k)), ty: None });
-            els = vec![Stmt::If(If { line: a.line, col: a.col, cond, then: arm_block(a), els })];
+            els = vec![Stmt::If(If { capacity_guard: false, line: a.line, col: a.col, cond, then: arm_block(a), els })];
         }
         if m.arms.len() == 1 {
-            return Ok(Stmt::If(If { line, col, cond: Expr::BoolLit(BoolLit { line, col, value: true, ty: None }),
+            return Ok(Stmt::If(If { capacity_guard: false, line, col, cond: Expr::BoolLit(BoolLit { line, col, value: true, ty: None }),
                 then: els, els: Vec::new() }));
         }
         Ok(els.pop().expect("the chain is one if"))
@@ -7670,7 +7706,7 @@ impl Checker {
             }
         }
         out.extend(a.body.iter().cloned());
-        Ok(Stmt::If(If { line, col, cond: Expr::BoolLit(BoolLit { line, col, value: true, ty: None }),
+        Ok(Stmt::If(If { capacity_guard: false, line, col, cond: Expr::BoolLit(BoolLit { line, col, value: true, ty: None }),
             then: out, els: Vec::new() }))
     }
 
@@ -9495,7 +9531,7 @@ impl Checker {
                 // G2 A5: a bool array reads bool; G3: [T] reads T
                 Ok(elem_type(&at))
             }
-            Expr::Ctor(x) => self.ctor(x, scope, c),
+            Expr::Ctor(x) => self.ctor(x, scope, c, false),
             Expr::Quant(x) => {
                 let agg = matches!(x.kind.as_str(), "sum" | "count" | "max" | "min");
                 if !c {
@@ -9714,9 +9750,12 @@ impl Checker {
                 format!("a value `if` of type {} is not allowed in a contract", tn(&t)),
                 "write the cases with `==>`, or `&&` and `||`"));
         }
-        let owned = self.value_branch_kind(&t).ok_or_else(|| terr(line, col, "value_branch_type",
+        // A fresh optional scalar vector uses the existing owned arm join.
+        let owned = if matches!(t.to_key().as_str(), "option<vec<bool>>" | "option<vec<i64>>") {
+            true
+        } else { self.value_branch_kind(&t).ok_or_else(|| terr(line, col, "value_branch_type",
             format!("a value `if` of type {} is not supported yet", tn(&t)),
-            "use an `if` statement that assigns a `let mut` local"))?;
+            "use an `if` statement that assigns a `let mut` local"))? };
         if owned {
             for arm in [&*then, &*els] {
                 if !self.fresh_arm(arm) {
@@ -10312,7 +10351,7 @@ impl Checker {
 
     /// Some / None / Ok / Err. Without type arguments they keep the legacy i64 meaning (G3_SPEC 0.0 item 8);
     /// `Some::<X>(x)`, `None::<X>`, `Ok::<X>(x)`, `Err::<X>(code)` build Option<X> / Result<X> (3.5).
-    fn ctor(&mut self, e: &mut Ctor, scope: &Scope, c: bool) -> Res<GType> {
+    fn ctor(&mut self, e: &mut Ctor, scope: &Scope, c: bool, lend_record: bool) -> Res<GType> {
         let name = e.name.clone();
         let mut targs = match e.targs.clone() {
             None => {
@@ -10424,7 +10463,9 @@ impl Checker {
         }
         let want = if name == "Err" { err.clone() } else { x.clone() };
         if let Some(a) = e.arg.as_mut() {
-            if let Some(base) = view.filter(|_| name != "Err") {
+            if lend_record {
+                self.expect_user_arg(a, &want, scope, false, true)?;
+            } else if let Some(base) = view.filter(|_| name != "Err") {
                 self.view_value(a, base, scope, c)?;
             } else {
                 self.expect(a, &want, scope, c, None)?;
@@ -10581,7 +10622,7 @@ impl Checker {
             None => callback.name.clone(),
         };
         let f = self.funcs.get(&name).ok_or_else(signature)?;
-        if f.foreign || f.pred || f.lemma || !f.tparams.is_empty() || self.sort_host_entries.contains(&name)
+        if f.foreign || f.pred || f.lemma || !f.tparams.is_empty() || self.excluded_sort_callbacks.contains(&name)
             || f.params.len() != count || f.params.iter().any(|ty| ty != elem) || f.ret != i64t()
             || f.inout.iter().any(|mode| *mode) || self.takes[&name].iter().any(|take| *take)
         {
@@ -13018,6 +13059,9 @@ impl Checker {
                 }
                 let valid = match arg {
                     Expr::StructLit(_) | Expr::Call(_) => true,
+                    // field_move_arg already checked the sole move and excluded other uses of its root.
+                    Expr::Move(v) if !v.fields.is_empty() => self.field_move == Some((v.line, v.col))
+                        && scope.get(&v.name).is_some_and(|source| self.movable_record_field(source, v, &pt)),
                     Expr::Move(v) if v.fields.is_empty() => {
                         scope.get(&v.name).is_some_and(|entry| entry.kind == "local")
                             || self.funcs.get(&self.cur_name).zip(self.takes.get(&self.cur_name))
@@ -13575,7 +13619,7 @@ fn x_guarded(f: &Function) -> Vec<Stmt> {
     if GType::from_key(&f.ret) == boolt() {
         undef = Expr::Binary(Binary { line, col, op: "==".into(), left: Box::new(undef), right: Box::new(int("0")), ty: None });
     }
-    vec![Stmt::If(If { line, col, cond, then: body, els: vec![Stmt::Return(Return { line, col, value: Some(undef) })] })]
+    vec![Stmt::If(If { capacity_guard: false, line, col, cond, then: body, els: vec![Stmt::Return(Return { line, col, value: Some(undef) })] })]
 }
 
 // Share the statement match checks and binder substitution for a returned Option match.
@@ -14415,14 +14459,14 @@ fn pat_stmts(node: &PNode, scrut: &Expr, bodies: &[Vec<Stmt>], tuples: &[Vec<(St
             let (cond, swap) = pat_cond(line, col, tested, lit);
             let (a, b) = (pat_stmts(a, scrut, bodies, tuples, guards, line, col)?, pat_stmts(b, scrut, bodies, tuples, guards, line, col)?);
             let (then, els) = if swap { (b, a) } else { (a, b) };
-            vec![Stmt::If(If { line, col, cond, then, els })]
+            vec![Stmt::If(If { capacity_guard: false, line, col, cond, then, els })]
         }
         PNode::Guard(k, binds, rest) => {
             let mut cond = guards[*k].clone().expect("a guarded arm");
             subst_binds(&mut cond, binds, &tuples[*k])?;
             let then = pat_stmts(&PNode::Leaf(*k, binds.clone()), scrut, bodies, tuples, guards, line, col)?;
             let els = pat_stmts(rest, scrut, bodies, tuples, guards, line, col)?;
-            vec![Stmt::If(If { line: cond.line(), col: cond.col(), cond, then, els })]
+            vec![Stmt::If(If { capacity_guard: false, line: cond.line(), col: cond.col(), cond, then, els })]
         }
     })
 }
@@ -14925,6 +14969,51 @@ mod tests {
     fn run(src: &str) -> Result<TypeTable, PruvError> {
         let mut p = crate::parse(src).expect("parse");
         check(&mut p)
+    }
+
+    #[test]
+    fn lang57_owned_record_field_moves() {
+        let prelude = "
+            struct Pick { name: String }
+            struct Avail { pick: Pick, n: i64 }
+            fn read(a: Avail) -> i64 { return a.n; }
+            fn use_pick(take p: Pick, n: i64) -> i64 { return n; }
+        ";
+        let check_fn = |f: &str| run(&format!("{prelude}{f}"));
+        check_fn("fn f(take a: Avail) -> Pick { return move a.pick; }").unwrap();
+        check_fn("fn f(take a: Avail) -> i64 { return use_pick(move a.pick, 0); }").unwrap();
+        for f in [
+            "fn f(a: Avail) -> Pick { return move a.pick; }",
+            "fn f(inout a: Avail) -> Pick { return move a.pick; }",
+            "fn f(take a: Avail) -> i64 { return use_pick(move a.pick, a.n); }",
+            "fn f(take a: Avail) -> i64 { let p: Pick = move a.pick; return read(a); }",
+            "fn f(take a: Avail) -> Pick { let p: Pick = move a.pick; return move a.pick; }",
+            "fn f(take a: Avail, c: bool) -> i64 {
+                if c { let p: Pick = move a.pick; } return len(a.pick.name);
+            }",
+            "fn f(take x: Avail) -> () ! alloc {
+                let mut a: Avail = move x; let p: Pick = move a.pick;
+                a.pick.name = string_new();
+            }",
+            "fn f(take x: Avail) -> () ! alloc {
+                let mut a: Avail = move x; let p: Pick = move a.pick;
+                a.pick = Pick { name: string_from(a.pick.name) };
+            }",
+        ] {
+            assert_eq!(check_fn(f).unwrap_err().code, "foreign_move", "{f}");
+        }
+        assert_eq!(check_fn("fn f(take a: Avail) -> i64 {
+            let text: ref str = a.pick.name; let p: Pick = move a.pick; return len(text);
+        }").unwrap_err().code, "borrow_conflict");
+        assert_eq!(check_fn("fn f(take x: Avail) -> () {
+            let a: Avail = move x; let p: Pick = move a.pick; a.pick = move p;
+        }").unwrap_err().code, "immutable");
+        assert_eq!(check_fn("fn f(take a: Avail) -> () {
+            for i in 0..2 { let p: Pick = move a.pick; }
+        }").unwrap_err().code, "foreign_loop_move");
+        assert_eq!(check_fn("fn f(take a: Avail) -> () {
+            for i in 0..2 { let p: Pick = move a.pick; continue; }
+        }").unwrap_err().code, "foreign_loop_move");
     }
 
     #[test]

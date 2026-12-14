@@ -4199,7 +4199,7 @@ impl Parser<'_> {
             line: l, col: c, cond, invariants, decreases, body,
             for_head: Some(ForHead { var: var.val, counter, slice: !range, rev, kind: if shared { ForKind::Shared } else { ForKind::Plain }, mutable: false }), label: None, bare: false,
         }));
-        Ok(Stmt::If(If { line: l, col: c, cond: Expr::BoolLit(BoolLit { line: l, col: c, value: true, ty: None }),
+        Ok(Stmt::If(If { capacity_guard: false, line: l, col: c, cond: Expr::BoolLit(BoolLit { line: l, col: c, value: true, ty: None }),
             then: lets, els: Vec::new() }))
     }
 
@@ -4287,7 +4287,7 @@ impl Parser<'_> {
         outer.push(Stmt::While(While { line, col, cond: bin("<", var(&cursor), var(&end)), invariants,
             decreases: bin("-", var(&end), var(&cursor)), body, for_head: Some(ForHead { var: binder.val.clone(),
                 counter: cursor, slice: true, rev: false, kind: ForKind::Split, mutable: false }), label: None, bare: false }));
-        Ok(Stmt::If(If { line, col, cond: Expr::BoolLit(BoolLit { line, col, value: true, ty: None }),
+        Ok(Stmt::If(If { capacity_guard: false, line, col, cond: Expr::BoolLit(BoolLit { line, col, value: true, ty: None }),
             then: outer, els: Vec::new() }))
     }
 
@@ -4523,7 +4523,7 @@ impl Parser<'_> {
             line: l, col: c, cond, invariants, decreases, body,
             for_head: Some(ForHead { var: x.val.clone(), counter, slice: true, rev: false, kind, mutable }), label: None, bare: false,
         }));
-        Ok(Stmt::If(If { line: l, col: c, cond: Expr::BoolLit(BoolLit { line: l, col: c, value: true, ty: None }),
+        Ok(Stmt::If(If { capacity_guard: false, line: l, col: c, cond: Expr::BoolLit(BoolLit { line: l, col: c, value: true, ty: None }),
             then: lets, els: Vec::new() }))
     }
 
@@ -4628,7 +4628,7 @@ impl Parser<'_> {
             for_head: Some(ForHead { var: x.val.clone(), counter, slice: true, rev: false, kind: if lower { ForKind::Lowercase } else if indexed { ForKind::CharIndices } else { ForKind::Chars }, mutable: false }),
             label: None, bare: false,
         }));
-        Ok(Stmt::If(If { line: l, col: c, cond: Expr::BoolLit(BoolLit { line: l, col: c, value: true, ty: None }),
+        Ok(Stmt::If(If { capacity_guard: false, line: l, col: c, cond: Expr::BoolLit(BoolLit { line: l, col: c, value: true, ty: None }),
             then: lets, els: Vec::new() }))
     }
 
@@ -4693,7 +4693,7 @@ impl Parser<'_> {
             line: l, col: c, name: name.to_string(), args, ty: None, targs: None, inst: None, old: None, opaque_c: false, ens_c: false,
         });
         let assign = |name: &str, value: Expr| Stmt::Assign(Assign { line: l, col: c, name: name.to_string(), value, deref: false });
-        let if_ = |cond: Expr, then: Vec<Stmt>, els: Vec<Stmt>| Stmt::If(If { line: l, col: c, cond, then, els });
+        let if_ = |cond: Expr, then: Vec<Stmt>, els: Vec<Stmt>| Stmt::If(If { capacity_guard: false, line: l, col: c, cond, then, els });
         let counter = format!("__pruv_for_i_{l}_{c}");
         let end = format!("__pruv_for_end_{l}_{c}");
         let high = format!("__pruv_for_h_{l}_{c}");
@@ -4733,7 +4733,7 @@ impl Parser<'_> {
             for_head: Some(ForHead { var: x.val.clone(), counter, slice: true, rev: false, kind: ForKind::Utf16, mutable: false }),
             label: None, bare: false,
         }));
-        Ok(Stmt::If(If { line: l, col: c, cond: Expr::BoolLit(BoolLit { line: l, col: c, value: true, ty: None }),
+        Ok(Stmt::If(If { capacity_guard: false, line: l, col: c, cond: Expr::BoolLit(BoolLit { line: l, col: c, value: true, ty: None }),
             then: lets, els: Vec::new() }))
     }
 
@@ -4779,7 +4779,7 @@ impl Parser<'_> {
                 els = self.block()?;
             }
         }
-        Ok(If { line: t.line, col: t.col, cond, then, els })
+        Ok(If { capacity_guard: false, line: t.line, col: t.col, cond, then, els })
     }
 
     // ---- expressions (precedence climbing) ----

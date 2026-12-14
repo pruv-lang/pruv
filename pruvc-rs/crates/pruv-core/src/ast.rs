@@ -664,7 +664,10 @@ pub struct IndexAssign {
     pub fields: Vec<String>,
 }
 #[derive(Debug, Clone, PartialEq)]
-pub struct If { pub line: i64, pub col: i64, pub cond: Expr, pub then: Vec<Stmt>, pub els: Vec<Stmt> }
+pub struct If {
+    /// A checked push stops instead of taking the empty else branch on overflow.
+    pub capacity_guard: bool,
+    pub line: i64, pub col: i64, pub cond: Expr, pub then: Vec<Stmt>, pub els: Vec<Stmt> }
 #[derive(Debug, Clone, PartialEq)]
 pub struct While {
     pub line: i64, pub col: i64, pub cond: Expr, pub invariants: Vec<Expr>, pub decreases: Expr, pub body: Vec<Stmt>,

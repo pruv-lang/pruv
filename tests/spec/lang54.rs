@@ -1,5 +1,13 @@
 fn check(b: &[u8]) {
     let expected = std::str::from_utf8(b).ok();
+    let got = sol::decode(b);
+    assert_eq!(got, expected);
+    if let Some(t) = got { assert_eq!(t.as_ptr(), b.as_ptr()); }
+    for n in [0, b.len()/2, b.len(), b.len()+1] {
+        let tail = sol::suffix(b, n as i64);
+        assert_eq!(tail, b.get(n..));
+        if let Some(v) = tail { assert_eq!(v.as_ptr(), b[n..].as_ptr()); }
+    }
     assert_eq!(sol::checked_len(b), expected.map_or(-1, |s| s.len() as i64));
     let view = sol::decoded(b);
     assert_eq!(view, expected.unwrap_or(""));
@@ -23,7 +31,34 @@ fn main() {
               b"\xe2\x82", b"\xf0\x90\x80", b"\xe2(\xa1", "한🦀".as_bytes(), "\u{10ffff}".as_bytes()] {
         check(b);
     }
-    for i in 0..=255 { check(&[i]); }
+    for i in 0..=255 {
+        check(&[i]);
+        for j in 0..=255 {
+            let bytes = [i, j, 0x80, b'X', 0xf0, 0x90, i, j, 0xed, 0xa0, 0x80];
+            assert_eq!(sol::lossy(&bytes).as_str(), String::from_utf8_lossy(&bytes));
+        }
+    }
+    let weight = || sol::Weight { value: 0.5, tag: Some(usize::MAX) };
+    assert!(sol::agrees(&[0.5], Some(0.5), weight()));
+    assert!(!sol::agrees(&[0.5], Some(-0.5), weight()));
+    assert!(sol::agrees(&[], None, weight()));
+    assert_eq!(sol::split_mark(&[], None), -1);
+    assert_eq!(sol::split_mark(&[f64::NAN], Some(f64::NAN)), 0);
+    assert_eq!(sol::split_mark(&[0.5], Some(0.5)), 1);
+    assert_eq!(sol::offset_or_end(Some(usize::MAX), &[]), usize::MAX);
+    assert_eq!(sol::offset_or_end(None, &[1.0, 2.0]), 2);
+    assert_eq!(sol::selected(&[], None), -1.0);
+    assert_eq!(sol::selected(&[3.0], Some(usize::MAX)), -2.0);
+    assert_eq!(sol::selected(&[1.0, 3.5], Some(1)), 3.5);
+    assert_eq!(sol::previous(None, 42.0), 42.0);
+    assert_eq!(sol::previous(Some(-0.0), 42.0).to_bits(), (-0.0f64).to_bits());
+    assert!(sol::previous(Some(f64::NAN), 42.0).is_nan());
+    assert!(sol::present_three(Some("한"), Some("한"), Some("한")));
+    assert!(!sol::present_three(Some(""), None, Some("")));
+    let a = String::from("same");
+    let b = a.clone();
+    assert_eq!(sol::pick_view(&a, &b, true).unwrap().as_ptr(), a.as_ptr());
+    assert_eq!(sol::pick_view(&a, &b, false).unwrap().as_ptr(), b.as_ptr());
     for n in 0..65 {
         let mut b = vec![b'a'; n];
         check(&b);
