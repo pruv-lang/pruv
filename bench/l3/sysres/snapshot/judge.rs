@@ -2,7 +2,7 @@ pub fn judge(v: &serde_json::Value) -> serde_json::Value {
     use serde_json::json;
     let raw = &v["raw"];
     let obs = &v["obs"];
-    let text = |k: &str| raw[k].as_str().unwrap().to_owned();
+    let text = |k: &str| raw[k].as_str().map(String::from);
     let cards = raw["cards"]
         .as_array()
         .unwrap()

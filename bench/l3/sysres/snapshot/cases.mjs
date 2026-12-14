@@ -11,6 +11,9 @@ export default async function cases(load,add) {
     ['mac','darwin',{}],['intel','darwin',{arm:false}],['no-renderer','darwin',{ioreg:''}],
     ['both','linux',{}],['apu','linux',{usage:null}],['no-adapter','linux',{usage:null,cards:[]}],
     ['cim','win32',{usage:null}],['hybrid','win32',{}],['failed','win32',{usage:null,counters:''}],
+    ['inventory-failed','linux',{inventory:null}],['apple-failed','darwin',{ioreg:null}],
+    ['registry-failed','win32',{registry:null}],['counters-failed','win32',{counters:null}],
+    ['all-failed','win32',{usage:null,counters:null,registry:null}],
     ['unsupported','openbsd',{}]
   ]){
     const raw={ioreg,counters,registry,arm:true,cards:[amd],usage,inventory,...changes};

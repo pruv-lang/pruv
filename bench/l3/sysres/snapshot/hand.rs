@@ -2,11 +2,11 @@ pub use cards::Card;
 
 pub struct Capture {
     pub arm: bool,
-    pub ioreg: String,
+    pub ioreg: Option<String>,
     pub usage: Option<String>,
-    pub inventory: String,
-    pub counters: String,
-    pub registry: String,
+    pub inventory: Option<String>,
+    pub counters: Option<String>,
+    pub registry: Option<String>,
 }
 pub struct Cold {
     pub state: Sampler,
@@ -53,12 +53,17 @@ pub fn cold(mut obs: Observation, raw: &Capture, sysfs: Vec<Card>, shell: &str) 
     let mut calls = Vec::new();
     if obs.platform == "darwin" && raw.arm {
         request(&mut calls, "apple", &obs.platform, shell);
-        obs.apple = devices(&cards::apple_gpus(&raw.ioreg, raw.arm));
+        if let Some(text) = &raw.ioreg {
+            obs.apple = devices(&cards::apple_gpus(text, raw.arm));
+        }
     } else if obs.platform == "win32" || obs.platform == "linux" {
         request(&mut calls, "usage", &obs.platform, shell);
         if let Some(usage) = &raw.usage {
             request(&mut calls, "devices", &obs.platform, shell);
-            obs.nvidia = devices(&cards::nvidia_gpus(usage, &raw.inventory));
+            obs.nvidia = devices(&cards::nvidia_gpus(
+                usage,
+                raw.inventory.as_deref().unwrap_or(""),
+            ));
         }
         if obs.platform == "linux" {
             obs.amd = devices(&cards::amd_gpus(sysfs).gpus);
@@ -66,7 +71,7 @@ pub fn cold(mut obs: Observation, raw: &Capture, sysfs: Vec<Card>, shell: &str) 
             request(&mut calls, "counters", &obs.platform, shell);
             request(&mut calls, "inventory", &obs.platform, shell);
             let skip = !obs.nvidia.is_empty();
-            let read = cim::windows_gpu(Some(&raw.counters), Some(&raw.registry), skip);
+            let read = cim::windows_gpu(raw.counters.as_deref(), raw.registry.as_deref(), skip);
             if skip {
                 obs.windows_without_nvidia = adapters(&read.gpus);
             } else {

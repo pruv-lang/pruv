@@ -1,7 +1,7 @@
 mod cards;
 mod cim;
 pub struct Capture {
-  arm: bool, ioreg: String, usage: Option<String>, inventory: String, counters: String, registry: String,
+  arm: bool, ioreg: Option<String>, usage: Option<String>, inventory: Option<String>, counters: Option<String>, registry: Option<String>,
 }
 pub struct Cold { state: Sampler, calls: Vec<Command> }
 
@@ -44,7 +44,8 @@ fn request(inout calls: Vec<Command>,kind: str,platform: str,shell: str) -> () !
 
 pub fn cold(take input: Observation, raw: Capture, take sysfs: Vec<crate::cards::Card>, shell: str) -> Cold ! alloc
   requires input.at>=0 && len(sysfs)<=65536 && len(input.nvidia)==0 && len(input.amd)==0 && len(input.windows_without_nvidia)==0
-  requires len(raw.ioreg)<=2097152 && len(raw.inventory)<=2097152
+  requires is_some(raw.ioreg) ==> len(some_val(raw.ioreg))<=2097152
+  requires is_some(raw.inventory) ==> len(some_val(raw.inventory))<=2097152
   requires is_some(raw.usage) ==> len(some_val(raw.usage))<=2097152
   ensures len(result.calls)<=4
 {
@@ -52,13 +53,18 @@ pub fn cold(take input: Observation, raw: Capture, take sysfs: Vec<crate::cards:
   let mut calls: Vec<Command> = vec_new::<Command>();
   if obs.platform=="darwin" && raw.arm {
     request(inout calls,"apple",obs.platform,shell);
-    let apple: Vec<crate::cards::GpuSample> = crate::cards::apple_gpus(raw.ioreg,raw.arm);
-    obs.apple = devices(apple);
+    if let Some(text) = raw.ioreg {
+      let apple: Vec<crate::cards::GpuSample> = crate::cards::apple_gpus(text,raw.arm);
+      obs.apple = devices(apple);
+    }
   } else if obs.platform=="win32" || obs.platform=="linux" {
     request(inout calls,"usage",obs.platform,shell);
     if let Some(usage) = raw.usage {
       request(inout calls,"devices",obs.platform,shell);
-      let nv: Vec<crate::cards::GpuSample> = crate::cards::nvidia_gpus(usage,raw.inventory);
+      let nv: Vec<crate::cards::GpuSample> = match raw.inventory {
+        Some(text) => crate::cards::nvidia_gpus(usage,text),
+        None => crate::cards::nvidia_gpus(usage,"")
+      };
       obs.nvidia = devices(nv);
     }
     if obs.platform=="linux" {
@@ -68,9 +74,9 @@ pub fn cold(take input: Observation, raw: Capture, take sysfs: Vec<crate::cards:
       request(inout calls,"counters",obs.platform,shell);
       request(inout calls,"inventory",obs.platform,shell);
       let skip: bool = len(obs.nvidia)>0;
-      let counters: ref str = subview(raw.counters,0,len(raw.counters));
-      let registry: ref str = subview(raw.registry,0,len(raw.registry));
-      let read: crate::cim::WindowsGpuRead = crate::cim::windows_gpu(Some(counters),Some(registry),skip);
+      let counters: Option<ref str> = raw.counters;
+      let registry: Option<ref str> = raw.registry;
+      let read: crate::cim::WindowsGpuRead = crate::cim::windows_gpu(counters,registry,skip);
       if skip { obs.windows_without_nvidia = adapters(read.gpus); }
       else { obs.windows = adapters(read.gpus); }
     }
