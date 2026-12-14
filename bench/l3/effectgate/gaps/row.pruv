@@ -1,0 +1,5 @@
+pub struct Row { action: [u16], effect_key: Option<String> }
+pub fn row() -> Row ! alloc {
+    let units: [u16] = alloc(0, 0);
+    return Row { action: move units, effect_key: None };
+}

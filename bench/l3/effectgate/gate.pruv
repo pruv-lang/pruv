@@ -1,0 +1,254 @@
+pub enum Value { Other, Flag(b: bool), Number(n: f64), Text(s: String) }
+pub enum Scalar { Omit, Flag(b: bool), Number(n: f64) }
+fn scalar(v: Value) -> Scalar {
+    if let Value::Number(n) = v {
+        if f64_is_finite(n) { return Scalar::Number(n); }
+    }
+    if let Value::Flag(b) = v { return Scalar::Flag(b); }
+    return Scalar::Omit;
+}
+
+pub struct Args {
+    on: Value,
+    seconds: Value,
+    timeout_seconds: Value,
+    exit_code: Value,
+    idle_seconds: Value,
+    retry_max: Value,
+    retry_delay_seconds: Value,
+    ai_daily_max: Value,
+    depth: Value,
+    max_depth: Value,
+    max_per_root: Value,
+    max_per_hour: Value,
+    root_depth: Value,
+    action: Value,
+    repeat_kind: Value,
+    limit: Value,
+    has_precheck: Value,
+}
+pub struct Detail {
+    on: Scalar,
+    seconds: Scalar,
+    timeout_seconds: Scalar,
+    exit_code: Scalar,
+    idle_seconds: Scalar,
+    retry_max: Scalar,
+    retry_delay_seconds: Scalar,
+    ai_daily_max: Scalar,
+    depth: Scalar,
+    max_depth: Scalar,
+    max_per_root: Scalar,
+    max_per_hour: Scalar,
+    root_depth: Scalar,
+    action: Option<String>, repeat_kind: Option<String>, limit: Option<String>, has_precheck: Option<bool>
+}
+pub enum Via { Window, Remote }
+pub enum EffectActor {
+    Person(via: Via, device: Option<String>),
+    Ai(session: String, engine: Option<String>, turn: Option<String>),
+    Task(schedule: String, run: Option<String>)
+}
+pub enum Outcome { Done, Failed, Unknown }
+pub struct Effect {
+    actor: EffectActor, action: String, target: String, outcome: Outcome, effect_key: Option<String>, args: Args
+}
+pub struct EffectRow {
+    id: String, at: String, actor: EffectActor, action: [u16], target: String,
+    detail: Detail, outcome: Outcome, effect_key: Option<String>
+}
+
+pub fn summarize(a: Args) -> Detail ! alloc {
+    let mut action: Option<String> = None;
+    let mut repeat_kind: Option<String> = None;
+    let mut limit: Option<String> = None;
+    let mut has_precheck: Option<bool> = None;
+    if let Value::Text(s) = a.action {
+        if s == "pause" || s == "resume" || s == "run" || s == "delete" || s == "seen" {
+            action = Some(string_from(s));
+        }
+    }
+    if let Value::Text(s) = a.repeat_kind {
+        if s == "every" || s == "once" || s == "daily" || s == "weekdays" || s == "weekly" || s == "hourly" || s == "github" {
+            repeat_kind = Some(string_from(s));
+        }
+    }
+    if let Value::Text(s) = a.limit {
+        if s == "depth" || s == "root" || s == "hour" { limit = Some(string_from(s)); }
+    }
+    if let Value::Flag(b) = a.has_precheck { has_precheck = Some(b); }
+    return Detail {
+        on: scalar(a.on),
+        seconds: scalar(a.seconds),
+        timeout_seconds: scalar(a.timeout_seconds),
+        exit_code: scalar(a.exit_code),
+        idle_seconds: scalar(a.idle_seconds),
+        retry_max: scalar(a.retry_max),
+        retry_delay_seconds: scalar(a.retry_delay_seconds),
+        ai_daily_max: scalar(a.ai_daily_max),
+        depth: scalar(a.depth),
+        max_depth: scalar(a.max_depth),
+        max_per_root: scalar(a.max_per_root),
+        max_per_hour: scalar(a.max_per_hour),
+        root_depth: scalar(a.root_depth),
+        action: move action, repeat_kind: move repeat_kind, limit: move limit, has_precheck: has_precheck
+    };
+}
+
+// Action is the only field whose TS slice can retain half a pair.
+fn clip_action(s: str) -> [u16] ! alloc
+    ensures len(result) <= 120
+{
+    let mut out: [u16] = alloc(0, 0);
+    for u in s.encode_utf16() invariant len(out) <= 120 {
+        if len(out) == 120 { break; }
+        arr_push(inout out, i64(u));
+    }
+    return out;
+}
+
+fn space(c: i64) -> bool {
+    return (9 <= c && c <= 13) || c == 32 || c == 160 || c == 5760
+        || (8192 <= c && c <= 8202) || c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288 || c == 65279;
+}
+
+// Defer whitespace until a non-space follows. A slice can end on that space.
+fn clip(s: str, limit: usize, collapse: bool) -> String ! alloc
+    requires limit <= 160
+    ensures len(result) <= 3 * limit
+{
+    let mut out: String = string_new();
+    let mut units: usize = 0;
+    let mut pending: bool = false;
+    for c in s.chars() invariant units <= limit && len(out) <= 3 * units {
+        if units == limit { break; }
+        if collapse && space(i64(c)) {
+            pending = units > 0;
+            continue;
+        }
+        if pending {
+            out = string_push_char(move out, 32);
+            units = units + 1;
+            pending = false;
+        }
+        if units + c.len_utf16() > limit { break; }
+        units = units + c.len_utf16();
+        out = string_push_char(move out, c);
+    }
+    return move out;
+}
+
+// March-based Gregorian conversion from ../budget/bud_date.pruv.
+// A shift of 700 whole 400-year cycles keeps all dividends nonnegative.
+fn iso(ms: i64) -> String ! alloc
+    requires -8640000000000000 <= ms && ms <= 8640000000000000
+{
+    let day: i64 = 86400000;
+    let shifted: i64 = ms + 8835946560000000;
+    let days: i64 = shifted / day;
+    let rem: i64 = shifted % day;
+    let z: i64 = days + 719468;
+    let era: i64 = z / 146097;
+    let doe: i64 = z - era * 146097;
+    let yoe: i64 = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy: i64 = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp: i64 = (5 * doy + 2) / 153;
+    let d: i64 = doy - (153 * mp + 2) / 5 + 1;
+    let mut m: i64 = mp + 3;
+    if mp >= 10 { m = mp - 9; }
+    let mut y: i64 = yoe + era * 400 - 280000;
+    if m <= 2 { y = y + 1; }
+    let h: i64 = rem / 3600000;
+    let mi: i64 = (rem / 60000) % 60;
+    let sec: i64 = (rem / 1000) % 60;
+    let f: i64 = rem % 1000;
+    let mut out: String = string_with_capacity(27);
+    if y < 0 || y > 9999 {
+        if y < 0 { out = string_push_char(move out, 45); y = -y; }
+        else { out = string_push_char(move out, 43); }
+        out = string_push_int_pad(move out, y, 6);
+    } else {
+        out = string_push_int_pad(move out, y, 4);
+    }
+    out = string_push_char(move out, 45);
+    out = string_push_int_pad(move out, m, 2);
+    out = string_push_char(move out, 45);
+    out = string_push_int_pad(move out, d, 2);
+    out = string_push_char(move out, 84);
+    out = string_push_int_pad(move out, h, 2);
+    out = string_push_char(move out, 58);
+    out = string_push_int_pad(move out, mi, 2);
+    out = string_push_char(move out, 58);
+    out = string_push_int_pad(move out, sec, 2);
+    out = string_push_char(move out, 46);
+    out = string_push_int_pad(move out, f, 3);
+    out = string_push_char(move out, 90);
+    return move out;
+}
+
+pub fn prepare_effect(take e: Effect, take id: String, now: i64) -> EffectRow ! alloc
+    requires -8640000000000000 <= now && now <= 8640000000000000
+    ensures len(result.action) <= 120 && len(result.target) <= 480
+{
+    let actor: EffectActor = move e.actor;
+    let key: Option<String> = move e.effect_key;
+    return EffectRow {
+        id: move id, at: iso(now), actor: move actor, action: clip_action(e.action),
+        target: clip(e.target, 160, false), detail: summarize(e.args),
+        outcome: e.outcome, effect_key: move key
+    };
+}
+
+const LABEL_LIMIT: usize = 60;
+pub enum Append { Ok, Refused, Threw }
+pub struct Recorder { reported: bool }
+pub struct Intent { id: Option<String>, settled: bool }
+pub struct Attempt { row: EffectRow, intent: Intent, log: bool }
+pub enum Update { Skip, Call(id: String, outcome: Outcome, label: Option<String>, log: bool) }
+
+impl Recorder {
+    fn report(inout self) -> bool
+        ensures self.reported && result == !old(self).reported
+    {
+        let first: bool = !self.reported;
+        self.reported = true;
+        return first;
+    }
+
+    pub fn record(inout self, take e: Effect, take id: String, now: i64, answer: Append, before: bool) -> Attempt ! alloc
+        requires -8640000000000000 <= now && now <= 8640000000000000
+        ensures len(result.row.action) <= 120 && !result.intent.settled
+    {
+        let mut effect: Effect = move e;
+        if before { effect.outcome = Outcome::Unknown; }
+        let row: EffectRow = prepare_effect(move effect, move id, now);
+        let mut pending: Option<String> = None;
+        let mut log: bool = false;
+        if let Append::Ok = answer {
+            if before { pending = Some(string_from(row.id)); }
+        }
+        if let Append::Threw = answer { log = self.report(); }
+        return Attempt { row: move row, intent: Intent { id: move pending, settled: false }, log: log };
+    }
+}
+
+impl Intent {
+    pub fn settle(inout self, inout recorder: Recorder, outcome: Outcome, label: Option<String>, threw: bool) -> Update ! alloc
+        ensures old(self).settled ==> self.settled && is_variant(result, Update::Skip)
+    {
+        if self.settled { return Update::Skip; }
+        let pending: Option<String> = move self.id;
+        self.id = None;
+        let Some(id) = pending else { return Update::Skip; };
+        self.settled = true;
+        if let Outcome::Unknown = outcome { return Update::Skip; }
+        let mut text: Option<String> = None;
+        if let Some(raw) = label {
+            let s: String = clip(raw, LABEL_LIMIT, true);
+            if len(s) > 0 { text = Some(move s); }
+        }
+        let mut log: bool = false;
+        if threw { log = recorder.report(); }
+        return Update::Call(move id, outcome, move text, log);
+    }
+}

@@ -1,0 +1,54 @@
+// Test-only entry transport. The product's UTF-16 action can end in a high surrogate.
+mod gate;
+pub struct Written {
+    id: String, at: String, actor: crate::gate::EffectActor, action: [u8], target: String,
+    detail: crate::gate::Detail, outcome: crate::gate::Outcome, effect_key: Option<String>,
+    intent: crate::gate::Intent, recorder: crate::gate::Recorder, log: bool
+}
+
+fn wire(take row: crate::gate::EffectRow, take intent: crate::gate::Intent, recorder: crate::gate::Recorder, log: bool) -> Written ! alloc
+    requires len(row.action) <= 120
+{
+    let mut bytes: [u8] = alloc(0, 0);
+    for i in 0..len(row.action) invariant len(bytes) <= 2 * i {
+        let u: i64 = i64(row.action[i]);
+        arr_push(inout bytes, u % 256);
+        arr_push(inout bytes, u / 256);
+    }
+    let id: String = move row.id;
+    let at: String = move row.at;
+    let actor: crate::gate::EffectActor = move row.actor;
+    let target: String = move row.target;
+    let detail: crate::gate::Detail = move row.detail;
+    let key: Option<String> = move row.effect_key;
+    return Written { id: move id, at: move at, actor: move actor, action: move bytes, target: move target,
+        detail: move detail, outcome: row.outcome, effect_key: move key, intent: move intent, recorder: recorder, log: log };
+}
+
+pub fn write_row(r: crate::gate::Recorder, take e: crate::gate::Effect, take id: String, now: i64,
+                 answer: crate::gate::Append, before: bool, direct: bool) -> Written ! alloc
+    requires -8640000000000000 <= now && now <= 8640000000000000
+{
+    if direct {
+        return wire(crate::gate::prepare_effect(move e, move id, now), crate::gate::Intent { id: None, settled: false }, r, false);
+    }
+    let mut recorder: crate::gate::Recorder = r;
+    let a: crate::gate::Attempt = recorder.record(move e, move id, now, answer, before);
+    let row: crate::gate::EffectRow = move a.row;
+    let intent: crate::gate::Intent = move a.intent;
+    return wire(move row, move intent, recorder, a.log);
+}
+
+pub struct Settled { intent: crate::gate::Intent, recorder: crate::gate::Recorder, update: crate::gate::Update }
+pub fn finish(take i: crate::gate::Intent, r: crate::gate::Recorder, outcome: crate::gate::Outcome,
+              label: Option<String>, threw: bool) -> Settled ! alloc {
+    let mut intent: crate::gate::Intent = move i;
+    let mut recorder: crate::gate::Recorder = r;
+    let update: crate::gate::Update = intent.settle(inout recorder, outcome, label, threw);
+    return Settled { intent: move intent, recorder: recorder, update: move update };
+}
+
+// Borrow one full argument set without constructing a row or serializing it.
+pub fn sample(a: crate::gate::Args) -> crate::gate::Detail ! alloc {
+    return crate::gate::summarize(a);
+}

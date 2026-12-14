@@ -1,0 +1,6 @@
+pub struct Intent { id: Option<String>, settled: bool }
+pub struct Recorder { reported: bool }
+pub struct State { intent: Intent, recorder: Recorder }
+pub fn settle(inout state: State) -> () {
+    state.intent.settled = true;
+}

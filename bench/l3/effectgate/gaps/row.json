@@ -1,0 +1,1 @@
+{"stage": "type", "line": 2, "col": 5, "code": "entry_signature", "message": "host entry crate::row cannot have the type crate::Row in the result: it holds an Option with an owned String, array or Vec payload", "fix": "keep it Pruv-callable (child `pub` or private) and expose a scalar/value wrapper at the root", "file": "row.pruv"}
