@@ -12,8 +12,8 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 WORK = HERE / 'work'
-PIN = '8df146059'
-SUITE = Counter(claude=41, grok=37, qwen=41, codex=23, opencode=30, bound=6, policy=14, directory=3)
+PIN = '7baf64c01'
+SUITE = Counter(claude=44, grok=37, qwen=41, codex=23, opencode=30, bound=6, policy=14, directory=3)
 SOURCES = ['src/backend/engine-import', 'src/shared/contracts.ts', 'src/shared/engine-import.ts']
 TRACKER = {'claude-' + case for case in ('plan-recovery', 'plan-result-order', 'task-lifecycle', 'todo')}
 RUSTC = shutil.which('rustc') or str(Path.home() / '.cargo/bin/rustc')
