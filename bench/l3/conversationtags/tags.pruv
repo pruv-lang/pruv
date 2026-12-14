@@ -1,0 +1,224 @@
+// Parsed JSON. Lookups borrow the input. Only accepted fields escape.
+pub struct Field { key: String, value: Json }
+pub enum Json {
+    Null, Bool(value: bool), Num(value: f64), Text(value: String),
+    Array(items: Vec<Json>), Object(fields: Vec<Field>)
+}
+pub enum Name { Missing, Null, Text(value: String) }
+pub enum Reply {
+    Reject, TagName(max: i64), TagChange,
+    Create(name: String, color: String, session_id: Option<String>),
+    Update(tag_id: String, name: Name, color: Option<String>),
+    Delete(tag_id: String),
+    SetSession(session_id: String, tag_id: Option<String>)
+}
+const NAME_MAX: usize = 24;
+
+// ECMAScript whitespace helpers from ../lairlink.
+fn space_at(t: str, k: usize) -> usize
+  requires k < len(t)
+  ensures result <= 3 && k + result <= len(t)
+{
+  let n: usize = len(t);
+  let c: i64 = i64(t[k]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && k + 1 < n && t[k + 1] == 160 { return 2; }
+  if k + 2 < n {
+    let d: i64 = i64(t[k + 1]);
+    let e: i64 = i64(t[k + 2]);
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+fn space_before(t: str, lo: usize, hi: usize) -> usize
+  requires lo < hi && hi <= len(t)
+  ensures result <= 3 && lo + result <= hi
+{
+  let c: i64 = i64(t[hi - 1]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 { return 2; }
+  if hi - lo >= 3 {
+    let a: i64 = i64(t[hi - 3]);
+    let d: i64 = i64(t[hi - 2]);
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+
+fn trim_start(t: str, a: usize, b: usize) -> usize
+  requires a <= b && b <= len(t)
+  ensures a <= result && result <= b
+{
+  let mut i: usize = a;
+  while i < b
+    invariant a <= i && i <= b
+    decreases b - i
+  {
+    let n: usize = space_at(t, i);
+    if n == 0 || i + n > b { break; }
+    i = i + n;
+  }
+  return i;
+}
+fn trim_end(t: str, a: usize, b: usize) -> usize
+  requires a <= b && b <= len(t)
+  ensures a <= result && result <= b
+{
+  let mut i: usize = b;
+  while i > a
+    invariant a <= i && i <= b
+    decreases i - a
+  {
+    let n: usize = space_before(t, a, i);
+    if n == 0 { break; }
+    i = i - n;
+  }
+  return i;
+}
+
+fn part(s: str, lo: usize, hi: usize) -> ref str from(s)
+  ensures len(result) <= len(s)
+{
+  if lo <= hi && hi <= len(s) && is_char_boundary(s, i64(lo)) && is_char_boundary(s, i64(hi)) {
+    return subview(s, i64(lo), i64(hi));
+  }
+  return subview(s, 0, 0);
+}
+fn trim(s: str) -> ref str from(s) ensures len(result) <= len(s) {
+    let lo: usize = trim_start(s, 0, len(s));
+    return part(s, lo, trim_end(s, lo, len(s)));
+}
+
+pub fn tag_name(value: str) -> Option<String> ! alloc {
+    for ch in value.chars() {
+        let c: i64 = i64(ch);
+        if c < 32 || (127 <= c && c <= 159) || c == 8232 || c == 8233 { return None; }
+    }
+    let name: ref str = trim(value);
+    if len(name) == 0 || name.encode_utf16().count() > NAME_MAX { return None; }
+    return Some(string_from(name));
+}
+
+fn hex(c: u8) -> bool {
+    return (48 <= c && c <= 57) || (65 <= c && c <= 70) || (97 <= c && c <= 102);
+}
+
+pub fn valid_id(s: str) -> bool {
+    if len(s) != 36 { return false; }
+    for i in 0..36 {
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if s[i] != 45 { return false; }
+        } else if !hex(s[i]) { return false; }
+    }
+    return true;
+}
+
+pub fn normalize_color(s: str) -> Option<String> ! alloc {
+    if len(s) == 7 && s[0] == 35 {
+        for i in 1..7 {
+            if !hex(s[i]) { return None; }
+        }
+        return Some(s.to_lowercase());
+    }
+    if s == "red" || s == "orange" || s == "amber" || s == "yellow" || s == "lime"
+        || s == "green" || s == "emerald" || s == "teal" || s == "sky" || s == "blue"
+        || s == "indigo" || s == "violet" || s == "purple" || s == "pink" || s == "brown"
+        || s == "gray" || s == "sand" || s == "moss" || s == "slate" || s == "lavender"
+        || s == "rose" || s == "stone" || s == "clay" || s == "olive" || s == "plum" {
+        return Some(string_from(s));
+    }
+    return None;
+}
+
+fn find(fields: Vec<Field>, key: str) -> Option<usize>
+    ensures is_some(result) ==> some_val(result) < len(fields)
+{
+    let mut i: usize = len(fields);
+    while i > 0
+        invariant i <= len(fields)
+        decreases i
+    {
+        i = i - 1;
+        if vec_get::<Field>(fields, i).key == key { return Some(i); }
+    }
+    return None;
+}
+
+pub fn create_tag(r: Json) -> Reply ! alloc {
+    let Json::Object(fields) = r else { return Reply::Reject; };
+    let Some(n) = find(fields, "name") else { return Reply::Reject; };
+    let Json::Text(raw) = vec_get::<Field>(fields, n).value else { return Reply::Reject; };
+    let Some(c) = find(fields, "color") else { return Reply::Reject; };
+    let Json::Text(paint) = vec_get::<Field>(fields, c).value else { return Reply::Reject; };
+    let Some(color) = normalize_color(paint) else { return Reply::Reject; };
+    let mut session: Option<String> = None;
+    if let Some(i) = find(fields, "sessionId") {
+        let Json::Text(id) = vec_get::<Field>(fields, i).value else { return Reply::Reject; };
+        if !valid_id(id) { return Reply::Reject; }
+        session = Some(string_from(id));
+    }
+    let Some(name) = tag_name(raw) else { return Reply::TagName(i64(NAME_MAX)); };
+    return Reply::Create(move name, move color, move session);
+}
+
+pub fn update_tag(r: Json) -> Reply ! alloc {
+    let Json::Object(fields) = r else { return Reply::Reject; };
+    let Some(i) = find(fields, "tagId") else { return Reply::Reject; };
+    let Json::Text(id) = vec_get::<Field>(fields, i).value else { return Reply::Reject; };
+    if !valid_id(id) { return Reply::Reject; }
+    let mut color: Option<String> = None;
+    let color_index: Option<usize> = find(fields, "color");
+    if let Some(c) = color_index {
+        let Json::Text(paint) = vec_get::<Field>(fields, c).value else { return Reply::Reject; };
+        let Some(valid) = normalize_color(paint) else { return Reply::Reject; };
+        color = Some(move valid);
+    }
+    let mut name: Name = Name::Missing;
+    if let Some(n) = find(fields, "name") {
+        match vec_get::<Field>(fields, n).value {
+            Json::Null => { name = Name::Null; }
+            Json::Text(raw) => {
+                let Some(clean) = tag_name(raw) else { return Reply::TagName(i64(NAME_MAX)); };
+                name = Name::Text(move clean);
+            }
+            _ => { return Reply::Reject; }
+        }
+    } else if color_index == None { return Reply::TagChange; }
+    return Reply::Update(string_from(id), move name, move color);
+}
+
+pub fn delete_tag(r: Json) -> Reply ! alloc {
+    let Json::Object(fields) = r else { return Reply::Reject; };
+    let Some(i) = find(fields, "tagId") else { return Reply::Reject; };
+    let Json::Text(id) = vec_get::<Field>(fields, i).value else { return Reply::Reject; };
+    if !valid_id(id) { return Reply::Reject; }
+    return Reply::Delete(string_from(id));
+}
+
+pub fn set_session_tag(r: Json) -> Reply ! alloc {
+    let Json::Object(fields) = r else { return Reply::Reject; };
+    let Some(s) = find(fields, "sessionId") else { return Reply::Reject; };
+    let Json::Text(id) = vec_get::<Field>(fields, s).value else { return Reply::Reject; };
+    if !valid_id(id) { return Reply::Reject; }
+    let Some(t) = find(fields, "tagId") else { return Reply::Reject; };
+    match vec_get::<Field>(fields, t).value {
+        Json::Null => { return Reply::SetSession(string_from(id), None); }
+        Json::Text(tag) => {
+            if !valid_id(tag) { return Reply::Reject; }
+            return Reply::SetSession(string_from(id), Some(string_from(tag)));
+        }
+        _ => { return Reply::Reject; }
+    }
+}
