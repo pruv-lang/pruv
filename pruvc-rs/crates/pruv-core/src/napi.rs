@@ -303,7 +303,6 @@ impl Emitter<'_> {
         };
         let name = &h.name;
         if worker {
-            if self.emitted.insert("#task".into()) { self.records.push_str(TASK); }
             params.insert(0, "env: napi::Env".into());
             let queue = if let Some(lane) = lane {
                 format!("        let queue = Some(&{lane});")
@@ -339,6 +338,7 @@ pub fn glue(rs: &str, program: &Program, sync: &[String]) -> Result<String, Pruv
     let mut emitter = Emitter { program, records: String::new(), emitted: HashSet::new() };
     let mut names = HashSet::new();
     let mut wrappers = String::new();
+    let mut workers = 0;
     let mut immediate: HashSet<_> = sync.iter().map(String::as_str).collect();
     for (i, f) in program.functions.iter().enumerate() {
         let name = &f.name;
@@ -368,11 +368,18 @@ pub fn glue(rs: &str, program: &Program, sync: &[String]) -> Result<String, Pruv
             return Err(error("--napi-sync requires proc or fs with no other effects except alloc".into()));
         }
         let worker = !inline && f.effects.iter().any(|e| e != "alloc");
+        workers += usize::from(worker);
         wrappers.push_str(&emitter.wrapper(header, &js, worker, proc, sync_fs).map_err(|ty| error(format!("unsupported type {ty}")))?);
     }
     if let Some(name) = immediate.into_iter().min() {
         return Err(PruvError::new("codegen", 0, 0, "napi_glue",
             format!("--napi-sync: no exported entry named {name}"), "use the public Pruv function name"));
+    }
+    if workers != 0 {
+        emitter.records.push_str(TASK);
+        // A single closure fits directly in napi-rs's AsyncWork allocation.
+        // Keep sharing the task implementation by result type across exports.
+        emitter.records.push_str(if workers == 1 { "    use self::submit_job as submit;\n" } else { SHARED_SUBMIT });
     }
     Ok(format!("{PRELUDE}{}{wrappers}}}\n", emitter.records))
 }
@@ -501,12 +508,12 @@ const TASK: &str = r#"
     type Queue = std::cell::RefCell<Option<std::collections::VecDeque<Start>>>;
     type Lane = &'static std::thread::LocalKey<Queue>;
 
-    struct Job<T> {
-        run: Option<Box<dyn FnOnce() -> napi::Result<T> + Send>>,
+    struct Job<F> {
+        run: Option<F>,
         queue: Option<Lane>,
     }
 
-    impl<T: Send + ToNapiValue + TypeName + 'static> napi::Task for Job<T> {
+    impl<T: Send + ToNapiValue + TypeName + 'static, F: FnOnce() -> napi::Result<T> + Send + 'static> napi::Task for Job<F> {
         type Output = T;
         type JsValue = T;
         fn compute(&mut self) -> napi::Result<T> { self.run.take().unwrap()() }
@@ -535,9 +542,9 @@ const TASK: &str = r#"
         }
     }
 
-    fn submit<T: Send + ToNapiValue + TypeName + 'static>(env: Env, queue: Option<Lane>,
+    fn submit_job<T: Send + ToNapiValue + TypeName + 'static>(env: Env, queue: Option<Lane>,
         run: impl FnOnce() -> napi::Result<T> + Send + 'static) -> napi::Result<PromiseRaw<'static, T>> {
-        let job = Job { run: Some(Box::new(run)), queue };
+        let job = Job { run: Some(run), queue };
         if let Some(q) = queue {
             let busy = q.with(|q| {
                 let mut state = q.borrow_mut();
@@ -575,6 +582,14 @@ const TASK: &str = r#"
                 Err(e)
             }
         }
+    }
+"#;
+
+const SHARED_SUBMIT: &str = r#"
+    fn submit<T: Send + ToNapiValue + TypeName + 'static>(env: Env, queue: Option<Lane>,
+        run: impl FnOnce() -> napi::Result<T> + Send + 'static) -> napi::Result<PromiseRaw<'static, T>> {
+        let run: Box<dyn FnOnce() -> napi::Result<T> + Send> = Box::new(run);
+        submit_job(env, queue, run)
     }
 "#;
 
