@@ -1795,7 +1795,20 @@ fn note_text(a: Activity) -> ref str from(a) {
   return a.detail;
 }
 
-fn asks_user(t: Turn, a: Activity) -> bool {
+fn question_ids(t: Turn) -> HashSet<ref str> from(t) ! alloc {
+  let mut ids: HashSet<ref str> = set_new::<ref str>();
+  for i in 0..len(t.approvals) invariant len(ids) <= i {
+    let x: ref Approval = vec_get::<Approval>(t.approvals, i);
+    if x.kind == "question" || x.kind == "elicitation" {
+      if let Some(id) = x.item_id {
+        let added: bool = set_insert::<ref str>(inout ids, id);
+      }
+    }
+  }
+  return move ids;
+}
+
+fn asks_user(ids: HashSet<ref str>, a: Activity) -> bool {
   if let Some(asks) = a.asks_user { if asks { return true; } }
   else {
     let s: ref str = a.title;
@@ -1803,15 +1816,15 @@ fn asks_user(t: Turn, a: Activity) -> bool {
       || s == "질문 준비 중" || s == "새로 시작 예약 준비 중"
       || (a.kind == "plan" && (s == "계획을 앱에 넘겼어" || s == "계획 넘김 준비 중")) { return true; }
   }
-  for x in &t.approvals {
-    if let Some(id) = x.item_id {
-      if id == a.id && (x.kind == "question" || x.kind == "elicitation") { return true; }
-    }
-  }
-  return false;
+  return set_contains::<ref str>(ids, a.id);
 }
 
 pub fn folds_as_progress(t: Turn, at: usize) -> bool ! alloc {
+  let ids: HashSet<ref str> = question_ids(t);
+  return folds_with_ids(t, at, ids);
+}
+
+fn folds_with_ids(t: Turn, at: usize, ids: HashSet<ref str>) -> bool ! alloc {
   if at >= len(t.activity) { return false; }
   let a: ref Activity = vec_get::<Activity>(t.activity, at);
   if a.kind != "note" || a.progress_only || a.truncated { return false; }
@@ -1834,10 +1847,10 @@ pub fn folds_as_progress(t: Turn, at: usize) -> bool ! alloc {
     }
     if attached {
       grouped = true;
-      if asks_user(t, tool) { return false; }
+      if asks_user(ids, tool) { return false; }
     } else if !grouped && untagged {
       legacy = true;
-      asked = asked || asks_user(t, tool);
+      asked = asked || asks_user(ids, tool);
     }
   }
   return grouped || (legacy && !asked);
@@ -1904,13 +1917,14 @@ pub fn turn_display(t: Turn, growing: bool) -> TurnDisplay ! alloc
   }
   let mut split: Split = split_content(t.reply, true, growing);
   let raw: ref str = trim(t.reply);
+  let ids: HashSet<ref str> = question_ids(t);
   let mut folded: HashSet<ref str> = set_new::<ref str>();
   let mut at: usize = len(t.activity);
   for i in 0..len(t.activity) invariant len(folded) <= i {
     let a: ref Activity = vec_get::<Activity>(t.activity, i);
     if a.kind == "note" {
       at = usize(i);
-      if folds_as_progress(t, usize(i)) {
+      if folds_with_ids(t, usize(i), ids) {
         let added: bool = set_insert::<ref str>(inout folded, a.id);
       }
     }
