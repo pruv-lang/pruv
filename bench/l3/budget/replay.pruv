@@ -1,0 +1,74 @@
+// Test ABI only. Internal functions keep their mutable references.
+pub fn step(b:Session,e:ref Event)->Snapshot
+  requires 0<=e.now && e.now<=10000000000000000
+  requires !is_some(b.since) || some_val(b.since)>=0
+  requires 0<=b.meter.used.active_ms && b.meter.used.active_ms<=90000000000000000
+  requires 0 <= b.meter.limits.time_minutes && b.meter.limits.time_minutes <= 1000000000000
+  requires 0 <= b.meter.limits.delegations && b.meter.limits.delegations <= 1000000000000
+  requires 0 <= b.meter.limits.commands && b.meter.limits.commands <= 1000000000000
+  requires 0 <= b.meter.limits.reviews && b.meter.limits.reviews <= 1000000000000
+  requires 0 <= b.meter.limits.checks && b.meter.limits.checks <= 1000000000000
+  requires 0 <= e.unit.limits.time_minutes && e.unit.limits.time_minutes <= 1000000
+  requires 0 <= e.unit.limits.delegations && e.unit.limits.delegations <= 1000000
+  requires 0 <= e.unit.limits.commands && e.unit.limits.commands <= 1000000
+  requires 0 <= e.unit.limits.reviews && e.unit.limits.reviews <= 1000000
+  requires 0 <= e.unit.limits.checks && e.unit.limits.checks <= 1000000
+  requires -10000000000000000 <= b.meter.used.delegations && b.meter.used.delegations <= 10000000000000000
+  requires -10000000000000000 <= b.meter.used.commands && b.meter.used.commands <= 10000000000000000
+  requires -10000000000000000 <= b.meter.used.reviews && b.meter.used.reviews <= 10000000000000000
+  requires -10000000000000000 <= b.meter.used.checks && b.meter.used.checks <= 10000000000000000
+  requires -10000000000000000 <= b.meter.used.retries && b.meter.used.retries <= 10000000000000000
+  requires -10000000000000000 <= e.charge.delegations && e.charge.delegations <= 10000000000000000
+  requires -10000000000000000 <= e.charge.commands && e.charge.commands <= 10000000000000000
+  requires -10000000000000000 <= e.charge.reviews && e.charge.reviews <= 10000000000000000
+  requires -10000000000000000 <= e.charge.checks && e.charge.checks <= 10000000000000000
+  requires -10000000000000000 <= e.charge.retries && e.charge.retries <= 10000000000000000
+  requires b.meter.used.failures < 9223372036854775807 && b.meter.used.tools < 9223372036854775807
+{
+  let mut next:Session=b;
+  let reply:Reply=apply(inout next,e);
+  return Snapshot{session:next,reply:reply};
+}
+
+// Project optional owned vectors at the test ABI, preserving absent vs present-empty.
+pub struct Saved {
+  title:String, done:Vec<String>, targets:Option<Counts>, has_verify:bool, verify:Vec<Check>,
+  has_conflicts:bool, conflicts:Vec<String>, state:Option<String>, by:Option<Author>, updated:i64
+}
+pub fn saved(c:ref CardInput,title:str,done:Vec<String>,note:str,items:Vec<Check>,conflicts:Vec<String>,state:str,now:i64)->Saved ! alloc {
+  let mut v:Card=make_card(c,title,done,note,items,conflicts,state,now);
+  let title_out:String=move v.deliverable;
+  v.deliverable=string_new();
+  let done_out:Vec<String> =move v.done;
+  v.done=vec_new::<String>();
+  let state_out:Option<String> =move v.state;
+  v.state=None;
+  let verify:Option<Vec<Check>> =move v.verify;
+  v.verify=None;
+  let conflicts_out:Option<Vec<String>> =move v.conflicts;
+  v.conflicts=None;
+  let mut out:Saved=Saved{title:move title_out,done:move done_out,targets:None,
+    has_verify:false,verify:vec_new::<Check>(),has_conflicts:false,conflicts:vec_new::<String>(),
+    state:move state_out,by:v.by,updated:v.updated};
+  match v.targets {Some(t)=>{out.targets=Some(move t);} None=>{}}
+  match verify {Some(items_out)=>{out.has_verify=true;out.verify=move items_out;} None=>{}}
+  match conflicts_out {Some(lines)=>{out.has_conflicts=true;out.conflicts=move lines;} None=>{}}
+  return move out;
+}
+
+// Test adapters replay a clock or a turn locally; neither table crosses the ABI.
+pub fn inspect_runs(events:[RunInput],changed:bool)->Runs ! alloc {
+  let mut runs:HashMap<String,bool> =map_new::<String,bool>();
+  for i in 0..len(events) invariant len(runs)<=i {
+    runs=map_insert::<String,bool>(move runs,string_from(events[i].key),events[i].waiting);
+  }
+  return run_state(runs,changed);
+}
+pub fn tool_trace(events:Vec<String>,key:str)->bool ! alloc requires len(events)<1099511627776 {
+  let mut seen:HashSet<String> =set_new::<String>();
+
+  for i in 0..len(events) invariant len(seen)<=i {
+    let inserted:bool=set_insert::<String>(inout seen,string_from(vec_get::<String>(events,i)));
+  }
+  return first_activity(inout seen,key);
+}

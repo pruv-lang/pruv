@@ -1,0 +1,19 @@
+pub enum Change{Start,Wait,End}
+pub struct RunInput{kind:Change,key:String,waiting:bool}
+fn update_run(inout runs:HashMap<String,bool>,event:ref RunInput)->bool ! alloc
+  requires len(runs)<1099511627776
+  ensures len(runs)<=len(old(runs))+1
+{
+  match event.kind{
+    Change::Start=>{runs=map_insert::<String,bool>(move runs,string_from(event.key),false);return true;}
+    Change::Wait=>{
+      match map_get_mut::<String,bool>(inout runs,event.key){
+        Some(v)=>{if *v!=event.waiting{*v=event.waiting;return true;}}
+        None=>{}
+      }
+      return false;
+    }
+    Change::End=>{return map_remove::<String,bool>(inout runs,event.key);}
+  }
+}
+// type/inout_type 3:15 inout parameter runs cannot have the type HashMap<String, bool>

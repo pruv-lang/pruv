@@ -1,0 +1,51 @@
+pub enum Change{Start,Wait,End}
+pub struct RunInput{kind:Change,key:String,waiting:bool}
+fn run_state(runs:HashMap<String,bool>,changed:bool)->Runs {
+  let mut consuming:bool=false;
+  for (key,waiting) in runs {if !waiting{consuming=true;}}
+  return Runs{changed:changed,any:len(runs)>0,consuming:consuming};
+}
+fn first_activity(inout seen:HashSet<String>,key:str)->bool ! alloc
+  requires len(seen)<1099511627776
+{
+  return set_insert::<String>(inout seen,key);
+}
+
+pub enum Action {CancelRecovery, StopMain, StopDelegation, StopAttachedTurns, HoldQueued, Save, Changed, Announce, CarryHeld, DropHeld, Queue, Release, Wake}
+pub struct Call {kind:Action,id:i64,reason:Option<Counter>}
+fn action(kind:Action)->Call{return Call{kind:kind,id:0,reason:None};}
+pub fn actions(f:ref Effects,ids:[i64])->Vec<Call> ! alloc
+  requires len(ids)<=1099511627760
+  ensures len(result)<=len(ids)+15
+{
+  let mut out:Vec<Call> =vec_new::<Call>();
+  if f.drop_held{out=vec_push::<Call>(move out,action(Action::DropHeld));}
+  if f.save{out=vec_push::<Call>(move out,action(Action::Save));}
+  if f.changed && f.release{out=vec_push::<Call>(move out,action(Action::Changed));}
+  if f.halt{
+    out=vec_push::<Call>(move out,action(Action::CancelRecovery));
+    out=vec_push::<Call>(move out,action(Action::StopMain));
+    for i in 0..len(ids) invariant len(out)<=i+5 {
+      out=vec_push::<Call>(move out,Call{kind:Action::StopDelegation,id:ids[i],reason:None});
+    }
+    out=vec_push::<Call>(move out,action(Action::StopAttachedTurns));
+    out=vec_push::<Call>(move out,action(Action::HoldQueued));
+    out=vec_push::<Call>(move out,action(Action::Save));
+    out=vec_push::<Call>(move out,action(Action::Changed));
+    out=vec_push::<Call>(move out,action(Action::Announce));
+  }
+  if f.changed && !f.release{out=vec_push::<Call>(move out,action(Action::Changed));}
+  match f.carry {Some(id)=>{out=vec_push::<Call>(move out,Call{kind:Action::CarryHeld,id:id,reason:None});} None=>{}}
+  if f.queue!=None{out=vec_push::<Call>(move out,Call{kind:Action::Queue,id:0,reason:f.queue});}
+  if f.release{out=vec_push::<Call>(move out,action(Action::Release));}
+  if f.wake{out=vec_push::<Call>(move out,action(Action::Wake));}
+  return move out;
+}
+// Payload for the halt record, independent of the lifetime of the running list.
+pub fn stopped_ids(f:ref Effects,ids:[i64])->[i64] ! alloc
+  ensures f.halt ==> len(result)==len(ids)
+  ensures !f.halt ==> len(result)==0
+{
+  if f.halt {return copy(ids);}
+  return alloc(0,0);
+}

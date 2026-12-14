@@ -1,0 +1,14 @@
+fn forget_turn(inout turns:HashMap<String,HashSet<String>>,turn:str)->() {
+  let removed:bool=map_remove::<String,HashSet<String>>(inout turns,turn);
+}
+fn note_tool(inout turns:HashMap<String,HashSet<String>>,turn:str,key:str)->bool ! alloc {
+  match map_get_mut::<String,HashSet<String>>(inout turns,turn) {
+    Some(seen)=>{return set_insert::<String>(inout seen,key);}
+    None=>{}
+  }
+  let mut seen:HashSet<String> =set_new::<String>();
+  let fresh:bool=set_insert::<String>(inout seen,key);
+  turns=map_insert::<String,HashSet<String>>(move turns,string_from(turn),move seen);
+  return fresh;
+}
+// type/foreign_owned_type 1:1 a HashMap value cannot be the collection type HashSet<String>
