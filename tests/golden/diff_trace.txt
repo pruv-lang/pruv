@@ -3702,3 +3702,4 @@ runtime|tests/runtime/t0_r01_len_i64.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/t0_r02_len_str.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/t0_r03_len_edge.pruv	1 case: obl=1 1	default=6f3716b281b3
 runtime|tests/runtime/text_span.pruv	1 case: obl=21 1	default=68f1f89d5566
+runtime|tests/runtime/wasm32_rt_sizes.pruv	1 case: obl=26 1	default=a1332a90c8b1

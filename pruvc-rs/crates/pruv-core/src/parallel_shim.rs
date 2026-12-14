@@ -25,7 +25,7 @@ mod pruv_g7_shim {
     // shared inputs are immutable. Synchronous joins keep every stack context alive.
     unsafe impl ::std::marker::Send for SendJob {}
     impl SendJob {
-        unsafe fn run(self) { (self.0.callback)(self.0.ctx); }
+        unsafe fn run(self) { unsafe { (self.0.callback)(self.0.ctx) } }
     }
     #[unsafe(no_mangle)]
     unsafe extern "C" fn pruv_g7_v1_run(jobs: *const Job, count: i64) {
@@ -36,11 +36,11 @@ mod pruv_g7_shim {
                 let mut spawn_failed = false;
                 for i in 0..count as usize {
                     SPAWN
-                    let job = SendJob(*jobs.add(i));
+                    let job = SendJob(unsafe { *jobs.add(i) });
                     match ::std::thread::Builder::new().spawn_scoped(scope, move || {
                         WAIT
                         PANIC
-                        job.run();
+                        unsafe { job.run() };
                     }) {
                         ::std::result::Result::Ok(h) => handles.push(h),
                         ::std::result::Result::Err(_) => { spawn_failed = true; break; }

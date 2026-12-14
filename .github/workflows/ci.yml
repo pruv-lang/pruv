@@ -190,6 +190,10 @@ jobs:
         run: cargo test --release --locked --workspace
 
       # ---------- Tests: macOS and Linux (everything) ----------
+      # codegen_boundaries builds tests/runtime/wasm32_rt_sizes.pruv for wasm32 and runs it in Node.
+      - name: wasm32 target for the codegen_boundaries wasm32 run
+        if: runner.os != 'Windows'
+        run: rustup target add wasm32-unknown-unknown
       - name: run_all, both backends (compared with the saved row list)
         if: runner.os != 'Windows'
         run: python tests/run_all.py --compiler rs --backend both --compare-rows tests/run_all_rows.txt
