@@ -56,11 +56,6 @@ def oracle(lair):
 def build(compiler):
     resources(8)
     run(compiler, 'root.pruv', '--manifest', 'pruv.json', '--proof-cache', 'work/proofs',
-        '--emit', 'rs', '-o', 'work/product.rs', '--also-llvm', 'work/product.ll', 'work/product_bind.rs')
-    # Keep fixture-only inputs out of the product.
-    (WORK/'test.pruv').write_bytes((HERE/'root.pruv').read_bytes() + (HERE/'fixture.pruv').read_bytes())
-    resources(8)
-    run(compiler, 'work/test.pruv', '--proof-cache', 'work/proofs',
         '--emit', 'rs', '-o', 'work/generated.rs', '--also-llvm', 'work/native.ll', 'work/native.rs')
     compile_harness()
 
@@ -126,16 +121,15 @@ def shapes(path):
 
 def structure():
     generated = shapes('root.pruv')
-    gaps = ({'Table'}, {'digest_records', 'digest_tables'})
-    for hand, pruv, blocked in zip(shapes('hand.rs'), generated, gaps):
-        if hand.keys() - pruv.keys() != blocked:
-            raise RuntimeError('Update the recorded gaps')
+    for hand, pruv in zip(shapes('hand.rs'), generated):
+        if hand.keys() != pruv.keys():
+            raise RuntimeError('Incomplete port')
         for name, shape in pruv.items():
             if hand.get(name) != shape:
                 raise RuntimeError(f'{name} differs: {hand.get(name)} vs {shape}')
-    if tuple(map(len, generated)) != (18, 48):
+    if tuple(map(len, generated)) != (19, 50):
         raise RuntimeError('Incomplete structure review')
-    print('18 types, 48 functions match structural counters. Excluded: Table, digest_tables, digest_records')
+    print('19 types, 50 functions match structural counters.')
 
 
 def judge():

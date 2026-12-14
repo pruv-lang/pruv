@@ -2,9 +2,7 @@
 
 Shadow of Lair `src/backend/record-digest.ts` at `83dad069e`. The normal
 product build covers schema hashing, table selection, SQL generation, row
-serialization and hashing, and copy discovery. The two outer functions
-`digestTables` and `digestRecords` are blocked by SHADOW-DIGEST-G1.
-Their original typed bodies are in [gaps/digest_tables.pruv](gaps/digest_tables.pruv).
+serialization, table and record hashing, and copy discovery.
 
 ## Reproduce
 
@@ -20,15 +18,7 @@ The defaults use the local `pruvc-rs/target/release/pruvc` and
 Omit `--smoke` for correctness only. The runner archives the single pinned
 TS source into a temporary directory under ignored `work/`, strips its
 types in Node, and runs its exports against real in-memory SQLite databases.
-Both the product and the product with the appended test adapter are verified
-with `--emit rs --also-llvm`. The negative repro is separate.
-
-```sh
-pruvc gaps/digest_tables.pruv --emit rs -o work/gap.rs
-```
-
-Expect `type/foreign_owned_type` at 5:75 on the nested row vector. After a
-compiler fix append lines 5 onward to root.pruv to restore the typed entries.
+The runner verifies the product with `--emit rs --also-llvm`.
 
 ## What is compared
 
@@ -43,13 +33,10 @@ SQLite's case-insensitive LIKE wildcard rule. Numeric property names sort
 before other columns in the JSON stream. Blobs use Uint8Array index keys.
 A single SHA-256 state and two reusable numeric buffers cover each table.
 
-The Rust reference uses the typed snapshot directly. Pruv cannot yet nest
-the blob-bearing Cell enum inside Row inside Table. Only the test adapter
-`fixture.pruv` reconstructs typed rows from test cells and drives hash_row.
-It owns those temporary input copies. Product hash_row borrows each cell.
-The harness assembles the Pruv per-table results with the input version.
-This checks the component hashes and row counts, leaving both outer calls
-unverified. There are no trusted Rust transformations.
+All three lanes pass the typed snapshot to digest_records. Tables own
+rows and rows own cells. The inner loop reads the tagged cell in place,
+including text, binary blobs and floating-point numbers. There are no
+trusted Rust transformations.
 
 The JSON scanner adapts lairlink and themescene. It preserves isolated UTF-16
 units in decoded copy fields. SQLite text is read back after binding, so lone
@@ -74,9 +61,8 @@ code units. Expected stream SHA-256 for TS, hand Rust and both Pruv lanes:
 
 `adeb6c838aa6a129cdbc344d5d5d04f9a2986f0df5c933b42ed2ed2f8327ba97`
 
-The shape check compares 18 types and 48 functions by normalized signatures,
-ownership, loop counts and allocation sites. It excludes Table and the two
-blocked functions. The optional loaded smoke times only digest_schema and
+The shape check compares 19 types and 50 functions by normalized signatures,
+ownership, loop counts and allocation sites. The optional loaded smoke times only digest_schema and
 find_copies in process, with 10 alternating pairs of 50 calls per lane on
 case 72. It excludes input construction and output formatting. Ratios at or
-above 1.5x are flagged. The test-only table adapter is never timed.
+above 1.5x are flagged.
