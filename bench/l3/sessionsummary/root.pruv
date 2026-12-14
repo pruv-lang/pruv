@@ -1,0 +1,274 @@
+mod isotime;
+
+// Only the fields read by this projection. Branch and translated messages
+// are opaque stored JSON, forwarded intact without opening their payload.
+pub struct Turn { status: Option<String>, created_at: String, async_questions: Vec<String> }
+pub struct Queued { state: String }
+pub struct Compaction { status: String, kind: Option<String>, created_at: String }
+pub struct Delegation { status: String, mode: String, created_at: String }
+pub struct Attention { kind: String, at: String, sync: Option<String> }
+pub struct Schedule { schedule_id: String, name: String }
+pub struct Person { person_id: String, name: String }
+pub struct Terminal { state: Option<String>, started: Option<bool>, done_at: Option<String> }
+pub struct Folder { made: bool, path: Option<String> }
+pub struct SyncData { conflict_of: Option<String>, conflict_title: Option<String> }
+pub struct Session {
+  id: String, title: String, temporary: bool, settings_assistant: Option<String>,
+  pinned: Option<bool>, folder_id: Option<String>, project_id: Option<String>, tag_id: Option<String>,
+  no_folder: bool, project_path: String, engine: Option<String>, model: String,
+  created_at: String, updated_at: String, turns: Vec<Turn>, queue: Vec<Queued>,
+  compactions: Vec<Compaction>, delegations: Vec<Delegation>, chat_folder: Option<Folder>,
+  worktree_id: Option<String>, branch: Option<String>, parent_id: Option<String>,
+  auto_compact_tokens: Option<i64>, sync: Option<SyncData>, scheduled: Option<Schedule>,
+  approval_override: Option<String>, run_as: Option<Person>, imported_source: Option<String>,
+  terminal: Option<Terminal>
+}
+pub struct SummaryParts {
+  comment_count: i64, sync_foreign: Option<String>, approval: String,
+  locked_reason: Option<String>, locked_i18n: Option<String>, ending: bool,
+  source_root: Option<String>, parent_live: bool, running: bool, effective_auto_compact: Option<i64>
+}
+pub struct Entry {
+  session: Session, attention: Vec<Attention>, parts: SummaryParts, can_delete: bool
+}
+pub struct Outcome { at: String, answer_only: bool }
+pub struct Scheduled { schedule_id: String, name: String, only_scheduled: Option<bool> }
+pub struct Summary {
+  id: String, title: String, temporary: Option<bool>, settings_assistant: Option<bool>,
+  ending: Option<bool>, pinned: bool, folder_id: Option<String>, project_id: Option<String>,
+  tag_id: Option<String>, no_folder: Option<bool>, project_path: String, engine: String,
+  model: String, created_at: String, updated_at: String, approval: String,
+  locked_reason: Option<String>, locked_i18n: Option<String>, chat_folder_path: Option<String>,
+  worktree_id: Option<String>, source_root: Option<String>, marks: Marks, branch: Option<String>,
+  parent_id: Option<String>, auto_compact_tokens: Option<i64>, effective_auto_compact_tokens: Option<i64>,
+  open_question: Option<bool>, sync_foreign: Option<String>, sync_conflict: Option<bool>,
+  conflict_title: Option<String>, scheduled: Option<Scheduled>, approval_override: Option<String>,
+  run_as: Option<Person>, comment_count: Option<i64>, queued: Option<usize>, held: Option<usize>,
+  activity: Activity, from_lair: Option<bool>,
+  terminal: Option<Terminal>
+}
+
+fn flag(value: bool) -> Option<bool> {
+  if value { return Some(true); }
+  return None;
+}
+fn count(n: usize) -> Option<usize> {
+  if n != 0 { return Some(n); }
+  return None;
+}
+fn present(s: Option<String>) -> bool {
+  if let Some(v) = s { return len(v) > 0; }
+  return false;
+}
+fn copied(s: Option<String>) -> Option<String> ! alloc {
+  if let Some(v) = s { return Some(string_from(v)); }
+  return None;
+}
+fn nonempty(s: Option<String>) -> Option<String> ! alloc {
+  if present(s) { return copied(s); }
+  return None;
+}
+fn pinned(s: Session) -> bool {
+  if let Some(v) = s.pinned { return v; }
+  return false;
+}
+fn compare(a: Entry, b: Entry) -> i64 {
+  let left: bool = pinned(a.session);
+  let right: bool = pinned(b.session);
+  if left != right { if left { return -1; } return 1; }
+  return str_cmp(b.session.updated_at,a.session.updated_at);
+}
+fn has_open_question(s: Session) -> bool {
+  if len(s.turns) == 0 { return false; }
+  return len(vec_get::<Turn>(s.turns,len(s.turns)-1).async_questions) > 0;
+}
+
+// A borrowed start and its presence bit. Empty text can itself be a start.
+struct Start { active: bool, at: ref str }
+
+pub struct Marks { unread: Option<bool>, asking: Option<bool>, outcome: Option<Outcome> }
+pub fn attention_marks(e: Entry) -> Marks ! alloc {
+  let mut asking: bool = false;
+  let mut conflict: bool = false;
+  let mut outcome: Option<usize> = None;
+  // Defer parsing until a second candidate. Invalid first dates never lose.
+  let mut compared: bool = false;
+  let mut latest: Option<i64> = None;
+  for i in 0..usize(len(e.attention))
+    invariant is_some(outcome) ==> some_val(outcome) < i
+  {
+    let item: ref Attention = vec_get::<Attention>(e.attention,i);
+    if item.kind == "question" { asking = true; }
+    if item.kind == "sync" {
+      if let Some(v) = item.sync { if v == "conflict" { conflict = true; } }
+    }
+    if item.kind != "result" && item.kind != "failed" && item.kind != "unknown" { continue; }
+    if let Some(j) = outcome {
+      if !compared {
+        latest = crate::isotime::ms_from_iso(vec_get::<Attention>(e.attention,j).at);
+        compared = true;
+      }
+      let Some(prev) = latest else { continue; };
+      let Some(next) = crate::isotime::ms_from_iso(item.at) else { continue; };
+      if next <= prev { continue; }
+      latest = Some(next);
+    }
+    outcome = Some(i);
+  }
+  let mut unread_outcome: Option<Outcome> = None;
+  let mut unread: bool = conflict;
+  if let Some(j) = outcome {
+    let item: ref Attention = vec_get::<Attention>(e.attention,j);
+    unread = true;
+    unread_outcome = Some(Outcome { at: string_from(item.at), answer_only: item.kind == "result" && len(e.attention) == 1 });
+  }
+  return Marks { unread: flag(unread), asking: flag(asking), outcome: move unread_outcome };
+}
+
+pub struct Activity {
+  status: String, compacting: Option<bool>, summarizing: Option<bool>, since: Option<String>,
+  delegating: Option<usize>, commands: Option<usize>
+}
+fn activity(e: Entry) -> Activity ! alloc {
+  let s: ref Session = e.session;
+  let mut status: String = string_new();
+  let initial: ref str = s.created_at;
+  let mut since: Start = Start { active: false, at: initial };
+  if len(s.turns) > 0 {
+    let last: ref Turn = vec_get::<Turn>(s.turns,len(s.turns)-1);
+    if let Some(value) = last.status { status = string_from(value); } else { status = string_from("idle"); }
+    if status == "running" || status == "stopping" {
+      let start: ref str = last.created_at;
+      since = Start { active: true, at: start };
+    }
+  } else { status = string_from("idle"); }
+  let mut compacting: bool = false;
+  let mut summarizing: bool = false;
+  for i in 0..usize(len(s.compactions)) {
+    let c: ref Compaction = vec_get::<Compaction>(s.compactions,i);
+    if c.status != "running" { continue; }
+    compacting = true;
+    if let Some(kind) = c.kind { if kind == "summary" { summarizing = true; } }
+    if !since.active || str_cmp(c.created_at,since.at) < 0 {
+      let start: ref str = c.created_at;
+      since = Start { active: true, at: start };
+    }
+  }
+  let mut delegating: usize = 0;
+  let mut commands: usize = 0;
+  for i in 0..usize(len(s.delegations)) invariant commands <= delegating && delegating <= i {
+    let d: ref Delegation = vec_get::<Delegation>(s.delegations,i);
+    if d.status != "running" { continue; }
+    delegating = delegating + 1;
+    if d.mode == "command" { commands = commands + 1; }
+    if !since.active || str_cmp(d.created_at,since.at) < 0 {
+      let start: ref str = d.created_at;
+      since = Start { active: true, at: start };
+    }
+  }
+  let mut working: Option<String> = None;
+  if since.active { working = Some(string_from(since.at)); }
+  return Activity { status: move status, compacting: flag(compacting), summarizing: flag(summarizing),
+    since: move working, delegating: count(delegating), commands: count(commands) };
+}
+
+fn folder_path(s: Session) -> Option<String> ! alloc {
+  let mut chat: Option<String> = None;
+  if let Some(f) = s.chat_folder {
+    if let Some(path) = f.path {
+      if f.made && len(path) > 0 && path == s.project_path { chat = Some(string_from(path)); }
+    }
+  }
+  return move chat;
+}
+fn engine_name(s: Session) -> String ! alloc {
+  let mut engine: String = string_new();
+  if let Some(name) = s.engine { engine = string_from(name); } else { engine = string_from("codex"); }
+  return move engine;
+}
+fn schedule(s: Session, can_delete: bool) -> Option<Scheduled> ! alloc {
+  let mut scheduled: Option<Scheduled> = None;
+  if let Some(job) = s.scheduled {
+    scheduled = Some(Scheduled { schedule_id: string_from(job.schedule_id), name: string_from(job.name), only_scheduled: flag(can_delete) });
+  }
+  return move scheduled;
+}
+fn run_as(s: Session) -> Option<Person> ! alloc {
+  let mut person: Option<Person> = None;
+  if let Some(who) = s.run_as {
+    person = Some(Person { person_id: string_from(who.person_id), name: string_from(who.name) });
+  }
+  return move person;
+}
+fn terminal_view(s: Session) -> Option<Terminal> ! alloc {
+  let mut terminal: Option<Terminal> = None;
+  if let Some(t) = s.terminal {
+    terminal = Some(Terminal { state: copied(t.state), started: t.started, done_at: copied(t.done_at) });
+  }
+  return move terminal;
+}
+fn when(show: bool, value: Option<String>) -> Option<String> ! alloc {
+  if show { return copied(value); }
+  return None;
+}
+
+fn session_summary(e: Entry) -> Summary ! alloc {
+  let s: ref Session = e.session;
+  let p: ref SummaryParts = e.parts;
+  let mut queued: usize = 0;
+  for k in 0..usize(len(s.queue)) invariant queued <= k {
+    if vec_get::<Queued>(s.queue,k).state != "held" { queued = queued + 1; }
+  }
+  let marks: Marks = attention_marks(e);
+  let work: Activity = activity(e);
+  let worktree: bool = present(s.worktree_id);
+  let mut sync_conflict: bool = false;
+  let mut title: Option<String> = None;
+  if let Some(sync) = s.sync {
+    sync_conflict = present(sync.conflict_of);
+    title = copied(sync.conflict_title);
+  }
+  let mut comments: Option<i64> = None;
+  if p.comment_count != 0 { comments = Some(p.comment_count); }
+  let mut assistant: bool = false;
+  if let Some(settings) = s.settings_assistant { assistant = true; }
+  let mut imported: bool = false;
+  if let Some(origin) = s.imported_source { imported = origin == "lair"; }
+  return Summary {
+    id: string_from(s.id), title: string_from(s.title), temporary: flag(s.temporary),
+    settings_assistant: flag(assistant), ending: flag(s.temporary && p.ending),
+    pinned: pinned(s), folder_id: copied(s.folder_id), project_id: copied(s.project_id),
+    tag_id: nonempty(s.tag_id), no_folder: flag(s.no_folder), project_path: string_from(s.project_path),
+    engine: engine_name(s), model: string_from(s.model), created_at: string_from(s.created_at),
+    updated_at: string_from(s.updated_at), approval: string_from(p.approval),
+    locked_reason: copied(p.locked_reason), locked_i18n: copied(p.locked_i18n), chat_folder_path: folder_path(s),
+    worktree_id: when(worktree,s.worktree_id), source_root: when(worktree,p.source_root),
+    marks: move marks, branch: copied(s.branch), parent_id: when(p.parent_live,s.parent_id),
+    auto_compact_tokens: s.auto_compact_tokens, effective_auto_compact_tokens: p.effective_auto_compact,
+    open_question: flag(has_open_question(s) && !p.running), sync_foreign: copied(p.sync_foreign),
+    sync_conflict: flag(sync_conflict), conflict_title: move title, scheduled: schedule(s,e.can_delete),
+    approval_override: nonempty(s.approval_override), run_as: run_as(s), comment_count: comments,
+    queued: count(queued), held: count(len(s.queue)-queued),
+    activity: move work, from_lair: flag(imported), terminal: terminal_view(s)
+  };
+}
+
+pub fn snapshot_rows(entries: Vec<Entry>, hide: bool) -> Vec<Summary> ! alloc
+  ensures len(result) <= len(entries)
+  ensures !hide ==> len(result) == len(entries)
+{
+  let mut order: Vec<ref Entry> = vec_new::<ref Entry>();
+  for i in 0..usize(len(entries))
+    invariant len(order) <= i && (!hide ==> len(order) == i)
+  {
+    let e: ref Entry = vec_get::<Entry>(entries,i);
+    if !hide || !e.session.temporary { vec_push::<ref Entry>(inout order,vec_get::<Entry>(entries,i)); }
+  }
+  vec_sort_by::<ref Entry>(inout order,compare);
+  let mut rows: Vec<Summary> = vec_with_capacity::<Summary>(usize(len(order)));
+  for i in 0..usize(len(order)) invariant len(rows) == i {
+    let e: ref Entry = vec_get::<ref Entry>(order,i);
+    rows = vec_push::<Summary>(move rows,session_summary(e));
+  }
+  return move rows;
+}

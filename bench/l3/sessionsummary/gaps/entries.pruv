@@ -1,0 +1,6 @@
+pub struct Entry { turns: Vec<String> }
+pub fn snapshot_rows(entries: [Entry]) -> usize {
+  return usize(len(entries));
+}
+// type/type_argument (2:5) crate::Entry cannot be an array element
+// fix: arrays hold i64, u8, u16, bool, f64 or an Element type parameter
