@@ -191,7 +191,6 @@ fn main() {
                 let ranked: Vec<usize> = (0..r.number()).map(|_| r.number()).collect();
                 rendered(&mut out, page(&entries, &ranked, &ch, off, limit, bytes));
             }
-            #[cfg(not(native))]
             "D" => ids(&mut out, &probe_defaults(&entries)),
             "F" => {
                 let i = r.number();

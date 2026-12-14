@@ -1,15 +1,3 @@
-pub fn probe_defaults(entries: [Entry]) -> Vec<usize> ! alloc {
-    let order: Vec<usize> = name_order(entries);
-    let mut picks: Vec<Pick> = vec_with_capacity::<Pick>(usize(len(entries)));
-    for id in &order {
-        if id >= len(entries) { continue; }
-        let e: ref Entry = entries[id];
-        let channel: i64 = channel_rank(e.channel);
-        if channel < 15 { picks.push(Pick{id:id,channel:channel,desc:e.desc,round:0}); }
-    }
-    return default_actions(move picks);
-}
-
 // Test entry. The index stays in Pruv for the entire catalog batch.
 pub struct Query { text: String, channel: String, offset: usize, limit: usize, budget: usize }
 pub struct Answer { ids: Vec<usize>, page_text: Option<String> }

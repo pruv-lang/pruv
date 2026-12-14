@@ -1,13 +1,3 @@
-fn name_order(entries: [Entry]) -> Vec<usize> ! alloc {
-    let mut order: Vec<usize> = vec_with_capacity::<usize>(usize(len(entries)));
-    for i in 0..len(entries) { order.push(usize(i)); }
-    order.sort_by(|a: usize, b: usize| -> i64 {
-        if a >= len(entries) || b >= len(entries) { return 0; }
-        return compare(entries[a].name,entries[b].name);
-    });
-    return move order;
-}
-
 struct Posting { ids: Vec<usize> }
 struct Index { rows: Vec<Row>, grams: HashMap<i64,Posting>, defaults: Vec<usize> }
 fn index_field(inout grams: HashMap<i64,Posting>, s: str, id: usize) -> () ! alloc {
@@ -54,7 +44,7 @@ fn make_index(entries: [Entry]) -> Index ! alloc {
     return Index{rows:move rows,grams:move grams,defaults:default_actions(move picks)};
 }
 
-fn weigh(idx: Index, w: str, split: bool, inout scores: Vec<Score>) -> () {
+fn weigh(idx: Index, w: str, split: bool, inout scores: [Score]) -> () {
     let mut prev: i64 = -1;
     let mut best: i64 = -1;
     let mut size: usize = usize(len(idx.rows));

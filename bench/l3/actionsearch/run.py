@@ -82,15 +82,9 @@ def build(compiler):
 
 
 def judge():
-    for source, dest in [('common','subset'),('expected','subexpected')]:
-        with (WORK/source).open('rb') as src, (WORK/dest).open('wb') as dst:
-            dst.writelines(line for line in src if line.split(None,1)[0] != b'D')
-
     for mode, source, output, lanes, count, digest in [
-        ('common', 'common', 'expected', LANES[:2], 46242,
+        ('common', 'common', 'expected', LANES, 46242,
          '1fbbfb80b6e304aa68d2dc8a3ddb75470feb8ca1f66cfcba0df8bf2b19000c88'),
-        ('shared', 'subset', 'subexpected', LANES, 46236,
-         'ad16558035e00e17bfd2b92a726b7a3fa24c81ac58e42ef32a9e851b517403f7'),
         ('full', 'input', 'oracle', LANES[:2], 3320,
          'd795da727b06e585257ec5c022adea23d9f7425cf90439cfe968425e7596d0ec')
     ]:
@@ -147,17 +141,10 @@ def structure():
     records, pruv = shape((HERE/'root.pruv').read_text()+(HERE/'gaps/index.pruv').read_text(),True)
     if records != types or len(types) != 6 or hand.keys() != pruv.keys() or len(hand) != 19:
         raise RuntimeError('Review type or function inventory')
-    gaps = {'page':(1,'&[usize]','&Vec<usize>'), 'hints':(1,'&[usize]','&Vec<usize>'),
-            'weigh':(3,'&mut[Score]','&mutVec<Score>')}
-    for name,(params,result,counts) in hand.items():
-        if name in gaps:
-            pos, before, after = gaps[name]
-            if params[pos] != before:
-                raise RuntimeError(f'Review {name}')
-            params[pos] = after
-        if (params,result,counts) != pruv[name]:
+    for name in hand:
+        if hand[name] != pruv[name]:
             raise RuntimeError(f'{name}: {hand[name]} vs {pruv[name]}')
-    print('6 records, 19 functions, 3 slice signature differences (page, hints, weigh)')
+    print('6 records, 19 functions, 0 signature or operation-count differences')
 
 
 def smoke():

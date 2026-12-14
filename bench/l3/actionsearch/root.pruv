@@ -147,12 +147,12 @@ fn quote(inout out: String, s: str) -> () ! alloc {
     out.push('"');
 }
 
-fn hints(entries: [Entry], ranked: Vec<usize>, channel: str) -> String ! alloc {
+fn hints(entries: [Entry], ranked: [usize], channel: str) -> String ! alloc {
     let mut other: String = string_new();
     let mut count: usize = 0;
     for i in 0..len(ranked) invariant count <= i {
         if usize(i) >= OTHER_CHANNEL_WINDOW { break; }
-        let id: usize = vec_get::<usize>(ranked,i);
+        let id: usize = ranked[i];
         if id >= len(entries) { continue; }
         let e: ref Entry = entries[id];
         if e.channel == channel { continue; }
@@ -170,7 +170,7 @@ fn hints(entries: [Entry], ranked: Vec<usize>, channel: str) -> String ! alloc {
     return move other;
 }
 
-pub fn page(entries: [Entry], ranked: Vec<usize>, channel: str, offset: usize,
+pub fn page(entries: [Entry], ranked: [usize], channel: str, offset: usize,
             limit: usize, budget: usize) -> Option<String> ! alloc
     requires budget <= 4294967295
 {
@@ -184,7 +184,7 @@ pub fn page(entries: [Entry], ranked: Vec<usize>, channel: str, offset: usize,
     let mut matched: usize = 0;
     let mut count: usize = 0;
     for i in 0..len(ranked) invariant count <= matched && matched <= i {
-        let id: usize = vec_get::<usize>(ranked,i);
+        let id: usize = ranked[i];
         if id >= len(entries) { continue; }
         let e: ref Entry = entries[id];
         if len(channel) > 0 && channel != e.channel { continue; }
@@ -209,4 +209,14 @@ pub fn page(entries: [Entry], ranked: Vec<usize>, channel: str, offset: usize,
     out.push_int(len(entries));
     out.push('}');
     return Some(move out);
+}
+
+fn name_order(entries: [Entry]) -> Vec<usize> ! alloc {
+    let mut order: Vec<usize> = vec_with_capacity::<usize>(usize(len(entries)));
+    for i in 0..len(entries) { order.push(usize(i)); }
+    order.sort_by(|a: usize, b: usize| -> i64 {
+        if a >= len(entries) || b >= len(entries) { return 0; }
+        return compare(entries[a].name,entries[b].name);
+    });
+    return move order;
 }
