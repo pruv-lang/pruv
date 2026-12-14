@@ -1,0 +1,373 @@
+fn has_prefix(s: str, prefix: str) -> bool
+  ensures result ==> len(prefix) <= len(s)
+{
+  if len(prefix) > len(s) { return false; }
+  let mut i: i64 = 0;
+  while i < len(prefix)
+    invariant 0 <= i && i <= len(prefix) && len(prefix) <= len(s)
+    decreases len(prefix) - i
+  {
+    if s[i] != prefix[i] { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub fn clean(title: str) -> String ! alloc
+{
+  if len(title) == 0 || has_prefix(title, "New session - ") || has_prefix(title, "Child session - ") {
+    return string_new();
+  }
+  return crate::data::line(title);
+}
+
+fn array_start(d: crate::json::JsonDocument, id: i64) -> i64
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+  ensures result == -1 || (0 <= result && result < len(d.tape)/6)
+{
+  if crate::data::kind(d, id) != 5 { return -1; }
+  return crate::data::first(d, id);
+}
+
+fn item_text(d: crate::json::JsonDocument, item: i64) -> String ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+{
+  let direct: i64 = crate::data::field(d, item, "text");
+  if crate::data::kind(d, direct) == 4 {
+    return crate::data::text(d, direct);
+  }
+  let mut out: String = string_new();
+  let mut part: i64 = array_start(d, crate::data::field(d, item, "content"));
+  while part >= 0
+    invariant -1 <= part && part < len(d.tape)
+    decreases len(d.tape) - part
+  {
+    if crate::data::kind(d, part) == 6 {
+      let piece: String = crate::data::get(d, part, "text");
+      if len(piece) > 0 {
+        crate::data::join(inout out, piece);
+      }
+    }
+    part = crate::data::next(d, part);
+  }
+  return move out;
+}
+
+struct RawTurn {
+  prompt: String,
+  replies: Vec<String>,
+  tools: i64,
+  plan_text: String,
+  created: String,
+  completed: String,
+  reply_bytes: i64,
+}
+
+fn read_turn(d: crate::json::JsonDocument, turn: i64) -> RawTurn ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+  ensures 0 <= result.reply_bytes && result.reply_bytes <= 32768
+  ensures 0 <= result.tools
+{
+  let mut prompt: String = string_new();
+  let mut replies: Vec<String> = vec_new::<String>();
+  let mut tools: i64 = 0;
+  let mut plan_text: String = string_new();
+  let mut reply_bytes: i64 = 0;
+  let mut item: i64 = array_start(d, crate::data::field(d, turn, "items"));
+  while item >= 0
+    invariant -1 <= item && item < len(d.tape)
+    invariant 0 <= reply_bytes && reply_bytes <= 32768
+    invariant 0 <= tools
+    decreases len(d.tape) - item
+  {
+    if crate::data::kind(d, item) == 6 {
+      if crate::data::is(d, item, "type", "userMessage") {
+        let piece: String = item_text(d, item);
+        if !crate::text::is_blank(piece) {
+          crate::data::join(inout prompt, piece);
+        }
+      } else if crate::data::is(d, item, "type", "agentMessage") {
+        if !crate::data::is(d, item, "phase", "commentary") {
+          let piece: String = item_text(d, item);
+          if !crate::text::is_blank(piece) {
+            reply_bytes = reply_bytes + len(piece);
+            if reply_bytes > 32768 { reply_bytes = 32768; }
+            replies = vec_push::<String>(move replies, move piece);
+          }
+        }
+      } else if crate::data::is(d, item, "type", "plan") {
+        let piece: String = crate::data::get(d, item, "text");
+        if !crate::text::is_blank(piece) {
+          plan_text = move piece;
+        }
+      } else if !crate::data::is(d, item, "type", "reasoning") {
+        tools = tools + 1;
+      }
+    }
+    item = crate::data::next(d, item);
+  }
+  let created: String = crate::data::iso(d, crate::data::field(d, turn, "startedAt"));
+  let completed: String = crate::data::iso(d, crate::data::field(d, turn, "completedAt"));
+  return RawTurn {
+    prompt: move prompt,
+    replies: move replies,
+    tools: tools,
+    plan_text: move plan_text,
+    created: move created,
+    completed: move completed,
+    reply_bytes: reply_bytes,
+  };
+}
+
+fn collect_turn(inout c: crate::turns::Collector, turn: RawTurn) -> () ! alloc
+  requires crate::turns::ok(c) && c.begun < 1000000000000
+  requires 0 <= turn.tools && turn.tools <= 1000000000000000
+  ensures crate::turns::ok(c)
+  ensures c.begun == old(c).begun + 1
+{
+  crate::turns::begin(inout c, turn.prompt, crate::data::stamp(turn.created));
+  let mut i: usize = 0;
+  while i < len(turn.replies)
+    invariant i <= len(turn.replies)
+    invariant crate::turns::ok(c)
+    invariant crate::turns::tools_within(c, 0)
+    decreases len(turn.replies) - i
+  {
+    let piece: ref str = vec_get::<String>(turn.replies, i);
+    crate::turns::answer(inout c, piece, crate::data::stamp(turn.completed));
+    i = i + 1;
+  }
+  crate::turns::tool(inout c, turn.tools);
+}
+
+fn codex_model(d: crate::json::JsonDocument, meta: i64) -> String ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+{
+  let model: i64 = crate::data::field(d, meta, "model");
+  let mut id: String = string_new();
+  if crate::data::kind(d, model) == 4 {
+    id = crate::data::text(d, model);
+  } else if crate::data::kind(d, model) == 6 {
+    id = crate::data::get(d, model, "id");
+  }
+  if crate::data::units(id) > 200 { return string_new(); }
+  return crate::data::owned(crate::text::trim(id));
+}
+
+fn has_phrase(s: str, phrase: str) -> bool {
+  if len(phrase) > len(s) { return false; }
+  for i in 0..len(s)-len(phrase)+1 {
+    let mut same: bool = true;
+    for j in 0..len(phrase) {
+      let mut c: i64 = s[i+j];
+      if 65 <= c && c <= 90 { c = c+32; }
+      if c != phrase[j] { same = false; break; }
+    }
+    if same { return true; }
+  }
+  return false;
+}
+
+pub fn codex(d: crate::json::JsonDocument, folder: str) -> crate::data::Record ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+{
+  let meta: i64 = crate::data::field(d, 0, "thread");
+  let cwd_id: i64 = crate::data::field(d, meta, "cwd");
+  if crate::data::kind(d,crate::data::field(d,meta,"rpcError")) == 6 || crate::data::kind(d, meta) != 6 || crate::data::kind(d, cwd_id) != 4 {
+    return crate::data::fail("not-found");
+  }
+  let cwd: String = crate::data::text(d, cwd_id);
+  if !crate::data::same_folder(cwd, folder) {
+    return crate::data::fail("not-found");
+  }
+
+  let mut last_plan: crate::data::Plan = crate::data::empty_plan();
+  let mut plan_seen: bool = false;
+  let mut newest: Vec<RawTurn> = vec_new::<RawTurn>();
+  let mut bytes: i64 = 0;
+  let mut more: bool = false;
+  let mut page_count: i64 = 0;
+  let mut page: i64 = array_start(d, crate::data::field(d, 0, "pages"));
+
+  while page >= 0 && page_count < 40
+    invariant -1 <= page && page < len(d.tape)
+    invariant 0 <= page_count && page_count <= 40
+    invariant len(newest) <= 200
+    invariant 0 <= bytes && bytes <= 2097152
+    decreases 40 - page_count
+  {
+    page_count = page_count + 1;
+    let err: i64 = crate::data::field(d,page,"rpcError");
+    if crate::data::kind(d,err) == 6 {
+      if crate::data::num(d,crate::data::field(d,err,"code"),0) == -32601 { return crate::data::fail("codex-unsupported"); }
+      let msg: String = crate::data::get(d,err,"message");
+      if has_phrase(msg,"not found") || has_phrase(msg,"no rollout") || has_phrase(msg,"unknown thread") {
+        return crate::data::fail("not-found");
+      }
+      return crate::data::fail("read-failed");
+    }
+    let data: i64 = crate::data::field(d, page, "data");
+    let mut turn: i64 = array_start(d, data);
+    let has_data: bool = turn >= 0;
+    while turn >= 0
+      invariant -1 <= turn && turn < len(d.tape)
+      invariant len(newest) <= 200
+      invariant 0 <= bytes && bytes <= 2097152
+      decreases len(d.tape) - turn
+    {
+      if crate::data::kind(d, turn) == 6 {
+        let raw: RawTurn = read_turn(d, turn);
+
+        // Inspect plans before filtering turns or applying the budget.
+        if !plan_seen && len(raw.plan_text) > 0 {
+          plan_seen = true;
+          if len(raw.completed) > 0 {
+            last_plan = crate::plan::codex_plan(raw.plan_text, raw.completed);
+          } else {
+            last_plan = crate::plan::codex_plan(raw.plan_text, raw.created);
+          }
+        }
+
+        if len(raw.prompt) > 0 || len(raw.replies) > 0 {
+          let size: i64 = len(raw.prompt) + raw.reply_bytes;
+          if len(newest) >= 200 || bytes + size > 2097152 {
+            more = true;
+            break;
+          }
+          bytes = bytes + size;
+          newest = vec_push::<RawTurn>(move newest, move raw);
+        }
+      }
+      turn = crate::data::next(d, turn);
+    }
+    if more { break; }
+    let cursor: String = crate::data::get(d, page, "nextCursor");
+    if len(cursor) == 0 || !has_data { break; }
+    if page_count == 40 {
+      more = true;
+      break;
+    }
+    page = crate::data::next(d, page);
+  }
+
+  let mut c: crate::turns::Collector = crate::turns::new_collector();
+  let mut left: usize = len(newest);
+  while left > 0
+    invariant left <= len(newest) && len(newest) <= 200
+    invariant crate::turns::ok(c)
+    invariant c.begun + left == len(newest)
+    decreases left
+  {
+    left = left - 1;
+    collect_turn(inout c, vec_get::<RawTurn>(newest, left));
+  }
+  let model: String = codex_model(d, meta);
+  let name: String = crate::data::get(d, meta, "name");
+  let title: String = crate::data::line(crate::text::trim(name));
+  return crate::data::finish(move c, more, move title, move model, move last_plan);
+}
+
+struct MessageParts {
+  body: String,
+  tools: i64,
+}
+
+fn message_parts(d: crate::json::JsonDocument, parts: i64, skip_marked: bool) -> MessageParts ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+  ensures 0 <= result.tools
+{
+  let mut body: String = string_new();
+  let mut tools: i64 = 0;
+  let mut part: i64 = array_start(d, parts);
+  while part >= 0
+    invariant -1 <= part && part < len(d.tape)
+    invariant 0 <= tools
+    decreases len(d.tape) - part
+  {
+    if crate::data::kind(d, part) == 6 {
+      if crate::data::is(d, part, "type", "text") {
+        let marked: bool = skip_marked && (crate::data::flag(d, part, "synthetic") || crate::data::flag(d, part, "ignored"));
+        if !marked {
+          let piece: String = crate::data::get(d, part, "text");
+          if !crate::text::is_blank(piece) {
+            crate::data::join(inout body, piece);
+          }
+        }
+      } else if crate::data::is(d, part, "type", "tool") {
+        tools = tools + 1;
+      }
+    }
+    part = crate::data::next(d, part);
+  }
+  return MessageParts { body: move body, tools: tools };
+}
+
+pub fn opencode(d: crate::json::JsonDocument, fallback: str) -> crate::data::Record ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+{
+  let messages: i64 = crate::data::field(d, 0, "messages");
+  if crate::data::kind(d, 0) != 6 || crate::data::kind(d, messages) != 5 {
+    return crate::data::fail("read-failed");
+  }
+
+  let mut c: crate::turns::Collector = crate::turns::new_collector();
+  let mut last_plan: crate::data::Plan = crate::data::empty_plan();
+  let mut model: String = string_new();
+  let mut open: bool = false;
+  let mut message: i64 = crate::data::first(d, messages);
+  while message >= 0
+    invariant -1 <= message && message < len(d.tape)
+    invariant crate::turns::ok(c)
+    invariant open ==> c.active
+    decreases len(d.tape) - message
+  {
+    let info: i64 = crate::data::field(d, message, "info");
+    let parts: i64 = crate::data::field(d, message, "parts");
+    if crate::data::kind(d, message) != 6 || crate::data::kind(d, info) != 6 || crate::data::kind(d, parts) != 5 {
+      return crate::data::fail("read-failed");
+    }
+    let time: i64 = crate::data::field(d, info, "time");
+    if crate::data::is(d, info, "role", "user") {
+      let input: MessageParts = message_parts(d, parts, true);
+      open = len(input.body) > 0;
+      if open {
+        let created: String = crate::data::iso(d, crate::data::field(d, time, "created"));
+        crate::turns::begin(inout c, input.body, crate::data::stamp(created));
+      }
+    } else if crate::data::is(d, info, "role", "assistant") && !crate::data::flag(d, info, "summary") {
+      let completed: String = crate::data::iso(d, crate::data::field(d, time, "completed"));
+      let mut provider: String = crate::data::get(d, info, "providerID");
+      let model_id: String = crate::data::get(d, info, "modelID");
+      if len(provider) > 0 && len(model_id) > 0 {
+        provider = string_push_char(move provider, 47);
+        provider = string_push_str(move provider, model_id);
+        model = move provider;
+      }
+
+      // Model and plan updates also apply outside an open user turn.
+      if len(completed) > 0 {
+        crate::plan::parts_plan(inout last_plan, d, parts, completed, false);
+      } else {
+        let created: String = crate::data::iso(d, crate::data::field(d, time, "created"));
+        crate::plan::parts_plan(inout last_plan, d, parts, created, false);
+      }
+
+      if open {
+        let output: MessageParts = message_parts(d, parts, false);
+        crate::turns::answer(inout c, output.body, crate::data::stamp(completed));
+        if output.tools > 0 {
+          crate::turns::tool(inout c, output.tools);
+        }
+      }
+    }
+    message = crate::data::next(d, message);
+  }
+
+  let info: i64 = crate::data::field(d, 0, "info");
+  let raw_title: String = crate::data::get(d, info, "title");
+  let mut title: String = clean(raw_title);
+  if len(title) == 0 {
+    title = crate::data::owned(fallback);
+  }
+  return crate::data::finish(move c, false, move title, move model, move last_plan);
+}

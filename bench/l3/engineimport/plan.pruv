@@ -1,0 +1,256 @@
+pub struct Task {
+  id: String,
+  text: String,
+  status: String,
+}
+
+fn space_len(s: str, i: usize) -> usize
+  requires i <= len(s)
+  ensures result <= 3 && i + result <= len(s)
+{
+  let b: ref [u8] = str_bytes(s);
+  if i >= len(b) { return 0; }
+  let c: u8 = b[i];
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && i + 1 < len(b) && b[i + 1] == 160 {
+    return 2;
+  }
+  if len(b) - i < 3 { return 0; }
+  let x: u8 = b[i + 1];
+  let y: u8 = b[i + 2];
+  if c == 226 {
+    if x == 128 && ((y >= 128 && y <= 138) || y == 168 || y == 169 || y == 175) {
+      return 3;
+    }
+    if x == 129 && y == 159 { return 3; }
+  }
+  if (c == 225 && x == 154 && y == 128)
+    || (c == 227 && x == 128 && y == 128)
+    || (c == 239 && x == 187 && y == 191) {
+    return 3;
+  }
+  return 0;
+}
+
+fn skip_space(s: str, start: usize) -> usize
+  requires start <= len(s)
+  ensures start <= result && result <= len(s)
+  ensures is_char_boundary(s, i64(start)) ==> is_char_boundary(s, i64(result))
+{
+  let mut i: usize = start;
+  while i < len(s)
+    invariant start <= i && i <= len(s)
+    invariant is_char_boundary(s, i64(start)) ==> is_char_boundary(s, i64(i))
+    decreases len(s) - i
+  {
+    let w: usize = space_len(s, i);
+    if w == 0 { return i; }
+    i = i + w;
+  }
+  return i;
+}
+
+fn trim(s: str) -> ref str from(s)
+  ensures len(result) <= len(s)
+{
+  let lo: usize = skip_space(s, 0);
+  let mut hi: usize = len(s);
+  while hi > lo
+    invariant lo <= hi && hi <= len(s)
+    invariant is_char_boundary(s, i64(lo)) && is_char_boundary(s, i64(hi))
+    decreases hi - lo
+  {
+    let mut w: usize = 1;
+    while w <= 3 && w <= hi - lo
+      invariant 1 <= w && w <= 4
+      decreases 4 - w
+    {
+      if space_len(s, hi - w) == w { break; }
+      w = w + 1;
+    }
+    if w > 3 || w > hi - lo { break; }
+    hi = hi - w;
+  }
+  return subview(s, lo, hi);
+}
+
+fn same(a: str, b: str) -> bool
+  ensures result ==> len(a) == len(b)
+{
+  if len(a) != len(b) { return false; }
+  let mut i: i64 = 0;
+  while i < len(a)
+    invariant 0 <= i && i <= len(a) && len(a) == len(b)
+    decreases len(a) - i
+  {
+    if a[i] != b[i] { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn status_of(d: crate::json::JsonDocument, id: i64) -> String ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+{
+  if crate::data::is(d, id, "status", "pending")
+    || crate::data::is(d, id, "status", "in_progress")
+    || crate::data::is(d, id, "status", "completed") {
+    return crate::data::get(d, id, "status");
+  }
+  return string_new();
+}
+
+fn add_item(inout plan: crate::data::Plan, raw: str, status: str) -> () ! alloc
+{
+  let value: ref str = trim(raw);
+  if len(value) == 0 { return; }
+  if len(plan.items) >= 30 {
+    plan.more = plan.more + 1;
+    return;
+  }
+  let item: crate::data::Item = crate::data::Item {
+    text: crate::data::short(value, 200),
+    status: crate::data::owned(status),
+  };
+  plan.items = vec_push::<crate::data::Item>(move plan.items, move item);
+}
+
+fn fit(tasks: Vec<Task>, at: str) -> crate::data::Plan ! alloc
+{
+  let mut plan: crate::data::Plan = crate::data::empty_plan();
+  let mut i: i64 = 0;
+  while i < len(tasks)
+    invariant 0 <= i && i <= len(tasks)
+    decreases len(tasks) - i
+  {
+    add_item(inout plan, vec_get::<Task>(tasks, i).text, vec_get::<Task>(tasks, i).status);
+    i = i + 1;
+  }
+  if len(plan.items) > 0 {
+    plan.at = crate::data::owned(at);
+  }
+  return move plan;
+}
+
+fn read_todos(d: crate::json::JsonDocument, todos: i64) -> Vec<Task> ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+{
+  let mut tasks: Vec<Task> = vec_new::<Task>();
+  if crate::data::kind(d, todos) != 5 { return move tasks; }
+  let mut i: i64 = crate::data::first(d, todos);
+  while i >= 0
+    invariant i < len(d.tape)
+    decreases len(d.tape) - i
+  {
+    if crate::data::kind(d, i) == 6 {
+      let content: i64 = crate::data::field(d, i, "content");
+      if crate::data::kind(d, content) == 4 {
+        let task: Task = Task {
+          id: string_new(),
+          text: crate::data::text(d, content),
+          status: status_of(d, i),
+        };
+        tasks = vec_push::<Task>(move tasks, move task);
+      }
+    }
+    i = crate::data::next(d, i);
+  }
+  return move tasks;
+}
+
+fn codex_line(s: str) -> ref str from(s)
+  ensures len(result) <= len(s)
+{
+  let value: ref str = trim(s);
+  let b: ref [u8] = str_bytes(value);
+  if len(b) == 0 { return value; }
+  let mut i: usize = 0;
+  if b[0] == 45 || b[0] == 42 {
+    i = 1;
+  } else {
+    while i < len(b) && b[i] >= 48 && b[i] <= 57
+      invariant i <= len(b)
+      invariant is_char_boundary(value, i64(i))
+      decreases len(b) - i
+    {
+      i = i + 1;
+    }
+    if i == 0 || i == len(b) || b[i] != 46 { return value; }
+    i = i + 1;
+  }
+  if space_len(value, i) == 0 { return value; }
+  let start: usize = skip_space(value, i);
+  return subview(value, start, len(value));
+}
+
+pub fn codex_plan(text: str, at: str) -> crate::data::Plan ! alloc
+{
+  let mut plan: crate::data::Plan = crate::data::empty_plan();
+  let b: ref [u8] = str_bytes(text);
+  let mut start: usize = 0;
+  let mut i: usize = 0;
+  while i < len(b)
+    invariant start <= i && i <= len(b)
+    invariant is_char_boundary(text, i64(start))
+    decreases len(b) - i
+  {
+    if b[i] == 10 {
+      add_item(inout plan, codex_line(subview(text, start, i)), "");
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  add_item(inout plan, codex_line(subview(text, start, len(text))), "");
+  if len(plan.items) > 0 {
+    plan.at = crate::data::owned(at);
+  }
+  return move plan;
+}
+
+fn part_todos(d: crate::json::JsonDocument, part: i64, qwen: bool) -> i64 ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+{
+  if crate::data::kind(d, part) != 6 { return -1; }
+  if qwen {
+    let call: i64 = crate::data::field(d, part, "functionCall");
+    if crate::data::kind(d, call) != 6 || !crate::data::is(d, call, "name", "todo_write") {
+      return -1;
+    }
+    let args: i64 = crate::data::field(d, call, "args");
+    if crate::data::kind(d, args) != 6 { return -1; }
+    return crate::data::field(d, args, "todos");
+  }
+  if !crate::data::is(d, part, "type", "tool") || !crate::data::is(d, part, "tool", "todowrite") {
+    return -1;
+  }
+  let state: i64 = crate::data::field(d, part, "state");
+  if crate::data::kind(d, state) != 6 || crate::data::is(d, state, "status", "error") {
+    return -1;
+  }
+  let input: i64 = crate::data::field(d, state, "input");
+  if crate::data::kind(d, input) != 6 { return -1; }
+  return crate::data::field(d, input, "todos");
+}
+
+pub fn parts_plan(inout plan: crate::data::Plan, d: crate::json::JsonDocument,
+                  parts: i64, at: str, qwen: bool) -> () ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+{
+  if crate::data::kind(d, parts) != 5 { return; }
+  let mut selected: i64 = -1;
+  let mut i: i64 = crate::data::first(d, parts);
+  while i >= 0
+    invariant i < len(d.tape)
+    decreases len(d.tape) - i
+  {
+    let todos: i64 = part_todos(d, i, qwen);
+    if crate::data::kind(d, todos) == 5 {
+      selected = todos;
+    }
+    i = crate::data::next(d, i);
+  }
+  if selected >= 0 {
+    let tasks: Vec<Task> = read_todos(d, selected);
+    plan = fit(tasks, at);
+  }
+}

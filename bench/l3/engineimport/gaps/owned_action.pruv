@@ -1,0 +1,8 @@
+enum Action { Create(subject: String), Delete }
+struct Waiting { action: Action }
+fn into_action(take call: Waiting) -> Action { return move call.action; }
+pub fn test() -> i64 ! alloc {
+  let call: Waiting = Waiting { action: Action::Create(string_from("abc")) };
+  let action: Action = into_action(move call);
+  match action { Action::Create(s) => { return len(s); } Action::Delete => { return 0; } }
+}
