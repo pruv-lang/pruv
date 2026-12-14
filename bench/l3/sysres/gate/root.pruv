@@ -1,0 +1,409 @@
+
+pub struct Item { request: Request, via: String, waiting: bool, memory: bool, batch: String }
+pub struct Session { id: String, parent: bool, queue: Vec<Item> }
+pub struct Worker { ticket: i64, id: String, setup: String }
+pub struct Gate {
+    queued: Vec<String>, preparing: Vec<String>, workers: Vec<Worker>, starts: Vec<i64>,
+    pressure: Pressure, wake_sample: Headroom, wake_at: Option<i64>, timer: Option<i64>, closed: bool,
+}
+pub enum Event {
+    Restore, Sync(id: String),
+    Admit(id: String, spec: Item, from_queue: Vec<Item>, recovery: bool),
+    FinishPreparation(id: String), Started(id: String),
+    Setup(key: String, owners: Vec<String>, owner: String, ticket: i64), SetupDone(key: String),
+    Delegate(id: String, ticket: i64, aborted: bool), Abort(ticket: i64),
+    Tick, CanWake(id: String, item: Item), Waiting, CancelWorkers, Dispose,
+}
+pub struct Done { ticket: i64, ok: bool }
+pub struct Outcome {
+    accepted: Option<bool>, pending: bool, finished: Vec<Done>, wake: bool,
+    ids: Vec<String>, pressure: Pressure, count: i64, timer: Option<i64>, closed: bool,
+}
+
+pub fn new_gate() -> Gate ! alloc
+    ensures !result.closed && len(result.queued) == 0 && len(result.preparing) == 0
+    ensures len(result.starts) == 0 && len(result.workers) == 0
+{
+    return Gate{queued:vec_new::<String>(),preparing:vec_new::<String>(),workers:vec_new::<Worker>(),starts:vec_new::<i64>(),
+        pressure:Pressure::Unknown,wake_sample:Headroom{pressure:Pressure::Unknown,kernel:Pressure::Unknown,limit:0.0,maximum:0.0},
+        wake_at:None,timer:None,closed:false};
+}
+
+fn session(sessions: Vec<Session>, by_id: HashMap<ref str,i64>, id: str) -> Option<usize>
+    ensures is_some(result) ==> some_val(result) < usize(len(sessions))
+{
+    if let Some(i) = map_get::<ref str,i64>(by_id,id) {
+        if i>=0 && i<len(sessions) { return Some(usize(i)); }
+    }
+    return None;
+}
+
+fn member(names: Vec<String>, id: str) -> bool {
+    for name in &names { if string_eq(name,id) { return true; } }
+    return false;
+}
+
+fn insert_id(inout names: Vec<String>, id: str) -> () ! alloc
+    requires len(names) < 1099511627776
+    ensures len(names) <= len(old(names))+1
+{
+    if !member(names,id) { names = vec_push::<String>(move names,string_from(id)); }
+}
+
+fn forget(inout names: Vec<String>, id: str) -> bool
+    ensures len(names) <= len(old(names))
+{
+    for i in 0..len(names) invariant len(names) == len(old(names)) {
+        if string_eq(vec_get::<String>(names,i),id) {
+            let dropped: String = vec_remove::<String>(inout names,i);
+            return true;
+        }
+    }
+    return false;
+}
+
+fn is_waiting(sessions: Vec<Session>, by_id: HashMap<ref str,i64>, id: str) -> bool {
+    if let Some(i) = session(sessions,by_id,id) {
+        let s: ref Session = vec_get::<Session>(sessions,i);
+        for entry in &s.queue { if entry.waiting && entry.memory { return true; } }
+    }
+    return false;
+}
+
+fn prune(inout g: Gate, sessions: Vec<Session>, by_id: HashMap<ref str,i64>) -> ()
+    ensures len(g.queued) <= len(old(g).queued) && len(g.workers) == len(old(g).workers)
+    ensures len(g.preparing) == len(old(g).preparing) && len(g.starts) == len(old(g).starts)
+{
+    let mut write: i64 = 0;
+    for i in 0..len(g.queued)
+        invariant 0 <= write && write <= i && len(g.queued) == len(old(g).queued)
+        invariant len(g.workers) == len(old(g).workers) && len(g.preparing) == len(old(g).preparing) && len(g.starts) == len(old(g).starts)
+    {
+        if is_waiting(sessions,by_id,vec_get::<String>(g.queued,i)) {
+            if write<i { swap(inout g.queued[write],inout g.queued[i]); }
+            write = write+1;
+        }
+    }
+    vec_truncate::<String>(inout g.queued,write);
+    if len(g.queued)==0 && len(g.workers)==0 { g.timer = None; }
+}
+
+fn schedule(inout g: Gate, now: i64) -> ()
+    requires now <= 9007199254740991
+    ensures len(g.queued) == len(old(g).queued) && len(g.workers) == len(old(g).workers)
+    ensures len(g.preparing) == len(old(g).preparing) && len(g.starts) == len(old(g).starts)
+{
+    if let Some(deadline) = g.timer { return; }
+    if !g.closed && (len(g.queued)>0 || len(g.workers)>0) { g.timer = Some(now+4000); }
+}
+
+fn sync(inout g: Gate, sessions: Vec<Session>, by_id: HashMap<ref str,i64>, id: str, now: i64) -> () ! alloc
+    requires now <= 9007199254740991 && len(g.queued) < 1099511627776
+    ensures len(g.queued) <= len(old(g).queued)+1 && len(g.workers) == len(old(g).workers)
+{
+    if is_waiting(sessions,by_id,id) {
+        insert_id(inout g.queued,id);
+        schedule(inout g,now);
+    } else {
+        let removed: bool = forget(inout g.queued,id);
+        if removed && len(g.queued)==0 && len(g.workers)==0 { g.timer = None; }
+    }
+}
+
+fn count(inout g: Gate, now: i64) -> i64
+    requires now >= 0
+    ensures len(g.queued) == len(old(g).queued) && len(g.workers) == len(old(g).workers)
+    ensures len(g.preparing) == len(old(g).preparing) && len(g.starts) <= len(old(g).starts)
+    ensures result == len(g.starts)+len(g.preparing)
+{
+    if len(g.starts)>0 && vec_get::<i64>(g.starts,0)<=now-12000 {
+        let mut write: i64 = 0;
+        for read in 0..len(g.starts)
+            invariant len(g.queued) == len(old(g).queued) && len(g.workers) == len(old(g).workers) && len(g.preparing) == len(old(g).preparing)
+            invariant 0 <= write && write <= read && len(g.starts) == len(old(g).starts)
+        {
+            let at: i64 = vec_get::<i64>(g.starts,read);
+            if at > now-12000 {
+                g.starts[write] = at;
+                write = write+1;
+            }
+        }
+        vec_truncate::<i64>(inout g.starts,write);
+    }
+    return len(g.starts)+len(g.preparing);
+}
+
+fn available(inout g: Gate, h: Headroom, user: bool, now: i64) -> bool
+    requires now >= 0
+    ensures len(g.queued) == len(old(g).queued) && len(g.workers) == len(old(g).workers)
+    ensures len(g.preparing) == len(old(g).preparing) && len(g.starts) <= len(old(g).starts)
+{
+    g.pressure = h.pressure;
+    let n: i64 = count(inout g,now);
+    return ready(h,user,f64(n),g.closed);
+}
+
+fn direct_item(item: Item, parent: bool) -> bool {
+    return direct(item.request,item.via,parent);
+}
+
+fn direct_batch(items: Vec<Item>, spec: Item, parent: bool) -> bool {
+    if len(items)==0 { return direct_item(spec,parent); }
+    for item in &items { if direct_item(item,parent) { return true; } }
+    return false;
+}
+
+fn can_wake(inout g: Gate, s: Session, item: Item, now: i64) -> bool
+    requires now >= 0
+    ensures len(g.queued) == len(old(g).queued) && len(g.workers) == len(old(g).workers)
+{
+    if let Some(at) = g.wake_at {
+        if at > now-1000 {
+            let mut user: bool = false;
+            if len(item.batch)==0 { user = direct_item(item,s.parent); }
+            else {
+                for peer in &s.queue {
+                    if peer.waiting && string_eq(peer.batch,item.batch) && direct_item(peer,s.parent) { user = true; break; }
+                }
+            }
+            let sample_value: Headroom = g.wake_sample;
+            return available(inout g,sample_value,user,now);
+        }
+    }
+    return false;
+}
+
+fn wake_needed(inout g: Gate, sessions: Vec<Session>, by_id: HashMap<ref str,i64>, now: i64) -> bool
+    requires now >= 0
+    ensures len(g.queued) == len(old(g).queued) && len(g.workers) == len(old(g).workers)
+{
+    for i in 0..len(g.queued)
+        invariant len(g.queued) == len(old(g).queued) && len(g.workers) == len(old(g).workers)
+    {
+        if let Some(j) = session(sessions,by_id,vec_get::<String>(g.queued,i)) {
+            let s: ref Session = vec_get::<Session>(sessions,j);
+            for item in &s.queue
+                invariant len(g.queued) == len(old(g).queued) && len(g.workers) == len(old(g).workers)
+            {
+                if item.waiting {
+                    if item.memory {
+                        let ok: bool = can_wake(inout g,s,item,now);
+                        if ok { return true; }
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+fn reserve(inout g: Gate, setup: str, now: i64) -> () ! alloc
+    requires len(g.starts) < 1099511627776 && len(g.preparing) < 1099511627776
+    ensures len(g.starts) <= len(old(g).starts)+1 && len(g.preparing) <= len(old(g).preparing)+1
+    ensures len(g.queued) == len(old(g).queued) && len(g.workers) == len(old(g).workers)
+{
+    if len(setup)>0 { insert_id(inout g.preparing,setup); }
+    else { g.starts = vec_push::<i64>(move g.starts,now); }
+}
+
+fn delegate(inout g: Gate, sessions: Vec<Session>, by_id: HashMap<ref str,i64>, id: str, setup: str, ticket: i64, aborted: bool, now: i64, h: Headroom) -> Option<bool> ! alloc
+    requires 0 <= now && now <= 9007199254740991
+    requires len(g.starts) < 1099511627776 && len(g.preparing) < 1099511627776 && len(g.workers) < 1099511627776
+    ensures len(g.queued) == len(old(g).queued) && len(g.workers) <= len(old(g).workers)+1
+{
+    if aborted || g.closed { return Some(false); }
+    if len(setup)==0 {
+        if let None = session(sessions,by_id,id) { return Some(false); }
+    }
+    let ok: bool = available(inout g,h,false,now);
+    if ok { reserve(inout g,setup,now); return Some(true); }
+    g.workers = vec_push::<Worker>(move g.workers,Worker{ticket:ticket,id:string_from(id),setup:string_from(setup)});
+    schedule(inout g,now);
+    return None;
+}
+
+fn setup_owner(owners: Vec<String>, sessions: Vec<Session>, by_id: HashMap<ref str,i64>, key: str) -> ref str from(owners,key) {
+    for i in 0..len(owners) {
+        let owner: ref str = vec_get::<String>(owners,i);
+        if let Some(j) = session(sessions,by_id,owner) { return owner; }
+    }
+    return key;
+}
+
+// Complete in insertion order. A successful worker reserves before the next test.
+fn finish_workers(inout g: Gate, sessions: Vec<Session>, by_id: HashMap<ref str,i64>, inout out: Outcome, now: i64, h: Headroom, cancel: bool, abort: Option<i64>) -> () ! alloc
+    requires now >= 0 && len(out.finished) == 0
+    requires len(g.starts)+len(g.workers) <= 1099511627776 && len(g.preparing)+len(g.workers) <= 1099511627776
+    ensures len(g.queued) == len(old(g).queued) && len(g.workers) <= len(old(g).workers)
+    ensures len(out.finished)+len(g.workers) == len(old(g).workers) && len(out.ids) == len(old(out).ids)
+{
+    let mut i: i64 = 0;
+    while i < len(g.workers)
+        invariant 0 <= i && i <= len(g.workers) && len(g.queued) == len(old(g).queued)
+        invariant len(out.finished)+len(g.workers) == len(old(g).workers) && len(out.ids) == len(old(out).ids)
+        invariant len(g.starts)+len(g.workers) <= 1099511627776 && len(g.preparing)+len(g.workers) <= 1099511627776
+        decreases len(g.workers)-i
+    {
+        let mut finish: bool = cancel;
+        let mut ok: bool = false;
+        if let Some(ticket) = abort { finish = vec_get::<Worker>(g.workers,i).ticket == ticket; }
+        else if !cancel {
+            if len(vec_get::<Worker>(g.workers,i).setup)==0 {
+                if let None = session(sessions,by_id,vec_get::<Worker>(g.workers,i).id) { finish = true; }
+            }
+            if !finish {
+                ok = available(inout g,h,false,now);
+                finish = ok;
+            }
+        }
+        if finish {
+            let worker: Worker = vec_remove::<Worker>(inout g.workers,i);
+            if ok { reserve(inout g,worker.setup,now); }
+            out.finished = vec_push::<Done>(move out.finished,Done{ticket:worker.ticket,ok:ok});
+        } else { i = i+1; }
+    }
+}
+
+pub fn advance(inout g: Gate, sessions: Vec<Session>, event: Event, now: i64, h: Headroom) -> Outcome ! alloc
+    requires 0 <= now && now <= 9007199254740991
+    requires len(g.starts)+len(g.workers) < 1099511627776 && len(g.preparing)+len(g.workers) < 1099511627776
+    requires len(g.queued)+len(g.workers)+len(sessions) < 1099511627776
+{
+    let mut out: Outcome = Outcome{accepted:None,pending:false,finished:vec_new::<Done>(),wake:false,ids:vec_new::<String>(),
+        pressure:Pressure::Unknown,count:0,timer:None,closed:false};
+    let mut by_id: HashMap<ref str,i64> = map_new::<ref str,i64>();
+    for i in 0..len(sessions)
+        invariant len(by_id)<=i
+    {
+        by_id = map_insert::<ref str,i64>(move by_id,vec_get::<Session>(sessions,i).id,i);
+    }
+    match event {
+        Event::Restore => {
+            // Keep insertion order. Defer removal to the stable compaction in prune.
+            let mut prior: HashSet<ref str> = set_new::<ref str>();
+            for i in 0..len(g.queued)
+                invariant len(prior)<=i
+            {
+                let fresh: bool = set_insert::<ref str>(inout prior,vec_get::<String>(g.queued,i));
+            }
+            let mut active: i64 = len(g.queued);
+            let mut pending: Vec<i64> = vec_new::<i64>();
+            let mut timer: Option<i64> = g.timer;
+            for row in 0..len(sessions)
+                invariant len(pending)<=row && 0<=active && active<=len(g.queued)+row
+            {
+                let s: ref Session = vec_get::<Session>(sessions,row);
+                let existed: bool = set_contains::<ref str>(prior,s.id);
+                if is_waiting(sessions,by_id,s.id) {
+                    if !existed {
+                        active = active+1;
+                        pending = vec_push::<i64>(move pending,row);
+                    }
+                    if let None = timer { if !g.closed { timer = Some(now+4000); } }
+                } else if existed && active>0 {
+                    active = active-1;
+                    if active==0 && len(g.workers)==0 { timer = None; }
+                }
+            }
+            g.timer = timer;
+            for id in &pending
+                invariant len(g.queued) <= len(old(g).queued)+index(id) && len(g.workers) == len(old(g).workers)
+            { if id>=0 && id<len(sessions) { g.queued = vec_push::<String>(move g.queued,string_from(vec_get::<Session>(sessions,id).id)); } }
+        },
+        Event::Sync(id) => { sync(inout g,sessions,by_id,id,now); },
+        Event::Admit(id,spec,queue,recovery) => {
+            let mut parent: bool = false;
+            if let Some(i) = session(sessions,by_id,id) { parent = vec_get::<Session>(sessions,i).parent; }
+            let user: bool = !recovery && direct_batch(queue,spec,parent);
+            let allowed: bool = available(inout g,h,user,now);
+            if allowed && !user { insert_id(inout g.preparing,id); }
+            out.accepted = Some(allowed);
+        },
+        Event::FinishPreparation(id) => {
+            let removed: bool = forget(inout g.preparing,id);
+            sync(inout g,sessions,by_id,id,now);
+        },
+        Event::Started(id) => {
+            if len(id)==0 || member(g.preparing,id) { reserve(inout g,"",now); }
+        },
+        Event::Setup(key,owners,owner,ticket) => {
+            let mut transfer: bool = false;
+            if len(owner)>0 { transfer = forget(inout g.preparing,owner); }
+            if transfer {
+                insert_id(inout g.preparing,key);
+                out.accepted = Some(true);
+            } else {
+                let id: ref str = setup_owner(owners,sessions,by_id,key);
+                let decision: Option<bool> = delegate(inout g,sessions,by_id,id,key,ticket,false,now,h);
+                out.accepted = decision;
+                if let None = decision { out.pending = true; }
+            }
+        },
+        Event::SetupDone(key) => { let removed: bool = forget(inout g.preparing,key); },
+        Event::Delegate(id,ticket,aborted) => {
+            let decision: Option<bool> = delegate(inout g,sessions,by_id,id,"",ticket,aborted,now,h);
+            out.accepted = decision;
+            if let None = decision { out.pending = true; }
+        },
+        Event::Abort(ticket) => { finish_workers(inout g,sessions,by_id,inout out,now,h,false,Some(ticket)); },
+        Event::Tick => {
+            prune(inout g,sessions,by_id);
+            if let Some(deadline) = g.timer {
+                if now>=deadline && !g.closed {
+                    g.timer = None;
+                    finish_workers(inout g,sessions,by_id,inout out,now,h,false,None);
+                    g.pressure = h.pressure;
+                    g.wake_sample = h;
+                    g.wake_at = Some(now);
+                    if h.pressure != Pressure::Critical {
+                        let wake: bool = wake_needed(inout g,sessions,by_id,now);
+                        out.wake = wake;
+                    }
+                    schedule(inout g,now);
+                }
+            }
+        },
+        Event::CanWake(id,item) => {
+            let mut allowed: bool = false;
+            if let Some(i) = session(sessions,by_id,id) { allowed = can_wake(inout g,vec_get::<Session>(sessions,i),item,now); }
+            out.accepted = Some(allowed);
+        },
+        Event::Waiting => {},
+        Event::CancelWorkers => { finish_workers(inout g,sessions,by_id,inout out,now,h,true,None); },
+        Event::Dispose => {
+            g.closed = true;
+            g.timer = None;
+            finish_workers(inout g,sessions,by_id,inout out,now,h,true,None);
+            vec_clear::<String>(inout g.queued);
+        },
+    }
+    prune(inout g,sessions,by_id);
+    for id in &g.queued
+        invariant len(out.ids) == index(id)
+    {
+        out.ids = vec_push::<String>(move out.ids,string_from(id));
+    }
+    for worker in &g.workers
+        invariant len(out.ids) <= len(g.queued)+index(worker)
+    {
+        insert_id(inout out.ids,worker.id);
+    }
+    if len(out.ids)>0 { out.pressure = g.pressure; }
+    let total: i64 = count(inout g,now);
+    out.count = total;
+    out.timer = g.timer;
+    out.closed = g.closed;
+    return move out;
+}
+
+// The shared localization catalog supplies the translated title.
+pub struct WireText { key: String }
+pub struct MemoryWait { session_id: String, memory: bool, title: String, admin: String, title_i18n: WireText }
+pub fn memory_wait(id: str, translated: str) -> MemoryWait ! alloc
+    ensures result.memory && string_eq(result.session_id,id)
+    ensures string_eq(result.title,translated) && string_eq(result.admin,translated)
+{
+    return MemoryWait{session_id:string_from(id),memory:true,title:string_from(translated),admin:string_from(translated),
+        title_i18n:WireText{key:string_from("wireWork.wait.memory")}};
+}

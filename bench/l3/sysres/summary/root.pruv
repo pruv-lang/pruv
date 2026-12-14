@@ -1,0 +1,208 @@
+pub struct Core { user:f64, nice:f64, sys:f64, idle:f64, irq:f64 }
+pub struct Fs { blocks:f64, bfree:f64, bavail:f64, bsize:f64 }
+pub struct Cpu { idle:f64, total:f64 }
+pub struct GpuSample { name:String, vendor:String, busy:Option<f64>, used:Option<f64>, total:Option<f64>, unified:bool }
+pub struct Summary {
+  at:i64, platform:String, cpu_percent:Option<f64>, cpu_cores:i64,
+  memory_used:f64, memory_total:f64, memory_pressure:Option<String>,
+  gpus:Vec<GpuSample>, gpu_known:bool, disk_free:Option<f64>, disk_total:Option<f64>
+}
+pub struct Sampler {
+  directory:String, hardware_at:i64, previous:Option<Cpu>, last:Option<Summary>
+}
+pub fn new_sampler() -> Sampler ! alloc {
+  return Sampler { directory:string_new(), hardware_at:0, previous:None, last:None };
+}
+
+pub struct Observation {
+  directory:String, at:i64, cached:bool, resumed:bool, platform:String, cores:Vec<Core>,
+  total:f64, available:f64, free:f64, disk:Option<Fs>, apple:Vec<GpuSample>,
+  nvidia:Vec<GpuSample>, windows:Vec<GpuSample>, windows_without_nvidia:Vec<GpuSample>, amd:Vec<GpuSample>
+}
+
+// The settled result is valid for one second. An explicit cache read can use older results.
+fn cached(state: Sampler, obs: Observation) -> bool
+  requires obs.at >= 0
+  ensures obs.resumed ==> !result
+  ensures result ==> is_some(state.last)
+{
+  if obs.resumed || !string_eq(obs.directory, state.directory) { return false; }
+  match state.last {
+    Some(last) => { return obs.cached || last.at > obs.at - 1000; }
+    None => { return false; }
+  }
+}
+
+fn fresh_memory(state: Sampler, obs: Observation) -> Option<f64>
+  requires obs.at >= 0
+  ensures state.hardware_at <= obs.at - 86400000 ==> !is_some(result)
+{
+  if state.hardware_at <= obs.at - 86400000 { return None; }
+  match state.last {
+    Some(last) => { if last.cpu_cores == len(obs.cores) { return Some(last.memory_total); } }
+    None => { if len(obs.cores) == 0 { return Some(0.0); } }
+  }
+  return None;
+}
+
+fn cpu_percent(inout state: Sampler, cores: Vec<Core>) -> Option<f64>
+  ensures is_some(state.previous)
+  ensures !is_some(old(state.previous)) ==> !is_some(result)
+{
+  let mut idle: f64 = 0.0;
+  let mut total: f64 = 0.0;
+  let mut i: i64 = 0;
+  while i < len(cores)
+    invariant 0 <= i && i <= len(cores)
+    decreases len(cores) - i
+  {
+    let c: Core = vec_get::<Core>(cores, i);
+    idle = idle + c.idle;
+    total = total + (c.user + c.nice + c.sys + c.idle + c.irq);
+    i = i + 1;
+  }
+  let prior: Option<Cpu> = state.previous;
+  state.previous = Some(Cpu { idle: idle, total: total });
+  match prior {
+    Some(before) => {
+      if total <= before.total { return None; }
+      let pct: f64 = f64_min(100.0, f64_max(0.0, 100.0 * (1.0 - (idle - before.idle) / (total - before.total))));
+      return Some(f64_round(pct * 10.0) / 10.0);
+    }
+    None => { return None; }
+  }
+}
+
+fn software(name: str) -> bool
+  ensures result ==> len(name) >= 22
+{
+  let marker: ref str = "microsoft basic render";
+  let mut i: i64 = 0;
+  while i + len(marker) <= len(name)
+    invariant 0 <= i && i <= len(name)
+    decreases len(name) - i
+  {
+    let mut j: i64 = 0;
+    while j < len(marker) && (name[i + j] | 32) == marker[j] && name[i + j] != 0
+      invariant 0 <= j && j <= len(marker)
+      decreases len(marker) - j
+    { j = j + 1; }
+    if j == len(marker) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn has_real(gpus: Vec<GpuSample>) -> bool {
+  let mut i: i64 = 0;
+  while i < len(gpus)
+    invariant 0 <= i && i <= len(gpus)
+    decreases len(gpus) - i
+  {
+    if !software(vec_get::<GpuSample>(gpus, i).name) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn append(inout rows: Vec<GpuSample>, gpus: Vec<GpuSample>, skip_software: bool) -> () ! alloc
+  requires len(rows) + len(gpus) <= 1099511627776
+  ensures len(rows) <= old(len(rows)) + len(gpus)
+  ensures !skip_software ==> len(rows) == old(len(rows)) + len(gpus)
+{
+  let mut i: i64 = 0;
+  while i < len(gpus)
+    invariant 0 <= i && i <= len(gpus) && len(rows) <= old(len(rows)) + i
+    invariant !skip_software ==> len(rows) == old(len(rows)) + i
+    decreases len(gpus) - i
+  {
+    let gpu: ref GpuSample = vec_get::<GpuSample>(gpus, i);
+    if !skip_software || !software(gpu.name) {
+      rows = vec_push::<GpuSample>(move rows, GpuSample {
+        name: string_from(gpu.name), vendor: string_from(gpu.vendor), busy: gpu.busy,
+        used: gpu.used, total: gpu.total, unified: gpu.unified
+      });
+    }
+    i = i + 1;
+  }
+}
+
+fn score(v: Option<f64>) -> f64 {
+  match v {
+    Some(x) => { return x; }
+    None => { return -1.0; }
+  }
+}
+
+fn bigger(a: GpuSample, b: GpuSample) -> i64 {
+  if score(a.total) > score(b.total) { return -1; }
+  if score(a.total) < score(b.total) { return 1; }
+  if score(a.busy) > score(b.busy) { return -1; }
+  if score(a.busy) < score(b.busy) { return 1; }
+  return 0;
+}
+
+fn windows(inout rows: Vec<GpuSample>, nvidia: Vec<GpuSample>, additional: Vec<GpuSample>) -> () ! alloc
+  requires len(rows) + len(nvidia) + len(additional) <= 1099511627776
+  ensures len(rows) <= old(len(rows)) + len(nvidia) + len(additional)
+{
+  let skip: bool = has_real(nvidia) || has_real(additional);
+  append(inout rows, nvidia, skip);
+  append(inout rows, additional, skip);
+}
+
+// The two Windows vectors are the two possible outputs of readWindowsGpus(skipNvidia).
+// Replaying a settled observation updates the cache in place, without cloning it on a hit.
+pub fn sample(inout state: Sampler, obs: Observation) -> () ! alloc
+  requires obs.at >= 0
+  requires len(obs.nvidia) + len(obs.amd) <= 1099511627776
+  requires len(obs.nvidia) + len(obs.windows_without_nvidia) <= 1099511627776
+  ensures is_some(state.last)
+{
+  if cached(state, obs) { return; }
+  if !string_eq(state.directory, obs.directory) { state.directory = string_from(obs.directory); }
+  if obs.resumed {
+    state.hardware_at = 0;
+    state.previous = None;
+  }
+  let mut total: f64 = obs.total;
+  match fresh_memory(state, obs) {
+    Some(v) => { total = v; }
+    None => { state.hardware_at = obs.at; }
+  }
+  let cpu: Option<f64> = cpu_percent(inout state, obs.cores);
+  let available: f64 = if string_eq(obs.platform, "win32") { obs.free } else { obs.available };
+  let memory_used: f64 = f64_max(total - available, 0.0);
+  let mut pressure: Option<String> = None;
+  if total > 0.0 && memory_used * 100.0 >= total * 90.0 { pressure = Some(string_from("critical")); }
+  let mut disk_free: Option<f64> = None;
+  let mut disk_total: Option<f64> = None;
+  match obs.disk {
+    Some(s) => {
+      disk_free = Some(s.bavail * s.bsize);
+      disk_total = Some((s.blocks - s.bfree + s.bavail) * s.bsize);
+    }
+    None => {}
+  }
+  let mut gpus: Vec<GpuSample> = vec_new::<GpuSample>();
+  let mut platform: String = string_new();
+  if string_eq(obs.platform, "darwin") {
+    append(inout gpus, obs.apple, false);
+    platform = string_from("darwin");
+  } else if string_eq(obs.platform, "linux") {
+    append(inout gpus, obs.nvidia, false);
+    append(inout gpus, obs.amd, false);
+    platform = string_from("linux");
+  } else if string_eq(obs.platform, "win32") {
+    if len(obs.nvidia) == 0 { windows(inout gpus, obs.nvidia, obs.windows); }
+    else { windows(inout gpus, obs.nvidia, obs.windows_without_nvidia); }
+    platform = string_from("win32");
+  } else { platform = string_from("other"); }
+  vec_sort_by::<GpuSample>(inout gpus, bigger);
+  let known: bool = len(gpus) > 0;
+  state.last = Some(Summary {
+    at: obs.at, platform: move platform, cpu_percent: cpu, cpu_cores: len(obs.cores),
+    memory_used: memory_used, memory_total: total, memory_pressure: move pressure,
+    gpus: move gpus, gpu_known: known, disk_free: disk_free, disk_total: disk_total
+  });
+}

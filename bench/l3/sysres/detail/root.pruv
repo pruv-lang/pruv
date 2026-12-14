@@ -1,0 +1,495 @@
+// This file is compiled with process/root.pruv. All tree edges are row indices.
+struct Node { row: Option<usize>, children: Vec<usize> }
+struct Index { nodes: HashMap<i64,Node> }
+
+fn child_index(table: Vec<ProcessRow>) -> Index ! alloc
+  requires len(table) <= 2097152
+{
+  let mut idx: Index = Index { nodes: map_new::<i64,Node>() };
+  for i in 0..len(table)
+    invariant len(idx.nodes) <= 2*i
+  {
+    let row: ref ProcessRow = vec_get::<ProcessRow>(table,i);
+    match map_get_mut::<i64,Node>(inout idx.nodes,row.pid) {
+      Some(node) => { node.row = Some(usize(i)); }
+      None => {
+        idx.nodes = map_insert::<i64,Node>(move idx.nodes,row.pid,Node { row: Some(usize(i)), children: vec_new::<usize>() });
+      }
+    }
+    if row.pid == row.ppid { continue; }
+    match map_get_mut::<i64,Node>(inout idx.nodes,row.ppid) {
+      Some(group) => {
+        if len(group.children) < len(table) {
+          group.children = vec_push::<usize>(move group.children,usize(i));
+        }
+      }
+      None => {
+        let one: Vec<usize> = vec_push::<usize>(vec_new::<usize>(),usize(i));
+        idx.nodes = map_insert::<i64,Node>(move idx.nodes,row.ppid,Node { row: None, children: move one });
+      }
+    }
+  }
+  return idx;
+}
+
+fn lookup(idx: Index, pid: i64) -> Option<usize> {
+  match map_get::<i64,Node>(idx.nodes,pid) {
+    Some(node) => { return node.row; }
+    None => { return None; }
+  }
+}
+
+fn subtree_of(table: Vec<ProcessRow>, idx: Index, pid: i64) -> Vec<usize> ! alloc
+  ensures len(result) <= len(table)
+{
+  let mut found: Vec<usize> = vec_new::<usize>();
+  let Some(root) = lookup(idx,pid) else { return move found; };
+  if root >= usize(len(table)) { return move found; }
+  let mut seen: HashSet<i64> = set_new::<i64>();
+  let marked: bool = set_insert::<i64>(inout seen,pid);
+  found = vec_push::<usize>(move found,root);
+  let mut at: i64 = 0;
+  while at < len(found)
+    invariant 0 <= at && at <= len(found) && len(found) <= len(table) && len(seen) <= len(found)
+    decreases len(table)-at
+  {
+    let slot: usize = vec_get::<usize>(found,at);
+    if slot >= usize(len(table)) { break; }
+    let parent: ref ProcessRow = vec_get::<ProcessRow>(table,slot);
+    match map_get::<i64,Node>(idx.nodes,parent.pid) {
+      Some(kids) => {
+        for k in 0..len(kids.children)
+          invariant at < len(found) && len(found) <= len(table) && len(seen) <= len(found)
+        {
+          if len(found) >= len(table) { break; }
+          let i: usize = vec_get::<usize>(kids.children,k);
+          if i >= usize(len(table)) { continue; }
+          let child: ref ProcessRow = vec_get::<ProcessRow>(table,i);
+          if set_contains::<i64>(seen,child.pid) { continue; }
+          if let Some(c) = child.start {
+            if let Some(p) = parent.start {
+              if c < p { continue; }
+            }
+          }
+          let fresh: bool = set_insert::<i64>(inout seen,child.pid);
+          found = vec_push::<usize>(move found,i);
+        }
+      }
+      None => {}
+    }
+    at = at + 1;
+  }
+  return move found;
+}
+
+pub fn tree_pids(table: Vec<ProcessRow>, pid: i64) -> Vec<i64> ! alloc
+  requires len(table) <= 2097152
+  ensures len(result) <= len(table)
+{
+  let idx: Index = child_index(table);
+  let tree: Vec<usize> = subtree_of(table,idx,pid);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  for k in 0..len(tree)
+    invariant len(out) <= k
+  {
+    let i: usize = vec_get::<usize>(tree,k);
+    if i < usize(len(table)) { out = vec_push::<i64>(move out,vec_get::<ProcessRow>(table,i).pid); }
+  }
+  return move out;
+}
+
+pub struct Worker { session_id: String, delegation_id: String, task: String, pid: i64, started_at: Option<String> }
+pub struct SessionInfo { id: String, title: String, running: bool }
+pub struct NvidiaApp { pid: i64, name: String, memory: Option<f64> }
+pub struct Loaded { name: String, base_url: String, size: f64, size_vram: f64 }
+pub struct Client { key: String, vram: f64 }
+pub struct AmdRead { clients: Vec<Client> }
+pub struct DetailInput {
+  platform: String, app_pid: i64, app_parent: i64, parent_port: bool,
+  pressure: Option<String>, gpu_vendors: Vec<String>, workers: Vec<Worker>,
+  roots: Vec<EngineRoot>, sessions: Vec<SessionInfo>, apps: Vec<NvidiaApp>,
+  models: Vec<Loaded>, reads: Vec<StatRead>, amd: Vec<AmdRead>
+}
+
+pub enum RowKind { Delegation, Session, App, LocalModel, External }
+pub struct ResourceRow {
+  kind: RowKind, title: String, session_id: Option<String>, delegation_id: Option<String>,
+  running: Option<bool>, provider: Option<String>, base_url: Option<String>, process_count: i64,
+  cpu_percent: Option<f64>, memory: Option<f64>, gpu_percent: Option<f64>, gpu_memory: Option<f64>, model_size: Option<f64>
+}
+pub struct Detail {
+  rows: Vec<ResourceRow>, stat_queries: Vec<i64>, amd_queries: Vec<i64>,
+  nvidia_requested: bool, amd_requested: bool, leftovers_requested: bool
+}
+struct Group { kind: RowKind, source: usize, tree: Vec<usize> }
+struct Owned { slot: usize, pids: Vec<i64> }
+struct StatBatch { stats: HashMap<i64,ProcStat>, gone: HashSet<i64>, queries: Vec<i64> }
+
+fn first_line(text: str) -> String ! alloc
+  ensures len(result) <= len(text)
+{
+  for line in text.lines() {
+    let value: ref str = line.trim();
+    if len(value) == 0 { continue; }
+    let mut left: usize = 120;
+    for (i,c) in value.char_indices() {
+      if left < c.len_utf16() { return string_from(subview(value,0,i)); }
+      left = left - c.len_utf16();
+    }
+    return string_from(value);
+  }
+  return string_new();
+}
+
+// Injected file responses are indexed by table row. Only selected rows are read.
+fn load_one(inout table: Vec<ProcessRow>, idx: Index, deps: DetailInput, pid: i64, inout batch: StatBatch, inout requested: HashSet<i64>) -> () ! alloc {
+  if len(requested) >= 1099511627776 { return; }
+  let fresh: bool = set_insert::<i64>(inout requested,pid);
+  if !fresh || map_contains::<i64,ProcStat>(batch.stats,pid) || set_contains::<i64>(batch.gone,pid) { return; }
+  let Some(slot) = lookup(idx,pid) else { return; };
+  if slot >= usize(len(table)) || len(batch.queries) >= 1099511627776 { return; }
+  batch.queries = vec_push::<i64>(move batch.queries,pid);
+  if slot >= usize(len(deps.reads)) { return; }
+  let read: ref StatRead = vec_get::<StatRead>(deps.reads,slot);
+  if let Some(text) = read.text {
+    if let Some(stat) = parse_proc_stat(text) {
+      match vec_at_mut::<ProcessRow>(inout table,i64(slot)) {
+        Some(row) => { row.start_id = Some(string_push_f64(string_new(),stat.start)); }
+        None => {}
+      }
+      if len(batch.stats) < 1099511627776 {
+        batch.stats = map_insert::<i64,ProcStat>(move batch.stats,pid,ProcStat { start: stat.start, ticks: stat.ticks });
+      }
+    }
+  } else if string_eq(read.error,"ENOENT") || string_eq(read.error,"ESRCH") {
+    if len(batch.gone) < 1099511627776 {
+      let added: bool = set_insert::<i64>(inout batch.gone,pid);
+    }
+  }
+}
+
+fn load_roots(inout table: Vec<ProcessRow>, idx: Index, deps: DetailInput, inout batch: StatBatch) -> () ! alloc {
+  let mut requested: HashSet<i64> = set_new::<i64>();
+  for w in &deps.workers { load_one(inout table,idx,deps,w.pid,inout batch,inout requested); }
+  for r in &deps.roots { load_one(inout table,idx,deps,r.pid,inout batch,inout requested); }
+}
+
+fn claim(table: Vec<ProcessRow>, idx: Index, pid: i64, inout claimed: HashSet<i64>, inout tree: Vec<usize>) -> () ! alloc {
+  let found: Vec<usize> = subtree_of(table,idx,pid);
+  for k in 0..len(found) {
+    let i: usize = vec_get::<usize>(found,k);
+    if i >= usize(len(table)) || len(claimed) >= len(table) || len(tree) >= len(table) { break; }
+    let fresh: bool = set_insert::<i64>(inout claimed,vec_get::<ProcessRow>(table,i).pid);
+    if fresh { tree = vec_push::<usize>(move tree,i); }
+  }
+}
+
+fn owners_by_session(table: Vec<ProcessRow>, idx: Index, deps: DetailInput) -> Vec<Owned> ! alloc
+  ensures len(result) <= len(deps.roots)
+{
+  let mut sessions: HashMap<ref str,i64> = map_new::<ref str,i64>();
+  for i in 0..len(deps.sessions)
+    invariant len(sessions) <= i
+  {
+    sessions = map_insert::<ref str,i64>(move sessions,vec_get::<SessionInfo>(deps.sessions,i).id,i);
+  }
+  let mut owned: Vec<Owned> = vec_new::<Owned>();
+  let mut slots: HashMap<i64,i64> = map_new::<i64,i64>();
+  for k in 0..len(deps.roots)
+    invariant len(owned) <= k && len(slots) <= k
+  {
+    let root: ref EngineRoot = vec_get::<EngineRoot>(deps.roots,k);
+    let Some(owner) = root.owner else { continue; };
+    if len(owner) == 0 { continue; }
+    let Some(slot) = map_get::<ref str,i64>(sessions,owner) else { continue; };
+    if slot < 0 || slot >= len(deps.sessions) { continue; }
+    if let Some(id) = root.start_id {
+      if let Some(row) = lookup(idx,root.pid) {
+        if row >= usize(len(table)) || len(id) > 2097152 { continue; }
+        let Some(ok) = same_start(deps.platform,vec_get::<ProcessRow>(table,row),id) else { continue; };
+        if !ok { continue; }
+      }
+    }
+    if let Some(pos) = map_get::<i64,i64>(slots,slot) {
+      match vec_at_mut::<Owned>(inout owned,pos) {
+        Some(entry) => {
+          if len(entry.pids) < len(deps.roots) { entry.pids = vec_push::<i64>(move entry.pids,root.pid); }
+        }
+        None => {}
+      }
+    } else {
+      slots = map_insert::<i64,i64>(move slots,slot,len(owned));
+      let first: Vec<i64> = vec_push::<i64>(vec_new::<i64>(),root.pid);
+      owned = vec_push::<Owned>(move owned,Owned { slot: usize(slot), pids: move first });
+    }
+  }
+  return move owned;
+}
+
+fn groups_of(table: Vec<ProcessRow>, idx: Index, deps: DetailInput, inout claimed: HashSet<i64>) -> Vec<Group> ! alloc
+  requires len(deps.workers) + len(deps.roots) < 1099511627776
+  ensures len(result) <= len(deps.workers) + len(deps.roots) + 1
+{
+  let mut groups: Vec<Group> = vec_new::<Group>();
+  for i in 0..len(deps.workers)
+    invariant len(groups) <= i
+  {
+    let w: ref Worker = vec_get::<Worker>(deps.workers,i);
+    let Some(slot) = lookup(idx,w.pid) else { continue; };
+    if slot >= usize(len(table)) { continue; }
+    if let Some(id) = w.started_at {
+      if len(id) > 0 {
+        if len(id) > 2097152 { continue; }
+        let Some(ok) = same_start(deps.platform,vec_get::<ProcessRow>(table,slot),id) else { continue; };
+        if !ok { continue; }
+      }
+    }
+    if set_contains::<i64>(claimed,w.pid) { continue; }
+    let mut tree: Vec<usize> = vec_new::<usize>();
+    claim(table,idx,w.pid,inout claimed,inout tree);
+    groups = vec_push::<Group>(move groups,Group { kind: RowKind::Delegation, source: usize(i), tree: move tree });
+  }
+  let owned: Vec<Owned> = owners_by_session(table,idx,deps);
+  for i in 0..len(owned)
+    invariant len(groups) <= len(deps.workers) + i
+  {
+    let owner: ref Owned = vec_get::<Owned>(owned,i);
+    let mut tree: Vec<usize> = vec_new::<usize>();
+    for k in 0..len(owner.pids) {
+      claim(table,idx,vec_get::<i64>(owner.pids,k),inout claimed,inout tree);
+    }
+    if len(tree) > 0 { groups = vec_push::<Group>(move groups,Group { kind: RowKind::Session, source: owner.slot, tree: move tree }); }
+  }
+  let mut app: Vec<usize> = vec_new::<usize>();
+  if deps.parent_port && deps.app_parent > 1 { claim(table,idx,deps.app_parent,inout claimed,inout app); }
+  claim(table,idx,deps.app_pid,inout claimed,inout app);
+  if len(app) > 0 { groups = vec_push::<Group>(move groups,Group { kind: RowKind::App, source: usize(0), tree: move app }); }
+  return move groups;
+}
+
+fn load_members(inout table: Vec<ProcessRow>, idx: Index, deps: DetailInput, groups: Vec<Group>, external: Vec<usize>, inout batch: StatBatch) -> () ! alloc {
+  let mut requested: HashSet<i64> = set_new::<i64>();
+  for group in &groups {
+    for k in 0..len(group.tree) {
+      let slot: usize = vec_get::<usize>(group.tree,k);
+      if slot < usize(len(table)) {
+        let pid: i64 = vec_get::<ProcessRow>(table,slot).pid;
+        load_one(inout table,idx,deps,pid,inout batch,inout requested);
+      }
+    }
+  }
+  for k in 0..len(external) {
+    let i: usize = vec_get::<usize>(external,k);
+    if i < usize(len(deps.apps)) {
+      load_one(inout table,idx,deps,vec_get::<NvidiaApp>(deps.apps,i).pid,inout batch,inout requested);
+    }
+  }
+}
+
+fn inspect_memory(pressure: Option<String>) -> bool {
+  if let Some(level) = pressure { return level == "warn" || level == "critical"; }
+  return false;
+}
+
+fn has_gpu(vendors: Vec<String>, name: str) -> bool {
+  for vendor in &vendors {
+    if string_eq(vendor,name) { return true; }
+  }
+  return false;
+}
+
+fn amd_queries(groups: Vec<Group>, table: Vec<ProcessRow>, batch: StatBatch) -> Vec<i64> ! alloc
+  ensures len(result) <= 64
+{
+  let mut pids: Vec<i64> = vec_new::<i64>();
+  for group in &groups
+    invariant len(pids) < 64
+  {
+    for k in 0..len(group.tree)
+      invariant len(pids) < 64
+    {
+      let slot: usize = vec_get::<usize>(group.tree,k);
+      if slot >= usize(len(table)) { continue; }
+      let pid: i64 = vec_get::<ProcessRow>(table,slot).pid;
+      if map_contains::<i64,ProcStat>(batch.stats,pid) {
+        pids = vec_push::<i64>(move pids,pid);
+        if len(pids) == 64 { return move pids; }
+      }
+    }
+  }
+  return move pids;
+}
+
+fn by_size(a: ResourceRow, b: ResourceRow) -> i64 {
+  let left: f64 = match a.memory { Some(n) => n, None => -1.0 };
+  let right: f64 = match b.memory { Some(n) => n, None => -1.0 };
+  if left > right { return -1; }
+  if left < right { return 1; }
+  return 0;
+}
+
+fn row_of(group: Group, table: Vec<ProcessRow>, deps: DetailInput, batch: StatBatch, gpu: HashMap<i64,f64>, selected: HashSet<i64>, inspect: bool) -> Option<ResourceRow> ! alloc {
+  let mut count: i64 = 0;
+  let mut memory: f64 = 0.0;
+  let mut cpu: f64 = 0.0;
+  let mut complete: bool = true;
+  let mut video: f64 = 0.0;
+  let mut known: bool = false;
+  let mut clients: HashSet<ref str> = set_new::<ref str>();
+  for k in 0..len(group.tree)
+    invariant 0 <= count && count <= k
+  {
+    let slot: usize = vec_get::<usize>(group.tree,k);
+    if slot >= usize(len(table)) { continue; }
+    let row: ref ProcessRow = vec_get::<ProcessRow>(table,slot);
+    if set_contains::<i64>(batch.gone,row.pid) { continue; }
+    count = count + 1;
+    memory = memory + row.memory;
+    if let Some(value) = row.cpu { cpu = cpu + value; } else { complete = false; }
+    if let Some(value) = map_get::<i64,f64>(gpu,row.pid) { video = video + value; known = true; }
+    if set_contains::<i64>(selected,row.pid) && slot < usize(len(deps.amd)) {
+      let read: ref AmdRead = vec_get::<AmdRead>(deps.amd,slot);
+      for client in &read.clients {
+        if len(clients) < 1099511627776 {
+          let added: bool = set_insert::<ref str>(inout clients,client.key);
+          if added { video = video + client.vram; known = true; }
+        }
+      }
+    }
+  }
+  if count == 0 { return None; }
+  let mut title: String = string_new();
+  let mut session_id: Option<String> = None;
+  let mut delegation_id: Option<String> = None;
+  let mut running: Option<bool> = None;
+  if group.kind == RowKind::Delegation {
+    if group.source >= usize(len(deps.workers)) { return None; }
+    let w: ref Worker = vec_get::<Worker>(deps.workers,group.source);
+    title = first_line(w.task);
+    session_id = Some(string_from(w.session_id));
+    delegation_id = Some(string_from(w.delegation_id));
+    running = Some(true);
+  } else if group.kind == RowKind::Session {
+    if group.source >= usize(len(deps.sessions)) { return None; }
+    let session: ref SessionInfo = vec_get::<SessionInfo>(deps.sessions,group.source);
+    title = string_from(session.title);
+    session_id = Some(string_from(session.id));
+    running = Some(session.running);
+  }
+  let cpu_percent: Option<f64> = if complete { Some(f64_round(cpu*10.0)/10.0) } else { None };
+  let visible: Option<f64> = if inspect || group.kind == RowKind::App { Some(memory) } else { None };
+  let gpu_memory: Option<f64> = if known { Some(video) } else { None };
+  return Some(ResourceRow { kind: group.kind, title: move title, session_id: move session_id, delegation_id: move delegation_id,
+    running: running, provider: None, base_url: None, process_count: count, cpu_percent: cpu_percent, memory: visible,
+    gpu_percent: None, gpu_memory: gpu_memory, model_size: None });
+}
+
+fn model_row(model: Loaded) -> ResourceRow ! alloc {
+  return ResourceRow { kind: RowKind::LocalModel, title: string_from(model.name), session_id: None, delegation_id: None, running: None,
+    provider: Some(string_from("ollama")), base_url: Some(string_from(model.base_url)), process_count: 0, cpu_percent: None,
+    memory: Some(f64_max(model.size-model.size_vram,0.0)), gpu_percent: None, gpu_memory: Some(model.size_vram), model_size: Some(model.size) };
+}
+
+fn external_row(app: NvidiaApp, idx: Index, table: Vec<ProcessRow>, gpu: HashMap<i64,f64>) -> ResourceRow ! alloc {
+  let mut cpu_percent: Option<f64> = None;
+  let mut memory: Option<f64> = None;
+  if let Some(slot) = lookup(idx,app.pid) {
+    if slot < usize(len(table)) {
+      memory = Some(vec_get::<ProcessRow>(table,slot).memory);
+      cpu_percent = vec_get::<ProcessRow>(table,slot).cpu;
+    }
+  }
+  return ResourceRow { kind: RowKind::External, title: string_from(app.name), session_id: None, delegation_id: None, running: None,
+    provider: None, base_url: None, process_count: 1, cpu_percent: cpu_percent, memory: memory, gpu_percent: None,
+    gpu_memory: map_get::<i64,f64>(gpu,app.pid), model_size: None };
+}
+
+// Responses are projected at the detail seam. Disk reads and leftover totals
+// are passed through by readDetail and tested independently.
+pub fn read_detail(inout state: CpuState, deps: DetailInput, output: Option<String>, now: f64) -> Detail ! alloc
+  requires is_some(output) ==> len(some_val(output)) <= 2097152
+  requires len(deps.workers) + len(deps.roots) + len(deps.models) + len(deps.apps) < 1099511627776
+  ensures len(result.amd_queries) <= 64
+  ensures len(result.rows) <= len(deps.workers) + len(deps.roots) + len(deps.models) + len(deps.apps) + 1
+{
+  let mut rows: Vec<ResourceRow> = vec_new::<ResourceRow>();
+  let mut table: Vec<ProcessRow> = vec_new::<ProcessRow>();
+  let mut available: bool = false;
+  if let Some(value) = output { table = parse_table(value,string_eq(deps.platform,"win32")); available = true; }
+  let idx: Index = child_index(table);
+  let mut claimed: HashSet<i64> = set_new::<i64>();
+  let mut batch: StatBatch = StatBatch { stats: map_new::<i64,ProcStat>(), gone: set_new::<i64>(), queries: vec_new::<i64>() };
+  let mut groups: Vec<Group> = vec_new::<Group>();
+  let linux: bool = string_eq(deps.platform,"linux");
+  let nvidia_requested: bool = has_gpu(deps.gpu_vendors,"nvidia");
+  let amd_requested: bool = linux && has_gpu(deps.gpu_vendors,"amd");
+  let inspect: bool = inspect_memory(deps.pressure);
+  if available {
+    if linux { load_roots(inout table,idx,deps,inout batch); }
+    groups = groups_of(table,idx,deps,inout claimed);
+  }
+  let mut gpu: HashMap<i64,f64> = map_new::<i64,f64>();
+  let mut external: Vec<usize> = vec_new::<usize>();
+  if nvidia_requested && available {
+    let mut seen: HashSet<i64> = set_new::<i64>();
+    for i in 0..len(deps.apps)
+      invariant len(gpu) <= i && len(external) <= i && len(seen) <= i
+    {
+      let app: ref NvidiaApp = vec_get::<NvidiaApp>(deps.apps,i);
+      if let Some(memory) = app.memory {
+        let before: f64 = match map_get::<i64,f64>(gpu,app.pid) { Some(bytes) => bytes, None => 0.0 };
+        gpu = map_insert::<i64,f64>(move gpu,app.pid,before+memory);
+      }
+      if !set_contains::<i64>(claimed,app.pid) {
+        let fresh: bool = set_insert::<i64>(inout seen,app.pid);
+        if fresh { external = vec_push::<usize>(move external,usize(i)); }
+      }
+    }
+  }
+  if linux && available {
+    load_members(inout table,idx,deps,groups,external,inout batch);
+    let samples: HashMap<i64,Sample> = apply_linux_cpu(inout table,batch.stats,state.samples,now);
+    state.samples = move samples;
+  }
+  let mut pids: Vec<i64> = vec_new::<i64>();
+  if amd_requested { pids = amd_queries(groups,table,batch); }
+  let mut selected: HashSet<i64> = set_new::<i64>();
+  for i in 0..len(pids)
+    invariant len(selected) <= i
+  {
+    let fresh: bool = set_insert::<i64>(inout selected,vec_get::<i64>(pids,i));
+  }
+  for k in 0..len(groups)
+    invariant len(rows) <= k
+  {
+    if let Some(row) = row_of(vec_get::<Group>(groups,k),table,deps,batch,gpu,selected,inspect) {
+      rows = vec_push::<ResourceRow>(move rows,move row);
+    }
+  }
+  for k in 0..len(deps.models)
+    invariant len(rows) <= len(groups) + k
+  {
+    rows = vec_push::<ResourceRow>(move rows,model_row(vec_get::<Loaded>(deps.models,k)));
+  }
+  for k in 0..len(external)
+    invariant len(rows) <= len(groups) + len(deps.models) + k
+  {
+    let i: usize = vec_get::<usize>(external,k);
+    if i < usize(len(deps.apps)) {
+      rows = vec_push::<ResourceRow>(move rows,external_row(vec_get::<NvidiaApp>(deps.apps,i),idx,table,gpu));
+    }
+  }
+  vec_sort_by::<ResourceRow>(inout rows,by_size);
+  return Detail { rows: move rows, stat_queries: move batch.queries, amd_queries: move pids, nvidia_requested: nvidia_requested,
+    amd_requested: amd_requested, leftovers_requested: available && !string_eq(deps.platform,"win32") };
+}
+
+pub fn row_kind_text(kind: RowKind) -> str {
+  match kind {
+    RowKind::Delegation => { return "delegation"; }
+    RowKind::Session => { return "session"; }
+    RowKind::App => { return "app"; }
+    RowKind::LocalModel => { return "local-model"; }
+    RowKind::External => { return "external"; }
+  }
+}

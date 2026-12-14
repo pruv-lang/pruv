@@ -1,0 +1,435 @@
+// UTC fixture zone. System commands are capped at two MiB.
+pub struct ProcessRow {
+  pid: i64, ppid: i64, pgid: i64,
+  cpu: Option<f64>, memory: f64, start: Option<f64>,
+  start_text: String, start_id: Option<String>
+}
+pub struct ProcStat { start: f64, ticks: f64 }
+pub struct Sample { start: f64, ticks: f64, at: f64, cpu: Option<f64> }
+
+fn space(c: char) -> bool {
+  return i64(c) == 65279 || (i64(c) != 133 && c.is_whitespace());
+}
+
+pub fn normalize_start(text: str) -> String ! alloc
+  requires len(text) <= 2097152
+  ensures len(result) <= len(text)
+{
+  let mut out: String = string_with_capacity(len(text));
+  let mut pending: bool = false;
+  for c in text.chars()
+    invariant len(out) <= index(c) && (!pending || len(out) + 1 <= index(c))
+  {
+    if space(c) { pending = len(out) > 0; }
+    else {
+      if pending { out = string_push_char(move out, ' '); pending = false; }
+      out = string_push_char(move out, c);
+    }
+  }
+  return move out;
+}
+
+fn month(s: str) -> i64
+  ensures 0 <= result && result <= 12
+{
+  if s == "Jan" { return 1; }
+  if s == "Feb" { return 2; }
+  if s == "Mar" { return 3; }
+  if s == "Apr" { return 4; }
+  if s == "May" { return 5; }
+  if s == "Jun" { return 6; }
+  if s == "Jul" { return 7; }
+  if s == "Aug" { return 8; }
+  if s == "Sep" { return 9; }
+  if s == "Oct" { return 10; }
+  if s == "Nov" { return 11; }
+  if s == "Dec" { return 12; }
+  return 0;
+}
+
+fn digits(s: str, decimal: bool) -> bool {
+  if len(s) == 0 { return false; }
+  for i in 0..len(s) {
+    let b: i64 = s[i];
+    if (b < 48 || b > 57) && !(decimal && b == 46) { return false; }
+  }
+  return true;
+}
+
+// March-based Gregorian year. JS Date maps years 0..99 to 1900..1999.
+fn utc_millis(year: i64, month: i64, day: i64, h: i64, m: i64, s: i64) -> f64
+  requires 0 <= year && year <= 9999 && 1 <= month && month <= 12
+  requires 0 <= day && day <= 9999 && 0 <= h && h <= 9999
+  requires 0 <= m && m <= 9999 && 0 <= s && s <= 9999
+{
+  let yr: i64 = if year < 100 { year + 1900 } else { year };
+  let y: i64 = if month <= 2 { yr - 1 } else { yr };
+  let mo: i64 = if month <= 2 { month + 9 } else { month - 3 };
+  let days: i64 = 365*y + y/4 - y/100 + y/400 + (153*mo+2)/5 + day - 719469;
+  return f64((((days*24+h)*60+m)*60+s)*1000);
+}
+
+fn date_part(text: str, lo: i64, hi: i64) -> Option<i64>
+  requires 0 <= lo && lo <= hi && hi <= len(text)
+  ensures is_some(result) ==> (0 <= some_val(result) && some_val(result) <= 9999)
+{
+  if !is_char_boundary(text, lo) || !is_char_boundary(text, hi) { return None; }
+  let chunk: ref str = subview(text, lo, hi);
+  if !digits(chunk, false) { return None; }
+  let Some(v) = str_parse_i64(chunk) else { return None; };
+  if v < 0 || v > 9999 { return None; }
+  return Some(v);
+}
+
+fn normalized_date(t: str) -> Option<f64> {
+  if len(t) != 23 && len(t) != 24 { return None; }
+  let i: i64 = len(t) - 13;
+  for k in 0..3 {
+    let c: i64 = t[k];
+    if !(65 <= c && c <= 90) && !(97 <= c && c <= 122) { return None; }
+  }
+  if t[3] != 32 || t[7] != 32 || t[i-1] != 32 || t[i+2] != 58 || t[i+5] != 58 || t[i+8] != 32 { return None; }
+  let mo: i64 = month(subview(t, 4, 7));
+  if mo == 0 { return None; }
+  let Some(day) = date_part(t, 8, i-1) else { return None; };
+  let Some(hour) = date_part(t, i, i+2) else { return None; };
+  let Some(minute) = date_part(t, i+3, i+5) else { return None; };
+  let Some(second) = date_part(t, i+6, i+8) else { return None; };
+  let Some(year) = date_part(t, i+9, i+13) else { return None; };
+  return Some(utc_millis(year, mo, day, hour, minute, second));
+}
+
+pub fn parse_lstart(s: str) -> Option<f64> ! alloc
+  requires len(s) <= 2097152
+{
+  let text: String = normalize_start(s);
+  return normalized_date(text);
+}
+
+fn field(s: str, inout at: usize, csv: bool) -> ref str from(s)
+  requires 0 <= at && at <= len(s) && is_char_boundary(s,at)
+  ensures old(at) <= at && at <= len(s) && is_char_boundary(s,at)
+  ensures len(result) <= len(s)
+{
+  let mut start: usize = at;
+  let tail: ref str = subview(s, i64(at), len(s));
+  for (i,c) in tail.char_indices()
+    invariant at == old(at) && len(tail) == len(s) - i64(at)
+    invariant at <= start && start <= at + usize(index(c)) && is_char_boundary(s,start)
+  {
+    let p: usize = at + usize(i);
+    if csv {
+      if c == ',' {
+        at = p+1;
+        return subview(s,i64(start),i64(p));
+      }
+    } else if space(c) {
+      if start < p { at = p; return subview(s,i64(start),i64(p)); }
+      start = p + c.len_utf8();
+    }
+  }
+  at = len(s);
+  return subview(s,i64(start),len(s));
+}
+
+fn parse_line(line: str, win: bool) -> Option<ProcessRow> ! alloc
+  requires len(line) <= 2097152
+{
+  let s: ref str = line.trim();
+  let mut i: usize = 0;
+  let pid_text: ref str = field(s, inout i, win);
+  let parent_text: ref str = field(s, inout i, win);
+  let third: ref str = field(s, inout i, win);
+  let fourth: ref str = field(s, inout i, win);
+  if !digits(pid_text,false) || !digits(parent_text,false) || !digits(third,false) || !digits(fourth,!win) { return None; }
+  let Some(pid) = str_parse_i64(pid_text) else { return None; };
+  let Some(ppid) = str_parse_i64(parent_text) else { return None; };
+  if win {
+    let extra: ref str = subview(s,i64(i),len(s));
+    if len(extra) > 0 && !digits(extra,false) { return None; }
+    let Some(ticks) = str_parse_f64(fourth) else { return None; };
+    let Some(bytes) = str_parse_f64(third) else { return None; };
+    let mut start: Option<f64> = None;
+    if ticks > 621355968000000000.0 { start = Some(f64_round((ticks-621355968000000000.0)/10000.0)); }
+    return Some(ProcessRow { pid: pid, ppid: ppid, pgid: 0, cpu: str_parse_f64(extra), memory: bytes,
+      start: start, start_text: string_new(), start_id: None });
+  }
+  let rss: ref str = field(s, inout i, false);
+  if !digits(rss,false) || i == len(s) { return None; }
+  let Some(pgid) = str_parse_i64(third) else { return None; };
+  let Some(kib) = str_parse_f64(rss) else { return None; };
+  let start_text: String = normalize_start(subview(s,i64(i),len(s)));
+  let start: Option<f64> = normalized_date(start_text);
+  return Some(ProcessRow { pid: pid, ppid: ppid, pgid: pgid, cpu: str_parse_f64(fourth), memory: kib*1024.0,
+    start: start, start_text: move start_text, start_id: None });
+}
+
+pub fn parse_table(output: str, win: bool) -> Vec<ProcessRow> ! alloc
+  requires len(output) <= 2097152
+  ensures len(result) <= len(output)
+{
+  let mut rows: Vec<ProcessRow> = vec_new::<ProcessRow>();
+  for line in output.lines()
+    invariant len(rows) <= index(line)
+  {
+    if let Some(row) = parse_line(line,win) { rows = vec_push::<ProcessRow>(move rows, move row); }
+  }
+  return move rows;
+}
+
+pub fn parse_proc_stat(s: str) -> Option<ProcStat> {
+  let Some(close) = s.rfind(')') else { return None; };
+  let mut at: usize = close + 2;
+  if at > len(s) || !is_char_boundary(s,at) { return None; }
+  for k in 0..11
+    invariant 0 <= at && at <= len(s) && is_char_boundary(s,at)
+  {
+    let skipped: ref str = field(s,inout at,false);
+  }
+  let user_text: ref str = field(s,inout at,false);
+  let sys_text: ref str = field(s,inout at,false);
+  let Some(user) = str_parse_f64(user_text) else { return None; };
+  let Some(sys) = str_parse_f64(sys_text) else { return None; };
+  for k in 13..19
+    invariant 0 <= at && at <= len(s) && is_char_boundary(s,at)
+  {
+    let skipped: ref str = field(s,inout at,false);
+  }
+  let start_text: ref str = field(s,inout at,false);
+  let Some(start) = str_parse_f64(start_text) else { return None; };
+  let ticks: f64 = user+sys;
+  if !f64_is_finite(ticks) || !f64_is_finite(start) { return None; }
+  return Some(ProcStat { start: start, ticks: ticks });
+}
+
+pub fn same_start(platform: str, row: ProcessRow, recorded: str) -> Option<bool> ! alloc
+  requires len(recorded) <= 2097152
+{
+  if platform == "linux" {
+    let Some(id) = row.start_id else { return None; };
+    return Some(string_eq(id,recorded));
+  }
+  if platform == "win32" {
+    let Some(start) = row.start else { return None; };
+    if !digits(recorded,false) { return None; }
+    let Some(ticks) = str_parse_f64(recorded) else { return None; };
+    if !f64_is_finite(ticks) { return None; }
+    return Some(f64_abs((ticks-621355968000000000.0)/10000.0-start) <= 1000.0);
+  }
+  let normalized: String = normalize_start(recorded);
+  if string_eq(normalized,row.start_text) { return Some(true); }
+  let Some(at) = normalized_date(normalized) else { return None; };
+  let Some(start) = row.start else { return None; };
+  return Some(at == start);
+}
+
+pub fn cpu_sample(before: Option<Sample>, current: ProcStat, now: f64) -> Sample {
+  let mut cpu: Option<f64> = None;
+  if let Some(prior) = before {
+    if prior.start == current.start {
+      if now-prior.at < 500.0 { return prior; }
+      if now > prior.at {
+        let v: f64 = (current.ticks-prior.ticks)/100.0/((now-prior.at)/1000.0)*100.0;
+        cpu = Some(f64_round(f64_max(v,0.0)*10.0)/10.0);
+      }
+    }
+  }
+  return Sample { start: current.start, ticks: current.ticks, at: now, cpu: cpu };
+}
+
+fn apply_linux_cpu(inout rows: Vec<ProcessRow>, stats: HashMap<i64,ProcStat>, before: HashMap<i64,Sample>, now: f64) -> HashMap<i64,Sample> ! alloc
+  ensures len(result) <= len(rows)
+{
+  let mut next: HashMap<i64,Sample> = map_new::<i64,Sample>();
+  for i in 0..len(rows)
+    invariant len(rows) == len(old(rows)) && len(next) <= i
+  {
+    match vec_at_mut::<ProcessRow>(inout rows, i) {
+      Some(row) => {
+        row.cpu = None;
+        if let Some(current) = map_get::<i64,ProcStat>(stats,row.pid) {
+          let sample: Sample = cpu_sample(map_get::<i64,Sample>(before,row.pid),current,now);
+          row.cpu = sample.cpu;
+          next = map_insert::<i64,Sample>(move next,row.pid,move sample);
+        }
+      }
+      None => {}
+    }
+  }
+  return move next;
+}
+
+pub struct CpuState { samples: HashMap<i64,Sample> }
+pub struct StatRead { text: Option<String>, error: String }
+pub struct Snapshot { rows: Vec<ProcessRow>, gone: Vec<i64> }
+
+pub fn stat_path(pid: i64) -> String ! alloc
+  ensures 12 <= len(result) && len(result) <= 31
+{
+  let mut path: String = string_from("/proc/");
+  path = string_push_int(move path,pid);
+  return string_push_str(move path,"/stat");
+}
+
+// Reads are supplied in the order of the selected process rows.
+pub fn linux_snapshot(inout state: CpuState, take selected: Vec<ProcessRow>, reads: Vec<StatRead>, now: f64) -> Snapshot ! alloc
+  requires len(selected) == len(reads)
+  ensures len(result.rows) == len(selected) && len(result.gone) <= len(selected)
+{
+  let mut rows: Vec<ProcessRow> = move selected;
+  let mut stats: HashMap<i64,ProcStat> = map_new::<i64,ProcStat>();
+  let mut gone: Vec<i64> = vec_new::<i64>();
+  for i in 0..len(rows)
+    invariant len(rows) == len(selected) && len(stats) <= i && len(gone) <= i
+  {
+    let read: ref StatRead = vec_get::<StatRead>(reads,i);
+    match vec_at_mut::<ProcessRow>(inout rows,i) {
+      Some(row) => {
+        if let Some(text) = read.text {
+          if let Some(stat) = parse_proc_stat(text) {
+            row.start_id = Some(string_push_f64(string_new(),stat.start));
+            stats = map_insert::<i64,ProcStat>(move stats,row.pid,ProcStat { start: stat.start, ticks: stat.ticks });
+          }
+        } else if string_eq(read.error,"ENOENT") || string_eq(read.error,"ESRCH") {
+          gone = vec_push::<i64>(move gone,row.pid);
+        }
+      }
+      None => {}
+    }
+  }
+  let updates: HashMap<i64,Sample> = apply_linux_cpu(inout rows,stats,state.samples,now);
+  state.samples = move updates;
+  return Snapshot { rows: move rows, gone: move gone };
+}
+
+// Tokens identify child handles independently of PID reuse. The owner is the
+// current async context supplied at spawn, not a process-global variable.
+pub struct EngineRoot {
+  token: i64, pid: i64, start_id: Option<String>, owner: Option<String>,
+  engine: String, started_at_ms: i64, group_leader: bool, ended_at_ms: Option<i64>
+}
+pub struct Owners { live: Vec<EngineRoot>, replaced: Vec<EngineRoot>, ended: Vec<EngineRoot> }
+
+pub fn owner_start_id(platform: str, output: Option<String>) -> Option<String> ! alloc {
+  let Some(text) = output else { return None; };
+  if platform == "darwin" {
+    let start: ref str = text.trim();
+    if len(start) > 0 { return Some(string_from(start)); }
+  } else if platform == "linux" {
+    let Some(end) = text.rfind(')') else { return None; };
+    let pos: i64 = i64(end) + 2;
+    if pos > len(text) || !is_char_boundary(text,pos) { return None; }
+    let tail: ref str = subview(text,pos,len(text));
+    let mut field_no: i64 = 0;
+    for part in tail.split(' ')
+      invariant 0 <= field_no && field_no <= 19
+    {
+      if field_no == 19 { return Some(string_from(part)); }
+      field_no = field_no + 1;
+    }
+  }
+  return None;
+}
+
+pub fn record_engine_root(inout st: Owners, token: i64, maybe_pid: Option<i64>, owner: Option<String>, take engine: String, detached: bool, platform: str, now: i64) -> () ! alloc
+  requires len(st.live) < 1099511627776 && len(st.replaced) < 1099511627776
+  ensures len(st.live) <= len(old(st.live)) + 1
+{
+  let Some(pid) = maybe_pid else { return; };
+  let mut owner_id: Option<String> = None;
+  if let Some(value) = owner { owner_id = Some(string_from(value)); }
+  let root: EngineRoot = EngineRoot { token: token, pid: pid, start_id: None, owner: move owner_id, engine: move engine,
+    started_at_ms: now, group_leader: detached && platform != "win32", ended_at_ms: None };
+  for i in 0..len(st.live)
+    invariant len(st.live) == len(old(st.live)) && len(st.replaced) == len(old(st.replaced))
+  {
+    if vec_get::<EngineRoot>(st.live,i).pid == pid {
+      let prior: EngineRoot = vec_remove::<EngineRoot>(inout st.live,i);
+      st.replaced = vec_push::<EngineRoot>(move st.replaced,move prior);
+      vec_insert::<EngineRoot>(inout st.live,i,move root);
+      return;
+    }
+  }
+  st.live = vec_push::<EngineRoot>(move st.live,move root);
+}
+
+fn attach(inout roots: Vec<EngineRoot>, token: i64, id: str) -> bool ! alloc
+  ensures len(roots) == len(old(roots))
+{
+  for i in 0..len(roots)
+    invariant len(roots) == len(old(roots))
+  {
+    match vec_at_mut::<EngineRoot>(inout roots,i) {
+      Some(row) => {
+        if row.token == token {
+          row.start_id = Some(string_from(id));
+          return true;
+        }
+      }
+      None => {}
+    }
+  }
+  return false;
+}
+
+pub fn start_arrived(inout st: Owners, token: i64, platform: str, output: Option<String>) -> () ! alloc {
+  let Some(id) = owner_start_id(platform,output) else { return; };
+  let live: bool = attach(inout st.live,token,id);
+  if live { return; }
+  let replaced: bool = attach(inout st.replaced,token,id);
+  if replaced { return; }
+  let ended: bool = attach(inout st.ended,token,id);
+}
+
+fn remove_root(inout roots: Vec<EngineRoot>, token: i64) -> Option<EngineRoot> ! alloc
+  ensures len(roots) <= len(old(roots))
+{
+  for i in 0..len(roots)
+    invariant len(roots) == len(old(roots))
+  {
+    if vec_get::<EngineRoot>(roots,i).token == token {
+      let row: EngineRoot = vec_remove::<EngineRoot>(inout roots,i);
+      return Some(move row);
+    }
+  }
+  return None;
+}
+
+fn find_exit(inout st: Owners, token: i64) -> Option<EngineRoot> ! alloc
+  ensures len(st.ended) == len(old(st.ended))
+{
+  if let Some(root) = remove_root(inout st.live,token) { return Some(move root); }
+  return remove_root(inout st.replaced,token);
+}
+
+pub fn engine_exit(inout st: Owners, token: i64, now: i64) -> () ! alloc
+  requires len(st.ended) <= 200
+  ensures len(st.ended) <= 200
+{
+  let found: Option<EngineRoot> = find_exit(inout st,token);
+  let Some(row) = found else { return; };
+  let mut root: EngineRoot = move row;
+  if !root.group_leader { return; }
+  let current_owner: Option<ref str> = root.owner;
+  if let Some(owner) = current_owner {
+    if len(owner) == 0 { return; }
+  } else { return; }
+  root.ended_at_ms = Some(now);
+  if len(st.ended) >= 200 {
+    let evicted: EngineRoot = vec_remove::<EngineRoot>(inout st.ended,0);
+  }
+  st.ended = vec_push::<EngineRoot>(move st.ended,move root);
+}
+
+pub fn owner_stat_path(platform: str, pid: i64) -> Option<String> ! alloc {
+  if platform == "linux" { return Some(stat_path(pid)); }
+  return None;
+}
+
+pub fn read_table(platform: str, output: Option<String>) -> Option<Vec<ProcessRow>> ! alloc
+  requires is_some(output) ==> len(some_val(output)) <= 2097152
+{
+  let Some(text) = output else { return None; };
+  let rows: Vec<ProcessRow> = parse_table(text,platform == "win32");
+  return Some(move rows);
+}
