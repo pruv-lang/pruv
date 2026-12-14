@@ -18,7 +18,9 @@ mod pruv_node {
 
     #[allow(dead_code)]
     fn integer(n: f64, lo: f64, hi: f64) -> napi::Result<f64> {
-        if n.fract() != 0.0 || n < lo || n > hi {
+        // Both bounds are within JS's safe integers. An i64 round trip
+        // rejects fractions and NaN without calling the Windows CRT trunc.
+        if n < lo || n > hi || n as i64 as f64 != n {
             return Err(napi::Error::new(napi::Status::InvalidArg, "expected a safe integer in range"));
         }
         Ok(n)
@@ -616,10 +618,48 @@ const DIRECT_PROCESS: &str = r#"
 #[allow(non_camel_case_types, dead_code)]
 pub(super) struct pruv_NodeProcess(::std::option::Option<::std::process::Child>);
 
+#[allow(non_camel_case_types, dead_code)]
+struct pruv_ProcessArgs { args: pruv_ArgStorage }
+
+// Direct children have no streams. Keep the public state for contract
+// observers and --foreign-checks all, without any queues or buffer owners.
+#[allow(non_camel_case_types, dead_code)]
+pub(crate) struct pruv_Process {
+    child: pruv_NodeProcess,
+    error: i64,
+    stdin_open: bool,
+    stdout_eof: bool,
+    stderr_eof: bool,
+    stdout_buf: [u8; 0],
+    stderr_buf: [u8; 0],
+}
+
+#[inline(always)]
+fn pruv_proc_spawn_direct(program: &str, args: &pruv_ProcessArgs, cwd: &str) -> pruv_Process {
+    use ::std::process::Stdio;
+    let (child, error) = match pruv_proc_command(program, args.args.iter(), cwd, &pruv_ArgStorage::EMPTY, &pruv_ArgStorage::EMPTY) {
+        Err(code) => (None, code),
+        Ok(mut cmd) => {
+            cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+            match cmd.spawn() {
+                Ok(child) => (Some(child), 0),
+                Err(_) => (None, 2),
+            }
+        }
+    };
+    pruv_Process { child: pruv_NodeProcess(child), error, stdin_open: false,
+        stdout_eof: false, stderr_eof: false, stdout_buf: [], stderr_buf: [] }
+}
+
+#[allow(dead_code)]
+fn pruv_proc_pid(p: &pruv_Process) -> i64 {
+    p.child.0.as_ref().map_or(0, |c| c.id() as i64)
+}
+
 #[allow(dead_code)]
 impl pruv_Process {
-    pub(super) fn node_transfer(mut self) -> ::std::result::Result<pruv_NodeProcess, i64> {
-        self.child.take().map(|c| pruv_NodeProcess(Some(c))).ok_or(self.error)
+    pub(super) fn node_transfer(self) -> ::std::result::Result<pruv_NodeProcess, i64> {
+        if self.error == 0 { Ok(self.child) } else { Err(self.error) }
     }
 }
 
@@ -640,6 +680,7 @@ impl pruv_NodeProcess {
     pub(super) fn node_poll(&mut self) -> ::std::io::Result<bool> {
         Ok(self.0.as_mut().unwrap().try_wait()?.is_some())
     }
+    #[inline(always)]
     pub(super) fn node_finish(mut self, kill: bool) -> ::std::result::Result<i64, i64> {
         let mut child = self.0.take().unwrap();
         // As in pruv_proc_finish, tolerate an exit racing the kill, and
@@ -658,23 +699,37 @@ const PROCESS: &str = r#"
         child: Option<super::pruv_impl::pruv_NodeProcess>,
     }
 
-    // Independent operations need no boxed callback, lane or finally hook.
+    // Share one async-work implementation. Wait resolves to a number and close to undefined.
     // The async work itself owns the child until compute takes it.
-    struct ProcessTask<F>(Option<F>);
+    type ProcessCompletion = napi::bindgen_prelude::Either<f64, ()>;
+    struct ProcessTask { child: Option<super::pruv_impl::pruv_NodeProcess>, kill: bool }
 
-    impl<T, F> napi::Task for ProcessTask<F>
-    where
-        T: Send + napi::bindgen_prelude::ToNapiValue + napi::bindgen_prelude::TypeName + 'static,
-        F: FnOnce() -> napi::Result<T> + Send + 'static,
-    {
-        type Output = T;
-        type JsValue = T;
-        fn compute(&mut self) -> napi::Result<T> { self.0.take().unwrap()() }
-        fn resolve(&mut self, _: napi::Env, value: T) -> napi::Result<T> { Ok(value) }
+    impl napi::Task for ProcessTask {
+        type Output = i64;
+        type JsValue = ProcessCompletion;
+        fn compute(&mut self) -> napi::Result<i64> {
+            self.child.take().unwrap().node_finish(self.kill).map_err(|e| {
+                let op = if self.kill { "close" } else { "wait" };
+                napi::Error::from_reason(format!("Process {op} error: {e}"))
+            })
+        }
+        fn resolve(&mut self, _: napi::Env, code: i64) -> napi::Result<ProcessCompletion> {
+            Ok(if self.kill { ProcessCompletion::B(()) } else { ProcessCompletion::A(code as f64) })
+        }
     }
 
     fn closed() -> napi::Error {
         napi::Error::new(napi::Status::InvalidArg, "Process handle is closed")
+    }
+
+    impl ProcessHandle {
+        // Keep submission and its error paths shared between both napi callbacks.
+        #[inline(never)]
+        fn finish(&mut self, env: napi::Env, kill: bool) -> napi::Result<napi::bindgen_prelude::PromiseRaw<'static, ProcessCompletion>> {
+            let child = self.child.take().ok_or_else(closed)?;
+            let task = ProcessTask { child: Some(child), kill };
+            Ok(env.spawn(task)?.promise_object())
+        }
     }
 
     #[napi]
@@ -691,20 +746,14 @@ const PROCESS: &str = r#"
         }
 
         // Each wait owns its child and bypasses the per-entry submission queue.
-        #[napi]
-        pub fn wait(&mut self, env: napi::Env) -> napi::Result<napi::bindgen_prelude::PromiseRaw<'static, f64>> {
-            let child = self.child.take().ok_or_else(closed)?;
-            let task = ProcessTask(Some(move || child.node_finish(false).map(|code| code as f64)
-                .map_err(|e| napi::Error::from_reason(format!("Process wait error: {e}")))));
-            Ok(env.spawn(task)?.promise_object())
+        #[napi(ts_return_type = "Promise<number>")]
+        pub fn wait(&mut self, env: napi::Env) -> napi::Result<napi::bindgen_prelude::PromiseRaw<'static, ProcessCompletion>> {
+            self.finish(env, false)
         }
 
-        #[napi]
-        pub fn close(&mut self, env: napi::Env) -> napi::Result<napi::bindgen_prelude::PromiseRaw<'static, ()>> {
-            let child = self.child.take().ok_or_else(closed)?;
-            let task = ProcessTask(Some(move || child.node_finish(true).map(|_| ())
-                .map_err(|e| napi::Error::from_reason(format!("Process close error: {e}")))));
-            Ok(env.spawn(task)?.promise_object())
+        #[napi(ts_return_type = "Promise<void>")]
+        pub fn close(&mut self, env: napi::Env) -> napi::Result<napi::bindgen_prelude::PromiseRaw<'static, ProcessCompletion>> {
+            self.finish(env, true)
         }
     }
 "#;

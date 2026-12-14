@@ -148,8 +148,9 @@ fn pruv_proc_sigpipe() {
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 #[cfg(not(unix))]
-fn pruv_proc_sigpipe() {}
-#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
+fn pruv_proc_sigpipe() {}"##;
+
+const PROC_PLATFORM: &str = r##"#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 #[cfg(windows)]
 fn pruv_proc_batch(program: &str) -> bool {
     // Windows drops trailing dots and spaces from a file name, so x.bat. and x.bat followed by a space name it too
@@ -172,8 +173,9 @@ fn pruv_proc_status(st: ::std::process::ExitStatus) -> i64 {
 #[cfg(not(unix))]
 fn pruv_proc_status(st: ::std::process::ExitStatus) -> i64 {
     match st.code() { Some(c) => (c as u32) as i64, None => -1 }
-}
-#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
+}"##;
+
+const PROC_STREAMS: &str = r##"#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_failed(code: i64) -> pruv_Process {
     pruv_Process { tree: None, child: None, stdin: None, outq: None, errq: None, error: code, stdin_open: false, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new() }
 }
@@ -455,13 +457,18 @@ fn pruv_proc_finish(mut p: pruv_Process, kill: bool) -> ::std::result::Result<i6
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_buf(p: &pruv_Process, stream: i64) -> &::std::vec::Vec<u8> {
     if stream == 1 { &p.stdout_buf } else if stream == 2 { &p.stderr_buf } else { pruv_g6_repr("stream") }
-}
-#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
+}"##;
+
+// Contract queries borrow a Vec in the stream runtime and an empty slice
+// for direct-only handles. Keep their checks identical.
+macro_rules! proc_observers {
+    ($buffer:literal) => {
+        concat!(r##"#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_wf(p: &pruv_Process) -> bool {
     p.error >= 0 && p.error <= 6 && (p.error == 0 || (!p.stdin_open && p.stdout_buf.is_empty() && p.stderr_buf.is_empty() && !p.stdout_eof && !p.stderr_eof))
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
-fn pruv_cproc_buf(p: &pruv_Process, stream: i128) -> &::std::vec::Vec<u8> {
+fn pruv_cproc_buf(p: &pruv_Process, stream: i128) -> "##, $buffer, r##" {
     if stream == 1 { &p.stdout_buf } else if stream == 2 { &p.stderr_buf } else { pruv_ud("process stream outside 1..2") }
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
@@ -473,7 +480,9 @@ fn pruv_cproc_byte(p: &pruv_Process, stream: i128, i: i128) -> i128 {
     let b = pruv_cproc_buf(p, stream);
     if i >= 0 && i < (b.len() as i128) { b[i as usize] as i128 } else { pruv_ud("process byte index out of range") }
 }
-"##;
+"##)
+    };
+}
 
 const PROC_COMMAND: &str = r#"// ProcessArgs owns its inputs even when the caller reuses a temporary string.
 // Keep short lists inline. End offsets preserve empty arguments and embedded NULs
@@ -552,7 +561,9 @@ fn pruv_proc_command<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'
     Ok(cmd)
 }
 
-#[allow(dead_code)]
+"#;
+
+const PROC_LAUNCH: &str = r#"#[allow(dead_code)]
 fn pruv_proc_poll(p: &mut pruv_Process) -> ::std::io::Result<bool> {
     let Some(child) = p.child.as_mut() else { return Ok(true) };
     let done = child.try_wait()?.is_some();
@@ -596,7 +607,7 @@ fn pruv_proc_spawn_null(program: &str, args: &pruv_ProcessArgs, cwd: &str, detac
 /// dropped, so an empty or unknown hook leaves no fault path at all.
 pub fn proc_prelude(hook: &str) -> String {
     let mut out: Vec<String> = Vec::new();
-    for line in PROC_PRELUDE.split('\n') {
+    for line in [PROC_PRELUDE, PROC_PLATFORM, PROC_STREAMS, proc_observers!("&::std::vec::Vec<u8>")].into_iter().flat_map(|s| s.split('\n')) {
         let t = line.trim_start();
         if let Some(rest) = t.strip_prefix("//@hook ") {
             let (name, code) = match rest.find(' ') {
@@ -610,7 +621,7 @@ pub fn proc_prelude(hook: &str) -> String {
         }
         out.push(line.to_string());
     }
-    out.push(PROC_COMMAND.to_owned());
+    out.push([PROC_COMMAND, PROC_LAUNCH].concat());
     out.push(include_str!("proc_tree.rs").to_owned());
     out.join("\n")
 }
@@ -2805,11 +2816,11 @@ impl<'a> Gen<'a> {
         self.out.push(format!("{}{}", "    ".repeat(ind), line));
     }
 
-    fn prelude(&mut self) -> R<()> {
+    fn prelude(&mut self, defer_proc: bool) -> R<()> {
         if self.g10 {
             self.out.push(FILE_PRELUDE.to_string());
         }
-        if self.proc || self.ev {
+        if !defer_proc && (self.proc || self.ev) {
             self.out.push(if self.ev {async_proc_prelude(&self.proc_hook,&self.async_hook)}else{proc_prelude(&self.proc_hook)});
         }
         if self.net || self.ev {
@@ -9809,9 +9820,10 @@ fn gen_rust_concrete_core(
     if proven_entries {
         g.plan_fp();
     }
+    let node_process = napi && prog.functions.iter().any(|f| f.ret == "process");
     let mut mark = 0usize;
     let res: R<()> = (|| {
-        g.prelude()?;
+        g.prelude(node_process && !g.ev)?;
         mark = g.out.len();
         // P7: module constants, by their evaluated value, in declaration order
         if !prog.consts.is_empty() {
@@ -9856,7 +9868,7 @@ fn gen_rust_concrete_core(
             None => GenError::Msg(msg),
         });
     }
-    if napi && prog.functions.iter().any(|f| f.ret == "process") {
+    if node_process {
         // Decide after emitting every body, including helpers in other packages.
         // Only pure direct launches can transfer just the child to the host.
         let direct = !g.ev && g.proc_hook.is_empty() && g.fg.as_ref().is_some_and(|fg| {
@@ -9867,6 +9879,15 @@ fn gen_rust_concrete_core(
                     | "proc_start_marker" | "proc_start_id" | "proc_signal_raw" | "proc_signal"
                     | "proc_alive" | "proc_group_gone" | "proc_pause" | "proc_pid"))
         });
+        if !g.ev {
+            let runtime = if direct {
+                [PROC_PLATFORM, proc_observers!("&[u8]"), PROC_COMMAND, include_str!("proc_tree.rs")].join("\n")
+            } else {
+                proc_prelude(&g.proc_hook)
+            };
+            g.out.insert(mark, runtime);
+            mark += 1;
+        }
         g.out.insert(mark, crate::napi::process_access(g.ev, direct));
         mark += 1;
     }
@@ -12887,7 +12908,7 @@ pub fn async_filter(src:&str, hook:&str, prefix:&str)->String {
     }).collect::<Vec<_>>().join("\n")
 }
 pub fn async_prelude(hook:&str)->String {async_filter(ASYNC_PRELUDE,hook,"//@hook")}
-pub fn async_proc_prelude(proc_hook:&str, hook:&str)->String {async_filter(&async_filter(ASYNC_PROC_PRELUDE,proc_hook,"//@hook"),hook,"//@async_hook") + "\n" + PROC_COMMAND + include_str!("proc_tree.rs")}
+pub fn async_proc_prelude(proc_hook:&str, hook:&str)->String {async_filter(&async_filter(ASYNC_PROC_PRELUDE,proc_hook,"//@hook"),hook,"//@async_hook") + "\n" + PROC_COMMAND + PROC_LAUNCH + include_str!("proc_tree.rs")}
 
 /// P9: a type alias right side the Rust module can name as written: no user type with type arguments or parameters.
 fn alias_printable(g: &GType) -> bool {
