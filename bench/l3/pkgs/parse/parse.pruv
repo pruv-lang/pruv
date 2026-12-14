@@ -235,13 +235,13 @@ fn token_at(input: [u8], start: i64, end: i64, key: bool, inout pos: i64) -> Lex
 }
 
 fn done(p: i64, k: i64, records: i64) -> Pass
-  requires 0 <= p && p <= 16777216 && 0 <= records && records <= 1048576
+  requires 0 <= p && p <= crate::json::MAX_INPUT && 0 <= records && records <= crate::json::MAX_RECORDS
   ensures result.position == p && result.kind == k && result.records == records
 { return Pass { position: p, kind: k, records: records }; }
 
 // Fixed-length caller scratch used by scan_into.
 fn write_record(inout tape: [i64], r: i64, k: i64, s: i64, e: i64, parent: i64, plain_flag: i64) -> bool
-  requires 0 <= r && r < 1048576
+  requires 0 <= r && r < crate::json::MAX_RECORDS
   requires plain_flag == 0 || (plain_flag == 1 && (k == 4 || k == 7)) || (plain_flag < 0 && (k == 5 || k == 6))
   ensures len(tape) == len(old(tape))
   ensures forall i in 0..len(tape): ((i < 6 * r || i >= 6 * r + 6) ==> tape[i] == old(tape)[i])
@@ -257,11 +257,11 @@ fn write_record(inout tape: [i64], r: i64, k: i64, s: i64, e: i64, parent: i64, 
 fn close_record(inout tape: [i64], r: i64, e: i64, skip: i64, count: i64) -> bool
   ensures len(tape) == len(old(tape))
   ensures !result ==> (forall i in 0..len(tape): tape[i] == old(tape)[i])
-  ensures result ==> (0 <= r && r < 1048576 && 6 * r + 6 <= len(tape))
+  ensures result ==> (0 <= r && r < crate::json::MAX_RECORDS && 6 * r + 6 <= len(tape))
   ensures result ==> (forall i in 0..len(tape): ((i != 6 * r + 2 && i != 6 * r + 3 && i != 6 * r + 5) ==> tape[i] == old(tape)[i]))
   ensures result ==> (tape[6 * r + 2] == e && tape[6 * r + 3] == skip && tape[6 * r + 5] == count)
 {
-  if r < 0 || r >= 1048576 { return false; }
+  if r < 0 || r >= crate::json::MAX_RECORDS { return false; }
   let b: i64 = 6 * r;
   if len(tape) - b < 6 { return false; }
   tape[b + 2] = e; tape[b + 3] = skip; tape[b + 5] = count;
@@ -282,7 +282,7 @@ fn value_increment(key: bool) -> i64
   ensures (key ==> result == 0) && (!key ==> result == 1)
 { if key { return 0; } return 1; }
 fn append_record(inout tape: [i64], r: i64, k: i64, s: i64, e: i64, parent: i64, count: i64) -> () ! alloc
-  requires 0 <= r && r < 16777216 && len(tape) == 6 * r
+  requires 0 <= r && r < crate::json::MAX_RECORDS && len(tape) == 6 * r
   ensures len(tape) == 6 * (r + 1)
   ensures forall i in 0..len(old(tape)): tape[i] == old(tape)[i]
   ensures tape[6 * r] == k && tape[6 * r + 1] == s && tape[6 * r + 2] == e && tape[6 * r + 3] == r + 1 && tape[6 * r + 4] == parent && tape[6 * r + 5] == count
@@ -402,7 +402,7 @@ lemma fn parent_bounds(tape: [i64], t: i64) -> ()
 // At a subtree boundary the next parent cannot be inside the completed
 // subtree, nor can it enclose the subtree root more closely than its parent.
 lemma fn navigation(tape: [i64], end: i64) -> ()
-  requires len(tape) >= 6 && len(tape) <= 100663296
+  requires len(tape) >= 6 && len(tape) <= crate::json::MAX_TAPE
   requires local_records(tape, 0, len(tape) / 6, end)
   requires contained(tape, 1, len(tape) / 6, 0)
   requires tree_ok(tape, 0, len(tape) / 6)
@@ -449,9 +449,9 @@ pub pred fn strings_ok(input: [u8], tape: [i64], lo: i64, hi: i64) -> bool {
 
 // Hand `Parser::record` / `Parser::container`: one recursion, errors passed up with `?`.
 fn record(input: [u8], inout pos: i64, inout tape: [i64], parent: i64, depth: i64, key: bool, max_records: i64, max_depth: i64) -> Result<(), crate::lex::Fault> ! alloc
-  requires 0 <= max_records && max_records <= 16777216
+  requires 0 <= max_records && max_records <= crate::json::MAX_RECORDS
   requires 1 <= max_depth && max_depth <= 128
-  requires 0 <= pos && pos <= len(input) && len(input) <= 16777216
+  requires 0 <= pos && pos <= len(input) && len(input) <= crate::json::MAX_INPUT
   requires utf8_valid_span(input, 0, len(input))
   requires 0 <= depth && depth <= max_depth && len(tape) % 6 == 0 && len(tape) <= 6 * max_records
   requires len(tape) > 0 ==> (0 <= parent && 6 * parent < len(tape) && (tape[6 * parent] == 5 || tape[6 * parent] == 6) && tape[6 * parent + 1] < pos)
@@ -525,9 +525,9 @@ fn record(input: [u8], inout pos: i64, inout tape: [i64], parent: i64, depth: i6
 // array arm of `value`). `record` reaches it from its byte dispatch; `scan_object_records` calls it for an object root
 // (hand `parse_line`: `parser.object(1)?`) after its own `{` test, so the root is not dispatched twice.
 fn open_container(input: [u8], inout pos: i64, inout tape: [i64], parent: i64, depth: i64, kind: i64, max_records: i64, max_depth: i64) -> Result<(), crate::lex::Fault> ! alloc
-  requires 0 <= max_records && max_records <= 16777216
+  requires 0 <= max_records && max_records <= crate::json::MAX_RECORDS
   requires 1 <= max_depth && max_depth <= 128
-  requires 0 <= pos && pos < len(input) && len(input) <= 16777216
+  requires 0 <= pos && pos < len(input) && len(input) <= crate::json::MAX_INPUT
   requires utf8_valid_span(input, 0, len(input))
   requires 0 <= depth && depth <= max_depth && len(tape) % 6 == 0 && len(tape) <= 6 * max_records
   requires kind == 5 || kind == 6
@@ -575,7 +575,7 @@ fn open_container(input: [u8], inout pos: i64, inout tape: [i64], parent: i64, d
 // facts carry over; the ensures restate them over the stored tape, so open_container reads no aggregate across a
 // store, and add the facts of record id itself (tree_ok(id), the parent facts of its children).
 fn set_header(inout tape: [i64], base: i64, id: i64, s: i64, e: i64, c: i64, object: bool) -> ()
-  requires base == 6 * id && 0 <= id && 6 * id + 6 <= len(tape) && len(tape) % 6 == 0 && len(tape) <= 100663296
+  requires base == 6 * id && 0 <= id && 6 * id + 6 <= len(tape) && len(tape) % 6 == 0 && len(tape) <= crate::json::MAX_TAPE
   requires tape[6 * id + 1] == s && s < e && ((tape[6 * id] == 6) == object) && (tape[6 * id] == 5 || tape[6 * id] == 6)
   requires local_records(tape, id + 1, len(tape) / 6, e)
   requires linked(tape, id + 1, len(tape) / 6, id)
@@ -621,9 +621,9 @@ fn set_header(inout tape: [i64], base: i64, id: i64, s: i64, e: i64, c: i64, obj
 
 // Carry the child-run facts across each record in the container loop.
 fn container(input: [u8], inout pos: i64, inout tape: [i64], id: i64, depth: i64, object: bool, max_records: i64, max_depth: i64) -> Result<i64, crate::lex::Fault> ! alloc
-  requires 0 <= max_records && max_records <= 16777216
+  requires 0 <= max_records && max_records <= crate::json::MAX_RECORDS
   requires 1 <= max_depth && max_depth <= 128
-  requires 0 <= pos && pos <= len(input) && len(input) <= 16777216
+  requires 0 <= pos && pos <= len(input) && len(input) <= crate::json::MAX_INPUT
   requires utf8_valid_span(input, 0, len(input))
   requires 1 <= depth && depth <= max_depth && len(tape) % 6 == 0 && len(tape) <= 6 * max_records
   requires 0 <= id && len(tape) == 6 * id + 6 && (tape[6 * id] == 5 || tape[6 * id] == 6) && tape[6 * id + 1] < pos
@@ -664,7 +664,7 @@ fn container(input: [u8], inout pos: i64, inout tape: [i64], id: i64, depth: i64
   let mut children: i64 = 0;
   loop
     invariant len(tape) / 6 - len(old(tape)) / 6 <= pos - old(pos)
-    invariant old(pos) <= pos && pos <= end && end == len(input) && end <= 16777216
+    invariant old(pos) <= pos && pos <= end && end == len(input) && end <= crate::json::MAX_INPUT
     invariant len(tape) >= len(old(tape)) && len(tape) % 6 == 0 && len(tape) <= 6 * max_records
     invariant forall i in 0..len(old(tape)): tape[i] == old(tape)[i]
     invariant local_records(tape, len(old(tape)) / 6, len(tape) / 6, pos)
@@ -764,9 +764,9 @@ fn container(input: [u8], inout pos: i64, inout tape: [i64], id: i64, depth: i64
 // (`Vec::with_capacity(32 * WIDTH)`), then grows inside the append. 4.4zc had removed it; a short JSONL line then
 // grew from an empty tape through about five reallocations.
 fn scan_records(input: [u8], inout tape: [i64], max_records: i64, max_depth: i64) -> Result<(), crate::lex::Fault> ! alloc
-  requires 0 <= max_records && max_records <= 16777216
+  requires 0 <= max_records && max_records <= crate::json::MAX_RECORDS
   requires 1 <= max_depth && max_depth <= 128
-  requires len(input) <= 16777216 && len(tape) == 0
+  requires len(input) <= crate::json::MAX_INPUT && len(tape) == 0
   requires utf8_valid_span(input, 0, len(input))
   ensures !is_ok(result) ==> (0 <= err_val(result).position && err_val(result).position <= len(input))
   ensures is_ok(result) ==> len(tape) / 6 <= len(input)
@@ -796,11 +796,11 @@ fn scan_records(input: [u8], inout tape: [i64], max_records: i64, max_depth: i64
 
 // JSON entry checks UTF-8 while scanning each string.
 fn record_json(input: [u8], inout pos: i64, inout tape: [i64], parent: i64, depth: i64, key: bool) -> Result<(), crate::lex::Fault> ! alloc
-  requires 0 <= pos && pos <= len(input) && len(input) <= 16777216
-  requires 0 <= depth && depth <= 128 && len(tape) % 6 == 0 && len(tape) <= 6291456
+  requires 0 <= pos && pos <= len(input) && len(input) <= crate::json::MAX_INPUT
+  requires 0 <= depth && depth <= 128 && len(tape) % 6 == 0 && len(tape) <= crate::json::MAX_TAPE
   requires len(tape) > 0 ==> (0 <= parent && 6 * parent < len(tape) && (tape[6 * parent] == 5 || tape[6 * parent] == 6) && tape[6 * parent + 1] < pos)
   ensures old(pos) <= pos && pos <= len(input)
-  ensures len(tape) >= len(old(tape)) && len(tape) % 6 == 0 && len(tape) <= 6291456
+  ensures len(tape) >= len(old(tape)) && len(tape) % 6 == 0 && len(tape) <= crate::json::MAX_TAPE
   ensures is_ok(result) ==> (pos > old(pos) && len(tape) > len(old(tape)))
   ensures forall i in 0..len(old(tape)): tape[i] == old(tape)[i]
   ensures is_ok(result) ==> local_records(tape, len(old(tape)) / 6, len(tape) / 6, pos)
@@ -814,7 +814,7 @@ fn record_json(input: [u8], inout pos: i64, inout tape: [i64], parent: i64, dept
   ensures is_ok(result) ==> object_members(tape, len(old(tape)) / 6, len(tape) / 6)
   ensures is_ok(result) ==> crate::json::array_counts(tape, len(old(tape)) / 6, len(tape) / 6)
   ensures is_ok(result) ==> starts_from(tape, len(old(tape)) / 6, len(tape) / 6, old(pos))
-  ensures (!key && depth < 128 && len(old(tape)) < 6291456 && old(pos) + 2 == len(input) && input[old(pos)] == 123 && input[old(pos) + 1] == 125) ==> (is_ok(result) && pos == len(input))
+  ensures (!key && depth < 128 && len(old(tape)) < crate::json::MAX_TAPE && old(pos) + 2 == len(input) && input[old(pos)] == 123 && input[old(pos) + 1] == 125) ==> (is_ok(result) && pos == len(input))
   decreases 5 * (129 - depth) + 2
 {
   let end: i64 = len(input);
@@ -852,7 +852,7 @@ fn record_json(input: [u8], inout pos: i64, inout tape: [i64], parent: i64, dept
   }
   let base: i64 = len(tape);
   let id: i64 = base / 6;
-  if id == 1048576 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 2 }); }
+  if id == crate::json::MAX_RECORDS { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 2 }); }
   append_record(inout tape, id, kind, start, pos, parent, plain);
   reveal crate::json::array_counts;
   reveal contained;
@@ -864,12 +864,12 @@ fn record_json(input: [u8], inout pos: i64, inout tape: [i64], parent: i64, dept
 }
 
 fn open_container_json(input: [u8], inout pos: i64, inout tape: [i64], parent: i64, depth: i64, kind: i64) -> Result<(), crate::lex::Fault> ! alloc
-  requires 0 <= pos && pos < len(input) && len(input) <= 16777216
-  requires 0 <= depth && depth <= 128 && len(tape) % 6 == 0 && len(tape) <= 6291456
+  requires 0 <= pos && pos < len(input) && len(input) <= crate::json::MAX_INPUT
+  requires 0 <= depth && depth <= 128 && len(tape) % 6 == 0 && len(tape) <= crate::json::MAX_TAPE
   requires kind == 5 || kind == 6
   requires len(tape) > 0 ==> (0 <= parent && 6 * parent < len(tape) && (tape[6 * parent] == 5 || tape[6 * parent] == 6) && tape[6 * parent + 1] < pos)
   ensures old(pos) <= pos && pos <= len(input)
-  ensures len(tape) >= len(old(tape)) && len(tape) % 6 == 0 && len(tape) <= 6291456
+  ensures len(tape) >= len(old(tape)) && len(tape) % 6 == 0 && len(tape) <= crate::json::MAX_TAPE
   ensures is_ok(result) ==> (pos > old(pos) && len(tape) > len(old(tape)))
   ensures forall i in 0..len(old(tape)): tape[i] == old(tape)[i]
   ensures is_ok(result) ==> local_records(tape, len(old(tape)) / 6, len(tape) / 6, pos)
@@ -883,14 +883,14 @@ fn open_container_json(input: [u8], inout pos: i64, inout tape: [i64], parent: i
   ensures is_ok(result) ==> object_members(tape, len(old(tape)) / 6, len(tape) / 6)
   ensures is_ok(result) ==> crate::json::array_counts(tape, len(old(tape)) / 6, len(tape) / 6)
   ensures is_ok(result) ==> starts_from(tape, len(old(tape)) / 6, len(tape) / 6, old(pos))
-  ensures (kind == 6 && depth < 128 && len(old(tape)) < 6291456 && old(pos) + 2 == len(input) && input[old(pos) + 1] == 125) ==> (is_ok(result) && pos == len(input))
+  ensures (kind == 6 && depth < 128 && len(old(tape)) < crate::json::MAX_TAPE && old(pos) + 2 == len(input) && input[old(pos) + 1] == 125) ==> (is_ok(result) && pos == len(input))
   decreases 5 * (129 - depth) + 1
 {
   let start: i64 = pos;
   pos = pos + 1;
   let base: i64 = len(tape);
   let id: i64 = base / 6;
-  if id == 1048576 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 2 }); }
+  if id == crate::json::MAX_RECORDS { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 2 }); }
   if depth == 128 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 3 }); }
   append_record(inout tape, id, kind, start, pos, parent, 0);
   reveal crate::json::array_counts;
@@ -905,15 +905,15 @@ fn open_container_json(input: [u8], inout pos: i64, inout tape: [i64], parent: i
 }
 
 fn container_json(input: [u8], inout pos: i64, inout tape: [i64], id: i64, depth: i64, object: bool) -> Result<i64, crate::lex::Fault> ! alloc
-  requires 0 <= pos && pos <= len(input) && len(input) <= 16777216
-  requires 1 <= depth && depth <= 128 && len(tape) % 6 == 0 && len(tape) <= 6291456
+  requires 0 <= pos && pos <= len(input) && len(input) <= crate::json::MAX_INPUT
+  requires 1 <= depth && depth <= 128 && len(tape) % 6 == 0 && len(tape) <= crate::json::MAX_TAPE
   requires 0 <= id && len(tape) == 6 * id + 6 && (tape[6 * id] == 5 || tape[6 * id] == 6) && tape[6 * id + 1] < pos
   requires linked(tape, id + 1, len(tape) / 6, id) && tree_ok(tape, id + 1, len(tape) / 6) && starts_from(tape, id + 1, len(tape) / 6, pos)
   requires ordered(tape, id + 1, len(tape) / 6)
   requires object_members(tape, id + 1, len(tape) / 6)
   requires crate::json::array_counts(tape, id + 1, len(tape) / 6)
   ensures old(pos) <= pos && pos <= len(input)
-  ensures len(tape) >= len(old(tape)) && len(tape) % 6 == 0 && len(tape) <= 6291456
+  ensures len(tape) >= len(old(tape)) && len(tape) % 6 == 0 && len(tape) <= crate::json::MAX_TAPE
   ensures forall i in 0..len(old(tape)): tape[i] == old(tape)[i]
   ensures is_ok(result) ==> local_records(tape, len(old(tape)) / 6, len(tape) / 6, pos)
   ensures is_ok(result) ==> parents_ok(tape, len(old(tape)) / 6, len(tape) / 6)
@@ -942,8 +942,8 @@ fn container_json(input: [u8], inout pos: i64, inout tape: [i64], id: i64, depth
   }
   let mut children: i64 = 0;
   loop
-    invariant old(pos) <= pos && pos <= end && end == len(input) && end <= 16777216
-    invariant len(tape) >= len(old(tape)) && len(tape) % 6 == 0 && len(tape) <= 6291456
+    invariant old(pos) <= pos && pos <= end && end == len(input) && end <= crate::json::MAX_INPUT
+    invariant len(tape) >= len(old(tape)) && len(tape) % 6 == 0 && len(tape) <= crate::json::MAX_TAPE
     invariant forall i in 0..len(old(tape)): tape[i] == old(tape)[i]
     invariant local_records(tape, len(old(tape)) / 6, len(tape) / 6, pos)
     invariant parents_ok(tape, len(old(tape)) / 6, len(tape) / 6)
@@ -1037,9 +1037,9 @@ fn container_json(input: [u8], inout pos: i64, inout tape: [i64], id: i64, depth
 }
 
 fn scan_records_json(input: [u8], inout tape: [i64]) -> Result<(), crate::lex::Fault> ! alloc
-  requires len(input) <= 16777216 && len(tape) == 0
+  requires len(input) <= crate::json::MAX_INPUT && len(tape) == 0
   ensures !is_ok(result) ==> (0 <= err_val(result).position && err_val(result).position <= len(input))
-  ensures is_ok(result) ==> (len(input) >= 1 && len(tape) % 6 == 0 && len(tape) >= 6 && len(tape) <= 6291456)
+  ensures is_ok(result) ==> (len(input) >= 1 && len(tape) % 6 == 0 && len(tape) >= 6 && len(tape) <= crate::json::MAX_TAPE)
   ensures is_ok(result) ==> local_records(tape, 0, len(tape) / 6, len(input))
   ensures is_ok(result) ==> parents_ok(tape, 0, len(tape) / 6)
   ensures is_ok(result) ==> strings_ok(input, tape, 0, len(tape) / 6)
@@ -1065,9 +1065,9 @@ fn scan_records_json(input: [u8], inout tape: [i64]) -> Result<(), crate::lex::F
 
 // Object-line entry rejects a non-object before appending any record.
 fn scan_object_records(input: [u8], inout tape: [i64]) -> Result<(), crate::lex::Fault> ! alloc
-  requires len(input) <= 16777216 && len(tape) == 0 && utf8_valid_span(input, 0, len(input))
+  requires len(input) <= crate::json::MAX_INPUT && len(tape) == 0 && utf8_valid_span(input, 0, len(input))
   ensures !is_ok(result) ==> (0 <= err_val(result).position && err_val(result).position <= len(input))
-  ensures is_ok(result) ==> (len(input) >= 1 && len(tape) % 6 == 0 && len(tape) >= 6 && len(tape) <= 6291456)
+  ensures is_ok(result) ==> (len(input) >= 1 && len(tape) % 6 == 0 && len(tape) >= 6 && len(tape) <= crate::json::MAX_TAPE)
   ensures is_ok(result) ==> local_records(tape, 0, len(tape) / 6, len(input))
   ensures is_ok(result) ==> parents_ok(tape, 0, len(tape) / 6)
   ensures is_ok(result) ==> strings_ok(input, tape, 0, len(tape) / 6)
@@ -1088,7 +1088,7 @@ fn scan_object_records(input: [u8], inout tape: [i64]) -> Result<(), crate::lex:
   crate::lex::skip_whitespace(input, inout pos, n);
   if pos == n { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 5 }); }
   if input[pos] != 123 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 6 }); }
-  open_container(input, inout pos, inout tape, -1, 0, 6, 1048576, 128)?;
+  open_container(input, inout pos, inout tape, -1, 0, 6, crate::json::MAX_RECORDS, 128)?;
   crate::lex::skip_whitespace(input, inout pos, n);
   if pos != n { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 11 }); }
   navigation(tape, pos);
@@ -1098,14 +1098,14 @@ fn scan_object_records(input: [u8], inout tape: [i64]) -> Result<(), crate::lex:
 // The scan outcome owns its tape so callers can move it into a document.
 pub enum Checked { Tape(tape: [i64]), Rejected(position: i64, kind: i64) }
 pub fn scan(input: [u8], max_records: i64, max_depth: i64) -> Checked ! alloc
-  requires 0 <= max_records && max_records <= 16777216
+  requires 0 <= max_records && max_records <= crate::json::MAX_RECORDS
   requires 1 <= max_depth && max_depth <= 128
-  requires len(input) <= 16777216 && utf8_valid_span(input, 0, len(input))
+  requires len(input) <= crate::json::MAX_INPUT && utf8_valid_span(input, 0, len(input))
   ensures is_variant(result, Checked::Rejected) ==> (0 <= variant_field(result, Checked::Rejected, position) && variant_field(result, Checked::Rejected, position) <= len(input))
   ensures is_variant(result, Checked::Tape) ==> strings_ok(input, variant_field(result, Checked::Tape, tape), 0, len(variant_field(result, Checked::Tape, tape)) / 6)
   ensures is_variant(result, Checked::Tape) ==> (len(variant_field(result, Checked::Tape, tape)) % 6 == 0 && len(variant_field(result, Checked::Tape, tape)) >= 6 && len(variant_field(result, Checked::Tape, tape)) <= 6 * max_records)
   ensures is_variant(result, Checked::Tape) ==> len(variant_field(result, Checked::Tape, tape)) / 6 <= len(input)
-  ensures is_variant(result, Checked::Tape) ==> (len(input) >= 1 && len(input) <= 16777216)
+  ensures is_variant(result, Checked::Tape) ==> (len(input) >= 1 && len(input) <= crate::json::MAX_INPUT)
   ensures is_variant(result, Checked::Tape) ==> (forall t in 0..len(variant_field(result, Checked::Tape, tape)) / 6: (0 <= variant_field(result, Checked::Tape, tape)[6 * t] && variant_field(result, Checked::Tape, tape)[6 * t] <= 7))
   ensures is_variant(result, Checked::Tape) ==> (forall t in 0..len(variant_field(result, Checked::Tape, tape)) / 6: (0 <= variant_field(result, Checked::Tape, tape)[6 * t + 1] && variant_field(result, Checked::Tape, tape)[6 * t + 1] < variant_field(result, Checked::Tape, tape)[6 * t + 2] && variant_field(result, Checked::Tape, tape)[6 * t + 2] <= len(input)))
   ensures is_variant(result, Checked::Tape) ==> (forall t in 0..len(variant_field(result, Checked::Tape, tape)) / 6: (t < variant_field(result, Checked::Tape, tape)[6 * t + 3] && variant_field(result, Checked::Tape, tape)[6 * t + 3] <= len(variant_field(result, Checked::Tape, tape)) / 6))
@@ -1135,12 +1135,12 @@ pub fn scan(input: [u8], max_records: i64, max_depth: i64) -> Checked ! alloc
 
 // Publish the completed tape; the document borrows the input (hand `Document { source: input, tape }`).
 fn scan_document(input: [u8], object: bool) -> crate::json::JsonParse from(input) ! alloc
-  requires len(input) <= 16777216 && utf8_valid_span(input, 0, len(input))
+  requires len(input) <= crate::json::MAX_INPUT && utf8_valid_span(input, 0, len(input))
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_strings(variant_field(result, crate::json::JsonParse::Parsed, document))
   ensures is_variant(result, crate::json::JsonParse::Failed) ==> (0 <= variant_field(result, crate::json::JsonParse::Failed, error).position && variant_field(result, crate::json::JsonParse::Failed, error).position <= len(input))
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> len(variant_field(result, crate::json::JsonParse::Parsed, document).source) == len(input)
-  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> (len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) % 6 == 0 && len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) >= 6 && len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) <= 6291456)
-  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> (len(input) >= 1 && len(input) <= 16777216)
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> (len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) % 6 == 0 && len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) >= 6 && len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) <= crate::json::MAX_TAPE)
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> (len(input) >= 1 && len(input) <= crate::json::MAX_INPUT)
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> (forall t in 0..len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) / 6: (0 <= variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t] && variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t] <= 7))
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> (forall t in 0..len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) / 6: (0 <= variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 1] && variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 1] < variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 2] && variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 2] <= len(input)))
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> (forall t in 0..len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) / 6: (t < variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 3] && variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 3] <= len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) / 6))
@@ -1162,7 +1162,7 @@ fn scan_document(input: [u8], object: bool) -> crate::json::JsonParse from(input
   let mut tape: [i64] = alloc(0, 0);
   let mut root: Result<(), crate::lex::Fault> = Ok::<(), crate::lex::Fault>(());
   if object { root = scan_object_records(input, inout tape); }
-  else { root = scan_records(input, inout tape, 1048576, 128); }
+  else { root = scan_records(input, inout tape, crate::json::MAX_RECORDS, 128); }
   match root {
     Err(fault) => { return crate::json::JsonParse::Failed(crate::json::JsonError { position: fault.position, kind: fault.kind }); }
     Ok(()) => {
@@ -1179,16 +1179,16 @@ fn scan_document(input: [u8], object: bool) -> crate::json::JsonParse from(input
 fn publication_ok(parsed: crate::json::JsonParse, n: i64) -> bool
   requires is_variant(parsed, crate::json::JsonParse::Parsed) ==> (forall t in 0..len(variant_field(parsed, crate::json::JsonParse::Parsed, document).tape) / 6: (t > 0 ==> (0 <= variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t + 4] && variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t + 4] < t && (variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t + 4]] == 5 || variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t + 4]] == 6) && variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t + 4] + 1] < variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t + 1])))
   requires is_variant(parsed, crate::json::JsonParse::Parsed) ==> (forall t in 0..len(variant_field(parsed, crate::json::JsonParse::Parsed, document).tape) / 6: ((variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t] <= 4 || variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t] == 7) ==> (variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t + 5] == 0 || (variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t + 5] == 1 && (variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t] == 4 || variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t] == 7)))))
-  requires is_variant(parsed, crate::json::JsonParse::Parsed) ==> (len(variant_field(parsed, crate::json::JsonParse::Parsed, document).tape) % 6 == 0 && len(variant_field(parsed, crate::json::JsonParse::Parsed, document).tape) >= 6 && len(variant_field(parsed, crate::json::JsonParse::Parsed, document).tape) <= 6291456)
-  requires is_variant(parsed, crate::json::JsonParse::Parsed) ==> (n >= 1 && n <= 16777216)
+  requires is_variant(parsed, crate::json::JsonParse::Parsed) ==> (len(variant_field(parsed, crate::json::JsonParse::Parsed, document).tape) % 6 == 0 && len(variant_field(parsed, crate::json::JsonParse::Parsed, document).tape) >= 6 && len(variant_field(parsed, crate::json::JsonParse::Parsed, document).tape) <= crate::json::MAX_TAPE)
+  requires is_variant(parsed, crate::json::JsonParse::Parsed) ==> (n >= 1 && n <= crate::json::MAX_INPUT)
   requires is_variant(parsed, crate::json::JsonParse::Parsed) ==> (forall t in 0..len(variant_field(parsed, crate::json::JsonParse::Parsed, document).tape) / 6: (0 <= variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t] && variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t] <= 7))
   requires is_variant(parsed, crate::json::JsonParse::Parsed) ==> (forall t in 0..len(variant_field(parsed, crate::json::JsonParse::Parsed, document).tape) / 6: (0 <= variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t + 1] && variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t + 1] < variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t + 2] && variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t + 2] <= n))
   requires is_variant(parsed, crate::json::JsonParse::Parsed) ==> (forall t in 0..len(variant_field(parsed, crate::json::JsonParse::Parsed, document).tape) / 6: (t < variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t + 3] && variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t + 3] <= len(variant_field(parsed, crate::json::JsonParse::Parsed, document).tape) / 6))
   requires is_variant(parsed, crate::json::JsonParse::Parsed) ==> (forall t in 0..len(variant_field(parsed, crate::json::JsonParse::Parsed, document).tape) / 6: ((variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t] <= 4 || variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t] == 7) ==> (variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t + 3] == t + 1 && (variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t + 5] == 0 || (variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t + 5] == 1 && (variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t] == 4 || variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t] == 7))))))
   requires is_variant(parsed, crate::json::JsonParse::Parsed) ==> (forall t in 0..len(variant_field(parsed, crate::json::JsonParse::Parsed, document).tape) / 6: (t == 0 ==> (variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t + 4] == -1 && variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t + 3] == len(variant_field(parsed, crate::json::JsonParse::Parsed, document).tape) / 6 && variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t] != 7)))
   ensures result ==> is_variant(parsed, crate::json::JsonParse::Parsed)
-  ensures result ==> is_variant(parsed, crate::json::JsonParse::Parsed) ==> (len(variant_field(parsed, crate::json::JsonParse::Parsed, document).tape) % 6 == 0 && len(variant_field(parsed, crate::json::JsonParse::Parsed, document).tape) >= 6 && len(variant_field(parsed, crate::json::JsonParse::Parsed, document).tape) <= 6291456)
-  ensures result ==> is_variant(parsed, crate::json::JsonParse::Parsed) ==> (n >= 1 && n <= 16777216)
+  ensures result ==> is_variant(parsed, crate::json::JsonParse::Parsed) ==> (len(variant_field(parsed, crate::json::JsonParse::Parsed, document).tape) % 6 == 0 && len(variant_field(parsed, crate::json::JsonParse::Parsed, document).tape) >= 6 && len(variant_field(parsed, crate::json::JsonParse::Parsed, document).tape) <= crate::json::MAX_TAPE)
+  ensures result ==> is_variant(parsed, crate::json::JsonParse::Parsed) ==> (n >= 1 && n <= crate::json::MAX_INPUT)
   ensures result ==> is_variant(parsed, crate::json::JsonParse::Parsed) ==> crate::json::doc_kinds(variant_field(parsed, crate::json::JsonParse::Parsed, document))
   ensures result ==> is_variant(parsed, crate::json::JsonParse::Parsed) ==> (forall t in 0..len(variant_field(parsed, crate::json::JsonParse::Parsed, document).tape) / 6: (0 <= variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t + 1] && variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t + 1] < variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t + 2] && variant_field(parsed, crate::json::JsonParse::Parsed, document).tape[6 * t + 2] <= n))
   ensures result ==> is_variant(parsed, crate::json::JsonParse::Parsed) ==> crate::json::doc_skips(variant_field(parsed, crate::json::JsonParse::Parsed, document))
@@ -1211,8 +1211,8 @@ fn publication_ok(parsed: crate::json::JsonParse, n: i64) -> bool
 pub fn parse(input: [u8], object: bool) -> crate::json::JsonParse from(input) ! alloc
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_strings(variant_field(result, crate::json::JsonParse::Parsed, document))
   ensures is_variant(result, crate::json::JsonParse::Failed) ==> (0 <= variant_field(result, crate::json::JsonParse::Failed, error).position && variant_field(result, crate::json::JsonParse::Failed, error).position <= len(input))
-  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> (len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) % 6 == 0 && len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) >= 6 && len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) <= 6291456)
-  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> (len(input) >= 1 && len(input) <= 16777216)
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> (len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) % 6 == 0 && len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) >= 6 && len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) <= crate::json::MAX_TAPE)
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> (len(input) >= 1 && len(input) <= crate::json::MAX_INPUT)
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> len(variant_field(result, crate::json::JsonParse::Parsed, document).source) == len(input)
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_kinds(variant_field(result, crate::json::JsonParse::Parsed, document))
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> (forall t in 0..len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) / 6: (0 <= variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 1] && variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 1] < variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 2] && variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 2] <= len(input)))
@@ -1233,7 +1233,7 @@ pub fn parse(input: [u8], object: bool) -> crate::json::JsonParse from(input) ! 
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_members(variant_field(result, crate::json::JsonParse::Parsed, document))
 {
   let n: i64 = len(input);
-  if n > 16777216 { return crate::json::JsonParse::Failed(crate::json::JsonError { position: 0, kind: 1 }); }
+  if n > crate::json::MAX_INPUT { return crate::json::JsonParse::Failed(crate::json::JsonError { position: 0, kind: 1 }); }
   // 4.4m-SS: as the hand `parse_line` (`str::from_utf8(line)` first), the whole input is validated once, which keeps
   // invalid UTF-8 (kind 4, at its first byte) ahead of any grammar error; the scan then skips raw non-ASCII bytes.
   let invalid: i64 = crate::lex::validate_utf8(input, 0, n);
@@ -1253,8 +1253,8 @@ pub fn parse_json(input: [u8]) -> crate::json::JsonParse from(input) ! alloc
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_ordered(variant_field(result, crate::json::JsonParse::Parsed, document))
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_strings(variant_field(result, crate::json::JsonParse::Parsed, document))
   ensures is_variant(result, crate::json::JsonParse::Failed) ==> (0 <= variant_field(result, crate::json::JsonParse::Failed, error).position && variant_field(result, crate::json::JsonParse::Failed, error).position <= len(input))
-  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> (len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) % 6 == 0 && len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) >= 6 && len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) <= 6291456)
-  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> (len(input) >= 1 && len(input) <= 16777216)
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> (len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) % 6 == 0 && len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) >= 6 && len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) <= crate::json::MAX_TAPE)
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> (len(input) >= 1 && len(input) <= crate::json::MAX_INPUT)
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> len(variant_field(result, crate::json::JsonParse::Parsed, document).source) == len(input)
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_kinds(variant_field(result, crate::json::JsonParse::Parsed, document))
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> (forall t in 0..len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) / 6: (0 <= variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 1] && variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 1] < variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 2] && variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 2] <= len(input)))
@@ -1272,7 +1272,7 @@ pub fn parse_json(input: [u8]) -> crate::json::JsonParse from(input) ! alloc
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_counts(variant_field(result, crate::json::JsonParse::Parsed, document))
 {
   let n: i64 = len(input);
-  if n > 16777216 { return crate::json::JsonParse::Failed(crate::json::JsonError { position: 0, kind: 1 }); }
+  if n > crate::json::MAX_INPUT { return crate::json::JsonParse::Failed(crate::json::JsonError { position: 0, kind: 1 }); }
   let mut tape: [i64] = alloc(0, 0);
   let root: Result<(), crate::lex::Fault> = scan_records_json(input, inout tape);
   match root {
@@ -1299,7 +1299,7 @@ pub fn parse_json(input: [u8]) -> crate::json::JsonParse from(input) ! alloc
 
 // Claude discards malformed object lines without publishing a UTF-8 error offset.
 pub fn parse_object_line(input: [u8]) -> crate::json::JsonParse from(input) ! alloc
-  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) <= 6291456
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) <= crate::json::MAX_TAPE
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> len(variant_field(result, crate::json::JsonParse::Parsed, document).source) == len(input)
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_local(variant_field(result, crate::json::JsonParse::Parsed, document))
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_strings(variant_field(result, crate::json::JsonParse::Parsed, document))
@@ -1311,7 +1311,7 @@ pub fn parse_object_line(input: [u8]) -> crate::json::JsonParse from(input) ! al
   ensures (len(input) == 15 && crate::lex::ascii15(input, 0) && input[0] == 123 && member4(input, 1) && input[14] == 125) ==> is_variant(result, crate::json::JsonParse::Parsed)
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_members(variant_field(result, crate::json::JsonParse::Parsed, document))
 {
-  if len(input) > 16777216 { return crate::json::JsonParse::Failed(crate::json::JsonError { position: 0, kind: 1 }); }
+  if len(input) > crate::json::MAX_INPUT { return crate::json::JsonParse::Failed(crate::json::JsonError { position: 0, kind: 1 }); }
   if !utf8_valid(input) { return crate::json::JsonParse::Failed(crate::json::JsonError { position: 0, kind: 4 }); }
   let wrapped: crate::json::JsonParse = scan_document(input, true);
   // SHAPE-DIFF-12 (claude row 524): publish the scanner's parent order (doc_parents) so consumers walk the tape
@@ -1327,8 +1327,8 @@ pub fn parse_object_line(input: [u8]) -> crate::json::JsonParse from(input) ! al
 pub fn parse_counted(input: [u8], object: bool) -> crate::json::JsonParse from(input) ! alloc
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_strings(variant_field(result, crate::json::JsonParse::Parsed, document))
   ensures is_variant(result, crate::json::JsonParse::Failed) ==> (0 <= variant_field(result, crate::json::JsonParse::Failed, error).position && variant_field(result, crate::json::JsonParse::Failed, error).position <= len(input))
-  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> (len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) % 6 == 0 && len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) >= 6 && len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) <= 6291456)
-  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> (len(input) >= 1 && len(input) <= 16777216)
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> (len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) % 6 == 0 && len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) >= 6 && len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) <= crate::json::MAX_TAPE)
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> (len(input) >= 1 && len(input) <= crate::json::MAX_INPUT)
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> len(variant_field(result, crate::json::JsonParse::Parsed, document).source) == len(input)
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_kinds(variant_field(result, crate::json::JsonParse::Parsed, document))
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> (forall t in 0..len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) / 6: (0 <= variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 1] && variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 1] < variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 2] && variant_field(result, crate::json::JsonParse::Parsed, document).tape[6 * t + 2] <= len(input)))
@@ -1345,7 +1345,7 @@ pub fn parse_counted(input: [u8], object: bool) -> crate::json::JsonParse from(i
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_members(variant_field(result, crate::json::JsonParse::Parsed, document))
 {
   let n: i64 = len(input);
-  if n > 16777216 { return crate::json::JsonParse::Failed(crate::json::JsonError { position: 0, kind: 1 }); }
+  if n > crate::json::MAX_INPUT { return crate::json::JsonParse::Failed(crate::json::JsonError { position: 0, kind: 1 }); }
   // 4.4m-SS: as the hand `parse_line` (`str::from_utf8(line)` first), the whole input is validated once, which keeps
   // invalid UTF-8 (kind 4, at its first byte) ahead of any grammar error; the scan then skips raw non-ASCII bytes.
   let invalid: i64 = crate::lex::validate_utf8(input, 0, n);
@@ -1375,9 +1375,9 @@ fn span_reject(p: i64, k: i64, n: i64) -> Pass
 { return Pass { position: p, kind: k, records: 0 }; }
 
 pub fn scan_into(input: [u8], lo: i64, hi: i64, inout tape: [i64], inout stack: [i64]) -> Pass
-  requires 0 <= lo && lo <= hi && hi <= len(input) && hi - lo <= 16777216
+  requires 0 <= lo && lo <= hi && hi <= len(input) && hi - lo <= crate::json::MAX_INPUT
   ensures len(tape) == len(old(tape)) && len(stack) == len(old(stack))
-  ensures result.kind == 0 ==> (0 <= result.records && result.records <= 1048576 && 6 * result.records <= len(tape))
+  ensures result.kind == 0 ==> (0 <= result.records && result.records <= crate::json::MAX_RECORDS && 6 * result.records <= len(tape))
   ensures result.kind > 0 ==> (0 <= result.position && result.position <= hi - lo)
   ensures result.kind <= 0 ==> (result.kind == 0 || result.kind == -1 || result.kind == -2)
 {
@@ -1388,9 +1388,9 @@ pub fn scan_into(input: [u8], lo: i64, hi: i64, inout tape: [i64], inout stack: 
   let mut records: i64 = 0;
   let mut p: i64 = lo;
   while p <= hi
-    invariant lo <= p && p <= hi && hi <= len(input) && n == hi - lo && n <= 16777216 && 0 <= lo
+    invariant lo <= p && p <= hi && hi <= len(input) && n == hi - lo && n <= crate::json::MAX_INPUT && 0 <= lo
     invariant 0 <= depth && depth <= 128 && len(stack) >= 516
-    invariant 0 <= records && records <= 1048576
+    invariant 0 <= records && records <= crate::json::MAX_RECORDS
     invariant 6 * records <= len(tape)
     decreases hi - p + 1
   {
@@ -1440,7 +1440,7 @@ pub fn scan_into(input: [u8], lo: i64, hi: i64, inout tape: [i64], inout stack: 
             }
           }
           let end: i64 = p;
-          if records == 1048576 { return span_reject(start - lo, 2, n); }
+          if records == crate::json::MAX_RECORDS { return span_reject(start - lo, 2, n); }
           if (kind == 5 || kind == 6) && depth == 128 { return span_reject(start - lo, 3, n); }
           if len(tape) - 6 * records < 6 { return Pass { position: 0, kind: -1, records: 0 }; }
           let mut plain_flag: i64 = 0;
@@ -1449,7 +1449,7 @@ pub fn scan_into(input: [u8], lo: i64, hi: i64, inout tape: [i64], inout stack: 
           if !written { return span_reject(p - lo, 18, n); }
           stack[4 * depth + 1] = value_state(key);
           let count: i64 = stack[4 * depth + 3];
-          if count < 0 || count >= 1048576 { return span_reject(p - lo, 18, n); }
+          if count < 0 || count >= crate::json::MAX_RECORDS { return span_reject(p - lo, 18, n); }
           stack[4 * depth + 3] = count + value_increment(key);
           if kind == 5 || kind == 6 {
             if depth >= 128 { return span_reject(p - lo, 3, n); }

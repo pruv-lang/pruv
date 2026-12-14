@@ -28,12 +28,12 @@ struct Span {
     e: usize,
 }
 
-// access::raw_span validity (status 0): 0 <= s <= e <= len(source) && e <= 16777216.
+// access::raw_span validity (status 0): 0 <= s <= e <= len(source) && e <= 33554432.
 #[inline]
 fn span(src: &[u8], t: &[i64], id: usize) -> Option<Span> {
     let s = t[6 * id + 1];
     let e = t[6 * id + 2];
-    if s < 0 || e < s || e as usize > src.len() || e > 16_777_216 {
+    if s < 0 || e < s || e as usize > src.len() || e > 33_554_432 {
         return None;
     }
     Some(Span { s: s as usize, e: e as usize })
@@ -337,7 +337,7 @@ pub fn core_hand(src: &[u8], t: &[i64], p0: Vec<i64>, count0: i64, objects0: i64
     out.extend_from_slice(&p0);
     drop(p0);
     let mut seen = 0usize;
-    while j < stop && seen < 1_048_576 && objects < 500 {
+    while j < stop && seen < 33_554_432 && objects < 500 {
         let cur = j;
         j = t[6 * j + 3] as usize;
         seen += 1;

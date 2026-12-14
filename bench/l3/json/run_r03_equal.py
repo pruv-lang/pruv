@@ -69,15 +69,15 @@ fn main() {
             _ => unreachable!(),
         };
         let oracle_ok = match (fields[0], expected.as_ref()) {
-            ("records", _) if fields[1] == "1048575" => {
-                generated.len() == 6 * 1048576
-                    && generated[..6] == [5, 0, 2097151, 1048576, -1, 1048575]
+            ("records", _) => {
+                let n = fields[1].parse::<i64>().unwrap();
+                generated.len() == 6 * (n as usize + 1)
+                    && generated[..6] == [5, 0, 2 * n + 1, n + 1, -1, n]
                     && generated[6..].chunks_exact(6).enumerate().all(|(i, row)| {
                         let r = (i + 1) as i64;
                         row == [3, 2 * r - 1, 2 * r, r + 1, 0, 0]
                     })
             }
-            ("records", _) => generated == [-1, 2097151, 2],
             (_, Some(want)) => &generated == want,
             _ => true,
         };
@@ -201,7 +201,8 @@ def random_cases():
 def main():
     a2 = [parse_case(data, want) for _, data, want in run_a2.FIXTURES]
     a2 += ["records|1048575", "records|1048576",
-           "bytes|16777216|4 0 16777216 1 -1 1", "bytes|16777217|-1 0 1"]
+           "bytes|16777216|4 0 16777216 1 -1 1", "bytes|16777217|4 0 16777217 1 -1 1",
+           "bytes|33554432|4 0 33554432 1 -1 1", "bytes|33554433|-1 0 1"]
     a4 = [query_case(*fixture) for fixture in run_a4.fixtures()]
     generated_cases = list(random_cases())
     WORK.mkdir(parents=True, exist_ok=True)

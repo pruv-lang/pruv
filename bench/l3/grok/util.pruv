@@ -118,15 +118,15 @@ pub fn elements(d: crate::json::JsonDocument, c: i64) -> [i64] ! alloc
 {
   let empty: [i64] = alloc(0, 0);
   let n: i64 = crate::access::array_length(d, c);
-  if n <= 0 || n > 1048576 { return empty; }
-  if len(d.tape) > 6291456 || c < 0 || c >= len(d.tape) / 6 { return empty; }
+  if n <= 0 || n > crate::json::MAX_RECORDS { return empty; }
+  if len(d.tape) > crate::json::MAX_TAPE || c < 0 || c >= len(d.tape) / 6 { return empty; }
   let stop: i64 = d.tape[6 * c + 3];
   if stop <= c || stop > len(d.tape) / 6 { return empty; }
   let mut ids: [i64] = alloc(n, 0);
   let mut j: i64 = c + 1;
   let mut k: i64 = 0;
   while j < stop && k < n
-    invariant 0 <= c && c < j && j <= stop && stop <= len(d.tape) / 6 && len(d.tape) <= 6291456
+    invariant 0 <= c && c < j && j <= stop && stop <= len(d.tape) / 6 && len(d.tape) <= crate::json::MAX_TAPE
     invariant 0 <= k && k <= n && len(ids) == n
     decreases stop - j
   {
@@ -184,7 +184,7 @@ fn token(d: crate::json::JsonDocument, j: i64, k: i64, s: i64, e: i64) -> [u8] !
 pub fn json_value(d: crate::json::JsonDocument, id: i64) -> [u8] ! alloc
 {
   let empty: [u8] = alloc(0, 0);
-  if len(d.tape) > 6291456 || id < 0 || id >= len(d.tape) / 6 { return empty; }
+  if len(d.tape) > crate::json::MAX_TAPE || id < 0 || id >= len(d.tape) / 6 { return empty; }
   let nrec: i64 = len(d.tape) / 6;
   let stop: i64 = d.tape[6 * id + 3];
   if stop <= id || stop > nrec { return empty; }
@@ -195,7 +195,7 @@ pub fn json_value(d: crate::json::JsonDocument, id: i64) -> [u8] ! alloc
   let mut sp: i64 = 0;
   let mut j: i64 = id;
   while j < stop
-    invariant 0 <= id && id <= j && j <= stop && stop <= nrec && nrec == len(d.tape) / 6 && len(d.tape) <= 6291456
+    invariant 0 <= id && id <= j && j <= stop && stop <= nrec && nrec == len(d.tape) / 6 && len(d.tape) <= crate::json::MAX_TAPE
     invariant 0 <= sp && sp <= 129 && len(stk) == 130
     invariant forall q in 0..sp: (0 <= stk[q] && stk[q] < nrec)
     invariant 0 <= used && used <= len(out) && len(out) <= 200000000
@@ -213,7 +213,7 @@ pub fn json_value(d: crate::json::JsonDocument, id: i64) -> [u8] ! alloc
     if len(out) - used < need { out = reserve(out, used, need); }
     // close the containers that ended before this record
     while sp > 0 && d.tape[6 * stk[sp - 1] + 3] == j
-      invariant 0 <= sp && sp <= 129 && len(stk) == 130 && nrec == len(d.tape) / 6 && len(d.tape) <= 6291456
+      invariant 0 <= sp && sp <= 129 && len(stk) == 130 && nrec == len(d.tape) / 6 && len(d.tape) <= crate::json::MAX_TAPE
       invariant forall q in 0..sp: (0 <= stk[q] && stk[q] < nrec)
       invariant 0 <= used && used <= len(out) && len(out) - used >= sp + tl + 8 && tl >= 0 && len(out) <= 200000000 && used + sp <= 49000129
       decreases sp
@@ -241,7 +241,7 @@ pub fn json_value(d: crate::json::JsonDocument, id: i64) -> [u8] ! alloc
   if used > 90000000 { return empty; }
   if len(out) - used < sp + 1 { out = reserve(out, used, sp + 1); }
   while sp > 0 && d.tape[6 * stk[sp - 1] + 3] == stop
-    invariant 0 <= sp && sp <= 129 && len(stk) == 130 && nrec == len(d.tape) / 6 && len(d.tape) <= 6291456
+    invariant 0 <= sp && sp <= 129 && len(stk) == 130 && nrec == len(d.tape) / 6 && len(d.tape) <= crate::json::MAX_TAPE
     invariant forall q in 0..sp: (0 <= stk[q] && stk[q] < nrec)
     invariant 0 <= used && used <= len(out) && len(out) - used >= sp
     decreases sp

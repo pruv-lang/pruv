@@ -4,7 +4,7 @@
 // unknown roles and summaries included; any malformed one fails the whole read, no partial turns), runs entry::feed per message, then
 // builds the section 5 read result: turns (collector, finish base 0) + title + model + last plan, one byte pool laid out as
 //   [turn text][title][model][plan at][plan item text]   (refs absolute into that pool).
-// Errors (all mode 1): bytes > 16777216 = CoreError/InputTooLarge stage 24 (P5); parser failure = read-failed detail `json` stage 24 (internal
+// Errors (all mode 1): bytes > crate::json::MAX_INPUT = CoreError/InputTooLarge stage 24; parser failure = read-failed detail `json` stage 24 (internal
 // kind 18 = InternalInvariant stage 24); shape = read-failed detail `shape` stage 25; any internal defect = InternalInvariant stage 26 (convert)
 // or 27 (plan).
 //
@@ -167,7 +167,8 @@ fn convert_doc(doc: crate::json::JsonDocument, fallback: str) -> [i64] ! alloc
   let msgs: i64 = crate::access::field(doc, root, "messages");
   if crate::access::kind(doc, msgs) != 5 { return shape_error(); }
   let n: i64 = crate::access::array_length(doc, msgs);
-  if n < 0 || n > 1048576 || msgs < 0 || msgs >= len(doc.tape) / 6 { return crate::packet::simple_error(1, 26, 3, 6); }
+  // An array needs a byte per value and a separator or closing bracket after each.
+  if n < 0 || n > crate::json::MAX_INPUT / 2 || msgs < 0 || msgs >= len(doc.tape) / 6 { return crate::packet::simple_error(1, 26, 3, 6); }
   let mut ids: [i64] = alloc(0, 0);
   arr_reserve(inout ids, n);
   let mut child: i64 = msgs + 1;
@@ -175,8 +176,8 @@ fn convert_doc(doc: crate::json::JsonDocument, fallback: str) -> [i64] ! alloc
   let mut mt: crate::entry::Attach = crate::entry::Attach { open: false, model: crate::entry::Model::Absent };
   let mut j: i64 = 0;
   while j < n
-    invariant 0 <= j && j <= n && n <= 1048576 && j == len(ids)
-    invariant crate::turns::tools_within(collector, j * 1048576)
+    invariant 0 <= j && j <= n && n <= crate::json::MAX_INPUT / 2 && j == len(ids)
+    invariant crate::turns::tools_within(collector, j * crate::json::MAX_RECORDS)
     invariant crate::turns::ok(collector) && collector.begun <= j
     invariant is_variant(mt.model, crate::entry::Model::Pair) ==> (len(variant_field(mt.model, crate::entry::Model::Pair, p)) <= 50331648 && len(variant_field(mt.model, crate::entry::Model::Pair, m)) <= 50331648)
     decreases n - j
@@ -206,7 +207,7 @@ pub fn decode(doc_bytes: [u8], fallback: str) -> [i64] ! alloc
   requires len(fallback) <= 1000000 && len(doc_bytes) <= 2147483647
   ensures len(result) >= 40
 {
-  if len(doc_bytes) > 16777216 { return crate::packet::simple_error(1, 24, 3, 5); }
+  if len(doc_bytes) > crate::json::MAX_INPUT { return crate::packet::simple_error(1, 24, 3, 5); }
   let parsed: crate::json::JsonParse = crate::parse::parse(doc_bytes, false);
   match parsed {
     crate::json::JsonParse::Failed(e) => {

@@ -82,7 +82,7 @@ pub fn fit(doc: crate::json::JsonDocument, todos: i64, take at: [u8]) -> PlanVal
   ensures (result.present == 1 ==> len(result.items) > 0) && (result.present == 0 ==> len(result.items) == 0)
 {
   let n: i64 = crate::access::array_length(doc, todos);
-  if n <= 0 || n > 1048576 || todos < 0 || todos >= len(doc.tape) / 6 { return empty_value(0); }
+  if n <= 0 || n > crate::json::MAX_RECORDS || todos < 0 || todos >= len(doc.tape) / 6 { return empty_value(0); }
   let mut child: i64 = todos + 1;
   let mut items: Vec<crate::plan::Item> = vec_new::<crate::plan::Item>();
   let mut pool_bytes: i64 = 0;
@@ -149,7 +149,7 @@ fn find_todos(doc: crate::json::JsonDocument, parts: i64) -> i64 ! alloc
   ensures result >= -1
 {
   let n: i64 = crate::access::array_length(doc, parts);
-  if n <= 0 || n > 1048576 || parts < 0 || parts >= len(doc.tape) / 6 { return -1; }
+  if n <= 0 || n > crate::json::MAX_RECORDS || parts < 0 || parts >= len(doc.tape) / 6 { return -1; }
   let mut part: i64 = parts + 1;
   let mut last: i64 = -1;
   for k in 0..n
@@ -194,7 +194,7 @@ pub fn select(doc: crate::json::JsonDocument, arr: i64, ids: [i64], input_kind: 
   let bad: i64 = fail_status(input_kind);
   if crate::access::kind(doc, arr) != 5 { return empty_value(bad); }
   let n: i64 = len(ids);
-  if n > 1048576 || n != crate::access::array_length(doc, arr) { return empty_value(2); }
+  if n > crate::json::MAX_RECORDS || n != crate::access::array_length(doc, arr) { return empty_value(2); }
   if input_kind == 1 {
     // direct input: every element must be an object with an array parts, before any search
     let mut v: i64 = 0;
@@ -211,7 +211,7 @@ pub fn select(doc: crate::json::JsonDocument, arr: i64, ids: [i64], input_kind: 
   }
   let mut i: i64 = n;
   while i > 0
-    invariant 0 <= i && i <= n && n == len(ids) && n <= 1048576
+    invariant 0 <= i && i <= n && n == len(ids) && n <= crate::json::MAX_RECORDS
     decreases i
   {
     i = i - 1;
@@ -315,7 +315,7 @@ pub fn direct(cfg: [i64], cfg_text: [u8]) -> [i64] ! alloc
   ensures len(result) >= 40
 {
   let jb: [u8] = crate::util::span_bytes(cfg_text, cfg[19], cfg[20]);
-  if len(jb) > 16777216 { return crate::packet::simple_error(5, 24, 3, 5); }
+  if len(jb) > crate::json::MAX_INPUT { return crate::packet::simple_error(5, 24, 3, 5); }
   let parsed: crate::json::JsonParse = crate::parse::parse(jb, false);
   match parsed {
     crate::json::JsonParse::Failed(e) => {

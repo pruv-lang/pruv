@@ -129,8 +129,7 @@ def corpus():
     fixed += [b'',b' ',b'[',b'{',b'[1',b'{"a"}',b'{"a":}',b'[1 2]',b'[1,]',b'{"a":1,}',
               b'01',b'+1',b'1.',b'1e+',b'NaN',b'Infinity',b'-Infinity',b'tru',b'True',b'nulx',
               b'null false',b'[]{}',b'"\\x"',b'"\\u123"',b'"\\uZZZZ"',b'"x',b'"\x00"',b'//x',b"'x'"]
-    # Record-limit rejection: no successful million-record accessor dump is required.
-    fixed.append(b'['+b'0,'*1048575+b'0]')
+    # run_a2 checks the million-element array directly to avoid quadratic array_at calls here.
     for data in JSONL_FILES:
         for record in data.split(b'\n'):
             fixed.append(record[:-1] if record.endswith(b'\r') else record)
@@ -164,15 +163,15 @@ def oracle(data, a4):
                        object_pairs_hook=a4.Pairs,parse_constant=lambda s: (_ for _ in ()).throw(ValueError(s)))
     except ValueError: return dict(accepted=False,policy=None)
     # Resource exceptions are deliberately not swallowed as grammar rejection.
-    depth = 0; maximum = 0; records = 0; stack = [(v,0)]
+    maximum = 0; stack = [(v,0)]
     while stack:
-        x,d = stack.pop(); records += 1
+        x,d = stack.pop()
         if isinstance(x,(list,a4.Pairs)):
             maximum = max(maximum,d+1)
             if isinstance(x,a4.Pairs):
-                records += len(x); stack.extend((y,d+1) for _,y in x)
+                stack.extend((y,d+1) for _,y in x)
             else: stack.extend((y,d+1) for y in x)
-    policy = 'depth' if maximum > 128 else 'records' if records > 1048576 else None
+    policy = 'depth' if maximum > 128 else None
     if policy: return dict(accepted=True,policy=policy,tokens=[],value=None)
     tape = a4.document(data)
     # a4's tokenization retains character offsets; convert independently to bytes.
@@ -286,7 +285,7 @@ def main():
                         if g[:1] == [-1]:
                             if len(g) != 3 or g[2] == 18: return False
                             if not 0 <= g[1]: return False
-                            if e['accepted']: return e['policy'] in ('depth','records') and g[2] == (3 if e['policy']=='depth' else 2)
+                            if e['accepted']: return e['policy'] == 'depth' and g[2] == 3
                             return True
                         return e['accepted'] and not e['policy'] and g == e['dump']
                     for i,(row,e) in enumerate(zip(rows,expected)):

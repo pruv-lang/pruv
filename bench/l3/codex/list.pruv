@@ -54,7 +54,7 @@ fn row_fields(d: crate::json::JsonDocument, obj: i64) -> RowFields
 // room for its first character in the 120-unit title.
 fn title_field(d: crate::json::JsonDocument, id: i64) -> str ! alloc
   requires crate::json::doc_strings(d)
-  ensures len(result) <= 50331648
+  ensures len(result) <= crate::json::MAX_DECODED
 {
   match crate::access::plain_str(d, id) {
     Some(v) => { return crate::text::one_line(crate::text::trim(v), 120); }
@@ -68,7 +68,7 @@ fn title_field(d: crate::json::JsonDocument, id: i64) -> str ! alloc
 
 fn title(d: crate::json::JsonDocument, row: RowFields) -> str ! alloc
   requires crate::json::doc_strings(d)
-  ensures len(result) <= 50331648
+  ensures len(result) <= crate::json::MAX_DECODED
 {
   let name: str = title_field(d, row.name);
   if len(name) > 0 { return move name; }
@@ -91,8 +91,8 @@ fn put_field(inout out: [u8], v: str, thread: bool) -> i64 ! alloc
 }
 
 fn put_string(d: crate::json::JsonDocument, id: i64, inout out: [u8], thread: bool) -> i64 ! alloc
-  requires crate::json::doc_strings(d) && len(out) + 13 + 6 * 50331648 <= 1099511627776
-  ensures old(len(out)) <= len(out) && len(out) <= old(len(out)) + 13 + 6 * 50331648
+  requires crate::json::doc_strings(d) && len(out) + 13 + 6 * crate::json::MAX_DECODED <= 1099511627776
+  ensures old(len(out)) <= len(out) && len(out) <= old(len(out)) + 13 + 6 * crate::json::MAX_DECODED
 {
   match crate::access::plain_str(d, id) {
     Some(v) => { return put_field(inout out, v, thread); }
@@ -138,10 +138,10 @@ pub fn build(d: crate::json::JsonDocument, rid: i64) -> [u8] ! alloc
   let mut out: [u8] = alloc(0, 0);
   crate::output::literal(inout out, "[");
   let mut k: i64 = 0;
-  // Each of the three strings has a decoded bound of 50331648 and escapes to at most 6x its length.
+  // Each of the three strings has a decoded bound of crate::json::MAX_DECODED and escapes to at most 6x its length.
   // The 24-byte stamp and all the punctuation and literal fields together add at most 256 bytes.
   while child < children.hi && k < 50
-    invariant 0 <= k && k <= 50 && 1 <= len(out) && len(out) <= 1 + (18 * 50331648 + 256) * k
+    invariant 0 <= k && k <= 50 && 1 <= len(out) && len(out) <= 1 + (18 * crate::json::MAX_DECODED + 256) * k
     invariant 0 <= child && child <= len(d.tape) / 6 && children.hi <= len(d.tape) / 6
     decreases 50 - k
   {

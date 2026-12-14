@@ -82,8 +82,8 @@ Disabled until package E supplies the facility (reason inside each case): `F08-e
 
 ## Policies (oracle.py)
 
-Deviations, each only at its trigger and with its stated effect: P1 (invalid UTF-8 / depth > 128 / tape > 1,048,576 -> Pruv read-failed json),
-P2, P3, P4 (TS rerun with only unsupported export timestamp tokens edited, `oracle.baseline_cases`), P5 (exact `InputTooLarge`), P8, P9
+Deviations, each only at its trigger and with its stated effect: P1 (invalid UTF-8 / depth > 128 -> Pruv read-failed json),
+P2, P3, P4 (TS rerun with only unsupported export timestamp tokens edited, `oracle.baseline_cases`), P8, P9
 (updatedMs/updatedAt/maybeOpen recomputed independently from the SQL-selected rows recorded in the TS trace). P6, P7, P10-P13 are equal
 policies: no relaxation. Reports separate explained deviations, unexplained failures and excluded-domain observations.
 Narrowings made in the oracle and nowhere else: `stage` of `clock_now`/`observe` records, the env variable `_`, and the content hash of `-shm` files.

@@ -1,10 +1,13 @@
 // Host-only scalar ABI. UTF-8 returns -1 or the first invalid sequence start.
-// Token results: >=0 success end; -(kind * 33554432 + position) - 1 error.
-// The encoding accommodates the A0 16 MiB input limit without overlap.
+// Token results: >=0 success end; -(kind * ERROR_STRIDE + position) - 1 error.
+// EOF at MAX_INPUT must not overlap position zero of the next error kind.
 mod lex;
 
+const MAX_INPUT: i64 = 32 * 1024 * 1024;
+const ERROR_STRIDE: i64 = MAX_INPUT + 1;
+
 pub fn literal(input: [u8], pos: i64, end: i64) -> i64
-  requires 0 <= pos && pos <= end && end <= len(input) && end <= 16777216
+  requires 0 <= pos && pos <= end && end <= len(input) && end <= MAX_INPUT
 {
   let mut cursor: i64 = pos;
   let mut r: Result<(), crate::lex::Fault> = Ok::<(), crate::lex::Fault>(());
@@ -13,30 +16,30 @@ pub fn literal(input: [u8], pos: i64, end: i64) -> i64
   else { r = crate::lex::scan_literal(input, inout cursor, end, "null"); }
   match r {
     Ok(()) => { return cursor; }
-    Err(fault) => { return -(fault.kind * 33554432 + fault.position) - 1; }
+    Err(fault) => { return -(fault.kind * ERROR_STRIDE + fault.position) - 1; }
   }
 }
 
 pub fn number(input: [u8], pos: i64, end: i64) -> i64
-  requires 0 <= pos && pos <= end && end <= len(input) && end <= 16777216
+  requires 0 <= pos && pos <= end && end <= len(input) && end <= MAX_INPUT
 {
   let mut cursor: i64 = pos;
   let r: Result<(), crate::lex::Fault> = crate::lex::scan_number(input, inout cursor, end);
   match r {
     Ok(()) => { return cursor; }
-    Err(fault) => { return -(fault.kind * 33554432 + fault.position) - 1; }
+    Err(fault) => { return -(fault.kind * ERROR_STRIDE + fault.position) - 1; }
   }
 }
 
 pub fn string(input: [u8], pos: i64, end: i64) -> i64
-  requires 0 <= pos && pos <= end && end <= len(input) && end <= 16777216
+  requires 0 <= pos && pos <= end && end <= len(input) && end <= MAX_INPUT
   requires pos < end && input[pos] == 34
 {
   let mut cursor: i64 = pos;
   let r: Result<(), crate::lex::Fault> = crate::lex::scan_string(input, inout cursor, end);
   match r {
     Ok(()) => { return cursor; }
-    Err(fault) => { return -(fault.kind * 33554432 + fault.position) - 1; }
+    Err(fault) => { return -(fault.kind * ERROR_STRIDE + fault.position) - 1; }
   }
 }
 

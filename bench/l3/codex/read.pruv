@@ -69,7 +69,7 @@ pub fn absorb(d: crate::json::JsonDocument, data: i64, inout h: Held) -> Absorbe
 }
 
 fn put_str(inout out: [u8], prefix: str, s: str) -> () ! alloc
-  requires len(out) <= 2000000000 && len(s) <= 100000000 && len(prefix) <= 32
+  requires len(out) <= 2000000000 && len(s) <= crate::json::MAX_DECODED && len(prefix) <= 32
   ensures len(old(out)) <= len(out) && len(out) <= len(old(out)) + len(prefix) + 2 + 6 * len(s)
 {
   crate::output::put(inout out, prefix, str_bytes(s), 0, len(s));
@@ -102,7 +102,7 @@ fn put_turn(inout out: [u8], turn: crate::item::Turn) -> () ! alloc
 
 // Kept turns arrive newest first. Keep the admitted prefix, reverse it and render it forwards (hand truncate, reverse).
 pub fn finish(take held: Held, title: str, model: str, more: bool) -> [u8] ! alloc
-  requires ok(held) && len(title) <= 100000000 && len(model) <= 100000000
+  requires ok(held) && len(title) <= crate::json::MAX_DECODED && len(model) <= crate::json::MAX_DECODED
   ensures len(result) >= 24
 {
   let mut h: Held = move held;

@@ -20,7 +20,7 @@ mod packet;
 fn parse(b: [u8]) -> crate::json::JsonParse from(b) ! alloc
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_members(variant_field(result, crate::json::JsonParse::Parsed, document))
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_counts(variant_field(result, crate::json::JsonParse::Parsed, document))
-{ return crate::lines::parse_range(b,0,len(b), 1048576, 128); }
+{ return crate::lines::parse_range(b,0,len(b), crate::json::MAX_RECORDS, 128); }
 
 fn core_old(p0: [i64], d: crate::json::JsonDocument, count0: i64, objects0: i64) -> [i64] ! alloc
   requires crate::json::doc_members(d)
@@ -31,10 +31,10 @@ fn core_old(p0: [i64], d: crate::json::JsonDocument, count0: i64, objects0: i64)
   let mut p: [i64] = copy(p0); let mut objects: i64 = objects0; let mut count: i64 = count0;
   let result_id: i64 = crate::util::field(d,0,"result"); let tools: i64 = crate::util::field(d,result_id,"tools");
   let total: i64 = crate::access::array_length(d,tools); let mut t: i64 = 0;
-  while t < total && t < 1048576 && objects < 500
-    invariant 0 <= t && t <= 1048576 && 0 <= objects && objects <= 500 && 0 <= count && count <= 500
+  while t < total && t < crate::json::MAX_RECORDS && objects < 500
+    invariant 0 <= t && t <= crate::json::MAX_RECORDS && 0 <= objects && objects <= 500 && 0 <= count && count <= 500
     invariant 5010 <= len(p) && len(p) <= 100000000
-    decreases 1048576-t
+    decreases crate::json::MAX_RECORDS-t
   {
     let tool: i64 = crate::access::array_at(d,tools,t); t=t+1;
     if crate::access::kind(d,tool) == 6 {

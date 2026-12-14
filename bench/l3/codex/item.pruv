@@ -26,7 +26,7 @@ pub struct RawTurn {
 }
 
 fn fold_reply(take reply: String, inout used: i64, inout clipped: bool, text: str) -> String ! alloc
-  requires len(reply) <= used && used <= 32768 && len(text) <= 134217728
+  requires len(reply) <= used && used <= 32768 && len(text) <= (2 * crate::json::MAX_DECODED + 2 * crate::json::MAX_RECORDS)
   requires !clipped ==> len(reply) == used
   requires clipped ==> len(reply) > 32764
   ensures len(result) <= used && used <= 32768
@@ -131,7 +131,7 @@ fn owned_text(d: crate::json::JsonDocument, c: i64, tf: i64) -> str ! alloc
   requires crate::json::doc_members(d)
   requires crate::json::doc_strings(d)
   requires crate::json::doc_ordered(d) && crate::json::doc_parents(d)
-  ensures len(result) <= 134217728
+  ensures len(result) <= (2 * crate::json::MAX_DECODED + 2 * crate::json::MAX_RECORDS)
   ensures len(result) == 0 ||
     (0 <= tf && tf < len(d.tape) / 6 && len(result) <= 3 * (d.tape[6 * tf + 2] - d.tape[6 * tf + 1])) ||
     (0 <= c && c < len(d.tape) / 6 && joined(len(result), d.tape[6 * c + 2] - d.tape[6 * c + 1], c, d.tape[6 * c + 3], d.tape[4], len(d.source)))
@@ -179,7 +179,7 @@ fn owned_text(d: crate::json::JsonDocument, c: i64, tf: i64) -> str ! alloc
 
 // a user message: prompt parts joined by a blank line (hand `if !text.trim().is_empty() { push "\n\n" + text }`)
 fn add_prompt(take prompt: String, x: str) -> String ! alloc
-  requires len(prompt) + 2 + len(x) <= 300000000
+  requires len(prompt) + 2 + len(x) <= 4 * crate::json::MAX_DECODED + 4 * crate::json::MAX_RECORDS + 2
   ensures len(result) <= len(prompt) + 2 + len(x)
 {
   if crate::text::is_blank(x) { return move prompt; }
@@ -249,7 +249,7 @@ pub fn read_turn(d: crate::json::JsonDocument, t: i64) -> RawTurn ! alloc
   let mut plan_id: i64 = -1;
   while child < children.hi
     invariant 0 <= child && child <= len(d.tape) / 6 && children.hi <= len(d.tape) / 6 && 0 <= nreply && 0 <= rbytes && 0 <= tools
-    invariant nreply <= child && tools <= child && rbytes <= 134217728 * child
+    invariant nreply <= child && tools <= child && rbytes <= (2 * crate::json::MAX_DECODED + 2 * crate::json::MAX_RECORDS) * child
     invariant child < children.hi ==> joined(len(prompt), d.tape[6 * child + 1], 0, child, d.tape[4], len(d.source))
     invariant len(reply) <= used && used <= 32768
     invariant !clipped ==> len(reply) == used
