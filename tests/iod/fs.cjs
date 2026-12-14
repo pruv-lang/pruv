@@ -98,28 +98,28 @@ fs.writeFileSync(path.join(from, 'auth.json'), 'excluded');
 fs.writeFileSync(path.join(from, 'session.lock'), '');
 fs.mkdirSync(path.join(from, 'usage.json'));
 fs.symlinkSync(path.join(from, 'summary.json'), path.join(from, 'events.jsonl'), 'file');
-const copy = (verified, abort, id = thread) => m.copyGrokSession(source, dest, folder, id, verified, abort);
+const copy = (verified, abort = -1, id = thread) => m.copyGrokSession(source, dest, folder, id, verified, abort);
 const remove = home => m.removeGrokCopy(home, source, folder, thread);
 const dirLink = (dir, name) => fs.symlinkSync(dir, name, process.platform === 'win32' ? 'junction' : 'dir');
-assert.equal(copy(true, false, '../other'), -1);
-assert.equal(copy(true, false, 'missing'), -1);
-assert.equal(copy(true, true), -5);
+assert.equal(copy(true, -1, '../other'), -1);
+assert.equal(copy(true, -1, 'missing'), -1);
+assert.equal(copy(true, 0), -5);
 assert.deepEqual(fs.readdirSync(parentOf(dest)), []);
-assert.equal(copy(false, false), -6);
+assert.equal(copy(false), -6);
 assert.deepEqual(fs.readdirSync(parentOf(dest)), []);
-assert.equal(copy(true, false), 4);
+assert.equal(copy(true), 4);
 assert.deepEqual(fs.readdirSync(parentOf(dest)), [thread]);
 assert.deepEqual(fs.readdirSync(target).sort(), ['chat_history.jsonl', 'summary.json']);
 assert.deepEqual(fs.readFileSync(path.join(target, 'chat_history.jsonl')), payload);
 fs.writeFileSync(path.join(target, 'summary.json'), 'preserve');
-assert.equal(copy(true, false), -4);
+assert.equal(copy(true), -4);
 assert.equal(fs.readFileSync(path.join(target, 'summary.json'), 'utf8'), 'preserve');
 assert.equal(remove(dest), true);
 assert.equal(remove(dest), true);
 assert.equal(remove(source), false);
 dirLink(from, target);
 assert.equal(remove(dest), false);
-assert.equal(copy(true, false), -4);
+assert.equal(copy(true), -4);
 assert.equal(fs.lstatSync(target).isSymbolicLink(), true);
 const redirected = path.resolve('redirected');
 fs.mkdirSync(path.join(redirected, 'sessions'), {recursive: true});
@@ -131,14 +131,14 @@ assert.equal(remove(nested), false);
 assert.equal(fs.existsSync(session(nested)), true);
 assert.deepEqual(fs.readFileSync(path.join(from, 'chat_history.jsonl')), payload);
 dirLink(from, path.join(parentOf(source), 'linked'));
-assert.equal(copy(true, false, 'linked'), -1);
+assert.equal(copy(true, -1, 'linked'), -1);
 const orphan = path.resolve('orphan');
 fs.mkdirSync(session(orphan), {recursive: true});
 assert.equal(m.removeGrokCopy(orphan, path.resolve('absent-home'), folder, thread), true);
 assert.equal(fs.existsSync(session(orphan)), false);
 // Additional guards beyond the reference fixture.
 fs.mkdirSync(path.join(parentOf(source), 'empty'));
-assert.equal(copy(true, true, 'empty'), -5);
+assert.equal(copy(true, 0, 'empty'), -5);
 assert.deepEqual(fs.readdirSync(parentOf(dest)), [thread]);
 const overlap = path.resolve('overlap');
 const inside = path.join(session(overlap), 'original');
@@ -147,4 +147,30 @@ for (const original of [session(overlap), inside]) {
   assert.equal(m.removeGrokCopy(overlap, original, folder, thread), false);
   assert.equal(fs.existsSync(inside), true);
 }
+// One large file: check 1 is the entry scan, later checks precede each read.
+// Two passing checks cancel after the first chunk, inside the stream copy.
+const big = path.join(parentOf(source), 'big');
+fs.mkdirSync(big);
+fs.writeFileSync(path.join(big, 'chat_history.jsonl'), payload);
+for (const abort of [1, 2]) {
+  assert.equal(copy(true, abort, 'big'), -5);
+  assert.deepEqual(fs.readdirSync(parentOf(dest)), [thread]);
+}
+assert.equal(copy(true, 100, 'big'), 0);
+assert.deepEqual(fs.readFileSync(path.join(parentOf(dest), 'big', 'chat_history.jsonl')), payload);
+// Linux accepts names that are not UTF-8. Node and the adapter decode them
+// lossily, so the allow-list skips them. APFS refuses such names and Windows
+// already stores the replacement character, which is skipped the same way.
+const odd = path.join(parentOf(source), 'odd');
+fs.mkdirSync(odd);
+fs.writeFileSync(path.join(odd, 'summary.json'), '{}');
+let invalid = 0;
+try {
+  fs.writeFileSync(Buffer.concat([Buffer.from(odd + path.sep), Buffer.from([0x62, 0xff])]), '');
+  invalid = 1;
+} catch (error) {
+  assert.notEqual(process.platform, 'linux', String(error));
+}
+assert.equal(copy(true, -1, 'odd'), invalid);
+assert.deepEqual(fs.readdirSync(path.join(parentOf(dest), 'odd')), ['summary.json']);
 console.log('Session copy, cancellation, collision and rollback checks passed');

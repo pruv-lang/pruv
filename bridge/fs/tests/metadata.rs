@@ -174,7 +174,7 @@ fn stage_and_publish() {
         } else {
             fs::rename(&source, path("original")).unwrap();
             fs::write(&source, "replacement").unwrap();
-            copy_stream(&mut input, &mut dest, &false.into(), &mut err);
+            copy_stream(&mut input, &mut dest, &new_cancel(-1), &mut err);
             assert_eq!(err, 0);
         }
         close_write(dest);
@@ -227,4 +227,34 @@ fn stage_and_publish() {
     assert_eq!(err, NOT_FOUND);
     remove_tree(&target, true, &mut err);
     assert_eq!(err, 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn readdir_lossy_names() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = std::env::temp_dir().join(format!("pruv_names_{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    struct Cleanup<'a>(&'a Path);
+    impl Drop for Cleanup<'_> {
+        fn drop(&mut self) {
+            fs::remove_dir_all(self.0).unwrap();
+        }
+    }
+    let _cleanup = Cleanup(&dir);
+    fs::write(dir.join("summary.json"), "{}").unwrap();
+    let bad = dir.join(std::ffi::OsStr::from_bytes(b"bad\xff.json"));
+    match fs::write(bad, "") {
+        // APFS refuses names that are not UTF-8 (EILSEQ).
+        Err(_) if cfg!(target_os = "macos") => return,
+        result => result.unwrap(),
+    }
+    let mut err = -1;
+    let mut names: Vec<String> = readdir(dir.to_str().unwrap(), &mut err)
+        .into_iter()
+        .map(|e| e.name)
+        .collect();
+    assert_eq!(err, 0);
+    names.sort();
+    assert_eq!(names, ["bad\u{FFFD}.json", "summary.json"]);
 }

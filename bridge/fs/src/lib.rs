@@ -1,6 +1,7 @@
 //! Filesystem boundary for Pruv. See SPEC.md for the wire values.
 use std::fs::{self, File, OpenOptions};
 use std::io;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod path;
@@ -319,8 +320,10 @@ pub fn readdir(path: &str, err: &mut i64) -> Vec<Entry> {
             let kind = kind(e.file_type()?);
             #[cfg(windows)]
             let kind = win::entry_kind(&e.metadata()?);
+            // Node replaces invalid sequences with U+FFFD, so callers that
+            // match exact names skip such entries instead of failing the scan.
             Ok(Entry {
-                name: utf8(e.file_name())?,
+                name: e.file_name().to_string_lossy().into_owned(),
                 kind,
             })
         })
@@ -354,16 +357,46 @@ pub fn close_write(file: WriteFile) {
     drop(file);
 }
 
-pub fn cancelled(flag: &std::sync::atomic::AtomicBool) -> bool {
-    flag.load(std::sync::atomic::Ordering::Relaxed)
+/// Cancellation shared with the host. Any thread may call `cancel`. A positive
+/// count from `new_cancel` lets that many checks pass before the flag sets
+/// itself, so fixtures can stop at a fixed point. Only the copying thread checks.
+pub struct Cancel {
+    set: AtomicBool,
+    remaining: AtomicI64,
 }
 
-pub fn copy_stream(
-    input: &mut File,
-    dest: &mut WriteFile,
-    cancel: &std::sync::atomic::AtomicBool,
-    err: &mut i64,
-) {
+impl Cancel {
+    pub fn cancel(&self) {
+        self.set.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Negative never trips by itself, zero starts cancelled.
+pub fn new_cancel(after: i64) -> Cancel {
+    Cancel {
+        set: AtomicBool::new(after == 0),
+        remaining: AtomicI64::new(after),
+    }
+}
+
+pub fn cancelled(flag: &Cancel) -> bool {
+    if flag.set.load(Ordering::Relaxed) {
+        return true;
+    }
+    match flag.remaining.load(Ordering::Relaxed) {
+        n if n < 0 => false,
+        0 => {
+            flag.cancel();
+            true
+        }
+        n => {
+            flag.remaining.store(n - 1, Ordering::Relaxed);
+            false
+        }
+    }
+}
+
+pub fn copy_stream(input: &mut File, dest: &mut WriteFile, cancel: &Cancel, err: &mut i64) {
     copy_with_cancel(input, dest, || cancelled(cancel), err);
 }
 
@@ -479,6 +512,17 @@ mod tests {
             millis(Duration::new(4, 666_666_700)),
             -5000.0 + 333_333_300.0 / 1e6
         );
+    }
+
+    #[test]
+    fn cancel_counts() {
+        let checks = |flag: &Cancel| (0..4).map(|_| cancelled(flag)).collect::<Vec<_>>();
+        assert_eq!(checks(&new_cancel(2)), [false, false, true, true]);
+        assert_eq!(checks(&new_cancel(0)), [true; 4]);
+        let flag = new_cancel(-1);
+        assert_eq!(checks(&flag), [false; 4]);
+        flag.cancel();
+        assert!(cancelled(&flag));
     }
 
     #[test]

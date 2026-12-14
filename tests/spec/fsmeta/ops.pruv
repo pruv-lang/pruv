@@ -99,7 +99,7 @@ pub fn modified_ms(path: str) -> f64 ! fs {
 }
 
 trusted rust type WriteFile = "::pruv_fs::WriteFile";
-trusted rust type Cancel = "::std::sync::atomic::AtomicBool";
+trusted rust type Cancel = "::pruv_fs::Cancel";
 trusted rust fn mkdir(path: str, recursive: bool, inout err: i64) -> () ! fs ensures true = "::pruv_fs::mkdir";
 trusted rust fn create_new(path: str, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::create_new";
 trusted rust fn write_all(inout f: WriteFile, data: [u8], inout err: i64) -> () ! fs ensures true = "::pruv_fs::write_all";
@@ -109,7 +109,7 @@ trusted rust fn rename_exclusive(src: str, dst: str, inout err: i64) -> () ! fs 
 trusted rust fn remove_tree(path: str, force: bool, inout err: i64) -> () ! fs ensures true = "::pruv_fs::remove_tree";
 trusted rust fn temp_suffix(inout err: i64) -> String ! fs, alloc ensures len(result) <= 12 = "::pruv_fs::temp_suffix";
 trusted rust fn cancelled(flag: Cancel) -> bool ! fs ensures true = "::pruv_fs::cancelled";
-trusted rust fn new_cancel(value: bool) -> Cancel ensures true = "::std::sync::atomic::AtomicBool::new";
+trusted rust fn new_cancel(after: i64) -> Cancel ensures true = "::pruv_fs::new_cancel";
 trusted rust fn drop_cancel(take flag: Cancel) -> () ensures true = "::std::mem::drop";
 
 fn allowed(name: str) -> bool {
@@ -233,8 +233,9 @@ fn rollback(path: str, owned: Info) -> () ! fs {
 }
 
 // The Grok-only fixture supplies the result of verification instead of starting ACP.
+// abort lets that many cancellation checks pass (negative: never, zero: at the start).
 // Nonnegative results count skipped names. Negative results are mapped by the host.
-pub fn copy_grok_session(source: str, dest: str, folder: str, thread: str, verified: bool, aborted: bool) -> i64 ! fs, alloc {
+pub fn copy_grok_session(source: str, dest: str, folder: str, thread: str, verified: bool, abort: i64) -> i64 ! fs, alloc {
   if !valid_thread(thread) || !valid_folder(folder) || len(dest) == 0 || len(source) == 0 { return -1; }
   let win: bool = is_windows();
   let mut err: i64 = 0;
@@ -261,7 +262,7 @@ pub fn copy_grok_session(source: str, dest: str, folder: str, thread: str, verif
   if err != 0 { return -2; }
   let Some(owned) = lstat(temp, inout err) else { return -2; };
   if owned.kind != 2 { return -2; }
-  let flag: Cancel = new_cancel(aborted);
+  let flag: Cancel = new_cancel(abort);
   let status: i64 = stage(home, from, temp, target, flag);
   drop_cancel(move flag);
   if status < 0 {

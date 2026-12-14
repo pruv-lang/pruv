@@ -1312,15 +1312,18 @@ trusted rust fn separator(win: bool) -> String ! alloc ensures true = "::pruv_fs
 ```
 
 - Each operation with an `inout err` overwrites it. Zero means success, 1 means not found,
-  2 covers other failures (including invalid UTF-8), 3 means a link was refused at read open,
-  4 means already exists and 5 means the stream copy observed cancellation.
+  2 covers other failures (including a `realpath` result that is not UTF-8), 3 means a link
+  was refused at read open, 4 means already exists (any operation that reports it) and 5 means
+  the stream copy observed cancellation.
   Failure returns `None` for optional results, an empty string for paths or an empty vector
   for directory contents. Check the error before treating an empty listing as success.
 - `lstat` and `open_read` strip trailing host separators before examining the final entry,
   preserving root paths (including drive and UNC roots). Thus `redirect/` still denotes
   the link itself. The example's `child_kind` also ignores trailing separators on the
   entry name. `readdir` returns names in filesystem order without
-  following the entries or returning partial results. Kinds are 1 (regular file), 2 (directory),
+  following the entries or returning partial results. Like Node, it decodes a name that is
+  not valid UTF-8 (or UTF-16 on Windows) with U+FFFD replacement instead of failing, so
+  such a name only serves for comparison and does not reopen that entry. Kinds are 1 (regular file), 2 (directory),
   3 (symbolic link, conservatively any Windows reparse point), and 4 (other).
   `realpath` follows links and returns an absolute canonical path. Paths use the host grammar.
 - `open_read` owns a read-only file. It uses O_NOFOLLOW on macOS and Linux
@@ -1359,7 +1362,7 @@ These declarations share the read handles and error codes above.
 
 ```pruv
 trusted rust type WriteFile = "::pruv_fs::WriteFile";
-trusted rust type Cancel = "::std::sync::atomic::AtomicBool";
+trusted rust type Cancel = "::pruv_fs::Cancel";
 trusted rust fn mkdir(path: str, recursive: bool, inout err: i64) -> () ! fs ensures true = "::pruv_fs::mkdir";
 trusted rust fn create_new(path: str, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::create_new";
 trusted rust fn write_all(inout f: WriteFile, data: [u8], inout err: i64) -> () ! fs ensures true = "::pruv_fs::write_all";
@@ -1369,7 +1372,7 @@ trusted rust fn rename_exclusive(src: str, dst: str, inout err: i64) -> () ! fs 
 trusted rust fn remove_tree(path: str, force: bool, inout err: i64) -> () ! fs ensures true = "::pruv_fs::remove_tree";
 trusted rust fn temp_suffix(inout err: i64) -> String ! fs, alloc ensures len(result) <= 12 = "::pruv_fs::temp_suffix";
 trusted rust fn cancelled(flag: Cancel) -> bool ! fs ensures true = "::pruv_fs::cancelled";
-trusted rust fn new_cancel(value: bool) -> Cancel ensures true = "::std::sync::atomic::AtomicBool::new";
+trusted rust fn new_cancel(after: i64) -> Cancel ensures true = "::pruv_fs::new_cancel";
 trusted rust fn drop_cancel(take flag: Cancel) -> () ensures true = "::std::mem::drop";
 ```
 
@@ -1384,15 +1387,21 @@ trusted rust fn drop_cancel(take flag: Cancel) -> () ensures true = "::std::mem:
 - `copy_stream` reads the supplied handle from its current position until EOF, advancing
   both cursors. The caller first checks the opened file against the expected identity.
   The operation never reopens the source. It reuses one 64 KiB buffer, retries interrupted
-  reads and checks the caller's atomic flag before each read. Cancellation cannot interrupt
+  reads and checks the caller's `Cancel` before each read. Cancellation cannot interrupt
   a blocking system call. A Rust host can also supply a predicate via `copy_with_cancel`.
+- `new_cancel(after)` starts cancelled for zero and never sets itself for a negative count.
+  A positive count lets that many `cancelled` checks pass and then sets the flag, which
+  fixtures use to stop at a fixed point. Any thread may call `Cancel::cancel`. Only the
+  copying thread checks.
 - `temp_suffix` returns six OS random bytes as twelve lowercase hex digits, or an empty
   string on failure. Reserve the resulting sibling directory with single creation.
 - Recheck the target with `lstat` before publishing. A competing creator can still win
   between that lookup and the move. `rename_exclusive` itself refuses replacement,
   including empty directories, using renameat2(RENAME_NOREPLACE) on Linux,
   renameatx_np(RENAME_EXCL) on macOS and MoveFileExW with flags zero on Windows.
-  An unsupported operation fails without retrying a replacing rename.
+  An unsupported operation (for example a Linux file system without RENAME_NOREPLACE)
+  gives 2 without retrying a replacing rename. The Windows call passes the path as given,
+  so a path beyond MAX_PATH needs a `\\?\` prefix or a long-path aware host.
 - `remove_tree` unlinks files and links (including a final directory link with trailing
   separators) and uses Rust's recursive directory removal without following links in
   the tree. Force suppresses a missing path. Supply a specific owned entry below a
@@ -1402,7 +1411,7 @@ trusted rust fn drop_cancel(take flag: Cancel) -> () ensures true = "::std::mem:
 The [Pruv example](tests/spec/fsmeta/ops.pruv) takes an already encoded folder component
 and a Grok thread. It stages only allow-listed regular files, reports the skipped count,
 and rolls back its own staging directory or the published directory on failed verification.
-The fixture injects cancellation and verification outcomes. Its negative statuses are
+The fixture injects verification outcomes and the cancellation count of `new_cancel`. Its negative statuses are
 not found (-1), read or staging failure (-2), destination exists (-4), abort (-5) and
 verification failure (-6). A cancellation check before publication also covers empty
 sessions. A later removal requires a non-link directory, checks the canonical home and
