@@ -1,0 +1,33 @@
+// DOC-5: the entry walks the records before the single append loop.
+// DOC-7: the cumulative output bound is separate from each field bound.
+pub struct Part { text: String }
+pub fn join(parts: Vec<Part>) -> [u8] ! alloc {
+  let mut out: [u8] = alloc(0, 0);
+  for part in parts.iter() {
+    let text: ref str = part.text;
+    if len(out) + len(text) <= 1099511627776 {
+      arr_append(inout out, text, 0, len(text));
+    }
+  }
+  return move out;
+}
+
+// DOC-6: check the emitted push even with a proven length bound.
+fn header(inout out: [u8]) -> () ! alloc
+  requires len(out) <= 400000000
+{
+  arr_push(inout out, 120, 1);
+}
+
+pub fn stream() -> [u8] ! alloc {
+  let mut out: [u8] = alloc(0, 0);
+  header(inout out);
+  return move out;
+}
+
+// DOC-5a: a flat entry checks only scalar lengths and requires.
+pub fn byte_count(bytes: [u8]) -> i64
+  requires len(bytes) <= 104857600
+{
+  return len(bytes);
+}

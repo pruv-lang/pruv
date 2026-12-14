@@ -189,32 +189,30 @@ pub fn search(texts: Vec<String>, query: str) -> Vec<Score> ! alloc
 struct Numeric { value: i64, slot: i64 }
 fn order(k: Numeric) -> i64 { return k.value; }
 
-fn array_index(s: str) -> i64 {
-  if len(s) > 10 || len(s) == 0 || (len(s) > 1 && s[0] == 48) { return -1; }
+fn array_index(s: str) -> Option<i64> {
+  if len(s) > 10 || len(s) == 0 || (len(s) > 1 && s[0] == 48) { return None; }
   match str_parse_i64(s) {
-    Some(n) => { if 0 <= n && n < 4294967295 { return n; } }
+    Some(n) => { if 0 <= n && n < 4294967295 { return Some(n); } }
     None => {}
   }
-  return -1;
+  return None;
 }
 
-fn write_term(take buf: String, key: str, list: List, comma: bool) -> String ! alloc {
-  let mut out: String = move buf;
-  if len(out) + len(key) > 1099511627700 { return move out; }
+fn write_term(inout out: String, key: str, list: List, comma: bool) -> () ! alloc {
+  if len(out) + len(key) > 1099511627700 { return; }
   if comma { out = string_push_char(move out, ','); }
   out = string_push_char(move out, '"');
   out = string_push_str(move out, key);
   out = string_push_str(move out, "\":[");
   for i in 0..len(list.postings) {
     let p: Posting = vec_get::<Posting>(list.postings, i);
-    if len(out) > 1099511627700 { return move out; }
+    if len(out) > 1099511627700 { return; }
     if i > 0 { out = string_push_char(move out, ','); }
     out = string_push_int(move out, p.cell);
     out = string_push_char(move out, ',');
     out = string_push_int(move out, p.tf);
   }
   if len(out) <= 1099511627772 { out = string_push_char(move out, ']'); }
-  return move out;
 }
 
 pub fn build_index(texts: Vec<String>) -> String ! alloc
@@ -240,9 +238,13 @@ pub fn build_index(texts: Vec<String>) -> String ! alloc
   }
   for (key, slot) in move idx.ids {
     if slot >= 0 && slot < len(names) {
-      let n: i64 = array_index(key);
-      if n >= 0 && len(nums) < 1099511627776 {
-        nums = vec_push::<Numeric>(move nums, Numeric { value: n, slot: slot });
+      match array_index(key) {
+        Some(n) => {
+          if len(nums) < 1099511627776 {
+            nums = vec_push::<Numeric>(move nums, Numeric { value: n, slot: slot });
+          }
+        }
+        None => {}
       }
       let previous: String = replace(inout names[slot], move key);
     }
@@ -253,14 +255,14 @@ pub fn build_index(texts: Vec<String>) -> String ! alloc
     let k: i64 = vec_get::<Numeric>(nums, i).slot;
     if k >= 0 && k < len(names) && k < len(idx.lists) {
       let name: String = replace(inout names[k], string_new());
-      out = write_term(move out, name, vec_get::<List>(idx.lists, k), comma);
+      write_term(inout out, name, vec_get::<List>(idx.lists, k), comma);
       comma = true;
     }
   }
   for i in 0..len(names) {
     let name: ref str = vec_get::<String>(names, i);
     if len(name) > 0 && i < len(idx.lists) {
-      out = write_term(move out, name, vec_get::<List>(idx.lists, i), comma);
+      write_term(inout out, name, vec_get::<List>(idx.lists, i), comma);
       comma = true;
     }
   }
