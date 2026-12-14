@@ -10,6 +10,163 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 BRIDGE = HERE.parents[1] / "bridge/node"
+ASYNC = ("--napi-state", "Acc", "--napi-state", "Mark", *(arg for name in ("digest", "pair_len", "need", "fails", "scan", "acc_page", "mark_get", "mark_take")
+                                   for arg in ("--napi-async", name)))
+
+# Test-only gate: hold the pool thread inside a task, and count started and finished checked calls.
+GATE = r"""
+mod pruv_gate {
+    use napi_derive::napi;
+    use std::sync::{Condvar, Mutex};
+    static GATE: Mutex<(bool, u32, u32)> = Mutex::new((false, 0, 0));
+    static CHANGED: Condvar = Condvar::new();
+    pub fn enter() {
+        let mut g = GATE.lock().unwrap();
+        g.1 += 1;
+        CHANGED.notify_all();
+        while g.0 { g = CHANGED.wait(g).unwrap(); }
+    }
+    pub fn leave() {
+        GATE.lock().unwrap().2 += 1;
+        CHANGED.notify_all();
+    }
+    #[napi(js_name = "gateArm")]
+    pub fn arm() { GATE.lock().unwrap().0 = true; }
+    #[napi(js_name = "gateRelease")]
+    pub fn release() { GATE.lock().unwrap().0 = false; CHANGED.notify_all(); }
+    #[napi(js_name = "gateWaitStarted")]
+    pub fn wait_started(n: u32) {
+        let mut g = GATE.lock().unwrap();
+        while g.1 < n { g = CHANGED.wait(g).unwrap(); }
+    }
+    #[napi(js_name = "gateCounts")]
+    pub fn counts() -> Vec<u32> { let g = GATE.lock().unwrap(); vec![g.1, g.2] }
+}
+
+// A second gate inside readPruvBytes, between the stat and the reads.
+mod pruv_read_gate {
+    use napi_derive::napi;
+    use std::sync::{Condvar, Mutex};
+    static GATE: Mutex<(bool, u32)> = Mutex::new((false, 0));
+    static CHANGED: Condvar = Condvar::new();
+    pub fn pass() {
+        let mut g = GATE.lock().unwrap();
+        g.1 += 1;
+        CHANGED.notify_all();
+        while g.0 { g = CHANGED.wait(g).unwrap(); }
+    }
+    #[napi(js_name = "readGateArm")]
+    pub fn arm() -> u32 { let mut g = GATE.lock().unwrap(); g.0 = true; g.1 }
+    #[napi(js_name = "readGateRelease")]
+    pub fn release() { GATE.lock().unwrap().0 = false; CHANGED.notify_all(); }
+    #[napi(js_name = "readGateWait")]
+    pub fn wait(n: u32) {
+        let mut g = GATE.lock().unwrap();
+        while g.1 < n { g = CHANGED.wait(g).unwrap(); }
+    }
+}
+"""
+
+
+def check_async(work, compile_entry):
+    """R-7-9a-d: --napi-async, PruvBytes, cancellation and --napi-state."""
+    src = HERE / "async.pruv"
+    out = work / "async/src/lib.rs"
+    out.parent.mkdir(parents=True)
+    result = compile_entry(src, "--rust-extern", "pruv_fs=adapter", *ASYNC, "--napi-async", "digest", dest=out)
+    assert result.returncode == 0, result
+    text = out.read_text(encoding="utf-8")
+    # Selection reaches Rust generation: the async scan converts its array eagerly.
+    assert "fn export_scan(env: napi::Env, a0: Vec<String>, " in text
+    assert 'a0: &pruv_async::PruvBytes, a1: String, #[napi(ts_arg_type = "PruvBytes")] a2: &pruv_async::PruvBytes' in text
+    # Submission clones the Arc. No byte input is copied on the async path.
+    tasks = [part.split("\n    }\n", 1)[0] for part in text.split("pub fn export_")[1:] if "pruv_async::start(" in part.split("\n    }\n", 1)[0]]
+    assert len(tasks) == 8 and not any(".to_vec()" in task for task in tasks)
+    assert "let a0 = a0.bytes.clone();" in text
+    assert "fn export_acc_start(a0: f64) -> napi::Result<PruvState_Acc>" in text
+    assert "pruv_state::Access::Write)?;\n        pruv_async::start(" in text
+    assert "fn export_acc_count(a0: &PruvState_Acc) -> napi::Result<f64>" in text
+    # No FIFO or handle lane: each call is its own pool task.
+    assert not any("queue" in task or "submit(" in task for task in tasks) and "fn read_pruv_bytes(" in text
+    plain = work / "plain.rs"
+    probe = work / "async_bad.pruv"
+    base = src.read_text(encoding="utf-8")
+    # Without --napi-state, an inout struct has no Node representation.
+    result = compile_entry(src, dest=plain)
+    assert result.returncode == 1 and "unsupported type mut Acc" in json.loads(result.stdout)["message"], result
+    probe.write_text(base.split("// A state kept")[0], encoding="utf-8")
+    result = compile_entry(probe, dest=plain)
+    assert result.returncode == 0, result
+    default = plain.read_text(encoding="utf-8")
+    assert "fn export_scan(a0: Array<'_>)" in default and "pruv_async" not in default
+    # Duplicate selections are idempotent. Without pruv_fs there is no reader.
+    result = compile_entry(probe, "--napi-async", "digest", "--napi-async", "digest", dest=plain)
+    assert result.returncode == 0, result
+    assert "fn read_pruv_bytes(" not in plain.read_text(encoding="utf-8")
+    for flag in ("--napi-async", "--napi-state"):
+        result = subprocess.run([sys.argv[1], str(src), "-o", str(plain), flag, "digest"], capture_output=True, text=True)
+        assert result.returncode == 2, result
+    for body, flags, reason in [
+        (base, ("--napi-async", "missing"), "no exported entry named missing"),
+        (base, ("--napi-async", "pairLen"), "no exported entry named pairLen"),
+        (base, ("--napi-async", "noisy"), "effect io"),
+        (base + "fn hidden(n: i64) -> i64 { return n; }", ("--napi-async", "hidden"), "no exported entry named hidden"),
+        (base + "pub fn touch(p: str) -> bool ! fs { return true; }", ("--napi-sync", "touch", "--napi-async", "touch"), "conflicts"),
+        (base + "pub fn fill(inout b: [u8]) -> () { if len(b) > 0 { b[0] = 1; } }", ("--napi-async", "fill"), "inout [u8]"),
+        (base + "pub fn own(take b: [u8]) -> i64 { return len(b); }", ("--napi-async", "own"), "take [u8]"),
+        (base + "pub struct Blob { data: [u8] }\npub fn blob(b: Blob) -> i64 { return len(b.data); }", ("--napi-async", "blob"), "nested byte input"),
+        (base + "pub struct Blob { data: [u8] }\npub fn many(v: Vec<Blob>) -> i64 { return len(v); }", ("--napi-async", "many"), "nested byte input"),
+        (base, ("--napi-state", "Missing"), "no struct"),
+        (base + "pub struct Unused { n: i64 }", ("--napi-state", "Acc", "--napi-state", "Unused"), "no exported entry creates or receives it"),
+        (base + "pub struct Box2 { a: Acc }\npub fn boxed(b: Box2) -> i64 { return b.a.pages; }", ("--napi-state", "Acc"), "top-level"),
+        (base + "pub fn later(n: i64, s: Acc) -> i64 { return n; }", ("--napi-state", "Acc"), "first parameter"),
+        (base + "pub fn emit_acc(inout s: Acc) -> i64 ! io { print(1); return s.pages; }", ("--napi-state", "Acc"), "first parameter"),
+        (base + "pub struct PruvBytes { n: i64 }\npub fn pb(n: i64) -> PruvBytes { return PruvBytes { n: n }; }",
+         ("--napi-state", "Acc", "--napi-state", "PruvBytes", "--napi-async", "digest"), "ambiguous JS name PruvBytes"),
+    ]:
+        probe.write_text(body, encoding="utf-8")
+        result = compile_entry(probe, *flags, *(() if "--napi-state" in flags else ("--napi-state", "Acc")), dest=plain)
+        assert result.returncode == 1, (flags, result)
+        diag = json.loads(result.stdout)
+        assert diag["code"] == "napi_glue" and reason in diag["message"], (flags, diag)
+    if "--node" not in sys.argv:
+        return
+    # napi8 for type tags. The bytes refcount probe sees the PruvBytes storage.
+    probe_fn = """
+    #[napi(js_name = "bytesRefs")]
+    pub fn bytes_refs(b: &pruv_async::PruvBytes) -> u32 { std::sync::Arc::strong_count(&b.bytes) as u32 }
+"""
+    text = text.replace("mod pruv_node {", "mod pruv_node {" + probe_fn, 1)
+    # The gate sits after the entry check, so a held task is running its checked call.
+    # The reader gate sits between the stat and the reads, so a test can truncate the file there.
+    for old, new in [("let value = run(&mut self.hold);", "crate::pruv_gate::enter(); let value = run(&mut self.hold); crate::pruv_gate::leave();"),
+                     ("let size = info.size as u64;", "let size = info.size as u64; crate::pruv_read_gate::pass();")]:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    out.write_text(text + GATE, encoding="utf-8")
+    shutil.copy(BRIDGE / "build.rs", out.parents[1])
+    (out.parents[1] / "Cargo.toml").write_text(f'''[package]
+name = "pruv_async_check"
+version = "0.1.0"
+edition = "2021"
+publish = false
+[lib]
+crate-type = ["cdylib"]
+[dependencies]
+pruv_fs = {{ path = "{(BRIDGE.parent / 'fs').as_posix()}" }}
+sha2 = "=0.10.9"
+napi = {{ version = "=3.17.0", default-features = false, features = ["napi8"] }}
+napi-derive = "=3.8.0"
+[build-dependencies]
+napi-build = "=2.7.0"
+[workspace]
+''', encoding="utf-8")
+    target = Path(os.environ.get("CARGO_TARGET_DIR", work / "target")).resolve()
+    subprocess.run(["cargo", "build", "--release", "--target-dir", target], cwd=out.parents[1], check=True)
+    lib = {"win32": "pruv_async_check.dll", "darwin": "libpruv_async_check.dylib", "linux": "libpruv_async_check.so"}[sys.platform]
+    shutil.copy(target / "release" / lib, work / "async.node")
+    subprocess.run(["node", str(HERE / "check_async.cjs"), str(work / "async.node")], check=True, timeout=60,
+                   env={**os.environ, "UV_THREADPOOL_SIZE": "1"})
 
 
 def check(work):
@@ -171,6 +328,7 @@ def check(work):
         diag = json.loads(result.stdout)
         assert diag["code"] == "napi_glue" and reason in diag["message"], diag
     assert out.read_text(encoding="utf-8") == text
+    check_async(work, compile_entry)
     counter = out.with_name("counter.rs")
     result = compile_entry(HERE.parent / "runtime/p9b_rt_counter.pruv", dest=counter)
     assert result.returncode == 0, result

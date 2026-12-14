@@ -1,0 +1,6 @@
+// spec: R-7-9d accept
+pub struct Tally { count: i64 }
+pub fn tally_start() -> Tally { return Tally { count: 0 }; }
+pub fn tally_add(inout t: Tally, page: [u8]) -> bool requires t.count >= 0 && t.count < 1000 { t.count = t.count + 1; return len(page) > 0; }
+pub fn tally_peek(t: Tally) -> i64 { return t.count; }
+pub fn tally_end(take t: Tally) -> i64 { return t.count; }

@@ -189,6 +189,78 @@ pub fn inspect(engine: str, b: [u8], meta: [u8], activity: [u8], live_pid: i64, 
   }
   return reject("not-found");
 }
+// Codex read one page at a time. The head holds the list and thread responses.
+// Pages follow newest first while codex_page reports more. The result equals inspect.
+pub struct CodexState {
+  head: crate::exports::CodexHead,
+  acc: crate::exports::CodexAcc,
+  list: Vec<Listing>,
+  list_error: String,
+  early: String,
+}
+pub pred fn codex_ok(s: CodexState) -> bool {
+  return crate::exports::acc_ok(s.acc) && len(s.list) <= 50;
+}
+fn codex_early(code: str) -> CodexState ! alloc
+  ensures codex_ok(result) && result.acc.stopped
+{
+  let mut acc: crate::exports::CodexAcc = crate::exports::codex_acc();
+  acc.stopped = true;
+  return CodexState { head: crate::exports::codex_missing(""), acc: move acc, list: vec_new::<Listing>(),
+                      list_error: string_new(), early: string_from(code) };
+}
+pub fn codex_start(head: [u8], folder: str, thread: str) -> CodexState ! alloc
+  ensures codex_ok(result)
+{
+  if !crate::data::valid(thread) { return codex_early("not-found"); }
+  match crate::parse::parse_json(head) {
+    crate::json::JsonParse::Parsed(d) => {
+      let root: i64 = crate::data::field(d,0,"list");
+      let first: crate::exports::CodexHead = crate::exports::codex_head(d,folder);
+      let mut acc: crate::exports::CodexAcc = crate::exports::codex_acc();
+      acc.stopped = len(first.failure) > 0;
+      if crate::data::kind(d,crate::data::field(d,root,"rpcError")) == 6 {
+        return CodexState { head: move first, acc: move acc, list: vec_new::<Listing>(),
+                            list_error: string_from("codex-unsupported"), early: string_new() };
+      }
+      return CodexState { head: move first, acc: move acc, list: codex_list(d), list_error: string_new(), early: string_new() };
+    }
+    crate::json::JsonParse::Failed(e) => { return codex_early("read-failed"); }
+  }
+}
+// Whether the reader needs a page. False before any page when the head already failed.
+pub fn codex_more(s: CodexState) -> bool { return !s.acc.stopped; }
+// Consumes the state and returns it after one page; `codex_more` tells whether another page is needed.
+pub fn codex_page(take s: CodexState, page: [u8]) -> CodexState ! alloc
+  requires codex_ok(s)
+  ensures codex_ok(result)
+{
+  let mut st: CodexState = move s;
+  if st.acc.stopped { return move st; }
+  match crate::parse::parse_json(page) {
+    crate::json::JsonParse::Parsed(d) => {
+      let more: bool = crate::exports::codex_step(inout st.acc, d, 0);
+      return move st;
+    }
+    crate::json::JsonParse::Failed(e) => {
+      crate::exports::codex_halt(inout st.acc, "read-failed");
+      return move st;
+    }
+  }
+}
+pub fn codex_finish(take s: CodexState) -> Import ! alloc
+  requires codex_ok(s)
+  ensures len(result.list) <= 50
+{
+  if len(s.early) > 0 { return reject(s.early); }
+  let mut st: CodexState = move s;
+  let acc: crate::exports::CodexAcc = replace(inout st.acc, crate::exports::codex_acc());
+  let head: crate::exports::CodexHead = replace(inout st.head, crate::exports::codex_missing(""));
+  let list: Vec<Listing> = replace(inout st.list, vec_new::<Listing>());
+  let list_error: String = replace(inout st.list_error, string_new());
+  let read: crate::data::Record = crate::exports::codex_close(move acc, move head);
+  return Import { list_error: move list_error, list: move list, read: move read };
+}
 fn active_thread(engine: str, activity: [u8], live_pid: i64, thread: str) -> bool ! alloc {
   if len(activity)==0 || len(activity)>65536 || (engine=="claude" && len(activity)>16384) { return false; }
   match crate::parse::parse_json(activity) {

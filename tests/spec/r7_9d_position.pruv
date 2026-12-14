@@ -1,0 +1,4 @@
+// spec: R-7-9d reject
+pub struct Tally { count: i64 }
+pub fn tally_start() -> Tally { return Tally { count: 0 }; }
+pub fn tally_peek(n: i64, t: Tally) -> i64 { return n; }

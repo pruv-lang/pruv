@@ -81,6 +81,19 @@ The Rust-only run omits the LLVM column and produces a different file digest.
   allowlist, conflicts, load capability, verification result and removal policy
   for normalized fixture roots. It performs no writes.
 
+- `codex_start`, `codex_more`, `codex_page` and `codex_finish` read Codex one page
+  at a time. The start takes the list and thread responses. `codex_more` is false
+  before any page when the thread is missing, in another folder or unreadable, so
+  no turns request is made. Pages follow newest first while `codex_more` holds;
+  `codex_page` takes the state and returns it after the page, so the LLVM host ABI
+  can export it. Each page is parsed once. The reader stops on the
+  page where `inspect` stops (an RPC error, the last page, 200 turns, 2 MiB or 40
+  pages). `codex_finish` returns the `inspect` result. The one-shot path feeds the
+  pages of one document through the same `codex_step`. A page that fails to parse
+  ends the read with `read-failed`. Under Node-API the state is a native object
+  (R-7-9d). The [Node test](../../../tests/napi/engineimport/check.py) compares the
+  page reader with `inspect` and `--napi-async inspect` with the default build.
+
 `catalog` handles listings and dispatch. `window` scans byte ranges and replays
 Qwen's selected parent chain. `messages` handles Claude, Grok and Qwen content.
 `exports` consumes Codex and OpenCode responses. `plan` handles plan parsing and
