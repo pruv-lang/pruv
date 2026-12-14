@@ -1,0 +1,901 @@
+mod isotime;
+
+pub struct Window {
+  id: String, scope: Option<String>, minutes: Option<i64>, label: Option<String>,
+  label_key: Option<String>, label_args: Option<String>, used: f64, resets: Option<String>, reset_text: Option<String>, checked: String
+}
+pub struct Credits { has: bool, unlimited: bool, balance: Option<String> }
+pub struct ResetCredits { available: i64, earliest: Option<String> }
+pub struct Limits {
+  windows: Vec<Window>, credits: Option<Credits>, reset_credits: Option<ResetCredits>,
+  checked: Option<String>, attempted: Option<String>, checking: Option<bool>,
+  error: Option<String>, error_key: Option<String>, error_args: Option<String>
+}
+pub struct Info { state: String, reset: Option<String>, limits: Option<Limits> }
+pub struct Entry { name: String, used: Option<f64>, minutes: Option<f64>, resets: Option<f64> }
+pub struct Item { status: Option<String>, kind: Option<String>, expires: Option<f64> }
+pub struct Snapshot {
+  primary: Entry, secondary: Entry, has: Option<bool>, unlimited: Option<bool>, balance: Option<String>,
+  count: Option<f64>, items: Vec<Item>
+}
+pub struct Billing { used: Option<f64>, period: Option<String>, end: Option<String> }
+
+fn iso_text(ms: i64) -> String ! alloc
+  requires 0 <= ms && ms < 100000000000000
+{
+  return crate::isotime::iso_from_ms(ms);
+}
+
+fn epoch(raw: Option<f64>) -> Option<String> ! alloc {
+  let Some(x) = raw else { return None; };
+  let ms: f64 = if x > 100000000000.0 { x } else { x * 1000.0 };
+  if x > 0.0 && ms < 100000000000000.0 {
+    let t: i64 = f64_sat::<i64>(ms);
+    if 0 <= t && t < 100000000000000 { return Some(iso_text(t)); }
+  }
+  return None;
+}
+
+fn safe_count(x: f64) -> bool {
+  return x >= 0.0 && x <= 9007199254740991.0 && f64_floor(x) == x;
+}
+
+fn decimal(s: str, negative: bool) -> bool {
+  let mut dot: bool = false;
+  let mut digit: bool = false;
+  for i in 0..len(s) {
+    let c: i64 = s[i];
+    if i == 0 && negative && c == 45 { continue; }
+    if c == 46 && digit && !dot { dot = true; digit = false; continue; }
+    if c < 48 || c > 57 { return false; }
+    digit = true;
+  }
+  return digit;
+}
+
+pub fn codex_credits(s: Snapshot) -> Option<Credits> ! alloc {
+  let Some(has) = s.has else { return None; };
+  let Some(unlimited) = s.unlimited else { return None; };
+  let mut balance: Option<String> = None;
+  if let Some(v) = s.balance {
+    let b: ref str = trim(v);
+    if len(b) <= 40 && decimal(b,true) { balance = Some(string_from(b)); }
+  }
+  return Some(Credits { has: has, unlimited: unlimited, balance: move balance });
+}
+
+pub fn codex_reset_credits(s: Snapshot) -> Option<ResetCredits> ! alloc {
+  let Some(count) = s.count else { return None; };
+  if !safe_count(count) { return None; }
+  let mut best: Option<f64> = None;
+  for item in &s.items {
+    let Some(status) = item.status else { continue; };
+    let Some(kind) = item.kind else { continue; };
+    if status != "available" || kind != "codexRateLimits" { continue; }
+    let Some(t) = item.expires else { continue; };
+    if safe_count(t) && t > 0.0 {
+      if let Some(b) = best { if t >= b { continue; } }
+      best = Some(t);
+    }
+  }
+  return Some(ResetCredits { available: f64_sat::<i64>(count), earliest: epoch(best) });
+}
+
+fn window(id: str, minutes: Option<i64>, used: f64, checked: str) -> Window ! alloc {
+  return Window { id: string_from(id), scope: None, minutes: minutes, label: None, label_key: None, label_args: None,
+    used: used, resets: None, reset_text: None, checked: string_from(checked) };
+}
+
+fn codex_window(id: str, e: Entry, checked: str) -> Option<Window> ! alloc {
+  let Some(x) = e.used else { return None; };
+  if !(0.0 <= x && x <= 1000.0) { return None; }
+  let mut minutes: Option<i64> = None;
+  if let Some(m) = e.minutes {
+    if safe_count(m) && m > 0.0 { minutes = Some(f64_sat::<i64>(m)); }
+  }
+  let mut w: Window = window(id,minutes,f64_round(x * 10.0) / 10.0,checked);
+  w.resets = epoch(e.resets);
+  return Some(move w);
+}
+
+pub fn codex_windows(s: Snapshot, now: i64) -> Vec<Window> ! alloc
+  requires 0 <= now && now < 100000000000000
+{
+  let checked: String = iso_text(now);
+  let mut out: Vec<Window> = vec_new::<Window>();
+  if let Some(w) = codex_window("primary",s.primary,checked) { out = vec_push::<Window>(move out,move w); }
+  if let Some(w) = codex_window("secondary",s.secondary,checked) { out = vec_push::<Window>(move out,move w); }
+  return move out;
+}
+
+fn lower(c: i64) -> i64 {
+  if c >= 65 && c <= 90 { return c + 32; }
+  return c;
+}
+
+// The pattern is lowercase ASCII.
+fn prefix(s: str, p: str) -> bool {
+  if len(s) < len(p) { return false; }
+  for i in 0..len(p) { if lower(s[i]) != p[i] { return false; } }
+  return true;
+}
+
+fn event_window(e: Entry, checked: str) -> Option<Window> ! alloc {
+  let Some(used) = e.used else { return None; };
+  if !(0.0 <= used && used <= 10.0) { return None; }
+  let name: ref str = e.name;
+  let session: bool = prefix(name,"five_hour");
+  if !session && !prefix(name,"seven_day") { return None; }
+  let mut scope: Option<String> = None;
+  if len(name) != 9 {
+    if len(name) < 11 || len(name) > 50 || name[9] != 95 { return None; }
+    let mut t: String = string_new();
+    for i in 10..len(name) invariant len(t) <= 4 * (i - 10) {
+      let c: i64 = lower(name[i]);
+      if !(48 <= c && c <= 57 || 97 <= c && c <= 122) { return None; }
+      let code: i64 = if i == 10 && c >= 97 { c - 32 } else { c };
+      t = string_push_char(move t,code);
+    }
+    scope = Some(move t);
+  }
+  let minutes: i64 = if session { 300 } else { 10080 };
+  let mut w: Window = window(if session { "five_hour" } else { "seven_day" },
+    Some(minutes),f64_round(used * 1000.0) / 10.0,checked);
+  w.scope = move scope;
+  w.resets = epoch(e.resets);
+  return Some(move w);
+}
+
+pub fn claude_event_windows(entries: Vec<Entry>, now: i64) -> Vec<Window> ! alloc
+  requires 0 <= now && now < 100000000000000
+{
+  let checked: String = iso_text(now);
+  let mut out: Vec<Window> = vec_new::<Window>();
+  for e in &entries invariant len(out) < 12 {
+    if let Some(w) = event_window(e,checked) {
+      out = vec_push::<Window>(move out,move w);
+      if len(out) == 12 { break; }
+    }
+  }
+  return move out;
+}
+
+pub const LIMIT_STALE_MS: i64 = 1800000;
+pub const LIMIT_REFRESH_MS: i64 = 300000;
+
+pub fn is_request_only(w: Window) -> bool { return w.id == "grok-free"; }
+
+fn expiry(w: Window) -> Option<f64> {
+  let Some(t) = iso_parse(w.checked) else { return None; };
+  let Some(m) = w.minutes else { return None; };
+  return Some(f64(t) + f64(m) * 60000.0);
+}
+
+pub fn evidence_alive(w: Window, now: i64) -> bool {
+  let Some(t) = expiry(w) else { return false; };
+  return t > f64(now);
+}
+
+fn has_request(l: Option<Limits>) -> bool {
+  let Some(p) = l else { return false; };
+  for w in &p.windows { if is_request_only(w) { return true; } }
+  return false;
+}
+
+pub fn has_live_limit_evidence(l: Option<Limits>, now: i64) -> bool {
+  let Some(p) = l else { return false; };
+  for w in &p.windows {
+    if is_request_only(w) && w.used >= 100.0 && evidence_alive(w,now) { return true; }
+  }
+  return false;
+}
+
+fn instant(s: Option<String>) -> Option<i64> {
+  let Some(text) = s else { return None; };
+  return iso_parse(text);
+}
+
+pub fn next_limit_change_at(i: Info, now: i64) -> Option<f64> {
+  let mut next: Option<f64> = None;
+  if i.state == "usage-limit" {
+    if let Some(t) = instant(i.reset) {
+      if t > now { next = Some(f64(t)); }
+    }
+  }
+  if let Some(l) = i.limits {
+    for w in &l.windows {
+      if !is_request_only(w) { continue; }
+      if let Some(t) = expiry(w) {
+        if t > f64(now) {
+          if let Some(n) = next { if t >= n { continue; } }
+          next = Some(t);
+        }
+      }
+    }
+  }
+  return next;
+}
+
+pub fn is_limited_now(i: Info, now: i64) -> bool {
+  if has_live_limit_evidence(i.limits,now) { return true; }
+  if i.state != "usage-limit" { return false; }
+  if let Some(t) = instant(i.reset) { return t > now; }
+  let mut any: bool = false;
+  if let Some(l) = i.limits {
+    for w in &l.windows {
+      if is_request_only(w) {
+        any = true;
+        if evidence_alive(w,now) { return true; }
+      }
+    }
+  }
+  return !any;
+}
+
+pub fn credits_available(l: Option<Limits>) -> bool {
+  let Some(p) = l else { return false; };
+  let Some(c) = p.credits else { return false; };
+  return c.unlimited || c.has;
+}
+
+pub fn limit_blocks_no_credits(engine: str, i: Info, now: i64) -> bool {
+  return is_limited_now(i,now) || (engine == "codex" && i.state == "checking");
+}
+
+pub fn limit_blocks_picked(engine: str, i: Info, use_credits: bool, now: i64) -> bool {
+  if use_credits { return is_limited_now(i,now) && !credits_available(i.limits); }
+  return limit_blocks_no_credits(engine,i,now);
+}
+
+pub fn limit_spends_credits(engine: str, i: Info, now: i64) -> bool {
+  if engine != "codex" || !is_limited_now(i,now) { return false; }
+  let Some(l) = i.limits else { return true; };
+  let Some(c) = l.credits else { return true; };
+  return c.unlimited || c.has;
+}
+
+pub enum Spend { Spends, Undecided, Clear }
+
+pub fn limit_spend_state(engine: str, i: Info, now: i64) -> Spend {
+  if limit_spends_credits(engine,i,now) { return Spend::Spends; }
+  if limit_blocks_no_credits(engine,i,now) && !is_limited_now(i,now) { return Spend::Undecided; }
+  return Spend::Clear;
+}
+
+pub fn reset_is_near(s: Option<String>, now: i64) -> bool
+  requires 0 <= now && now < 100000000000000
+{
+  let Some(t) = instant(s) else { return false; };
+  return t > now && t - now <= 172800000;
+}
+
+// Only state changes. Return that field to the caller holding the rest of EngineInfo.
+pub fn with_limit_evidence(i: Info, previous: Option<Limits>, now: i64) -> String ! alloc {
+  if i.state == "ready" && (has_live_limit_evidence(i.limits,now) || has_live_limit_evidence(previous,now)) {
+    return string_from("usage-limit");
+  }
+  return string_from(i.state);
+}
+
+fn key(w: Window) -> String ! alloc {
+  let mut k: String = string_from(w.id);
+  if len(k) >= 1099511627776 { return move k; }
+  k = string_push_str(move k,":");
+  if let Some(s) = w.scope {
+    if len(s) <= (1099511627776 - len(k)) / 3 {
+      let folded: String = s.to_lowercase();
+      if len(folded) <= 1099511627776 - len(k) { k = string_push_str(move k,folded); }
+    }
+  }
+  return move k;
+}
+
+fn copy_text(s: Option<String>) -> Option<String> ! alloc {
+  if let Some(v) = s { return Some(string_from(v)); }
+  return None;
+}
+
+fn copy_window(w: Window) -> Window ! alloc { return w; }
+
+fn replace_windows(previous: Option<Limits>, take windows: Vec<Window>) -> Limits ! alloc {
+  if let Some(p) = previous {
+    return Limits { windows: move windows, credits: p.credits, reset_credits: p.reset_credits, checked: copy_text(p.checked),
+      attempted: copy_text(p.attempted), checking: p.checking, error: copy_text(p.error), error_key: copy_text(p.error_key), error_args: copy_text(p.error_args) };
+  }
+  return Limits { windows: move windows, credits: None, reset_credits: None, checked: None,
+    attempted: None, checking: None, error: None, error_key: None, error_args: None };
+}
+
+fn without_request_only_windows(previous: Option<Limits>) -> Option<Limits> ! alloc {
+  let Some(p) = previous else { return None; };
+  let mut out: Vec<Window> = vec_new::<Window>();
+  for w in &p.windows invariant len(out) <= index(w) {
+    if !is_request_only(w) { out = vec_push::<Window>(move out,copy_window(w)); }
+  }
+  return Some(replace_windows(previous,move out));
+}
+
+pub fn merge_limits(previous: Option<Limits>, windows: Vec<Window>, full: bool, now: i64) -> Limits ! alloc
+  requires 0 <= now && now < 100000000000000
+{
+  let mut incoming: HashSet<String> = set_new::<String>();
+  let mut out: Vec<Window> = vec_new::<Window>();
+  for w in &windows invariant len(out) <= 12 && len(incoming) <= len(out) {
+    if len(out) == 12 { break; }
+    let added: bool = set_insert::<String>(inout incoming,key(w));
+    out = vec_push::<Window>(move out,copy_window(w));
+  }
+  if let Some(p) = previous {
+    for w in &p.windows invariant len(out) <= 12 {
+      if len(out) == 12 { break; }
+      if full && !(is_request_only(w) && evidence_alive(w,now)) { continue; }
+      let k: String = key(w);
+      if !set_contains::<String>(incoming,k) {
+        out = vec_push::<Window>(move out,copy_window(w));
+      }
+    }
+    return Limits { windows: move out, credits: p.credits, reset_credits: p.reset_credits, checked: Some(iso_text(now)),
+      attempted: copy_text(p.attempted), checking: p.checking, error: None, error_key: None, error_args: None };
+  }
+  return Limits { windows: move out, credits: None, reset_credits: None, checked: Some(iso_text(now)),
+    attempted: None, checking: None, error: None, error_key: None, error_args: None };
+}
+
+pub struct Query { limits: Limits, state: String }
+
+pub fn queried_limits_info(i: Info, windows: Vec<Window>, credits: Option<Credits>, reset_credits: Option<ResetCredits>, now: i64) -> Query ! alloc
+  requires 0 <= now && now < 100000000000000
+{
+  let mut limits: Limits = merge_limits(i.limits,windows,true,now);
+  limits.credits = credits;
+  limits.reset_credits = reset_credits;
+  let mut reset: bool = false;
+  if let Some(t) = i.reset { reset = len(t) > 0; }
+  if i.state == "usage-limit" && !reset && has_request(i.limits) {
+    let mut kept: bool = false;
+    for w in &limits.windows { if is_request_only(w) { kept = true; break; } }
+    if !kept { return Query { limits: move limits, state: string_from("ready") }; }
+  }
+  return Query { limits: move limits, state: string_from(i.state) };
+}
+
+fn white(c: char) -> bool {
+  return (c.is_whitespace() && i64(c) != 133) || i64(c) == 65279;
+}
+
+fn skip(s: str) -> ref str from(s) ensures len(result) <= len(s) {
+  for (i,c) in s.char_indices() {
+    if !white(c) { return subview(s,i,len(s)); }
+  }
+  return subview(s,len(s),len(s));
+}
+
+fn trim(s: str) -> ref str from(s) ensures len(result) <= len(s) {
+  let a: ref str = skip(s);
+  for i in (0..len(a)).rev() {
+    if !is_char_boundary(a,i) { continue; }
+    let suffix: ref str = subview(a,i,len(a));
+    for c in suffix.chars() {
+      if !white(c) { return left(a,i + i64(c.len_utf8())); }
+      break;
+    }
+  }
+  return subview(a,0,0);
+}
+
+fn left(s: str, n: i64) -> ref str from(s) ensures len(result) <= len(s) {
+  if n >= 0 && n <= len(s) && is_char_boundary(s,n) { return subview(s,0,n); }
+  return subview(s,0,0);
+}
+
+fn tail(s: str, n: i64) -> ref str from(s) ensures len(result) <= len(s) {
+  if n >= 0 && n <= len(s) && is_char_boundary(s,n) { return subview(s,n,len(s)); }
+  return subview(s,0,0);
+}
+
+fn clipped(s: str, cap: i64) -> String ! alloc requires 0 <= cap && cap <= 120 {
+  let mut units: i64 = 0;
+  for (i,c) in s.char_indices() invariant 0 <= units && units <= cap {
+    units = units + i64(c.len_utf16());
+    if units > cap { return string_from(subview(s,0,i)); }
+  }
+  return string_from(s);
+}
+
+fn digits(s: str) -> i64 ensures 0 <= result && result <= len(s) {
+  for i in 0..len(s) { if s[i] < 48 || s[i] > 57 { return i; } }
+  return len(s);
+}
+
+fn number_len(s: str) -> i64 ensures 0 <= result && result <= len(s) {
+  let n: i64 = digits(s);
+  if n > 0 && n < len(s) && s[n] == 46 {
+    let f: i64 = digits(tail(s,n + 1));
+    if f > 0 && n + 1 + f <= len(s) { return n + 1 + f; }
+  }
+  return n;
+}
+
+fn parsed_date(s: str) -> Option<String> ! alloc {
+  let Some(t) = iso_parse(s) else { return None; };
+  if t < -62167219200000 || t > 253402300799999 { return None; }
+  return Some(crate::isotime::iso_from_ms(t));
+}
+
+pub enum Failure { GrokUsageMissing, AgyQuotaMissing }
+
+pub fn grok_billing_windows(b: Billing, now: i64) -> Result<Vec<Window>, Failure> ! alloc
+  requires 0 <= now && now < 100000000000000
+{
+  let Some(x) = b.used else { return Err(Failure::GrokUsageMissing); };
+  if !(0.0 <= x && x <= 1000.0) { return Err(Failure::GrokUsageMissing); }
+  let checked: String = iso_text(now);
+  let mut w: Window = window("grok-period",None,f64_round(x * 10.0) / 10.0,checked);
+  if let Some(end) = b.end { w.resets = parsed_date(end); }
+  let mut unknown: bool = true;
+  if let Some(raw) = b.period {
+    let offset: i64 = if raw.starts_with("USAGE_PERIOD_TYPE_") { 18 } else { 0 };
+    let kind: ref str = tail(raw,offset);
+    unknown = len(kind) == 0;
+    if kind == "WEEKLY" { w.minutes = Some(10080); }
+    else if kind == "DAILY" { w.minutes = Some(1440); }
+    else if kind == "MONTHLY" {
+      w.label = Some(string_from("월간"));
+      w.label_key = Some(string_from("wireEngine.limit.window.monthly"));
+    } else if !unknown { w.label = Some(clipped(kind,40)); }
+  }
+  if unknown {
+    w.label = Some(string_from("기간 모름"));
+    w.label_key = Some(string_from("wireEngine.limit.window.periodUnknown"));
+  }
+  let out: Vec<Window> = vec_new::<Window>();
+  return Ok(vec_push::<Window>(move out,move w));
+}
+
+fn column(s: str, n: i64) -> ref str from(s) {
+  let mut j: i64 = 0;
+  for part in s.split('\t') invariant 0 <= j && j <= 1099511627777 {
+    if j == n { return trim(part); }
+    if j > 3 { break; }
+    j = j + 1;
+  }
+  return subview(s,0,0);
+}
+
+fn named(s: str, p: str) -> bool {
+  if !prefix(s,p) { return false; }
+  if len(s) <= len(p) { return true; }
+  let c: i64 = lower(s[len(p)]);
+  return !(c == 95 || (97 <= c && c <= 122) || (48 <= c && c <= 57));
+}
+
+fn quota_line(line: str, checked: str) -> Option<Window> ! alloc {
+  let group: ref str = column(line,0);
+  let name: ref str = column(line,1);
+  let rem: ref str = column(line,2);
+  let five: bool = named(name,"five hour limit");
+  if len(group) == 0 || (!five && !named(name,"weekly limit")) { return None; }
+  let n: i64 = number_len(rem);
+  if n == 0 || digits(rem) > 3 || tail(rem,n) != "%" { return None; }
+  let Some(x) = str_parse_f64(left(rem,n)) else { return None; };
+  if x > 100.0 { return None; }
+  let minutes: i64 = if five { 300 } else { 10080 };
+  let mut w: Window = window(if five { "five_hour" } else { "seven_day" },
+    Some(minutes),f64_round((100.0 - x) * 10.0) / 10.0,checked);
+  w.scope = Some(clipped(group,60));
+  w.resets = parsed_date(column(line,3));
+  return Some(move w);
+}
+
+pub fn agy_quota_windows(text: str, now: i64) -> Result<Vec<Window>, Failure> ! alloc
+  requires 0 <= now && now < 100000000000000
+{
+  let checked: String = iso_text(now);
+  let mut out: Vec<Window> = vec_new::<Window>();
+  for line in text.split('\n') invariant len(out) < 12 {
+    if let Some(w) = quota_line(line,checked) {
+      out = vec_push::<Window>(move out,move w);
+      if len(out) == 12 { break; }
+    }
+  }
+  if len(out) == 0 { return Err(Failure::AgyQuotaMissing); }
+  return Ok(move out);
+}
+
+fn rolling(s: str) -> Option<i64> {
+  if !prefix(s,"rolling") { return None; }
+  let a: ref str = skip(tail(s,7));
+  let n: i64 = digits(a);
+  if len(a) == len(s) - 7 || n < 1 || n > 3 || !prefix(tail(a,n),"-hour") { return None; }
+  let b: ref str = tail(a,n + 5);
+  if len(skip(b)) == len(b) || !prefix(skip(b),"window") { return None; }
+  return str_parse_i64(left(a,n));
+}
+
+struct Ratio { actual: f64, limit: f64 }
+
+fn ratio(s: str) -> Option<Ratio> {
+  if !prefix(s,"(actual/limit):") { return None; }
+  let a: ref str = skip(tail(s,15));
+  let n: i64 = number_len(a);
+  let rest: ref str = skip(tail(a,n));
+  if n == 0 || !rest.starts_with("/") { return None; }
+  let b: ref str = skip(tail(rest,1));
+  let Some(actual) = str_parse_f64(left(a,n)) else { return None; };
+  let Some(limit) = str_parse_f64(left(b,number_len(b))) else { return None; };
+  return Some(Ratio { actual: actual, limit: limit });
+}
+
+pub fn grok_limit_text_windows(text: str, now: i64) -> Vec<Window> ! alloc
+  requires 0 <= now && now < 100000000000000
+{
+  let mut span: Option<i64> = None;
+  let mut usage: Option<Ratio> = None;
+  for (i,c) in text.char_indices() {
+    let got_span: bool = match span { Some(v) => true, None => false };
+    let got_usage: bool = match usage { Some(v) => true, None => false };
+    if got_span && got_usage { break; }
+    if !got_span && (c == 'r' || c == 'R') { span = rolling(subview(text,i,len(text))); }
+    if !got_usage && c == '(' { usage = ratio(subview(text,i,len(text))); }
+  }
+  let out: Vec<Window> = vec_new::<Window>();
+  let Some(h) = span else { return move out; };
+  let Some(r) = usage else { return move out; };
+  if h <= 0 || h > 999 || r.limit <= 0.0 || !f64_is_finite(r.actual) { return move out; }
+  let checked: String = iso_text(now);
+  let w: Window = window("grok-free",Some(h * 60),f64_round(r.actual / r.limit * 1000.0) / 10.0,checked);
+  return vec_push::<Window>(move out,move w);
+}
+
+// Caller-supplied time-zone transitions, in effective-time order.
+pub struct Transition { zone: String, since: i64, minutes: i64 }
+
+fn same_ascii(a: str, b: str) -> bool {
+  if len(a) != len(b) { return false; }
+  for i in 0..len(a) { if lower(a[i]) != lower(b[i]) { return false; } }
+  return true;
+}
+
+fn offset(zones: Vec<Transition>, zone: str, at: i64) -> Option<i64>
+  ensures is_some(result) ==> -86400000 <= some_val(result) && some_val(result) <= 86400000
+{
+  if len(zone) == 0 { return Some(0); }
+  let mut off: Option<i64> = None;
+  for z in &zones
+    invariant is_some(off) ==> -86400000 <= some_val(off) && some_val(off) <= 86400000
+  {
+    if z.since <= at && same_ascii(zone,z.zone) && -1440 <= z.minutes && z.minutes <= 1440 {
+      off = Some(z.minutes * 60000);
+    }
+  }
+  return off;
+}
+
+fn zoned_time(zones: Vec<Transition>, zone: str, target: i64) -> Option<i64>
+  requires -70000000000000 <= target && target <= 260000000000000
+{
+  let mut guess: i64 = target;
+  for step in 0..3 invariant target - 86400000 <= guess && guess <= target + 86400000 {
+    let Some(off) = offset(zones,zone,guess) else { return None; };
+    let shown: i64 = guess + off;
+    if shown == target { break; }
+    guess = guess + (target - shown);
+  }
+  return Some(guess);
+}
+
+fn month(s: str) -> Option<i64> {
+  let mut i: i64 = 1;
+  let names: ref str = "january february march april may june july august september october november december";
+  for name in names.split(' ') invariant 1 <= i && i <= 12 {
+    if same_ascii(s,name) || same_ascii(s,left(name,3)) || (i == 9 && same_ascii(s,"sept")) { return Some(i); }
+    if i == 12 { break; }
+    i = i + 1;
+  }
+  return None;
+}
+
+struct DatePart { m: i64, d: i64, y: Option<i64>, end: i64 }
+
+fn after_comma(s: str) -> ref str from(s) ensures len(result) <= len(s) {
+  if s.starts_with(",") { return tail(s,1); }
+  return s;
+}
+
+fn date_part(s: str) -> Option<DatePart> {
+  let mut letters: i64 = 0;
+  for i in 0..len(s) invariant 0 <= letters && letters <= i {
+    let c: i64 = lower(s[i]);
+    if c < 97 || c > 122 { break; }
+    letters = letters + 1;
+  }
+  let Some(m) = month(left(s,letters)) else { return None; };
+  let dot: i64 = if tail(s,letters).starts_with(".") { 1 } else { 0 };
+  let rest: ref str = tail(s,letters + dot);
+  let day: ref str = skip(rest);
+  if len(day) == len(rest) { return None; }
+  // The optional four-digit year can touch the day. A five-digit run leaves one digit for the day.
+  let run: i64 = digits(day);
+  let n: i64 = if run == 5 { 1 } else { min(run,2) };
+  let Some(d) = str_parse_i64(left(day,n)) else { return None; };
+  if d < 1 || d > 31 { return None; }
+  let suffix: ref str = tail(day,n);
+  let extra: i64 = if prefix(suffix,"st") || prefix(suffix,"nd") || prefix(suffix,"rd") || prefix(suffix,"th") { 2 } else { 0 };
+  let a: ref str = tail(suffix,extra);
+  let b: ref str = skip(after_comma(a));
+  let mut y: Option<i64> = None;
+  let mut from: i64 = 0;
+  if digits(b) == 4 {
+    y = str_parse_i64(left(b,4));
+    from = len(a) - len(b) + 4;
+  }
+  let gap: ref str = after_comma(tail(a,from));
+  let time: ref str = skip(gap);
+  if len(time) == len(gap) { return None; }
+  if prefix(time,"at") {
+    let rem: ref str = tail(time,2);
+    if len(skip(rem)) == len(rem) { return None; }
+    return Some(DatePart { m: m, d: d, y: y, end: len(s) - len(skip(rem)) });
+  }
+  return Some(DatePart { m: m, d: d, y: y, end: len(s) - len(time) });
+}
+
+fn clock_hour(h: i64, half: str) -> Option<i64>
+  requires h >= 0
+  ensures is_some(result) ==> 0 <= some_val(result) && some_val(result) <= 23
+{
+  if len(half) == 0 {
+    if h <= 23 { return Some(h); }
+    return None;
+  }
+  if h < 1 || h > 12 { return None; }
+  if same_ascii(half,"pm") { return Some(h % 12 + 12); }
+  if same_ascii(half,"am") { return Some(h % 12); }
+  return None;
+}
+
+fn clock(s: str) -> Option<i64>
+  ensures is_some(result) ==> 0 <= some_val(result) && some_val(result) < 86400000
+{
+  let n: i64 = digits(s);
+  if n < 1 || n > 2 { return None; }
+  let Some(hour) = str_parse_i64(left(s,n)) else { return None; };
+  if hour < 0 { return None; }
+  let rest: ref str = tail(s,n);
+  let mut mi: i64 = 0;
+  let mut pos: i64 = 0;
+  if rest.starts_with(":") {
+    let a: ref str = tail(rest,1);
+    if digits(a) != 2 { return None; }
+    let Some(v) = str_parse_i64(left(a,2)) else { return None; };
+    mi = v;
+    pos = 3;
+  }
+  if mi < 0 || mi > 59 { return None; }
+  let Some(h) = clock_hour(hour,trim(tail(rest,pos))) else { return None; };
+  return Some((h * 60 + mi) * 60000);
+}
+
+fn year_at(day: i64) -> i64 ensures 1 <= result && result <= 9999 {
+  let mut lo: i64 = 1;
+  let mut hi: i64 = 9999;
+  while lo < hi invariant 1 <= lo && lo <= hi && hi <= 9999 decreases hi - lo {
+    let mid: i64 = (lo + hi + 1) / 2;
+    if crate::isotime::days_from_civil(mid,1,1) <= day { lo = mid; } else { hi = mid - 1; }
+  }
+  return lo;
+}
+
+fn reset_body(text: str) -> ref str from(text) {
+  let s: ref str = trim(text);
+  if prefix(s,"reset") {
+    let start: i64 = if prefix(s,"resets") { 6 } else { 5 };
+    let a: ref str = tail(s,start);
+    if len(skip(a)) < len(a) { return skip(a); }
+  }
+  return s;
+}
+
+fn reset_at(s: str, now: i64, zones: Vec<Transition>, zone: str) -> Option<i64>
+  requires 0 <= now && now < 100000000000000
+{
+  let Some(off) = offset(zones,zone,now) else { return None; };
+  let today: i64 = (now + off + 86400000) / 86400000 - 1;
+  if let Some(date) = date_part(s) {
+    let Some(time) = clock(tail(s,date.end)) else { return None; };
+    let mut year: i64 = 0;
+    let mut explicit: bool = false;
+    if let Some(y) = date.y { year = y; explicit = true; }
+    else { year = year_at(today); }
+    if year < 0 || year > 9999 || date.m < 1 || date.m > 12 || date.d < 1 || date.d > 31 { return None; }
+    if year < 100 { year = year + 1900; }
+    let target: i64 = crate::isotime::days_from_civil(year,date.m,date.d) * 86400000 + time;
+    let Some(t) = zoned_time(zones,zone,target) else { return None; };
+    if !explicit && year < 9999 && t < now - 172800000 {
+      return zoned_time(zones,zone,crate::isotime::days_from_civil(year + 1,date.m,date.d) * 86400000 + time);
+    }
+    return Some(t);
+  }
+  let Some(time) = clock(s) else { return None; };
+  let target: i64 = today * 86400000 + time;
+  let Some(t) = zoned_time(zones,zone,target) else { return None; };
+  if t < now { return zoned_time(zones,zone,target + 86400000); }
+  return Some(t);
+}
+
+pub fn parse_reset_text(text: str, now: i64, zones: Vec<Transition>) -> Option<String> ! alloc
+  requires 0 <= now && now < 100000000000000
+{
+  let body: ref str = reset_body(text);
+  let mut at: Option<i64> = None;
+  if let Some(i) = body.find("(") {
+    let z: ref str = tail(body,i64(i) + 1);
+    if len(z) <= 1 || !z.ends_with(")") { return None; }
+    let zone: ref str = left(z,len(z) - 1);
+    if zone.contains(")") { return None; }
+    at = reset_at(trim(left(body,i64(i))),now,zones,trim(zone));
+  } else { at = reset_at(body,now,zones,""); }
+  let Some(t) = at else { return None; };
+  if t < -62167219200000 || t > 253402300799999 { return None; }
+  return Some(crate::isotime::iso_from_ms(t));
+}
+
+fn all_models(s: str) -> bool {
+  let a: ref str = tail(s,3);
+  return prefix(s,"all") && len(skip(a)) < len(a) && same_ascii(skip(a),"models");
+}
+
+fn claude_line(s: str, now: i64, checked: str, zones: Vec<Transition>) -> Option<Window> ! alloc
+  requires 0 <= now && now < 100000000000000
+{
+  let session: bool = prefix(s,"current session:");
+  let mut start: i64 = 16;
+  let mut scope_from: i64 = 0;
+  let mut scope_len: i64 = 0;
+  if !session {
+    if !prefix(s,"current week") { return None; }
+    let raw: ref str = skip(tail(s,12));
+    if !raw.starts_with("(") { return None; }
+    let body: ref str = tail(raw,1);
+    let Some(close) = body.find(")") else { return None; };
+    if close == 0 || !tail(body,i64(close) + 1).starts_with(":") { return None; }
+    scope_from = len(s) - len(body);
+    scope_len = i64(close);
+    start = scope_from + scope_len + 2;
+  }
+  let a: ref str = skip(tail(s,start));
+  let n: i64 = number_len(a);
+  if !tail(a,n).starts_with("%") { return None; }
+  let Some(x) = str_parse_f64(left(a,n)) else { return None; };
+  if x > 1000.0 { return None; }
+  let used: ref str = skip(tail(a,n + 1));
+  if !prefix(used,"used") { return None; }
+  let end: ref str = skip(tail(used,4));
+  let mut cut: i64 = 0;
+  if len(end) > 0 {
+    if end.starts_with("|") { cut = 1; }
+    else if end.starts_with("·") { cut = 2; }
+    else if end.starts_with("•") { cut = 3; }
+    else { return None; }
+  }
+  let time: ref str = trim(tail(end,cut));
+  if (cut > 0 && len(time) == 0) || time.contains("\r") || time.contains('\u{2028}') || time.contains('\u{2029}') { return None; }
+  let minutes: i64 = if session { 300 } else { 10080 };
+  let mut w: Window = window(if session { "five_hour" } else { "seven_day" },Some(minutes),x,checked);
+  if !session {
+    let scope: ref str = trim(left(tail(s,scope_from),scope_len));
+    if !all_models(scope) { w.scope = Some(clipped(scope,40)); }
+  }
+  if len(time) > 0 {
+    if let Some(t) = parse_reset_text(time,now,zones) { w.resets = Some(move t); }
+    else { w.reset_text = Some(clipped(time,120)); }
+  }
+  return Some(move w);
+}
+
+pub fn parse_claude_usage(text: str, now: i64, zones: Vec<Transition>) -> Vec<Window> ! alloc
+  requires 0 <= now && now < 100000000000000
+{
+  let checked: String = iso_text(now);
+  let mut out: Vec<Window> = vec_new::<Window>();
+  for line in text.split('\n') invariant len(out) < 12 {
+    if let Some(w) = claude_line(trim(line),now,checked,zones) {
+      out = vec_push::<Window>(move out,move w);
+      if len(out) == 12 { break; }
+    }
+  }
+  return move out;
+}
+
+// Additional V8 forms used by older records, under TZ=UTC.
+fn unsigned(s: str) -> Option<i64> {
+  if len(s) == 0 || digits(s) != len(s) { return None; }
+  return str_parse_i64(s);
+}
+
+fn pair(s: str) -> Option<i64>
+  ensures is_some(result) ==> 0 <= some_val(result) && some_val(result) <= 99
+{
+  let Some(v) = unsigned(left(s,2)) else { return None; };
+  if v < 0 || v > 99 { return None; }
+  return Some(v);
+}
+
+fn zone_minutes(s: str) -> Option<i64>
+  ensures is_some(result) ==> -1440 <= some_val(result) && some_val(result) <= 1440
+{
+  if len(s) == 0 || same_ascii(s,"z") { return Some(0); }
+  if !(s.starts_with("+") || s.starts_with("-")) || !(len(s) == 5 || (len(s) == 6 && s[3] == 58)) { return None; }
+  let Some(h) = pair(tail(s,1)) else { return None; };
+  let Some(m) = pair(tail(s,len(s) - 2)) else { return None; };
+  if h > 23 || m > 59 { return None; }
+  if s.starts_with("-") { return Some(0 - (h * 60 + m)); }
+  return Some(h * 60 + m);
+}
+
+fn iso_parse(raw: str) -> Option<i64> {
+  if let Some(t) = crate::isotime::ms_from_iso(raw) { return Some(t); }
+  let s: ref str = trim(raw);
+  if len(raw) != len(s) && prefix(tail(s,10),"t") { return None; }
+  if len(s) <= 4 {
+    let Some(n) = unsigned(s) else { return None; };
+    if n < 0 || n > 9999 { return None; }
+    let mut y: i64 = n;
+    let mut m: i64 = 1;
+    if len(s) != 4 {
+      if n >= 1 && n <= 12 { y = 2001; m = n; }
+      else if n >= 13 && n <= 31 { return None; }
+      else if n <= 49 { y = n + 2000; }
+      else if n <= 99 { y = n + 1900; }
+    }
+    return Some(crate::isotime::days_from_civil(y,m,1) * 86400000);
+  }
+  let Some(y) = unsigned(left(s,4)) else { return None; };
+  if y < 0 || y > 9999 || !tail(s,4).starts_with("-") { return None; }
+  let Some(m) = pair(tail(s,5)) else { return None; };
+  if m < 1 || m > 12 { return None; }
+  if len(s) == 7 { return Some(crate::isotime::days_from_civil(y,m,1) * 86400000); }
+  let Some(day) = crate::isotime::ms_from_iso(left(s,10)) else { return None; };
+  if len(s) == 10 || same_ascii(tail(s,10),"z") { return Some(day); }
+  if !(prefix(tail(s,10),"t") || tail(s,10).starts_with(" ")) || !tail(s,13).starts_with(":") { return None; }
+  let Some(h) = pair(tail(s,11)) else { return None; };
+  let Some(mi) = pair(tail(s,14)) else { return None; };
+  let mut sec: i64 = 0;
+  let mut ms: i64 = 0;
+  let mut pos: i64 = 16;
+  if tail(s,pos).starts_with(":") {
+    let Some(v) = pair(tail(s,17)) else { return None; };
+    sec = v;
+    pos = 19;
+    if tail(s,pos).starts_with(".") {
+      let f: ref str = tail(s,20);
+      let n: i64 = digits(f);
+      if h == 24 {
+        for j in 0..n { if f[j] != 48 { return None; } }
+      }
+      let Some(frac) = unsigned(left(f,min(n,3))) else { return None; };
+      if frac < 0 || frac > 999 { return None; }
+      let scale: i64 = if n == 1 { 100 } else { if n == 2 { 10 } else { 1 } };
+      ms = frac * scale;
+      pos = 20 + n;
+    }
+  }
+  if h > 24 || mi > 59 || sec > 59 || (h == 24 && mi + sec + ms != 0) { return None; }
+  let Some(off) = zone_minutes(tail(s,pos)) else { return None; };
+  return Some(day + ((h * 60 + mi - off) * 60 + sec) * 1000 + ms);
+}
+
+pub struct FailureText { key: String, message: String }
+
+pub fn failure_text(reason: Failure) -> FailureText ! alloc {
+  match reason {
+    Failure::GrokUsageMissing => {
+      return FailureText { key: string_from("wireEngine.limit.grokUsageMissing"),
+        message: string_from("사용량 모름 · 응답에 사용 비율 없음") };
+    },
+    Failure::AgyQuotaMissing => {
+      return FailureText { key: string_from("wireEngine.limit.agyQuotaMissing"),
+        message: string_from("사용량 모름 · agy 한도 출력을 읽지 못함") };
+    }
+  }
+}

@@ -1,0 +1,17 @@
+pub struct Window {
+  id: String, scope: Option<String>, minutes: Option<i64>, label: Option<String>,
+  label_key: Option<String>, used: f64, resets: Option<String>, reset_text: Option<String>, checked: String
+}
+pub struct Credits { has: bool, unlimited: bool, balance: Option<String> }
+pub struct ResetCredits { available: i64, earliest: Option<String> }
+pub struct Limits {
+  windows: Vec<Window>, credits: Option<Credits>, reset_credits: Option<ResetCredits>,
+  checked: Option<String>, attempted: Option<String>, checking: Option<bool>,
+  error: Option<String>, error_key: Option<String>
+}
+pub fn without_request_only_windows(previous: Option<Limits>) -> Option<Limits> ! alloc {
+  return None;
+}
+// --emit ll: codegen/unsupported_type (12:5)
+// host entry crate::without_request_only_windows has owned collections in its signature, which have no C ABI
+// fix: use the Rust backend

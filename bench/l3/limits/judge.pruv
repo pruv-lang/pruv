@@ -1,0 +1,6 @@
+// Judge only. Test the internal function without exposing Option<Limits> as a standalone C ABI result.
+pub struct Observation { stripped: Option<Limits>, state: String }
+
+pub fn observe(i: Info, previous: Option<Limits>, now: i64) -> Observation ! alloc {
+  return Observation { stripped: without_request_only_windows(i.limits), state: with_limit_evidence(i,previous,now) };
+}

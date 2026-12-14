@@ -1,0 +1,5 @@
+pub struct Transition { zone: String, since: i64, minutes: i64 }
+fn offset(zones: [Transition]) -> i64 { return len(zones); }
+pub fn count(zones: [Transition]) -> i64 { return offset(zones); }
+// type/type_argument (2:1) crate::Transition cannot be an array element
+// fix: arrays hold i64, u8, u16, bool, f64 or an Element type parameter
