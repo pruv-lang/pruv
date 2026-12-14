@@ -1,0 +1,16 @@
+pub enum Reason { Limit, Model }
+pub struct Switched { reason: Reason, from: Option<String>, scope: Option<String> }
+pub struct Pick { account: Option<String>, switched: Option<Switched>, blocked: bool }
+pub fn scope(take input: Pick) -> Option<String> ! alloc {
+  let p: Pick = move input;
+  match p.switched {
+    Some(change) => {
+      let sw: Switched = move change;
+      let text: Option<String> = move sw.scope;
+      let other: Option<String> = move p.account; return move text;
+    },
+    None => { return None; },
+  }
+}
+// SHADOW-STARTACCOUNT-G2, pruvc --emit ll succeeds. clang 22 on partial.ll:214:36
+// error: '%t5' defined with type '%pruv_t_Switched = type { %pruv_t_Reason, { i1, { ptr, i64, i64 } }, { i1, { ptr, i64, i64 } } }' but expected 'ptr'

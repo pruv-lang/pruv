@@ -1,0 +1,395 @@
+mod picker;
+mod isotime;
+
+// The login is always first. The remaining records are in accountIds order.
+pub enum Auth { Chatgpt, Claude, Grok, NoneKind, ApiKey, Bedrock, Other, Absent }
+pub enum TestLimits { Off, Full, WithCredits }
+pub struct Window {
+  id: String, used: f64, minutes: Option<i64>, resets: String, checked: String, scope: Option<String>
+}
+pub struct Effort { value: String, description: String }
+pub struct Speed { id: String, label: String }
+pub struct Listing {
+  id: String, label: String, resolved: Option<String>, label_key: String, named: Option<String>,
+  efforts: Vec<Effort>, has_efforts: bool, speeds: Vec<Speed>, has_speeds: bool
+}
+pub struct Account {
+  id: Option<String>, name: Option<String>, present: bool, blocked: String, removed: bool,
+  state: crate::picker::State, auth: Auth, metered: bool, credit_use: bool, has_credits: bool, unlimited: bool,
+  checked: String, attempted: String, checking: bool, resets: String, windows: Vec<Window>,
+  models: Vec<Listing>, has_models: bool
+}
+pub struct Request {
+  engine: Option<crate::picker::Eng>, model: Option<String>, effort: Option<String>, speed: Option<String>,
+  preferred: Option<String>, now: i64, credits: bool, check_single: bool, test: TestLimits
+}
+pub struct Identity { id: Option<String>, name: Option<String> }
+pub struct Choice {
+  engine: crate::picker::Eng, to_engine: Option<crate::picker::Eng>, to_model: Option<String>,
+  origin: Option<Identity>, target: Option<Identity>, reason: crate::picker::Reason,
+  credit: bool, scope: Option<String>, blocked: bool, reset: Option<String>, chat: bool
+}
+pub struct Start { account: Option<String>, choice: Option<Choice>, unavailable: bool, refresh: bool }
+pub struct Refusal { text: String, key: String, engine: String, local: String }
+
+fn same(a: Option<String>, b: Option<String>) -> bool {
+  match a {
+    None => { match b { None => { return true; }, _ => { return false; } } },
+    Some(x) => { match b { None => { return false; }, Some(y) => { return x == y; } } },
+  }
+}
+fn nonempty(s: Option<String>) -> bool {
+  match s { Some(v) => { return len(v) > 0; }, None => { return false; } }
+}
+fn owned(s: Option<String>) -> Option<String> ! alloc {
+  match s { Some(v) => { return Some(string_from(v)); }, None => { return None; } }
+}
+fn claude(e: crate::picker::Eng) -> bool {
+  match e { crate::picker::Eng::Claude => { return true; }, _ => { return false; } }
+}
+fn unavailable_for_start(s: crate::picker::State) -> bool {
+  match s {
+    crate::picker::State::Missing => { return true; },
+    crate::picker::State::LoginRequired => { return true; },
+    crate::picker::State::Unsupported => { return true; },
+    _ => { return false; },
+  }
+}
+fn metered_auth(e: crate::picker::Eng, k: Auth) -> bool {
+  match k {
+    Auth::ApiKey => { return true; },
+    Auth::Bedrock => { return true; },
+    Auth::Other => { return claude(e); },
+    _ => { return false; },
+  }
+}
+fn test_on(t: TestLimits) -> bool {
+  match t { TestLimits::Off => { return false; }, _ => { return true; } }
+}
+fn test_credit(t: TestLimits) -> bool {
+  match t { TestLimits::WithCredits => { return true; }, _ => { return false; } }
+}
+pub fn refresh_stale_preferred(a: ref Account, now: i64) -> bool
+  requires 0 <= now && now <= 253402300799999
+  ensures a.checking ==> !result
+{
+  if a.checking { return false; }
+  match crate::isotime::ms_from_iso(a.checked) {
+    Some(t) => { if t >= now - 1800000 { return false; } },
+    None => {},
+  }
+  match crate::isotime::ms_from_iso(a.attempted) {
+    Some(t) => { return t <= now - 300000; },
+    None => { return true; },
+  }
+}
+fn reset_text(at: Option<i64>) -> Option<String> ! alloc {
+  match at {
+    Some(t) => {
+      if t >= -62167219200000 && t <= 253402300799999 { return Some(crate::isotime::iso_from_ms(t)); }
+      return None;
+    },
+    None => { return None; },
+  }
+}
+fn candidate(a: ref Account, q: ref Request, preferred: bool, metered: bool, unusable: bool) -> crate::picker::Cand ! alloc
+  requires 0 <= q.now && q.now <= 253402300799999
+{
+  let mut windows: Vec<crate::picker::Win> = vec_new::<crate::picker::Win>();
+  let mut state: crate::picker::State = if a.present { a.state } else { crate::picker::State::Checking };
+  let mut credits: bool = a.has_credits || a.unlimited;
+  let mut reset: Option<i64> = None;
+  if test_on(q.test) {
+    state = crate::picker::State::UsageLimit;
+    credits = test_credit(q.test);
+    reset = Some(((q.now + 7259999) / 60000) * 60000);
+    windows = vec_push::<crate::picker::Win>(move windows, crate::picker::Win {
+      id: string_from("five_hour"), used: 100.0, minutes: Some(300),
+      resets_at: reset, resets_given: true, checked_at: Some(q.now), scope: None });
+  } else {
+    reset = crate::isotime::ms_from_iso(a.resets);
+    for i in 0..len(a.windows) invariant len(windows) == i {
+      let w: ref Window = vec_get::<Window>(a.windows,i);
+      let mut scope: Option<String> = None;
+      if nonempty(w.scope) { scope = owned(w.scope); }
+      windows = vec_push::<crate::picker::Win>(move windows, crate::picker::Win {
+        id: string_from(w.id), used: w.used, minutes: w.minutes,
+        resets_at: crate::isotime::ms_from_iso(w.resets), resets_given: len(w.resets)>0,
+        checked_at: crate::isotime::ms_from_iso(w.checked), scope: move scope });
+    }
+  }
+  let mut models: Vec<crate::picker::Model> = vec_new::<crate::picker::Model>();
+  for j in 0..len(a.models) invariant len(models) == j {
+    let m: ref Listing = vec_get::<Listing>(a.models,j);
+    let mut efforts: Vec<String> = vec_new::<String>();
+    let mut speeds: Vec<String> = vec_new::<String>();
+    for k in 0..len(m.efforts) invariant len(efforts) == k {
+      efforts = vec_push::<String>(move efforts,string_from(vec_get::<Effort>(m.efforts,k).value));
+    }
+    for k in 0..len(m.speeds) invariant len(speeds) == k {
+      speeds = vec_push::<String>(move speeds,string_from(vec_get::<Speed>(m.speeds,k).id));
+    }
+    models = vec_push::<crate::picker::Model>(move models, crate::picker::Model {
+      id: string_from(m.id), label: string_from(m.label), resolved: owned(m.resolved),
+      label_key: string_from(m.label_key), named: owned(m.named), efforts: move efforts,
+      has_efforts: m.has_efforts, speeds: move speeds, has_speeds: m.has_speeds });
+  }
+  return crate::picker::Cand { account: owned(a.id), state: state, limit_resets_at: reset, windows: move windows,
+    models: move models, has_models: a.has_models, credits: credits, credit_use: a.credit_use,
+    metered: metered, preferred: preferred, unusable: unusable };
+}
+pub fn choice_account(accounts: Vec<Account>, id: Option<String>) -> Identity ! alloc {
+  for i in 0..len(accounts) {
+    let a: ref Account = vec_get::<Account>(accounts,i);
+    if same(id,a.id) && a.present && nonempty(a.name) {
+      return Identity { id: owned(id), name: owned(a.name) };
+    }
+  }
+  return Identity { id: owned(id), name: None };
+}
+
+pub struct Batch { cands: Vec<crate::picker::Cand>, refresh: bool }
+pub enum Mode { Normal, Available, Own, Recovery }
+pub fn start_candidates(q: ref Request, accounts: Vec<Account>, mode: Mode) -> Batch ! alloc
+  requires 0 <= q.now && q.now <= 253402300799999
+{
+  let mut cands: Vec<crate::picker::Cand> = vec_new::<crate::picker::Cand>();
+  let mut refresh: bool = false;
+  for i in 0..len(accounts) invariant len(cands) <= i {
+    let a: ref Account = vec_get::<Account>(accounts,i);
+    let mut preferred: bool = same(a.id,q.preferred);
+    match mode {
+      Mode::Own => { if !preferred { continue; } },
+      Mode::Recovery => {
+        match q.preferred {
+          Some(id) => {
+            if id == "default" { preferred = i == 0; }
+            if !preferred { continue; }
+          },
+          None => {},
+        }
+      },
+      _ => {},
+    }
+    let unusable: bool = !a.present || a.removed || len(a.blocked)>0 || unavailable_for_start(a.state);
+    let metered: bool = a.metered || metered_auth(request_engine(q),a.auth);
+    match mode {
+      Mode::Normal | Mode::Available => {
+        if preferred && !unusable && !metered && !test_on(q.test) {
+          refresh = refresh_stale_preferred(a,q.now);
+        }
+      },
+      _ => {},
+    }
+    match mode {
+      Mode::Available => {
+        if unusable { continue; }
+        if !test_on(q.test) {
+          match a.state {
+            crate::picker::State::Checking | crate::picker::State::Other => { continue; },
+            _ => {},
+          }
+        }
+      },
+      Mode::Recovery => { if unusable { continue; } },
+      _ => {},
+    }
+    cands = vec_push::<crate::picker::Cand>(move cands,candidate(a,q,preferred,metered,unusable));
+    match mode { Mode::Own => { break; }, _ => {} }
+  }
+  return Batch { cands: move cands, refresh: refresh };
+}
+
+fn empty_start(id: Option<String>, unavailable: bool, refresh: bool) -> Start ! alloc
+  ensures !is_some(result.choice) && result.unavailable == unavailable && result.refresh == refresh
+{
+  return Start { account: owned(id), choice: None, unavailable: unavailable, refresh: refresh };
+}
+fn decision(q: ref Request, accounts: Vec<Account>, available: bool, send: bool, chat: bool) -> Start ! alloc
+  requires 0 <= q.now && q.now <= 253402300799999
+{
+  let single: bool = !available && (len(accounts)<=1 || (len(accounts)==2 && vec_get::<Account>(accounts,0).removed));
+  if single && !q.check_single { return empty_start(q.preferred,false,false); }
+  let mode: Mode = if available { Mode::Available } else { Mode::Normal };
+  let batch: Batch = start_candidates(q,accounts,mode);
+  let mut pick: Option<crate::picker::Pick> = None;
+  if available {
+    let found: crate::picker::Avail = crate::picker::pick_available_start_account(claude(request_engine(q)),q.model,None,
+      q.effort,q.speed,batch.cands,q.credits && !send,q.now);
+    if !found.some { return empty_start(None,!send,false); }
+    let hit: crate::picker::Pick = move found.pick;
+    pick = Some(move hit);
+  } else {
+    pick = Some(crate::picker::pick_start_account(claude(request_engine(q)),q.model,None,q.effort,q.speed,batch.cands,single,q.credits,q.now));
+  }
+  match pick {
+    None => { return empty_start(None,true,false); },
+    Some(hit) => {
+      let p: crate::picker::Pick = move hit;
+      let account: Option<String> = move p.account;
+      match p.switched {
+        Some(change) => {
+          let sw: crate::picker::Switched = move change;
+          if send {
+            match sw.reason {
+              crate::picker::Reason::NoModel => { return empty_start(None,false,batch.refresh); },
+              _ => {},
+            }
+            if same(account,q.preferred) { return empty_start(None,false,batch.refresh); }
+          }
+          let scope: Option<String> = move sw.scope;
+          let choice: Choice = Choice { engine: request_engine(q), to_engine: None, to_model: None,
+            origin: Some(choice_account(accounts,sw.from)), target: Some(choice_account(accounts,account)),
+            reason: sw.reason, credit: sw.credit, scope: move scope, blocked: false, reset: None, chat: chat };
+          return Start { account: move account, choice: Some(move choice), unavailable: false, refresh: batch.refresh };
+        },
+        None => {},
+      }
+      if send { return empty_start(None,false,batch.refresh); }
+      let mut out: Option<Choice> = None;
+      if p.blocked {
+        let mut reason: crate::picker::Reason = crate::picker::Reason::Limit;
+        let mut scope: Option<String> = None;
+        match p.blocked_by {
+          Some(cause) => {
+            let by: crate::picker::By = move cause;
+            reason = by.reason;
+            let text: Option<String> = move by.scope;
+            scope = move text;
+          },
+          None => {},
+        }
+        out = Some(Choice { engine: request_engine(q), to_engine: None, to_model: None,
+          origin: Some(choice_account(accounts,q.preferred)), target: None, reason: reason,
+          credit: false, scope: move scope, blocked: true, reset: reset_text(p.reset_at), chat: false });
+      }
+      return Start { account: move account, choice: move out, unavailable: false, refresh: batch.refresh };
+    },
+  }
+}
+pub fn pick_for_start(q: ref Request, accounts: Vec<Account>, available: bool) -> Start ! alloc
+  requires 0 <= q.now && q.now <= 253402300799999
+{ return decision(q,accounts,available,false,false); }
+
+pub fn pick_send_account(q: ref Request, accounts: Vec<Account>, chat: bool) -> Start ! alloc
+  requires 0 <= q.now && q.now <= 253402300799999
+{
+  if len(accounts)<=1 { return empty_start(None,false,false); }
+  let own: Batch = start_candidates(q,accounts,Mode::Own);
+  let mine: crate::picker::Pick = crate::picker::pick_start_account(claude(request_engine(q)),q.model,None,q.effort,q.speed,
+    own.cands,true,false,q.now);
+  if !mine.blocked { return empty_start(None,false,false); }
+  return decision(q,accounts,true,true,chat);
+}
+pub fn pick_send_start(q: ref Request, accounts: Vec<Account>, execution: bool, recovery: bool, run_as: bool) -> Start ! alloc
+  requires 0 <= q.now && q.now <= 253402300799999
+  ensures (execution || recovery || run_as) ==> (!is_some(result.choice) && !result.refresh)
+{
+  if execution || recovery || run_as { return empty_start(None,false,false); }
+  return pick_send_account(q,accounts,true);
+}
+pub struct Recovery {
+  found: bool, account: Option<String>, switched: Option<crate::picker::Switched>, credit: bool,
+  blocked: bool, reset: Option<String>, by: Option<crate::picker::By>
+}
+pub fn pick_recovery_account(q: ref Request, accounts: Vec<Account>) -> Recovery ! alloc
+  requires 0 <= q.now && q.now <= 253402300799999
+{
+  let batch: Batch = start_candidates(q,accounts,Mode::Recovery);
+  let found: crate::picker::Avail = crate::picker::pick_available_start_account(claude(request_engine(q)),q.model,None,None,None,
+    batch.cands,q.credits,q.now);
+  let p: crate::picker::Pick = move found.pick;
+  let account: Option<String> = move p.account;
+  let mut switched: Option<crate::picker::Switched> = None;
+  match p.switched { Some(s) => { switched = Some(move s); }, None => {} }
+  let mut by: Option<crate::picker::By> = None;
+  match p.blocked_by { Some(b) => { by = Some(move b); }, None => {} }
+  return Recovery { found: found.some, account: move account, switched: move switched, credit: p.credit,
+    blocked: p.blocked, reset: reset_text(p.reset_at), by: move by };
+}
+
+pub struct Receipt { stored: Option<String>, current: Option<String>, previous: Option<Choice> }
+fn matches_id(who: Option<Identity>, id: Option<String>) -> bool {
+  match who {
+    Some(a) => { return same(a.id,id); },
+    None => { return same(None,id); },
+  }
+}
+pub fn receipt_account_kept(r: ref Receipt) -> bool {
+  if same(r.stored,r.current) { return true; }
+  match r.previous {
+    Some(c) => { return c.chat && matches_id(c.origin,r.stored) && matches_id(c.target,r.current); },
+    None => { return false; },
+  }
+}
+// Only the account field of a live session can change.
+pub fn receipt_hash_session(r: ref Receipt) -> Option<String> ! alloc {
+  if receipt_account_kept(r) { return owned(r.stored); }
+  return owned(r.current);
+}
+fn copy_identity(who: Option<Identity>) -> Option<Identity> ! alloc {
+  match who {
+    Some(a) => { return Some(Identity { id: owned(a.id), name: owned(a.name) }); },
+    None => { return None; },
+  }
+}
+fn chain_origin(r: ref Receipt, next: ref Choice) -> Option<Identity> ! alloc {
+  match r.previous {
+    Some(p) => {
+      if p.chat && next.chat {
+        match p.target {
+          Some(t) => { if matches_id(next.origin,t.id) { return copy_identity(p.origin); } },
+          None => { if matches_id(next.origin,None) { return copy_identity(p.origin); } },
+        }
+      }
+    },
+    None => {},
+  }
+  return copy_identity(next.origin);
+}
+pub fn chained_choice(r: ref Receipt, next: ref Choice) -> Choice ! alloc {
+  return Choice { engine: next.engine, to_engine: next.to_engine, to_model: owned(next.to_model),
+    origin: chain_origin(r,next), target: copy_identity(next.target), reason: next.reason,
+    credit: next.credit, scope: owned(next.scope), blocked: next.blocked, reset: owned(next.reset), chat: next.chat };
+}
+fn engine_label(e: crate::picker::Eng) -> String ! alloc
+  ensures len(result)<=14
+{
+  match e {
+    crate::picker::Eng::Codex => { return string_from("Codex"); },
+    crate::picker::Eng::Claude => { return string_from("Claude"); },
+    crate::picker::Eng::Grok => { return string_from("Grok"); },
+    crate::picker::Eng::Agy => { return string_from("Antigravity"); },
+    crate::picker::Eng::Opencode => { return string_from("OpenCode"); },
+    crate::picker::Eng::Kiro => { return string_from("Kiro"); },
+    crate::picker::Eng::Qwen => { return string_from("Qwen Code"); },
+    crate::picker::Eng::Gemini => { return string_from("Gemini CLI"); },
+    crate::picker::Eng::Copilot => { return string_from("GitHub Copilot"); },
+    crate::picker::Eng::Cursor => { return string_from("Cursor"); },
+  }
+}
+pub struct LoginCheck { error: Option<Refusal> }
+pub fn engine_login_block(e: crate::picker::Eng, target: bool, removed: bool, english: bool) -> LoginCheck ! alloc
+  ensures is_some(result.error) == removed
+{
+  if !removed { return LoginCheck { error: None }; }
+  let label: String = engine_label(e);
+  let prefix: String = if target { string_from("이 대상은 Lair 에서 제거한 ") } else { string_from("이 대화는 Lair 에서 제거한 ") };
+  let text: String = string_push_str(string_push_str(move prefix,label)," 엔진 로그인을 씁니다. 계정을 바꾸거나 설정에서 엔진 로그인을 다시 등록하세요.");
+  let key: String = if target { string_from("wireEngine.account.loginRemoved") } else { string_from("wireEngine.account.loginRemovedChat") };
+  let mut local: String = string_new();
+  if english {
+    let intro: String = if target { string_from("This target uses the ") } else { string_from("This chat uses the ") };
+    local = string_push_str(string_push_str(move intro,label)," engine sign-in that was removed from Lair. Change the account or re-register the engine sign-in in Settings.");
+  } else { local = string_from(text); }
+  return LoginCheck { error: Some(Refusal { text: move text, key: move key, engine: move label, local: move local }) };
+}
+pub fn assert_engine_login_available(check: ref LoginCheck) -> bool
+  ensures result == !is_some(check.error)
+{
+  match check.error { None => { return true; }, Some(err) => { return false; } }
+}
+
+fn request_engine(q: ref Request) -> crate::picker::Eng {
+  match q.engine { Some(e) => { return e; }, None => { return crate::picker::Eng::Codex; } }
+}

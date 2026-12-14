@@ -1,0 +1,6 @@
+pub struct Model { efforts: Option<Vec<String>> }
+pub struct Cand { models: Option<Vec<Model>> }
+pub struct Batch { cands: Vec<Cand> }
+pub fn count(b: ref Batch) -> i64 { return len(b.cands); }
+// SHADOW-STARTACCOUNT-G1, pruvc --emit rs, models.pruv:2:19
+// type/foreign_owned_type: Vec<crate::Model> cannot be a type argument

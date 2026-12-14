@@ -1,0 +1,237 @@
+--- picker.pruv
++++ picker.pruv
+@@ -1,15 +1,15 @@
+ // LMAP-VH: Lair afb593333 src/logic/start-pick.ts, limit-scope.ts, listed-model.ts (family tail, engineListedModel),
+ // start-engine-pick.ts. Same fns, same order as hand/startpick.rs. Shape gaps at the entry (README, GAPS):
+-// `used` is the order key of the f64 usedPercent (LMAPPLAN109-G1), `Option<Vec<_>>` fields are `has_*` + Vec
++// Native percentages. Keep the existing picker presence fields for optional collections.
+ // (GAPFIX7-C / GAPFIX11-D1), `pick_available_start_account` returns `Avail` (LMAPPLAN109-G2).
+-pub enum State { Ready, Checking, UsageLimit, Other }
++pub enum State { Ready, Checking, UsageLimit, Other, Missing, LoginRequired, Unsupported }
+ pub enum Reason { NoModel, Limit, ModelLimit }
+ pub enum Eng { Codex, Claude, Grok, Agy, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor }
+ pub enum Tier { Cheap, Mid, Strong }
+ pub enum StepPick { Missing, Blocked, Open }
+
+-pub struct Win { id: String, used: i64, minutes: Option<i64>, resets_at: Option<i64>, resets_given: bool, checked_at: Option<i64>, scope: Option<String> }
+-pub struct Model { id: String, label: String, named: Option<String>, efforts: Vec<String>, has_efforts: bool, speeds: Vec<String>, has_speeds: bool }
++pub struct Win { id: String, used: f64, minutes: Option<i64>, resets_at: Option<i64>, resets_given: bool, checked_at: Option<i64>, scope: Option<String> }
++pub struct Model { id: String, label: String, resolved: Option<String>, label_key: String, named: Option<String>, efforts: Vec<String>, has_efforts: bool, speeds: Vec<String>, has_speeds: bool }
+ pub struct Cand { account: Option<String>, state: State, limit_resets_at: Option<i64>, windows: Vec<Win>, models: Vec<Model>, has_models: bool,
+   credits: bool, credit_use: bool, metered: bool, preferred: bool, unusable: bool }
+ pub struct Switched { from: Option<String>, reason: Reason, scope: Option<String>, credit: bool }
+@@ -20,11 +20,11 @@
+
+ // A block and its reset; `scope` is the index of the first full window (its scope text).
+ struct Block { reason: Reason, scope: Option<usize>, reset_at: Option<i64> }
+-struct Rated { excluded: bool, no_model: bool, block: Option<Block>, credit: bool, unknown: bool, max_used: i64 }
++struct Rated { excluded: bool, no_model: bool, block: Option<Block>, credit: bool, unknown: bool, max_used: f64 }
+
+ fn limit_stale_ms() -> i64 { return 1800000; }
+-// order key of 100.0 (f64 bits 0x4059000000000000)
+-fn full_key() -> i64 { return 4636737291354636288; }
++// Limit percentages are native f64 values.
++fn full_key() -> f64 { return 100.0; }
+ // evidence minutes beyond this cannot change `checked + minutes * 60000 > now` for JS times (KD-minutes)
+ fn minutes_cap() -> i64 { return 300000000000; }
+
+@@ -273,24 +273,41 @@
+   return n;
+ }
+
+-fn id_matches(scope: str, id: str) -> bool
+-  ensures result ==> len(scope) <= len(id)
++fn ascii_text(text: str) -> bool {
++  let bytes: ref [u8] = str_bytes(text);
++  for i in 0..len(bytes) { if bytes[i] >= 128 { return false; } }
++  return true;
++}
++
++fn id_matches(scope: str, id: str) -> bool ! alloc
++  ensures len(id) == 0 && len(scope) > 0 ==> !result
+ {
++  if len(id) == 0 { return len(scope) == 0; }
++  if !ascii_text(scope) || !ascii_text(id) {
++    let folded: String = id.to_lowercase();
++    let wanted: String = scope.to_lowercase();
++    return eq_fold(folded, strip_end(folded), wanted);
++  }
+   return eq_fold(id, strip_end(id), scope);
+ }
+
+ // `label.toLowerCase().startsWith(scope.toLowerCase())`
+-fn label_starts(label: str, scope: str) -> bool
+-  ensures len(scope) > len(label) ==> !result
++fn label_starts(label: str, scope: str) -> bool ! alloc
+   ensures len(scope) == 0 ==> result
+ {
++  if len(scope) == 0 { return true; }
++  if !ascii_text(scope) || !ascii_text(label) {
++    let folded: String = label.to_lowercase();
++    let wanted: String = scope.to_lowercase();
++    return len(wanted) <= len(folded) && eq_fold(folded, usize(len(wanted)), wanted);
++  }
+   if len(scope) > len(label) {
+     return false;
+   }
+   return eq_fold(label, usize(len(scope)), scope);
+ }
+
+-pub fn scope_matches_model(scope: str, id: str, label: Option<String>) -> bool
++pub fn scope_matches_model(scope: str, id: str, label: Option<String>) -> bool ! alloc
+   ensures (len(scope) == 0 && is_some(label)) ==> result
+   ensures (len(id) == 0 && len(scope) > 0 && !is_some(label)) ==> !result
+ {
+@@ -323,7 +340,7 @@
+             Some(k) => {
+               if k >= len(models) { return false; }
+               let e: ref Model = vec_get::<Model>(models, k);
+-              if is_default(id) {
++              if is_default(id) && e.label_key == "wireEngine.model.defaultNamed" {
+                 match e.named {
+                   Some(name) => { return label_starts(name, scope); },
+                   None => {},
+@@ -451,6 +468,13 @@
+   match exact_index(models, id) {
+     Some(i) => { return Some(i); },
+     None => {},
++  }
++  for j in usize(0)..usize(len(models)) {
++    let m: ref Model = vec_get::<Model>(models, j);
++    match m.resolved {
++      Some(alias) => { if alias == id { return Some(j); } },
++      None => {},
++    }
+   }
+   if string_eq(id, "claude-sonnet-5-5") {
+     match exact_index(models, "sonnet") {
+@@ -540,13 +564,13 @@
+       let e: ref Model = vec_get::<Model>(c.models, k);
+       match effort {
+         Some(want) => {
+-          if e.has_efforts && !has_value(e.efforts, want) { return true; }
++          if len(want)>0 && e.has_efforts && !has_value(e.efforts, want) { return true; }
+         },
+         None => {},
+       }
+       match speed {
+         Some(want) => {
+-          if e.has_speeds && !has_value(e.speeds, want) { return true; }
++          if len(want)>0 && e.has_speeds && !has_value(e.speeds, want) { return true; }
+         },
+         None => {},
+       }
+@@ -580,7 +604,7 @@
+     None => {},
+   }
+   let mut applied: usize = 0;
+-  let mut max_used: i64 = 0 - 9223372036854775807;
++  let mut max_used: f64 = -1.0;
+   let mut first_full: Option<usize> = None;
+   let mut full_scoped: bool = true;
+   let mut time: Option<i64> = None;
+@@ -674,7 +698,7 @@
+     block: block,
+     credit: blocked && credits_allowed && c.credit_use && c.credits,
+     unknown: unknown,
+-    max_used: max_used,
++    max_used: -(100.0 - max_used),
+   };
+ }
+
+@@ -759,7 +783,7 @@
+   let mut mine_block: Option<Block> = None;
+   let mut first_block: Option<Block> = None;
+   let mut best_room: Option<usize> = None;
+-  let mut best_max: i64 = 0;
++  let mut best_max: f64 = 0.0;
+   let mut first_credit: Option<usize> = None;
+   let mut best_unknown: Option<usize> = None;
+   let mut any_blocked: bool = false;
+--- picker.rs
++++ picker.rs
+@@ -8,7 +8,7 @@
+ #![allow(dead_code)]
+
+ #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+-pub enum State { Ready, Checking, UsageLimit, Other }
++pub enum State { Ready, Checking, UsageLimit, Other, Missing, LoginRequired, Unsupported }
+ #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+ pub enum Reason { NoModel, Limit, ModelLimit }
+ #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+@@ -27,7 +27,7 @@
+     pub checked_at: Option<i64>,
+     pub scope: Option<String>,
+ }
+-pub struct Model { pub id: String, pub label: String, pub named: Option<String>, pub efforts: Option<Vec<String>>, pub speeds: Option<Vec<String>> }
++pub struct Model { pub id: String, pub label: String, pub resolved: Option<String>, pub label_key: String, pub named: Option<String>, pub efforts: Option<Vec<String>>, pub speeds: Option<Vec<String>> }
+ pub struct Cand {
+     pub account: Option<String>,
+     pub state: State,
+@@ -212,12 +212,24 @@
+ }
+
+ fn id_matches(scope: &str, id: &str) -> bool {
++    if id.is_empty() { return scope.is_empty(); }
++    if !scope.is_ascii() || !id.is_ascii() {
++        let folded = id.to_lowercase();
++        let b = folded.as_bytes();
++        return eq_fold(&b[..strip_end(b)], scope.to_lowercase().as_bytes());
++    }
+     let b = id.as_bytes();
+     eq_fold(&b[..strip_end(b)], scope.as_bytes())
+ }
+
+ // `label.toLowerCase().startsWith(scope.toLowerCase())`
+ fn label_starts(label: &str, scope: &str) -> bool {
++    if scope.is_empty() { return true; }
++    if !scope.is_ascii() || !label.is_ascii() {
++        let folded = label.to_lowercase();
++        let wanted = scope.to_lowercase();
++        return wanted.len() <= folded.len() && eq_fold(&folded.as_bytes()[..wanted.len()], wanted.as_bytes());
++    }
+     let (l, s) = (label.as_bytes(), scope.as_bytes());
+     s.len() <= l.len() && eq_fold(&l[..s.len()], s)
+ }
+@@ -241,7 +253,7 @@
+         return true;
+     }
+     match entry {
+-        Some(e) => match (id == "default", e.named.as_deref()) {
++        Some(e) => match (id == "default" && e.label_key == "wireEngine.model.defaultNamed", e.named.as_deref()) {
+             (true, Some(name)) => label_starts(name, scope),
+             _ => label_starts(&e.label, scope),
+         },
+@@ -312,6 +324,9 @@
+     if let Some(i) = exact_index(models, id) {
+         return Some(i);
+     }
++    for (j, m) in models.iter().enumerate() {
++        if m.resolved.as_deref() == Some(id) { return Some(j); }
++    }
+     if id == "claude-sonnet-5-5" {
+         if let Some(i) = exact_index(models, "sonnet") {
+             return Some(i);
+@@ -366,12 +381,12 @@
+     }
+     let Some(e) = entry else { return true };
+     if let (Some(want), Some(list)) = (effort, &e.efforts) {
+-        if !has_value(list, want) {
++        if !want.is_empty() && !has_value(list, want) {
+             return true;
+         }
+     }
+     if let (Some(want), Some(list)) = (speed, &e.speeds) {
+-        if !has_value(list, want) {
++        if !want.is_empty() && !has_value(list, want) {
+             return true;
+         }
+     }
+@@ -455,6 +470,6 @@
+         block,
+         credit: block.is_some() && credits_allowed && c.credit_use && c.credits,
+         unknown: block.is_none() && (c.state == State::Checking || applied == 0),
+-        max_used,
++        max_used: -(100.0 - max_used),
+     }
+ }
