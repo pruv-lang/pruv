@@ -1,0 +1,2333 @@
+mod isotime;
+// Roles and layers are stored in declaration and precedence order respectively.
+// A present empty list clears inherited targets. Legacy slots keep separate presence.
+pub struct Target { engine: String, model: String, effort: String, account: String, speed: String }
+pub struct Entry {
+  role: String,
+  usage: String,
+  replace: bool,
+  targets: Vec<Target>,
+  has_first: bool,
+  first: Target,
+  has_second: bool,
+  second: Target,
+}
+pub struct Assignment { engine: String, account: String }
+pub struct Rules {
+  frequency: String,
+  rounds: i64,
+  write: i64,
+  applies: i64,
+  has_notes: bool,
+  notes: String,
+  allowed: String,
+  matchers: Vec<Target>,
+  has_accounts: bool,
+  accounts: Vec<Assignment>,
+  fallback: i64,
+}
+pub struct Layer { source: String, roles: Vec<Entry>, rules: Rules }
+pub struct Slot { target: Target, source: String }
+pub struct Role { role: String, usage: String, source: String, slots: Vec<Slot> }
+pub struct Representative { engine: String, account: String, source: String }
+pub struct Policy {
+  active: bool,
+  roles: Vec<Role>,
+  frequency: String,
+  frequency_source: String,
+  rounds: i64,
+  rounds_source: String,
+  write: bool,
+  write_source: String,
+  applies: bool,
+  applies_source: String,
+  notes: String,
+  notes_source: String,
+  allowed: String,
+  allowed_source: String,
+  matchers: Vec<Target>,
+  accounts: Vec<Representative>,
+  accounts_source: String,
+}
+pub struct Project { id: String, path: String, fallback: i64 }
+pub struct Session { project: String, path: String, fallback: i64, recovery: bool, order: Vec<Target> }
+pub struct Field { key: String, kind: String, value: String }
+pub struct Wire {
+  key: String,
+  name: String,
+  blocked: String,
+  blocked_en: String,
+  speed: String,
+  engine: String,
+  field: String,
+}
+pub struct Parsed { target: Target, error: String, wire: Wire, code: String }
+pub struct Folder { folder: String, error: String }
+pub struct Model {
+  id: String,
+  resolved: String,
+  label: String,
+  label_key: String,
+  named: String,
+  base: String,
+  efforts: Vec<String>,
+  speeds: Vec<String>,
+  has_efforts: bool,
+  has_speeds: bool,
+}
+pub struct Window { id: String, scope: String, checked: i64, reset: i64, minutes: i64, used: f64 }
+pub struct Info {
+  state: String,
+  reset: i64,
+  models: Vec<Model>,
+  has_models: bool,
+  windows: Vec<Window>,
+  unlimited: bool,
+  credits: bool,
+}
+pub struct Account {
+  id: String,
+  engine: String,
+  name: String,
+  blocked: String,
+  wire: Wire,
+  credit: bool,
+  info: Info,
+}
+pub struct Candidate {
+  account: String,
+  name: String,
+  preferred: bool,
+  unusable: bool,
+  metered: bool,
+  credit: bool,
+  info: Info,
+}
+pub struct Engine {
+  id: String,
+  label: String,
+  enabled: bool,
+  worker: bool,
+  modes: Vec<String>,
+  base: String,
+  installing: bool,
+  login: Account,
+  candidates: Vec<Candidate>,
+}
+pub struct Context {
+  engines: Vec<Engine>,
+  accounts: Vec<Account>,
+  main: Target,
+  representatives: Vec<Assignment>,
+  running: Vec<Assignment>,
+  candidates: bool,
+  no_credits: bool,
+  order: Vec<Target>,
+  now: i64,
+}
+pub struct Request {
+  explicit: bool,
+  target: Target,
+  role: String,
+  mode: String,
+  main: Target,
+  en: bool,
+  attempts: i64,
+  skip: Vec<i64>,
+  order: Vec<Target>,
+}
+pub struct Choice {
+  engine: String,
+  from_id: String,
+  from_name: String,
+  to_id: String,
+  to_name: String,
+  reason: String,
+  scope: String,
+  credit: bool,
+  to_engine: String,
+  to_model: String,
+}
+pub struct Check {
+  target: Target,
+  known: bool,
+  reason: String,
+  name: String,
+  blocked: String,
+  whole: bool,
+  wire: Wire,
+  speed: String,
+  choice: Choice,
+  reset: i64,
+  limited: bool,
+}
+pub struct Selection {
+  target: Target,
+  source: String,
+  index: i64,
+  fallback: String,
+  wire: Wire,
+  choice: Choice,
+}
+pub struct Decision {
+  selected: Selection,
+  by: String,
+  role: String,
+  filled: Vec<String>,
+  writes: Vec<Selection>,
+  error: String,
+  wire: Wire,
+  code: String,
+}
+pub struct Block { reason: String, scope: String, reset: i64 }
+pub struct Rating {
+  index: i64,
+  preferred: bool,
+  excluded: bool,
+  absent: bool,
+  credit: bool,
+  unknown: bool,
+  room: f64,
+  block: Block,
+}
+pub struct Pick {
+  found: bool,
+  account: String,
+  switched: bool,
+  previous: String,
+  reason: String,
+  scope: String,
+  credit: bool,
+  blocked: bool,
+  reset: i64,
+}
+
+pub struct Eligibility { unusable: bool, limit_only: bool, eligible: bool }
+pub struct PickInput {
+  engine: String,
+  model: String,
+  label: String,
+  effort: String,
+  speed: String,
+  credits: bool,
+  single: bool,
+  now: i64,
+}
+
+fn empty_target() -> Target ! alloc {
+  return Target { engine: string_new(), model: string_new(), effort: string_new(), account: string_new(), speed: string_new() };
+}
+
+fn empty_slot() -> Slot ! alloc {
+  return Slot { target: empty_target(), source: string_new() };
+}
+
+fn empty_wire() -> Wire ! alloc {
+  return Wire {
+    key: string_new(),
+    name: string_new(),
+    blocked: string_new(),
+    blocked_en: string_new(),
+    speed: string_new(),
+    engine: string_new(),
+    field: string_new(),
+  };
+}
+
+fn empty_parsed() -> Parsed ! alloc {
+  return Parsed { target: empty_target(), error: string_new(), wire: empty_wire(), code: string_new() };
+}
+
+fn empty_choice() -> Choice ! alloc {
+  return Choice {
+    engine: string_new(),
+    from_id: string_new(),
+    from_name: string_new(),
+    to_id: string_new(),
+    to_name: string_new(),
+    reason: string_new(),
+    scope: string_new(),
+    credit: false,
+    to_engine: string_new(),
+    to_model: string_new(),
+  };
+}
+
+fn empty_check() -> Check ! alloc {
+  return Check {
+    target: empty_target(),
+    known: false,
+    reason: string_new(),
+    name: string_new(),
+    blocked: string_new(),
+    whole: false,
+    wire: empty_wire(),
+    speed: string_new(),
+    choice: empty_choice(),
+    reset: 0,
+    limited: false,
+  };
+}
+
+fn empty_selection() -> Selection ! alloc {
+  return Selection {
+    target: empty_target(),
+    source: string_new(),
+    index: -1,
+    fallback: string_new(),
+    wire: empty_wire(),
+    choice: empty_choice(),
+  };
+}
+
+fn empty_decision() -> Decision ! alloc {
+  return Decision {
+    selected: empty_selection(),
+    by: string_new(),
+    role: string_new(),
+    filled: vec_new::<String>(),
+    writes: vec_new::<Selection>(),
+    error: string_new(),
+    wire: empty_wire(),
+    code: string_new(),
+  };
+}
+
+fn empty_block() -> Block ! alloc {
+  return Block { reason: string_new(), scope: string_new(), reset: 0 };
+}
+
+fn empty_pick() -> Pick ! alloc {
+  return Pick {
+    found: false,
+    account: string_new(),
+    switched: false,
+    previous: string_new(),
+    reason: string_new(),
+    scope: string_new(),
+    credit: false,
+    blocked: false,
+    reset: 0,
+  };
+}
+
+fn copy_target(t: Target) -> Target ! alloc {
+  return Target {engine: string_from(t.engine), model: string_from(t.model), effort: string_from(t.effort), account: string_from(t.account), speed: string_from(t.speed)};
+}
+
+fn slot(t: Target, source: str) -> Slot ! alloc {
+  return Slot {target: copy_target(t), source: string_from(source)};
+}
+
+pub fn app_use(role: str) -> String ! alloc {
+  if role == "debate" || role == "docs" || role == "translate" { return string_from("off"); }
+  if role == "design" || role == "verify" { return string_from("main"); }
+  return string_from("delegate");
+}
+
+pub fn role_default_mode(role: str) -> String ! alloc {
+  if role == "implement" { return string_from("write"); }
+  if role == "chores" || role == "docs" || role == "translate" { return string_from("generate"); }
+  return string_from("research");
+}
+
+pub fn mode_default_role(mode: str) -> String ! alloc {
+  if mode == "write" { return string_from("implement"); }
+  if mode == "check" { return string_from("verify"); }
+  if mode == "generate" { return string_from("chores"); }
+  return string_from("research");
+}
+
+fn accounts_only(layer: Layer) -> bool {
+  let r: ref Rules = layer.rules;
+  return r.has_accounts && len(layer.roles) == 0 && len(r.frequency) == 0 && r.rounds<0 && r.write<0 && r.applies<0 && !r.has_notes && len(r.allowed) == 0;
+}
+// Resolve the two legacy positions before compacting holes. Later list replacements
+// discard both positions and the tail, including inherited source information.
+fn merge_role_slots(layers: Vec<Layer>, role: str) -> Role ! alloc {
+  let mut usage: String = app_use(role);
+  let mut source: String = string_from("app");
+  let mut first: Slot = empty_slot();
+  let mut second: Slot = empty_slot();
+  let mut base: i64 = -1;
+  for j in usize(0)..usize(len(layers)) {
+    let l: ref Layer = vec_get::<Layer>(layers, j);
+    for e in &l.roles {
+      if e.role != role { continue; }
+      if len(e.usage)>0 { usage = string_from(e.usage); source = string_from(l.source); }
+      if e.replace {
+        first = empty_slot();
+        second = empty_slot();
+        base = i64(j);
+        for i in usize(0)..usize(len(e.targets)) {
+          if i >= 2 { break; }
+          let t: ref Target = vec_get::<Target>(e.targets, i);
+          if i == 0 { first = slot(t, l.source); }
+          else if i == 1 { second = slot(t, l.source); }
+        }
+      } else {
+        if e.has_first { first = slot(e.first, l.source); }
+        if e.has_second { second = slot(e.second, l.source); }
+      }
+    }
+  }
+  let mut slots: Vec<Slot> = vec_new::<Slot>();
+  if len(first.target.engine)>0 { slots.push(move first); }
+  if len(second.target.engine)>0 { slots.push(move second); }
+  if base >= 0 && base<len(layers) {
+    let layer: ref Layer = vec_get::<Layer>(layers, base);
+    for entry in &layer.roles {
+      if entry.role == role {
+        for j in usize(0)..usize(len(entry.targets)) {
+          if j >= 2 {
+            let row: ref Target = vec_get::<Target>(entry.targets, j);
+            slots.push(slot(row, layer.source));
+          }
+        }
+      }
+    }
+  }
+  return Role { role: string_from(role), usage: move usage, source: move source, slots: move slots };
+}
+
+pub fn resolve_policy(layers: Vec<Layer>, roles: Vec<String>, engines: Vec<String>) -> Policy ! alloc {
+  let mut p: Policy = Policy {
+    active: false,
+    roles: vec_new::<Role>(),
+    frequency: string_from("normal"),
+    frequency_source: string_from("app"),
+    rounds: 0,
+    rounds_source: string_from("app"),
+    write: true,
+    write_source: string_from("app"),
+    applies: false,
+    applies_source: string_from("app"),
+    notes: string_new(),
+    notes_source: string_from("app"),
+    allowed: string_from("all"),
+    allowed_source: string_from("app"),
+    matchers: vec_new::<Target>(),
+    accounts: vec_new::<Representative>(),
+    accounts_source: string_from("app"),
+  };
+  for id in &roles invariant len(p.roles) <= index(id) { p.roles = vec_push::<Role>(move p.roles, merge_role_slots(layers, id)); }
+  for l in &layers {
+    let r: ref Rules = l.rules;
+    if !accounts_only(l) { p.active = true; }
+    if len(r.frequency)>0 { p.frequency = string_from(r.frequency); p.frequency_source = string_from(l.source); }
+    if r.rounds >= 0 { p.rounds = r.rounds; p.rounds_source = string_from(l.source); }
+    if r.write >= 0 { p.write = r.write == 1; p.write_source = string_from(l.source); }
+    if r.applies >= 0 { p.applies = r.applies == 1; p.applies_source = string_from(l.source); }
+    if r.has_notes { p.notes = string_from(r.notes); p.notes_source = string_from(l.source); }
+    if len(r.allowed)>0 {
+      p.allowed = string_from(r.allowed);
+      p.allowed_source = string_from(l.source);
+      p.matchers = vec_new::<Target>();
+      for m in &r.matchers invariant len(p.matchers) <= index(m) { p.matchers = vec_push::<Target>(move p.matchers, copy_target(m)); }
+    }
+    if len(r.accounts)>0 { p.accounts_source = string_from(l.source); }
+  }
+  p.accounts = representatives(layers, engines);
+  return move p;
+}
+
+fn representatives(layers: Vec<Layer>, engines: Vec<String>) -> Vec<Representative> ! alloc {
+  let mut result: Vec<Representative> = vec_new::<Representative>();
+  for engine in &engines {
+    let mut source: String = string_new();
+    let mut account: String = string_new();
+    for l in &layers {
+      for a in &l.rules.accounts {
+        if a.engine == engine { account = string_from(a.account); source = string_from(l.source); }
+      }
+    }
+    if len(source)>0 {
+      result.push(Representative {engine: string_from(engine), account: move account, source: move source});
+    }
+  }
+  return move result;
+}
+
+fn has(items: Vec<String>, value: str) -> bool {
+  for item in &items { if item == value { return true; } }
+  return false;
+}
+
+pub fn account_key(account: str) -> String ! alloc {
+  if len(account) == 0 { return string_from("default"); }
+  return string_from(account);
+}
+
+pub fn matches_target(m: Target, t: Target) -> bool {
+  if m.engine != t.engine || (len(m.model)>0 && m.model != t.model) || (len(m.effort)>0 && m.effort != t.effort) { return false; }
+  if len(m.account) == 0 { return true; }
+  if len(t.account) == 0 { return m.account == "default"; }
+  return m.account == t.account;
+}
+
+pub fn target_allowed(p: Policy, t: Target) -> bool {
+  if p.allowed == "all" { return true; }
+  for m in &p.matchers { if matches_target(m, t) { return true; } }
+  return false;
+}
+
+fn resolved_account(t: Target, main: Target, reps: Vec<Assignment>) -> String ! alloc {
+  if len(t.account)>0 { return string_from(t.account); }
+  for rep in &reps { if rep.engine == t.engine && len(rep.account)>0 { return string_from(rep.account); } }
+  if main.engine == t.engine { return account_key(main.account); }
+  return string_from("default");
+}
+// Message data from the service, role and delegation tables at ff223ee4f.
+fn msg_target_shape(en: bool) -> String ! alloc {
+  if en {
+    return string_from("target must be an object {engine?, model?, effort?, account?, speed?}.");
+  }
+  return string_from("target 은 {engine?, model?, effort?, account?, speed?} 객체여야 합니다.");
+}
+
+fn msg_target_unknown_key(en: bool, a: str) -> String ! alloc {
+  if en {
+    let mut s: String = string_from("target has an unknown field: ");
+    s.push_str(a);
+    return move s;
+  }
+  let mut s: String = string_from("target 에 모르는 칸이 있습니다: ");
+  s.push_str(a);
+  return move s;
+}
+
+fn msg_target_value_text(en: bool, a: str) -> String ! alloc {
+  if en {
+    let mut s: String = string_from("target.");
+    s.push_str(a);
+    s.push_str(" must be text of 200 characters or fewer.");
+    return move s;
+  }
+  let mut s: String = string_from("target.");
+  s.push_str(a);
+  s.push_str(" 는 200자 안의 글이어야 합니다.");
+  return move s;
+}
+
+fn msg_target_unknown_engine(en: bool, a: str) -> String ! alloc {
+  if en {
+    let mut s: String = string_from("target.engine is not a known engine: ");
+    s.push_str(a);
+    return move s;
+  }
+  let mut s: String = string_from("target.engine 을 모르는 엔진입니다: ");
+  s.push_str(a);
+  return move s;
+}
+
+fn msg_target_engine_off(en: bool, a: str) -> String ! alloc {
+  if en {
+    let mut s: String = string_from("The engine in target.engine is turned off, so work can't be handed to it: ");
+    s.push_str(a);
+    s.push_str(". Pick another engine or leave target.engine out.");
+    return move s;
+  }
+  let mut s: String = string_from("target.engine 의 엔진이 꺼져 있어 맡길 수 없습니다: ");
+  s.push_str(a);
+  s.push_str(". 다른 엔진을 고르거나 target.engine 을 빼 주세요.");
+  return move s;
+}
+
+fn msg_target_empty(en: bool) -> String ! alloc {
+  if en {
+    return string_from("target is empty. Give at least one of engine, model, effort, account and speed, or leave target out.");
+  }
+  return string_from("target 이 비어 있습니다. 엔진·모델·강도·계정·속도 중 하나 이상을 적거나 target 을 빼 주세요.");
+}
+
+fn msg_folder_unreadable(en: bool) -> String ! alloc {
+  if en {
+    return string_from("Cannot read folder.");
+  }
+  return string_from("folder 를 확인할 수 없습니다.");
+}
+
+fn msg_folder_mismatch(en: bool) -> String ! alloc {
+  if en {
+    return string_from("folder and directory differ. Give folder only.");
+  }
+  return string_from("folder 와 directory 가 다릅니다. folder 만 적어 주세요.");
+}
+
+fn msg_policy_no_targets(en: bool) -> String ! alloc {
+  if en {
+    return string_from("The policy has no targets. Do it in the main conversation.");
+  }
+  return string_from("정책의 대상이 비어 있습니다. 메인이 직접 하세요.");
+}
+
+fn msg_policy_none_usable(en: bool, a: str) -> String ! alloc {
+  if en {
+    let mut s: String = string_from("No target in the policy is usable now. Do it in the main conversation. ");
+    s.push_str(a);
+    return move s;
+  }
+  let mut s: String = string_from("정책의 대상을 지금 쓸 수 없습니다. 메인이 직접 하세요. ");
+  s.push_str(a);
+  return move s;
+}
+
+fn msg_policy_rank(en: bool, a: str, b: str) -> String ! alloc {
+  if en {
+    let mut s: String = string_from("Rank ");
+    s.push_str(a);
+    s.push_str(": ");
+    s.push_str(b);
+    return move s;
+  }
+  let mut s: String = string_from("");
+  s.push_str(a);
+  s.push_str("순위: ");
+  s.push_str(b);
+  return move s;
+}
+
+fn msg_policy_already_tried(en: bool) -> String ! alloc {
+  if en {
+    return string_from("Already tried.");
+  }
+  return string_from("이미 써 봤습니다.");
+}
+
+fn msg_account_missing(en: bool) -> String ! alloc {
+  if en {
+    return string_from("The requested account does not exist. Check the account ID.");
+  }
+  return string_from("요청한 계정이 없습니다. 계정 번호를 확인하세요.");
+}
+
+fn msg_account_engine_mismatch(en: bool, a: str, b: str, c: str) -> String ! alloc {
+  if en {
+    let mut s: String = string_from("Account ");
+    s.push_str(a);
+    s.push_str(" is a ");
+    s.push_str(b);
+    s.push_str(" account, so it does not match the ");
+    s.push_str(c);
+    s.push_str(" target.");
+    return move s;
+  }
+  let mut s: String = string_from("");
+  s.push_str(a);
+  s.push_str(" 계정은 ");
+  s.push_str(b);
+  s.push_str(" 계정이라 ");
+  s.push_str(c);
+  s.push_str(" 대상과 맞지 않습니다.");
+  return move s;
+}
+
+fn msg_target_unusable(en: bool, a: str, b: str, c: str) -> String ! alloc {
+  if en {
+    let mut s: String = string_from("The requested target (");
+    s.push_str(a);
+    s.push_str(" ");
+    s.push_str(b);
+    s.push_str(") cannot be used. ");
+    s.push_str(c);
+    return move s;
+  }
+  let mut s: String = string_from("요청한 대상(");
+  s.push_str(a);
+  s.push_str(" ");
+  s.push_str(b);
+  s.push_str(")을 쓸 수 없습니다. ");
+  s.push_str(c);
+  return move s;
+}
+
+fn msg_effort_unsupported(en: bool, a: str, b: str, c: str) -> String ! alloc {
+  if en {
+    let mut s: String = string_from("The ");
+    s.push_str(a);
+    s.push_str(" ");
+    s.push_str(b);
+    s.push_str(" model does not support effort ");
+    s.push_str(c);
+    s.push_str(".");
+    return move s;
+  }
+  let mut s: String = string_from("");
+  s.push_str(a);
+  s.push_str(" ");
+  s.push_str(b);
+  s.push_str(" 모델은 강도 ");
+  s.push_str(c);
+  s.push_str(" 를 지원하지 않습니다.");
+  return move s;
+}
+
+fn msg_effort_unknown(en: bool, a: str, b: str, c: str) -> String ! alloc {
+  if en {
+    let mut s: String = string_from("The effort list of the ");
+    s.push_str(a);
+    s.push_str(" ");
+    s.push_str(b);
+    s.push_str(" model is unknown, so effort ");
+    s.push_str(c);
+    s.push_str(" could not be checked.");
+    return move s;
+  }
+  let mut s: String = string_from("");
+  s.push_str(a);
+  s.push_str(" ");
+  s.push_str(b);
+  s.push_str(" 모델의 강도 목록을 알 수 없어 강도 ");
+  s.push_str(c);
+  s.push_str(" 를 확인하지 못했습니다.");
+  return move s;
+}
+
+fn msg_speed_unsupported(en: bool, a: str, b: str, c: str) -> String ! alloc {
+  if en {
+    let mut s: String = string_from("The ");
+    s.push_str(a);
+    s.push_str(" ");
+    s.push_str(b);
+    s.push_str(" model does not support speed ");
+    s.push_str(c);
+    s.push_str(". Use an id from that model's speeds in ai_targets, or 'default' for the standard speed.");
+    return move s;
+  }
+  let mut s: String = string_from("");
+  s.push_str(a);
+  s.push_str(" ");
+  s.push_str(b);
+  s.push_str(" 모델은 속도 ");
+  s.push_str(c);
+  s.push_str(" 를 지원하지 않습니다. ai_targets 의 그 모델 speeds 에 있는 id 를 쓰거나 'default' 로 표준 속도를 고르세요.");
+  return move s;
+}
+
+fn msg_default_account(en: bool) -> String ! alloc {
+  if en {
+    return string_from("default account");
+  }
+  return string_from("기본 계정");
+}
+
+fn msg_role_off(en: bool, a: str) -> String ! alloc {
+  if en {
+    let mut s: String = string_from("role-off: the '");
+    s.push_str(a);
+    s.push_str("' role is turned off in this conversation's delegation policy. Do it yourself.");
+    return move s;
+  }
+  let mut s: String = string_from("role-off: 이 대화의 위임 정책에서 '");
+  s.push_str(a);
+  s.push_str("' 역할은 꺼져 있습니다. 직접 하세요.");
+  return move s;
+}
+
+fn msg_role_main(en: bool, a: str) -> String ! alloc {
+  if en {
+    let mut s: String = string_from("role-main: in this conversation's delegation policy, main does the '");
+    s.push_str(a);
+    s.push_str("' role itself. Do it yourself.");
+    return move s;
+  }
+  let mut s: String = string_from("role-main: 이 대화의 위임 정책에서 '");
+  s.push_str(a);
+  s.push_str("' 역할은 메인이 직접 합니다. 직접 하세요.");
+  return move s;
+}
+
+fn msg_no_target(en: bool, a: str) -> String ! alloc {
+  if en {
+    let mut s: String = string_from("no-target: no target to delegate to could be chosen. ");
+    s.push_str(a);
+    return move s;
+  }
+  let mut s: String = string_from("no-target: 맡길 대상을 정할 수 없습니다. ");
+  s.push_str(a);
+  return move s;
+}
+
+fn msg_target_not_allowed(en: bool, a: str, b: str) -> String ! alloc {
+  if en {
+    let mut s: String = string_from("This target is not among the allowed targets of this conversation. Requested target: ");
+    s.push_str(a);
+    s.push_str(". Applied rule: ");
+    s.push_str(b);
+    s.push_str(".");
+    return move s;
+  }
+  let mut s: String = string_from("이 대화의 허용 대상에 없는 대상입니다. 요청한 대상: ");
+  s.push_str(a);
+  s.push_str(". 적용 규칙: ");
+  s.push_str(b);
+  s.push_str(".");
+  return move s;
+}
+
+fn msg_reason_no_worker(en: bool) -> String ! alloc {
+  if en {
+    return string_from("This engine cannot do this delegated task.");
+  }
+  return string_from("이 엔진은 이 위임 작업을 하지 못합니다.");
+}
+
+fn msg_reason_account_missing(en: bool) -> String ! alloc {
+  if en {
+    return string_from("That account does not exist.");
+  }
+  return string_from("그 계정이 없습니다.");
+}
+
+fn msg_reason_installing(en: bool) -> String ! alloc {
+  if en {
+    return string_from("The engine is being installed or updated.");
+  }
+  return string_from("엔진을 설치하거나 업데이트하는 중입니다.");
+}
+
+fn msg_reason_missing(en: bool) -> String ! alloc {
+  if en {
+    return string_from("The engine is not installed.");
+  }
+  return string_from("엔진이 설치되어 있지 않습니다.");
+}
+
+fn msg_reason_unsupported_version(en: bool) -> String ! alloc {
+  if en {
+    return string_from("This engine version is not supported.");
+  }
+  return string_from("지원하지 않는 엔진 버전입니다.");
+}
+
+fn msg_reason_login_default(en: bool) -> String ! alloc {
+  if en {
+    return string_from("The default account needs to log in.");
+  }
+  return string_from("기본 계정에 로그인이 필요합니다.");
+}
+
+fn msg_reason_usage_default(en: bool) -> String ! alloc {
+  if en {
+    return string_from("The default account has hit its usage limit.");
+  }
+  return string_from("기본 계정이 사용 한도에 걸렸습니다.");
+}
+
+fn msg_reason_model_missing_default(en: bool) -> String ! alloc {
+  if en {
+    return string_from("The model is not in the default account's model list.");
+  }
+  return string_from("기본 계정의 모델 목록에 없는 모델입니다.");
+}
+
+fn msg_reason_not_allowed(en: bool) -> String ! alloc {
+  if en {
+    return string_from("This target is not allowed in this conversation.");
+  }
+  return string_from("이 대화의 허용 대상에 없는 대상입니다.");
+}
+
+fn msg_reason_account_blocked(en: bool, a: str, b: str) -> String ! alloc {
+  if en {
+    let mut s: String = string_from("The ");
+    s.push_str(a);
+    s.push_str(" account cannot be used now. ");
+    s.push_str(b);
+    return move s;
+  }
+  let mut s: String = string_from("");
+  s.push_str(a);
+  s.push_str(" 계정을 지금 쓸 수 없습니다. ");
+  s.push_str(b);
+  return move s;
+}
+
+fn msg_reason_login_account(en: bool, a: str) -> String ! alloc {
+  if en {
+    let mut s: String = string_from("The ");
+    s.push_str(a);
+    s.push_str(" account needs to log in.");
+    return move s;
+  }
+  let mut s: String = string_from("");
+  s.push_str(a);
+  s.push_str(" 계정에 로그인이 필요합니다.");
+  return move s;
+}
+
+fn msg_reason_usage_account(en: bool, a: str) -> String ! alloc {
+  if en {
+    let mut s: String = string_from("The ");
+    s.push_str(a);
+    s.push_str(" account has hit its usage limit.");
+    return move s;
+  }
+  let mut s: String = string_from("");
+  s.push_str(a);
+  s.push_str(" 계정이 사용 한도에 걸렸습니다.");
+  return move s;
+}
+
+fn msg_reason_model_missing_account(en: bool, a: str) -> String ! alloc {
+  if en {
+    let mut s: String = string_from("The model is not in the ");
+    s.push_str(a);
+    s.push_str(" account's model list.");
+    return move s;
+  }
+  let mut s: String = string_from("");
+  s.push_str(a);
+  s.push_str(" 계정의 모델 목록에 없는 모델입니다.");
+  return move s;
+}
+
+fn msg_reason_speed_missing(en: bool, a: str) -> String ! alloc {
+  if en {
+    let mut s: String = string_from("This account's model does not offer the '");
+    s.push_str(a);
+    s.push_str("' speed.");
+    return move s;
+  }
+  let mut s: String = string_from("이 계정의 모델이 '");
+  s.push_str(a);
+  s.push_str("' 속도를 알리지 않았습니다.");
+  return move s;
+}
+
+fn msg_layer_app(en: bool) -> String ! alloc {
+  if en {
+    return string_from("app default");
+  }
+  return string_from("앱 기본");
+}
+
+fn msg_layer_global(en: bool) -> String ! alloc {
+  if en {
+    return string_from("global");
+  }
+  return string_from("전역");
+}
+
+fn msg_layer_project(en: bool) -> String ! alloc {
+  if en {
+    return string_from("project");
+  }
+  return string_from("프로젝트");
+}
+
+fn msg_layer_session(en: bool) -> String ! alloc {
+  if en {
+    return string_from("conversation");
+  }
+  return string_from("대화");
+}
+
+fn msg_role_research(en: bool) -> String ! alloc {
+  if en {
+    return string_from("research");
+  }
+  return string_from("조사");
+}
+
+fn msg_role_design(en: bool) -> String ! alloc {
+  if en {
+    return string_from("design");
+  }
+  return string_from("설계");
+}
+
+fn msg_role_implement(en: bool) -> String ! alloc {
+  if en {
+    return string_from("implementation");
+  }
+  return string_from("구현");
+}
+
+fn msg_role_verify(en: bool) -> String ! alloc {
+  if en {
+    return string_from("code review (for a real execution check, set mode \"check\")");
+  }
+  return string_from("코드 검토(실제 실행 확인은 mode \"check\" 로 명시)");
+}
+
+fn msg_role_review(en: bool) -> String ! alloc {
+  if en {
+    return string_from("audit (finding defects and risks in a finished change or deliverable)");
+  }
+  return string_from("감사(다 만든 변경·결과물의 결함과 위험 찾기)");
+}
+
+fn msg_role_chores(en: bool) -> String ! alloc {
+  if en {
+    return string_from("chores such as summaries and titles");
+  }
+  return string_from("요약·제목 등 잡무");
+}
+
+fn msg_role_debate(en: bool) -> String ! alloc {
+  if en {
+    return string_from("design debate (attacking a chosen design or plan from the opposing side to bring out alternatives and the grounds for a decision; finding defects in a finished deliverable is an audit)");
+  }
+  return string_from("설계 논쟁(정한 설계·안을 반대 입장에서 공격해 대안과 결정 근거를 내기. 다 만든 결과물의 결함 찾기는 감사)");
+}
+
+fn msg_role_docs(en: bool) -> String ! alloc {
+  if en {
+    return string_from("documents");
+  }
+  return string_from("문서");
+}
+
+fn msg_role_translate(en: bool) -> String ! alloc {
+  if en {
+    return string_from("translation");
+  }
+  return string_from("번역");
+}
+
+fn msg_reset(en: bool, a: str) -> String ! alloc {
+  if en {
+    let mut s: String = string_from(" The earliest usage limit reset is ");
+    s.push_str(a);
+    s.push_str(".");
+    return move s;
+  }
+  let mut s: String = string_from(" 가장 이른 한도 해제 시각은 ");
+  s.push_str(a);
+  s.push_str("입니다.");
+  return move s;
+}
+
+fn role_text(code: str, en: bool) -> String ! alloc {
+  if code == "research" { return msg_role_research(en); }
+  if code == "design" { return msg_role_design(en); }
+  if code == "implement" { return msg_role_implement(en); }
+  if code == "verify" { return msg_role_verify(en); }
+  if code == "review" { return msg_role_review(en); }
+  if code == "chores" { return msg_role_chores(en); }
+  if code == "debate" { return msg_role_debate(en); }
+  if code == "docs" { return msg_role_docs(en); }
+  if code == "translate" { return msg_role_translate(en); }
+  return string_new();
+}
+
+fn reason_text(code: str, en: bool, a: str, b: str) -> String ! alloc {
+  if code == "noWorker" { return msg_reason_no_worker(en); }
+  if code == "accountMissing" { return msg_reason_account_missing(en); }
+  if code == "installing" { return msg_reason_installing(en); }
+  if code == "missing" { return msg_reason_missing(en); }
+  if code == "unsupportedVersion" { return msg_reason_unsupported_version(en); }
+  if code == "loginDefault" { return msg_reason_login_default(en); }
+  if code == "usageDefault" { return msg_reason_usage_default(en); }
+  if code == "modelMissingDefault" { return msg_reason_model_missing_default(en); }
+  if code == "notAllowed" { return msg_reason_not_allowed(en); }
+  if code == "accountBlocked" { return msg_reason_account_blocked(en, a, b); }
+  if code == "loginAccount" { return msg_reason_login_account(en, a); }
+  if code == "usageAccount" { return msg_reason_usage_account(en, a); }
+  if code == "modelMissingAccount" { return msg_reason_model_missing_account(en, a); }
+  if code == "speedMissing" { return msg_reason_speed_missing(en, a); }
+  return string_new();
+}
+
+fn layer_text(code: str, en: bool) -> String ! alloc {
+  if code == "app" { return msg_layer_app(en); }
+  if code == "global" { return msg_layer_global(en); }
+  if code == "project" { return msg_layer_project(en); }
+  if code == "session" { return msg_layer_session(en); }
+  return string_new();
+}
+
+fn wire(k: str) -> Wire ! alloc {
+  let mut w: Wire = empty_wire();
+  w.key = string_from(k);
+  return move w;
+}
+
+fn copy_wire(v: Wire) -> Wire ! alloc {
+  return Wire {key: string_from(v.key), name: string_from(v.name), blocked: string_from(v.blocked), blocked_en: string_from(v.blocked_en), speed: string_from(v.speed), engine: string_from(v.engine), field: string_from(v.field)};
+}
+// Scalar-safe prefix bounded in JavaScript code units.
+fn clip(text: str, limit: i64, fold: bool) -> String ! alloc {
+  let mut s: String = string_new();
+  let mut units: i64 = 0;
+  let mut line: bool = false;
+  for c in text.chars()  invariant 0 <= units && units <= 2000  {
+    if fold && (c == '\r'||c == '\n') {
+      if line { continue; }
+      if units >= limit || units >= 2000 { break; }
+      line = true;
+      s.push(' ');
+      units = units+1;
+    } else {
+      line = false;
+      let n: i64 = i64(c.len_utf16());
+      if units+n>limit || units+n>2000 { break; }
+      s.push(c);
+      units = units+n;
+    }
+  }
+  return move s;
+}
+
+fn js_trim(text: str) -> String ! alloc {
+  let mut lo: usize = usize(len(text));
+  let mut hi: usize = 0;
+  for (i, c) in text.char_indices() invariant lo <= len(text) && hi <= len(text) && is_char_boundary(text, lo) && is_char_boundary(text, hi) {
+    if (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}' { continue; }
+    if lo>usize(i) { lo = usize(i); }
+    hi = usize(i)+c.len_utf8();
+  }
+  if lo<hi { return string_from(subview(text, lo, hi)); }
+  return string_new();
+}
+
+pub fn parse_folder(folder: Field, directory: Field, en: bool) -> Folder ! alloc {
+  if folder.kind == "invalid" || directory.kind == "invalid" { return Folder {folder: string_new(), error: msg_folder_unreadable(en)}; }
+  let a: String = js_trim(folder.value);
+  let b: String = js_trim(directory.value);
+  if len(a)>0 && len(b)>0 && a != b { return Folder {folder: string_new(), error: msg_folder_mismatch(en)}; }
+  if len(a) == 0 { return Folder {folder: move b, error: string_new()}; }
+  return Folder {folder: move a, error: string_new()};
+}
+
+fn parse_error(take error: String, k: str, arg: str) -> Parsed ! alloc {
+  let mut w: Wire = wire(k);
+  if k == "wireWork.request.target.unknownEngine" || k == "wireEngine.switch.engineOff" { w.engine = string_from(arg); }
+  else { w.field = string_from(arg); }
+  return Parsed {target: empty_target(), error: move error, wire: move w, code: string_new()};
+}
+
+fn validate_engine(engines: Vec<Engine>, id: str, en: bool) -> Parsed ! alloc {
+  for e in &engines {
+    if e.id == id {
+      if e.enabled { return empty_parsed(); }
+      let mut p: Parsed = parse_error(msg_target_engine_off(en, id), "wireEngine.switch.engineOff", e.label);
+      p.code = string_from("engine-off");
+      return move p;
+    }
+  }
+  let short: String = clip(id, 40, false);
+  return parse_error(msg_target_unknown_engine(en, short), "wireWork.request.target.unknownEngine", short);
+}
+
+pub fn parse_target(kind: str, fields: Vec<Field>, engines: Vec<Engine>, en: bool) -> Parsed ! alloc {
+  if kind == "missing" { return empty_parsed(); }
+  if kind != "object" { return parse_error(msg_target_shape(en), "wireWork.request.target.shape", ""); }
+  let mut t: Target = empty_target();
+  let mut any: bool = false;
+  for f in &fields {
+    let k: ref str = f.key;
+    if k != "engine" && k != "model" && k != "effort" && k != "account" && k != "speed" {
+      let short: String = clip(k, 40, false);
+      return parse_error(msg_target_unknown_key(en, short), "wireWork.request.target.unknownKey", short);
+    }
+    if f.kind == "missing" { continue; }
+    if f.kind != "text" || f.value.encode_utf16().count()>200 { return parse_error(msg_target_value_text(en, k), "wireWork.request.target.valueText", k); }
+    let v: String = js_trim(f.value);
+    if len(v) == 0 { continue; }
+    any = true;
+    if k == "engine" {
+      let check: Parsed = validate_engine(engines, v, en);
+      if len(check.error)>0 { return move check; }
+      t.engine = move v;
+    } else if k == "model" { t.model = move v; }
+    else if k == "effort" { t.effort = move v; }
+    else if k == "speed" { t.speed = move v; }
+    else { t.account = move v; }
+  }
+  if !any { return parse_error(msg_target_empty(en), "wireWork.request.target.empty", ""); }
+  return Parsed {target: move t, error: string_new(), wire: empty_wire(), code: string_new()};
+}
+// Absolute POSIX paths, already in the platform's normalization form.
+fn path_key(path: str) -> String ! alloc {
+  if !path.starts_with("/") { return string_new(); }
+  let mut result: String = string_new();
+  for part in path.split('/') {
+    if len(part) == 0 || part == "." { continue; }
+    if part == ".." {
+      if let Some(i) = result.rfind('/') { result = string_truncate(move result, i64(i)); }
+    } else {
+      result.push('/');
+      result.push_str(part);
+    }
+  }
+  if len(result) == 0 { return string_from("/"); }
+  return move result;
+}
+
+pub fn policy_project(s: Session, projects: Vec<Project>) -> i64 ! alloc {
+  if len(s.project)>0 {
+    for i in usize(0)..usize(len(projects)) {
+      let p: ref Project = vec_get::<Project>(projects, i);
+      if p.id == s.project { return i64(i); }
+    }
+    return -1;
+  }
+  let path: String = path_key(s.path);
+  let mut depth: usize = 0;
+  let mut best: i64 = -1;
+  for i in usize(0)..usize(len(projects)) {
+    let p: ref Project = vec_get::<Project>(projects, i);
+    let root: String = path_key(p.path);
+    if usize(len(root)) <= depth || !path.starts_with(root) { continue; }
+    if path == root || root == "/" || (len(root)<len(path) && path[len(root)] == 47) {
+      best = i64(i);
+      depth = usize(len(root));
+    }
+  }
+  return best;
+}
+
+pub fn start_fallback_order(s: Session, projects: Vec<Project>) -> bool ! alloc {
+  if len(s.order) == 0 { return false; }
+  if s.fallback >= 0 { return s.fallback == 1; }
+  let i: i64 = policy_project(s, projects);
+  if i >= 0 && i<len(projects) {
+    let p: ref Project = vec_get::<Project>(projects, i);
+    if p.fallback >= 0 { return p.fallback == 1; }
+  }
+  return s.recovery;
+}
+
+fn version(id: str, start: usize) -> bool {
+  let mut digit: bool = false;
+  for i in usize(0)..usize(len(id)) {
+    if i<start { continue; }
+    let b: u8 = u8(id[i]);
+    if b >= 48 && b <= 57 { digit = true; }
+    else if b == 45 && digit { digit = false; }
+    else { return false; }
+  }
+  return digit;
+}
+
+fn family_matches(id: str, name: str) -> bool {
+  if name == "opus" { return id.starts_with("claude-opus-") && version(id, 12); }
+  if name == "sonnet" { return id.starts_with("claude-sonnet-") && version(id, 14); }
+  return name == "haiku" && id.starts_with("claude-haiku-") && version(id, 13);
+}
+
+pub fn listed_model(models: Vec<Model>, id: str) -> i64 {
+  let mut resolved: i64 = -1;
+  let mut family: i64 = -1;
+  for i in usize(0)..usize(len(models)) {
+    let m: ref Model = vec_get::<Model>(models, i);
+    if m.id == id { return i64(i); }
+    if resolved<0 && len(m.resolved)>0 && m.resolved == id { resolved = i64(i); }
+    if family<0 && family_matches(id, m.id) { family = i64(i); }
+  }
+  if resolved >= 0 { return resolved; }
+  return family;
+}
+
+pub fn engine_listed_model(engine: str, models: Vec<Model>, id: str) -> i64 {
+  let idx: i64 = listed_model(models, id);
+  if idx<0 && engine == "claude" && len(id) >= 4 && (id.ends_with("[1m]") || id.ends_with("[1M]")) {
+    return listed_model(models, subview(id, 0, len(id)-4));
+  }
+  return idx;
+}
+
+fn supports(models: Vec<Model>, idx: i64, value: str, speed: bool) -> bool {
+  if idx >= 0 && idx<len(models) {
+    let m: ref Model = vec_get::<Model>(models, idx);
+    if speed { return has(m.speeds, value); }
+    return has(m.efforts, value);
+  }
+  return false;
+}
+
+fn scope_matches(scope: str, id: str, label: str) -> bool ! alloc {
+  if len(scope) == 0 { return true; }
+  if len(id) == 0 { return false; }
+  let wanted: String = scope.to_lowercase();
+  let name: String = id.to_lowercase();
+  let lower: String = label.to_lowercase();
+  if lower.starts_with(wanted) { return true; }
+  if name.ends_with("]") {
+    let view: ref str = name; let mut start: usize = usize(len(view));
+    for (i, c) in view.char_indices() invariant 0 <= start && start <= len(name) && is_char_boundary(view, start) {
+      if c == '[' && start == usize(len(name)) { start = usize(i); }
+      if c == ']' && i+1<len(name) { start = usize(len(name)); }
+    }
+    return string_eq(subview(view, 0, start), wanted);
+  }
+  return name == wanted;
+}
+
+fn applies(w: Window, info: Info, idx: i64, id: str, label: str) -> bool ! alloc {
+  if len(w.scope) == 0 { return true; }
+  if idx >= 0 && idx<len(info.models) {
+    let m: ref Model = vec_get::<Model>(info.models, idx);
+    if id == "default" && m.label_key == "wireEngine.model.defaultNamed" { return scope_matches(w.scope, id, m.named); }
+    return scope_matches(w.scope, id, m.label);
+  }
+  if id == "default" { return scope_matches(w.scope, id, ""); }
+  return scope_matches(w.scope, id, label);
+}
+
+fn evidence(w: Window) -> i64 {
+  if w.checked <= 0 || w.checked>253402300799999 || w.minutes <= 0 || w.minutes>1000000000 { return 0; }
+  return w.checked+w.minutes*60000;
+}
+
+fn limited(info: Info, now: i64) -> bool {
+  let mut request: bool = false;
+  let mut live: bool = false;
+  for w in &info.windows {
+    if w.id != "grok-free" { continue; }
+    request = true;
+    if evidence(w)>now {
+      if w.used >= 100.0 { return true; }
+      live = true;
+    }
+  }
+  if info.state != "usage-limit" { return false; }
+  if info.reset>0 { return info.reset>now; }
+  return !request || live;
+}
+
+fn blocks(engine: str, info: Info, now: i64, credit: bool) -> bool {
+  if credit { return limited(info, now) && !info.credits && !info.unlimited; }
+  return limited(info, now) || (engine == "codex" && info.state == "checking");
+}
+
+fn refuse(known: bool, code: str, name: str, speed: str) -> Check ! alloc {
+  let mut r: Check = empty_check();
+  r.known = known;
+  r.reason = string_from(code);
+  r.name = string_from(name);
+  r.speed = string_from(speed);
+  return move r;
+}
+
+fn check_account(
+  t: Target,
+  e: Engine,
+  a: Account,
+  mode: str,
+  check_limits: bool,
+  ctx: Context,
+  missing: bool
+) -> Check ! alloc {
+  let info: ref Info = a.info;
+  let known: bool = len(info.models)>0;
+  let named: bool = len(a.id)>0;
+  if !e.worker || !has(e.modes, mode) { return refuse(known, "noWorker", "", ""); }
+  if missing || a.engine != e.id { return refuse(known, "accountMissing", "", ""); }
+  if len(a.blocked)>0 {
+    let mut r: Check = refuse(known, "accountBlocked", a.name, "");
+    if !named { let mut title: String = string_from(e.label); title.push_str(" 엔진 로그인"); r.name = move title; }
+    r.blocked = string_from(a.blocked);
+    r.whole = !named;
+    r.wire = copy_wire(a.wire);
+    return move r;
+  }
+  if e.installing { return refuse(known, "installing", "", ""); }
+  if check_limits && blocks(e.id, info, ctx.now, a.credit && !ctx.no_credits) {
+    if named { return refuse(known, "usageAccount", a.name, ""); }
+    return refuse(known, "usageDefault", "", "");
+  }
+  if info.state == "login-required" {
+    if named { return refuse(known, "loginAccount", a.name, ""); }
+    return refuse(known, "loginDefault", "", "");
+  }
+  if info.state == "missing" { return refuse(known, "missing", "", ""); }
+  if info.state == "unsupported-version" { return refuse(known, "unsupportedVersion", "", ""); }
+  let idx: i64 = engine_listed_model(e.id, info.models, t.model);
+  if known && idx<0 {
+    if named { return refuse(known, "modelMissingAccount", a.name, ""); }
+    return refuse(known, "modelMissingDefault", "", "");
+  }
+  if len(t.speed)>0 && !supports(info.models, idx, t.speed, true) {
+    if named { return refuse(known, "speedMissing", a.name, t.speed); }
+    return refuse(known, "speedMissing", "", t.speed);
+  }
+  let mut r: Check = empty_check();
+  r.known = known;
+  r.target = copy_target(t);
+  r.target.account = account_key(a.id);
+  if len(t.effort)>0 && !supports(info.models, idx, t.effort, false) { r.target.effort = string_new(); }
+  return move r;
+}
+
+fn check_target(t: Target, mode: str, ctx: Context, main: Target, check_limits: bool) -> Check ! alloc {
+  let id: String = resolved_account(t, main, ctx.representatives);
+  for e in &ctx.engines {
+    if e.id != t.engine { continue; }
+    if id != "default" {
+      for a in &ctx.accounts {
+        if a.id == id { return check_account(t, e, a, mode, check_limits, ctx, false); }
+      }
+    }
+    return check_account(t, e, e.login, mode, check_limits, ctx, id != "default");
+  }
+  return refuse(false, "noWorker", "", "");
+}
+
+pub fn target_readiness(t: Target, mode: str, ctx: Context) -> Check ! alloc {
+  return check_target(t, mode, ctx, ctx.main, true);
+}
+
+fn live_window(w: Window, now: i64) -> bool {
+  if w.reset != 0 { return w.reset>now; }
+  return w.checked>0 && w.checked <= 253402300799999 && w.checked+1800000 >= now;
+}
+
+fn lacks_model(info: Info, input: PickInput, idx: i64) -> bool {
+  if len(input.model) == 0 || !info.has_models { return false; }
+  if idx<0 || idx >= len(info.models) { return true; }
+  let m: ref Model = vec_get::<Model>(info.models, idx);
+  if len(input.effort)>0 && m.has_efforts && !has(m.efforts, input.effort) { return true; }
+  return len(input.speed)>0 && m.has_speeds && !has(m.speeds, input.speed);
+}
+// Account and applicable window blocks combine by latest reset. A single
+// unknown reset prevents an optimistic estimate for the whole account.
+fn rate(input: PickInput, c: Candidate, index: i64, preferred: bool, unusable: bool) -> Rating ! alloc {
+  let info: ref Info = c.info;
+  let idx: i64 = engine_listed_model(input.engine, info.models, input.model);
+  let account: bool = limited(info, input.now);
+  let mut block: Block = empty_block();
+  let mut full: bool = false;
+  let mut scoped: bool = !account;
+  let mut applied: bool = false;
+  let mut used: f64 = 0.0;
+  let mut unknown_reset: bool = false;
+  if account {
+    if info.state == "usage-limit" && info.reset>input.now { block.reset = info.reset; }
+    for w in &info.windows {
+      if w.id == "grok-free" && w.used >= 100.0 && evidence(w)>input.now && evidence(w)>block.reset { block.reset = evidence(w); }
+    }
+    unknown_reset = block.reset == 0;
+  }
+  for w in &info.windows {
+    if w.id == "grok-free" || !live_window(w, input.now) || !applies(w, info, idx, input.model, input.label) { continue; }
+    if !applied || used<w.used { used = w.used; }
+    applied = true;
+    if w.used<100.0 { continue; }
+    if !full { block.scope = string_from(w.scope); }
+    full = true;
+    if len(w.scope) == 0 { scoped = false; }
+    if w.reset <= 0 { unknown_reset = true; }
+    else if block.reset<w.reset { block.reset = w.reset; }
+  }
+  let blocked: bool = account || full;
+  if blocked {
+    if scoped { block.reason = string_from("model-limit"); }
+    else { block.reason = string_from("limit"); block.scope = string_new(); }
+  }
+  if unknown_reset { block.reset = 0; }
+  let absent: bool = lacks_model(info, input, idx);
+  let credit: bool = blocked && input.credits && c.credit && (info.credits || info.unlimited);
+  let unknown: bool = !blocked && (info.state == "checking" || !applied);
+  let room: f64 = if blocked || unknown { 0.0 } else { 100.0-used };
+  return Rating {index: index, preferred: preferred, excluded: unusable || absent || (c.metered && !preferred), absent: absent, credit: credit, unknown: unknown, room: room, block: move block};
+}
+
+fn priority(r: Rating) -> i64 {
+  if r.credit { return 1; }
+  if r.unknown { return 2; }
+  return 0;
+}
+
+fn better(a: Rating, b: Rating, login: bool, prior_login: bool) -> bool {
+  let rank: i64 = priority(a);
+  if rank != priority(b) { return rank<priority(b); }
+  if rank == 1 { return false; }
+  if a.room != b.room { return a.room>b.room; }
+  return login && !prior_login;
+}
+
+fn picked(id: str) -> Pick ! alloc {
+  let mut p: Pick = empty_pick();
+  p.found = true;
+  p.account = string_from(id);
+  return move p;
+}
+// One stable scan gives the same winner as sorting buckets by room, then login.
+// The index identifies a candidate across the rating and readiness tables.
+fn select_start(input: PickInput, candidates: Vec<Candidate>, ratings: Vec<Rating>, available: bool) -> Pick ! alloc {
+  if !available && !input.single && len(candidates) <= 1 {
+    for c in &candidates { return picked(c.account); }
+    return picked("");
+  }
+  let mut mine: i64 = -1;
+  let mut winner: i64 = -1;
+  let mut login: bool = false;
+  let mut blocked: bool = false;
+  let mut reset: i64 = 0;
+  for i in usize(0)..usize(len(ratings)) {
+    let r: ref Rating = vec_get::<Rating>(ratings, i);
+    if r.index<0 || r.index >= len(candidates) { continue; }
+    let c: ref Candidate = vec_get::<Candidate>(candidates, r.index);
+    if !r.excluded && len(r.block.reason)>0 {
+      if !blocked || r.block.reset<reset { reset = r.block.reset; }
+      blocked = true;
+    }
+    if mine<0 && r.preferred && (!available || !c.unusable) {
+      if c.unusable || (!r.absent && len(r.block.reason) == 0) { return picked(c.account); }
+      mine = i64(i);
+      continue;
+    }
+    if r.excluded || (len(r.block.reason)>0 && !r.credit) { continue; }
+    if winner >= 0 && winner<len(ratings) {
+      let old: ref Rating = vec_get::<Rating>(ratings, winner);
+      if !better(r, old, len(c.account) == 0, login) { continue; }
+    }
+    winner = i64(i);
+    login = len(c.account) == 0;
+  }
+  let mut out: Pick = empty_pick();
+  if winner >= 0 && winner<len(ratings) {
+    let w: ref Rating = vec_get::<Rating>(ratings, winner);
+    if w.index >= 0 && w.index<len(candidates) {
+      let c: ref Candidate = vec_get::<Candidate>(candidates, w.index);
+      out = picked(c.account);
+      out.credit = w.credit;
+      if mine >= 0 && mine<len(ratings) {
+        let m: ref Rating = vec_get::<Rating>(ratings, mine);
+        if m.index >= 0 && m.index<len(candidates) {
+          let prev: ref Candidate = vec_get::<Candidate>(candidates, m.index);
+          if m.credit && !m.absent && priority(w) != 0 { return picked(prev.account); }
+          out.switched = true;
+          out.previous = string_from(prev.account);
+          if m.absent { out.reason = string_from("no-model"); }
+          else { out.reason = string_from(m.block.reason); out.scope = string_from(m.block.scope); }
+        }
+      }
+      return move out;
+    }
+  }
+  let fallback: i64 = if mine >= 0 { mine } else { 0 };
+  if fallback >= 0 && fallback<len(ratings) {
+    let f: ref Rating = vec_get::<Rating>(ratings, fallback);
+    if f.index >= 0 && f.index<len(candidates) {
+      let c: ref Candidate = vec_get::<Candidate>(candidates, f.index);
+      if mine >= 0 && f.credit && !f.absent { return picked(c.account); }
+      if available && !blocked { return empty_pick(); }
+      out = picked(c.account);
+      out.blocked = blocked;
+      out.reset = reset;
+      if blocked { out.reason = string_from(f.block.reason); out.scope = string_from(f.block.scope); }
+    }
+  }
+  return move out;
+}
+
+pub fn pick_start_account(input: PickInput, candidates: Vec<Candidate>, available: bool) -> Pick ! alloc {
+  let mut ratings: Vec<Rating> = vec_new::<Rating>();
+  for i in usize(0)..usize(len(candidates)) {
+    let c: ref Candidate = vec_get::<Candidate>(candidates, i);
+    ratings.push(rate(input, c, i64(i), c.preferred, c.unusable));
+  }
+  return select_start(input, candidates, ratings, available);
+}
+
+fn usage(code: str) -> bool { return code == "usageDefault" || code == "usageAccount"; }
+
+fn eligible(r: Check, effort: str, p: Policy) -> bool {
+  return len(r.reason) == 0 && (len(effort) == 0 || r.target.effort == effort) && target_allowed(p, r.target);
+}
+
+fn account_name(ctx: Context, id: str) -> String ! alloc {
+  for a in &ctx.accounts { if a.id == id { return string_from(a.name); } }
+  return string_new();
+}
+
+fn choice_name(ctx: Context, e: Engine, id: str) -> String ! alloc {
+  if len(id)>0 && id != "default" { return account_name(ctx, id); }
+  for c in &e.candidates { if len(c.account) == 0 { return string_from(c.name); } }
+  return string_new();
+}
+
+fn choice_id(id: str) -> String ! alloc {
+  if id == "default" { return string_new(); }
+  return string_from(id);
+}
+
+fn options_missing(request: Target, r: Check, info: Info, idx: i64) -> bool {
+  return r.reason == "speedMissing" || (len(request.effort)>0 && len(r.reason) == 0 && r.target.effort != request.effort)
+    || (len(request.speed)>0 && !supports(info.models, idx, request.speed, true));
+}
+
+fn full_window(info: Info, idx: i64, id: str) -> bool ! alloc {
+  for w in &info.windows { if w.used >= 100.0 && applies(w, info, idx, id, "") { return true; } }
+  return false;
+}
+
+fn pick_input(t: Target, ctx: Context, single: bool) -> PickInput ! alloc {
+  return PickInput {
+    engine: string_from(t.engine),
+    model: string_from(t.model),
+    label: string_new(),
+    effort: string_new(),
+    speed: string_new(),
+    credits: !ctx.no_credits,
+    single: single,
+    now: ctx.now,
+  };
+}
+
+fn fixed_target(t: Target, request: Target, id: str, same: bool) -> Target ! alloc {
+  let mut fixed: Target = Target {engine: string_from(t.engine), model: string_from(t.model), effort: string_new(), account: account_key(id), speed: string_from(request.speed)};
+  if same { fixed.effort = string_from(t.effort); }
+  else { fixed.effort = string_from(request.effort); }
+  return move fixed;
+}
+
+fn classify(
+  t: Target,
+  request: Target,
+  mode: str,
+  ctx: Context,
+  p: Policy,
+  c: Candidate,
+  ready: Check,
+  single: bool
+) -> Eligibility ! alloc {
+  let unusable: bool = c.unusable || !eligible(ready, request.effort, p);
+  let refusal: bool = !c.unusable && usage(ready.reason);
+  let live: bool = refusal && limited(c.info, ctx.now);
+  let mut allowed: bool = false;
+  if refusal && (live || single) {
+    let free: Check = check_target(t, mode, ctx, ctx.main, false);
+    allowed = eligible(free, request.effort, p);
+  }
+  return Eligibility {unusable: unusable, limit_only: live && allowed, eligible: allowed};
+}
+
+fn retry_limits(input: PickInput, e: Engine, flags: Vec<Eligibility>, id: str, proof: bool) -> Pick ! alloc {
+  let mut ratings: Vec<Rating> = vec_new::<Rating>();
+  for i in usize(0)..usize(len(flags)) {
+    if i >= usize(len(e.candidates)) { break; }
+    let f: Eligibility = vec_get::<Eligibility>(flags, i);
+    let c: ref Candidate = vec_get::<Candidate>(e.candidates, i);
+    if proof && f.unusable && !f.eligible { continue; }
+    let preferred: bool = c.account == id && (proof || !f.unusable);
+    ratings.push(rate(input, c, i64(i), preferred, !proof && f.unusable && !f.limit_only));
+  }
+  return select_start(input, e.candidates, ratings, proof);
+}
+
+fn auto_failure(
+  input: PickInput,
+  e: Engine,
+  flags: Vec<Eligibility>,
+  id: str,
+  ctx: Context,
+  p: Policy,
+  pick: Pick,
+  options: bool,
+  absent: bool,
+  excluded: bool,
+  inout r: Check
+) -> () ! alloc {
+  let mut retry: bool = false;
+  let mut matched: i64 = -1;
+  for i in usize(0)..usize(len(flags)) {
+    if i >= usize(len(e.candidates)) { break; }
+    let f: Eligibility = vec_get::<Eligibility>(flags, i);
+    let c: ref Candidate = vec_get::<Candidate>(e.candidates, i);
+    if f.limit_only { retry = true; }
+    if options && len(r.reason) == 0 && matched<0 && !c.metered && (f.limit_only || (pick.blocked && !f.unusable)) { matched = i64(i); }
+  }
+  let mut reset: i64 = pick.reset;
+  if retry {
+    let limit: Pick = retry_limits(input, e, flags, id, false);
+    reset = limit.reset;
+  }
+  let mut all: bool = false;
+  if input.single && !options && !absent {
+    let proof: Pick = retry_limits(input, e, flags, id, true);
+    all = proof.blocked;
+  }
+  r.reset = reset;
+  r.limited = all;
+  if matched<0 && (len(r.reason)>0 || options || (excluded && !target_allowed(p, r.target))) { return; }
+  let mut denied: String = string_from(id);
+  if matched >= 0 && matched<len(e.candidates) {
+    let c: ref Candidate = vec_get::<Candidate>(e.candidates, matched);
+    denied = string_from(c.account);
+  }
+  r.target = empty_target();
+  if len(denied) == 0 { r.reason = string_from("usageDefault"); }
+  else {
+    r.reason = string_from("usageAccount");
+    r.name = account_name(ctx, denied);
+    if len(r.name) == 0 { r.name = move denied; }
+  }
+}
+// Auto carries the main effort as a preference. Explicit picks require only requested options.
+fn auto_for_info(
+  inherit: bool,
+  t: Target,
+  request: Target,
+  mode: str,
+  ctx: Context,
+  p: Policy,
+  e: Engine,
+  info: Info,
+  id: str,
+  single: bool,
+  inout r: Check
+) -> () ! alloc {
+  let absent: bool = r.reason == "modelMissingDefault" || r.reason == "modelMissingAccount";
+  let hit: bool = usage(r.reason);
+  let idx: i64 = engine_listed_model(e.id, info.models, t.model);
+  let options: bool = options_missing(request, r, info, idx);
+  if hit && !options && !blocks(e.id, info, ctx.now, false) { return; }
+  if !absent && !options && !hit && !full_window(info, idx, t.model) { return; }
+  if len(e.candidates)<2 && !single {
+    if hit && limited(info, ctx.now) { r.reset = info.reset; }
+    return;
+  }
+  let mut input: PickInput = pick_input(t, ctx, single);
+  if idx >= 0 && idx<len(info.models) {
+    let model: ref Model = vec_get::<Model>(info.models, idx);
+    input.label = string_from(model.label);
+  }
+  let mut ratings: Vec<Rating> = vec_new::<Rating>();
+  let mut flags: Vec<Eligibility> = vec_new::<Eligibility>();
+  let mut excluded: bool = false;
+  let mut prior: Block = empty_block();
+  for i in usize(0)..usize(len(e.candidates)) {
+    let c: ref Candidate = vec_get::<Candidate>(e.candidates, i);
+    let same: bool = c.account == id;
+    let fixed: Target = fixed_target(t, request, c.account, inherit || same);
+    let ready: Check = target_readiness(fixed, mode, ctx);
+    let f: Eligibility = classify(fixed, request, mode, ctx, p, c, ready, single);
+    let rating: Rating = rate(input, c, i64(i), same && !f.unusable, f.unusable);
+    if same && f.unusable {
+      excluded = true;
+      if !absent && !options && !hit {
+        if len(rating.block.reason) == 0 || rating.absent { return; }
+        prior.reason = string_from(rating.block.reason);
+        prior.scope = string_from(rating.block.scope);
+      }
+    }
+    flags.push(move f);
+    ratings.push(move rating);
+  }
+  let pick: Pick = select_start(input, e.candidates, ratings, false);
+  if !pick.blocked && !excluded && pick.account == id { return; }
+  if !pick.blocked {
+    for i in usize(0)..usize(len(e.candidates)) {
+      if i >= usize(len(flags)) { break; }
+      let c: ref Candidate = vec_get::<Candidate>(e.candidates, i);
+      let f: Eligibility = vec_get::<Eligibility>(flags, i);
+      if c.account != pick.account || f.unusable || c.metered { continue; }
+      let fixed: Target = fixed_target(t, request, c.account, inherit || c.account == id);
+      let ready: Check = target_readiness(fixed, mode, ctx);
+      let moved_target: Target = move ready.target; r.target = move moved_target;
+      r.known = ready.known;
+      r.reason = string_new();
+      r.name = string_new();
+      r.speed = string_new();
+      r.choice.engine = string_from(e.id);
+      r.choice.from_id = string_from(id);
+      r.choice.from_name = choice_name(ctx, e, id);
+      r.choice.to_id = string_from(c.account);
+      r.choice.to_name = choice_name(ctx, e, c.account);
+      r.choice.credit = pick.credit;
+      if pick.switched { r.choice.reason = string_from(pick.reason); r.choice.scope = string_from(pick.scope); }
+      else if len(prior.reason)>0 { let moved_reason: String = move prior.reason; r.choice.reason = move moved_reason; let moved_scope: String = move prior.scope; r.choice.scope = move moved_scope; }
+      else if absent || options { r.choice.reason = string_from("no-model"); }
+      else { r.choice.reason = string_from("limit"); }
+      return;
+    }
+  }
+  auto_failure(input, e, flags, id, ctx, p, pick, options, absent, excluded, inout r);
+}
+
+fn auto_account(
+  inherit: bool,
+  t: Target,
+  request: Target,
+  mode: str,
+  ctx: Context,
+  p: Policy,
+  main: Target,
+  single: bool,
+  inout r: Check
+) -> () ! alloc {
+  if !ctx.candidates || len(t.account)>0 { return; }
+  for a in &ctx.representatives { if a.engine == t.engine && len(a.account)>0 { return; } }
+  if len(r.reason)>0 && r.reason != "modelMissingDefault" && r.reason != "modelMissingAccount" && r.reason != "speedMissing" && !usage(r.reason) { return; }
+  let preferred: String = resolved_account(t, main, ctx.representatives);
+  let id: String = choice_id(preferred);
+  for e in &ctx.engines {
+    if e.id != t.engine { continue; }
+    for a in &ctx.accounts {
+      if a.id == id { auto_for_info(inherit, t, request, mode, ctx, p, e, a.info, id, single, inout r); return; }
+    }
+    auto_for_info(inherit, t, request, mode, ctx, p, e, e.login.info, id, single, inout r);
+    return;
+  }
+}
+
+fn blocked_en(w: Wire, fallback: str) -> String ! alloc {
+  if w.key == "wireEngine.provider.keyWait" { return string_from("The key hasn't been received yet."); }
+  if w.key == "wireEngine.provider.needsKey" { return string_from("Enter a key."); }
+  if w.key == "wireEngine.provider.serverEdition" { return string_from("The server edition does not use connected accounts."); }
+  if w.key == "wireEngine.provider.invalidBlocked" { return string_from("Lair couldn't read this account's connection settings, so it isn't used."); }
+  if w.key == "wireEngine.account.authDeleting" { return string_from("The account is being deleted."); }
+  if w.key == "wireEngine.account.authExitUnnamed" { return string_from("Sign-in or sign-out for this account hasn't finished yet."); }
+  if w.key == "wireEngine.account.authLogoutUnnamed" { return string_from("Sign-out for this account hasn't finished yet."); }
+  if w.key == "wireEngine.account.authBlockedUnnamed" { return string_from("Work on this account is blocked."); }
+  if w.key == "wireEngine.account.authBlocked" {
+    let mut s: String = string_from("Work on the ");
+    s.push_str(w.name);
+    s.push_str(" account is blocked.");
+    return move s;
+  }
+  if w.key == "wireEngine.account.authExit" || w.key == "wireEngine.account.authLogout" {
+    let mut s: String = string_new();
+    if w.key == "wireEngine.account.authExit" { s.push_str("Sign-in or sign-out for the "); }
+    else { s.push_str("Sign-out for the "); }
+    s.push_str(w.name);
+    s.push_str(" account hasn't finished yet.");
+    return move s;
+  }
+  return string_from(fallback);
+}
+
+pub fn reason_wire(r: Check) -> Wire ! alloc {
+  if r.reason == "accountBlocked" && r.whole { return copy_wire(r.wire); }
+  let mut k: String = string_from("wireWork.policy.reason.");
+  k.push_str(r.reason);
+  let mut w: Wire = wire(k);
+  if r.reason == "speedMissing" { w.speed = string_from(r.speed); }
+  else { w.name = string_from(r.name); }
+  if r.reason == "accountBlocked" {
+    w.blocked = string_from(r.blocked);
+    w.blocked_en = blocked_en(r.wire, r.blocked);
+  }
+  return move w;
+}
+
+pub fn reason_label(r: Check, en: bool) -> String ! alloc {
+  if r.reason == "speedMissing" { return reason_text(r.reason, en, r.speed, ""); }
+  return reason_text(r.reason, en, r.name, r.blocked);
+}
+
+fn readiness_reason(r: Check, en: bool) -> String ! alloc {
+  let mut s: String = reason_label(r, en);
+  if r.reset>0 && r.reset <= 253402300799999 {
+    let date: String = crate::isotime::iso_from_ms(r.reset);
+    let view: ref str = date;
+    if len(view)<16 || !is_char_boundary(view, 10) || !is_char_boundary(view, 11) || !is_char_boundary(view, 16) { return move s; }
+    let mut local: String = string_from(subview(view, 0, 10));
+    local.push(' ');
+    local.push_str(subview(view, 11, 16));
+    local.push_str(" UTC");
+    let note: String = msg_reset(en, local);
+    s.push_str(note);
+  }
+  return move s;
+}
+
+fn skipped(skip: Vec<i64>, i: i64) -> bool {
+  for n in &skip { if n == i { return true; } }
+  return false;
+}
+
+fn running(ctx: Context, t: Target) -> i64 {
+  let mut count: i64 = 0;
+  for a in &ctx.running  invariant 0 <= count && count <= index(a)  {
+    if a.engine == t.engine && (a.account == t.account || (len(a.account) == 0 && t.account == "default")) { count = count+1; }
+  }
+  return count;
+}
+
+fn pinned(id: str) -> bool {
+  for i in usize(0)..usize(len(id)) {
+    if id[i] >= 48 && id[i] <= 57 { return true; }
+  }
+  return false;
+}
+
+fn same_model(a: Target, b: Target) -> bool {
+  return a.engine == b.engine && a.model == b.model && a.effort == b.effort && a.speed == b.speed;
+}
+
+fn check_slots(role: Role, mode: str, ctx: Context, p: Policy, single: bool, automatic: bool) -> Vec<Check> ! alloc {
+  let mut checks: Vec<Check> = vec_new::<Check>();
+  for s in &role.slots {
+    let mut r: Check = target_readiness(s.target, mode, ctx);
+    if automatic { auto_account(false, s.target, s.target, mode, ctx, p, ctx.main, single, inout r); }
+    if len(r.reason) == 0 && !target_allowed(p, r.target) { r = refuse(r.known, "notAllowed", "", ""); }
+    checks.push(move r);
+  }
+  return move checks;
+}
+
+fn taken(assigned: Vec<String>, writes: Vec<Selection>, id: str) -> bool {
+  if has(assigned, id) { return true; }
+  for w in &writes { if w.target.account == id { return true; } }
+  return false;
+}
+
+fn best_index(checks: Vec<Check>, ctx: Context, skip: Vec<i64>, assigned: Vec<String>, writes: Vec<Selection>) -> i64 {
+  let mut best: i64 = -1;
+  let mut used: bool = true;
+  let mut load: i64 = -1;
+  for i in usize(0)..usize(len(checks)) {
+    let r: ref Check = vec_get::<Check>(checks, i);
+    if len(r.reason)>0 || skipped(skip, i64(i)) { continue; }
+    let busy: bool = taken(assigned, writes, r.target.account);
+    if best >= 0 && best<len(checks) {
+      let b: ref Check = vec_get::<Check>(checks, best);
+      if !pinned(r.target.model) || !same_model(b.target, r.target) || (busy && !used) { continue; }
+      if busy == used {
+        if b.target.account == r.target.account || load == 0 { continue; }
+        if load<0 { load = running(ctx, b.target); }
+        let now: i64 = running(ctx, r.target);
+        if now<load { best = i64(i); load = now; }
+        continue;
+      }
+    }
+    best = i64(i);
+    used = busy;
+    load = -1;
+  }
+  return best;
+}
+
+fn copy_choice(c: Choice) -> Choice ! alloc {
+  return Choice {engine: string_from(c.engine), from_id: string_from(c.from_id), from_name: string_from(c.from_name), to_id: string_from(c.to_id), to_name: string_from(c.to_name), reason: string_from(c.reason), scope: string_from(c.scope), credit: c.credit, to_engine: string_from(c.to_engine), to_model: string_from(c.to_model)};
+}
+
+fn copy_selection(s: Selection) -> Selection ! alloc {
+  return Selection {target: copy_target(s.target), source: string_from(s.source), index: s.index, fallback: string_from(s.fallback), wire: copy_wire(s.wire), choice: copy_choice(s.choice)};
+}
+
+fn selection(role: Role, checks: Vec<Check>, skip: Vec<i64>, best: i64) -> Selection ! alloc {
+  let mut s: Selection = empty_selection();
+  if best<0 || best >= len(checks) || best >= len(role.slots) { return move s; }
+  let r: ref Check = vec_get::<Check>(checks, best);
+  let entry: ref Slot = vec_get::<Slot>(role.slots, best);
+  s.target = copy_target(r.target);
+  s.index = best;
+  s.source = string_from(entry.source);
+  s.choice = copy_choice(r.choice);
+  for i in usize(0)..usize(len(checks)) {
+    if skipped(skip, i64(i)) { continue; }
+    let lead: ref Check = vec_get::<Check>(checks, i);
+    if len(lead.reason)>0 {
+      let text: String = reason_label(lead, false);
+      s.fallback = clip(text, 1900, true);
+      s.wire = reason_wire(lead);
+    }
+    break;
+  }
+  return move s;
+}
+
+fn unavailable(checks: Vec<Check>, skip: Vec<i64>, en: bool) -> String ! alloc {
+  if len(checks) == 0 { return msg_policy_no_targets(en); }
+  let mut reasons: String = string_new();
+  for i in usize(0)..usize(len(checks)) {
+    let r: ref Check = vec_get::<Check>(checks, i);
+    let mut reason: String = string_new();
+    if skipped(skip, i64(i)) { reason = msg_policy_already_tried(en); }
+    else { reason = readiness_reason(r, en); }
+    if i>0 { reasons.push(' '); }
+    let rank: String = string_push_int(string_new(), i64(i)+1);
+    let line: String = msg_policy_rank(en, rank, reason);
+    reasons.push_str(line);
+  }
+  return msg_policy_none_usable(en, reasons);
+}
+
+fn spread(
+  first: Selection,
+  count: i64,
+  role: Role,
+  checks: Vec<Check>,
+  ctx: Context,
+  skip: Vec<i64>
+) -> Vec<Selection> ! alloc {
+  let mut writes: Vec<Selection> = vec_new::<Selection>();
+  let assigned: Vec<String> = vec_new::<String>();
+  writes.push(copy_selection(first));
+  for i in 1..count {
+    let idx: i64 = best_index(checks, ctx, skip, assigned, writes);
+    if idx >= 0 && idx<len(checks) {
+      let r: ref Check = vec_get::<Check>(checks, idx);
+      if same_model(first.target, r.target) {
+        writes.push(selection(role, checks, skip, idx));
+        continue;
+      }
+    }
+    writes.push(copy_selection(first));
+  }
+  return move writes;
+}
+
+pub fn select_role_target(
+  role: Role,
+  mode: str,
+  ctx: Context,
+  p: Policy,
+  en: bool,
+  skip: Vec<i64>,
+  assigned: Vec<String>
+) -> Decision ! alloc {
+  let checks: Vec<Check> = check_slots(role, mode, ctx, p, len(ctx.order)>0, true);
+  let mut d: Decision = empty_decision();
+  let best: i64 = best_index(checks, ctx, skip, assigned, d.writes);
+  if best<0 { d.error = unavailable(checks, skip, en); }
+  else { d.selected = selection(role, checks, skip, best); }
+  return move d;
+}
+
+pub fn spread_role_targets(
+  first: Selection,
+  count: i64,
+  role: Role,
+  mode: str,
+  ctx: Context,
+  p: Policy
+) -> Vec<Selection> ! alloc {
+  if count <= 1 { let mut out: Vec<Selection> = vec_new::<Selection>(); out.push(copy_selection(first)); return move out; }
+  let checks: Vec<Check> = check_slots(role, mode, ctx, p, len(ctx.order)>0, true);
+  let skip: Vec<i64> = vec_new::<i64>();
+  return spread(first, count, role, checks, ctx, skip);
+}
+
+fn failure(take message: String) -> Decision ! alloc {
+  let mut d: Decision = empty_decision();
+  d.error = move message;
+  return move d;
+}
+
+fn label(ctx: Context, engine: str) -> String ! alloc {
+  for e in &ctx.engines { if e.id == engine { return string_from(e.label); } }
+  return string_new();
+}
+
+pub fn allowed_targets_error(p: Policy, t: Target, ctx: Context, en: bool) -> String ! alloc {
+  if target_allowed(p, t) { return string_new(); }
+  let mut name: String = account_name(ctx, t.account);
+  if len(name) == 0 { name = msg_default_account(en); }
+  let mut text: String = label(ctx, t.engine);
+  text.push(' ');
+  text.push_str(t.model);
+  text.push_str(" · ");
+  text.push_str(name);
+  let source: String = layer_text(p.allowed_source, en);
+  return msg_target_not_allowed(en, text, source);
+}
+
+fn single(q: Request, ctx: Context) -> bool { return len(q.order)>0 || len(ctx.order)>0; }
+
+fn fallback_pick(step: Target, e: Engine, mode: str, ctx: Context, p: Policy) -> Pick ! alloc {
+  let input: PickInput = pick_input(step, ctx, true);
+  let mut ratings: Vec<Rating> = vec_new::<Rating>();
+  let fixed: String = account_key(step.account);
+  for i in usize(0)..usize(len(e.candidates)) {
+    let c: ref Candidate = vec_get::<Candidate>(e.candidates, i);
+    let id: String = account_key(c.account);
+    if c.unusable || (len(step.account)>0 && id != fixed) { continue; }
+    let mut t: Target = copy_target(step);
+    t.account = string_from(id);
+    let ready: Check = target_readiness(t, mode, ctx);
+    if eligible(ready, "", p) { ratings.push(rate(input, c, i64(i), id == fixed, false)); }
+  }
+  return select_start(input, e.candidates, ratings, true);
+}
+
+fn start_engine(
+  origin: str,
+  order: Vec<Target>,
+  tried: Vec<Slot>,
+  mode: str,
+  ctx: Context,
+  p: Policy
+) -> Selection ! alloc {
+  if !ctx.candidates { return empty_selection(); }
+  let mut seen: Vec<String> = vec_new::<String>();
+  seen.push(string_from(origin));
+  for s in &tried { seen.push(string_from(s.target.engine)); }
+  for step in &order {
+    if has(seen, step.engine) { continue; }
+    seen.push(string_from(step.engine));
+    for e in &ctx.engines {
+      if e.id != step.engine || !e.enabled { continue; }
+      let pick: Pick = fallback_pick(step, e, mode, ctx, p);
+      if !pick.found || pick.blocked { continue; }
+      let mut s: Selection = empty_selection();
+      s.target.engine = string_from(step.engine);
+      s.target.model = string_from(step.model);
+      s.target.account = account_key(pick.account);
+      s.choice.engine = string_from(origin);
+      s.choice.reason = string_from("limit");
+      s.choice.to_engine = string_from(step.engine);
+      s.choice.to_model = string_from(step.model);
+      s.choice.to_name = choice_name(ctx, e, pick.account);
+      let moved_account: String = move pick.account; s.choice.to_id = move moved_account;
+      return move s;
+    }
+  }
+  return empty_selection();
+}
+
+fn recover(origin: str, q: Request, role: Role, ctx: Context, p: Policy) -> Selection ! alloc {
+  if len(q.order)>0 { return start_engine(origin, q.order, role.slots, q.mode, ctx, p); }
+  return start_engine(origin, ctx.order, role.slots, q.mode, ctx, p);
+}
+
+fn all_limited(checks: Vec<Check>) -> bool {
+  for r in &checks { if !r.limited || !usage(r.reason) { return false; } }
+  return true;
+}
+
+fn from_list(q: Request, p: Policy, ctx: Context, role: Role) -> Decision ! alloc {
+  let checks: Vec<Check> = check_slots(role, q.mode, ctx, p, single(q, ctx), true);
+  let mut d: Decision = empty_decision();
+  let assigned: Vec<String> = vec_new::<String>();
+  let best: i64 = best_index(checks, ctx, q.skip, assigned, d.writes);
+  let write: bool = q.mode == "write" && q.attempts>1;
+  if best<0 {
+    if len(q.skip) == 0 && single(q, ctx) && all_limited(checks) && len(role.slots)>0 {
+      let first: ref Slot = vec_get::<Slot>(role.slots, 0);
+      d.selected = recover(first.target.engine, q, role, ctx, p);
+    }
+    if len(d.selected.target.engine) == 0 { return failure(unavailable(checks, q.skip, q.en)); }
+    if write {
+      let mut writes: Vec<Selection> = vec_new::<Selection>();
+      writes.push(copy_selection(d.selected));
+      d.writes = move writes;
+    }
+  } else {
+    d.selected = selection(role, checks, q.skip, best);
+    if write { d.writes = spread(d.selected, q.attempts, role, checks, ctx, q.skip); }
+  }
+  d.role = string_from(role.role);
+  if len(q.role) == 0 { d.by = string_from("mode-role"); }
+  else { d.by = string_from("role"); }
+  return move d;
+}
+
+fn inherits(models: Vec<Model>, main: Target) -> bool {
+  for m in &models {
+    if m.id == main.model { return has(m.speeds, main.speed); }
+  }
+  return false;
+}
+
+fn inherit_speed(ctx: Context, t: Target, main: Target) -> bool {
+  if len(main.speed) == 0 { return false; }
+  for a in &ctx.accounts {
+    if a.id == t.account { return inherits(a.info.models, main); }
+  }
+  for e in &ctx.engines {
+    if e.id == t.engine { return inherits(e.login.info.models, main); }
+  }
+  return false;
+}
+
+fn from_main(q: Request, p: Policy, ctx: Context, role: Role) -> Decision ! alloc {
+  let mut t: Target = empty_target();
+  t.engine = string_from(q.main.engine);
+  t.model = string_from(q.main.model);
+  t.effort = string_from(q.main.effort);
+  let mut r: Check = check_target(t, q.mode, ctx, q.main, true);
+  let options: Target = empty_target();
+  auto_account(true, t, options, q.mode, ctx, p, q.main, single(q, ctx), inout r);
+  let mut d: Decision = empty_decision();
+  d.by = string_from("auto");
+  if len(r.reason)>0 {
+    if r.limited {
+      d.selected = recover(t.engine, q, role, ctx, p);
+      if len(d.selected.target.engine)>0 { return move d; }
+    }
+    let engine: String = label(ctx, t.engine);
+    let reason: String = readiness_reason(r, q.en);
+    let detail: String = msg_target_unusable(q.en, engine, t.model, reason);
+    return failure(msg_no_target(q.en, detail));
+  }
+  if inherit_speed(ctx, r.target, q.main) { r.target.speed = string_from(q.main.speed); }
+  let moved_target: Target = move r.target; d.selected.target = move moved_target;
+  let moved_choice: Choice = move r.choice; d.selected.choice = move moved_choice;
+  return move d;
+}
+
+fn lower_engine(q: Request, p: Policy, ctx: Context, role: Role, valid: bool) -> String ! alloc {
+  if (valid || role.usage == "delegate") && len(role.slots)>0 {
+    let checks: Vec<Check> = check_slots(role, q.mode, ctx, p, single(q, ctx), len(q.target.account) == 0);
+    let assigned: Vec<String> = vec_new::<String>();
+    let writes: Vec<Selection> = vec_new::<Selection>();
+    let best: i64 = best_index(checks, ctx, q.skip, assigned, writes);
+    if best >= 0 && best<len(checks) {
+      let r: ref Check = vec_get::<Check>(checks, best);
+      return string_from(r.target.engine);
+    }
+    let first: ref Slot = vec_get::<Slot>(role.slots, 0);
+    return string_from(first.target.engine);
+  }
+  return string_from(q.main.engine);
+}
+
+fn explicit_options(q: Request, e: Engine, models: Vec<Model>, r: Check) -> Decision ! alloc {
+  let given: ref Target = q.target;
+  let idx: i64 = engine_listed_model(e.id, models, r.target.model);
+  if len(given.effort)>0 && given.effort != r.target.effort {
+    if idx >= 0 && idx<len(models) {
+      let m: ref Model = vec_get::<Model>(models, idx);
+      if len(m.efforts)>0 { return failure(msg_effort_unsupported(q.en, e.label, r.target.model, given.effort)); }
+    }
+    return failure(msg_effort_unknown(q.en, e.label, r.target.model, given.effort));
+  }
+  let mut d: Decision = empty_decision();
+  if len(given.speed)>0 && given.speed != "default" {
+    if !supports(models, idx, given.speed, true) {
+      d.error = msg_speed_unsupported(q.en, e.label, r.target.model, given.speed);
+      d.wire.key = string_from("wireWork.deleg.direct.speedUnsupported");
+      d.wire.speed = string_from(given.speed);
+      return move d;
+    }
+    d.selected.target.speed = string_from(given.speed);
+  }
+  return move d;
+}
+
+fn selected_options(q: Request, e: Engine, ctx: Context, models: Vec<Model>, r: Check) -> Decision ! alloc {
+  if len(r.choice.engine)>0 {
+    for a in &ctx.accounts {
+      if a.id == r.target.account { return explicit_options(q, e, a.info.models, r); }
+    }
+    return explicit_options(q, e, e.login.info.models, r);
+  }
+  return explicit_options(q, e, models, r);
+}
+
+fn complete(q: Request, p: Policy, ctx: Context, e: Engine, models: Vec<Model>, account: str) -> Decision ! alloc {
+  let given: ref Target = q.target;
+  let mut t: Target = empty_target();
+  t.engine = string_from(e.id);
+  let mut filled: Vec<String> = vec_new::<String>();
+  if len(given.engine) == 0 && (len(given.account) == 0 || given.account == "default") { filled.push(string_from("engine")); }
+  if len(given.account) == 0 { filled.push(string_from("account")); }
+  t.account = string_from(account);
+  if len(given.model) == 0 {
+    if len(models)>0 && engine_listed_model(e.id, models, e.base)<0 {
+      let first: ref Model = vec_get::<Model>(models, 0);
+      t.model = string_from(first.id);
+    } else { t.model = string_from(e.base); }
+    filled.push(string_from("model"));
+  } else { t.model = string_from(given.model); }
+  if len(given.effort) == 0 {
+    let idx: i64 = engine_listed_model(e.id, models, t.model);
+    if idx >= 0 && idx<len(models) {
+      let m: ref Model = vec_get::<Model>(models, idx);
+      if len(m.base)>0 { t.effort = string_from(m.base); filled.push(string_from("effort")); }
+    }
+  } else { t.effort = string_from(given.effort); }
+  let mut r: Check = target_readiness(t, q.mode, ctx);
+  if len(given.account) == 0 {
+    t.account = string_new();
+    let mut options: Target = empty_target();
+    options.effort = string_from(given.effort);
+    if given.speed != "default" { options.speed = string_from(given.speed); }
+    auto_account(false, t, options, q.mode, ctx, p, ctx.main, single(q, ctx), inout r);
+  }
+  if len(r.reason)>0 {
+    let reason: String = readiness_reason(r, q.en);
+    return failure(msg_target_unusable(q.en, e.label, t.model, reason));
+  }
+  let mut d: Decision = selected_options(q, e, ctx, models, r);
+  if len(d.error)>0 { return move d; }
+  if len(d.selected.target.speed)>0 { r.target.speed = string_from(given.speed); }
+  let moved_target: Target = move r.target; d.selected.target = move moved_target;
+  let moved_choice: Choice = move r.choice; d.selected.choice = move moved_choice;
+  d.by = string_from("target");
+  d.filled = move filled;
+  return move d;
+}
+
+fn explicit_target(q: Request, p: Policy, ctx: Context, role: Role, valid: bool) -> Decision ! alloc {
+  let given: ref Target = q.target;
+  let mut t: Target = empty_target();
+  t.engine = string_from(given.engine);
+  t.account = string_from(given.account);
+  if len(given.account)>0 && given.account != "default" {
+    let mut found: bool = false;
+    for a in &ctx.accounts {
+      if a.id != given.account { continue; }
+      found = true;
+      let owner: String = label(ctx, a.engine);
+      if len(given.engine)>0 && a.engine != given.engine {
+        let engine: String = label(ctx, given.engine);
+        return failure(msg_account_engine_mismatch(q.en, a.name, owner, engine));
+      }
+      if len(given.engine) == 0 {
+        let parsed: Parsed = validate_engine(ctx.engines, a.engine, q.en);
+        if len(parsed.error)>0 {
+          let mut d: Decision = empty_decision();
+          let moved_error: String = move parsed.error; d.error = move moved_error;
+          let moved_wire: Wire = move parsed.wire; d.wire = move moved_wire;
+          let moved_code: String = move parsed.code; d.code = move moved_code;
+          return move d;
+        }
+      }
+      t.engine = string_from(a.engine);
+      break;
+    }
+    if !found { return failure(msg_account_missing(q.en)); }
+  }
+  if len(t.engine) == 0 { t.engine = lower_engine(q, p, ctx, role, valid); }
+  let account: String = resolved_account(t, ctx.main, ctx.representatives);
+  for e in &ctx.engines {
+    if e.id != t.engine { continue; }
+    for a in &ctx.accounts { if a.id == account { return complete(q, p, ctx, e, a.info.models, account); } }
+    return complete(q, p, ctx, e, e.login.info.models, account);
+  }
+  return failure(msg_account_missing(q.en));
+}
+
+fn resolve_role(q: Request, p: Policy, ctx: Context, role: Role, valid: bool) -> Decision ! alloc {
+  if q.explicit { return explicit_target(q, p, ctx, role, valid); }
+  if role.usage != "delegate" {
+    let name: String = role_text(role.role, q.en);
+    if role.usage == "off" { return failure(msg_role_off(q.en, name)); }
+    return failure(msg_role_main(q.en, name));
+  }
+  if len(role.slots)>0 { return from_list(q, p, ctx, role); }
+  return from_main(q, p, ctx, role);
+}
+
+pub fn resolve_delegation_target(q: Request, p: Policy, ctx: Context) -> Decision ! alloc {
+  let mut valid: bool = false;
+  for role in &p.roles { if role.role == q.role { valid = true; break; } }
+  let mut id: String = string_new();
+  if valid { id = string_from(q.role); }
+  else { id = mode_default_role(q.mode); }
+  for role in &p.roles {
+    if role.role != id { continue; }
+    let d: Decision = resolve_role(q, p, ctx, role, valid);
+    if len(d.error)>0 { return move d; }
+    let error: String = allowed_targets_error(p, d.selected.target, ctx, q.en);
+    if len(error)>0 { return failure(move error); }
+    return move d;
+  }
+  return failure(msg_policy_no_targets(q.en));
+}
+
+pub fn target_account_id(t: Target, main: Target, reps: Vec<Assignment>) -> String ! alloc {
+  let id: String = resolved_account(t, main, reps);
+  if id == "default" { return string_new(); }
+  return move id;
+}
+
+pub fn resolve_layers(
+  q: Request,
+  layers: Vec<Layer>,
+  roles: Vec<String>,
+  engines: Vec<String>,
+  ctx: Context
+) -> Decision ! alloc {
+  let p: Policy = resolve_policy(layers, roles, engines);
+  return resolve_delegation_target(q, p, ctx);
+}
