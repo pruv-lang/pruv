@@ -1,0 +1,3 @@
+fn page(ranked: [usize]) -> i64 { return len(ranked); }
+pub fn main() -> () {}
+// parse/small_int_unsupported 1:18: usize: arrays of this width are not available yet (parity row P3-1); only [i64], [u8], [u16], [bool] and [f64] arrays exist
