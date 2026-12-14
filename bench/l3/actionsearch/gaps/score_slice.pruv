@@ -1,4 +1,4 @@
+// An internal mutable record slice lowers to &mut [Score].
 struct Score { total: i64 }
 fn weigh(inout scores: [Score]) -> () {}
 pub fn main() -> () {}
-// type/type_argument 2:1: crate::Score cannot be an array element

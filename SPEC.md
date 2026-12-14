@@ -31,7 +31,8 @@ signature; no null, no exceptions, no implicit conversions, no globals, no overl
 | `bool` | boolean | `bool` |
 | `char` | Unicode scalar value (section 6t) | `char` |
 | `()` | unit | `()` |
-| `[String]`, `[R]`, `[E]` | read-only borrowed slices (R-6p-21, LANG-49) | `&[String]`, `&[R]`, `&[E]` |
+| `[String]`, `[R]`, `[E]`, `[usize]` | read-only borrowed slices (R-6p-21, LANG-49) | `&[String]`, `&[R]`, `&[E]`, `&[usize]` |
+| `inout [R]` | internal mutable slice of records with i64 fields (R-6p-21) | `&mut [R]` |
 | `[i64]` | array of i64 | param: `&[i64]`, local/return: `Vec<i64>` |
 | `[u8]`, `[bool]` | array of bytes 0..=255 / of bools (section 6b) | `&[u8]`/`Vec<u8>`, `&[bool]`/`Vec<bool>` |
 | `inout a: [i64]` (also `[u8]`, `[bool]`, `[T]`) | parameter mode, not a type (section 6g) | `&mut [i64]` (`&mut [u8]`, `&mut [bool]`) |
@@ -6078,7 +6079,7 @@ read by the checker, the verifier and both backends.
   also accept unsigned positions as in R-6p-5e. A signed index other than `i64` is `type/small_int_unsupported`.
   Hash maps use keyed operations without bracket syntax. Numeric range bounds are P4.
   **Measures:** a `decreases` measure may be of any integer type. **Arrays** of these widths (`[u32]`, `[usize]`, ...)
-  are `parse/small_int_unsupported` (parity row P3-1). Code: Rust spells each type by its name, proven arithmetic is
+  are `parse/small_int_unsupported` (parity row P3-1), except for a read parameter `[usize]` (R-6p-21). Code: Rust spells each type by its name, proven arithmetic is
   plain operators, and a proven `usize` index is `*a.get_unchecked(i)` (other unsigned widths add `as usize`); LLVM
   uses `i8 i16 i32 i64` with signed or unsigned instructions and zero-extends a narrower index; `/` and `%` are
   `udiv`/`urem` for every width, since the signed domain rule leaves only non-negative operands. With `--no-verify`
@@ -6748,7 +6749,7 @@ read by the checker, the verifier and both backends.
   `-> Vec<K>`, K with `Option<i64>` / `Option<bool>` fields), which was `codegen/unsupported_type` before; the raw
   entry checks each element's option tags and bool bytes as for any R-6p-21 element. Test:
   [Vec of a scalar-option record](tests/spec/g13_3_vec_scalar_option_record.pruv).
-  **LANG-49.** A read parameter `[T]` borrows a slice of String, record or enum elements
+  **LANG-49.** A read parameter `[T]` borrows a slice of usize, String, record or enum elements
   in internal functions and explicit host entries. The same element must be valid for a read
   `Vec<T>` in that position, including its backend layout restrictions. Records must be nonempty,
   unsealed and free of invariants, host handles and borrowed fields. Owned String, optional
@@ -6769,6 +6770,15 @@ read by the checker, the verifier and both backends.
   [short range](tests/must_reject/lang49_check_range.pruv), [runtime range](tests/runtime/lang49_range.pruv), [optional field](tests/must_reject/lang49_event_index.pruv),
   [vector parameter](tests/must_reject/lang49_window_vec.pruv), [negative cut](tests/must_reject/lang49_transition_range.pruv) and
   [vector field move](tests/must_reject/lang49_entry_move.pruv).
+
+  A read `[usize]` borrows the initialized prefix of a `Vec<usize>` or a host slice.
+  The index and length rules above apply. Owned, taken and mutable `[usize]` arrays remain unsupported.
+  An internal function may borrow `inout xs: [R]` for a non-generic record satisfying the
+  read-slice restrictions above with only `i64` fields. It accepts a mutable vector place
+  or a reborrow of a mutable slice. Use `vec_at_mut::<R>(inout xs, i)` to edit an element.
+  The slice cannot be moved, replaced, resized, or passed as a vector. It has no host entry ABI.
+  See [runtime](tests/runtime/e5_slices.pruv), [read forwarding](tests/must_reject/e5_usize.pruv)
+  and [resize rejection](tests/must_reject/e5_resize.pruv).
 
   A native `Vec<E>` can also hold a non-generic enum owning text. Alongside empty variants and i64, bool,
   u64 and usize fields, it admits String and flat records of i64, bool, String and `Option<String>` with
@@ -8670,7 +8680,9 @@ docs/RUST_PARITY_SPEC.md section 17.
   element value needs its own bounds guard (`verify/call_requires`). Rust calls it inside the method closure,
   `(v).sort_by(|pruv_a, pruv_b| self::f(ctx, pruv_a, pruv_b).cmp(&0))` (reserved binder names, so a capture named
   `a`, `b` or `e` is never shadowed), with no clone; LLVM lowers the captures once before the sort and
-  passes them to every direct call. A keyed sort with captures gets only the length and permutation facts (no key order).
+  passes them to every direct call. Captured host record slices retain their element accessors
+  in the lifted function ([runtime](tests/runtime/e4_nested_state.pruv), [bounds](tests/must_reject/e5_host_sort.pruv)).
+  A keyed sort with captures gets only the length and permutation facts (no key order).
   Both back ends and a one-module program (R-6g) take it. Rejected: an element parameter that is `inout`/`take`, of
   another type or of the wrong count (`type/closure_kind`); a body that assigns, passes `inout` or moves a capture
   (`type/closure_kind`); a capture with no declared type such as a `for` binder, including the `enumerate` index and

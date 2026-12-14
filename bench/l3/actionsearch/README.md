@@ -18,10 +18,9 @@ Omit `--smoke` for correctness only. The driver archives the pinned sources into
 a temporary directory, runs their catalog builder, and exports the 816-entry
 default list to `work/defaultActions.json`. It combines the shared root and
 test probes for verified Rust and LLVM emission. For the full Rust lane it
-adds the unchanged index functions and batch test entry under `gaps/`.
-The separate minimal repros are excluded. No compiler changes or custom trusted
-functions are used. The harness only decodes fixtures, calls entries and encodes
-or times results.
+adds the index functions and batch test entry under `gaps/`.
+The separate minimal repros are excluded. No custom trusted functions are used.
+The harness only decodes fixtures, calls entries and encodes or times results.
 
 ## Boundary and oracle
 
@@ -59,11 +58,10 @@ The driver checks SHA-256 per line and exact stream equality. These streams over
 | Stream | Cases | Compared with TS | SHA-256 |
 | --- | ---: | --- | --- |
 | Ranked ids and native page | 3,320 | Hand, Rust | `d795da727b06e585257ec5c022adea23d9f7425cf90439cfe968425e7596d0ec` |
-| All independent probes | 46,242 | Hand, Rust | `1fbbfb80b6e304aa68d2dc8a3ddb75470feb8ca1f66cfcba0df8bf2b19000c88` |
-| Same probes excluding six default orders | 46,236 | Hand, Rust, LLVM | `ad16558035e00e17bfd2b92a726b7a3fa24c81ac58e42ef32a9e851b517403f7` |
+| All independent probes | 46,242 | Hand, Rust, LLVM | `1fbbfb80b6e304aa68d2dc8a3ddb75470feb8ca1f66cfcba0df8bf2b19000c88` |
 
 Shared probes cover 4,951 field records, 34,657 row weights, 3,320 token lists
-and 3,308 pages. Full search batches contain 261 empty-catalog, 266 singleton,
+and 3,308 pages, plus six default orders. Full search batches contain 261 empty-catalog, 266 singleton,
 300 Korean and 299 English edge, 1,893 real-catalog and 301 large-catalog cases.
 The generator includes all schema fields, missing optional fields, empty keys,
 4,096 entries, equal scores, a supplementary/BMP ordering boundary, Greek sigma,
@@ -83,36 +81,32 @@ Gap numbers below refer to SHADOW-ACTSEARCH-Gn.
 | channel_rank | Borrowed channel, fixed cases | 0 |
 | weight | Scalar byte remap | 0 |
 | compare | Borrowed names, one byte walk | 0 |
-| name_order | Borrowed entries, one index vector and stable sort | 0, LLVM G2 |
+| name_order | Borrowed entries, one index vector and stable sort | 0 |
 | default_actions | Consume picks, two stable sorts, round assignment and id gathering, one output vector | 0 |
 | append | Mutate caller's text builder, borrowed part | 0 |
 | search_fields | Borrow entry, one text builder, key loop and vector, lowercase strings | 0 |
 | index_field | Mutate map, one UTF-16 walk, one id vector per new pair | 0, LLVM G1 |
-| make_index | Borrow entries, own rows, picks and map, row and key loops | 0 internally, G1/G2/G5 |
+| make_index | Borrow entries, own rows, picks and map, row and key loops | 0 internally, G1/G5 |
 | delimiter | Scalar comparisons | 0 |
 | tokens | Borrow query slices into a mutable view vector, one scalar walk | 0 |
 | segment | Two nested borrowed splits | 0 |
 | weigh_row | Borrow row and word, mutate score, one key walk | 0 |
-| weigh | Pair walk and either full or shortest-list walk, no copies | G3 mutable vector borrow vs slice |
-| rank_actions | Lowercase once, token and part views, borrowed set, scores and id vector, stable sort, remap ids in place | 0, depends on G1/G3 |
+| weigh | Pair walk and either full or shortest-list walk, no copies | 0 |
+| rank_actions | Lowercase once, token and part views, borrowed set, scores and id vector, stable sort, remap ids in place | 0, depends on G1 |
 | quote | Escape scalar walk into caller's string | 0 |
-| hints | One bounded walk and one output string | G4 vector borrow vs slice |
-| page | Borrow entries and ids, one walk and output string, optional hints | G4 vector borrow vs slice |
+| hints | One bounded walk and one output string | 0 |
+| page | Borrow entries and ids, one walk and output string, optional hints | 0 |
 | native_action_search | Guard, obtain ids, return optional page | 0, depends on ranking and page |
 
 ## Reproductions and smoke
 
 For a minimal repro, copy one file as `work/root.pruv` next to a copy of
 `pruv.json`, then run verified pruvc with that manifest and the indicated emit
-mode. Each file records the exact diagnostic.
+mode. The remaining gaps are listed below. The three positive examples in
+`gaps/name_order.pruv`, `gaps/ranked_slice.pruv` and `gaps/score_slice.pruv`
+compile on both backends.
 
 - G1 `gaps/postings.pruv`, ll. LLVM rejects the map of postings inside Index.
-- G2 `gaps/name_order.pruv`, ll. On arm64 macOS, the sort comparator reads
-  the captured Rust slice as native records. The generated binding faults on
-  two entries named z and a. Run under a debugger only. The shared LLVM
-  suite excludes the callback and default-order entry.
-- G3 `gaps/score_slice.pruv`, rs or ll. Mutable record slices are rejected.
-- G4 `gaps/ranked_slice.pruv`, rs or ll. Read usize slices are rejected.
 - G5 `gaps/return_index.pruv`, rs. The index can stay in Pruv but cannot be
   returned from a root host entry. The full test holds it inside the batch.
 

@@ -1,0 +1,3 @@
+struct Score { total: i64 }
+fn grow(inout scores: [Score]) -> () { vec_clear::<Score>(inout scores); }
+pub fn main() -> () {}

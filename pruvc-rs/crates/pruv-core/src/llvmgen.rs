@@ -5029,7 +5029,7 @@ impl<'a> FnGen<'a> {
         let hold = self.g6_out(&lt);
         // the heap scratch is released through pruv_free_v2, declared in DECLS_U8
         self.m.g6_v2 = true;
-        let s = SortCb { f, keyed: e.name.ends_with("_by_key"), elem: elem.to_string(), lt, size: size.clone(), hold, extra, caps: captures.len() };
+        let s = SortCb { f, keyed: e.name.ends_with("_by_key"), elem: elem.to_string(), lt, size: size.clone(), hold, extra, captures };
         let small = self.op(format!("icmp ule i64 {n}, 20"))?;
         let short = self.label("sortshort");
         let long = self.label("sortlong");
@@ -5138,11 +5138,45 @@ impl<'a> FnGen<'a> {
         Ok(V::unit())
     }
 
+    /// Lifted sort callbacks pass captures as leading parameters. Like ordinary calls,
+    /// they must carry the host layout and shim context through every such parameter.
+    fn call_target(&mut self, f: &Function, actuals: &[Expr], args: &mut Vec<String>) -> String {
+        let mut callee = if self.m.explicit {
+            // G4 A3 (docs/G4_SPEC.md 4): verified calls go to the body (requires proved); safe-mode calls go through the
+            // checked wrapper only when the callee has a requires (no wrapper exists otherwise)
+            format!("@{}__pruv_{}", mangle(&f.name), if !self.verified && !f.requires.is_empty() { "entry" } else { "body" })
+        } else {
+            format!("@{}__pruv_{}", mangle(&f.name), if self.verified { "body" } else { "entry" })
+        };
+        // GAPFIX-23: host views passed whole go to the callee's host-view clone (host_view_params checked that each such
+        // callee parameter qualifies), keyed by position and root
+        let roots: Vec<(usize, (String, String))> = actuals.iter().enumerate().filter_map(|(k, a)| match a {
+            Expr::Var(v) => self.hv.get(&v.name).map(|r| (k, r.clone())),
+            _ => None,
+        }).collect();
+        let nested: Vec<_> = actuals.iter().enumerate().filter_map(|(k, a)| match a {
+            Expr::Var(v) => self.hv_nested.get(&v.name).map(|shim| (k, shim.clone())),
+            _ => None,
+        }).collect();
+        if !roots.is_empty() || !nested.is_empty() {
+            // length-prefixed parts, so distinct (position, root) lists never spell the same name (GAPFIX-23 audit)
+            let key: String = roots.iter().map(|(k, (rf, rp))| { let (rf, rp) = (mangle(rf), mangle(rp)); format!("_{k}_{}{rf}_{}{rp}", rf.len(), rp.len()) }).collect();
+            let nested_key: String = nested.iter().map(|(k, shim)| format!("_n{k}_{}{shim}", shim.len())).collect();
+            let name = format!("{}__hv{key}{nested_key}__pruv_body", mangle(&f.name));
+            let map = roots.into_iter().map(|(k, r)| (f.params[k].name.clone(), r)).collect();
+            self.m.hv_clones.entry(name.clone()).or_insert_with(|| (f.name.clone(), map, nested.into_iter().map(|(k, shim)| (f.params[k].name.clone(), shim)).collect()));
+            callee = format!("@{name}");
+            args.push("ptr %hv.t".to_string());
+            args.push("ptr %hv.k".to_string());
+        }
+        callee
+    }
+
     /// The callback's result for borrowed elements at these slot addresses (the argument passing of a user call:
     /// an extended element by address, a scalar or plain aggregate by value).
     fn sort_callback(&mut self, s: &SortCb, slots: &[&str]) -> R<String> {
         let mut args = s.extra.clone();
-        for (p, slot) in s.f.params[s.caps..].iter().zip(slots) {
+        for (p, slot) in s.f.params[s.captures.len()..].iter().zip(slots) {
             if s.elem == VIEW_ELEM {
                 let view = self.op(format!("load {ARR}, ptr {slot}"))?;
                 args.push(format!("ptr {}", self.op(format!("extractvalue {ARR} {view}, 0"))?));
@@ -5174,11 +5208,7 @@ impl<'a> FnGen<'a> {
             }
         }
         if self.cost { self.cost_call(&s.f.name, &args)?; }
-        let callee = if self.m.explicit {
-            format!("@{}__pruv_{}", mangle(&s.f.name), if !self.verified && !s.f.requires.is_empty() { "entry" } else { "body" })
-        } else {
-            format!("@{}__pruv_{}", mangle(&s.f.name), if self.verified { "body" } else { "entry" })
-        };
+        let callee = self.call_target(s.f, s.captures, &mut args);
         self.op(format!("call i64 {callee}({})", args.join(", ")))
     }
 
@@ -10988,34 +11018,7 @@ impl<'a> FnGen<'a> {
                 region.remove(*at);
             }
         }
-        let mut callee = if self.m.explicit {
-            // G4 A3 (docs/G4_SPEC.md 4): verified calls go to the body (requires proved); safe-mode calls go through the
-            // checked wrapper only when the callee has a requires (no wrapper exists otherwise)
-            format!("@{}__pruv_{}", mangle(&f.name), if !self.verified && !f.requires.is_empty() { "entry" } else { "body" })
-        } else {
-            format!("@{}__pruv_{}", mangle(&f.name), if self.verified { "body" } else { "entry" })
-        };
-        // GAPFIX-23: host views passed whole go to the callee's host-view clone (host_view_params checked that each such
-        // callee parameter qualifies), keyed by position and root
-        let roots: Vec<(usize, (String, String))> = e.args.iter().enumerate().filter_map(|(k, a)| match a {
-            Expr::Var(v) => self.hv.get(&v.name).map(|r| (k, r.clone())),
-            _ => None,
-        }).collect();
-        let nested: Vec<_> = e.args.iter().enumerate().filter_map(|(k, a)| match a {
-            Expr::Var(v) => self.hv_nested.get(&v.name).map(|shim| (k, shim.clone())),
-            _ => None,
-        }).collect();
-        if !roots.is_empty() || !nested.is_empty() {
-            // length-prefixed parts, so distinct (position, root) lists never spell the same name (GAPFIX-23 audit)
-            let key: String = roots.iter().map(|(k, (rf, rp))| { let (rf, rp) = (mangle(rf), mangle(rp)); format!("_{k}_{}{rf}_{}{rp}", rf.len(), rp.len()) }).collect();
-            let nested_key: String = nested.iter().map(|(k, shim)| format!("_n{k}_{}{shim}", shim.len())).collect();
-            let name = format!("{}__hv{key}{nested_key}__pruv_body", mangle(&f.name));
-            let map = roots.into_iter().map(|(k, r)| (f.params[k].name.clone(), r)).collect();
-            self.m.hv_clones.entry(name.clone()).or_insert_with(|| (f.name.clone(), map, nested.into_iter().map(|(k, shim)| (f.params[k].name.clone(), shim)).collect()));
-            callee = format!("@{name}");
-            args.push("ptr %hv.t".to_string());
-            args.push("ptr %hv.k".to_string());
-        }
+        let callee = self.call_target(f, &e.args, &mut args);
         if fixed_key(&f.ret).is_some() {
             // P7-1: the callee writes the array into fresh caller storage; the value is that address
             let outp = self.new_out(&f.ret);
@@ -15509,10 +15512,10 @@ struct SortCb<'f> {
     lt: String,
     size: String,
     hold: String,
-    /// GAPFIX-32: the lowered read captures of a comparator closure, after the element arguments
+    /// GAPFIX-32: the lowered read captures of a comparator closure, before the element arguments
     extra: Vec<String>,
-    /// GAPFIX-32: the number of capture parameters (one capture may lower to several IR arguments in `extra`)
-    caps: usize,
+    /// GAPFIX-32: the original capture arguments (one capture may lower to several IR arguments in `extra`)
+    captures: &'f [Expr],
 }
 
 struct NativeVec {
