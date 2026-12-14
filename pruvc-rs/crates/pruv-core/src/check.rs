@@ -4729,15 +4729,25 @@ impl Checker {
                         "use an i64 or a plain enum error"));
                 }
             }
-            // DOC-1: a direct Rust result can move a String-keyed posting
-            // index as a whole. Do not widen option, parameter or map-value rules.
+            // A direct Rust result moves the index as a whole. Integer-keyed
+            // posting lists own their Vec<usize> and need no host conversion.
+            let postings = |key: &str| {
+                let Some(name) = key.strip_prefix("hashmap<i64,").and_then(|t| t.strip_suffix('>')) else { return false };
+                self.struct_decl(name).is_some_and(|s| s.tparams.is_empty() && s.host.is_none() && !s.sealed
+                    && s.invariants.is_empty() && s.fields.len() == 1 && !s.fields[0].borrowed && s.fields[0].ty == "vec<usize>")
+            };
             let index_record = !napi && ret.is_user_type() && ret.args.is_empty()
                 && !crate::gtype::is_tuple_name(&ret.name)
                 && self.struct_decl(&f.ret).is_some_and(|d| d.tparams.is_empty() && d.host.is_none()
-                    && d.fields.iter().any(|a| a.ty == "hashmap<string,i64>")
-                    && d.fields.iter().all(|a| matches!(a.ty.as_str(), "hashmap<string,i64>" | "i64" | "f64")
-                        || a.ty.starts_with("vec<") && (host_vector(&a.ty)
-                            || GType::from_key(&a.ty).args.first().is_some_and(|t| self.plain_collection_struct(t)))));
+                    && if d.fields.iter().any(|a| postings(&a.ty)) {
+                        !d.sealed && d.invariants.is_empty() && d.fields.iter().all(|a| !a.borrowed
+                            && (postings(&a.ty) || a.ty.starts_with("vec<") && host_vector(&a.ty)))
+                    } else {
+                        d.fields.iter().any(|a| a.ty == "hashmap<string,i64>")
+                            && d.fields.iter().all(|a| matches!(a.ty.as_str(), "hashmap<string,i64>" | "i64" | "f64")
+                                || a.ty.starts_with("vec<") && (host_vector(&a.ty)
+                                    || GType::from_key(&a.ty).args.first().is_some_and(|t| self.plain_collection_struct(t))))
+                    });
             // R-6f-12 (LG-27): a bare owned `Vec<String>` result moves to the Rust host by value.
             if !index_record && !(napi && f.ret == "process") && !self.handle(&ret) && f.ret != "result<vec<i64>>" && f.ret != "string" && f.ret != "vec<string>" && !nested_result && !string_result && !host_vector(&f.ret) && !host_map(&f.ret) && !self.is_result_record(record) && !self.is_result_enum(&ret) && !native_option_result && (crate::llvmgen::host_enum(&self.tt, &f.ret).is_none() && crate::llvmgen::host_tuple(&self.tt, &f.ret).is_none()) {
                 sig.push(("the result".to_string(), f.ret.as_str()));

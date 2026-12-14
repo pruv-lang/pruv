@@ -3,4 +3,4 @@ pub struct Index { grams: HashMap<i64,Posting> }
 pub fn make_index() -> Index ! alloc {
     return Index{grams:map_new::<i64,Posting>()};
 }
-// type/entry_signature 3:5: host entry crate::make_index cannot have the type crate::Index in the result
+// Accepted by Rust. LLVM still needs G1 for the posting map.

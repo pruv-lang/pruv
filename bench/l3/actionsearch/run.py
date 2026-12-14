@@ -65,7 +65,7 @@ def build(compiler):
     (WORK/'root.pruv').write_text(shared)
     flags = [compiler, 'root.pruv', '--manifest', 'pruv.json', '--proof-cache', 'proofs']
     run(*flags,'--emit','rs','-o','core.rs','--also-llvm','native.ll','native.rs',cwd=WORK)
-    (WORK/'root.pruv').write_text(shared + (HERE/'gaps/index.pruv').read_text() +
+    (WORK/'root.pruv').write_text(shared + (HERE/'index.pruv').read_text() +
                                    (HERE/'gaps/batch.pruv').read_text())
     run(*flags,'--emit','rs','-o','generated.rs',cwd=WORK)
     resources(10)
@@ -138,7 +138,7 @@ def shape(source, pruv):
 
 def structure():
     types, hand = shape((HERE/'hand.rs').read_text(),False)
-    records, pruv = shape((HERE/'root.pruv').read_text()+(HERE/'gaps/index.pruv').read_text(),True)
+    records, pruv = shape((HERE/'root.pruv').read_text()+(HERE/'index.pruv').read_text(),True)
     if records != types or len(types) != 6 or hand.keys() != pruv.keys() or len(hand) != 19:
         raise RuntimeError('Review type or function inventory')
     for name in hand:

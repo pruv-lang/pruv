@@ -151,6 +151,15 @@ fn main() {
                 let n = r.number();
                 #[cfg(not(native))]
                 if mode == "full" {
+                    {
+                        let index = make_index(&entries);
+                        assert_eq!(index.rows.len(), entries.len());
+                        assert!(index.defaults.iter().all(|&id| id < entries.len()));
+                        for posting in index.grams.values() {
+                            assert!(posting.ids.iter().all(|&id| id < index.rows.len()));
+                            assert!(posting.ids.windows(2).all(|w| w[0] < w[1]));
+                        }
+                    }
                     let qs: Vec<_> = (0..n)
                         .map(|_| {
                             let line = lines.next().unwrap();

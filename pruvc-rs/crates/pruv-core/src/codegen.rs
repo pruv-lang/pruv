@@ -9925,7 +9925,7 @@ fn gen_rust_concrete_core(
                     )));
                 }
                 if f.ret == "option<array_u8>" || tt.decl(&f.ret).is_some_and(|d|
-                    d.all_fields().iter().any(|a| a.ty == "hashmap<string,i64>"))
+                    d.all_fields().iter().any(|a| a.ty == "hashmap<string,i64>" || a.ty.starts_with("hashmap<i64,")))
                     || crate::llvmgen::host_record_result(&tt, &f.ret).is_some()
                     || f.params.iter().any(|p| crate::llvmgen::host_record_param(&tt, p).is_some())
                     || crate::llvmgen::host_tuple(&tt,&f.ret).is_some() || f.params.iter().any(|p| crate::llvmgen::host_tuple(&tt,&p.ty).is_some()) || crate::llvmgen::host_enum(&tt, &f.ret).is_some() || key_is_collection(&f.ret)
