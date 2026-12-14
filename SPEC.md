@@ -5407,7 +5407,8 @@ whatever a descendant holds (R-6l-5).
   the caller's group. Windows uses CREATE_NO_WINDOW without suspension or a new group.
   Wait, exit polling and kill cover only the direct child. Its PID does not identify a new
   group for signalling. Descendants receive no cleanup guarantee.
-  Tests [runtime and proof](tests/runtime/g10p_tree.pruv), [hand Rust](tests/g10_proc/detached.rs).
+  Tests [accept](tests/spec/r6l_9_direct.pruv), [reject](tests/spec/r6l_9_stdin.pruv),
+  [runtime and proof](tests/runtime/g10p_tree.pruv), [hand Rust](tests/g10_proc/detached.rs).
 - R-6l-1 A `proc_read` whose `max` is not proved to be in `1..=2^40` is `verify/call_requires`. Tests:
   [accept](tests/spec/r6l_1_read_max_ok.pruv), [reject](tests/spec/r6l_1_read_max_zero.pruv).
 - R-6l-2 `proc_args_push(take a, arg)` requires `proc_args_len(a) < 2^40` and ensures the count is one more; a
