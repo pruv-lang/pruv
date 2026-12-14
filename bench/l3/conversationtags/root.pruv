@@ -1,0 +1,51 @@
+// Test adapter only. Rebuild the parsed fixture tree before calling a reader.
+// Each row names its parent in preorder. Numeric leaves carry IEEE-754 bits.
+mod tags;
+pub struct Node { parent: i64, key: String, kind: i64, text: String, bits: u64 }
+
+fn tree(nodes: Vec<Node>, i: i64) -> crate::tags::Json ! alloc
+    requires 0 <= i && i < len(nodes)
+    decreases len(nodes) - i
+{
+    let k: i64 = vec_get::<Node>(nodes, i).kind;
+    if k == 0 { return crate::tags::Json::Null; }
+    if k == 1 { return crate::tags::Json::Bool(vec_get::<Node>(nodes, i).bits != 0); }
+    if k == 2 { return crate::tags::Json::Num(f64_from_bits(vec_get::<Node>(nodes, i).bits)); }
+    if k == 3 { return crate::tags::Json::Text(string_from(vec_get::<Node>(nodes, i).text)); }
+    if k == 4 {
+        let mut items: Vec<crate::tags::Json> = vec_new::<crate::tags::Json>();
+        for j in i + 1..len(nodes) invariant len(items) <= j {
+            if vec_get::<Node>(nodes, j).parent == i {
+                items = vec_push::<crate::tags::Json>(move items, tree(nodes, j));
+            }
+        }
+        return crate::tags::Json::Array(move items);
+    }
+    let mut fields: Vec<crate::tags::Field> = vec_new::<crate::tags::Field>();
+    for j in i + 1..len(nodes) invariant len(fields) <= j {
+        if vec_get::<Node>(nodes, j).parent == i {
+            fields = vec_push::<crate::tags::Field>(move fields, crate::tags::Field {
+                key: string_from(vec_get::<Node>(nodes, j).key), value: tree(nodes, j)
+            });
+        }
+    }
+    return crate::tags::Json::Object(move fields);
+}
+
+pub fn judge(op: i64, nodes: Vec<Node>, rounds: i64) -> crate::tags::Reply ! alloc
+    requires len(nodes) > 0
+{
+    let r: crate::tags::Json = tree(nodes, 0);
+    let mut out: crate::tags::Reply = crate::tags::Reply::Reject;
+    for i in 0..rounds {
+        out = read(op, r);
+    }
+    return move out;
+}
+
+fn read(op: i64, r: crate::tags::Json) -> crate::tags::Reply ! alloc {
+    if op == 0 { return crate::tags::create_tag(r); }
+    if op == 1 { return crate::tags::update_tag(r); }
+    if op == 2 { return crate::tags::delete_tag(r); }
+    return crate::tags::set_session_tag(r);
+}

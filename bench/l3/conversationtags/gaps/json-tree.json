@@ -1,0 +1,1 @@
+{"stage": "type", "line": 2, "col": 5, "code": "entry_signature", "message": "host entry crate::reader cannot have the type crate::Json in parameter value", "fix": "keep it Pruv-callable (child `pub` or private) and expose a scalar/value wrapper at the root", "file": "json-tree.pruv"}
