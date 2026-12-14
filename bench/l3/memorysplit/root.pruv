@@ -1,0 +1,819 @@
+// Lair 83dad069e. ECMAScript whitespace helpers shared with unifieddiff.
+fn space_at(t: str, k: usize) -> usize
+  requires k < len(t)
+  ensures result <= 3 && k + result <= len(t)
+{
+  let n: usize = len(t);
+  let c: i64 = i64(t[k]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && k + 1 < n && t[k + 1] == 160 { return 2; }
+  if k + 2 < n {
+    let d: i64 = i64(t[k + 1]);
+    let e: i64 = i64(t[k + 2]);
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+fn space_before(t: str, lo: usize, hi: usize) -> usize
+  requires lo < hi && hi <= len(t)
+  ensures result <= 3 && lo + result <= hi
+{
+  let c: i64 = i64(t[hi - 1]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 { return 2; }
+  if hi - lo >= 3 {
+    let a: i64 = i64(t[hi - 3]);
+    let d: i64 = i64(t[hi - 2]);
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+
+fn trim_start(t: str, a: usize, b: usize) -> usize
+  requires a <= b && b <= len(t)
+  ensures a <= result && result <= b
+{
+  let mut i: usize = a;
+  while i < b
+    invariant a <= i && i <= b
+    decreases b - i
+  {
+    let n: usize = space_at(t, i);
+    if n == 0 || i + n > b { break; }
+    i = i + n;
+  }
+  return i;
+}
+fn trim_end(t: str, a: usize, b: usize) -> usize
+  requires a <= b && b <= len(t)
+  ensures a <= result && result <= b
+{
+  let mut i: usize = b;
+  while i > a
+    invariant a <= i && i <= b
+    decreases i - a
+  {
+    let n: usize = space_before(t, a, i);
+    if n == 0 { break; }
+    i = i - n;
+  }
+  return i;
+}
+
+fn part(s: str, lo: usize, hi: usize) -> ref str from(s)
+  ensures len(result) <= len(s)
+  ensures lo <= hi ==> len(result) <= hi - lo
+{
+  if lo <= hi && hi <= len(s) && is_char_boundary(s, i64(lo)) && is_char_boundary(s, i64(hi)) {
+    return subview(s, i64(lo), i64(hi));
+  }
+  return subview(s, 0, 0);
+}
+
+pub struct MemorySplitItem { text: String, section: Option<String>, noise: bool }
+pub struct MemorySplitResult { items: Vec<MemorySplitItem>, dropped: usize, more: bool }
+
+fn trim(s: str) -> ref str from(s)
+  ensures len(result) <= len(s)
+{
+  let lo: usize = trim_start(s, 0, len(s));
+  return part(s, lo, trim_end(s, lo, len(s)));
+}
+
+fn clip(s: str, max_units: usize) -> ref str from(s)
+  requires max_units <= 2000
+  ensures len(result) <= len(s) && len(result) <= 4 * max_units
+{
+  if len(s) <= max_units { return s; }
+  let mut left: usize = max_units;
+  for (i, c) in s.char_indices()
+    invariant left <= max_units && usize(index(c)) <= 4 * (max_units - left)
+  {
+    if c.len_utf16() > left { return subview(s, 0, i); }
+    left = left - c.len_utf16();
+  }
+  return s;
+}
+
+// Keep internal non-control whitespace unless its run contains a line separator.
+fn normalize(s: str) -> String ! alloc
+  requires len(s) <= 16777216
+  ensures len(result) <= len(s)
+{
+  let mut out: String = string_with_capacity(len(s));
+  let mut last: i64 = 0;
+  // A removed control still separates two whitespace runs before trimming.
+  let mut run: i64 = 0;
+  let mut newline: bool = false;
+  for c in s.chars()
+    invariant 0 <= last && last <= run && run <= len(out) && len(out) <= index(c)
+    invariant newline ==> run < index(c)
+    invariant is_char_boundary(out, last) && is_char_boundary(out, run)
+  {
+    let v: i64 = i64(c);
+    if v == 13 || v == 10 || v == 8232 || v == 8233 {
+      newline = true;
+    } else if v == 65279 || (c.is_whitespace() && v != 133) {
+      if !newline && last > 0 && v >= 32 { out = string_push_char(move out, v); }
+    } else {
+      if newline {
+        out = string_truncate(move out, run);
+        if last > 0 { out = string_push_char(move out, 32); }
+        newline = false;
+      }
+      if v >= 32 && (v < 127 || v > 159) {
+        out = string_push_char(move out, v);
+        last = len(out);
+      }
+      run = len(out);
+    }
+  }
+  return string_truncate(move out, last);
+}
+
+fn redacted_body(s: str) -> bool {
+  let mut found: bool = false;
+  let mut skip: i64 = 0;
+  for (i, c) in s.char_indices() {
+    if i < skip { continue; }
+    let v: i64 = i64(c);
+    if (v >= 97 && v <= 122) || (v >= 48 && v <= 57) || (v >= 44032 && v <= 55203) {
+      if found || len(s) - i < 8 || !eq_range(s, i, "redacted", 0, 8) { return false; }
+      found = true;
+      skip = i + 8;
+    }
+  }
+  return found;
+}
+
+fn redacted(s: str) -> bool {
+  let mut after: usize = 0;
+  let mut units: usize = 0;
+  for (i, c) in s.char_indices()
+    invariant units <= 80
+  {
+    if i64(c) == 58 || i64(c) == 65306 { after = usize(i) + c.len_utf8(); break; }
+    units = units + c.len_utf16();
+    if units > 80 { break; }
+  }
+  return redacted_body(s) || (after > 0 && redacted_body(part(s, after, len(s))));
+}
+
+fn noise_of(s: str) -> bool ! alloc
+  requires len(s) <= 16777216
+{
+  if s.ends_with(":") || s.ends_with("：") { return true; }
+  let low: String = s.to_lowercase();
+  return low.contains("no stored memories") || low.contains("no saved memories") ||
+    s.contains("저장된 기억이 없") || redacted(low) ||
+    (s.encode_utf16().count() <= 200 && (low.contains("complete set") || low.contains("complete list") ||
+      s.contains("전부입니다") || s.contains("모두입니다")));
+}
+
+fn boundary(s: str) -> bool {
+  let mut width: usize = 1;
+  if s.starts_with("–") || s.starts_with("—") { width = 3; }
+  else if !(s.starts_with("-") || s.starts_with("*") || s.starts_with("=") || s.starts_with("_")) { return false; }
+  if len(s) < 3 * width { return false; }
+  for i in width..usize(len(s)) {
+    if s[i] != s[i - width] { return false; }
+  }
+  return true;
+}
+
+fn heading(s: str) -> Option<ref str> from(s) {
+  let mut n: usize = 0;
+  while n < len(s) && s[n] == 35
+    invariant n <= len(s)
+    decreases len(s) - n
+  { n = n + 1; }
+  if n == 0 || n > 6 || n == len(s) || (s[n] != 32 && s[n] != 9) { return None; }
+  let mut end: usize = len(s);
+  while end > n && s[end - 1] == 35
+    invariant n <= end && end <= len(s)
+    decreases end
+  { end = end - 1; }
+  return Some(trim(part(s, n, end)));
+}
+
+fn colon(s: str) -> usize
+  ensures result <= len(s)
+{
+  if s.ends_with(":") { return 1; }
+  if s.ends_with("：") { return 3; }
+  return 0;
+}
+
+fn bold_title(s: str) -> Option<ref str> from(s) {
+  let end: usize = len(s) - colon(s);
+  if end <= 4 || !(s.starts_with("**") || s.starts_with("__")) { return None; }
+  let mark: ref str = part(s, 0, 2);
+  let body: ref str = part(s, 0, end);
+  if !body.ends_with(mark) { return None; }
+  let inner: ref str = trim(part(s, 2, end - 2));
+  if len(inner) == 0 || inner.contains(mark) { return None; }
+  return Some(inner);
+}
+
+fn colon_title(s: str) -> Option<ref str> from(s) {
+  let cut: usize = colon(s);
+  if cut == 0 { return None; }
+  let name: ref str = trim(part(s, 0, len(s) - cut));
+  if len(name) == 0 || name.encode_utf16().count() > 40 || name.contains(":") || name.contains("：") { return None; }
+  return Some(name);
+}
+
+fn unknown(s: str) -> bool {
+  return len(s) >= 9 && s[0] == 91 && s[8] == 93 &&
+    (s[1] == 85 || s[1] == 117) && (s[2] == 78 || s[2] == 110) &&
+    (s[3] == 75 || s[3] == 107) && (s[4] == 78 || s[4] == 110) &&
+    (s[5] == 79 || s[5] == 111) && (s[6] == 87 || s[6] == 119) &&
+    (s[7] == 78 || s[7] == 110);
+}
+
+fn date(s: str) -> bool {
+  if unknown(s) { return true; }
+  if len(s) < 6 || s[0] != 91 || s[1] < 48 || s[1] > 57 { return false; }
+  let mut i: usize = 2;
+  while i < len(s) && i <= 32
+    invariant i <= len(s)
+    decreases len(s) - i
+  {
+    let c: i64 = i64(s[i]);
+    if c == 93 { return i >= 5; }
+    if (c < 48 || c > 57) && c != 46 && c != 47 && c != 58 && c != 84 && c != 90 &&
+      c != 116 && c != 122 && c != 32 && c != 45 { return false; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn marker_start(s: str) -> Option<usize> {
+  if s.starts_with("• ") || s.starts_with("•\t") { return Some(3); }
+  if len(s) >= 2 && (s[0] == 45 || s[0] == 42) && (s[1] == 32 || s[1] == 9) { return Some(1); }
+  let mut i: usize = 0;
+  while i < 3 && i < len(s) && s[i] >= 48 && s[i] <= 57
+    invariant i <= 3
+    decreases 3 - i
+  { i = i + 1; }
+  if i > 0 && i + 1 < len(s) && (s[i] == 46 || s[i] == 41) && space_at(s, i + 1) > 0 { return Some(i + 1); }
+  if date(s) { return Some(0); }
+  return None;
+}
+
+fn marker(s: str) -> Option<ref str> from(s) {
+  match marker_start(s) {
+    None => { return None; }
+    Some(start) => {
+      let rest: ref str = trim(part(s, start, len(s)));
+      if len(rest) == 0 { return None; }
+      if !unknown(rest) { return Some(rest); }
+      let tail: ref str = trim(part(rest, 9, len(rest)));
+      let mut n: usize = 0;
+      if tail.starts_with("-") || tail.starts_with(":") { n = 1; }
+      else if tail.starts_with("–") || tail.starts_with("—") { n = 3; }
+      let value: ref str = trim(part(tail, n, len(tail)));
+      if len(value) == 0 { return None; }
+      return Some(value);
+    }
+  }
+}
+
+struct Line { end: usize, next: usize }
+
+fn line_at(s: str, start: usize) -> Line
+  requires start <= len(s)
+  ensures start <= result.end && result.end <= len(s)
+  ensures result.end < result.next && result.next <= len(s) + 1
+{
+  let mut end: usize = start;
+  while end < len(s) && s[end] != 10 && s[end] != 13
+    invariant start <= end && end <= len(s)
+    decreases len(s) - end
+  { end = end + 1; }
+  let mut next: usize = end + 1;
+  if next < len(s) && s[end] == 13 && s[next] == 10 { next = next + 1; }
+  return Line { end: end, next: next };
+}
+
+struct Unwrapped { text: String, dropped: usize }
+
+// Retain the original borrow unless the inside wins. Include the final empty line.
+fn unwrap_fence(s: str) -> Option<Unwrapped> ! alloc
+  requires len(s) <= 1048576
+  ensures is_some(result) ==> len(some_val(result).text) <= 2097154
+{
+  if !s.contains("```") && !s.contains("~~~") { return None; }
+  let mut text: String = string_new();
+  let mut at: usize = 0;
+  let mut fence: usize = 0;
+  let mut inside: usize = 0;
+  let mut outside: usize = 0;
+  let mut dropped: usize = 0;
+  while at <= len(s)
+    invariant at <= len(s) + 1 && inside <= at && outside <= at && dropped <= at
+    invariant len(text) <= 2 * at
+    decreases len(s) + 1 - i64(at)
+  {
+    let line: Line = line_at(s, at);
+    let raw: ref str = part(s, at, line.end);
+    at = line.next;
+    let head: ref str = trim(raw);
+    let mut mark: usize = 0;
+    if head.starts_with("```") { mark = 1; }
+    else if head.starts_with("~~~") { mark = 2; }
+    if fence == 0 {
+      if mark != 0 {
+        fence = mark;
+        if inside > 0 { text.push('\n'); }
+      } else {
+        outside = outside + raw.encode_utf16().count() + 1;
+        if len(head) > 0 { dropped = dropped + 1; }
+      }
+    } else if mark == fence && len(head) == 3 { fence = 0; }
+    else {
+      if inside > 0 { text.push('\n'); }
+      text.push_str(raw);
+      inside = inside + raw.encode_utf16().count() + 1;
+    }
+  }
+  if inside == 0 || inside < outside { return None; }
+  return Some(Unwrapped { text: move text, dropped: dropped });
+}
+
+fn collect(inout out: MemorySplitResult, inout seen: HashSet<String>, raw: str, section: str) -> () ! alloc
+  requires len(out.items) <= 200 && len(seen) <= len(out.items)
+  ensures len(out.items) <= 200 && len(seen) <= len(out.items)
+  ensures out.dropped == old(out).dropped
+{
+  let text: String = normalize(clip(raw, 2000));
+  if len(text) == 0 || set_contains::<String>(seen, text) { return; }
+  if len(out.items) >= 200 { out.more = true; return; }
+  let fresh: bool = set_insert::<String>(inout seen, string_from(text));
+  let mut name: Option<String> = None;
+  if len(section) > 0 { name = Some(string_from(clip(section, 80))); }
+  let noise: bool = noise_of(text);
+  out.items = vec_push::<MemorySplitItem>(move out.items, MemorySplitItem {
+    text: move text, section: move name, noise: noise
+  });
+}
+
+fn title(s: str, marked: bool) -> Option<ref str> from(s) {
+  if let Some(t) = heading(s) { return Some(t); }
+  if marked { return None; }
+  if let Some(b) = bold_title(s) { return Some(b); }
+  return colon_title(s);
+}
+
+fn markdown(s: str, inout out: MemorySplitResult, inout seen: HashSet<String>) -> () ! alloc
+  requires len(s) <= 2097154 && len(out.items) <= 200 && len(seen) <= len(out.items)
+  ensures len(out.items) <= 200
+{
+  let mut section: String = string_new();
+  let mut current: String = string_new();
+  let mut size: usize = 0;
+  let mut at: usize = 0;
+  while at <= len(s)
+    invariant at <= len(s) + 1 && len(current) <= 8001 * size && size <= 10000
+    invariant len(out.items) <= 200 && len(seen) <= len(out.items)
+    decreases len(s) + 1 - i64(at)
+  {
+    let line: Line = line_at(s, at);
+    let raw: ref str = part(s, at, line.end);
+    at = line.next;
+    let t: ref str = trim(raw);
+    let stop: bool = len(t) == 0 || boundary(t);
+    let m: Option<ref str> = marker(t);
+    let marked: bool = match m { Some(x) => true, None => false };
+    let name: Option<ref str> = title(t, marked);
+    let titled: bool = match name { Some(y) => true, None => false };
+    // Every ECMAScript whitespace scalar occupies one UTF-16 unit.
+    let mut nested: bool = false;
+    if marked && len(raw) > 0 {
+      let first: usize = space_at(raw, 0);
+      nested = first > 0 && first < len(raw) && space_at(raw, first) > 0;
+    }
+    if stop || titled || (marked && !nested) {
+      if len(current) > 0 {
+        collect(inout out, inout seen, current, section);
+        current = string_truncate(move current, 0);
+        size = 0;
+      }
+      if stop { continue; }
+      if let Some(label) = name { section = string_from(clip(label, 80)); continue; }
+    }
+    if size >= 2000 { continue; }
+    match m {
+      Some(v) => { size = add(inout current, size, v); }
+      None => { size = add(inout current, size, t); }
+    }
+  }
+  if len(current) > 0 { collect(inout out, inout seen, current, section); }
+}
+
+fn add(inout current: String, size: usize, value: str) -> usize ! alloc
+  requires size < 2000 && len(current) <= 8001 * size
+  ensures result <= 10000 && len(current) <= 8001 * result
+{
+  let piece: ref str = clip(value, 2000);
+  if size > 0 { current.push(' '); }
+  current.push_str(piece);
+  return size + piece.encode_utf16().count() + 1;
+}
+
+// A container links to its parent while open, then past its last descendant.
+enum Kind { Array, Object, Text, Other }
+struct Token { kind: Kind, text: String, next: usize }
+enum Phase { First, Key, Value, After }
+
+fn whitespace(s: str, start: usize) -> usize
+  requires start <= len(s)
+  ensures start <= result && result <= len(s)
+{
+  let mut i: usize = start;
+  while i < len(s) && (s[i] == 32 || s[i] == 9 || s[i] == 10 || s[i] == 13)
+    invariant start <= i && i <= len(s)
+    decreases len(s) - i
+  { i = i + 1; }
+  return i;
+}
+
+fn digits(s: str, start: usize) -> usize
+  requires start <= len(s)
+  ensures start <= result && result <= len(s)
+{
+  let mut i: usize = start;
+  while i < len(s) && s[i] >= 48 && s[i] <= 57
+    invariant start <= i && i <= len(s)
+    decreases len(s) - i
+  { i = i + 1; }
+  return i;
+}
+
+fn primitive(s: str, start: usize) -> usize
+  requires start < len(s)
+  ensures start <= result && result <= len(s)
+{
+  let tail: ref str = part(s, start, len(s));
+  if tail.starts_with("true") || tail.starts_with("null") { return start + 4; }
+  if tail.starts_with("false") { return start + 5; }
+  let mut i: usize = start;
+  if s[i] == 45 { i = i + 1; }
+  if i == len(s) || s[i] < 48 || s[i] > 57 { return start; }
+  if s[i] == 48 { i = i + 1; } else { i = digits(s, i); }
+  if i < len(s) && s[i] == 46 {
+    let end: usize = digits(s, i + 1);
+    if end == i + 1 { return start; }
+    i = end;
+  }
+  if i < len(s) && (s[i] == 69 || s[i] == 101) {
+    i = i + 1;
+    if i < len(s) && (s[i] == 43 || s[i] == 45) { i = i + 1; }
+    let finish: usize = digits(s, i);
+    if finish == i { return start; }
+    i = finish;
+  }
+  return i;
+}
+
+fn hex4(s: str, i: usize) -> i64
+  requires i <= len(s)
+  ensures -1 <= result && result <= 65535
+  ensures result >= 0 ==> i + 4 <= len(s)
+{
+  if i + 4 > len(s) { return -1; }
+  let mut n: i64 = 0;
+  for j in i..i + 4
+    invariant 0 <= n && n <= 65535
+    invariant j == i ==> n == 0
+    invariant j == i + 1 ==> n <= 15
+    invariant j == i + 2 ==> n <= 255
+    invariant j == i + 3 ==> n <= 4095
+  {
+    let b: i64 = i64(s[j]);
+    let mut d: i64 = 0;
+    if b >= 48 && b <= 57 { d = b - 48; }
+    else if b >= 65 && b <= 70 { d = b - 55; }
+    else if b >= 97 && b <= 102 { d = b - 87; }
+    else { return -1; }
+    n = n * 16 + d;
+  }
+  return n;
+}
+
+fn quoted(s: str, start: usize, inout text: String) -> usize ! alloc
+  requires start < len(s) && len(s) <= 2097154 && len(text) == 0
+  ensures start <= result && result <= len(s)
+{
+  let mut i: usize = start + 1;
+  while i < len(s)
+    invariant start < i && i <= len(s) && len(text) <= 4 * i
+    decreases len(s) - i
+  {
+    let run: usize = i;
+    while i < len(s) && s[i] >= 32 && s[i] != 34 && s[i] != 92
+      invariant run <= i && i <= len(s)
+      decreases len(s) - i
+    { i = i + 1; }
+    if i == len(s) || s[i] < 32 { return start; }
+    text.push_str(part(s, run, i));
+    if s[i] == 34 { return i + 1; }
+    if i + 1 == len(s) { return start; }
+    let esc: i64 = i64(s[i + 1]);
+    i = i + 2;
+    let mut v: i64 = 0;
+    if esc == 34 || esc == 47 || esc == 92 { v = esc; }
+    else if esc == 98 { v = 8; }
+    else if esc == 102 { v = 12; }
+    else if esc == 110 { v = 10; }
+    else if esc == 114 { v = 13; }
+    else if esc == 116 { v = 9; }
+    else if esc == 117 {
+      let mut u: i64 = hex4(s, i);
+      if u < 0 { return start; }
+      i = i + 4;
+      if u >= 55296 && u <= 56319 && i + 6 <= len(s) && s[i] == 92 && s[i + 1] == 117 {
+        let low: i64 = hex4(s, i + 2);
+        if low >= 56320 && low <= 57343 {
+          u = 65536 + (u - 55296) * 1024 + low - 56320;
+          i = i + 6;
+        }
+      }
+      if u >= 55296 && u <= 57343 { u = 65533; }
+      v = u;
+    } else { return start; }
+    text = string_push_char(move text, v);
+  }
+  return start;
+}
+
+fn parse(s: str, inout nodes: Vec<Token>) -> bool ! alloc
+  requires len(s) <= 2097154 && len(nodes) == 0
+  ensures len(nodes) <= len(s)
+{
+  let mut i: usize = whitespace(s, 0);
+  let mut parent: usize = 0;
+  let mut phase: Phase = Phase::Value;
+  while i < len(s)
+    invariant i <= len(s) && len(nodes) <= i
+    decreases len(s) - i
+  {
+    let c: i64 = i64(s[i]);
+    if parent > len(nodes) { return false; }
+    let object: bool = parent > 0 && vec_get::<Token>(nodes, parent - 1).kind == Kind::Object;
+    if phase == Phase::After || phase == Phase::First {
+      if parent == 0 { return false; }
+      if (object && c == 125) || (!object && c == 93) {
+        let slot: usize = parent - 1;
+        let stop: usize = len(nodes);
+        parent = vec_get::<Token>(nodes, slot).next;
+        match vec_at_mut::<Token>(inout nodes, i64(slot)) {
+          Some(t) => { t.next = stop; }
+          None => { return false; }
+        }
+        phase = Phase::After;
+        i = whitespace(s, i + 1);
+        continue;
+      }
+      if phase == Phase::After {
+        if c != 44 { return false; }
+        phase = if object { Phase::Key } else { Phase::Value };
+        i = whitespace(s, i + 1);
+        continue;
+      }
+      phase = if object { Phase::Key } else { Phase::Value };
+    }
+    if phase == Phase::Key && c != 34 { return false; }
+    let mut text: String = string_new();
+    let mut kind: Kind = Kind::Other;
+    let mut next: usize = usize(len(nodes)) + 1;
+    if c == 91 || c == 123 {
+      kind = if c == 91 { Kind::Array } else { Kind::Object };
+      next = parent;
+      parent = usize(len(nodes)) + 1;
+      phase = Phase::First;
+      i = i + 1;
+    } else {
+      let mut end: usize = i;
+      if c == 34 { kind = Kind::Text; end = quoted(s, i, inout text); }
+      else { end = primitive(s, i); }
+      if end == i { return false; }
+      i = end;
+      if phase == Phase::Key {
+        i = whitespace(s, i);
+        if i == len(s) || s[i] != 58 { return false; }
+        i = i + 1;
+        phase = Phase::Value;
+      } else { phase = Phase::After; }
+    }
+    nodes = vec_push::<Token>(move nodes, Token { kind: kind, text: move text, next: next });
+    i = whitespace(s, i);
+  }
+  return parent == 0 && phase == Phase::After;
+}
+
+// Object.entries uses ascending array indices, then first insertion order.
+// Repeated names replace just the value, even when spelled with escapes.
+struct Field { key: usize, value: usize, order: i64 }
+
+fn order(key: str) -> i64 {
+  if len(key) == 0 || len(key) > 10 || (len(key) > 1 && key[0] == 48) { return 4294967295; }
+  let mut n: i64 = 0;
+  for i in 0..len(key)
+    invariant 0 <= n && n < 4294967295
+  {
+    let b: i64 = i64(key[i]);
+    if b < 48 || b > 57 { return 4294967295; }
+    n = n * 10 + b - 48;
+    if n >= 4294967295 { return 4294967295; }
+  }
+  return n;
+}
+
+fn field_order(field: Field) -> i64 {
+  return field.order;
+}
+
+fn fields(nodes: Vec<Token>, id: usize) -> Vec<Field> ! alloc
+  requires id < len(nodes) && len(nodes) <= 2097154
+  ensures len(result) <= len(nodes)
+{
+  let mut slots: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  let mut list: Vec<Field> = vec_new::<Field>();
+  let mut numeric: bool = false;
+  let mut j: usize = id + 1;
+  let stop: usize = vec_get::<Token>(nodes, id).next;
+  while j < stop && j + 1 < len(nodes)
+    invariant j <= len(nodes) && len(slots) <= j && len(list) <= j
+    decreases len(nodes) - j
+  {
+    let key: ref str = vec_get::<Token>(nodes, j).text;
+    match map_get::<ref str, usize>(slots, key) {
+      Some(pos) => {
+        if pos >= len(list) { break; }
+        match vec_at_mut::<Field>(inout list, i64(pos)) {
+          Some(f) => { f.value = j + 1; }
+          None => {}
+        }
+      }
+      None => {
+        slots = map_insert::<ref str, usize>(move slots, key, len(list));
+        let rank: i64 = order(key);
+        if rank < 4294967295 { numeric = true; }
+        list = vec_push::<Field>(move list, Field { key: j, value: j + 1, order: rank });
+      }
+    }
+    let next: usize = vec_get::<Token>(nodes, j + 1).next;
+    if next <= j || next > len(nodes) { break; }
+    j = next;
+  }
+  if numeric { vec_sort_by_key::<Field>(inout list, field_order); }
+  return move list;
+}
+
+fn priority(key: str) -> usize {
+  if string_eq(key, "memory") { return 0; }
+  if string_eq(key, "content") { return 1; }
+  if string_eq(key, "text") { return 2; }
+  if string_eq(key, "fact") { return 3; }
+  if string_eq(key, "value") { return 4; }
+  return 5;
+}
+
+// The raw-entry cutoff applies before normalization and deduplication.
+fn entry(nodes: Vec<Token>, id: usize, section: str, inout out: MemorySplitResult,
+         inout seen: HashSet<String>, inout count: usize) -> () ! alloc
+  requires id < len(nodes) && len(nodes) <= 2097154
+  requires len(out.items) <= 200 && len(seen) <= len(out.items)
+  ensures len(out.items) <= 200 && len(seen) <= len(out.items)
+{
+  if count > 800 { return; }
+  let node: ref Token = vec_get::<Token>(nodes, id);
+  if node.kind == Kind::Text {
+    collect(inout out, inout seen, node.text, section);
+    count = count + 1;
+    return;
+  }
+  if node.kind != Kind::Object { return; }
+  let list: Vec<Field> = fields(nodes, id);
+  let mut best: usize = 5;
+  let mut chosen: usize = id;
+  for i in 0..len(list)
+    invariant chosen < len(nodes)
+  {
+    let f: Field = vec_get::<Field>(list, i);
+    if f.key >= len(nodes) || f.value >= len(nodes) { continue; }
+    let rank: usize = priority(vec_get::<Token>(nodes, f.key).text);
+    if rank < best && vec_get::<Token>(nodes, f.value).kind == Kind::Text {
+      best = rank;
+      chosen = f.value;
+    }
+  }
+  if best < 5 {
+    collect(inout out, inout seen, vec_get::<Token>(nodes, chosen).text, section);
+    count = count + 1;
+    return;
+  }
+  for j in 0..len(list)
+    invariant count <= 800 + usize(j)
+    invariant len(out.items) <= 200 && len(seen) <= len(out.items)
+  {
+    let field: Field = vec_get::<Field>(list, j);
+    if field.key >= len(nodes) || field.value >= len(nodes) { continue; }
+    let v: ref Token = vec_get::<Token>(nodes, field.value);
+    if v.kind == Kind::Text && len(trim(v.text)) > 0 {
+      let k: ref str = vec_get::<Token>(nodes, field.key).text;
+      if len(k) + 2 + len(v.text) > 1099511627776 { continue; }
+      let mut pair: String = string_with_capacity(len(k) + 2 + len(v.text));
+      pair.push_str(k);
+      pair.push_str(": ");
+      pair.push_str(v.text);
+      collect(inout out, inout seen, pair, section);
+      count = count + 1;
+    }
+  }
+}
+
+fn group(nodes: Vec<Token>, id: usize, section: str, inout out: MemorySplitResult,
+         inout seen: HashSet<String>, inout count: usize) -> () ! alloc
+  requires id < len(nodes) && len(nodes) <= 2097154
+  requires len(out.items) <= 200 && len(seen) <= len(out.items)
+  ensures len(out.items) <= 200 && len(seen) <= len(out.items)
+{
+  if vec_get::<Token>(nodes, id).kind != Kind::Array {
+    entry(nodes, id, section, inout out, inout seen, inout count);
+    return;
+  }
+  let mut j: usize = id + 1;
+  let stop: usize = vec_get::<Token>(nodes, id).next;
+  while j < stop && j < len(nodes) && count <= 800
+    invariant j <= len(nodes) && len(out.items) <= 200 && len(seen) <= len(out.items)
+    decreases len(nodes) - j
+  {
+    entry(nodes, j, section, inout out, inout seen, inout count);
+    let next: usize = vec_get::<Token>(nodes, j).next;
+    if next <= j || next > len(nodes) { break; }
+    j = next;
+  }
+}
+
+fn from_json(s: str, inout out: MemorySplitResult, inout seen: HashSet<String>) -> bool ! alloc
+  requires len(s) <= 2097154 && len(out.items) == 0 && len(seen) == 0
+  ensures len(out.items) <= 200 && len(seen) <= len(out.items)
+{
+  let start: usize = whitespace(s, 0);
+  if start == len(s) || (s[start] != 91 && s[start] != 123) { return false; }
+  let mut nodes: Vec<Token> = vec_new::<Token>();
+  let valid: bool = parse(s, inout nodes);
+  if !valid || len(nodes) == 0 { return false; }
+  let mut count: usize = 0;
+  if vec_get::<Token>(nodes, 0).kind == Kind::Array {
+    group(nodes, 0, "", inout out, inout seen, inout count);
+  } else {
+    let list: Vec<Field> = fields(nodes, 0);
+    for i in 0..len(list)
+      invariant len(out.items) <= 200 && len(seen) <= len(out.items)
+    {
+      if count > 800 { break; }
+      let f: Field = vec_get::<Field>(list, i);
+      if f.key >= len(nodes) || f.value >= len(nodes) { continue; }
+      let section: ref str = clip(trim(vec_get::<Token>(nodes, f.key).text), 80);
+      group(nodes, f.value, section, inout out, inout seen, inout count);
+    }
+  }
+  return count > 0;
+}
+
+fn split(s: str, dropped: usize) -> MemorySplitResult ! alloc
+  requires len(s) <= 2097154
+  ensures len(result.items) <= 200
+{
+  let mut out: MemorySplitResult = MemorySplitResult {
+    items: vec_new::<MemorySplitItem>(), dropped: dropped, more: false
+  };
+  let mut seen: HashSet<String> = set_new::<String>();
+  if !from_json(s, inout out, inout seen) { markdown(s, inout out, inout seen); }
+  return move out;
+}
+
+pub fn split_memory_text(input: str) -> MemorySplitResult ! alloc
+  requires len(input) <= 1048576
+  ensures len(result.items) <= 200
+{
+  match unwrap_fence(input) {
+    Some(u) => { return split(u.text, u.dropped); }
+    None => { return split(input, 0); }
+  }
+}
