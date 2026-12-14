@@ -43,7 +43,7 @@ pub fn observe_spec(s: Session, user_first: bool, waiting: str, take input: Refs
   return Selection { spec: queued_turn_spec(s, move batch, move receipts) };
 }
 pub struct Attention { origin: Option<Origin>, notice: Option<Notice> }
-pub fn observe_attention(s: Session, at: usize, ids: Vec<String>, v: View, reasons: Reasons, l: Language) -> Attention ! alloc
+pub fn observe_attention(s: Session, at: usize, ids: [String], v: View, reasons: Reasons, l: Language) -> Attention ! alloc
   requires at < len(s.turns) && len(s.turns) <= 1000000 && len(ids) <= 1000000
   requires len(reasons.ko) <= MAX_TEXT && len(reasons.en) <= MAX_TEXT
 {

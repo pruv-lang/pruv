@@ -35,7 +35,7 @@ pub struct Saved {
   title:String, done:Vec<String>, targets:Option<Counts>, has_verify:bool, verify:Vec<Check>,
   has_conflicts:bool, conflicts:Vec<String>, state:Option<String>, by:Option<Author>, updated:i64
 }
-pub fn saved(c:ref CardInput,title:str,done:Vec<String>,note:str,items:Vec<Check>,conflicts:Vec<String>,state:str,now:i64)->Saved ! alloc {
+pub fn saved(c:ref CardInput,title:str,done:[String],note:str,items:[Check],conflicts:[String],state:str,now:i64)->Saved ! alloc {
   let mut v:Card=make_card(c,title,done,note,items,conflicts,state,now);
   let title_out:String=move v.deliverable;
   v.deliverable=string_new();

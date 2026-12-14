@@ -1,0 +1,3 @@
+pub struct Check { label: String, status: String }
+fn count(items: [Check]) -> i64 { return len(items); }
+pub fn tail(v: Vec<Check>) -> i64 { return count(subview(v, 1, len(v))); }

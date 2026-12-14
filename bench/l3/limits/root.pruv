@@ -146,7 +146,7 @@ fn event_window(e: Entry, checked: str) -> Option<Window> ! alloc {
   return Some(move w);
 }
 
-pub fn claude_event_windows(entries: Vec<Entry>, now: i64) -> Vec<Window> ! alloc
+pub fn claude_event_windows(entries: [Entry], now: i64) -> Vec<Window> ! alloc
   requires 0 <= now && now < 100000000000000
 {
   let checked: String = iso_text(now);
@@ -311,7 +311,7 @@ fn without_request_only_windows(take previous: Option<Limits>) -> Option<Limits>
   return Some(move current);
 }
 
-pub fn merge_limits(previous: Option<Limits>, windows: Vec<Window>, full: bool, now: i64) -> Limits ! alloc
+pub fn merge_limits(previous: Option<Limits>, windows: [Window], full: bool, now: i64) -> Limits ! alloc
   requires 0 <= now && now < 100000000000000
 {
   let mut incoming: HashSet<String> = set_new::<String>();
@@ -339,7 +339,7 @@ pub fn merge_limits(previous: Option<Limits>, windows: Vec<Window>, full: bool, 
 
 pub struct Query { limits: Limits, state: String }
 
-pub fn queried_limits_info(i: Info, windows: Vec<Window>, credits: Option<Credits>, reset_credits: Option<ResetCredits>, now: i64) -> Query ! alloc
+pub fn queried_limits_info(i: Info, windows: [Window], credits: Option<Credits>, reset_credits: Option<ResetCredits>, now: i64) -> Query ! alloc
   requires 0 <= now && now < 100000000000000
 {
   let mut limits: Limits = merge_limits(i.limits,windows,true,now);
@@ -551,7 +551,7 @@ fn same_ascii(a: str, b: str) -> bool {
   return true;
 }
 
-fn offset(zones: Vec<Transition>, zone: str, at: i64) -> Option<i64>
+fn offset(zones: [Transition], zone: str, at: i64) -> Option<i64>
   ensures is_some(result) ==> -86400000 <= some_val(result) && some_val(result) <= 86400000
 {
   if len(zone) == 0 { return Some(0); }
@@ -566,7 +566,7 @@ fn offset(zones: Vec<Transition>, zone: str, at: i64) -> Option<i64>
   return off;
 }
 
-fn zoned_time(zones: Vec<Transition>, zone: str, target: i64) -> Option<i64>
+fn zoned_time(zones: [Transition], zone: str, target: i64) -> Option<i64>
   requires -70000000000000 <= target && target <= 260000000000000
 {
   let mut guess: i64 = target;
@@ -691,7 +691,7 @@ fn reset_body(text: str) -> ref str from(text) {
   return s;
 }
 
-fn reset_at(s: str, now: i64, zones: Vec<Transition>, zone: str) -> Option<i64>
+fn reset_at(s: str, now: i64, zones: [Transition], zone: str) -> Option<i64>
   requires 0 <= now && now < 100000000000000
 {
   let Some(off) = offset(zones,zone,now) else { return None; };
@@ -718,7 +718,7 @@ fn reset_at(s: str, now: i64, zones: Vec<Transition>, zone: str) -> Option<i64>
   return Some(t);
 }
 
-pub fn parse_reset_text(text: str, now: i64, zones: Vec<Transition>) -> Option<String> ! alloc
+pub fn parse_reset_text(text: str, now: i64, zones: [Transition]) -> Option<String> ! alloc
   requires 0 <= now && now < 100000000000000
 {
   let body: ref str = reset_body(text);
@@ -739,7 +739,7 @@ fn all_models(s: str) -> bool {
   return prefix(s,"all") && len(skip(a)) < len(a) && same_ascii(skip(a),"models");
 }
 
-fn claude_line(s: str, now: i64, checked: str, zones: Vec<Transition>) -> Option<Window> ! alloc
+fn claude_line(s: str, now: i64, checked: str, zones: [Transition]) -> Option<Window> ! alloc
   requires 0 <= now && now < 100000000000000
 {
   let session: bool = prefix(s,"current session:");
@@ -787,7 +787,7 @@ fn claude_line(s: str, now: i64, checked: str, zones: Vec<Transition>) -> Option
   return Some(move w);
 }
 
-pub fn parse_claude_usage(text: str, now: i64, zones: Vec<Transition>) -> Vec<Window> ! alloc
+pub fn parse_claude_usage(text: str, now: i64, zones: [Transition]) -> Vec<Window> ! alloc
   requires 0 <= now && now < 100000000000000
 {
   let checked: String = iso_text(now);

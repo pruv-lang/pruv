@@ -15,41 +15,39 @@ fn valid_text(s:str)->bool {
   let t:ref str=crate::text::trim(s);
   return len(t)>0 && t.encode_utf16().count()<=300;
 }
-fn valid_lines(lines:Vec<String>,minimum:usize)->bool
+fn valid_lines(lines:[String],minimum:usize)->bool
   ensures result ==> len(lines)<=5
 {
   if usize(len(lines))<minimum || len(lines)>5 {return false;}
-  for i in 0..len(lines) {
-    if !valid_text(vec_get::<String>(lines,i)){return false;}
+  for line in &lines {
+    if !valid_text(line){return false;}
   }
   return true;
 }
-fn clean_lines(lines:Vec<String>)->Vec<String> ! alloc
+fn clean_lines(lines:[String])->Vec<String> ! alloc
   ensures len(result)==len(lines)
 {
   let mut out:Vec<String> =vec_new::<String>();
-  for i in 0..len(lines) invariant len(out)==i {
-    out=vec_push::<String>(move out,string_from(crate::text::trim(vec_get::<String>(lines,i))));
+  for line in &lines invariant len(out)==index(line) {
+    out=vec_push::<String>(move out,string_from(crate::text::trim(line)));
   }
   return move out;
 }
 fn count_ok(v:Option<i64>)->bool {
   match v {Some(n)=>{return n>=0;} None=>{return false;}}
 }
-fn valid_checks(items:Vec<Check>)->bool {
+fn valid_checks(items:[Check])->bool {
   if len(items)>5{return false;}
-  for i in 0..len(items){
-    let v:ref Check=vec_get::<Check>(items,i);
+  for v in &items {
     if !valid_text(v.label) || !(string_eq(v.status,"planned") || string_eq(v.status,"done") || string_eq(v.status,"skipped")){return false;}
   }
   return true;
 }
-fn clean_checks(items:Vec<Check>)->Vec<Check> ! alloc
+fn clean_checks(items:[Check])->Vec<Check> ! alloc
   ensures len(result)==len(items)
 {
   let mut out:Vec<Check> =vec_new::<Check>();
-  for i in 0..len(items) invariant len(out)==i {
-    let v:ref Check=vec_get::<Check>(items,i);
+  for v in &items invariant len(out)==index(v) {
     out=vec_push::<Check>(move out,Check{label:string_from(crate::text::trim(v.label)),status:string_from(v.status)});
   }
   return move out;
@@ -57,7 +55,7 @@ fn clean_checks(items:Vec<Check>)->Vec<Check> ! alloc
 fn valid_state(s:str)->bool {
   return s=="working" || s=="done" || s=="waiting-user" || s=="blocked";
 }
-pub fn check_card(b:ref Session,e:ref Event,c:ref CardInput,title:str,done:Vec<String>,note:str,items:Vec<Check>,conflicts:Vec<String>,state:str)->Problem {
+pub fn check_card(b:ref Session,e:ref Event,c:ref CardInput,title:str,done:[String],note:str,items:[Check],conflicts:[String],state:str)->Problem {
   if !current(b,e) || b.state==State::Closed{return Problem::Missing;}
   if !valid_text(title){return Problem::Deliverable;}
   if !valid_lines(done,1){return Problem::Done;}
@@ -68,7 +66,7 @@ pub fn check_card(b:ref Session,e:ref Event,c:ref CardInput,title:str,done:Vec<S
   if c.state==Field::Invalid || (c.state==Field::Present && !valid_state(state)){return Problem::State;}
   return Problem::Fine;
 }
-fn make_card(c:ref CardInput,title:str,done:Vec<String>,note:str,items:Vec<Check>,conflicts:Vec<String>,state:str,now:i64)->Card ! alloc {
+fn make_card(c:ref CardInput,title:str,done:[String],note:str,items:[Check],conflicts:[String],state:str,now:i64)->Card ! alloc {
   let mut card:Card=Card{deliverable:string_from(crate::text::trim(title)),done:clean_lines(done),
     targets:None,verify:None,conflicts:None,state:None,by:c.by,updated:now};
   if c.targets==Field::Present {

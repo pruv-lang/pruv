@@ -284,7 +284,7 @@ fn prepare_block(body: &mut [Stmt], permitted: bool, structs: &HashSet<String>, 
                 }
                 // the source is a place (a name or a field path) or a `vec_get` element; a temporary has no owner
                 let place = |e: &Expr| crate::check::place_root(e).is_some();
-                // Entry record subscripts become vec_get only after signature normalization.
+                // Record slice subscripts become vec_get only after signature normalization.
                 let slice = matches!(&s.value, Expr::Index(i) if matches!(&*i.array, Expr::Var(v)
                     if entry_params.iter().any(|p| p.name == v.name && !p.take && p.mode_pos.is_none() && !p.by_ref
                         && p.ty.starts_with("array<") && GType::from_key(&p.ty).array_elem().is_some_and(|t| records.contains(&t.name)))));
@@ -591,7 +591,7 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
         if permitted && f.ret == "@ref<str>" && f.borrow_from.is_none() && !f.effects.iter().any(|e| e == "alloc") {
             f.ret = "str".into();
             if crate::codegen::static_str_fn(f) {
-                prepare_block(&mut f.body, true, &borrowing, &enums, &records, &[])?;
+                prepare_block(&mut f.body, true, &borrowing, &enums, &records, &f.params)?;
                 continue;
             }
             f.ret = "@ref<str>".into();
@@ -645,7 +645,7 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
             None if !borrowed_result => {}
             _ => return Err(signature(f.line, f.col)),
         }
-        prepare_block(&mut f.body, f.tparams.is_empty(), &borrowing, &enums, &records, if host { &f.params } else { &[] })?;
+        prepare_block(&mut f.body, f.tparams.is_empty(), &borrowing, &enums, &records, &f.params)?;
     }
     let functions = prog.functions.iter().map(|f| (f.name.as_str(), f)).collect();
     let has_read_lists = prog.functions.iter().any(|f| f.params.iter().any(read_text_list));

@@ -6,4 +6,3 @@ fn valid_checks(items:[Check])->bool {
   }
   return true;
 }
-// type/type_argument 2:1 crate::Check cannot be an array element
