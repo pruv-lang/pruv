@@ -60,7 +60,8 @@ def judge(tmp, piece, args):
     sol, exe = tmp / 'sol.rs', tmp / 'check'
     sp.run([PRUVC, HERE / (piece+'.pruv'), '--emit', 'rs', '-o', sol], check=True)
     driver = (HERE/'harness.rs').read_text().replace('@sol@',str(sol)).replace('@ks@',str(HERE/'ks.bin')).replace('@hand@',str(HERE/'hand'/(piece+'.rs')))
-    if piece == 'search':
+    driver = driver.replace("@search@",str(HERE/"hand/search.rs")).replace("@archive@",str(HERE/"archive_test.rs"))
+    if piece in ('search','archive'):
         # Both Rust programs use the repository's Unicode 17 property tables.
         src = (HERE.parents[2]/'pruvc-rs/crates/pruv-core/src/unicode.rs').read_text()
         tables = re.findall(r'"(is_\w+)" => "([^"]+)"', src)
@@ -102,7 +103,7 @@ def judge(tmp, piece, args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('pieces',nargs='*',default=['zip','png','search','chunker','decode'])
+    parser.add_argument('pieces',nargs='*',default=['zip','decode','chunker','search','png','archive'])
     parser.add_argument('--timing',action='store_true')
     parser.add_argument('--hashes',action='store_true')
     args = parser.parse_args()

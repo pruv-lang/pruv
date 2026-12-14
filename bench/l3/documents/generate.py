@@ -109,3 +109,51 @@ def png_cases():
     for k in (1,2,3):
         for size in (0,1,3,4,7):
             yield dict(w=11,h=4,k=k,cap=44,hex=rng.randbytes(size).hex())
+
+
+def archive_cases():
+    import json
+    version = 'a'*64
+    sheet = '한글\t"\\\r\b\f\n\x00\x1f😀'
+    locations = [dict(kind='page', page=7), dict(kind='lines', **{'from':2,'to':7}),
+                 dict(kind='cells', sheet=sheet, range='A1:D2', row1=1,row2=2,col1=1,col2=4),
+                 dict(kind='block', **{'from':5,'to':8}), dict(kind='image')]
+    chunks = [dict(loc=loc,text=t) for loc,t in zip(locations, ['𠀀漢文','😄\n가나다','한\t글','', 'OCR'])]
+    chunks[0]['ocr'] = dict(confidence=56.5,blurry=True)
+    chunks[4]['ocr'] = dict(confidence=98.5,blurry=False)
+    blocks = [dict(n=n+1,kind=k,chars=n*2) for n,k in enumerate(['p','h','li','tr'])]
+    msg = dict(key='wireDocs.error.jobTimeout',args=dict(sheet=sheet,number=2))
+    status = dict(kind='pdf',state='partial',sourceVersion='b'*64,version=version,
+                  ref=dict(version=version,root='temp'),chunkCount=5,charCount=16,locKind='page',
+                  missing=['p3','p4'],notes=['note'],missingI18n=[msg,None],notesI18n=[msg],
+                  reason='test',reasonI18n=msg,pages=7,blocks=4,lines=5,
+                  sheets=[dict(name=sheet,rows=2,cols=4)],ocr=dict(units=2,confidence=77.3,blurry=1),size=500)
+    old = dict(kind='text',state='done',missing=[],notes=[])
+    for count in (0,1,5,2500):
+        rows = (chunks*(count//5+1))[:count]
+        index = json.dumps(dict(v=1,count=count,avg=1,lens=[1]*count,
+                                terms={'𠀀漢文':[0,1]} if count else {}),ensure_ascii=False,separators=(',',':'))
+        for mode in ('current','legacy','sparse','invalid','missing'):
+            if count == 2500 and mode!='current':
+                continue
+            for first,last in ([(1,3)] if count==2500 else [(1,5),(2,4),(4,4),(7,9),(3,2)]):
+                data = dict(version=version,extractor='rev2;synthetic',status=status if mode=='current' else old,
+                            chunks=rows,index=index)
+                if mode in ('current','legacy'):
+                    data.update(blocks=blocks,previewHtml='<p>🐈</p>' if mode=='current' else '')
+                data['status'] = dict(data['status'],chunkCount=count,charCount=sum(len(r['text'].encode('utf-16le'))//2 for r in rows))
+                yield dict(op='doc',mode=mode,replacing=first==2,data=data,first=first,last=last,big=count==2500,
+                           metadata=dict(v=2 if mode=='invalid' else 1,status=mode!='missing',current=mode!='legacy'))
+    now = 1800000000000
+    entries = []
+    for i,name in enumerate(['.tmp-stale','.old-stale','.tmp-live','.other','1'*64,'2'*64,'3'*64,'4'*64,
+                             '5'*64,'6'*64,'7'*64,'8'*64,'A'*64,'0'*63,'dir']):
+        entries.append(dict(name=name,is_dir=i!=11,mtime=now-(3600000 if i in (2,10) else 7200000-i*1000),
+                            v=2 if i==9 else 1,status=i!=10,bytes=100+i))
+    for limit in (0,100,230,330,440,550,10000):
+        for pinned in ([],['1'*64,'4'*64]):
+            yield dict(op='evict',entries=entries,now=now,limit=limit,pinned=pinned,keep='2'*64)
+    for root in ('/root','/root/','/','/문서',''):
+        yield dict(op='roots',root=root,paths=[root,root+'2',root+'/a',root+'/',root+'/서브/file','/other',''])
+    for n in (0,1,4,5,8,9,12):
+        yield dict(op='cache',n=n)

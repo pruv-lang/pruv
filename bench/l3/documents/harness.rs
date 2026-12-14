@@ -34,6 +34,8 @@ macro_rules! bench {
     };
 }
 
+#[cfg(archive)] #[path="@search@"] mod search;
+#[cfg(archive)] #[macro_use] #[path="@archive@"] mod archive_test;
 fn main() {
     for line in io::stdin().lock().lines() {
         let c: Value = serde_json::from_str(&line.unwrap()).unwrap();
@@ -90,6 +92,9 @@ fn main() {
             let [w,h,k,n]=["w","h","k","cap"].map(|key|c[key].as_i64().unwrap());
             bench!(big,2,hand::png_bytes(w,h,k,black_box(&d),n),sol::png_bytes(w,h,k,black_box(&d),n));
             println!("{}",json!([hex(&hand::png_bytes(w,h,k,&d,n)),hex(&sol::png_bytes(w,h,k,&d,n))]));
+        }
+        #[cfg(archive)] {
+            println!("{}",json!([archive_run!(hand,c,big),archive_run!(sol,c,big)]));
         }
         #[cfg(zip)] {
             let d = unhex(&c);

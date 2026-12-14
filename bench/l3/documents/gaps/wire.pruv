@@ -1,0 +1,2 @@
+enum Wire { Null, Msg(key: String, args: Vec<String>) }
+struct Status { notes: Option<Vec<Wire>> }
