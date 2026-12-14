@@ -1,0 +1,68 @@
+pub struct Command {
+  file: String, args: Vec<String>, timeout: i64, locale: String,
+  cap: i64, kill: String, hidden: bool,
+}
+
+pub fn command(kind: str, platform: str, shell: str, mount: str, pid: usize) -> Option<Command> ! alloc {
+  let mut file: String = string_from("ps");
+  let mut timeout: i64 = 3000;
+  let mut args: Vec<String> = vec_new::<String>();
+  if string_eq(platform,"win32") && (string_eq(kind,"table") || string_eq(kind,"disks") || string_eq(kind,"counters") || string_eq(kind,"inventory")) {
+    file = string_from(shell);
+    timeout = 8000;
+    args = vec_push::<String>(move args, string_from("-NoProfile"));
+    args = vec_push::<String>(move args, string_from("-NonInteractive"));
+    args = vec_push::<String>(move args, string_from("-Command"));
+    if string_eq(kind,"table") {
+      args = vec_push::<String>(move args, string_from("$c = @{}; Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -ErrorAction SilentlyContinue | ForEach-Object { $c[[int]$_.IDProcess] = [int64]$_.PercentProcessorTime }; Get-CimInstance Win32_Process | ForEach-Object { $t = 0; if ($_.CreationDate) { $t = $_.CreationDate.ToUniversalTime().Ticks }; $u = $c[[int]$_.ProcessId]; \"$($_.ProcessId),$($_.ParentProcessId),$($_.WorkingSetSize),$t,$u\" }"));
+    } else if string_eq(kind,"disks") {
+      args = vec_push::<String>(move args, string_from("[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $v=@(try{Get-Disk -ErrorAction Stop | Where-Object BusType -eq 'File Backed Virtual' | Get-Partition -ErrorAction Stop | ForEach-Object { [string]$_.DriveLetter }}catch{exit 1}); Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=2 OR DriveType=3' | Where-Object { $v -notcontains $_.DeviceID.TrimEnd(':') } | ForEach-Object { $_.DeviceID + ';' + $_.VolumeName }"));
+    } else if string_eq(kind,"counters") {
+      args = vec_push::<String>(move args, string_from("Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction Stop | ForEach-Object { 'E;' + $_.Name + ';' + [int64]$_.UtilizationPercentage }; Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory -ErrorAction SilentlyContinue | ForEach-Object { 'M;' + $_.Name + ';' + [int64]$_.DedicatedUsage }; Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory -ErrorAction SilentlyContinue | ForEach-Object { 'P;' + $_.Name + ';' + [int64]$_.DedicatedUsage }"));
+    } else {
+      args = vec_push::<String>(move args, string_from("Get-ChildItem 'HKLM:\\SOFTWARE\\Microsoft\\DirectX' -ErrorAction SilentlyContinue | ForEach-Object { $p = Get-ItemProperty -LiteralPath $_.PSPath -ErrorAction SilentlyContinue; if ($p -and $null -ne $p.AdapterLuid) { 'D;' + [int64]$p.AdapterLuid + ';' + [int64]$p.VendorId + ';' + [int64]$p.DedicatedVideoMemory + ';' + $p.Description } }"));
+    }
+  } else if string_eq(kind,"table") || string_eq(kind,"starts") {
+    args = vec_push::<String>(move args, string_from("-ax"));
+    args = vec_push::<String>(move args, string_from("-o"));
+    if string_eq(kind,"table") {
+      args = vec_push::<String>(move args, string_from("pid=,ppid=,pgid=,pcpu=,rss=,lstart="));
+    } else {
+      args = vec_push::<String>(move args, string_from("pid=,lstart="));
+    }
+  } else if string_eq(kind,"start") {
+    args = vec_push::<String>(move args, string_from("-p"));
+    args = vec_push::<String>(move args, string_push_uint(string_new(),pid));
+    args = vec_push::<String>(move args, string_from("-o"));
+    args = vec_push::<String>(move args, string_from("lstart="));
+  } else if string_eq(platform,"darwin") && string_eq(kind,"disks") {
+    file = string_from("/bin/df");
+    args = vec_push::<String>(move args, string_from("-kPl"));
+  } else if string_eq(platform,"darwin") && string_eq(kind,"volume") {
+    file = string_from("/usr/sbin/diskutil");
+    args = vec_push::<String>(move args, string_from("info"));
+    args = vec_push::<String>(move args, string_from(mount));
+  } else if string_eq(platform,"darwin") && string_eq(kind,"apple") {
+    file = string_from("/usr/sbin/ioreg");
+    args = vec_push::<String>(move args, string_from("-r"));
+    args = vec_push::<String>(move args, string_from("-d"));
+    args = vec_push::<String>(move args, string_from("1"));
+    args = vec_push::<String>(move args, string_from("-c"));
+    args = vec_push::<String>(move args, string_from("IOAccelerator"));
+  } else if string_eq(kind,"apps") {
+    file = string_from("nvidia-smi");
+    args = vec_push::<String>(move args, string_from("-q"));
+    args = vec_push::<String>(move args, string_from("-d"));
+    args = vec_push::<String>(move args, string_from("PIDS"));
+  } else if string_eq(kind,"usage") || string_eq(kind,"devices") {
+    file = string_from("nvidia-smi");
+    if string_eq(kind,"usage") {
+      args = vec_push::<String>(move args, string_from("--query-gpu=uuid,utilization.gpu,memory.used"));
+    } else {
+      args = vec_push::<String>(move args, string_from("--query-gpu=uuid,name,memory.total"));
+    }
+    args = vec_push::<String>(move args, string_from("--format=csv,noheader,nounits"));
+  } else { return None; }
+  return Some(Command {file: move file, args: move args, timeout: timeout, locale: string_from("C"),
+    cap: 2097152, kill: string_from("SIGKILL"), hidden: true});
+}
