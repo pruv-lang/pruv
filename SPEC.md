@@ -4371,6 +4371,13 @@ borrowed value is live.
   plain parameters keep their errors. Rust emits `::std::mem::take(&mut s.f)` and declares an immutable source
   `let mut s` (a match binder keeps the real move `let t = b.f;`); LLVM moves the field out and empties its slot,
   and the scope-end drop of `s` frees the other fields once (the emptied slot frees nothing).
+  In a consuming `match p.switched` on an owned `Option<R>` field, `Some(change)` can move the record
+  with `move change` even when the arm also reads or moves a sibling such as `p.account`. LLVM empties
+  the payload in the matched field's storage. The matched path stays consumed in both arms.
+  A live view of the owner across that move is a `type/borrow_conflict`.
+  Tests: [sibling move and allocation balance](tests/runtime/gapfix33_rt_return_move.pruv),
+  [reuse of the matched field](tests/must_reject/gapfixe2_partial_reuse.pruv),
+  [live alias](tests/must_reject/gapfixe2_partial_alias.pruv).
   GAPFIX-33 tests: [runtime](tests/runtime/gapfix33_rt_return_move.pruv) (both backends, allocation balance),
   [read parameter](tests/must_reject/gapfix33_return_move_read_param.pruv),
   [root named twice](tests/must_reject/gapfix33_return_move_named_twice.pruv),

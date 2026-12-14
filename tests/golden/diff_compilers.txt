@@ -1209,6 +1209,8 @@ must_reject|must_reject/gapfix5b_remove_oob.pruv	2 cases: exit 2	llvm=d48ed1dc6e
 must_reject|must_reject/gapfix5b_swap_alias.pruv	2 cases: exit 2	llvm=04a6afea45ea	rust=04a6afea45ea
 must_reject|must_reject/gapfix5b_wrapper_length.pruv	2 cases: exit 2	llvm=752be73fe8ea	rust=752be73fe8ea
 must_reject|must_reject/gapfixe2_map_havoc.pruv	2 cases: exit 2	llvm=2f094d3c7bed	rust=2f094d3c7bed
+must_reject|must_reject/gapfixe2_partial_alias.pruv	2 cases: exit 2	llvm=fb021b53dae6	rust=fb021b53dae6
+must_reject|must_reject/gapfixe2_partial_reuse.pruv	2 cases: exit 2	llvm=6ab66f17d277	rust=6ab66f17d277
 must_reject|must_reject/gf35_and.pruv	2 cases: exit 2	llvm=2ba74c2338ee	rust=2ba74c2338ee
 must_reject|must_reject/gf35_closure_target.pruv	2 cases: exit 2	llvm=05b7011ebdd8	rust=05b7011ebdd8
 must_reject|must_reject/gf35_conditional_argument.pruv	2 cases: exit 2	llvm=60d2a17566f9	rust=60d2a17566f9
@@ -3765,8 +3767,8 @@ runtime|runtime/gapfix33_rt_audit_opt [--no-verify]	2 cases: exit 2	llvm=3a62203
 runtime|runtime/gapfix33_rt_audit_opt [default]	2 cases: exit 2	llvm=05771a143adb	rust=5b36696cd9bd
 runtime|runtime/gapfix33_rt_entry_abi [--no-verify]	2 cases: exit 2	llvm=d9a0d53a8a7a	rust=74604d58e80b
 runtime|runtime/gapfix33_rt_entry_abi [default]	2 cases: exit 2	llvm=5e800fed3fb8	rust=047dbcd786bb
-runtime|runtime/gapfix33_rt_return_move [--no-verify]	2 cases: exit 2	llvm=e00adb303563	rust=ff3ddc450ea3
-runtime|runtime/gapfix33_rt_return_move [default]	2 cases: exit 2	llvm=90585bde74d0	rust=2054dffc155d
+runtime|runtime/gapfix33_rt_return_move [--no-verify]	2 cases: exit 2	llvm=cb13bfacf17a	rust=f4b7286f6e6b
+runtime|runtime/gapfix33_rt_return_move [default]	2 cases: exit 2	llvm=d3c28f6e1ec0	rust=2e65bbe1fa40
 runtime|runtime/gapfix34_rt_audit_opt_nested [default]	2 cases: exit 2	llvm=7fca7b45576a	rust=6d44f4ff249a
 runtime|runtime/gapfix34_rt_audit_raw_bool [--no-verify]	2 cases: exit 2	llvm=bec5e727b8a7	rust=647462d96dd7
 runtime|runtime/gapfix34_rt_audit_raw_bool [default]	2 cases: exit 2	llvm=bec5e727b8a7	rust=5a00681539f5

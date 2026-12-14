@@ -226,7 +226,6 @@ fn decision(q: ref Request, accounts: Vec<Account>, available: bool, send: bool,
     None => { return empty_start(None,true,false); },
     Some(hit) => {
       let p: crate::picker::Pick = move hit;
-      let account: Option<String> = move p.account;
       match p.switched {
         Some(change) => {
           let sw: crate::picker::Switched = move change;
@@ -235,13 +234,13 @@ fn decision(q: ref Request, accounts: Vec<Account>, available: bool, send: bool,
               crate::picker::Reason::NoModel => { return empty_start(None,false,batch.refresh); },
               _ => {},
             }
-            if same(account,q.preferred) { return empty_start(None,false,batch.refresh); }
+            if same(p.account,q.preferred) { return empty_start(None,false,batch.refresh); }
           }
           let scope: Option<String> = move sw.scope;
           let choice: Choice = Choice { engine: request_engine(q), to_engine: None, to_model: None,
-            origin: Some(choice_account(accounts,sw.from)), target: Some(choice_account(accounts,account)),
+            origin: Some(choice_account(accounts,sw.from)), target: Some(choice_account(accounts,p.account)),
             reason: sw.reason, credit: sw.credit, scope: move scope, blocked: false, reset: None, chat: chat };
-          return Start { account: move account, choice: Some(move choice), unavailable: false, refresh: batch.refresh };
+          return Start { account: move p.account, choice: Some(move choice), unavailable: false, refresh: batch.refresh };
         },
         None => {},
       }
@@ -263,7 +262,7 @@ fn decision(q: ref Request, accounts: Vec<Account>, available: bool, send: bool,
           origin: Some(choice_account(accounts,q.preferred)), target: None, reason: reason,
           credit: false, scope: move scope, blocked: true, reset: reset_text(p.reset_at), chat: false });
       }
-      return Start { account: move account, choice: move out, unavailable: false, refresh: batch.refresh };
+      return Start { account: move p.account, choice: move out, unavailable: false, refresh: batch.refresh };
     },
   }
 }

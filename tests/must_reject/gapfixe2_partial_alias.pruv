@@ -1,0 +1,23 @@
+// An alias of the whole record cannot outlive the move from its option field.
+enum Kind { A, B }
+struct Hit { name: String, tag: String, at: i64 }
+struct Pick { kind: Kind, account: Option<String>, switched: Option<Hit> }
+fn decision(take input: Pick) -> i64 ! alloc {
+  let p: Pick = move input;
+  let a: ref Pick = p;
+  match p.kind {
+    Kind::A => {
+      match p.switched {
+        Some(change) => {
+          let sw: Hit = move change;
+        }
+        None => { return 0; }
+      }
+    }
+    Kind::B => { return 0; }
+  }
+  match a.switched {
+    Some(c) => { return len(c.name); }
+    None => { return 0; }
+  }
+}

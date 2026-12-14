@@ -1130,6 +1130,8 @@ must_reject|tests/must_reject/gapfix5b_remove_oob.pruv	1 case: obl=1 1	--infer=0
 must_reject|tests/must_reject/gapfix5b_swap_alias.pruv	1 case: obl=3 1	--infer=3ebffb691cb5
 must_reject|tests/must_reject/gapfix5b_wrapper_length.pruv	1 case: obl=4 1	--infer=db39af4dd05a
 must_reject|tests/must_reject/gapfixe2_map_havoc.pruv	1 case: obl=7 1	--infer=f60e5fe592d0
+must_reject|tests/must_reject/gapfixe2_partial_alias.pruv	1 case: obl=0 1	--infer=3c0e73630142
+must_reject|tests/must_reject/gapfixe2_partial_reuse.pruv	1 case: obl=0 1	--infer=aa31bdc4fa20
 must_reject|tests/must_reject/gf35_and.pruv	1 case: obl=1 1	--infer=2653e0d48db4
 must_reject|tests/must_reject/gf35_closure_target.pruv	1 case: obl=0 1	--infer=eff015639d76
 must_reject|tests/must_reject/gf35_conditional_argument.pruv	1 case: obl=1 1	--infer=15039ae1c5fd
@@ -3027,7 +3029,7 @@ runtime|tests/runtime/gapfix30_rt_entry_shapes.pruv	1 case: obl=582 1	--infer=64
 runtime|tests/runtime/gapfix31_rt_nested_hostview.pruv	1 case: obl=127 1	--infer=bc8015bc3f05
 runtime|tests/runtime/gapfix33_rt_audit_opt.pruv	1 case: obl=7 1	--infer=68538cc9a015
 runtime|tests/runtime/gapfix33_rt_entry_abi.pruv	1 case: obl=62 1	--infer=51b040dcfdeb
-runtime|tests/runtime/gapfix33_rt_return_move.pruv	1 case: obl=8 1	--infer=28908bf614b8
+runtime|tests/runtime/gapfix33_rt_return_move.pruv	1 case: obl=56 1	--infer=06a7c2bd349a
 runtime|tests/runtime/gapfix34_rt_audit_opt_nested.pruv	1 case: obl=33 1	--infer=eb75afe115f3
 runtime|tests/runtime/gapfix34_rt_audit_raw_bool.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/gapfix34_rt_audit_raw_tag.pruv	1 case: obl=0 1	--infer=a887fdcb74d6

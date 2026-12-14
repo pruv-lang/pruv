@@ -6110,8 +6110,8 @@ impl<'a> FnGen<'a> {
                         bind.push((b0.clone(), Bind::Slot(own.clone())));
                         owner = Some(own);
                     } else if let Some(slot) = self.gmatch_field_owner(st_, &ty, &x)? {
-                        // GAPFIX-3B: the `Some(q)` binder of an owned local's `Option<P>` field path (`match o.f`) that
-                        // no arm names `o` in: `move q` takes the payload out of that field and zeroes it, so the
+                        // GAPFIX-3B: the `Some(q)` binder of an owned local's `Option<P>` field path (`match o.f`):
+                        // `move q` takes the payload out of that field and zeroes it, so the
                         // drop of `o` frees nothing twice (before, q was a bare SSA aggregate and a move loaded it
                         // as if it were a pointer)
                         let gp = self.op(format!("getelementptr inbounds {}, ptr {}, i32 0, i32 1", st(&ty, false), slot.a))?;
@@ -6146,28 +6146,22 @@ impl<'a> FnGen<'a> {
         Ok(())
     }
 
-    /// GAPFIX-3B: the storage of the `Option<P>` field path `o.a.b` a match scrutinizes, when `o` is an owned local
-    /// struct that no arm (binder or body) names again, so a `move` of the payload binder may empty that storage
+    /// A consuming match on an owned record moves the option field alone (R-6g8-5).
+    /// The checker keeps sibling paths live, so naming the root in an arm does not
+    /// disqualify the field slot. An arm that writes the root is handled by gmatch_reassigned first.
     fn gmatch_field_owner(&mut self, st_: &Match, ty: &str, x: &str) -> R<Option<Slot>> {
-        if !self.is_ext(x) || !self.record_option(ty) {
+        if st_.borrow || !self.is_ext(x) || !self.record_option(ty) {
             return Ok(None);
         }
         let (root, path) = crate::check::field_place(&st_.scrutinee);
         let Expr::Var(rv) = root else { return Ok(None) };
-        if path.is_empty() || self.pinned.contains(&rv.name) {
+        // An enclosing match on a sibling pins the root name, not this disjoint path.
+        if path.is_empty() {
             return Ok(None);
         }
         let Bind::Slot(rs) = self.lookup(&rv.name)? else { return Ok(None) };
         // LG7-3 (audit F1): the root may be an owning `Some(b)` binder (its payload slot), not only an owned local
         if rs.k != Kind::Agg || !(self.owned_slot(&rs) || self.payload_slots.contains(&rs.a)) {
-            return Ok(None);
-        }
-        let mut named = HashSet::new();
-        for a in &st_.arms {
-            named.extend(a.binders.iter().cloned());
-            crate::refine::stmt_names(&a.body, &mut named);
-        }
-        if named.contains(&rv.name) {
             return Ok(None);
         }
         let mut cur = rs.a.clone();

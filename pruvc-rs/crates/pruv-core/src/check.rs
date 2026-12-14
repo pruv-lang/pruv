@@ -746,7 +746,7 @@ pub fn check_explicit_target(
     for (i, decl) in prog.types.iter().enumerate().skip(g4.ty_meta.len()) {
         g4.register_tuple(i, decl.name().to_owned());
     }
-    crate::borrowed::check(prog, &c.place_functions)?;
+    crate::borrowed::check(prog, &c.place_functions, &c.extended)?;
     if let Some(e) = c.deferred_view_alias { return Err(e); }
     prog.contract_vec_slice = c.contract_vec_slice;
     // R-6o-5: an opaque pred stays for the verifier (its symbol, reveal and totality); opaque_inline removes it
@@ -788,7 +788,7 @@ pub fn check_with_externs(prog: &mut Program, externs: &[String]) -> Result<Type
     let mut c = Checker::new(prog, externs, &[])?;
     prog.uses_inout = Some(c.uses_inout); // G5 A0: lets the staging guard skip its walk for inout-free programs
     c.run(prog, false)?;
-    crate::borrowed::check(prog, &c.place_functions)?;
+    crate::borrowed::check(prog, &c.place_functions, &c.extended)?;
     if let Some(e) = c.deferred_view_alias { return Err(e); }
     prog.contract_vec_slice = c.contract_vec_slice;
     prog.functions.retain(|f| !f.pred || f.opaque); // R-6o-5: opaque_inline removes an opaque pred
