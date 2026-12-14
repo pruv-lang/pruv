@@ -235,7 +235,8 @@ async function detachedTree(dir) {
     assert.ifError(pollError);
     if (process.platform !== 'win32') assert.equal(fs.readFileSync(term, 'utf8'), 'term');
     assert.equal(await m.waitGroupGone(pid, 0), true);
-    assert.equal(child.poll(), true);
+    // Windows drops the Job's active count before the leader's process handle is signaled.
+    await eventually(() => child.poll(), 'leader not reaped after its group emptied');
     assert.equal(await m.isAlive(pid), false);
     assert.equal(await m.isAlive(leafPid), false);
     assert.equal(await m.captureStartId(pid), null);
