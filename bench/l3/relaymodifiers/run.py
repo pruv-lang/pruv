@@ -84,7 +84,7 @@ def verified_lane(args, work, rustc, compiler, backend, cases, wire):
         link = ()
         if backend == 'llvm':
             clang = os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang'
-            link = llvm_lto.bench_link_args(clang, ir, REPO / 'pruvc/runtime.c', rustc=rustc)
+            link = llvm_lto.bench_link_args(clang, ir, REPO / 'pruvc/runtime.c', rustc=rustc, native=True)
         exe = host(rustc, out, pruv=True, link=link)
         compare(exe, 'pruv', cases, wire)
         baseline, emitted = run([exe, 'layout']).decode().splitlines()

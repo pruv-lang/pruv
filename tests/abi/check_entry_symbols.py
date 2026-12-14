@@ -2,7 +2,7 @@
 """LGD5-T1 (GAPFIX-14c3): the exact set of defined `pruv_abi_*` symbols per program, in every native object path
 (`pruvc --emit obj`, `pruvc-ir-tool obj`, the tests/llvm_lto.py plain `clang -c` host path). The set is pinned twice:
 by a literal list below and by the `--abi-manifest` entries (symbol + typed_symbol), so a stray, missing or renamed
-entry symbol (an f64 entry growing a `__typed` twin, a private fn getting an entry, a package prefix lost) fails.
+entry symbol (a scalar-only f64 entry growing a twin, a private fn getting an entry, a package prefix lost) fails.
 Usage: check_entry_symbols.py [PRUVC [WORKDIR]] (pruvc-ir-tool is taken from PRUVC's folder)"""
 import json, os, pathlib, platform, shutil, subprocess, sys, tempfile
 
@@ -16,6 +16,8 @@ pub fn k(x: i64) -> i64 { return helper(x); }
 fn helper(x: i64) -> i64 { return wrapping_add(x, 1); }
 """
 FLOATS = """
+pub struct Pair { x: f64, y: f64 }
+pub fn pair(p: Pair) -> Pair { return p; }
 pub fn avg(x: f64, y: f64) -> f64 { return (x + y) / 2.0; }
 pub fn head(v: [f64]) -> f64 { if len(v) > 0 { return v[0]; } return 0.0; }
 pub fn k(x: i64) -> i64 { return hidden(x); }
@@ -23,9 +25,10 @@ fn hidden(x: i64) -> i64 { return x; }
 """
 # (label, source or existing .pruv path, extra pruvc flags, exact defined pruv_abi_* set)
 PROGRAMS = [
-    ("records", RECORDS, [], {"pruv_abi_total", "pruv_abi_total__typed", "pruv_abi_first", "pruv_abi_first__typed",
+    ("records", RECORDS, [], {"pruv_abi_total", "pruv_abi_total__hostview", "pruv_abi_first", "pruv_abi_first__hostview",
                               "pruv_abi_bump", "pruv_abi_bump__typed", "pruv_abi_k", "pruv_abi_k__typed"}),
-    ("floats", FLOATS, [], {"pruv_abi_avg", "pruv_abi_head", "pruv_abi_k", "pruv_abi_k__typed"}),
+    ("floats", FLOATS, [], {"pruv_abi_pair", "pruv_abi_pair__typed", "pruv_abi_avg", "pruv_abi_head",
+                             "pruv_abi_k", "pruv_abi_k__typed"}),
     # GAPFIX14C3-B2: the raw C ABI excludes sealed records (SPEC R-6f-20): their entries have only the `__typed` twin
     ("sealed records", ROOT / "tests/spec/r6f_20_sealed_basic.pruv", [], {"pruv_abi_mk__typed", "pruv_abi_remaining__typed"}),
     ("f64 + [bool] raw c package", ROOT / "tests/runtime/g14c3_rt_f64_bool_bytes.pruv",

@@ -107,10 +107,37 @@ def main():
         saved = {k: os.environ.pop(k, None) for k in ("PRUV_LTO", "PRUV_LTO_CLANG")}
         try:
             same._plan.clear()                 # start from an empty cache
-            same.plan(rustc, clang)            # cache the default-env plan first
+            portable = same.plan(rustc, clang)
+            native = same.plan(rustc, clang, native=True)
+            if "clang" in portable:
+                if native is portable or native.get("cpu") != same.rustc_target_cpu(rustc, native=True):
+                    fails.append("native CPU probe reused the portable plan")
+                if same.plan(rustc, clang) is not portable:
+                    fails.append("native CPU probe displaced the portable plan")
+                args, err = same.host_objects(rustc, clang, os.path.join(work, "gen.ll"),
+                                              os.path.join(HERE, "..", "pruvc", "runtime.c"),
+                                              work, "native", native=True)
+                if err:
+                    fails.append(err)
+                else:
+                    exe, out = _build_run(rustc, work, ["-C", "target-cpu=native", *args], "native")
+                    print("native (%s): %s" % (native.get("cpu"), out))
+                    if out != WANT or _calls_entry(exe) is not False:
+                        fails.append("native host failed to inline or returned the wrong value")
             os.environ["PRUV_LTO"] = "off"     # then switch env without reloading
             if "PRUV_LTO" not in same.plan(rustc, clang).get("reason", ""):
                 fails.append("plan() cache ignored PRUV_LTO=off set after an earlier call")
+            if same.ir_tool():
+                args, err = same.host_objects(rustc, clang, os.path.join(work, "gen.ll"),
+                                              os.path.join(HERE, "..", "pruvc", "runtime.c"),
+                                              work, "native_plain", native=True)
+                if err:
+                    fails.append(err)
+                else:
+                    exe, out = _build_run(rustc, work, ["-C", "target-cpu=native", *args], "native_plain")
+                    print("native (PRUV_LTO=off): %s" % out)
+                    if out != WANT or _calls_entry(exe) is not True:
+                        fails.append("native object fallback lost the call or returned the wrong value")
         finally:
             for k, v in saved.items():
                 os.environ.pop(k, None)

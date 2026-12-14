@@ -136,7 +136,7 @@ def build(g, backend, path, root=ROOT, manifest=MANIFEST):
     if result['ll']:
         extra = llvm_lto.bench_link_args(os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang',
                                          result['ll'], REPO / 'pruvc' / 'runtime.c', stem='visitreplay',
-                                         rustc=g.RUSTC)
+                                         rustc=g.RUSTC, native=True)
     return harness(path, g.RUSTC, result['rs'], extra), None
 
 

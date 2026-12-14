@@ -89,7 +89,7 @@ def build(backend, work, env, mutant=None):
         flags = []
         if is_llvm:
             flags = llvm_lto.bench_link_args(env.get("CLANG", "clang"), str(out / "solution.ll"),
-                                           str(REPO / "pruvc/runtime.c"), rustc=rustc)
+                                           str(REPO / "pruvc/runtime.c"), rustc=rustc, native=True)
     exe = out / "runner"
     run([rustc, "--edition=2021", "-O", "-C", "target-cpu=native", "harness.rs", "-o", exe, *flags],
         env, cwd=out)

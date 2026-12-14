@@ -116,7 +116,8 @@ def build(g, backend, out, root=ROOT):
         return None, built['errors'] or built['stderr'] or f'compiler exit {built["rc"]}'
     extra = []
     if built['ll']:
-        extra, error = g.build_llvm_objects(built['ll'], 'wtchoice', str(out))
+        extra, error = g.llvm_lto.host_objects(
+            g.RUSTC, g.CLANG, built['ll'], Path(g.ROOT) / "pruvc/runtime.c", str(out), 'wtchoice', native=True)
         if error:
             raise RuntimeError(error)
     return rust_runner(g.RUSTC, out, built['rs'], extra), None

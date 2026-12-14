@@ -257,7 +257,9 @@ pub(crate) fn typed_record<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a Struct
     let s = host_record_any(tt, ty)?;
     (s.fields.iter().all(|f| f.ty == "bool" || crate::intwidth::of(&f.ty).is_some_and(|w| !w.is_char())
         || tt.byte_enums.contains(host_option_payload(&f.ty).unwrap_or(&f.ty)))
-        && (s.fields.iter().all(|f| f.ty == "bool") || s.fields.iter().any(|f|
+        && (s.fields.iter().all(|f| f.ty == "bool")
+            || s.fields.len() <= 4 && s.fields.iter().all(|f| matches!(f.ty.as_str(), "i32" | "u32"))
+            || s.fields.iter().any(|f|
             tt.byte_enums.contains(host_option_payload(&f.ty).unwrap_or(&f.ty))))).then_some(s)
 }
 
@@ -281,7 +283,7 @@ pub(crate) fn direct_typed_words(tt: &TypeTable, f: &Function) -> Option<usize> 
     } else {
         let TypeDecl::Struct(s) = tt.decl(&f.ret)? else { return None };
         if s.sealed || s.host.is_some() || crate::gtype::is_tuple_name(&s.name)
-            || !(2..=3).contains(&s.fields.len())
+            || !(2..=4).contains(&s.fields.len())
             || !s.fields.iter().all(|field| !field.borrowed && matches!(field.ty.as_str(), "i64" | "usize" | "u64" | "isize")) {
             return None;
         }
@@ -289,7 +291,8 @@ pub(crate) fn direct_typed_words(tt: &TypeTable, f: &Function) -> Option<usize> 
     };
     f.params.iter().all(|p| !p.take && p.mode_pos.is_none() &&
         (matches!(p.ty.as_str(), "bool" | "str" | "option<usize>") || is_array_name(&p.ty)
-            || crate::intwidth::of(&p.ty).is_some() || fieldless_enum(tt, &p.ty))).then_some(n)
+            || crate::intwidth::of(&p.ty).is_some() || fieldless_enum(tt, &p.ty)
+            || typed_record(tt, &p.ty).is_some_and(|r| r.fields.iter().all(|x| matches!(x.ty.as_str(), "i32" | "u32"))))).then_some(n)
 }
 
 /// Read-only scalar options cross the private twin as a tag and an initialized
@@ -11929,7 +11932,10 @@ impl<'a> FnGen<'a> {
                     self.ins(format!("call void @{shim}(ptr {}, i64 {}, ptr {out}, ptr %hv.k, ptr %hv.t, i64 -1)", vec.data, i.a))?;
                     return self.load_vec_record(elem, out, field);
                 }
-                if let Some((rf, rp)) = hv {
+                // bindings::shared_records uses the same repr(C) type for a plain scalar
+                // record and its mirror. The verified index can read the host slot directly.
+                // Nested buffers and records with projected fields still need the shim.
+                if let Some((rf, rp)) = hv.filter(|_| !host_record_any(self.tt, elem).is_some_and(plain_vector_element)) {
                     let out = self.new_out(elem);
                     // GAPFIX-24 (GAPFIX23-A): a direct call of the shim symbol (the binding's strong shim, else this
                     // module's weak forwarder through the binding's shim table `%hv.t`)
@@ -17117,9 +17123,46 @@ fn flat_bool_fields(tt: &TypeTable, ty: &str, path: &mut Vec<usize>, out: &mut V
     }
 }
 
-fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: AbiTarget, raw: bool) -> (String, String) {
-    let prefix = m.sym_pre.clone();
-    let symbol = format!("{prefix}pruv_abi_{}", mangle(&f.name));
+fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, entry: Option<&mut String>, target: AbiTarget, raw: bool) -> (String, String) {
+    let callee = if entry.is_some() { "entry" } else { "body" };
+    let (ir, binding, checks) = float_adapter(f, tt, m, callee, target, raw, false);
+    // Leave the public C ABI intact. Only read-only Rust calls can use this second
+    // signature. Raw manifest modes, inout and owned buffers retain all their checks.
+    // Identical twins would force a shared out-of-line body in object builds.
+    if raw || f.ret == "vec<f64>" || f.params.iter().any(|p| p.take || p.mode_pos.is_some() || p.ty == "vec<f64>")
+        || !(checks || float_registers(tt, &f.ret, target).is_some()
+            || f.params.iter().any(|p| !p.by_ref && float_fields(tt, &p.ty).is_some())) {
+        return (ir, binding);
+    }
+    // As for the word ABI, inline through the checked wrapper to avoid spilling the
+    // aggregate again. The object emitter can still share large bodies between twins.
+    if let Some(check) = entry { typed_entry_inline(check); }
+    let (typed, binding, _) = float_adapter(f, tt, m, callee, target, raw, true);
+    (format!("{ir}\n\n{typed}"), binding)
+}
+
+// Small homogeneous records travel as scalar arguments. This also avoids the
+// SysV aggregate spill rule when earlier arguments exhaust the FP registers.
+fn float_fields<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
+    let d = tt.decl(ty)?;
+    let TypeDecl::Struct(s) = d else { return None };
+    ((2..=4).contains(&s.fields.len()) && s.fields.iter().all(|f| f.ty == "f64")
+        && crate::emit_common::flat_abi_record(d, &tt.decls)).then_some(s)
+}
+
+// Match rustc's extern C return coercion. Other aggregates keep the explicit output pointer.
+fn float_registers(tt: &TypeTable, ty: &str, target: AbiTarget) -> Option<(String, usize)> {
+    let n = float_fields(tt, ty)?.fields.len();
+    match target {
+        AbiTarget::AppleArm64 => Some((format!("[{n} x double]"), n)),
+        AbiTarget::SysV if n == 2 => Some(("{ double, double }".into(), n)),
+        _ => None,
+    }
+}
+
+fn float_adapter(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: AbiTarget, raw: bool, typed: bool) -> (String, String, bool) {
+    let suffix = if typed { "__typed" } else { "" };
+    let symbol = format!("{}pruv_abi_{}{suffix}", m.sym_pre, mangle(&f.name));
     let mut external = Vec::new();
     let mut internal = Vec::new();
     let mut params = Vec::new();
@@ -17149,9 +17192,21 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: 
         if tt.decl(&p.ty).is_some_and(|d| crate::emit_common::flat_abi_record(d, &tt.decls)) {
             let ty = &p.ty;
             let lt = lty(ty);
+            if let Some(s) = float_fields(tt, ty).filter(|_| typed && !p.by_ref) {
+                let mut value = "poison".to_string();
+                for (j, field) in s.fields.iter().enumerate() {
+                    external.push(format!("double %a{i}.{j}"));
+                    rust_params.push(format!("a{i}_{j}: f64"));
+                    args.push(format!("a{i}.{}", field.name));
+                    record_loads.push_str(&format!("  %record{i}.{j} = insertvalue {lt} {value}, double %a{i}.{j}, {j}\n"));
+                    value = format!("%record{i}.{j}");
+                }
+                internal.push(format!("{lt} {value}"));
+                continue;
+            }
             external.push(format!("ptr %a{i}"));
-            // the f64 entry symbol is C-linkable in every manifest mode: O(1) record checks always
-            {
+            // Rust bool fields are already valid. The raw symbol must check every byte before loading.
+            if !typed {
                 let mut paths = Vec::new();
                 flat_bool_fields(tt, ty, &mut vec![], &mut paths);
                 for (k, path) in paths.iter().enumerate() {
@@ -17227,11 +17282,11 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: 
             // GAPFIX-14c3 (GAPLLVM1-A1): a C caller may pass any byte; only 0 / 1 reach the body (exit 101 otherwise)
             // (after every length check, so the first bad length is reported first, as in the other raw entries).
             // The f64 entry symbol is C-linkable in every manifest mode, and its body reads the bytes with `!range`.
-            if p.ty == "array_bool" {
+            if !typed && p.ty == "array_bool" {
                 bool_checks.push_str(&format!("  call void @pruv_check_bool(ptr %a{i}, i64 %n{i})\n"));
             }
             // GAPFIX14C3-B3: a C caller's `str` bytes are UTF-8 before the body reads them as text (exit 101 otherwise)
-            if p.ty == "str" {
+            if !typed && p.ty == "str" {
                 utf8_checks.push_str(&format!("  call void @pruv_check_utf8(ptr %a{i}, i64 %n{i})\n"));
             }
             {
@@ -17285,14 +17340,18 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: 
     let result_vec = f.ret == "vec<f64>";
     let result_record = tt.decl(&f.ret).is_some_and(|d| crate::emit_common::flat_abi_record(d, &tt.decls));
     let public_ret = float_return_type(f);
+    let direct = if typed { float_registers(tt, &f.ret, target) } else { None };
     let (t, rt, rust_rt) = match f.ret.as_str() {
         _ if result_vec => ("void".into(), "void".into(), "()"),
-        _ if result_record => (lty(&f.ret), "void".into(), "()"),
+        _ if result_record => match &direct {
+            Some((rt, _)) => (lty(&f.ret), rt.clone(), public_ret),
+            None => (lty(&f.ret), "void".into(), "()"),
+        },
         "unit" => ("void".into(), "void".into(), "()"),
         "bool" => ("i1".into(), "i64".into(), "i64"),
         t => (lty(t), format!("{} {}", crate::abi::integer_extension(target, t), lty(t)), t),
     };
-    if result_record || result_vec {
+    if (result_record && direct.is_none()) || result_vec {
         external.push("ptr %out".into());
         let out_ty = if result_vec { "pruv_owned::PruvOwnedRaw" } else { public_ret };
         rust_params.push(format!("out: *mut {out_ty}"));
@@ -17305,7 +17364,15 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: 
     if t == "void" { body.push_str(&format!("  {call}\n")); }
     else { body.push_str(&format!("  %r = {call}\n")); }
     if takes_vec { body.push_str("  store ptr %handoff.prev, ptr @pruv_handoffs\n"); }
-    let conversion = if result_record {
+    let conversion = if let Some((_, n)) = direct {
+        let mut value = "poison".to_string();
+        for j in 0..n {
+            body.push_str(&format!("  %field{j} = extractvalue {t} %r, {j}\n  %result{j} = insertvalue {rt} {value}, double %field{j}, {j}\n"));
+            value = format!("%result{j}");
+        }
+        body.push_str(&format!("  ret {rt} {value}"));
+        ""
+    } else if result_record {
         body.push_str(&format!("  store {t} %r, ptr %out\n  ret void"));
         "; out.assume_init()"
     } else if t == "void" {
@@ -17320,11 +17387,15 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: 
         body.push_str(&format!("  ret {t} %r"));
         ""
     };
-    let ir = format!("define {rt} @{symbol}({}) {{\n{body}\n}}", external.join(", "));
+    let attr = if typed { " alwaysinline" } else { "" };
+    let ir = format!("define {rt} @{symbol}({}){attr} {{\n{body}\n}}", external.join(", "));
     let visibility = if raw { "pub(crate)" } else { "pub" };
-    let rust = format!("\n{visibility} fn {}({}) -> {public_ret} {{\n    extern \"C\" {{ #[link_name = \"{symbol}\"] fn entry({}) -> {rust_rt}; }}\n    unsafe {{ {prelude}entry({}){conversion} }}\n}}\n",
+    // Let Rust inline the text-to-scalar binding before ThinLTO imports the
+    // checked kernel. Otherwise the caller can still pay for a binding call.
+    let inline = if typed && !result_record && f.params.iter().any(|p| p.ty == "str") { "#[inline]\n" } else { "" };
+    let rust = format!("\n{inline}{visibility} fn {}({}) -> {public_ret} {{\n    extern \"C\" {{ #[link_name = \"{symbol}\"] fn entry({}) -> {rust_rt}; }}\n    unsafe {{ {prelude}entry({}){conversion} }}\n}}\n",
         f.name, params.join(", "), rust_params.join(", "), args.join(", "));
-    (ir, rust)
+    (ir, rust, !bool_checks.is_empty() || !utf8_checks.is_empty())
 }
 
 /// Python `is_host_abi_fn`: a function that gets `pruv_abi_*` wrappers: legacy = every ordinary function that is not a
@@ -18715,8 +18786,8 @@ fn gen_llvm_body(
                 chunks.push(entry_of(&mut m, &tt, &funcs, f, false, budget, false, verified)?);
             }
             if host && float_signature(f, &tt) && f.foreign.is_none() {
-                let callee = if checked && !trust_callers { "entry" } else { "body" };
-                let (ir, binding) = float_entry(f, &tt, &mut m, callee, target, prog.raw_entries.is_some());
+                let entry = (checked && !trust_callers).then(|| &mut chunks[entry_at]);
+                let (ir, binding) = float_entry(f, &tt, &mut m, entry, target, prog.raw_entries.is_some());
                 chunks.push(ir);
                 float_bindings.push_str(&binding);
             }
@@ -18802,7 +18873,7 @@ fn gen_llvm_body(
         if !crate::emit_common::is_spec_fn(&f.name) && !coll {
             // G3: a generic specialization has no ABI symbol
             if float_signature(f, &tt) {
-                let (ir, binding) = float_entry(f, &tt, &mut m, "entry", target, false);
+                let (ir, binding) = float_entry(f, &tt, &mut m, entry_at.map(|i| &mut chunks[i]), target, false);
                 chunks.push(ir);
                 float_bindings.push_str(&binding);
                 continue;
@@ -19208,11 +19279,58 @@ mod tests {
     }
 
     #[test]
+    fn typed_float_records_and_text_preserve_raw_checks() {
+        let mut prog = crate::parser::parse_source("
+            pub struct Pair { x: f64, y: f64 }
+            pub struct Flag { on: bool, n: i64 }
+            pub struct Mixed { value: f64, code: i64 }
+            pub fn pick(a: Pair, b: Flag, s: str) -> Pair
+                requires len(s) == 7
+            { return a; }
+            pub fn mixed(a: f64) -> Mixed { return Mixed { value: a, code: 0 }; }
+            pub fn score(s: str, x: f64) -> f64 requires len(s) == 7 { return x; }
+        ").unwrap();
+        crate::check::check(&mut prog).unwrap();
+        let tt = new_tt(&prog);
+        let f = &prog.functions[0];
+        for target in [AbiTarget::SysV, AbiTarget::AppleArm64, AbiTarget::WinX64] {
+            let (ir, binding) = float_entry(f, &tt, &mut Mod::new(), Some(&mut String::new()), target, false);
+            let (raw, typed) = ir.split_once("\n\ndefine ").unwrap();
+            let checks = ["icmp ugt i64 %n2", "@pruv_check_bool_field", "@pruv_check_utf8", "load %pruv_t_Flag", "@pick__pruv_entry"];
+            for pair in checks.windows(2) {
+                assert!(raw.find(pair[0]).unwrap() < raw.find(pair[1]).unwrap());
+            }
+            assert!(raw.contains("ptr %a0, ptr %a1") && raw.contains("ptr %out"));
+            assert!(typed.contains("__typed(double %a0.0, double %a0.1, ptr %a1"));
+            assert!(typed.contains("icmp ugt i64 %n2") && typed.contains("@pick__pruv_entry"));
+            assert!(!typed.contains("pruv_check_") && binding.contains("pick__typed"));
+            match target {
+                AbiTarget::AppleArm64 => assert!(typed.starts_with("[2 x double] ")),
+                AbiTarget::SysV => assert!(typed.starts_with("{ double, double } ")),
+                AbiTarget::WinX64 => assert!(typed.starts_with("void ") && typed.contains("ptr %out")),
+            }
+            let (only, raw_binding) = float_entry(f, &tt, &mut Mod::new(), Some(&mut String::new()), target, true);
+            assert_eq!(only, raw);
+            assert!(!raw_binding.contains("__typed"));
+            let (mixed, _) = float_entry(&prog.functions[1], &tt, &mut Mod::new(), None, target, false);
+            assert!(!mixed.contains("__typed"));
+            let score = &prog.functions[2];
+            let (_, text) = float_entry(score, &tt, &mut Mod::new(), Some(&mut String::new()), target, false);
+            assert!(text.contains("#[inline]\npub fn score(") && text.contains("score__typed"));
+            let (_, c) = float_entry(score, &tt, &mut Mod::new(), Some(&mut String::new()), target, true);
+            assert!(!c.contains("#[inline]") && !c.contains("__typed"));
+        }
+    }
+
+    #[test]
     fn direct_typed_word_results_keep_raw_layout() {
         let mut prog = crate::parser::parse_source("
             pub struct Pair { a: i64, b: i64 }
             pub struct Span { a: usize, b: usize, c: usize }
             pub fn borrowed(s: str) -> ref str from(s) { return s; }
+            pub struct Narrow { x: i32, y: i32 }
+            pub struct Four { a: i64, b: i64, c: i64, d: i64 }
+            pub fn widen(p: Narrow) -> Four { return Four { a: i64(p.x), b: i64(p.y), c: 0, d: 1 }; }
             pub fn choose(x: Option<usize>) -> Option<usize> { return x; }
             pub fn pair() -> Pair { return Pair { a: 1, b: 2 }; }
             pub fn span() -> Span { return Span { a: 1, b: 2, c: 3 }; }
@@ -19228,7 +19346,11 @@ mod tests {
                     assert!(raw.contains("@pruv_panic_repr") && raw.contains("load i8"));
                     assert!(typed.contains("i64 %a.x.tag, i64 %a.x.value") && !typed.contains(" = load "));
                 }
-                if target == AbiTarget::WinX64 || f.name == "span" {
+                if f.name == "widen" {
+                    assert!(typed.contains("load %pruv_t_Narrow") && !typed.contains("trunc i64"));
+                    assert!(raw.contains("trunc i64"));
+                }
+                if target == AbiTarget::WinX64 || matches!(f.name.as_str(), "span" | "widen") {
                     assert!(typed.starts_with("void ") && typed.contains("__typed(ptr sret("));
                 } else {
                     let pair = if target == AbiTarget::AppleArm64 { "[2 x i64] " } else { "{ i64, i64 } " };

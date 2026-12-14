@@ -68,7 +68,7 @@ def build(lane, directory, compiler, rustc, inspect):
              "-o", artifact, *options], text=True)
         if lane == "llvm":
             link = llvm_lto.bench_link_args(os.environ.get("CLANG", "clang"), artifact,
-                                           REPO / "pruvc/runtime.c", rustc=rustc)
+                                           REPO / "pruvc/runtime.c", rustc=rustc, native=True)
             print(f"LLVM link: {'ThinLTO' if 'linker-plugin-lto' in link else 'objects'}", flush=True)
             if inspect:
                 show_shape(artifact)

@@ -71,7 +71,7 @@ def build(backend, out, compiler, rustc):
     link = []
     if backend == "llvm":
         link = llvm_lto.bench_link_args(os.environ.get("CLANG", "clang"), ir,
-                                       REPO / "pruvc/runtime.c", rustc=rustc)
+                                       REPO / "pruvc/runtime.c", rustc=rustc, native=True)
     harness = (HERE / "harness.rs").read_text(encoding="utf-8")
     hand = HERE / "hand" / (HERE.name + ".rs")
     main = out / "main.rs"

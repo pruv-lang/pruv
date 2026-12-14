@@ -56,7 +56,7 @@ def _rust_lld(rustc):
     return hits[0] if hits else None
 
 
-def rustc_target_cpu(rustc):
+def rustc_target_cpu(rustc, native=False):
     """The "target-cpu" rustc puts on its functions (None if unknown)."""
     d = tempfile.mkdtemp(prefix="pruv_lto_cpu_")
     try:
@@ -67,7 +67,8 @@ def rustc_target_cpu(rustc):
         # Concurrent probes can remove each other's IR and cache a missing CPU.
         ir = os.path.join(d, "e.ll")
         try:
-            subprocess.run([rustc, "--crate-type=lib", "--emit=llvm-ir", "-o", ir, src],
+            flags = ["-C", "target-cpu=native"] if native else []
+            subprocess.run([rustc, *flags, "--crate-type=lib", "--emit=llvm-ir", "-o", ir, src],
                            capture_output=True, check=True, timeout=60)
             with open(ir, encoding="utf-8") as f:
                 m = re.search(r'"target-cpu"="([^"]+)"', f.read())
@@ -78,9 +79,9 @@ def rustc_target_cpu(rustc):
         shutil.rmtree(d, ignore_errors=True)
 
 
-def plan(rustc, default_clang):
-    """{"clang", "major", "cpu", "lld" (Linux) or "lto_lib" (macOS)} when the LTO path is usable, else {"reason": text}. Cached per (rustc, clang, env)."""
-    key = (rustc, default_clang, os.environ.get("PRUV_LTO", ""), os.environ.get("PRUV_LTO_CLANG", ""))
+def plan(rustc, default_clang, native=False):
+    """{"clang", "major", "cpu", "lld" (Linux) or "lto_lib" (macOS)} when the LTO path is usable, else {"reason": text}. Cached per (rustc, clang, CPU mode, env)."""
+    key = (rustc, default_clang, native, os.environ.get("PRUV_LTO", ""), os.environ.get("PRUV_LTO_CLANG", ""))
     if key in _plan:
         return _plan[key]
     p = None
@@ -102,7 +103,7 @@ def plan(rustc, default_clang):
         if not p:
             p = {"reason": "no clang with LLVM %d (rustc); saw %s" % (major, ", ".join(seen) or "none")}
     if "clang" in p:
-        p = dict(p, cpu=rustc_target_cpu(rustc))
+        p = dict(p, cpu=rustc_target_cpu(rustc, native))
     if "clang" in p and platform.system() == "Darwin":
         lib = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(p["clang"]))), "lib", "libLTO.dylib")
         p = dict(p, lto_lib=lib) if os.path.isfile(lib) else {"reason": "no libLTO.dylib next to " + p["clang"]}
@@ -114,9 +115,8 @@ def plan(rustc, default_clang):
 
 
 def bitcode(clang, src, out, c_flags=(), cpu=None):
-    """Compile src (.ll or .c) to ThinLTO bitcode. Returns an error text or None. No -mcpu/-march: the bitcode
-    keeps the default target CPU so the host may inline it (a callee with other target features is not inlined
-    into a caller). gen.ll functions carry no "target-cpu" at all; with cpu (plan()["cpu"], rustc's own) each
+    """Compile src (.ll or .c) to ThinLTO bitcode. Returns an error text or None. Match the host CPU mode for runtime.c.
+    gen.ll functions carry no "target-cpu" at all; with cpu (plan()["cpu"], rustc's own) each
     definition gets that attribute, else the LTO backend gives them the generic CPU and never inlines them."""
     if cpu and src.endswith(".ll"):
         text = open(src, encoding="utf-8").read()
@@ -177,28 +177,29 @@ def share_entry_bodies(tool, llvm_path, out_path):
     return None if c.returncode == 0 else "pruvc-ir-tool share (gen.ll): " + c.stderr[-1500:]
 
 
-def host_objects(rustc, clang, llvm_path, runtime_c, workdir, stem):
+def host_objects(rustc, clang, llvm_path, runtime_c, workdir, stem, native=False):
     """Build ThinLTO bitcode when supported, or native objects. Return (rustc link args, error or None)."""
     llvm_path = os.fspath(llvm_path)
     gen_o = os.path.join(workdir, stem + "_gen.o")
     rt_o = os.path.join(workdir, stem + "_rt.o")
-    lto = plan(rustc, clang)
+    lto = plan(rustc, clang, native)
+    cpu = "-mcpu=native" if platform.machine().lower() in ("arm64", "aarch64") else "-march=native"
+    flags = [cpu] if native else []
     if "clang" in lto:
         err = (bitcode(lto["clang"], llvm_path, gen_o, cpu=lto.get("cpu")) or
-               bitcode(lto["clang"], runtime_c, rt_o, ["-std=c11", "-DPRUV_RUST_ALLOCATOR"]))
+               bitcode(lto["clang"], runtime_c, rt_o, [*flags, "-std=c11", "-DPRUV_RUST_ALLOCATOR"]))
         return ([], err) if err else (link_args(lto, [gen_o, rt_o]), None)
-    cpu = "-mcpu=native" if platform.machine().lower() in ("arm64", "aarch64") else "-march=native"
     # LGD5-S1 (GAPFIX-14c3): no LTO across the host boundary, so the raw and `__typed` entries share one entry body
     # (`pruvc-ir-tool share`, the `--emit obj` rewrite as text) instead of each inlining its own copy
     shared = os.path.join(workdir, stem + "_gen_shared.ll")
     err = share_entry_bodies(ir_tool(), llvm_path, shared)
     if err:
         return [], err
-    c = subprocess.run([clang, "-O2", cpu, "-Wno-override-module", "-c", shared, "-o", gen_o],
+    c = subprocess.run([clang, "-O2", *flags, "-Wno-override-module", "-c", shared, "-o", gen_o],
                        capture_output=True, encoding="utf-8", errors="replace")
     if c.returncode != 0:
         return [], "clang (gen.ll): " + c.stderr[-1500:]
-    c = subprocess.run([clang, "-O2", cpu, "-std=c11", "-DPRUV_RUST_ALLOCATOR", "-c",
+    c = subprocess.run([clang, "-O2", *flags, "-std=c11", "-DPRUV_RUST_ALLOCATOR", "-c",
                         runtime_c, "-o", rt_o],
                        capture_output=True, encoding="utf-8", errors="replace")
     if c.returncode != 0:
@@ -206,14 +207,14 @@ def host_objects(rustc, clang, llvm_path, runtime_c, workdir, stem):
     return ["-C", "link-arg=" + gen_o, "-C", "link-arg=" + rt_o], None
 
 
-def bench_link_args(clang, llvm_path, runtime_c, stem="gen", rustc=None):
+def bench_link_args(clang, llvm_path, runtime_c, stem="gen", rustc=None, native=False):
     """The rs/llvm host link for a bench/l3 run.py: gen.ll and runtime.c become objects next to llvm_path through
     host_objects (ThinLTO when plan() allows it), so the host inlines the `pruv_abi_*` entries like it does for the
     hand Rust. Returns the rustc link arguments; raises RuntimeError when clang fails. rustc defaults to the compiler
-    every bench harness build uses ($RUSTC, else rustc on PATH), so hand and Pruv share one opt level and target CPU."""
+    the harness uses ($RUSTC, else rustc on PATH), so hand and Pruv share one opt level and target CPU. Pass native=True only with rustc -C target-cpu=native."""
     llvm_path = os.fspath(llvm_path)
     rustc = rustc or os.environ.get("RUSTC") or shutil.which("rustc") or os.path.expanduser("~/.cargo/bin/rustc")
-    args, err = host_objects(rustc, os.fspath(clang), llvm_path, os.fspath(runtime_c), os.path.dirname(llvm_path), stem)
+    args, err = host_objects(rustc, os.fspath(clang), llvm_path, os.fspath(runtime_c), os.path.dirname(llvm_path), stem, native)
     if err:
         raise RuntimeError(err)
     return args

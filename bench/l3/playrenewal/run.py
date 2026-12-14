@@ -121,7 +121,7 @@ def main():
                         print(entry, flush=True)
                 if lane == 'llvm':
                     link = llvm_lto.bench_link_args(args.clang, artifact, REPO / 'pruvc/runtime.c',
-                                                    rustc=args.rustc)
+                                                    rustc=args.rustc, native=True)
             runner = out / lane
             flags = ['--cfg', 'generated'] if generated else []
             run([args.rustc, '--edition=2021', '-O', '-Ctarget-cpu=native', HERE / 'harness.rs', '-o', runner, *flags, *link],

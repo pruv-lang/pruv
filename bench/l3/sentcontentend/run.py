@@ -52,7 +52,7 @@ def build(lane, folder, compiler, rustc, emit_dir):
         rust_flags += ["--cfg", "generated"]
         if lane == "llvm":
             link = llvm_lto.bench_link_args(os.environ.get("CLANG", "clang"), ir,
-                                           REPO / "pruvc/runtime.c", rustc=rustc)
+                                           REPO / "pruvc/runtime.c", rustc=rustc, native=True)
         if emit_dir:
             # Record the exact core and boundary that the performance comparison would use.
             (emit_dir / f"{lane}.rs").write_bytes(binding.read_bytes())
