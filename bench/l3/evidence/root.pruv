@@ -1,0 +1,382 @@
+// Lair 83dad069e. Byte positions internally, UTF-16 units at output.
+pub const TEXT_LIMIT: usize = 1073741824;
+
+pub struct CiteRef { s: i64, c: i64 }
+pub struct CiteMatch { s: i64, c: i64, start: usize, end: usize }
+pub struct Span { start: usize, end: usize }
+struct Number { value: i64, end: usize }
+struct Pair { s: i64, c: i64, end: usize }
+struct Cursor { byte: usize, units: usize }
+
+// ECMAScript whitespace, shared with unifieddiff.
+fn space_at(t: str, k: usize) -> usize
+  requires k < len(t)
+  ensures result <= 3 && k + result <= len(t)
+{
+  let n: usize = len(t);
+  let c: u8 = t[k];
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && k + 1 < n && t[k + 1] == 160 { return 2; }
+  if k + 2 < n {
+    let d: u8 = t[k + 1];
+    let e: u8 = t[k + 2];
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+fn trim_start(t: str, a: usize, b: usize) -> usize
+  requires a <= b && b <= len(t)
+  ensures a <= result && result <= b
+{
+  let mut i: usize = a;
+  while i < b
+    invariant a <= i && i <= b
+    decreases b - i
+  {
+    let n: usize = space_at(t, i);
+    if n == 0 || i + n > b { break; }
+    i = i + n;
+  }
+  return i;
+}
+
+fn digits(t: str, at: usize) -> Number
+  requires at <= len(t)
+  ensures at <= result.end && result.end <= len(t) && result.end - at <= 6
+  ensures 0 <= result.value && result.value <= 999999
+{
+  let mut i: usize = at;
+  let mut value: i64 = 0;
+  while i < len(t) && i - at < 6
+    invariant at <= i && i <= len(t) && i - at <= 6
+    invariant 0 <= value && value <= 999999
+    invariant i == at ==> value == 0
+    invariant i - at <= 1 ==> value <= 9
+    invariant i - at <= 2 ==> value <= 99
+    invariant i - at <= 3 ==> value <= 999
+    invariant i - at <= 4 ==> value <= 9999
+    invariant i - at <= 5 ==> value <= 99999
+    decreases len(t) - i
+  {
+    let c: i64 = i64(t[i]);
+    if c < 48 || c > 57 { break; }
+    value = value * 10 + (c - 48);
+    i = i + 1;
+  }
+  return Number { value: value, end: i };
+}
+
+fn pair_at(t: str, at: usize) -> Option<Pair>
+  requires at <= len(t)
+  ensures is_some(result) ==> at < some_val(result).end && some_val(result).end <= len(t)
+  ensures is_some(result) ==> 0 <= some_val(result).s && some_val(result).s <= 999999
+  ensures is_some(result) ==> 0 <= some_val(result).c && some_val(result).c <= 999999
+{
+  if at == len(t) || t[at] != 83 { return None; }
+  let s: Number = digits(t, at + 1);
+  if s.end == at + 1 || s.end == len(t) || t[s.end] != 45 { return None; }
+  let c: Number = digits(t, s.end + 1);
+  if c.end == s.end + 1 { return None; }
+  return Some(Pair { s: s.value, c: c.value, end: c.end });
+}
+
+pub fn parse_cite_key(t: str) -> Option<CiteRef>
+  ensures is_some(result) ==> 1 <= some_val(result).s && some_val(result).s <= 999999
+  ensures is_some(result) ==> 1 <= some_val(result).c && some_val(result).c <= 999999
+{
+  if let Some(p) = pair_at(t, trim_start(t, 0, len(t))) {
+    if p.s == 0 || p.c == 0 || trim_start(t, p.end, len(t)) != len(t) { return None; }
+    return Some(CiteRef { s: p.s, c: p.c });
+  }
+  return None;
+}
+
+pub fn cite_key(r: CiteRef) -> String ! alloc
+  ensures len(result) >= 4 && result[0] == 83
+{
+  let mut out: String = string_with_capacity(16);
+  out = string_push_char(move out, 83);
+  out = string_push_int(move out, r.s);
+  out = string_push_char(move out, 45);
+  out = string_push_int(move out, r.c);
+  return move out;
+}
+
+fn run_end(t: str, at: usize) -> usize
+  requires at < len(t)
+  ensures at < result && result <= len(t)
+{
+  let mut i: usize = at + 1;
+  while i < len(t) && t[i] == t[at]
+    invariant at < i && i <= len(t)
+    decreases len(t) - i
+  { i = i + 1; }
+  return i;
+}
+
+fn fences(t: str) -> Vec<Span> ! alloc
+  requires len(t) <= TEXT_LIMIT
+  ensures len(result) <= len(t) + 2
+{
+  let mut ranges: Vec<Span> = vec_new::<Span>();
+  let mut start: usize = 0;
+  let mut width: usize = 0;
+  let mut mark: u8 = 0;
+  let mut line: usize = 0;
+  while line < len(t)
+    invariant line <= len(t) + 1 && len(ranges) <= line
+    decreases len(t) + 1 - i64(line)
+  {
+    let mut end: usize = line;
+    while end < len(t) && t[end] != 10
+      invariant line <= end && end <= len(t)
+      decreases len(t) - end
+    { end = end + 1; }
+    let mut i: usize = line;
+    while i < end && i - line < 3 && t[i] == 32
+      invariant line <= i && i <= end
+      decreases end - i
+    { i = i + 1; }
+    if i < end && (t[i] == 96 || t[i] == 126) {
+      let j: usize = run_end(t, i);
+      if width == 0 {
+        if j - i >= 3 {
+          start = line;
+          width = j - i;
+          mark = t[i];
+        }
+      } else if mark == t[i] && j - i >= width && j <= end && trim_start(t, j, end) == end {
+        ranges.push(Span { start: start, end: end });
+        width = 0;
+      }
+    }
+    line = end + 1;
+  }
+  if width != 0 { ranges.push(Span { start: start, end: len(t) }); }
+  return move ranges;
+}
+
+fn find_close(t: str, from: usize, width: usize) -> Option<usize>
+  requires from <= len(t)
+  ensures is_some(result) ==> from < some_val(result) && some_val(result) <= len(t)
+{
+  let mut i: usize = from;
+  while i < len(t)
+    invariant from <= i && i <= len(t)
+    decreases len(t) - i
+  {
+    if t[i] != 96 { i = i + 1; continue; }
+    let end: usize = run_end(t, i);
+    if end - i == width { return Some(end); }
+    i = end;
+  }
+  return None;
+}
+
+// Advance through one sorted run, never discarding a span that can still overlap.
+fn advance(ranges: Vec<Span>, from: usize, limit: usize, at: usize) -> usize
+  requires from <= limit && limit <= len(ranges)
+  ensures from <= result && result <= limit
+{
+  let mut i: usize = from;
+  while i < limit && vec_get::<Span>(ranges, i64(i)).end <= at
+    invariant from <= i && i <= limit
+    decreases limit - i
+  { i = i + 1; }
+  return i;
+}
+
+fn inline_code(t: str, inout ranges: Vec<Span>) -> () ! alloc
+  requires len(t) <= TEXT_LIMIT && len(ranges) <= len(t) + 2
+  ensures len(old(ranges)) <= len(ranges) && len(ranges) <= len(old(ranges)) + len(t)
+{
+  let count: usize = len(ranges);
+  let mut f: usize = 0;
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t) && f <= count
+    invariant count <= len(ranges) && len(ranges) <= count + i
+    decreases len(t) - i
+  {
+    if t[i] != 96 { i = i + 1; continue; }
+    f = advance(ranges, f, count, i);
+    let j: usize = run_end(t, i);
+    if f < count && vec_get::<Span>(ranges, i64(f)).start <= i { i = j; continue; }
+    if let Some(end) = find_close(t, j, j - i) {
+      ranges.push(Span { start: i, end: end });
+      i = end;
+    } else { i = j; }
+  }
+}
+
+// All '[' before the same ']' have the same chance of matching.
+fn links(t: str, inout ranges: Vec<Span>, fences_count: usize) -> () ! alloc
+  requires len(t) <= TEXT_LIMIT && fences_count <= len(ranges) && len(ranges) <= 2 * len(t) + 2
+  ensures len(ranges) <= len(old(ranges)) + len(t)
+{
+  let count: usize = len(ranges);
+  let mut f: usize = 0;
+  let mut code: usize = fences_count;
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t) && f <= fences_count && code <= count
+    invariant count <= len(ranges) && len(ranges) <= count + i
+    decreases len(t) - i
+  {
+    if t[i] != 91 { i = i + 1; continue; }
+    let start: usize = if i > 0 && t[i-1] == 33 { i-1 } else { i };
+    i = i + 1;
+    while i < len(t) && t[i] != 93 && t[i] != 10
+      invariant start < i && i <= len(t) && len(ranges) < count + i
+      decreases len(t) - i
+    { i = i + 1; }
+    if i + 1 >= len(t) || t[i] != 93 || t[i+1] != 40 { continue; }
+    i = i + 2;
+    while i < len(t) && t[i] != 41 && t[i] != 10
+      invariant start < i && i <= len(t) && len(ranges) < count + i
+      decreases len(t) - i
+    { i = i + 1; }
+    if i == len(t) || t[i] != 41 { continue; }
+    i = i + 1;
+    f = advance(ranges, f, fences_count, start);
+    code = advance(ranges, code, count, start);
+    if (f == fences_count || vec_get::<Span>(ranges, i64(f)).start > start) && (code == count || vec_get::<Span>(ranges, i64(code)).start > start) {
+      ranges.push(Span { start: start, end: i });
+    }
+  }
+}
+
+fn byte_ranges(t: str) -> Vec<Span> ! alloc
+  requires len(t) <= TEXT_LIMIT
+  ensures len(result) <= 3 * len(t) + 2
+{
+  let mut ranges: Vec<Span> = fences(t);
+  let count: usize = len(ranges);
+  inline_code(t, inout ranges);
+  links(t, inout ranges, count);
+  ranges.sort_by(|a: Span, b: Span| -> i64 {
+    if a.start < b.start { return -1; }
+    if a.start > b.start { return 1; }
+    return 0;
+  });
+  return move ranges;
+}
+
+// Only the span starts are monotone: an inline span can surround a fence.
+fn position(t: str, prev: Cursor, at: usize) -> Cursor
+  requires prev.units <= prev.byte
+  ensures result.units <= result.byte && result.byte <= len(t)
+{
+  if prev.byte <= at && at <= len(t) && is_char_boundary(t, i64(prev.byte)) && is_char_boundary(t, i64(at)) {
+    let segment: ref str = subview(t, i64(prev.byte), i64(at));
+    let units: usize = prev.units + segment.encode_utf16().count();
+    return Cursor { byte: at, units: units };
+  }
+  return Cursor { byte: 0, units: 0 };
+}
+
+pub fn excluded_ranges(t: str) -> Vec<Span> ! alloc
+  requires len(t) <= TEXT_LIMIT
+  ensures len(result) <= 3 * len(t) + 2
+{
+  let mut ranges: Vec<Span> = byte_ranges(t);
+  let mut cursor: Cursor = Cursor { byte: 0, units: 0 };
+  let count: usize = len(ranges);
+  for i in usize(0)..count
+    invariant count == len(ranges)
+    invariant cursor.units <= cursor.byte && len(ranges) <= 3 * len(t) + 2
+  {
+    let span: Span = vec_get::<Span>(ranges, i64(i));
+    cursor = position(t, cursor, span.start);
+    let end: Cursor = position(t, cursor, span.end);
+    ranges[i] = Span { start: cursor.units, end: end.units };
+  }
+  return move ranges;
+}
+
+fn group_end(t: str, at: usize) -> Option<usize>
+  requires at < len(t)
+  ensures is_some(result) ==> at < some_val(result) && some_val(result) <= len(t)
+{
+  let mut i: usize = at + 1;
+  while i < len(t)
+    invariant at < i && i <= len(t)
+    decreases len(t) - i
+  {
+    if let Some(p) = pair_at(t, trim_start(t, i, len(t))) {
+      let j: usize = trim_start(t, p.end, len(t));
+      if j == len(t) { return None; }
+      if t[j] == 93 { return Some(j + 1); }
+      if t[j] != 44 { return None; }
+      i = j + 1;
+    } else { return None; }
+  }
+  return None;
+}
+
+pub fn find_citations(t: str) -> Vec<CiteMatch> ! alloc
+  requires len(t) <= TEXT_LIMIT
+  ensures len(result) <= len(t)
+  ensures forall h in 0..len(result): 1 <= result[h].s && result[h].s <= 999999 && 1 <= result[h].c && result[h].c <= 999999
+{
+  let mut hits: Vec<CiteMatch> = vec_new::<CiteMatch>();
+  if !t.contains("[") { return move hits; }
+  let skip: Vec<Span> = byte_ranges(t);
+  let mut r: usize = 0;
+  let mut cursor: Cursor = Cursor { byte: 0, units: 0 };
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant len(hits) <= i && i <= len(t) && r <= len(skip)
+    invariant cursor.units <= cursor.byte
+    invariant forall h in 0..len(hits): 1 <= hits[h].s && hits[h].s <= 999999 && 1 <= hits[h].c && hits[h].c <= 999999
+    decreases len(t) - i
+  {
+    if t[i] != 91 { i = i + 1; continue; }
+    if let Some(end) = group_end(t, i) {
+      r = advance(skip, r, len(skip), i);
+      if r == len(skip) || vec_get::<Span>(skip, i64(r)).start >= end {
+        let start: Cursor = position(t, cursor, i);
+        cursor = position(t, start, end);
+        let mut k: usize = i + 1;
+        while k < end
+          invariant len(hits) <= k && k <= len(t) && len(hits) <= end
+          invariant forall h in 0..len(hits): 1 <= hits[h].s && hits[h].s <= 999999 && 1 <= hits[h].c && hits[h].c <= 999999
+          decreases len(t) - k
+        {
+          if let Some(p) = pair_at(t, k) {
+            if p.s > 0 && p.c > 0 {
+              hits.push(CiteMatch { s: p.s, c: p.c, start: start.units, end: cursor.units });
+            }
+            k = p.end;
+          } else { k = k + 1; }
+        }
+      }
+      i = end;
+    } else { i = i + 1; }
+  }
+  return move hits;
+}
+
+pub fn unique_citations(t: str) -> Vec<CiteRef> ! alloc
+  requires len(t) <= TEXT_LIMIT
+  ensures len(result) <= len(t)
+{
+  let hits: Vec<CiteMatch> = find_citations(t);
+  let mut seen: HashSet<i64> = set_new::<i64>();
+  let mut list: Vec<CiteRef> = vec_new::<CiteRef>();
+  for i in usize(0)..usize(len(hits))
+    invariant len(list) <= i && len(seen) <= i
+  {
+    let hit: CiteMatch = vec_get::<CiteMatch>(hits, i64(i));
+    if set_insert::<i64>(inout seen, hit.s * 1000000 + hit.c) {
+      list.push(CiteRef { s: hit.s, c: hit.c });
+    }
+  }
+  return move list;
+}
