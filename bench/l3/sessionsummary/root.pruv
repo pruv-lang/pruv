@@ -83,9 +83,6 @@ fn has_open_question(s: Session) -> bool {
   return len(vec_get::<Turn>(s.turns,len(s.turns)-1).async_questions) > 0;
 }
 
-// A borrowed start and its presence bit. Empty text can itself be a start.
-struct Start { active: bool, at: ref str }
-
 pub struct Marks { unread: Option<bool>, asking: Option<bool>, outcome: Option<Outcome> }
 pub fn attention_marks(e: Entry) -> Marks ! alloc {
   let mut asking: bool = false;
@@ -132,14 +129,13 @@ pub struct Activity {
 fn activity(e: Entry) -> Activity ! alloc {
   let s: ref Session = e.session;
   let mut status: String = string_new();
-  let initial: ref str = s.created_at;
-  let mut since: Start = Start { active: false, at: initial };
+  let mut since: Option<ref str> = None;
   if len(s.turns) > 0 {
     let last: ref Turn = vec_get::<Turn>(s.turns,len(s.turns)-1);
     if let Some(value) = last.status { status = string_from(value); } else { status = string_from("idle"); }
     if status == "running" || status == "stopping" {
       let start: ref str = last.created_at;
-      since = Start { active: true, at: start };
+      since = Some(start);
     }
   } else { status = string_from("idle"); }
   let mut compacting: bool = false;
@@ -149,9 +145,11 @@ fn activity(e: Entry) -> Activity ! alloc {
     if c.status != "running" { continue; }
     compacting = true;
     if let Some(kind) = c.kind { if kind == "summary" { summarizing = true; } }
-    if !since.active || str_cmp(c.created_at,since.at) < 0 {
+    let mut earlier: bool = true;
+    if let Some(at) = since { earlier = str_cmp(c.created_at,at) < 0; }
+    if earlier {
       let start: ref str = c.created_at;
-      since = Start { active: true, at: start };
+      since = Some(start);
     }
   }
   let mut delegating: usize = 0;
@@ -161,13 +159,15 @@ fn activity(e: Entry) -> Activity ! alloc {
     if d.status != "running" { continue; }
     delegating = delegating + 1;
     if d.mode == "command" { commands = commands + 1; }
-    if !since.active || str_cmp(d.created_at,since.at) < 0 {
+    let mut earlier: bool = true;
+    if let Some(at) = since { earlier = str_cmp(d.created_at,at) < 0; }
+    if earlier {
       let start: ref str = d.created_at;
-      since = Start { active: true, at: start };
+      since = Some(start);
     }
   }
   let mut working: Option<String> = None;
-  if since.active { working = Some(string_from(since.at)); }
+  if let Some(at) = since { working = Some(string_from(at)); }
   return Activity { status: move status, compacting: flag(compacting), summarizing: flag(summarizing),
     since: move working, delegating: count(delegating), commands: count(commands) };
 }
