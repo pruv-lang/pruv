@@ -49,6 +49,31 @@ fn main() {
             }}}
             println!("{}",json!([run!(hand),run!(sol)]));
         }
+        #[cfg(chunker)] {
+            let lines:Vec<String>=serde_json::from_value(c["lines"].clone()).unwrap();
+            let s=lines.join("\n");
+            let n=c["limit"].as_i64().unwrap();
+            bench!(big,4,hand::split_text(black_box(&s),n),sol::split_text(black_box(&s),n));
+            macro_rules! run { ($m:ident) => {{
+                use $m::Loc::*;
+                let items=lines.iter().enumerate().map(|(i,t)|$m::Item{n:3*i+2,text:t.clone()}).collect::<Vec<_>>();
+                let ocr=(c["ocr"]==true).then_some($m::Ocr{confidence:57.5,blurry:true});
+                let show=|drafts:Vec<$m::Draft>| drafts.into_iter().map(|d|{
+                    let loc=match d.loc{
+                        Page(page)=>json!({"kind":"page","page":page}),
+                        Image=>json!({"kind":"image"}),
+                        Lines(a,b)=>json!({"kind":"lines","from":a,"to":b}),
+                        Block(a,b)=>json!({"kind":"block","from":a,"to":b}),
+                    };
+                    let mut v=json!({"loc":loc,"text":d.text});
+                    if let Some(o)=d.ocr{v["ocr"]=json!({"confidence":o.confidence,"blurry":o.blurry});}
+                    v
+                }).collect::<Vec<_>>();
+                json!([$m::split_text(&s,n),show($m::chunk_page(7,&s,n,ocr)),show($m::chunk_image(&s,n,ocr)),
+                    show($m::chunk_lines(&lines,n)),show($m::chunk_blocks(&items,n))])
+            }}}
+            println!("{}",json!([run!(hand),run!(sol)]));
+        }
         #[cfg(zip)] {
             let d = unhex(&c);
             bench!(big,100,hand::zip_total(black_box(&d)),sol::zip_total(black_box(&d)));

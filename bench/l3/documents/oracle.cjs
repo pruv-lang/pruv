@@ -20,6 +20,11 @@ async function oracle(c) {
       const b = Buffer.from(c.hex, 'hex');
       return [api.decodeBytes(b),api.looksBinary(b)];
     }
+    case 'chunker': {
+      const s=c.lines.join('\n'), n=c.limit, ocr=c.ocr?{confidence:57.5,blurry:true}:undefined;
+      return [api.splitText(s,n),api.chunkPage(7,s,n,ocr),api.chunkImage(s,n,ocr),
+              api.chunkLines(c.lines,n),api.chunkBlocks(c.lines.map((text,i)=>({n:3*i+2,text})),n)];
+    }
     default: throw Error(piece);
   }
 }

@@ -63,3 +63,16 @@ def decode_cases():
             yield dict(hex=bom+rng.randbytes(i*3).hex())
     for enc in ('utf-8','utf-16','cp949'):
         yield dict(hex=('한글 line. '*30000).encode(enc).hex(),big=True)
+
+
+def chunker_cases():
+    import random
+    rng = random.Random(730)
+    samples = ['', '  ', 'a\nb\nc', '# 제목\n\n```rs\nfn test() {}\n```',
+               '\ufeff\u00a0◀\u3000abc\u0085', '😄🙂abcd😀', 'abcd \n 123 xyz',
+               'one\r\ntwo\r\n😀.', 'a  b    c\n\n\n', '漢字' * 40]
+    for n in range(2, 24):
+        for lines in (samples, [], ['', 'a', 'b', '', '  ', 'c'],
+                      [''.join(rng.choices('abcd \t\n가😀\u3000\ufeff\u0085', k=rng.randrange(50))) for _ in range(15)]):
+            yield dict(limit=n, lines=lines, ocr=n%2 == 0)
+    yield dict(limit=1500, lines=samples*800, ocr=True, big=True)

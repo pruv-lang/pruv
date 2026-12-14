@@ -62,7 +62,7 @@ def judge(tmp, piece, args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('pieces',nargs='*',default=['zip','decode'])
+    parser.add_argument('pieces',nargs='*',default=['zip','chunker','decode'])
     parser.add_argument('--timing',action='store_true')
     parser.add_argument('--hashes',action='store_true')
     args = parser.parse_args()
