@@ -1,0 +1,1029 @@
+// JS whitespace helpers adapted from unifieddiff.
+pub enum Reason { TooLong, BadUrl, BadScheme, UserInfo, Port, BadHost, DuplicateParam, BadPath, BadSession, BadEngine, BadConfig }
+pub struct Clip { text: String, high: i64 }
+// Keep isolated UTF-16 escapes in JSON strings losslessly. Offsets
+// identify only the U+FFFD scalars that stand for an unpaired unit.
+pub struct Unit { offset: usize, code: i64 }
+pub struct McpText { text: String, units: Vec<Unit> }
+pub enum Link {
+  Reject(reason: Reason),
+  Session(id: String, normalized: String),
+  New(folder: Clip, prompt: String, engine: String, normalized: String),
+  Http(name: String, url: McpText, headers: Vec<String>, dropped: bool, normalized: String),
+  Stdio(name: String, command: McpText, args: Vec<McpText>, env: Vec<String>, dropped: bool, normalized: String)
+}
+fn space_at(t: str, k: usize) -> usize
+  requires k < len(t)
+  ensures result <= 3 && k + result <= len(t)
+{
+  let n: usize = len(t);
+  let c: i64 = i64(t[k]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && k + 1 < n && t[k + 1] == 160 { return 2; }
+  if k + 2 < n {
+    let d: i64 = i64(t[k + 1]);
+    let e: i64 = i64(t[k + 2]);
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+fn space_before(t: str, lo: usize, hi: usize) -> usize
+  requires lo < hi && hi <= len(t)
+  ensures result <= 3 && lo + result <= hi
+{
+  let c: i64 = i64(t[hi - 1]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 { return 2; }
+  if hi - lo >= 3 {
+    let a: i64 = i64(t[hi - 3]);
+    let d: i64 = i64(t[hi - 2]);
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+
+fn trim_start(t: str, a: usize, b: usize) -> usize
+  requires a <= b && b <= len(t)
+  ensures a <= result && result <= b
+{
+  let mut i: usize = a;
+  while i < b
+    invariant a <= i && i <= b
+    decreases b - i
+  {
+    let n: usize = space_at(t, i);
+    if n == 0 || i + n > b { break; }
+    i = i + n;
+  }
+  return i;
+}
+fn trim_end(t: str, a: usize, b: usize) -> usize
+  requires a <= b && b <= len(t)
+  ensures a <= result && result <= b
+{
+  let mut i: usize = b;
+  while i > a
+    invariant a <= i && i <= b
+    decreases i - a
+  {
+    let n: usize = space_before(t, a, i);
+    if n == 0 { break; }
+    i = i - n;
+  }
+  return i;
+}
+
+fn part(s: str, lo: usize, hi: usize) -> ref str from(s)
+  ensures len(result) <= len(s)
+{
+  if lo <= hi && hi <= len(s) && is_char_boundary(s, i64(lo)) && is_char_boundary(s, i64(hi)) {
+    return subview(s, i64(lo), i64(hi));
+  }
+  return subview(s, 0, 0);
+}
+fn trim(s: str) -> ref str from(s) ensures len(result) <= len(s) {
+    let lo: usize = trim_start(s, 0, len(s));
+    return part(s, lo, trim_end(s, lo, len(s)));
+}
+fn control(c: i64) -> bool {
+    return c < 32 || (c >= 127 && c <= 159);
+}
+pub fn strip_unsafe_text(s: str) -> String ! alloc {
+    let mut out: String = string_with_capacity(len(s));
+    for ch in s.chars() {
+        let c: i64 = i64(ch);
+        if (control(c) && c != 9 && c != 10 && c != 13) || c == 1564 || c == 8206 || c == 8207
+            || (c >= 8234 && c <= 8238) || (c >= 8294 && c <= 8297) { continue; }
+        out.push(ch);
+    }
+    return move out;
+}
+// If a folder ends halfway through a pair, retain the original high unit
+// alongside its URLSearchParams scalar replacement.
+
+fn clip(s: str, limit: usize, folder: bool) -> Clip ! alloc requires limit <= 20000 {
+    let mut out: String = string_with_capacity(min(usize(len(s)), limit * 3));
+    let mut units: usize = 0;
+    for ch in s.chars() invariant units <= limit {
+        if units == limit { break; }
+        let c: i64 = i64(ch);
+        if c > 65535 {
+            units = units + 1;
+            if units == limit {
+                if folder {
+                    out.push('�');
+                    return Clip { text: move out, high: 55296 + (c - 65536) / 1024 };
+                }
+                break;
+            }
+        }
+        units = units + 1;
+        out.push(ch);
+    }
+    return Clip { text: move out, high: 0 };
+}
+pub fn prompt_text(s: str) -> String ! alloc {
+    let safe: String = strip_unsafe_text(s);
+    let p: Clip = clip(safe, 20000, false);
+    if len(trim(p.text)) == 0 { return string_new(); }
+    return move p.text;
+}
+fn alpha(b: u8) -> bool {
+    return (b >= 65 && b <= 90) || (b >= 97 && b <= 122);
+}
+fn digit(b: u8) -> bool ensures result == (b >= 48 && b <= 57) {
+    return b >= 48 && b <= 57;
+}
+fn hex_digit(c: u8) -> i64 ensures -1 <= result && result <= 15 {
+    if digit(c) { return i64(c) - 48; }
+    if c >= 65 && c <= 70 { return i64(c) - 55; }
+    if c >= 97 && c <= 102 { return i64(c) - 87; }
+    return -1;
+}
+fn decode(s: str, form: bool) -> String ! alloc {
+    let mut bytes: [u8] = alloc(0, 0);
+    arr_reserve(inout bytes, len(s));
+    let mut i: usize = 0;
+    while i < len(s) invariant i <= len(s) decreases len(s) - i {
+        let b: u8 = s[i];
+        i = i + 1;
+        if b == 37 && i + 1 < len(s) {
+            let a: i64 = hex_digit(s[i]);
+            let d: i64 = hex_digit(s[i + 1]);
+            if a >= 0 && d >= 0 {
+                arr_push(inout bytes, a * 16 + d);
+                i = i + 2;
+                continue;
+            }
+        }
+        if form && b == 43 { arr_push(inout bytes, 32); } else { arr_push(inout bytes, i64(b)); }
+    }
+    return string_from_utf8_lossy(bytes);
+}
+fn form_value(inout out: String, s: str) -> () ! alloc {
+    let hex: ref str = "0123456789ABCDEF";
+    for i in 0..usize(len(s)) {
+        let b: u8 = s[i];
+        if alpha(b) || digit(b) || b == 42 || b == 45 || b == 46 || b == 95 {
+            out.push(i64(b));
+        } else if b == 32 {
+            out.push('+');
+        } else {
+            out.push('%');
+            out.push(i64(hex[usize(b) / 16]));
+            out.push(i64(hex[usize(b) % 16]));
+        }
+    }
+}
+fn session(path: str) -> Link ! alloc {
+    if !path.starts_with("/") { return Link::Reject(Reason::BadPath); }
+    let mut end: usize = len(path);
+    if end > 1 && path.ends_with("/") { end = end - 1; }
+    let segment: ref str = part(path, 1, end);
+    if (len(segment) == 0) || segment.contains("/") { return Link::Reject(Reason::BadPath); }
+    // Every malformed escape leaves a '%' or U+FFFD, both outside the ID alphabet.
+    let id: String = decode(segment, false);
+    if (len(id) == 0) || len(id) > 128 { return Link::Reject(Reason::BadSession); }
+    for i in 0..usize(len(id)) {
+        let c: u8 = id[i];
+        if !alpha(c) && !digit(c) && c != 46 && c != 95 && c != 45 { return Link::Reject(Reason::BadSession); }
+    }
+    let mut norm: String = string_from("lair://session/");
+    norm.push_str(id);
+    return Link::Session(move id, move norm);
+}
+fn param(inout params: HashMap<String,String>, key: str) -> String ! alloc {
+    match map_take::<String, String>(inout params, key) {
+        Some(v) => { return move v; }
+        None => { return string_new(); }
+    }
+}
+fn prefill(inout params: HashMap<String,String>, engines: Vec<String>) -> Link ! alloc {
+    let folder: String = param(inout params, "folder");
+    let f: Clip = clip(folder, 4096, true);
+    let prompt: String = param(inout params, "prompt");
+    let p: String = prompt_text(prompt);
+    let engine: String = param(inout params, "engine");
+    if !(len(engine) == 0) {
+        let mut found: bool = false;
+        for i in 0..len(engines) {
+            if string_eq(vec_get::<String>(engines, i), engine) { found = true; break; }
+        }
+        if !found { return Link::Reject(Reason::BadEngine); }
+    }
+    let mut norm: String = string_from("lair://new");
+    if !(len(f.text) == 0) {
+        norm.push_str("?folder=");
+        form_value(inout norm, f.text);
+    }
+    if !(len(p) == 0) {
+        if len(norm) == 10 { norm.push('?'); } else { norm.push('&'); }
+        norm.push_str("prompt=");
+        form_value(inout norm, p);
+    }
+    if !(len(engine) == 0) {
+        if len(norm) == 10 { norm.push('?'); } else { norm.push('&'); }
+        norm.push_str("engine=");
+        form_value(inout norm, engine);
+    }
+    return Link::New(move f, move p, move engine, move norm);
+}
+// URL preprocessing after the caller's optional JS trim.
+fn clean_url(s: str) -> String ! alloc ensures len(result) <= 4*len(s) {
+    let mut lo: usize = 0;
+    let mut hi: usize = len(s);
+    while lo < hi && s[lo] <= 32 invariant lo <= hi && hi == len(s) decreases hi - lo { lo = lo + 1; }
+    while lo < hi && s[hi-1] <= 32 invariant lo <= hi && hi <= len(s) decreases hi - lo { hi = hi - 1; }
+    let middle: ref str = part(s, lo, hi);
+    let mut out: String = string_with_capacity(len(middle));
+    for c in middle.chars() invariant len(out) <= 4*index(c) {
+        if c != '\n' && c != '\t' && c != '\r' { out.push(c); }
+    }
+    return move out;
+}
+fn scheme_end(s: str) -> usize ensures result == 0 || result < len(s) {
+    if (len(s) == 0) || !alpha(s[0]) { return 0; }
+    for i in usize(1)..usize(len(s)) {
+        let c: u8 = s[i];
+        if c == 58 { return i; }
+        if !alpha(c) && !digit(c) && c != 43 && c != 45 && c != 46 { return 0; }
+    }
+    return 0;
+}
+fn until(s: str, start: usize, special: bool) -> usize {
+    for i in start..usize(len(s)) {
+        let c: u8 = s[i];
+        if c == 47 || c == 63 || c == 35 || (special && c == 92) { return i; }
+    }
+    return len(s);
+}
+fn port_ok(s: str) -> bool {
+    let mut n: i64 = 0;
+    for i in 0..usize(len(s)) invariant 0 <= n && n <= 65535 {
+        let c: u8 = s[i];
+        if !digit(c) { return false; }
+        n = n * 10 + i64(c) - 48;
+        if n > 65535 { return false; }
+    }
+    return true;
+}
+// IPv4 decimal, octal and 0x pieces. -1 denotes a malformed number.
+fn ip_number(s: str, embedded: bool) -> i64 {
+    if (len(s) == 0) { return -1; }
+    let mut start: usize = 0;
+    let mut base: i64 = 10;
+    if len(s) >= 2 && s[0] == 48 {
+        if embedded { return -1; }
+        if s[1] == 120 || s[1] == 88 { start = 2; base = 16; }
+        else { start = 1; base = 8; }
+    }
+    let mut n: i64 = 0;
+    for i in start..usize(len(s)) invariant 0 <= n && n <= 4294967295 {
+        let d: i64 = hex_digit(s[i]);
+        if d < 0 || d >= base { return -1; }
+        n = n * base + d;
+        if n > 4294967295 { return -1; }
+    }
+    return n;
+}
+fn ipv4(s: str, embedded: bool) -> i64 {
+    if len(s) > 65536 { return -1; }
+    let mut n: i64 = 0;
+    let mut remaining: i64 = 4294967296;
+    let mut start: usize = 0;
+    for i in 0..usize(len(s))
+        invariant 0 <= remaining && remaining <= 4294967296
+        invariant 0 <= n && n <= i * 4300000000 && i <= 1000000
+    {
+        if s[i] != 46 { continue; }
+        if remaining <= 256 { return -1; }
+        let d: i64 = ip_number(part(s, start, i), embedded);
+        if d < 0 || d > 255 { return -1; }
+        remaining = remaining / 256;
+        n = n + d * remaining;
+        start = i + 1;
+    }
+    let last: i64 = ip_number(part(s, start, len(s)), embedded);
+    if last < 0 || last >= remaining || (embedded && remaining != 256) { return -1; }
+    return n + last;
+}
+enum Host { Invalid, Local, Other }
+fn ipv6(s: str) -> Host {
+    if (len(s) == 0) { return Host::Invalid; }
+    let mut count: usize = 0;
+    let mut compressed: bool = false;
+    let mut local: bool = true;
+    let mut i: usize = 0;
+    while i < len(s) invariant i <= len(s) && count <= 8 decreases len(s) - i {
+        if s[i] == 58 {
+            if compressed || i + 1 >= len(s) || s[i+1] != 58 { return Host::Invalid; }
+            compressed = true;
+            i = i + 2;
+            if i == len(s) { local = false; }
+            continue;
+        }
+        let start: usize = i;
+        let mut value: i64 = 0;
+        while i < len(s) && s[i] != 58
+            invariant start <= i && i <= len(s) && count <= 8
+            invariant 0 <= value && value <= (i - start) * 65536
+            invariant i == start || i > start
+            invariant i - start <= 4
+            invariant i == start ==> value == 0
+            invariant i - start == 1 ==> value < 16
+            invariant i - start == 2 ==> value < 256
+            invariant i - start == 3 ==> value < 4096
+            decreases len(s) - i
+        {
+            if s[i] == 46 {
+                let tail: i64 = ipv4(part(s, start, len(s)), true);
+                if tail < 0 { return Host::Invalid; }
+                value = tail;
+                i = len(s);
+                count = count + 1;
+                break;
+            }
+            let d: i64 = hex_digit(s[i]);
+            if d < 0 || i - start >= 4 { return Host::Invalid; }
+            value = value * 16 + d;
+            i = i + 1;
+        }
+        count = count + 1;
+        if count > 8 { return Host::Invalid; }
+        if i == len(s) { local = local && value == 1; }
+        else {
+            local = local && value == 0;
+            if i + 1 >= len(s) { return Host::Invalid; }
+            if s[i + 1] != 58 { i = i + 1; }
+        }
+    }
+    if (compressed && count >= 8) || (!compressed && count != 8) { return Host::Invalid; }
+    if local { return Host::Local; }
+    return Host::Other;
+}
+// IDNA checks used by special URLs. Validate RFC 3492 deltas without
+// materializing Unicode labels: only the scalar and insertion rank matter.
+fn invalid_domain_scalar(c: i64) -> bool {
+    return (c >= 127 && c <= 160) || c == 1564 || c == 5760 ||
+        (c >= 8192 && c <= 8202) || (c >= 8204 && c <= 8207) ||
+        (c >= 8232 && c <= 8239) || (c >= 8294 && c <= 8303) ||
+        c == 8287 || c == 12288 || (c >= 55296 && c <= 63743) ||
+        (c >= 64976 && c <= 65007) || c == 65533 || c >= 983040 || c % 65536 >= 65534;
+}
+fn ace_label(label: str) -> bool {
+    if !label.starts_with("xn--") { return true; }
+    if len(label) <= 4 || len(label) > 65536 { return false; }
+    let payload: ref str = part(label, 4, len(label));
+    let mut pos: usize = 0;
+    let mut count: i64 = 0;
+    if let Some(dash) = payload.rfind('-') {
+        if dash == 0 { return false; }
+        for j in usize(0)..dash {
+            if payload[j] >= 128 { return false; }
+        }
+        pos = dash + 1;
+        count = i64(dash);
+    }
+    if pos == len(payload) { return false; }
+    let mut n: i64 = 128;
+    let mut bias: i64 = 72;
+    let mut rank: i64 = 0;
+    let mut weight: i64 = 1;
+    let mut k: i64 = 36;
+    let mut delta: i64 = 0;
+    let mut first: bool = true;
+    for j in pos..usize(len(payload))
+        invariant 0 <= count && count <= j
+        invariant 128 <= n && n <= 1114111
+        invariant 0 <= rank && rank <= count
+        invariant 1 <= weight && weight <= 4294967295
+        invariant 0 <= delta && delta <= 4294967295
+        invariant 0 <= bias && bias < 1000000000000
+        invariant 36 <= k && k <= 36 * (j+1)
+    {
+        let c: u8 = payload[j];
+        let mut d: i64 = 0;
+        if c >= 97 && c <= 122 { d = i64(c) - 97; }
+        else if digit(c) { d = i64(c) - 22; }
+        else { return false; }
+        delta = delta + d * weight;
+        if delta > 4294967295 { return false; }
+        let t: i64 = if k <= bias+1 { 1 } else if k >= bias+26 { 26 } else { k-bias };
+        if d >= t {
+            weight = weight * (36 - t);
+            if weight > 4294967295 { return false; }
+            k = k + 36;
+            continue;
+        }
+        count = count + 1;
+        rank = rank + delta;
+        n = n + rank / count;
+        if n > 1114111 || invalid_domain_scalar(n) || n == 173 || n == 8203 || n == 65279 { return false; }
+        rank = rank % count + 1;
+        if first { delta = delta / 700; first = false; } else { delta = delta / 2; }
+        delta = delta + delta / count;
+        bias = 0;
+        while delta > 455
+            invariant 0 <= delta && delta <= 4294967296
+            invariant 0 <= bias && bias + 36 * delta <= 36 * 4294967296
+            decreases delta
+        {
+            delta = delta / 35;
+            bias = bias + 36;
+        }
+        bias = bias + 36 * delta / (delta + 38);
+        weight = 1;
+        k = 36;
+        delta = 0;
+    }
+    return weight == 1;
+}
+fn host_kind(s: str, special: bool) -> Host ! alloc {
+    if s.starts_with("[") && s.ends_with("]") && len(s) >= 2 {
+        return ipv6(part(s, 1, usize(len(s))-1));
+    }
+    for ch in s.chars() {
+        let c: i64 = i64(ch);
+        if c == 0 || c == 32 || c == 35 || c == 47 || c == 58 || c == 60 || c == 62 || c == 63 ||
+           c == 64 || c == 91 || c == 92 || c == 93 || c == 94 || c == 124 { return Host::Invalid; }
+    }
+    if !special { return Host::Other; }
+    let decoded: String = decode(s, false);
+    let mut domain: String = string_with_capacity(len(decoded));
+    for ch in decoded.chars() {
+        let mut c: i64 = i64(ch);
+        if c >= 65281 && c <= 65374 { c = c - 65248; }
+        if c == 12290 || c == 65377 { c = 46; }
+        if c == 9450 { c = 48; }
+        if c >= 9312 && c <= 9320 { c = c - 9263; }
+        if c >= 9424 && c <= 9449 { c = c - 9327; }
+        if c >= 9398 && c <= 9423 { c = c - 9301; }
+        if c == 8490 { c = 107; }
+        if invalid_domain_scalar(c) { return Host::Invalid; }
+        if c == 173 || c == 8203 || c == 65279 || c == 847 || (c >= 8288 && c <= 8292) || (c >= 65024 && c <= 65039) { continue; }
+        if c <= 32 || (c >= 127 && c <= 160) || c == 37 || c == 65533 || c == 35 || c == 47 ||
+            c == 58 || c == 60 || c == 62 || c == 63 || c == 64 || c == 91 || c == 92 || c == 93 ||
+            c == 94 || c == 124 || c == 8204 || c == 8205 { return Host::Invalid; }
+        if c >= 65 && c <= 90 { c = c + 32; }
+        domain.push(c);
+    }
+    if (len(domain) == 0) { return Host::Invalid; }
+    for label in domain.split('.') {
+        if !ace_label(label) { return Host::Invalid; }
+    }
+    if domain == "localhost" { return Host::Local; }
+    let mut end: usize = len(domain);
+    if domain.ends_with(".") { end = end - 1; }
+    let number: ref str = part(domain, 0, end);
+    let mut start: usize = 0;
+    for i in 0..usize(len(number)) {
+        if number[i] == 46 { start = i + 1; }
+    }
+    let last: ref str = part(number, start, len(number));
+    if (len(last) == 0) { return Host::Other; }
+    let mut numeric: bool = true;
+    for i in 0..usize(len(last)) {
+        if !digit(last[i]) { numeric = false; break; }
+    }
+    if !numeric && ip_number(last, false) < 0 { return Host::Other; }
+    let ip: i64 = ipv4(number, false);
+    if ip < 0 { return Host::Invalid; }
+    if ip == 2130706433 { return Host::Local; }
+    return Host::Other;
+}
+struct Authority { user: bool, port: bool, lo: usize, hi: usize, kind: Host }
+fn authority(s: str, special: bool) -> Option<Authority> ! alloc {
+    let mut lo: usize = 0;
+    let mut user: bool = false;
+    if let Some(at) = s.rfind('@') {
+        lo = at + 1;
+        user = at > 0 && !(at == 1 && s[0] == 58);
+    }
+    let mut hi: usize = len(s);
+    let mut port: bool = false;
+    if let Some(colon) = s.rfind(':') {
+        if colon >= lo && !s.ends_with("]") {
+            hi = colon;
+            if !port_ok(part(s, colon+1, len(s))) { return None; }
+            port = colon+1 < len(s);
+        }
+    }
+    if lo == hi && (special || !(len(s) == 0)) { return None; }
+    let kind: Host = host_kind(part(s, lo, hi), special);
+    if let Host::Invalid = kind { return None; }
+    return Some(Authority { user: user, port: port, lo: lo, hi: hi, kind: kind });
+}
+fn special_start(s: str, pos: usize) -> usize requires pos <= len(s) {
+    let mut i: usize = pos;
+    while i < len(s) && (s[i] == 47 || s[i] == 92) invariant i <= len(s) decreases len(s) - i { i = i + 1; }
+    return i;
+}
+fn address_ok(address: str) -> bool ! alloc {
+    if address.contains("?") || address.contains("#") || address.encode_utf16().count() > 2048 { return false; }
+    let s: String = clean_url(address);
+    let end: usize = scheme_end(s);
+    if end == 0 { return false; }
+    let scheme: String = part(s, 0, end).to_lowercase();
+    if scheme != "http" && scheme != "https" { return false; }
+    let a: usize = special_start(s, end + 1);
+    let b: usize = until(s, a, true);
+    if let Some(auth) = authority(part(s, a, b), true) {
+        if auth.user { return false; }
+        if let Host::Local = auth.kind { return true; }
+        return scheme == "https";
+    }
+    return false;
+}
+// Config codec. An empty decoded string is also invalid JSON.
+fn sextet(c: u8) -> i64 ensures -1 <= result && result <= 63 {
+    if c >= 65 && c <= 90 { return i64(c) - 65; }
+    if c >= 97 && c <= 122 { return i64(c) - 71; }
+    if digit(c) { return i64(c) + 4; }
+    if c == 43 || c == 45 || c == 32 { return 62; }
+    if c == 47 || c == 95 { return 63; }
+    return -1;
+}
+fn decode_config(s: str) -> String ! alloc {
+    let mut end: usize = len(s);
+    while end > 0 && s[end-1] == 61 invariant end <= len(s) decreases end { end = end - 1; }
+    if end % 4 == 1 { return string_new(); }
+    let mut bytes: [u8] = alloc(0, 0);
+    arr_reserve(inout bytes, i64(end));
+    let mut bits: i64 = 0;
+    for i in usize(0)..end
+        invariant 0 <= bits && bits <= 63
+        invariant i % 4 == 2 ==> bits <= 15
+        invariant i % 4 == 3 ==> bits <= 3
+    {
+        let d: i64 = sextet(s[i]);
+        if d < 0 { return string_new(); }
+        if i % 4 == 0 { bits = d; }
+        else if i % 4 == 1 { arr_push(inout bytes, bits * 4 + d / 16); bits = d % 16; }
+        else if i % 4 == 2 { arr_push(inout bytes, bits * 16 + d / 4); bits = d % 4; }
+        else { arr_push(inout bytes, bits * 64 + d); }
+    }
+    if let Some(t) = str_from_utf8_view(bytes) {
+        if t.starts_with("﻿") { return string_from(part(t, 3, len(t))); }
+        return string_from(t);
+    }
+    return string_new();
+}
+fn encode_config(inout out: String, s: str) -> () ! alloc {
+    let table: ref str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut bits: usize = 0;
+    for i in 0..usize(len(s))
+        invariant bits <= 63
+        invariant i % 3 == 1 ==> bits <= 48
+        invariant i % 3 == 2 ==> bits <= 60
+    {
+        let b: usize = usize(s[i]);
+        if i % 3 == 0 { out.push(i64(table[b / 4])); bits = b % 4 * 16; }
+        else if i % 3 == 1 { out.push(i64(table[bits + b / 16])); bits = b % 16 * 4; }
+        else {
+            out.push(i64(table[bits + b / 64]));
+            out.push(i64(table[b % 64]));
+        }
+    }
+    if len(s) % 3 != 0 { out.push(i64(table[bits])); }
+}
+fn hex4(s: str, start: usize) -> i64 requires start <= len(s) ensures -1 <= result && result <= 65535 ensures result >= 0 ==> start + 4 <= len(s) {
+    if start > len(s) || start + 4 > len(s) { return -1; }
+    let mut n: i64 = 0;
+    for i in start..(start+4)
+        invariant 0 <= n && n <= 65535
+        invariant i == start ==> n == 0
+        invariant i == start+1 ==> n < 16
+        invariant i == start+2 ==> n < 256
+        invariant i == start+3 ==> n < 4096
+    {
+        let d: i64 = hex_digit(s[i]);
+        if d < 0 { return -1; }
+        n = n * 16 + d;
+    }
+    return n;
+}
+struct Quoted { units: Vec<Unit>, text: String, end: usize }
+fn quoted(s: str, start: usize) -> Option<Quoted> ! alloc requires start < len(s) ensures is_some(result) ==> some_val(result).end > start && some_val(result).end <= len(s) {
+    let mut out: String = string_new();
+    let mut units: Vec<Unit> = vec_new::<Unit>();
+    let mut run: usize = start + 1;
+    let mut i: usize = run;
+    while i < len(s) invariant start < i && i <= len(s) decreases len(s) - i {
+        let b: u8 = s[i];
+        if b < 32 { return None; }
+        if b != 34 && b != 92 { i = i + 1; continue; }
+        out.push_str(part(s, run, i));
+        i = i + 1;
+        if b == 34 { return Some(Quoted { units: move units, text: move out, end: i }); }
+        if i >= len(s) { return None; }
+        let e: u8 = s[i];
+        i = i + 1;
+        if e == 34 || e == 47 || e == 92 { out.push(i64(e)); }
+        else if e == 98 { out.push(8); }
+        else if e == 102 { out.push(12); }
+        else if e == 110 { out.push('\n'); }
+        else if e == 114 { out.push('\r'); }
+        else if e == 116 { out.push('\t'); }
+        else if e == 117 {
+            let mut c: i64 = hex4(s, i);
+            if c < 0 { return None; }
+            i = i + 4;
+            if c >= 55296 && c < 56320 && i + 6 <= len(s) && s[i] == 92 && s[i+1] == 117 {
+                let low: i64 = hex4(s, i + 2);
+                if low >= 56320 && low < 57344 {
+                    c = 65536 + (c - 55296) * 1024 + (low - 56320);
+                    i = i + 6;
+                }
+            }
+            if c >= 55296 && c < 57344 { units.push(Unit { offset: len(out), code: c });
+                c = 65533; }
+            out.push(c);
+        } else { return None; }
+        run = i;
+    }
+    return None;
+}
+fn atom_end(s: str, start: usize) -> usize requires start < len(s) ensures result <= len(s) + 5 {
+    let rest: ref str = part(s, start, len(s));
+    if rest.starts_with("true") || rest.starts_with("null") { return start + 4; }
+    if rest.starts_with("false") { return start + 5; }
+    let mut i: usize = start;
+    if s[i] == 45 { i = i + 1; }
+    if i >= len(s) || !digit(s[i]) { return start; }
+    if s[i] == 48 { i = i + 1; }
+    else { while i < len(s) && digit(s[i]) invariant i <= len(s) decreases len(s) - i { i = i + 1; } }
+    if i < len(s) && s[i] == 46 {
+        i = i + 1;
+        if i >= len(s) || !digit(s[i]) { return start; }
+        while i < len(s) && digit(s[i]) invariant i <= len(s) decreases len(s) - i { i = i + 1; }
+    }
+    if i < len(s) && (s[i] == 69 || s[i] == 101) {
+        i = i + 1;
+        if i < len(s) && (s[i] == 43 || s[i] == 45) { i = i + 1; }
+        if i >= len(s) || !digit(s[i]) { return start; }
+        while i < len(s) && digit(s[i]) invariant i <= len(s) decreases len(s) - i { i = i + 1; }
+    }
+    return i;
+}
+// Preorder tokens. No recursion on user-controlled nesting.
+enum Kind { Object, Array, Key, Text, Atom }
+struct Token { units: Vec<Unit>, kind: Kind, depth: usize, text: String }
+enum Expect { Value, FirstItem, FirstKey, Key, Colon, After }
+fn config_tokens(s: str) -> Option<Vec<Token>> ! alloc {
+    let mut tokens: Vec<Token> = vec_new::<Token>();
+    let mut objects: Vec<bool> = vec_new::<bool>();
+    let mut state: Expect = Expect::Value;
+    let mut i: usize = 0;
+    while i < len(s) invariant i <= len(s)+5 decreases usize(len(s))+5 - i {
+        let b: u8 = s[i];
+        if b == 32 || b == 9 || b == 10 || b == 13 { i = i + 1; continue; }
+        let depth: usize = len(objects);
+        if b == 125 || b == 93 {
+            if depth == 0 || vec_get::<bool>(objects, depth - 1) != (b == 125) { return None; }
+            if match state { Expect::After => false, Expect::FirstKey => false, Expect::FirstItem => false, _ => true } { return None; }
+            let popped: Option<bool> = objects.pop();
+            state = Expect::After;
+            i = i + 1;
+            continue;
+        }
+        if let Expect::After = state {
+            if depth == 0 || b != 44 { return None; }
+            if vec_get::<bool>(objects, depth - 1) { state = Expect::Key; } else { state = Expect::Value; }
+            i = i + 1;
+            continue;
+        }
+        if let Expect::Colon = state {
+            if b != 58 { return None; }
+            state = Expect::Value;
+            i = i + 1;
+            continue;
+        }
+        let key: bool = match state { Expect::FirstKey => true, Expect::Key => true, _ => false };
+        if b == 34 {
+            if let Some(q) = quoted(s, i) {
+                let mut parsed: Quoted = move q;
+                i = parsed.end;
+                let kind: Kind = if key { Kind::Key } else { Kind::Text };
+                tokens.push(Token { units: replace(inout parsed.units, vec_new::<Unit>()), kind: kind, depth: depth, text: replace(inout parsed.text, string_new()) });
+                if key { state = Expect::Colon; } else { state = Expect::After; }
+            } else { return None; }
+        } else if key { return None; }
+        else if b == 123 || b == 91 {
+            let object: bool = b == 123;
+            let tag: Kind = if object { Kind::Object } else { Kind::Array };
+            tokens.push(Token { units: vec_new::<Unit>(), kind: tag, depth: depth, text: string_new() });
+            objects.push(object);
+            if object { state = Expect::FirstKey; } else { state = Expect::FirstItem; }
+            i = i + 1;
+        } else {
+            let end: usize = atom_end(s, i);
+            if end <= i { return None; }
+            tokens.push(Token { units: vec_new::<Unit>(), kind: Kind::Atom, depth: depth, text: string_new() });
+            i = end;
+            state = Expect::After;
+        }
+    }
+    if !(len(objects) == 0) || (match state { Expect::After => false, _ => true }) { return None; }
+    return Some(move tokens);
+}
+// Top-level fields use last-write semantics. Missing = len(tokens).
+fn member(tokens: Vec<Token>, key: str) -> usize {
+    let mut pos: usize = len(tokens);
+    for i in 0..usize(len(tokens)) {
+        let t: ref Token = vec_get::<Token>(tokens, i);
+        if t.depth == 1 && (match t.kind { Kind::Key => true, _ => false }) && t.text == key { pos = i + 1; }
+    }
+    return pos;
+}
+fn valid_name(s: str, header: bool) -> bool {
+    if (len(s) == 0) || len(s) > 128 || (!header && len(s) > 64) { return false; }
+    let extra: ref str = "!#$%&'*+.^_`|~-";
+    for i in 0..usize(len(s)) {
+        let b: u8 = s[i];
+        if alpha(b) || b == 95 || (digit(b) && (header || i > 0)) { continue; }
+        if !header || b > 127 || !extra.contains(part(s, i, i+1)) { return false; }
+    }
+    return true;
+}
+fn forbidden(s: str) -> bool {
+    return s == "host" || s == "content-length" || s == "content-type" || s == "accept" ||
+        s == "mcp-session-id" || s == "mcp-protocol-version";
+}
+// Object.entries puts array-index keys first, in numeric order.
+fn key_rank(s: str) -> i64 {
+    if (len(s) == 0) || len(s) > 10 || (len(s) > 1 && s[0] == 48) { return 4294967295; }
+    let mut rank: i64 = 0;
+    for i in 0..usize(len(s)) invariant 0 <= rank && rank <= 4294967295 {
+        let b: u8 = s[i];
+        if !digit(b) { return 4294967295; }
+        rank = rank * 10 + i64(b) - 48;
+        if rank >= 4294967295 { return 4294967295; }
+    }
+    return rank;
+}
+struct Names { items: Vec<String>, dropped: bool }
+fn names_of(tokens: Vec<Token>, pos: usize, header: bool) -> Option<Names> ! alloc {
+    let mut items: Vec<String> = vec_new::<String>();
+    let mut dropped: bool = false;
+    if pos >= len(tokens) { return Some(Names { items: move items, dropped: false }); }
+    if (match vec_get::<Token>(tokens, pos).kind { Kind::Object => false, _ => true }) { return None; }
+    let mut folded: HashMap<String, bool> = map_new::<String, bool>();
+    for i in (pos+1)..usize(len(tokens)) invariant len(folded) <= i {
+        let t: ref Token = vec_get::<Token>(tokens, i);
+        if t.depth < 2 { break; }
+        if t.depth != 2 || (match t.kind { Kind::Key => false, _ => true }) { continue; }
+        if !valid_name(t.text, header) { return None; }
+        let key: ref str = t.text;
+        let lower: String = key.to_lowercase();
+        if header && forbidden(lower) { return None; }
+        if map_contains::<String, bool>(folded, lower) {
+            let mut exact: bool = false;
+            for j in 0..usize(len(items)) {
+                if vec_get::<String>(items, j) == t.text { exact = true; break; }
+            }
+            if !exact { return None; }
+            continue;
+        }
+        if len(items) >= 32 { return None; }
+        folded = map_insert::<String, bool>(move folded, move lower, true);
+        let mut value: usize = i + 1;
+        for j in (i+1)..usize(len(tokens)) {
+            let next: ref Token = vec_get::<Token>(tokens, j);
+            if next.depth < 2 { break; }
+            if next.depth == 2 && (match next.kind { Kind::Key => true, _ => false }) && next.text == t.text { value = j+1; }
+        }
+        if value >= len(tokens) || (match vec_get::<Token>(tokens, value).kind { Kind::Text => false, _ => true }) { return None; }
+        if len(vec_get::<Token>(tokens, value).text) != 0 { dropped = true; }
+        let rank: i64 = key_rank(t.text);
+        let mut at: usize = len(items);
+        if rank < 4294967295 {
+            for k in 0..usize(len(items)) invariant at <= len(items) {
+                if key_rank(vec_get::<String>(items, k)) > rank { at = k; break; }
+            }
+        }
+        items.insert(i64(at), string_from(t.text));
+    }
+    return Some(Names { items: move items, dropped: dropped });
+}
+fn mcp_text(t: Token) -> McpText ! alloc {
+    let mut units: Vec<Unit> = vec_with_capacity::<Unit>(len(t.units));
+    for i in 0..len(t.units) { units.push(vec_get::<Unit>(t.units, i)); }
+    return McpText { text: string_from(t.text), units: move units };
+}
+fn arguments(tokens: Vec<Token>, pos: usize) -> Option<Vec<McpText>> ! alloc {
+    let mut args: Vec<McpText> = vec_new::<McpText>();
+    if pos >= len(tokens) { return Some(move args); }
+    if (match vec_get::<Token>(tokens, pos).kind { Kind::Array => false, _ => true }) { return None; }
+    for i in (pos+1)..usize(len(tokens)) {
+        let t: ref Token = vec_get::<Token>(tokens, i);
+        if t.depth < 2 { break; }
+        let arg: ref str = t.text;
+        if (match t.kind { Kind::Text => false, _ => true }) || len(args) >= 64 || (len(t.text) == 0) || arg.encode_utf16().count() > 1024 ||
+            arg.contains("\n") || arg.contains("\r") { return None; }
+        args.push(mcp_text(t));
+    }
+    return Some(move args);
+}
+fn quote(inout out: String, value: McpText) -> () ! alloc {
+    let s: ref str = value.text;
+    let hex: ref str = "0123456789abcdef";
+    out.push('"');
+    let mut next: usize = 0;
+    for (offset, ch) in s.char_indices() {
+        if next < len(value.units) && vec_get::<Unit>(value.units, next).offset == usize(offset) {
+            let u: i64 = vec_get::<Unit>(value.units, next).code;
+            if u >= 55296 && u < 57344 {
+                out.push_str("\\ud");
+                out.push(i64(hex[u / 256 % 16]));
+                out.push(i64(hex[u / 16 % 16]));
+                out.push(i64(hex[u % 16]));
+                next = next + 1;
+                continue;
+            }
+        }
+        let c: i64 = i64(ch);
+        if c == 34 || c == 92 { out.push('\\'); out.push(ch); }
+        else if c == 8 { out.push_str("\\b"); }
+        else if c == 9 { out.push_str("\\t"); }
+        else if c == 10 { out.push_str("\\n"); }
+        else if c == 12 { out.push_str("\\f"); }
+        else if c == 13 { out.push_str("\\r"); }
+        else if c < 32 {
+            out.push_str("\\u00");
+            out.push(i64(hex[usize(c) / 16]));
+            out.push(i64(hex[usize(c) % 16]));
+        } else { out.push(ch); }
+    }
+    out.push('"');
+}
+fn normalize(name: str, http: bool, target: McpText, args: Vec<McpText>, names: Vec<String>, dropped: bool) -> String ! alloc {
+    let mut json: String = string_new();
+    if http { json.push_str("{\"url\":"); } else { json.push_str("{\"command\":"); }
+    quote(inout json, target);
+    if !(len(args) == 0) {
+        json.push_str(",\"args\":[");
+        for i in 0..usize(len(args)) {
+            if i != 0 { json.push(','); }
+            quote(inout json, vec_get::<McpText>(args, i));
+        }
+        json.push(']');
+    }
+    if !(len(names) == 0) {
+        if http { json.push_str(",\"headers\":{"); } else { json.push_str(",\"env\":{"); }
+        for i in 0..usize(len(names)) {
+            if i != 0 { json.push(','); }
+            json.push('"'); json.push_str(vec_get::<String>(names, i)); json.push('"');
+            json.push_str(":\"\"");
+        }
+        json.push('}');
+    }
+    json.push('}');
+    let mut norm: String = string_from("lair://mcp/add?name=");
+    form_value(inout norm, name);
+    norm.push_str("&config=");
+    encode_config(inout norm, json);
+    if dropped { norm.push_str("&dropped=1"); }
+    return move norm;
+}
+fn bad_config() -> Link {
+    return Link::Reject(Reason::BadConfig);
+}
+fn parse_config(tokens: Vec<Token>, take name: String, dropped: bool) -> Link ! alloc {
+    if (len(tokens) == 0) || (match vec_get::<Token>(tokens, 0).kind { Kind::Object => false, _ => true }) { return bad_config(); }
+    let url: usize = member(tokens, "url");
+    let cmd: usize = member(tokens, "command");
+    let env: usize = member(tokens, "env");
+    let headers: usize = member(tokens, "headers");
+    let argv: usize = member(tokens, "args");
+    let http: bool = url < len(tokens);
+    if http == (cmd < len(tokens)) { return bad_config(); }
+    let pos: usize = if http { url } else { cmd };
+    if pos >= len(tokens) || (match vec_get::<Token>(tokens, pos).kind { Kind::Text => false, _ => true }) { return bad_config(); }
+    let t: ref Token = vec_get::<Token>(tokens, pos);
+    let arg: ref str = t.text;
+    if http {
+        if env < len(tokens) || argv < len(tokens) || !address_ok(t.text) { return bad_config(); }
+    } else {
+        if headers < len(tokens) || (len(t.text) == 0) || arg.encode_utf16().count() > 1024 { return bad_config(); }
+        for ch in arg.chars() { if control(i64(ch)) { return bad_config(); } }
+    }
+    let field: usize = if http { headers } else { env };
+    if let Some(args) = arguments(tokens, argv) {
+        if let Some(found) = names_of(tokens, field, http) {
+            let mut names: Names = move found;
+            let flag: bool = dropped || names.dropped;
+            let target: McpText = mcp_text(t);
+            let norm: String = normalize(name, http, target, args, names.items, flag);
+            if len(norm) > 8192 { return Link::Reject(Reason::TooLong); }
+            if http { return Link::Http(move name, move target, replace(inout names.items, vec_new::<String>()), flag, move norm); }
+            return Link::Stdio(move name, move target, move args, replace(inout names.items, vec_new::<String>()), flag, move norm);
+        }
+    }
+    return bad_config();
+}
+fn mcp(inout params: HashMap<String,String>) -> Link ! alloc {
+    let raw: String = param(inout params, "name");
+    let safe: String = strip_unsafe_text(raw);
+    let name: ref str = trim(safe);
+    if (len(name) == 0) || name.encode_utf16().count() > 40 { return bad_config(); }
+    let encoded: String = param(inout params, "config");
+    let text: String = decode_config(encoded);
+    if let Some(tokens) = config_tokens(text) {
+        let flag: String = param(inout params, "dropped");
+        return parse_config(tokens, string_from(name), flag == "1");
+    }
+    return bad_config();
+}
+fn url_path(path: str) -> String ! alloc {
+    let mut out: String = string_with_capacity(len(path));
+    let mut start: usize = 1;
+    for i in usize(1)..(usize(len(path))+1) {
+        if i < len(path) && path[i] != 47 { continue; }
+        let segment: ref str = part(path, start, i);
+        let dot: bool = segment == "." || segment == "%2e" || segment == "%2E";
+        let back: bool = segment == ".." || segment == ".%2e" || segment == ".%2E" || segment == "%2e." ||
+            segment == "%2E." || segment == "%2e%2e" || segment == "%2E%2e" || segment == "%2e%2E" || segment == "%2E%2E";
+        if back {
+            if let Some(cut) = out.rfind('/') { out = string_truncate(move out, i64(cut)); }
+        }
+        if !dot && !back { out.push('/'); out.push_str(segment); }
+        else if i == len(path) { out.push('/'); }
+        start = i + 1;
+    }
+    return move out;
+}
+fn query_fields(inout params: HashMap<String,String>, query: str) -> bool ! alloc requires len(params) == 0 && len(query) <= 1000000 {
+    for pair in query.split('&') invariant len(params) <= index(pair) {
+        if (len(pair) == 0) { continue; }
+        let mut end: usize = len(pair);
+        let mut start: usize = end;
+        if let Some(eq) = pair.find("=") { end = eq; start = eq+1; }
+        let key: String = decode(part(pair, 0, end), true);
+        if map_contains::<String, String>(params, key) { return false; }
+        let value: String = decode(part(pair, start, len(pair)), true);
+        params = map_insert::<String, String>(move params, move key, move value);
+    }
+    return true;
+}
+fn route(host: str, tail: str, engines: Vec<String>) -> Link ! alloc requires len(tail) <= 1000000 {
+    let mut end: usize = len(tail);
+    if let Some(hash) = tail.find("#") { end = hash; }
+    let mut cut: usize = end;
+    let mut start: usize = end;
+    if let Some(q) = tail.find("?") {
+        if q < end { cut = q; start = q + 1; }
+    }
+    let mut params: HashMap<String,String> = map_new::<String, String>();
+    if !query_fields(inout params, part(tail, start, end)) { return Link::Reject(Reason::DuplicateParam); }
+    let path: String = url_path(part(tail, 0, cut));
+    if host == "session" { return session(path); }
+    if host == "mcp" {
+        if path != "/add" && path != "/add/" { return Link::Reject(Reason::BadPath); }
+        return mcp(inout params);
+    }
+    if !(len(path) == 0) && path != "/" { return Link::Reject(Reason::BadPath); }
+    return prefill(inout params, engines);
+}
+pub fn parse_lair_link(raw: str, engines: Vec<String>) -> Link ! alloc {
+    if len(raw) > 24576 || raw.encode_utf16().count() > 8192 { return Link::Reject(Reason::TooLong); }
+    let s: String = clean_url(trim(raw));
+    let end: usize = scheme_end(s);
+    if end == 0 { return Link::Reject(Reason::BadUrl); }
+    let scheme: String = part(s, 0, end).to_lowercase();
+    let rest: ref str = part(s, end+1, len(s));
+    let special: bool = scheme == "http" || scheme == "https" || scheme == "ws" || scheme == "wss" || scheme == "ftp";
+    let file: bool = scheme == "file";
+    let mut start: usize = 2;
+    if special { start = special_start(rest, 0); }
+    else if !rest.starts_with("//") && !(file && (rest.starts_with("\\\\") || rest.starts_with("/\\") || rest.starts_with("\\/"))) {
+        if scheme == "lair" { return Link::Reject(Reason::BadHost); }
+        return Link::Reject(Reason::BadScheme);
+    }
+    let stop: usize = until(rest, start, special || file);
+    let raw_host: ref str = part(rest, start, stop);
+    if file && ((len(raw_host) == 0) || (len(raw_host) == 2 && alpha(u8(raw_host[0])) && (raw_host[1] == 58 || raw_host[1] == 124))) {
+        return Link::Reject(Reason::BadScheme);
+    }
+    if let Some(auth) = authority(raw_host, special || file) {
+        if file && (raw_host.contains("@") || auth.port || raw_host.ends_with(":")) { return Link::Reject(Reason::BadUrl); }
+        if scheme != "lair" { return Link::Reject(Reason::BadScheme); }
+        if auth.user { return Link::Reject(Reason::UserInfo); }
+        if auth.port { return Link::Reject(Reason::Port); }
+        let host: String = part(raw_host, auth.lo, auth.hi).to_lowercase();
+        if host != "session" && host != "new" && host != "mcp" { return Link::Reject(Reason::BadHost); }
+        return route(host, part(rest, stop, len(rest)), engines);
+    }
+    return Link::Reject(Reason::BadUrl);
+}
