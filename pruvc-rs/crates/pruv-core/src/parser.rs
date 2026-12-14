@@ -3232,7 +3232,18 @@ impl Parser<'_> {
             let pn = self.ident()?.val;
             self.expect(":")?;
             self.fixed_ok = true; // P7-1 B: a fixed-length array parameter is passed by value
-            let (ty, refine) = self.type_r(true)?;
+            // A read-only usize slice uses the borrowed Vec model. Keep owned
+            // arrays, refinements, take and inout on the usual array path.
+            let (ty, refine) = if !take && mode_tok.is_none() && foreign.is_none()
+                && self.at("[", 0) && self.at_ident("usize", 1) && self.at("]", 2) {
+                self.bump();
+                self.bump();
+                self.bump();
+                self.fixed_ok = false;
+                ("array<usize>".to_string(), None)
+            } else {
+                self.type_r(true)?
+            };
             params.push(Param { nominal_slice: false, proof_read: false, borrowed_keys: false, view_source: None, by_ref: false, name: pn, ty, refine, take, mode_pos: mode_tok.map(|t| (t.line, t.col)) });
             if !self.at(")", 0) {
                 self.expect(",")?;

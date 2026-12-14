@@ -2377,6 +2377,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                     format!("{}: {}{}", p.name, if crate::borrowed::record_result(f).is_some() && f.borrow_from.iter().flatten().any(|n| n == &p.name) {
                         "&'a "
                     } else if p.take || plain_ty(&tt, &p.ty, 0) && !p.by_ref { "" } else { "&" }, p.ty)
+                } else if p.nominal_slice && p.ty == "vec<usize>" {
+                    format!("{}: &[usize]", p.name)
                 } else if p.nominal_slice {
                     format!("{}: &[{}]", p.name, mirror_vec_elem(&tt, &p.ty).unwrap())
                 } else if crate::llvmgen::host_descriptor(&tt, &p.ty) && mirror_vec_elem(&tt, &p.ty).is_some() {
@@ -3982,6 +3984,20 @@ mod tests {
         let first_move = s.find("::std::mem::ManuallyDrop::new(a)").unwrap();
         assert!(check("a") < check("b") && check("b") < check("c") && check("c") < first_move, "{s}");
         assert!(s.contains("pruv_runtime_rust_allocator_v2"), "{s}");
+    }
+
+    #[test]
+    fn raw_c_refuses_nested_state() {
+        let mut prog = crate::parser::parse_source("
+            pub struct Item { label: Option<String> }
+            pub struct State { items: Vec<Item> }
+            pub fn update(inout s: State) -> i64 { return len(s.items); }
+        ").unwrap();
+        crate::check::check(&mut prog).unwrap();
+        prog.explicit = Some(Explicit { fns: vec![FnMark { is_pub: true, host_entry: true, disp: "update".into() }], type_pub: vec![true; prog.types.len()], ..Explicit::default() });
+        assert!(struct_inout_abi_error(&prog, false, None).is_none());
+        prog.raw_entries = Some("c".into());
+        assert_eq!(struct_inout_abi_error(&prog, false, None).unwrap().code, "unsupported_type");
     }
 
     #[test]

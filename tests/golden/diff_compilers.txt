@@ -469,6 +469,9 @@ must_reject|must_reject/cd39_ev_event_slot.pruv	2 cases: exit 2	llvm=8aedb1a42d1
 must_reject|must_reject/cd40_ev_exit.pruv	2 cases: exit 2	llvm=8aedb1a42d15	rust=8aedb1a42d15
 must_reject|must_reject/e4_option_projection.pruv	2 cases: exit 2	llvm=b3d7aa8102ef	rust=b3d7aa8102ef
 must_reject|must_reject/e4_state_position.pruv	2 cases: exit 2	llvm=a8468ae8c595	rust=a8468ae8c595
+must_reject|must_reject/e5_host_sort.pruv	2 cases: exit 2	llvm=aeea798da086	rust=aeea798da086
+must_reject|must_reject/e5_resize.pruv	2 cases: exit 2	llvm=4c250df7229c	rust=4c250df7229c
+must_reject|must_reject/e5_usize.pruv	2 cases: exit 2	llvm=b4a25505861d	rust=b4a25505861d
 must_reject|must_reject/entry_bound_call.pruv	2 cases: exit 2	llvm=d7fd3d52a65c	rust=d7fd3d52a65c
 must_reject|must_reject/entry_bytes_llvm.pruv	2 cases: exit 2	llvm=b9500bda45bf	rust=f678d9c95811
 must_reject|must_reject/entry_bytes_param.pruv	2 cases: exit 2	llvm=2d441004cd2a	rust=2d441004cd2a
@@ -2721,8 +2724,10 @@ runtime|runtime/cd_euclid_mod [--no-verify]	2 cases: exit 2	llvm=beac351e5392	ru
 runtime|runtime/cd_euclid_mod [default]	2 cases: exit 2	llvm=beac351e5392	rust=9701743aea5c
 runtime|runtime/cd_reach_index [--no-verify]	2 cases: exit 2	llvm=c73ac1a1d8d8	rust=05267898d565
 runtime|runtime/cd_reach_index [default]	2 cases: exit 2	llvm=c73ac1a1d8d8	rust=fd2a5a624592
-runtime|runtime/e4_nested_state [--no-verify]	2 cases: exit 2	llvm=543decb4c4e2	rust=73da9f32273c
-runtime|runtime/e4_nested_state [default]	2 cases: exit 2	llvm=94b30546e0fc	rust=452ed5057f37
+runtime|runtime/e4_nested_state [--no-verify]	2 cases: exit 2	llvm=ee7080c2789e	rust=adb8d6bc7035
+runtime|runtime/e4_nested_state [default]	2 cases: exit 2	llvm=65c31a7b9332	rust=b09319156d7b
+runtime|runtime/e5_slices [--no-verify]	2 cases: exit 2	llvm=58b5fd36a76a	rust=e4c22eb8865e
+runtime|runtime/e5_slices [default]	2 cases: exit 2	llvm=fbac8ae55f1a	rust=b832c15d77a1
 runtime|runtime/fz01_index_assign_order [--no-verify]	2 cases: exit 2	llvm=67c31cc6d12f	rust=16ed878e8687
 runtime|runtime/fz01_index_assign_order [default]	2 cases: exit 2	llvm=2ecaecdb4760	rust=f1f560799b36
 runtime|runtime/fz02_const_div_zero [--no-verify]	2 cases: exit 2	llvm=65be16b39340	rust=e9f3543abf5a
@@ -3816,7 +3821,7 @@ runtime|runtime/gapfix5b_owned_vec [default]	2 cases: exit 2	llvm=46454fa4a221	r
 runtime|runtime/gapfix5b_remove_stop [--no-verify]	2 cases: exit 2	llvm=a28e2ba263f6	rust=8cbb4a2800aa
 runtime|runtime/gf32_ref_enum [--no-verify]	2 cases: exit 2	llvm=9396ca99915c	rust=4ef7340d4d3d
 runtime|runtime/gf32_ref_enum [default]	2 cases: exit 2	llvm=9fa7a7f63ee5	rust=90e3f3decafa
-runtime|runtime/gf32_sort_audit [default]	2 cases: exit 2	llvm=28540c2cf831	rust=32d1e0f5bfd2
+runtime|runtime/gf32_sort_audit [default]	2 cases: exit 2	llvm=918c6ce4fd07	rust=32d1e0f5bfd2
 runtime|runtime/gf32_sort_capture [--no-verify]	2 cases: exit 2	llvm=184797ef68c6	rust=cd712abc8023
 runtime|runtime/gf32_sort_capture [default]	2 cases: exit 2	llvm=8e2f3ffabdb3	rust=68de015f29ae
 runtime|runtime/gf35_ctor_guard	2 cases: exit 2	llvm=819f614574ad	rust=5b7234a09235

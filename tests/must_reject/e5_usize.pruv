@@ -1,0 +1,2 @@
+fn read(v: Vec<usize>) -> i64 { return len(v); }
+pub fn forward(xs: [usize]) -> i64 { return read(xs); }

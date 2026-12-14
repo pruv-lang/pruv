@@ -3085,7 +3085,7 @@ impl<'a> Gen<'a> {
             }
             if let Some(t)=self.closure_type(f,p){return t}
             let ty = if p.nominal_slice || !self.slice_reads.is_empty() && self.slice_reads.contains(&(f.name.clone(), p.name.clone())) {
-                format!("&[{}]", rty_g(&GType::from_key(&p.ty).args[0], false))
+                format!("&{}[{}]", if p.mode_pos.is_some() { "mut " } else { "" }, rty_g(&GType::from_key(&p.ty).args[0], false))
             } else if p.borrowed_keys {
                 format!("&{}", Self::key_table_rty(&p.ty, "&"))
             } else if crate::borrowed::lends_string_vec(f, &p.name) {
@@ -3266,6 +3266,8 @@ impl<'a> Gen<'a> {
                     format!("{}: &[&str]", p.name)
                 } else if p.by_ref && p.ty.starts_with("option<") {
                     format!("{}: ::std::option::Option<&{}>", p.name, crate::llvmgen::host_option_payload(&p.ty).unwrap())
+                } else if p.nominal_slice {
+                    format!("{}: &[{}]", p.name, rty_g(&GType::from_key(&p.ty).args[0], false))
                 } else if crate::borrowed::lends_string_vec(f, &p.name) {
                     format!("{}: &[::std::string::String]", p.name)
                 } else if p.mode_pos.is_some() && !GType::from_key(&p.ty).is_array() {

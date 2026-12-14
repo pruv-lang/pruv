@@ -2083,10 +2083,17 @@ impl Checker {
         for (i, f) in prog.functions.iter_mut().enumerate() {
             if f.foreign.is_some() { continue; }
             for p in &mut f.params {
-                if p.take || p.mode_pos.is_some() || p.by_ref || !p.ty.starts_with("array<") { continue; }
+                if p.take || p.by_ref || !p.ty.starts_with("array<") { continue; }
                 let Some(el) = GType::from_key(&p.ty).array_elem() else { continue };
+                // Mutable record slices borrow a vector header internally. No
+                // host ABI, ownership transfer or resizing is implied.
+                if p.mode_pos.is_some() && (self.host_entry.get(i) == Some(&true)
+                    || !matches!(self.decls.get(&el.name), Some(TypeDecl::Struct(s))
+                        if s.tparams.is_empty() && s.fields.iter().all(|fd| fd.ty == "i64"))) {
+                    continue;
+                }
                 match self.decls.get(&el.name) {
-                    None if el.is_owned_text() => {}
+                    None if el.is_owned_text() || el.name == "usize" => {}
                     Some(TypeDecl::Struct(s)) if !s.fields.is_empty() && !s.sealed && s.host.is_none()
                         && s.invariants.is_empty() && el.owner.is_none()
                         && s.fields.iter().all(|fd| !fd.borrowed) => {}
@@ -6302,7 +6309,8 @@ impl Checker {
                         "dereference requires a mutable scalar or record collection binder", ""));
                 }
                 let array_inout = v.kind == "inout" && v.ty.is_array();
-                let vec_inout = v.kind == "inout" && v.ty.name == "vec" && !self.borrowed_type_argument(&v.ty);
+                let vec_inout = v.kind == "inout" && v.ty.name == "vec" && !self.borrowed_type_argument(&v.ty)
+                    && !self.nominal_slices.get(&self.cur_name).is_some_and(|names| names.contains(&s.name));
                 let map_inout = v.kind == "inout" && v.ty.name == "hashmap";
                 if let Expr::Call(call) = &s.value {
                     if (vec_inout && call.name == "vec_push" || map_inout && call.name == "map_insert")
@@ -9149,7 +9157,7 @@ impl Checker {
         let Expr::Index(i) = e else { return };
         let Expr::Var(v) = &*i.array else { return };
         if !self.nominal_slices.get(&self.cur_name).is_some_and(|names| names.contains(&v.name)) { return; }
-        let Some(entry) = scope.get(&v.name).filter(|x| x.kind == "param" && x.ty.is_vector()) else { return };
+        let Some(entry) = scope.get(&v.name).filter(|x| matches!(x.kind, "param" | "inout") && x.ty.is_vector()) else { return };
         let (line, col) = (i.line, i.col);
         let Expr::Index(i) = std::mem::replace(e, Expr::BoolLit(BoolLit { line, col, value: false, ty: None }))
             else { unreachable!() };
@@ -12037,6 +12045,19 @@ impl Checker {
         }
         let n = e.name.clone();
         if let Some(names) = self.nominal_slices.get(&self.cur_name) {
+            // A slice lends elements, never the right to replace the vector
+            // header. This also covers method calls after desugaring.
+            for (i, arg) in e.args.iter().enumerate() {
+                if let Expr::InoutArg(a) = arg {
+                    if matches!(&*a.expr, Expr::Var(v) if names.contains(&v.name))
+                        && !(i == 0 && n == "vec_at_mut" && !self.funcs.contains_key(&n))
+                        && !self.funcs.get(&n).and_then(|f| f.pnames.get(i))
+                            .is_some_and(|p| self.nominal_slices.get(&n).is_some_and(|xs| xs.contains(p))) {
+                        return Err(terr(a.line, a.col, "inout_argument",
+                            "a borrowed slice cannot supply a mutable Vec", "use vec_at_mut to edit an element"));
+                    }
+                }
+            }
             // Text arguments are classified as places before their types are checked.
             if !c {
                 for arg in &mut e.args {

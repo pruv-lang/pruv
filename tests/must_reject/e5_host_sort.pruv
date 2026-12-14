@@ -1,0 +1,8 @@
+pub struct Row { key: String }
+pub fn bad(rows: [Row]) -> Vec<usize> ! alloc {
+  let mut ids: Vec<usize> = vec_new::<usize>();
+  ids.sort_by(|a: usize, b: usize| -> i64 {
+    return str_cmp(rows[a].key, rows[b].key);
+  });
+  return move ids;
+}
