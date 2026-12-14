@@ -37,12 +37,26 @@ assert.equal(m.within(true, '//Server/share', '\\\\SERVER\\share2\\x'), false);
 assert.equal(m.within(false, '/HOME', '/home/x'), false);
 assert.equal(m.within(false, '/', '/home/x'), true);
 
+assert.equal(m.within(false, '', '/file'), false);
+assert.equal(m.within(true, '', '\\file'), false);
+assert.equal(m.within(true, 'C:\\Users\\K', 'c:\\users\\k\\x'), false);
+assert.equal(m.within(true, 'C:\\İ', 'C:\\i\u0307\\x'), false);
+assert.equal(m.within(true, 'C:\\ς', 'c:/Σ/x'), true);
+assert.equal(m.within(true, 'C:\\ß', 'c:/SS/x'), false);
+assert.equal(m.within(true, 'C:\\ß', 'c:/ß/x'), true);
+
 const roots = ['', '/', '//', '///', 'a/', '../', 'C:', 'd:/', 'D:\\dir\\', '\\', '\\\\',
   '//?/', '//./', '//server/share', '\\\\server\\share\\', '//server//share/', '\\\\?\\C:\\',
   '\\\\?\\UNC\\server\\share\\', '\\\\.\\pipe\\', '🌳/한글/', 'C:dir/', 'a/../../'];
 const tails = ['', '.', '..', '/', '\\', 'b', '../x', './/a/..', 'x/../', 'a\\b//c',
   'COM1:', 'AUX:/b', 'CON:part', 'file.txt/', 'd:here', 'D:/sub', 'x:y', 'a/../../b', '한글🌳', 'a//b///', 'x\\..\\y\\'];
-const inputs = [...new Set(roots.flatMap(r => tails.map(t => r + t)))];
+const devices = ['nul', 'con', 'aux', 'prn', 'com1', 'lpt3', 'CoM¹', 'LPT²', 'com9'];
+const suffixes = ['', ' ', '.', 'a', '1', '/', '\\', ':', '//', '/x', 'ä', '😀'];
+const inputs = [...new Set([
+  ...roots.flatMap(r => tails.map(t => r + t)),
+  ...devices.flatMap(d => suffixes.map(s => d + s)),
+  ':', '::', ':/', './nul.', 'a/../nul.', 'COM0.', 'LPT10',
+])];
 assert(inputs.length >= 200);
 for (const win of [false, true]) {
   const p = win ? path.win32 : path.posix;

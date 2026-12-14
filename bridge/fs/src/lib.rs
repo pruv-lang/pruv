@@ -172,7 +172,11 @@ pub fn open_read(path: &str, err: &mut i64) -> Option<File> {
             .custom_flags(OPEN.0)
             .open(path);
         if let Err(e) = &result {
-            if e.raw_os_error() == Some(OPEN.1) {
+            // An intermediate loop also reports ELOOP. Only classify a
+            // confirmed final link as refused. Never reopen the path.
+            if e.raw_os_error() == Some(OPEN.1)
+                && fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink())
+            {
                 *err = IS_LINK;
                 return None;
             }
@@ -230,11 +234,17 @@ fn read_bytes(file: &File, offset: i64, len: i64, err: &mut i64) -> Option<Vec<u
         }
         bytes.resize(start + count, 0);
         let position = offset as u64 + start as u64;
-        #[cfg(unix)]
-        let n = std::os::unix::fs::FileExt::read_at(file, &mut bytes[start..], position);
-        #[cfg(windows)]
-        let n = std::os::windows::fs::FileExt::seek_read(file, &mut bytes[start..], position);
-        let n = output(n, err)?;
+        let n = loop {
+            #[cfg(unix)]
+            let read = std::os::unix::fs::FileExt::read_at(file, &mut bytes[start..], position);
+            #[cfg(windows)]
+            let read =
+                std::os::windows::fs::FileExt::seek_read(file, &mut bytes[start..], position);
+            match read {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                other => break output(other, err)?,
+            }
+        };
         if n < count {
             bytes.truncate(start + n);
             break;

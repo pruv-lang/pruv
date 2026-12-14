@@ -1319,17 +1319,20 @@ trusted rust fn separator(win: bool) -> String ! alloc ensures true = "::pruv_fs
   following the entries or returning partial results. Kinds are 1 (regular file), 2 (directory),
   3 (symbolic link, conservatively any Windows reparse point), and 4 (other).
   `realpath` follows links and returns an absolute canonical path. Paths use the host grammar.
-- `open_read` owns a read-only file. It uses O_NOFOLLOW on macOS and Linux (ELOOP maps to 3)
+- `open_read` owns a read-only file. It uses O_NOFOLLOW on macOS and Linux
   and opens the reparse point itself on Windows, rejecting a reparse attribute on the handle.
-  Intermediate components may follow links. `stat` reads the open handle even after a rename.
+  On Unix, ELOOP gives 3 only when a subsequent non-following metadata lookup confirms
+  a final symlink. An intermediate loop gives 2. Intermediate components may follow links.
+  `stat` reads the open handle even after a rename.
   Size is in bytes, and `mtime_ms` is milliseconds since the Unix epoch with a fractional part.
   Identity is device and inode on Unix, volume serial and file index on Windows. Each unsigned
   64-bit value is split into two unsigned 32-bit words carried as nonnegative i64 values, exact
   in JS Numbers. Reconstruct each as `(BigInt(hi) << 32n) | BigInt(lo)`. `same_file` compares
   all four words. Identity does not imply immutable contents.
-- `pread` reads at most `count` bytes from the given byte offset. A short read is valid and
-  EOF returns a present empty buffer. The handle is lent exclusively so Windows can
-  restore its cursor after a positioned read. A negative argument or count above 2^40 fails.
+- `pread` reads at most `count` bytes from the given byte offset. A short read is valid.
+  An interrupted read retries at the same offset. EOF returns a present empty buffer.
+  The handle is lent exclusively so Windows can restore its cursor after a positioned read.
+  A negative argument or count above 2^40 fails.
   Every successful open must reach `close(move f)` on all paths, including identity mismatch.
 - [Path operations](bridge/fs/src/path.rs) take `win = false` for Node path.posix and
   `true` for path.win32 on every host. `is_windows()` selects the native mode.
@@ -1337,7 +1340,11 @@ trusted rust fn separator(win: bool) -> String ! alloc ensures true = "::pruv_fs
   when needed, respecting drive-relative names, UNC shares and device roots.
   `dirname` and `basename` preserve component spelling. `separator` returns one character.
   On canonical inputs, `under_home` tests the prefix formed by appending a separator to
-  home unless it already ends in one. Windows folds case and accepts both separators.
+  home unless it already ends in one. An empty home never matches. Windows accepts both
+  separators and compares Unicode scalars by their one-character uppercase mappings.
+  A character whose uppercase expands to multiple scalars stays literal. There is no
+  Unicode normalization. For example, ς matches Σ, K differs from K, and İ differs from
+  the sequence U+0069 U+0307.
   This comparison does no filesystem lookup or parent-directory normalization.
 
 Tests cover [the required effect](tests/spec/fsmeta_no_fs.pruv), [replacement while open](bridge/fs/tests/metadata.rs)

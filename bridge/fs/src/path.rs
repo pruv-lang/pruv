@@ -76,6 +76,9 @@ pub fn basename(win: bool, path: &str) -> String {
 }
 
 pub fn under_home(win: bool, home: &str, real: &str) -> bool {
+    if home.is_empty() {
+        return false;
+    }
     fn prefix(home: &str, real: &str, sep: char) -> bool {
         real.strip_prefix(home)
             .is_some_and(|rest| home.ends_with(sep) || rest.starts_with(sep))
@@ -86,9 +89,22 @@ pub fn under_home(win: bool, home: &str, real: &str) -> bool {
     // Compare only the prefix and avoid allocating two normalized paths
     // for each file in a directory scan.
     fn folded(s: &str) -> impl Iterator<Item = char> + '_ {
-        s.chars()
-            .map(|c| if c == '/' { '\\' } else { c })
-            .flat_map(char::to_lowercase)
+        s.chars().map(|c| {
+            if c == '/' {
+                return '\\';
+            }
+            if c.is_ascii() {
+                return c.to_ascii_uppercase();
+            }
+            // Keep expansions literal: one path character must match one character.
+            let mut upper = c.to_uppercase();
+            let first = upper.next().unwrap();
+            if upper.next().is_none() {
+                first
+            } else {
+                c
+            }
+        })
     }
     let mut candidate = folded(real);
     folded(home).all(|c| candidate.next() == Some(c))
@@ -143,16 +159,25 @@ fn normalize(win: bool, mut device: String, abs: bool, tail: &str, trailing: boo
     device
 }
 
-fn reserved(part: &str) -> bool {
-    let Some((name, _)) = part.split_once(':') else {
+fn reserved_name(name: &str) -> bool {
+    let Some(prefix) = name.get(..3) else {
         return false;
     };
-    let name = name.to_ascii_uppercase();
-    matches!(name.as_str(), "AUX" | "CON" | "PRN" | "NUL")
-        || name
-            .strip_prefix("COM")
-            .or_else(|| name.strip_prefix("LPT"))
-            .is_some_and(|n| n.chars().count() == 1 && "123456789¹²³".contains(n))
+    if name.len() == 3 {
+        return ["AUX", "CON", "PRN", "NUL"]
+            .iter()
+            .any(|d| prefix.eq_ignore_ascii_case(d));
+    }
+    (prefix.eq_ignore_ascii_case("COM") || prefix.eq_ignore_ascii_case("LPT"))
+        && matches!(
+            &name[3..],
+            "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+        )
+}
+
+fn reserved(part: &str) -> bool {
+    part.split_once(':')
+        .is_some_and(|(name, _)| reserved_name(name))
 }
 
 pub fn join(win: bool, a: &str, b: &str) -> String {
@@ -185,9 +210,19 @@ pub fn join(win: bool, a: &str, b: &str) -> String {
     let relative = win && !abs && device.is_empty();
     let trailing = raw.ends_with('/') || (win && raw.ends_with('\\'));
     let mut result = normalize(win, device, abs, tail, trailing);
-    if relative
-        && (drive(&result) || raw.ends_with(':') || raw.contains(":/") || raw.contains(":\\"))
-    {
+    // Node 26 checks the original text up to its first colon. Without a
+    // colon, slice(0, -1) removes one UTF-16 code unit. A trailing surrogate
+    // pair cannot leave a reserved prefix. A lone colon bypasses normalization.
+    let protect = relative
+        && raw != ":"
+        && if raw.contains(':') {
+            drive(&result) || raw.ends_with(':') || raw.contains(":/") || raw.contains(":\\")
+        } else {
+            raw.char_indices()
+                .next_back()
+                .is_some_and(|(end, c)| c.len_utf16() == 1 && reserved_name(&raw[..end]))
+        };
+    if protect {
         result.insert_str(0, ".\\");
     }
     result

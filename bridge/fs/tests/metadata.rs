@@ -49,6 +49,15 @@ fn read_snapshot() {
             .collect::<Vec<_>>(),
         [("child", DIRECTORY), ("file", FILE), ("link", LINK)]
     );
+    #[cfg(unix)]
+    {
+        let cycle = dir.join("cycle");
+        std::os::unix::fs::symlink("cycle", &cycle).unwrap();
+        assert!(open_read(cycle.to_str().unwrap(), &mut err).is_none());
+        assert_eq!(err, IS_LINK);
+        assert!(open_read(cycle.join("file").to_str().unwrap(), &mut err).is_none());
+        assert_eq!(err, READ_FAILED);
+    }
     let before = lstat(name, &mut err).unwrap();
     assert_eq!((before.kind, before.size), (FILE, 6));
     assert!(before.mtime_ms > 0.);
