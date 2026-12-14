@@ -1,0 +1,152 @@
+pub struct Pick { row: usize, root: usize }
+pub struct Selection { items: Vec<Pick>, memory: f64 }
+
+fn busy(root: EngineRoot, owners: Vec<String>) -> bool {
+  if let Some(owner) = root.owner {
+    for i in 0..len(owners) {
+      if string_eq(owner,vec_get::<String>(owners,i)) { return true; }
+    }
+  }
+  return false;
+}
+
+pub fn select(rows: Vec<ProcessRow>, ended: Vec<EngineRoot>, live: Vec<EngineRoot>, running: Vec<String>, me: i64) -> Selection ! alloc
+  requires len(rows) <= 2097152 && len(ended) <= 200
+  ensures len(result.items) <= len(rows)*len(ended)
+{
+  let mut present: HashSet<i64> = set_new::<i64>();
+  let mut active: HashSet<i64> = set_new::<i64>();
+  let mut picked: HashSet<i64> = set_new::<i64>();
+  let mut items: Vec<Pick> = vec_new::<Pick>();
+  let mut memory: f64 = 0.0;
+  for i in 0..len(rows)
+    invariant len(present) <= i
+  { let inserted: bool = set_insert::<i64>(inout present,vec_get::<ProcessRow>(rows,i).pid); }
+  for i in 0..len(live)
+    invariant len(active) <= i
+  { let inserted: bool = set_insert::<i64>(inout active,vec_get::<EngineRoot>(live,i).pid); }
+  for r in 0..len(ended)
+    invariant len(items) <= r*len(rows) && len(picked) <= r*len(rows)
+  {
+    let root: ref EngineRoot = vec_get::<EngineRoot>(ended,r);
+    let Some(end) = root.ended_at_ms else { continue; };
+    if !root.group_leader || set_contains::<i64>(present,root.pid) || busy(root,running) { continue; }
+    let mut members: Vec<usize> = vec_new::<usize>();
+    let mut witness: bool = false;
+    for i in 0..len(rows)
+      invariant len(members) <= i
+    {
+      let row: ref ProcessRow = vec_get::<ProcessRow>(rows,i);
+      if row.pgid != root.pid || row.pid == me || set_contains::<i64>(active,row.pid) { continue; }
+      let Some(start) = row.start else { continue; };
+      if start < f64(root.started_at_ms)-2000.0 { continue; }
+      members = vec_push::<usize>(move members,usize(i));
+      if start <= f64(end)+2000.0 { witness = true; }
+    }
+    if !witness { continue; }
+    for j in 0..len(members)
+      invariant len(items) <= r*len(rows)+j && len(picked) <= r*len(rows)+j
+    {
+      let i: usize = vec_get::<usize>(members,j);
+      if i >= len(rows) { continue; }
+      let row: ref ProcessRow = vec_get::<ProcessRow>(rows,i);
+      let inserted: bool = set_insert::<i64>(inout picked,row.pid);
+      if inserted {
+        items = vec_push::<Pick>(move items,Pick {row: i, root: usize(r)});
+        memory = memory+row.memory;
+      }
+    }
+  }
+  return Selection {items: move items, memory: memory};
+}
+
+pub enum Signal { Sent, Gone, Denied }
+pub enum State { Ended, Same, Unknown }
+pub struct Probe { pid: i64, term: Signal, alive: Signal, after: String, last: Signal, final_start: String }
+pub struct Cleanup { stopped: usize, skipped: usize, term: Vec<i64>, kill: Vec<i64> }
+
+fn state(status: Signal, current: str, original: str) -> State ! alloc {
+  if status == Signal::Gone { return State::Ended; }
+  if status == Signal::Denied || len(current)>2097152 { return State::Unknown; }
+  let now: String = normalize_start(current);
+  if string_eq(now,original) { return State::Same; }
+  if len(now)==0 { return State::Unknown; }
+  return State::Ended;
+}
+
+fn starts(output: str) -> HashMap<i64,String> ! alloc
+  requires len(output)<=2097152
+{
+  let mut result_map: HashMap<i64,String> = map_new::<i64,String>();
+  for line in output.lines()
+    invariant len(result_map) <= index(line)
+  {
+    let mut at: i64 = 0;
+    let id: ref str = field(line,inout at,false);
+    if !digits(id,false) { continue; }
+    let Some(pid) = str_parse_i64(id) else { continue; };
+    let text: String = normalize_start(subview(line,at,len(line)));
+    if len(text)>0 { result_map = map_insert::<i64,String>(move result_map,pid,move text); }
+  }
+  return move result_map;
+}
+
+pub fn cleanup(windows: bool, table_ok: bool, rows: Vec<ProcessRow>, ended: Vec<EngineRoot>, selected: Selection,
+    free: Vec<i64>, snapshot: Option<String>, probes: Vec<Probe>, at_term: Vec<String>, at_kill: Vec<String>) -> Option<Cleanup> ! alloc {
+  let mut stopped: usize = 0;
+  let mut skipped: usize = 0;
+  let mut term: Vec<i64> = vec_new::<i64>();
+  let mut kill: Vec<i64> = vec_new::<i64>();
+  if windows { return Some(Cleanup { stopped: stopped, skipped: skipped, term: move term, kill: move kill }); }
+  if !table_ok { return None; }
+  let mut candidates: Vec<Pick> = vec_new::<Pick>();
+  for i in 0..len(selected.items)
+    invariant len(candidates) <= i && len(candidates) <= 200 && skipped <= 200
+  {
+    if i >= 200 { break; }
+    let item: Pick = vec_get::<Pick>(selected.items,i);
+    if item.root >= len(ended) { continue; }
+    let pid: i64 = vec_get::<EngineRoot>(ended,item.root).pid;
+    let mut gone: bool = false;
+    for j in 0..len(free) { if vec_get::<i64>(free,j) == pid { gone = true; break; } }
+    if gone { candidates = vec_push::<Pick>(move candidates,move item); }
+    else if skipped < 200 { skipped = skipped+1; }
+  }
+  if len(candidates)>0 {
+    let Some(output) = snapshot else { return None; };
+    if len(output)>2097152 { return None; }
+    let times: HashMap<i64,String> = starts(output);
+    for i in 0..len(candidates)
+      invariant len(term) <= i && len(kill) <= i && stopped <= i && skipped <= 200+i
+    {
+      let item: Pick = vec_get::<Pick>(candidates,i);
+      if item.row >= len(rows) || item.root >= len(ended) { continue; }
+      let row: ref ProcessRow = vec_get::<ProcessRow>(rows,item.row);
+      let root: ref EngineRoot = vec_get::<EngineRoot>(ended,item.root);
+      match map_get::<i64,String>(times,row.pid) {
+        None => { continue; }
+        Some(now) => {
+          if !string_eq(now,row.start_text) { skipped = skipped+1; continue; }
+        }
+      }
+      if busy(root,at_term) { continue; }
+      term = vec_push::<i64>(move term,row.pid);
+      for j in 0..len(probes)
+        invariant len(kill) <= i && stopped <= i && skipped <= 200+i
+      {
+        let probe: ref Probe = vec_get::<Probe>(probes,j);
+        if probe.pid != row.pid { continue; }
+        if probe.term == Signal::Denied { skipped = skipped+1; }
+        if probe.term != Signal::Sent { break; }
+        let phase: State = state(probe.alive,probe.after,row.start_text);
+        if phase == State::Ended { stopped = stopped+1; }
+        else if phase == State::Same && !busy(root,at_kill) {
+          kill = vec_push::<i64>(move kill,row.pid);
+          if state(probe.last,probe.final_start,row.start_text) == State::Ended { stopped = stopped+1; }
+        }
+        break;
+      }
+    }
+  }
+  return Some(Cleanup { stopped: stopped, skipped: skipped, term: move term, kill: move kill });
+}

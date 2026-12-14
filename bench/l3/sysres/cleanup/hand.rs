@@ -1,0 +1,105 @@
+use std::collections::HashSet;
+
+#[derive(Copy,Clone)]
+pub struct Pick { pub row:usize, pub root:usize }
+pub struct Selection { pub items:Vec<Pick>, pub memory:f64 }
+pub fn select(rows:&Vec<ProcessRow>,ended:&Vec<EngineRoot>,live:&Vec<EngineRoot>,running:&Vec<String>,me:i64)->Selection{
+    let mut present=HashSet::new();
+    let mut active=HashSet::new();
+    let mut picked=HashSet::new();
+    let mut items=Vec::new();
+    let mut memory=0.0;
+    for row in rows {present.insert(row.pid);}
+    for root in live {active.insert(root.pid);}
+    for (r,root) in ended.iter().enumerate(){
+        let Some(end)=root.ended_at_ms else {continue};
+        if !root.group_leader || present.contains(&root.pid) {continue;}
+        if let Some(owner)=&root.owner {if running.contains(owner){continue;}}
+        let mut members=Vec::new();
+        let mut witness=false;
+        for (i,row) in rows.iter().enumerate(){
+            if row.pgid!=root.pid || row.pid==me || active.contains(&row.pid) {continue;}
+            let Some(start)=row.start else{continue};
+            if start < root.started_at_ms as f64-2000.0 {continue;}
+            members.push(i);
+            if start<=end as f64+2000.0 {witness=true;}
+        }
+        if !witness {continue;}
+        for i in members{
+            let row=&rows[i];
+            if picked.insert(row.pid){
+                items.push(Pick{row:i,root:r});
+                memory+=row.memory;
+            }
+        }
+    }
+    Selection{items,memory}
+}
+#[derive(Copy,Clone,PartialEq)]
+pub enum Signal { Sent, Gone, Denied }
+#[derive(Copy,Clone,PartialEq)]
+pub enum State { Ended, Same, Unknown }
+pub struct Probe { pub pid:i64, pub term:Signal, pub alive:Signal, pub after:String, pub last:Signal, pub final_start:String }
+pub struct Cleanup { pub stopped:usize,pub skipped:usize,pub term:Vec<i64>,pub kill:Vec<i64> }
+
+fn state(status:Signal,current:&str,original:&str)->State{
+    if status==Signal::Gone{return State::Ended;}
+    if status==Signal::Denied{return State::Unknown;}
+    let now=normalize_start(current);
+    if now==original{return State::Same;}
+    if now.is_empty(){return State::Unknown;}
+    State::Ended
+}
+fn starts(output:&str)->HashMap<i64,String>{
+    let mut result=HashMap::new();
+    for line in output.lines(){
+        let mut at=0;
+        let id=field(line,&mut at,false);
+        if !digits(id,false){continue;}
+        let Ok(pid)=id.parse() else{continue};
+        let text=normalize_start(&line[at..]);
+        if !text.is_empty(){result.insert(pid,text);}
+    }
+    result
+}
+fn busy(root:&EngineRoot,owners:&Vec<String>)->bool{
+    if let Some(owner)=&root.owner{return owners.contains(owner);}
+    false
+}
+pub fn cleanup(windows:bool,table_ok:bool,rows:&Vec<ProcessRow>,ended:&Vec<EngineRoot>,selected:&Selection,
+    free:&Vec<i64>,snapshot:&Option<String>,probes:&Vec<Probe>,at_term:&Vec<String>,at_kill:&Vec<String>)->Option<Cleanup>{
+    let mut stopped=0;
+    let mut skipped=0;
+    let mut term=Vec::new();
+    let mut kill=Vec::new();
+    if windows{return Some(Cleanup{stopped,skipped,term,kill});}
+    if !table_ok{return None;}
+    let mut candidates=Vec::new();
+    for item in selected.items.iter().take(200){
+        if free.contains(&ended[item.root].pid){candidates.push(*item);}else{skipped+=1;}
+    }
+    if !candidates.is_empty(){
+        let starts=starts(snapshot.as_ref()?);
+        for item in candidates{
+            let row=&rows[item.row];
+            let root=&ended[item.root];
+            let Some(now)=starts.get(&row.pid) else{continue};
+            if now!=&row.start_text{skipped+=1;continue;}
+            if busy(root,at_term){continue;}
+            term.push(row.pid);
+            for probe in probes{
+                if probe.pid!=row.pid{continue;}
+                if probe.term==Signal::Denied{skipped+=1;}
+                if probe.term!=Signal::Sent{break;}
+                let phase=state(probe.alive,&probe.after,&row.start_text);
+                if phase==State::Ended{stopped+=1;}
+                else if phase==State::Same && !busy(root,at_kill){
+                    kill.push(row.pid);
+                    if state(probe.last,&probe.final_start,&row.start_text)==State::Ended{stopped+=1;}
+                }
+                break;
+            }
+        }
+    }
+    Some(Cleanup{stopped,skipped,term,kill})
+}
