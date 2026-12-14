@@ -27,3 +27,39 @@ def zip_cases():
     for b in (b'', b'PK', b'PK\x05\x06' + bytes(18), bytes(21), bytes(70000)):
         yield dict(hex=b.hex())
     yield dict(hex=(bytes(1000000)).hex(), big=True)
+
+
+def ks_table():
+    # Build-time repertoire, not a decoder. Node ICU uses the older KS grid
+    # with two user-defined rows and without the 1998 additions.
+    out = bytearray()
+    for row in range(161, 255):
+        for col in range(161, 255):
+            cp = ord(bytes((row, col)).decode('cp949', 'replace')[0])
+            if row in (201, 254):
+                cp = 0xe000 + (row == 254)*94 + col-161
+            elif row == 162 and col in (230, 231):
+                cp = 65533
+            out.extend(cp.to_bytes(2, 'little'))
+    return bytes(out)
+
+
+def decode_cases():
+    import random
+    rng = random.Random(103)
+    for s in ('', 'plain', '가나다😄\r\n', '\ufeff\ufeffX', 'x\x00y'):
+        for codec in ('utf8','utf-8-sig','utf-16le','utf-16be'):
+            b = dict([('utf-16le',b'\xff\xfe'), ('utf-16be',b'\xfe\xff')]).get(codec,b'')
+            yield dict(hex=(b+s.encode(codec)).hex())
+    for h in ('b0a1b3aa','8141','ff','fe','efbb','efbbbf80','efbbbfeda080','fffe00d800',
+              'fffe00dc','feffd8010041','fffe01','fffe00d800d8','fefffeff','c9a1fea1','a2e6a2e7'):
+        yield dict(hex=h)
+    for n in (8191, 8192):
+        yield dict(hex=(b'A'*n+b'\0').hex())
+    for i in range(128,256):
+        yield dict(hex=(b'\xff'+b''.join(bytes([i,j,32]) for j in range(256))).hex())
+    for i in range(40):
+        for bom in ('', 'fffe', 'feff', 'efbbbf'):
+            yield dict(hex=bom+rng.randbytes(i*3).hex())
+    for enc in ('utf-8','utf-16','cp949'):
+        yield dict(hex=('한글 line. '*30000).encode(enc).hex(),big=True)

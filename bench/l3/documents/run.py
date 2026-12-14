@@ -34,7 +34,7 @@ def judge(tmp, piece, args):
     guard()
     sol, exe = tmp / 'sol.rs', tmp / 'check'
     sp.run([PRUVC, HERE / (piece+'.pruv'), '--emit', 'rs', '-o', sol], check=True)
-    driver = (HERE/'harness.rs').read_text().replace('@sol@',str(sol)).replace('@hand@',str(HERE/'hand'/(piece+'.rs')))
+    driver = (HERE/'harness.rs').read_text().replace('@sol@',str(sol)).replace('@ks@',str(HERE/'ks.bin')).replace('@hand@',str(HERE/'hand'/(piece+'.rs')))
     (tmp/'main.rs').write_text(driver)
     deps = PRUVC.parent/'deps'
     serde = max(deps.glob('libserde_json-*.rlib'), key=lambda p:p.stat().st_mtime)
@@ -45,8 +45,8 @@ def judge(tmp, piece, args):
     lines = ''.join(json.dumps(c)+'\n' for c in cases)
     guard()
     oracle = sp.check_output(['node','--disable-warning=ExperimentalWarning',HERE/'oracle.cjs',
-                              tmp/'src/documents',piece],input=lines,text=True).splitlines()
-    both = sp.check_output([exe],input=lines,text=True).splitlines()
+                              tmp/'src/documents',piece],input=lines,text=True).rstrip('\n').split('\n')
+    both = sp.check_output([exe],input=lines,text=True).rstrip('\n').split('\n')
     assert len(cases) == len(oracle) == len(both) > 0
     hashes = []
     for i,(ref,pair) in enumerate(zip(oracle,both)):
@@ -62,7 +62,7 @@ def judge(tmp, piece, args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('pieces',nargs='*',default=['zip'])
+    parser.add_argument('pieces',nargs='*',default=['zip','decode'])
     parser.add_argument('--timing',action='store_true')
     parser.add_argument('--hashes',action='store_true')
     args = parser.parse_args()

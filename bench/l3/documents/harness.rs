@@ -38,6 +38,17 @@ fn main() {
     for line in io::stdin().lock().lines() {
         let c: Value = serde_json::from_str(&line.unwrap()).unwrap();
         let big = c["big"] == true && std::env::var_os("TIMING").is_some();
+        #[cfg(decode)] {
+            let d=unhex(&c);
+            let ks=include_bytes!("@ks@");
+            bench!(big, 4, hand::decode_bytes(black_box(&d),ks),sol::decode_bytes(black_box(&d),ks));
+            macro_rules! run { ($m:ident) => {{
+                let decoded=$m::decode_bytes(&d,ks);
+                let enc=["utf-8","utf-16le","utf-16be","cp949"][decoded.encoding as usize];
+                json!([{"text":decoded.text,"encoding":enc},$m::looks_binary(&d)])
+            }}}
+            println!("{}",json!([run!(hand),run!(sol)]));
+        }
         #[cfg(zip)] {
             let d = unhex(&c);
             bench!(big,100,hand::zip_total(black_box(&d)),sol::zip_total(black_box(&d)));

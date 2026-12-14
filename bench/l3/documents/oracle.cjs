@@ -16,6 +16,10 @@ async function oracle(c) {
       const n = api.zipUncompressedTotal(Buffer.from(c.hex, 'hex'));
       return n === Infinity ? 'Infinity' : n;
     }
+    case 'decode': {
+      const b = Buffer.from(c.hex, 'hex');
+      return [api.decodeBytes(b),api.looksBinary(b)];
+    }
     default: throw Error(piece);
   }
 }
