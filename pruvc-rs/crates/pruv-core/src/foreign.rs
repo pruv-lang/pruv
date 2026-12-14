@@ -1795,7 +1795,7 @@ impl<'a> Ownership<'a> {
                         // (check.rs refuses it for an enum binder and for any non-consuming match)
                         srcs = a.binders.iter().zip(&fields)
                             // GAPFIX-33 (LMAPPLAN200-G1): a `Vec<T>` binder too (Rust `E::Some(k) => k`)
-                            .filter(|(_, t)| key_is_array(t) || t.as_str() == "str" || self.enums.contains(*t) || t.starts_with("vec<"))
+                            .filter(|(_, t)| key_is_array(t) || matches!(t.as_str(), "str" | "string") || self.enums.contains(*t) || t.starts_with("vec<"))
                             .map(|(b, _)| b.clone()).collect();
                         for b in &srcs {
                             arm_state.set(b, V::Live);
@@ -1828,7 +1828,11 @@ impl<'a> Ownership<'a> {
                         self.proc.insert(name.clone(), "foreign handle");
                         self.decl.insert(name.clone(), (a.line, a.col));
                     }
+                    // SHADOW-EI2 audit: a String binder moved out of the arm is checked in a proof clause too
+                    let saved_consumed = self.consumed_binders.len();
+                    self.consumed_binders.extend(srcs.iter().cloned());
                     let r = self.block(&a.body, arm_state);
+                    self.consumed_binders.truncate(saved_consumed);
                     for b in payloads { self.inout_vecs.remove(b); }
                     if let Some(binder) = string_error {
                         self.string_error_binders.remove(binder);

@@ -487,6 +487,10 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     (L-gaps 23; the invariant search keeps the first order). A goal applying a revealed opaque predicate whose body
     reads an aggregate counts as reading one (L-gaps 24, R-6o-5); each attempt is the same query, so only an attempt's resource limit can tell the orders apart. Tests: [split](tests/spec/r6_4_count_split.pruv),
     [split point not in the range](tests/spec/r6_4_count_split_unbounded.pruv).
+  - **Counting String set membership.** Inserting `slots[i].uuid` into a set cannot decrease
+    `count(j in lo..hi: set_contains::<String>(seen, slots[j].uuid))`. If the key was absent and
+    `lo <= i < hi`, the count increases by at least one. Several slots can contain the same key.
+    The verifier checks that substituting the insertion index into the counted key gives the entire inserted key.
   - Example: `ensures result == count(k in 0..len(a): a[k] < x)` with
     `invariant c == count(k in 0..i: a[k] < x)`.
 - R-6-5 **Ghost locals** (SD-LANG-26): inside a function, `ghost let name: T = expr;` binds an immutable
@@ -1181,7 +1185,7 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   [take with ensures](tests/spec/r6d_4_take_ensures.pruv), [crate not supplied](tests/spec/r6d_4_no_crate.pruv),
   [runtime, Rust](tests/runtime/lg1_2_g3_host.pruv).
 - **Collections.** `Vec<T>`, `HashMap<K, V>` (`K` is `i64`, `bool` or `String` under R-6e-5),
-  `HashSet<K>` (`K` is `i64` or `String`, R-6e-27; LLVM: no fields) and `String` hold values. Collections cannot be stored in `Option`, `Result` or arrays, except an owned `String` as the
+  `HashSet<K>` (`K` is `i64` or `String`, R-6e-27; LLVM fields support `String` keys) and `String` hold values. Collections cannot be stored in `Option`, `Result` or arrays, except an owned `String` as the
   error of a `Result<T, String>` (LG11 E2). R-6e-1, R-6e-3 and R-6e-6
   describe collection fields and the permitted nesting. Operations (`vec_*` and `map_*` take explicit type arguments, `string_*` and `len` take none): `vec_new`, `vec_push`,
   `vec_get`, `map_new`, `map_insert`, `map_get` (returns `Option<V>`), `string_new`, `string_push_str`, `string_push_char`, `string_byte`,
@@ -1764,13 +1768,13 @@ fn tree_count(t: Tree) -> i64
   [move in dead code](tests/spec/r6e_12_dead_move.pruv), [take parameter in a contract](tests/spec/r6e_12_take_contract_index.pruv),
   [move in a loop condition](tests/spec/r6e_12_loop_cond_move.pruv).
 - R-6e-12a **Moving an array out of a match binder (G-DB16-1).** `move b` of an array-typed (GAPFIX-33,
-  LMAPPLAN200-G1: or `Vec<T>`-typed, hand Rust `E::Some(k) => k`) binder `b` of a
+  LMAPPLAN200-G1: or `Vec<T>`-typed, EI-1: or `String`-typed, hand Rust `E::Some(k) => k`) binder `b` of a
   user-enum arm is allowed when the scrutinee is a plain name (not a field path or call) of a non-generic enum
   that is an owned local (not a `take`, plain or `inout` parameter, and not another arm's binder), no arm of that
   `match` names the scrutinee, and no enclosing `match` arm on the same local is still open (LG36, G-LG35-1: the
   outer arm's binders view the payload the move would hand over). The same rule admits `move x` of a `str` binder
   `x` (LG36, G-DB59-1: both compilers), which hands the payload over without a copy. A `match` where some arm moves a binder consumes its scrutinee on entry to every arm:
-  the scrutinee is moved inside each arm and after the `match`, and inside an arm its array and `str` binders are owned
+  the scrutinee is moved inside each arm and after the `match`, and inside an arm its array, `Vec<T>`, `String` and `str` binders are owned
   bindings (a use after their own move is `type/foreign_move`). A later read of the scrutinee is `type/foreign_move` ("use after move" / "binding may have been moved"), and in a loop the scrutinee must be
   live again (`type/foreign_loop_move`). Every other `move` of a binder stays `type/array_alias`. Rust matches the
   scrutinee by value, also under cost metering, so `b` is an owned `Vec<T>` moved as is. LLVM takes the binder's
@@ -1819,7 +1823,8 @@ fn tree_count(t: Tree) -> i64
   `struct Collector { drafts: VecDeque<D>, begun: usize }`) and every field is one of: an owned field of R-6e-1
   (`String`, or a `Vec` / `VecDeque` / `HashMap` of plain value elements such as `HashMap<i64, bool>`), an
   `[i64]` / `[u8]` / `[u16]` array, a plain value with no extended part, a `Vec` / `VecDeque` of `i64`, `bool` or an
-  owned aggregate, an owned aggregate, or again such a struct. A struct with any other field (for example
+  owned aggregate, a String-keyed map of owned records, an owned aggregate, or again such a struct.
+  A struct with any other field (for example
   `HashSet<i64>`, `[bool]`, `str`, or a `Vec<E>` of a recursive enum `E`) is not a `take` parameter:
   `type/foreign_move` "take is only for ...". The ownership rules of R-6e-12 apply unchanged: the
   argument is a constructor, a call result or `move x` of an owned local or `take` parameter (anything else,
@@ -1955,7 +1960,11 @@ fn tree_count(t: Tree) -> i64
   (2026-12-05) it also admits a set as a read parameter and as a fn result of a non-entry function, in the same
   layout (no copy). An internal `inout HashSet<i64>` or `inout HashSet<String>` parameter
   mutates that same handle. The caller retains ownership and the callee cannot replace the set.
-  [Internal set mutations](tests/spec/lang53_bytes.pruv). A set field and `set_remove` on a String set are `codegen/unsupported_type` ("... owned
+  [Internal set mutations](tests/spec/lang53_bytes.pruv). An internal record can own a `HashSet<String>`
+  alongside a vector. Its entries own the key bytes and the value slot is unused, including during a clone.
+  The native table stays internal when the program also calls trusted Rust functions.
+  [Both backends](tests/runtime/shadow_ei.pruv), [unbounded insert](tests/must_reject/shadow_ei_set.pruv).
+  A set field with other keys and `set_remove` on a String set are `codegen/unsupported_type` ("... owned
   collection fields, which need the Rust backend", "set_remove needs the Rust backend"); a set in a `pub` entry
   signature is refused before codegen. Tests cover [LLVM locals](tests/spec/r6e_27_llvm.pruv),
   [LLVM parameter and result](tests/spec/r6e_27_llvm_param.pruv), [LLVM field](tests/spec/r6e_27_llvm_field.pruv),
@@ -1979,8 +1988,8 @@ fn tree_count(t: Tree) -> i64
   `forall i in 0..len(order): set_contains(set, order[i])` (`map_contains` for `OrdMap`) proves that every walked
   key is a member. Contracts may read a `Vec<String>` element as text (`order[i]`), and `string_from` keeps the
   key identity of its source text, so a key copied into the set is the key pushed on `order`. The LLVM backend
-  refuses the module (a native `HashSet<String>` / `HashMap<String, String>` record field has no LLVM layout yet,
-  `codegen/unsupported_type`; LMAPVALF-L1). Tests cover [the walk at run time](tests/spec/r6e_27_ordered_walk.pruv),
+  refuses the module because `os_remove` calls `set_remove` on a String set
+  (`codegen/unsupported_type`). Tests cover [the walk at run time](tests/spec/r6e_27_ordered_walk.pruv),
   [a wrong count](tests/spec/r6e_27_ordered_walk_wrong.pruv) and [LLVM](tests/spec/r6e_27_ordered_walk_llvm.pruv).
 - R-6e-28 **Integer text (P17).** Three catalog functions parse and format `i64` text without macros.
   `str_parse_i64(t: str) -> Option<i64>` is pure (no effect, also for a literal argument) and gives the same result as Rust
@@ -2708,6 +2717,13 @@ fn tree_count(t: Tree) -> i64
   [borrowed root](tests/must_reject/lg9_move_field_arg_borrowed.pruv),
   [return](tests/spec/p10_field_move_return.pruv), [return false contract](tests/spec/p10_field_move_return_false.pruv),
   [return from a read parameter](tests/spec/p10_field_move_return_borrowed.pruv).
+  EI-1 extends consuming field moves to an owned, non-recursive, non-generic native payload enum
+  in a plain, unsealed, non-host record without borrowed fields. The root must be an owned local or a
+  `take` parameter outside arm binders. Moving the field transfers the selected payload and leaves the
+  other fields to be dropped. R-6e-12a governs a later consuming match on the extracted local.
+  Tests cover [a removed record](tests/runtime/shadow_ei.pruv), [a repeated move](tests/must_reject/shadow_ei_moved.pruv)
+  and [a borrowed scrutinee](tests/must_reject/shadow_ei_borrow.pruv).
+
   R-6g8-5b (SD-LANG-34, 2026-12-03, gap SD28-G1): the consuming form also covers fields of any collection type
   (`Vec<T>`, `VecDeque<T>`, `HashMap<K, V>` for every element type), as in Rust where moving a
   non-`Copy` field out of an owned binding is a partial move: `let d: VecDeque<It> = move r.q;` on a `take` record

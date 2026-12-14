@@ -1,0 +1,7 @@
+enum Action { Create(subject: String), Delete }
+fn steal(action: Action) -> String ! alloc {
+  match action {
+    Action::Create(subject) => { return move subject; }
+    Action::Delete => { return string_new(); }
+  }
+}

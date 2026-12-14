@@ -84,10 +84,17 @@ fn decode(b: [u8]) -> str ! alloc { return string_into_str(string_from_utf8_loss
 // Keep byte ranges and ancestry only. Replay the selected branch in file order.
 struct Slot { lo: i64, hi: i64, uuid: String, parent: String, dropped: bool }
 fn chain(slots: Vec<Slot>, leaf: i64, data: [u8], inout c: crate::turns::Collector,
-         inout model: String, inout plan: crate::data::Plan) -> bool ! alloc {
+         inout model: String, inout plan: crate::data::Plan) -> bool ! alloc
+  requires crate::turns::ok(c) && c.begun == 0
+  requires len(slots) <= 8388608
+  requires forall j in 0..len(slots): 0 <= slots[j].lo && slots[j].lo <= slots[j].hi && slots[j].hi <= len(data)
+  ensures crate::turns::ok(c)
+{
   let mut by_uuid: HashMap<String,i64> = map_new::<String,i64>();
   let mut start: i64 = -1;
-  for i in 0..len(slots) {
+  for i in 0..len(slots)
+    invariant len(by_uuid) <= i
+  {
     if len(vec_get::<Slot>(slots,i).uuid) > 0 {
       by_uuid = map_insert::<String,i64>(move by_uuid,string_from(vec_get::<Slot>(slots,i).uuid),i);
       start = i;
@@ -98,7 +105,7 @@ fn chain(slots: Vec<Slot>, leaf: i64, data: [u8], inout c: crate::turns::Collect
   let mut seen: HashSet<String> = set_new::<String>();
   let mut cut: bool = false;
   while cursor >= 0 && cursor < len(slots)
-    invariant -1 <= cursor && cursor < len(slots)
+    invariant len(seen) <= count(j in 0..len(slots): set_contains::<String>(seen,slots[j].uuid))
     decreases len(slots)+1-len(seen)
   {
     let added: bool = set_insert::<String>(inout seen,vec_get::<Slot>(slots,cursor).uuid);
@@ -110,7 +117,10 @@ fn chain(slots: Vec<Slot>, leaf: i64, data: [u8], inout c: crate::turns::Collect
   }
   let mut started: bool = false;
   let mut pending: bool = false;
-  for i in 0..len(slots) {
+  for i in 0..len(slots)
+    invariant crate::turns::ok(c) && c.begun <= i
+    invariant crate::turns::tools_within(c, 6291456 * i)
+  {
     if vec_get::<Slot>(slots,i).dropped {
       if started { crate::turns::skip_user(inout c); }
       pending = true;
@@ -135,6 +145,7 @@ fn chain(slots: Vec<Slot>, leaf: i64, data: [u8], inout c: crate::turns::Collect
 pub fn read(b: [u8], engine: str, take initial: String, take initial_model: String) -> crate::data::Record ! alloc {
   let mut c: crate::turns::Collector = crate::turns::new_collector();
   let mut plan: crate::data::Plan = crate::data::empty_plan();
+  let mut tracker: crate::plan::Tracker = crate::plan::tracker();
   let mut title: String = move initial;
   let mut model: String = move initial_model;
   let mut slots: Vec<Slot> = vec_new::<Slot>();
@@ -145,6 +156,12 @@ pub fn read(b: [u8], engine: str, take initial: String, take initial_model: Stri
   if omitted { i = newline(b,len(b)-8388608,len(b))+1; }
   while i < len(b)
     invariant 0 <= i && i <= len(b)+1
+    invariant len(b) - i <= 8388608
+    invariant len(slots) <= 8388608 - len(b) + i && len(slots) <= 8388608
+    invariant forall j in 0..len(slots): 0 <= slots[j].lo && slots[j].lo <= slots[j].hi && slots[j].hi <= len(b)
+    invariant crate::turns::ok(c) && c.begun <= 8388608 - len(b) + i
+    invariant engine == "qwen" ==> c.begun == 0
+    invariant crate::turns::tools_within(c, 6291456 * (8388608 - len(b) + i))
     decreases len(b)+1-i
   {
     let lo: i64 = i;
@@ -181,6 +198,7 @@ pub fn read(b: [u8], engine: str, take initial: String, take initial_model: Stri
             }
             slots = vec_push::<Slot>(move slots,Slot { lo: lo, hi: hi, uuid: move uuid, parent: crate::data::get(d,0,"parentUuid"), dropped: false });
           } else {
+            if engine == "claude" { crate::plan::track(inout tracker,d); }
             crate::messages::consume(d,engine,inout c,inout model,inout plan);
           }
         }
@@ -191,5 +209,6 @@ pub fn read(b: [u8], engine: str, take initial: String, take initial_model: Stri
     let cut: bool = chain(slots,leaf,b,inout c,inout model,inout plan);
     omitted = omitted || cut;
   }
+  if engine == "claude" { plan = crate::plan::last(move tracker); }
   return crate::data::finish(move c,omitted,move title,move model,move plan);
 }

@@ -4018,7 +4018,7 @@ impl Checker {
 
     /// SD-LANG 5 (R-6e-12c): a plain non-generic, non-recursive, non-host struct that holds collections (extended)
     /// Each field is an owned-aggregate field, a plain value, a `Vec<E>` / `VecDeque<E>` of an i64, bool or owned
-    /// aggregate element, or another such struct; `[bool]` / `str` fields and record maps stay out (R-6e-12, R-6e-6).
+    /// aggregate element, or another such struct; `[bool]` / `str` fields stay out (R-6e-12, R-6e-6).
     fn plain_collection_struct(&self, ty: &GType) -> bool {
         self.is_extended(ty)
             && !self.type_sccs.iter().any(|s| s.contains(&ty.name))
@@ -4031,6 +4031,7 @@ impl Checker {
                             && dependencies(&t).iter().all(|n| !self.extended.contains(n)))
                         || matches!((t.name.as_str(), t.args.as_slice()), ("vec" | "vecdeque", [e])
                             if *e == i64t() || *e == boolt() || self.owned_aggregate(e))
+                        || t.string_record_map_value().is_some_and(|v| self.owned_aggregate(v))
                         || self.owned_aggregate(&t) || self.plain_collection_struct(&t)
                         // GAPFIX-29 (LMAPPLAN181-G2): a field of a plain owned enum (`Text(value: String)`)
                         || self.plain_owned_enum(&t)
@@ -5657,10 +5658,15 @@ impl Checker {
     fn movable_record_field(&self, source: &Entry, m: &Move, ty: &GType) -> bool {
         self.is_extended(ty) && !crate::gtype::is_tuple_name(&ty.name)
             && matches!(source.kind, "local" | "take") && !self.arm_binders.contains(&m.name)
-            && [&source.ty, ty].iter().all(|t| self.struct_decl(&t.name).is_some_and(|d|
-                d.tparams.is_empty() && d.host.is_none() && !d.sealed && !d.fields.iter().any(|f| f.borrowed))
-                && !self.type_sccs.iter().any(|s| s.contains(&t.name)))
-            && (self.owned_aggregate(ty) || self.plain_collection_struct(ty))
+            && self.plain_move_record(&source.ty)
+            && (self.plain_move_record(ty) && (self.owned_aggregate(ty) || self.plain_collection_struct(ty))
+                || crate::llvmgen::host_enum(&self.tt, &ty.name).is_some())
+    }
+
+    fn plain_move_record(&self, ty: &GType) -> bool {
+        self.struct_decl(&ty.name).is_some_and(|d|
+            d.tparams.is_empty() && d.host.is_none() && !d.sealed && !d.fields.iter().any(|f| f.borrowed))
+            && !self.type_sccs.iter().any(|s| s.contains(&ty.name))
     }
 
     /// LG9 (G-LG8-1): `f(move d.a)` as a let initializer, call statement or return value, the field move a direct
@@ -8003,7 +8009,7 @@ impl Checker {
                 for ((b, bt), fname) in a.binders.iter().zip(ftypes.iter()).zip(fnames.iter()) {
                     // GAPFIX-33 audit: a `Vec<T>` binder too, so it moves only out of a movable scrutinee (an outer
                     // arm on the same owner would keep reading the moved buffer)
-                    if self.is_struct(bt) || self.is_enum(bt) || bt.name == "vec" && !lent(bt) {
+                    if self.is_struct(bt) || self.is_enum(bt) || bt.name == "string" || bt.name == "vec" && !lent(bt) {
                         self.record_binders.insert(b.clone());
                         if self.boxed.contains(&field_label(&t.name, Some(a.ctor.as_str()), fname)) {
                             self.boxed_binders.insert(b.clone());
@@ -8018,7 +8024,7 @@ impl Checker {
                 for (b, bt) in a.binders.iter().zip(ftypes.iter()) {
                     // LG9 (G-DB15-2): a str binder too, for `return x` (see Return)
                     // LB9 (R-6g8-4): a struct binder too, for `let t = move b.f;` (see field_move_out)
-                    if bt.is_array() || *bt == strt() || self.is_struct(bt) || bt.name == "vec" {
+                    if bt.is_array() || *bt == strt() || self.is_struct(bt) || matches!(bt.name.as_str(), "vec" | "string") {
                         self.match_movable.insert(b.clone());
                     }
                 }

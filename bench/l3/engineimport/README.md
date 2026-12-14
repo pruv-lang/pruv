@@ -16,8 +16,8 @@ python3 bench/l3/engineimport/run.py
 ```
 
 Use `--rust-only` to skip LLVM, or `--lair-copy /path/to/extracted/archive` to
-reuse a previously extracted pin. The default comparison compiles with
-`--no-verify`. `--verify` requests Z3 checks and currently stops at unproved obligations.
+reuse a previously extracted pin. The compiler verifies the complete root once
+and emits both backends from it. The compatibility flag `--verify` has the same effect.
 For an inspectable oracle-only corpus, supply a **new** output directory.
 
 ```sh
@@ -38,8 +38,8 @@ file descriptor opened by TS. Engine errors are compared by code.
 | Runner | Compared | Equal | Missing Claude plan | Binding cases excluded |
 | --- | ---: | ---: | ---: | ---: |
 | Hand Rust | 195 | 195 | 0 | 0 |
-| Pruv via Rust | 195 | 191 | 4 | 0 |
-| Pruv via LLVM | 189 | 185 | 4 | 6 |
+| Pruv via Rust | 195 | 195 | 0 | 0 |
+| Pruv via LLVM | 195 | 195 | 0 | 0 |
 
 The generator emits 41 Claude, 37 Grok, 41 Qwen, 23 Codex, 30 OpenCode,
 6 binding, 14 policy and 3 directory cases. These include current and older
@@ -50,10 +50,11 @@ Claude, Qwen and Grok rules for choosing 50 items.
 
 `work/hashes.json` holds SHA-256 digests for every case and available runner.
 Objects are sorted by key and serialized as compact ASCII-escaped JSON. Array
-order matters. Fixture home prefixes normalize to `/home`. A missing backend
-key means the case was skipped. The judge checks the suite inventory and fails
-on any unlisted difference. For the four EI-1 cases it also checks the complete
-output against the TS value with only `read.lastPlan` removed.
+order matters. Fixture home prefixes normalize to `/home`. Every selected runner must match the entire TS result on all
+195 cases, including `read.lastPlan` and all six binding cases. The verified
+four-column ledger at this pin has SHA-256
+`aeaa18dabe587e5a398bdee2421fd66fd9f4853b263a78cfea90850192785547`.
+The Rust-only run omits the LLVM column and produces a different file digest.
 
 ## Inputs, outputs and implementation
 
@@ -83,25 +84,21 @@ and tailtext packages. The reference uses the corresponding hand parser, hand
 text helpers and a local Rust collector. `harness.rs` performs file I/O, supplies
 fixture constants and serializes results. No TS result enters either implementation.
 
-## Known gaps
+## Compiler regressions
 
-- **EI-1**. The Claude tracker fragment in `tracker.pruv` belongs after
-  `plan.pruv`. Moving an owned action out of a consumed waiting call fails
-  with `type/foreign_move`. The executable omits this tracker. Four TS records
-  have a plan that both Pruv paths lack, namely `claude-plan-recovery`,
-  `claude-plan-result-order`, `claude-task-lifecycle` and `claude-todo`.
-  A passing case with no plan does not establish tracker behavior.
-- **EI-2**. LLVM rejects the owned set in `bound::Index` with
-  `codegen/unsupported_type`. The runner stages a second root that omits
-  the binding module and its entry. The Rust path includes both.
-
-Minimal reproductions from this folder, after creating `work/`, with PRUVC set
-to the compiler executable, are expected to fail.
+The Claude tracker in `plan.pruv` removes a waiting record and consumes its action
+(EI-1). The binding index in `bound.pruv` keeps a String set alongside its vector
+(EI-2). The small reproducers should compile. The combined runtime test in
+`tests/runtime/shadow_ei.pruv` also calls a trusted function to exercise LLVM
+adapter discovery with both native fields. To run the reproducers from this
+directory, set `PRUVC` to the compiler path and create `work/` first.
 
 ```sh
-"$PRUVC" gaps/owned_action.pruv --no-verify --emit rs -o work/action.rs
-"$PRUVC" gaps/index.pruv --no-verify --emit ll -o work/index.ll --rust-bindings work/index.rs
+"$PRUVC" gaps/owned_action.pruv --emit rs -o work/action.rs
+"$PRUVC" gaps/index.pruv --emit ll -o work/index.ll --rust-bindings work/index.rs
 ```
+
+## Scope
 
 This shadow does not establish complete parity with the live module. It assumes
 resolved fixture paths and stat results, one activity source and a supplied
@@ -113,5 +110,6 @@ path uses the bounded ranges described above. The shared parser limits a documen
 to 16 MiB, 1,048,576 records and nesting depth 128. OpenCode strips trailing JSON
 whitespace before parsing. Dates cover numeric timestamps and canonical UTC forms,
 not the full JavaScript Date.parse grammar. UTF-16 cuts through a surrogate and
-trailing replacement characters at a byte cut can differ. Full function-level
-Rust shape parity and Z3 verification remain open. No performance ratio is claimed.
+trailing replacement characters at a byte cut can differ. Function-level Rust shape parity remains open.
+For example, the Qwen chain uses signed sentinel positions where Rust uses options,
+and the tracker checks capacity at the Pruv collection limit. No performance ratio is claimed.

@@ -14,6 +14,7 @@ fn has_prefix(s: str, prefix: str) -> bool
 }
 
 pub fn clean(title: str) -> String ! alloc
+  requires len(title) <= 1099511627772
 {
   if len(title) == 0 || has_prefix(title, "New session - ") || has_prefix(title, "Child session - ") {
     return string_new();
@@ -23,6 +24,7 @@ pub fn clean(title: str) -> String ! alloc
 
 fn array_start(d: crate::json::JsonDocument, id: i64) -> i64
   requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+  ensures result >= 0 ==> (0 < result && result < len(d.tape)/6 && d.tape[6*result+4] == id)
   ensures result == -1 || (0 <= result && result < len(d.tape)/6)
 {
   if crate::data::kind(d, id) != 5 { return -1; }
@@ -31,16 +33,23 @@ fn array_start(d: crate::json::JsonDocument, id: i64) -> i64
 
 fn item_text(d: crate::json::JsonDocument, item: i64) -> String ! alloc
   requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+  requires crate::json::doc_parents(d) && crate::json::doc_ordered(d) && d.tape[4] == -1
+  requires 0 <= item && item < len(d.tape)/6
+  ensures len(result) <= 5 * (d.tape[6*item+2] - d.tape[6*item+1])
 {
   let direct: i64 = crate::data::field(d, item, "text");
   if crate::data::kind(d, direct) == 4 {
     return crate::data::text(d, direct);
   }
   let mut out: String = string_new();
-  let mut part: i64 = array_start(d, crate::data::field(d, item, "content"));
+  let content: i64 = crate::data::field(d, item, "content");
+  let mut part: i64 = array_start(d, content);
   while part >= 0
-    invariant -1 <= part && part < len(d.tape)
-    decreases len(d.tape) - part
+    invariant -1 <= part && part < len(d.tape)/6
+    invariant part >= 0 ==> (part > 0 && d.tape[6*part+4] == content)
+    invariant len(out) <= 5 * (d.tape[6*item+2] - d.tape[6*item+1])
+    invariant part >= 0 ==> len(out) <= 5 * (d.tape[6*part+1] - d.tape[6*item+1])
+    decreases if part < 0 { 0 } else { len(d.tape) - part }
   {
     if crate::data::kind(d, part) == 6 {
       let piece: String = crate::data::get(d, part, "text");
@@ -65,8 +74,12 @@ struct RawTurn {
 
 fn read_turn(d: crate::json::JsonDocument, turn: i64) -> RawTurn ! alloc
   requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+  requires crate::json::doc_parents(d) && crate::json::doc_ordered(d) && d.tape[4] == -1
   ensures 0 <= result.reply_bytes && result.reply_bytes <= 32768
-  ensures 0 <= result.tools
+  ensures 0 <= result.tools && result.tools <= len(d.tape)
+  ensures len(result.created) == 0 || len(result.created) == 24
+  ensures len(result.completed) == 0 || len(result.completed) == 24
+  ensures forall j in 0..len(result.replies): len(result.replies[j]) <= 100000000
 {
   let mut prompt: String = string_new();
   let mut replies: Vec<String> = vec_new::<String>();
@@ -75,10 +88,12 @@ fn read_turn(d: crate::json::JsonDocument, turn: i64) -> RawTurn ! alloc
   let mut reply_bytes: i64 = 0;
   let mut item: i64 = array_start(d, crate::data::field(d, turn, "items"));
   while item >= 0
-    invariant -1 <= item && item < len(d.tape)
+    invariant -1 <= item && item < len(d.tape)/6
+    invariant item >= 0 ==> (tools <= item && len(replies) <= item && len(prompt) <= 7 * d.tape[6*item+1])
+    invariant forall j in 0..len(replies): len(replies[j]) <= 100000000
     invariant 0 <= reply_bytes && reply_bytes <= 32768
-    invariant 0 <= tools
-    decreases len(d.tape) - item
+    invariant 0 <= tools && tools <= len(d.tape)
+    decreases if item < 0 { 0 } else { len(d.tape) - item }
   {
     if crate::data::kind(d, item) == 6 {
       if crate::data::is(d, item, "type", "userMessage") {
@@ -119,9 +134,16 @@ fn read_turn(d: crate::json::JsonDocument, turn: i64) -> RawTurn ! alloc
   };
 }
 
+pred fn ready(turn: RawTurn) -> bool {
+  return 0 <= turn.tools && turn.tools <= 1000000000000000 && len(turn.prompt) <= 2097152 &&
+    (len(turn.created) == 0 || len(turn.created) == 24) &&
+    (len(turn.completed) == 0 || len(turn.completed) == 24) &&
+    (forall j in 0..len(turn.replies): len(turn.replies[j]) <= 100000000);
+}
+
 fn collect_turn(inout c: crate::turns::Collector, turn: RawTurn) -> () ! alloc
   requires crate::turns::ok(c) && c.begun < 1000000000000
-  requires 0 <= turn.tools && turn.tools <= 1000000000000000
+  requires ready(turn)
   ensures crate::turns::ok(c)
   ensures c.begun == old(c).begun + 1
 {
@@ -130,7 +152,7 @@ fn collect_turn(inout c: crate::turns::Collector, turn: RawTurn) -> () ! alloc
   while i < len(turn.replies)
     invariant i <= len(turn.replies)
     invariant crate::turns::ok(c)
-    invariant crate::turns::tools_within(c, 0)
+    invariant crate::turns::tools_within(c, 0) && c.begun == old(c).begun + 1
     decreases len(turn.replies) - i
   {
     let piece: ref str = vec_get::<String>(turn.replies, i);
@@ -170,6 +192,7 @@ fn has_phrase(s: str, phrase: str) -> bool {
 
 pub fn codex(d: crate::json::JsonDocument, folder: str) -> crate::data::Record ! alloc
   requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+  requires crate::json::doc_parents(d) && crate::json::doc_ordered(d) && d.tape[4] == -1
 {
   let meta: i64 = crate::data::field(d, 0, "thread");
   let cwd_id: i64 = crate::data::field(d, meta, "cwd");
@@ -193,6 +216,7 @@ pub fn codex(d: crate::json::JsonDocument, folder: str) -> crate::data::Record !
     invariant -1 <= page && page < len(d.tape)
     invariant 0 <= page_count && page_count <= 40
     invariant len(newest) <= 200
+    invariant forall k in 0..len(newest): ready(newest[k])
     invariant 0 <= bytes && bytes <= 2097152
     decreases 40 - page_count
   {
@@ -212,8 +236,9 @@ pub fn codex(d: crate::json::JsonDocument, folder: str) -> crate::data::Record !
     while turn >= 0
       invariant -1 <= turn && turn < len(d.tape)
       invariant len(newest) <= 200
+      invariant forall k in 0..len(newest): ready(newest[k])
       invariant 0 <= bytes && bytes <= 2097152
-      decreases len(d.tape) - turn
+      decreases if turn < 0 { 0 } else { len(d.tape) - turn }
     {
       if crate::data::kind(d, turn) == 6 {
         let raw: RawTurn = read_turn(d, turn);
@@ -274,15 +299,19 @@ struct MessageParts {
 
 fn message_parts(d: crate::json::JsonDocument, parts: i64, skip_marked: bool) -> MessageParts ! alloc
   requires crate::json::doc_members(d) && crate::json::doc_strings(d)
-  ensures 0 <= result.tools
+  requires crate::json::doc_parents(d) && crate::json::doc_ordered(d) && d.tape[4] == -1
+  ensures 0 <= result.tools && result.tools <= len(d.tape)/6
+  ensures len(result.body) <= 5 * len(d.source)
 {
   let mut body: String = string_new();
   let mut tools: i64 = 0;
   let mut part: i64 = array_start(d, parts);
   while part >= 0
-    invariant -1 <= part && part < len(d.tape)
-    invariant 0 <= tools
-    decreases len(d.tape) - part
+    invariant -1 <= part && part < len(d.tape)/6
+    invariant 0 <= tools && tools <= len(d.tape)/6
+    invariant len(body) <= 5 * len(d.source)
+    invariant part >= 0 ==> (tools <= part && len(body) <= 5 * d.tape[6*part+1])
+    decreases if part < 0 { 0 } else { len(d.tape) - part }
   {
     if crate::data::kind(d, part) == 6 {
       if crate::data::is(d, part, "type", "text") {
@@ -304,6 +333,7 @@ fn message_parts(d: crate::json::JsonDocument, parts: i64, skip_marked: bool) ->
 
 pub fn opencode(d: crate::json::JsonDocument, fallback: str) -> crate::data::Record ! alloc
   requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+  requires crate::json::doc_parents(d) && crate::json::doc_ordered(d) && d.tape[4] == -1
 {
   let messages: i64 = crate::data::field(d, 0, "messages");
   if crate::data::kind(d, 0) != 6 || crate::data::kind(d, messages) != 5 {
@@ -316,10 +346,12 @@ pub fn opencode(d: crate::json::JsonDocument, fallback: str) -> crate::data::Rec
   let mut open: bool = false;
   let mut message: i64 = crate::data::first(d, messages);
   while message >= 0
-    invariant -1 <= message && message < len(d.tape)
+    invariant -1 <= message && message < len(d.tape)/6
+    invariant message >= 0 ==> c.begun <= message
+    invariant message >= 0 ==> crate::turns::tools_within(c, 16777216 * message)
     invariant crate::turns::ok(c)
     invariant open ==> c.active
-    decreases len(d.tape) - message
+    decreases if message < 0 { 0 } else { len(d.tape) - message }
   {
     let info: i64 = crate::data::field(d, message, "info");
     let parts: i64 = crate::data::field(d, message, "parts");

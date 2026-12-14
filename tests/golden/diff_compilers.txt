@@ -2663,6 +2663,10 @@ must_reject|must_reject/sdlang_5_use_after_take.pruv	2 cases: exit 2	llvm=176955
 must_reject|must_reject/sdlang_6_arith.pruv	2 cases: exit 2	llvm=10a3e566ed97	rust=10a3e566ed97
 must_reject|must_reject/sdlang_6_requires.pruv	2 cases: exit 2	llvm=7ed750b831c4	rust=7ed750b831c4
 must_reject|must_reject/sdlang_6_wrong_ensures.pruv	2 cases: exit 2	llvm=bbf51202d400	rust=bbf51202d400
+must_reject|must_reject/shadow_ei_assert.pruv	2 cases: exit 2	llvm=5cb0d467fbea	rust=5cb0d467fbea
+must_reject|must_reject/shadow_ei_borrow.pruv	2 cases: exit 2	llvm=b4c56edfd83f	rust=b4c56edfd83f
+must_reject|must_reject/shadow_ei_moved.pruv	2 cases: exit 2	llvm=49bc7070f549	rust=49bc7070f549
+must_reject|must_reject/shadow_ei_set.pruv	2 cases: exit 2	llvm=26da021187ec	rust=26da021187ec
 must_reject|must_reject/span_negative.pruv	2 cases: exit 2	llvm=3911bb498415	rust=3911bb498415
 must_reject|must_reject/span_reversed.pruv	2 cases: exit 2	llvm=fb9b4e0fbe03	rust=fb9b4e0fbe03
 must_reject|must_reject/t01_nested_assign.pruv	2 cases: exit 2	llvm=96e4fe641389	rust=96e4fe641389
@@ -3954,9 +3958,9 @@ runtime|runtime/lg1_2_g3_scalar [default]	2 cases: exit 2	llvm=6b9a8e86f10f	rust
 runtime|runtime/lg1_g2_string_str [--foreign-checks all]	2 cases: exit 2	llvm=a8377d6d4992	rust=3b49bd0918aa
 runtime|runtime/lg1_g2_string_str [--no-verify]	2 cases: exit 2	llvm=fc29906e3dfd	rust=fd850d134cb7
 runtime|runtime/lg1_g2_string_str [default]	2 cases: exit 2	llvm=13a1e2d4ca49	rust=2d4fcf2f86e9
-runtime|runtime/lg1_g5_set [--foreign-checks all]	2 cases: exit 2	llvm=71d263d80aa1	rust=1e2fc4b8ee6c
-runtime|runtime/lg1_g5_set [--no-verify]	2 cases: exit 2	llvm=71d263d80aa1	rust=45a5177c32f8
-runtime|runtime/lg1_g5_set [default]	2 cases: exit 2	llvm=71d263d80aa1	rust=f0103d6fd082
+runtime|runtime/lg1_g5_set [--foreign-checks all]	2 cases: exit 2	llvm=7263d6f1e8c8	rust=1e2fc4b8ee6c
+runtime|runtime/lg1_g5_set [--no-verify]	2 cases: exit 2	llvm=d509ca7ee51c	rust=45a5177c32f8
+runtime|runtime/lg1_g5_set [default]	2 cases: exit 2	llvm=971a80cfca96	rust=f0103d6fd082
 runtime|runtime/lg20_try_value_call_args [--no-verify]	2 cases: exit 2	llvm=051a4c2d9e3d	rust=0f9163e175cb
 runtime|runtime/lg20_try_value_call_args [--trust-callers]	2 cases: exit 2	llvm=a1ec200b590d	rust=704088695c96
 runtime|runtime/lg20_try_value_call_args [default]	2 cases: exit 2	llvm=f5ed02c1bf95	rust=a94721700297
@@ -4909,6 +4913,7 @@ runtime|runtime/sdlang_5_take_struct [--no-verify]	2 cases: exit 2	llvm=770e4fe6
 runtime|runtime/sdlang_5_take_struct [default]	2 cases: exit 2	llvm=b0c4773d79fe	rust=1bb9864b6120
 runtime|runtime/sdlang_6_usize_pred [--no-verify]	2 cases: exit 2	llvm=a8065b2996b6	rust=6ca4218ba9aa
 runtime|runtime/sdlang_6_usize_pred [default]	2 cases: exit 2	llvm=75a34a233c19	rust=5f01adf5d213
+runtime|runtime/shadow_ei [default]	2 cases: exit 2	llvm=ea6367bcf827	rust=ea6367bcf827
 runtime|runtime/sort_inversion [--no-verify]	2 cases: exit 2	llvm=247b7d66b3ee	rust=87e335599514
 runtime|runtime/sort_inversion [default]	2 cases: exit 2	llvm=247b7d66b3ee	rust=b5a156ed7915
 runtime|runtime/sort_inversion_first [--no-verify]	2 cases: exit 2	llvm=7e2aada0ed47	rust=38afdddec0ed

@@ -24,7 +24,9 @@ pub fn inspect(engine: str, b: [u8], meta: [u8], activity: [u8], live_pid: i64, 
 {
   return crate::catalog::inspect(engine,b,meta,activity,live_pid,folder,thread,path,mtime,now,size);
 }
-pub fn policies(input: [u8], home: str) -> crate::policy::Policy ! alloc { return crate::policy::policy(input,home); }
+pub fn policies(input: [u8], home: str) -> crate::policy::Policy ! alloc
+  requires len(home) <= 1099511627754
+{ return crate::policy::policy(input,home); }
 pub fn directory(input: [u8], folder: str, now: i64) -> Vec<crate::catalog::Listing> ! alloc
   requires now >= 0
 { return crate::catalog::directory(input,folder,now); }

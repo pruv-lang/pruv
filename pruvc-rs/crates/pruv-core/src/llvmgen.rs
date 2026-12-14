@@ -746,7 +746,11 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
             }
             Expr::StructLit(x) => x.fields.iter_mut().for_each(|f| expr(&mut f.value, names, shim)),
             Expr::EnumCtor(x) => x.args.iter_mut().for_each(|a| expr(a, names, shim)),
-            Expr::FieldAccess(x) => expr(&mut x.base, names, shim),
+            Expr::FieldAccess(x) => {
+                // The adapter scan visits the projection itself, even under an inout argument.
+                if shim { shim_expr_ty(&mut x.ty); }
+                expr(&mut x.base, names, shim);
+            }
             Expr::IsVariant(x) => expr(&mut x.value, names, shim),
             Expr::VariantField(x) => expr(&mut x.value, names, shim),
             Expr::Move(m) => { if shim { shim_expr_ty(&mut m.ty); } }
@@ -15291,10 +15295,13 @@ fn clone_string_map(g: &mut FnGen, ty: &str, handle: &str) -> R<String> {
         let n = g.op(format!("load i64, ptr {lenp}"))?;
         let bytes = g.op(format!("call ptr @pruv_copy_v2(ptr {data}, i64 {n}, i64 1, i64 1)"))?;
         let slot = g.op(format!("call ptr @pruv_{unit}_map_insert(ptr {dest}, ptr {bytes}, i64 {n}, i64 {n})"))?;
-        let src = g9_gep(g, &entry, &node, 2)?;
-        let value = g.load(&V { k: vkind(elem), ..V::agg(src, elem) })?;
-        let value = if g.is_ext(elem) { g.clone_val(&value)? } else { value };
-        g.ins(format!("store {} {}, ptr {slot}", lty(elem), value.a))?;
+        // A String set initializes only the key, never the value slot.
+        if ty != "hashset<string>" {
+            let src = g9_gep(g, &entry, &node, 2)?;
+            let value = g.load(&V { k: vkind(elem), ..V::agg(src, elem) })?;
+            let value = if g.is_ext(elem) { g.clone_val(&value)? } else { value };
+            g.ins(format!("store {} {}, ptr {slot}", lty(elem), value.a))?;
+        }
         g.br(&done)?;
         g.place(&done);
         Ok(())
@@ -16166,7 +16173,7 @@ fn native_map(ty: &str) -> Option<(&'static str, &str)> {
 }
 
 pub(crate) fn native_string_map(ty: &str) -> bool {
-    (ty.starts_with("hashmap<string,") || ty.starts_with("hashmap<boxed_str,")) && native_map(ty).is_some()
+    ty == "hashset<string>" || (ty.starts_with("hashmap<string,") || ty.starts_with("hashmap<boxed_str,")) && native_map(ty).is_some()
 }
 
 fn native_map_value(ty: &str) -> Option<&str> {
@@ -16915,7 +16922,7 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
     }
     let set_type = |key: &str| crate::gtype::GType::from_key(key).name == "hashset";
     for d in &prog.types {
-        if let Some(field) = d.all_fields().into_iter().find(|f| set_type(&f.ty)) {
+        if let Some(field) = d.all_fields().into_iter().find(|f| set_type(&f.ty) && f.ty != "hashset<string>") {
             return Some(rust_error(field.line, field.col, "HashSet"));
         }
     }
