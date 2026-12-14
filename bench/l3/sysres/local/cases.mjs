@@ -15,7 +15,10 @@ export default async function cases(load,add) {
     ['http://[::1]','http://user@127.0.0.1:11434'],['127.0.0.1:80', 'http://localhost:11434#frag'],
     ['http://localhost','https://[::1]:4545/a'],['','http://[::]:11434/'],['','http://127.0.0.1:11434?x=y'],
     ['','ftp://localhost:11434'],['','http://localhost:99999'],['','http://0.0.0.0:11434'],
-    ['','http://localhost:11434','missing'],['','http://other.invalid:11434'],['','http://127.1:11434']
+    ['','http://localhost:11434','missing'],['','http://other.invalid:11434'],['','http://127.1:11434'],
+    ...['127.0.1','127.1.','0177.1','127.0x0.1','0x7F000001','2130706433','0','0.0','0.0.0.0.',
+        '127.0.0.2','127.1.1','127.0.0.0.1','127..1','4294967296','0128.1','127.1..','0x7f.2']
+      .map(ip=>['','http://'+ip+':11434'])
   ].entries()){
     let sent=false,target=null;
     const stubs={

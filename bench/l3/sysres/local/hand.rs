@@ -27,7 +27,58 @@ pub struct Unload {
     pub ok: bool,
 }
 
+fn local_ipv4(host: &str) -> bool {
+    let address = host.strip_suffix('.').unwrap_or(host);
+    let mut count = 0;
+    let mut first = 0;
+    let mut last = 0i64;
+    for part in address.split('.') {
+        if count == 4 || part.is_empty() || (count > 1 && last != 0) {
+            return false;
+        }
+        let hex = part.starts_with("0x");
+        let octal = !hex && part.len() > 1 && part.starts_with('0');
+        let radix = if hex {
+            16
+        } else if octal {
+            8
+        } else {
+            10
+        };
+        last = 0;
+        for i in 0..part.len() {
+            if hex && i < 2 {
+                continue;
+            }
+            let c = part.as_bytes()[i] as i64;
+            let digit = match c {
+                48..=57 => c - 48,
+                97..=102 => c - 87,
+                _ => -1,
+            };
+            if digit < 0 || digit >= radix {
+                return false;
+            }
+            last = last * radix + digit;
+            if last > 4294967295 {
+                return false;
+            }
+        }
+        if count == 0 {
+            first = last;
+        }
+        count += 1;
+    }
+    if count == 1 {
+        return last == 2130706433 || last == 0;
+    }
+    count > 1 && ((first == 127 && last == 1) || (first == 0 && last == 0))
+}
+
 fn origin(raw: &str, environment: bool) -> Option<Server> {
+    if raw.len() > 65536 {
+        return None;
+    }
     let s = raw.trim().to_lowercase();
     let https = s.starts_with("https://");
     let scheme = https || s.starts_with("http://");
@@ -87,9 +138,7 @@ fn origin(raw: &str, environment: bool) -> Option<Server> {
     let mut origin = String::from(if https { "https://" } else { "http://" });
     if host == "localhost" || host == "[::1]" {
         origin.push_str(host);
-    } else if matches!(host, "127.0.0.1" | "0.0.0.0" | "[::]")
-        || (!scheme && host.is_empty() && stop < end)
-    {
+    } else if host == "[::]" || local_ipv4(host) || (!scheme && host.is_empty() && stop < end) {
         origin.push_str("127.0.0.1");
     } else {
         return None;

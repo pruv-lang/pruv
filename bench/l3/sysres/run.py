@@ -15,9 +15,6 @@ LAIR = Path(os.environ.get('LAIR', '/Users/spica4345/Projects/lair'))
 PRUVC = Path(os.environ.get('PRUVC', HERE.parents[2]/'pruvc-rs/target/release/pruvc')).resolve()
 SRC = 'src/backend/system-resources'
 DIFFERENCES = {
-    'local/server-19': (
-        '0216ff974e1a92c6ded6bcf5a171e7184f7afcc1ac53049175db349e3af583f8',
-        '5afcf933ca3caaf53f5c78a5eaa1177562313b0230004781e884924d96367965'),
     'detail/detail-split-surrogate': (
         '01e48c99ef2e7c3f6ad142e2872f8ef00266a28adaef1f0dcae2d8cbbbde0634',
         '6b94fd7785812ed6d5ec4cd57123c84fed03550836af682221413ee52d51876e'),
