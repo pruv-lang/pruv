@@ -5401,7 +5401,7 @@ mutate|tests/parse_edge/unknown_effect.pruv	6 cases: ok 4, error parse/bad_char 
 mutate|tests/parse_edge/unknown_type_unit.pruv	6 cases: error parse/syntax 5, ok 1	0/parse=8f82f85454a8	1/parse=d08459441285	2/parse=8f82f85454a8	3/parse=8f82f85454a8	4/parse=363ed58d50d4	5/parse=efd46818d367
 mutate|tests/parse_edge/while_no_decreases.pruv	6 cases: error parse/syntax 5, error parse/bad_char 1	0/parse=46e6ca00235d	1/parse=a61b5a505f66	2/parse=56d32f08d201	3/parse=1206c002ddc9	4/parse=a56261116729	5/parse=60aa24ca5de0
 mutate|tests/parse_edge/while_two_decreases.pruv	6 cases: error parse/syntax 6	0/parse=5d3b4fd517c2	1/parse=c98d9f486ff6	2/parse=875ba351d7b0	3/parse=d34512f91717	4/parse=d34512f91717	5/parse=a115f5a91c8f
-mutate|tests/runtime/borrow_containers.pruv	6 cases: error parse/reserved_name 3, error parse/syntax 2, error parse/generic_	0/parse=e56b3594df00	1/parse=4a1188a5c16f	2/parse=70f877d26851	3/parse=21ec8997ecab	4/parse=1c0d1f68f2d3	5/parse=18ed2c7f3d3d
+mutate|tests/runtime/borrow_containers.pruv	6 cases: error parse/reserved_name 3, error parse/syntax 3	0/parse=f4ebdc54badb	1/parse=d7863870228e	2/parse=667c9209ab88	3/parse=d3e91a36d104	4/parse=1225a6c68cab	5/parse=7159df341d17
 mutate|tests/runtime/cd_ensures_prev.pruv	6 cases: error parse/syntax 6	0/parse=d1e5da2482c3	1/parse=deb2a01ba3cc	2/parse=f77042d0a986	3/parse=468c23d167c7	4/parse=dd05ae8fd6c2	5/parse=f2ae36c58a45
 mutate|tests/runtime/cd_euclid_mod.pruv	6 cases: error parse/syntax 6	0/parse=6a3eff67fb2d	1/parse=d36751280564	2/parse=35b94f834a98	3/parse=6a109546ba49	4/parse=ee325fa4f6d8	5/parse=5f5f149dce4f
 mutate|tests/runtime/cd_reach_index.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, ok 1	0/parse=8f021c5f0958	1/parse=5fec0627fbad	2/parse=cd3ce338919e	3/parse=2b0cc6fb51e3	4/parse=bfce198a0311	5/parse=cb10f50eb7cb
@@ -6456,7 +6456,7 @@ mutate|tests/runtime/t0_r01_len_i64.pruv	6 cases: ok 4, error parse/syntax 2	0/p
 mutate|tests/runtime/t0_r02_len_str.pruv	6 cases: error parse/syntax 4, ok 2	0/parse=f2aa571ec8c8	1/parse=b976e4809e77	2/parse=ee2352f9fd2c	3/parse=c597438cbdac	4/parse=ba32d20f93d4	5/parse=077cffef2665
 mutate|tests/runtime/t0_r03_len_edge.pruv	6 cases: error parse/syntax 3, ok 3	0/parse=4fc1ca45921b	1/parse=04e69350f06a	2/parse=04e69350f06a	3/parse=a7e7e3b6fa39	4/parse=92fbbd5069db	5/parse=d5f72c315f6b
 mutate|tests/runtime/text_span.pruv	6 cases: error parse/syntax 4, ok 2	0/parse=39c73899fe50	1/parse=1e2eaaaefecf	2/parse=6f4012f7daf0	3/parse=c0ff2aa478b6	4/parse=73e3090c9d71	5/parse=8d1486387743
-runtime|tests/runtime/borrow_containers.pruv	1 case: ok 1	parse=044b72de8bd7
+runtime|tests/runtime/borrow_containers.pruv	1 case: ok 1	parse=e2bc88056761
 runtime|tests/runtime/cd_ensures_prev.pruv	1 case: ok 1	parse=18e319c6c91b
 runtime|tests/runtime/cd_euclid_mod.pruv	1 case: ok 1	parse=7fc7a5ed327e
 runtime|tests/runtime/cd_reach_index.pruv	1 case: ok 1	parse=0de97646ad38

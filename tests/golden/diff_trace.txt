@@ -2666,7 +2666,7 @@ must_reject|tests/must_reject/vl_conflict.pruv	1 case: obl=0 1	default=0d8794d71
 must_reject|tests/must_reject/vl_result.pruv	1 case: obl=0 1	default=cf2cbf4879e6
 must_reject|tests/must_reject/vl_source.pruv	1 case: obl=0 1	default=85cb5464e05c
 must_reject|tests/must_reject/vl_store.pruv	1 case: obl=0 1	default=b45f76c914a2
-runtime|tests/runtime/borrow_containers.pruv	1 case: obl=95 1	default=f5fa206ae4f6
+runtime|tests/runtime/borrow_containers.pruv	1 case: obl=95 1	default=bd5343c3e3c4
 runtime|tests/runtime/cd_ensures_prev.pruv	1 case: obl=4 1	default=a60aa83edc05
 runtime|tests/runtime/cd_euclid_mod.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/cd_reach_index.pruv	1 case: obl=1 1	default=77d9c47d11c0
