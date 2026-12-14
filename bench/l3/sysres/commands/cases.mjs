@@ -1,4 +1,9 @@
 export default async function cases(load,add){
+  for(const [name,output,success] of [['ok','hello',true],['empty','',true],['failed','partial',false],['throw','',false]]) {
+    const execFile=(f,a,o,done)=>{if(name==='throw')throw Error();done(success?null:Error(),output);};
+    const api=load('exec',{stubs:{'node:child_process':{execFile}}});
+    add(name,{kind:'stdout',success,output},await api.runCommand('fixture',[]));
+  }
   for(const platform of ['darwin','linux','win32']){
     const mount='/Volumes/Test Drive', shell='C:\\fixture\\powershell.exe', pid=4299, calls=[];
     const execFile=(file,args,{timeout,env,maxBuffer,killSignal,windowsHide},done)=>{
@@ -17,6 +22,11 @@ export default async function cases(load,add){
       await c.startsOf([pid]);check('starts');
     }
     if(platform==='darwin'){
+      stubs['node:os']={totalmem:()=>2**34};
+      stubs['node:util']={promisify:()=>async(file,args,{timeout})=>{
+        calls.push({file,args,timeout});return {stdout:'1'};
+      }};
+      await read('memory-gate','sample').sample();check('pressure');
       await read('gpu-mac').readAppleGpus();check('apple');
     }else{
       const n=read('gpu-nvidia');

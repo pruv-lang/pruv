@@ -66,3 +66,20 @@ pub fn command(kind: str, platform: str, shell: str, mount: str, pid: usize) -> 
   return Some(Command {file: move file, args: move args, timeout: timeout, locale: string_from("C"),
     cap: 2097152, kill: string_from("SIGKILL"), hidden: true});
 }
+
+// This probe bypasses the resource queue and uses execFile's default options.
+pub struct PressureCommand { file: String, args: Vec<String>, timeout: i64 }
+pub fn pressure_command(platform: str) -> Option<PressureCommand> ! alloc {
+  if platform != "darwin" { return None; }
+  let mut args: Vec<String> = vec_new::<String>();
+  args = vec_push::<String>(move args,string_from("-n"));
+  args = vec_push::<String>(move args,string_from("kern.memorystatus_vm_pressure_level"));
+  return Some(PressureCommand { file: string_from("/usr/sbin/sysctl"), args: move args, timeout: 500 });
+}
+
+pub fn stdout(success: bool, take text: String) -> Option<String> ! alloc
+  ensures is_some(result) == success
+{
+  if success { return Some(move text); }
+  return None;
+}
