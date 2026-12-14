@@ -1,5 +1,7 @@
 # bench/l3/fontfile (LMAP-AH): font file reading
 
+For the current 83dad069e shadow port, see [shadow/README.md](shadow/README.md). The historical LMAP-AH benchmark below retains its original pin and expectations.
+
 Lair source: /Users/spica4345/Projects/lair at commit **657ef63e**, file `src/logic/font-file.ts`. The Lair repo is read only; `run.py` reads the file with `git show`.
 
 ## Pieces
