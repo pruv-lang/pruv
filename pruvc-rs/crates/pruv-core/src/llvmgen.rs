@@ -13475,6 +13475,28 @@ impl<'a> FnGen<'a> {
     /// LGCF-L1/L2: the (data, len) bytes of a contract text: a Vec<String> element read in place (index checked as in
     /// rs/rust), an owned String, or a str view (parameter, literal).
     fn ctext(&mut self, e: &Expr) -> R<(String, String)> {
+        if let Expr::Call(x) = e {
+            if x.name == "subview" {
+                let (data, len) = self.ctext(arg(&x.args, 0)?)?;
+                let lo = self.cev(arg(&x.args, 1)?)?;
+                let hi = self.cev(arg(&x.args, 2)?)?;
+                let n = self.op(format!("zext i64 {len} to i128"))?;
+                // Both unsigned comparisons must hold before truncating either endpoint.
+                let ordered = self.op(format!("icmp ule i128 {}, {}", lo.a, hi.a))?;
+                let bounded = self.op(format!("icmp ule i128 {}, {n}", hi.a))?;
+                let ok = self.op(format!("and i1 {ordered}, {bounded}"))?;
+                self.guard(&ok, Fail::Panic1("pruv_panic_undefined", "invalid subview range".into()), false)?;
+                let l = self.op(format!("trunc i128 {} to i64", lo.a))?;
+                let h = self.op(format!("trunc i128 {} to i64", hi.a))?;
+                for i in [&l, &h] {
+                    let cut = self.str_boundary(&data, &len, i)?;
+                    self.guard(&cut, Fail::Panic1("pruv_panic_undefined", "invalid subview boundary".into()), false)?;
+                }
+                let ptr = self.op(format!("getelementptr i8, ptr {data}, i64 {l}"))?;
+                let size = self.op(format!("sub i64 {h}, {l}"))?;
+                return Ok((ptr, size));
+            }
+        }
         if let Expr::Index(x) = e {
             if matches!(expr_ty(&x.array).as_deref(), Some("vec<string>" | "vec<boxed_str>")) {
                 let ptr = self.cx(&x.array)?;

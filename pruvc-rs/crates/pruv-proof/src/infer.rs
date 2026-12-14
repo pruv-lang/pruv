@@ -897,6 +897,20 @@ pub fn frame_candidates(prog: &ast::Program, f: &ast::Function) -> Extra {
             if !push_only(&w.body, name) {
                 continue;
             }
+            // A split cursor advances by at least one, not necessarily
+            // exactly one. Check each candidate at entry and on every
+            // back edge, just like a frame clause. Conditional pushes or
+            // a nonempty initial vector may invalidate either candidate.
+            if let Some(h) = w.for_head.as_ref().filter(|h| h.kind == ast::ForKind::Split) {
+                let b = Bld { line: w.line, col: w.col, k: String::new() };
+                for e in [
+                    b.bin("<=", b.length(name), b.var(&h.counter)),
+                    b.bin("==>", b.bin(">", b.var(&h.counter), b.int(0)), b.bin(">", b.length(name), b.int(0))),
+                ] {
+                    let text = show(&e).unwrap();
+                    cands.push((format!("F{}#{}", n, cands.len()), e, text));
+                }
+            }
             let mut clauses = Vec::new();
             crate::symbolic::inv_type_clauses(&decls, &theta, ty, name, false, &mut clauses);
             for ic in clauses {

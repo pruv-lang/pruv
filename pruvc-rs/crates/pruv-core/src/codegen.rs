@@ -4101,6 +4101,15 @@ impl<'a> Gen<'a> {
 
     fn ctext_operand(&mut self, e: &Expr, bytes: bool) -> R<String> {
         let value = match e {
+            Expr::Call(x) if x.name == "subview" => {
+                let text = self.ctext_operand(arg(&x.args, 0)?, false)?;
+                let lo = self.c(arg(&x.args, 1)?)?;
+                let hi = self.c(arg(&x.args, 2)?)?;
+                // Keep both endpoints mathematical until the range check. str::get also checks UTF-8 cuts.
+                format!("{{ let (pruv_s, pruv_l, pruv_h): (&str, i128, i128) = ({text}, {lo}, {hi}); \
+                    if pruv_l < 0 || pruv_l > pruv_h || pruv_h > pruv_s.len() as i128 {{ pruv_ud(\"invalid subview range\") }} \
+                    pruv_s.get(pruv_l as usize..pruv_h as usize).unwrap_or_else(|| pruv_ud(\"invalid subview boundary\")) }}")
+            }
             Expr::StrLit(lit) => lit_str(&lit.value),
             Expr::Index(index) if expr_ty(&index.array).as_deref() == Some("vec<string>") => {
                 let array = self.carr(&index.array)?;

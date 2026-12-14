@@ -271,7 +271,7 @@ impl<'a> FnVerifier<'a> {
         }
         let witness = self.witnessed.contains(&ob.id());
         let instances = if !witness && ob.is_quantifier() && ob.applies_any(&HashSet::from(["store"]), 3) {
-            ob.matching_instances(pc)
+            ob.range_instances(pc.iter().rev(), true)
         } else { None };
         if witness || instances.is_some() {
             // Keep scalar bounds and the innermost membership invariant.
@@ -280,8 +280,8 @@ impl<'a> FnVerifier<'a> {
             let ops = HashSet::from(["select", "mod", "div"]);
             let mut local: Vec<_> = pc.iter().filter(|p| (witness && p.same(latest))
                 || (!p.is_quantifier() && !p.applies_any(&ops, 2))).cloned().collect();
-            let goal = if let Some((premise, goal)) = instances {
-                local.push(premise);
+            let goal = if let Some((premises, goal)) = instances {
+                local.extend(premises);
                 goal
             } else { ob.clone() };
             if self.run_attempt(&local, g, &goal, WITHOUT_COPIES, idx).1 == Sat::Unsat {
@@ -291,6 +291,16 @@ impl<'a> FnVerifier<'a> {
         let keep = |p: &&Ast| !p.is_quantifier() || self.witnessed.contains(&p.id()) == witness;
         let reduced: Vec<_> = pc.iter().filter(keep).cloned().collect();
         let guards: Vec<_> = g.iter().filter(keep).cloned().collect();
+        if !witness && ob.is_quantifier() {
+            // Several runs may jointly cover the goal. Keep scalar boundary
+            // facts (including modular equalities) and let Z3 check coverage.
+            if let Some((mut local, goal)) = ob.range_instances(reduced.iter(), false) {
+                local.extend(reduced.iter().filter(|p| !p.is_quantifier()).cloned());
+                if self.run_attempt(&local, &guards, &goal, WITHOUT_COPIES, idx).1 == Sat::Unsat {
+                    return true;
+                }
+            }
+        }
         self.run_attempt(&reduced, &guards, ob, WITHOUT_COPIES, idx).1 == Sat::Unsat
     }
 

@@ -1622,7 +1622,15 @@ impl Model {
         decl.get_or_insert_with(|| {
             let array = self.z.array_sort(&self.int_sort, &self.int_sort);
             self.z.func_decl("strkey", &[self.int_sort.clone(), array], &self.int_sort)
-        }).apply(&[len.clone(), bytes.clone()])
+        }).apply(&[len.clone(), self.key_prefix(len, bytes)])
+    }
+
+    // A key observes only the visible range, including for a borrowed slice.
+    fn key_prefix(&self, len: &Ast, units: &Ast) -> Ast {
+        let i = self.z.int_const("u16key!i");
+        let inside = self.z.and(&[i.ge_i(0), i.lt(len)]);
+        let body = self.z.ite(&inside, &units.select(&i), &self.z.int(0));
+        self.z.lambda(std::slice::from_ref(&i), &body)
     }
 
     /// SD-LANG-31 R-6e-5a: the map index of a `[u16]` or borrowed `[u8]` key. The units past the length are replaced by 0 before
@@ -1634,11 +1642,7 @@ impl Model {
             let array = self.z.array_sort(&self.int_sort, &self.int_sort);
             self.z.func_decl("u16key", &[self.int_sort.clone(), array], &self.int_sort)
         });
-        let i = self.z.int_const("u16key!i");
-        let inside = self.z.and(&[i.ge_i(0), i.lt(len)]);
-        let body = self.z.ite(&inside, &units.select(&i), &self.z.int(0));
-        let canon = self.z.lambda(std::slice::from_ref(&i), &body);
-        f.apply(&[len.clone(), canon])
+        f.apply(&[len.clone(), self.key_prefix(len, units)])
     }
 
     pub fn map_field(&self, ty: &Ty) -> Result<(Sort, StructFns), String> {

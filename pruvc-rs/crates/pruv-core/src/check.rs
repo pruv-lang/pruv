@@ -81,6 +81,38 @@ fn bare_lit(e: &Expr) -> bool {
     matches!(e, Expr::IntLit(l) if l.kind == crate::ast::LitKind::Int)
 }
 
+// Only bare integer arithmetic has no fixed width of its own. A typed
+// literal, constant or place still determines its expression's type.
+fn literal_arithmetic(e: &Expr) -> bool {
+    match e {
+        Expr::Binary(x) if matches!(x.op.as_str(), "+" | "-" | "*" | "/" | "%" | "@div" | "@rem") =>
+            literal_arithmetic(&x.left) && literal_arithmetic(&x.right),
+        _ => bare_lit(e),
+    }
+}
+
+// Annotate every intermediate result to keep overflow checks at its
+// operation. As in expr_inner, only signed expansions need truncation.
+fn type_literals(e: &mut Expr, ty: &GType, width: &IntWidth) -> Res<()> {
+    match e {
+        Expr::Binary(x) => {
+            type_literals(&mut x.left, ty, width)?;
+            type_literals(&mut x.right, ty, width)?;
+            if !width.signed {
+                match x.op.as_str() {
+                    "@div" => x.op = "/".into(),
+                    "@rem" => x.op = "%".into(),
+                    _ => {}
+                }
+            }
+        }
+        Expr::IntLit(lit) => { check_int_literal(lit, width)?; }
+        _ => unreachable!(),
+    }
+    set_ty(e, ty);
+    Ok(())
+}
+
 /// Built-ins used only in contracts: name -> (argument kind, result).
 pub(crate) fn contract_only(n: &str) -> Option<(&'static str, CRes)> {
     match n {
@@ -401,6 +433,7 @@ fn ghost_error(line: i64, col: i64, code: &str, message: impl Into<String>) -> P
 
 #[derive(Clone)]
 struct FuncInfo {
+    has_cost: bool,
     src_name: String,
     line: i64,
     col: i64,
@@ -423,6 +456,8 @@ struct FuncInfo {
     holds_args: bool,
     view_output: Option<usize>,
 }
+
+enum ViewUse { Argument, Key, Comparison }
 
 struct Checker {
     funcs: HashMap<String, Rc<FuncInfo>>,
@@ -1889,6 +1924,7 @@ impl Checker {
             funcs.insert(
                 name.clone(),
                 Rc::new(FuncInfo {
+                    has_cost: f.cost.is_some(),
                     src_name: written.to_string(),
                     line: f.line,
                     col: f.col,
@@ -8527,10 +8563,10 @@ impl Checker {
 
     /// `expect_user_arg`, answering whether a `Vec` place was taken as an array slice argument.
     fn user_arg_slices(&mut self, e: &mut Expr, ty: &GType, scope: &Scope, c: bool, borrow_vector: bool) -> Res<bool> {
-        self.user_arg_slices_inner(e, ty, scope, c, borrow_vector, false)
+        self.user_arg_slices_inner(e, ty, scope, c, borrow_vector, ViewUse::Argument)
     }
 
-    fn user_arg_slices_inner(&mut self, e: &mut Expr, ty: &GType, scope: &Scope, c: bool, borrow_vector: bool, string_key: bool) -> Res<bool> {
+    fn user_arg_slices_inner(&mut self, e: &mut Expr, ty: &GType, scope: &Scope, c: bool, borrow_vector: bool, usage: ViewUse) -> Res<bool> {
         let fixed_borrow = std::mem::take(&mut self.fixed_borrow);
         if let Expr::Call(x) = e {
             if matches!(x.name.as_str(), "string_trim_char" | "string_trim") {
@@ -8556,7 +8592,7 @@ impl Checker {
         if let Expr::Call(x) = e {
             if x.name == "subview" {
                 let string_view = *ty == strt();
-                if c || !borrow_vector || !(ty.is_array() || string_view) || self.in_view {
+                if (c && !matches!(usage, ViewUse::Comparison)) || !borrow_vector || !(ty.is_array() || string_view) || self.in_view {
                     return Err(Self::view_context(x));
                 }
                 if x.targs.is_some() {
@@ -8583,7 +8619,7 @@ impl Checker {
                         if !source_is_place && !string_element {
                             return Err(Self::view_context(x));
                         }
-                        if got != GType::array_u8() && !((string_key || !c && self.string_place_view && string_place(&x.args[0])) && got.is_owned_text()) {
+                        if got != GType::array_u8() && !((matches!(usage, ViewUse::Key) || !c && self.string_place_view && string_place(&x.args[0])) && got.is_owned_text()) {
                             self.check_expected_type(&x.args[0], ty, None, got)?;
                         }
                     } else {
@@ -8619,7 +8655,8 @@ impl Checker {
         if ty.name == "vecdeque" && matches!(e, Expr::Call(x) if matches!(x.name.as_str(), "vec_new" | "vec_push")) {
             return self.expect(e, ty, scope, c, None).map(|_| false);
         }
-        if is_narrow(ty) && (matches!(e, Expr::IntLit(_)) || (ty.to_key() == "usize" && self.builtin_len(e))) {
+        if is_narrow(ty) && (matches!(e, Expr::IntLit(_)) || literal_arithmetic(e)
+            || (ty.to_key() == "usize" && self.builtin_len(e))) {
             return self.expect(e, ty, scope, c, None).map(|_| false);
         }
         // R-6w-2: the parameter type is the expected type of each value `if` arm (a narrow literal, a tuple literal)
@@ -8799,6 +8836,12 @@ impl Checker {
                 let t = self.array_lit(call, Some(el), scope, contract)?;
                 set_ty(e, &t);
                 return self.check_expected_type(e, ty, op, t);
+            }
+        }
+        if let (Expr::Binary(_), Some(width)) = (&*e, ty.int_width()) {
+            if width.name != "i64" && !width.is_char() && literal_arithmetic(e) {
+                type_literals(e, ty, width)?;
+                return Ok(ty.clone());
             }
         }
         if let (Expr::IntLit(lit), Some(width)) = (&*e, ty.int_width()) {
@@ -9080,7 +9123,7 @@ impl Checker {
         // R-6g6-3a (LMAPCA-G1): a borrowed `subview` str range is compared in place (hand
         // `s.as_bytes()[a..b] == *b"lit"`), no copy
         if matches!(arg, Expr::Call(x) if x.name == "subview") {
-            self.expect_user_arg(arg, &strt(), scope, c, true)?;
+            self.user_arg_slices_inner(arg, &strt(), scope, c, true, ViewUse::Comparison)?;
             // only a `str` source; a `[u8]` subview has no str range to compare
             if let Expr::Call(x) = &*arg {
                 if expr_ty(&x.args[0]).as_deref() != Some("str") {
@@ -10506,7 +10549,7 @@ impl Checker {
             return self.expect(arg, want, scope, c, None).map(|_| ());
         }
         if matches!(arg, Expr::Call(x) if x.name == "subview") {
-            return self.user_arg_slices_inner(arg, &strt(), scope, c, true, true).map(|_| ());
+            return self.user_arg_slices_inner(arg, &strt(), scope, c, true, ViewUse::Key).map(|_| ());
         }
         self.check_text_key(arg, scope, c, None).map_err(|_| terr(arg.line(), arg.col(), "borrow_signature",
             "a borrowed table key must be a text view", ""))
@@ -10906,6 +10949,7 @@ impl Checker {
             }
         }
         let f = FuncInfo {
+            has_cost: false,
             src_name: "pruv::mem".into(),
             line: 0,
             col: 0,
@@ -12120,7 +12164,7 @@ impl Checker {
                         continue;
                     }
                     // R-6g6-3a (LMAPCA-G1): string_eq(subview(s, lo, hi), t), either side
-                    if matches!(n.as_str(), "string_eq" | "str_cmp") && !c && !self.in_view && !self.funcs.contains_key(&n) {
+                    if matches!(n.as_str(), "string_eq" | "str_cmp") && !self.in_view && !self.funcs.contains_key(&n) {
                         continue;
                     }
                     return Err(Self::view_context(x));
@@ -12718,6 +12762,7 @@ impl Checker {
                 ));
             }
             Rc::new(FuncInfo {
+                has_cost: false,
                 src_name: n.clone(),
                 line: 0,
                 col: 0,
@@ -13700,6 +13745,11 @@ fn x_scan_expr(e: &Expr, checker: &Checker) -> Option<String> {
         Expr::Call(c) if crate::ast::ValueMatch::matches(c) => Some("it uses a value `match`".into()),
         Expr::Call(c) => {
             // R-6-2a (SD-LANG-16, gap 56): the contract-only option observers expand like the contract that holds them
+            // A costed helper cannot expand. Classify its caller before
+            // building templates so eligible wrappers use their ensures.
+            if checker.funcs.get(&c.name).is_some_and(|f| f.has_cost) {
+                return Some(format!("it calls {} with a cost clause", c.name));
+            }
             if checker.funcs.get(&c.name).is_some_and(|f| !f.tparams.is_empty()) {
                 return Some(format!("it calls the generic function {}", c.name));
             }

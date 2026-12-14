@@ -334,3 +334,27 @@ fn run(a: bool, b: bool, c: bool, d: bool) -> i64 ! alloc
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].code, "assert");
 }
+
+#[test]
+fn empty_map_fields_and_last_removal_exclude_every_key() {
+    let src = r#"
+struct Bag { items: HashMap<i64, i64> }
+fn field(b: Bag, key: i64) -> bool
+  requires len(b.items) == 0
+  ensures !result
+{
+  return map_contains::<i64, i64>(b.items, key);
+}
+fn remove(take before: HashMap<i64, i64>, key: i64, other: i64) -> bool
+  requires len(before) == 1
+  ensures !result
+{
+  let mut m: HashMap<i64, i64> = move before;
+  let removed: bool = map_remove::<i64, i64>(inout m, key);
+  return removed && map_contains::<i64, i64>(m, other);
+}
+"#;
+    verify(src, true);
+    verify(&src.replace("len(b.items) == 0", "len(b.items) == 1"), false);
+    verify(&src.replace("len(before) == 1", "len(before) == 2"), false);
+}

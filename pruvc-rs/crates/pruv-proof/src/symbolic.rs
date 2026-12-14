@@ -324,7 +324,7 @@ fn partial_here(e: &Expr, kind: PKind) -> bool {
         Expr::Binary(b) => matches!(b.op.as_str(), "/" | "%" | "@div" | "@rem") || bit_operator(&b.op),
         Expr::Call(c) => {
             is_tag_fn(&c.name) || c.name == "file_byte" || is_bit_z3(&c.name) || matches!(c.name.as_str(), "load_be" | "load_le") || is_proc_dom(&c.name)
-                || is_net_dom(&c.name) || is_async_dom(&c.name) || matches!(c.name.as_str(), "f64" | "f64_clamp" | "div_euclid" | "rem_euclid" | "eq_range")
+                || is_net_dom(&c.name) || is_async_dom(&c.name) || matches!(c.name.as_str(), "f64" | "f64_clamp" | "div_euclid" | "rem_euclid" | "eq_range" | "subview")
                 || contract_narrowing(c).is_some() || c.ens_c
         }
         Expr::Quant(q) => q.kind == "max" || q.kind == "min",
@@ -2414,9 +2414,8 @@ impl<'a> FnVerifier<'a> {
             return Ok(Some(self.wf_buf(ft, &n, &a)?));
         }
         if matches!(ft.coll(), Some(Coll::Map(..))) {
-            let (_, f) = self.model.map_field(ft)?;
-            let n = f.accs[2].apply1(term);
-            return Ok(Some(self.z.and(&[n.ge_i(0), n.le_i(MAX_LEN)])));
+            let value = self.field_val(ft, term.clone(), "")?;
+            return self.wf_map(value.try_map()?).map(Some);
         }
         self.try_wf(ft, term)
     }
@@ -2459,10 +2458,18 @@ impl<'a> FnVerifier<'a> {
         })
     }
 
+    // A fresh map or set (including after loop havoc) has independent
+    // membership and length symbols. At length zero no key can be present.
+    fn wf_map(&self, m: &MapV) -> R<Ast> {
+        let keys = self.model.map_key_sort(&m.kty)?;
+        let empty = self.z.const_array(&keys, &self.z.bool_val(false));
+        Ok(self.z.and(&[m.n.ge_i(0), m.n.le_i(MAX_LEN), m.n.eq(&self.z.int(0)).implies(&m.d.eq(&empty))]))
+    }
+
     /// `wf(ty, v)` of an environment value: an Arr view of a buffer field (G9) uses the buffer branch, anything else `try_wf`.
     fn wf_of_val(&self, ty: &Ty, v: &Val) -> R<Option<Ast>> {
         if let Val::Map(m) = v {
-            return Ok(Some(self.z.and(&[m.n.ge_i(0), m.n.le_i(MAX_LEN)])));
+            return self.wf_map(m).map(Some);
         }
         if let Val::File(f) = v { return Ok(Some(self.wf_file(f))); }
         if let Val::Proc(p) = v { return Ok(Some(self.wf_proc(p))); }
@@ -2936,7 +2943,7 @@ impl<'a> FnVerifier<'a> {
                 Val::Map(old_map) => {
                     let nv = self.try_fresh(n, &Ty::Inst(GType::new("hashmap", vec![old_map.kty.clone(), old_map.vty.clone()])))?;
                     let m = nv.try_map()?.clone();
-                    h.pc.push(self.z.and(&[m.n.ge_i(0), m.n.le_i(MAX_LEN)]));
+                    h.pc.push(self.wf_map(&m)?);
                     h.env.set(n, Val::Map(m));
                 }
                 Val::Int(_) => {
@@ -3138,6 +3145,31 @@ impl<'a> FnVerifier<'a> {
         ])
     }
 
+    /// At a scalar boundary reached by a validated string iterator the
+    /// lead selects one width. Each following byte contributes six bits.
+    /// Keep the array reads guarded, including at the pending UTF-16 step.
+    fn scalar_read(&self, st: &mut State, g: &[Ast], text: &Arr, k: &Ast, ch: &Ast) {
+        let z = &self.z;
+        let lead = text.a.select(k);
+        let mut cases = Vec::new();
+        for (width, min, max, base, first) in [
+            (1, 0, 127, 0, 0), (2, 194, 223, 192, 128),
+            (3, 224, 239, 224, 2048), (4, 240, 244, 240, 65536),
+        ] {
+            let mut scalar = lead.sub_i(base);
+            let mut facts = vec![lead.ge_i(min), lead.le_i(max), k.add_i(width).le(&text.n)];
+            for i in 1..width {
+                let byte = text.a.select(&k.add_i(i));
+                facts.extend([byte.ge_i(128), byte.le_i(191)]);
+                scalar = scalar.mul(&z.int(64)).add(&byte.sub_i(128));
+            }
+            facts.extend([ch.ge_i(first), ch.eq(&scalar)]);
+            cases.push(z.and(&facts));
+        }
+        self.assume(st, g, in_int_range(z, ch, &intwidth::CHAR));
+        self.assume(st, g, z.or(&cases));
+    }
+
     // ---------- aggregates + lemmas (lines 545-602) ----------
     /// LG4 G-R03D-1 aggregate frame lemma (verify.py `agg_frame`). For each earlier aggregate of the same kind, arity
     /// and body shape: over the same range the two agree, or some index in the range has different bodies.
@@ -3147,6 +3179,9 @@ impl<'a> FnVerifier<'a> {
         let shape = arr_shape(tc);
         let arity = 2 + ps.len();
         let mut new_lemmas = Vec::new();
+        // A histogram after slots[i] = v differs from the old histogram
+        // only at i. Look for the direct indexed read once per new body.
+        let update = if kind == "count" && !ps.is_empty() { count_update(tc, k0, ps) } else { None };
         for (kind2, f2, tc2, shape2, arity2) in self.agg_shapes.iter() {
             if kind2 != kind {
                 continue;
@@ -3194,10 +3229,21 @@ impl<'a> FnVerifier<'a> {
             let mut to = vec![w.clone()];
             from.extend(ps.iter().cloned());
             to.extend(os.iter().cloned());
-            let b1 = tc2.substitute(&from, &to);
-            let b2 = tc.substitute(&from, &to);
             let a1 = f2.apply(&args);
             let a2 = f.apply(&args);
+            if let Some((old, i)) = &update {
+                if old.same(tc2) {
+                    to[0] = i.clone();
+                    let at = |b: &Ast| z.ite(&b.substitute(&from, &to), &z.int(1), &z.int(0));
+                    let delta = at(tc).sub(&at(tc2));
+                    let inside = z.and(&[x.le(i), i.lt(&y)]);
+                    let exact = a2.eq(&a1.add(&z.ite(&inside, &delta, &z.int(0))));
+                    new_lemmas.push(z.forall(&args, &exact, &[a2]));
+                    continue;
+                }
+            }
+            let b1 = tc2.substitute(&from, &to);
+            let b2 = tc.substitute(&from, &to);
             let body = x.lt(&y).implies(&z.or(&[a1.eq(&a2), z.and(&[x.le(&w), w.lt(&y), b1.ne(&b2)])]));
             new_lemmas.push(z.forall_multi(&args, &body, &[a1, a2]));
         }
@@ -3253,7 +3299,53 @@ impl<'a> FnVerifier<'a> {
         t.substitute(&lams, &to)
     }
 
+    /// A byte predicate already counting the accumulator (e.g. in a
+    /// loop invariant) counts an appended slice independently of its
+    /// destination offset. Only transport predicates where every use of
+    /// the index is the direct read. An index test like k % 2 would change.
+    fn append_counts(&mut self, st: &mut State, g: &[Ast], acc: &Arr, src: &Arr, dst: &Arr) {
+        if self.agg_shapes.is_empty() || !self.qstack.is_empty() {
+            return;
+        }
+        let z = self.z.clone();
+        let k = z.int_const("agg!k");
+        let byte = acc.a.select(&k);
+        let zero = z.int(0);
+        // A subview's length is hi - lo. Translate its read at k - lo
+        // back to the base array at k. No assumption about the lambda's
+        // body is needed: shifting both endpoints preserves the count.
+        let (lo, hi) = if src.a.is_quantifier() && src.n.decl_name().as_deref() == Some("-") {
+            match src.n.children().as_slice() {
+                [hi, lo] => (lo.clone(), hi.clone()),
+                _ => (zero.clone(), src.n.clone()),
+            }
+        } else {
+            (zero.clone(), src.n.clone())
+        };
+        let n = self.agg_shapes.len();
+        for i in 0..n {
+            let (op, f, body, _, arity) = &self.agg_shapes[i];
+            if op != "count" || *arity != 2 || !body.has_subterm(&byte) {
+                continue;
+            }
+            let from = std::slice::from_ref(&byte);
+            if body.substitute(from, &[zero.clone()]).occurs(&k) {
+                continue;
+            }
+            let before = f.apply(&[zero.clone(), acc.n.clone()]);
+            let after = body.substitute(from, &[dst.a.select(&k)]);
+            let piece = body.substitute(from, &[src.a.select(&k.sub(&lo)).simplify()]);
+            let added = self.aggregate("count", &k, &lo, &hi, &piece);
+            let total = self.aggregate("count", &k, &zero, &dst.n, &after);
+            self.assume(st, g, total.eq(&before.add(&added)));
+        }
+    }
+
     pub fn aggregate(&mut self, kind: &str, k: &Ast, lo: &Ast, hi: &Ast, t: &Ast) -> Ast {
+        self.aggregate_range(kind, k, lo, hi, t, false)
+    }
+
+    fn aggregate_range(&mut self, kind: &str, k: &Ast, lo: &Ast, hi: &Ast, t: &Ast, length_sum: bool) -> Ast {
         let z = self.z.clone();
         let outer: Vec<Ast> = self.qstack.iter().filter(|c| t.occurs(c)).cloned().collect();
         let k0 = z.int_const("agg!k");
@@ -3268,7 +3360,17 @@ impl<'a> FnVerifier<'a> {
         let tc = t.substitute(&from, &to);
         let key = (kind.to_string(), tc.sexpr(), outer.len());
 
-        let existing = self.aggs.iter().find(|(kk, _)| *kk == key).map(|(_, f)| f.clone());
+        // Nested quantifiers get fresh printed names on every visit.
+        // A count at the loop head and its next prefix must still use
+        // the same function when only those binder names differ.
+        let existing = self.aggs.iter().find(|(kk, _)| *kk == key).map(|(_, f)| f.clone()).or_else(|| {
+            if !key.1.contains("(exists ") && !key.1.contains("(forall ") {
+                return None;
+            }
+            self.agg_shapes.iter().find(|(op, _, body, _, arity)| {
+                op == kind && *arity == outer.len() + 2 && tc.alpha_eq(body)
+            }).map(|(_, f, ..)| f.clone())
+        });
         let f = match existing {
             Some(f) => f,
             None => {
@@ -3326,7 +3428,17 @@ impl<'a> FnVerifier<'a> {
                 let fapp = f.apply(&args);
                 let mut bound = vec![x.clone(), y.clone()];
                 bound.extend(os.iter().cloned());
-                let body = y.le(&x).implies(&fapp.raw_eq(&z.int(0)));
+                let mut body = y.le(&x).implies(&fapp.raw_eq(&z.int(0)));
+                // Give derived subranges a lower bound for prefix proofs.
+                // On strided record fields this extra fact for every range
+                // exhausts the solver on parent links. Explicit counts keep
+                // their bounds and the range split is unchanged.
+                if kind == "count" && !tc.children().iter().any(|term| {
+                    term.decl_name().as_deref() == Some("select")
+                        && term.children().get(1).and_then(strided_index_point).is_some_and(|i| i.same(&k0))
+                }) {
+                    body = z.and(&[body, fapp.ge_i(0)]);
+                }
                 self.lemmas.push(z.forall(&bound, &body, &[fapp.clone()]));
             }
             if kind == "count" {
@@ -3360,11 +3472,53 @@ impl<'a> FnVerifier<'a> {
         let mut facts: Vec<Ast> = Vec::new();
         if kind == "count" {
             facts.push(lo.lt(hi).implies(&z.and(&[app.ge_i(0), app.le(&hi.sub(lo))])));
+            // A matching slot witnesses a positive category count. On shifted
+            // reads the extra quantifier can keep generating new indices.
+            if outer.len() == 1 && t.decl_name().as_deref() == Some("=")
+                && t.children().iter().any(|side| side.same(&outer[0])) && direct_slot_reads(t, k)
+            {
+                let inside = z.and(&[lo.le(k), k.lt(hi)]);
+                let absent = z.forall(std::slice::from_ref(k), &inside.implies(&t.not()), &[]);
+                facts.push(app.eq(&z.int(0)).implies(&absent));
+            }
+        }
+        if length_sum && self.qstack.is_empty() {
+            // A loop may spend the current item's budget as well as the earlier prefix.
+            // Lengths outside an array are unconstrained. Require nonnegativity over
+            // this exact interval, even for a sum that looks like a length calculation.
+            let m = z.int_const("agg!prefix");
+            let in_range = z.and(&[lo.le(&m), m.lt(hi)]);
+            let item = val(&m);
+            let prefix = fa(lo, &m);
+            let nonnegative = z.forall(std::slice::from_ref(&m), &in_range.implies(&item.ge_i(0)), &[]);
+            // When several budgets share one limit, no other group
+            // can cancel this one, even at an arbitrary starting row.
+            let fits = in_range.implies(&z.and(&[prefix.ge_i(0), prefix.add(&item).le(&app)]));
+            facts.push(nonnegative.implies(&z.and(&[app.ge_i(0), z.forall(&[m], &fits, &[prefix])])));
         }
         let bound_lo = self.qstack.iter().any(|c| lo.occurs(c));
         let bound_hi = self.qstack.iter().any(|c| hi.occurs(c));
         // Unroll by moving only one end: so the quantified lemma does not match its own output again.
         if !bound_hi {
+            // A chars() step consumes up to four bytes. Relate the
+            // two prefixes directly for each possible step, without
+            // recursive triggers. The equality guard is required even
+            // when the expression looks like an iterator advance.
+            if kind == "count" && hi.decl_name().as_deref() == Some("+") {
+                let args = hi.children();
+                if let [start, step] = args.as_slice() {
+                    // Include a user helper's returned step. Its name
+                    // only selects the optimization, never the width.
+                    if step.decl_name().is_some_and(|n| n.starts_with("~str_char_width!") || n.starts_with("ret_")) {
+                        let mut total = fa(lo, start);
+                        for i in 0..4 {
+                            total = total.add(&val(&start.add_i(i)));
+                            let guard = z.and(&[lo.le(start), hi.eq(&start.add_i(i + 1))]);
+                            facts.push(guard.implies(&app.eq(&total)));
+                        }
+                    }
+                }
+            }
             let hm1 = hi.sub_i(1);
             facts.push(lo.lt(hi).implies(&app.eq(&comb(&fa(lo, &hm1), &hm1, &hm1.le(lo)))));
             facts.push(lo.le(hi).implies(&fa(lo, &hi.add_i(1)).eq(&comb(&app, hi, &hi.le(lo)))));
@@ -3670,6 +3824,26 @@ impl<'a> FnVerifier<'a> {
                 z.and(&[inr(i), i.ge_i(1)]).implies(&t.fp_ge(&z.fp_val(1.0))),
                 i.eq(&z.int(1)).implies(&t.eq(&z.fp_val(1.0))),
             ];
+            // Half-up rounding followed by an i64 conversion and a cast back to f64.
+            // Below 2^52 both adjacent integers are exact. The fraction is exact by
+            // Sterbenz for x >= 1 (otherwise subtracting zero), and the selected
+            // integer and x are within a factor of two unless the integer is zero.
+            // Thus both signed errors are exact, with the half tie on the upper side.
+            for (op, x, floor, frac) in self.fp_shapes.iter().rev().take(FP_PAIR_CAP) {
+                if op != "-" || !floor.same(&x.fp_round_integral(&z.fp_rtn())) { continue; }
+                let half = z.fp_val(0.5);
+                let up = frac.fp_ge(&half);
+                let next = floor.fp_arith("+", &z.fp_rne(), &z.fp_val(1.0));
+                let cast = |v: &Ast| v.fp_to_sbv(&z.fp_rtz(), 64).bv2int(true);
+                let branch = if i.same(&cast(&z.ite(&up, &next, floor))) { z.bool_val(true) }
+                    else if i.same(&cast(floor)) { up.not() }
+                    else if i.same(&cast(&next)) { up }
+                    else { continue };
+                let pre = z.and(&[x.fp_ge(&zero), x.fp_lt(&z.fp_val((1u64 << 52) as f64)), branch]);
+                let error = z.and(&[t.fp_arith("-", &z.fp_rne(), x).fp_le(&half),
+                    x.fp_arith("-", &z.fp_rne(), t).fp_lt(&half)]);
+                f.push(pre.implies(&error));
+            }
             for (t2, j) in &self.fp_casts {
                 if self.fp_pairs >= FP_PAIR_CAP {
                     break;
@@ -3694,6 +3868,13 @@ impl<'a> FnVerifier<'a> {
 
     /// verify.py `ev(e, st, g, code, env)`. code=True: checks executable arithmetic and cast ranges.
     pub(crate) fn ev(&mut self, e: &Expr, st: &mut State, g: &[Ast], code: bool, env: &Env) -> R<Val> {
+        self.ev_with_index(e, st, g, code, env, None)
+    }
+
+    // A direct projection can reuse its record index guard without walking the index
+    // again. Nested expressions use ev, so they never overwrite the outer guard.
+    fn ev_with_index(&mut self, e: &Expr, st: &mut State, g: &[Ast], code: bool, env: &Env,
+                     index_guard: Option<&mut Option<Ast>>) -> R<Val> {
         let model: &'a Model = self.model;
         let value: R<Val> = match e {
             Expr::Spent(_) => Ok(st.env.get("spent").clone()),
@@ -4035,6 +4216,9 @@ impl<'a> FnVerifier<'a> {
                     return Ok(row);
                 }
                 if arr.elem == Elem::Abs {
+                    if let Some(guard) = index_guard {
+                        *guard = Some(self.z.and(&[i.ge_i(0), i.lt(&arr.n)]));
+                    }
                     if !code && (model.has_vec_sums() || matches!(arr.elem_ty(), Ty::Narrow(_))) {
                         self.observe_vec_element(st, g, &arr, &i)?;
                     }
@@ -4118,7 +4302,10 @@ impl<'a> FnVerifier<'a> {
                     return Err(er);
                 }
                 if matches!(x.kind.as_str(), "sum" | "count" | "max" | "min") {
-                    return Ok(Val::Int(self.aggregate(&x.kind, &k, &lo, &hi, &body)));
+                    let length = |e: &Expr| matches!(e, Expr::Call(c) if c.name == "len");
+                    let length_sum = x.kind == "sum" && length(&x.hi) && (length(&x.body)
+                        || matches!(&*x.body, Expr::Binary(b) if b.op == "+" && (length(&b.left) || length(&b.right))));
+                    return Ok(Val::Int(self.aggregate_range(&x.kind, &k, &lo, &hi, &body, length_sum)));
                 }
                 let rng = self.z.and(&[k.ge(&lo), k.lt(&hi)]);
                 if x.kind == "forall" {
@@ -4235,7 +4422,11 @@ impl<'a> FnVerifier<'a> {
                 Ok(Val::Dt(vf.ctor.apply(&vals), ety))
             }
             Expr::FieldAccess(x) => {
-                let v = self.ev(&x.base, st, g, code, env)?;
+                let mut bounds = None;
+                let projected = !code && !self.qstack.is_empty()
+                    && matches!(&*x.base, Expr::Index(ix) if matches!(&*ix.array, Expr::Var(_)))
+                    && x.ty.as_deref().is_some_and(|ty| ty.starts_with("vec<"));
+                let v = self.ev_with_index(&x.base, st, g, code, env, projected.then_some(&mut bounds))?;
                 let Val::Dt(va, sty) = &v else { return Err("field access on a non-struct value".to_string()) };
                 let sf = model.struct_info(sty)?;
                 let idx = model.field_index_of(sty, &x.field, None)?;
@@ -4245,6 +4436,14 @@ impl<'a> FnVerifier<'a> {
                     let r = sf.accs[idx].apply1(va);
                     self.observe(st, va, Some(sty), false)?; // the parent's one-step wf/size equations give the field's own facts
                     let rv = self.field_val(&fty, r, &x.field)?;
+                    // The vector header in a selected record has a nonnegative length.
+                    // Keep both the path and the index domain under the same binders.
+                    if let Some(domain) = bounds {
+                        let mut valid = g.to_vec();
+                        valid.push(domain);
+                        let fact = self.z.and(&valid).implies(&rv.try_arr()?.n.ge_i(0));
+                        st.pc.push(self.z.forall(&self.qstack, &fact, &[]));
+                    }
                     self.assume_str_utf8(st, g, &fty, &rv);
                     if let Val::Dt(a, t) = &rv {
                         self.observe(st, a, Some(t), false)?;
@@ -4485,6 +4684,40 @@ impl<'a> FnVerifier<'a> {
         Ok(Some(v))
     }
 
+    // Only total scalar tests can be evaluated under a new binder without
+    // adding path assumptions or discharging code obligations at that binder.
+    fn iter_test(&mut self, cb: &ast::Call, seq: &Arr, all: bool, st: &mut State, env: &Env) -> R<Option<Ast>> {
+        fn total(e: &Expr) -> bool {
+            match e {
+                Expr::Var(_) | Expr::BoolLit(_) | Expr::IntLit(_) => true,
+                Expr::Unary(u) => u.op == "!" && total(&u.operand),
+                Expr::Binary(b) => matches!(b.op.as_str(), "==" | "!=" | "<" | "<=" | ">" | ">=" | "&&" | "||")
+                    && total(&b.left) && total(&b.right),
+                _ => false,
+            }
+        }
+        let Some(&f) = self.funcs.get(&cb.name) else { return Ok(None) };
+        let [Stmt::Return(ret)] = f.body.as_slice() else { return Ok(None) };
+        let Some(body) = ret.value.as_ref().filter(|e| total(e)) else { return Ok(None) };
+        let Some((param, captures)) = f.params.split_last() else { return Ok(None) };
+        if captures.len() != cb.args.len() || f.params.iter().any(|p| p.ty != "bool" && intwidth::of(&p.ty).is_none()) {
+            return Ok(None);
+        }
+        let mut local = Env::default();
+        for (p, arg) in captures.iter().zip(&cb.args) {
+            let Expr::Var(v) = arg else { return Ok(None) };
+            let Some(value @ (Val::Int(_) | Val::Bool(_))) = env.try_get(&v.name) else { return Ok(None) };
+            local.set(&p.name, value.clone());
+        }
+        let k = self.z.fresh_int_const("item");
+        let item = seq.a.select(&k);
+        local.set(&param.name, if param.ty == "bool" { Val::Bool(item) } else { Val::Int(item) });
+        let test = self.ev_ast(body, st, &[], false, &local)?;
+        let zero = self.z.int(0);
+        Ok(Some(if all { self.forall_q(&k, &zero, &seq.n, &test) }
+            else { self.exists_q(&k, &zero, &seq.n, &test) }))
+    }
+
     fn call(&mut self, e: &Expr, x: &ast::Call, st: &mut State, g: &[Ast], code: bool, env: &Env) -> R<Val> {
         let n = x.name.as_str();
         if let Some((param, _)) = &x.old {
@@ -4516,6 +4749,11 @@ impl<'a> FnVerifier<'a> {
                 let present = if constant == Some(false) { self.z.bool_val(false) } else { self.z.and(&[i.ge_i(0), i.lt(len)]) };
                 let result = self.z.ite(&present, &o.some.apply1(&i), &o.none);
                 return Ok(Val::Dt(result, ty));
+            }
+            if let (None, Expr::Call(cb)) = (constant, &x.args[1]) {
+                if let Some(test) = self.iter_test(cb, seq.try_arr()?, n == "pruv_iter_all", st, env)? {
+                    return Ok(Val::Bool(test));
+                }
             }
             let choice = constant.map(|b| self.z.bool_val(b)).unwrap_or_else(|| self.z.fresh_int_const("predicate").eq(&self.z.int(0)));
             return Ok(Val::Bool(if n == "pruv_iter_all" { self.z.or(&[len.eq(&self.z.int(0)), choice]) }
@@ -4870,7 +5108,11 @@ impl<'a> FnVerifier<'a> {
                 if name.starts_with("pruv_split_next") {
                     let next = z.fresh_int_const("split_next");
                     let limit = if name.ends_with("_lines") { text.n.clone() } else { text.n.add_i(2) };
-                    self.assume(st, g, z.and(&[next.gt(cursor), next.le(&limit)]));
+                    // The lowering passes the scanned end after all pattern operands.
+                    // The next read skips the delimiter or reaches the end sentinel.
+                    // An unterminated final line can end exactly at the next cursor.
+                    let hi = arg(args.len() - 1)?.try_ast()?;
+                    self.assume(st, g, z.and(&[next.gt(cursor), next.ge(hi), next.le(&limit)]));
                     return Ok(Val::Int(next));
                 }
                 let bytes = name.ends_with("_byte");
@@ -4890,35 +5132,32 @@ impl<'a> FnVerifier<'a> {
                 let k = arg(1)?.try_ast()?.clone();
                 let at = self.z.func_decl("str_char_at!", &[sv.a.sort(), self.z.int_sort()], &self.z.int_sort());
                 let ch = at.apply(&[sv.a.clone(), k.clone()]);
-                // the lead-byte facts of `pruv_str_char` (ASCII exactly when the lead byte is, and then equal)
-                let read_facts = |s: &Self, st: &mut State, g: &[Ast]| {
-                    let b0 = sv.a.select(&k);
-                    let ascii = b0.lt_i(0x80);
-                    s.assume(st, g, in_int_range(&s.z, &ch, &intwidth::CHAR));
-                    s.assume(st, g, ascii.eq(&ch.lt_i(0x80)));
-                    s.assume(st, g, ascii.implies(&ch.eq(&b0)));
-                    // as `pruv_str_char`: a non-ASCII character takes at least two bytes
-                    s.assume(st, g, ascii.not().implies(&k.add_i(2).le(&sv.n)));
-                };
                 let z = &self.z;
                 let supp = ch.ge_i(0x10000);
                 let off = ch.sub_i(0x10000);
                 let low = z.ite(&supp, &z.int(0xDC00).add(&off.modulo(&z.int(1024))), &z.int(0));
                 if n == "pruv_str_utf16_low" {
                     // read at a character (h == 0, so k < len(s))
-                    read_facts(self, st, g);
+                    self.scalar_read(st, g, &sv, &k, &ch);
                     return Ok(Val::Int(low));
                 }
                 let h = arg(2)?.try_ast()?.clone();
                 let l = arg(3)?.try_ast()?.clone();
                 let first = z.ite(&supp, &z.int(0xD800).add(&off.div(&z.int(1024))), &ch);
                 let pending = h.eq(&z.int(1));
+                // Only a four-byte scalar can leave a pending unit. Its low ten
+                // bits are the low four bits of the penultimate byte followed
+                // by the final six payload bits (0x10000 is divisible by 1024).
+                // The cursor has already advanced, possibly to the end.
+                let tail = sv.a.select(&k.sub_i(2)).modulo(&z.int(16)).mul(&z.int(64))
+                    .add(&sv.a.select(&k.sub_i(1)).sub_i(128));
+                self.assume(st, g, pending.implies(&z.and(&[k.ge_i(4), l.eq(&tail.add_i(0xDC00))])));
                 let u = z.ite(&pending, &l, &first);
                 // the character is read only when no low surrogate waits (then k < len(s)); its facts hold under
                 // that guard
                 let mut g2 = g.to_vec();
                 g2.push(pending.not());
-                read_facts(self, st, &g2);
+                self.scalar_read(st, &g2, &sv, &k, &ch);
                 return Ok(Val::Int(u));
             }
             "pruv_str_char" | "pruv_str_char_width" => {
@@ -4937,11 +5176,7 @@ impl<'a> FnVerifier<'a> {
                 if n == "pruv_str_char" {
                     // The hidden loop read starts at zero and advances by a complete UTF-8 scalar.
                     self.assume(st, g, self.str_boundary(&sv, &k));
-                    self.assume(st, g, in_int_range(&self.z, &c, &intwidth::CHAR));
-                    self.assume(st, g, ascii.eq(&c.lt_i(0x80)));
-                    self.assume(st, g, ascii.implies(&c.eq(&b0)));
-                    // a non-ASCII character takes at least two bytes, so the body already knows the width bound
-                    self.assume(st, g, ascii.not().implies(&k.add_i(2).le(&sv.n)));
+                    self.scalar_read(st, g, &sv, &k, &c);
                     return Ok(Val::Int(c));
                 }
                 let w = self.z.fresh_int_const("str_char_width");
@@ -5491,11 +5726,16 @@ impl<'a> FnVerifier<'a> {
                     _ => false,
                 };
                 let range_code = if string_source { "string_slice_range" } else { "index_oob" };
-                self.prove_core(st, g, &ob, pos(e), range_code,
-                    &format!("subview range 0 <= lo <= hi <= len({})", base.name), None);
                 let p = self.z.int_const("subview!p");
                 let body = base.a.select(&lo.add(&p));
                 let slice = self.z.lambda(&[p], &body);
+                // A contract slice is a pure term, including under a quantifier. dom checks its cuts
+                // only where the enclosing short-circuit expression evaluates the comparison.
+                if !code {
+                    return Ok(Val::Arr(base.like(slice, hi.sub(lo), "subview")));
+                }
+                self.prove_core(st, g, &ob, pos(e), range_code,
+                    &format!("subview range 0 <= lo <= hi <= len({})", base.name), None);
                 if string_view {
                     let boundaries = self.z.and(&[self.str_boundary(base, lo), self.str_boundary(base, hi)]);
                     if string_source {
@@ -6041,7 +6281,7 @@ impl<'a> FnVerifier<'a> {
             self.assume(st, g, self.wf_pargs(a));
         } else if let Val::Map(rm) = &res {
             // G6 A1
-            let w = self.z.and(&[rm.n.ge_i(0), rm.n.le_i(MAX_LEN)]);
+            let w = self.wf_map(rm)?;
             self.assume(st, g, w);
         } else if let Some(w) = self.try_wf(&rty, res.try_ast()?)? {
             self.assume(st, g, w);
@@ -7502,6 +7742,8 @@ impl<'a> FnVerifier<'a> {
                 };
                 m.d = m.d.store(&k, &z.bool_val(false));
                 m.n = m.n.sub(&z.ite(&has, &z.int(1), &z.int(0)));
+                // A last removal also rules out every other key.
+                self.assume(st, g, self.wf_map(&m)?);
                 let Expr::InoutArg(place) = &x.args[0] else { return Err("missing inout place".into()) };
                 self.store_collection_place(&place.expr, st, Val::Map(m), g)?;
                 Ok(result)
@@ -7619,6 +7861,7 @@ impl<'a> FnVerifier<'a> {
                 let res = res_v.try_arr()?.clone();
                 let len_fact = res.n.eq(&sv.n.add(&t.n));
                 self.assume(st, g, len_fact);
+                self.append_counts(st, g, &sv, &t, &res);
                 // A finite write keeps both prefix and appended bytes exact
                 // without requiring a quantified model for each optional copy.
                 if self.joining {
@@ -8253,7 +8496,19 @@ impl<'a> FnVerifier<'a> {
                         let z0 = self.z.int(0);
                         self.z.and(&[v.ge(&z0), v.lt(&self.z.int_str("18446744073709551616"))])
                     };
-                    parts.push(Some(if wide { u64_range(&l) } else { in_range(&self.z, &l) }));
+                    // Real integer buffer elements fit i64 even where the
+                    // abstract array does not constrain their range. Int2BV
+                    // is total. Keep index checks in dl/dr and check any
+                    // arithmetic on the element separately.
+                    let operand = |e: &Expr, v: &Ast| {
+                        if wide { return Some(u64_range(v)); }
+                        if matches!(e, Expr::Index(i) if matches!(&*i.array, Expr::Var(a)
+                            if matches!(a.ty.as_deref(), Some("array" | "array_u8" | "array_u16" | "vec<i64>")))) {
+                            return None;
+                        }
+                        Some(in_range(&self.z, v))
+                    };
+                    parts.push(operand(&x.left, &l));
                     if matches!(x.op.as_str(), "<<" | ">>") {
                         parts.push(Some(self.z.and(&[r.ge_i(0), r.lt_i(64)])));
                         if x.op == "<<" && wide {
@@ -8271,7 +8526,7 @@ impl<'a> FnVerifier<'a> {
                             parts.push(Some(fits));
                         }
                     } else {
-                        parts.push(Some(if wide { u64_range(&r) } else { in_range(&self.z, &r) }));
+                        parts.push(operand(&x.right, &r));
                     }
                 }
                 Ok(conj(&self.z, parts))
@@ -8336,6 +8591,14 @@ impl<'a> FnVerifier<'a> {
                     // R-6-2e (GAPFIX-14b S1c): a contract Euclidean operation is exact, its one domain is divisor != 0
                     let r = self.ev_ast(&x.args[1], st, g, false, env)?;
                     parts.push(Some(r.ne_i(0)));
+                }
+                if wo && x.name == "subview" {
+                    let source = self.ev(&x.args[0], st, g, false, env)?;
+                    let base = source.try_arr()?;
+                    let lo = self.ev_ast(&x.args[1], st, g, false, env)?;
+                    let hi = self.ev_ast(&x.args[2], st, g, false, env)?;
+                    parts.push(Some(self.z.and(&[lo.ge_i(0), lo.le(&hi), hi.le(&base.n),
+                        self.str_boundary(base, &lo), self.str_boundary(base, &hi)])));
                 }
                 if wo && x.name == "eq_range" && x.args.len() == 5 {
                     // R-6-2f (GAPFIX-14b S3): the code obligations of eq_range, as contract domain, left to right
@@ -9976,7 +10239,7 @@ impl<'a> FnVerifier<'a> {
                 Val::Loop(p) => st.pc.push(self.wf_loop(p)),
                 Val::Lis(l) => st.pc.push(self.wf_lis(l)),
                 Val::PArgs(a) => st.pc.push(self.wf_pargs(a)),
-                Val::Map(m) => st.pc.push(self.z.and(&[m.n.ge_i(0), m.n.le_i(MAX_LEN)])),
+                Val::Map(m) => st.pc.push(self.wf_map(m)?),
                 other => {
                     if let Some(w) = self.try_wf(&rty, other.try_ast()?)? {
                         st.pc.push(w);
@@ -10053,7 +10316,7 @@ impl<'a> FnVerifier<'a> {
                 Val::PArgs(a) => pc.push(self.wf_pargs(a)),
                 Val::Map(m) => {
                     // G6 A1
-                    pc.push(self.z.and(&[m.n.ge_i(0), m.n.le_i(MAX_LEN)]));
+                    pc.push(self.wf_map(m)?);
                     shape.push(pc[pc.len() - 1].clone());
                 }
                 other => {
@@ -10214,6 +10477,56 @@ mod tests {
         assert_eq!(norm_int("-12"), "-12");
         assert_eq!(norm_int("9223372036854775808"), "9223372036854775808");
     }
+}
+
+/// Allow projections and classification of slots[k], but require every
+/// use of k to be a direct array index. Visit shared subexpressions once.
+fn direct_slot_reads(body: &Ast, k: &Ast) -> bool {
+    let mut todo = vec![body.clone()];
+    let mut seen = HashSet::new();
+    let mut found = false;
+    while let Some(term) = todo.pop() {
+        if !seen.insert(term.id()) { continue; }
+        if term.same(k) || term.is_quantifier() { return false; }
+        let args = term.children();
+        if let [array, index] = args.as_slice() {
+            if index.same(k) && term.decl_name().as_deref() == Some("select") {
+                found = true;
+                todo.push(array.clone());
+                continue;
+            }
+        }
+        todo.extend(args);
+    }
+    found
+}
+
+/// Undo one store only at reads indexed by the counted variable. The
+/// full resulting predicate must match a previous aggregate body. In
+/// particular a shifted read cannot use the same point correction.
+fn count_update(body: &Ast, k: &Ast, params: &[Ast]) -> Option<(Ast, Ast)> {
+    let mut todo = vec![body.clone()];
+    let mut seen = HashSet::new();
+    while let Some(term) = todo.pop() {
+        if !seen.insert(term.id()) { continue; }
+        let args = term.children();
+        if let [array, index] = args.as_slice() {
+            if index.same(k) && term.decl_name().as_deref() == Some("select")
+                && array.decl_name().as_deref() == Some("store")
+            {
+                let update = array.children();
+                let [base, i, value] = update.as_slice() else { return None };
+                if !i.sort().is_int() || i.occurs(k) || params.iter().any(|p| i.occurs(p))
+                    || !array.same(&base.store(i, value)) || !term.same(&array.select(k))
+                {
+                    return None;
+                }
+                return Some((body.substitute(&[term], &[base.select(k)]), i.clone()));
+            }
+        }
+        todo.extend(args);
+    }
+    None
 }
 
 /// LG4 (verify.py `_arr_shape`): an aggregate body with every array-sorted subterm replaced by `A`.

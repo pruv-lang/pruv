@@ -944,14 +944,47 @@ impl Ast {
             self.z.wrap(nn(z::Z3_get_app_arg(self.z.raw(), app, i as c_uint)))
         }
     }
+    /// Structural equality modulo names of single integer binders.
+    /// Z3 represents bound occurrences by de Bruijn index, so distinct
+    /// free constants and different nesting depths remain distinct.
+    pub(crate) fn alpha_eq(&self, other: &Ast) -> bool {
+        let c = self.z.raw();
+        if c != other.z.raw() { return false; }
+        let mut seen = HashSet::new();
+        let mut work = vec![(self.clone(), other.clone())];
+        while let Some((a, b)) = work.pop() {
+            if a.same(&b) || !seen.insert((a.id(), b.id())) { continue; }
+            if a.is_quantifier() && b.is_quantifier() {
+                // SAFETY: S1 S2. Inspect the sort only for a single binder.
+                let binder = |q: &Ast| unsafe {
+                    if z::Z3_is_lambda(c, q.raw) || z::Z3_get_quantifier_num_bound(c, q.raw) != 1 {
+                        return None;
+                    }
+                    let sort = Sort { z: q.z.clone(), raw: nn(z::Z3_get_quantifier_bound_sort(c, q.raw, 0)) };
+                    sort.is_int().then(|| z::Z3_is_quantifier_forall(c, q.raw))
+                };
+                if !binder(&a).is_some_and(|kind| binder(&b) == Some(kind)) { return false; }
+                work.push((a.body(), b.body()));
+                continue;
+            }
+            if a.kind() != K_APP || b.kind() != K_APP || a.num_args() != b.num_args() {
+                return false;
+            }
+            // SAFETY: S1 S2. Both terms are applications in the same context.
+            let decl = |q: &Ast| unsafe { nn(z::Z3_get_app_decl(c, nn(z::Z3_to_app(c, q.raw)))) };
+            if decl(&a) != decl(&b) { return false; }
+            work.extend((0..a.num_args()).map(|i| (a.arg(i), b.arg(i))));
+        }
+        true
+    }
     /// A premise selection hint only. Equal bodies do not imply equal
     /// quantifiers (the quantifier kinds or sorts may differ).
     pub(crate) fn same_quantifier_body(&self, other: &Ast) -> bool {
         self.is_quantifier() && other.is_quantifier() && self.body().same(&other.body())
     }
-    /// Open a single universal integer binder at a fresh, arbitrary
-    /// index and instantiate a premise with the same range there too.
-    pub(crate) fn matching_instances(&self, pc: &[Ast]) -> Option<(Ast, Ast)> {
+    /// Instantiate guarded universals at one arbitrary index. Keep the
+    /// guards intact, including at gaps between adjacent intervals.
+    pub(crate) fn range_instances<'a>(&self, pc: impl Iterator<Item = &'a Ast>, same_range: bool) -> Option<(Vec<Ast>, Ast)> {
         fn ranged(q: &Ast) -> Option<Ast> {
             if !q.is_quantifier() { return None; }
             let c = q.z.raw();
@@ -968,14 +1001,19 @@ impl Ast {
         }
         let goal = ranged(self)?;
         let range = goal.arg(0);
-        let premise = pc.iter().rev().filter_map(ranged).find(|p| p.arg(0).same(&range))?;
+        let mut premises = pc.filter_map(ranged).filter(|p| !same_range || p.arg(0).same(&range));
+        let first = premises.next()?;
         let index = self.z.fresh_int_const("index");
-        // SAFETY: S1 S2. Both bodies have exactly one free de Bruijn
+        // SAFETY: S1 S2. Each body has at most one free de Bruijn
         // variable of sort Int. Z3 shifts it through nested binders.
         let at = |body: Ast| unsafe {
             self.z.wrap(nn(z::Z3_substitute_vars(self.z.raw(), body.raw, 1, &index.raw)))
         };
-        Some((at(premise), at(goal)))
+        let mut local = vec![at(first)];
+        if !same_range {
+            local.extend(premises.map(at));
+        }
+        Some((local, at(goal)))
     }
     fn body(&self) -> Ast {
         // SAFETY: S1 S2 — kind()==QUANTIFIER.
