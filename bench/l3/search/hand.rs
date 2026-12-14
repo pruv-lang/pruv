@@ -108,6 +108,14 @@ pub struct Score {
 fn trim_query(s: &str) -> &str {
     s.trim_matches(|c: char| c.is_whitespace() && c != '\u{85}' || c == '\u{feff}')
 }
+fn nfc(s: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    if s.is_ascii() {
+        s.to_owned()
+    } else {
+        s.nfc().collect::<String>()
+    }
+}
 fn fold(c: u8) -> u8 {
     c.to_ascii_lowercase()
 }
@@ -125,6 +133,10 @@ fn spot(s: &str, q: &str) -> Option<usize> {
         }
     }
     None
+}
+fn found_path(path: &str, q: &str) -> bool {
+    let key = nfc(path);
+    found(&key, q)
 }
 fn found(s: &str, q: &str) -> bool {
     spot(s, q).is_some()
@@ -188,7 +200,8 @@ fn fields(
     display(p, t, q, "prompt", &t.id, &t.prompt, first, a);
     if !participant {
         for f in &t.attachments {
-            field(p, t, q, "attachment", &t.id, f, first, a)
+            let name = nfc(f);
+            field(p, t, q, "attachment", &t.id, &name, first, a)
         }
         for r in &t.steers {
             display(p, t, q, "steer", &r.id, &r.text, first, a)
@@ -199,7 +212,8 @@ fn fields(
         return;
     }
     for f in &t.files {
-        field(p, t, q, "result", &t.id, f, first, a)
+        let name = nfc(f);
+        field(p, t, q, "result", &t.id, &name, first, a)
     }
     for r in &t.actions {
         if first && a.count > 0 {
@@ -235,7 +249,8 @@ fn newest(a: &Session, b: &Session) -> std::cmp::Ordering {
     b.updated.cmp(&a.updated)
 }
 fn search(p: &Display, list: &Vec<Session>, query: &str, participant: bool, skip: i64) -> Results {
-    let q = trim_query(query);
+    let pattern = nfc(query);
+    let q = trim_query(&pattern);
     let mut rows = Vec::new();
     if q.is_empty() || q.encode_utf16().count() > 200 {
         return Results {
@@ -256,7 +271,7 @@ fn search(p: &Display, list: &Vec<Session>, query: &str, participant: bool, skip
     order.sort_by(|a, b| newest(a, b));
     let mut accepted = 0;
     for s in order {
-        let title = found(&s.title, q) || (!participant && found(&s.path, q));
+        let title = found(&s.title, q) || (!participant && found_path(&s.path, q));
         if skipped < skip && title {
             skipped += 1;
             continue;
@@ -344,7 +359,8 @@ fn name(s: &Session, id: &str) -> String {
     clip(id)
 }
 fn find(p: &Display, s: &Session, query: &str, participant: bool, detail: bool) -> Vec<Detail> {
-    let q = trim_query(query);
+    let pattern = nfc(query);
+    let q = trim_query(&pattern);
     let mut items = vec![];
     if (!detail && q.is_empty()) || q.encode_utf16().count() > 200 || (participant && !s.allowed) {
         return items;
@@ -412,9 +428,18 @@ fn find(p: &Display, s: &Session, query: &str, participant: bool, detail: bool) 
     }
     items
 }
+fn normalized(s: &str) -> String {
+    for i in 0..s.len() {
+        if s.as_bytes()[i] >= 128 {
+            let canonical = nfc(s);
+            return canonical.to_lowercase();
+        }
+    }
+    s.to_lowercase()
+}
 fn score(query: &str, target: &str) -> Score {
-    let lower = query.to_lowercase();
-    let text = target.to_lowercase();
+    let lower = normalized(query);
+    let text = normalized(target);
     evaluate(split_words(&lower), &text)
 }
 fn split_words(lower: &str) -> Vec<String> {

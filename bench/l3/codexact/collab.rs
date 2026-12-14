@@ -54,23 +54,16 @@ fn at(value: Option<i64>, now: i64) -> i64 {
         .filter(|&x| x > 0 && x < 8_640_000_000_000_000)
         .unwrap_or(now)
 }
-#[derive(Default)]
-struct State {
-    models: HashMap<String, String>,
-    starts: HashMap<String, i64>,
-    visible: HashMap<String, i64>,
-    dropped: HashMap<String, bool>,
-}
-fn child(state: &mut State, thread: &str, model: &str) {
+fn child(models: &mut HashMap<String, String>, thread: &str, model: &str) {
     if !core::item_accept(thread) {
         return;
     }
-    let known = state.models.contains_key(thread);
-    if !known && state.models.len() >= 200 {
+    let known = models.contains_key(thread);
+    if !known && models.len() >= 200 {
         return;
     }
     if !model.is_empty() || !known {
-        state.models.insert(thread.to_owned(), model.to_owned());
+        models.insert(thread.to_owned(), model.to_owned());
     }
 }
 fn action(tag: &str, sub: bool, english: bool) -> &str {
@@ -220,51 +213,53 @@ fn blank() -> Row {
     }
 }
 pub fn collab(events: &[Event]) -> Vec<Row> {
-    let mut state = State::default();
+    let mut models = HashMap::new();
+    let mut starts = HashMap::new();
+    let mut visible = HashMap::new();
+    let mut dropped = HashMap::new();
     let mut out = Vec::new();
     for e in events {
         if e.method == Method::Close {
             break;
         }
         if e.method == Method::Child {
-            child(&mut state, &e.thread, &e.model);
+            child(&mut models, &e.thread, &e.model);
             continue;
         }
         if !core::item_accept(&e.id) {
             continue;
         }
-        if !e.done && state.starts.len() < 10000 && !state.starts.contains_key(&e.id) {
-            state.starts.insert(e.id.clone(), at(e.start, e.now));
+        if !e.done && starts.len() < 10000 && !starts.contains_key(&e.id) {
+            starts.insert(e.id.clone(), at(e.start, e.now));
         }
         let mut id = e.id.clone();
         if e.method == Method::Sub {
-            child(&mut state, &e.thread, "");
+            child(&mut models, &e.thread, "");
             append(&mut id, ":");
             append(&mut id, &e.kind);
         } else {
             for receiver in &e.receivers {
-                child(&mut state, receiver, &e.model);
+                child(&mut models, receiver, &e.model);
             }
         }
-        let start = if let Some(&prior) = state.visible.get(&id) {
+        let start = if let Some(&prior) = visible.get(&id) {
             prior
         } else {
-            if state.dropped.contains_key(&id) {
+            if dropped.contains_key(&id) {
                 continue;
             }
-            if state.visible.len() >= 200 {
-                if state.dropped.len() < 10000 {
-                    state.dropped.insert(id, true);
+            if visible.len() >= 200 {
+                if dropped.len() < 10000 {
+                    dropped.insert(id, true);
                 }
                 out.push(blank());
                 continue;
             }
-            let ms = state
-                .starts
+            let ms = starts
                 .get(&id)
                 .copied()
                 .unwrap_or_else(|| at(e.start.or(e.end), e.now));
-            state.visible.insert(id.clone(), ms);
+            visible.insert(id.clone(), ms);
             ms
         };
         let mut row = blank();
@@ -276,8 +271,7 @@ pub fn collab(events: &[Event]) -> Vec<Row> {
             sub(
                 &mut row,
                 e,
-                state
-                    .models
+                models
                     .get(&e.thread)
                     .map(String::as_str)
                     .unwrap_or(""),

@@ -7770,7 +7770,7 @@ impl<'a> FnVerifier<'a> {
                 let c3 = z.forall(std::slice::from_ref(&j), &body, &[]);
                 Ok(Val::Bool(z.and(&[c1, c2, c3])))
             }
-            "string_lowercase" | "string_from_utf8_lossy" => {
+            "string_lowercase" | "string_nfc" | "string_from_utf8_lossy" => {
                 let text = argv(0)?.try_arr()?;
                 let result = self.try_fresh(n, &Ty::User("string".into()))?;
                 let bytes = result.try_arr()?;
@@ -10350,7 +10350,7 @@ impl<'a> FnVerifier<'a> {
             .iter()
             .filter(|p| {
                 let ty = GType::from_key(&p.ty);
-                p.mode_pos.is_some() && (ty.is_array() || ty.is_fixed() || ty.is_vector()
+                p.mode_pos.is_some() && (ty.is_array() || ty.is_fixed() || ty.is_vector() || ty.name == "hashmap"
                     || intwidth::of(&p.ty).is_some() || p.ty == "bool" || p.ty == "string" // GAPFIX-25
                     || matches!(self.inv_decls.get(&p.ty), Some(ast::TypeDecl::Struct(s)) if s.tparams.is_empty()))
             })

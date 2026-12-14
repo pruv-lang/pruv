@@ -37,7 +37,7 @@ async function oracle({list,q,text,skip,participant,hide=false,english=false,key
   out=r;
   ids=(participant?await api.participantFind(s.id,q,[]):api.findInSession(s.id,q)).turnIds;
  }catch(e){if(e.message!=='wireRequests.search.queryLength')throw e}
- if(!participant && q.trim().length<=200)detail=api.findInSessionDetailed(s.id,q).items;
+ if(!participant && q.normalize('NFC').trim().length<=200)detail=api.findInSessionDetailed(s.id,q).items;
  return [out,ids,detail];
 }
 writeFileSync('work/cases.json',JSON.stringify(cases));

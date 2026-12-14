@@ -1,4 +1,11 @@
 fn main() {
+    assert_eq!(unicode_normalization::UNICODE_VERSION, (17, 0, 0));
+    for (input, want) in [("", ""), ("ASCII\0", "ASCII\0"), ("e\u{301}", "é"),
+        ("한", "한"), ("a\u{315}\u{300}", "à\u{315}"), ("\u{344}", "\u{308}\u{301}"),
+        ("ﬀ", "ﬀ"), ("é😀", "é😀")] {
+        assert_eq!(sol::normalize(input).as_str(), want);
+        assert_eq!(sol::normalize_owned(input).as_str(), want);
+    }
     assert!(sol::literal());
     assert!(sol::hangul_boundaries());
     assert!(sol::receivers());

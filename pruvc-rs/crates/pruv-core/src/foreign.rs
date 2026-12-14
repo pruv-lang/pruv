@@ -41,7 +41,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 167] = [
+pub const CATALOG_NAMES: [&str; 168] = [
     "vec_new",
     "vec_with_capacity",
     "vec_push",
@@ -75,6 +75,7 @@ pub const CATALOG_NAMES: [&str; 167] = [
     "string_new",
     "string_from",
     "string_lowercase",
+    "string_nfc",
     "string_from_utf8_lossy",
     "string_replace",
     "string_contains_char",
@@ -468,7 +469,7 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
             params: vec![p("bytes", GType::array_u8(), false)],
             ret: string_t(), effects: alloc(), tparams: vec![],
         },
-        "string_from" | "string_lowercase" => CatFn { requires: vec![], ensures: vec![],
+        "string_from" | "string_lowercase" | "string_nfc" => CatFn { requires: vec![], ensures: vec![],
             params: vec![p("text", GType::str(), false)],
             ret: string_t(),
             effects: alloc(),
@@ -1299,8 +1300,8 @@ struct Ownership<'a> {
     map_binders: Vec<String>,
     bor: HashSet<String>,
     inout_vecs: HashSet<String>,
-    /// GAPFIX-25: inout String parameters (the self-assigned builder move `s = f(move s, ..)`)
-    inout_strings: HashSet<String>,
+    /// GAPFIX-25: inout String and map parameters (the self-assigned builder move `s = f(move s, ..)`)
+    inout_builders: HashSet<String>,
     /// GAPFIX-14a S1: `Vec<ref str>` / `Vec<ref [u8]>` locals; a pushed String place is lent, not moved
     view_lists: HashSet<String>,
     /// binders of the user-enum match arms being checked (payload views; only owned collection fields are collections)
@@ -1361,7 +1362,7 @@ impl<'a> Ownership<'a> {
             .map(|p| p.name.clone()).collect();
         self.inout_vecs = f.params.iter().filter(|p| p.mode_pos.is_some() && p.ty.starts_with("vec<"))
             .map(|p| p.name.clone()).collect();
-        self.inout_strings = f.params.iter().filter(|p| p.mode_pos.is_some() && p.ty == "string")
+        self.inout_builders = f.params.iter().filter(|p| p.mode_pos.is_some() && (p.ty == "string" || p.ty.starts_with("hashmap<")))
             .map(|p| p.name.clone()).collect();
         self.view_lists = f.params.iter().filter(|p| p.view_source.is_some()).map(|p| p.name.clone()).collect();
         self.proc = f
@@ -1543,7 +1544,7 @@ impl<'a> Ownership<'a> {
                     // stores the result back in the same statement (Rust `s.push_str(..)` / `*s = f(take(s), ..)`)
                     // The first parameter must take the buffer; otherwise `move s` is the ordinary borrowed-parameter error.
                     let takes = self.takes(call);
-                    if self.inout_strings.contains(&a.name) && !st.contains(&a.name) && takes.first() == Some(&true)
+                    if self.inout_builders.contains(&a.name) && !st.contains(&a.name) && takes.first() == Some(&true)
                         && matches!(call.args.first(), Some(Expr::Move(m)) if m.name == a.name && m.fields.is_empty())
                     {
                         let mut rest = call.clone();
@@ -1912,7 +1913,7 @@ impl<'a> Ownership<'a> {
         match x {
             Stmt::Let(l) => self.dead_expr(&l.value, true)?,
             // GAPFIX-25: the inout String self-assign `s = f(move s, ..)` is checked as when reachable
-            Stmt::Assign(a) if self.inout_strings.contains(&a.name)
+            Stmt::Assign(a) if self.inout_builders.contains(&a.name)
                 && matches!(&a.value, Expr::Call(c) if matches!(c.args.first(), Some(Expr::Move(m)) if m.name == a.name && m.fields.is_empty())) =>
             {
                 // the handed-over `move s` is the store-back; the other arguments keep the unreachable-code rules
@@ -2165,7 +2166,7 @@ impl<'a> Ownership<'a> {
                 col,
                 code,
                 "moving a borrowed parameter",
-                if self.inout_strings.contains(n) {
+                if self.inout_builders.contains(n) && e.ty.as_deref() == Some("string") {
                     // GAPFIX-25: the caller owns the buffer of an inout String
                     format!("{} is an inout String; only `{} = f(move {}, ..)` hands its buffer to a call and stores the result back", n, n, n)
                 } else if self.value_bor.iter().any(|b| b == n) {
@@ -2625,7 +2626,7 @@ fn ctor_moves<'e>(e: &'e Expr, out: &mut Vec<&'e Move>) {
 pub fn check_ownership(f: &Function, handles: &HashSet<String>, funcs: &Takes, aggregates: &HashSet<String>, enums: &HashSet<String>,
                        variants: &HashMap<(String, String), Vec<String>>) -> Res<()> {
     Ownership {
-        funcs, handles, aggregates, enums, variants, map_binders: Vec::new(), bor: HashSet::new(), inout_vecs: HashSet::new(), inout_strings: HashSet::new(), view_lists: HashSet::new(), arm_bor: Vec::new(), value_bor: Vec::new(),
+        funcs, handles, aggregates, enums, variants, map_binders: Vec::new(), bor: HashSet::new(), inout_vecs: HashSet::new(), inout_builders: HashSet::new(), view_lists: HashSet::new(), arm_bor: Vec::new(), value_bor: Vec::new(),
         string_error_binders: HashSet::new(), consumed_binders: Vec::new(), track: None,
         proc: HashMap::new(), borrowed_handles: HashMap::new(), decl: HashMap::new(), consumed_field: None, partial: false,
         loops: Vec::new(),

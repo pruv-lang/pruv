@@ -1,1 +1,0 @@
-pub fn normalized(s: str) -> String ! alloc { return s.nfc(); }

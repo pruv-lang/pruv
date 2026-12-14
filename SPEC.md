@@ -1606,9 +1606,17 @@ fn tree_count(t: Tree) -> i64
   `.remove(&k).is_some()` for `i64` and uses the borrowed key of R-6e-5 for `String`. The verifier clears
   the presence bit and subtracts one from the length only when the key was present.
   `vec_at_mut::<S>(inout P, i)` on `Vec<S>` for an owned aggregate uses the direct match and
-  arm rules of R-6e-4. Non-entry functions may take `inout` map and vector parameters whose value or
-  element type is an owned aggregate struct or enum; R-6e-10 extends this to every supported vector element type.
-  Other collection types stay `type/inout_type`. Rust emits `match P.get_mut(<usize as ::std::convert::TryFrom<i64>>::try_from(i).unwrap_or(usize::MAX))`, so no target truncates `i` (the qualified `TryFrom` path compiles in every Rust edition). The verifier selects `Some` when
+  arm rules of R-6e-4. Non-entry functions may take `inout` vector parameters under R-6e-10.
+  They may also take `inout m: HashMap<K, V>` for supported owned maps except the UTF-16 key
+  tables of R-6e-5a. Rust passes `&mut HashMap<K, V>`. LLVM passes the caller's handle slot.
+  The single store-back `m = map_insert::<K, V>(move m, k, v)` permits insertion and replacement
+  without moving the map out of the caller. Neither key nor value may read the same map.
+  A whole `old(m)` denotes the immutable entry map in postconditions. After a call, the caller
+  gets a fresh well-formed map including fresh length, membership and values, constrained by
+  the callee's postconditions. A length guarantee alone does not preserve any key.
+  [Forwarding and replacement](tests/runtime/lgmapl_map_contains.pruv),
+  [stale membership](tests/must_reject/gapfixe2_map_havoc.pruv).
+  Rust emits `match P.get_mut(<usize as ::std::convert::TryFrom<i64>>::try_from(i).unwrap_or(usize::MAX))`, so no target truncates `i` (the qualified `TryFrom` path compiles in every Rust edition). The verifier selects `Some` when
   `0 <= i < len(P)` and writes the final binder back to that index with unchanged length.
   LLVM uses its native text table for internal `HashMap<String, V>` and `HashMap<String, V, Fx>` values,
   including owned struct fields and records stored in vectors. Both hashers use the same native hash.
@@ -4363,6 +4371,13 @@ borrowed value is live.
   plain parameters keep their errors. Rust emits `::std::mem::take(&mut s.f)` and declares an immutable source
   `let mut s` (a match binder keeps the real move `let t = b.f;`); LLVM moves the field out and empties its slot,
   and the scope-end drop of `s` frees the other fields once (the emptied slot frees nothing).
+  In a consuming `match p.switched` on an owned `Option<R>` field, `Some(change)` can move the record
+  with `move change` even when the arm also reads or moves a sibling such as `p.account`. LLVM empties
+  the payload in the matched field's storage. The matched path stays consumed in both arms.
+  A live view of the owner across that move is a `type/borrow_conflict`.
+  Tests: [sibling move and allocation balance](tests/runtime/gapfix33_rt_return_move.pruv),
+  [reuse of the matched field](tests/must_reject/gapfixe2_partial_reuse.pruv),
+  [live alias](tests/must_reject/gapfixe2_partial_alias.pruv).
   GAPFIX-33 tests: [runtime](tests/runtime/gapfix33_rt_return_move.pruv) (both backends, allocation balance),
   [read parameter](tests/must_reject/gapfix33_return_move_read_param.pruv),
   [root named twice](tests/must_reject/gapfix33_return_move_named_twice.pruv),
@@ -7033,6 +7048,12 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   Rust's full-string conversion, including contextual Greek final sigma. Both backends check
   the 2^40 byte representation limit after conversion. LLVM needs the generated Rust bindings
   for these methods. Standalone LLVM object and executable targets report `codegen/foreign_target`.
+  `s.nfc() -> String` borrows a UTF-8 `str` or `String` and requires `! alloc`. It returns an
+  owned canonical composition (NFC, Unicode 17.0, matching Node 26.4.0 on scalar strings).
+  Both backends copy ASCII directly and otherwise collect the NFC iterator. Link the Rust
+  output or LLVM Rust bindings with `unicode-normalization = "=0.1.25"`. The same output
+  length limit applies. Proof preserves emptiness in both directions, not byte length.
+  [NFC effect](tests/must_reject/gapfixe2_nfc_alloc.pruv),
   [Runtime and proof](tests/spec/lang53_unicode.pruv), [wrong arity](tests/must_reject/lang53_unicode_arity.pruv),
   [missing effect](tests/must_reject/lang53_unicode_alloc.pruv).
 

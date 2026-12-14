@@ -57,12 +57,23 @@ pub fn saved(c:ref CardInput,title:str,done:Vec<String>,note:str,items:Vec<Check
 }
 
 // Test adapters replay a clock or a turn locally; neither table crosses the ABI.
-pub fn inspect_runs(events:[RunInput],changed:bool)->Runs ! alloc {
+// Replay commands since the last clock reset. The snapshot only checks the result.
+pub fn inspect_runs(events:[RunInput],has_event:bool,expected:[RunInput])->Option<Runs> ! alloc {
   let mut runs:HashMap<String,bool> =map_new::<String,bool>();
+  let mut changed:bool=false;
   for i in 0..len(events) invariant len(runs)<=i {
-    runs=map_insert::<String,bool>(move runs,string_from(events[i].key),events[i].waiting);
+    let event:ref RunInput=events[i];
+    changed=update_run(inout runs,event);
   }
-  return run_state(runs,changed);
+  if len(runs)!=len(expected){return None;}
+  for j in 0..len(expected) {
+    let item:ref RunInput=expected[j];
+    match map_get::<String,bool>(runs,item.key) {
+      Some(waiting)=>{if waiting!=item.waiting{return None;}}
+      None=>{return None;}
+    }
+  }
+  return Some(run_state(runs,has_event && changed));
 }
 pub fn tool_trace(events:Vec<String>,key:str)->bool ! alloc requires len(events)<1099511627776 {
   let mut seen:HashSet<String> =set_new::<String>();

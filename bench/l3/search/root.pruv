@@ -87,14 +87,20 @@ fn fields(p: Display,s: Session,t: Turn,q: str,participant: bool,first: bool,cod
   display(p,t,q,"prompt",t.id,t.prompt,first,inout a);
   if !participant {
     for ix in 0..len(t.attachments) {
-    let file: ref str=vec_get::<String>(t.attachments,ix); field(p,t,q,"attachment",t.id,file,first,inout a); }
+      let file: ref str=vec_get::<String>(t.attachments,ix);
+      let name: String=file.nfc();
+      field(p,t,q,"attachment",t.id,name,first,inout a);
+    }
     for ix in 0..len(t.steers) {
     let steer: ref Named=vec_get::<Named>(t.steers,ix); display(p,t,q,"steer",steer.id,steer.text,first,inout a); }
   }
   field(p,t,q,"reply",t.id,t.reply,first,inout a);
   if participant { return; }
   for ix in 0..len(t.files) {
-    let path: ref str=vec_get::<String>(t.files,ix); field(p,t,q,"result",t.id,path,first,inout a); }
+    let path: ref str=vec_get::<String>(t.files,ix);
+    let name: String=path.nfc();
+    field(p,t,q,"result",t.id,name,first,inout a);
+  }
   for ix in 0..len(t.actions) {
     if first && a.count>0 { return; }
     let r: ref Action=vec_get::<Action>(t.actions,ix);
@@ -123,7 +129,8 @@ fn newest(a: Session,b: Session) -> i64 { return str_cmp(b.updated,a.updated); }
 pub fn search(p: Display,list: Vec<Session>, query: str, participant: bool, skip: i64) -> Results ! alloc
   requires len(list)<1073741824 && skip>=0
 {
-  let q: ref str=trim_query(query);
+  let pattern: String=query.nfc();
+  let q: ref str=trim_query(pattern);
   let mut rows: Vec<Group> = vec_new::<Group>();
   if len(q)==0 || q.encode_utf16().count()>200 {
     return Results { query:string_new(),sessions:move rows,truncated:false,skipped:0 };
@@ -143,7 +150,7 @@ pub fn search(p: Display,list: Vec<Session>, query: str, participant: bool, skip
     invariant 0<=skipped && skipped<=j && len(rows)<=accepted && accepted<=50
   {
     let s: ref Session=vec_get::<ref Session>(order,j);
-    let title: bool=found(s.title,q) || (!participant && found(s.path,q));
+    let title: bool=found(s.title,q) || (!participant && found_path(s.path,q));
     if skipped<skip && title { skipped=skipped+1; continue; }
     let mut a: Scan=Scan { hits:vec_new::<Hit>(),count:0,first:string_new() };
     for ix in (0..len(s.turns)).rev() {
@@ -163,6 +170,10 @@ pub fn search(p: Display,list: Vec<Session>, query: str, participant: bool, skip
     rows=vec_push::<Group>(move rows,Group { id:string_from(s.id),title:move shown,updated:string_from(s.updated),engine:move engine,title_match:title,hits:move hits,more:more });
   }
   return Results { query:string_from(q),sessions:move rows,truncated:cut,skipped:skip };
+}
+fn found_path(path: str,q: str) -> bool ! alloc {
+  let key: String=path.nfc();
+  return found(key,q);
 }
 fn found(s: str,q: str) -> bool { return match spot(s,q) { Some(x)=>true,None=>false }; }
 
@@ -198,7 +209,8 @@ fn name(s: Session,id: str) -> String ! alloc {
 }
 
 pub fn find(p: Display,s: Session,query: str,participant: bool,detail: bool) -> Vec<Detail> ! alloc {
-  let q: ref str=trim_query(query);
+  let pattern: String=query.nfc();
+  let q: ref str=trim_query(pattern);
   let mut items: Vec<Detail> = vec_new::<Detail>();
   if (!detail && len(q)==0) || q.encode_utf16().count()>200 || (participant && !s.allowed) { return move items; }
   for i in 0..len(s.turns)
@@ -245,9 +257,18 @@ pub fn find(p: Display,s: Session,query: str,participant: bool,detail: bool) -> 
 }
 
 pub struct Score { tokens: Vec<String>, matched: Option<i64>, path: Option<f64> }
+fn normalized(s: str) -> String ! alloc {
+  for i in 0..len(s) {
+    if s[i]>=128 {
+      let canonical: String=s.nfc();
+      return canonical.to_lowercase();
+    }
+  }
+  return s.to_lowercase();
+}
 pub fn score(query: str,target: str) -> Score ! alloc {
-  let lower: String=query.to_lowercase();
-  let text: String=target.to_lowercase();
+  let lower: String=normalized(query);
+  let text: String=normalized(target);
   let tokens: Vec<String> = split_words(lower);
   return evaluate(move tokens,text);
 }

@@ -59,16 +59,12 @@ are timed, ten alternating pairs per backend, 160,000 calls per group per sample
 measurements include generated entry checks and exclude the test wire. They are local smoke
 measurements. No end-to-end performance claim follows from them.
 
-The following standalone probes are outside the product build. The second demonstrates
-the LLVM issue when the sibling account is moved after matching the switch. Both actual
-implementations move it first.
+The decision function matches the owned switch and moves the sibling account directly
+into the result. Both backends exercise this partial move on the normal and send paths.
+The remaining standalone picker probe expects `type/foreign_owned_type` for nested
+optional vectors.
 
 ```sh
 cd bench/l3/startaccount
 "$PRUVC" gaps/models.pruv --emit rs -o work/models.rs
-"$PRUVC" gaps/partial.pruv --emit ll -o work/partial.ll
-"$CLANG" -c work/partial.ll -o work/partial.o
 ```
-
-Expected diagnostics on the tested compiler are `type/foreign_owned_type` for the nested
-optional vectors and a clang value-versus-pointer type error at the Switched load.

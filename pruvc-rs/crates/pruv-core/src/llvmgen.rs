@@ -3029,7 +3029,7 @@ impl Default for Mod {
 /// These inout parameters borrow the mutable slot itself.
 fn inout_slot_param(param: &Param, resize: bool) -> bool {
     param.mode_pos.is_some() && (crate::intwidth::of(&param.ty).is_some() || matches!(param.ty.as_str(), "bool" | "f64")
-        || is_agg(&param.ty) || (is_array_name(&param.ty) && resize))
+        || is_agg(&param.ty) || param.ty.starts_with("hashmap<") || (is_array_name(&param.ty) && resize))
 }
 
 /// Internal parameter list [(type, name)]
@@ -6110,8 +6110,8 @@ impl<'a> FnGen<'a> {
                         bind.push((b0.clone(), Bind::Slot(own.clone())));
                         owner = Some(own);
                     } else if let Some(slot) = self.gmatch_field_owner(st_, &ty, &x)? {
-                        // GAPFIX-3B: the `Some(q)` binder of an owned local's `Option<P>` field path (`match o.f`) that
-                        // no arm names `o` in: `move q` takes the payload out of that field and zeroes it, so the
+                        // GAPFIX-3B: the `Some(q)` binder of an owned local's `Option<P>` field path (`match o.f`):
+                        // `move q` takes the payload out of that field and zeroes it, so the
                         // drop of `o` frees nothing twice (before, q was a bare SSA aggregate and a move loaded it
                         // as if it were a pointer)
                         let gp = self.op(format!("getelementptr inbounds {}, ptr {}, i32 0, i32 1", st(&ty, false), slot.a))?;
@@ -6146,28 +6146,22 @@ impl<'a> FnGen<'a> {
         Ok(())
     }
 
-    /// GAPFIX-3B: the storage of the `Option<P>` field path `o.a.b` a match scrutinizes, when `o` is an owned local
-    /// struct that no arm (binder or body) names again, so a `move` of the payload binder may empty that storage
+    /// A consuming match on an owned record moves the option field alone (R-6g8-5).
+    /// The checker keeps sibling paths live, so naming the root in an arm does not
+    /// disqualify the field slot. An arm that writes the root is handled by gmatch_reassigned first.
     fn gmatch_field_owner(&mut self, st_: &Match, ty: &str, x: &str) -> R<Option<Slot>> {
-        if !self.is_ext(x) || !self.record_option(ty) {
+        if st_.borrow || !self.is_ext(x) || !self.record_option(ty) {
             return Ok(None);
         }
         let (root, path) = crate::check::field_place(&st_.scrutinee);
         let Expr::Var(rv) = root else { return Ok(None) };
-        if path.is_empty() || self.pinned.contains(&rv.name) {
+        // An enclosing match on a sibling pins the root name, not this disjoint path.
+        if path.is_empty() {
             return Ok(None);
         }
         let Bind::Slot(rs) = self.lookup(&rv.name)? else { return Ok(None) };
         // LG7-3 (audit F1): the root may be an owning `Some(b)` binder (its payload slot), not only an owned local
         if rs.k != Kind::Agg || !(self.owned_slot(&rs) || self.payload_slots.contains(&rs.a)) {
-            return Ok(None);
-        }
-        let mut named = HashSet::new();
-        for a in &st_.arms {
-            named.extend(a.binders.iter().cloned());
-            crate::refine::stmt_names(&a.body, &mut named);
-        }
-        if named.contains(&rv.name) {
             return Ok(None);
         }
         let mut cur = rs.a.clone();
@@ -6518,7 +6512,11 @@ impl<'a> FnGen<'a> {
             } else if is_collection(&p.ty) {
                 // G6 A3
                 self.bridge |= native_map_value(&p.ty).is_none();
-                if p.take {
+                if p.mode_pos.is_some() && p.ty.starts_with("hashmap<") {
+                    // map_insert takes and restores the handle in the caller's slot.
+                    let sl = V { ty: Some(p.ty.clone()), ..V::new(Kind::Coll, format!("%p.{n}")) };
+                    names.insert(p.name.clone(), Bind::Slot(sl));
+                } else if p.take {
                     // consuming parameter: an owner slot (the callee drops it unless it is moved out)
                     let sl = self.new_slot(&p.name, &p.ty)?;
                     self.ins(format!("store ptr %p.{}.h, ptr {}", n, sl.a))?;
@@ -11161,13 +11159,14 @@ impl<'a> FnGen<'a> {
             let header = self.op(format!("call {ARR} @pruv_utf8_lossy(ptr {}, i64 {})", bytes.a, bytes.b))?;
             return self.fresh(V::agg(header, "string"), owned);
         }
-        if n == "string_lowercase" {
+        if matches!(n, "string_lowercase" | "string_nfc") {
+            let op = if n == "string_nfc" { "nfc" } else { "string" };
             self.m.g6_v2 = true;
             self.m.vec_elems.insert(("u8".into(), false));
             let text = self.ev_text_view(arg(&e.args, 0)?)?;
-            self.m.unicode_ops.insert("string".into());
+            self.m.unicode_ops.insert(op.into());
             let slot = self.g6_out(ARR);
-            self.ins(format!("call void @{}pruv_unicode_string(ptr {}, i64 {}, ptr {slot})", self.m.sym_pre, text.a, text.b))?;
+            self.ins(format!("call void @{}pruv_unicode_{op}(ptr {}, i64 {}, ptr {slot})", self.m.sym_pre, text.a, text.b))?;
             let header = self.op(format!("load {ARR}, ptr {slot}"))?;
             return self.fresh(V::agg(header, "string"), owned);
         }
@@ -13134,6 +13133,10 @@ impl<'a> FnGen<'a> {
             } else if p.ty == "f64" || crate::intwidth::of(&p.ty).is_some() {
                 let param = V::new(vkind(&p.ty), format!("%p.{n}"));
                 self.cenv.insert(p.name.clone(), param);
+            } else if p.mode_pos.is_some() && p.ty.starts_with("hashmap<") {
+                let sl = V { ty: Some(p.ty.clone()), ..V::new(Kind::Coll, format!("%p.{n}")) };
+                let value = self.load(&sl)?;
+                self.cenv.insert(p.name.clone(), value);
             } else if is_collection(&p.ty) {
                 // G6 A3: only len(c) is evaluable in a requires on LLVM
                 self.cenv.insert(

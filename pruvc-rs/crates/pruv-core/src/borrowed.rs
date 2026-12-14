@@ -1223,6 +1223,7 @@ enum Origin {
 }
 
 struct Analysis<'a> {
+    extended: &'a HashSet<String>,
     handles: HashSet<&'a str>,
     has_host_views: bool,
     /// R-6g9-10: the provenance of each view list of the current function (the union over its pushes).
@@ -1843,6 +1844,18 @@ impl Analysis<'_> {
                     point.kill = scope.get(s.name.as_str()).copied();
                 }
             }
+            // A consuming Option<R> field match transfers the payload to its binder.
+            // A live view of the owner must not observe the moved-out storage.
+            if let Stmt::Match(m) = st {
+                if !m.borrow && matches!(&m.scrutinee, Expr::FieldAccess(_))
+                    && expr_ty(&m.scrutinee).as_deref().and_then(crate::llvmgen::host_option_payload)
+                        .is_some_and(|t| self.extended.contains(t)) {
+                    let (root, path) = field_place(&m.scrutinee);
+                    if let Expr::Var(v) = root {
+                        point.uses.push((v.name.clone(), path, Access::Write));
+                    }
+                }
+            }
             own_accesses(&self.functions, st, read_first, &mut |name, path, access| {
                 if !(point.kill.is_some() && point.uses.is_empty()) {
                     point.gen.extend(scope.get(name).copied());
@@ -1985,11 +1998,12 @@ impl Analysis<'_> {
     }
 }
 
-pub(crate) fn check(prog: &Program, place_functions: &PlaceFunctions) -> Res<()> {
+pub(crate) fn check(prog: &Program, place_functions: &PlaceFunctions, extended: &HashSet<String>) -> Res<()> {
     let has_views = first_borrow(prog).is_some()
         || prog.types.iter().any(|d| matches!(d, TypeDecl::Struct(s) if s.is_handle()));
     if !has_views && place_functions.is_empty() { return Ok(()); }
     let analysis = Analysis {
+        extended,
         handles: prog.types.iter().filter_map(|d| match d {
             TypeDecl::Struct(s) if s.is_handle() => Some(s.name.as_str()),
             _ => None,

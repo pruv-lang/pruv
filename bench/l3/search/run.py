@@ -16,7 +16,7 @@ def digest(obj):
     return hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
-def run_suite(here, sources, count, timing=False):
+def run_suite(here, sources, count, timing=False, *, nfc=False):
     repo = here.parents[2]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--lair', default=os.getenv('LAIR_REPO', Path.home() / 'Projects/lair'))
@@ -37,7 +37,7 @@ def run_suite(here, sources, count, timing=False):
     if args.lair_copy:
         generate(args.lair_copy.resolve())
     else:
-        with tempfile.TemporaryDirectory(dir='/tmp', prefix='shadowsearch1_') as src:
+        with tempfile.TemporaryDirectory(dir=work, prefix='shadowsearch1_') as src:
             with subprocess.Popen(['git', '-C', args.lair, 'archive', PIN, *sources], stdout=subprocess.PIPE) as p:
                 run('tar', '-x', '-C', src, stdin=p.stdout)
                 if p.wait():
@@ -50,6 +50,10 @@ def run_suite(here, sources, count, timing=False):
     run(clang, '-O2', '-c', 'work/gen.ll', '-o', 'work/gen.o')
     run(clang, '-O2', '-std=c11', '-DPRUV_RUST_ALLOCATOR', '-c', repo / 'pruvc/runtime.c', '-o', 'work/rt.o')
     deps = compiler.parent / 'deps'
+    extern = []
+    if nfc:
+        lib = max(deps.glob('libunicode_normalization-*.rlib'), key=lambda f: f.stat().st_mtime)
+        extern = ['--extern', f'unicode_normalization={lib}']
     serde = max(deps.glob('libserde_json-*.rlib'), key=lambda f: f.stat().st_mtime)
     rustc = shutil.which('rustc') or str(Path.home() / '.cargo/bin/rustc')
     lanes = ['hand', 'generated', 'native']
@@ -59,7 +63,7 @@ def run_suite(here, sources, count, timing=False):
     for lane in lanes:
         extra = ['-C', 'link-arg=work/gen.o', '-C', 'link-arg=work/rt.o'] if lane == 'native' else []
         run(rustc, '--edition=2021', '-Awarnings', '-O', '-Clto=thin', '--cfg', lane, '--extern', f'serde_json={serde}',
-            '-L', f'dependency={deps}', 'harness.rs', *extra, '-o', work / lane,
+            *extern, '-L', f'dependency={deps}', 'harness.rs', *extra, '-o', work / lane,
             env=dict(os.environ, RUSTUP_TOOLCHAIN=(repo / 'pruvc-rs/rust-toolchain.toml').read_text().split('"')[1]))
         output = subprocess.check_output([work / lane]).splitlines()
         assert len(output) == count
@@ -82,4 +86,4 @@ def run_suite(here, sources, count, timing=False):
 if __name__ == '__main__':
     run_suite(Path(__file__).resolve().parent, ['src/backend/requests/search.ts', 'src/logic/search-match.ts',
               'src/shared/chat-ref.ts', 'src/shared/async-reply.ts', 'src/backend/requests/ai-result.ts',
-              'src/backend/provider-accounts.ts','src/shared/i18n/core.ts','src/shared/i18n/async-question.ts'], 213, True)
+              'src/backend/provider-accounts.ts','src/shared/i18n/core.ts','src/shared/i18n/async-question.ts'], 222, True, nfc=True)

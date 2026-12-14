@@ -170,7 +170,7 @@ fn foreign_target_error(prog: &Program, g4: Option<&pruv_core::modules::G4>) -> 
         pruv_core::foreign_shim::walk_stmts(&f.body, &mut |node| {
             if let pruv_core::foreign_shim::Node::Expr(pruv_core::ast::Expr::Call(call)) = node {
                 // Width queries lower to integer comparisons and need no Unicode host shim.
-                if call.name == "string_lowercase" || call.name.starts_with("pruv_unicode_")
+                if matches!(call.name.as_str(), "string_lowercase" | "string_nfc") || call.name.starts_with("pruv_unicode_")
                     && !matches!(call.name.as_str(), "pruv_unicode_len_utf8" | "pruv_unicode_len_utf16") {
                     location.get_or_insert((call.line, call.col));
                 }

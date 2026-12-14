@@ -85,6 +85,48 @@ fn take_k(n: i64) -> Vec<Kind> ! alloc
   }
 }
 
+// Matching an owned option field consumes only that path. Both arms still own the sibling.
+struct Pick { kind: Kind, account: Option<String>, switched: Option<Hit> }
+
+fn decision(take input: Pick) -> String ! alloc {
+  let p: Pick = move input;
+  match p.switched {
+    Some(change) => {
+      let sw: Hit = move change;
+      let name: String = move sw.name;
+      let other: Option<String> = move p.account;
+      match other {
+        Some(a) => { if len(a) == 4 { return move name; } return move a; }
+        None => { return move name; }
+      }
+    }
+    None => {
+      match p.account {
+        Some(a) => { return move a; }
+        None => { return string_new(); }
+      }
+    }
+  }
+}
+
+// An outer match pins the root name even when it only reads another field.
+fn nested(take input: Pick) -> String ! alloc {
+  let p: Pick = move input;
+  match p.kind {
+    Kind::A => {
+      match p.switched {
+        Some(change) => {
+          let sw: Hit = move change;
+          let other: Option<String> = move p.account;
+          return move sw.name;
+        }
+        None => { return string_new(); }
+      }
+    }
+    Kind::B => { return string_new(); }
+  }
+}
+
 pub fn run() -> () ! io, alloc
 {
   match mark(5) { Some(s) => { print(len(s)); } None => { print(0); } }
@@ -99,4 +141,13 @@ pub fn run() -> () ! io, alloc
   let vk: Vec<Kind> = take_k(1);
   print(len(vi));
   print(len(vk));
+  let p: Pick = Pick { kind: Kind::A, account: Some(string_from("acct")), switched: find(1) };
+  let q: Pick = Pick { kind: Kind::B, account: Some(string_from("old")), switched: None };
+  let updated: String = decision(move p);
+  let previous: String = decision(move q);
+  print(len(updated));
+  print(len(previous));
+  let r: Pick = Pick { kind: Kind::A, account: Some(string_from("old")), switched: find(3) };
+  let inner: String = nested(move r);
+  print(len(inner));
 }

@@ -585,10 +585,10 @@ must_reject|tests/must_reject/g10p_v_write_after_close.pruv	1 case: obl=2 1	defa
 must_reject|tests/must_reject/g10p_v_write_unconfirmed.pruv	1 case: obl=1 1	default=6676973c4ce7
 must_reject|tests/must_reject/g12_1_inout_vec_opt_string.pruv	1 case: obl=0 1	default=fd1e9974fd60
 must_reject|tests/must_reject/g12_2_opt_opt_vec_rec.pruv	1 case: obl=0 1	default=b18725f0eb89
-must_reject|tests/must_reject/g12_2_opt_vec_inout_param.pruv	1 case: obl=0 1	default=b12b41949d55
+must_reject|tests/must_reject/g12_2_opt_vec_inout_param.pruv	1 case: obl=0 1	default=332493e2256d
 must_reject|tests/must_reject/g12_2_opt_vec_nested_element.pruv	1 case: obl=0 1	default=d927aa479e6a
 must_reject|tests/must_reject/g12_2_opt_vec_rec_move_reuse.pruv	1 case: obl=0 1	default=d275a4747718
-must_reject|tests/must_reject/g12_4_opt_record_inout.pruv	1 case: obl=0 1	default=1b6787e01dd7
+must_reject|tests/must_reject/g12_4_opt_record_inout.pruv	1 case: obl=0 1	default=68b98cc8ec04
 must_reject|tests/must_reject/g12_4_vec_enum_i32_payload.pruv	1 case: obl=0 1	default=471e0170fa65
 must_reject|tests/must_reject/g13_2_result_enum_err_match_twice.pruv	1 case: obl=0 1	default=613f7124b498
 must_reject|tests/must_reject/g13_2_result_payload_enum_err.pruv	1 case: obl=0 1	default=4dc52ebaba62
@@ -849,12 +849,12 @@ must_reject|tests/must_reject/g5_escape_store.pruv	1 case: obl=0 1	default=33b93
 must_reject|tests/must_reject/g5_field_place.pruv	1 case: obl=0 1	default=affa74f1244b
 must_reject|tests/must_reject/g5_foreign_inout.pruv	1 case: obl=0 1	default=146781fee057
 must_reject|tests/must_reject/g5_immutable_local.pruv	1 case: obl=0 1	default=432b428d2bb0
-must_reject|tests/must_reject/g5_inout_type_bool.pruv	1 case: obl=0 1	default=5450e71b43e9
-must_reject|tests/must_reject/g5_inout_type_i64.pruv	1 case: obl=0 1	default=2b8354e27619
-must_reject|tests/must_reject/g5_inout_type_option.pruv	1 case: obl=0 1	default=f31c2fea67f9
-must_reject|tests/must_reject/g5_inout_type_str.pruv	1 case: obl=0 1	default=8b2b2f727154
-must_reject|tests/must_reject/g5_inout_type_struct.pruv	1 case: obl=0 1	default=c5c92f042e15
-must_reject|tests/must_reject/g5_inout_type_vec.pruv	1 case: obl=0 1	default=009049eb01b1
+must_reject|tests/must_reject/g5_inout_type_bool.pruv	1 case: obl=0 1	default=0300fc836385
+must_reject|tests/must_reject/g5_inout_type_i64.pruv	1 case: obl=0 1	default=01c52789c9ac
+must_reject|tests/must_reject/g5_inout_type_option.pruv	1 case: obl=0 1	default=239a0b6d1217
+must_reject|tests/must_reject/g5_inout_type_str.pruv	1 case: obl=0 1	default=ebbcf1c70a37
+must_reject|tests/must_reject/g5_inout_type_struct.pruv	1 case: obl=0 1	default=b96e6a81af3b
+must_reject|tests/must_reject/g5_inout_type_vec.pruv	1 case: obl=0 1	default=c75057a4269e
 must_reject|tests/must_reject/g5_marker_on_read_param.pruv	1 case: obl=0 1	default=d4b46cec2ee1
 must_reject|tests/must_reject/g5_missing_marker.pruv	1 case: obl=0 1	default=94921ae53319
 must_reject|tests/must_reject/g5_old_arity.pruv	1 case: obl=0 1	default=132f0c08d535
@@ -1129,6 +1129,10 @@ must_reject|tests/must_reject/gapfix5b_remove_element.pruv	1 case: obl=4 1	defau
 must_reject|tests/must_reject/gapfix5b_remove_oob.pruv	1 case: obl=1 1	default=b70cd0e2d913
 must_reject|tests/must_reject/gapfix5b_swap_alias.pruv	1 case: obl=3 1	default=83b27569430e
 must_reject|tests/must_reject/gapfix5b_wrapper_length.pruv	1 case: obl=4 1	default=b17ab4b8881a
+must_reject|tests/must_reject/gapfixe2_map_havoc.pruv	1 case: obl=7 1	default=ebf09ad07455
+must_reject|tests/must_reject/gapfixe2_nfc_alloc.pruv	1 case: obl=0 1	default=0f9be80fb67c
+must_reject|tests/must_reject/gapfixe2_partial_alias.pruv	1 case: obl=0 1	default=2d027a745407
+must_reject|tests/must_reject/gapfixe2_partial_reuse.pruv	1 case: obl=0 1	default=113089b9e7bd
 must_reject|tests/must_reject/gf35_and.pruv	1 case: obl=1 1	default=4803af1cf546
 must_reject|tests/must_reject/gf35_closure_target.pruv	1 case: obl=0 1	default=ce8c93a304c5
 must_reject|tests/must_reject/gf35_conditional_argument.pruv	1 case: obl=1 1	default=bda528d4870d
@@ -1240,7 +1244,7 @@ must_reject|tests/must_reject/lang36_unguarded_or.pruv	1 case: obl=0 1	default=0
 must_reject|tests/must_reject/lang37_extend_alias.pruv	1 case: obl=0 1	default=137306ef7b76
 must_reject|tests/must_reject/lang37_extend_bound.pruv	1 case: obl=1 1	default=aaaf4ba661f8
 must_reject|tests/must_reject/lang37_extend_source.pruv	1 case: obl=0 1	default=ca2fe7294075
-must_reject|tests/must_reject/lang37_optional_turn_inout.pruv	1 case: obl=0 1	default=a60c1658a5d2
+must_reject|tests/must_reject/lang37_optional_turn_inout.pruv	1 case: obl=0 1	default=599ac4d28b19
 must_reject|tests/must_reject/lang38_ceil_arity.pruv	1 case: obl=0 1	default=3e1b6dc660b8
 must_reject|tests/must_reject/lang38_ceil_false_contract.pruv	1 case: obl=1 1	default=cd37fd51c604
 must_reject|tests/must_reject/lang38_ceil_reserved.pruv	1 case: obl=0 1	default=8c94a6c21831
@@ -2153,7 +2157,7 @@ must_reject|tests/must_reject/r6p_8_raw_c.pruv	1 case: obl=0 1	default=c0f6163ae
 must_reject|tests/must_reject/r6p_8_scalar_inout.pruv	1 case: obl=0 1	default=bcce0becdbc3
 must_reject|tests/must_reject/r6p_8_state_invariant.pruv	1 case: obl=0 1	default=ce0d0b6b61e6
 must_reject|tests/must_reject/r6p_8_state_position.pruv	1 case: obl=0 1	default=ebb37cefd02e
-must_reject|tests/must_reject/r6p_8_str_inout.pruv	1 case: obl=0 1	default=2960b0cc897f
+must_reject|tests/must_reject/r6p_8_str_inout.pruv	1 case: obl=0 1	default=72370338b6d3
 must_reject|tests/must_reject/r6p_8_str_take.pruv	1 case: obl=0 1	default=4a9db665ab7a
 must_reject|tests/must_reject/r6p_8_vec_inout.pruv	1 case: obl=0 1	default=c66c867e2521
 must_reject|tests/must_reject/r6p_8_vec_invariant.pruv	1 case: obl=0 1	default=c77d1e61afb1
@@ -2442,7 +2446,7 @@ must_reject|tests/must_reject/sdl31_u16key_diff_none.pruv	1 case: obl=6 1	defaul
 must_reject|tests/must_reject/sdl31_u16key_diff_some.pruv	1 case: obl=8 1	default=485ea033806b
 must_reject|tests/must_reject/sdl31_u16key_field.pruv	1 case: obl=0 1	default=19d0936f0073
 must_reject|tests/must_reject/sdl31_u16key_for_map.pruv	1 case: obl=0 1	default=7acb96b1e8ac
-must_reject|tests/must_reject/sdl31_u16key_inout_map.pruv	1 case: obl=0 1	default=cc3023e344a9
+must_reject|tests/must_reject/sdl31_u16key_inout_map.pruv	1 case: obl=0 1	default=91ddd3543c0d
 must_reject|tests/must_reject/sdl31_u16key_len_diff.pruv	1 case: obl=7 1	default=32e03fce5d16
 must_reject|tests/must_reject/sdl31_u16key_lookup.pruv	1 case: obl=0 1	default=a6172dae107a
 must_reject|tests/must_reject/sdl31_u16key_no_move.pruv	1 case: obl=0 1	default=e7ffe4b00023
@@ -3026,7 +3030,7 @@ runtime|tests/runtime/gapfix30_rt_entry_shapes.pruv	1 case: obl=403 1	default=85
 runtime|tests/runtime/gapfix31_rt_nested_hostview.pruv	1 case: obl=101 1	default=386b93f46486
 runtime|tests/runtime/gapfix33_rt_audit_opt.pruv	1 case: obl=7 1	default=aba600b6431a
 runtime|tests/runtime/gapfix33_rt_entry_abi.pruv	1 case: obl=24 1	default=48fe87b7f921
-runtime|tests/runtime/gapfix33_rt_return_move.pruv	1 case: obl=8 1	default=aa78ae465859
+runtime|tests/runtime/gapfix33_rt_return_move.pruv	1 case: obl=56 1	default=001a2218b69d
 runtime|tests/runtime/gapfix34_rt_audit_opt_nested.pruv	1 case: obl=7 1	default=3e57a7473311
 runtime|tests/runtime/gapfix34_rt_audit_raw_bool.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/gapfix34_rt_audit_raw_tag.pruv	1 case: obl=0 1	default=c0f6163aeb7a
@@ -3203,7 +3207,7 @@ runtime|tests/runtime/lgmapl3_record_contains.pruv	1 case: obl=13 1	default=41df
 runtime|tests/runtime/lgmapl3_text_value.pruv	1 case: obl=62 1	default=c5e1cf1dc2ea
 runtime|tests/runtime/lgmapl_contract_edge.pruv	1 case: obl=12 1	default=d960f1bf4e37
 runtime|tests/runtime/lgmapl_contract_oob.pruv	1 case: obl=3 1	default=575d45cec336
-runtime|tests/runtime/lgmapl_map_contains.pruv	1 case: obl=21 1	default=303acdadb128
+runtime|tests/runtime/lgmapl_map_contains.pruv	1 case: obl=27 1	default=c2c1b5e8cf33
 runtime|tests/runtime/lgmapl_set_param.pruv	1 case: obl=42 1	default=c88ab072980d
 runtime|tests/runtime/lgset1_set.pruv	1 case: obl=65 1	default=ce0efddc052c
 runtime|tests/runtime/lmapai_rt_nested_vec_contract.pruv	1 case: obl=15 1	default=ef343288d58d

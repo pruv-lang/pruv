@@ -247,6 +247,8 @@ struct Fixture {
     b: Session,
     #[cfg(hand)]
     runs: HashMap<String, bool>,
+    #[cfg(not(hand))]
+    runs: Vec<RunInput>,
     #[cfg(hand)]
     turns: HashMap<String, HashSet<String>>,
 }
@@ -256,6 +258,8 @@ impl Fixture {
             b: initial(State::Missing, 0),
             #[cfg(hand)]
             runs: HashMap::new(),
+            #[cfg(not(hand))]
+            runs: Vec::new(),
             #[cfg(hand)]
             turns: HashMap::new(),
         }
@@ -310,21 +314,14 @@ impl Fixture {
         let waiting = i.flag();
         let turn = i.next();
         let forget = i.flag();
+        let event = (kind != "-").then(|| RunInput {
+            key: key.clone(),
+            kind: change(kind),
+            waiting,
+        });
         #[cfg(hand)]
         let (runs, fresh) = {
-            let delta = if kind != "-" {
-                update_run(
-                    &mut self.runs,
-                    &RunInput {
-                        key: key.clone(),
-                        kind: change(kind),
-                        waiting,
-                    },
-                )
-            } else {
-                false
-            };
-            assert_eq!(delta, changed);
+            let delta = event.is_some_and(|e| update_run(&mut self.runs, &e));
             assert_eq!(
                 self.runs,
                 trace.iter().map(|v| (v.key.clone(), v.waiting)).collect()
@@ -336,7 +333,12 @@ impl Fixture {
             (run_state(&self.runs, delta), fresh)
         };
         #[cfg(not(hand))]
-        let (runs, fresh) = (inspect_runs(&trace, changed), tool_trace(&history, &key));
+        let (runs, fresh) = {
+            self.runs.extend(event);
+            let runs = inspect_runs(&self.runs, kind != "-", &trace).expect("run map differs");
+            (runs, tool_trace(&history, &key))
+        };
+        assert_eq!(runs.changed, changed);
         let e = Event {
             op,
             owner: 1,
@@ -358,7 +360,6 @@ impl Fixture {
             working_by: Some(actor),
         };
         let s = step(self.b, &e);
-        #[cfg(hand)]
         if s.reply.effects.drop_clock {
             self.runs.clear()
         }

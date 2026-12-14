@@ -903,6 +903,7 @@ fn struct_inout_abi_error_at(
                 let kind = if f.params.iter().any(|p| p.mode_pos.is_some() && crate::gtype::key_is_collection(&p.ty)
                     && (host || !(crate::gtype::key_is_owned_descriptor(&p.ty)
                         || crate::llvmgen::native_vec_elem(&p.ty).is_some()
+                        || p.ty.starts_with("hashmap<")
                         // Internal sets mutate the same stable handle, never the caller's slot.
                         || matches!(p.ty.as_str(), "hashset<i64>" | "hashset<string>"))))
                 {

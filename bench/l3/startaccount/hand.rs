@@ -308,9 +308,8 @@ fn decision(q: &Request, accounts: &[Account], available: bool, send: bool, chat
             q.now,
         )
     };
-    let account = p.account;
     let choice = if let Some(sw) = p.switched {
-        if send && (sw.reason == Reason::NoModel || account == q.preferred) {
+        if send && (sw.reason == Reason::NoModel || p.account == q.preferred) {
             return empty_start(&None, false, refresh);
         }
         Some(Choice {
@@ -318,7 +317,7 @@ fn decision(q: &Request, accounts: &[Account], available: bool, send: bool, chat
             to_engine: None,
             to_model: None,
             origin: Some(choice_account(accounts, &sw.from)),
-            target: Some(choice_account(accounts, &account)),
+            target: Some(choice_account(accounts, &p.account)),
             reason: sw.reason,
             credit: sw.credit,
             scope: sw.scope,
@@ -347,7 +346,7 @@ fn decision(q: &Request, accounts: &[Account], available: bool, send: bool, chat
         None
     };
     Start {
-        account,
+        account: p.account,
         choice,
         unavailable: false,
         refresh,

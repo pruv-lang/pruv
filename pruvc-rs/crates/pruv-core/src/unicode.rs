@@ -183,6 +183,9 @@ if v < 0x80 {{ matches!(v, {ranges}) }} else {{ pruv_unicode_{method}_wide(v) }}
 #[inline(never)] fn pruv_unicode_{method}_wide(v: u32) -> bool {{ matches!(v, {ranges}) }}")
 }
 
+// Keep the generated Rust and the LLVM Rust binding on the same normalization path.
+pub(crate) const NFC: &str = r#"{ use ::unicode_normalization::UnicodeNormalization as _; if pruv_text.is_ascii() { pruv_text.to_owned() } else { pruv_text.nfc().collect::<::std::string::String>() } }"#;
+
 pub(crate) fn emit_binding(ir: &mut String, bindings: &mut String, sym: &str, method: &str) {
     if method == "trim" {
         ir.push_str(&format!("declare ptr @{sym}(ptr, i64, ptr)\n"));
@@ -198,7 +201,8 @@ pub unsafe extern "C" fn {sym}(p: *const u8, len: i64, out: *mut i64) -> *const 
 "#));
         return;
     }
-    if method == "string" {
+    if matches!(method, "string" | "nfc") {
+        let convert = if method == "nfc" { NFC } else { "pruv_text.to_lowercase()" };
         ir.push_str(&format!("declare void @{sym}(ptr, i64, ptr)\n"));
         // The runtime owns the output even for hosts that do not use Rust's allocator.
         bindings.push_str(&format!(r#"
@@ -208,14 +212,15 @@ pub unsafe extern "C" fn {sym}(p: *const u8, len: i64, out: *mut u8) {{
     struct Header {{ data: *mut u8, len: i64, cap: i64 }}
     extern "C" {{ fn pruv_copy_v2(src: *const u8, len: i64, size: i64, align: i64) -> *mut u8; }}
     let bytes = if len == 0 {{ &[][..] }} else {{ unsafe {{ ::std::slice::from_raw_parts(p, len as usize) }} }};
-    let lowered = unsafe {{ ::std::str::from_utf8_unchecked(bytes) }}.to_lowercase();
-    let n = lowered.len() as i64;
+    let pruv_text = unsafe {{ ::std::str::from_utf8_unchecked(bytes) }};
+    let converted = {convert};
+    let n = converted.len() as i64;
     if n > (1i64 << 40) {{
         eprintln!("pruv: invalid representation: string length exceeds 2^40");
         ::std::process::exit(101);
     }}
     unsafe {{
-        let data = pruv_copy_v2(lowered.as_ptr(), n, 1, 1);
+        let data = pruv_copy_v2(converted.as_ptr(), n, 1, 1);
         out.cast::<Header>().write(Header {{ data, len: n, cap: n }});
     }}
 }}

@@ -1,0 +1,18 @@
+// A sibling move is legal. The matched field remains consumed.
+struct Hit { name: String }
+struct Pick { account: Option<String>, switched: Option<Hit> }
+
+fn reuse(take input: Pick) -> Option<Hit> ! alloc {
+  let p: Pick = move input;
+  match p.switched {
+    Some(change) => {
+      let sw: Hit = move change;
+      let other: Option<String> = move p.account;
+      match p.switched {
+        Some(again) => { return Some(move again); }
+        None => { return None; }
+      }
+    }
+    None => { return None; }
+  }
+}

@@ -499,8 +499,8 @@ struct Checker {
     /// Location of the field move allowed in the current field assignment.
     field_move: Option<(i64, i64)>,
     array_replace: Option<String>,
-    /// The source move of a builtin vector push assigned back to its inout parameter.
-    inout_vec_move: Option<(i64, i64)>,
+    /// The source move of a builtin vector push or map insert assigned back to its inout parameter.
+    inout_collection_move: Option<(i64, i64)>,
     /// G-DB16-1: array binders of the enclosing match arms that may be moved (consuming match on an owned local)
     match_movable: HashSet<String>,
     /// G-DB16-1: every binder of an enclosing match arm (a view, never an owner)
@@ -746,7 +746,7 @@ pub fn check_explicit_target(
     for (i, decl) in prog.types.iter().enumerate().skip(g4.ty_meta.len()) {
         g4.register_tuple(i, decl.name().to_owned());
     }
-    crate::borrowed::check(prog, &c.place_functions)?;
+    crate::borrowed::check(prog, &c.place_functions, &c.extended)?;
     if let Some(e) = c.deferred_view_alias { return Err(e); }
     prog.contract_vec_slice = c.contract_vec_slice;
     // R-6o-5: an opaque pred stays for the verifier (its symbol, reveal and totality); opaque_inline removes it
@@ -788,7 +788,7 @@ pub fn check_with_externs(prog: &mut Program, externs: &[String]) -> Result<Type
     let mut c = Checker::new(prog, externs, &[])?;
     prog.uses_inout = Some(c.uses_inout); // G5 A0: lets the staging guard skip its walk for inout-free programs
     c.run(prog, false)?;
-    crate::borrowed::check(prog, &c.place_functions)?;
+    crate::borrowed::check(prog, &c.place_functions, &c.extended)?;
     if let Some(e) = c.deferred_view_alias { return Err(e); }
     prog.contract_vec_slice = c.contract_vec_slice;
     prog.functions.retain(|f| !f.pred || f.opaque); // R-6o-5: opaque_inline removes an opaque pred
@@ -1984,7 +1984,7 @@ impl Checker {
             takes,
             field_move: None,
             array_replace: None,
-            inout_vec_move: None,
+            inout_collection_move: None,
             match_movable: HashSet::new(),
             arm_binders: HashSet::new(),
             record_binders: HashSet::new(),
@@ -4293,14 +4293,13 @@ impl Checker {
                 }
                 if let Some((ml, mc)) = p.mode_pos {
                     let pt = GType::from_key(&p.ty);
-                    let aggregate_collection = pt.owner.is_none() && pt.name == "hashmap"
-                        && pt.args.get(1).is_some_and(|payload| self.collection_aggregate(payload));
+                    let map = pt.owner.is_none() && pt.name == "hashmap" && !u16_key_map(&pt);
                     let trait_parameter = pt.owner.as_deref() == Some(format!("fn:{}", f.name).as_str())
                         && f.tparams.get(pt.index).and_then(|t| t.bound.as_deref()).is_some_and(|bound|
                             self.traits.traits.iter().any(|tr| tr.name == bound
                                 && tr.methods.iter().any(|m| m.recv == Receiver::Inout)));
                     if !trait_parameter && pt.int_width().is_none() && pt != boolt() && !pt.is_array() && !pt.is_fixed()
-                        && !pt.is_vector() && pt.name != "hashset" && !aggregate_collection
+                        && !pt.is_vector() && pt.name != "hashset" && !map
                         && !(pt.owner.is_none() && pt.to_key() == "string")
                         && !(pt.args.is_empty() && matches!(self.decls.get(&pt.name), Some(TypeDecl::Struct(_)))) {
                         return Err(terr(
@@ -4312,7 +4311,7 @@ impl Checker {
                                 p.name,
                                 tn(&pt)
                             ),
-                            "use a scalar, an array, a String, a non-generic struct, or a vector or a map of aggregate records, or remove inout",
+                            "use a scalar, an array, a String, a non-generic struct, or a vector or an owned map with scalar or String keys, or remove inout",
                         ));
                     }
                 }
@@ -6305,14 +6304,16 @@ impl Checker {
                 }
                 let array_inout = v.kind == "inout" && v.ty.is_array();
                 let vec_inout = v.kind == "inout" && v.ty.name == "vec" && !self.borrowed_type_argument(&v.ty);
+                let map_inout = v.kind == "inout" && v.ty.name == "hashmap";
                 if let Expr::Call(call) = &s.value {
-                    if vec_inout && call.name == "vec_push" && !self.funcs.contains_key(&call.name)
+                    if (vec_inout && call.name == "vec_push" || map_inout && call.name == "map_insert")
+                        && !self.funcs.contains_key(&call.name)
                         && matches!(call.args.first(), Some(Expr::Move(m)) if m.name == s.name && m.fields.is_empty())
                     {
                         if call.args.iter().skip(1).any(|arg| mentions(arg, &s.name)) {
-                            return Err(terr(s.line, s.col, "inout_alias", "the pushed element may not read the inout vector", ""));
+                            return Err(terr(s.line, s.col, "inout_alias", if map_inout { "the key and value may not read the inout map" } else { "the pushed element may not read the inout vector" }, ""));
                         }
-                        self.inout_vec_move = Some((call.args[0].line(), call.args[0].col()));
+                        self.inout_collection_move = Some((call.args[0].line(), call.args[0].col()));
                     }
                 }
                 // IW: a struct inout parameter is the caller's storage, so `x = e` replaces it whole (Rust `*x = e`)
@@ -6321,7 +6322,7 @@ impl Checker {
                 // builder form `s = string_push_str(move s, t)` grows it in place
                 let string_inout = v.kind == "inout" && !s.deref && v.ty.owner.is_none() && v.ty.to_key() == "string";
                 let for_step = self.for_steps.iter().any(|(l, c, n)| (*l, *c) == (s.line, s.col) && *n == s.name);
-                if !(v.mutable || scalar_binder || record_binder || scalar_inout || array_inout || vec_inout || struct_inout || string_inout || for_step) {
+                if !(v.mutable || scalar_binder || record_binder || scalar_inout || array_inout || vec_inout || self.inout_collection_move.is_some() || struct_inout || string_inout || for_step) {
                     if self.for_steps.iter().any(|(_, _, n)| *n == s.name) {
                         return Err(terr(s.line, s.col, "immutable",
                             format!("the for loop variable {} cannot be assigned in the loop body", s.name),
@@ -6352,7 +6353,7 @@ impl Checker {
                 self.array_replace = array_inout.then(|| s.name.clone());
                 let checked = self.expect(&mut s.value, &v.ty, scope, false, None);
                 self.array_replace = None;
-                self.inout_vec_move = None;
+                self.inout_collection_move = None;
                 checked?;
                 if record_binder && !(v.ty.is_text_option() && matches!(&s.value, Expr::Ctor(_)))
                     && !matches!(&s.value, Expr::StructLit(_) | Expr::EnumCtor(_) | Expr::Call(_))
@@ -9530,8 +9531,13 @@ impl Checker {
                         format!("binder {} views the scrutinee's payload and cannot be moved", x.name),
                         "match on an owned local that no arm and no enclosing arm names, or copy the fields you need"));
                 }
+                if entry.kind == "inout" && entry.ty.name == "hashmap"
+                    && self.inout_collection_move != Some((x.line, x.col)) {
+                    return Err(terr(x.line, x.col, "foreign_move", "cannot move an inout map",
+                        "use m = map_insert(move m, k, v) to insert in place"));
+                }
                 if entry.kind == "inout" && entry.ty.name == "vec"
-                    && self.inout_vec_move != Some((x.line, x.col)) {
+                    && self.inout_collection_move != Some((x.line, x.col)) {
                     return Err(terr(x.line, x.col, "foreign_move", "cannot move an inout vector",
                         "use v = vec_push(move v, x) to append in place"));
                 }
@@ -11570,7 +11576,8 @@ impl Checker {
             let string_param = x.ty.owner.is_none() && x.ty.to_key() == "string" && self.cur_params.contains(&root.name);
             matches!(x.kind, "inout" | "view_list") && (!root_field && (x.ty.is_array() || x.ty.is_fixed() || vector_param || string_param)
                 || self.plain_struct(&x.ty).is_some() && self.cur_params.contains(&root.name)
-                || whole && (x.ty.int_width().is_some() || x.ty == boolt()))
+                || whole && (x.ty.int_width().is_some() || x.ty == boolt()
+                    || x.ty.name == "hashmap" && self.cur_params.contains(&root.name)))
         }).ok_or_else(bad_operand)?;
         if bad_index {
             return Err(terr(line, col, "old_argument",
@@ -12192,7 +12199,7 @@ impl Checker {
                                 && targs.as_ref().unwrap()[0] == GType::array_u8()) {
                         continue;
                     }
-                    if matches!(n.as_str(), "string_lowercase" | "string_replace" | "string_contains_text" | "string_contains_char") && !c && !self.in_view {
+                    if matches!(n.as_str(), "string_lowercase" | "string_nfc" | "string_replace" | "string_contains_text" | "string_contains_char") && !c && !self.in_view {
                         continue;
                     }
                     if !c && !self.in_view && (matches!(n.as_str(), "pruv_find" | "pruv_starts_with" | "pruv_ends_with")
@@ -12972,7 +12979,7 @@ impl Checker {
                                 self.check_expected_type(arg, &want, None, actual)?;
                             }
                         }
-                    } else if cat.is_some() && matches!(n.as_str(), "string_lowercase" | "string_replace" | "string_contains_char" | "string_contains_text") && want == strt() {
+                    } else if cat.is_some() && matches!(n.as_str(), "string_lowercase" | "string_nfc" | "string_replace" | "string_contains_char" | "string_contains_text") && want == strt() {
                         self.string_place_view_value(arg, &want, scope, c)?;
                     } else if key_table && i == 1 && (n == "map_insert" || matches!(arg, Expr::Call(x) if x.name == "subview")) {
                         self.borrowed_insert_key(arg, &want, scope, c)?;

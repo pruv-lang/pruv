@@ -7797,12 +7797,16 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 ));
             }
         }
-        if matches!(x.name.as_str(), "string_from_utf8_lossy" | "string_lowercase" | "string_replace" | "string_contains_char" | "string_contains_text" | "string_trim_char" | "string_trim") {
+        if matches!(x.name.as_str(), "string_from_utf8_lossy" | "string_lowercase" | "string_nfc" | "string_replace" | "string_contains_char" | "string_contains_text" | "string_trim_char" | "string_trim") {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let text = self.arr_ref(&x.args[0])?;
             let method = match x.name.as_str() {
                 "string_from_utf8_lossy" => {
                     return Ok(format!(r#"{{ let pruv_bytes: &[u8] = {text}; let pruv_out = ::std::string::String::from_utf8_lossy(pruv_bytes); if pruv_out.len() as u64 > (1u64 << 40) {{ panic!("pruv: invalid representation: string length exceeds 2^40") }} pruv_out.into_owned() }}"#));
+                }
+                "string_nfc" => {
+                    let normalize = crate::unicode::NFC;
+                    return Ok(format!(r#"{{ let pruv_text: &str = {text}; let pruv_out = {normalize}; if pruv_out.len() as u64 > (1u64 << 40) {{ panic!("pruv: invalid representation: string length exceeds 2^40") }} pruv_out }}"#));
                 }
                 "string_lowercase" => {
                     return Ok(format!(r#"{{ let pruv_out = ({text}).to_lowercase(); if pruv_out.len() as u64 > (1u64 << 40) {{ panic!("pruv: invalid representation: string length exceeds 2^40") }} pruv_out }}"#));
@@ -8422,7 +8426,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             Expr::Var(x) if self.try_values.contains_key(&x.name) => Ok(self.try_values.remove(&x.name).unwrap_or_default()),
             // GAPFIX-25: an inout String hands its buffer over in `*s = f(move s, ..)` (the result is stored back)
             Expr::Move(x) if x.fields.is_empty() && (self.resizable_inouts.contains(&x.name)
-                || self.inouts.contains(&x.name) && x.ty.as_deref() == Some("string")) =>
+                || self.inouts.contains(&x.name) && x.ty.as_deref().is_some_and(|t| t == "string" || t.starts_with("hashmap<"))) =>
                 Ok(format!("::std::mem::take({})", x.name)),
             Expr::Move(x) if x.fields.is_empty() => Ok(x.name.clone()),
             // LB9 (R-6g8-4): a consuming match binder owns its payload
