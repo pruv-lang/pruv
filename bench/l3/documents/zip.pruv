@@ -1,0 +1,29 @@
+// Only the central directory is relevant to the pre-inflate size check.
+pub enum Total { Invalid, Unbounded, Bytes(n: i64) }
+
+pub fn zip_total(data: [u8]) -> Total {
+  let mut end: i64 = len(data) - 22;
+  if end < 0 { return Total::Invalid; }
+  while load_le(data, end, 4) != 101010256
+    invariant 0 <= end && end + 22 <= len(data)
+    decreases end
+  {
+    if end == 0 || end == len(data) - 65557 { return Total::Invalid; }
+    end = end - 1;
+  }
+  let count: i64 = load_le(data, end + 10, 2);
+  let mut at: i64 = load_le(data, end + 16, 4);
+  if count == 65535 || at == 4294967295 { return Total::Unbounded; }
+  let mut total: i64 = 0;
+  for i in 0..count
+    invariant 0 <= at && at <= 4294967295 + len(data) + 196605
+    invariant 0 <= total && total <= i * 4294967294
+  {
+    if at + 46 > len(data) || load_le(data, at, 4) != 33639248 { return Total::Invalid; }
+    let size: i64 = load_le(data, at + 24, 4);
+    if size == 4294967295 { return Total::Unbounded; }
+    total = total + size;
+    at = at + 46 + load_le(data, at + 28, 2) + load_le(data, at + 30, 2) + load_le(data, at + 32, 2);
+  }
+  return Total::Bytes(total);
+}
