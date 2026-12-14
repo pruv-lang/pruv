@@ -117,8 +117,8 @@ The slice differences below come from inspecting generated Rust signatures.
 
 ## Reproduce the gaps
 
-From this folder with PRUVC absolute and work/ present, the following probes
-are expected to fail for LLVM. The first and last succeed with --emit rs.
+From this folder with PRUVC absolute, the strings and runs probes succeed
+on both backends. The inout and entry probes succeed only with --emit rs.
 
 ```sh
 mkdir -p work
@@ -132,11 +132,10 @@ cat root.pruv gaps/settle.pruv > work/entry.pruv
 * SHADOW-RESTART-G1. LLVM rejects a public inout Session with nested
   owned elements. The internal mutator is verified and executed on both
   backends. The direct mutable host ABI remains unavailable.
-* SHADOW-RESTART-G2. Explicit [String] parameters are rejected. The
-  ordinary read Vec parameter becomes &Vec in generated Rust. The
-  lifetime-bearing notice_ids does lower to a slice.
-* SHADOW-RESTART-G3. Explicit [Run] parameters are rejected. Both
-  redaction helpers borrow vectors without copying them.
+* SHADOW-RESTART-G2 and G3. The explicit `[String]` and `[Run]` probes now
+  produce borrowed slices on both backends. The table describes the current
+  product declarations, which still use read vectors. The lifetime-bearing
+  notice_ids already lowers to a slice.
 
 ## Smoke, loaded
 

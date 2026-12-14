@@ -363,7 +363,7 @@ fn occurrence_runs(text: str, form: str) -> Vec<Run> ! alloc
 }
 
 // mergeRunLists: two start-sorted run lists, overlapping or touching runs become one
-fn merge_run_lists(a: Vec<Run>, b: Vec<Run>) -> Vec<Run> ! alloc
+fn merge_run_lists(a: [Run], b: [Run]) -> Vec<Run> ! alloc
   requires len(a) <= MAX_TEXT && len(b) <= MAX_TEXT
   ensures len(a) == 0 && len(b) == 0 ==> len(result) == 0
 {
@@ -429,7 +429,7 @@ fn form_runs(text: str, form: str, take runs0: Vec<Run>) -> Vec<Run> ! alloc
   return move runs;
 }
 
-fn runs_of(text: str, forms: Vec<String>, take runs0: Vec<Run>) -> Vec<Run> ! alloc
+fn runs_of(text: str, forms: [String], take runs0: Vec<Run>) -> Vec<Run> ! alloc
   requires len(text) <= MAX_TEXT
 {
   let mut runs: Vec<Run> = move runs0;
@@ -445,7 +445,7 @@ fn runs_of(text: str, forms: Vec<String>, take runs0: Vec<Run>) -> Vec<Run> ! al
 }
 
 // replaceRuns
-fn replace_runs(text: str, runs: Vec<Run>, mark: str) -> String ! alloc
+fn replace_runs(text: str, runs: [Run], mark: str) -> String ! alloc
   requires len(text) <= MAX_TEXT
 {
   let mut out: String = string_with_capacity(i64(len(text)));
@@ -468,7 +468,7 @@ fn replace_runs(text: str, runs: Vec<Run>, mark: str) -> String ! alloc
 }
 
 // redactProviderKeys (l249): keys = everKeys, escaped = everKeysEscaped
-fn redact_provider_keys(text: str, keys: Vec<String>, escaped: Vec<String>) -> String ! alloc
+fn redact_provider_keys(text: str, keys: [String], escaped: [String]) -> String ! alloc
   requires len(text) <= MAX_TEXT
 {
   if len(keys) == 0 || len(text) == 0 {
@@ -892,7 +892,7 @@ fn note_source(a: Activity) -> ref str from(a) {
   if let Some(d) = a.detail { return d; }
   return a.title;
 }
-pub fn with_note_blocks(take original: Parsed, activity: Vec<Activity>) -> Parsed ! alloc {
+pub fn with_note_blocks(take original: Parsed, activity: [Activity]) -> Parsed ! alloc {
   let mut parsed: Parsed = move original;
   if has_blocks(parsed.blocks) { return move parsed; }
   for i in 0..len(activity) {

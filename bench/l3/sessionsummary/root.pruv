@@ -253,7 +253,7 @@ fn session_summary(e: Entry) -> Summary ! alloc {
   };
 }
 
-pub fn snapshot_rows(entries: Vec<Entry>, hide: bool) -> Vec<Summary> ! alloc
+pub fn snapshot_rows(entries: [Entry], hide: bool) -> Vec<Summary> ! alloc
   ensures len(result) <= len(entries)
   ensures !hide ==> len(result) == len(entries)
 {

@@ -31,7 +31,7 @@ signature; no null, no exceptions, no implicit conversions, no globals, no overl
 | `bool` | boolean | `bool` |
 | `char` | Unicode scalar value (section 6t) | `char` |
 | `()` | unit | `()` |
-| `[R]`, `[E]` | read-only nominal entry slices (R-6p-21, LANG-49) | `&[R]`, `&[E]` |
+| `[String]`, `[R]`, `[E]` | read-only borrowed slices (R-6p-21, LANG-49) | `&[String]`, `&[R]`, `&[E]` |
 | `[i64]` | array of i64 | param: `&[i64]`, local/return: `Vec<i64>` |
 | `[u8]`, `[bool]` | array of bytes 0..=255 / of bools (section 6b) | `&[u8]`/`Vec<u8>`, `&[bool]`/`Vec<bool>` |
 | `inout a: [i64]` (also `[u8]`, `[bool]`, `[T]`) | parameter mode, not a type (section 6g) | `&mut [i64]` (`&mut [u8]`, `&mut [bool]`) |
@@ -6735,20 +6735,27 @@ read by the checker, the verifier and both backends.
   `-> Vec<K>`, K with `Option<i64>` / `Option<bool>` fields), which was `codegen/unsupported_type` before; the raw
   entry checks each element's option tags and bool bytes as for any R-6p-21 element. Test:
   [Vec of a scalar-option record](tests/spec/g13_3_vec_scalar_option_record.pruv).
-  **LANG-49.** An explicit host entry can borrow a nominal slice `[R]` or `[E]` as a read parameter.
-  Both Rust interfaces take `&[T]`. The raw LLVM entry uses the same borrowed descriptor and initialized
-  element checks as a read `Vec<T>`. R is a nonempty, non-generic, unsealed record without an invariant or
-  borrowed fields, with i64, bool, String or fieldless enum fields. An empty record slice has length zero.
-  At each valid index of a record slice parameter the verifier uses the field domains of the record type,
-  including the full signed range of each i64 field.
-  E is a non-generic fieldless enum. Its slice has the implicit precondition `len(xs) > 0` at calls and
+  **LANG-49.** A read parameter `[T]` borrows a slice of String, record or enum elements
+  in internal functions and explicit host entries. The same element must be valid for a read
+  `Vec<T>` in that position, including its backend layout restrictions. Records must be nonempty,
+  unsealed and free of invariants, host handles and borrowed fields. Owned String, optional
+  String, optional numeric and vector fields are allowed. Both Rust interfaces take `&[T]`. The LLVM
+  entry uses the read vector descriptor and initialized element checks.
+  A caller lends a vector place or another slice directly, or passes `subview(v, lo, hi)`
+  for the half-open range. The range must prove `0 <= lo <= hi <= len(v)`. Its length is
+  `hi - lo` and element `i` is `v[lo + i]`, with the element's field domains preserved.
+  An empty slice is valid, including the empty tail. Only a fieldless enum slice at a host
+  entry retains the implicit precondition `len(xs) > 0` at calls and
   checked entries. The raw entry rejects every tag outside `0..variant_count`, even in an unread element.
   A standalone `Vec<E>` has no such nonempty precondition. Indexing a slice parameter uses the same proof
   obligation and borrowing rules as `vec_get`, with a runtime bounds check under `--no-verify`.
   The slice cannot move, become a Vec, or outlive the call. A record containing a String cannot be copied
   out. See [reads](tests/runtime/lang49_slices.pruv), [empty enum slice](tests/runtime/lang49_empty.pruv),
-  [bad tag](tests/runtime/lang49_tag.rs), [unguarded index](tests/must_reject/lang49_index.pruv)
-  and [borrowed move](tests/must_reject/lang49_move.pruv).
+  [bad tag](tests/runtime/lang49_tag.rs), [unguarded index](tests/must_reject/lang49_index.pruv),
+  [borrowed move](tests/must_reject/lang49_move.pruv), [text move](tests/must_reject/lang49_text_move.pruv),
+  [short range](tests/must_reject/lang49_check_range.pruv), [runtime range](tests/runtime/lang49_range.pruv), [optional field](tests/must_reject/lang49_event_index.pruv),
+  [vector parameter](tests/must_reject/lang49_window_vec.pruv), [negative cut](tests/must_reject/lang49_transition_range.pruv) and
+  [vector field move](tests/must_reject/lang49_entry_move.pruv).
 
   A native `Vec<E>` can also hold a non-generic enum owning text. Alongside empty variants and i64, bool,
   u64 and usize fields, it admits String and flat records of i64, bool, String and `Option<String>` with

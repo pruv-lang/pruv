@@ -24,7 +24,7 @@ The stages are `oracle`, `verify`, `hand`, `generated`, `native`, `judge`, in or
 Use `--stage NAME` to run one. `verify` assembles the source units into one
 namespace under work/, imports the existing Pruv ECMAScript trim library and
 emits verified Rust and LLVM together. No verification opt-out. The optional
-`gaps` stage expects the exact three diagnostics recorded in gaps/. The timing
+`gaps` stage checks two borrowed slices and the remaining map diagnostic in gaps/. The timing
 option measures only budget_refusal in optimized binaries over eleven
 alternating rounds, each with a warm-up and five batches of 100,000 calls.
 
@@ -85,9 +85,9 @@ ABI, proof clauses, and library internals such as decimal formatting.
 | action, actions, stopped_ids | 0 | Scalar action, one output vector with ordered pushes and one ID loop, copied halt IDs |
 | update_run | 0 | Mutable map, one owned key on start, borrowed key on wait and end, in-place value update |
 | note_tool, forget_turn | G2 | A set as map value is rejected |
-| valid_lines, clean_lines | G3 | Borrowed Vec of strings in emitted Rust vs a slice in hand Rust |
-| valid_checks, clean_checks | G4 | Borrowed Vec of check records vs a slice |
-| check_card, make_card | G3, G4 | Same validation passes and owned outputs, both input borrow differences |
+| valid_lines, clean_lines | 0 | Borrowed string slice, one scan per function |
+| valid_checks, clean_checks | 0 | Borrowed check slice, one scan per function |
+| check_card, make_card | 0 | Same borrowed slices, validation passes and owned outputs |
 
 All three compiled lanes execute update_run on the same commands and check
 the full run map and the change flag against independent fixture expectations.
@@ -95,6 +95,5 @@ The Pruv test entry replays commands since the last clock reset so no mutable
 map crosses the host boundary. It computes run_state from the resulting map.
 For G2 the Pruv lanes still receive per-turn prior activity keys and exercise
 first_activity and downstream decisions. Only hand Rust maintains the outer
-turn map. G3 and G4 are interface gaps. The card logic runs on both backends,
-but its emitted borrow types differ. None of these paths are timed. replay.pruv
+turn map. Both backends borrow string and check slices for the card logic. None of these paths are timed. replay.pruv
 contains test-only ABI projections, including preserving absent vs empty vectors.

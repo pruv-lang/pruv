@@ -10776,6 +10776,10 @@ impl<'a> FnGen<'a> {
             let hi = self.ev(arg(a, 2)?, false)?;
             let lo = self.index_word(lo)?;
             let hi = self.index_word(hi)?;
+            let vector = e.ty.as_deref().and_then(native_vec_elem);
+            if vector.is_some() {
+                base.b = self.op(format!("extractvalue {ARR} {}, 1", base.a))?;
+            }
             let string_view = e.ty.as_deref() == Some(STR);
             let string_source = string_view && matches!(expr_ty(source).as_deref(), Some("str" | "string"));
             if !self.verified {
@@ -10806,6 +10810,17 @@ impl<'a> FnGen<'a> {
                 }
             }
             let length = self.op(format!("sub i64 {}, {}", hi.a, lo.a))?;
+            if let Some(elem) = vector {
+                // A borrowed header covers exactly the selected slots. It owns no storage.
+                let data = self.op(format!("extractvalue {ARR} {}, 0", base.a))?;
+                // A String view may start one word into its host buffer. An empty tail
+                // can point beyond one-past and never dereferences that address.
+                let ptr = self.op(format!("getelementptr {}, ptr {data}, i64 {}", lty(elem), lo.a))?;
+                let a = self.op(format!("insertvalue {ARR} zeroinitializer, ptr {ptr}, 0"))?;
+                let b = self.op(format!("insertvalue {ARR} {a}, i64 {length}, 1"))?;
+                let view = self.op(format!("insertvalue {ARR} {b}, i64 {length}, 2"))?;
+                return Ok(V::agg(view, need_ty(&e.ty)?));
+            }
             base.a = self.op(format!("getelementptr inbounds {}, ptr {}, i64 {}", elem_ir(&base), base.a, lo.a))?;
             base.b = length;
             base.p = None;

@@ -3,6 +3,6 @@ struct Point {
   y: i64,
 }
 
-fn f(a: [Point]) -> i64 {
+fn f(take a: [Point]) -> i64 {
   return 0;
 }

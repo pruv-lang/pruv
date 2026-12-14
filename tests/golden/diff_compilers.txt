@@ -1382,13 +1382,19 @@ must_reject|must_reject/lang48_match_integer.pruv	2 cases: exit 2	llvm=93a85392b
 must_reject|must_reject/lang48_match_kind.pruv	2 cases: exit 2	llvm=8579b910615a	rust=8579b910615a
 must_reject|must_reject/lang48_requires.pruv	2 cases: exit 2	llvm=4a670b4c67be	rust=4a670b4c67be
 must_reject|must_reject/lang48_unknown.pruv	2 cases: exit 2	llvm=46df60cd18d2	rust=46df60cd18d2
+must_reject|must_reject/lang49_check_range.pruv	2 cases: exit 2	llvm=baf97008e5c9	rust=baf97008e5c9
 must_reject|must_reject/lang49_copy.pruv	2 cases: exit 2	llvm=00c3655df2a1	rust=00c3655df2a1
+must_reject|must_reject/lang49_entry_move.pruv	2 cases: exit 2	llvm=f649c7810e01	rust=f649c7810e01
+must_reject|must_reject/lang49_event_index.pruv	2 cases: exit 2	llvm=7cba11cc9ce0	rust=7cba11cc9ce0
 must_reject|must_reject/lang49_forward.pruv	2 cases: exit 2	llvm=3d3b5f8e552c	rust=3d3b5f8e552c
 must_reject|must_reject/lang49_index.pruv	2 cases: exit 2	llvm=ec5d3b63947a	rust=ec5d3b63947a
 must_reject|must_reject/lang49_lifetime.pruv	2 cases: exit 2	llvm=5f560f5c1882	rust=5f560f5c1882
 must_reject|must_reject/lang49_move.pruv	2 cases: exit 2	llvm=9b35d17ee527	rust=9b35d17ee527
 must_reject|must_reject/lang49_mut.pruv	2 cases: exit 2	llvm=44a62f4efbae	rust=44a62f4efbae
 must_reject|must_reject/lang49_pop.pruv	2 cases: exit 2	llvm=a2380a6c1d70	rust=a2380a6c1d70
+must_reject|must_reject/lang49_text_move.pruv	2 cases: exit 2	llvm=a989bb9bdfc7	rust=a989bb9bdfc7
+must_reject|must_reject/lang49_transition_range.pruv	2 cases: exit 2	llvm=c3d70db5fd3d	rust=c3d70db5fd3d
+must_reject|must_reject/lang49_window_vec.pruv	2 cases: exit 2	llvm=2998cd4262b6	rust=2998cd4262b6
 must_reject|must_reject/lang50_bound.pruv	2 cases: exit 2	llvm=d0ec38bfd8e2	rust=d0ec38bfd8e2
 must_reject|must_reject/lang50_index.pruv	2 cases: exit 2	llvm=538a885ffa31	rust=538a885ffa31
 must_reject|must_reject/lang50_mix.pruv	2 cases: exit 2	llvm=558db3aa0aa9	rust=558db3aa0aa9
@@ -3858,9 +3864,10 @@ runtime|runtime/lang49_field [default]	2 cases: exit 2	llvm=f1f492e2b7a8	rust=4d
 runtime|runtime/lang49_owned [--no-verify]	2 cases: exit 2	llvm=894819f4ffd1	rust=f4bffecdbfb7
 runtime|runtime/lang49_owned [--trust-callers]	2 cases: exit 2	llvm=b18c14b87a46	rust=564aabe01008
 runtime|runtime/lang49_owned [default]	2 cases: exit 2	llvm=470ae0aebe3b	rust=2a3b21d4f9df
-runtime|runtime/lang49_slices [--no-verify]	2 cases: exit 2	llvm=73191199236a	rust=d10fed94c60a
-runtime|runtime/lang49_slices [--trust-callers]	2 cases: exit 2	llvm=493d0afa663f	rust=879905ca4224
-runtime|runtime/lang49_slices [default]	2 cases: exit 2	llvm=18577d0f1271	rust=582399e3953c
+runtime|runtime/lang49_range [--no-verify]	2 cases: exit 2	llvm=9e5608acd546	rust=6d0d2cb4f90e
+runtime|runtime/lang49_slices [--no-verify]	2 cases: exit 2	llvm=27bf0aecd808	rust=d85b7942d409
+runtime|runtime/lang49_slices [--trust-callers]	2 cases: exit 2	llvm=a5c24553afc3	rust=a72ac34e10ef
+runtime|runtime/lang49_slices [default]	2 cases: exit 2	llvm=963f94d83b32	rust=2a9fe21bf215
 runtime|runtime/lang49_tag	2 cases: exit 2	llvm=e89f14ce4a63	rust=22faeb1fcde6
 runtime|runtime/lang49_unused [--no-verify]	2 cases: exit 2	llvm=eb5abbeadc96	rust=7da23d9084ce
 runtime|runtime/lang49_unused [default]	2 cases: exit 2	llvm=47ea9675f008	rust=cf504b6fcc13

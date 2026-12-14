@@ -2,5 +2,3 @@ pub struct Window { name: String, scope: Option<String> }
 pub fn window_count(events: [Window]) -> i64 {
   return len(events);
 }
-// type/type_argument (2:5) crate::Window cannot be an array element
-// fix: arrays hold i64, u8, u16, bool, f64 or an Element type parameter

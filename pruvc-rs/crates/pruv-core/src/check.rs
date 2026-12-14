@@ -457,7 +457,7 @@ struct FuncInfo {
     view_output: Option<usize>,
 }
 
-enum ViewUse { Argument, Key, Comparison }
+enum ViewUse { Argument, Slice, Key, Comparison }
 
 struct Checker {
     funcs: HashMap<String, Rc<FuncInfo>>,
@@ -2081,19 +2081,17 @@ impl Checker {
         // LANG-49: use the read Vec entry ABI for borrowed nominal elements. Normalize
         // before refreshing signatures so calls, proof and ABI use the same element type.
         for (i, f) in prog.functions.iter_mut().enumerate() {
-            if self.host_entry.get(i) != Some(&true) || f.foreign.is_some() { continue; }
+            if f.foreign.is_some() { continue; }
             for p in &mut f.params {
                 if p.take || p.mode_pos.is_some() || p.by_ref || !p.ty.starts_with("array<") { continue; }
                 let Some(el) = GType::from_key(&p.ty).array_elem() else { continue };
-                if !el.args.is_empty() || el.owner.is_some() { continue; }
                 match self.decls.get(&el.name) {
+                    None if el.is_owned_text() => {}
                     Some(TypeDecl::Struct(s)) if !s.fields.is_empty() && !s.sealed && s.host.is_none()
-                        && s.invariants.is_empty() && s.tparams.is_empty()
-                        && s.fields.iter().all(|fd| !fd.borrowed && (matches!(fd.ty.as_str(), "i64" | "bool" | "string")
-                            || matches!(self.decls.get(&fd.ty), Some(TypeDecl::Enum(e)) if e.tparams.is_empty()
-                                && e.variants.iter().all(|v| v.fields.is_empty())))) => {}
+                        && s.invariants.is_empty() && el.owner.is_none()
+                        && s.fields.iter().all(|fd| !fd.borrowed) => {}
                     Some(TypeDecl::Enum(e)) if !e.borrowing && e.tparams.is_empty()
-                        && e.variants.iter().all(|v| v.fields.is_empty()) => {
+                        && self.host_entry.get(i) == Some(&true) && e.variants.iter().all(|v| v.fields.is_empty()) => {
                         // A nonempty enum slice is an ordinary proof obligation at Pruv
                         // calls and a runtime precondition at the untrusted host boundary.
                         let (line, col) = (f.line, f.col);
@@ -2104,6 +2102,7 @@ impl Checker {
                         f.requires.insert(0, Expr::Binary(Binary { line, col, op: ">".into(),
                             left: Box::new(len), right: Box::new(zero), ty: None }));
                     }
+                    Some(TypeDecl::Enum(e)) if !e.borrowing => {}
                     _ => continue,
                 }
                 p.nominal_slice = true;
@@ -8490,7 +8489,12 @@ impl Checker {
     }
 
     /// `fixed`: the call's result cannot hold a borrow of its arguments, so a `[T; N]` may be lent as `[T]` (P7-1 B).
-    fn expect_call_arg(&mut self, e: &mut Expr, ty: &GType, scope: &Scope, c: bool, borrow: bool, fixed: bool) -> Res<()> {
+    fn expect_call_arg(&mut self, e: &mut Expr, ty: &GType, scope: &Scope, c: bool, f: &FuncInfo, n: &str, i: usize) -> Res<()> {
+        if ty.is_vector() && self.nominal_slices.get(n).is_some_and(|names| names.contains(&f.pnames[i])) {
+            return self.user_arg_slices_inner(e, ty, scope, c, true, ViewUse::Slice).map(|_| ());
+        }
+        let borrow = !f.foreign && !self.takes[n][i];
+        let fixed = !f.holds_args;
         fill_ctor_targs(e, ty);
         if borrow && *ty == GType::array_u8() {
             if let Expr::StrLit(lit) = e {
@@ -8638,7 +8642,7 @@ impl Checker {
         if let Expr::Call(x) = e {
             if x.name == "subview" {
                 let string_view = *ty == strt();
-                if (c && !matches!(usage, ViewUse::Comparison)) || !borrow_vector || !(ty.is_array() || string_view) || self.in_view {
+                if (c && !matches!(usage, ViewUse::Comparison)) || !borrow_vector || !(ty.is_array() || string_view || matches!(usage, ViewUse::Slice)) || self.in_view {
                     return Err(Self::view_context(x));
                 }
                 if x.targs.is_some() {
@@ -8647,6 +8651,7 @@ impl Checker {
                 if x.args.len() != 3 {
                     return Err(terr(x.line, x.col, "arity", format!("subview takes 3 argument(s), got {}", x.args.len()), ""));
                 }
+                if string_view && !c { self.slice_index(&mut x.args[0], scope); }
                 if let Expr::FieldAccess(field) = &mut x.args[0] { self.slice_index(&mut field.base, scope); }
                 // GAPFIX-14a S1: a String field of `vec_get::<S>(v, i)` is a place source too
                 let source_is_place = place_root(&x.args[0]).is_some() || string_view && self.string_place_view && vec_elem_field(&x.args[0]);
@@ -9199,6 +9204,7 @@ impl Checker {
     }
 
     fn text_expr(&mut self, e: &mut Expr, scope: &Scope, contract: bool) -> Res<GType> {
+        if !contract { self.slice_index(e, scope); }
         let saved = self.borrowed_text.take();
         if let Expr::Call(call) = e {
             self.borrowed_text = Some(call as *const Call as usize);
@@ -9359,6 +9365,7 @@ impl Checker {
                         Ok(left)
                     }
                     "==" | "!=" => {
+                        if !c { self.slice_index(&mut x.left, scope); }
                         // Literal operands are static borrows. Lower before ownership, contract
                         // expansion and verification so all paths use the same text model.
                         let (lt, rt) = if matches!(&*x.left, Expr::StrLit(l) if !l.empty) {
@@ -10791,7 +10798,7 @@ impl Checker {
                         self.check_expected_type(&e.args[i], &want, None, got)?;
                     }
                 } else if user_call {
-                    self.expect_call_arg(&mut e.args[i], &want, scope, c, !f.foreign && !self.takes[&n][i], !f.holds_args)?;
+                    self.expect_call_arg(&mut e.args[i], &want, scope, c, &f, &n, i)?;
                 } else {
                     self.expect(&mut e.args[i], &want, scope, c, None)?;
                 }
@@ -13003,7 +13010,7 @@ impl Checker {
                         if const_generic && want.is_fixed() && matches!(arg, Expr::Call(x) if is_array_lit(&x.name)) {
                             self.expect(arg, &want, scope, c, None)?;
                         } else {
-                            self.expect_call_arg(arg, &want, scope, c, !f.foreign && !self.takes[&n][i], !f.holds_args)?;
+                            self.expect_call_arg(arg, &want, scope, c, &f, &n, i)?;
                         }
                     } else if i == 0 && want_deque && n == "vec_push" {
                         self.expect(arg, &GType::new("vecdeque", want.args), scope, c, None)?;

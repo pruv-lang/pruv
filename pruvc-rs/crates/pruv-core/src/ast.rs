@@ -621,7 +621,7 @@ pub struct Param {
     /// GAPFIX-12 R-6f-9b: set before proof-only code is erased when a contract, `decreases`, `cost`, ghost statement,
     /// assertion or lemma call of this function mentions the parameter (its entry walk then stays whole)
     pub proof_read: bool,
-    /// LANG-49: read-only [Record] or [Enum], lowered as a borrowed vector.
+    /// LANG-49: read-only slice using the borrowed vector ABI and proof model.
     pub nominal_slice: bool,
 }
 

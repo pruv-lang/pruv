@@ -2340,6 +2340,9 @@ impl<'a> Gen<'a> {
                 expr_ty(xa).as_deref().is_some_and(|ty| key_is_vec_slice_arg(ty, &p.ty))
             }) {
                 args.push(format!("{}.as_slice()", self.e(xa)?));
+            } else if matches!(xa, Expr::Call(x) if x.name == "subview")
+                && callee.is_some_and(|f| f.params.get(i).is_some_and(|p| p.nominal_slice)) {
+                args.push(self.e(xa)?);
             } else if self.g6 && (is_move || coll) {
                 let take = is_move || callee.map_or(false, |c| c.params.get(i).map_or(false, |p| p.take));
                 if take {
@@ -3081,10 +3084,8 @@ impl<'a> Gen<'a> {
                 return crate::napi::STRINGS.into();
             }
             if let Some(t)=self.closure_type(f,p){return t}
-            let ty = if !self.slice_reads.is_empty() && self.slice_reads.contains(&(f.name.clone(), p.name.clone())) {
+            let ty = if p.nominal_slice || !self.slice_reads.is_empty() && self.slice_reads.contains(&(f.name.clone(), p.name.clone())) {
                 format!("&[{}]", rty_g(&GType::from_key(&p.ty).args[0], false))
-            } else if p.nominal_slice {
-                format!("&[{}]", crate::llvmgen::native_vec_elem(&p.ty).unwrap())
             } else if p.borrowed_keys {
                 format!("&{}", Self::key_table_rty(&p.ty, "&"))
             } else if crate::borrowed::lends_string_vec(f, &p.name) {

@@ -581,7 +581,7 @@ fn pruv__strings_take(mut xs: ::std::vec::Vec<::std::string::String>) -> pruv_ow
     pruv_owned::PruvOwnedRaw { data: slots.cast::<u8>(), len: n as i64, cap: cap as i64 }
 }"##;
 
-fn strings_param(pre: &mut Vec<String>, w: &str, value: &str, take: bool) {
+fn strings_param(pre: &mut Vec<String>, w: &str, value: &str, take: bool, mixed: bool) {
     let view = |s: &str| format!("if {s}.is_empty() {{ [0i64; 3] }} else {{ [{s}.as_ptr() as i64, {s}.len() as i64, {s}.len() as i64] }}");
     if take {
         // capacity >= 1: the take handoff finds its buffer by address, so a later reserve must not start from null
@@ -593,7 +593,10 @@ fn strings_param(pre: &mut Vec<String>, w: &str, value: &str, take: bool) {
         // LG-LLVM-7: the stack array is written only on the fallback path (no 768-byte fill per call)
         pre.push(format!("let mut {w}_s: [[i64; 3]; 32];"));
         pre.push(format!("let {w}_h: ::std::vec::Vec<[i64; 3]>;"));
-        pre.push(format!("let {w} = if let ::std::option::Option::Some(pruv_v) = pruv__strings_view({0}) {{ pruv_v }} else {{ let {w}: &[[i64; 3]] = if {0}.len() <= 32 {{ {w}_s = [[0i64; 3]; 32]; for (pruv_slot, pruv_elem) in {w}_s.iter_mut().zip({0}.iter()) {{ *pruv_slot = {1}; }} &{w}_s[..{0}.len()] }} else {{ {w}_h = {0}.iter().map(|pruv_elem| {1}).collect(); &{w}_h }}; pruv_owned::PruvOwnedRaw {{ data: if {w}.is_empty() {{ ::std::ptr::null_mut() }} else {{ {w}.as_ptr() as *mut u8 }}, len: {w}.len() as i64, cap: {w}.len() as i64 }} }};", value, view("pruv_elem")));
+        // A mixed entry may inspect capacity too, so provide complete descriptors there.
+        let direct = if mixed { "::std::option::Option::<pruv_owned::PruvOwnedRaw>::None".into() }
+            else { format!("pruv__strings_view({value})") };
+        pre.push(format!("let {w} = if let ::std::option::Option::Some(pruv_v) = {direct} {{ pruv_v }} else {{ let {w}: &[[i64; 3]] = if {0}.len() <= 32 {{ {w}_s = [[0i64; 3]; 32]; for (pruv_slot, pruv_elem) in {w}_s.iter_mut().zip({0}.iter()) {{ *pruv_slot = {1}; }} &{w}_s[..{0}.len()] }} else {{ {w}_h = {0}.iter().map(|pruv_elem| {1}).collect(); &{w}_h }}; pruv_owned::PruvOwnedRaw {{ data: if {w}.is_empty() {{ ::std::ptr::null_mut() }} else {{ {w}.as_ptr() as *mut u8 }}, len: {w}.len() as i64, cap: {w}.len() as i64 }} }};", value, view("pruv_elem")));
     }
 }
 
@@ -2296,7 +2299,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 } else if crate::llvmgen::host_nested_param(f, p) {
                     // LG7-8 (R-6f-12b): the rs/rust surface (hand Rust `&Vec<Vec<T>>`)
                     format!("{}: &{}", p.name, rty(&p.ty, false))
-                } else if crate::llvmgen::host_vec_string(f, p) {
+                } else if crate::llvmgen::host_vec_string(f, p) || p.nominal_slice && p.ty == "vec<string>" {
                     // L-LG13
                     format!("{}: {}", p.name, if p.take { "::std::vec::Vec<::std::string::String>" }
                         else if crate::borrowed::lends_string_vec(f, &p.name) { "&'a [::std::string::String]" }
@@ -2458,11 +2461,11 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                     pre.push(format!("let {w} = pruv__rows_view({}, &mut {w}_s, &mut {w}_h);", p.name));
                 }
                 args.push(format!("&{w}"));
-            } else if crate::llvmgen::host_vec_string(f, p) {
+            } else if crate::llvmgen::host_vec_string(f, p) || p.nominal_slice && p.ty == "vec<string>" {
                 // L-LG13: a read borrows the host bytes through views (no copy of the text); a `take` moves Pruv
                 // copies of each String into a Pruv-owned outer buffer that the entry then owns
                 let w = format!("pruv__w_{}", p.name);
-                strings_param(&mut pre, &w, &p.name, p.take);
+                strings_param(&mut pre, &w, &p.name, p.take, crate::llvmgen::mixed_vec_string(&tt, f, p));
                 args.push(if p.take { format!("&mut {w}") } else { format!("&{w}") });
             } else if crate::llvmgen::owning_record_option(&tt, &p.ty) && !host_views.contains(&(f.name.clone(), p.name.clone())) {
                 // GAPFIX-14c5 A1-core: a non-owning mirror view of the host value (never dropped)

@@ -75,10 +75,10 @@ and equivalent inline Rust operations are included with their callers.
 | folder_path, engine_name | Borrow session, one conditional path clone or one engine string | 0 |
 | schedule, run_as, terminal_view | Borrow session, construct optional output records with copies of included strings | 0 |
 | session_summary | Borrow Entry, one queue pass, own optional fields, move Marks and Activity | 0 locally, calls G2 |
-| snapshot_rows (includes sortedSessions) | Filter to one vector of references, stable sort, preallocate output, map summaries in order | G1, calls G3 and G2 |
+| snapshot_rows (includes sortedSessions) | Filter to one vector of references, stable sort, preallocate output, map summaries in order | 0 locally, calls G3 and G2 |
 
-SHADOW-SUMM-G1: hand Rust takes &[Entry]. The verified entry borrows
-&Vec<Entry>. SHADOW-SUMM-G2: hand Rust tracks Option<&str>. The verified
+Both implementations borrow `&[Entry]` in snapshot_rows.
+SHADOW-SUMM-G2: hand Rust tracks Option<&str>. The verified
 projection carries an explicit presence bit and borrowed text in Start.
 SHADOW-SUMM-G3: sort callbacks require a signed i64 result. The generated
 Rust adapter compares that result to zero to obtain Ordering.

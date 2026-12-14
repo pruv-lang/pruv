@@ -91,18 +91,18 @@ The newline-terminated stream hash for TS, hand, rust and llvm is
 Zero denotes the same source types, borrowing or moves, traversal and
 allocation sites. Rust iterator forms count as their loop equivalents.
 Entry checks, proof casts and ABI marshalling are excluded. The table
-separates local structure from called slice gaps and export limitations.
+separates local structure from export limitations.
 
 | Pruv functions | Hand structure | Local diff |
 | --- | --- | --- |
 | present, is, equal_text, equal_count | Option tests and equality on borrowed payloads or scalars | 0 |
 | space_at, space_before, trim_lo, trim_hi, trimmed | JS whitespace byte scans and a borrowed range | 0 |
 | md_prefix, stripped, cut | Prefix scan, slice, scalar iteration with UTF-16 budget | 0 |
-| first_line | Mask once, split and trim, remove bold markers, append clipped bytes | 0, calls G2/G3 |
+| first_line | Mask once, split and trim, remove bold markers, append clipped bytes | 0 |
 | redacted, push_span, index_of | Static mark, moved builder, borrowed search | 0 |
-| failure_table, occurrence_runs, form_runs | Prefix table, merged KMP matches and moved accumulator | 0, form_runs calls G3 |
-| runs_of, redact_provider_keys | Two form scans, moved run list and owned result | G2 |
-| merge_run_lists, replace_runs | Two-way merge and one reserved output builder | G3 |
+| failure_table, occurrence_runs, form_runs | Prefix table, merged KMP matches and moved accumulator | 0 |
+| runs_of, redact_provider_keys | Two form scans, moved run list and owned result | 0 |
+| merge_run_lists, replace_runs | Two-way merge and one reserved output builder | 0 |
 | wire, arg, one_arg, hold, recovery_hold, failed_hold, stopped_hold, queue_hold_after | Owned text and key, no arguments or one push | 0 |
 | queued_only_after_end | One short-circuit scan, no pending vector | 0 |
 | matches_hold, release_hold_text, hold_for_recovery | Prefer wire keys, mutate matching entries in one pass | 0, G1 export |
@@ -113,17 +113,18 @@ separates local structure from called slice gaps and export limitations.
 | queued_turn_spec | Move batch and receipts, one pass with file-slot map, output vector and joined text | 0, G5 export |
 | human_steer, next_id, find_turn, classify, auto_origin | Borrowed IDs, seen set, bounded chain, reverse lookup and two steer scans | 0 |
 | refusal, waiting_send_refusal | Ordered branches, owned WireError, admin builder and argument | 0 |
-| display_text, failed_notice_i18n, turn_end_notice | One display builder, borrowed inputs, owned lines and wire arguments | 0, calls G2/G3 |
+| display_text, failed_notice_i18n, turn_end_notice | One display builder, borrowed inputs, owned lines and wire arguments | 0 |
 | has_blocks, note_source | Borrowed block checks and nullish detail choice | 0 |
-| with_note_blocks | Consume final parse, scan backwards and clone only winning blocks | G4 |
+| with_note_blocks | Consume final parse, scan backwards and clone only winning blocks | 0 |
 | contains_ci, local_overflow | ASCII case-insensitive byte windows, literal alternatives, no allocation | 0 |
 | set_progress | Move text and optional wire into the turn | 0, G1 export |
-| masked_wire, settle_turn_failure | Enum dispatch, one argument vector, masked message and in-place updates | 0, calls G2/G3, G1 export |
+| masked_wire, settle_turn_failure | Enum dispatch, one argument vector, masked message and in-place updates | 0, G1 export |
 
-### Reproducing the five gaps
+### Reproducing the entry gaps and slice checks
 
-Run from this folder with an absolute PRUVC and work/ present. Each file
-contains its exact diagnostic. G1 and G5 succeed on the Rust backend.
+Run from this folder with an absolute PRUVC and work/ present. G1 and G5
+include their LLVM diagnostics and succeed on the Rust backend. G2 through
+G4 now compile on both backends.
 
 ```sh
 mkdir -p work
@@ -132,12 +133,12 @@ for file in gaps/*.pruv; do
 done
 ```
 
-| ID | Repro | Missing shape |
+| ID | Repro | Status |
 | --- | --- | --- |
 | SHADOW-RUNEND-G1 | gaps/inout.pruv | Direct mutable host entry for an owned nested Session on LLVM. Internal inout calls execute on both backends. |
-| SHADOW-RUNEND-G2 | gaps/strings.pruv | Explicit [String] slice. Generated Rust borrows &Vec instead. |
-| SHADOW-RUNEND-G3 | gaps/runs.pruv | Explicit [Run] slice. Generated Rust borrows &Vec instead. |
-| SHADOW-RUNEND-G4 | gaps/activity.pruv | Explicit slice of Activity with nested owned fields. Generated Rust borrows &Vec instead. |
+| SHADOW-RUNEND-G2 | gaps/strings.pruv | Closed. The form scans, redaction and attention judge borrow `&[String]`. |
+| SHADOW-RUNEND-G3 | gaps/runs.pruv | Closed. Merge and replacement borrow `&[Run]`. |
+| SHADOW-RUNEND-G4 | gaps/activity.pruv | Closed. Block selection borrows `&[Activity]`, including nested owned fields. |
 | SHADOW-RUNEND-G5 | gaps/optional.pruv | LLVM direct return of Option of a record with Vec of usize. The judge observes the same result inside Selection. |
 
 ## Smoke, loaded

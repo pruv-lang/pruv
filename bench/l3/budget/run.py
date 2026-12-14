@@ -76,6 +76,10 @@ def check_gaps(pruvc):
     for path in sorted((HERE/"gaps").glob("*.pruv")):
         result = subprocess.run([pruvc, path, "--emit", "rs", "-o", WORK/"repro.rs"],
                                 cwd=HERE, capture_output=True)
+        if path.name in ("string_slice.pruv", "check_slice.pruv"):
+            result.check_returncode()
+            print(path.name, "accepted")
+            continue
         if result.returncode != 1:
             raise RuntimeError(f"Revisit {path.name}: exit {result.returncode}")
         error = json.loads(result.stdout or result.stderr)

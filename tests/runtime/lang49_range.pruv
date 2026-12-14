@@ -1,0 +1,2 @@
+fn count(xs: [String]) -> i64 { return len(xs); }
+pub fn bad(xs: [String]) -> i64 { return count(subview(xs, 0, 2)); }
