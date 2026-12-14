@@ -1,0 +1,9 @@
+pub struct Queued { reason: Option<String> }
+pub struct Session { queue: Vec<Queued> }
+pub fn release(inout s: Session) -> () ! alloc {
+  if let Some(q) = vec_at_mut::<Queued>(inout s.queue, 0) {
+    q.reason = Some(string_from("failed"));
+  }
+}
+// LLVM codegen/unsupported_type (3:5) crate::release has an inout struct parameter, which needs the Rust backend
+// fix: use the Rust backend

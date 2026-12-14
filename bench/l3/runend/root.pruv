@@ -1,0 +1,983 @@
+// Stored records projected onto the fields read or modified here.
+// Payloads forwarded unchanged retain their original serialized bytes.
+pub struct Arg { name: String, value: String, numeric: bool }
+pub struct Wire { key: String, args: Vec<Arg> }
+pub struct Hold { text: String, wire: Wire }
+pub struct Language { keys: Vec<String>, escaped: Vec<String> }
+pub struct Wait { batch: String, memory: bool, prep: bool, update: bool, admin: String, children: bool }
+pub struct Sender {
+  via: String, device: String, ai: bool, title: Option<String>, session: String,
+  turn_id: String, chain: Option<String>, count: Option<usize>, scheduled: bool, payload: String,
+}
+pub struct Budget { session: String, id: String }
+pub struct FileRef { id: String, payload: String }
+pub struct Receipt { host: String, id: String }
+pub struct Queued {
+  id: String, text: String, created: String, state: String, delivery: bool, files: Vec<FileRef>,
+  sender: Option<Sender>, written: bool, budget: Option<Budget>, wait: Wait,
+  continuation: String, folder: bool, execution: Option<String>, topic: Option<String>,
+  source: Option<String>, approval: Option<String>, omit: bool, auto: Option<String>,
+  choice: Option<String>, mode: Option<String>, plan: Option<String>, revise: Option<String>,
+  held_for: Option<String>, reason: Option<String>, reason_wire: Option<Wire>,
+}
+pub struct Steer { deliveries: usize, status: String, via: String }
+pub struct Turn {
+  id: String, status: String, completed: String, plan: Option<String>, origin: Option<String>,
+  previous: Option<String>, steers: Vec<Steer>, via: String, delivery: bool, prompt: String,
+  files: usize, recovery_end: Option<String>, progress: String, progress_wire: Option<Wire>,
+  error: Option<String>, error_wire: Option<Wire>, failure: Option<String>, cause: Option<String>,
+  reply: String, report: Option<String>,
+}
+pub struct Recovery { turn_id: String, origin: String }
+pub struct Session { turns: Vec<Turn>, queue: Vec<Queued>, recovery: Option<Recovery> }
+pub struct Parsed { body: String, blocks: Blocks }
+pub struct Blocks { report: Option<String>, suggestions: Vec<String>, memory: Vec<String> }
+pub struct Activity { kind: String, detail: Option<String>, title: String, parsed: Blocks }
+pub struct View { notes: Vec<String>, body: String, last: String }
+pub struct Reasons { ko: String, en: String }
+pub enum Kind { EngineFailure, ExecutionUnknownError, WireError, Abort, Other }
+pub struct Failure { kind: Kind, message: String, failure: Option<String>, cause: Option<String>, wire: Option<Wire> }
+pub struct Notice { kind: String, id: String, pending: bool, automatic: bool, body: String, wire: Option<Wire> }
+pub struct Spec {
+  id: String, source: Option<String>, text: String, files: Vec<FileRef>, batch: Vec<usize>,
+  receipts: Vec<Receipt>, sender: Option<Sender>, approval: Option<String>, written: bool,
+  omit: bool, auto: Option<String>, execution: Option<String>, topic: Option<String>,
+  choice: Option<String>, mode: Option<String>, approve: Option<String>, revise: Option<String>,
+}
+
+fn present(s: Option<String>) -> bool {
+  if let Some(v) = s { return len(v) > 0; }
+  return false;
+}
+fn is(s: Option<String>, value: str) -> bool {
+  if let Some(v) = s { return string_eq(v, value); }
+  return false;
+}
+// JS whitespace and Markdown prefixes shared with browserappr.
+// Byte length of a JS white space / line terminator char starting at k, 0 if none.
+fn space_at(t: str, k: usize) -> usize
+  requires k < len(t)
+  ensures result <= 3 && k + result <= len(t)
+{
+  let n: usize = len(t);
+  let c: i64 = i64(t[k]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && k + 1 < n && t[k + 1] == 160 { return 2; }
+  if k + 2 < n {
+    let d: i64 = i64(t[k + 1]);
+    let e: i64 = i64(t[k + 2]);
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+// Byte length of a JS white space / line terminator char ending at hi (lo < hi), 0 if none.
+fn space_before(t: str, lo: usize, hi: usize) -> usize
+  requires lo < hi && hi <= len(t)
+  ensures result <= 3 && lo + result <= hi
+{
+  let c: i64 = i64(t[hi - 1]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 { return 2; }
+  if hi - lo >= 3 {
+    let a: i64 = i64(t[hi - 3]);
+    let d: i64 = i64(t[hi - 2]);
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+
+fn trim_lo(t: str) -> usize
+  ensures result <= len(t)
+{
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t)
+    decreases len(t) - i
+  {
+    let w: usize = space_at(t, i);
+    if w == 0 { break; }
+    i = i + w;
+  }
+  return i;
+}
+
+fn trim_hi(t: str, lo: usize) -> usize
+  requires lo <= len(t)
+  ensures lo <= result && result <= len(t)
+{
+  let mut hi: usize = len(t);
+  while hi > lo
+    invariant lo <= hi && hi <= len(t)
+    decreases hi - lo
+  {
+    let w: usize = space_before(t, lo, hi);
+    if w == 0 { break; }
+    hi = hi - w;
+  }
+  return hi;
+}
+
+// JS `trim()`.
+fn trimmed(t: str) -> ref str from(t)
+  ensures len(result) <= len(t)
+{
+  let lo: usize = trim_lo(t);
+  let hi: usize = trim_hi(t, lo);
+  if is_char_boundary(t, i64(lo)) && is_char_boundary(t, i64(hi)) { return subview(t, i64(lo), i64(hi)); }
+  return subview(t, 0, 0);
+}
+
+// Byte count of the markdown prefix `#{1,6}\s+`, `[-*>]\s+` or `\d+\.\s+` of a trimmed line, 0 if none.
+fn md_prefix(t: str) -> usize
+  ensures result <= len(t)
+{
+  let n: usize = len(t);
+  if n == 0 { return 0; }
+  let c: i64 = i64(t[0]);
+  let mut k: usize = 0;
+  if c == 35 {
+    while k < n && k < 7 && t[k] == 35
+      invariant k <= n && k <= 7
+      decreases n - k
+    { k = k + 1; }
+    if k > 6 { return 0; }
+  } else if c == 45 || c == 42 || c == 62 {
+    k = 1;
+  } else if c >= 48 && c <= 57 {
+    while k < n && t[k] >= 48 && t[k] <= 57
+      invariant k <= n
+      decreases n - k
+    { k = k + 1; }
+    if k >= n || t[k] != 46 { return 0; }
+    k = k + 1;
+  } else { return 0; }
+  if k >= n { return 0; }
+  if space_at(t, k) == 0 { return 0; }
+  while k < n
+    invariant k <= n
+    decreases n - k
+  {
+    let w: usize = space_at(t, k);
+    if w == 0 { break; }
+    k = k + w;
+  }
+  return k;
+}
+
+fn stripped(line: str) -> ref str from(line)
+  ensures len(result) <= len(line)
+{
+  let k: usize = md_prefix(line);
+  if is_char_boundary(line, i64(k)) { return subview(line, i64(k), len(line)); }
+  return line;
+}
+fn cut(text: str, limit: usize) -> usize
+  ensures 0 <= result && result <= len(text) && is_char_boundary(text, result)
+{
+  let mut left: usize = limit;
+  for (i, c) in text.char_indices() {
+    let n: usize = c.len_utf16();
+    if n > left { return usize(i); }
+    left = left - n;
+  }
+  return usize(len(text));
+}
+fn first_line(inout out: String, text: str, l: Language) -> () ! alloc
+  requires len(text) <= 1073741824
+{
+  let masked: String = redact_provider_keys(text, l.keys, l.escaped);
+  for raw in masked.split("\n") {
+    let line: ref str = trimmed(raw);
+    if len(line) == 0 { continue; }
+    let body: ref str = stripped(line);
+    let clean: String = body.replace("**", "");
+    let plain: ref str = trimmed(clean);
+    let end: usize = cut(plain, 80);
+    out.push_str(subview(plain, 0, i64(end)));
+    if end < len(plain) { out.push_str("…"); }
+    return;
+  }
+}
+const MAX_TEXT: usize = 1073741824;
+
+// one [start, end) byte run to mask
+struct Run {
+  start: usize,
+  end: usize,
+}
+// REDACTED (l27)
+fn redacted() -> str ! alloc
+  ensures len(result) == 10
+{
+  return "<redacted>";
+}
+// out += t[a..b] (a and b are always char boundaries: the cuts are at ASCII bytes or run ends)
+fn push_span(take out: String, t: str, a: usize, b: usize) -> String ! alloc
+  requires len(out) <= MAX_TEXT * 8
+  ensures len(result) == len(out) || (a <= b && len(result) == len(out) + (b - a))
+  ensures len(result) == len(out) || len(result) <= MAX_TEXT
+{
+  let mut o: String = move out;
+  if a <= b && b <= len(t) && is_char_boundary(t, i64(a)) && is_char_boundary(t, i64(b)) && len(o) + (b - a) <= MAX_TEXT {
+    o = string_push_str(move o, subview(t, i64(a), i64(b)));
+  }
+  return move o;
+}
+
+// text.indexOf(form, from) over bytes (form not empty)
+fn index_of(text: [u8], form: [u8], from: usize) -> Option<usize>
+  requires 0 < len(form) && len(form) <= MAX_TEXT && len(text) <= MAX_TEXT && from <= len(text)
+  ensures is_some(result) ==> from <= some_val(result) && some_val(result) + len(form) <= len(text)
+{
+  let mut i: usize = from;
+  while i + len(form) <= len(text)
+    invariant from <= i && i <= len(text)
+    decreases len(text) - i
+  {
+    if text[i] == form[0] {
+      let mut k: usize = 1;
+      while k < len(form) && text[i + k] == form[k]
+        invariant 1 <= k && k <= len(form)
+        decreases len(form) - k
+      {
+        k = k + 1;
+      }
+      if k == len(form) {
+        return Some(i);
+      }
+    }
+    i = i + 1;
+  }
+  return None;
+}
+
+// failureTable (l331) over the bytes of the pattern; fail[i] is written in order, so a push per i
+fn failure_table(pattern: str) -> Vec<usize> ! alloc
+  requires len(pattern) <= MAX_TEXT
+  ensures len(result) == len(pattern)
+  ensures forall j in 0..len(result): result[j] <= j
+{
+  let p: ref [u8] = str_bytes(pattern);
+  let mut fail: Vec<usize> = vec_new::<usize>();
+  vec_reserve::<usize>(inout fail, len(pattern));
+  if len(pattern) > 0 {
+    fail = vec_push::<usize>(move fail, 0);
+  }
+  let mut k: usize = 0;
+  let mut i: usize = 1;
+  while i < len(pattern)
+    invariant 1 <= i && i <= len(pattern) || len(pattern) == 0
+    invariant len(pattern) > 0 ==> len(fail) == i
+    invariant len(pattern) == 0 ==> len(fail) == 0
+    invariant k < i
+    invariant forall j in 0..len(fail): fail[j] <= j
+    decreases len(pattern) - i
+  {
+    while k > 0 && p[i] != p[k]
+      invariant k < i
+      decreases k
+    {
+      k = vec_get::<usize>(fail, k - 1);
+    }
+    if p[i] == p[k] {
+      k = k + 1;
+    }
+    fail = vec_push::<usize>(move fail, k);
+    i = i + 1;
+  }
+  return move fail;
+}
+
+// occurrenceRuns: every occurrence (overlapping ones too) of form, touching / overlapping ones merged
+fn occurrence_runs(text: str, form: str) -> Vec<Run> ! alloc
+  requires 0 < len(form) && len(form) <= MAX_TEXT && len(text) <= MAX_TEXT
+{
+  let t: ref [u8] = str_bytes(text);
+  let f: ref [u8] = str_bytes(form);
+  let mut runs: Vec<Run> = vec_new::<Run>();
+  let mut i: usize = 0;
+  match index_of(t, f, 0) {
+    None => { return move runs; }
+    Some(first) => { i = first; }
+  }
+  let fail: Vec<usize> = failure_table(form);
+  let mut q: usize = 0;
+  let mut open: bool = false;
+  let mut begin: usize = 0;
+  let mut end: usize = 0;
+  while i < len(text)
+    invariant i <= len(text) && q < len(form) && q <= i
+    invariant len(fail) == len(form)
+    invariant forall j in 0..len(fail): fail[j] <= j
+    invariant open ==> begin < end && end <= i && len(runs) <= begin
+    invariant !open ==> len(runs) == 0
+    decreases len(text) - i
+  {
+    if q == 0 {
+      match index_of(t, f, i) {
+        None => { break; }
+        Some(next) => { i = next; }
+      }
+    }
+    while q > 0 && f[q] != t[i]
+      invariant q < len(form) && q <= i
+      decreases q
+    {
+      q = vec_get::<usize>(fail, q - 1);
+    }
+    if f[q] == t[i] {
+      q = q + 1;
+    }
+    i = i + 1;
+    if q == len(form) {
+      let start: usize = i - len(form);
+      if open && end >= start {
+        end = i;
+      } else {
+        if open {
+          runs = vec_push::<Run>(move runs, Run { start: begin, end: end });
+        }
+        open = true;
+        begin = start;
+        end = i;
+      }
+      q = vec_get::<usize>(fail, q - 1);
+    }
+  }
+  if open {
+    runs = vec_push::<Run>(move runs, Run { start: begin, end: end });
+  }
+  return move runs;
+}
+
+// mergeRunLists: two start-sorted run lists, overlapping or touching runs become one
+fn merge_run_lists(a: Vec<Run>, b: Vec<Run>) -> Vec<Run> ! alloc
+  requires len(a) <= MAX_TEXT && len(b) <= MAX_TEXT
+  ensures len(a) == 0 && len(b) == 0 ==> len(result) == 0
+{
+  let mut out: Vec<Run> = vec_new::<Run>();
+  let mut x: usize = 0;
+  let mut y: usize = 0;
+  let mut open: bool = false;
+  let mut lo: usize = 0;
+  let mut hi: usize = 0;
+  while x < len(a) || y < len(b)
+    invariant x <= len(a) && y <= len(b)
+    invariant open ==> len(out) + 1 <= x + y
+    invariant !open ==> len(out) == 0 && x == 0 && y == 0
+    decreases (len(a) - x) + (len(b) - y)
+  {
+    let mut start: usize = 0;
+    let mut end: usize = 0;
+    if y >= len(b) || (x < len(a) && vec_get::<Run>(a, x).start <= vec_get::<Run>(b, y).start) {
+      let r: ref Run = vec_get::<Run>(a, x);
+      start = r.start;
+      end = r.end;
+      x = x + 1;
+    } else {
+      let r: ref Run = vec_get::<Run>(b, y);
+      start = r.start;
+      end = r.end;
+      y = y + 1;
+    }
+    if open && start <= hi {
+      if end > hi {
+        hi = end;
+      }
+    } else {
+      if open {
+        out = vec_push::<Run>(move out, Run { start: lo, end: hi });
+      }
+      open = true;
+      lo = start;
+      hi = end;
+    }
+  }
+  if open {
+    out = vec_push::<Run>(move out, Run { start: lo, end: hi });
+  }
+  return move out;
+}
+
+// one step of the loop of redactFoundValues: a non-empty form's runs merged into runs
+fn form_runs(text: str, form: str, take runs0: Vec<Run>) -> Vec<Run> ! alloc
+  requires len(text) <= MAX_TEXT
+{
+  let mut runs: Vec<Run> = move runs0;
+  if len(form) > 0 && len(form) <= MAX_TEXT {
+    let next: Vec<Run> = occurrence_runs(text, form);
+    if len(next) > 0 {
+      if len(runs) > 0 && len(runs) <= MAX_TEXT && len(next) <= MAX_TEXT {
+        runs = merge_run_lists(runs, next);
+      } else {
+        runs = move next;
+      }
+    }
+  }
+  return move runs;
+}
+
+fn runs_of(text: str, forms: Vec<String>, take runs0: Vec<Run>) -> Vec<Run> ! alloc
+  requires len(text) <= MAX_TEXT
+{
+  let mut runs: Vec<Run> = move runs0;
+  let mut k: usize = 0;
+  while k < len(forms)
+    invariant k <= len(forms)
+    decreases len(forms) - k
+  {
+    runs = form_runs(text, vec_get::<String>(forms, k), move runs);
+    k = k + 1;
+  }
+  return move runs;
+}
+
+// replaceRuns
+fn replace_runs(text: str, runs: Vec<Run>, mark: str) -> String ! alloc
+  requires len(text) <= MAX_TEXT
+{
+  let mut out: String = string_with_capacity(i64(len(text)));
+  let mut last: usize = 0;
+  let mut k: usize = 0;
+  while k < len(runs)
+    invariant k <= len(runs) && len(out) <= MAX_TEXT
+    decreases len(runs) - k
+  {
+    let r: ref Run = vec_get::<Run>(runs, k);
+    out = push_span(move out, text, last, r.start);
+    let filled: usize = len(out);
+    if filled + len(mark) <= MAX_TEXT {
+      out = string_push_str(move out, mark);
+    }
+    last = r.end;
+    k = k + 1;
+  }
+  return push_span(move out, text, last, len(text));
+}
+
+// redactProviderKeys (l249): keys = everKeys, escaped = everKeysEscaped
+fn redact_provider_keys(text: str, keys: Vec<String>, escaped: Vec<String>) -> String ! alloc
+  requires len(text) <= MAX_TEXT
+{
+  if len(keys) == 0 || len(text) == 0 {
+    return string_from(text);
+  }
+  let runs: Vec<Run> = runs_of(text, keys, vec_new::<Run>());
+  let all: Vec<Run> = runs_of(text, escaped, move runs);
+  if len(all) == 0 {
+    return string_from(text);
+  }
+  let mark: str = redacted();
+  return replace_runs(text, all, mark);
+}
+
+fn wire(key: str) -> Wire ! alloc {
+  return Wire { key: string_from(key), args: vec_new::<Arg>() };
+}
+fn hold(text: str, key: str) -> Hold ! alloc {
+  return Hold { text: string_from(text), wire: wire(key) };
+}
+pub fn stopped_hold() -> Hold ! alloc {
+  return hold("중지해서 멈춰 뒀어.", "wireWork.held.stopped");
+}
+fn recovery_hold() -> Hold ! alloc {
+  return hold("자동으로 이어 가기를 기다리고 있어.", "wireWork.held.recoveryWaiting");
+}
+fn failed_hold() -> Hold ! alloc {
+  return hold("앞 요청이 실패해 멈춰 뒀어.", "wireWork.held.previousFailed");
+}
+pub fn queue_hold_after(t: Turn, waiting: bool) -> Hold ! alloc {
+  if waiting { return recovery_hold(); }
+  if t.status == "interrupted" { return stopped_hold(); }
+  if t.status == "unknown" { return hold("앞 요청의 결과를 확인하지 못해 멈춰 뒀어.", "wireWork.held.previousUnknown"); }
+  return failed_hold();
+}
+pub fn queued_only_after_end(t: Turn, s: Session) -> bool {
+  if t.status != "interrupted" || len(t.completed) == 0 { return false; }
+  let mut found: bool = false;
+  for q in &s.queue {
+    if q.state == "pending" {
+      if q.delivery || str_cmp(q.created, t.completed) <= 0 { return false; }
+      found = true;
+    }
+  }
+  return found;
+}
+fn matches_hold(q: Queued, key: str, fallback: str) -> bool {
+  if let Some(w) = q.reason_wire { return string_eq(w.key, key); }
+  return is(q.reason, fallback);
+}
+fn release_hold_text(inout s: Session, origin: str) -> () ! alloc {
+  for i in 0..len(s.queue) {
+    if let Some(q) = vec_at_mut::<Queued>(inout s.queue, i) {
+      if q.state == "held" && is(q.held_for, origin) && matches_hold(q, "wireWork.held.recoveryWaiting", "자동으로 이어 가기를 기다리고 있어.") {
+        q.reason = Some(string_from("앞 요청이 실패해 멈춰 뒀어."));
+        q.reason_wire = Some(wire("wireWork.held.previousFailed"));
+      }
+    }
+  }
+}
+fn hold_for_recovery(inout s: Session, origin: str) -> bool ! alloc {
+  let mut changed: bool = false;
+  for i in 0..len(s.queue) {
+    if let Some(q) = vec_at_mut::<Queued>(inout s.queue, i) {
+      if q.delivery && q.state == "held" && !present(q.held_for) && matches_hold(q, "wireWork.held.previousFailed", "앞 요청이 실패해 멈춰 뒀어.") {
+        q.held_for = Some(string_from(origin));
+        q.reason = Some(string_from("자동으로 이어 가기를 기다리고 있어."));
+        q.reason_wire = Some(wire("wireWork.held.recoveryWaiting"));
+        changed = true;
+      }
+    }
+  }
+  return changed;
+}
+fn cancel_recovery_in(inout s: Session, end: str) -> bool ! alloc {
+  let mut old: Option<Recovery> = None;
+  swap(inout old, inout s.recovery);
+  if let Some(r) = old {
+    for i in 0..len(s.turns) {
+      let mut found: bool = false;
+      if let Some(t) = vec_at_mut::<Turn>(inout s.turns, i) {
+        if string_eq(t.id, r.turn_id) { t.recovery_end = Some(string_from(end)); found = true; }
+      }
+      if found { break; }
+    }
+    release_hold_text(inout s, r.origin);
+    return true;
+  }
+  return false;
+}
+fn supersede_pending_plans(inout s: Session, id: str) -> () ! alloc {
+  for i in 0..len(s.turns) {
+    if let Some(t) = vec_at_mut::<Turn>(inout s.turns, i) {
+      if !string_eq(t.id, id) && is(t.plan, "pending") { t.plan = Some(string_from("superseded")); }
+    }
+  }
+}
+
+fn equal_text(a: Option<String>, b: Option<String>) -> bool {
+  if let Some(x) = a { return is(b, x); }
+  if let Some(y) = b { return false; }
+  return true;
+}
+fn equal_count(a: Option<usize>, b: Option<usize>) -> bool {
+  if let Some(x) = a {
+    if let Some(y) = b { return x == y; }
+    return false;
+  }
+  if let Some(y) = b { return false; }
+  return true;
+}
+fn same_sent_from(a: Option<Sender>, b: Option<Sender>) -> bool {
+  if let Some(x) = a {
+    if let Some(y) = b {
+      if !string_eq(x.via, y.via) { return false; }
+      if x.via == "remote" { return string_eq(x.device, y.device) && x.ai == y.ai && equal_text(x.title, y.title); }
+      if x.via == "ai" {
+        return string_eq(x.session, y.session) && string_eq(x.turn_id, y.turn_id) &&
+          equal_text(x.chain, y.chain) && equal_count(x.count, y.count);
+      }
+      return x.via != "local" || x.scheduled == y.scheduled;
+    }
+    return false;
+  }
+  if let Some(y) = b { return false; }
+  return true;
+}
+fn same_budget_ref(a: Option<Budget>, b: Option<Budget>) -> bool {
+  if let Some(x) = a {
+    if let Some(y) = b { return string_eq(x.session, y.session) && string_eq(x.id, y.id); }
+    return false;
+  }
+  if let Some(y) = b { return false; }
+  return true;
+}
+
+// Stable partition without an intermediate sorted queue.
+pub fn take_queue_batch(s: Session, user_first: bool, waiting: str) -> Vec<usize> ! alloc
+  requires len(s.queue) <= 1000000
+{
+  let mut batch: Vec<usize> = vec_new::<usize>();
+  let mut units: usize = 0;
+  let mut files: usize = 0;
+  let mut origin: Option<usize> = None;
+  let passes: i64 = if user_first { 2 } else { 1 };
+  for pass in 0..passes
+    invariant len(batch) <= pass * len(s.queue)
+  {
+    for i in 0..len(s.queue)
+      invariant len(batch) <= pass * len(s.queue) + i
+    {
+      let q: ref Queued = vec_get::<Queued>(s.queue, i);
+      if user_first && q.delivery != (pass == 1) { continue; }
+      if len(waiting) > 0 {
+        if q.state != "waiting" || !string_eq(q.wait.batch, waiting) { continue; }
+      } else if q.state != "pending" { continue; }
+      if len(q.continuation) > 0 || (q.folder && len(waiting) == 0) || present(q.execution) || present(q.topic) {
+        if len(batch) == 0 { batch.push(usize(i)); }
+        return move batch;
+      }
+      if !q.delivery {
+        if let Some(k) = origin {
+          if k < len(s.queue) {
+            let first: ref Queued = vec_get::<Queued>(s.queue, k);
+            if !same_sent_from(first.sender, q.sender) || first.written != q.written { return move batch; }
+          }
+        } else { origin = Some(usize(i)); }
+      }
+      if len(batch) > 0 {
+        let h: usize = vec_get::<usize>(batch, 0);
+        if h < len(s.queue) && !same_budget_ref(vec_get::<Queued>(s.queue, h).budget, q.budget) { return move batch; }
+      }
+      let text: ref str = q.text;
+      let n: usize = text.encode_utf16().count();
+      let sep: usize = if len(batch) > 0 && n > 0 { 2 } else { 0 };
+      if n > 50000 || len(q.files) > 16 {
+        if len(batch) == 0 { batch.push(usize(i)); }
+        return move batch;
+      }
+      if units > 50000 || files > 16 || units + n + sep > 50000 || files + len(q.files) > 16 { return move batch; }
+      units = units + n + sep;
+      files = files + usize(len(q.files));
+      batch.push(usize(i));
+    }
+  }
+  return move batch;
+}
+
+fn queued_turn_spec(s: Session, take batch: Vec<usize>, take receipts: Vec<Receipt>) -> Option<Spec> ! alloc
+  requires len(batch) <= 1000000
+  requires forall i in 0..len(s.queue): len(s.queue[i].files) <= 1000000
+{
+  if len(batch) == 0 { return None; }
+  let h: usize = vec_get::<usize>(batch, 0);
+  if h >= len(s.queue) { return None; }
+  let head: ref Queued = vec_get::<Queued>(s.queue, h);
+  let mut slots: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  let mut files: Vec<FileRef> = vec_new::<FileRef>();
+  let mut text: String = string_new();
+  let mut origin: Option<usize> = None;
+  let mut all_ai: bool = true;
+  let mut choice: Option<String> = None;
+  for i in 0..len(batch)
+    invariant len(slots) <= i * 1000000 && len(files) <= i * 1000000
+  {
+    let k: usize = vec_get::<usize>(batch, i);
+    if k >= len(s.queue) { return None; }
+    let item: ref Queued = vec_get::<Queued>(s.queue, k);
+    if !item.delivery {
+      if let Some(existing) = origin {} else { origin = Some(k); }
+      if !item.written { all_ai = false; }
+    }
+    if !present(choice) && present(item.choice) { choice = copy_text(item.choice); }
+    if len(item.text) > 0 {
+      if len(text) > 0 { text.push_str("\n\n"); }
+      text.push_str(item.text);
+    }
+    for j in 0..len(item.files)
+      invariant len(slots) <= i * 1000000 + j && len(files) <= i * 1000000 + j
+    {
+      let f: ref FileRef = vec_get::<FileRef>(item.files, j);
+      let slot: Option<usize> = map_get::<ref str, usize>(slots, f.id);
+      if let Some(at) = slot {
+        if at < len(files) { files[at] = copy_file(f); }
+      } else {
+        slots = map_insert::<ref str, usize>(move slots, f.id, usize(len(files)));
+        files.push(copy_file(f));
+      }
+    }
+  }
+  let mut id: String = string_new();
+  let mut sender: Option<Sender> = None;
+  let mut source: Option<String> = None;
+  let mut approval: Option<String> = None;
+  let mut written: bool = false;
+  if let Some(k) = origin {
+    if k >= len(s.queue) { return None; }
+    let q: ref Queued = vec_get::<Queued>(s.queue, k);
+    id = string_from(q.id);
+    source = copy_text(q.source);
+    sender = copy_sender(q.sender);
+    if let Some(x) = q.sender { if present(q.approval) { approval = copy_text(q.approval); } }
+    written = all_ai;
+  } else { id = string_from(head.id); }
+  let mut mode: Option<String> = None;
+  let mut approve: Option<String> = None;
+  let mut revise: Option<String> = None;
+  let mut topic: Option<String> = None;
+  if present(head.topic) { topic = copy_text(head.topic); }
+  if head.folder {
+    if present(head.mode) { mode = copy_text(head.mode); }
+    if present(head.plan) { approve = copy_text(head.plan); }
+    if present(head.revise) { revise = copy_text(head.revise); }
+  }
+  return Some(Spec { id: move id, source: move source, text: move text, files: move files,
+    batch: move batch, receipts: move receipts, sender: move sender, approval: move approval,
+    written: written, omit: head.omit, auto: copy_text(head.auto), execution: copy_text(head.execution), topic: move topic,
+    choice: move choice, mode: move mode, approve: move approve, revise: move revise });
+}
+fn copy_file(f: FileRef) -> FileRef ! alloc { let copy: FileRef = f; return move copy; }
+fn copy_text(o: Option<String>) -> Option<String> ! alloc {
+  if let Some(x) = o { return Some(string_from(x)); }
+  return None;
+}
+fn copy_sender(o: Option<Sender>) -> Option<Sender> ! alloc {
+  if let Some(x) = o { let copy: Sender = x; return Some(move copy); }
+  return None;
+}
+
+fn human_steer(t: Turn) -> bool {
+  for st in &t.steers {
+    if st.deliveries == 0 && st.status != "sending" && st.via != "ai" { return true; }
+  }
+  return false;
+}
+fn next_id(t: Turn) -> ref str from(t) {
+  if let Some(id) = t.origin { return id; }
+  if let Some(id) = t.previous { return id; }
+  return "";
+}
+fn find_turn(s: Session, id: str) -> Option<usize> {
+  for j in 0..len(s.turns) {
+    let i: i64 = len(s.turns) - 1 - j;
+    if string_eq(vec_get::<Turn>(s.turns, i).id, id) { return Some(usize(i)); }
+  }
+  return None;
+}
+fn classify(t: Turn, head: Turn, id: str, running: HashSet<ref str>) -> Option<Origin> ! alloc {
+  if t.status != "completed" || is(t.plan, "pending") || human_steer(t) || human_steer(head) { return None; }
+  if head.via == "ai" { return Some(Origin::Ai); }
+  if head.delivery && head.files == 0 && len(trimmed(head.prompt)) == 0 { return Some(Origin::Delivery); }
+  if set_contains::<ref str>(running, id) { return Some(Origin::Schedule); }
+  return None;
+}
+fn auto_origin(s: Session, at: usize, running: HashSet<ref str>) -> Option<Origin> ! alloc
+  requires at < len(s.turns) && len(s.turns) <= 1000000
+{
+  let t: ref Turn = vec_get::<Turn>(s.turns, at);
+  let mut seen: HashSet<ref str> = set_new::<ref str>();
+  let first: bool = set_insert::<ref str>(inout seen, t.id);
+  let mut current: usize = at;
+  for step in 0..len(s.turns)
+    invariant current < len(s.turns) && len(seen) <= step + 1
+  {
+    let head: ref Turn = vec_get::<Turn>(s.turns, current);
+    let id: ref str = next_id(head);
+    if len(id) == 0 || set_contains::<ref str>(seen, id) { return classify(t, head, head.id, running); }
+    let added: bool = set_insert::<ref str>(inout seen, id);
+    let found: Option<usize> = find_turn(s, id);
+    if let Some(i) = found {
+      if i < len(s.turns) { current = i; }
+    } else { return classify(t, head, id, running); }
+  }
+  return None;
+}
+
+fn arg(name: str, value: str) -> Arg ! alloc {
+  return Arg { name: string_from(name), value: string_from(value), numeric: false };
+}
+fn one_arg(key: str, name: str, value: str) -> Wire ! alloc {
+  let mut args: Vec<Arg> = vec_new::<Arg>();
+  args.push(arg(name, value));
+  return Wire { key: string_from(key), args: move args };
+}
+fn refusal(text: str, key: str) -> Failure ! alloc {
+  return Failure { kind: Kind::WireError, message: string_from(text), failure: None, cause: None, wire: Some(wire(key)) };
+}
+pub fn waiting_send_refusal(w: Wait) -> Failure ! alloc {
+  if w.memory { return refusal("메모리 부족으로 대기 중입니다. 여유가 생기면 자동으로 시작합니다.", "wireWork.wait.memory"); }
+  if w.prep { return refusal("작업트리 준비가 끝나야 시작해. 지금 보낼 수 없어.", "wireRequests.runEnd.sendPrepWaiting"); }
+  if w.update { return refusal("엔진 업데이트가 끝나야 시작해. 지금 보낼 수 없어.", "wireRequests.runEnd.sendEngineUpdateWaiting"); }
+  if len(w.admin) > 0 {
+    let mut text: String = string_from("진행 중인 작업(");
+    text.push_str(w.admin);
+    text.push_str(")이 끝나야 시작해. 지금 보낼 수 없어.");
+    return Failure { kind: Kind::WireError, message: move text, failure: None, cause: None,
+      wire: Some(one_arg("wireRequests.runEnd.sendAdminWaiting", "name", w.admin)) };
+  }
+  if w.children { return refusal("같은 부모의 하위 대화가 동시 상한만큼 돌고 있어 자리가 나야 시작해. 지금 보낼 수 없어.", "wireWork.request.sendChildrenWaiting"); }
+  return refusal("같은 폴더를 쓰는 다른 대화가 끝나야 시작해. 지금 보낼 수 없어.", "wireRequests.runEnd.sendFolderWaiting");
+}
+pub enum Origin { Ai, Delivery, Schedule }
+
+fn display_text(v: View) -> String ! alloc {
+  let mut out: String = string_new();
+  for note in &v.notes {
+    if len(trimmed(note)) != 0 {
+      if len(out) > 0 { out.push_str("\n\n"); }
+      out.push_str(note);
+    }
+  }
+  if len(trimmed(v.body)) != 0 {
+    if len(out) > 0 { out.push_str("\n\n"); }
+    out.push_str(v.body);
+  }
+  if len(out) == 0 { out.push_str(v.last); }
+  return move out;
+}
+fn failed_notice_i18n(t: Turn, line: str, reasons: Reasons, l: Language) -> Option<Wire> ! alloc
+  requires len(reasons.ko) <= MAX_TEXT && len(reasons.en) <= MAX_TEXT
+{
+  if len(line) == 0 { return Some(wire("wireWork.progress.failed")); }
+  if let Some(w) = t.error_wire {
+    let mut ko: String = string_new();
+    let mut en: String = string_new();
+    first_line(inout ko, reasons.ko, l);
+    first_line(inout en, reasons.en, l);
+    let mut args: Vec<Arg> = vec_new::<Arg>();
+    args.push(Arg { name: string_from("reason"), value: move ko, numeric: false });
+    args.push(Arg { name: string_from("reasonEn"), value: move en, numeric: false });
+    return Some(Wire { key: string_from("wireWork.attention.failedNotice"), args: move args });
+  }
+  return None;
+}
+fn turn_end_notice(s: Session, at: usize, running: HashSet<ref str>, v: View, reasons: Reasons, l: Language) -> Option<Notice> ! alloc
+  requires at < len(s.turns) && len(s.turns) <= 1000000
+  requires len(reasons.ko) <= MAX_TEXT && len(reasons.en) <= MAX_TEXT
+{
+  let t: ref Turn = vec_get::<Turn>(s.turns, at);
+  if t.status == "interrupted" { return None; }
+  if t.status == "completed" {
+    let origin: Option<Origin> = auto_origin(s, at, running);
+    let mut automatic: bool = false;
+    if let Some(x) = origin { automatic = true; }
+    let display: String = display_text(v);
+    if len(display) > MAX_TEXT { return None; }
+    let mut line: String = string_new();
+    first_line(inout line, display, l);
+    let mut body: String = string_from("끝났어 · ");
+    let mut msg: Option<Wire> = None;
+    if len(line) > 0 {
+      body.push_str(line);
+      msg = Some(one_arg("wireWork.attention.finishedNotice", "line", line));
+    } else {
+      body.push_str("답 없이 끝났어.");
+      msg = Some(wire("wireWork.attention.noReply"));
+    }
+    return Some(Notice { kind: string_from("result"), id: string_from(t.id), pending: is(t.plan, "pending"),
+      automatic: automatic, body: move body, wire: move msg });
+  }
+  if t.status == "unknown" {
+    return Some(Notice { kind: string_from("unknown"), id: string_from(t.id), pending: false, automatic: false,
+      body: string_from("실행 결과를 확인하지 못했어."), wire: Some(wire("wireWork.progress.unknown")) });
+  }
+  let mut line: String = string_new();
+  if let Some(error) = t.error {
+    if len(error) > MAX_TEXT { return None; }
+    first_line(inout line, error, l);
+  }
+  let mut body: String = string_from("실패했어 · ");
+  if len(line) > 0 { body.push_str(line); } else { body.push_str("실행에 실패했어."); }
+  return Some(Notice { kind: string_from("failed"), id: string_from(t.id), pending: false, automatic: false,
+    body: move body, wire: failed_notice_i18n(t, line, reasons, l) });
+}
+
+fn has_blocks(p: Blocks) -> bool {
+  if let Some(report) = p.report { return true; }
+  return len(p.suggestions) != 0 || len(p.memory) != 0;
+}
+fn note_source(a: Activity) -> ref str from(a) {
+  if let Some(d) = a.detail { return d; }
+  return a.title;
+}
+pub fn with_note_blocks(take original: Parsed, activity: Vec<Activity>) -> Parsed ! alloc {
+  let mut parsed: Parsed = move original;
+  if has_blocks(parsed.blocks) { return move parsed; }
+  for i in 0..len(activity) {
+    let a: ref Activity = vec_get::<Activity>(activity, len(activity) - 1 - i);
+    let source: ref str = note_source(a);
+    if a.kind == "note" && source.contains("LAIR_") && has_blocks(a.parsed) {
+      let blocks: Blocks = a.parsed;
+      parsed.blocks = move blocks;
+      break;
+    }
+  }
+  return move parsed;
+}
+
+// The JS regex alternatives are all ASCII literals, without Unicode folding.
+fn contains_ci(text: str, pattern: str) -> bool {
+  if len(pattern) > len(text) { return false; }
+  for i in 0..(len(text) - len(pattern) + 1) {
+    let mut ok: bool = true;
+    for j in 0..len(pattern) {
+      let c: i64 = i64(text[i+j]);
+      let lower: i64 = if c >= 65 && c <= 90 { c + 32 } else { c };
+      if lower != i64(pattern[j]) { ok = false; break; }
+    }
+    if ok { return true; }
+  }
+  return false;
+}
+fn local_overflow(failure: Option<String>, text: str) -> bool {
+  if !is(failure, "context-window") || len(text) == 0 { return false; }
+  return contains_ci(text, "autocompact is thrashing") ||
+    (!contains_ci(text, "output") && (contains_ci(text, "prompt is too long") ||
+     contains_ci(text, "exceeds the context") || contains_ci(text, "exceeds the available context") ||
+     contains_ci(text, "too many tokens") || contains_ci(text, "context length exceeded") ||
+     contains_ci(text, "context window exceeded")));
+}
+fn set_progress(inout t: Turn, take text: String, take msg: Option<Wire>) -> () ! alloc {
+  t.progress = move text;
+  t.progress_wire = move msg;
+}
+fn masked_wire(o: Option<Wire>, l: Language) -> Option<Wire> ! alloc {
+  if let Some(w) = o {
+    let mut args: Vec<Arg> = vec_new::<Arg>();
+    for i in 0..len(w.args) invariant len(args) <= i {
+      let a: ref Arg = vec_get::<Arg>(w.args, i);
+      let mut value: String = string_new();
+      if a.numeric { value = string_from(a.value); }
+      else {
+        if len(a.value) > MAX_TEXT { return None; }
+        value = redact_provider_keys(a.value, l.keys, l.escaped);
+      }
+      args.push(Arg { name: string_from(a.name), value: move value, numeric: a.numeric });
+    }
+    return Some(Wire { key: string_from(w.key), args: move args });
+  }
+  return None;
+}
+fn settle_turn_failure(inout t: Turn, e: Failure, local: bool, parsed: Parsed, l: Language) -> () ! alloc
+  requires len(e.message) <= MAX_TEXT
+{
+  match e.kind {
+    Kind::ExecutionUnknownError => {
+      t.status = string_from("unknown");
+      set_progress(inout t, string_from("실행 결과 확인 필요"), Some(wire("wireWork.progress.unknown")));
+    }
+    Kind::Abort => {
+      t.status = string_from("interrupted");
+      set_progress(inout t, string_from("중단됨"), Some(wire("wireWork.progress.interrupted")));
+    }
+    _ => {
+      t.status = string_from("failed");
+      set_progress(inout t, string_from("실행 실패"), Some(wire("wireWork.progress.failed")));
+    }
+  }
+  let masked: String = redact_provider_keys(e.message, l.keys, l.escaped);
+  t.error_wire = masked_wire(e.wire, l);
+  match e.kind {
+    Kind::EngineFailure => {
+      t.failure = copy_text(e.failure);
+      if present(e.cause) { t.cause = copy_text(e.cause); }
+      else if local && local_overflow(e.failure, masked) { t.cause = Some(string_from("local-input")); }
+    }
+    _ => {}
+  }
+  t.error = Some(move masked);
+  t.reply = string_from(parsed.body);
+  if let Some(report) = parsed.blocks.report { t.report = Some(string_from(report)); }
+}
