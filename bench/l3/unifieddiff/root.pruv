@@ -1,0 +1,605 @@
+// Lair 83dad069e. Hunk and path primitives adapted from unidiff and narration.
+// A hunk count of 2^53 or more saturates here: a count only goes down by one per line, so any count above the line
+// count of the diff acts the same (JS `Number` keeps such counts >= 2^53 too).
+pub const COUNT_CAP: usize = 9007199254740992;
+
+// Texts and lists the contracts take (a turn diff is held in memory as one JS string).
+pub const TEXT_LIMIT: usize = 1073741824;
+
+// `kind: 'added' | 'deleted' | 'renamed' | 'modified'`
+pub enum Kind { Modified, Added, Deleted, Renamed }
+
+pub struct FileChange { path: String, kind: Kind, added: usize, removed: usize }
+
+pub struct Summary { changes: Vec<FileChange>, dropped: usize }
+
+// `/^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/`: the two line counts.
+struct Hunk { old: usize, new: usize }
+
+fn space_at(t: str, k: usize) -> usize
+  requires k < len(t)
+  ensures result <= 3 && k + result <= len(t)
+{
+  let n: usize = len(t);
+  let c: i64 = i64(t[k]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && k + 1 < n && t[k + 1] == 160 { return 2; }
+  if k + 2 < n {
+    let d: i64 = i64(t[k + 1]);
+    let e: i64 = i64(t[k + 2]);
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+fn space_before(t: str, lo: usize, hi: usize) -> usize
+  requires lo < hi && hi <= len(t)
+  ensures result <= 3 && lo + result <= hi
+{
+  let c: i64 = i64(t[hi - 1]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 { return 2; }
+  if hi - lo >= 3 {
+    let a: i64 = i64(t[hi - 3]);
+    let d: i64 = i64(t[hi - 2]);
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+
+fn trim_start(t: str, a: usize, b: usize) -> usize
+  requires a <= b && b <= len(t)
+  ensures a <= result && result <= b
+{
+  let mut i: usize = a;
+  while i < b
+    invariant a <= i && i <= b
+    decreases b - i
+  {
+    let n: usize = space_at(t, i);
+    if n == 0 || i + n > b { break; }
+    i = i + n;
+  }
+  return i;
+}
+fn trim_end(t: str, a: usize, b: usize) -> usize
+  requires a <= b && b <= len(t)
+  ensures a <= result && result <= b
+{
+  let mut i: usize = b;
+  while i > a
+    invariant a <= i && i <= b
+    decreases i - a
+  {
+    let n: usize = space_before(t, a, i);
+    if n == 0 { break; }
+    i = i - n;
+  }
+  return i;
+}
+
+fn part(s: str, lo: usize, hi: usize) -> ref str from(s)
+  ensures len(result) <= len(s)
+{
+  if lo <= hi && hi <= len(s) && is_char_boundary(s, i64(lo)) && is_char_boundary(s, i64(hi)) {
+    return subview(s, i64(lo), i64(hi));
+  }
+  return subview(s, 0, 0);
+}
+
+// `t[at..hi]` starts with `p`.
+fn has_at(t: str, at: usize, hi: usize, p: str) -> bool
+  requires at <= hi && hi <= len(t)
+  ensures result ==> i64(at) + i64(len(p)) <= i64(hi)
+{
+  return len(p) <= hi - at && eq_range(t, i64(at), p, 0, i64(len(p)));
+}
+
+// `.replace(/\t.*$/, '')` on `s[lo..hi]`: `.` stops at a line terminator (LF, CR, U+2028, U+2029) and `$` is the end
+// of the text, so the cut is at the first tab after the last terminator; the end when there is none.
+fn tab_cut(s: str, lo: usize, hi: usize) -> usize
+  requires lo <= hi && hi <= len(s)
+  ensures lo <= result && result <= hi
+  ensures result == hi || s[result] == 9
+{
+  let mut from: usize = lo;
+  let mut k: usize = lo;
+  while k < hi
+    invariant lo <= k && k <= hi && lo <= from && from <= hi
+    decreases hi - k
+  {
+    if s[k] == 10 || s[k] == 13 {
+      from = k + 1;
+    } else if s[k] == 226 && hi - k > 2 && s[k + 1] == 128 && (s[k + 2] == 168 || s[k + 2] == 169) {
+      from = k + 3;
+    }
+    k = k + 1;
+  }
+  let mut cut: usize = from;
+  while cut < hi && s[cut] != 9
+    invariant from <= cut && cut <= hi
+    decreases hi - cut
+  {
+    cut = cut + 1;
+  }
+  return cut;
+}
+
+// `/^diff --git (\S+) (\S+)$/` on s[a..b]: the start of the second group when the line matches.
+fn git_second(s: str, a: usize, b: usize) -> Option<usize>
+  requires a <= b && b <= len(s) && b - a >= 11
+  ensures is_some(result) ==> i64(a) + 13 <= i64(some_val(result)) && some_val(result) < b
+  ensures is_some(result) ==> s[i64(some_val(result)) - 1] == 32
+{
+  let from: usize = a + 11;
+  let mut p: usize = from;
+  while p < b && space_at(s, p) == 0
+    invariant from <= p && p <= b
+    decreases b - p
+  {
+    p = p + 1;
+  }
+  if p == from || b - p <= 1 || s[p] != 32 {
+    return None;
+  }
+  let mut q: usize = p + 1;
+  while q < b && space_at(s, q) == 0
+    invariant p + 1 <= q && q <= b
+    decreases b - q
+  {
+    q = q + 1;
+  }
+  if q < b {
+    return None;
+  }
+  return Some(p + 1);
+}
+
+// The end of a run of ASCII digits from `k`.
+fn digits_end(s: str, k: usize, b: usize) -> usize
+  requires k <= b && b <= len(s)
+  ensures k <= result && result <= b
+  ensures forall q in i64(k)..i64(result): s[q] >= 48 && s[q] <= 57
+{
+  let mut e: usize = k;
+  while e < b && s[e] >= 48 && s[e] <= 57
+    invariant k <= e && e <= b
+    invariant forall q in i64(k)..i64(e): s[q] >= 48 && s[q] <= 57
+    decreases b - e
+  {
+    e = e + 1;
+  }
+  return e;
+}
+
+// `Number(digits)`, saturated at COUNT_CAP.
+fn count(s: str, k: usize, e: usize) -> usize
+  requires k <= e && e <= len(s)
+  requires forall q in i64(k)..i64(e): s[q] >= 48 && s[q] <= 57
+  ensures result <= COUNT_CAP
+{
+  let mut v: usize = 0;
+  let mut i: usize = k;
+  while i < e
+    invariant k <= i && i <= e && v <= COUNT_CAP
+    decreases e - i
+  {
+    v = v * 10 + usize(s[i] - 48);
+    if v > COUNT_CAP {
+      v = COUNT_CAP;
+    }
+    i = i + 1;
+  }
+  return v;
+}
+
+// The regex is deterministic: digits, `,` and ` ` differ.
+fn hunk_at(s: str, a: usize, b: usize) -> Option<Hunk>
+  requires a <= b && b <= len(s)
+  ensures is_some(result) ==> some_val(result).old <= COUNT_CAP && some_val(result).new <= COUNT_CAP
+{
+  if !has_at(s, a, b, "@@ -") {
+    return None;
+  }
+  let mut k: usize = a + 4;
+  let mut e: usize = digits_end(s, k, b);
+  if e == k {
+    return None;
+  }
+  let mut old: usize = 1;
+  if e < b && s[e] == 44 {
+    k = e + 1;
+    e = digits_end(s, k, b);
+    if e == k {
+      return None;
+    }
+    old = count(s, k, e);
+  }
+  if !has_at(s, e, b, " +") {
+    return None;
+  }
+  k = e + 2;
+  e = digits_end(s, k, b);
+  if e == k {
+    return None;
+  }
+  let mut new: usize = 1;
+  if e < b && s[e] == 44 {
+    k = e + 1;
+    e = digits_end(s, k, b);
+    if e == k {
+      return None;
+    }
+    new = count(s, k, e);
+  }
+  if !has_at(s, e, b, " @@") {
+    return None;
+  }
+  return Some(Hunk { old: old, new: new });
+}
+
+// `.length` in UTF-16 units: one per char below U+10000 and two above (a lead byte >= 0xF0).
+fn utf16_len(s: str) -> usize
+  ensures result <= 2 * i64(len(s))
+{
+  let mut units: usize = 0;
+  let mut k: usize = 0;
+  while k < len(s)
+    invariant k <= len(s) && units <= 2 * k
+    decreases len(s) - k
+  {
+    let c: u8 = s[k];
+    if c >= 240 {
+      units = units + 2;
+    } else if c < 128 || c >= 192 {
+      units = units + 1;
+    }
+    k = k + 1;
+  }
+  return units;
+}
+
+fn contains(list: Vec<String>, s: str) -> bool
+  requires len(list) < TEXT_LIMIT
+  ensures !result || len(list) >= 1
+{
+  let mut k: usize = 0;
+  while k < len(list)
+    invariant k <= len(list)
+    decreases len(list) - k
+  {
+    if string_eq(vec_get::<String>(list, k), s) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+
+// `[...new Set(patched)]` as positions in `patched`, in first occurrence order.
+fn first_positions(patched: Vec<String>) -> Vec<usize> ! alloc
+  requires len(patched) < TEXT_LIMIT
+  ensures len(result) <= len(patched)
+  ensures forall q in 0..i64(len(result)): result[q] < len(patched)
+{
+  let mut seen: HashSet<ref str> = set_new::<ref str>();
+  let mut unique: Vec<usize> = vec_new::<usize>();
+  let mut k: usize = 0;
+  while k < len(patched)
+    invariant k <= len(patched) && len(unique) <= k && len(seen) <= k
+    invariant forall q in 0..i64(len(unique)): unique[q] < len(patched)
+    decreases len(patched) - k
+  {
+    let t: ref str = vec_get::<String>(patched, k);
+    if set_insert::<ref str>(inout seen, t) {
+      unique = vec_push::<usize>(move unique, k);
+    }
+    k = k + 1;
+  }
+  return move unique;
+}
+
+struct Span { lo: usize, hi: usize }
+struct Section { path: Span, kind: Kind, added: usize, removed: usize, next: usize }
+
+fn text(s: str, p: Span) -> ref str from(s)
+{
+  return part(s, p.lo, p.hi);
+}
+
+fn trimmed(s: str, a: usize, b: usize) -> Span
+  requires a <= b && b <= len(s)
+  ensures a <= result.lo && result.lo <= result.hi && result.hi <= b
+{
+  let lo: usize = trim_start(s, a, b);
+  return Span { lo: lo, hi: trim_end(s, lo, b) };
+}
+
+fn strip_prefix(s: str, a: usize, b: usize) -> Span
+  requires a <= b && b <= len(s)
+  ensures a <= result.lo && result.lo <= result.hi && result.hi <= b
+{
+  let p: Span = trimmed(s, a, b);
+  let hi: usize = tab_cut(s, p.lo, p.hi);
+  if has_at(s, p.lo, hi, "a/") || has_at(s, p.lo, hi, "b/") {
+    return Span { lo: p.lo + 2, hi: hi };
+  }
+  return Span { lo: p.lo, hi: hi };
+}
+
+fn names(s: str, p: Span, path: Span, old: Option<Span>) -> bool
+{
+  let value: ref str = text(s, p);
+  if string_eq(value, "/dev/null") { return false; }
+  if string_eq(value, text(s, path)) { return true; }
+  match old {
+    Some(o) => { return string_eq(value, text(s, o)); }
+    None => { return false; }
+  }
+}
+
+fn line_end(s: str, a: usize) -> usize
+  requires a <= len(s)
+  ensures a <= result && result <= len(s)
+{
+  return usize(find_byte(s, 10, i64(a), i64(len(s))));
+}
+
+// Leave the next unpaired header for the caller. No line or path copies.
+fn section(s: str, start: usize) -> Section
+  requires start < len(s) && len(s) <= TEXT_LIMIT
+  ensures start < result.next && result.next <= len(s) + 1
+  ensures result.added <= result.next - start && result.removed <= result.next - start
+{
+  let n: usize = len(s);
+  let mut a: usize = start;
+  let mut active: bool = false;
+  let mut waiting: bool = false;
+  let mut path: Span = Span { lo: 0, hi: 0 };
+  let mut old: Option<Span> = None;
+  let mut kind: Kind = Kind::Modified;
+  let mut added: usize = 0;
+  let mut removed: usize = 0;
+  let mut left: usize = 0;
+  let mut right: usize = 0;
+  while a < n
+    invariant start <= a && a <= n + 1
+    invariant added <= a - start && removed <= a - start
+    invariant (active || waiting) ==> a > start
+    decreases n + 1 - a
+  {
+    let mut b: usize = line_end(s, a);
+    if left > 0 || right > 0 {
+      if s[a] == 43 {
+        added = added + 1;
+        if right > 0 { right = right - 1; }
+      } else if s[a] == 45 {
+        removed = removed + 1;
+        if left > 0 { left = left - 1; }
+      } else if s[a] != 92 {
+        if left > 0 { left = left - 1; }
+        if right > 0 { right = right - 1; }
+      }
+    } else if has_at(s, a, b, "diff --git ") {
+      if active { break; }
+      active = true;
+      waiting = true;
+      match git_second(s, a, b) {
+        Some(p) => { path = strip_prefix(s, p, b); }
+        None => {}
+      }
+    } else if active && has_at(s, a, b, "new file mode") {
+      kind = Kind::Added;
+    } else if active && has_at(s, a, b, "deleted file mode") {
+      kind = Kind::Deleted;
+    } else if active && has_at(s, a, b, "rename from ") {
+      kind = Kind::Renamed;
+      old = Some(trimmed(s, a + 12, b));
+    } else if active && has_at(s, a, b, "rename to ") {
+      path = trimmed(s, a + 10, b);
+    } else if has_at(s, a, b, "--- ") && b < n && has_at(s, b + 1, n, "+++ ") {
+      if active && !waiting { break; }
+      let from: Span = strip_prefix(s, a + 4, b);
+      let end: usize = line_end(s, b + 5);
+      let to: Span = strip_prefix(s, b + 5, end);
+      if waiting && !names(s, to, path, old) && !names(s, from, path, old) { break; }
+      active = true;
+      waiting = false;
+      if string_eq(text(s, from), "/dev/null") { kind = Kind::Added; }
+      if string_eq(text(s, to), "/dev/null") {
+        kind = Kind::Deleted;
+        path = from;
+      } else {
+        path = to;
+      }
+      b = end;
+    } else {
+      match hunk_at(s, a, b) {
+        Some(h) => {
+          active = true;
+          waiting = false;
+          left = h.old;
+          right = h.new;
+        }
+        None => {}
+      }
+    }
+    a = b + 1;
+  }
+  return Section { path: path, kind: kind, added: added, removed: removed, next: a };
+}
+
+pub fn summarize_diff(diff: str, limit: i64) -> Summary ! alloc
+  requires len(diff) <= TEXT_LIMIT && -1073741824 <= limit && limit <= 1073741824
+  ensures limit < 0 || i64(len(result.changes)) <= limit
+{
+  let mut slots: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  let mut changes: Vec<FileChange> = vec_new::<FileChange>();
+  let mut a: usize = 0;
+  while a < len(diff)
+    invariant a <= len(diff) + 1 && len(slots) <= a && len(changes) <= a
+    invariant limit < 0 || i64(len(changes)) <= limit
+    invariant forall q in 0..i64(len(changes)): changes[q].added <= a && changes[q].removed <= a
+    decreases i64(len(diff)) + 1 - i64(a)
+  {
+    let e: Section = section(diff, a);
+    let p: ref str = text(diff, e.path);
+    if len(p) > 0 && !string_eq(p, "/dev/null") {
+      match map_get::<ref str, usize>(slots, p) {
+        Some(j) => {
+          if j < len(changes) {
+            match vec_at_mut::<FileChange>(inout changes, i64(j)) {
+              Some(c) => {
+                c.added = c.added + e.added;
+                c.removed = c.removed + e.removed;
+                if e.kind != Kind::Modified { c.kind = e.kind; }
+              }
+              None => {}
+            }
+          }
+        }
+        None => {
+          slots = map_insert::<ref str, usize>(move slots, p, len(changes));
+          if limit < 0 || i64(len(changes)) < limit {
+            changes = vec_push::<FileChange>(move changes, FileChange {
+              path: string_from(p), kind: e.kind, added: e.added, removed: e.removed
+            });
+          }
+        }
+      }
+    }
+    a = e.next;
+  }
+  let total: usize = len(slots);
+  if limit < 0 {
+    let mut keep: usize = 0;
+    if total > usize(-limit) { keep = total - usize(-limit); }
+    vec_truncate::<FileChange>(inout changes, i64(keep));
+  }
+  let mut dropped: usize = 0;
+  if i64(total) > limit { dropped = usize(i64(total) - limit); }
+  return Summary { changes: move changes, dropped: dropped };
+}
+
+struct Rank { index: usize, key: i64 }
+
+fn descending(rank: Rank) -> i64
+{
+  return rank.key;
+}
+
+fn slash(c: u8) -> u8
+{
+  if c == 92 { return 47; }
+  return c;
+}
+
+// Compare the normalized suffix but preserve the original spelling of the root.
+fn suffix_match(full: str, path: str) -> bool
+  ensures result ==> len(full) > len(path)
+{
+  if len(full) <= len(path) { return false; }
+  let offset: usize = usize(i64(len(full)) - i64(len(path)));
+  if slash(full[offset - 1]) != 47 { return false; }
+  let mut i: usize = 0;
+  while i < len(path)
+    invariant i <= len(path)
+    decreases len(path) - i
+  {
+    if slash(full[offset + i]) != slash(path[i]) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn choose(path: str, patched: Vec<String>, roots: Vec<String>, unique: Vec<usize>, used: Vec<bool>) -> Option<usize>
+  requires len(patched) == len(used) && len(roots) < TEXT_LIMIT
+  requires forall q in 0..i64(len(unique)): unique[q] < len(patched)
+  ensures is_some(result) ==> some_val(result) < len(patched)
+{
+  let mut first: Option<usize> = None;
+  let mut i: usize = 0;
+  while i < len(unique)
+    invariant i <= len(unique)
+    invariant is_some(first) ==> some_val(first) < len(patched)
+    decreases len(unique) - i
+  {
+    let j: usize = vec_get::<usize>(unique, i);
+    let full: ref str = vec_get::<String>(patched, j);
+    if !vec_get::<bool>(used, j) && suffix_match(full, path) {
+      match first {
+        None => { first = Some(j); }
+        Some(prev) => {}
+      }
+      if contains(roots, part(full, 0, usize(i64(len(full)) - i64(len(path)) - 1))) { return Some(j); }
+    }
+    i = i + 1;
+  }
+  return first;
+}
+
+pub fn with_patch_paths(take input: Vec<FileChange>, patched: Vec<String>, roots: Vec<String>) -> Vec<FileChange> ! alloc
+  requires len(input) < TEXT_LIMIT && len(patched) < TEXT_LIMIT && len(roots) < TEXT_LIMIT
+  ensures len(result) == len(input)
+{
+  let mut changes: Vec<FileChange> = move input;
+  if len(patched) == 0 || len(changes) == 0 { return move changes; }
+  let unique: Vec<usize> = first_positions(patched);
+  let mut used: Vec<bool> = vec_new::<bool>();
+  vec_reserve::<bool>(inout used, i64(len(patched)));
+  let mut k: usize = 0;
+  while k < len(patched)
+    invariant len(used) == k && k <= len(patched)
+    decreases len(patched) - k
+  {
+    used = vec_push::<bool>(move used, false);
+    k = k + 1;
+  }
+  let n: usize = len(changes);
+  let mut order: Vec<Rank> = vec_new::<Rank>();
+  vec_reserve::<Rank>(inout order, i64(n));
+  let mut index: usize = 0;
+  while index < n
+    invariant index <= n && len(order) == index
+    invariant forall q in 0..i64(len(order)): order[q].index < n
+    decreases n - index
+  {
+    let row: ref FileChange = vec_get::<FileChange>(changes, index);
+    order = vec_push::<Rank>(move order, Rank { index: index, key: -i64(utf16_len(row.path)) });
+    index = index + 1;
+  }
+  vec_sort_by_key::<Rank>(inout order, descending);
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && len(changes) == n && len(used) == len(patched)
+    decreases n - i
+  {
+    let r: Rank = vec_get::<Rank>(order, i);
+    match vec_at_mut::<FileChange>(inout changes, i64(r.index)) {
+      Some(c) => {
+        match choose(c.path, patched, roots, unique, used) {
+          Some(j) => {
+            used[j] = true;
+            c.path = string_from(vec_get::<String>(patched, j));
+          }
+          None => {}
+        }
+      }
+      None => {}
+    }
+    i = i + 1;
+  }
+  return move changes;
+}
