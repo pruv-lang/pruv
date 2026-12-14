@@ -62,17 +62,7 @@ fn count(t: &[u8], lo: usize, hi: usize) -> i64 {
 
 // t[at..hi] starts with p
 fn has_at(t: &[u8], at: usize, hi: usize, p: &[u8]) -> bool {
-    if at + p.len() > hi {
-        return false;
-    }
-    let mut k = 0;
-    while k < p.len() {
-        if t[at + k] != p[k] {
-            return false;
-        }
-        k += 1;
-    }
-    true
+    at + p.len() <= hi && &t[at..at + p.len()] == p
 }
 
 // the first k in [from, hi) where t[k..hi] starts with p, or hi when there is none

@@ -19,13 +19,14 @@ in another checkout. The default is `pruvc-rs/target/release/pruvc`.
 export LAIR=/Users/spica4345/Projects/lair
 python3 bench/l3/sysres/run.py -v
 python3 bench/l3/sysres/run.py -v detail
-python3 bench/l3/sysres/run.py --time process
+python3 bench/l3/sysres/run.py --time cache
+python3 bench/l3/sysres/gaps/repro.py
 ```
 
 Expected full result: **511/512** match across all three implementations
 in 15 suites. Hand Rust and Pruv agree on **512/512**. The remaining
-case must reproduce both pinned digests. The process-only run checks
-45 cases before timing. The timing has no pass threshold.
+case must reproduce both pinned digests. The cache-only run checks
+7 cases before timing. The timing has no pass threshold.
 
 Each run extracts a fresh Git archive in a temporary directory. Node
 loads the archived TS in separate VM contexts, strips types, lowers one
@@ -99,7 +100,19 @@ elsewhere or a disagreement between the Rust implementations fails the run.
   stay outside the kernels. The snapshot suite connects cold GPU command
   selection, raw output parsing and summary shaping. Other suites exercise
   cache lifetimes, detail parts and wire replies at separate typed seams.
-* `--time process` times only the aligned `parse_proc_stat`, `field` and
-  `space` path. It warms both variants, alternates order for 12 pairs and
-  reports nanoseconds per input and the median of paired ratios. Compiler
-  time, JSON, commands and all other kernels are outside this measurement.
+* `--time cache` covers all six cache functions. It builds a temporary,
+  dependency-free crate with `cargo build --release --offline`, prepares
+  all seven traces outside the timer and warms both paths. Each of 12
+  alternating pairs replays 100,000 passes of 41 steps in one process.
+  The report includes ns/step, the median paired ratio, observed range
+  overlap and the raw pairs. Separate processes replay the longest trace
+  (volumes, eight steps) under macOS or GNU `/usr/bin/time` for peak RSS.
+  This includes startup and input preparation. It cannot isolate a small
+  difference in stack usage.
+* Timing is limited to whole suites with matching structure. The previous
+  process microbenchmark covered only a subset. The other 14 suites still
+  have differences, including checks in verified Rust entry wrappers.
+  The normal judge still runs all suites. `gaps/repro.py` compiles independent
+  examples and checks the current diagnostic or emitted Rust for each gap.
+  Pass one or more IDs such as `ENTRY-VEC SLICE ENUM` to narrow the check.
+  A changed result calls for reviewing the corresponding functions.

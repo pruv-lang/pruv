@@ -3,8 +3,8 @@ pub struct Selection { items: Vec<Pick>, memory: f64 }
 
 fn busy(root: EngineRoot, owners: Vec<String>) -> bool {
   if let Some(owner) = root.owner {
-    for i in 0..len(owners) {
-      if string_eq(owner,vec_get::<String>(owners,i)) { return true; }
+    for candidate in &owners {
+      if string_eq(owner,candidate) { return true; }
     }
   }
   return false;
@@ -38,9 +38,9 @@ pub fn select(rows: Vec<ProcessRow>, ended: Vec<EngineRoot>, live: Vec<EngineRoo
       }
     }
   }
-  for i in 0..len(live)
-    invariant len(active) <= i
-  { let inserted: bool = set_insert::<i64>(inout active,vec_get::<EngineRoot>(live,i).pid); }
+  for root in &live
+    invariant len(active) <= index(root)
+  { let inserted: bool = set_insert::<i64>(inout active,root.pid); }
   for r in 0..len(ended)
     invariant len(items) <= r*len(rows) && len(picked) <= r*len(rows)
   {
@@ -51,10 +51,9 @@ pub fn select(rows: Vec<ProcessRow>, ended: Vec<EngineRoot>, live: Vec<EngineRoo
     if len(group.indices)>len(rows) { continue; }
     let mut members: Vec<usize> = vec_new::<usize>();
     let mut witness: bool = false;
-    for k in 0..len(group.indices)
-      invariant len(members) <= k
+    for i in &group.indices
+      invariant len(members) <= index(i)
     {
-      let i: usize = vec_get::<usize>(group.indices,k);
       if i>=len(rows) { continue; }
       let row: ref ProcessRow = vec_get::<ProcessRow>(rows,i);
       if row.pid == me || set_contains::<i64>(active,row.pid) { continue; }
@@ -124,25 +123,24 @@ pub fn cleanup(windows: bool, table_ok: bool, rows: Vec<ProcessRow>, ended: Vec<
   if !table_ok { return None; }
   let mut candidates: Vec<Pick> = vec_new::<Pick>();
   for i in 0..len(selected.items)
-    invariant len(candidates) <= i && len(candidates) <= 200 && skipped <= 200
+    invariant len(candidates) <= i && len(candidates) <= 200 && skipped <= i && skipped <= 200
   {
     if i >= 200 { break; }
     let item: Pick = vec_get::<Pick>(selected.items,i);
     if item.root >= len(ended) { continue; }
     let pid: i64 = vec_get::<EngineRoot>(ended,item.root).pid;
     let mut gone: bool = false;
-    for j in 0..len(free) { if vec_get::<i64>(free,j) == pid { gone = true; break; } }
+    for id in &free { if id == pid { gone = true; break; } }
     if gone { candidates = vec_push::<Pick>(move candidates,move item); }
-    else if skipped < 200 { skipped = skipped+1; }
+    else { skipped = skipped+1; }
   }
   if len(candidates)>0 {
     let Some(output) = snapshot else { return None; };
     if len(output)>2097152 { return None; }
     let mut wanted: HashSet<i64> = set_new::<i64>();
-    for k in 0..len(candidates)
-      invariant len(wanted)<=k
+    for item in &candidates
+      invariant len(wanted)<=index(item)
     {
-      let item: Pick = vec_get::<Pick>(candidates,k);
       if item.row<len(rows) {
         let inserted: bool = set_insert::<i64>(inout wanted,vec_get::<ProcessRow>(rows,item.row).pid);
       }
@@ -163,10 +161,9 @@ pub fn cleanup(windows: bool, table_ok: bool, rows: Vec<ProcessRow>, ended: Vec<
       }
       if busy(root,at_term) { continue; }
       term = vec_push::<i64>(move term,row.pid);
-      for j in 0..len(probes)
+      for probe in &probes
         invariant len(kill) <= i && stopped <= i && skipped <= 200+i
       {
-        let probe: ref Probe = vec_get::<Probe>(probes,j);
         if probe.pid != row.pid { continue; }
         if probe.term == Signal::Denied { skipped = skipped+1; }
         if probe.term != Signal::Sent { break; }

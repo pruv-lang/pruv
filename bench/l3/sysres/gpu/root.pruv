@@ -8,28 +8,28 @@ pub const MIB_CAP: i64 = 8589934592;
 pub const TEXT_LIMIT: i64 = 1073741824;
 
 
-fn is_space(c: i64) -> bool
+fn is_space(c: u8) -> bool
   ensures result == (c == 32 || (c >= 9 && c <= 13))
 {
   return c == 32 || (c >= 9 && c <= 13);
 }
 
-fn is_digit(c: i64) -> bool
+fn is_digit(c: u8) -> bool
   ensures result == (c >= 48 && c <= 57)
 {
   return c >= 48 && c <= 57;
 }
 
-fn trim_lo(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t)
+fn trim_lo(t: [u8], lo: usize, hi: usize) -> usize
+  requires 0 <= lo && lo <= hi && hi <= usize(len(t))
   ensures lo <= result && result <= hi
-  ensures result == hi || !is_space(t[result])
-  ensures forall q in lo..result: is_space(t[q])
+  ensures result == hi || !is_space(u8(t[result]))
+  ensures forall q in i64(lo)..i64(result): is_space(u8(t[q]))
 {
-  let mut k: i64 = lo;
-  while k < hi && is_space(t[k])
+  let mut k: usize = lo;
+  while k < hi && is_space(u8(t[k]))
     invariant lo <= k && k <= hi
-    invariant forall q in lo..k: is_space(t[q])
+    invariant forall q in i64(lo)..i64(k): is_space(u8(t[q]))
     decreases hi - k
   {
     k = k + 1;
@@ -37,16 +37,16 @@ fn trim_lo(t: str, lo: i64, hi: i64) -> i64
   return k;
 }
 
-fn trim_hi(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t)
+fn trim_hi(t: [u8], lo: usize, hi: usize) -> usize
+  requires 0 <= lo && lo <= hi && hi <= usize(len(t))
   ensures lo <= result && result <= hi
-  ensures result == lo || !is_space(t[result - 1])
-  ensures forall q in result..hi: is_space(t[q])
+  ensures result == lo || !is_space(u8(t[result - 1]))
+  ensures forall q in i64(result)..i64(hi): is_space(u8(t[q]))
 {
-  let mut k: i64 = hi;
-  while k > lo && is_space(t[k - 1])
+  let mut k: usize = hi;
+  while k > lo && is_space(u8(t[k - 1]))
     invariant lo <= k && k <= hi
-    invariant forall q in k..hi: is_space(t[q])
+    invariant forall q in i64(k)..i64(hi): is_space(u8(t[q]))
     decreases k - lo
   {
     k = k - 1;
@@ -55,20 +55,20 @@ fn trim_hi(t: str, lo: i64, hi: i64) -> i64
 }
 
 // /^\d+$/ over t[lo..hi]
-fn all_digits(t: str, lo: i64, hi: i64) -> bool
-  requires 0 <= lo && lo <= hi && hi <= len(t)
-  ensures result == (lo < hi && (forall q in lo..hi: is_digit(t[q])))
+fn all_digits(t: [u8], lo: usize, hi: usize) -> bool
+  requires 0 <= lo && lo <= hi && hi <= usize(len(t))
+  ensures result == (lo < hi && (forall q in i64(lo)..i64(hi): is_digit(u8(t[q]))))
 {
   if lo >= hi {
     return false;
   }
-  let mut k: i64 = lo;
+  let mut k: usize = lo;
   while k < hi
     invariant lo <= k && k <= hi
-    invariant forall q in lo..k: is_digit(t[q])
+    invariant forall q in i64(lo)..i64(k): is_digit(u8(t[q]))
     decreases hi - k
   {
-    if !is_digit(t[k]) {
+    if !is_digit(u8(t[k])) {
       return false;
     }
     k = k + 1;
@@ -77,13 +77,13 @@ fn all_digits(t: str, lo: i64, hi: i64) -> bool
 }
 
 // Number(t[lo..hi]) of a digit run, saturating at COUNT_CAP (KD-3)
-fn count(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t)
-  requires forall q in lo..hi: is_digit(t[q])
+fn count(t: [u8], lo: usize, hi: usize) -> i64
+  requires 0 <= lo && lo <= hi && hi <= usize(len(t))
+  requires forall q in i64(lo)..i64(hi): is_digit(u8(t[q]))
   ensures 0 <= result && result <= COUNT_CAP
 {
   let mut v: i64 = 0;
-  let mut k: i64 = lo;
+  let mut k: usize = lo;
   while k < hi
     invariant lo <= k && k <= hi
     invariant 0 <= v && v <= COUNT_CAP
@@ -99,20 +99,20 @@ fn count(t: str, lo: i64, hi: i64) -> i64
 }
 
 // t[at..hi] starts with p
-fn has_at(t: str, at: i64, hi: i64, p: str) -> bool
-  requires 0 <= at && at <= hi && hi <= len(t)
-  ensures result == (at + len(p) <= hi && (forall k in 0..len(p): t[at + k] == p[k]))
+fn has_at(t: [u8], at: usize, hi: usize, p: [u8]) -> bool
+  requires 0 <= at && at <= hi && hi <= usize(len(t))
+  ensures result == (at + usize(len(p)) <= hi && (forall k in 0..len(p): t[at + usize(k)] == p[k]))
 {
-  return at + len(p) <= hi && eq_range(t, at, p, 0, len(p));
+  return at + usize(len(p)) <= hi && eq_range(t, i64(at), p, 0, len(p));
 }
 
 // the first k in [from, hi) where t[k..hi] starts with p, or hi when there is none
-fn find(t: str, from: i64, hi: i64, p: str) -> i64
-  requires 0 <= from && from <= hi && hi <= len(t)
+fn find(t: [u8], from: usize, hi: usize, p: [u8]) -> usize
+  requires 0 <= from && from <= hi && hi <= usize(len(t))
   ensures from <= result && result <= hi
-  ensures result == hi || result + len(p) <= hi
+  ensures result == hi || result + usize(len(p)) <= hi
 {
-  let mut k: i64 = from;
+  let mut k: usize = from;
   while k < hi
     invariant from <= k && k <= hi
     decreases hi - k
@@ -126,16 +126,16 @@ fn find(t: str, from: i64, hi: i64, p: str) -> i64
 }
 
 // the first k in [from, hi) with t[k] == c, or hi
-fn next_byte(t: str, from: i64, hi: i64, c: i64) -> i64
-  requires 0 <= from && from <= hi && hi <= len(t)
+fn next_byte(t: [u8], from: usize, hi: usize, c: u8) -> usize
+  requires 0 <= from && from <= hi && hi <= usize(len(t))
   ensures from <= result && result <= hi
-  ensures result == hi || t[result] == c
-  ensures forall q in from..result: t[q] != c
+  ensures result == hi || t[result] == i64(c)
+  ensures forall q in i64(from)..i64(result): t[q] != i64(c)
 {
-  let mut k: i64 = from;
-  while k < hi && t[k] != c
+  let mut k: usize = from;
+  while k < hi && t[k] != i64(c)
     invariant from <= k && k <= hi
-    invariant forall q in from..k: t[q] != c
+    invariant forall q in i64(from)..i64(k): t[q] != i64(c)
     decreases hi - k
   {
     k = k + 1;
@@ -144,24 +144,24 @@ fn next_byte(t: str, from: i64, hi: i64, c: i64) -> i64
 }
 
 // t[lo..hi] === p
-fn same(t: str, lo: i64, hi: i64, p: str) -> bool
-  requires 0 <= lo && lo <= hi && hi <= len(t)
-  ensures !result || hi - lo == len(p)
+fn same(t: [u8], lo: usize, hi: usize, p: [u8]) -> bool
+  requires 0 <= lo && lo <= hi && hi <= usize(len(t))
+  ensures !result || hi - lo == usize(len(p))
 {
-  return hi - lo == len(p) && has_at(t, lo, hi, p);
+  return hi - lo == usize(len(p)) && has_at(t, lo, hi, p);
 }
 
 // the end of the digit run that starts at lo
-fn digits_end(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t)
+fn digits_end(t: [u8], lo: usize, hi: usize) -> usize
+  requires 0 <= lo && lo <= hi && hi <= usize(len(t))
   ensures lo <= result && result <= hi
-  ensures result == hi || !is_digit(t[result])
-  ensures forall q in lo..result: is_digit(t[q])
+  ensures result == hi || !is_digit(u8(t[result]))
+  ensures forall q in i64(lo)..i64(result): is_digit(u8(t[q]))
 {
-  let mut k: i64 = lo;
-  while k < hi && is_digit(t[k])
+  let mut k: usize = lo;
+  while k < hi && is_digit(u8(t[k]))
     invariant lo <= k && k <= hi
-    invariant forall q in lo..k: is_digit(t[q])
+    invariant forall q in i64(lo)..i64(k): is_digit(u8(t[q]))
     decreases hi - k
   {
     k = k + 1;
@@ -170,9 +170,9 @@ fn digits_end(t: str, lo: i64, hi: i64) -> i64
 }
 
 // t[lo..hi] as a String; the cuts are next to ASCII bytes, so the check is never false on a str
-fn copy_span(t: str, lo: i64, hi: i64) -> String ! alloc
-  requires 0 <= lo && lo <= hi && hi <= len(t)
-  ensures len(result) <= hi - lo
+fn copy_span(t: str, lo: usize, hi: usize) -> String ! alloc
+  requires 0 <= lo && lo <= hi && hi <= usize(len(t))
+  ensures usize(len(result)) <= hi - lo
 {
   if is_char_boundary(t, lo) && is_char_boundary(t, hi) {
     return string_from(subview(t, lo, hi));
@@ -191,15 +191,15 @@ fn present(o: Option<i64>) -> bool
 }
 
 // a byte range of the input; `lo == hi` is the empty text
-struct Span { lo: i64, hi: i64 }
+struct Span { lo: usize, hi: usize }
 
 
-fn mib(t: str, lo: i64, hi: i64) -> Option<i64>
-  requires 0 <= lo && lo <= hi && hi <= len(t)
+fn mib(t: [u8], lo: usize, hi: usize) -> Option<i64>
+  requires 0 <= lo && lo <= hi && hi <= usize(len(t))
   ensures !is_some(result) || (0 <= some_val(result) && some_val(result) <= COUNT_CAP)
 {
-  let a: i64 = trim_lo(t, lo, hi);
-  let b: i64 = trim_hi(t, a, hi);
+  let a: usize = trim_lo(t, lo, hi);
+  let b: usize = trim_hi(t, a, hi);
   if !all_digits(t, a, b) {
     return None;
   }
@@ -211,19 +211,20 @@ fn mib(t: str, lo: i64, hi: i64) -> Option<i64>
 }
 
 
-fn name_of(t: str, lo: i64, cut: i64) -> String ! alloc
+fn name_of(t: str, lo: usize, cut: usize) -> String ! alloc
   requires 0 <= lo && lo <= cut && cut <= len(t) && len(t) <= TEXT_LIMIT
 {
+  let bytes: ref [u8] = str_bytes(t);
   let mut out: String = string_new();
-  let mut at: i64 = lo;
+  let mut at: usize = lo;
   while at <= cut
     invariant lo <= at && at <= cut + 1
-    invariant len(out) <= 2 * (at - lo)
+    invariant usize(len(out)) <= 2 * (at - lo)
     decreases cut + 1 - at
   {
-    let end: i64 = next_byte(t, at, cut, 44);
-    let a: i64 = trim_lo(t, at, end);
-    let b: i64 = trim_hi(t, a, end);
+    let end: usize = next_byte(bytes, at, cut, 44);
+    let a: usize = trim_lo(bytes, at, end);
+    let b: usize = trim_hi(bytes, a, end);
     if is_char_boundary(t, a) && is_char_boundary(t, b) {
       out = string_push_str(move out, subview(t, a, b));
     }
@@ -237,11 +238,11 @@ fn name_of(t: str, lo: i64, cut: i64) -> String ! alloc
 }
 
 
-fn base_start(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t)
+fn base_start(t: [u8], lo: usize, hi: usize) -> usize
+  requires 0 <= lo && lo <= hi && hi <= usize(len(t))
   ensures lo <= result && result <= hi
 {
-  let mut k: i64 = hi;
+  let mut k: usize = hi;
   while k > lo && t[k - 1] != 47 && t[k - 1] != 92
     invariant lo <= k && k <= hi
     decreases k - lo
@@ -267,28 +268,28 @@ pub fn clamp_percent(value: i64) -> i64
 }
 
 // split(/\n(?=\s*\+-o )/): a `\n` at k starts a new block when spaces (new lines too) and then `+-o ` follow it
-fn block_break(t: str, k: i64, hi: i64) -> bool
-  requires 0 <= k && k < hi && hi <= len(t)
+fn block_break(t: [u8], k: usize, hi: usize) -> bool
+  requires 0 <= k && k < hi && hi <= usize(len(t))
 {
-  let s: i64 = trim_lo(t, k + 1, hi);
-  return has_at(t, s, hi, "+-o ");
+  let s: usize = trim_lo(t, k + 1, hi);
+  return has_at(t, s, hi, str_bytes("+-o "));
 }
 
 // /"<key>"\s*=\s*(\d+)/.exec(block)?.[1]: the first `"<key>"` followed by spaces, `=`, spaces and a digit run
-fn key_count(t: str, lo: i64, hi: i64, key: str) -> Option<i64>
-  requires 0 <= lo && lo <= hi && hi <= len(t)
+fn key_count(t: [u8], lo: usize, hi: usize, key: [u8]) -> Option<i64>
+  requires 0 <= lo && lo <= hi && hi <= usize(len(t))
   ensures !is_some(result) || (0 <= some_val(result) && some_val(result) <= COUNT_CAP)
 {
-  let mut at: i64 = find(t, lo, hi, key);
+  let mut at: usize = find(t, lo, hi, key);
   while at < hi
     invariant lo <= at && at <= hi
-    invariant at == hi || at + len(key) <= hi
+    invariant at == hi || at + usize(len(key)) <= hi
     decreases hi - at
   {
-    let e: i64 = trim_lo(t, at + len(key), hi);
+    let e: usize = trim_lo(t, at + usize(len(key)), hi);
     if e < hi && t[e] == 61 {
-      let d: i64 = trim_lo(t, e + 1, hi);
-      let f: i64 = digits_end(t, d, hi);
+      let d: usize = trim_lo(t, e + 1, hi);
+      let f: usize = digits_end(t, d, hi);
       if f > d {
         return Some(count(t, d, f));
       }
@@ -299,38 +300,38 @@ fn key_count(t: str, lo: i64, hi: i64, key: str) -> Option<i64>
 }
 
 // /"model"\s*=\s*"([^"]+)"/.exec(block)?.[1]: empty span when none
-fn model(t: str, lo: i64, hi: i64) -> Span
-  requires 0 <= lo && lo <= hi && hi <= len(t)
+fn model(t: [u8], lo: usize, hi: usize) -> Span
+  requires 0 <= lo && lo <= hi && hi <= usize(len(t))
   ensures lo <= result.lo && result.lo <= result.hi && result.hi <= hi
 {
-  let mut at: i64 = find(t, lo, hi, "\"model\"");
+  let mut at: usize = find(t, lo, hi, str_bytes("\"model\""));
   while at < hi
     invariant lo <= at && at <= hi
     invariant at == hi || at + 7 <= hi
     decreases hi - at
   {
-    let e: i64 = trim_lo(t, at + 7, hi);
+    let e: usize = trim_lo(t, at + 7, hi);
     if e < hi && t[e] == 61 {
-      let q: i64 = trim_lo(t, e + 1, hi);
+      let q: usize = trim_lo(t, e + 1, hi);
       if q < hi && t[q] == 34 {
-        let z: i64 = next_byte(t, q + 1, hi, 34);
+        let z: usize = next_byte(t, q + 1, hi, 34);
         if z < hi && z > q + 1 {
           return Span { lo: q + 1, hi: z };
         }
       }
     }
-    at = find(t, at + 1, hi, "\"model\"");
+    at = find(t, at + 1, hi, str_bytes("\"model\""));
   }
   return Span { lo: lo, hi: lo };
 }
 
 
-fn unit_of(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t)
+fn unit_of(t: [u8], lo: usize, hi: usize) -> i64
+  requires 0 <= lo && lo <= hi && hi <= usize(len(t))
   ensures result == 0 || result == 1 || result == 1024 || result == 1048576 || result == 1073741824
   ensures lo == hi ==> result == 1
 {
-  let w: i64 = hi - lo;
+  let w: usize = hi - lo;
   if w == 0 {
     return 1;
   }
@@ -352,22 +353,22 @@ fn unit_of(t: str, lo: i64, hi: i64) -> i64
 }
 
 
-fn size_of(t: str, has: bool, lo: i64, hi: i64) -> Option<i64>
-  requires 0 <= lo && lo <= hi && hi <= len(t)
+fn size_of(t: [u8], has: bool, lo: usize, hi: usize) -> Option<i64>
+  requires 0 <= lo && lo <= hi && hi <= usize(len(t))
   ensures !has ==> !is_some(result)
   ensures !is_some(result) || (0 <= some_val(result) && some_val(result) <= COUNT_CAP)
 {
   if !has {
     return None;
   }
-  let a: i64 = trim_lo(t, lo, hi);
-  let b: i64 = trim_hi(t, a, hi);
-  let d: i64 = digits_end(t, a, b);
+  let a: usize = trim_lo(t, lo, hi);
+  let b: usize = trim_hi(t, a, hi);
+  let d: usize = digits_end(t, a, b);
   if d == a {
     return None;
   }
-  let u: i64 = trim_lo(t, d, b);
-  let mut k: i64 = u;
+  let u: usize = trim_lo(t, d, b);
+  let mut k: usize = u;
   while k < b && ((t[k] | 32) >= 97 && (t[k] | 32) <= 122)
     invariant u <= k && k <= b
     decreases b - k
@@ -389,23 +390,23 @@ fn size_of(t: str, has: bool, lo: i64, hi: i64) -> Option<i64>
 }
 
 
-fn slot_of(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t)
+fn slot_of(t: [u8], lo: usize, hi: usize) -> i64
+  requires 0 <= lo && lo <= hi && hi <= usize(len(t))
   ensures -1 <= result && result <= 4
 {
-  if same(t, lo, hi, "drm-driver") {
+  if same(t, lo, hi, str_bytes("drm-driver")) {
     return 0;
   }
-  if same(t, lo, hi, "drm-resident-vram") {
+  if same(t, lo, hi, str_bytes("drm-resident-vram")) {
     return 1;
   }
-  if same(t, lo, hi, "drm-memory-vram") {
+  if same(t, lo, hi, str_bytes("drm-memory-vram")) {
     return 2;
   }
-  if same(t, lo, hi, "drm-pdev") {
+  if same(t, lo, hi, str_bytes("drm-pdev")) {
     return 3;
   }
-  if same(t, lo, hi, "drm-client-id") {
+  if same(t, lo, hi, str_bytes("drm-client-id")) {
     return 4;
   }
   return -1;
@@ -417,10 +418,11 @@ struct Fdinfo { has: bool, vram: i64, pdev: Span, client: Span }
 fn fd_fields(content: str) -> Fdinfo
   requires len(content) <= TEXT_LIMIT
   ensures 0 <= result.vram && result.vram <= COUNT_CAP
-  ensures 0 <= result.pdev.lo && result.pdev.lo <= result.pdev.hi && result.pdev.hi <= len(content)
-  ensures 0 <= result.client.lo && result.client.lo <= result.client.hi && result.client.hi <= len(content)
+  ensures 0 <= result.pdev.lo && result.pdev.lo <= result.pdev.hi && result.pdev.hi <= usize(len(content))
+  ensures 0 <= result.client.lo && result.client.lo <= result.client.hi && result.client.hi <= usize(len(content))
 {
-  let n: i64 = len(content);
+  let bytes: ref [u8] = str_bytes(content);
+  let n: usize = usize(len(content));
   let mut driver: Span = Span { lo: 0, hi: 0 };
   let mut resident: Span = Span { lo: 0, hi: 0 };
   let mut memory: Span = Span { lo: 0, hi: 0 };
@@ -428,7 +430,7 @@ fn fd_fields(content: str) -> Fdinfo
   let mut client: Span = Span { lo: 0, hi: 0 };
   let mut has_resident: bool = false;
   let mut has_memory: bool = false;
-  let mut lo: i64 = 0;
+  let mut lo: usize = 0;
   while lo <= n
     invariant 0 <= lo && lo <= n + 1
     invariant 0 <= driver.lo && driver.lo <= driver.hi && driver.hi <= n
@@ -438,13 +440,13 @@ fn fd_fields(content: str) -> Fdinfo
     invariant 0 <= client.lo && client.lo <= client.hi && client.hi <= n
     decreases n + 1 - lo
   {
-    let hi: i64 = next_byte(content, lo, n, 10);
-    let at: i64 = next_byte(content, lo, hi, 58);
+    let hi: usize = next_byte(bytes, lo, n, 10);
+    let at: usize = next_byte(bytes, lo, hi, 58);
     if at < hi && at > lo {
-      let ka: i64 = trim_lo(content, lo, at);
-      let slot: i64 = slot_of(content, ka, trim_hi(content, ka, at));
-      let va: i64 = trim_lo(content, at + 1, hi);
-      let vb: i64 = trim_hi(content, va, hi);
+      let ka: usize = trim_lo(bytes, lo, at);
+      let slot: i64 = slot_of(bytes, ka, trim_hi(bytes, ka, at));
+      let va: usize = trim_lo(bytes, at + 1, hi);
+      let vb: usize = trim_hi(bytes, va, hi);
       if slot == 0 {
         driver = Span { lo: va, hi: vb };
       } else if slot == 1 {
@@ -461,12 +463,12 @@ fn fd_fields(content: str) -> Fdinfo
     }
     lo = hi + 1;
   }
-  if !same(content, driver.lo, driver.hi, "amdgpu") {
+  if !same(bytes, driver.lo, driver.hi, str_bytes("amdgpu")) {
     return Fdinfo { has: false, vram: 0, pdev: Span { lo: 0, hi: 0 }, client: Span { lo: 0, hi: 0 } };
   }
-  let mut vram: Option<i64> = size_of(content, has_resident, resident.lo, resident.hi);
+  let mut vram: Option<i64> = size_of(bytes, has_resident, resident.lo, resident.hi);
   if !present(vram) {
-    vram = size_of(content, has_memory, memory.lo, memory.hi);
+    vram = size_of(bytes, has_memory, memory.lo, memory.hi);
   }
   match vram {
     Some(v) => { return Fdinfo { has: true, vram: v, pdev: pdev, client: client }; }
@@ -499,16 +501,16 @@ pub struct GpuSample {
 }
 pub struct NvidiaApp { pid: i64, name: String, memory: Option<i64> }
 
-fn field(t: str, lo: i64, hi: i64) -> Span
-  requires 0 <= lo && lo <= hi && hi <= len(t)
+fn field(t: [u8], lo: usize, hi: usize) -> Span
+  requires 0 <= lo && lo <= hi && hi <= usize(len(t))
   ensures lo <= result.lo && result.lo <= result.hi && result.hi <= hi
 {
-  let a: i64 = trim_lo(t, lo, hi);
+  let a: usize = trim_lo(t, lo, hi);
   return Span { lo: a, hi: trim_hi(t, a, hi) };
 }
 
-fn number(t: str, lo: i64, hi: i64) -> Option<i64>
-  requires 0 <= lo && lo <= hi && hi <= len(t)
+fn number(t: [u8], lo: usize, hi: usize) -> Option<i64>
+  requires 0 <= lo && lo <= hi && hi <= usize(len(t))
   ensures is_some(result) ==> 0 <= some_val(result) && some_val(result) <= COUNT_CAP
 {
   if all_digits(t, lo, hi) { return Some(count(t, lo, hi)); }
@@ -548,51 +550,53 @@ pub fn nvidia_gpus(usage: str, inventory: str) -> Vec<GpuSample> ! alloc
   requires len(usage) <= TEXT_LIMIT && len(inventory) <= TEXT_LIMIT
   ensures len(result) <= len(usage)
 {
-  let mut devices: HashMap<ref str, i64> = map_new::<ref str, i64>();
-  let mut lo: i64 = 0;
-  while lo < len(inventory)
-    invariant 0 <= lo && lo <= len(inventory) + 1 && len(devices) <= lo
-    decreases len(inventory) + 1 - lo
+  let hardware: ref [u8] = str_bytes(inventory);
+  let samples: ref [u8] = str_bytes(usage);
+  let mut devices: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  let mut lo: usize = 0;
+  while lo < usize(len(inventory))
+    invariant 0 <= lo && lo <= usize(len(inventory)) + 1 && usize(len(devices)) <= lo
+    decreases usize(len(inventory)) + 1 - lo
   {
-    let hi: i64 = next_byte(inventory, lo, len(inventory), 10);
-    let first: i64 = next_byte(inventory, lo, hi, 44);
-    let key: Span = field(inventory, lo, first);
-    if first < hi && key.lo < key.hi && next_byte(inventory, first + 1, hi, 44) < hi
+    let hi: usize = next_byte(hardware, lo, usize(len(inventory)), 10);
+    let first: usize = next_byte(hardware, lo, hi, 44);
+    let key: Span = field(hardware, lo, first);
+    if first < hi && key.lo < key.hi && next_byte(hardware, first + 1, hi, 44) < hi
       && is_char_boundary(inventory, key.lo) && is_char_boundary(inventory, key.hi) {
-      devices = map_insert::<ref str, i64>(move devices, subview(inventory, key.lo, key.hi), first + 1);
+      devices = map_insert::<ref str, usize>(move devices, subview(inventory, key.lo, key.hi), first + 1);
     }
     lo = hi + 1;
   }
   let mut rows: Vec<GpuSample> = vec_new::<GpuSample>();
   lo = 0;
-  while lo < len(usage)
-    invariant 0 <= lo && lo <= len(usage) + 1 && len(rows) <= lo && len(rows) <= len(usage)
-    decreases len(usage) + 1 - lo
+  while lo < usize(len(usage))
+    invariant 0 <= lo && lo <= usize(len(usage)) + 1 && usize(len(rows)) <= lo && usize(len(rows)) <= usize(len(usage))
+    decreases usize(len(usage)) + 1 - lo
   {
-    let hi: i64 = next_byte(usage, lo, len(usage), 10);
-    let first: i64 = next_byte(usage, lo, hi, 44);
-    let key: Span = field(usage, lo, first);
+    let hi: usize = next_byte(samples, lo, usize(len(usage)), 10);
+    let first: usize = next_byte(samples, lo, hi, 44);
+    let key: Span = field(samples, lo, first);
     if first < hi && key.lo < key.hi && is_char_boundary(usage, key.lo) && is_char_boundary(usage, key.hi) {
-      let second: i64 = next_byte(usage, first + 1, hi, 44);
+      let second: usize = next_byte(samples, first + 1, hi, 44);
       if second < hi {
-        let pct: Span = field(usage, first + 1, second);
-        let busy: Option<i64> = percent(number(usage, pct.lo, pct.hi));
-        let used: Option<i64> = mib(usage, second + 1, next_byte(usage, second + 1, hi, 44));
+        let pct: Span = field(samples, first + 1, second);
+        let busy: Option<i64> = percent(number(samples, pct.lo, pct.hi));
+        let used: Option<i64> = mib(samples, second + 1, next_byte(samples, second + 1, hi, 44));
         let mut name: String = string_new();
         let mut total: Option<i64> = None;
         let uuid: ref str = subview(usage, key.lo, key.hi);
-        match map_get::<ref str, i64>(devices, uuid) {
+        match map_get::<ref str, usize>(devices, uuid) {
           Some(start) => {
-            if 0 <= start && start <= len(inventory) {
-              let end: i64 = next_byte(inventory, start, len(inventory), 10);
-              let mut cut: i64 = end;
+            if start <= usize(len(inventory)) {
+              let end: usize = next_byte(hardware, start, usize(len(inventory)), 10);
+              let mut cut: usize = end;
               while cut > start && inventory[cut - 1] != 44
                 invariant start <= cut && cut <= end
                 decreases cut - start
               { cut = cut - 1; }
               if cut > start {
                 name = name_of(inventory, start, cut - 1);
-                total = mib(inventory, cut, end);
+                total = mib(hardware, cut, end);
               }
             }
           }
@@ -608,14 +612,14 @@ pub fn nvidia_gpus(usage: str, inventory: str) -> Vec<GpuSample> ! alloc
   return move rows;
 }
 
-fn attribute(t: str, lo: i64, hi: i64, key: str, delimiter: i64) -> Option<i64>
-  requires 0 <= lo && lo <= hi && hi <= len(t)
+fn attribute(t: [u8], lo: usize, hi: usize, key: [u8], delimiter: u8) -> Option<usize>
+  requires 0 <= lo && lo <= hi && hi <= usize(len(t))
   ensures is_some(result) ==> lo <= some_val(result) && some_val(result) <= hi
 {
-  let at: i64 = trim_lo(t, lo, hi);
+  let at: usize = trim_lo(t, lo, hi);
   if has_at(t, at, hi, key) {
-    let sep: i64 = trim_lo(t, at + len(key), hi);
-    if sep < hi && t[sep] == delimiter { return Some(trim_lo(t, sep + 1, hi)); }
+    let sep: usize = trim_lo(t, at + usize(len(key)), hi);
+    if sep < hi && t[sep] == i64(delimiter) { return Some(trim_lo(t, sep + 1, hi)); }
   }
   return None;
 }
@@ -624,22 +628,23 @@ pub fn nvidia_apps(output: str) -> Vec<NvidiaApp> ! alloc
   requires len(output) <= TEXT_LIMIT
   ensures len(result) <= len(output)
 {
-  let n: i64 = len(output);
+  let bytes: ref [u8] = str_bytes(output);
+  let n: usize = usize(len(output));
   let mut rows: Vec<NvidiaApp> = vec_new::<NvidiaApp>();
   let mut by_pid: HashMap<i64, i64> = map_new::<i64, i64>();
-  let mut lo: i64 = 0;
+  let mut lo: usize = 0;
   while lo < n
-    invariant 0 <= lo && lo <= n + 1 && len(rows) <= lo && len(rows) <= n && len(by_pid) <= lo
+    invariant 0 <= lo && lo <= n + 1 && usize(len(rows)) <= lo && usize(len(rows)) <= n && usize(len(by_pid)) <= lo
     decreases n + 1 - lo
   {
-    let hi: i64 = next_byte(output, lo, n, 10);
-    let id_value: Option<i64> = attribute(output, lo, hi, "Process ID", 58);
+    let hi: usize = next_byte(bytes, lo, n, 10);
+    let id_value: Option<usize> = attribute(bytes, lo, hi, str_bytes("Process ID"), 58);
     lo = hi + 1;
     match id_value {
       Some(id) => {
-        let end: i64 = trim_hi(output, id, hi);
-        if hi < n && all_digits(output, id, end) {
-          let pid: i64 = count(output, id, end);
+        let end: usize = trim_hi(bytes, id, hi);
+        if hi < n && all_digits(bytes, id, end) {
+          let pid: i64 = count(bytes, id, end);
           let mut name: Option<Span> = None;
           let mut memory: Option<i64> = None;
           while lo < n
@@ -647,15 +652,15 @@ pub fn nvidia_apps(output: str) -> Vec<NvidiaApp> ! alloc
             invariant is_some(name) ==> 0 <= some_val(name).lo && some_val(name).lo <= some_val(name).hi && some_val(name).hi <= n
             decreases n + 1 - lo
           {
-            let h: i64 = next_byte(output, lo, n, 10);
-            if present(attribute(output, lo, h, "Process ID", 58)) { break; }
+            let h: usize = next_byte(bytes, lo, n, 10);
+            if let Some(next_id) = attribute(bytes, lo, h, str_bytes("Process ID"), 58) { break; }
             match name {
               None => {
-                match attribute(output, lo, h, "Name", 58) {
+                match attribute(bytes, lo, h, str_bytes("Name"), 58) {
                   Some(a) => {
-                    let b: i64 = trim_hi(output, a, h);
-                    let base: i64 = base_start(output, a, b);
-                    let start: i64 = if base == b { a } else { base };
+                    let b: usize = trim_hi(bytes, a, h);
+                    let base: usize = base_start(bytes, a, b);
+                    let start: usize = if base == b { a } else { base };
                     name = Some(Span { lo: start, hi: b });
                   }
                   None => {}
@@ -664,11 +669,11 @@ pub fn nvidia_apps(output: str) -> Vec<NvidiaApp> ! alloc
               Some(_) => {}
             }
             if !present(memory) {
-              match attribute(output, lo, h, "Used GPU Memory", 58) {
+              match attribute(bytes, lo, h, str_bytes("Used GPU Memory"), 58) {
                 Some(a) => {
-                  let b: i64 = digits_end(output, a, h);
-                  let unit: Span = field(output, b, h);
-                  if same(output, unit.lo, unit.hi, "MiB") { memory = mib(output, a, b); }
+                  let b: usize = digits_end(bytes, a, h);
+                  let unit: Span = field(bytes, b, h);
+                  if same(bytes, unit.lo, unit.hi, str_bytes("MiB")) { memory = mib(bytes, a, b); }
                 }
                 None => {}
               }
@@ -700,24 +705,24 @@ pub fn nvidia_apps(output: str) -> Vec<NvidiaApp> ! alloc
   return move rows;
 }
 
-fn apple_id(t: str, lo: i64, hi: i64) -> Span
-  requires 0 <= lo && lo <= hi && hi <= len(t)
+fn apple_id(t: [u8], lo: usize, hi: usize) -> Span
+  requires 0 <= lo && lo <= hi && hi <= usize(len(t))
   ensures lo <= result.lo && result.lo <= result.hi && result.hi <= hi
 {
-  let mut k: i64 = trim_lo(t, lo, hi);
-  let end: i64 = next_byte(t, k, hi, 10);
-  if has_at(t, k, end, "+-o ") {
+  let mut k: usize = trim_lo(t, lo, hi);
+  let end: usize = next_byte(t, k, hi, 10);
+  if has_at(t, k, end, str_bytes("+-o ")) {
     k = k + 4;
     while k + 5 < end
       invariant lo + 4 <= k && k <= end
       decreases end - k
     {
       let prev: i64 = t[k - 1];
-      if !is_digit(prev) && prev != 95 && !((prev | 32) >= 97 && (prev | 32) <= 122)
+      if !is_digit(u8(prev)) && prev != 95 && !((prev | 32) >= 97 && (prev | 32) <= 122)
           && (t[k] | 32) == 105 && (t[k+1] | 32) == 100 && t[k+2] == 32
           && t[k+3] == 48 && (t[k+4] | 32) == 120 {
-        let mut stop: i64 = k + 5;
-        while stop < end && (is_digit(t[stop]) || ((t[stop] | 32) >= 97 && (t[stop] | 32) <= 102))
+        let mut stop: usize = k + 5;
+        while stop < end && (is_digit(u8(t[stop])) || ((t[stop] | 32) >= 97 && (t[stop] | 32) <= 102))
           invariant k + 5 <= stop && stop <= end
           decreases end - stop
         { stop = stop + 1; }
@@ -729,17 +734,17 @@ fn apple_id(t: str, lo: i64, hi: i64) -> Span
   return Span { lo: lo, hi: lo };
 }
 
-fn stats_line(t: str, lo: i64, hi: i64) -> Span
-  requires 0 <= lo && lo <= hi && hi <= len(t)
+fn stats_line(t: [u8], lo: usize, hi: usize) -> Span
+  requires 0 <= lo && lo <= hi && hi <= usize(len(t))
   ensures lo <= result.lo && result.lo <= result.hi && result.hi <= hi
 {
-  let mut k: i64 = lo;
+  let mut k: usize = lo;
   while k < hi
     invariant lo <= k && k <= hi + 1
     decreases hi + 1 - k
   {
-    let end: i64 = next_byte(t, k, hi, 10);
-    match attribute(t, k, end, "\"PerformanceStatistics\"", 61) {
+    let end: usize = next_byte(t, k, hi, 10);
+    match attribute(t, k, end, str_bytes("\"PerformanceStatistics\""), 61) {
       Some(start) => { return Span { lo: start, hi: end }; }
       None => {}
     }
@@ -753,27 +758,28 @@ pub fn apple_gpus(output: str, arm: bool) -> Vec<GpuSample> ! alloc
   ensures !arm ==> len(result) == 0
   ensures len(result) <= len(output)
 {
+  let bytes: ref [u8] = str_bytes(output);
   let mut rows: Vec<GpuSample> = vec_new::<GpuSample>();
   if !arm { return move rows; }
   let mut slots: HashMap<ref str, i64> = map_new::<ref str, i64>();
-  let n: i64 = len(output);
-  let mut lo: i64 = 0;
+  let n: usize = usize(len(output));
+  let mut lo: usize = 0;
   while lo < n
-    invariant 0 <= lo && lo <= n + 1 && len(rows) <= lo && len(rows) <= n && len(slots) <= lo
+    invariant 0 <= lo && lo <= n + 1 && usize(len(rows)) <= lo && usize(len(rows)) <= n && usize(len(slots)) <= lo
     decreases n + 1 - lo
   {
-    let mut hi: i64 = next_byte(output, lo, n, 10);
-    while hi < n && !block_break(output, hi, n)
+    let mut hi: usize = next_byte(bytes, lo, n, 10);
+    while hi < n && !block_break(bytes, hi, n)
       invariant lo <= hi && hi <= n
       decreases n - hi
-    { hi = next_byte(output, hi + 1, n, 10); }
-    let id: Span = apple_id(output, lo, hi);
-    let stats: Span = stats_line(output, lo, hi);
+    { hi = next_byte(bytes, hi + 1, n, 10); }
+    let id: Span = apple_id(bytes, lo, hi);
+    let stats: Span = stats_line(bytes, lo, hi);
     if id.lo < id.hi && stats.lo < stats.hi && is_char_boundary(output, id.lo) && is_char_boundary(output, id.hi) {
-      let busy: Option<i64> = percent(key_count(output, stats.lo, stats.hi, "\"Device Utilization %\""));
-      let used: Option<i64> = key_count(output, stats.lo, stats.hi, "\"In use system memory\"");
+      let busy: Option<i64> = percent(key_count(bytes, stats.lo, stats.hi, str_bytes("\"Device Utilization %\"")));
+      let used: Option<i64> = key_count(bytes, stats.lo, stats.hi, str_bytes("\"In use system memory\""));
       if present(busy) || present(used) {
-        let m: Span = model(output, lo, hi);
+        let m: Span = model(bytes, lo, hi);
         let mut name: String = string_new();
         if m.lo < m.hi { name = copy_span(output, m.lo, m.hi); }
         else { name = string_from("Apple GPU"); }
@@ -808,8 +814,8 @@ pub struct AmdRead { gpus: Vec<GpuSample>, incomplete: bool }
 fn file_count(text: Option<String>) -> Option<i64> {
   match text {
     Some(t) => {
-      let digits: Span = field(t, 0, len(t));
-      return number(t, digits.lo, digits.hi);
+      let digits: Span = field(str_bytes(t), 0, usize(len(t)));
+      return number(str_bytes(t), digits.lo, digits.hi);
     }
     None => { return None; }
   }
@@ -818,8 +824,8 @@ fn file_count(text: Option<String>) -> Option<i64> {
 fn amd_vendor(text: Option<String>) -> bool {
   match text {
     Some(t) => {
-      let a: Span = field(t, 0, len(t));
-      return same(t, a.lo, a.hi, "0x1002") || same(t, a.lo, a.hi, "0X1002");
+      let a: Span = field(str_bytes(t), 0, usize(len(t)));
+      return same(str_bytes(t), a.lo, a.hi, str_bytes("0x1002")) || same(str_bytes(t), a.lo, a.hi, str_bytes("0X1002"));
     }
     None => { return false; }
   }
@@ -828,7 +834,7 @@ fn amd_vendor(text: Option<String>) -> bool {
 fn amd_name(c: Card) -> String ! alloc {
   match c.product {
     Some(p) => {
-      let b: Span = field(p, 0, len(p));
+      let b: Span = field(str_bytes(p), 0, usize(len(p)));
       return copy_span(p, b.lo, b.hi);
     }
     None => {}
@@ -836,8 +842,8 @@ fn amd_name(c: Card) -> String ! alloc {
   let mut name: String = string_from("AMD GPU ");
   match c.device {
     Some(id) => {
-      let b: Span = field(id, 0, len(id));
-      if b.hi - b.lo <= TEXT_LIMIT && is_char_boundary(id, b.lo) && is_char_boundary(id, b.hi) {
+      let b: Span = field(str_bytes(id), 0, usize(len(id)));
+      if b.hi - b.lo <= usize(TEXT_LIMIT) && is_char_boundary(id, b.lo) && is_char_boundary(id, b.hi) {
         name = string_push_str(move name, subview(id, b.lo, b.hi));
       }
     }
@@ -857,14 +863,12 @@ pub fn amd_gpus(take input: Vec<Card>) -> AmdRead ! alloc
   let mut gpus: Vec<GpuSample> = vec_new::<GpuSample>();
   let mut incomplete: bool = false;
   vec_sort_by::<Card>(inout cards, by_card);
-  let mut i: i64 = 0;
-  while i < len(cards)
-    invariant 0 <= i && i <= len(cards) && len(gpus) <= i
-    decreases len(cards) - i
+  for c in &cards
+    invariant len(gpus) <= index(c)
   {
-    let c: ref Card = vec_get::<Card>(cards, i);
-    i = i + 1;
-    if !has_at(c.card, 0, len(c.card), "card") || !all_digits(c.card, 4, len(c.card)) { continue; }
+    let card: ref str = c.card;
+    let bytes: ref [u8] = str_bytes(card);
+    if !has_at(bytes, 0, usize(len(bytes)), str_bytes("card")) || !all_digits(bytes, 4, usize(len(bytes))) { continue; }
     match c.vendor { None => { incomplete = true; } Some(_) => {} }
     if !amd_vendor(c.vendor) { continue; }
     let vram: Option<i64> = file_count(c.vram);

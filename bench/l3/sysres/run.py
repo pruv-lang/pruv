@@ -102,13 +102,7 @@ def run(tmp, pieces, args):
         src += [f'mod {name} {{', 'pub mod hand {', hand, judge, '}',
                 'pub mod generated {', out.read_text(), aliases, judge, '}}']
         arms.append(f'"{name}" => ({name}::hand::judge(v), {name}::generated::judge(v)),')
-    if args.time:
-        if 'process' not in pieces:
-            raise SystemExit('--time requires process')
-        src.append((HERE/'timing.rs').read_text())
     src += ['fn main(){',
-            'if std::env::args().len()>1 { let data:String=std::io::read_to_string(std::io::stdin()).unwrap();'
-            'let inputs:Vec<String>=serde_json::from_str(&data).unwrap();timing(&inputs.iter().map(String::as_str).collect::<Vec<_>>());return;}' if args.time else '',
             'for line in std::io::stdin().lock().lines(){',
             'let x:Value=serde_json::from_str(&line.unwrap()).unwrap(); let v=&x["input"];',
             'let pair=match x["piece"].as_str().unwrap(){', *arms, '_=>unreachable!()};',
@@ -146,11 +140,51 @@ def run(tmp, pieces, args):
     if failures:
         raise SystemExit(1)
     if args.time:
-        inputs = [c['input']['text'] for c in cases if c['piece']=='process' and c['input']['op']=='stat']
-        pairs = json.loads(sp.check_output([tmp/'judge','time'],input=json.dumps(inputs),text=True))
-        med = statistics.median
-        print(f"proc stat {len(pairs)} pairs, ns/input: hand {med(h for h,p in pairs):.2f}, "
-              f"Pruv {med(p for h,p in pairs):.2f}, median ratio {med(p/h for h,p in pairs):.3f}")
+        time_cache(tmp, cases)
+
+
+def time_cache(tmp, cases):
+    # Only cache is structurally aligned. Keep the timed release crate dependency-free.
+    traces = []
+    for case in cases:
+        if case['piece'] != 'cache':
+            continue
+        v = case['input']
+        row = [{'hardware': '0', 'disks': '1', 'exec': '2'}[v['kind']]]
+        for x in v['steps']:
+            row.extend('_' if x[k] is None else str(int(x[k]))
+                       for k in ('at', 'next', 'match', 'reset', 'race', 'warm'))
+        traces.append((len(v['steps']), case['name'], ' '.join(row) + '\n'))
+    (tmp/'Cargo.toml').write_text(
+        '[package]\nname="cache-time"\nversion="0.0.0"\nedition="2021"\n'
+        '[[bin]]\nname="cache-time"\npath="timing.rs"\n[workspace]\n')
+    (tmp/'timing.rs').write_text('mod hand {\n' + (HERE/'cache/hand.rs').read_text()
+                                 + '\n}\n#[path="cache.rs"] mod generated;\n'
+                                 + (HERE/'timing.rs').read_text())
+    guard(4)
+    sp.run(['cargo', 'build', '--release', '--offline', '--target-dir', tmp/'target'],
+           cwd=tmp, check=True)
+    exe = tmp/'target/release/cache-time'
+    data = sp.check_output([exe], input=''.join(t[2] for t in traces), text=True)
+    pairs = [tuple(map(float, line.split())) for line in data.splitlines()]
+    if len(pairs) != 12:
+        raise SystemExit('Incomplete cache timings')
+    hand, generated = zip(*pairs)
+    med = statistics.median
+    ratios = [p/h for h, p in pairs]
+    overlap = max(min(hand), min(generated)) <= min(max(hand), max(generated))
+    print(f'cache {len(pairs)} pairs, ns/step: hand {med(hand):.3f}, '
+          f'Pruv {med(generated):.3f}, median ratio {med(ratios):.4f}, range overlap {overlap}')
+    print('cache pairs', json.dumps(pairs))
+    count, name, largest = max(traces)
+    for side in ('hand', 'generated'):
+        darwin = platform.system() == 'Darwin'
+        result = sp.run(['/usr/bin/time', '-l' if darwin else '-v', exe, side],
+                        input=largest, capture_output=True, text=True, check=True,
+                        env=dict(os.environ, LC_ALL='C'))
+        pattern = r'(\d+)\s+maximum resident set size' if darwin else r'Maximum resident set size \(kbytes\):\s*(\d+)'
+        rss = int(re.search(pattern, result.stderr).group(1)) * (1 if darwin else 1024)
+        print(f'cache peak RSS {side} {name} ({count} steps) {rss} bytes')
 
 
 if __name__ == '__main__':
@@ -163,5 +197,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if any(name not in suites for name in args.pieces) or len(set(args.pieces)) != len(args.pieces):
         parser.error('Specify each suite at most once from '+', '.join(suites))
+    if args.time and args.pieces and "cache" not in args.pieces:
+        parser.error("--time requires cache")
     with tempfile.TemporaryDirectory(prefix='shadowsys_',suffix='_lair',dir='/tmp') as directory:
         run(Path(directory), args.pieces or suites, args)

@@ -4,24 +4,26 @@ pub struct Memory { total: f64, available: f64, free: f64, physical: f64, swap: 
 pub struct Request { auto: bool, written: bool, execution: bool, message: String,
   continuation: bool, delivery: bool, scheduled: bool, ai: bool }
 
-fn reading(text: str, key: str, decimal: bool) -> f64 {
+fn reading(text: str, key: str, decimal: bool) -> f64
+  requires len(key) > 0 && key[len(key)-1] < 128
+{
   for line in text.lines() {
-    if len(line) < len(key) || !eq_range(line,0,key,0,len(key)) { continue; }
-    let mut i: i64 = len(key);
+    if !line.starts_with(key) { continue; }
+    let mut i: usize = usize(len(key));
     if !decimal {
-      let begin: i64 = i;
-      while i < len(line) && (line[i] == 32 || (line[i] >= 9 && line[i] <= 13))
-        invariant begin <= i && i <= len(line)
-        decreases len(line)-i
+      let begin: usize = i;
+      while i < usize(len(line)) && (line[i] == 32 || (line[i] >= 9 && line[i] <= 13))
+        invariant begin <= i && i <= usize(len(line)) && is_char_boundary(line,i)
+        decreases usize(len(line))-i
       { i = i+1; }
       if i == begin { continue; }
     }
-    let mut j: i64 = i;
-    while j < len(line) && ((line[j]>=48 && line[j]<=57) || (decimal && line[j]==46))
-      invariant i <= j && j <= len(line)
-      decreases len(line)-j
+    let mut j: usize = i;
+    while j < usize(len(line)) && ((line[j]>=48 && line[j]<=57) || (decimal && line[j]==46))
+      invariant i <= j && j <= usize(len(line)) && is_char_boundary(line,j)
+      decreases usize(len(line))-j
     { j = j+1; }
-    if j > i && is_char_boundary(line,i) && is_char_boundary(line,j) {
+    if j > i {
       let token: ref str = subview(line,i,j);
       return match str_parse_f64(token) { Some(x) => x, None => -1.0 };
     }

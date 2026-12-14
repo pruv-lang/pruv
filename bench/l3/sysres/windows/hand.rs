@@ -410,7 +410,12 @@ fn collect(usage: &str, inventory: &str, skip_nvidia: bool) -> WindowsGpuRead {
             let mut memory = None;
             if let Some(x) = row.memory {
                 let floor = x.floor();
-                memory = Some(if x - floor >= 0.5 { floor + 1.0 } else { floor });
+                let value = if x - floor >= 0.5 { floor + 1.0 } else { floor };
+                memory = Some(if value == 0.0 {
+                    value.copysign(x)
+                } else {
+                    value
+                });
             }
             apps.push(WindowsGpuApp {
                 pid: id,

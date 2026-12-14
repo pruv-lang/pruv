@@ -7,9 +7,8 @@ pub struct Unload { target: Option<String>, sent: bool, ok: bool }
 
 // URL IPv4 numbers may use hex or octal and omit zero octets.
 fn local_ipv4(host: str) -> bool {
-  let mut end: i64 = len(host);
+  let mut end: usize = usize(len(host));
   if end>0 && host.ends_with(".") { end = end-1; }
-  if !is_char_boundary(host,end) { return false; }
   let address: ref str = subview(host,0,end);
   let mut count: i64 = 0;
   let mut first: i64 = 0;
@@ -22,11 +21,11 @@ fn local_ipv4(host: str) -> bool {
     let octal: bool = !hex && len(part)>1 && part.starts_with("0");
     let radix: i64 = if hex { 16 } else { if octal { 8 } else { 10 } };
     last = 0;
-    for i in 0..len(part)
+    for i in usize(0)..usize(len(part))
       invariant 0<=last && last<=4294967295
     {
       if hex && i<2 { continue; }
-      let c: i64 = part[i];
+      let c: i64 = i64(part[i]);
       let mut digit: i64 = -1;
       if c>=48 && c<=57 { digit = c-48; }
       else if c>=97 && c<=102 { digit = c-87; }
@@ -73,7 +72,7 @@ fn origin(raw: str, environment_mode: bool) -> Option<Server> ! alloc {
       if len(number)>0 {
         for j in 0..len(number) { if number[j]<48 || number[j]>57 { return None; } }
         let Some(n) = str_parse_i64(number) else { return None; };
-        if n<0 || n>65535 { return None; }
+        if n>65535 { return None; }
         if (https && n!=443) || (!https && n!=80) { port = Some(n); }
       }
     }
@@ -81,8 +80,7 @@ fn origin(raw: str, environment_mode: bool) -> Option<Server> ! alloc {
   let empty: bool = match port { None => true, Some(v) => false }; if !scheme && empty { port = Some(11434); }
   if !is_char_boundary(s,stop) { return None; }
   let host: ref str = subview(s,at,stop);
-  let mut url: String = string_from("http://");
-  if https { url = string_from("https://"); }
+  let mut url: String = if https { string_from("https://") } else { string_from("http://") };
   if host=="localhost" || host=="[::1]" {
     url = string_push_str(move url,host);
   } else if host=="[::]" || local_ipv4(host) || (!scheme && len(host)==0 && stop<end) {
@@ -105,7 +103,7 @@ fn add(inout urls: Vec<Server>, take url: Server) -> () ! alloc
   requires len(urls)<1099511627776
   ensures len(urls)<=len(old(urls))+1
 {
-  for i in 0..len(urls) { if string_eq(vec_get::<Server>(urls,i).key,url.key) { return; } }
+  for server in &urls { if string_eq(server.key,url.key) { return; } }
   urls = vec_push::<Server>(move urls,move url);
 }
 
@@ -116,10 +114,9 @@ pub fn servers(host: str, providers: Vec<Provider>) -> Vec<Server> ! alloc
   let mut urls: Vec<Server> = vec_new::<Server>();
   add(inout urls,environment(host));
   add(inout urls,environment(""));
-  for i in 0..len(providers)
-    invariant len(urls)<=i+2
+  for p in &providers
+    invariant len(urls)<=index(p)+2
   {
-    let p: ref Provider = vec_get::<Provider>(providers,i);
     if p.kind=="ollama" {
       if let Some(url) = origin(p.url,false) { add(inout urls,move url); }
     }
@@ -129,16 +126,13 @@ pub fn servers(host: str, providers: Vec<Provider>) -> Vec<Server> ! alloc
 
 pub fn loaded(urls: Vec<Server>, lists: Vec<List>) -> Vec<Loaded> ! alloc {
   let mut out: Vec<Loaded> = vec_new::<Loaded>();
-  for i in 0..len(urls) {
-    let url: ref Server = vec_get::<Server>(urls,i);
-    for j in 0..len(lists) {
-      let list: ref List = vec_get::<List>(lists,j);
+  for url in &urls {
+    for list in &lists {
       if !string_eq(list.origin,url.origin) { continue; }
       let mut seen: HashSet<ref str> = set_new::<ref str>();
-      for k in 0..len(list.models)
-        invariant len(seen) <= k
+      for m in &list.models
+        invariant len(seen) <= index(m)
       {
-        let m: ref Model = vec_get::<Model>(list.models,k);
         let first: bool = set_insert::<ref str>(inout seen,m.name);
         if first && len(out)<1099511627776 {
           out = vec_push::<Loaded>(move out,Loaded {name: string_from(m.name), size: m.size, vram: m.vram, base: string_from(url.origin)});
@@ -157,14 +151,11 @@ pub fn unload(urls: Vec<Server>, host: str, base: Option<String>, name: str, lis
   if let Some(s) = base { requested = origin(s,false); }
   else { requested = Some(environment(host)); }
   if let Some(url) = requested {
-    for i in 0..len(urls) {
-      let server: ref Server = vec_get::<Server>(urls,i);
+    for server in &urls {
       if !string_eq(url.key,server.key) { continue; }
-      for j in 0..len(lists) {
-        let list: ref List = vec_get::<List>(lists,j);
+      for list in &lists {
         if !string_eq(server.origin,list.origin) { continue; }
-        for k in 0..len(list.models) {
-          let m: ref Model = vec_get::<Model>(list.models,k);
+        for m in &list.models {
           if string_eq(m.name,name) { return Unload { target: Some(string_from(server.origin)), sent: true, ok: success }; }
         }
         break;

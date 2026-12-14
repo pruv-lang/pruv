@@ -41,7 +41,7 @@ fn reading(text: &str, key: &str, decimal: bool) -> f64 {
         let mut i = key.len();
         if !decimal {
             let begin = i;
-            while i < line.len() && line.as_bytes()[i].is_ascii_whitespace() {
+            while i < line.len() && matches!(line.as_bytes()[i], b' ' | 9..=13) {
                 i += 1;
             }
             if i == begin {
