@@ -925,7 +925,7 @@ impl<'a> Mono<'a> {
                         }
                     }
                 }
-                Stmt::Match(Match { line: x.line, col: x.col, scrutinee, arms, form: x.form, els: self.cp_stmts(&x.els)?, borrow: x.borrow })
+                Stmt::Match(Match { line: x.line, col: x.col, scrutinee, arms, form: x.form, els: self.cp_stmts(&x.els)?, borrow: x.borrow, mutable_option: x.mutable_option })
             }
         })
     }

@@ -6914,7 +6914,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 let vec_view = scrutinee_ty.as_ref().and_then(|t| t.args.first()).is_some_and(|a| a.owner.is_none() && a.name == "vec"
                     // GAPFIX-18 (LMAPVZ-G1): an `Option<R>` / `Option<E>` field payload is viewed as `&R` / `&E`
                     || !a.is_array() && !a.is_owned_text() && !a.has_string_value());
-                let s = if x.borrow { format!("{}.{}()", s, if vec_view { "as_ref" } else { "as_deref" }) } else { s };
+                let s = if x.mutable_option { format!("({s}).as_mut()") } else if x.borrow { format!("{}.{}()", s, if vec_view { "as_ref" } else { "as_deref" }) } else { s };
                 // P8: `if let` / `let ... else` print as written; arm 0 is the pattern, the other arms all carry a copy
                 // of the else block (check::expand_match_forms)
                 let form = if x.arms.len() >= 2 { x.form } else { MatchForm::Match };
@@ -6982,6 +6982,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     let view_binder = a.binders.first().filter(|_| matches!(a.ctor.as_str(), "Some" | "Ok")
                         && (x.borrow || scrutinee_ty.as_ref().and_then(GType::view_payload).is_some()));
                     if let Some(binder) = view_binder {
+                        if x.mutable_option { self.inouts.insert(binder.clone()); }
                         self.refs.insert(binder.clone());
                     }
                     // An owned Some([u8]) introduces a fresh Vec in this arm. Track its
@@ -7003,6 +7004,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         self.vars = v;
                     }
                     if let Some(binder) = view_binder {
+                        if x.mutable_option { self.inouts.remove(binder); }
                         self.refs.remove(binder);
                     }
                     if let Some(binder) = string_error {
@@ -9927,7 +9929,8 @@ fn gen_rust_concrete_core(
                 if f.ret == "option<array_u8>" || tt.decl(&f.ret).is_some_and(|d|
                     d.all_fields().iter().any(|a| a.ty == "hashmap<string,i64>" || a.ty.starts_with("hashmap<i64,")))
                     || crate::llvmgen::host_record_result(&tt, &f.ret).is_some()
-                    || f.params.iter().any(|p| crate::llvmgen::host_record_param(&tt, p).is_some())
+                    || f.params.iter().any(|p| crate::llvmgen::host_record_param(&tt, p).is_some()
+                        || p.mode_pos.is_some() && p.ty.starts_with("option<"))
                     || crate::llvmgen::host_tuple(&tt,&f.ret).is_some() || f.params.iter().any(|p| crate::llvmgen::host_tuple(&tt,&p.ty).is_some()) || crate::llvmgen::host_enum(&tt, &f.ret).is_some() || key_is_collection(&f.ret)
                     // R-6f-8: a `Result<String, E>` result owns a String, so it has no raw C ABI either
                     || crate::llvmgen::host_string_sum(&tt, &f.ret).is_some() || f.params.iter().any(|p| key_is_collection(&p.ty)

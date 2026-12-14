@@ -1753,7 +1753,7 @@ impl<'a> Ownership<'a> {
                 }
                 let mut out: Option<St> = None;
                 let mut first = true;
-                let mutable_map = matches!(&m.scrutinee, Expr::Call(c)
+                let mutable_map = m.mutable_option || matches!(&m.scrutinee, Expr::Call(c)
                     if matches!(c.name.as_str(), "map_get_mut" | "vec_at_mut") && !self.funcs.contains_key(&c.name));
                 let take = matches!(&m.scrutinee, Expr::Call(c)
                     if matches!(c.name.as_str(), "map_take" | "vec_pop_front") && !self.funcs.contains_key(&c.name));
@@ -1804,7 +1804,7 @@ impl<'a> Ownership<'a> {
                     }
                     // SD-LANG-11 (R-6e-31g): the `Some(p)` binder of a consumed owned option owns the record, so a
                     // field moved out of it (`match p.inner`) makes a later whole use of `p` a use after move
-                    if owned_payload.as_ref().is_some_and(|pk| self.aggregates.contains(pk)) && a.ctor == "Some" {
+                    if !m.mutable_option && owned_payload.as_ref().is_some_and(|pk| self.aggregates.contains(pk)) && a.ctor == "Some" {
                         for b in &a.binders {
                             arm_state.set(b, V::Live);
                             srcs.push(b.clone());

@@ -1385,7 +1385,7 @@ pub fn walk_assignments(stmts: &[Stmt], visit: &mut impl FnMut(&str, &[String]))
             Stmt::While(s) => walk_assignments(&s.body, visit),
             Stmt::ForMap(s) => walk_assignments(&s.body, visit),
             Stmt::Match(s) => {
-                if s.borrow && s.arms.iter().any(|a| a.enum_name.is_some()) {
+                if s.mutable_option || s.borrow && s.arms.iter().any(|a| a.enum_name.is_some()) {
                     if let Expr::Var(v) = &s.scrutinee { visit(&v.name, &[]); }
                 }
                 for arm in &s.arms {
@@ -3429,7 +3429,9 @@ impl Checker {
                         || t.has_buffer_value() && !crate::gtype::key_is_nested_collection_field(&f.ty)
                         || !t.contains_collection() && !self.depends_on_nested_record(&t)
                 }));
-        if a.contains_collection() || self.depends_on_nested_record(a) && !nested_plain() {
+        if a.contains_collection() || self.depends_on_nested_record(a) && !nested_plain()
+            && !(tp.is_none() && crate::llvmgen::host_record_any(&self.tt, &a.name).is_some()
+                && matches!(self.decls.get(&a.name), Some(TypeDecl::Struct(d)) if d.fields.iter().any(|f| f.ty.starts_with("option<vec<")))) {
             // G6: collections are never type arguments of Option/Result/user declarations
             return Err(terr(
                 line,
@@ -4305,7 +4307,7 @@ impl Checker {
                             self.traits.traits.iter().any(|tr| tr.name == bound
                                 && tr.methods.iter().any(|m| m.recv == Receiver::Inout)));
                     if !trait_parameter && pt.int_width().is_none() && pt != boolt() && !pt.is_array() && !pt.is_fixed()
-                        && !pt.is_vector() && pt.name != "hashset" && !map
+                        && !pt.is_vector() && pt.name != "hashset" && !map && !crate::llvmgen::option_state(&self.tt, p)
                         && !(pt.owner.is_none() && pt.to_key() == "string")
                         && !(pt.args.is_empty() && matches!(self.decls.get(&pt.name), Some(TypeDecl::Struct(_)))) {
                         return Err(terr(
@@ -4636,7 +4638,7 @@ impl Checker {
             };
             let mut sig: Vec<(String, &str)> = f.params.iter().enumerate().filter(|(i, p)| {
                 !(self.struct_decl(&p.ty).is_some_and(|s| s.sealed || s.host.is_some() && p.mode_pos.is_none() && !p.take) || *i == 0 && self.explicit && p.mode_pos.is_some()
-                    && matches!(self.decls.get(&p.ty), Some(TypeDecl::Struct(_)))
+                    && (matches!(self.decls.get(&p.ty), Some(TypeDecl::Struct(_))) || crate::llvmgen::option_state(&self.tt, p))
                     || p.mode_pos.is_none() && (p.ty == "string" || host_vector(&p.ty))
                     // R-6g-14a (LG7-9): an `inout String` parameter (Rust `&mut String`)
                     || crate::llvmgen::host_inout_buffer(p) || p.view_source.is_some()
@@ -4652,14 +4654,14 @@ impl Checker {
                     || p.mode_pos.is_none() && self.owned_aggregate(&GType::from_key(&p.ty)) || text_event(p))
             }).map(|(_, p)| (format!("parameter {}", p.name), p.ty.as_str())).collect();
             if let Some(p) = f.params.iter().skip(if self.explicit { 1 } else { 0 })
-                .find(|p| p.mode_pos.is_some() && matches!(self.decls.get(&p.ty), Some(TypeDecl::Struct(_))))
+                .find(|p| p.mode_pos.is_some() && (matches!(self.decls.get(&p.ty), Some(TypeDecl::Struct(_))) || crate::llvmgen::option_state(&self.tt, p)))
             {
                 return Err(terr(f.line, f.col, "entry_signature", format!("host entry {} must take inout state {} first", f.name, p.name), ""));
             }
             // R-6e-31a (SD-LANG-8): an owned-payload option (R-6e-29 / R-6e-31) has no host form, also when it is
             // a tuple component or a (nested) struct / enum field of a parameter or of the result.
             let state_first = |j: usize, p: &crate::ast::Param| j == 0 && self.explicit && p.mode_pos.is_some()
-                && matches!(self.decls.get(&p.ty), Some(TypeDecl::Struct(_)));
+                && (matches!(self.decls.get(&p.ty), Some(TypeDecl::Struct(_))) || crate::llvmgen::option_state(&self.tt, p));
             // R-6f-8 (LG-11): an owned `Option<String>`, `Result<String, E>` or `Result<Option<String>, E>` result
             // moves to the host by value (Rust `-> Option<String>`); E must be a plain host value.
             let ret = GType::from_key(&f.ret);
@@ -5696,7 +5698,7 @@ impl Checker {
         let ret = Expr::Ctor(Ctor {
             line, col, name: "Err".into(), arg: Some(Box::new(var(&err))), ty: None, targs: Some(targs), inst: None,
         });
-        let mut lowered = Match { line, col, scrutinee, form: MatchForm::Match, els: Vec::new(), borrow: false, arms: vec![
+        let mut lowered = Match { line, col, scrutinee, form: MatchForm::Match, els: Vec::new(), borrow: false, mutable_option: false, arms: vec![
             MatchArm { line, col, enum_name: None, ctor: "Ok".into(), binders: if unit { vec![] } else { vec![ok] }, body: rest,
                 pats: Vec::new(), pat_lets: 0 },
             MatchArm { line, col, enum_name: None, ctor: "Err".into(), binders: vec![err],
@@ -7878,7 +7880,14 @@ impl Checker {
             && !field_place(&m.scrutinee).1.iter().any(|f| f.starts_with(|c: char| c.is_ascii_digit()))
             && (elem_read.is_some() || matches!(field_place(&m.scrutinee).0, Expr::Var(_))
                 && place_root(&m.scrutinee).and_then(|r| scope.get(r)).is_some_and(|e| matches!(e.kind, "param" | "ref_local" | "map_iter")));
-        let root = if m.borrow && !user {
+        let option_place = match &m.scrutinee {
+            Expr::Var(v) if record_payload_ok && self.value_arms.is_empty()
+                && scope.get(&v.name).is_some_and(|e| e.kind == "inout") => Some((v.name.clone(), Vec::new())),
+            _ => None,
+        };
+        m.mutable_option = option_place.is_some();
+        m.borrow |= m.mutable_option;
+        let root = if m.mutable_option { None } else if m.borrow && !user {
             elem_read.or_else(|| place_root(&m.scrutinee).map(str::to_string))
         } else if let Some(mut call) = vec_read {
             // a nested borrowed element read borrows the outermost vector
@@ -8052,7 +8061,7 @@ impl Checker {
                     return Err(terr(nl, nc, "shadow", format!("{} is already defined", b), "use a new name"));
                 }
                 // G9 A0: a buffer payload is a read view (like a parameter): returning it needs copy()
-                let kind = if a.ctor != "Err" && t.view_payload().is_some() || view { "ref_local" }
+                let kind = if m.mutable_option { "map_inout" } else if a.ctor != "Err" && t.view_payload().is_some() || view { "ref_local" }
                     else if lent(bt) { "inout" } else if map_mut { "map_inout" } else if map_borrow { "map_view" }
                     else if bt.is_array() || *bt == strt() || (user && bt.name == "option" && bt.has_string_value()) { "param" } else { "local" };
                 sc.insert(b.clone(), Entry { ty: bt.clone(), mutable: map_take || self.handle(bt), kind });
@@ -8105,7 +8114,7 @@ impl Checker {
                 }
             }
             let active = root.as_ref().filter(|_| !map_borrow || a.ctor == "Some");
-            let borrowed = mutable_place.as_ref().filter(|_| a.ctor == "Some");
+            let borrowed = mutable_place.as_ref().or(option_place.as_ref()).filter(|_| a.ctor == "Some");
             let arm_path = mpath.as_ref().filter(|_| !copied_arm).or(nested_map_path.as_ref().filter(|_| a.ctor == "Some"));
             if let Some(r) = active {
                 self.active_roots.push((r.clone(), map_read_path.is_some()));
@@ -10167,7 +10176,7 @@ impl Checker {
         }
         let fixed = t.fixed_parts().map(|(el, n)| (el.clone(), n));
         // the coverage rules are those of the statement form: check them on the equivalent statement match
-        let m = Match { line, col, scrutinee: s.clone(), form: MatchForm::Match, els: Vec::new(), borrow: false,
+        let m = Match { line, col, scrutinee: s.clone(), form: MatchForm::Match, els: Vec::new(), borrow: false, mutable_option: false,
             arms: varms.iter().zip(&vals).map(|(a, v)| MatchArm { line: v.line(), col: v.col(), enum_name: None,
                 ctor: a.ctor.clone(), binders: a.binders.clone(), body: Vec::new(), pats: Vec::new(), pat_lets: 0 }).collect() };
         match &fixed {
@@ -14594,7 +14603,7 @@ fn pat_stmts(node: &PNode, scrut: &Expr, bodies: &[Vec<Stmt>], tuples: &[Vec<(St
                     body: pat_stmts(child, scrut, bodies, tuples, guards, line, col)?, pats: Vec::new(), pat_lets: 0 });
             }
             let scrutinee = if v.is_empty() { scrut.clone() } else { pat_var(line, col, v) };
-            vec![Stmt::Match(Match { line, col, scrutinee, arms: ms, form: MatchForm::Match, els: Vec::new(), borrow: false })]
+            vec![Stmt::Match(Match { line, col, scrutinee, arms: ms, form: MatchForm::Match, els: Vec::new(), borrow: false, mutable_option: false })]
         }
         PNode::Test(v, lit, a, b) => {
             // `""` is the scrutinee itself (row VP: a literal arm over an integer or `bool`)

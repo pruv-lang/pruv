@@ -3516,7 +3516,7 @@ impl Parser<'_> {
                 els = self.block()?;
             }
         }
-        Ok(Stmt::Match(Match { line: t.line, col: t.col, scrutinee: scr, arms, form: MatchForm::IfLet, els, borrow: false }))
+        Ok(Stmt::Match(Match { line: t.line, col: t.col, scrutinee: scr, arms, form: MatchForm::IfLet, els, borrow: false, mutable_option: false }))
     }
 
     /// P8: whether `let` at 0 starts `let P = e else { .. };` (a variant pattern, not a binding name).
@@ -3593,7 +3593,7 @@ impl Parser<'_> {
             self.bump();
             let els = self.block()?;
             self.expect(";")?;
-            return Ok(Stmt::Match(Match { line: l, col: c, scrutinee: scr, arms, form: MatchForm::LetElse, els, borrow: false }));
+            return Ok(Stmt::Match(Match { line: l, col: c, scrutinee: scr, arms, form: MatchForm::LetElse, els, borrow: false, mutable_option: false }));
         }
         if self.at("if", 0) && self.at("let", 1) {
             return self.if_let();
@@ -3789,7 +3789,7 @@ impl Parser<'_> {
             if let Some((mut arms, scrutinee)) = head {
                 arms.iter_mut().for_each(|a| a.body = body.clone());
                 body = vec![Stmt::Match(Match { line: l, col: c, scrutinee, arms, form: MatchForm::WhileLet,
-                    els: vec![Stmt::Break(Jump { line: l, col: c, label: None })], borrow: false })];
+                    els: vec![Stmt::Break(Jump { line: l, col: c, label: None })], borrow: false, mutable_option: false })];
             }
             return Ok(Stmt::While(While { line: l, col: c, cond, invariants: invs, decreases: dec, body, for_head: None, label: None, bare }));
         }
@@ -3923,7 +3923,7 @@ impl Parser<'_> {
                 }
             }
             self.expect("}")?;
-            return Ok(Stmt::Match(Match { line: l, col: c, scrutinee: scr, arms, form: MatchForm::Match, els: Vec::new(), borrow: false }));
+            return Ok(Stmt::Match(Match { line: l, col: c, scrutinee: scr, arms, form: MatchForm::Match, els: Vec::new(), borrow: false, mutable_option: false }));
         }
         let deref = self.at("*", 0) && self.at("=", 2);
         if deref || t.kind == Kind::Id && self.at("=", 1) {

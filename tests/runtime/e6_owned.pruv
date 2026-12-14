@@ -1,0 +1,12 @@
+pub struct Part { attachment_ids: Option<Vec<String>> }
+pub struct Turn { merged: Option<Vec<Part>> }
+pub struct BranchFirst { id: String, n: i64 }
+pub fn echo(turn: Turn) -> Turn ! alloc { return turn; }
+fn clear_inner(inout first: Option<BranchFirst>) -> () ! alloc
+  ensures is_some(first) ==> some_val(first).n == 7
+{
+  if let Some(f) = first { f.id = string_new(); f.n = 7; return; }
+}
+pub fn clear(inout first: Option<BranchFirst>) -> () ! alloc {
+  clear_inner(inout first);
+}

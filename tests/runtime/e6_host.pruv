@@ -1,0 +1,21 @@
+pub struct Row { key: String }
+pub fn matches(rows: [Row], token: [u8]) -> bool {
+  return token.iter().any(|i: i64| -> bool {
+    if i < 0 || i >= len(rows) { return false; }
+    return len(rows[i].key) == 1;
+  });
+}
+pub fn every(rows: [Row], token: [u8], needle: str) -> bool {
+  return token.iter().all(|i: i64| -> bool {
+    if i < 0 || i >= len(rows) { return false; }
+    return string_eq(rows[i].key, needle);
+  });
+}
+pub fn first(rows: [Row], token: [u8]) -> i64 {
+  let at: Option<usize> = token.iter().position(|i: i64| -> bool {
+    if i < 0 || i >= len(rows) { return false; }
+    return len(rows[i].key) == 1;
+  });
+  let Some(pos) = at else { return -1; };
+  return i64(pos);
+}

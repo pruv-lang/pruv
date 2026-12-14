@@ -472,6 +472,11 @@ must_reject|must_reject/e4_state_position.pruv	2 cases: exit 2	llvm=a8468ae8c595
 must_reject|must_reject/e5_host_sort.pruv	2 cases: exit 2	llvm=aeea798da086	rust=aeea798da086
 must_reject|must_reject/e5_resize.pruv	2 cases: exit 2	llvm=4c250df7229c	rust=4c250df7229c
 must_reject|must_reject/e5_usize.pruv	2 cases: exit 2	llvm=b4a25505861d	rust=b4a25505861d
+must_reject|must_reject/e6_alias.pruv	2 cases: exit 2	llvm=16c632874cf9	rust=16c632874cf9
+must_reject|must_reject/e6_host.pruv	2 cases: exit 2	llvm=2cd59144c0db	rust=2cd59144c0db
+must_reject|must_reject/e6_index.pruv	2 cases: exit 2	llvm=844687666b71	rust=844687666b71
+must_reject|must_reject/e6_live.pruv	2 cases: exit 2	llvm=58e259b626f7	rust=58e259b626f7
+must_reject|must_reject/e6_proof.pruv	2 cases: exit 2	llvm=bd2653ef16b6	rust=bd2653ef16b6
 must_reject|must_reject/entry_bound_call.pruv	2 cases: exit 2	llvm=d7fd3d52a65c	rust=d7fd3d52a65c
 must_reject|must_reject/entry_bytes_llvm.pruv	2 cases: exit 2	llvm=b9500bda45bf	rust=f678d9c95811
 must_reject|must_reject/entry_bytes_param.pruv	2 cases: exit 2	llvm=2d441004cd2a	rust=2d441004cd2a
@@ -672,7 +677,7 @@ must_reject|must_reject/g12_2_opt_opt_vec_rec.pruv	2 cases: exit 2	llvm=41bac569
 must_reject|must_reject/g12_2_opt_vec_inout_param.pruv	2 cases: exit 2	llvm=3fcd3cd0b1d2	rust=3fcd3cd0b1d2
 must_reject|must_reject/g12_2_opt_vec_nested_element.pruv	2 cases: exit 2	llvm=336e6c66e4b0	rust=336e6c66e4b0
 must_reject|must_reject/g12_2_opt_vec_rec_move_reuse.pruv	2 cases: exit 2	llvm=feddb3fcfe0f	rust=feddb3fcfe0f
-must_reject|must_reject/g12_4_opt_record_inout.pruv	2 cases: exit 2	llvm=5c019e734167	rust=5c019e734167
+must_reject|must_reject/g12_4_opt_record_inout.pruv	2 cases: exit 2	llvm=b807fdccde75	rust=b807fdccde75
 must_reject|must_reject/g12_4_vec_enum_i32_payload.pruv	2 cases: exit 2	llvm=ccee952aceb5	rust=ccee952aceb5
 must_reject|must_reject/g13_2_result_enum_err_match_twice.pruv	2 cases: exit 2	llvm=a4726fd3f6b7	rust=a4726fd3f6b7
 must_reject|must_reject/g13_2_result_payload_enum_err.pruv	2 cases: exit 2	llvm=55c35c42b619	rust=55c35c42b619
@@ -1328,7 +1333,7 @@ must_reject|must_reject/lang36_unguarded_or.pruv	2 cases: exit 2	llvm=1c5223ee45
 must_reject|must_reject/lang37_extend_alias.pruv	2 cases: exit 2	llvm=6b1cdc6da6c8	rust=6b1cdc6da6c8
 must_reject|must_reject/lang37_extend_bound.pruv	2 cases: exit 2	llvm=23e645fea1ff	rust=23e645fea1ff
 must_reject|must_reject/lang37_extend_source.pruv	2 cases: exit 2	llvm=c0bf7b24b140	rust=c0bf7b24b140
-must_reject|must_reject/lang37_optional_turn_inout.pruv	2 cases: exit 2	llvm=ce9aa9dd1409	rust=ce9aa9dd1409
+must_reject|must_reject/lang37_optional_turn_inout.pruv	2 cases: exit 2	llvm=b58e62b0d1a8	rust=b58e62b0d1a8
 must_reject|must_reject/lang38_ceil_arity.pruv	2 cases: exit 2	llvm=876e1ac1470b	rust=876e1ac1470b
 must_reject|must_reject/lang38_ceil_false_contract.pruv	2 cases: exit 2	llvm=2c3cb3792ac0	rust=2c3cb3792ac0
 must_reject|must_reject/lang38_ceil_reserved.pruv	2 cases: exit 2	llvm=a7dd37cab10c	rust=a7dd37cab10c
@@ -2728,6 +2733,12 @@ runtime|runtime/e4_nested_state [--no-verify]	2 cases: exit 2	llvm=ee7080c2789e	
 runtime|runtime/e4_nested_state [default]	2 cases: exit 2	llvm=65c31a7b9332	rust=b09319156d7b
 runtime|runtime/e5_slices [--no-verify]	2 cases: exit 2	llvm=58b5fd36a76a	rust=e4c22eb8865e
 runtime|runtime/e5_slices [default]	2 cases: exit 2	llvm=fbac8ae55f1a	rust=b832c15d77a1
+runtime|runtime/e6_host [--no-verify]	2 cases: exit 2	llvm=2d768e47af2d	rust=f479d9420ec2
+runtime|runtime/e6_host [default]	2 cases: exit 2	llvm=b16041a4c1a6	rust=7a25009eff8d
+runtime|runtime/e6_index [--no-verify]	2 cases: exit 2	llvm=f95698b76940	rust=e0fe505b82e2
+runtime|runtime/e6_index [default]	2 cases: exit 2	llvm=f95698b76940	rust=4e98e032ade9
+runtime|runtime/e6_owned [--no-verify]	2 cases: exit 2	llvm=ef326bd521bb	rust=1d7a2b84d577
+runtime|runtime/e6_owned [default]	2 cases: exit 2	llvm=ef326bd521bb	rust=3dc43bec3b19
 runtime|runtime/fz01_index_assign_order [--no-verify]	2 cases: exit 2	llvm=67c31cc6d12f	rust=16ed878e8687
 runtime|runtime/fz01_index_assign_order [default]	2 cases: exit 2	llvm=2ecaecdb4760	rust=f1f560799b36
 runtime|runtime/fz02_const_div_zero [--no-verify]	2 cases: exit 2	llvm=65be16b39340	rust=e9f3543abf5a

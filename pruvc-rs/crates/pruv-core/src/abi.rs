@@ -973,6 +973,11 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod, mixed: bool) ->
                 }
                 offset += words(tt, &field.ty).expect("eligible tuple field has a word layout");
             }
+        } else if crate::llvmgen::option_state(tt, p) {
+            // The typed caller already supplies the internal tag and an owned mutable payload.
+            inouts.push((ptr.clone(), field_layout(tt, &p.ty).0.to_string(), 1));
+            roots.push((p.ty.as_str(), ptr));
+            typed_roots.push(true);
         } else if crate::llvmgen::owning_record_option(tt, &p.ty) {
             // Convert the entry's full-word tag to the internal Option. Copy only active payload bytes,
             // preserving their raw representation for the subsequent record checks.
@@ -1335,6 +1340,9 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
             } else {
                 args.push(format!("{ty} {value}"));
             }
+        } else if crate::llvmgen::option_state(tt, p) {
+            ext.push(format!("ptr %a.{q}"));
+            args.push(format!("ptr %a.{q}"));
         } else if crate::llvmgen::owning_record_option(tt, &p.ty) {
             ext.push(format!("ptr %a.{q}"));
             let lt = lty(&p.ty);
@@ -2628,7 +2636,7 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
     // raw C symbol: the raw entry checks no overlap of string element buffers, the typed one is called from safe Rust
     // GAPFIX14C3-B2: the raw C ABI excludes sealed records (SPEC R-6f-20), so a sealed signature has only the twin
     // Nested mutable state has no raw C surface. Only the Rust binding transfers its ownership.
-    if f.params.iter().any(|p| crate::llvmgen::host_state(tt, p).is_some_and(crate::llvmgen::nested_state))
+    if f.params.iter().any(|p| crate::llvmgen::option_state(tt, p) || crate::llvmgen::host_state(tt, p).is_some_and(crate::llvmgen::nested_state))
         || crate::llvmgen::vec_string_typed_only(f) || mixed && !mixed_raw_signature(tt, f)
         || crate::llvmgen::sealed_signature(f, tt) { return Ok(typed); }
     out.push_str(&format!("\n{typed}"));

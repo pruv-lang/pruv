@@ -504,7 +504,7 @@ pub fn assigned(stmts: &[Stmt], out: &mut BTreeSet<String>) {
             Stmt::While(w) => assigned(&w.body, out),
             Stmt::ForMap(w) => assigned(&w.body, out),
             Stmt::Match(m) => {
-                if m.borrow && m.arms.iter().any(|a| a.enum_name.is_some()) {
+                if m.mutable_option || m.borrow && m.arms.iter().any(|a| a.enum_name.is_some()) {
                     if let Expr::Var(v) = &m.scrutinee { out.insert(v.name.clone()); }
                 }
                 for a in &m.arms {
@@ -1258,6 +1258,7 @@ fn strided_index_point(index: &Ast) -> Option<Ast> {
 
 #[derive(Clone)]
 enum WriteBack {
+    SomeRecord(String, Ty, String),
     Collection(Expr, Val, Ast, String),
     Variant(String, Ty, String, Vec<Ast>, Vec<(usize, String, Ty)>),
 }
@@ -8362,6 +8363,11 @@ impl<'a> FnVerifier<'a> {
     /// before the arm is `before`) at `key`, at the end of the arm or (LG15) at a `return` inside it.
     fn write_back(&mut self, end: &mut State, update: &WriteBack) -> R<()> {
         let (place, before, key, name) = match update {
+            WriteBack::SomeRecord(root, ty, binder) => {
+                let value = self.model.opt(Some(ty))?.some.apply1(end.env.get(binder).try_ast()?);
+                self.observe(end, &value, Some(ty), false)?;
+                return self.store(end, root, Val::Dt(value, ty.clone()), &[]);
+            }
             WriteBack::Variant(root, ty, ctor, original, lent) => {
                 let mut args = original.clone();
                 for (i, binder, field) in lent {
@@ -9710,6 +9716,10 @@ impl<'a> FnVerifier<'a> {
                     }
                     let arm_update = match (&collection_update, a.binders.first()) {
                         (Some((place, before, key)), Some(name)) => Some(WriteBack::Collection((*place).clone(), before.clone(), key.clone(), name.clone())),
+                        (None, Some(name)) if s.mutable_option => {
+                            let Expr::Var(root) = &s.scrutinee else { return Err("missing option place".into()) };
+                            Some(WriteBack::SomeRecord(root.name.clone(), sty.clone().unwrap(), name.clone()))
+                        }
                         (None, Some(_)) if s.borrow && a.enum_name.is_some() => {
                             // Preserve the original projections of all unborrowed siblings.
                             let lent: Vec<_> = a.binders.iter().zip(&ftys).enumerate()
