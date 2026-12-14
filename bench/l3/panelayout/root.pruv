@@ -1,0 +1,441 @@
+// Lair 83dad069e. The two branches of a split own their subtrees.
+enum Spec { New, Pane(n: f64), Group(vertical: bool, items: Vec<Item>) }
+struct Item { share: f64, node: Spec }
+enum Tree { Leaf(id: String), Split(vertical: bool, a: Tree, b: Tree, size_a: f64) }
+enum Parse { Syntax, Panes, Max, Ratio, Parsed(item: Item) }
+
+// ECMAScript whitespace, adapted from unifieddiff. Skip runs between
+// tokens instead of building a normalized copy of the input.
+fn space_at(t: str, k: usize) -> usize
+  requires k < len(t)
+  ensures result <= 3 && k + result <= len(t)
+{
+  let n: usize = len(t);
+  let c: i64 = i64(t[k]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && k + 1 < n && t[k + 1] == 160 { return 2; }
+  if k + 2 < n {
+    let d: i64 = i64(t[k + 1]);
+    let e: i64 = i64(t[k + 2]);
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+fn skip(t: str, inout at: usize) -> ()
+  requires at <= len(t)
+  ensures old(at) <= at && at <= len(t)
+{
+  while at < len(t)
+    invariant old(at) <= at && at <= len(t)
+    decreases len(t) - at
+  {
+    let width: usize = space_at(t, at);
+    if width == 0 { break; }
+    at = at + width;
+  }
+}
+
+fn eat(t: str, inout at: usize, c: i64) -> bool
+  requires at <= len(t)
+  ensures old(at) <= at && at <= len(t)
+  ensures result ==> old(at) < at
+{
+  skip(t, inout at);
+  if at == len(t) || i64(t[at]) != c { return false; }
+  at = at + 1;
+  return true;
+}
+
+fn number(t: str, inout at: usize) -> Option<f64>
+  requires at <= len(t)
+  ensures old(at) <= at && at <= len(t)
+{
+  let start: usize = at;
+  while at < len(t) && t[at] >= 48 && t[at] <= 57
+    invariant start <= at && at <= len(t)
+    decreases len(t) - at
+  { at = at + 1; }
+  if at == start || !is_char_boundary(t, i64(start)) || !is_char_boundary(t, i64(at)) { return None; }
+  return str_parse_f64(subview(t, i64(start), i64(at)));
+}
+
+// The root has unit weight. A group supplies the weight of each child.
+// A digit run without a following colon belongs to the child itself.
+fn node(t: str, inout at: usize, weight: f64) -> Parse ! alloc
+  requires len(t) <= 2147483648
+  requires at <= len(t)
+  ensures old(at) <= at && at <= len(t)
+  decreases len(t) - at
+{
+  if eat(t, inout at, i64('+')) { return Parse::Parsed(Item { share: weight, node: Spec::New }); }
+  if at == len(t) { return Parse::Syntax; }
+  let vertical: bool = i64(t[at]) == i64('v');
+  if !vertical && i64(t[at]) != i64('h') {
+    match number(t, inout at) {
+      Some(n) => { return Parse::Parsed(Item { share: weight, node: Spec::Pane(n) }); }
+      None => { return Parse::Syntax; }
+    }
+  }
+  at = at + 1;
+  if !eat(t, inout at, i64('[')) { return Parse::Syntax; }
+  let mut items: Vec<Item> = vec_new::<Item>();
+  let mut given: bool = false;
+  while true
+    invariant old(at) < at && at <= len(t)
+    invariant len(items) <= at
+    decreases len(t) - at
+  {
+    skip(t, inout at);
+    let mark: usize = at;
+    let mut explicit: bool = false;
+    let mut share: f64 = 1.0;
+    match number(t, inout at) {
+      Some(q) => {
+        if eat(t, inout at, i64(':')) {
+          if q <= 0.0 || q > 9007199254740991.0 { return Parse::Syntax; }
+          explicit = true;
+          share = q;
+        } else { at = mark; }
+      }
+      None => {}
+    }
+    if len(items) > 0 && explicit != given { return Parse::Syntax; }
+    given = explicit;
+    let parsed: Parse = node(t, inout at, share);
+    match parsed {
+      Parse::Parsed(child) => { items = vec_push::<Item>(move items, move child); }
+      _ => { return Parse::Syntax; }
+    }
+    if !eat(t, inout at, i64(',')) { break; }
+  }
+  if len(items) < 2 { return Parse::Syntax; }
+  if !eat(t, inout at, i64(']')) { return Parse::Syntax; }
+  return Parse::Parsed(Item { share: weight, node: Spec::Group(vertical, move items) });
+}
+
+const MAX_LEAVES: usize = 16;
+const SIZE_A_MIN: f64 = 0.05;
+const SIZE_A_MAX: f64 = 0.95;
+const RANGE_SLACK: f64 = 1e-4;
+const RATIO_EPS: f64 = 1e-9;
+
+fn ratio_at(items: Vec<Item>, index: usize) -> f64
+  requires index < len(items)
+{
+  let mut sum: f64 = 0.0;
+  for i in i64(index)..len(items) {
+    sum = sum + vec_get::<Item>(items, i).share;
+  }
+  return vec_get::<Item>(items, index).share / sum;
+}
+
+fn fits(ratio: f64) -> bool {
+  return ratio >= SIZE_A_MIN - RANGE_SLACK && ratio <= SIZE_A_MAX + RANGE_SLACK;
+}
+
+fn ratios_fit(spec: Spec) -> bool
+  decreases size(spec)
+{
+  match spec {
+    Spec::Group(vertical, items) => {
+      for i in 0..len(items) {
+        if i + 1 < len(items) && !fits(ratio_at(items, usize(i))) { return false; }
+        if !ratios_fit(vec_get::<Item>(items, i).node) { return false; }
+      }
+    }
+    _ => {}
+  }
+  return true;
+}
+
+// Saturate the leaf count after the first excess leaf. Pane errors still win.
+fn slots(spec: Spec, count: usize, inout seen: HashSet<i64>, inout leaves: usize) -> bool ! alloc
+  requires count <= 2147483648
+  decreases size(spec)
+{
+  match spec {
+    Spec::Group(vertical, items) => {
+      for i in 0..len(items) {
+        if !slots(vec_get::<Item>(items, i).node, count, inout seen, inout leaves) { return false; }
+      }
+      return true;
+    }
+    _ => {}
+  }
+  if leaves <= MAX_LEAVES { leaves = leaves + 1; }
+  match spec {
+    Spec::Pane(n) => {
+      if len(seen) >= count || !(n >= 1.0 && n <= f64(i64(count))) { return false; }
+      return set_insert::<i64>(inout seen, i64(n));
+    }
+    _ => { return true; }
+  }
+}
+
+fn parse_layout_spec(t: str, count: usize) -> Parse ! alloc
+  requires len(t) <= 2147483648 && count <= 2147483648
+{
+  let mut at: usize = 0;
+  let parsed: Parse = node(t, inout at, 1.0);
+  skip(t, inout at);
+  if at != len(t) { return Parse::Syntax; }
+  match parsed {
+    Parse::Parsed(item) => {
+      let mut seen: HashSet<i64> = set_new::<i64>();
+      let mut leaves: usize = 0;
+      if !slots(item.node, count, inout seen, inout leaves) { return Parse::Panes; }
+      if len(seen) != count { return Parse::Panes; }
+      if leaves > MAX_LEAVES { return Parse::Max; }
+      if !ratios_fit(item.node) { return Parse::Ratio; }
+    }
+    _ => {}
+  }
+  return parsed;
+}
+
+// Only parsed groups and complete callback tables reach this function.
+fn create_leaf(ids: Vec<String>, i: usize) -> Tree ! alloc {
+  if i >= len(ids) { return Tree::Leaf(string_new()); }
+  return Tree::Leaf(string_from(vec_get::<String>(ids, i)));
+}
+
+// Index advances along the right chain. Entering a child resets the
+// index, but strictly decreases the size of the spec.
+fn tree_from_spec(spec: Spec, index: usize, ids: Vec<String>, fresh: Vec<String>, inout next: usize) -> Tree ! alloc
+  requires index <= 9223372036854775807
+  decreases size(spec) * 9223372036854775807 - i64(index)
+{
+  match spec {
+    Spec::New => {
+      let i: usize = next;
+      if next < len(fresh) { next = next + 1; }
+      return create_leaf(fresh, i);
+    }
+    Spec::Pane(n) => {
+      return create_leaf(ids, f64_sat::<usize>(n - 1.0));
+    }
+    Spec::Group(vertical, items) => {
+      if index >= len(items) { return Tree::Leaf(string_new()); }
+      let a: Tree = tree_from_spec(vec_get::<Item>(items, index).node, 0, ids, fresh, inout next);
+      if index + 1 == len(items) { return a; }
+      let b: Tree = tree_from_spec(spec, index + 1, ids, fresh, inout next);
+      return Tree::Split(vertical, a, b, f64_clamp(ratio_at(items, index), SIZE_A_MIN, SIZE_A_MAX));
+    }
+  }
+}
+
+fn flatten(tree: Tree, vertical: bool, share: f64, inout shares: Vec<f64>) -> () ! alloc
+  requires len(shares) <= 549755813888
+  ensures len(old(shares)) <= len(shares) && len(shares) <= 549755813888
+  decreases size(tree)
+{
+  match tree {
+    Tree::Split(dir, a, b, size_a) => {
+      if dir == vertical {
+        if len(shares) < 549755813888 { shares.push(share * size_a); }
+        flatten(b, vertical, share * (1.0 - size_a), inout shares);
+        return;
+      }
+    }
+    _ => {}
+  }
+  if len(shares) < 549755813888 { shares.push(share); }
+}
+
+struct Remainder { index: usize, rest: f64 }
+
+// Stable sort keeps equal remainders in original index order.
+fn compare(a: Remainder, b: Remainder) -> i64 {
+  if a.rest > b.rest { return -1; }
+  if a.rest < b.rest { return 1; }
+  return 0;
+}
+
+fn rounded(shares: Vec<f64>, total: f64) -> Vec<f64> ! alloc
+  requires len(shares) <= 549755813888
+  ensures len(result) == len(shares)
+{
+  let mut numbers: Vec<f64> = vec_with_capacity::<f64>(len(shares));
+  let mut order: Vec<Remainder> = vec_with_capacity::<Remainder>(len(shares));
+  let mut sum: f64 = 0.0;
+  for i in 0..len(shares)
+    invariant len(numbers) == i && len(order) == i
+  {
+    let exact: f64 = vec_get::<f64>(shares, i) * total;
+    let base: f64 = f64_floor(exact + RATIO_EPS);
+    numbers.push(base);
+    order.push(Remainder { index: usize(i), rest: exact - base });
+    sum = sum + base;
+  }
+  order.sort_by(compare);
+  let mut left: f64 = total - sum;
+  for i in 0..len(order)
+    invariant len(numbers) == len(shares)
+  {
+    if left <= 0.0 { break; }
+    let j: usize = vec_get::<Remainder>(order, i).index;
+    if j < len(numbers) {
+      let n: f64 = vec_get::<f64>(numbers, j);
+      numbers[j] = n + 1.0;
+    }
+    left = left - 1.0;
+  }
+  for i in 0..len(numbers)
+    invariant len(numbers) == len(shares)
+  {
+    if vec_get::<f64>(numbers, i) < 1.0 { numbers[i] = 1.0; }
+  }
+  return move numbers;
+}
+
+// The candidate values are small integers. After checking the total,
+// subtracting prior terms gives the same exact suffix sum as ratio_at.
+fn numbers_fit(numbers: Vec<f64>, total: f64) -> bool {
+  let mut sum: f64 = 0.0;
+  for n in numbers { sum = sum + n; }
+  if sum != total { return false; }
+  for i in 0..len(numbers) {
+    if i + 1 < len(numbers) {
+      let n: f64 = vec_get::<f64>(numbers, i);
+      if !fits(n / sum) { return false; }
+      sum = sum - n;
+    }
+  }
+  return true;
+}
+
+fn share_numbers(shares: Vec<f64>) -> Vec<f64> ! alloc
+  requires len(shares) <= 549755813888
+  ensures len(result) == len(shares)
+{
+  let small: Vec<f64> = rounded(shares, 100.0);
+  if numbers_fit(small, 100.0) { return move small; }
+  let medium: Vec<f64> = rounded(shares, 10000.0);
+  if numbers_fit(medium, 10000.0) { return move medium; }
+  return rounded(shares, 1000000.0);
+}
+
+// Traverse the right spine twice. The second pass writes directly into
+// the output and never materializes a list of borrowed subtrees.
+fn write_chain(tree: Tree, vertical: bool, numbers: Vec<f64>, index: usize, ids: Vec<String>, inout out: String) -> () ! alloc
+  decreases 2 * size(tree) + 1
+{
+  if index >= len(numbers) { return; }
+  if index > 0 { out.push_str(","); }
+  out.push_int(f64_sat::<i64>(vec_get::<f64>(numbers, index)));
+  out.push_str(":");
+  match tree {
+    Tree::Split(dir, a, b, size_a) => {
+      if dir == vertical {
+        write_layout(a, ids, inout out);
+        write_chain(b, vertical, numbers, index + 1, ids, inout out);
+        return;
+      }
+    }
+    _ => {}
+  }
+  write_layout(tree, ids, inout out);
+}
+
+fn write_layout(tree: Tree, ids: Vec<String>, inout out: String) -> () ! alloc
+  decreases 2 * size(tree)
+{
+  match tree {
+    Tree::Leaf(id) => {
+      for i in 0..len(ids) {
+        if string_eq(vec_get::<String>(ids, i), id) { out.push_int(i + 1); return; }
+      }
+      out.push_str("0");
+    }
+    Tree::Split(vertical, a, b, size_a) => {
+      if vertical { out.push_str("v["); } else { out.push_str("h["); }
+      let mut shares: Vec<f64> = vec_new::<f64>();
+      shares.push(size_a);
+      flatten(b, vertical, 1.0 - size_a, inout shares);
+      let numbers: Vec<f64> = share_numbers(shares);
+      out.push_int(f64_sat::<i64>(vec_get::<f64>(numbers, 0)));
+      out.push_str(":");
+      write_layout(a, ids, inout out);
+      write_chain(b, vertical, numbers, 1, ids, inout out);
+      out.push_str("]");
+    }
+  }
+}
+
+fn format_layout(tree: Tree, ids: Vec<String>) -> String ! alloc {
+  let mut out: String = string_new();
+  write_layout(tree, ids, inout out);
+  return move out;
+}
+
+// Test adapters. Recursive types stay inside the module (R-6e).
+fn dump_item(item: Item, inout out: String) -> () ! alloc
+  decreases size(item)
+{
+  out.push_int(f64_sat::<i64>(item.share));
+  out.push_str(":");
+  match item.node {
+    Spec::New => { out.push_str("+"); }
+    Spec::Pane(n) => { out.push_int(f64_sat::<i64>(n)); }
+    Spec::Group(vertical, items) => {
+      if vertical { out.push_str("v["); } else { out.push_str("h["); }
+      for i in 0..len(items) {
+        if i > 0 { out.push_str(","); }
+        dump_item(vec_get::<Item>(items, i), inout out);
+      }
+      out.push_str("]");
+    }
+  }
+}
+
+fn dump_tree(tree: Tree, inout out: String) -> () ! alloc
+  decreases size(tree)
+{
+  match tree {
+    Tree::Leaf(id) => {
+      out.push_str("L");
+      out.push_int(len(id));
+      out.push_str(":");
+      out.push_str(id);
+    }
+    Tree::Split(vertical, a, b, size_a) => {
+      if vertical { out.push_str("V"); } else { out.push_str("H"); }
+      out.push_uint(usize(f64_to_bits(size_a)));
+      out.push_str("[");
+      dump_tree(a, inout out);
+      dump_tree(b, inout out);
+      out.push_str("]");
+    }
+  }
+}
+
+pub fn judge(t: str, count: usize, ids: Vec<String>, fresh: Vec<String>, lookup: Vec<String>, trace: bool) -> String ! alloc
+  requires len(t) <= 2147483648 && count <= 2147483648
+{
+  let parsed: Parse = parse_layout_spec(t, count);
+  match parsed {
+    Parse::Syntax => { return string_from("syntax"); }
+    Parse::Panes => { return string_from("panes"); }
+    Parse::Max => { return string_from("max"); }
+    Parse::Ratio => { return string_from("ratio"); }
+    Parse::Parsed(item) => {
+      let mut next: usize = 0;
+      let tree: Tree = tree_from_spec(item.node, 0, ids, fresh, inout next);
+      let formatted: String = format_layout(tree, lookup);
+      if !trace { return move formatted; }
+      let mut out: String = string_new();
+      dump_item(item, inout out);
+      out.push_str("|");
+      dump_tree(tree, inout out);
+      out.push_str("|");
+      out.push_str(formatted);
+      return move out;
+    }
+  }
+}
