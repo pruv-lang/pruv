@@ -10,6 +10,7 @@ fn busy(root: EngineRoot, owners: Vec<String>) -> bool {
   return false;
 }
 
+struct Group { indices: Vec<usize> }
 pub fn select(rows: Vec<ProcessRow>, ended: Vec<EngineRoot>, live: Vec<EngineRoot>, running: Vec<String>, me: i64) -> Selection ! alloc
   requires len(rows) <= 2097152 && len(ended) <= 200
   ensures len(result.items) <= len(rows)*len(ended)
@@ -19,9 +20,24 @@ pub fn select(rows: Vec<ProcessRow>, ended: Vec<EngineRoot>, live: Vec<EngineRoo
   let mut picked: HashSet<i64> = set_new::<i64>();
   let mut items: Vec<Pick> = vec_new::<Pick>();
   let mut memory: f64 = 0.0;
+  let mut groups: HashMap<i64,Group> = map_new::<i64,Group>();
   for i in 0..len(rows)
-    invariant len(present) <= i
-  { let inserted: bool = set_insert::<i64>(inout present,vec_get::<ProcessRow>(rows,i).pid); }
+    invariant len(present) <= i && len(groups)<=i
+  {
+    let row: ref ProcessRow = vec_get::<ProcessRow>(rows,i);
+    let inserted: bool = set_insert::<i64>(inout present,row.pid);
+    match map_get_mut::<i64,Group>(inout groups,row.pgid) {
+      Some(group) => {
+        if len(group.indices)<len(rows) {
+          group.indices = vec_push::<usize>(move group.indices,usize(i));
+        }
+      }
+      None => {
+        let indices: Vec<usize> = vec_push::<usize>(vec_new::<usize>(),usize(i));
+        groups = map_insert::<i64,Group>(move groups,row.pgid,Group {indices: move indices});
+      }
+    }
+  }
   for i in 0..len(live)
     invariant len(active) <= i
   { let inserted: bool = set_insert::<i64>(inout active,vec_get::<EngineRoot>(live,i).pid); }
@@ -31,16 +47,20 @@ pub fn select(rows: Vec<ProcessRow>, ended: Vec<EngineRoot>, live: Vec<EngineRoo
     let root: ref EngineRoot = vec_get::<EngineRoot>(ended,r);
     let Some(end) = root.ended_at_ms else { continue; };
     if !root.group_leader || set_contains::<i64>(present,root.pid) || busy(root,running) { continue; }
+    let Some(group) = map_get::<i64,Group>(groups,root.pid) else { continue; };
+    if len(group.indices)>len(rows) { continue; }
     let mut members: Vec<usize> = vec_new::<usize>();
     let mut witness: bool = false;
-    for i in 0..len(rows)
-      invariant len(members) <= i
+    for k in 0..len(group.indices)
+      invariant len(members) <= k
     {
+      let i: usize = vec_get::<usize>(group.indices,k);
+      if i>=len(rows) { continue; }
       let row: ref ProcessRow = vec_get::<ProcessRow>(rows,i);
-      if row.pgid != root.pid || row.pid == me || set_contains::<i64>(active,row.pid) { continue; }
+      if row.pid == me || set_contains::<i64>(active,row.pid) { continue; }
       let Some(start) = row.start else { continue; };
       if start < f64(root.started_at_ms)-2000.0 { continue; }
-      members = vec_push::<usize>(move members,usize(i));
+      members = vec_push::<usize>(move members,i);
       if start <= f64(end)+2000.0 { witness = true; }
     }
     if !witness { continue; }
@@ -74,7 +94,7 @@ fn state(status: Signal, current: str, original: str) -> State ! alloc {
   return State::Ended;
 }
 
-fn starts(output: str) -> HashMap<i64,String> ! alloc
+fn starts(output: str, wanted: HashSet<i64>) -> HashMap<i64,String> ! alloc
   requires len(output)<=2097152
 {
   let mut result_map: HashMap<i64,String> = map_new::<i64,String>();
@@ -85,6 +105,7 @@ fn starts(output: str) -> HashMap<i64,String> ! alloc
     let id: ref str = field(line,inout at,false);
     if !digits(id,false) { continue; }
     let Some(pid) = str_parse_i64(id) else { continue; };
+    if !set_contains::<i64>(wanted,pid) { continue; }
     let text: String = normalize_start(subview(line,i64(at),len(line)));
     if len(text)>0 { result_map = map_insert::<i64,String>(move result_map,pid,move text); }
   }
@@ -115,7 +136,16 @@ pub fn cleanup(windows: bool, table_ok: bool, rows: Vec<ProcessRow>, ended: Vec<
   if len(candidates)>0 {
     let Some(output) = snapshot else { return None; };
     if len(output)>2097152 { return None; }
-    let times: HashMap<i64,String> = starts(output);
+    let mut wanted: HashSet<i64> = set_new::<i64>();
+    for k in 0..len(candidates)
+      invariant len(wanted)<=k
+    {
+      let item: Pick = vec_get::<Pick>(candidates,k);
+      if item.row<len(rows) {
+        let inserted: bool = set_insert::<i64>(inout wanted,vec_get::<ProcessRow>(rows,item.row).pid);
+      }
+    }
+    let times: HashMap<i64,String> = starts(output,wanted);
     for i in 0..len(candidates)
       invariant len(term) <= i && len(kill) <= i && stopped <= i && skipped <= 200+i
     {

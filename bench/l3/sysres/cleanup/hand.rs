@@ -15,6 +15,9 @@ fn busy(root: &EngineRoot, owners: &Vec<String>) -> bool {
     }
     false
 }
+struct Group {
+    indices: Vec<usize>,
+}
 pub fn select(
     rows: &Vec<ProcessRow>,
     ended: &Vec<EngineRoot>,
@@ -27,8 +30,14 @@ pub fn select(
     let mut picked = HashSet::new();
     let mut items = Vec::new();
     let mut memory = 0.0;
-    for row in rows {
+    let mut groups: HashMap<i64, Group> = HashMap::new();
+    for (i, row) in rows.iter().enumerate() {
         present.insert(row.pid);
+        if let Some(group) = groups.get_mut(&row.pgid) {
+            group.indices.push(i);
+        } else {
+            groups.insert(row.pgid, Group { indices: vec![i] });
+        }
     }
     for root in live {
         active.insert(root.pid);
@@ -43,10 +52,14 @@ pub fn select(
         if busy(root, running) {
             continue;
         }
+        let Some(group) = groups.get(&root.pid) else {
+            continue;
+        };
         let mut members = Vec::new();
         let mut witness = false;
-        for (i, row) in rows.iter().enumerate() {
-            if row.pgid != root.pid || row.pid == me || active.contains(&row.pid) {
+        for &i in &group.indices {
+            let row = &rows[i];
+            if row.pid == me || active.contains(&row.pid) {
                 continue;
             }
             let Some(start) = row.start else { continue };
@@ -114,7 +127,7 @@ fn state(status: Signal, current: &str, original: &str) -> State {
     }
     State::Ended
 }
-fn starts(output: &str) -> HashMap<i64, String> {
+fn starts(output: &str, wanted: &HashSet<i64>) -> HashMap<i64, String> {
     let mut result = HashMap::new();
     for line in output.lines() {
         let mut at = 0;
@@ -123,6 +136,9 @@ fn starts(output: &str) -> HashMap<i64, String> {
             continue;
         }
         let Ok(pid) = id.parse() else { continue };
+        if !wanted.contains(&pid) {
+            continue;
+        }
         let text = normalize_start(&line[at..]);
         if !text.is_empty() {
             result.insert(pid, text);
@@ -166,7 +182,11 @@ pub fn cleanup(
         }
     }
     if !candidates.is_empty() {
-        let starts = starts(snapshot.as_ref()?);
+        let mut wanted = HashSet::new();
+        for item in &candidates {
+            wanted.insert(rows[item.row].pid);
+        }
+        let starts = starts(snapshot.as_ref()?, &wanted);
         for item in candidates {
             let row = &rows[item.row];
             let root = &ended[item.root];
