@@ -912,3 +912,4 @@ e278: PERF-HL1 owned byte payload reuse
 e279: IOB4 proc_run stdin EOF on direct exit
 e280: NAPI-MULTI single addon
 e281: LANG-54 UTF-8 views and lossy decoding
+e296: batch LANG-55..57, PROC-W1..W4, PERF-HL2..HL3, PERF-UTF8, PERF-LLVM1..LLVM2, PERF-EXEC1
