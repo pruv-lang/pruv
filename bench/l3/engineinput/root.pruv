@@ -1,0 +1,333 @@
+pub enum Mode { Execute, Research, Plan }
+pub enum Language { Ko, En }
+pub struct Prior { id: String, plan: Option<String> }
+pub struct Session { turns: Vec<Prior>, parent: Option<String>, settings_assistant: bool }
+pub struct Relocation { old_path: String, new_path: String }
+pub struct Answer { name: String, code: String, changed_from: Option<String> }
+pub struct Execution { engine: String, folders: Vec<String>, output_folder: Option<String> }
+pub struct Delivery { text: Option<String> }
+pub struct Turn {
+    id: String, prompt: String, plan_of: Option<String>, revise_of: Option<String>,
+    answer: Option<Answer>, no_parent_report: bool, handoff: Option<String>,
+    relocated: Option<Relocation>, delivery: Option<Delivery>, execution: Option<Execution>
+}
+pub struct AppTool { name: String }
+pub struct Attachment { id: String }
+pub struct Deps {
+    chat: Option<String>, source: Option<String>, memory: Option<String>,
+    catalog: Option<String>, stop: Option<String>, rules: Option<String>,
+    child_actions: bool, stop_actions: bool, restart_long: bool,
+    pick_memory: bool, pick_rules: bool, pick_output: bool
+}
+pub struct RequestText {
+    mode_note: Option<String>, approved_plan: Option<String>, prompt: String,
+    context: Option<String>, app_tools_context: Option<String>
+}
+// ECMAScript whitespace helpers from ../lairlink.
+fn space_at(t: str, k: usize) -> usize
+  requires k < len(t)
+  ensures result <= 3 && k + result <= len(t)
+{
+  let n: usize = len(t);
+  let c: u8 = t[k];
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && k + 1 < n && t[k + 1] == 160 { return 2; }
+  if k + 2 < n {
+    let d: u8 = t[k + 1];
+    let e: u8 = t[k + 2];
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+fn space_before(t: str, lo: usize, hi: usize) -> usize
+  requires lo < hi && hi <= len(t)
+  ensures result <= 3 && lo + result <= hi
+{
+  let c: u8 = t[hi - 1];
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 { return 2; }
+  if hi - lo >= 3 {
+    let a: u8 = t[hi - 3];
+    let d: u8 = t[hi - 2];
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+
+fn trim_start(t: str, a: usize, b: usize) -> usize
+  requires a <= b && b <= len(t)
+  ensures a <= result && result <= b
+{
+  let mut i: usize = a;
+  while i < b
+    invariant a <= i && i <= b
+    decreases b - i
+  {
+    let n: usize = space_at(t, i);
+    if n == 0 || i + n > b { break; }
+    i = i + n;
+  }
+  return i;
+}
+fn trim_end(t: str, a: usize, b: usize) -> usize
+  requires a <= b && b <= len(t)
+  ensures a <= result && result <= b
+{
+  let mut i: usize = b;
+  while i > a
+    invariant a <= i && i <= b
+    decreases i - a
+  {
+    let n: usize = space_before(t, a, i);
+    if n == 0 { break; }
+    i = i - n;
+  }
+  return i;
+}
+
+fn part(s: str, lo: usize, hi: usize) -> ref str from(s)
+  ensures len(result) <= len(s)
+{
+  if lo <= hi && hi <= len(s) && is_char_boundary(s, i64(lo)) && is_char_boundary(s, i64(hi)) {
+    return subview(s, i64(lo), i64(hi));
+  }
+  return subview(s, 0, 0);
+}
+fn trim(s: str) -> ref str from(s) ensures len(result) <= len(s) {
+    let lo: usize = trim_start(s, 0, len(s));
+    return part(s, lo, trim_end(s, lo, len(s)));
+}
+
+pub fn branch_extra_head(lang: Language) -> str {
+    if lang == Language::Ko { return "추가 지시:"; }
+    return "Additional instructions:";
+}
+
+fn engine_text(lang: Language, ko: str, en: str) -> ref str from(ko, en) {
+    if lang == Language::Ko { return ko; }
+    return en;
+}
+
+fn mode_note(mode: Mode, lang: Language) -> Option<String> ! alloc {
+    match mode {
+        Mode::Execute => { return None; }
+        Mode::Research => { return Some(string_from(engine_text(lang, "이 요청은 읽고 조사만 한다. 파일을 바꾸거나 명령을 실행하지 않는다.", "This request is read-and-investigate only. Do not change files or run commands."))); }
+        Mode::Plan => { return Some(string_from(engine_text(lang, "코드를 읽고 무엇을 어떻게 바꿀지 단계 목록으로 계획만 쓴다. 파일을 바꾸지 않는다. 사용자가 앱에서 승인하면 다음 요청에서 실행한다. 계획은 <plan> 과 </plan> 사이에 쓴다.", "Read the code and write only a plan as a step list of what to change and how. Do not change files. If the user approves in the app, execute it in the next request. Write the plan between <plan> and </plan> (write these tags exactly as shown)."))); }
+    }
+}
+
+fn plan_extra(s: str) -> ref str from(s) {
+    let ko: str = branch_extra_head(Language::Ko);
+    let en: str = branch_extra_head(Language::En);
+    for i in 0..usize(len(s)) {
+        if i != 0 && (i < 2 || s[i-2] != 10 || s[i-1] != 10) { continue; }
+        let k: usize = i + usize(len(ko));
+        if k < len(s) && s[k] == 10 && part(s,i,k) == ko {
+            return trim(part(s,k+1,len(s)));
+        }
+        let e: usize = i + usize(len(en));
+        if e < len(s) && s[e] == 10 && part(s,i,e) == en {
+            return trim(part(s,e+1,len(s)));
+        }
+    }
+    return subview(s,0,0);
+}
+
+fn find_plan(rows: [Prior], key: Option<String>) -> Option<usize>
+    ensures is_some(result) ==> some_val(result) < len(rows)
+{
+    if let Some(id) = key {
+        if len(id) > 0 {
+            for i in 0..usize(len(rows)) {
+                if rows[i].id == id { return Some(i); }
+            }
+        }
+    }
+    return None;
+}
+
+fn approved_plan(rows: [Prior], turn: Turn) -> Option<String> ! alloc {
+    if let Some(i) = find_plan(rows, turn.plan_of) {
+        if let Some(text) = rows[i].plan { return Some(string_from(text)); }
+    }
+    return None;
+}
+
+fn has_delivery(turn: Turn) -> bool {
+    if let Some(d) = turn.delivery { return true; }
+    return false;
+}
+
+fn build_prompt(rows: [Prior], turn: Turn, mode: Mode, lang: Language, approved: Option<String>) -> String ! alloc {
+    if let Some(plan) = approved {
+        if len(plan) > 0 {
+            let extra: ref str = plan_extra(turn.prompt);
+            let mut out: String = string_from(engine_text(lang, "사용자가 승인한 계획이다:\n", "This is the plan the user approved:\n"));
+            out.push_str(plan);
+            out.push_str(engine_text(lang, "\n이 계획대로 실행한다.", "\nExecute it as written."));
+            if len(extra) > 0 {
+                out.push_str(engine_text(lang, "\n\n사용자가 그 요청에 덧붙인 추가 지시:\n", "\n\nAdditional instructions the user added to that request:\n"));
+                out.push_str(extra);
+            }
+            return move out;
+        }
+    }
+    if mode == Mode::Plan {
+        if let Some(i) = find_plan(rows, turn.revise_of) {
+            if let Some(plan) = rows[i].plan {
+                if len(plan) > 0 {
+                    let mut out: String = string_from(engine_text(lang, "사용자가 고쳐 달라는 계획:\n", "The plan the user wants revised:\n"));
+                    out.push_str(plan);
+                    out.push_str(engine_text(lang, "\n고칠 점:\n", "\nPoints to fix:\n"));
+                    out.push_str(turn.prompt);
+                    return move out;
+                }
+            }
+        }
+    }
+    if len(turn.prompt) == 0 && has_delivery(turn) { return string_from(engine_text(lang, "위 위임 결과를 근거로 이어서 답하세요.", "Continue your answer based on the delegation results above.")); }
+    return string_from(turn.prompt);
+}
+fn separator(inout out: String) -> () ! alloc {
+    if len(out) > 0 { out.push_str("\n\n"); }
+}
+
+fn block(inout out: String, value: Option<String>) -> () ! alloc {
+    if let Some(text) = value {
+        if len(text) > 0 {
+            separator(inout out);
+            out.push_str(text);
+        }
+    }
+}
+
+fn relocation_notice(inout out: String, lang: Language, r: Relocation) -> () ! alloc {
+    separator(inout out);
+    out.push_str(engine_text(lang, "[앱 알림] 이 대화의 작업 폴더가 ", "[App notice] This conversation's working folder changed from "));
+    out.push_str(r.old_path);
+    out.push_str(engine_text(lang, "에서 ", " to "));
+    out.push_str(r.new_path);
+    out.push_str(engine_text(lang, "로 바뀌었다. 앞선 대화에 나온 파일 경로는 옛 폴더 기준일 수 있다. 지금 작업 폴더는 ", ". File paths mentioned earlier in the conversation may refer to the old folder. The current working folder is "));
+    out.push_str(r.new_path);
+    out.push_str(engine_text(lang, "이다.", "."));
+}
+
+fn folder_lines(inout out: String, lang: Language, e: Execution, pick_output: bool) -> () ! alloc {
+    if len(e.folders) > 0 {
+        separator(inout out);
+        out.push_str(engine_text(lang, "추가 폴더: ", "Additional folders: "));
+        for i in 0..len(e.folders) {
+            if i > 0 { out.push_str(", "); }
+            out.push_str(vec_get::<String>(e.folders, i));
+        }
+        out.push_str(engine_text(lang, " — 이 폴더들도 읽고 고칠 수 있다. 이 폴더 안 파일은 항상 전체 경로로 써.", " — you can also read and edit these. Always write files in these folders as full paths."));
+    }
+    if pick_output {
+        if let Some(path) = e.output_folder {
+            if len(path) > 0 {
+                separator(inout out);
+                out.push_str(engine_text(lang, "결과 폴더: `", "Results folder: `"));
+                out.push_str(path);
+                out.push_str(engine_text(lang, "` — 새로 만드는 독립 결과물(소스에 속하지 않는 문서·발표자료·그림 등)은 사용자가 위치를 말하지 않았으면 이 폴더에 만들고, 기존 파일 수정·사용자가 말한 경로·프로젝트에 속하는 파일은 작업 폴더에 둔다. 확장자로 판단하지 않는다. 만든 파일의 전체 경로는 답에 백틱(`)으로 감싸 적어.", "` — create new standalone results (documents, slide decks, images and the like that don't belong to the source) in this folder unless the user named a location; edit existing files, use paths the user gave, and keep files that belong to the project in the working folder. Don't decide by file extension. Write the full path of every file you create in your reply, wrapped in backticks (`)."));
+            }
+        }
+    }
+}
+
+fn child_line(inout out: String, lang: Language, id: str, from_user: bool) -> () ! alloc {
+    separator(inout out);
+    out.push_str(engine_text(lang, "[앱] 이 대화는 하위 대화다. 부모 대화: @[부모 대화](chat:", "[App] This conversation is a sub-conversation. Parent conversation: @[parent conversation](chat:"));
+    out.push_str(id);
+    if from_user { out.push_str(engine_text(lang, "). 이 요청은 부모가 보낸 것이 아니라(사용자가 직접 보낸 글 등) 답이 부모로 자동 전달되지 않는다. 사용자가 부모에도 알리라고 하면(예: \"부모에도 알려 줘\") run_app_action 으로 request.report-to-parent 를 부른다(인자 없음). 그러면 이 답이 끝날 때 부모에 전달된다.", "). This request did not come from the parent (for example, the user sent it directly), so the answer is not delivered to the parent. If the user asks to tell the parent too (e.g. \"let the parent know\"), call run_app_action with request.report-to-parent (no arguments). The answer is then delivered to the parent when it ends.")); }
+    else { out.push_str(engine_text(lang, "). 이 요청의 답은 끝나면 부모에 '[하위 대화 결과]'로 자동 전달된다(부모가 보낸 요청이나 부모 전달을 켠 예약 실행).", "). The answer to this request is delivered to the parent as '[Sub-conversation result]' when it ends (a request from the parent, or a scheduled run that reports to the parent).")); }
+}
+
+fn answer_line(inout out: String, lang: Language, a: Answer) -> () ! alloc {
+    let changed: bool = match a.changed_from { Some(v) => len(v) > 0, None => false };
+    separator(inout out);
+    if changed { out.push_str(engine_text(lang, "[앱] 이 요청부터 답 언어가 ", "[App] From this request on, the answer language changed to ")); }
+    else { out.push_str(engine_text(lang, "[앱] 이 요청의 답 언어: ", "[App] Answer language for this request: ")); }
+    out.push_str(a.name);
+    out.push_str("(");
+    out.push_str(a.code);
+    if changed { out.push_str(engine_text(lang, ")로 바뀌었다. 도구 결과·앞선 답이 다른 언어여도 끝까지 이 언어로 쓴다.", "). Keep writing in it until this request ends, even if tool results or earlier replies are in another language.")); }
+    else { out.push_str(engine_text(lang, "). 도구 결과·앞선 답이 다른 언어여도 끝까지 이 언어로 쓴다.", "). Keep writing in it until this request ends, even if tool results or earlier replies are in another language.")); }
+}
+
+fn restart_lines(inout out: String, lang: Language, tools: [AppTool], turn: Turn, long: bool) -> () ! alloc {
+    for tool in &tools {
+        if tool.name == "restart_and_continue" {
+            if long {
+                separator(inout out);
+                out.push_str(engine_text(lang, "[앱] 이 대화는 새 일 넘기기 기준보다 길다. 이번 요청이 지금 일과 따로 설 수 있는 새 일이고 지난 일이 끝나 있으면, 새 일을 시작하기 전에 restart_and_continue 를 kind new_work 로 불러 새 대화로 넘긴다. 지금 일과 이어진 질문·확인·작은 고침이면 여기서 한다.", "[App] This conversation is longer than the new-work handoff threshold. If this request is a new task that can stand apart from the current work and the earlier work is finished, call restart_and_continue with kind new_work before starting the new task to hand it to a new conversation. If it is a question, check or small fix connected to the current work, do it here."));
+            }
+            if has_delivery(turn) && len(trim(turn.prompt)) == 0 {
+                separator(inout out);
+                out.push_str(engine_text(lang, "[앱] 이 요청은 사용자 글 없이 위임 결과만 전한다. 결과를 반영한 뒤 최신 사용자 지시를 다시 확인한다. 사용자가 명시적으로 맡긴 연속 진행 범위에 할 일이 남아 있고 그 뒤 범위를 줄이거나 멈추라고 하지 않았다면, 중간 묶음을 닫았다거나 다음 일을 예고하는 것만으로 끝내지 않고 할 수 있는 다음 일을 이어 간다. 새로 시작이 필요하면 restart_and_continue 를 부르고 예약이 받아들여지면 이번 답을 끝낸다. 맡긴 범위를 마쳤거나, 사용자 확인·승인이 필요하거나, 할 수 있는 일이 외부 결과를 기다리는 것뿐이면 그 상태를 알리고 끝낸다. 예산이나 1묶음 거절을 받았으면 새 일을 시작하지 않고 답을 끝낸다.", "[App] This request carries only delegation results, with no new user message. After applying the results, re-check the latest user instructions. If the user explicitly entrusted a continuous range of work that still has items left, and has not since narrowed the range or asked you to stop, do not end just because you closed an intermediate batch or announced the next step; continue with the next item you can do. If a fresh start is needed, call restart_and_continue and end this reply once the reservation is accepted. End and report the state when the entrusted range is finished, user confirmation or approval is needed, or the only remaining work is waiting for outside results. If you received a budget or segment refusal, do not start new work and end your reply."));
+            }
+            break;
+        }
+    }
+}
+
+fn temporary_reattach(inout out: String, lang: Language, count: usize) -> () ! alloc {
+    separator(inout out);
+    out.push_str(engine_text(lang, "앞 요청에서 받은 첨부 ", "Re-attached "));
+    out.push_uint(count);
+    out.push_str(engine_text(lang, "개를 다시 붙였어(이 대화는 엔진이 앞 대화를 기억하지 않아).", " attachments from earlier requests (the engine does not remember earlier turns in this conversation)."));
+}
+
+fn is_acp(engine: str) -> bool {
+    return engine == "opencode" || engine == "kiro" || engine == "qwen" ||
+    engine == "gemini" || engine == "copilot" || engine == "cursor";
+}
+
+pub fn engine_request_text(session: Session, turn: Turn, mode: Mode, lang: Language,
+    participant: bool, tools: [AppTool], reattached: [Attachment], deps: Deps) -> RequestText ! alloc {
+    let note: Option<String> = mode_note(mode, lang);
+    let approved: Option<String> = approved_plan(session.turns, turn);
+    let prompt: String = build_prompt(session.turns, turn, mode, lang, approved);
+    let mut out: String = string_new();
+    let mut app_tools_context: Option<String> = None;
+    if !participant {
+        block(inout out, turn.handoff);
+        if let Some(r) = turn.relocated { relocation_notice(inout out, lang, r); }
+        let mut acp: bool = false;
+        if let Some(e) = turn.execution {
+            folder_lines(inout out, lang, e, deps.pick_output);
+            acp = is_acp(e.engine);
+        }
+        if let Some(d) = turn.delivery { block(inout out, d.text); }
+        block(inout out, note);
+        block(inout out, deps.chat);
+        block(inout out, deps.source);
+        if deps.pick_memory { block(inout out, deps.memory); }
+        if session.settings_assistant { block(inout out, deps.catalog); }
+        restart_lines(inout out, lang, tools, turn, deps.restart_long);
+        if deps.stop_actions { block(inout out, deps.stop); }
+        if acp {
+            if let Some(rules) = deps.rules { app_tools_context = Some(string_from(rules)); }
+        } else if deps.pick_rules { block(inout out, deps.rules); }
+        if deps.child_actions {
+            if let Some(id) = session.parent { child_line(inout out, lang, id, turn.no_parent_report); }
+        }
+    }
+    if let Some(a) = turn.answer { answer_line(inout out, lang, a); }
+    if !participant && len(reattached) > 0 { temporary_reattach(inout out, lang, usize(len(reattached))); }
+    let mut context: Option<String> = None;
+    if len(out) > 0 { context = Some(move out); }
+    return RequestText { mode_note: move note, approved_plan: move approved, prompt: move prompt,
+        context: move context, app_tools_context: move app_tools_context };
+}
