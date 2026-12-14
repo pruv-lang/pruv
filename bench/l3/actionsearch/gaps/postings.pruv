@@ -1,0 +1,7 @@
+struct Posting { ids: Vec<usize> }
+struct Index { grams: HashMap<i64,Posting> }
+pub fn count() -> i64 ! alloc {
+    let idx: Index = Index{grams:map_new::<i64,Posting>()};
+    return len(idx.grams);
+}
+// codegen/unsupported_type 2:1: crate::Index has owned collection fields, which need the Rust backend

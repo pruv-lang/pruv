@@ -1,0 +1,165 @@
+fn name_order(entries: [Entry]) -> Vec<usize> ! alloc {
+    let mut order: Vec<usize> = vec_with_capacity::<usize>(usize(len(entries)));
+    for i in 0..len(entries) { order.push(usize(i)); }
+    order.sort_by(|a: usize, b: usize| -> i64 {
+        if a >= len(entries) || b >= len(entries) { return 0; }
+        return compare(entries[a].name,entries[b].name);
+    });
+    return move order;
+}
+
+struct Posting { ids: Vec<usize> }
+struct Index { rows: Vec<Row>, grams: HashMap<i64,Posting>, defaults: Vec<usize> }
+fn index_field(inout grams: HashMap<i64,Posting>, s: str, id: usize) -> () ! alloc {
+    let mut prev: i64 = -1;
+    for u in s.encode_utf16() invariant -1 <= prev && prev <= 65535 {
+        if prev >= 0 {
+            let key: i64 = prev * 65536 + i64(u);
+            match map_get_mut::<i64,Posting>(inout grams,key) {
+                Some(list) => {
+                    if len(list.ids) == 0 || vec_get::<usize>(list.ids,len(list.ids)-1) != id {
+                        if len(list.ids) < 1099511627776 { list.ids = vec_push::<usize>(move list.ids,id); }
+                    }
+                }
+                None => {
+                    let mut ids: Vec<usize> = vec_with_capacity::<usize>(1);
+                    ids.push(id);
+                    if len(grams) < 1099511627776 {
+                        grams = map_insert::<i64,Posting>(move grams,key,Posting{ids:move ids});
+                    }
+                }
+            }
+        }
+        prev = i64(u);
+    }
+}
+
+fn make_index(entries: [Entry]) -> Index ! alloc {
+    let order: Vec<usize> = name_order(entries);
+    let mut rows: Vec<Row> = vec_with_capacity::<Row>(usize(len(entries)));
+    let mut picks: Vec<Pick> = vec_with_capacity::<Pick>(usize(len(entries)));
+    let mut grams: HashMap<i64,Posting> = map_new::<i64,Posting>();
+    for i in 0..len(order) {
+        let id: usize = vec_get::<usize>(order,i);
+        if id >= len(entries) { continue; }
+        let e: ref Entry = entries[id];
+        let row: Row = search_fields(e,id);
+        let channel: i64 = channel_rank(e.channel);
+        if channel < 15 { picks.push(Pick{id:id,channel:channel,desc:e.desc,round:0}); }
+        index_field(inout grams,row.lower,usize(len(rows)));
+        index_field(inout grams,row.text,usize(len(rows)));
+        for k in &row.keys { index_field(inout grams,k,usize(len(rows))); }
+        rows.push(move row);
+    }
+    return Index{rows:move rows,grams:move grams,defaults:default_actions(move picks)};
+}
+
+fn weigh(idx: Index, w: str, split: bool, inout scores: Vec<Score>) -> () {
+    let mut prev: i64 = -1;
+    let mut best: i64 = -1;
+    let mut size: usize = usize(len(idx.rows));
+    for u in w.encode_utf16() invariant -1 <= prev && prev <= 65535 {
+        if prev >= 0 {
+            let key: i64 = prev * 65536 + i64(u);
+            match map_get::<i64,Posting>(idx.grams,key) {
+                None => { return; }
+                Some(list) => {
+                    if usize(len(list.ids)) < size { best = key; size = usize(len(list.ids)); }
+                }
+            }
+        }
+        prev = i64(u);
+    }
+    if best < 0 {
+        for i in 0..len(idx.rows) {
+            if let Some(s) = vec_at_mut::<Score>(inout scores,i) {
+                weigh_row(vec_get::<Row>(idx.rows,i),w,split,inout s);
+            }
+        }
+    } else if let Some(list) = map_get::<i64,Posting>(idx.grams,best) {
+        for i in &list.ids {
+            if i < len(idx.rows) {
+                if let Some(s) = vec_at_mut::<Score>(inout scores,i64(i)) {
+                    weigh_row(vec_get::<Row>(idx.rows,i),w,split,inout s);
+                }
+            }
+        }
+    }
+}
+
+fn rank_actions(idx: Index, query: str) -> Vec<usize> ! alloc {
+    let lower: String = query.to_lowercase();
+    let mut words: Vec<ref str> = vec_new::<ref str>();
+    tokens(lower,inout words);
+    let mut ranked: Vec<usize> = vec_with_capacity::<usize>(usize(len(idx.rows)));
+    if len(words) == 0 {
+        for id in &idx.defaults { ranked.push(id); }
+        return move ranked;
+    }
+    let mut seen: HashSet<ref str> = set_new::<ref str>();
+    for i in 0..len(words) invariant len(seen) <= i {
+        let added: bool = set_insert::<ref str>(inout seen,vec_get::<ref str>(words,i));
+    }
+    let mut scores: Vec<Score> = vec_with_capacity::<Score>(usize(len(idx.rows)));
+    for i in 0..len(idx.rows) { scores.push(Score{whole:0,parts:0,hits:0,total:0}); }
+    let mut parts: Vec<ref str> = vec_new::<ref str>();
+    for i in 0..len(words) {
+        let t: ref str = vec_get::<ref str>(words,i);
+        weigh(idx,t,false,inout scores);
+        if t.contains("-") {
+            vec_clear::<ref str>(inout parts);
+            for p in t.split('-') {
+                if len(parts) < 1099511627776 && len(p) > 0 && !set_contains::<ref str>(seen,p) {
+                    vec_push::<ref str>(inout parts,p);
+                }
+            }
+            for j in 0..len(parts) {
+                let part: ref str = vec_get::<ref str>(parts,j);
+                if len(seen) < 1099511627776 {
+                    let fresh: bool = set_insert::<ref str>(inout seen,part);
+                }
+                weigh(idx,part,true,inout scores);
+            }
+        }
+        for j in 0..len(scores) {
+            if let Some(s) = vec_at_mut::<Score>(inout scores,j) {
+                let mut extra: i64 = 0;
+                if s.parts > s.whole { extra = wrapping_add(s.parts,wrapping_mul(3,s.hits)); }
+                else if s.whole > 0 { extra = wrapping_add(s.whole,3); }
+                s.total = wrapping_add(s.total,extra) & 4294967295;
+                s.parts = 0;
+                s.hits = 0;
+                s.whole = 0;
+            }
+        }
+    }
+    for i in 0..len(scores) {
+        if let Some(s) = vec_at_mut::<Score>(inout scores,i) {
+            if s.total > 0 {
+                if i < len(idx.rows) && vec_get::<Row>(idx.rows,i).desc {
+                    s.total = wrapping_add(s.total,1) & 4294967295;
+                }
+                ranked.push(usize(i));
+            }
+        }
+    }
+    ranked.sort_by_key(|i: usize| -> i64 {
+        if i >= len(scores) { return 0; }
+        return wrapping_mul(-1,vec_get::<Score>(scores,i).total);
+    });
+    for j in 0..len(ranked) {
+        if let Some(id) = vec_at_mut::<usize>(inout ranked,j) {
+            if *id < len(idx.rows) { *id = vec_get::<Row>(idx.rows,*id).id; }
+        }
+    }
+    return move ranked;
+}
+
+fn native_action_search(idx: Index, entries: [Entry], query: str, channel: str, offset: usize,
+                        limit: usize, budget: usize) -> Option<String> ! alloc
+    requires budget <= 4294967295
+{
+    if len(query) == 0 || query.contains("\0") { return None; }
+    let ranked: Vec<usize> = rank_actions(idx,query);
+    return page(entries,ranked,channel,offset,limit,budget);
+}

@@ -1,0 +1,22 @@
+// Test-only entry points for the independent kernels.
+pub fn probe_fields(entry: Entry, id: usize) -> Row ! alloc
+{
+    return search_fields(entry,id);
+}
+
+pub fn probe_weight(entry: Entry, word: str) -> i64 ! alloc
+{
+    let row: Row = search_fields(entry,0);
+    let mut score: Score = Score{whole:0,parts:0,hits:0,total:0};
+    weigh_row(row,word,false,inout score);
+    return score.whole;
+}
+
+pub fn probe_tokens(query: str) -> Vec<String> ! alloc {
+    let lower: String = query.to_lowercase();
+    let mut words: Vec<ref str> = vec_new::<ref str>();
+    tokens(lower,inout words);
+    let mut out: Vec<String> = vec_new::<String>();
+    for i in 0..len(words) { out.push(string_from(vec_get::<ref str>(words,i))); }
+    return move out;
+}

@@ -1,0 +1,13 @@
+// arm64 macOS: EXC_BAD_ACCESS in the generated hostview entry, no compiler diagnostic.
+// Compile with --emit ll and call order on names "z" and "a" through the Rust binding.
+pub struct Entry { name: String }
+pub fn order(entries: [Entry]) -> Vec<usize> ! alloc {
+    let mut ids: Vec<usize> = vec_new::<usize>();
+    for i in 0..len(entries) { ids.push(usize(i)); }
+    ids.sort_by(|a: usize, b: usize| -> i64 {
+        if a >= len(entries) || b >= len(entries) { return 0; }
+        return str_cmp(entries[a].name,entries[b].name);
+    });
+    return move ids;
+}
+// LLDB: EXC_BAD_ACCESS (code=1, address=0x1), actionsearch__pruv_abi_order__hostview + 360.

@@ -1,0 +1,212 @@
+pub const OTHER_CHANNEL_WINDOW: usize = 8;
+pub const OTHER_CHANNEL_LIMIT: usize = 5;
+pub struct Entry {
+    name: String, channel: String, desc: bool, ko: String, en: String,
+    english: String, doc: String, keys: Vec<String>, item: String
+}
+pub struct Row { id: usize, lower: String, text: String, keys: Vec<String>, desc: bool }
+struct Pick { id: usize, channel: i64, desc: bool, round: usize }
+struct Score { whole: i64, parts: i64, hits: i64, total: i64 }
+
+fn channel_rank(ch: str) -> i64 {
+    if ch == "request" { return 0; }
+    if ch == "changes" { return 1; }
+    if ch == "bridge" { return 2; }
+    if ch == "project-files" { return 3; }
+    if ch == "common-memory" { return 4; }
+    if ch == "memory" { return 5; }
+    if ch == "common-rules" { return 6; }
+    if ch == "project-rules" { return 7; }
+    if ch == "comments" { return 8; }
+    if ch == "coedit" { return 9; }
+    if ch == "notes" { return 10; }
+    if ch == "boards" { return 11; }
+    if ch == "history" { return 12; }
+    if ch == "app" { return 13; }
+    if ch == "screen" { return 14; }
+    return 15;
+}
+
+// UTF-16 places supplementary characters before BMP U+E000..U+FFFF.
+fn weight(b: u8) -> i64 ensures 0 <= result && result < 264 {
+    if b == 238 || b == 239 { return i64(b) + 8; }
+    return i64(b);
+}
+
+fn compare(a: str, b: str) -> i64 {
+    for i in 0..len(a) {
+        if i >= len(b) { break; }
+        if a[i] != b[i] { return weight(a[i]) - weight(b[i]); }
+    }
+    return len(a) - len(b);
+}
+
+fn default_actions(take input: Vec<Pick>) -> Vec<usize> ! alloc {
+    let mut picks: Vec<Pick> = move input;
+    picks.sort_by_key(|p: Pick| -> i64 {
+        if p.channel < 0 || p.channel > 15 { return 32; }
+        if p.desc { return p.channel * 2; }
+        return p.channel * 2 + 1;
+    });
+    let mut prev: i64 = -1;
+    let mut round: usize = 0;
+    for i in 0..len(picks) invariant round <= i {
+        if let Some(p) = vec_at_mut::<Pick>(inout picks, i) {
+            if prev != p.channel { prev = p.channel; round = 0; }
+            p.round = round;
+            round = round + 1;
+        }
+    }
+    picks.sort_by_key(|p: Pick| -> i64 { if p.round > 1099511627776 { return 0; } return i64(p.round); });
+    let mut out: Vec<usize> = vec_with_capacity::<usize>(usize(len(picks)));
+    for p in &picks { out.push(p.id); }
+    return move out;
+}
+
+fn append(inout text: String, s: str) -> () ! alloc {
+    if len(s) == 0 { return; }
+    if len(text) > 0 { text.push(' '); }
+    text.push_str(s);
+}
+
+fn search_fields(e: Entry, id: usize) -> Row ! alloc {
+    let mut text: String = string_new();
+    append(inout text, e.ko);
+    append(inout text, e.en);
+    append(inout text, e.english);
+    append(inout text, e.doc);
+    let mut keys: Vec<String> = vec_with_capacity::<String>(usize(len(e.keys)));
+    for key in &e.keys { keys.push(key.to_lowercase()); }
+    return Row{id:id, lower:e.name.to_lowercase(), text:text.to_lowercase(), keys:move keys, desc:e.desc};
+}
+
+fn delimiter(c: char) -> bool {
+    let k: i64 = i64(c);
+    return (c.is_whitespace() && k != 133) || k == 65279 ||
+        k == 44 || k == 46 || k == 59 || k == 58 || k == 47 ||
+        k == 183 || k == 39 || k == 34 || k == 40 || k == 41;
+}
+
+fn tokens(s: str, inout out: Vec<ref str>) -> () from(s) ! alloc
+    requires len(out) == 0
+{
+    let mut start: usize = 0;
+    for (i,c) in s.char_indices() invariant start <= len(s) {
+        if delimiter(c) {
+            if len(out) < 1099511627776 && usize(i) > start && is_char_boundary(s,i64(start)) {
+                vec_push::<ref str>(inout out,subview(s,start,usize(i)));
+            }
+            start = usize(i) + c.len_utf8();
+        }
+    }
+    if len(out) < 1099511627776 && start < len(s) && is_char_boundary(s,i64(start)) {
+        vec_push::<ref str>(inout out,subview(s,start,usize(len(s))));
+    }
+}
+
+fn segment(name: str, w: str) -> bool {
+    for part in name.split('.') {
+        for bit in part.split('-') { if bit == w { return true; } }
+    }
+    return false;
+}
+
+fn weigh_row(row: Row, w: str, split: bool, inout term: Score) -> () {
+    let mut value: i64 = 0;
+    if row.lower.contains(w) {
+        if segment(row.lower,w) { value = 5; } else { value = 3; }
+    }
+    if row.text.contains(w) { value = value + 2; }
+    for k in &row.keys invariant 0 <= value && value <= 7 {
+        if k.contains(w) { value = value + 1; break; }
+    }
+    if value == 0 { return; }
+    if split {
+        term.parts = wrapping_add(term.parts,value) & 65535;
+        term.hits = wrapping_add(term.hits,1) & 65535;
+    } else { term.whole = value; }
+}
+
+fn quote(inout out: String, s: str) -> () ! alloc {
+    let hex: ref str = "0123456789abcdef";
+    out.push('"');
+    for ch in s.chars() {
+        let c: i64 = i64(ch);
+        if c == 34 || c == 92 { out.push('\\'); out.push(ch); }
+        else if c == 8 { out.push_str("\\b"); }
+        else if c == 9 { out.push_str("\\t"); }
+        else if c == 10 { out.push_str("\\n"); }
+        else if c == 12 { out.push_str("\\f"); }
+        else if c == 13 { out.push_str("\\r"); }
+        else if c < 32 {
+            out.push_str("\\u00");
+            out.push(i64(hex[usize(c) / 16]));
+            out.push(i64(hex[usize(c) % 16]));
+        } else { out.push(ch); }
+    }
+    out.push('"');
+}
+
+fn hints(entries: [Entry], ranked: Vec<usize>, channel: str) -> String ! alloc {
+    let mut other: String = string_new();
+    let mut count: usize = 0;
+    for i in 0..len(ranked) invariant count <= i {
+        if usize(i) >= OTHER_CHANNEL_WINDOW { break; }
+        let id: usize = vec_get::<usize>(ranked,i);
+        if id >= len(entries) { continue; }
+        let e: ref Entry = entries[id];
+        if e.channel == channel { continue; }
+        if count == 0 { other.push_str(",\"otherChannels\":["); }
+        else { other.push(','); }
+        other.push_str("{\"channel\":");
+        quote(inout other,e.channel);
+        other.push_str(",\"name\":");
+        quote(inout other,e.name);
+        other.push('}');
+        count = count + 1;
+        if count == OTHER_CHANNEL_LIMIT { break; }
+    }
+    if count > 0 { other.push(']'); }
+    return move other;
+}
+
+pub fn page(entries: [Entry], ranked: Vec<usize>, channel: str, offset: usize,
+            limit: usize, budget: usize) -> Option<String> ! alloc
+    requires budget <= 4294967295
+{
+    let mut off: usize = offset;
+    if off > len(entries) { off = usize(len(entries)); }
+    let mut other: String = string_new();
+    if len(channel) > 0 && off == 0 { other = hints(entries,ranked,channel); }
+    let mut size: usize = 2 + usize(len(other));
+    if len(other) > 0 { size = size + 1; }
+    let mut out: String = string_from("{\"actions\":[");
+    let mut matched: usize = 0;
+    let mut count: usize = 0;
+    for i in 0..len(ranked) invariant count <= matched && matched <= i {
+        let id: usize = vec_get::<usize>(ranked,i);
+        if id >= len(entries) { continue; }
+        let e: ref Entry = entries[id];
+        if len(channel) > 0 && channel != e.channel { continue; }
+        matched = matched + 1;
+        if matched <= off || count == limit || size > budget { continue; }
+        size = size + usize(len(e.item)) + 1;
+        if size > budget { continue; }
+        if count > 0 { out.push(','); }
+        out.push_str(e.item);
+        count = count + 1;
+    }
+    if count == 0 && matched > off { return None; }
+    out.push_str("],\"matched\":");
+    out.push_uint(matched);
+    let next: usize = off + count;
+    if next < matched {
+        out.push_str(",\"truncated\":true,\"nextOffset\":");
+        out.push_uint(next);
+    }
+    out.push_str(other);
+    out.push_str(",\"total\":");
+    out.push_int(len(entries));
+    out.push('}');
+    return Some(move out);
+}
