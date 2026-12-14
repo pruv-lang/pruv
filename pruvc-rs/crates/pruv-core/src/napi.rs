@@ -658,8 +658,9 @@ pub fn glue(rs: &str, program: &Program, options: &Options<'_>) -> Result<String
         return Err(PruvError::new("codegen", 0, 0, "napi_glue",
             format!("--napi-state {js}: no exported entry creates or receives it"), "return the struct from an exported entry"));
     }
-    // Generated exports and state classes share the JS namespace with the entries.
-    for (class, used) in generated.into_iter().chain(classes) {
+    let handles: Vec<_> = emitter.emitted.iter().filter(|name| name.starts_with("PruvHandle_")).map(|name| (name.as_str(), true)).collect();
+    // Generated exports, state and handle classes share the JS namespace with the entries.
+    for (class, used) in generated.into_iter().chain(classes).chain(handles) {
         if used && !names.insert(class.to_string()) {
             return Err(PruvError::new("codegen", 0, 0, "napi_glue",
                 format!("ambiguous JS name {class}"), "rename the entry or state type that conflicts with this export"));

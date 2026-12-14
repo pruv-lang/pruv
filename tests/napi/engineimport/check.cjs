@@ -41,13 +41,21 @@ function syncInspect(c, x, now) {
 }
 
 // The asynchronous build reads the spans into PruvBytes without a JS copy.
-async function lazyInspect(c, x, now) {
+async function lazyRead(c, x) {
   const { prefix, suffix } = lazy.ranges(c.engine, x.size);
   const read = await lazy.readPruvBytes(x.file, { head: prefix, tail: suffix });
   assert.equal(read.size, x.size);
   assert.equal(read.bytes.byteLength, prefix + suffix);
+  return read;
+}
+
+function lazyParse(c, x, read, now) {
   return lazy.inspect(c.engine, read.bytes, lazy.copyPruvBytes(x.meta), lazy.copyPruvBytes(x.active),
     ...rest(c, read.size, now));
+}
+
+async function lazyInspect(c, x, now) {
+  return lazyParse(c, x, await lazyRead(c, x), now);
 }
 
 async function cases() {
@@ -103,10 +111,16 @@ async function boundaries() {
   assert.throws(() => syncInspect(c, x, -1), invalid);
   await assert.rejects(lazyInspect(c, x, -1), invalid);
 
-  // The event loop runs while the pool reads and parses the whole 32 MiB export.
+  // The event loop runs while the pool parses the whole 32 MiB export. The read finishes first, so
+  // the ticks count only the parse.
+  const read = await lazyRead(full.c, full.x);
   let ticks = 0;
   let done = false;
-  const work = Promise.all([0, 1, 2, 3].map(() => lazyInspect(full.c, full.x))).finally(() => { done = true; });
+  let first = -1;
+  const work = Promise.all([0, 1, 2, 3].map(() => lazyParse(full.c, full.x, read).then(r => {
+    if (first < 0) first = ticks;
+    return r;
+  }))).finally(() => { done = true; });
   await new Promise(resolve => {
     const tick = () => {
       ticks += 1;
@@ -118,7 +132,8 @@ async function boundaries() {
   for (const r of results) assert.deepEqual(r, results[0]);
   assert.equal(results[0].read.error, '');
   assert.ok(results[0].read.turns.length > 0);
-  assert.ok(ticks > 1, `event loop ticks ${ticks}`);
+  // A parse on the JS thread would settle the first result in a microtask, before any tick.
+  assert.ok(first > 0 && ticks > first, `event loop ticks ${first} ${ticks}`);
   return { shapes: shapes.length, ticks };
 }
 

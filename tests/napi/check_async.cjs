@@ -13,10 +13,20 @@ const abort = { name: 'AbortError', code: 'Cancelled', message: 'AbortError' };
 const sha = data => crypto.createHash('sha256').update(data).digest('hex');
 const started = () => m.gateCounts()[0];
 const finished = () => m.gateCounts()[1];
-// Block the JS thread, so a finished pool task cannot settle yet.
-const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const busy = { code: 'InvalidArg', message: 'state busy' };
 const consumed = { message: 'state consumed' };
+// With one pool thread, a second task starts only after the first compute returned, including its last
+// cancellation check. The JS thread has not yielded, so the first result is not delivered yet.
+function computed(call) {
+  const base = started();
+  m.gateArm();
+  const pending = call();
+  m.gateWaitStarted(base + 1);
+  const probe = m.need(1);
+  m.gateRelease();
+  m.gateWaitStarted(base + 2);
+  return { pending, probe };
+}
 let unhandled = 0;
 process.on('unhandledRejection', () => { unhandled += 1; });
 
@@ -209,12 +219,10 @@ async function states() {
     [signal => m.markGet(lateMark, signal), async () => assert.equal(await m.markGet(lateMark), 3)],
   ]) {
     const stop = new AbortController();
-    const done = finished();
-    const pending = call(stop.signal);
-    while (finished() === done) pause(1);
-    pause(50);
+    const { pending, probe } = computed(() => call(stop.signal));
     stop.abort();
     await assert.rejects(pending, abort);
+    assert.equal(await probe, 1);
     await after();
   }
 }
@@ -222,22 +230,17 @@ async function states() {
 async function leases() {
   // A running borrow keeps its state busy until the Promise settles. Then it is usable again.
   const watch = m.markNew(9);
-  let base = started();
-  m.gateArm();
   const reading = new AbortController();
-  const read = m.markGet(watch, reading.signal);
-  m.gateWaitStarted(base + 1);
+  const { pending: read, probe } = computed(() => m.markGet(watch, reading.signal));
   assert.throws(() => m.markTake(watch), busy);
   reading.abort();
-  const done = finished();
-  m.gateRelease();
-  while (finished() === done) pause(1);
-  pause(50);
   assert.throws(() => m.markEnd(watch), busy);
   assert.throws(() => m.markGet(watch), busy);
   await assert.rejects(read, abort);
+  assert.equal(await probe, 1);
   assert.equal(await m.markGet(watch), 9);
 
+  let base;
   // A queued take consumes at submission. Cancelled before it ran, it gives the state back on settlement.
   const owned = m.markNew(11);
   base = started();

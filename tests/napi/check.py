@@ -123,6 +123,12 @@ def check_async(work, compile_entry):
         (base + "pub fn emit_acc(inout s: Acc) -> i64 ! io { print(1); return s.pages; }", ("--napi-state", "Acc"), "first parameter"),
         (base + "pub struct PruvBytes { n: i64 }\npub fn pb(n: i64) -> PruvBytes { return PruvBytes { n: n }; }",
          ("--napi-state", "Acc", "--napi-state", "PruvBytes", "--napi-async", "digest"), "ambiguous JS name PruvBytes"),
+        (base + 'pub trusted rust type Conn = "::host::Conn";\n'
+         'trusted rust fn open(n: i64) -> Conn ! io ensures true = "::host::open";\n'
+         "pub fn connect(n: i64) -> Conn ! io { return open(n); }\n"
+         "pub struct PruvHandle_Conn { n: i64 }\npub fn conn_state(n: i64) -> PruvHandle_Conn { return PruvHandle_Conn { n: n }; }",
+         ("--napi-state", "Acc", "--napi-state", "PruvHandle_Conn", "--rust-extern", "host=adapter"),
+         "ambiguous JS name PruvHandle_Conn"),
     ]:
         probe.write_text(body, encoding="utf-8")
         result = compile_entry(probe, *flags, *(() if "--napi-state" in flags else ("--napi-state", "Acc")), dest=plain)
