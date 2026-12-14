@@ -30,6 +30,10 @@ async function oracle(c) {
       return [api.needsCodePointIndex(c.legacy),api.tokenize(c.query),bytes,
         [...api.scoreIndex(JSON.parse(bytes),c.query)].map(([n,v])=>[n,Math.round(v*1e10)])];
     }
+    case 'png': {
+      const out=api.encodePng({width:c.w,height:c.h,kind:c.k,data:Buffer.from(c.hex,'hex')},c.cap);
+      return out?.toString('hex') ?? '';
+    }
     default: throw Error(piece);
   }
 }

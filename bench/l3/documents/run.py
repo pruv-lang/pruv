@@ -8,6 +8,7 @@ import subprocess as sp
 import tempfile
 import sys
 import re
+import zlib
 
 sys.dont_write_bytecode = True
 import generate
@@ -29,6 +30,29 @@ def guard():
 
 def digest(x):
     return hashlib.sha256(json.dumps(x, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def png_payload(encoded):
+    if not encoded:
+        return None
+    data = bytes.fromhex(encoded)
+    assert data[:8] == bytes.fromhex('89504e470d0a1a0a')
+    pos = 8
+    result = []
+    for expected in (b'IHDR',b'IDAT',b'IEND'):
+        n = int.from_bytes(data[pos:pos+4], 'big')
+        block = data[pos+4:pos+8+n]
+        assert block[:4] == expected and len(block) == n+4
+        assert zlib.crc32(block) == int.from_bytes(data[pos+8+n:pos+12+n],'big')
+        body = block[4:]
+        if expected == b'IDAT':
+            reader = zlib.decompressobj()
+            body = reader.decompress(body) + reader.flush()
+            assert reader.eof and not reader.unused_data
+        result.append(body.hex())
+        pos += n + 12
+    assert pos == len(data)
+    return result
 
 
 def judge(tmp, piece, args):
@@ -58,20 +82,27 @@ def judge(tmp, piece, args):
     both = sp.check_output([exe],input=lines,text=True).rstrip('\n').split('\n')
     assert len(cases) == len(oracle) == len(both) > 0
     hashes = []
+    different = 0
     for i,(ref,pair) in enumerate(zip(oracle,both)):
         results = [json.loads(ref),*json.loads(pair)]
+        if piece == 'png':
+            assert results[1] == results[2]
+            different += results[0] != results[2]
+            results = list(map(png_payload, results))
         h = list(map(digest,results))
         if len(set(h)) != 1:
             raise ValueError((piece,i,h,[str(r)[:350] for r in results]))
         if args.hashes:
             print(piece,i,h[0])
         hashes.append(h[0])
+    if different:
+        print(piece,different,'different encodings')
     print(piece,len(hashes),'matched',digest(hashes),flush=True)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('pieces',nargs='*',default=['zip','search','chunker','decode'])
+    parser.add_argument('pieces',nargs='*',default=['zip','png','search','chunker','decode'])
     parser.add_argument('--timing',action='store_true')
     parser.add_argument('--hashes',action='store_true')
     args = parser.parse_args()

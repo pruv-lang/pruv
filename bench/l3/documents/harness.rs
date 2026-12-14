@@ -85,6 +85,12 @@ fn main() {
             }}}
             println!("{}",json!([run!(hand),run!(sol)]));
         }
+        #[cfg(png)] {
+            let d=unhex(&c);
+            let [w,h,k,n]=["w","h","k","cap"].map(|key|c[key].as_i64().unwrap());
+            bench!(big,2,hand::png_bytes(w,h,k,black_box(&d),n),sol::png_bytes(w,h,k,black_box(&d),n));
+            println!("{}",json!([hex(&hand::png_bytes(w,h,k,&d,n)),hex(&sol::png_bytes(w,h,k,&d,n))]));
+        }
         #[cfg(zip)] {
             let d = unhex(&c);
             bench!(big,100,hand::zip_total(black_box(&d)),sol::zip_total(black_box(&d)));
@@ -98,4 +104,11 @@ fn main() {
             println!("{}",json!([run!(hand),run!(sol)]));
         }
     }
+}
+
+fn hex(t:&[u8])->String {
+    use std::fmt::Write;
+    let mut out=String::with_capacity(2*t.len());
+    for b in t {write!(out,"{b:02x}").unwrap()}
+    out
 }

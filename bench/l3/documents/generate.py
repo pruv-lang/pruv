@@ -91,3 +91,21 @@ def search_cases():
         yield dict(texts=[' '.join(rng.choices(words,k=rng.randrange(1,40))) for _ in range(i)],
                    query=' '.join(rng.choices(words,k=7)), legacy='{"𠀀AB":1}')
     yield dict(texts=[' '.join(words)*3]*1200, query='𠀀漢文 한국어검색 29', legacy='"𠀀"', big=True)
+
+
+def png_cases():
+    import random
+    rng = random.Random(901)
+    for w,h,k in [(0,2,1), (-1,4,1), (10,0,2), (1,1,4), (10,3,3)]:
+        yield dict(w=w,h=h,k=k,cap=10,hex='')
+    for k in (1,2,3):
+        for w,h in [(1,1),(2,1),(7,3),(8,1),(9,17),(23,35),(257,1),(21845,2),(512,480)]:
+            n = h*((w+7)//8 if k == 1 else w*(k+1))
+            for cap in (1, 16, w*h, w*h+1):
+                yield dict(w=w,h=h,k=k,cap=cap,hex=rng.randbytes(n).hex(),big=w==512 and cap==w*h)
+    for h in ('00', 'ff', '55','01'):
+        yield dict(w=8,h=1,k=1,cap=8,hex=h)
+    yield dict(w=4,h=1,k=3,cap=4,hex='00000000ff0102ff0102037f12345680')
+    for k in (1,2,3):
+        for size in (0,1,3,4,7):
+            yield dict(w=11,h=4,k=k,cap=44,hex=rng.randbytes(size).hex())
