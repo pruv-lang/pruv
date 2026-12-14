@@ -1,6 +1,21 @@
 const assert = require('node:assert/strict');
 const m = require(process.argv[2]);
 const invalid = { code: 'InvalidArg' };
+if (process.argv[3] === 'single') {
+  const watchdog = setTimeout(() => { throw Error('single worker stalled'); }, 10000);
+  const order = [];
+  const run = (script, label) => m.runCommand(process.execPath, ['-e', script], 5000, 'C')
+    .then(value => { order.push(label); return value; });
+  Promise.all([
+    run("setTimeout(() => process.stdout.write('first'), 100)", 1),
+    run('process.exit(1)', 2),
+    run("process.stdout.write('last')", 3),
+  ]).then(values => {
+    assert.deepEqual(values, ['first', null, 'last']);
+    assert.deepEqual(order, [1, 2, 3]);
+  }).catch(e => { console.error(e); process.exitCode = 1; }).finally(() => clearTimeout(watchdog));
+  return;
+}
 if (process.argv[3] === 'compact') {
   const watchdog = setTimeout(() => { throw Error('direct wait stalled'); }, 10000);
   directLaunch().catch(e => { console.error(e); process.exitCode = 1; }).finally(() => clearTimeout(watchdog));
