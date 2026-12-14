@@ -22,7 +22,7 @@ pub fn get(inout c: Cache, kind: Kind, now: f64, matches: bool, warm: bool) -> b
   if c.pending { return false; }
   let age: f64 = now-c.at;
   if kind == Kind::Hardware && now < c.retry { return false; }
-  if let Some(value) = c.value {
+  if c.value != None {
     let reuse: bool = match kind {
       Kind::Disks => warm || age<60000.0,
       Kind::OneSecond => age<1000.0,
@@ -46,16 +46,12 @@ pub fn finish(inout c: Cache, kind: Kind, now: f64, next: Option<i64>, matches: 
   } else if kind == Kind::Hardware { c.retry = now+30000.0; }
   else if kind == Kind::Disks {
     c.at = now;
-    match c.value { None => { c.value = Some(0); } Some(id) => {} }
+    if c.value == None { c.value = Some(0); }
   } else { c.value = None; }
 }
 
 fn accepts(expected: Option<i64>, value: Option<i64>) -> bool {
-  if let Some(want) = expected {
-    if let Some(id) = value { return id == want; }
-    return false;
-  }
-  return true;
+  return expected == None || expected == value;
 }
 
 pub fn read(inout c: Cache, kind: Kind, now: f64, next: Option<i64>, expected: Option<i64>, reset: bool, race: bool, warm: bool) -> Read {
@@ -66,9 +62,8 @@ pub fn read(inout c: Cache, kind: Kind, now: f64, next: Option<i64>, expected: O
     if race { invalidate(inout c); }
     finish(inout c,kind,now,next,accepts(expected,next));
   }
-  let mut value: Option<i64> = c.value;
-
-  if kind == Kind::Disks { if let Some(id) = before { value = Some(id); } }
-  if warm { value = None; }
+  let value: Option<i64> = if warm { None } else {
+    if kind == Kind::Disks && before != None { before } else { c.value }
+  };
   return Read { started: started, value: value };
 }

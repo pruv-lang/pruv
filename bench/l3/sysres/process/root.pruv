@@ -49,8 +49,8 @@ fn month(s: str) -> i64
 
 fn digits(s: str, decimal: bool) -> bool {
   if len(s) == 0 { return false; }
-  for i in 0..len(s) {
-    let b: i64 = s[i];
+  let bytes: ref [u8] = str_bytes(s);
+  for b in &bytes {
     if (b < 48 || b > 57) && !(decimal && b == 46) { return false; }
   }
   return true;
@@ -69,8 +69,8 @@ fn utc_millis(year: i64, month: i64, day: i64, h: i64, m: i64, s: i64) -> f64
   return f64((((days*24+h)*60+m)*60+s)*1000);
 }
 
-fn date_part(text: str, lo: i64, hi: i64) -> Option<i64>
-  requires 0 <= lo && lo <= hi && hi <= len(text)
+fn date_part(text: str, lo: usize, hi: usize) -> Option<i64>
+  requires lo <= hi && hi <= usize(len(text))
   ensures is_some(result) ==> (0 <= some_val(result) && some_val(result) <= 9999)
 {
   if !is_char_boundary(text, lo) || !is_char_boundary(text, hi) { return None; }
@@ -83,9 +83,9 @@ fn date_part(text: str, lo: i64, hi: i64) -> Option<i64>
 
 fn normalized_date(t: str) -> Option<f64> {
   if len(t) != 23 && len(t) != 24 { return None; }
-  let i: i64 = len(t) - 13;
-  for k in 0..3 {
-    let c: i64 = t[k];
+  let i: usize = usize(len(t)) - 13;
+  for k in usize(0)..usize(3) {
+    let c: u8 = t[k];
     if !(65 <= c && c <= 90) && !(97 <= c && c <= 122) { return None; }
   }
   if t[3] != 32 || t[7] != 32 || t[i-1] != 32 || t[i+2] != 58 || t[i+5] != 58 || t[i+8] != 32 { return None; }

@@ -13,10 +13,7 @@ pub fn volume(dev: i64, stat: Stats) -> Option<Volume>
 
 pub fn basename(path: str) -> String ! alloc {
   let span: Span = base_span(path, 0, len(path));
-  if is_char_boundary(path, i64(span.start)) && is_char_boundary(path, i64(span.end)) {
-    return string_from(subview(path, i64(span.start), i64(span.end)));
-  }
-  return string_new();
+  return string_from(subview(path, span.start, span.end));
 }
 
 pub struct Probe { path: String, info: String, dev: Option<i64>, stat: Option<Stats> }
@@ -28,9 +25,9 @@ fn discover(os: str, output: str, system: str, labels: Vec<String>, targets: Vec
   if os == "win32" { return discover_windows(output); }
   if os == "linux" {
     let mut bases: Vec<String> = vec_new::<String>();
-    for i in 0..len(targets)
-      invariant len(bases)==i
-    { bases = vec_push::<String>(move bases,basename(vec_get::<String>(targets,i))); }
+    for target in &targets
+      invariant len(bases)==index(target)
+    { bases = vec_push::<String>(move bases,basename(target)); }
     return discover_linux(output,labels,bases);
   }
   let mut entries: Vec<DiskEntry> = vec_new::<DiskEntry>();
@@ -41,10 +38,9 @@ fn discover(os: str, output: str, system: str, labels: Vec<String>, targets: Vec
       let Some(path) = mac_df_mount(line) else { continue; };
       if !mac_wanted(path) { continue; }
       let before: i64 = len(entries);
-      for j in 0..len(probes)
+      for p in &probes
         invariant len(entries) == before
       {
-        let p: ref Probe = vec_get::<Probe>(probes,j);
         if !string_eq(p.path,path) { continue; }
         if mac_keep(path,p.info) {
           let name: String = mac_name(path,p.info,system);
@@ -62,14 +58,13 @@ pub fn read_disks(os: str, output: str, system: str, labels: Vec<String>, target
 {
   let entries: Vec<DiskEntry> = discover(os,output,system,labels,targets,probes);
   let mut disks: Vec<Disk> = vec_new::<Disk>();
-  for i in 0..len(entries)
-    invariant len(disks)<=i
+  for entry in &entries
+    invariant len(disks)<=index(entry)
   {
-    let entry: ref DiskEntry = vec_get::<DiskEntry>(entries,i);
-    for j in 0..len(probes)
-      invariant len(disks)<=i
+    let before: i64 = len(disks);
+    for p in &probes
+      invariant len(disks)==before
     {
-      let p: ref Probe = vec_get::<Probe>(probes,j);
       if !string_eq(p.path,entry.path) { continue; }
       if let Some(dev) = p.dev {
         if let Some(stat) = p.stat {

@@ -1,7 +1,8 @@
 # System resources shadow
 
-The target is all 16 files in Lair's `src/backend/system-resources` at
-`8df146059`. This is an offline differential judge for typed kernels. It
+The target is all 16 files in Lair's `src/backend/system-resources`. The
+`detail` suite uses Lair `8529fd6d7` and the other 14 use `8df146059`.
+This is an offline differential judge for typed kernels. It
 does not attach to a running Lair instance. The neighboring input, request
 and shared types establish the public shapes for `system-resources`,
 `system-resources-cleanup` and `local-model-unload`. Request validation
@@ -19,15 +20,15 @@ in another checkout. The default is `pruvc-rs/target/release/pruvc`.
 export LAIR=/Users/spica4345/Projects/lair
 python3 bench/l3/sysres/run.py -v
 python3 bench/l3/sysres/run.py -v detail
-python3 bench/l3/sysres/run.py --time process
+python3 bench/l3/sysres/run.py --time cache
+python3 bench/l3/sysres/gaps/repro.py
 ```
 
-Expected full result: **511/512** match across all three implementations
-in 15 suites. Hand Rust and Pruv agree on **512/512**. The remaining
-case must reproduce both pinned digests. The process-only run checks
-45 cases before timing. The timing has no pass threshold.
+All three implementations should agree on **512/512** cases across 15
+suites. The detail-only run checks 19 cases. The cache-only run checks
+7 cases before timing. The timing has no pass threshold.
 
-Each run extracts a fresh Git archive in a temporary directory. Node
+Each run extracts a separate Git archive for each requested revision. Node
 loads the archived TS in separate VM contexts, strips types, lowers one
 constructor with parameter properties and replaces imports with explicit
 fixtures. The test clock, PID, process table, filesystem results, command
@@ -38,8 +39,8 @@ emission, compiles both versions into one optimized executable and uses
 the same typed adapter for both. Canonical JSON sorts object keys, keeps
 array order and nulls, renders integral floats as integers, escapes
 non-ASCII and disallows nonfinite numbers. Each case gets its own SHA-256.
-A missing pinned case, a changed digest on either side of it, a mismatch
-elsewhere or a disagreement between the Rust implementations fails the run.
+A missing surrogate regression case or any mismatch between the three
+implementations fails the run.
 
 ## Export and output map
 
@@ -83,13 +84,13 @@ elsewhere or a disagreement between the Rust implementations fails the run.
   The fixed revision uses file reads for AMD data. Neither rocm-smi nor
   vm_stat occurs in its command list.
 
-## Limits and known difference
+## Limits and regression coverage
 
 * **SYS-UTF16-1** — `detail/detail-split-surrogate` supplies 119 ASCII
-  characters and a supplementary character. TS slices at 120 UTF-16 units,
-  leaving a lone high surrogate. A valid UTF-8 Rust String cannot hold
-  that result. Both kernels return the 119 complete characters. The fixture
-  in `detail/cases.mjs` and both digests in `run.py` pin this distinction.
+  characters and a supplementary character. At `8529fd6d7`, TS drops
+  the trailing high surrogate after cutting at 120 UTF-16 units. All
+  three implementations return the 119 complete characters. This case
+  uses the same equality check as every other fixture.
 * TS local dates are judged in UTC. The process parser assumes that zone.
   The URL parser covers loopback origins and numeric IPv4 forms, with no
   general IDNA or WHATWG normalization. GPU text assumes tool-style ASCII
@@ -99,7 +100,19 @@ elsewhere or a disagreement between the Rust implementations fails the run.
   stay outside the kernels. The snapshot suite connects cold GPU command
   selection, raw output parsing and summary shaping. Other suites exercise
   cache lifetimes, detail parts and wire replies at separate typed seams.
-* `--time process` times only the aligned `parse_proc_stat`, `field` and
-  `space` path. It warms both variants, alternates order for 12 pairs and
-  reports nanoseconds per input and the median of paired ratios. Compiler
-  time, JSON, commands and all other kernels are outside this measurement.
+* `--time cache` covers all six cache functions. It builds a temporary,
+  dependency-free crate with `cargo build --release --offline`, prepares
+  all seven traces outside the timer and warms both paths. Each of 12
+  alternating pairs replays 100,000 passes of 41 steps in one process.
+  The report includes ns/step, the median paired ratio, observed range
+  overlap and the raw pairs. Separate processes replay the longest trace
+  (volumes, eight steps) under macOS or GNU `/usr/bin/time` for peak RSS.
+  This includes startup and input preparation. It cannot isolate a small
+  difference in stack usage.
+* Timing is limited to whole suites with matching structure. The previous
+  process microbenchmark covered only a subset. The other 14 suites still
+  have differences, including checks in verified Rust entry wrappers.
+  The normal judge still runs all suites. `gaps/repro.py` compiles independent
+  examples and checks the current diagnostic or emitted Rust for each gap.
+  Pass one or more IDs such as `ENTRY-VEC SLICE ENUM` to narrow the check.
+  A changed result calls for reviewing the corresponding functions.

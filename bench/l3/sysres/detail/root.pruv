@@ -58,11 +58,10 @@ fn subtree_of(table: Vec<ProcessRow>, idx: Index, pid: i64) -> Vec<usize> ! allo
     let parent: ref ProcessRow = vec_get::<ProcessRow>(table,slot);
     match map_get::<i64,Node>(idx.nodes,parent.pid) {
       Some(kids) => {
-        for k in 0..len(kids.children)
+        for i in &kids.children
           invariant at < len(found) && len(found) <= len(table) && len(seen) <= len(found)
         {
           if len(found) >= len(table) { break; }
-          let i: usize = vec_get::<usize>(kids.children,k);
           if i >= usize(len(table)) { continue; }
           let child: ref ProcessRow = vec_get::<ProcessRow>(table,i);
           if set_contains::<i64>(seen,child.pid) { continue; }
@@ -89,10 +88,9 @@ pub fn tree_pids(table: Vec<ProcessRow>, pid: i64) -> Vec<i64> ! alloc
   let idx: Index = child_index(table);
   let tree: Vec<usize> = subtree_of(table,idx,pid);
   let mut out: Vec<i64> = vec_new::<i64>();
-  for k in 0..len(tree)
-    invariant len(out) <= k
+  for i in &tree
+    invariant len(out) <= index(i)
   {
-    let i: usize = vec_get::<usize>(tree,k);
     if i < usize(len(table)) { out = vec_push::<i64>(move out,vec_get::<ProcessRow>(table,i).pid); }
   }
   return move out;
@@ -176,8 +174,7 @@ fn load_roots(inout table: Vec<ProcessRow>, idx: Index, deps: DetailInput, inout
 
 fn claim(table: Vec<ProcessRow>, idx: Index, pid: i64, inout claimed: HashSet<i64>, inout tree: Vec<usize>) -> () ! alloc {
   let found: Vec<usize> = subtree_of(table,idx,pid);
-  for k in 0..len(found) {
-    let i: usize = vec_get::<usize>(found,k);
+  for i in &found {
     if i >= usize(len(table)) || len(claimed) >= len(table) || len(tree) >= len(table) { break; }
     let fresh: bool = set_insert::<i64>(inout claimed,vec_get::<ProcessRow>(table,i).pid);
     if fresh { tree = vec_push::<usize>(move tree,i); }
@@ -195,10 +192,9 @@ fn owners_by_session(table: Vec<ProcessRow>, idx: Index, deps: DetailInput) -> V
   }
   let mut owned: Vec<Owned> = vec_new::<Owned>();
   let mut slots: HashMap<i64,i64> = map_new::<i64,i64>();
-  for k in 0..len(deps.roots)
-    invariant len(owned) <= k && len(slots) <= k
+  for root in &deps.roots
+    invariant len(owned) <= index(root) && len(slots) <= index(root)
   {
-    let root: ref EngineRoot = vec_get::<EngineRoot>(deps.roots,k);
     let Some(owner) = root.owner else { continue; };
     if len(owner) == 0 { continue; }
     let Some(slot) = map_get::<ref str,i64>(sessions,owner) else { continue; };
@@ -250,13 +246,12 @@ fn groups_of(table: Vec<ProcessRow>, idx: Index, deps: DetailInput, inout claime
     groups = vec_push::<Group>(move groups,Group { kind: RowKind::Delegation, source: usize(i), tree: move tree });
   }
   let owned: Vec<Owned> = owners_by_session(table,idx,deps);
-  for i in 0..len(owned)
-    invariant len(groups) <= len(deps.workers) + i
+  for owner in &owned
+    invariant len(groups) <= len(deps.workers) + index(owner)
   {
-    let owner: ref Owned = vec_get::<Owned>(owned,i);
     let mut tree: Vec<usize> = vec_new::<usize>();
-    for k in 0..len(owner.pids) {
-      claim(table,idx,vec_get::<i64>(owner.pids,k),inout claimed,inout tree);
+    for pid in &owner.pids {
+      claim(table,idx,pid,inout claimed,inout tree);
     }
     if len(tree) > 0 { groups = vec_push::<Group>(move groups,Group { kind: RowKind::Session, source: owner.slot, tree: move tree }); }
   }
@@ -270,16 +265,14 @@ fn groups_of(table: Vec<ProcessRow>, idx: Index, deps: DetailInput, inout claime
 fn load_members(inout table: Vec<ProcessRow>, idx: Index, deps: DetailInput, groups: Vec<Group>, external: Vec<usize>, inout batch: StatBatch) -> () ! alloc {
   let mut requested: HashSet<i64> = set_new::<i64>();
   for group in &groups {
-    for k in 0..len(group.tree) {
-      let slot: usize = vec_get::<usize>(group.tree,k);
+    for slot in &group.tree {
       if slot < usize(len(table)) {
         let pid: i64 = vec_get::<ProcessRow>(table,slot).pid;
         load_one(inout table,idx,deps,pid,inout batch,inout requested);
       }
     }
   }
-  for k in 0..len(external) {
-    let i: usize = vec_get::<usize>(external,k);
+  for i in &external {
     if i < usize(len(deps.apps)) {
       load_one(inout table,idx,deps,vec_get::<NvidiaApp>(deps.apps,i).pid,inout batch,inout requested);
     }
@@ -305,10 +298,9 @@ fn amd_queries(groups: Vec<Group>, table: Vec<ProcessRow>, batch: StatBatch) -> 
   for group in &groups
     invariant len(pids) < 64
   {
-    for k in 0..len(group.tree)
+    for slot in &group.tree
       invariant len(pids) < 64
     {
-      let slot: usize = vec_get::<usize>(group.tree,k);
       if slot >= usize(len(table)) { continue; }
       let pid: i64 = vec_get::<ProcessRow>(table,slot).pid;
       if map_contains::<i64,ProcStat>(batch.stats,pid) {
@@ -336,10 +328,9 @@ fn row_of(group: Group, table: Vec<ProcessRow>, deps: DetailInput, batch: StatBa
   let mut video: f64 = 0.0;
   let mut known: bool = false;
   let mut clients: HashSet<ref str> = set_new::<ref str>();
-  for k in 0..len(group.tree)
-    invariant 0 <= count && count <= k
+  for slot in &group.tree
+    invariant 0 <= count && count <= index(slot)
   {
-    let slot: usize = vec_get::<usize>(group.tree,k);
     if slot >= usize(len(table)) { continue; }
     let row: ref ProcessRow = vec_get::<ProcessRow>(table,slot);
     if set_contains::<i64>(batch.gone,row.pid) { continue; }
@@ -454,27 +445,26 @@ pub fn read_detail(inout state: CpuState, deps: DetailInput, output: Option<Stri
   let mut pids: Vec<i64> = vec_new::<i64>();
   if amd_requested { pids = amd_queries(groups,table,batch); }
   let mut selected: HashSet<i64> = set_new::<i64>();
-  for i in 0..len(pids)
-    invariant len(selected) <= i
+  for pid in &pids
+    invariant len(selected) <= index(pid)
   {
-    let fresh: bool = set_insert::<i64>(inout selected,vec_get::<i64>(pids,i));
+    let fresh: bool = set_insert::<i64>(inout selected,pid);
   }
-  for k in 0..len(groups)
-    invariant len(rows) <= k
+  for group in &groups
+    invariant len(rows) <= index(group)
   {
-    if let Some(row) = row_of(vec_get::<Group>(groups,k),table,deps,batch,gpu,selected,inspect) {
+    if let Some(row) = row_of(group,table,deps,batch,gpu,selected,inspect) {
       rows = vec_push::<ResourceRow>(move rows,move row);
     }
   }
-  for k in 0..len(deps.models)
-    invariant len(rows) <= len(groups) + k
+  for model in &deps.models
+    invariant len(rows) <= len(groups) + index(model)
   {
-    rows = vec_push::<ResourceRow>(move rows,model_row(vec_get::<Loaded>(deps.models,k)));
+    rows = vec_push::<ResourceRow>(move rows,model_row(model));
   }
-  for k in 0..len(external)
-    invariant len(rows) <= len(groups) + len(deps.models) + k
+  for i in &external
+    invariant len(rows) <= len(groups) + len(deps.models) + index(i)
   {
-    let i: usize = vec_get::<usize>(external,k);
     if i < usize(len(deps.apps)) {
       rows = vec_push::<ResourceRow>(move rows,external_row(vec_get::<NvidiaApp>(deps.apps,i),idx,table,gpu));
     }

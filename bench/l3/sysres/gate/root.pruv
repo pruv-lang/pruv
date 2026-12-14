@@ -1,6 +1,6 @@
 
 pub struct Item { request: Request, via: String, waiting: bool, memory: bool, batch: String }
-pub struct Session { id: String, parent: bool, queue: Vec<Item> }
+pub struct Session { parent: bool, id: String, queue: Vec<Item> }
 pub struct Worker { ticket: i64, id: String, setup: String }
 pub struct Gate {
     queued: Vec<String>, preparing: Vec<String>, workers: Vec<Worker>, starts: Vec<i64>,
@@ -29,11 +29,11 @@ pub fn new_gate() -> Gate ! alloc
         wake_at:None,timer:None,closed:false};
 }
 
-fn session(sessions: Vec<Session>, by_id: HashMap<ref str,i64>, id: str) -> Option<usize>
+fn session(sessions: Vec<Session>, by_id: HashMap<ref str,usize>, id: str) -> Option<usize>
     ensures is_some(result) ==> some_val(result) < usize(len(sessions))
 {
-    if let Some(i) = map_get::<ref str,i64>(by_id,id) {
-        if i>=0 && i<len(sessions) { return Some(usize(i)); }
+    if let Some(i) = map_get::<ref str,usize>(by_id,id) {
+        if i<usize(len(sessions)) { return Some(i); }
     }
     return None;
 }
@@ -62,7 +62,7 @@ fn forget(inout names: Vec<String>, id: str) -> bool
     return false;
 }
 
-fn is_waiting(sessions: Vec<Session>, by_id: HashMap<ref str,i64>, id: str) -> bool {
+fn is_waiting(sessions: Vec<Session>, by_id: HashMap<ref str,usize>, id: str) -> bool {
     if let Some(i) = session(sessions,by_id,id) {
         let s: ref Session = vec_get::<Session>(sessions,i);
         for entry in &s.queue { if entry.waiting && entry.memory { return true; } }
@@ -70,7 +70,7 @@ fn is_waiting(sessions: Vec<Session>, by_id: HashMap<ref str,i64>, id: str) -> b
     return false;
 }
 
-fn prune(inout g: Gate, sessions: Vec<Session>, by_id: HashMap<ref str,i64>) -> ()
+fn prune(inout g: Gate, sessions: Vec<Session>, by_id: HashMap<ref str,usize>) -> ()
     ensures len(g.queued) <= len(old(g).queued) && len(g.workers) == len(old(g).workers)
     ensures len(g.preparing) == len(old(g).preparing) && len(g.starts) == len(old(g).starts)
 {
@@ -97,7 +97,7 @@ fn schedule(inout g: Gate, now: i64) -> ()
     if !g.closed && (len(g.queued)>0 || len(g.workers)>0) { g.timer = Some(now+4000); }
 }
 
-fn sync(inout g: Gate, sessions: Vec<Session>, by_id: HashMap<ref str,i64>, id: str, now: i64) -> () ! alloc
+fn sync(inout g: Gate, sessions: Vec<Session>, by_id: HashMap<ref str,usize>, id: str, now: i64) -> () ! alloc
     requires now <= 9007199254740991 && len(g.queued) < 1099511627776
     ensures len(g.queued) <= len(old(g).queued)+1 && len(g.workers) == len(old(g).workers)
 {
@@ -173,7 +173,7 @@ fn can_wake(inout g: Gate, s: Session, item: Item, now: i64) -> bool
     return false;
 }
 
-fn wake_needed(inout g: Gate, sessions: Vec<Session>, by_id: HashMap<ref str,i64>, now: i64) -> bool
+fn wake_needed(inout g: Gate, sessions: Vec<Session>, by_id: HashMap<ref str,usize>, now: i64) -> bool
     requires now >= 0
     ensures len(g.queued) == len(old(g).queued) && len(g.workers) == len(old(g).workers)
 {
@@ -207,7 +207,7 @@ fn reserve(inout g: Gate, setup: str, now: i64) -> () ! alloc
     else { g.starts = vec_push::<i64>(move g.starts,now); }
 }
 
-fn delegate(inout g: Gate, sessions: Vec<Session>, by_id: HashMap<ref str,i64>, id: str, setup: str, ticket: i64, aborted: bool, now: i64, h: Headroom) -> Option<bool> ! alloc
+fn delegate(inout g: Gate, sessions: Vec<Session>, by_id: HashMap<ref str,usize>, id: str, setup: str, ticket: i64, aborted: bool, now: i64, h: Headroom) -> Option<bool> ! alloc
     requires 0 <= now && now <= 9007199254740991
     requires len(g.starts) < 1099511627776 && len(g.preparing) < 1099511627776 && len(g.workers) < 1099511627776
     ensures len(g.queued) == len(old(g).queued) && len(g.workers) <= len(old(g).workers)+1
@@ -223,16 +223,15 @@ fn delegate(inout g: Gate, sessions: Vec<Session>, by_id: HashMap<ref str,i64>, 
     return None;
 }
 
-fn setup_owner(owners: Vec<String>, sessions: Vec<Session>, by_id: HashMap<ref str,i64>, key: str) -> ref str from(owners,key) {
-    for i in 0..len(owners) {
-        let owner: ref str = vec_get::<String>(owners,i);
+fn setup_owner(owners: Vec<String>, sessions: Vec<Session>, by_id: HashMap<ref str,usize>, key: str) -> ref str from(owners,key) {
+    for owner in &owners {
         if let Some(j) = session(sessions,by_id,owner) { return owner; }
     }
     return key;
 }
 
 // Complete in insertion order. A successful worker reserves before the next test.
-fn finish_workers(inout g: Gate, sessions: Vec<Session>, by_id: HashMap<ref str,i64>, inout out: Outcome, now: i64, h: Headroom, cancel: bool, abort: Option<i64>) -> () ! alloc
+fn finish_workers(inout g: Gate, sessions: Vec<Session>, by_id: HashMap<ref str,usize>, inout out: Outcome, now: i64, h: Headroom, cancel: bool, abort: Option<i64>) -> () ! alloc
     requires now >= 0 && len(out.finished) == 0
     requires len(g.starts)+len(g.workers) <= 1099511627776 && len(g.preparing)+len(g.workers) <= 1099511627776
     ensures len(g.queued) == len(old(g).queued) && len(g.workers) <= len(old(g).workers)
@@ -272,33 +271,34 @@ pub fn advance(inout g: Gate, sessions: Vec<Session>, event: Event, now: i64, h:
 {
     let mut out: Outcome = Outcome{accepted:None,pending:false,finished:vec_new::<Done>(),wake:false,ids:vec_new::<String>(),
         pressure:Pressure::Unknown,count:0,timer:None,closed:false};
-    let mut by_id: HashMap<ref str,i64> = map_new::<ref str,i64>();
-    for i in 0..len(sessions)
-        invariant len(by_id)<=i
+    let mut by_id: HashMap<ref str,usize> = map_new::<ref str,usize>();
+    for i in usize(0)..usize(len(sessions))
+        invariant usize(len(by_id))<=i
     {
-        by_id = map_insert::<ref str,i64>(move by_id,vec_get::<Session>(sessions,i).id,i);
+        by_id = map_insert::<ref str,usize>(move by_id,vec_get::<Session>(sessions,i).id,i);
     }
     match event {
         Event::Restore => {
             // Keep insertion order. Defer removal to the stable compaction in prune.
             let mut prior: HashSet<ref str> = set_new::<ref str>();
-            for i in 0..len(g.queued)
-                invariant len(prior)<=i
+            for id in &g.queued
+                invariant len(prior)<=index(id)
             {
-                let fresh: bool = set_insert::<ref str>(inout prior,vec_get::<String>(g.queued,i));
+                let fresh: bool = set_insert::<ref str>(inout prior,id);
             }
-            let mut active: i64 = len(g.queued);
-            let mut pending: Vec<i64> = vec_new::<i64>();
+            let mut active: usize = usize(len(g.queued));
+            let mut pending: Vec<usize> = vec_new::<usize>();
             let mut timer: Option<i64> = g.timer;
-            for row in 0..len(sessions)
-                invariant len(pending)<=row && 0<=active && active<=len(g.queued)+row
+            for row in usize(0)..usize(len(sessions))
+                invariant forall k in 0..len(pending): pending[k] < usize(len(sessions))
+                invariant usize(len(pending))<=row && active<=usize(len(g.queued))+row
             {
                 let s: ref Session = vec_get::<Session>(sessions,row);
                 let existed: bool = set_contains::<ref str>(prior,s.id);
                 if is_waiting(sessions,by_id,s.id) {
                     if !existed {
                         active = active+1;
-                        pending = vec_push::<i64>(move pending,row);
+                        pending = vec_push::<usize>(move pending,row);
                     }
                     if let None = timer { if !g.closed { timer = Some(now+4000); } }
                 } else if existed && active>0 {
@@ -309,7 +309,7 @@ pub fn advance(inout g: Gate, sessions: Vec<Session>, event: Event, now: i64, h:
             g.timer = timer;
             for id in &pending
                 invariant len(g.queued) <= len(old(g).queued)+index(id) && len(g.workers) == len(old(g).workers)
-            { if id>=0 && id<len(sessions) { g.queued = vec_push::<String>(move g.queued,string_from(vec_get::<Session>(sessions,id).id)); } }
+            { g.queued = vec_push::<String>(move g.queued,string_from(vec_get::<Session>(sessions,id).id)); }
         },
         Event::Sync(id) => { sync(inout g,sessions,by_id,id,now); },
         Event::Admit(id,spec,queue,recovery) => {

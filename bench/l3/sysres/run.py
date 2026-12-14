@@ -14,11 +14,6 @@ HERE = Path(__file__).resolve().parent
 LAIR = Path(os.environ.get('LAIR', '/Users/spica4345/Projects/lair'))
 PRUVC = Path(os.environ.get('PRUVC', HERE.parents[2]/'pruvc-rs/target/release/pruvc')).resolve()
 SRC = 'src/backend/system-resources'
-DIFFERENCES = {
-    'detail/detail-split-surrogate': (
-        '01e48c99ef2e7c3f6ad142e2872f8ef00266a28adaef1f0dcae2d8cbbbde0634',
-        '6b94fd7785812ed6d5ec4cd57123c84fed03550836af682221413ee52d51876e'),
-}
 
 
 def guard(gb=1):
@@ -52,20 +47,34 @@ def verify_pairs(name, code, hand):
         raise SystemExit(f'{name}: unexpected host declaration')
 
 
+def oracle_cases(tmp, pieces):
+    groups = {}
+    for name in pieces:
+        revision = '8529fd6d7' if name == 'detail' else '8df146059'
+        groups.setdefault(revision, []).append(name)
+    cases = {name: [] for name in pieces}
+    for revision, names in groups.items():
+        root = tmp/revision
+        root.mkdir()
+        archive = sp.check_output(['git', '-C', LAIR, 'archive', revision, SRC,
+                                   'src/backend/inputs/system-resources.ts', 'src/backend/requests/system-resources.ts',
+                                   'src/shared/requests/system-resources.ts', 'src/shared/local-model-ports.ts',
+                                   'src/logic/resource-hardware.ts'])
+        sp.run(['tar', '-x', '-C', root], input=archive, check=True)
+        guard()
+        data = sp.check_output(['node', '--disable-warning=ExperimentalWarning', 'oracle.mjs', root/SRC, *names],
+                               text=True, env=dict(os.environ, TZ='UTC'))
+        for line in data.split('\n'):
+            if line:
+                case = json.loads(line)
+                cases[case['piece']].append(case)
+    if 'detail' in cases and not any(c['name'] == 'detail-split-surrogate' for c in cases['detail']):
+        raise SystemExit('Missing detail/detail-split-surrogate regression case')
+    return [case for group in cases.values() for case in group]
+
+
 def run(tmp, pieces, args):
-    archive = sp.check_output(['git', '-C', LAIR, 'archive', '8df146059', SRC,
-                               'src/backend/inputs/system-resources.ts', 'src/backend/requests/system-resources.ts',
-                               'src/shared/requests/system-resources.ts', 'src/shared/local-model-ports.ts',
-                               'src/logic/resource-hardware.ts'])
-    sp.run(['tar', '-x', '-C', tmp], input=archive, check=True)
-    guard()
-    data = sp.check_output(['node', '--disable-warning=ExperimentalWarning', 'oracle.mjs', tmp/SRC, *pieces],
-                           text=True, env=dict(os.environ, TZ='UTC'))
-    cases = [json.loads(line) for line in data.split('\n') if line]
-    missing = {key for key in DIFFERENCES if key.split('/')[0] in pieces}
-    missing.difference_update(c['piece']+'/'+c['name'] for c in cases)
-    if missing:
-        raise SystemExit(f'Missing known cases: {sorted(missing)}')
+    cases = oracle_cases(tmp, pieces)
     src = ['#![allow(warnings)]', 'use serde_json::Value;', 'use std::io::BufRead;']
     arms = []
     for name in pieces:
@@ -102,13 +111,7 @@ def run(tmp, pieces, args):
         src += [f'mod {name} {{', 'pub mod hand {', hand, judge, '}',
                 'pub mod generated {', out.read_text(), aliases, judge, '}}']
         arms.append(f'"{name}" => ({name}::hand::judge(v), {name}::generated::judge(v)),')
-    if args.time:
-        if 'process' not in pieces:
-            raise SystemExit('--time requires process')
-        src.append((HERE/'timing.rs').read_text())
     src += ['fn main(){',
-            'if std::env::args().len()>1 { let data:String=std::io::read_to_string(std::io::stdin()).unwrap();'
-            'let inputs:Vec<String>=serde_json::from_str(&data).unwrap();timing(&inputs.iter().map(String::as_str).collect::<Vec<_>>());return;}' if args.time else '',
             'for line in std::io::stdin().lock().lines(){',
             'let x:Value=serde_json::from_str(&line.unwrap()).unwrap(); let v=&x["input"];',
             'let pair=match x["piece"].as_str().unwrap(){', *arms, '_=>unreachable!()};',
@@ -120,37 +123,72 @@ def run(tmp, pieces, args):
     guard(2)
     sp.run(['rustc','--edition=2021','-L',f'dependency={deps}','--extern',f'serde_json={serde}',
             '--extern',f'sha2={sha}','-C','lto=thin','-O', tmp/'main.rs','-o',tmp/'judge'], check=True)
-    # Send inputs alone, including when the TS result contains an unpaired surrogate.
     inputs = ''.join(json.dumps({'piece': c['piece'], 'input': c['input']})+'\n' for c in cases)
     lines = sp.check_output([tmp/'judge'], input=inputs, text=True).rstrip('\n').split('\n')
     if len(cases) != len(lines):
         raise SystemExit(f'Expected {len(cases)} outputs, got {len(lines)}')
     failures = 0
-    differences = 0
     for case, line in zip(cases, lines):
         hand, generated = json.loads(line)
         label = case['piece']+'/'+case['name']
         expected = case['expected']
         actual = digest(generated)
         oracle = digest(expected)
-        if digest(hand) == actual and (oracle, actual) == DIFFERENCES.get(label):
-            print('KNOWN', label, oracle, actual)
-            differences += 1
-        elif digest(hand) != oracle or actual != oracle or label in DIFFERENCES:
+        if digest(hand) != oracle or actual != oracle:
             print('HASH', label, oracle, actual)
             print('FAIL', label, str(expected)[:600], str(hand)[:600], str(generated)[:600])
             failures += 1
         elif args.verbose:
-            print(label, digest(expected))
-    print(f'{len(cases)-failures-differences}/{len(cases)} matching TS, hand Rust and Pruv across {len(pieces)} suites, {differences} known differences')
+            print(label, oracle)
+    print(f'{len(cases)-failures}/{len(cases)} matching TS, hand Rust and Pruv across {len(pieces)} suites')
     if failures:
         raise SystemExit(1)
     if args.time:
-        inputs = [c['input']['text'] for c in cases if c['piece']=='process' and c['input']['op']=='stat']
-        pairs = json.loads(sp.check_output([tmp/'judge','time'],input=json.dumps(inputs),text=True))
-        med = statistics.median
-        print(f"proc stat {len(pairs)} pairs, ns/input: hand {med(h for h,p in pairs):.2f}, "
-              f"Pruv {med(p for h,p in pairs):.2f}, median ratio {med(p/h for h,p in pairs):.3f}")
+        time_cache(tmp, cases)
+
+
+def time_cache(tmp, cases):
+    # Only cache is structurally aligned. Keep the timed release crate dependency-free.
+    traces = []
+    for case in cases:
+        if case['piece'] != 'cache':
+            continue
+        v = case['input']
+        row = [{'hardware': '0', 'disks': '1', 'exec': '2'}[v['kind']]]
+        for x in v['steps']:
+            row.extend('_' if x[k] is None else str(int(x[k]))
+                       for k in ('at', 'next', 'match', 'reset', 'race', 'warm'))
+        traces.append((len(v['steps']), case['name'], ' '.join(row) + '\n'))
+    (tmp/'Cargo.toml').write_text(
+        '[package]\nname="cache-time"\nversion="0.0.0"\nedition="2021"\n'
+        '[[bin]]\nname="cache-time"\npath="timing.rs"\n[workspace]\n')
+    (tmp/'timing.rs').write_text('mod hand {\n' + (HERE/'cache/hand.rs').read_text()
+                                 + '\n}\n#[path="cache.rs"] mod generated;\n'
+                                 + (HERE/'timing.rs').read_text())
+    guard(4)
+    sp.run(['cargo', 'build', '--release', '--offline', '--target-dir', tmp/'target'],
+           cwd=tmp, check=True)
+    exe = tmp/'target/release/cache-time'
+    data = sp.check_output([exe], input=''.join(t[2] for t in traces), text=True)
+    pairs = [tuple(map(float, line.split())) for line in data.splitlines()]
+    if len(pairs) != 12:
+        raise SystemExit('Incomplete cache timings')
+    hand, generated = zip(*pairs)
+    med = statistics.median
+    ratios = [p/h for h, p in pairs]
+    overlap = max(min(hand), min(generated)) <= min(max(hand), max(generated))
+    print(f'cache {len(pairs)} pairs, ns/step: hand {med(hand):.3f}, '
+          f'Pruv {med(generated):.3f}, median ratio {med(ratios):.4f}, range overlap {overlap}')
+    print('cache pairs', json.dumps(pairs))
+    count, name, largest = max(traces)
+    for side in ('hand', 'generated'):
+        darwin = platform.system() == 'Darwin'
+        result = sp.run(['/usr/bin/time', '-l' if darwin else '-v', exe, side],
+                        input=largest, capture_output=True, text=True, check=True,
+                        env=dict(os.environ, LC_ALL='C'))
+        pattern = r'(\d+)\s+maximum resident set size' if darwin else r'Maximum resident set size \(kbytes\):\s*(\d+)'
+        rss = int(re.search(pattern, result.stderr).group(1)) * (1 if darwin else 1024)
+        print(f'cache peak RSS {side} {name} ({count} steps) {rss} bytes')
 
 
 if __name__ == '__main__':
@@ -163,5 +201,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if any(name not in suites for name in args.pieces) or len(set(args.pieces)) != len(args.pieces):
         parser.error('Specify each suite at most once from '+', '.join(suites))
+    if args.time and args.pieces and "cache" not in args.pieces:
+        parser.error("--time requires cache")
     with tempfile.TemporaryDirectory(prefix='shadowsys_',suffix='_lair',dir='/tmp') as directory:
         run(Path(directory), args.pieces or suites, args)

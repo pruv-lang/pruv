@@ -75,15 +75,14 @@ pub struct GpuSample {
 pub struct WindowsGpuApp { pid: i64, busy_percent: Option<f64>, memory: Option<f64> }
 pub struct WindowsGpuRead { gpus: Vec<GpuSample>, apps: Vec<WindowsGpuApp> }
 
-fn cell_end(line: str, start: i64) -> i64
-    requires 0 <= start && start <= len(line)
-    ensures start <= result && result <= len(line)
+fn cell_end(line: str, start: usize) -> usize
+    requires start <= usize(len(line))
+    ensures start <= result && result <= usize(len(line))
     ensures is_char_boundary(line,result)
-    ensures result < len(line) ==> is_char_boundary(line,result+1)
+    ensures result < usize(len(line)) ==> is_char_boundary(line,result+1)
 {
-    let end: i64 = find_byte(line,59,start,len(line));
-    if end < 0 { return len(line); }
-    return end;
+    let end: i64 = find_byte(line,59,i64(start),len(line));
+    return usize(end);
 }
 
 fn number(text: str) -> Option<f64> {
@@ -104,7 +103,7 @@ fn hardware(output: str) -> HashMap<i64, Device> ! alloc
     {
         let line: ref str = row.trim();
         if !line.starts_with("D;") { continue; }
-        let end: i64 = cell_end(line, 2);
+        let end: usize = cell_end(line, 2);
         let field: ref str = subview(line,2,end);
         let raw: ref str = field.trim();
         if len(raw) == 0 { continue; }
@@ -112,13 +111,13 @@ fn hardware(output: str) -> HashMap<i64, Device> ! alloc
             let mut vendor: f64 = 0.0;
             let mut total: f64 = 0.0;
             let mut name: String = string_new();
-            if end < len(line) {
-                let mid: i64 = cell_end(line,end+1);
+            if end < usize(len(line)) {
+                let mid: usize = cell_end(line,end+1);
                 if let Some(x) = number(subview(line,end+1,mid)) { vendor = x; }
-                if mid < len(line) {
-                    let last: i64 = cell_end(line,mid+1);
+                if mid < usize(len(line)) {
+                    let last: usize = cell_end(line,mid+1);
                     if let Some(x) = number(subview(line,mid+1,last)) { total = x; }
-                    if last < len(line) { let desc: ref str = subview(line,last+1,len(line)); let trimmed: ref str = desc.trim(); name = string_from(trimmed); }
+                    if last < usize(len(line)) { let desc: ref str = subview(line,last+1,usize(len(line))); let trimmed: ref str = desc.trim(); name = string_from(trimmed); }
                 }
             }
             devices = map_insert::<i64,Device>(move devices,id,Device{vendor:vendor,total:total,name:move name});
@@ -127,41 +126,41 @@ fn hardware(output: str) -> HashMap<i64, Device> ! alloc
     return move devices;
 }
 
-fn digits(name: str, at: i64, radix: i64) -> i64
-    requires 0 <= at && at <= len(name) && is_char_boundary(name,at)
-    ensures at <= result && result <= len(name) && is_char_boundary(name,result)
+fn digits(name: str, at: usize, radix: i64) -> usize
+    requires at <= usize(len(name)) && is_char_boundary(name,at)
+    ensures at <= result && result <= usize(len(name)) && is_char_boundary(name,result)
 {
-    let mut i: i64 = at;
-    while i < len(name)
-        invariant at <= i && i <= len(name) && is_char_boundary(name,i)
-        decreases len(name)-i
+    let mut i: usize = at;
+    while i < usize(len(name))
+        invariant at <= i && i <= usize(len(name)) && is_char_boundary(name,i)
+        decreases usize(len(name))-i
     {
-        let d: i64 = digit_value(name[i]);
+        let d: i64 = digit_value(i64(name[i]));
         if d < 0 || d >= radix { break; }
         i = i + 1;
     }
     return i;
 }
 
-fn hex(name: str, lo: i64, hi: i64) -> i64
-    requires 0 <= lo && lo <= hi && hi <= len(name)
+fn hex(name: str, lo: usize, hi: usize) -> i64
+    requires lo <= hi && hi <= usize(len(name))
 {
     let mut value: i64 = 0;
     for i in lo..hi {
-        value = wrapping_add(wrapping_mul(value,16),digit_value(name[i]));
+        value = wrapping_add(wrapping_mul(value,16),digit_value(i64(name[i])));
     }
     return value;
 }
 
 fn luid(name: str) -> Option<i64> {
     if let Some(at) = name.find("luid_0x") {
-        let hi: i64 = i64(at) + 7;
-        let end: i64 = digits(name,hi,16);
-        let suffix: ref str = subview(name,end,len(name));
+        let hi: usize = at + 7;
+        let end: usize = digits(name,hi,16);
+        let suffix: ref str = subview(name,end,usize(len(name)));
         if end == hi || end - hi > 8 || !suffix.starts_with("_0x") { return None; }
-        let lo: i64 = end + 3;
-        let stop: i64 = digits(name,lo,16);
-        if stop == lo || stop - lo > 8 || (stop < len(name) && name[stop] != 95) { return None; }
+        let lo: usize = end + 3;
+        let stop: usize = digits(name,lo,16);
+        if stop == lo || stop - lo > 8 || (stop < usize(len(name)) && name[stop] != 95) { return None; }
         return Some(wrapping_mul(hex(name,hi,end),4294967296) | hex(name,lo,stop));
     }
     return None;
@@ -170,9 +169,9 @@ fn luid(name: str) -> Option<i64> {
 fn pid(name: str) -> Option<i64> {
     if let Some(at) = name.find("pid_") {
         if at > 0 && name[at-1] != 95 { return None; }
-        let start: i64 = i64(at) + 4;
-        let end: i64 = digits(name,start,10);
-        if end > start && end < len(name) && name[end] == 95 {
+        let start: usize = at + 4;
+        let end: usize = digits(name,start,10);
+        if end > start && end < usize(len(name)) && name[end] == 95 {
             return str_parse_i64(subview(name,start,end));
         }
     }
@@ -181,14 +180,14 @@ fn pid(name: str) -> Option<i64> {
 
 fn engine(name: str) -> ref str from(name) {
     if let Some(tag) = name.find("engtype_") {
-        let kind: ref str = subview(name,i64(tag)+8,len(name));
+        let kind: ref str = subview(name,tag+8,usize(len(name)));
         if len(kind) == 0 { return subview(name,0,0); }
         if let Some(at) = name.find("phys_") {
-            let mid: i64 = digits(name,i64(at)+5,10);
-            let tail: ref str = subview(name,mid,len(name));
-            if mid > i64(at)+5 && tail.starts_with("_eng_") {
-                let end: i64 = digits(name,mid+5,10);
-                if end > mid+5 { return subview(name,i64(at),end); }
+            let mid: usize = digits(name,at+5,10);
+            let tail: ref str = subview(name,mid,usize(len(name)));
+            if mid > at+5 && tail.starts_with("_eng_") {
+                let end: usize = digits(name,mid+5,10);
+                if end > mid+5 { return subview(name,at,end); }
             }
         }
         return kind.trim();
@@ -264,9 +263,9 @@ fn counters(output: str, inout adapters: Groups, inout apps: Groups, engines: bo
         if engines {
             if !line.starts_with("E;") { continue; }
         } else if !line.starts_with("P;") && !line.starts_with("M;") { continue; }
-        let end: i64 = cell_end(line,2);
-        if end == len(line) { continue; }
-        let stop: i64 = cell_end(line,end+1);
+        let end: usize = cell_end(line,2);
+        if end == usize(len(line)) { continue; }
+        let stop: usize = cell_end(line,end+1);
         if let Some(value) = number(subview(line,end+1,stop)) {
             let field: ref str = subview(line,2,end);
             let name: String = field.to_lowercase();

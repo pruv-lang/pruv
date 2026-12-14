@@ -218,14 +218,16 @@ fn parse_line(line: &str, win: bool) -> Option<ProcessRow> {
     if !digits(rss, false) || i == s.len() {
         return None;
     }
+    let pgid = third.parse().ok()?;
+    let kib = rss.parse::<f64>().ok()?;
     let start_text = normalize_start(&s[i..]);
     let start = normalized_date(&start_text);
     Some(ProcessRow {
         pid,
         ppid,
-        pgid: third.parse().ok()?,
+        pgid,
         cpu: fourth.parse().ok(),
-        memory: rss.parse::<f64>().ok()? * 1024.0,
+        memory: kib * 1024.0,
         start,
         start_text,
         start_id: None,

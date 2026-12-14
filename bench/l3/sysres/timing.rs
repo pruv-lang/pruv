@@ -1,35 +1,99 @@
-// Same synthetic strings as the oracle. No JSON, host effects or allocation in the timed region.
-fn timed(inputs: &[&str], parse: impl Fn(&str) -> Option<(f64, f64)>) -> f64 {
-    use std::hint::black_box;
-    let start = std::time::Instant::now();
-    for _ in 0..40000 {
-        for s in inputs {
-            let _ = black_box(parse(black_box(*s)));
-        }
-    }
-    start.elapsed().as_secs_f64() * 1e9 / (40000 * inputs.len()) as f64
+// Both implementations see the same prepared, typed traces in one process.
+use std::hint::black_box;
+use std::time::Instant;
+
+struct Step {
+    at: f64,
+    next: Option<i64>,
+    expected: Option<i64>,
+    reset: bool,
+    race: bool,
+    warm: bool,
 }
-fn timing(inputs: &[&str]) {
-    let hand = || {
-        timed(inputs, |s| {
-            process::hand::parse_proc_stat(s).map(|v| (v.start, v.ticks))
-        })
-    };
-    let generated = || {
-        timed(inputs, |s| {
-            process::generated::parse_proc_stat(s).map(|v| (v.start, v.ticks))
-        })
-    };
-    hand();
-    generated();
-    let mut pairs = Vec::new();
-    for i in 0..12 {
-        if i % 2 == 0 {
-            pairs.push((hand(), generated()));
-        } else {
-            let p = generated();
-            pairs.push((hand(), p));
+
+struct Trace {
+    kind: u8,
+    steps: Vec<Step>,
+}
+
+macro_rules! replay {
+    ($module:ident) => {{
+        use $module::{empty, read, Kind};
+        |trace: &Trace| {
+            let kind = match trace.kind {
+                0 => Kind::Hardware,
+                1 => Kind::Disks,
+                _ => Kind::OneSecond,
+            };
+            let mut state = empty();
+            for x in &trace.steps {
+                let r = read(
+                    &mut state, kind, x.at, x.next, x.expected, x.reset, x.race, x.warm,
+                );
+                black_box((r.started, r.value));
+            }
+            black_box(state);
+        }
+    }};
+}
+
+fn timed(traces: &[Trace], run: impl Fn(&Trace)) -> f64 {
+    const ROUNDS: usize = 100_000;
+    let steps: usize = traces.iter().map(|t| t.steps.len()).sum();
+    let start = Instant::now();
+    for _ in 0..ROUNDS {
+        for trace in traces {
+            run(black_box(trace));
         }
     }
-    println!("{}", serde_json::to_string(&pairs).unwrap());
+    start.elapsed().as_secs_f64() * 1e9 / (ROUNDS * steps) as f64
+}
+
+fn main() {
+    let mut traces = Vec::new();
+    for line in std::io::stdin().lines() {
+        let line = line.unwrap();
+        let mut words = line.split_whitespace();
+        let kind = words.next().unwrap().parse().unwrap();
+        let mut steps = Vec::new();
+        while let Some(at) = words.next() {
+            let mut next = || words.next().unwrap();
+            let optional = |s: &str| (s != "_").then(|| s.parse().unwrap());
+            steps.push(Step {
+                at: at.parse().unwrap(),
+                next: optional(next()),
+                expected: optional(next()),
+                reset: next() == "1",
+                race: next() == "1",
+                warm: next() == "1",
+            });
+        }
+        assert!(!steps.is_empty());
+        traces.push(Trace { kind, steps });
+    }
+    assert!(!traces.is_empty());
+    let hand = || timed(&traces, replay!(hand));
+    let generated = || timed(&traces, replay!(generated));
+    match std::env::args().nth(1).as_deref() {
+        Some("hand") => {
+            hand();
+        }
+        Some("generated") => {
+            generated();
+        }
+        None => {
+            hand();
+            generated();
+            for i in 0..12 {
+                let (h, p) = if i % 2 == 0 {
+                    (hand(), generated())
+                } else {
+                    let p = generated();
+                    (hand(), p)
+                };
+                println!("{h} {p}");
+            }
+        }
+        _ => unreachable!(),
+    }
 }
