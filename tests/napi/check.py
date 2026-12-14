@@ -241,10 +241,15 @@ pub fn checked_close(take db: Connection, n: i64) -> bool ! fs
         # Also exercise the Unix lazy-reader path selected by a Loop in the module.
         for loop in (False, True):
             if loop:
+                # Keep the ordinary build on 2021 and compile the async prelude and memchr on 2024.
+                cargo = work / "Cargo.toml"
+                cargo.write_text(cargo.read_text(encoding="utf-8").replace('edition = "2021"', 'edition = "2024"'),
+                                 encoding="utf-8")
                 # Compile the all-sync SQLite module without any worker definitions.
                 store.write_text(direct, encoding="utf-8")
                 variant = work / "loop.pruv"
                 variant.write_text(src.read_text(encoding="utf-8") + """
+pub fn find_probe() -> i64 { return find_byte("ab", 98, 0, 2); }
 pub fn loop_probe() -> Result<i64> ! proc, async, net, alloc {
   let l: Loop = ev_new(1);
   return ev_close(move l);
@@ -254,6 +259,7 @@ pub fn loop_probe() -> Result<i64> ! proc, async, net, alloc {
                 assert result.returncode == 0, result
                 text = out.read_text(encoding="utf-8")
                 assert "fn pruv_proc_start(" in text
+                assert "fn memchr(" in text
             out.write_text(text.replace("mod pruv_node {", "mod pruv_node {" + probe, 1), encoding="utf-8")
             # A host item can shadow the Rust backend's glob re-export, but not the checked call.
             with out.open("a", encoding="utf-8") as host:

@@ -159,7 +159,7 @@ buffers the Rust host allocated are taken by a `take [u8]` entry and freed by th
 Optional runtime json field "bindings_rlib": true (GAPFIX-24, llvm rows): the generated bindings are a separate rlib crate
 `sol` (16 codegen units, so items land in separate archive members) linked with --extern, and without LTO the LLVM
 object is linked from a static archive too: every link layout must resolve the host-view shims. "hv_strip_strong": true
-(llvm rows): the bindings lose their strong `#[no_mangle]` host-view shims, so the module's weak forwarders call the
+(llvm rows): the bindings lose their strong `#[unsafe(no_mangle)]` host-view shims, so the module's weak forwarders call the
 shims through the binding's shim table (a link that leaves the strong symbols out)."""
 import concurrent.futures, glob, json, os, platform, re, shutil, signal, subprocess, sys, tempfile, threading, time
 
@@ -1612,7 +1612,7 @@ def runtime_job(j, t, spec, flags, name, suffix, llvm):
         if llvm and spec.get("hv_strip_strong"):
             with open(gen) as fh:
                 text = fh.read()
-            stripped = re.sub(r'#\[no_mangle\]\n((?:#\[inline\(always\)\]\n)?pub unsafe extern "C" fn \w*pruv_hl_\w*\()', r'\1', text)
+            stripped = re.sub(r'#\[(?:unsafe\(no_mangle\)|no_mangle)\]\n((?:#\[inline\(always\)\]\n)?pub unsafe extern "C" fn \w*pruv_hl_\w*\()', r'\1', text)
             if stripped == text:
                 return False, "hv_strip_strong: no strong host-view shim in the bindings"
             with open(gen, "w") as fh:

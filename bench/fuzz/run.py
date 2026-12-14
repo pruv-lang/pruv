@@ -471,9 +471,9 @@ def oracle_run(prog, a, mode):
                 "output": [], "contract_failures": []}
 
 
-NO_MANGLE_RE = re.compile(r"^[ \t]*#\[no_mangle\][ \t]*\n", re.M)
+NO_MANGLE_RE = re.compile(r"^[ \t]*#\[(?:unsafe\(no_mangle\)|no_mangle)\][ \t]*\n", re.M)
 # G6 bindings also carry the shim's own #[no_mangle] adapters, which every module needs: strip only the pruv_host_* ones
-NO_MANGLE_HOST_RE = re.compile(r'^[ \t]*#\[no_mangle\][ \t]*\n(?=[ \t]*pub extern "C" fn pruv_host_)', re.M)
+NO_MANGLE_HOST_RE = re.compile(r'^[ \t]*#\[(?:unsafe\(no_mangle\)|no_mangle)\][ \t]*\n(?=[ \t]*pub (?:unsafe )?extern "C" fn pruv_host_)', re.M)
 
 
 def g6_rename(ll_text, rs_text, tag):

@@ -61,11 +61,11 @@ def run(argv, timeout=600):
 
 
 def strip_v2_helpers(text):
-    """Remove the three pruv_host_*_v2 blocks (including the preceding #[allow..] and #[no_mangle] lines) from the new bindings. Returns (text, number removed)."""
+    """Remove the three pruv_host_*_v2 blocks (including the preceding #[allow..] and #[unsafe(no_mangle)] lines) from the new bindings. Returns (text, number removed)."""
     removed = 0
     for name in V2_HELPERS:
         # LLVMSLOW-C2: each hook carries its `#[cfg(not(pruv_shared_host = ..))]` line inside `mod pruv_host`
-        pat = re.compile(r'#\[cfg\([^\n]*\)\]\n#\[no_mangle\]\npub (?:unsafe )?extern "C" fn ' + name + r'\(.*?\n\}\n', re.S)
+        pat = re.compile(r'#\[cfg\([^\n]*\)\]\n#\[(?:unsafe\(no_mangle\)|no_mangle)\]\npub (?:unsafe )?extern "C" fn ' + name + r'\(.*?\n\}\n', re.S)
         text, n = pat.subn("", text, count=1)
         removed += n
     return text, removed

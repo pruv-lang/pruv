@@ -13,7 +13,7 @@ pub const ALLOW: &str = "#[allow(dead_code, non_snake_case, unused)]";
 // len > 0 within the runtime's bound and a valid layout, free / realloc get a non-null block with its own layout
 // (pruv_free / pruv_free_v2 / pruv_node_free_v1 / pruv_shrink_v2 skip NULL and len <= 0). So the layout is built
 // unchecked; a null result still goes to handle_alloc_error.
-const HOST_ALLOC: &str = r##"#[no_mangle]
+const HOST_ALLOC: &str = r##"#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pruv_host_alloc(len: i64) -> *mut i64 {
     let layout = unsafe { ::std::alloc::Layout::from_size_align_unchecked((len as usize) * 8, 8) };
     let p = unsafe { ::std::alloc::alloc(layout) } as *mut i64;
@@ -21,7 +21,7 @@ pub unsafe extern "C" fn pruv_host_alloc(len: i64) -> *mut i64 {
     p
 }"##;
 
-const HOST_ALLOC_ZEROED: &str = r##"#[no_mangle]
+const HOST_ALLOC_ZEROED: &str = r##"#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pruv_host_alloc_zeroed(len: i64) -> *mut i64 {
     let layout = unsafe { ::std::alloc::Layout::from_size_align_unchecked((len as usize) * 8, 8) };
     let p = unsafe { ::std::alloc::alloc_zeroed(layout) } as *mut i64;
@@ -29,7 +29,7 @@ pub unsafe extern "C" fn pruv_host_alloc_zeroed(len: i64) -> *mut i64 {
     p
 }"##;
 
-const HOST_ALLOC_V2: &str = r##"#[no_mangle]
+const HOST_ALLOC_V2: &str = r##"#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pruv_host_alloc_v2(len: i64, size: i64, align: i64) -> *mut u8 {
     let layout = unsafe { ::std::alloc::Layout::from_size_align_unchecked((len as usize) * (size as usize), align as usize) };
     let p = unsafe { ::std::alloc::alloc(layout) };
@@ -37,7 +37,7 @@ pub unsafe extern "C" fn pruv_host_alloc_v2(len: i64, size: i64, align: i64) -> 
     p
 }"##;
 
-const HOST_ALLOC_ZEROED_V2: &str = r##"#[no_mangle]
+const HOST_ALLOC_ZEROED_V2: &str = r##"#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pruv_host_alloc_zeroed_v2(len: i64, size: i64, align: i64) -> *mut u8 {
     let layout = unsafe { ::std::alloc::Layout::from_size_align_unchecked((len as usize) * (size as usize), align as usize) };
     let p = unsafe { ::std::alloc::alloc_zeroed(layout) };
@@ -45,12 +45,12 @@ pub unsafe extern "C" fn pruv_host_alloc_zeroed_v2(len: i64, size: i64, align: i
     p
 }"##;
 
-const HOST_FREE_V2: &str = r##"#[no_mangle]
+const HOST_FREE_V2: &str = r##"#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pruv_host_free_v2(data: *mut u8, len: i64, size: i64, align: i64) {
     unsafe { ::std::alloc::dealloc(data, ::std::alloc::Layout::from_size_align_unchecked((len as usize) * (size as usize), align as usize)) };
 }"##;
 
-const HOST_REALLOC_V2: &str = r##"#[no_mangle]
+const HOST_REALLOC_V2: &str = r##"#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pruv_host_realloc_v2(data: *mut u8, len: i64, m: i64, size: i64, align: i64) -> *mut u8 {
     let layout = unsafe { ::std::alloc::Layout::from_size_align_unchecked((len as usize) * (size as usize), align as usize) };
     let p = unsafe { ::std::alloc::realloc(data, layout, (m as usize) * (size as usize)) };
@@ -95,7 +95,7 @@ const RECORD_ELEMENTS: &str = r##"
                 return Self::from(s.as_str());
             }
             // This marker is only defined when the runtime uses the Rust allocator.
-            extern "C" { fn pruv_runtime_rust_allocator_v2(); }
+            unsafe extern "C" { fn pruv_runtime_rust_allocator_v2(); }
             let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
             let mut bytes = ::std::mem::ManuallyDrop::new(s.into_bytes());
             let raw = PruvOwnedRaw { data: bytes.as_mut_ptr(), len: bytes.len() as i64, cap: bytes.capacity() as i64 };
@@ -138,7 +138,7 @@ pub mod pruv_owned {
     pub struct PruvOwnedRaw { pub data: *mut u8, pub len: i64, pub cap: i64 }
 
     #[allow(dead_code)]
-    extern "C" {
+    unsafe extern "C" {
         static pruv_owned_abi_version: i64;
         fn pruv_owned_alloc_v1(cap: i64, size: i64, align: i64) -> *mut u8;
         fn pruv_owned_free_v1(data: *mut u8, cap: i64, size: i64, align: i64);
@@ -280,7 +280,7 @@ pub mod pruv_strings {
         /// Transfer exclusive ownership of a Pruv descriptor and its initialized slots.
         /// Allocations must use the Rust allocator with the slot and byte layouts above.
         pub unsafe fn from_pruv(raw: PruvOwnedRaw) -> Self {
-            extern "C" { fn pruv_runtime_rust_allocator_v2(); }
+            unsafe extern "C" { fn pruv_runtime_rust_allocator_v2(); }
             let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
             assert!(raw.cap != 0 || raw.data.is_null(), "pruv: owned capacity zero with data");
             assert!(0 <= raw.len && raw.len <= raw.cap, "pruv: bad Vec<String> length");
@@ -360,7 +360,7 @@ pub mod pruv_strings {
 // copied). Pruv strings are UTF-8 by construction.
 const ADOPT_VEC: &str = r##"#[allow(dead_code, non_snake_case, unused)]
 unsafe fn pruv__adopt_vec<T: ::core::marker::Copy>(data: *mut T, len: i64, cap: i64) -> ::std::vec::Vec<T> {
-    extern "C" { fn pruv_runtime_rust_allocator_v2(); }
+    unsafe extern "C" { fn pruv_runtime_rust_allocator_v2(); }
     let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
     assert!(0 <= len && len <= cap || cap == 0 && len >= 0, "pruv: bad owned buffer");
     if cap == 0 {
@@ -425,7 +425,7 @@ unsafe fn pruv__adopt_rows<T>(raw: pruv_owned::PruvOwnedRaw, mut row: impl FnMut
 
 const ADOPT_VEC_DROP: &str = r#"#[allow(dead_code, non_snake_case)]
 unsafe fn pruv__adopt_vec_drop<R, T>(data: *mut R, len: i64, cap: i64, adopt: impl FnMut(R) -> T) -> Vec<T> {
-    extern "C" { fn pruv_runtime_rust_allocator_v2(); }
+    unsafe extern "C" { fn pruv_runtime_rust_allocator_v2(); }
     let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
     if cap == 0 { return Vec::new(); }
     unsafe { Vec::from_raw_parts(data, len as usize, cap as usize) }.into_iter().map(adopt).collect()
@@ -559,7 +559,7 @@ fn pruv__strings_take(mut xs: ::std::vec::Vec<::std::string::String>) -> pruv_ow
         for pruv_elem in xs.iter() { let r = pruv_owned::PruvOwned::<u8>::from_str(pruv_elem).into_raw(); w.push([r.data as i64, r.len, r.cap]); }
         return w.into_raw();
     }
-    extern "C" { fn pruv_runtime_rust_allocator_v2(); }
+    unsafe extern "C" { fn pruv_runtime_rust_allocator_v2(); }
     let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
     if xs.capacity() == 0 { xs.reserve(1); }
     let mut xs = ::std::mem::ManuallyDrop::new(xs);
@@ -609,12 +609,12 @@ fn strings_param(pre: &mut Vec<String>, w: &str, value: &str, take: bool, mixed:
     }
 }
 
-const HOST_FLUSH: &str = r##"#[no_mangle]
+const HOST_FLUSH: &str = r##"#[unsafe(no_mangle)]
 pub extern "C" fn pruv_host_flush() {
     let _ = ::std::io::Write::flush(&mut ::std::io::stdout());
 }"##;
 
-const HOST_FREE: &str = r##"#[no_mangle]
+const HOST_FREE: &str = r##"#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pruv_host_free(data: *mut i64, len: i64) {
     unsafe { ::std::alloc::dealloc(data as *mut u8, ::std::alloc::Layout::from_size_align_unchecked((len as usize) * 8, 8)) };
 }"##;
@@ -1640,7 +1640,7 @@ const CONV_HELPERS: &str = r##"    use super::pruv_owned::{PruvOwned, PruvOwnedR
         }
         if v.capacity() as u64 > 1u64 << 40 { v.shrink_to_fit(); }
         assert!(v.capacity() as u64 <= 1u64 << 40, "pruv: owned capacity above 2^40");
-        extern "C" { fn pruv_runtime_rust_allocator_v2(); }
+        unsafe extern "C" { fn pruv_runtime_rust_allocator_v2(); }
         let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
         unsafe { PruvOwned::from_pruv(PruvOwnedRaw { data: v.as_mut_ptr() as *mut u8, len: v.len() as i64, cap: v.capacity() as i64 }) }
     }
@@ -2327,7 +2327,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         decls.push("    fn pruv_runtime_rust_allocator_v2();".to_string());
     }
     o.push(ALLOW.to_string());
-    o.push(format!("extern \"C\" {{\n{}\n}}", decls.join("\n")));
+    o.push(format!("unsafe extern \"C\" {{\n{}\n}}", decls.join("\n")));
     for f in &pubs {
         let direct = crate::llvmgen::direct_typed_words(&tt, f).is_some();
         let split_options = direct || crate::llvmgen::split_option_inputs(f);
@@ -2614,7 +2614,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 hv_keep |= keeps;
                 let k = if keeps { "let k = &mut *(k as *mut pruv_conv::Keep);" } else { "let mut pruv__k = ::std::mem::ManuallyDrop::new(pruv_conv::Keep::new()); let k = &mut *pruv__k;" };
                 // GAPFIX-24 (GAPFIX23-A): the shim is a private fn in the entry's shim table (the module's weak
-                // forwarder calls it when the strong symbol below is not linked) and the strong `#[no_mangle]`
+                // forwarder calls it when the strong symbol below is not linked) and the strong `#[unsafe(no_mangle)]`
                 // symbol the body calls directly (`#[inline(always)]` is kept: rustc says it is ignored on exported fns, but the
                 // attribute still reaches LLVM and lets cross-language LTO inline the shim; without it rs/llvm
                 // attention_differs_M is 16.9x); the element's buffers reach the body unchecked
@@ -2630,7 +2630,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                     None => n.clone(),
                 }).collect();
                 let ck = if lens.is_empty() { String::new() } else { format!("pruv_conv::pruv_ck_or([{}]);\n    ", lens.join(", ")) };
-                hv_shims.push(format!("#[allow(dead_code, non_snake_case, unused, unused_braces, clippy::all)]\n#[inline(always)]\nunsafe extern \"C\" fn {shim}(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, m: u64) {{\n    let e: &{elem} = &*(base as *const {elem}).add(i as usize);\n    {ck}{k}\n    (out as *mut pruv_elements::{elem}).write({});\n}}\n#[allow(dead_code, non_snake_case, unused_attributes, clippy::all)]\n#[no_mangle]\n#[inline(always)]\npub unsafe extern \"C\" fn {sym}(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, _t: *const ::std::ffi::c_void, m: u64) {{\n    {shim}(base, i, out, k, m)\n}}",
+                hv_shims.push(format!("#[allow(dead_code, non_snake_case, unused, unused_braces, clippy::all)]\n#[inline(always)]\nunsafe extern \"C\" fn {shim}(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, m: u64) {{\n    let e: &{elem} = &*(base as *const {elem}).add(i as usize);\n    {ck}{k}\n    (out as *mut pruv_elements::{elem}).write({});\n}}\n#[allow(dead_code, non_snake_case, unused_attributes, clippy::all)]\n#[unsafe(no_mangle)]\n#[inline(always)]\npub unsafe extern \"C\" fn {sym}(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, _t: *const ::std::ffi::c_void, m: u64) {{\n    {shim}(base, i, out, k, m)\n}}",
                     conv_expr_path(&v)));
                 hv_slots.push(shim);
                 if (nested.is_some() || opt_root) && !hv_shims.iter().any(|x| x.contains("fn pruv__view_host")) {
@@ -2653,7 +2653,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                     let keeps = view_keeps(&tt, &shared_records, &v, &mut Default::default());
                     hv_keep |= keeps;
                     let k = if keeps { "let k = &mut *(k as *mut pruv_conv::Keep);" } else { "let mut pruv__k = ::std::mem::ManuallyDrop::new(pruv_conv::Keep::new()); let k = &mut *pruv__k;" };
-                    hv_shims.push(format!("#[allow(dead_code, non_snake_case, unused, unused_braces, clippy::all)]\n#[inline(always)]\nunsafe extern \"C\" fn {shim}(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, m: u64) {{\n    let e: &{e2} = &*(base as *const {e2}).add(i as usize);\n    {k}\n    (out as *mut pruv_elements::{e2}).write({});\n}}\n#[allow(dead_code, non_snake_case, unused_attributes, clippy::all)]\n#[no_mangle]\n#[inline(always)]\npub unsafe extern \"C\" fn {sym}(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, _t: *const ::std::ffi::c_void, m: u64) {{\n    {shim}(base, i, out, k, m)\n}}",
+                    hv_shims.push(format!("#[allow(dead_code, non_snake_case, unused, unused_braces, clippy::all)]\n#[inline(always)]\nunsafe extern \"C\" fn {shim}(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, m: u64) {{\n    let e: &{e2} = &*(base as *const {e2}).add(i as usize);\n    {k}\n    (out as *mut pruv_elements::{e2}).write({});\n}}\n#[allow(dead_code, non_snake_case, unused_attributes, clippy::all)]\n#[unsafe(no_mangle)]\n#[inline(always)]\npub unsafe extern \"C\" fn {sym}(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, _t: *const ::std::ffi::c_void, m: u64) {{\n    {shim}(base, i, out, k, m)\n}}",
                         conv_expr_path(&v)));
                     hv_nested_slots.push(shim);
                 }
@@ -3290,7 +3290,7 @@ pub mod pruv_c {
     }
     /// A new handle whose state is `len` zero words (call the program's init entry next); null for a length
     /// outside 0..=2^40. Free it with @P@pruv_handle_free.
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn @P@pruv_handle_new(len: i64) -> *mut PruvHandle {
         if !len_ok::<i64>(len) {
             return ::std::ptr::null_mut();
@@ -3311,7 +3311,7 @@ pub mod pruv_c {
     /// is never used again: without a registry a double free or a later call cannot be detected.
     /// # Safety
     /// The pruv_c caller contract (module docs) holds.
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub unsafe extern "C" fn @P@pruv_handle_free(h: *mut PruvHandle) {
         if h.is_null() {
             return;
@@ -3324,7 +3324,7 @@ pub mod pruv_c {
     /// 1 if a panic poisoned the handle, 0 if not, PRUV_BAD_ARGS for null.
     /// # Safety
     /// The pruv_c caller contract (module docs) holds.
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub unsafe extern "C" fn @P@pruv_handle_poisoned(h: *const PruvHandle) -> i32 {
         match unsafe { h.as_ref() } {
             Some(h) => h.store.is_poisoned() as i32,
@@ -3336,7 +3336,7 @@ pub mod pruv_c {
     /// # Safety
     /// The pruv_c caller contract (module docs) holds.
     #[cfg(pruv_c_probe)]
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub unsafe extern "C" fn @P@pruv_handle_probe_panic(h: *mut PruvHandle) -> i32 {
         struct Bomb;
         impl Drop for Bomb {
@@ -3357,7 +3357,7 @@ pub mod pruv_c {
     }
     /// Probe builds only: the length predicate len_ok for `elem` = 1 (u8 elements) or 8 (i64 elements); 1 if accepted.
     #[cfg(pruv_c_probe)]
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn @P@pruv_handle_probe_len(n: i64, elem: i64) -> i32 {
         (if elem == 1 { len_ok::<u8>(n) } else { len_ok::<i64>(n) }) as i32
     }"##;
@@ -3404,7 +3404,7 @@ fn c_entry_text(e: &CEntry) -> String {
     l.push(doc);
     l.push("    /// # Safety".to_string());
     l.push("    /// The pruv_c caller contract (module docs) holds.".to_string());
-    l.push("    #[no_mangle]".to_string());
+    l.push("    #[unsafe(no_mangle)]".to_string());
     // no user parameter name is a Rust identifier below: the i-th parameter after the state is a{i}
     let params: Vec<(String, CKind)> = e.params.iter().enumerate().map(|(i, (_, k))| (format!("a{}", i), *k)).collect();
     let mut sig: Vec<String> = vec!["h: *mut PruvHandle".to_string()];
@@ -3533,7 +3533,7 @@ fn c_rebuild_text(name: &str) -> String {
     l.push("    /// it returns 0, makes that buffer the handle's state (the old one is freed); otherwise the state is unchanged.".to_string());
     l.push("    /// # Safety".to_string());
     l.push("    /// The pruv_c caller contract (module docs) holds.".to_string());
-    l.push("    #[no_mangle]".to_string());
+    l.push("    #[unsafe(no_mangle)]".to_string());
     l.push(format!("    pub unsafe extern \"C\" fn @P@pruv_hr_{}(h: *mut PruvHandle, new_len: i64, ret: *mut i64) -> i32 {{", name));
     l.push("        guard(|| unsafe {".to_string());
     for s in [
@@ -3673,7 +3673,7 @@ fn c_batch_text(e: &CEntry) -> String {
     l.push("    /// *done. Tables are read with raw reads, so an item buffer may overlap a table.".to_string());
     l.push("    /// # Safety".to_string());
     l.push("    /// The pruv_c caller contract (module docs) holds for every item; each table has n readable elements.".to_string());
-    l.push("    #[no_mangle]".to_string());
+    l.push("    #[unsafe(no_mangle)]".to_string());
     l.push(format!("    pub unsafe extern \"C\" fn @P@pruv_hb_{}({}) -> i32 {{", e.name, sigb.join(", ")));
     l.push("        guard(|| unsafe {".to_string());
     l.push(format!("{}let hd = match h.as_mut() {{", i12));
@@ -3904,7 +3904,7 @@ mod tests {
         let t = c_module(&[c_entry(&op).unwrap()], Some("app"));
         assert!(t.starts_with("// P10: manifest raw_entries = \"c\": pruv_c is the C adapter."));
         assert!(t.ends_with("    }\n}"));
-        assert!(t.contains("    /// C entry for `m4_op`: a0 = `op` ([i64] pointer, length), a1 = `out` (inout [i64] pointer, length); the handle's state is its first argument. On PRUV_OK the result is in *ret.\n    /// # Safety\n    /// The pruv_c caller contract (module docs) holds.\n    #[no_mangle]\n    pub unsafe extern \"C\" fn app__pruv_h_m4_op(h: *mut PruvHandle, a0: *const i64, a0_len: i64, a1: *mut i64, a1_len: i64, ret: *mut i64) -> i32 {\n        guard(|| unsafe {\n            let hd = match h.as_mut() {\n                Some(h) => h,\n                None => return PRUV_BAD_ARGS,\n            };\n            if hd.store.is_poisoned() {\n                return PRUV_POISONED;\n            }\n            if ret.is_null()"));
+        assert!(t.contains("    /// C entry for `m4_op`: a0 = `op` ([i64] pointer, length), a1 = `out` (inout [i64] pointer, length); the handle's state is its first argument. On PRUV_OK the result is in *ret.\n    /// # Safety\n    /// The pruv_c caller contract (module docs) holds.\n    #[unsafe(no_mangle)]\n    pub unsafe extern \"C\" fn app__pruv_h_m4_op(h: *mut PruvHandle, a0: *const i64, a0_len: i64, a1: *mut i64, a1_len: i64, ret: *mut i64) -> i32 {\n        guard(|| unsafe {\n            let hd = match h.as_mut() {\n                Some(h) => h,\n                None => return PRUV_BAD_ARGS,\n            };\n            if hd.store.is_poisoned() {\n                return PRUV_POISONED;\n            }\n            if ret.is_null()"));
         assert!(t.contains("            let (sp_a0, sp_a1, sp_ret, sp_h) = (span(a0, a0_len), span(a1, a1_len), span(ret, 1), span(h as *const PruvHandle, 1));\n            if !(apart(sp_a0, sp_a1) && apart(sp_a0, sp_ret) && apart(sp_a0, sp_h) && apart(sp_a1, sp_ret) && apart(sp_a1, sp_h) && apart(sp_ret, sp_h)) {\n"));
         assert!(t.contains("            match hd.store.with(|st| super::m4_op(&mut st[..], a0, a1)) {\n                Ok(v) => {\n                    *ret = v;\n                    PRUV_OK\n                }\n                Err(_) => PRUV_POISONED,\n            }\n        })\n    }\n"));
         // the batch entry follows the single entry (state mut, i64 result)
@@ -4107,8 +4107,8 @@ mod tests {
             let prog = Program { traits: Default::default(), functions: vec![func("f", vec![("x", "i64")], "i64")], types: vec![], refined: false, g9: None, explicit: None, uses_inout: None, contract_vec_slice: None, raw_entries: None, pkg_name: pkg.map(Into::into), consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(), closures: Default::default() };
             let s = gen_bindings(&prog).unwrap();
             assert!(s.contains("#[allow(dead_code, non_snake_case, unused, unexpected_cfgs)]\nmod pruv_host {\n"), "{s}");
-            assert_eq!(s.matches("#[no_mangle]\npub ").count(), 8, "{s}");
-            assert_eq!(s.matches(&format!("#[cfg(not(pruv_shared_host = {key}))]\n#[no_mangle]\npub ")).count(), 8, "{s}");
+            assert_eq!(s.matches("#[unsafe(no_mangle)]\npub ").count(), 8, "{s}");
+            assert_eq!(s.matches(&format!("#[cfg(not(pruv_shared_host = {key}))]\n#[unsafe(no_mangle)]\npub ")).count(), 8, "{s}");
         }
     }
 

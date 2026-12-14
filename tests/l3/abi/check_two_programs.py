@@ -44,8 +44,8 @@ def source(mult, const):
             "}\n" % (const, mult))
 
 
-# `#[allow(..)]` + `#[no_mangle] pub unsafe extern "C" fn pruv_host_*(..) { 4-space-indented body }`
-HOST_HOOK = re.compile(r'#\[cfg\(not\(pruv_shared_host = "(\w*)"\)\)\]\n#\[no_mangle\]\n'
+# `#[allow(..)]` + `#[unsafe(no_mangle)] pub unsafe extern "C" fn pruv_host_*(..) { 4-space-indented body }`
+HOST_HOOK = re.compile(r'#\[cfg\(not\(pruv_shared_host = "(\w*)"\)\)\]\n#\[(?:unsafe\(no_mangle\)|no_mangle)\]\n'
                        r'pub (?:unsafe )?extern "C" fn pruv_host_[^\n]*\n(?:    [^\n]*\n)*\}\n')
 
 
@@ -110,9 +110,9 @@ def run_case(work, rs, py, check, run, tools):
                 m = re.search(r"@([A-Za-z0-9_.$]+)\(", line)
                 check("%s: non-internal define is prefixed: %s" % (pkg, line[:80]),
                       m is not None and m.group(1).startswith(pre), line)
-        # no unprefixed #[no_mangle] program symbol in the Rust module except the program-independent hooks
-        for name in re.findall(r'#\[no_mangle\]\n\s*pub (?:unsafe )?(?:extern "C" fn|static) ([A-Za-z0-9_]+)', rs_text):
-            check("%s: #[no_mangle] %s is prefixed or a shared hook" % (pkg, name),
+        # no unprefixed #[unsafe(no_mangle)] program symbol in the Rust module except the program-independent hooks
+        for name in re.findall(r'#\[(?:unsafe\(no_mangle\)|no_mangle)\]\n\s*pub (?:unsafe )?(?:extern "C" fn|static) ([A-Za-z0-9_]+)', rs_text):
+            check("%s: #[unsafe(no_mangle)] %s is prefixed or a shared hook" % (pkg, name),
                   name.startswith(pre) or name.startswith("pruv_host_"), name)
 
     # ---- one Rust crate with both modules, one runtime, one C binary --------------------------------------------------------

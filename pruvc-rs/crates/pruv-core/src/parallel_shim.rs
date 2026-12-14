@@ -27,7 +27,7 @@ mod pruv_g7_shim {
     impl SendJob {
         unsafe fn run(self) { (self.0.callback)(self.0.ctx); }
     }
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     unsafe extern "C" fn pruv_g7_v1_run(jobs: *const Job, count: i64) {
         let result = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {
             GATE

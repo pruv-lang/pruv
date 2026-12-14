@@ -64,7 +64,7 @@ def run_checks(work, compile_, names):
             assert re.search(r"^fn " + stem + r"(?:__pruv_body)?\(", text, re.M), name
             assert not re.search(r"pub fn " + stem, text), name
             assert not re.search(r"pub use[^;]*\b" + stem + r"\b", text), name
-        assert "#[no_mangle]" not in text
+        assert "#[no_mangle]" not in text and "#[unsafe(no_mangle)]" not in text
         assert "std::cmp::min" not in text and "std::cmp::max" not in text
         assert "ensures violated" not in text
         assert not (work / "out.rs.foreign.json").exists()

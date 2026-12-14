@@ -177,7 +177,7 @@ pub mod pruv_wasm {
     static PANIC: ::std::sync::Mutex<::std::string::String> = ::std::sync::Mutex::new(::std::string::String::new());
 
     /// Records the panic message (a violated requires, an allocation failure) so the glue can throw it after the trap.
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn pruv_init() {
         ::std::panic::set_hook(::std::boxed::Box::new(|info| {
             let p = info.payload();
@@ -191,16 +191,16 @@ pub mod pruv_wasm {
             }
         }));
     }
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn pruv_panic_ptr() -> *const u8 {
         PANIC.lock().map_or(::core::ptr::null(), |m| m.as_ptr())
     }
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn pruv_panic_len() -> usize {
         PANIC.lock().map_or(0, |m| m.len())
     }
     /// size 0 returns a dangling pointer aligned to `align` (never freed).
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn pruv_alloc(size: usize, align: usize) -> *mut u8 {
         if size == 0 {
             return align as *mut u8;
@@ -215,18 +215,18 @@ pub mod pruv_wasm {
         }
         p
     }
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub unsafe extern "C" fn pruv_free(p: *mut u8, size: usize, align: usize) {
         if size != 0 {
             unsafe { ::std::alloc::dealloc(p, ::std::alloc::Layout::from_size_align_unchecked(size, align)) }
         }
     }
     /// Length and capacity (elements) of the last vector or string result.
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn pruv_ret_len() -> usize {
         RET_LEN.load(Relaxed)
     }
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn pruv_ret_cap() -> usize {
         RET_CAP.load(Relaxed)
     }
@@ -363,7 +363,7 @@ fn rust_wrapper(name: &str, rust_name: &str, params: &[(String, Ty)], ret: Optio
         Some(Ty::Arr { elem, .. }) => (format!(" -> *mut {}", elem.rust()), "out_vec(r)".into()),
     };
     let mut s = String::new();
-    s.push_str("    #[no_mangle]\n");
+    s.push_str("    #[unsafe(no_mangle)]\n");
     s.push_str(&format!("    pub unsafe extern \"C\" fn pruv_w_{name}({}){rty} {{\n", sig.join(", ")));
     for p in &pre {
         s.push_str(&format!("        {p}\n"));
