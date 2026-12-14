@@ -1,0 +1,66 @@
+// Test adapter. The callback script spans direct and startCandidates lookups.
+mod ready;
+pub enum Via { Missing, Direct, Ai }
+fn sender(via: Via, root: crate::ready::Root, session: str, turn: str) -> Option<crate::ready::SentFrom> ! alloc {
+    match via {
+        Via::Missing => { return None; }
+        Via::Direct => { return Some(crate::ready::SentFrom::Direct(root)); }
+        Via::Ai => { return Some(crate::ready::SentFrom::Ai(root, string_from(session), string_from(turn))); }
+    }
+}
+pub struct Query { id: String, answer: Option<crate::ready::AccountReadiness> }
+pub struct Reply {
+    block: Option<crate::ready::Block>,
+    readiness: Option<crate::ready::AccountReadiness>,
+    policy: Vec<crate::ready::Cached>, candidates: Vec<crate::ready::Candidate>,
+    scheduled: Option<crate::ready::AccountReadiness>, default_credit: bool,
+    origin: bool, calls: Vec<crate::ready::Call>
+}
+fn once(id: str, account: Option<crate::ready::EngineAccount>, auth: crate::ready::Auth,
+    server: bool, info: crate::ready::EngineInfo, queries: Vec<Query>, engine: str,
+    list: Vec<crate::ready::Candidate>, login: str, via: Via, root: crate::ready::Root, session: str, turn: str, from_schedule: bool) -> Reply ! alloc
+    requires len(list) > 0 && len(queries) > 0 && len(queries) <= 10000
+{
+    let mut calls: Vec<crate::ready::Call> = vec_new::<crate::ready::Call>();
+    let mut block: Option<crate::ready::Block> = None;
+    if let Some(a) = account {
+        block = crate::ready::delegation_account_block(a, auth, server, inout calls);
+    }
+    let r: Option<crate::ready::AccountReadiness> = crate::ready::delegation_account_readiness(id, account, auth, server, info, inout calls);
+    let mut cache: HashMap<String, crate::ready::Cached> = map_new::<String, crate::ready::Cached>();
+    let mut policy: Vec<crate::ready::Cached> = vec_new::<crate::ready::Cached>();
+    for i in 0..len(queries)
+        invariant len(cache) <= i && len(calls) <= i + 7 && len(policy) == i
+    {
+        let answer: Option<crate::ready::AccountReadiness> = crate::ready::policy_accounts(inout cache,
+            vec_get::<Query>(queries, i).id, vec_get::<Query>(queries, i).answer, inout calls);
+        policy = vec_push::<crate::ready::Cached>(move policy, crate::ready::Cached { value: move answer });
+    }
+    let mut items: Vec<crate::ready::Candidate> = vec_new::<crate::ready::Candidate>();
+    for j in 0..len(list) invariant len(items) == j {
+        items = vec_push::<crate::ready::Candidate>(move items, copy_candidate(vec_get::<crate::ready::Candidate>(list, j)));
+    }
+    crate::ready::policy_candidates(engine, inout items, login, inout calls);
+    let default_credit: bool = crate::ready::scheduled_default_credit_use();
+    let scheduled: Option<crate::ready::AccountReadiness> = crate::ready::scheduled_session_creator(id, vec_get::<Query>(queries, 0).answer, inout calls);
+    let sent: Option<crate::ready::SentFrom> = sender(via, root, session, turn);
+    let origin: bool = crate::ready::schedule_origin_of(sent, from_schedule, inout calls);
+    return Reply { block: move block, readiness: move r, policy: move policy, candidates: move items,
+        scheduled: move scheduled, default_credit: default_credit, origin: origin, calls: move calls };
+}
+
+fn copy_candidate(c: crate::ready::Candidate) -> crate::ready::Candidate ! alloc {
+    return c;
+}
+
+pub fn judge(id: str, account: Option<crate::ready::EngineAccount>, auth: crate::ready::Auth,
+    server: bool, info: crate::ready::EngineInfo, queries: Vec<Query>, engine: str,
+    list: Vec<crate::ready::Candidate>, login: str, via: Via, root: crate::ready::Root, session: str, turn: str, from_schedule: bool, rounds: i64) -> Reply ! alloc
+    requires rounds >= 1 && len(list) > 0 && len(queries) > 0 && len(queries) <= 10000
+{
+    let mut out: Reply = once(id, account, auth, server, info, queries, engine, list, login, via, root, session, turn, from_schedule);
+    for k in 1..rounds {
+        out = once(id, account, auth, server, info, queries, engine, list, login, via, root, session, turn, from_schedule);
+    }
+    return move out;
+}
