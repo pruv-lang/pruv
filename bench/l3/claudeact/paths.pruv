@@ -1,0 +1,100 @@
+// Preserve drive spelling and UNC shares. The prefix test itself is case-sensitive.
+fn sep(b:u8,win:bool)->bool ensures result==(b==47 || (win&&b==92)) {
+    return b==47 || (win&&b==92);
+}
+fn part_end(s:str,start:usize,win:bool)->usize
+    requires 0<=start && start<=len(s)
+    ensures start<=result && result<=len(s)
+    ensures result<len(s) ==> sep(s[result],win)
+    ensures is_char_boundary(s,i64(result))
+{
+    let mut j:usize=start;
+    while j<len(s)&&!sep(s[j],win)
+        invariant start<=j && j<=len(s)
+        decreases len(s)-j
+    {j=j+1;}
+    return j;
+}
+fn walk(inout out:String,base:usize,s:str,win:bool)->() ! alloc
+    requires 0<=base && base<=len(out) && len(out)<=4194304 && len(s)<=1048576
+    ensures base<=len(out) && len(out)<=len(old(out))+len(s)+1
+{
+    let mut i:usize=0;
+    let before:usize=len(out);
+    while i<len(s)
+        invariant 0<=i && i<=len(s)+1 && base<=len(out) && len(out)<=before+i
+        invariant i<=len(s) ==> is_char_boundary(s,i64(i))
+        decreases len(s)+1-i64(i)
+    {
+        let j:usize=part_end(s,i,win);
+        let part:ref str=subview(s,i64(i),i64(j));
+        if part==".." {
+            let mut k:usize=len(out);
+            while k>base&&!sep(out[k-1],win)
+                invariant base<=k && k<=len(out)
+                decreases k
+            {k=k-1;}
+            if k>base && is_char_boundary(out,i64(k-1)) {out=string_truncate(move out,i64(k-1));}
+        } else if len(part)>0&&part!="." {
+            if win {out=string_push_char(move out,92);}
+            else {out=string_push_char(move out,47);}
+            out=string_push_str(move out,part);
+        }
+        i=j+1;
+    }
+}
+fn drive(s:str)->bool
+    ensures result ==> len(s)>=2 && s[1]==58
+{
+    return len(s)>=2 && ((s[0]>=65&&s[0]<=90)||(s[0]>=97&&s[0]<=122)) && s[1]==58;
+}
+fn resolve(s:str,cwd:str,win:bool)->String ! alloc
+    requires len(s)<=1048576 && len(cwd)<=1048576
+{
+    let mut out:String=string_new();
+    let mut start:usize=0;
+    let mut absolute:bool=len(s)>0 && sep(s[0],win);
+    if win {
+        if len(s)>2 && sep(s[0],true) && sep(s[1],true) && !sep(s[2],true) {
+            let server:usize=part_end(s,2,true);
+            let mut share:usize=server;
+            while share<len(s)&&sep(s[share],true)
+                invariant server<=share && share<=len(s) && is_char_boundary(s,i64(share))
+                decreases len(s)-share
+            {share=share+1;}
+            if share<len(s) {
+                let end:usize=part_end(s,share,true);
+                out=string_push_str(move out,"\\\\");
+                out=string_push_str(move out,subview(s,2,i64(server)));
+                out=string_push_char(move out,92);
+                out=string_push_str(move out,subview(s,i64(share),i64(end)));
+                start=end;
+            }
+        }
+        if drive(s) {
+            out=string_push_str(move out,subview(s,0,2));
+            start=2;
+            absolute=len(s)>2&&sep(s[2],true);
+        } else if len(out)==0&&drive(cwd) {out=string_push_str(move out,subview(cwd,0,2));}
+    }
+    let base:usize=len(out);
+    if !absolute {
+        if win&&drive(cwd) {
+            if len(out)==2 && (out[0]|32)==(cwd[0]|32) {walk(inout out,base,subview(cwd,2,len(cwd)),win);}
+        } else {walk(inout out,base,cwd,win);}
+    }
+    walk(inout out,base,subview(s,i64(start),len(s)),win);
+    if len(out)==base {
+        if win {out=string_push_char(move out,92);}
+        else {out=string_push_char(move out,47);}
+    }
+    return move out;
+}
+pub fn in_folder(folder:str,path:str,cwd:str,win:bool)->bool ! alloc {
+    if len(folder)>1048576 || len(path)>1048576 || len(cwd)>1048576 {return false;}
+    let root:String=resolve(folder,cwd,win);
+    let target:String=resolve(path,cwd,win);
+    let n:usize=len(root);
+    return n>0&&len(target)>n&&target.starts_with(root)&&
+        (sep(root[n-1],win)||sep(target[n],win));
+}

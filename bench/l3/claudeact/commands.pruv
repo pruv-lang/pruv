@@ -1,0 +1,177 @@
+// Typed command and read-only Claude events. The provider redaction set is empty.
+mod root;
+mod codexact;
+mod shellcheck;
+
+pub enum Method { Start, Use, Result, Close }
+pub enum Action { Read, Search, List }
+pub enum Status { Running, Completed, Declined, Failed }
+pub struct Event {
+    method: Method, id: String, now: i64, note: String, name: String,
+    command: Option<String>, file: Option<String>, notebook: Option<String>,
+    pattern: String, path: String, content: Option<String>, parts: Vec<crate::codexact::ContentPart>,
+    stdout: Option<String>, stderr: Option<String>, failed: bool, declined: bool,
+}
+pub struct Row {
+    dropped:bool, id:String, start:i64, end:Option<i64>, duration:Option<i64>,
+    status:Status, note:String, action:Option<Action>, asks:bool,
+    title:String, cut:Option<bool>, wire:String, label:String, english:String,
+    delegation:Option<String>, image:String, read_path:String, detail:String, truncated:bool,
+}
+struct Slot { row:Row, provisional:bool, settled:bool, name:String }
+fn blank() -> Row ! alloc {
+    return Row {dropped:true,id:string_new(),start:0,end:None,duration:None,status:Status::Running,note:string_new(),
+        action:None,asks:false,title:string_new(),cut:None,wire:string_new(),label:string_new(),english:string_new(),
+        delegation:None,image:string_new(),read_path:string_new(),detail:string_new(),truncated:false};
+}
+fn join(a:str,b:str,sep:str) -> String ! alloc {
+    let mut out:String = string_from(a);
+    if len(a)+len(b)+len(sep)>1099511627776 { return move out; }
+    if len(a)>0 && len(b)>0 { out = string_push_str(move out,sep); }
+    out = string_push_str(move out,b);
+    return move out;
+}
+fn file(e:Event) -> String ! alloc {
+    match e.file { Some(path) => { return string_from(path); } None => {} }
+    match e.notebook { Some(path) => { return string_from(path); } None => {} }
+    return string_from(e.path);
+}
+fn title(inout row:Row, target:str) -> () ! alloc {
+    if len(target)>1099511627773 { return; }
+    row.title = crate::codexact::title(target);
+    row.cut = Some(crate::codexact::command_cut(target));
+}
+fn describe(e:Event,keys:Vec<String>) -> Row ! alloc {
+    let mut row:Row = blank();
+    row.dropped = false;
+    row.id = string_from(e.id);
+    row.start = e.now;
+    row.note = string_from(e.note);
+    let tool:crate::root::ToolClass = crate::root::tool_class(e.name);
+    if (tool == crate::root::ToolClass::Read) { row.action = Some(Action::Read); }
+    else if (tool == crate::root::ToolClass::Search) { row.action = Some(Action::Search); }
+    else if (tool == crate::root::ToolClass::List) { row.action = Some(Action::List); }
+    row.asks = crate::root::asks_user(e.name);
+    if e.method == Method::Start {
+        row.title = string_from("명령 준비 중");
+        row.wire = string_from("wireWork.activity.preparing");
+        row.label = string_from("명령");
+        row.english = string_from("Command");
+    } else if (tool == crate::root::ToolClass::Shell) {
+        match e.command {
+            Some(s) => {
+                title(inout row,s);
+                if len(s)>0 && len(s)<=1073741824 {
+                    row.delegation = crate::shellcheck::shell_delegation_mark(s,false,keys);
+                }
+            }
+            None => { title(inout row,e.name); }
+        }
+    } else {
+        let mut target:String = string_new();
+        if (tool == crate::root::ToolClass::Read) { target = file(e); }
+        else { target = join(e.pattern,e.path," · "); }
+        if len(target)==0 { title(inout row,e.name); } else { title(inout row,target); }
+        if tool == crate::root::ToolClass::Read && len(target)>0 && target.encode_utf16().count() <= 4096 {
+            if crate::root::is_image_path(target) { row.image = string_from(target); }
+            row.read_path = move target;
+        }
+    }
+    return move row;
+}
+fn output(e:Event) -> String ! alloc {
+    match e.stdout {
+        Some(a) => {
+            match e.stderr {
+                Some(b) => { return join(a,b,"\n"); }
+                None => { return join(a,"","\n"); }
+            }
+        }
+        None => {}
+    }
+    match e.stderr { Some(b) => { return string_from(b); } None => {} }
+    match e.content { Some(s) => { return string_from(s); } None => {} }
+    return crate::codexact::content_text(e.parts);
+}
+fn settle(inout slot:Slot,e:Event) -> () ! alloc {
+    slot.settled = true;
+    if e.declined { slot.row.status=Status::Declined; }
+    else if e.failed { slot.row.status=Status::Failed; }
+    else { slot.row.status=Status::Completed; }
+    slot.row.end = Some(e.now);
+    if slot.row.start>=0 && e.now>=slot.row.start { slot.row.duration=Some(e.now-slot.row.start); }
+    else { slot.row.duration=Some(0); }
+    if slot.provisional {
+        slot.row.wire = string_new();
+        slot.row.label = string_new();
+        slot.row.english = string_new();
+        title(inout slot.row,slot.name);
+    }
+    if slot.row.action == None {
+        let text:String = output(e);
+        let start:usize = crate::codexact::tail_start(text);
+        slot.row.truncated = start > 0;
+        if start == 0 { slot.row.detail = move text; }
+        else {
+            let s:ref str = text;
+            slot.row.detail = string_from(subview(s,i64(start),len(s)));
+        }
+    }
+}
+pub fn commands(events:Vec<Event>,keys:Vec<String>) -> Vec<Row> ! alloc {
+    let mut slots:HashMap<String,Slot> = map_new::<String,Slot>();
+    let mut dropped:HashMap<String,bool> = map_new::<String,bool>();
+    let mut out:Vec<Row> = vec_new::<Row>();
+    for i in 0..len(events)
+        invariant len(out)<=i && len(slots)<=i && len(dropped)<=i
+    {
+        let e:ref Event = vec_get::<Event>(events,i);
+        if e.method==Method::Close { break; }
+        if !crate::codexact::item_accept(e.id) || e.now < 0 { continue; }
+        if e.method!=Method::Result && len(e.name)==0 { continue; }
+        let mut known:bool = false;
+        match map_get_mut::<String,Slot>(inout slots,e.id) {
+            Some(slot) => {
+                known = true;
+                if !slot.settled && (e.method==Method::Result || (e.method==Method::Use && slot.provisional)) {
+                    if e.method==Method::Result {
+                        settle(inout slot,e);
+                    } else {
+                        let mut row:Row=describe(e,keys);
+                        row.start = slot.row.start;
+                        if len(row.note)==0 {
+                            let note:String = replace(inout slot.row.note,string_new());
+                            row.note = move note;
+                        }
+                        slot.provisional = false;
+                        slot.row = move row;
+                    }
+                    let snapshot:Row = slot.row;
+                    out = vec_push::<Row>(move out,move snapshot);
+                }
+            }
+            None => {}
+        }
+        if known { continue; }
+        if e.method==Method::Result || (e.method==Method::Start && len(slots)+len(dropped)>=10000) { continue; }
+        match crate::root::put_action(false,false,map_contains::<String,bool>(dropped,e.id),len(slots),len(dropped)) {
+            crate::root::PutAction::Ignore => { continue; }
+            crate::root::PutAction::DropOnly => { out=vec_push::<Row>(move out,blank()); }
+            crate::root::PutAction::DropRemember => {
+                dropped=map_insert::<String,bool>(move dropped,string_from(e.id),true);
+                out=vec_push::<Row>(move out,blank());
+            }
+            crate::root::PutAction::Accept => {
+                let row:Row=describe(e,keys);
+                let snapshot:Row=row;
+                out=vec_push::<Row>(move out,move snapshot);
+                let provisional:bool=e.method==Method::Start;
+                let mut name:String=string_new();
+                if provisional { name=string_from(e.name); }
+                slots=map_insert::<String,Slot>(move slots,string_from(e.id),
+                    Slot {row:move row,provisional:provisional,settled:false,name:move name});
+            }
+        }
+    }
+    return move out;
+}

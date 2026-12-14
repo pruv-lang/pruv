@@ -1,3 +1,58 @@
+# Claude activity streams at Lair ff223ee4f
+
+Use a release compiler, Node with TypeScript and module hooks, rustc and LLVM 22.
+Set `PRUVC_RS` to the compiler and `LAIR_REPO` to a local Lair checkout if needed.
+Run from this directory.
+
+```sh
+python3 run.py --only streams
+python3 run.py --only streams --lane commands --timing
+python3 ../codexact/shape.py claudeact
+python3 run.py --only cases
+```
+
+The streams runner archives the pinned source under /tmp and removes it on exit.
+Pass `--lair-copy DIR` to reuse an archive. It imports the activity factory and
+its display dependencies with a synthetic clock, and isolates the unused account
+imports. Each *_cases.mjs builds sequences of raw calls. Each *_test.rs only decodes
+the corresponding typed projections and serializes snapshots. Host fixture transport,
+time injection, comparison, reference code and timing are outside the Pruv product.
+No tool is invoked. All command inputs and account values are synthetic.
+
+`work/<lane>_hashes.json` contains the SHA-256 of compact sorted-key JSON per case
+for TS, hand Rust and the verified Rust and LLVM backends. Array order matters.
+ISO times are compared as milliseconds. Each timing sample uses a predecoded batch
+and 10 iterations, with 9 alternating pairs per backend. The shape check compares
+generated and hand parameter/result ownership and types, treating borrowed vectors
+and slices as read-only sequences. It also checks explicit loops. Small inline
+operations are inventoried in shape.py. Allocation sites are reviewed manually.
+
+## Expected results
+
+444 sequences. Activity (80), commands (85) and files (136) are raw-equal.
+Tools (143) have 137 raw matches and six UTF-16 boundary differences at zero-based
+indices 16, 17, 19, 40, 41 and 43. In each, a JS detail ends in one unpaired high
+surrogate. Rust and Pruv retain complete Unicode scalars. The runner stores the
+unchanged TS hash, checks the exact differing field and requires equality on the rest.
+Six BMP controls are included. No other difference is accepted.
+
+Activity includes thinking, notes, notices, WebFetch and WebSearch. It also replays
+each of the 21 populated EngineEvent output kinds between valid calls as an orphan
+result. File streams cover edits, writes, notebooks, change summaries, file callbacks
+and plan-folder decisions with POSIX /work and Windows C:\work as explicit current
+directories. Tool cases cover provisional and final rows, task and agent tools,
+questions, app actions, browser displays and 818 bilingual action names.
+
+Each family has independent state. The tool lane accepts up to 200 distinct IDs.
+The mixed output enum is blocked (gaps/events.pruv). The same recursive argument
+restriction as ../codexact/gaps/tools_nested.pruv applies. See ../codexact for
+the shared display domain. The stream uses an empty registered provider-key set.
+The separate 101,805-case decision suite includes 120 registered-key inputs,
+plus its original KD-1/2/3 classifications. Its extracted ranges and stubs apply
+only to that suite. The sections below describe the earlier decision benchmark.
+
+---
+
 # LMAP-HD / LMAP-ZK / LMAP-ADW: claudeact
 
 The decision half of `src/backend/claude-activity.ts` at Lair `fc7754176`: tool input to activity record fields and file change counting. Pruv base commit: `47197f73`.

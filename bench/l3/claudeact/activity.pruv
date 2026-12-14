@@ -1,0 +1,231 @@
+mod root;
+mod codexact;
+mod text;
+pub enum Method { Thinking, Note, Notice, Start, Use, Result, Close }
+pub struct Hit {url:String,title:String}
+pub struct Group {content:Vec<Hit>}
+pub struct Arg {name:String,text:String,number:Option<i64>}
+pub struct Wire {key:String,args:Vec<Arg>}
+pub struct Content {text:Option<String>,kind:Option<String>}
+pub struct Event {
+    method:Method,id:String,now:i64,done:bool,body:String,wire:Wire,
+    name:String,note:String,query:String,url:String,failed:bool,declined:bool,
+    content:Vec<Content>,detail:bool,results:bool,groups:Vec<Group>,
+    code:Option<i64>,label:String,final_url:String,
+}
+pub struct Web {
+    id:String,action:String,query:String,url:String,final_url:String,hits:Vec<Hit>,
+    status:String,code:Option<i64>,error:String,
+}
+pub struct Activity {
+    id:String,kind:String,status:String,start:i64,end:i64,duration:Option<i64>,
+    note:String,title:String,wire:Wire,detail:String,truncated:bool,asks:Option<bool>,
+}
+pub struct Frame {web:Option<Web>,activity:Option<Activity>,dropped:bool}
+struct Slot {start:i64,note:String,provisional:bool,settled:bool,tool:i64,visible:bool,dropped:bool}
+fn whitespace(c:char)->bool {return i64(c)==65279 || (i64(c)!=133 && c.is_whitespace());}
+fn prefix(s:str,limit:usize)->ref str from(s) {
+    let mut n:usize=0;
+    for (i,c) in s.char_indices()
+        invariant n<=2*index(c)
+    {
+        n=n+c.len_utf16();
+        if n>limit {return subview(s,0,i64(i));}
+    }
+    return subview(s,0,len(s));
+}
+fn result_text(e:Event)->String ! alloc {
+    if len(e.content)==0 {return string_from(e.body);}
+    let mut s:String=string_new();
+    for part in e.content.iter() {
+        if len(s)>274877906944 {break;}
+        if let Some(text)=part.text {
+            if len(text)>0 && len(text)<274877906944 {
+                if len(s)>0 {s=string_push_char(move s,10);}
+                s=string_push_str(move s,text);
+            }
+        } else if let Some(kind)=part.kind {
+            if len(kind)<274877906944 {
+                if len(s)>0 {s=string_push_char(move s,10);}
+                s=string_push_char(move s,91);
+                s=string_push_str(move s,kind);
+                s=string_push_char(move s,93);
+            }
+        }
+    }
+    return move s;
+}
+fn error_text(raw:str)->String ! alloc {
+    if raw.starts_with("Error:") && len(raw)>=6 && is_char_boundary(raw,6) {
+        let mut start:usize=6;
+        for (i,c) in raw.char_indices()
+            invariant 6<=start && start<=len(raw) && is_char_boundary(raw,i64(start))
+        {
+            if i>=6 {
+                if !whitespace(c) {break;}
+                start=usize(i)+c.len_utf8();
+            }
+        }
+        return string_from(prefix(subview(raw,i64(start),len(raw)),200));
+    }
+    return string_from(prefix(raw,200));
+}
+fn web(tool:Event,e:Event)->Option<Web> ! alloc {
+    let search:bool=string_eq(tool.name,"WebSearch");
+    if !search && len(tool.url)==0 {return None::<Web>;}
+    let mut w:Web=Web{id:string_from(e.id),action:string_new(),query:string_new(),url:string_new(),final_url:string_new(),
+        hits:vec_new::<Hit>(),status:string_from("unknown"),code:None::<i64>,error:string_new()};
+    if search {w.action=string_from("search");w.query=string_from(prefix(tool.query,300));}
+    else {w.action=string_from("open");w.url=string_from(tool.url);}
+    if e.failed {
+        w.status=string_from("failed");
+        let raw:String=result_text(e);
+        w.error=error_text(raw);
+        if len(w.error)==0 {w.error=string_from("도구 오류");}
+    } else if search {
+        if e.results {
+            for group in e.groups.iter() {
+                for hit in group.content.iter() {
+                    if len(hit.url)>0 && len(w.hits)<1099511627776 {
+                        w.hits=vec_push::<Hit>(move w.hits,Hit{url:string_from(hit.url),title:string_from(hit.title)});
+                    }
+                }
+            }
+            if len(w.hits)==0 {w.status=string_from("empty");} else {w.status=string_from("ok");}
+        }
+    } else if e.detail {
+        if !string_eq(e.final_url,tool.url) {w.final_url=string_from(e.final_url);}
+        w.code=e.code;
+        if let Some(code)=e.code {
+            if code>=400 {
+                w.status=string_from("failed");
+                let number:String=string_push_int(string_new(),code);
+                if len(number)<=24 && len(e.label)<=1099511627751 {w.error=crate::root::web_code_error(number,e.label);}
+            } else {w.status=string_from("ok");}
+        }
+    }
+    return Some::<Web>(move w);
+}
+fn blank(take id:String,start:i64)->Activity ! alloc {
+    return Activity{id:move id,kind:string_new(),status:string_from("running"),start:start,end:0,duration:None::<i64>,note:string_new(),
+        title:string_new(),wire:Wire{key:string_new(),args:vec_new::<Arg>()},detail:string_new(),truncated:false,asks:None::<bool>};
+}
+fn title(s:str)->String ! alloc {
+    if len(s)<=1099511627773 {return crate::codexact::title(s);}
+    return string_new();
+}
+fn describe(inout a:Activity,tool:Event,provisional:bool)->() ! alloc {
+    a.kind=string_from("web-search");
+    a.asks=Some::<bool>(false);
+    if provisional {
+        a.title=string_from("웹 검색 준비 중");
+        a.wire.key=string_from("wireWork.activity.preparing");
+        if len(a.wire.args)<=1099511627774 {
+            a.wire.args=vec_push::<Arg>(move a.wire.args,Arg{name:string_from("kind"),text:string_from("웹 검색"),number:None::<i64>});
+            a.wire.args=vec_push::<Arg>(move a.wire.args,Arg{name:string_from("kindEn"),text:string_from("Web search"),number:None::<i64>});
+        }
+    } else if string_eq(tool.name,"WebSearch") {a.title=title(tool.query);}
+    else {a.title=title(tool.url);}
+}
+fn apply(events:Vec<Event>,i:i64,inout s:Slot,take id:String)->Option<Frame> ! alloc
+    requires 0<=i && i<len(events)
+{
+    let e:ref Event=vec_get::<Event>(events,i);
+    let mut a:Activity=blank(move id,s.start);
+    let mut event:Option<Web> = None::<Web>;
+    if e.method==Method::Thinking {
+        if e.done && !s.visible {return None::<Frame>;}
+        a.kind=string_from("reasoning");a.title=string_from("생각 정리");a.wire.key=string_from("wireWork.activity.thinking");
+        if e.done {a.status=string_from("completed");a.end=e.now;}
+    } else if e.method==Method::Note {
+        let text:ref str=crate::text::trim(e.body);
+        if len(text)==0 {return None::<Frame>;}
+        a.kind=string_from("note");a.status=string_from("completed");a.end=e.now;a.title=title(text);
+        let n:usize=crate::root::head_len(text);
+        a.detail=string_from(subview(text,0,i64(n)));a.truncated=n<len(text);
+    } else if e.method==Method::Notice {
+        a.start=e.now;a.kind=string_from("notice");a.status=string_from("completed");a.end=e.now;a.title=title(e.body);
+        a.wire.key=string_from(e.wire.key);
+        for arg in e.wire.args.iter() {
+            if len(a.wire.args)<1099511627776 {
+                a.wire.args=vec_push::<Arg>(move a.wire.args,Arg{name:string_from(arg.name),text:string_from(arg.text),number:arg.number});
+            }
+        }
+    } else if e.method==Method::Start || e.method==Method::Use {
+        if s.tool>=0 && (e.method==Method::Start || !s.provisional) {return None::<Frame>;}
+        s.tool=i;s.provisional=e.method==Method::Start;
+        if len(e.note)>0 {s.note=string_from(e.note);}
+        describe(inout a,e,s.provisional);
+    } else if e.method==Method::Result {
+        if s.tool<0 || s.tool>=len(events) || s.settled {return None::<Frame>;}
+        s.settled=true;
+        let tool:ref Event=vec_get::<Event>(events,s.tool);
+        describe(inout a,tool,false);
+        event=web(tool,e);
+        a.end=e.now;
+        let mut duration:i64=0;
+        if e.now>s.start && s.start>=0 {duration=e.now-s.start;}
+        a.duration=Some::<i64>(duration);
+        if e.declined {a.status=string_from("declined");}
+        else if e.failed {a.status=string_from("failed");}
+        else {a.status=string_from("completed");}
+    } else {return None::<Frame>;}
+    a.note=string_from(s.note);
+    return Some::<Frame>(Frame{web:move event,activity:Some::<Activity>(move a),dropped:false});
+}
+fn emitted(f:Frame)->bool {
+    if f.dropped {return true;}
+    if let Some(a)=f.activity {return true;}
+    if let Some(w)=f.web {return true;}
+    return false;
+}
+pub fn activity_stream(events:Vec<Event>)->Vec<Frame> ! alloc requires len(events)<=1000000 {
+    let mut out:Vec<Frame> = vec_new::<Frame>();
+    let mut slots:Vec<Slot> = vec_new::<Slot>();
+    let mut index:HashMap<String,i64> = map_new::<String,i64>();
+    let mut notices:i64=0;
+    let mut size:i64=0;
+    let mut dropped:i64=0;
+    for i in 0..len(events)
+        invariant len(slots)<=i && len(index)<=i && len(out)<=i
+        invariant 0<=notices && notices<=i && size<=200 && dropped<=10000
+    {
+        let e:ref Event=vec_get::<Event>(events,i);
+        if e.method==Method::Close {break;}
+        if (e.method==Method::Start || e.method==Method::Use) &&
+            (!crate::codexact::item_accept(e.id) || (!string_eq(e.name,"WebSearch") && !string_eq(e.name,"WebFetch"))) {continue;}
+        let mut id:String=string_new();
+        if e.method==Method::Notice {notices=notices+1;id=string_push_int(string_from("notice:"),notices);}
+        else {id=string_from(e.id);}
+        let mut k:i64=len(slots);
+        match map_get::<String,i64>(index,id) {
+            Some(n)=>{k=n;}
+            None=>{
+                if e.method==Method::Result || e.method==Method::Thinking && e.done ||
+                    e.method==Method::Note && len(crate::text::trim(e.body))==0 {continue;}
+                index=map_insert::<String,i64>(move index,string_from(id),k);
+                slots=vec_push::<Slot>(move slots,Slot{start:e.now,note:string_new(),provisional:false,settled:false,tool:-1,visible:false,dropped:false});
+            }
+        }
+        match vec_at_mut::<Slot>(inout slots,k) {
+            Some(s)=>{
+                let f:Option<Frame> = apply(events,i,inout s,move id);
+                match f {
+                    Some(value)=>{
+                        let mut frame:Frame=move value;
+                        if !s.visible {
+                            if size>=200 {
+                                frame.activity=None::<Activity>;
+                                if !s.dropped {frame.dropped=true;if dropped<10000 {s.dropped=true;dropped=dropped+1;}}
+                            } else {s.visible=true;size=size+1;}
+                        }
+                        if emitted(frame) {out=vec_push::<Frame>(move out,move frame);}
+                    }
+                    None=>{}
+                }
+            }
+            None=>{}
+        }
+    }
+    return move out;
+}

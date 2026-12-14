@@ -1,0 +1,265 @@
+mod root;
+mod paths;
+
+pub enum Method { Start, Use, Result, Changes, Close }
+pub struct Header { number:Option<i64>, text:Option<String> }
+pub struct Patch {
+    old_start:Header, old_lines:Header, new_start:Header, new_lines:Header, lines:Vec<String>,
+}
+pub struct Part { text:Option<String>, ty:Option<String> }
+pub struct Event {
+    method:Method, now:i64, id:String, name:String, note:String,
+    file:Option<String>, notebook:Option<String>, path:String, content:String,
+    failed:bool, declined:bool, output:Option<String>, parts:Vec<Part>,
+    has_result:bool, ty:String, original_null:bool, result_path:Option<String>,
+    result_content:Option<String>, hunks:Vec<Patch>,
+}
+pub struct Wire { key:String, kind:String, kind_en:String }
+pub struct Stat { added:i64, removed:i64 }
+pub struct Row {
+    id:String, note:String, start:i64, end:Option<i64>, duration:i64,
+    status:String, title:String, wire:Option<Wire>, detail:String, truncated:bool,
+    stat:Option<Stat>,
+}
+pub struct Summary { path:String, created:bool, added:i64, removed:i64 }
+pub struct Report { changes:Vec<Summary>, dropped:i64 }
+pub struct Frame { row:Option<Row>, dropped:bool, file:String, report:Option<Report> }
+struct Ticket { index:usize, start:i64, provisional:bool, settled:bool }
+struct Diff { text:String, created:bool, added:i64, removed:i64 }
+
+fn add(inout s:String,t:str)->() ! alloc {
+    if len(s)+len(t)<=1099511627776 {s=string_push_str(move s,t);}
+}
+fn number(inout s:String,n:Header)->() ! alloc {
+    if let Some(v)=n.number {if len(s)<=1099511627756 {s=string_push_int(move s,v);}}
+    else if let Some(t)=n.text {add(inout s,t);}
+    else {add(inout s,"?");}
+}
+fn total(a:i64,b:i64)->i64 {
+    if b>0&&a>9223372036854775807-b {return 9223372036854775807;}
+    if b<0&&a< -9223372036854775808-b {return -9223372036854775808;}
+    return a+b;
+}
+fn patch(hunks:Vec<Patch>)->Diff ! alloc {
+    let mut text:String=string_new();
+    let mut added:i64=0;
+    let mut removed:i64=0;
+    for h in hunks.iter() {
+        if len(text)>0 {add(inout text,"\n");}
+        add(inout text,"@@ -");number(inout text,h.old_start);
+        add(inout text,",");number(inout text,h.old_lines);
+        add(inout text," +");number(inout text,h.new_start);
+        add(inout text,",");number(inout text,h.new_lines);
+        add(inout text," @@");
+        for line in h.lines.iter() {
+            add(inout text,"\n");add(inout text,line);
+            if line.starts_with("+") {added=total(added,1);}
+            else if line.starts_with("-") {removed=total(removed,1);}
+        }
+    }
+    return Diff{text:move text,created:false,added:added,removed:removed};
+}
+fn file(e:Event)->ref str from(e) {
+    if e.method==Method::Start {return subview(e.path,0,0);}
+    if let Some(f)=e.file {return f;}
+    if let Some(n)=e.notebook {return n;}
+    return e.path;
+}
+fn content(e:Event,r:Event)->ref str from(e,r) {
+    if let Some(t)=r.result_content {return t;}
+    if e.method==Method::Start {return subview(e.content,0,0);}
+    return e.content;
+}
+fn change(e:Event,r:Event)->Diff ! alloc {
+    if crate::root::is_created(string_eq(r.ty,"create"),string_eq(e.name,"Write"),r.has_result,r.original_null) {
+        let text:ref str=content(e,r);
+        if len(text)<=549755813886 {
+            return Diff{text:crate::root::created_text_diff(text),created:true,added:i64(crate::root::created_line_count(text)),removed:0};
+        }
+    }
+    return patch(r.hunks);
+}
+fn output(r:Event)->String ! alloc {
+    if let Some(s)=r.output {return string_from(s);}
+    let mut text:String=string_new();
+    for p in r.parts.iter() {
+        if let Some(s)=p.text {
+            if len(s)>0 {
+                if len(text)>0 {add(inout text,"\n");}
+                add(inout text,s);
+            }
+        } else if let Some(t)=p.ty {
+            if len(text)>0 {add(inout text,"\n");}
+            add(inout text,"[");add(inout text,t);add(inout text,"]");
+        }
+    }
+    return move text;
+}
+fn title(s:str)->String ! alloc {
+    let t:crate::root::TitleRange=crate::root::title_range(s);
+    let mut text:String=string_new();
+    if is_char_boundary(s,i64(t.start))&&is_char_boundary(s,i64(t.end)) {
+        text=string_from(subview(s,i64(t.start),i64(t.end)));
+    }
+    if t.ellipsis {add(inout text,"…");}
+    return move text;
+}
+fn head(inout row:Row,body:str)->() ! alloc {
+    let end:usize=crate::root::head_len(body);
+    row.truncated=end<len(body);
+    row.detail=string_from(subview(body,0,i64(end)));
+}
+fn wire(key:str)->Wire ! alloc {return Wire{key:string_from(key),kind:string_new(),kind_en:string_new()};}
+fn describe(e:Event,r:Event,started:i64,plan:bool)->Row ! alloc {
+    let mut row:Row=Row{id:string_from(r.id),note:string_from(r.note),start:started,end:None::<i64>,duration:0,
+        status:string_from("running"),title:string_new(),wire:None::<Wire>,detail:string_new(),truncated:false,stat:None::<Stat>};
+    let done:bool=r.method==Method::Result;
+    if done {
+        row.end=Some::<i64>(r.now);
+        if r.now>started {
+            if started<0&&r.now>9223372036854775807+started {row.duration=9223372036854775807;}
+            else {row.duration=r.now-started;}
+        }
+        if r.declined {row.status=string_from("declined");}
+        else if r.failed {row.status=string_from("failed");}
+        else {row.status=string_from("completed");}
+    }
+    if r.method==Method::Start {
+        row.title=string_from("파일 변경 준비 중");
+        row.wire=Some::<Wire>(Wire{key:string_from("wireWork.activity.preparing"),kind:string_from("파일 변경"),kind_en:string_from("File change")});
+    } else if plan {
+        if !done {
+            row.title=string_from("계획 파일을 쓰는 중");row.wire=Some::<Wire>(wire("wireWork.activity.planFileWriting"));
+        } else if r.failed||r.declined {
+            row.title=string_from("계획 파일을 쓰지 못했어");row.wire=Some::<Wire>(wire("wireWork.activity.planFileFailed"));
+        } else {
+            row.title=string_from("계획 파일을 썼어");row.wire=Some::<Wire>(wire("wireWork.activity.planFileWrote"));
+        }
+    } else {
+        let name:ref str=file(e);
+        if len(name)==0 {row.title=title(e.name);}
+        else {row.title=title(name);}
+    }
+    return move row;
+}
+fn record(inout report:Report,path:str,d:Diff)->() ! alloc {
+    for i in 0..len(report.changes) {
+        match vec_at_mut::<Summary>(inout report.changes,i) {
+            Some(f)=>{
+                if string_eq(f.path,path) {
+                    f.added=total(f.added,d.added);f.removed=total(f.removed,d.removed);
+                    return;
+                }
+            }
+            None=>{}
+        }
+    }
+    if len(report.changes)<100 {
+        report.changes=vec_push::<Summary>(move report.changes,Summary{path:string_from(path),created:d.created,added:d.added,removed:d.removed});
+    } else {report.dropped=total(report.dropped,1);}
+}
+fn frame()->Frame ! alloc {return Frame{row:None::<Row>,dropped:false,file:string_new(),report:None::<Report>};}
+fn snapshot(report:Report)->Report ! alloc {
+    let mut changes:Vec<Summary> = vec_new::<Summary>();
+    for f in report.changes.iter() invariant len(changes)<=index(f) {
+        changes=vec_push::<Summary>(move changes,Summary{path:string_from(f.path),created:f.created,added:f.added,removed:f.removed});
+    }
+    return Report{changes:move changes,dropped:report.dropped};
+}
+fn chosen_path(e:Event,r:Event)->ref str from(e,r) {
+    if let Some(p)=r.result_path {return p;}
+    return file(e);
+}
+fn settle(inout f:Frame,inout row:Row,inout report:Report,e:Event,r:Event,plan:bool)->() ! alloc {
+    if r.failed||r.declined {let s:String=output(r);head(inout row,s);return;}
+    if plan {return;}
+    let path:ref str=chosen_path(e,r);
+    if len(path)==0 {let s:String=output(r);head(inout row,s);return;}
+    let d:Diff=change(e,r);
+    f.file=string_from(path);
+    record(inout report,path,d);
+    if len(d.text)>0 {row.stat=Some::<Stat>(Stat{added:d.added,removed:d.removed});}
+    head(inout row,d.text);
+}
+fn emitted(f:Frame)->bool {
+    if f.dropped||len(f.file)>0 {return true;}
+    if let Some(a)=f.row {return true;}
+    return false;
+}
+pub fn files_stream(events:Vec<Event>,folder:str,cwd:str,win:bool)->Vec<Frame> ! alloc
+    requires len(events)<=1000000
+{
+    let mut out:Vec<Frame> = vec_new::<Frame>();
+    let mut uses:HashMap<String,Ticket> = map_new::<String,Ticket>();
+    let mut notes:HashMap<String,String> = map_new::<String,String>();
+    let mut dropped:HashSet<String> = set_new::<String>();
+    let mut report:Report=Report{changes:vec_new::<Summary>(),dropped:0};
+    let mut closed:bool=false;
+    for i in 0..len(events)
+        invariant len(out)<=i && len(uses)<=i && len(notes)<=i && len(dropped)<=i
+    {
+        let r:ref Event=vec_get::<Event>(events,i);
+        let mut f:Frame=frame();
+        if r.method==Method::Close {closed=true;continue;}
+        if r.method==Method::Changes {
+            f.report=Some::<Report>(snapshot(report));
+            out=vec_push::<Frame>(move out,move f);
+            continue;
+        }
+        let id:ref str=r.id;
+        if len(id)==0||id.encode_utf16().count()>200 {continue;}
+        let known:Option<Ticket> = map_get::<String,Ticket>(uses,id);
+        let mut use_at:usize=usize(i);
+        let mut started:i64=r.now;
+        if r.method==Method::Result {
+            match known {
+                Some(ticket)=>{
+                    if ticket.settled {continue;}
+                    use_at=ticket.index;
+                    started=ticket.start;
+                    uses=map_insert::<String,Ticket>(move uses,string_from(id),Ticket{index:use_at,start:started,provisional:ticket.provisional,settled:true});
+                }
+                None=>{continue;}
+            }
+        } else {
+            if len(r.name)==0 {continue;}
+            let mut existing:bool=false;
+            if let Some(t)=known {
+                if r.method==Method::Start||!t.provisional||t.settled {continue;}
+                started=t.start;
+                existing=true;
+            }
+            if existing||len(uses)<10000 {
+                uses=map_insert::<String,Ticket>(move uses,string_from(id),Ticket{index:usize(i),start:started,provisional:r.method==Method::Start,settled:false});
+            } else if r.method==Method::Start {continue;}
+        }
+        if use_at>=len(events) {continue;}
+        let e:ref Event=vec_get::<Event>(events,use_at);
+        let name:ref str=file(e);
+        let plan:bool=len(folder)>0&&!string_eq(e.name,"NotebookEdit")&&len(name)>0&&crate::paths::in_folder(folder,name,cwd,win);
+        let mut row:Row=describe(e,r,started,plan);
+        if r.method==Method::Result {settle(inout f,inout row,inout report,e,r,plan);}
+        let mut prior:bool=false;
+        match map_get::<String,String>(notes,id) {
+            Some(note)=>{
+                prior=true;
+                if !closed&&len(row.note)==0 {row.note=string_from(note);}
+            }
+            None=>{}
+        }
+        match crate::root::put_action(closed,prior,set_contains::<String>(dropped,id),usize(len(notes)),usize(len(dropped))) {
+            crate::root::PutAction::Accept=>{
+                notes=map_insert::<String,String>(move notes,string_from(id),string_from(row.note));
+                f.row=Some::<Row>(move row);
+            }
+            crate::root::PutAction::DropRemember=>{
+                let fresh:bool=set_insert::<String>(inout dropped,string_from(id));
+                f.dropped=true;
+            }
+            crate::root::PutAction::DropOnly=>{f.dropped=true;}
+            crate::root::PutAction::Ignore=>{}
+        }
+        if emitted(f) {out=vec_push::<Frame>(move out,move f);}
+    }
+    return move out;
+}

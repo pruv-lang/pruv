@@ -1,0 +1,7 @@
+{
+  "name":"claudecommands", "version":"0.1.0", "root":"commands.pruv",
+  "dependencies":{
+    "codexact":{"path":"../codexact","version":"0.1"},
+    "shellcheck":{"path":"../shellcheck","version":"0.1"}
+  }
+}
