@@ -3295,9 +3295,15 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   so it keeps the full view): a field or payload that can hold a buffer and that no executed code reads gets a blank
   value (empty string or vector view, `None`), a payload whose tag alone is read keeps the tag with a blank payload,
   and a part that holds no buffer always keeps its real value. Why this is sound: the blank replaces only data no
-  executed operation reads, so no result, branch or effect can depend on it. A record or `Option` passed directly,
-  `inout` / `take` parameters and `--no-verify` output convert every path, so the LLVM entry's own descriptor and
-  length checks see the host's real values, unchanged.
+  executed operation reads, so no result, branch or effect can depend on it.
+  GAPFIX-E4 applies this rule to direct read records and matched `Option<Record>` parameters in verified LLVM
+  Rust bindings. The binding checks buffer lengths on the original storage for omitted fields, including
+  fields used only in erased proofs. It retains projected fields used by runtime contracts and combines
+  reads from all match arms. An unrecognized whole-value use keeps the full view. The typed adapter trusts
+  the binding's active record representation for a present option just as it does a direct record.
+  Raw entries retain their checks. Mixed entries that validate every descriptor, `inout` / `take` parameters
+  and `--no-verify` output still convert every path. See [projection and mutation](tests/runtime/e4_nested_state.pruv)
+  and [invalid postcondition](tests/must_reject/e4_option_projection.pruv).
   Tests: [record vector entry touch](tests/runtime/g21_rt_vec_record_entry_touch.pruv) (both back ends, read-only and
   `inout`, the host changes the vector between calls), unit test `elem_touch::gapfix21_tests::option_binder_projection`.
   GAPFIX-23 (2026-12-10), host view of read record vectors (LLVM output with `--rust-bindings`, verified only). A read
@@ -5008,7 +5014,7 @@ borrowed value is live.
     A live table prevents writes, moves and `inout` passes of its roots (`type/borrow_conflict`); lookup keys
     add no provenance. Like a view list, a table's name is declared once in its function (no other `let`, `for` or `match` binder) and is not a
     parameter name (`type/borrow_signature`). A function may return `move m` with a
-    `from(...)` result covering every root. A `from` `Vec<String>` parameter of such a function (Rust `&'a [String]`)
+    `from(...)` result covering every root. A `from` `Vec<String>` or `[String]` parameter of such a function (Rust `&'a [String]`)
     reaches another user function, in the body or a contract, only as the same kind of parameter
     (`type/borrow_signature`, [pass](tests/spec/r6g9_22_from_pass.pruv),
     [contract](tests/spec/r6g9_22_from_contract.pruv)). The caller binds the result to a borrowed table local.
@@ -6504,7 +6510,14 @@ read by the checker, the verifier and both backends.
   remaining owned state field once using its current data and capacity and byte layout (1,1).
   The raw wrapper copies taken slots after overlap validation as in R-6p-14. Descriptor checks and handoff cost O(1) per descriptor with zero buffer bytes copied. Nested validation
   costs O(n) in the elements and bytes checked. Rust bindings borrow `&mut pruv_elements::State`.
-  Tests: [scalar state](tests/spec/r6f_2_llvm_entry.pruv), [vector field rejection](tests/spec/r6p_15_state_vec.pruv), [C and Rust ownership checks](tests/abi/check_owned_state.py),
+  GAPFIX-E4 extends the typed Rust binding to a state with at least one vector of native records whose
+  elements own storage. Its top-level fields are integers, bools, String, byte buffers, vectors or options
+  supported by the native entry layout. Only the first parameter may be mutable state. The binding moves
+  each field into the native layout, converts element arrays where layouts differ and transfers the final
+  fields back to the same host record on return. Element arrays need not retain their addresses or capacity.
+  These entries have no raw C symbol. See [nested state](tests/runtime/e4_nested_state.pruv) and
+  [state position](tests/must_reject/e4_state_position.pruv).
+  Tests: [scalar state](tests/spec/r6f_2_llvm_entry.pruv), [value-only vector field rejection](tests/spec/r6p_15_state_vec.pruv), [C and Rust ownership checks](tests/abi/check_owned_state.py),
   [C layout and overlap](tests/abi/winci/c_caller_p12g_state.c).
 
 - R-6p-16 **Owned enum entries on LLVM.** At a root host entry a public non-generic enum E with an owned

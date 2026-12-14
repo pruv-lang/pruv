@@ -206,8 +206,21 @@ fn flat_record_field(t: &str) -> bool {
 pub(crate) fn host_state<'a>(tt: &'a TypeTable, p: &Param) -> Option<&'a StructDecl> {
     // GAPFIX-34 (LMAPPLAN196-G1): a scalar `Option` field (`Option<usize>`, native tag + slot) is written back in place
     // like the other fields; the typed root scan checks its tag on entry
-    p.mode_pos.and_then(|_| record_on_path(tt, &p.ty, &mut HashSet::new(), FieldForms::Declaration)).filter(|s| s.fields.iter().all(|f| flat_record_field(&f.ty)
-        || host_option_payload(&f.ty).is_some_and(|t| t == "i64" || t == "bool" || t == "u8" || crate::intwidth::is_wide_arg(t))))
+    p.mode_pos?;
+    if let Some(s) = record_on_path(tt, &p.ty, &mut HashSet::new(), FieldForms::Declaration).filter(|s| s.fields.iter().all(|f| flat_record_field(&f.ty)
+        || host_option_payload(&f.ty).is_some_and(|t| t == "i64" || t == "bool" || t == "u8" || crate::intwidth::is_wide_arg(t)))) {
+        return Some(s);
+    }
+    // The typed binding can leave each top-level slot initialized with Default
+    // while the native mirror owns its buffers. Keep value-only vectors on the old ABI.
+    if tt.raw_c { return None; }
+    host_record_any(tt, &p.ty).filter(|s| nested_state(s)
+        && s.fields.iter().all(|f| flat_record_field(&f.ty) || f.ty.starts_with("vec<") || host_option_payload(&f.ty).is_some())
+        && s.fields.iter().any(|f| host_vec_struct_any(tt, &f.ty).is_some_and(|e| field_owns_storage(tt, &e.name))))
+}
+
+pub(crate) fn nested_state(s: &StructDecl) -> bool {
+    s.fields.iter().any(|f| f.ty.starts_with("vec<"))
 }
 
 pub(crate) fn host_option_payload(ty: &str) -> Option<&str> {

@@ -582,7 +582,15 @@ fn pruv__strings_take(mut xs: ::std::vec::Vec<::std::string::String>) -> pruv_ow
 }"##;
 
 fn strings_param(pre: &mut Vec<String>, w: &str, value: &str, take: bool, mixed: bool) {
-    let view = |s: &str| format!("if {s}.is_empty() {{ [0i64; 3] }} else {{ [{s}.as_ptr() as i64, {s}.len() as i64, {s}.len() as i64] }}");
+    let view = |s: &str| {
+        let descriptor = format!("if {s}.is_empty() {{ [0i64; 3] }} else {{ [{s}.as_ptr() as i64, {s}.len() as i64, {s}.len() as i64] }}");
+        // A mixed typed entry skips the element walk for owned descriptors.
+        // A borrowed String slice has no such invariant. Check it as we fill the slots.
+        if mixed {
+            let check = len_bound_stop(s).replace("(array length)", "(str length)");
+            format!("{{ {check} {descriptor} }}")
+        } else { descriptor }
+    };
     if take {
         // capacity >= 1: the take handoff finds its buffer by address, so a later reserve must not start from null
         // LMAPLY-P1: the host buffers themselves (pruv__strings_take); a copy only off the { cap, ptr, len } order
@@ -593,6 +601,7 @@ fn strings_param(pre: &mut Vec<String>, w: &str, value: &str, take: bool, mixed:
         // LG-LLVM-7: the stack array is written only on the fallback path (no 768-byte fill per call)
         pre.push(format!("let mut {w}_s: [[i64; 3]; 32];"));
         pre.push(format!("let {w}_h: ::std::vec::Vec<[i64; 3]>;"));
+        if mixed { pre.push(len_bound_stop(value)); }
         // A mixed entry may inspect capacity too, so provide complete descriptors there.
         let direct = if mixed { "::std::option::Option::<pruv_owned::PruvOwnedRaw>::None".into() }
             else { format!("pruv__strings_view({value})") };
@@ -1359,6 +1368,56 @@ fn view_keeps(tt: &TypeTable, shared: &std::collections::HashSet<&str>, v: &str,
     false
 }
 
+/// Length checks on the original storage, without building a mirror. Bound the
+/// expansion for shared record subtrees and fall back to a normal view for enums.
+fn view_lengths(tt: &TypeTable, ty: &str, x: &str, budget: &mut usize) -> Option<String> {
+    // Count only branches with checks. Scalar subtrees need no generated code.
+    if !crate::elem_touch::reaches_buffer(tt, ty, &mut Default::default()) { return Some(String::new()); }
+    *budget = budget.checked_sub(1)?;
+    if let Some(t) = crate::llvmgen::host_option_payload(ty) {
+        let inner = view_lengths(tt, t, "pruv_part", budget)?;
+        return Some(if inner.is_empty() { inner } else {
+            format!("if let ::std::option::Option::Some(pruv_part) = {x} {{ {inner} }}")
+        });
+    }
+    if ty == "string" || ty == "array_u8" || ty.starts_with("vec<") {
+        let mut check = format!("pruv_ck({x}.len());");
+        if ty.starts_with("vec<") {
+            let elem = crate::llvmgen::native_vec_elem(ty)?;
+            let inner = view_lengths(tt, elem, "pruv_elem", budget)?;
+            if !inner.is_empty() { check.push_str(&format!(" for pruv_elem in {x}.iter() {{ {inner} }}")); }
+        }
+        return Some(check);
+    }
+    match tt.decl(ty) {
+        Some(TypeDecl::Struct(s)) => s.fields.iter().map(|f|
+            view_lengths(tt, &f.ty, &format!("(&{x}.{})", f.name), budget)).collect(),
+        _ => None,
+    }
+}
+
+/// Only typed read records whose descriptors the LLVM adapter does not walk
+/// may omit unused mirrors. All lengths are still checked, in declaration order.
+fn direct_view(tt: &TypeTable, shared: &std::collections::HashSet<&str>, ty: &str, x: &str, touch: Option<&crate::elem_touch::Touch>) -> String {
+    let Some(t) = touch.filter(|t| !t.is_all() && !shared.contains(ty)) else { return conv_view(tt, shared, ty, x) };
+    let Some(record) = crate::llvmgen::host_record_any(tt, ty) else { return conv_view(tt, shared, ty, x) };
+    if record.fields.iter().all(|f| t.field(&f.name).is_some_and(crate::elem_touch::Touch::is_all)) {
+        return conv_view(tt, shared, ty, x);
+    }
+    let fields = record.fields.iter().map(|f| {
+        let fx = format!("(&{x}.{})", f.name);
+        let v = if let Some(ft) = t.field(&f.name) {
+            direct_view(tt, shared, &f.ty, &fx, Some(ft))
+        } else if let Some(checks) = view_lengths(tt, &f.ty, &fx, &mut 64) {
+            format!("{{ {checks} {} }}", conv_blank(tt, shared, &f.ty, &fx))
+        } else {
+            conv_view(tt, shared, &f.ty, &fx)
+        };
+        format!("{}: {v}", f.name)
+    }).collect::<Vec<_>>();
+    format!("pe::{ty} {{ {} }}", fields.join(", "))
+}
+
 /// GAPFIX-21: `conv_view` limited to the parts of a read entry parameter that executed code reads (R-6f-9b touch,
 /// without the EqOnly class: equality reads the bytes). An unread field gets a blank mirror value (an empty buffer, a
 /// `None`, a record of blanks) instead of a view, so it costs no array build and no `Keep` allocation; an option read
@@ -1862,7 +1921,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             .filter(|(i, _)| prog.explicit.as_ref().is_some_and(|m| m.fns[*i].host_entry))
             .map(|(_, f)| f.name.clone()).collect();
         let rec = |ty: &str| prog.g9.as_ref().is_some_and(|g9| g9.type_sccs.iter().any(|scc| scc.iter().any(|n| n == ty)));
-        crate::elem_touch::entry_touch(prog, &entries, &tt, &rec, false)
+        crate::elem_touch::binding_touch(prog, &entries, &tt, &rec)
     } else {
         std::collections::HashMap::new()
     };
@@ -2367,6 +2426,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         let mut hv_keep = false;
         let mut hv_slots: Vec<String> = Vec::new();
         let mut hv_nested_slots: Vec<String> = Vec::new();
+        // Mixed Vec<String> entries walk all descriptors, including direct records.
+        let mixed = f.params.iter().any(|p| crate::llvmgen::mixed_vec_string(&tt, f, p));
         for p in &f.params {
             if p.mode_pos.is_some() && p.ty == "vec<i64>" {
                 // Keep the host slot valid even if conversion of another output unwinds.
@@ -2470,7 +2531,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             } else if crate::llvmgen::owning_record_option(&tt, &p.ty) && !host_views.contains(&(f.name.clone(), p.name.clone())) {
                 // GAPFIX-14c5 A1-core: a non-owning mirror view of the host value (never dropped)
                 let t = g_arg(&p.ty);
-                let v = conv_view(&tt, &shared_records, t, "pruv_v");
+                let summary = touch.get(&(f.name.clone(), p.name.clone())).filter(|_| !mixed);
+                // A tag-only match has an empty summary, also empty for the payload.
+                let v = direct_view(&tt, &shared_records, t, "pruv_v", summary.map(|t| t.field(crate::elem_touch::SOME).unwrap_or(t)));
                 // GAPFIX-19 (audit): bind the argument before the `k` keep alias, which would shadow a parameter `k`
                 pre.push(format!("let pruv__o_{0} = ::std::mem::ManuallyDrop::new({{ let pruv__a = &{0}; let k = &mut pruv__k; match &(*pruv__a) {{ ::std::option::Option::Some(pruv_v) => pruv_elements::PruvRecordOption::Some({1}), ::std::option::Option::None => pruv_elements::PruvRecordOption::None }} }});", p.name, conv_expr_path(&v)));
                 // GAPFIX-30: an `Option<Vec<R|E>>` payload is the kept element-view vector (type inferred)
@@ -2490,9 +2553,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                     args.push(format!("(&mut *pruv__take_{} as *mut pruv_elements::{}).cast()",p.name,p.ty));
                 } else {
                     let x = if plain_ty(&tt, &p.ty, 0) && !p.by_ref { "(&(*pruv__a))".to_string() } else { "(*pruv__a)".to_string() };
-                    // GAPFIX-21 audit: no touch pruning here; the LLVM entry checks the descriptors of a record
-                    // passed directly (mixed ABI), so every field keeps its real view.
-                    let v = conv_view(&tt, &shared_records, &p.ty, &x);
+                    let summary = touch.get(&(f.name.clone(), p.name.clone())).filter(|_| !mixed);
+                    let v = direct_view(&tt, &shared_records, &p.ty, &x, summary);
                     pre.push(format!("let pruv__v_{0} = ::std::mem::ManuallyDrop::new({{ let pruv__a = &{0}; let k = &mut pruv__k; {1} }});", p.name, conv_expr_path(&v)));
                     args.push(format!("(&*pruv__v_{} as *const pruv_elements::{}).cast()",p.name,p.ty));
                     uses_keep = true;
@@ -2623,7 +2685,11 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             } else if let Some(s) = crate::llvmgen::host_state(&tt, p) {
                 // GAPFIX-14c5 A1-core (review 1.1): every owned field moves in with its real cap; the body may grow or
                 // replace it; on return the final descriptors are adopted back into the host value once
-                let m = if shared_records.contains(s.name.as_str()) { format!("::std::ptr::read({})", p.name) }
+                let m = if crate::llvmgen::nested_state(s) {
+                    // A nested move/adoption may allocate. Leave valid empty fields behind even on unwind.
+                    let fields = s.fields.iter().map(|field| format!("{0}: ::std::mem::take(&mut {1}.{0})", field.name, p.name)).collect::<Vec<_>>();
+                    format!("pruv_conv::move_{0}({0} {{ {1} }})", s.name, fields.join(", "))
+                } else if shared_records.contains(s.name.as_str()) { format!("::std::ptr::read({})", p.name) }
                     else { format!("pruv_conv::move_{}(::std::ptr::read({}))", s.name, p.name) };
                 pre.push(format!("let mut pruv__s_{} = ::std::mem::ManuallyDrop::new({m});", p.name));
                 args.push(format!("(&mut *pruv__s_{} as *mut pruv_elements::{}).cast()", p.name, p.ty));
@@ -3722,6 +3788,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mixed_string_slice_checks_both_descriptor_paths() {
+        let mut pre = Vec::new();
+        strings_param(&mut pre, "w", "xs", false, true);
+        let body = pre.join("\n");
+        assert!(body.contains(&len_bound_stop("xs")));
+        assert_eq!(body.matches(&len_bound_stop("pruv_elem").replace("(array length)", "(str length)")).count(), 2);
+    }
+
+    #[test]
     fn unused_adopt_helpers_drop() {
         // GAPFIX7B-N6: no caller -> no helper; a String caller keeps ADOPT and the ADOPT_VEC it calls, not ADOPT_STRINGS;
         // a Vec<String> caller keeps all three
@@ -3942,6 +4017,37 @@ mod tests {
         assert!(s.contains("let mut pruv__w_out = if out.is_empty() { pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 } }"), "{s}");
         assert!(s.contains("if pruv__f_out && !out.is_empty() { out.as_bytes().to_vec() }"), "{s}");
         assert!(s.contains("pruv_runtime_rust_allocator_v2"), "{s}");
+    }
+
+    #[test]
+    fn direct_views_check_unused_vectors_without_collecting_them() {
+        let mut prog = crate::parser::parse_source("
+            pub struct Row { name: String }
+            pub struct Input { n: i64, rows: Vec<Row> }
+            pub fn read(x: Input) -> i64 { return x.n; }
+            fn helper(x: Input) -> i64 requires x.n == x.n { return x.n; }
+            pub fn optional(x: Option<Input>) -> i64 {
+                if let Some(data) = x { return helper(data); }
+                return 0;
+            }
+            pub fn both(x: Input) -> i64 requires len(x.rows) < 50 { return x.n; }
+        ").unwrap();
+        crate::check::check(&mut prog).unwrap();
+        prog.explicit = Some(Explicit { fns: prog.functions.iter().map(|f| FnMark {
+            is_pub: true, host_entry: true, disp: f.name.clone(),
+        }).collect(), type_pub: vec![true; prog.types.len()], ..Explicit::default() });
+        let verified = gen_bindings_with(&prog, None, true).unwrap();
+        let unchecked = gen_bindings_with(&prog, None, false).unwrap();
+        for name in ["read", "optional"] {
+            let head = format!("pub fn {name}(");
+            let body = verified.split_once(&head).unwrap().1.split_once("\n}").unwrap().0;
+            assert!(body.contains("blank_owned()") && body.contains("pruv_ck((&pruv_elem.name).len())"), "{body}");
+            assert!(!body.contains("collect()") && !body.contains("view_Input("), "{body}");
+            let full = unchecked.split_once(&head).unwrap().1.split_once("\n}").unwrap().0;
+            assert!(full.contains("view_Input("), "{full}");
+        }
+        let both = verified.split_once("pub fn both(").unwrap().1.split_once("\n}").unwrap().0;
+        assert!(!both.contains("blank_owned()"), "{both}");
     }
 
     #[test]
