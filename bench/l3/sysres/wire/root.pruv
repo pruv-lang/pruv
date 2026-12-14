@@ -1,0 +1,207 @@
+pub struct Gpu { name: String, vendor: String, busy_percent: Option<f64>, memory_used: Option<i64>, memory_total: Option<i64>, unified: bool }
+pub struct Device { name: String, vendor: String, memory_total: Option<i64>, unified: bool }
+pub struct Slot { slot: i64, busy_percent: Option<f64>, memory_used: Option<i64> }
+pub struct Hardware { platform: String, cpu_cores: i64, memory_total: i64, devices: Vec<Device>, tag: String }
+pub struct Disk { name: String, free: i64, total: i64 }
+pub struct Waiting { session_id: String, title: String }
+pub struct Leftovers { count: i64, memory: i64 }
+pub struct Row {
+    kind: String, title: String, session_id: Option<String>, delegation_id: Option<String>,
+    provider: Option<String>, base_url: Option<String>, running: Option<bool>, process_count: i64,
+    cpu_percent: Option<f64>, memory: Option<i64>, gpu_percent: Option<f64>, gpu_memory: Option<i64>, model_size: Option<i64>,
+}
+pub struct Usage {
+    at: i64, cpu_percent: Option<f64>, memory_used: i64, memory_pressure: Option<String>,
+    gpu_known: bool, disk_free: Option<i64>, disk_total: Option<i64>,
+    disks: Option<Vec<Disk>>, rows: Option<Vec<Row>>, memory_waiting: Option<Vec<Waiting>>, leftovers: Option<Leftovers>,
+}
+pub struct Summary { platform: String, cpu_cores: i64, memory_total: i64, gpus: Vec<Gpu> }
+pub enum Fields {
+    Full(summary: Summary, hardware_tag: Option<String>),
+    Update(hardware_tag: String, gpus: Vec<Slot>),
+}
+pub struct Reply { usage: Usage, fields: Fields }
+
+struct Key { index: usize, json: String }
+
+fn hex_digit(n: u8) -> char
+    requires 0 <= n && n < 16
+    ensures '0' <= result && result <= 'f'
+{
+    if n < 10 { return char(48+n); }
+    return char(87+n);
+}
+
+fn quote(take prefix: String, text: str) -> String ! alloc
+    requires len(prefix)+6*len(text)+8 <= 1099511627776
+    ensures len(result) <= len(prefix)+6*len(text)+2
+{
+    let mut out: String = string_push_char(move prefix,34);
+    for ch in text.chars()
+        invariant len(out) <= len(prefix)+6*index(ch)+1
+    {
+        let c: i64 = i64(ch);
+        if c == 34 { out = string_push_str(move out,"\\\""); }
+        else if c == 92 { out = string_push_str(move out,"\\\\"); }
+        else if c == 8 { out = string_push_str(move out,"\\b"); }
+        else if c == 12 { out = string_push_str(move out,"\\f"); }
+        else if c == 10 { out = string_push_str(move out,"\\n"); }
+        else if c == 13 { out = string_push_str(move out,"\\r"); }
+        else if c == 9 { out = string_push_str(move out,"\\t"); }
+        else if c < 32 {
+            out = string_push_str(move out,"\\u00");
+            out = string_push_char(move out,hex_digit(u8(c) / 16));
+            out = string_push_char(move out,hex_digit(u8(c) % 16));
+        } else { out = string_push_char(move out,c); }
+    }
+    return string_push_char(move out,34);
+}
+
+fn device_key(gpu: Gpu) -> String ! alloc
+    requires len(gpu.name) <= 2097152 && len(gpu.vendor) <= 32
+    ensures len(result) <= 13000000
+{
+    let mut out: String = quote(string_from("{\"name\":"),gpu.name);
+    out = string_push_str(move out,",\"vendor\":");
+    out = quote(move out,gpu.vendor);
+    out = string_push_str(move out,",\"memoryTotal\":");
+    match gpu.memory_total {
+        Some(n) => { out = string_push_int(move out,n); },
+        None => { out = string_push_str(move out,"null"); },
+    }
+    if gpu.unified { out = string_push_str(move out,",\"unified\":true}"); }
+    else { out = string_push_str(move out,",\"unified\":false}"); }
+    return move out;
+}
+
+// Sort supplementary scalars before U+E000..U+FFFF as JavaScript does.
+fn byte_rank(b: u8) -> u8 {
+    if b == 238 || b == 239 { return b+8; }
+    return b;
+}
+
+fn compare(a: Key, b: Key) -> i64 {
+    for i in 0..min(len(a.json),len(b.json)) {
+        let x: u8 = byte_rank(u8(a.json[i]));
+        let y: u8 = byte_rank(u8(b.json[i]));
+        if x < y { return -1; }
+        if x > y { return 1; }
+    }
+    return len(a.json)-len(b.json);
+}
+
+fn digest(text: str) -> String ! alloc
+    ensures len(result) == 64
+{
+    let hash: [u8] = sha256(str_bytes(text));
+    let mut out: String = string_with_capacity(64);
+    for byte in &hash invariant len(out) == 2*index(byte) {
+        out = string_push_char(move out,hex_digit(u8(byte)/16));
+        out = string_push_char(move out,hex_digit(u8(byte)%16));
+    }
+    return move out;
+}
+
+fn measurement(gpu: Gpu, slot: usize) -> Slot
+    requires slot <= 8192
+    ensures result.slot == i64(slot)
+{
+    return Slot{slot:i64(slot),busy_percent:gpu.busy_percent,memory_used:gpu.memory_used};
+}
+
+fn refresh(inout state: Hardware, summary: Summary) -> Vec<Slot> ! alloc
+    requires len(summary.platform) <= 32 && len(summary.gpus) <= 8192
+    requires forall k in 0..len(summary.gpus): len(summary.gpus[k].name) <= 2097152 && len(summary.gpus[k].vendor) <= 32
+    ensures len(result) == len(summary.gpus) && len(state.devices) == len(result) && len(state.tag) == 64
+{
+    let mut keys: Vec<Key> = vec_with_capacity::<Key>(len(summary.gpus));
+    let mut slots: Vec<Slot> = vec_with_capacity::<Slot>(len(summary.gpus));
+    for i in 0..len(summary.gpus)
+        invariant len(keys) == i && len(slots) == i
+        invariant forall j in 0..i: keys[j].index < usize(len(summary.gpus)) && len(keys[j].json) <= 13000000
+    {
+        let gpu: ref Gpu = vec_get::<Gpu>(summary.gpus,i);
+        keys = vec_push::<Key>(move keys,Key{index:usize(i),json:device_key(gpu)});
+        slots = vec_push::<Slot>(move slots,measurement(gpu,0));
+    }
+    keys.sort_by(compare);
+    let mut text: String = quote(string_from("["),summary.platform);
+    text = string_push_char(move text,44);
+    text = string_push_int(move text,summary.cpu_cores);
+    text = string_push_char(move text,44);
+    text = string_push_int(move text,summary.memory_total);
+    text = string_push_str(move text,",[");
+    vec_clear::<Device>(inout state.devices);
+    for slot in 0..len(keys)
+        invariant len(text) <= 256+79000000*slot
+        invariant len(state.devices) == slot && len(slots) == len(summary.gpus)
+    {
+        let item: ref Key = vec_get::<Key>(keys,slot);
+        if slot != 0 { text = string_push_char(move text,44); }
+        text = quote(move text,item.json);
+        let gpu: ref Gpu = vec_get::<Gpu>(summary.gpus,item.index);
+        state.devices = vec_push::<Device>(move state.devices,Device{name:string_from(gpu.name),vendor:string_from(gpu.vendor),
+            memory_total:gpu.memory_total,unified:gpu.unified});
+        if let Some(row) = vec_at_mut::<Slot>(inout slots,i64(item.index)) { row.slot = slot; }
+    }
+    text = string_push_str(move text,"]]");
+    state.tag = digest(text);
+    state.platform = string_from(summary.platform);
+    state.cpu_cores = summary.cpu_cores;
+    state.memory_total = summary.memory_total;
+    return move slots;
+}
+
+fn slots_for(state: Hardware, summary: Summary) -> Option<Vec<Slot>> ! alloc
+    requires len(summary.gpus) <= 8192
+{
+    if len(state.tag) == 0 || !string_eq(state.platform,summary.platform) || state.cpu_cores != summary.cpu_cores
+        || state.memory_total != summary.memory_total || len(state.devices) != len(summary.gpus) { return None; }
+    let mut used: [bool] = alloc(len(state.devices),false);
+    let mut slots: Vec<Slot> = vec_with_capacity::<Slot>(len(summary.gpus));
+    for i in 0..len(summary.gpus)
+        invariant len(slots) <= i && len(used) == len(state.devices)
+    {
+        let gpu: ref Gpu = vec_get::<Gpu>(summary.gpus,i);
+        let mut found: bool = false;
+        for slot in 0..len(state.devices)
+            invariant len(slots) <= i && len(used) == len(state.devices)
+        {
+            let device: ref Device = vec_get::<Device>(state.devices,slot);
+            if !used[slot] && string_eq(device.name,gpu.name) && string_eq(device.vendor,gpu.vendor)
+                && device.memory_total == gpu.memory_total && device.unified == gpu.unified {
+                used[slot] = true;
+                slots = vec_push::<Slot>(move slots,measurement(gpu,usize(slot)));
+                found = true;
+                break;
+            }
+        }
+        if !found { return None; }
+    }
+    return Some(move slots);
+}
+
+pub fn for_peer(inout state: Hardware, take summary: Summary, take usage: Usage, known: Option<String>) -> Reply ! alloc
+    requires len(summary.platform) <= 32 && len(summary.gpus) <= 8192
+    requires forall k in 0..len(summary.gpus): len(summary.gpus[k].name) <= 2097152 && len(summary.gpus[k].vendor) <= 32
+{
+    if let Some(tag) = known {
+        let current: Option<Vec<Slot>> = slots_for(state,summary);
+        let mut slots: Vec<Slot> = vec_new::<Slot>();
+        match current {
+            Some(found) => { slots = move found; },
+            None => { slots = refresh(inout state,summary); },
+        }
+        if string_eq(tag,state.tag) {
+            return Reply{usage:move usage,fields:Fields::Update(string_from(state.tag),move slots)};
+        }
+        return Reply{usage:move usage,fields:Fields::Full(move summary,Some(string_from(state.tag)))};
+    }
+    return Reply{usage:move usage,fields:Fields::Full(move summary,None)};
+}
+
+pub fn empty_cache() -> Hardware ! alloc
+    ensures len(result.tag) == 0 && len(result.devices) == 0
+{
+    return Hardware{platform:string_new(),cpu_cores:0,memory_total:0,devices:vec_new::<Device>(),tag:string_new()};
+}
