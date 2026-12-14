@@ -1,0 +1,757 @@
+// A streaming SHA-256 state shared by all fragments of one JSON stream.
+struct Sha { h: [u32; 8], block: [u8; 64], count: i64 }
+fn init() -> Sha {
+    let h: [u32; 8] = [1779033703,3144134277,1013904242,2773480762,1359893119,2600822924,528734635,1541459225];
+    let block: [u8; 64] = [0; 64];
+    return Sha { h: h, block: block, count: 0 };
+}
+fn low(x: i64) -> u32 {
+    return u32(x & 4294967295);
+}
+fn rot(x: u32, k: i64) -> i64 requires 1 <= k && k < 32 ensures 0 <= result && result <= 4294967295 {
+    return (ushr(i64(x), k) | wrapping_shl(i64(x), 32-k)) & 4294967295;
+}
+fn compress(inout state: Sha) -> () {
+    let mut w: [u32; 64] = [0; 64];
+    for i in 0..16 {
+        let j: i64 = i * 4;
+        w[i] = u32(i64(state.block[j])*16777216 + i64(state.block[j+1])*65536 + i64(state.block[j+2])*256 + i64(state.block[j+3]));
+    }
+    let k: [u32; 64] = [
+        1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221,
+        3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580,
+        3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986,
+        2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895,
+        666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037,
+        2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344,
+        430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779,
+        1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298
+    ];
+    for i in 16..64 {
+        let x: u32 = w[i-15];
+        let y: u32 = w[i-2];
+        let s0: u32 = low(rot(x,7) ^ rot(x,18) ^ (i64(x) >> 3));
+        let s1: u32 = low(rot(y,17) ^ rot(y,19) ^ (i64(y) >> 10));
+        w[i] = low(i64(w[i-16]) + i64(s0) + i64(w[i-7]) + i64(s1));
+    }
+    let mut v: [u32; 8] = state.h;
+    for i in 0..64 {
+        let a: u32 = v[0];
+        let e: u32 = v[4];
+        let ch: u32 = low((i64(e) & i64(v[5])) ^ (~i64(e) & i64(v[6])));
+        let maj: u32 = low((i64(a) & i64(v[1])) ^ (i64(a) & i64(v[2])) ^ (i64(v[1]) & i64(v[2])));
+        let sa: u32 = low(rot(a,2) ^ rot(a,13) ^ rot(a,22));
+        let se: u32 = low(rot(e,6) ^ rot(e,11) ^ rot(e,25));
+        let t: u32 = low(i64(v[7])+i64(se)+i64(ch)+i64(k[i])+i64(w[i]));
+        v[7] = v[6]; v[6] = v[5]; v[5] = e; v[4] = low(i64(v[3])+i64(t));
+        v[3] = v[2]; v[2] = v[1]; v[1] = a; v[0] = low(i64(t)+i64(sa)+i64(maj));
+    }
+    for i in 0..8 { state.h[i] = low(i64(state.h[i])+i64(v[i])); }
+}
+fn feed(inout state: Sha, b: u8) -> () {
+    let pos: i64 = state.count & 63;
+    state.block[pos] = b;
+    state.count = wrapping_add(state.count, 1);
+    if pos == 63 { compress(inout state); }
+}
+fn text(inout state: Sha, s: str) -> () {
+    for i in 0..usize(len(s)) { feed(inout state, s[i]); }
+}
+fn finish(inout state: Sha) -> String ! alloc {
+    let bits: i64 = wrapping_mul(state.count, 8);
+    feed(inout state, 128);
+    let pad: i64 = (120 - (state.count & 63)) & 63;
+    for i in 0..pad { feed(inout state, 0); }
+    for i in 0..8 { feed(inout state, u8(ushr(bits, 56-8*i) & 255)); }
+    let hex: ref str = "0123456789abcdef";
+    let mut out: String = string_with_capacity(64);
+    for i in 0..64 {
+        let digit: i64 = ushr(i64(state.h[i/8]), 28 - 4*(i%8)) & 15;
+        out.push(hex[digit]);
+    }
+    return move out;
+}
+pub enum Cell { Null, Num(value: f64), Text(value: String), Blob(value: [u8]) }
+pub struct Row { cells: Vec<Cell> }
+pub struct Definition { kind: String, name: String, sql: Option<String> }
+pub struct TableDigest { name: String, rows: usize, sha256: String }
+pub struct RecordDigest { user_version: i64, schema: String, tables: Vec<TableDigest> }
+pub struct Record { owner: String, id: String, record: String }
+pub struct Unit { offset: usize, code: i64 }
+pub struct JsText { text: String, units: Vec<Unit> }
+pub struct SessionCopy { session_id: String, id: JsText, name: JsText, size: f64, sha256: JsText }
+pub struct ProjectCopy { project_id: String, id: String, name: JsText, size: Option<f64>, sha256: Option<JsText> }
+pub struct Copies { copies: Vec<SessionCopy>, project_copies: Vec<ProjectCopy> }
+// JSON scanner and JS whitespace from lairlink. Retain atom text for coercion.
+fn space_at(t: str, k: usize) -> usize
+  requires k < len(t)
+  ensures result <= 3 && k + result <= len(t)
+{
+  let n: usize = len(t);
+  let c: i64 = i64(t[k]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && k + 1 < n && t[k + 1] == 160 { return 2; }
+  if k + 2 < n {
+    let d: i64 = i64(t[k + 1]);
+    let e: i64 = i64(t[k + 2]);
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+fn space_before(t: str, lo: usize, hi: usize) -> usize
+  requires lo < hi && hi <= len(t)
+  ensures result <= 3 && lo + result <= hi
+{
+  let c: i64 = i64(t[hi - 1]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 { return 2; }
+  if hi - lo >= 3 {
+    let a: i64 = i64(t[hi - 3]);
+    let d: i64 = i64(t[hi - 2]);
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+
+fn trim_start(t: str, a: usize, b: usize) -> usize
+  requires a <= b && b <= len(t)
+  ensures a <= result && result <= b
+{
+  let mut i: usize = a;
+  while i < b
+    invariant a <= i && i <= b
+    decreases b - i
+  {
+    let n: usize = space_at(t, i);
+    if n == 0 || i + n > b { break; }
+    i = i + n;
+  }
+  return i;
+}
+fn trim_end(t: str, a: usize, b: usize) -> usize
+  requires a <= b && b <= len(t)
+  ensures a <= result && result <= b
+{
+  let mut i: usize = b;
+  while i > a
+    invariant a <= i && i <= b
+    decreases i - a
+  {
+    let n: usize = space_before(t, a, i);
+    if n == 0 { break; }
+    i = i - n;
+  }
+  return i;
+}
+
+fn part(s: str, lo: usize, hi: usize) -> ref str from(s)
+  ensures len(result) <= len(s)
+{
+  if lo <= hi && hi <= len(s) && is_char_boundary(s, i64(lo)) && is_char_boundary(s, i64(hi)) {
+    return subview(s, i64(lo), i64(hi));
+  }
+  return subview(s, 0, 0);
+}
+fn trim(s: str) -> ref str from(s) ensures len(result) <= len(s) {
+    let lo: usize = trim_start(s, 0, len(s));
+    return part(s, lo, trim_end(s, lo, len(s)));
+}
+fn digit(b: u8) -> bool ensures result == (b >= 48 && b <= 57) {
+    return b >= 48 && b <= 57;
+}
+fn hex_digit(c: u8) -> i64 ensures -1 <= result && result <= 15 {
+    if digit(c) { return i64(c) - 48; }
+    if c >= 65 && c <= 70 { return i64(c) - 55; }
+    if c >= 97 && c <= 102 { return i64(c) - 87; }
+    return -1;
+}
+fn hex4(s: str, start: usize) -> i64 requires start <= len(s) ensures -1 <= result && result <= 65535 ensures result >= 0 ==> start + 4 <= len(s) {
+    if start > len(s) || start + 4 > len(s) { return -1; }
+    let mut n: i64 = 0;
+    for i in start..(start+4)
+        invariant 0 <= n && n <= 65535
+        invariant i == start ==> n == 0
+        invariant i == start+1 ==> n < 16
+        invariant i == start+2 ==> n < 256
+        invariant i == start+3 ==> n < 4096
+    {
+        let d: i64 = hex_digit(s[i]);
+        if d < 0 { return -1; }
+        n = n * 16 + d;
+    }
+    return n;
+}
+struct Quoted { units: Vec<Unit>, text: String, end: usize }
+fn quoted(s: str, start: usize) -> Option<Quoted> ! alloc requires start < len(s) ensures is_some(result) ==> some_val(result).end > start && some_val(result).end <= len(s) {
+    let mut out: String = string_new();
+    let mut units: Vec<Unit> = vec_new::<Unit>();
+    let mut run: usize = start + 1;
+    let mut i: usize = run;
+    while i < len(s) invariant start < i && i <= len(s) decreases len(s) - i {
+        let b: u8 = s[i];
+        if b < 32 { return None; }
+        if b != 34 && b != 92 { i = i + 1; continue; }
+        out.push_str(part(s, run, i));
+        i = i + 1;
+        if b == 34 { return Some(Quoted { units: move units, text: move out, end: i }); }
+        if i >= len(s) { return None; }
+        let e: u8 = s[i];
+        i = i + 1;
+        if e == 34 || e == 47 || e == 92 { out.push(i64(e)); }
+        else if e == 98 { out.push(8); }
+        else if e == 102 { out.push(12); }
+        else if e == 110 { out.push('\n'); }
+        else if e == 114 { out.push('\r'); }
+        else if e == 116 { out.push('\t'); }
+        else if e == 117 {
+            let mut c: i64 = hex4(s, i);
+            if c < 0 { return None; }
+            i = i + 4;
+            if c >= 55296 && c < 56320 && i + 6 <= len(s) && s[i] == 92 && s[i+1] == 117 {
+                let low: i64 = hex4(s, i + 2);
+                if low >= 56320 && low < 57344 {
+                    c = 65536 + (c - 55296) * 1024 + (low - 56320);
+                    i = i + 6;
+                }
+            }
+            if c >= 55296 && c < 57344 { units.push(Unit { offset: len(out), code: c });
+                c = 65533; }
+            out.push(c);
+        } else { return None; }
+        run = i;
+    }
+    return None;
+}
+fn atom_end(s: str, start: usize) -> usize requires start < len(s) ensures result <= len(s) + 5 {
+    let rest: ref str = part(s, start, len(s));
+    if rest.starts_with("true") || rest.starts_with("null") { return start + 4; }
+    if rest.starts_with("false") { return start + 5; }
+    let mut i: usize = start;
+    if s[i] == 45 { i = i + 1; }
+    if i >= len(s) || !digit(s[i]) { return start; }
+    if s[i] == 48 { i = i + 1; }
+    else { while i < len(s) && digit(s[i]) invariant i <= len(s) decreases len(s) - i { i = i + 1; } }
+    if i < len(s) && s[i] == 46 {
+        i = i + 1;
+        if i >= len(s) || !digit(s[i]) { return start; }
+        while i < len(s) && digit(s[i]) invariant i <= len(s) decreases len(s) - i { i = i + 1; }
+    }
+    if i < len(s) && (s[i] == 69 || s[i] == 101) {
+        i = i + 1;
+        if i < len(s) && (s[i] == 43 || s[i] == 45) { i = i + 1; }
+        if i >= len(s) || !digit(s[i]) { return start; }
+        while i < len(s) && digit(s[i]) invariant i <= len(s) decreases len(s) - i { i = i + 1; }
+    }
+    return i;
+}
+// Preorder tokens. No recursion on user-controlled nesting.
+enum Kind { Object, Array, Key, Text, Atom }
+struct Token { units: Vec<Unit>, kind: Kind, depth: usize, text: String }
+enum Expect { Value, FirstItem, FirstKey, Key, Colon, After }
+fn parse_json(s: str) -> Option<Vec<Token>> ! alloc {
+    let mut tokens: Vec<Token> = vec_new::<Token>();
+    let mut objects: Vec<bool> = vec_new::<bool>();
+    let mut state: Expect = Expect::Value;
+    let mut i: usize = 0;
+    while i < len(s) invariant i <= len(s)+5 decreases usize(len(s))+5 - i {
+        let b: u8 = s[i];
+        if b == 32 || b == 9 || b == 10 || b == 13 { i = i + 1; continue; }
+        let depth: usize = len(objects);
+        if b == 125 || b == 93 {
+            if depth == 0 || vec_get::<bool>(objects, depth - 1) != (b == 125) { return None; }
+            if match state { Expect::After => false, Expect::FirstKey => false, Expect::FirstItem => false, _ => true } { return None; }
+            let popped: Option<bool> = objects.pop();
+            state = Expect::After;
+            i = i + 1;
+            continue;
+        }
+        if let Expect::After = state {
+            if depth == 0 || b != 44 { return None; }
+            if vec_get::<bool>(objects, depth - 1) { state = Expect::Key; } else { state = Expect::Value; }
+            i = i + 1;
+            continue;
+        }
+        if let Expect::Colon = state {
+            if b != 58 { return None; }
+            state = Expect::Value;
+            i = i + 1;
+            continue;
+        }
+        let key: bool = match state { Expect::FirstKey => true, Expect::Key => true, _ => false };
+        if b == 34 {
+            if let Some(q) = quoted(s, i) {
+                let mut parsed: Quoted = move q;
+                i = parsed.end;
+                let kind: Kind = if key { Kind::Key } else { Kind::Text };
+                tokens.push(Token { units: replace(inout parsed.units, vec_new::<Unit>()), kind: kind, depth: depth, text: replace(inout parsed.text, string_new()) });
+                if key { state = Expect::Colon; } else { state = Expect::After; }
+            } else { return None; }
+        } else if key { return None; }
+        else if b == 123 || b == 91 {
+            let object: bool = b == 123;
+            let tag: Kind = if object { Kind::Object } else { Kind::Array };
+            tokens.push(Token { units: vec_new::<Unit>(), kind: tag, depth: depth, text: string_new() });
+            objects.push(object);
+            if object { state = Expect::FirstKey; } else { state = Expect::FirstItem; }
+            i = i + 1;
+        } else {
+            let end: usize = atom_end(s, i);
+            if end <= i { return None; }
+            tokens.push(Token { units: vec_new::<Unit>(), kind: Kind::Atom, depth: depth, text: string_from(part(s,i,end)) });
+            i = end;
+            state = Expect::After;
+        }
+    }
+    if !(len(objects) == 0) || (match state { Expect::After => false, _ => true }) { return None; }
+    return Some(move tokens);
+}
+// Preorder ranges are half open. For duplicate keys JSON.parse retains the last value.
+fn member(tokens: [Token], object: usize, end: usize, key: str) -> usize
+    requires object < end && end <= len(tokens)
+{
+    let mut found: usize = end;
+    let depth: usize = tokens[object].depth;
+    for i in object + 1..end {
+        let t: ref Token = tokens[i];
+        if t.depth > 0 && t.depth - 1 == depth && (match t.kind { Kind::Key => true, _ => false }) && t.text == key {
+            found = i + 1;
+        }
+    }
+    return found;
+}
+
+fn after(tokens: [Token], pos: usize) -> usize
+    requires pos < len(tokens)
+    ensures pos < result && result <= len(tokens)
+{
+    let mut i: usize = pos + 1;
+    while i < len(tokens) && tokens[i].depth > tokens[pos].depth
+        invariant pos < i && i <= len(tokens)
+        decreases len(tokens) - i
+    { i = i + 1; }
+    return i;
+}
+
+fn text_index(tokens: [Token], object: usize, end: usize, key: str) -> Option<usize>
+    requires object < end && end <= len(tokens)
+    ensures is_some(result) ==> some_val(result) < end
+{
+    let i: usize = member(tokens, object, end, key);
+    if i < end && (match tokens[i].kind { Kind::Text => true, _ => false }) { return Some(i); }
+    return None;
+}
+
+// Reuse both buffers for the whole table. Rust Display provides fixed point digits.
+struct Numbers { raw: String, rendered: String }
+fn number(inout rendered: String, inout raw: String, x: f64) -> () ! alloc {
+    rendered = string_truncate(move rendered, 0);
+    if x == 0.0 { rendered.push('0'); return; }
+    if f64_is_nan(x) { rendered.push_str("NaN"); return; }
+    if x < 0.0 { rendered.push('-'); }
+    if f64_is_infinite(x) { rendered.push_str("Infinity"); return; }
+    raw = string_truncate(move raw, 0);
+    raw = string_push_f64(move raw, f64_abs(x));
+    // Rust Display rounds halfway cases up. JS picks the even last digit.
+    tie_even(inout raw,f64_abs(x));
+    let s: ref str = raw;
+    let n: usize = len(s);
+    if f64_abs(x) >= 0.000001 && f64_abs(x) < 1e21 {
+        rendered.push_str(s);
+        return;
+    }
+    let mut start: usize = 0;
+    while start < n && (s[start] == 48 || s[start] == 46)
+        invariant start <= n decreases n-start { start = start+1; }
+    let mut end: usize = n;
+    while end > start && s[end-1] == 48
+        invariant end <= n decreases end { end = end-1; }
+    if start < n {
+        rendered.push(i64(s[start]));
+        if end > start+1 { rendered.push('.'); rendered.push_str(part(s,start+1,end)); }
+        rendered.push('e');
+        if start == 0 { rendered.push('+'); }
+        let exp: i64 = if start == 0 { i64(n)-1 } else { 1-i64(start) };
+        if len(rendered) < 1099511627700 {
+            rendered = string_push_int(move rendered, exp);
+        }
+    }
+}
+
+fn json_text(inout h: Sha, s: str) -> () {
+    feed(inout h, 34);
+    let hex: ref str = "0123456789abcdef";
+    for i in 0..usize(len(s)) {
+        let b: u8 = s[i];
+        if b == 34 || b == 92 { feed(inout h,92); feed(inout h,b); }
+        else if b == 8 { text(inout h,"\\b"); }
+        else if b == 9 { text(inout h,"\\t"); }
+        else if b == 10 { text(inout h,"\\n"); }
+        else if b == 12 { text(inout h,"\\f"); }
+        else if b == 13 { text(inout h,"\\r"); }
+        else if b < 32 {
+            text(inout h,"\\u00");
+            feed(inout h,hex[usize(b)/16]); feed(inout h,hex[usize(b)%16]);
+        } else { feed(inout h,b); }
+    }
+    feed(inout h,34);
+}
+pub fn digest_schema(defs: [Definition]) -> String ! alloc {
+    let mut h: Sha = init();
+    feed(inout h,91);
+    for i in 0..usize(len(defs)) {
+        if i != 0 { feed(inout h,44); }
+        let d: ref Definition = defs[i];
+        text(inout h,"{\"type\":"); json_text(inout h,d.kind);
+        text(inout h,",\"name\":"); json_text(inout h,d.name);
+        text(inout h,",\"sql\":");
+        match d.sql { Some(s) => { json_text(inout h,s); } None => { text(inout h,"null"); } }
+        feed(inout h,125);
+    }
+    feed(inout h,93);
+    return finish(inout h);
+}
+pub fn record_table_names(defs: [Definition]) -> Vec<String> ! alloc {
+    let mut names: Vec<String> = vec_new::<String>();
+    for j in 0..usize(len(defs)) {
+        let d: ref Definition = defs[j];
+        if d.kind == "table" {
+            // SQLite LIKE 'sqlite_%': underscore matches any one character.
+            if len(d.name) > 6 && sqlite_prefix(d.name) { continue; }
+            names.push(string_from(d.name));
+        }
+    }
+    return move names;
+}
+fn quote(inout out: String, name: str) -> () ! alloc {
+    out.push('"');
+    for c in name.chars() {
+        if c == '"' { out.push('"'); }
+        out.push(c);
+    }
+    out.push('"');
+}
+pub fn query(name: str, keys: [String]) -> String ! alloc {
+    let mut sql: String = string_from("SELECT * FROM ");
+    quote(inout sql,name);
+    sql.push_str(" ORDER BY ");
+    if len(keys) == 0 { sql.push('1'); }
+    for i in 0..usize(len(keys)) {
+        if i != 0 { sql.push_str(", "); }
+        quote(inout sql,keys[i]);
+    }
+    return move sql;
+}
+fn decimal(inout h: Sha, x: usize) -> () {
+    let mut digits: [u8; 20] = [0;20];
+    let mut v: usize = x;
+    let mut n: usize = 0;
+    while n < 20 invariant n <= 20 decreases 20-n {
+        digits[n] = u8(v%10 + 48);
+        n = n+1;
+        v = v/10;
+        if v == 0 { break; }
+    }
+    while n > 0 invariant n <= 20 decreases n { n = n-1; feed(inout h,digits[n]); }
+}
+fn blob(inout h: Sha, bytes: [u8]) -> () {
+    feed(inout h,123);
+    for i in 0..usize(len(bytes)) {
+        if i > 0 { feed(inout h,44); }
+        feed(inout h,34); decimal(inout h,i); text(inout h,"\":"); decimal(inout h,usize(bytes[i]));
+    }
+    feed(inout h,125);
+}
+struct Column { pos: usize, rank: i64 }
+fn rank(s: str) -> i64 {
+    if len(s)==0 || len(s)>10 || (len(s)>1 && s[0]==48) { return 4294967295; }
+    let mut n: i64 = 0;
+    for i in 0..usize(len(s)) invariant 0 <= n && n <= 4294967295 {
+        if !digit(s[i]) { return 4294967295; }
+        n = n*10+i64(s[i])-48;
+        if n >= 4294967295 { return 4294967295; }
+    }
+    return n;
+}
+fn order(columns: [String]) -> Vec<Column> ! alloc {
+    let mut result_cols: Vec<Column> = vec_with_capacity::<Column>(len(columns));
+    for i in 0..usize(len(columns)) {
+        result_cols.push(Column {pos:i,rank:rank(columns[i])});
+    }
+    result_cols.sort_by_key(|c: Column| -> i64 { return c.rank; });
+    return move result_cols;
+}
+fn hash_row(inout h: Sha, inout buf: Numbers, columns: [String], indices: [Column], row: Row) -> () ! alloc {
+    feed(inout h,123);
+    for j in 0..usize(len(indices)) {
+        let i: usize = indices[j].pos;
+        if i < len(columns) && i < len(row.cells) {
+            if j > 0 { feed(inout h,44); }
+            json_text(inout h,columns[i]); feed(inout h,58);
+            match vec_get::<Cell>(row.cells,i) {
+                Cell::Null => { text(inout h,"null"); }
+                Cell::Text(s) => { json_text(inout h,s); }
+                Cell::Blob(b) => { blob(inout h,b); }
+                Cell::Num(x) => {
+                    if f64_is_finite(x) {
+                        number(inout buf.rendered,inout buf.raw,x);
+                        text(inout h,buf.rendered);
+                    } else { text(inout h,"null"); }
+                }
+            }
+        }
+    }
+    text(inout h,"}\n");
+}
+fn sqlite_prefix(name: str) -> bool {
+    if len(name) < 6 { return false; }
+    let prefix: ref str = "sqlite";
+    for i in 0..6 {
+        if (name[i] | 32) != prefix[i] { return false; }
+    }
+    return true;
+}
+
+// Preserve isolated JS units across concatenation and basename extraction.
+fn append_text(inout out: String, inout units: Vec<Unit>, t: Token, start: usize) -> () ! alloc {
+    let base: usize = len(out);
+    for u in &t.units {
+        if u.offset >= start && u.offset < len(t.text) {
+            units.push(Unit {offset:base+(u.offset-start),code:u.code});
+        }
+    }
+    out.push_str(part(t.text,start,len(t.text)));
+}
+fn js_string(ts: [Token], pos: usize, end: usize) -> JsText ! alloc
+    requires end <= len(ts)
+{
+    let mut out: String = string_new();
+    let mut units: Vec<Unit> = vec_new::<Unit>();
+    if pos >= end { out.push_str("undefined"); }
+    let mut i: usize = pos;
+    while i < end decreases end-i {
+        let t: ref Token = ts[i];
+        if i > pos && ts[i-1].depth >= t.depth { out.push(','); }
+        if let Kind::Array = t.kind {
+            i = i+1;
+        } else {
+            if let Kind::Text = t.kind { append_text(inout out,inout units,t,0); }
+            else if let Kind::Object = t.kind { out.push_str("[object Object]"); }
+            else if t.text == "true" || t.text == "false" || t.text == "null" {
+                if i == pos || t.text != "null" { out.push_str(t.text); }
+            } else if let Some(x) = parse_decimal(t.text) {
+                let mut rendered: String = string_new();
+                let mut raw: String = string_new();
+                number(inout rendered,inout raw,x);
+                out.push_str(rendered);
+            }
+            i = after(ts,i);
+        }
+        if i >= len(ts) || pos >= len(ts) || ts[i].depth <= ts[pos].depth { break; }
+    }
+    return JsText {text:move out, units:move units};
+}
+fn numeric(s: str) -> f64 {
+    let nan: f64 = 0.0/0.0;
+    let v: ref str = trim(s);
+    if len(v)==0 { return 0.0; }
+    if v=="Infinity" || v=="+Infinity" { return 1.0/0.0; }
+    if v=="-Infinity" { return -1.0/0.0; }
+    if len(v)>2 && v[0]==48 {
+        let c: i64 = v[1] | 32;
+        let radix: i64 = if c==120 {16} else if c==98 {2} else if c==111 {8} else {0};
+        if radix>0 {
+            // Retain 53 significant bits plus the round bit and a sticky bit.
+            let width: i64 = if radix==16 {4} else if radix==8 {3} else {1};
+            let mut n: i64 = 0;
+            let mut scale: f64 = 1.0;
+            for i in usize(2)..usize(len(v))
+                invariant 0 <= n && n < 36028797018963968
+            {
+                let d: i64 = hex_digit(v[i]);
+                if d<0 || d>=radix { return nan; }
+                for k in 0..width invariant 0 <= n && n < 36028797018963968 {
+                    let bit: i64 = (d >> (width-1-k)) & 1;
+                    if n < 18014398509481984 { n = n*2+bit; }
+                    else {
+                        if bit == 1 && n%2 == 0 { n = n+1; }
+                        scale = scale*2.0;
+                    }
+                }
+            }
+            return f64(n)*scale;
+        }
+    }
+    for i in 0..usize(len(v)) {
+        let b: u8 = v[i];
+        if !digit(b) && b!=43 && b!=45 && b!=46 && b!=69 && b!=101 { return nan; }
+    }
+    return match str_parse_f64(v) { Some(x) => x, None => nan };
+}
+fn js_number(ts: [Token], pos: usize, end: usize) -> f64 ! alloc
+    requires end <= len(ts)
+{
+    if pos >= end { return 0.0/0.0; }
+    let t: ref Token = ts[pos];
+    if let Kind::Atom = t.kind {
+        if t.text == "true" { return 1.0; }
+        if t.text == "false" || t.text == "null" { return 0.0; }
+    }
+    if let Kind::Array = t.kind {
+        let s: JsText = js_string(ts,pos,end);
+        return numeric(s.text);
+    }
+    if let Kind::Object = t.kind { return 0.0/0.0; }
+    return numeric(t.text);
+}
+fn copy_mode(ts: [Token], pos: usize, end: usize) -> bool
+    requires pos < end && end <= len(ts)
+{
+    if let Some(m) = text_index(ts,pos,end,"mode") { return ts[m].text == "copy"; }
+    return false;
+}
+fn collect(inout out: Vec<SessionCopy>, owner: str, ts: [Token], p: usize, end: usize, key: str) -> () ! alloc
+    requires p < end && end <= len(ts)
+{
+    let a: usize = member(ts,p,end,key);
+    if a >= end { return; }
+    // flatMap keeps a non-array steer attachment as a single element.
+    let limit: usize = after(ts,a);
+    let mut i: usize = match ts[a].kind { Kind::Array => a+1, _ => a };
+    while i < limit decreases limit-i {
+        let next: usize = after(ts,i);
+        if copy_mode(ts,i,next) {
+            out.push(SessionCopy {session_id:string_from(owner),
+                id:js_string(ts,member(ts,i,next,"id"),next),
+                name:js_string(ts,member(ts,i,next,"name"),next),
+                size:js_number(ts,member(ts,i,next,"size"),next),
+                sha256:js_string(ts,member(ts,i,next,"sha256"),next)});
+        }
+        i = next;
+    }
+}
+fn turn_files(inout out: Vec<SessionCopy>, owner: str, ts: [Token], p: usize, end: usize) -> () ! alloc
+    requires p < end && end <= len(ts)
+{
+    collect(inout out,owner,ts,p,end,"attachments");
+    let a: usize = member(ts,p,end,"steers");
+    if a >= end { return; }
+    let limit: usize = after(ts,a);
+    let mut i: usize = a+1;
+    while i < limit decreases limit-i {
+        let next: usize = after(ts,i);
+        collect(inout out,owner,ts,i,next,"attachments");
+        i = next;
+    }
+}
+fn session_files(inout out: Vec<SessionCopy>, owner: str, ts: [Token]) -> () ! alloc {
+    let n: usize = len(ts);
+    if n == 0 { return; }
+    let a: usize = member(ts,0,n,"turns");
+    if a < n {
+        let limit: usize = after(ts,a);
+        let mut i: usize = a+1;
+        while i < limit decreases limit-i {
+            let next: usize = after(ts,i);
+            turn_files(inout out,owner,ts,i,next);
+            i = next;
+        }
+    }
+    collect(inout out,owner,ts,0,n,"pendingAttachments");
+    collect(inout out,owner,ts,0,n,"excludedScenes");
+}
+fn basename(t: Token) -> JsText ! alloc {
+    let mut start: usize = 0;
+    for i in 0..usize(len(t.text)) {
+        if t.text[i]==47 || t.text[i]==92 { start = i+1; }
+    }
+    let mut out: String = string_new();
+    let mut units: Vec<Unit> = vec_new::<Unit>();
+    append_text(inout out,inout units,t,start);
+    return JsText {text:move out,units:move units};
+}
+fn project_file(inout out: Vec<ProjectCopy>, r: Record, ts: [Token]) -> () ! alloc {
+    let n: usize = len(ts);
+    if n == 0 || !copy_mode(ts,0,n) { return; }
+    if let Some(p) = text_index(ts,0,n,"path") {
+        let mut size: Option<f64> = None;
+        let i: usize = member(ts,0,n,"size");
+        if i < n {
+            let t: ref Token = ts[i];
+            if let Kind::Atom = t.kind { size = parse_decimal(t.text); }
+        }
+        let mut sha: Option<JsText> = None;
+        if let Some(v) = text_index(ts,0,n,"sourceVersion") { sha = Some(js_string(ts,v,n)); }
+        out.push(ProjectCopy {project_id:string_from(r.owner),id:string_from(r.id),
+            name:basename(ts[p]),size:size,sha256:move sha});
+    }
+}
+fn has_table(defs: [Definition], name: str) -> bool {
+    for i in 0..usize(len(defs)) {
+        if defs[i].kind == "table" && defs[i].name == name { return true; }
+    }
+    return false;
+}
+pub fn find_copies(defs: [Definition], sessions: [Record], turns: [Record], projects: [Record]) -> Copies ! alloc {
+    let mut out: Vec<SessionCopy> = vec_new::<SessionCopy>();
+    for i in 0..usize(len(sessions)) {
+        let r: ref Record = sessions[i];
+        let raw: ref str = r.record;
+        if raw.contains("\"copy\"") {
+            if let Some(ts) = parse_json(r.record) { session_files(inout out,r.owner,ts); }
+        }
+    }
+    if has_table(defs,"turns") {
+        for i in 0..usize(len(turns)) {
+            let r: ref Record = turns[i];
+            let raw: ref str = r.record;
+            if raw.contains("\"copy\"") {
+                if let Some(ts) = parse_json(r.record) {
+                    if len(ts)>0 { turn_files(inout out,r.owner,ts,0,len(ts)); }
+                }
+            }
+        }
+    }
+    let mut sources: Vec<ProjectCopy> = vec_new::<ProjectCopy>();
+    if has_table(defs,"project_sources") {
+        for i in 0..usize(len(projects)) {
+            let r: ref Record = projects[i];
+            if let Some(ts) = parse_json(r.record) { project_file(inout sources,r,ts); }
+        }
+    }
+    return Copies {copies:move out,project_copies:move sources};
+}
+fn parse_decimal(s: str) -> Option<f64> { return str_parse_f64(s); }
+
+// A binary float times 10^p has fractional part exactly 1/2 iff
+// multiplying by 2^p alone leaves 1/2 (the missing factor 5^p is odd).
+fn tie_even(inout raw: String, x: f64) -> () ! alloc {
+    let n: usize = len(raw);
+    if n == 0 { return; }
+    let b: i64 = i64(raw[n-1]);
+    if b < 49 || b > 57 || b%2 == 0 { return; }
+    let mut y: f64 = x;
+    let mut i: usize = n;
+    while i > 0 invariant i <= n && n == len(raw) decreases i {
+        i = i-1;
+        if raw[i] == 46 {
+            if f64_fract(y) == 0.5 && is_char_boundary(raw,i64(n)-1) {
+                raw = string_truncate(move raw,i64(n)-1);
+                raw.push(b-1);
+            }
+            return;
+        }
+        y = y*2.0;
+    }
+}

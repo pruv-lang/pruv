@@ -1,0 +1,24 @@
+// Test-only ABI for exercising hash_row while Vec<Table> is blocked.
+// SQLite cells are decoded here, never in the product.
+pub struct FixtureCell { kind: i64, s: String, x: f64, bytes: [u8] }
+pub fn fixture(name: str, columns: Vec<String>, cells: Vec<FixtureCell>) -> TableDigest ! alloc {
+    let mut h: Sha = init();
+    let mut rows: usize = 0;
+    let mut buf: Numbers = Numbers {raw:string_new(),rendered:string_new()};
+    let indices: Vec<Column> = order(columns);
+    let mut values: Vec<Cell> = vec_new::<Cell>();
+    for i in 0..usize(len(cells)) invariant rows <= i {
+        let c: ref FixtureCell = vec_get::<FixtureCell>(cells,i);
+        if c.kind == 0 { values.push(Cell::Null); }
+        else if c.kind == 1 { values.push(Cell::Text(string_from(c.s))); }
+        else if c.kind == 2 { values.push(Cell::Num(c.x)); }
+        else { values.push(Cell::Blob(copy(c.bytes))); }
+        if len(values) == len(columns) {
+            let row: Row = Row {cells: move values};
+            values = vec_new::<Cell>();
+            rows = rows+1;
+            hash_row(inout h,inout buf,columns,indices,row);
+        }
+    }
+    return TableDigest { name:string_from(name), rows:rows, sha256:finish(inout h) };
+}
