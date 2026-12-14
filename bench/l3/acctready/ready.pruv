@@ -1,0 +1,157 @@
+// Precomputed boundary answers. Only the fields observed by this module are modeled.
+pub struct Provider { needs_key: bool }
+pub struct EngineAccount {
+    id: String, engine: String, name: String, provider_invalid: bool,
+    provider: Option<Provider>, credit_use: Option<bool>
+}
+pub enum Argument { Text(text: String), Number(value: f64) }
+pub struct Param { key: String, value: Argument }
+pub struct WireText { key: String, args: Vec<Param> }
+pub struct Block { text: String, i18n: Option<WireText> }
+pub struct Auth {
+    blocked: bool, message: String, error: Option<WireText>, received: bool, has_key: bool
+}
+pub struct EngineInfo { state: String, available: bool, detail: String, minimum_version: String }
+pub struct AccountReadiness {
+    engine: String, name: String, info: EngineInfo, blocked: Option<String>,
+    blocked_i18n: Option<WireText>, credit_use: Option<bool>
+}
+pub struct Cached { value: Option<AccountReadiness> }
+pub struct Candidate {
+    account: Option<String>, name: Option<String>, info: EngineInfo,
+    credit_use: bool, metered: bool, preferred: bool, unusable: Option<bool>
+}
+pub enum Root { Local(scheduled: Option<bool>), Remote, Ai }
+pub enum SentFrom {
+    Direct(root: Root), Ai(root: Root, session_id: String, turn_id: String)
+}
+pub enum Call {
+    Blocked(id: String), Message(id: String), Error(id: String), Received,
+    Key(id: String), State(id: String), Lookup(id: String), Login(engine: String),
+    Schedule(session_id: String, turn_id: String)
+}
+
+fn provider_block(text: str, key: str) -> Option<Block> ! alloc {
+    return Some(Block { text: string_from(text), i18n: Some(WireText {
+        key: string_from(key), args: vec_new::<Param>()
+    }) });
+}
+
+pub fn delegation_account_block(account: EngineAccount, auth: Auth, server: bool, inout calls: Vec<Call>) -> Option<Block> ! alloc
+    requires len(calls) <= 1099511627773
+    ensures len(calls) <= len(old(calls)) + 3
+{
+    calls = vec_push::<Call>(move calls, Call::Blocked(string_from(account.id)));
+    if auth.blocked {
+        calls = vec_push::<Call>(move calls, Call::Message(string_from(account.id)));
+        calls = vec_push::<Call>(move calls, Call::Error(string_from(account.id)));
+        return Some(Block { text: string_from(auth.message), i18n: auth.error });
+    }
+    if account.provider_invalid {
+        return provider_block("연결 설정을 읽지 못해 쓰지 않아.", "wireEngine.provider.invalidBlocked");
+    }
+    if let Some(p) = account.provider {
+        if server { return provider_block("서버 버전은 연결 계정을 쓰지 않아.", "wireEngine.provider.serverEdition"); }
+        calls = vec_push::<Call>(move calls, Call::Received);
+        if !auth.received { return provider_block("키를 아직 받지 못했어.", "wireEngine.provider.keyWait"); }
+        if p.needs_key {
+            calls = vec_push::<Call>(move calls, Call::Key(string_from(account.id)));
+            if !auth.has_key { return provider_block("키를 넣어 줘.", "wireEngine.provider.needsKey"); }
+        }
+    }
+    return None;
+}
+
+pub fn delegation_account_readiness(id: str, account: Option<EngineAccount>, auth: Auth, server: bool,
+    info: EngineInfo, inout calls: Vec<Call>) -> Option<AccountReadiness> ! alloc
+    requires len(calls) <= 1099511627772
+    ensures len(calls) <= len(old(calls)) + 4
+{
+    let Some(a) = account else { return None; };
+    let block: Option<Block> = delegation_account_block(a, auth, server, inout calls);
+    calls = vec_push::<Call>(move calls, Call::State(string_from(id)));
+    let mut text: Option<String> = None;
+    let mut wire: Option<WireText> = None;
+    if let Some(value) = block {
+        let mut b: Block = move value;
+        wire = replace(inout b.i18n, None);
+        let message: String = move b.text;
+        text = Some(move message);
+    }
+    let mut credit: Option<bool> = None::<bool>;
+    if let Some(enabled) = a.credit_use {
+        if enabled { credit = Some::<bool>(true); }
+    }
+    return Some(AccountReadiness {
+        engine: string_from(a.engine), name: string_from(a.name), info: info,
+        blocked: move text, blocked_i18n: move wire, credit_use: credit
+    });
+}
+
+pub fn policy_accounts(inout cache: HashMap<String, Cached>, id: str, answer: Option<AccountReadiness>,
+    inout calls: Vec<Call>) -> Option<AccountReadiness> ! alloc
+    requires len(cache) < 1099511627776 && len(calls) < 1099511627776
+    ensures len(cache) <= len(old(cache)) + 1 && len(calls) <= len(old(calls)) + 1
+{
+    match map_get::<String, Cached>(cache, id) {
+        Some(hit) => { return hit.value; }
+        None => {
+            calls = vec_push::<Call>(move calls, Call::Lookup(string_from(id)));
+            cache = map_insert::<String, Cached>(move cache, string_from(id), Cached { value: answer });
+            return answer;
+        }
+    }
+}
+
+// startCandidates has already used policy_accounts for its own dependency calls.
+pub fn policy_candidates(engine: str, inout list: Vec<Candidate>, login: str, inout calls: Vec<Call>) -> () ! alloc
+    requires len(list) > 0 && len(calls) < 1099511627776
+    ensures len(calls) == len(old(calls)) + 1
+{
+    calls = vec_push::<Call>(move calls, Call::Login(string_from(engine)));
+    match vec_at_mut::<Candidate>(inout list, 0) {
+        Some(first) => { first.name = Some(string_from(login)); }
+        None => {}
+    }
+    return;
+}
+
+pub fn scheduled_default_credit_use() -> bool ensures !result {
+    return false;
+}
+
+pub fn scheduled_session_creator(id: str, answer: Option<AccountReadiness>, inout calls: Vec<Call>) -> Option<AccountReadiness> ! alloc
+    requires len(calls) < 1099511627776
+    ensures len(calls) == len(old(calls)) + 1
+{
+    calls = vec_push::<Call>(move calls, Call::Lookup(string_from(id)));
+    let Some(a) = answer else { return None; };
+    let mut copy: AccountReadiness = a;
+    copy.credit_use = Some::<bool>(false);
+    return Some(move copy);
+}
+
+fn local_schedule(root: Root) -> bool {
+    match root {
+        Root::Local(flag) => {
+            if let Some(value) = flag { return value; }
+            return false;
+        }
+        _ => { return false; }
+    }
+}
+
+pub fn schedule_origin_of(sender: Option<SentFrom>, from_schedule: bool, inout calls: Vec<Call>) -> bool ! alloc
+    requires len(calls) < 1099511627776
+    ensures len(calls) <= len(old(calls)) + 1
+{
+    let Some(s) = sender else { return false; };
+    match s {
+        SentFrom::Direct(root) => { return local_schedule(root); }
+        SentFrom::Ai(root, session, turn) => {
+            if local_schedule(root) { return true; }
+            calls = vec_push::<Call>(move calls, Call::Schedule(string_from(session), string_from(turn)));
+            return from_schedule;
+        }
+    }
+}
