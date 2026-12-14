@@ -1,0 +1,9 @@
+struct Groups { engines: Vec<i64> }
+trait Visitor { fn visit(inout self) -> (); }
+impl Visitor for Groups { fn visit(inout self) -> () {} }
+fn usage_executions<V: Visitor>(inout v: V) -> () { v.visit(); }
+pub fn probe() -> () ! alloc {
+  let mut g: Groups = Groups { engines:vec_new::<i64>() };
+  usage_executions::<Groups>(inout g);
+}
+// type/type_argument (7:3) crate::Groups holds an owned value: it is a type argument only as the payload of an Option<crate::Groups> local, field, parameter or return type (R-6e-31g), not inside another type argument or payload
