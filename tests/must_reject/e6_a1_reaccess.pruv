@@ -1,0 +1,11 @@
+pub struct Row { id: String, n: i64 }
+pub fn bad(inout first: Option<Row>) -> () ! alloc
+  requires is_some(first) && some_val(first).n == 0
+  ensures is_some(first) && some_val(first).n == 0
+{
+  let h = inout first;
+  if let Some(f) = h {
+    if let Some(g) = first { g.n = 1; }
+    f.n = 7;
+  }
+}

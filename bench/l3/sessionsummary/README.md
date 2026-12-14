@@ -71,15 +71,14 @@ and equivalent inline Rust operations are included with their callers.
 | compare | Two borrowed entries, compare pins then timestamps. Rust Ordering corresponds to Pruv's signed comparator result | G3 |
 | has_open_question | Borrow session, check last turn and question list length | 0 |
 | attention_marks | Borrow Entry, single pass with optional usize winner, parse each competing date once, copy only the winning timestamp | 0 |
-| activity | Last turn plus one pass each over compactions and delegations. Copy status and final start once. Mutable optional borrowed start differs | G2 |
+| activity | Last turn plus one pass each over compactions and delegations. Copy status and final start once. Both track an optional borrowed start | 0 |
 | folder_path, engine_name | Borrow session, one conditional path clone or one engine string | 0 |
 | schedule, run_as, terminal_view | Borrow session, construct optional output records with copies of included strings | 0 |
-| session_summary | Borrow Entry, one queue pass, own optional fields, move Marks and Activity | 0 locally, calls G2 |
-| snapshot_rows (includes sortedSessions) | Filter to one vector of references, stable sort, preallocate output, map summaries in order | 0 locally, calls G3 and G2 |
+| session_summary | Borrow Entry, one queue pass, own optional fields, move Marks and Activity | 0 |
+| snapshot_rows (includes sortedSessions) | Filter to one vector of references, stable sort, preallocate output, map summaries in order | 0 locally, calls G3 |
 
 Both implementations borrow `&[Entry]` in snapshot_rows.
-SHADOW-SUMM-G2: hand Rust tracks Option<&str>. The verified
-projection carries an explicit presence bit and borrowed text in Start.
+Both activity scans use an optional text view and preserve present-empty timestamps.
 SHADOW-SUMM-G3: sort callbacks require a signed i64 result. The generated
 Rust adapter compares that result to zero to obtain Ordering.
 No difference moves decisions into the harness. Exact target shapes

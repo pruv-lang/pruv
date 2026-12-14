@@ -79,4 +79,4 @@ pub fn apply_turn_delivery(inout session: Session, inout turn: Turn, spec: TurnS
     }
     return false;
 }
-// Diagnostic: {"stage": "type", "line": 60, "col": 32, "code": "borrow_signature", "message": "borrowed type or from-list is not allowed here", "fix": "", "file": "apply.pruv"}
+// Diagnostic: {"stage": "type", "code": "entry_signature", "line": 25, "col": 5}

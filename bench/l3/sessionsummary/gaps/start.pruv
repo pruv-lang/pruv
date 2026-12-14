@@ -4,4 +4,3 @@ pub fn activity(stamp: str, running: bool) -> bool {
   if let Some(at) = since { return len(at) > 0; }
   return false;
 }
-// type/borrow_signature (2:3) borrowed type or from-list is not allowed here

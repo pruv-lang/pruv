@@ -1324,6 +1324,8 @@ struct Ownership<'a> {
     loops: Vec<(Option<String>, St, Vec<St>)>,
     /// LG7-4 (R-6g9-24): the function returns a `ref str` view; a returned place is read, not consumed
     view_result: bool,
+    // Only a declared borrowed record list result can transfer the list buffer.
+    record_list_result: bool,
 }
 
 type Track = HashMap<String, &'static str>;
@@ -1357,6 +1359,7 @@ fn handle_lost(kind: &str, line: i64, col: i64, msg: String) -> PruvError {
 
 impl<'a> Ownership<'a> {
     fn run(&mut self, f: &Function) -> Res<()> {
+        self.record_list_result = crate::borrowed::record_list_result(f).is_some();
         self.view_result = f.borrowed_result && f.ret == "str" || crate::borrowed::record_result(f).is_some();
         self.bor = f.params.iter().filter(|p| !p.take && (crate::gtype::key_is_collection_owner(&p.ty) || self.aggregates.contains(&p.ty)))
             .map(|p| p.name.clone()).collect();
@@ -1498,9 +1501,9 @@ impl<'a> Ownership<'a> {
                 // nothing is consumed, and the local is a borrowed name like a read parameter (no move out of it);
                 // the place is read, so a moved place is a use after move
                 self.expr(&l.value, &mut st)?;
-                if crate::borrowed::is_view_list(l) {
+                if crate::borrowed::is_view_list(l) || self.record_list_result && crate::borrowed::is_record_view_list(l) {
                     // The local owns the descriptor buffer. borrowed.rs checks its element
-                    // loans and permits a move only as a declared text-list result.
+                    // loans and permits a move only as a declared list result.
                     self.bor.remove(&l.name);
                     st.set(&l.name, V::Live);
                     declared.push(l.name.clone());
@@ -2188,6 +2191,9 @@ impl<'a> Ownership<'a> {
     fn consume(&mut self, e: &Expr, st: &mut St, pos: &str) -> Res<()> {
         match e {
             Expr::Move(m) => self.mv(m, st, true, pos == "field"),
+            // A whole assignment clones the optional vector, never aliases its slots.
+            Expr::FieldAccess(f) if pos == "assign" && f.ty.as_deref().and_then(crate::llvmgen::option_record_vec_element).is_some() =>
+                self.expr(e, st),
             // a scalar binder (`*n` of i64, bool or an R-6p-23 width) is a copy, as check.rs `scalar_mut_binder`
             Expr::Var(v) if self.map_binders.contains(&v.name)
                 && !v.ty.as_deref().is_some_and(|t| t == "i64" || t == "bool" || crate::intwidth::is_wide_arg(t)) => Err(err(
@@ -2630,7 +2636,7 @@ pub fn check_ownership(f: &Function, handles: &HashSet<String>, funcs: &Takes, a
         string_error_binders: HashSet::new(), consumed_binders: Vec::new(), track: None,
         proc: HashMap::new(), borrowed_handles: HashMap::new(), decl: HashMap::new(), consumed_field: None, partial: false,
         loops: Vec::new(),
-        view_result: false,
+        view_result: false, record_list_result: false,
     }.run(f)
 }
 

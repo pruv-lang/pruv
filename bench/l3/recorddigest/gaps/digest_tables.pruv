@@ -1,22 +1,4 @@
-// SHADOW-DIGEST-G1. Standalone storage repro. The full blocked functions
-// below this type use the definitions in root.pruv (append from Table on).
+// Positive case for the nested cell layout used by digest_tables.
 pub enum Cell { Null, Num(value: f64), Text(value: String), Blob(value: [u8]) }
 pub struct Row { cells: Vec<Cell> }
 pub struct Table { name: String, keys: Vec<String>, columns: Vec<String>, rows: Vec<Row> }
-
-pub fn digest_tables(tables: [Table]) -> Vec<TableDigest> ! alloc {
-    let mut out: Vec<TableDigest> = vec_with_capacity::<TableDigest>(len(tables));
-    for i in 0..usize(len(tables)) {
-        let table: ref Table = tables[i];
-        let mut h: Sha = init();
-        let mut buf: Numbers = Numbers {raw:string_new(),rendered:string_new()};
-        let indices: Vec<Column> = order(table.columns);
-        for row in &table.rows { hash_row(inout h,inout buf,table.columns,indices,row); }
-        out.push(TableDigest {name:string_from(table.name),rows:len(table.rows),sha256:finish(inout h)});
-    }
-    return move out;
-}
-pub fn digest_records(user_version: i64, defs: [Definition], tables: [Table]) -> RecordDigest ! alloc {
-    return RecordDigest {user_version:user_version,schema:digest_schema(defs),tables:digest_tables(tables)};
-}
-// {"stage": "type", "line": 5, "col": 75, "code": "foreign_owned_type", "message": "field rows cannot have the collection type Vec<crate::Row>", "fix": "only non-generic declarations may have Vec<i64>, Vec<bool> or String fields", "file": "digest_tables.pruv"}

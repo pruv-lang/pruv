@@ -77,7 +77,7 @@ the read path directly. No migration or storage code runs.
 
 ## Comparison to hand Rust
 
-The checker pairs 15 type declarations and 96 functions, comparing type
+The checker pairs 15 type declarations and 98 functions, comparing type
 members and per-function loop, capacity and push counts. The table gives
 the source review of types, ownership, iteration and allocation sites.
 Zero is local to the named function. Intrinsic calls and iterator loops
@@ -108,8 +108,8 @@ are excluded. G1 affects four signatures and their callers transitively.
 | without_plan_marks, visible_reply | Kept-line builder, optional normalized prefix, owned result | 0 |
 | heading, read_chip, classify_chip, extent | Borrowed tests, Chip flags, two lead offsets, temporary text only on angle bracket candidates | 0 |
 | split_reply_body | Next boundary lookahead, one reserved output truncated in place | 0 |
-| narration_on, note_text, asks_user | Flag, borrowed title or detail, short-circuit approval scan | 0 |
-| folds_as_progress | Borrowed turn and index, one bounded tool group scan | 0, calls G1 |
+| narration_on, note_text, question_ids, asks_user | Flag, borrowed title or detail, one borrowed ID set and membership lookups | 0 |
+| folds_as_progress, folds_with_ids | Borrowed turn and index, one bounded tool group scan | 0, calls G1 |
 | first_line, latest, recent | First eligible line or owned copy of last progress | 0, recent calls G1 |
 | split_content, turn_display | Plain text borrowed directly, two activity passes, borrowed ID set, moved note and split fields | 0, calls G1 |
 | display_text | Borrowed display, one joined output builder | 0 |
@@ -124,14 +124,10 @@ and the exact diagnostic. Both commands should fail at line 2.
 "$PRUVC" gaps/items.pruv --emit ll -o work/probe.ll
 ```
 
-**SHADOW-NARR-G2**. A proposed optimization would collect borrowed IDs
-of question and elicitation approvals once per turn. Both backends reject
-the helper returning a set borrowed from a Turn. The executable reference
-and port keep the same short-circuit approval scan. This is an optimization
-gap, separate from the four slice differences. Reproduce the line 3 error
-by substituting `gaps/question_ids.pruv` in the commands above.
-
-The current group scan can inspect N tools against M approvals in O(NM).
+The turn traversal collects question and elicitation IDs once into a set
+borrowed from approval fields. Checking N tools against M approvals takes
+O(N + M) expected set operations. The standalone fold entry builds its
+own set for a single call. See `gaps/question_ids.pruv` for the positive case.
 The judge calls the public fold entry separately per activity to observe
 every answer. This adds repeated input checks and LLVM conversions outside
 the product turn traversal. Serialized activities have distinct identity

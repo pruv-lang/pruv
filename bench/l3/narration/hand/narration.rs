@@ -1582,7 +1582,19 @@ fn note_text(a: &Activity) -> &str {
     }
 }
 
-fn asks_user(t: &Turn, a: &Activity) -> bool {
+fn question_ids(t: &Turn) -> HashSet<&str> {
+    let mut ids = HashSet::new();
+    for x in &t.approvals {
+        if x.kind == "question" || x.kind == "elicitation" {
+            if let Some(id) = x.item_id.as_deref() {
+                ids.insert(id);
+            }
+        }
+    }
+    ids
+}
+
+fn asks_user(ids: &HashSet<&str>, a: &Activity) -> bool {
     if let Some(asks) = a.asks_user {
         if asks {
             return true;
@@ -1600,12 +1612,14 @@ fn asks_user(t: &Turn, a: &Activity) -> bool {
             return true;
         }
     }
-    t.approvals.iter().any(|x| {
-        x.item_id.as_deref() == Some(&a.id) && (x.kind == "question" || x.kind == "elicitation")
-    })
+    ids.contains(a.id.as_str())
 }
 
 pub fn folds_as_progress(t: &Turn, at: usize) -> bool {
+    folds_with_ids(t, at, &question_ids(t))
+}
+
+fn folds_with_ids(t: &Turn, at: usize, ids: &HashSet<&str>) -> bool {
     if at >= t.activity.len() {
         return false;
     }
@@ -1635,12 +1649,12 @@ pub fn folds_as_progress(t: &Turn, at: usize) -> bool {
         }
         if tool.note_id.as_deref() == Some(&a.id) {
             grouped = true;
-            if asks_user(t, tool) {
+            if asks_user(ids, tool) {
                 return false;
             }
         } else if !grouped && tool.note_id.as_deref().unwrap_or("").is_empty() {
             legacy = true;
-            asked = asked || asks_user(t, tool);
+            asked = asked || asks_user(ids, tool);
         }
     }
     grouped || legacy && !asked
@@ -1716,13 +1730,14 @@ pub fn turn_display(t: &Turn, growing: bool) -> TurnDisplay {
     }
     let mut split = split_content(&t.reply, true, growing);
     let raw = trim(&t.reply);
+    let ids = question_ids(t);
     let mut folded = HashSet::new();
     let mut at = t.activity.len();
     for i in 0..t.activity.len() {
         let a = &t.activity[i];
         if a.kind == "note" {
             at = i;
-            if folds_as_progress(t, i) {
+            if folds_with_ids(t, i, &ids) {
                 folded.insert(a.id.as_str());
             }
         }

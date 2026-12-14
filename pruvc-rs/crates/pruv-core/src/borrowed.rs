@@ -90,6 +90,12 @@ pub(crate) fn text_list_result(f: &Function) -> bool {
     f.borrowed_result && f.ret == "vec<string>"
 }
 
+/// A typed entry owns only the outer vector. The logical element stays R.
+pub(crate) fn record_list_result(f: &Function) -> Option<&str> {
+    if !f.borrowed_result { return None; }
+    f.ret.strip_prefix("vec<")?.strip_suffix('>').filter(|t| !t.contains('<') && crate::typeinfo::is_user_type(t))
+}
+
 /// The checker and proof use Option<R>. The typed entry lends its payload.
 pub(crate) fn record_result(f: &Function) -> Option<&str> {
     if !f.borrowed_result { return None; }
@@ -104,7 +110,7 @@ pub(crate) fn key_table(l: &Let) -> bool { l.borrowed && table_type(&l.ty) }
 
 pub(crate) fn key_call(c: &Call) -> bool {
     matches!(c.name.as_str(), "map_new" | "map_with_capacity" | "map_insert" | "map_get"
-        | "map_lookup" | "map_contains" | "set_new" | "set_with_capacity" | "set_insert" | "set_contains")
+        | "map_lookup" | "map_contains" | "set_new" | "set_with_capacity" | "set_insert" | "set_contains" | "set_remove")
         && c.targs.as_ref().and_then(|ts| ts.first()).and_then(table_key).is_some()
 }
 
@@ -348,7 +354,9 @@ fn prepare_block(body: &mut [Stmt], permitted: bool, structs: &HashSet<String>, 
             Stmt::Let(s) if !s.is_place() => {
                 // R-6g9-6: mutability is allowed for a borrowing struct, but not for a ref local.
                 if !(permitted && structs.contains(&s.ty) && (!s.mutable || !enums.contains(&s.ty))) {
-                    s.borrowed = annotation(&mut s.ty, s.line, s.col, permitted && !s.mutable, true, structs)?;
+                    let allow = permitted && (!s.mutable || is_option_str_view(&s.ty)
+                        && matches!(&s.value, Expr::Ctor(c) if c.name == "None"));
+                    s.borrowed = annotation(&mut s.ty, s.line, s.col, allow, true, structs)?;
                 }
             }
             Stmt::If(s) => {
@@ -374,6 +382,9 @@ fn owns_storage(ty: &str, declarations: &HashMap<&str, &StructDecl>, seen: &mut 
         || t.owner.is_none() && !declarations.contains_key(t.name.as_str())
             && matches!(t.name.as_str(), "String" | "Vec" | "VecDeque" | "HashSet" | "HashMap") {
         return true;
+    }
+    if t.name == "option" && t.args.len() == 1 {
+        return owns_storage(&t.args[0].to_key(), declarations, seen);
     }
     if !seen.insert(t.name.clone()) { return false; }
     declarations.get(t.name.as_str()).is_some_and(|d| d.fields.iter().any(|f| owns_storage(&f.ty, declarations, seen)))
@@ -555,6 +566,19 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
                 annotation(&mut p.ty, f.line, f.col, read_u16_view, false, &borrowing)?;
             }
         }
+        if let Some(record) = record_list_type(&f.ret, &records) {
+            let Some([source]) = f.borrow_from.as_deref() else { return Err(signature(f.line, f.col)) };
+            if !host_text || f.cost.is_some() || f.params.iter().any(|p| p.take)
+                || !owns_storage(&record, &declarations, &mut HashSet::new())
+                || !f.params.iter().any(|p| &p.name == source && (p.ty == format!("Vec<{record}>")
+                    || records.contains(&p.ty) && owns_storage(&p.ty, &declarations, &mut HashSet::new()))) {
+                return Err(signature(f.line, f.col));
+            }
+            f.ret = format!("vec<{record}>");
+            f.borrowed_result = true;
+            prepare_block(&mut f.body, true, &borrowing, &enums, &records, &f.params)?;
+            continue;
+        }
         if let Some(base) = f.ret.strip_prefix("option<@ref<").and_then(|t| t.strip_suffix(">>"))
             .filter(|t| records.contains(*t) && owns_storage(t, &declarations, &mut HashSet::new())) {
             // A typed host entry may project a read record or a record vector
@@ -633,7 +657,7 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
                     // field (or a read-matched `Option<String>` field's payload) of a read record parameter
                     // (`a: S` or `a: ref S`); hand `fn f<'a>(a: &'a S) -> &'a str`
                     // A record with no String storage is a Copy value passed by value; it has no text to lend
-                    let read_record = permitted && (f.ret == "str" || is_option_str_view(&f.ret)) && records.contains(&p.ty) && p.mode_pos.is_none()
+                    let read_record = permitted && (f.ret == "str" || is_option_str_view(&f.ret) || f.ret == "hashset<string>") && records.contains(&p.ty) && p.mode_pos.is_none()
                         && owns_storage(&p.ty, &declarations, &mut HashSet::new());
                     if p.take || !(is_view_base(&p.ty) || read_vec || read_record || (borrowing.contains(&p.ty) && p.mode_pos.is_none())) {
                         return Err(signature(f.line, f.col));
@@ -683,7 +707,7 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
             let Node::Expr(Expr::Call(c)) = n else { return };
             let Some(callee) = functions.get(c.name.as_str()) else { return };
             // A list result must not re-enter the program as an owned Vec<String>.
-            if record_result(callee).is_some() || text_list_result(callee) || callee.params.iter().any(|p| p.by_ref && p.ty.starts_with("option<")) {
+            if record_result(callee).is_some() || record_list_result(callee).is_some() || text_list_result(callee) || callee.params.iter().any(|p| p.by_ref && p.ty.starts_with("option<")) {
                 bad = Some((c.line, c.col));
             }
             for (i, a) in c.args.iter().enumerate() {
@@ -777,7 +801,8 @@ fn table_uses(e: &Expr, names: &HashMap<String, TableBinding>, funcs: &HashMap<&
             let ok = match c.name.as_str() {
                 "len" => matches!(c.args[0], Expr::Var(_)),
                 "map_lookup" | "map_get" | "map_contains" | "set_contains" => table_args(c, &binding.ty) && matches!(c.args[0], Expr::Var(_)),
-                "set_insert" => !binding.read_only && table_args(c, &binding.ty) && matches!(c.args[0], Expr::InoutArg(_)),
+                "set_insert" | "set_remove" => !binding.read_only && table_args(c, &binding.ty)
+                    && (c.name != "set_remove" || binding.ty == "hashset<string>") && matches!(c.args[0], Expr::InoutArg(_)),
                 _ => false,
             };
             if ok { return c.args[1..].iter().try_for_each(|a| table_uses(a, names, funcs)); }
@@ -1380,7 +1405,7 @@ impl Analysis<'_> {
             match e {
                 Expr::Move(m) if m.fields.is_empty() && expr_ty(e).as_deref().is_some_and(|ty|
                     self.records.contains_key(ty) || self.enums.contains_key(ty) || table_type(ty)
-                        || ty == "vec<string>" && self.lists.borrow().contains_key(&m.name)) => match locals.get(&m.name) {
+                        || ty.starts_with("vec<") && self.lists.borrow().contains_key(&m.name)) => match locals.get(&m.name) {
                     Some(Origin::View(held)) => roots = held.clone(),
                     _ => merge(&mut roots, Source::direct(&m.name), Access::Read),
                 },
@@ -1699,10 +1724,10 @@ impl Analysis<'_> {
         }
         match st {
             Stmt::Let(s) if s.is_place() => {}
-            Stmt::Let(s) if key_table(s) || is_view_list(s) || is_record_view_list(s) || self.doc_lists.borrow().contains(&s.name) => {
+            Stmt::Let(s) if key_table(s) || s.mutable && is_option_str_view(&s.ty) || is_view_list(s) || is_record_view_list(s) || self.doc_lists.borrow().contains(&s.name) => {
                 let names = self.visible.borrow().iter().cloned().collect();
                 self.list_scope.borrow_mut().insert(s.name.clone(), names);
-                if key_table(s) && matches!(&s.value, Expr::Call(c) if !key_call(c)) {
+                if s.mutable && is_option_str_view(&s.ty) || key_table(s) && matches!(&s.value, Expr::Call(c) if !key_call(c)) {
                     self.list_push(&s.name, &s.value, locals)?;
                 }
                 let roots = self.lists.borrow().get(&s.name).cloned().unwrap_or_default();
@@ -1716,6 +1741,10 @@ impl Analysis<'_> {
             Stmt::Let(s) => self.owned(&s.value, locals)?,
             // R-6g9-18: the push already added the element's provenance to the list.
             Stmt::Assign(s) if self.preserves_collection_loans(s) => {}
+            Stmt::Assign(s) if self.lists.borrow().contains_key(&s.name) && expr_ty(&s.value).as_deref().is_some_and(is_option_str_view) => {
+                self.list_push(&s.name, &s.value, locals)?;
+                return Ok(Some(self.provenance(&s.value, locals)?));
+            }
             Stmt::Assign(s) => return self.check_store(&s.name, &s.value, true, st.position(), locals),
             Stmt::FieldAssign(s) => {
                 if self.holds_host(&s.value, locals) {
@@ -1817,7 +1846,20 @@ impl Analysis<'_> {
         let mut locals_undo: Vec<(String, Option<Origin>)> = Vec::new();
         let mut scope_undo: Vec<(&'a str, Option<usize>)> = Vec::new();
         let visible = self.visible.borrow().len();
-        for st in body {
+        // After the last conditional or loop write, an unconditional option
+        // replacement has exactly the RHS roots. Earlier joins keep their union.
+        let mut last_join = HashMap::new();
+        let top = graph.points.is_empty();
+        if top && !self.lists.borrow().is_empty() && body.iter().any(|st| matches!(st, Stmt::Let(l) if l.mutable && is_option_str_view(&l.ty))) {
+            for (i, st) in body.iter().enumerate() {
+                if !matches!(st, Stmt::Assign(_)) {
+                    crate::check::walk_assignments(std::slice::from_ref(st), &mut |name, _| {
+                        last_join.insert(name.to_owned(), i);
+                    });
+                }
+            }
+        }
+        for (i, st) in body.iter().enumerate() {
             // P10 (G-B4-Q1): a store of a copied scalar evaluates its operands (index, then value) into locals
             // before it writes the target, so those operands are their own point: a view whose last read is in
             // them is dead at the write, as under NLL.
@@ -1877,7 +1919,19 @@ impl Analysis<'_> {
                 match self.statement(f, st, locals, &mut locals_undo) {
                     Err(e) => graph.failure = Some((n, e)),
                     // R-6g9-6: a whole rebind that moves a root its new value borrows conflicts like a `let`.
-                    Ok(Some(roots)) if point.kill.is_some() => point.own_move = moved_root(st, &roots),
+                    Ok(Some(roots)) if point.kill.is_some() => {
+                        point.own_move = moved_root(st, &roots);
+                        if let Stmt::Assign(a) = st {
+                            if top && expr_ty(&a.value).as_deref().is_some_and(is_option_str_view)
+                                && last_join.get(&a.name).is_none_or(|&j| i > j) {
+                                let bit = graph.borrows.len();
+                                point.kill = Some(bit);
+                                scope_undo.push((&a.name, scope.insert(&a.name, bit)));
+                                locals_undo.push((a.name.clone(), locals.insert(a.name.clone(), Origin::View(roots.clone()))));
+                                graph.borrows.push(roots);
+                            }
+                        }
+                    }
                     Ok(_) => {}
                 }
             }
@@ -2061,7 +2115,7 @@ pub(crate) fn check(prog: &Program, place_functions: &PlaceFunctions, extended: 
         let (mut tables, mut declared): (Vec<String>, Vec<(String, i64, i64)>) = (Vec::new(), Vec::new());
         crate::foreign_shim::walk_stmts(&f.body, &mut |n| match n {
             Node::Let(l) => {
-                if key_table(l) { tables.push(l.name.clone()); }
+                if key_table(l) || l.mutable && is_option_str_view(&l.ty) { tables.push(l.name.clone()); }
                 declared.push((l.name.clone(), l.line, l.col));
             }
             Node::ForMap(m) => {
@@ -2071,7 +2125,7 @@ pub(crate) fn check(prog: &Program, place_functions: &PlaceFunctions, extended: 
             _ => {}
         });
         arm_binders(&f.body, &mut declared);
-        if record_result(f).is_some() && declared.iter().any(|(n, _, _)| f.borrow_from.iter().flatten().any(|source| source == n)) {
+        if (record_result(f).is_some() || record_list_result(f).is_some() || f.borrowed_result && table_type(&f.ret)) && declared.iter().any(|(n, _, _)| f.borrow_from.iter().flatten().any(|source| source == n)) {
             return Err(signature(f.line, f.col));
         }
         for t in tables.iter().chain(&lists) {
@@ -2309,7 +2363,7 @@ fn view_lists(f: &Function, funcs: &HashMap<&str, &Function>) -> Res<Vec<String>
         }
         Ok(())
     }
-    block(&f.body, &set, funcs, text_list_result(f))?;
+    block(&f.body, &set, funcs, text_list_result(f) || record_list_result(f).is_some())?;
     Ok(lists)
 }
 

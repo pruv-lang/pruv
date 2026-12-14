@@ -103,46 +103,6 @@ impl<'a> Input<'a> {
         }
     }
 }
-#[cfg(not(hand))]
-struct Table {
-    name: String,
-    keys: Vec<String>,
-    columns: Vec<String>,
-    rows: Vec<Row>,
-}
-#[cfg(not(hand))]
-fn test_table(t: Table) -> TableDigest {
-    let cells = t
-        .rows
-        .into_iter()
-        .flat_map(|r| r.cells)
-        .map(|v| {
-            let mut c = FixtureCell {
-                kind: 0,
-                s: String::new(),
-                x: 0.0,
-                bytes: Vec::new(),
-            };
-            match v {
-                Cell::Null => {}
-                Cell::Text(s) => {
-                    c.kind = 1;
-                    c.s = s
-                }
-                Cell::Num(x) => {
-                    c.kind = 2;
-                    c.x = x
-                }
-                Cell::Blob(b) => {
-                    c.kind = 3;
-                    c.bytes = b
-                }
-            }
-            c
-        })
-        .collect::<Vec<_>>();
-    fixture(&t.name, &t.columns, &cells)
-}
 fn main() {
     let smoke = std::env::args().nth(1).as_deref() == Some("smoke");
     for line in io::stdin().lock().lines() {
@@ -205,16 +165,10 @@ fn main() {
             .iter()
             .map(|t| hex(&query(&t.name, &t.keys)))
             .collect::<Vec<_>>();
-        #[cfg(hand)]
         let (version, schema, digests) = {
             let d = digest_records(version, &defs, &tables);
             (d.user_version, d.schema, d.tables)
         };
-        #[cfg(not(hand))]
-        let (schema, digests) = (
-            digest_schema(&defs),
-            tables.into_iter().map(test_table).collect::<Vec<_>>(),
-        );
         let mut out = format!("{} {} {}", version, schema.as_str(), list(&names));
         assert_eq!(names.len(), digests.len());
         for (i, t) in digests.iter().enumerate() {
@@ -250,16 +204,4 @@ fn main() {
         }
         println!("{out}");
     }
-}
-
-#[cfg(native)]
-enum Cell {
-    Null,
-    Text(String),
-    Num(f64),
-    Blob(Vec<u8>),
-}
-#[cfg(native)]
-struct Row {
-    cells: Vec<Cell>,
 }

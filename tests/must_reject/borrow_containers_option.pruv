@@ -1,0 +1,9 @@
+pub fn bad() -> bool ! alloc {
+  let mut owner: String = string_from("a");
+  let mut o: Option<ref str> = None;
+  let v: ref str = owner;
+  o = Some(v);
+  owner = string_from("b");
+  if let Some(s) = o { return len(s) > 0; }
+  return false;
+}

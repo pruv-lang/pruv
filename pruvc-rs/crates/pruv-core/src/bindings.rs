@@ -1812,21 +1812,31 @@ pub fn owned_header(prog: &Program) -> String {
 // A borrowed result identifies one read-only slot in the temporary mirror.
 // Resolve it before Keep drops. The returned reference always comes from the
 // original Rust value, even for duplicate records with empty strings.
-fn record_loan(body: &mut Vec<String>, tt: &TypeTable, ty: &str, target: &str, host: &str, mirror: &str) {
+fn record_loan(body: &mut Vec<String>, tt: &TypeTable, ty: &str, target: &str, host: &str, mirror: &str,
+    index: bool) -> bool {
     if ty == target {
+        if index {
+            body.push(format!("pruv__loans.insert(::std::ptr::addr_of!({mirror}).cast::<::std::ffi::c_void>(), &{host});"));
+            return false;
+        }
         body.push(format!("if ::std::ptr::addr_of!({mirror}).cast::<::std::ffi::c_void>() == pruv__loan {{ return Some(&{host}); }}"));
-        return;
+        return false;
     }
     if crate::llvmgen::native_vec_elem(ty) == Some(target) {
+        if index {
+            body.push(format!("for (row, slot) in {host}.iter().zip({mirror}.as_slice()) {{ pruv__loans.insert(::std::ptr::from_ref(slot).cast::<::std::ffi::c_void>(), row); }}"));
+            return false;
+        }
         body.push(format!("{{ let pruv__slots = {mirror}.as_slice(); if pruv__slots.as_ptr_range().contains(&pruv__loan.cast::<pruv_elements::{target}>()) {{ let pruv__index = (pruv__loan as usize - pruv__slots.as_ptr() as usize) / ::std::mem::size_of::<pruv_elements::{target}>(); return {host}.get(pruv__index); }} }}"));
-        return;
+        return false;
     }
     if let Some(TypeDecl::Struct(s)) = tt.decl(ty) {
+        let mut nested = false;
         for field in &s.fields {
             let name = &field.name;
-            record_loan(body, tt, &field.ty, target, &format!("{host}.{name}"), &format!("{mirror}.{name}"));
+            nested |= record_loan(body, tt, &field.ty, target, &format!("{host}.{name}"), &format!("{mirror}.{name}"), index);
         }
-        return;
+        return nested;
     }
     // A read match on an optional batch keeps the original element storage.
     // Descend through the two matching wrappers only when they can contain R.
@@ -1834,13 +1844,15 @@ fn record_loan(body: &mut Vec<String>, tt: &TypeTable, ty: &str, target: &str, h
         (t, format!("if let (Some(pruv__row), pruv_elements::PruvOption::Some(pruv__slot)) = (&{host}, &{mirror}) {{"))
     } else if let Some(t) = mirror_vec_elem(tt, ty) {
         (t, format!("for (pruv__row, pruv__slot) in {host}.iter().zip({mirror}.as_slice()) {{"))
-    } else { return };
+    } else { return false };
     let start = body.len();
-    record_loan(body, tt, inner, target, "(*pruv__row)", "(*pruv__slot)");
+    let nested = record_loan(body, tt, inner, target, "(*pruv__row)", "(*pruv__slot)", index);
     if body.len() > start {
         body.insert(start, header);
         body.push("}".into());
+        return nested || crate::llvmgen::host_option_payload(ty).is_none();
     }
+    false
 }
 
 pub fn gen_bindings(prog: &Program) -> Result<String, String> {
@@ -2377,7 +2389,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                     format!("{}: {}", p.name, rty(&p.ty, false))
                 } else if crate::llvmgen::host_enum(&tt, &p.ty).is_some() || crate::llvmgen::host_record_param(&tt, p).is_some() {
                     // GAPFIX-14c6: a plain (Copy) record or enum passes by value unless declared `ref`, as in the rs/rust output
-                    format!("{}: {}{}", p.name, if crate::borrowed::record_result(f).is_some() && f.borrow_from.iter().flatten().any(|n| n == &p.name) {
+                    format!("{}: {}{}", p.name, if (crate::borrowed::record_result(f).is_some() || crate::borrowed::record_list_result(f).is_some()) && f.borrow_from.iter().flatten().any(|n| n == &p.name) {
                         "&'a "
                     } else if p.take || plain_ty(&tt, &p.ty, 0) && !p.by_ref { "" } else { "&" }, p.ty)
                 } else if p.nominal_slice && p.ty == "vec<usize>" {
@@ -2385,7 +2397,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 } else if p.nominal_slice {
                     format!("{}: &[{}]", p.name, mirror_vec_elem(&tt, &p.ty).unwrap())
                 } else if crate::llvmgen::host_descriptor(&tt, &p.ty) && mirror_vec_elem(&tt, &p.ty).is_some() {
-                    format!("{}: {}{}", p.name, if p.take { "" } else { "&" }, rty(&p.ty, false))
+                    format!("{}: {}{}", p.name, if p.take { "" } else if crate::borrowed::record_list_result(f).is_some() && f.borrow_from.iter().flatten().any(|n| n == &p.name) { "&'a " } else { "&" }, rty(&p.ty, false))
                 } else if crate::gtype::key_is_scalar_vec(&p.ty) {
                     // K14-G2: a top-level Vec<scalar> is the std Vec of the rs/rust output
                     format!("{}: {}{}", p.name, if p.take { "" } else { "&" }, rty(&p.ty, false))
@@ -2415,6 +2427,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         let ps = ps.join(", ");
         let ret = if let Some(record) = crate::borrowed::record_result(f) {
             format!(" -> ::std::option::Option<&'a {record}>")
+        } else if let Some(record) = crate::borrowed::record_list_result(f) {
+            format!(" -> ::std::vec::Vec<&'a {record}>")
         } else if f.ret == "result<vec<i64>>" { " -> ::std::result::Result<::std::vec::Vec<i64>, i64>".to_string() } else if crate::llvmgen::native_option_result(&tt, &f.ret) { format!(" -> {}", rty(&f.ret, false)) } else if let Some(e) = crate::llvmgen::host_nested_vec_ret(f) { format!(" -> ::std::vec::Vec<::std::vec::Vec<{}>>", if e == "string" { "::std::string::String" } else { e }) } else if crate::borrowed::text_list_result(f) { " -> ::std::vec::Vec<&'a str>".into() } else if crate::llvmgen::host_vec_string_ret(f) { " -> ::std::vec::Vec<::std::string::String>".to_string() } else if let Some(kind) = crate::llvmgen::host_map_ret(f) { format!(" -> ::std::collections::HashMap<::std::string::String, {}>", if kind == "string" { "::std::string::String" } else { kind }) } else if let Some(s) = crate::llvmgen::host_tuple(&tt,&f.ret) { format!(" -> {}",tuple_rust_ty(&tt,s)) } else if wide_option(&f.ret) { format!(" -> {}", rty(&f.ret, false)) } else if legacy_text_record(&f.ret) { format!(" -> {}", f.ret) } else if crate::llvmgen::host_enum(&tt, &f.ret).is_some() || crate::llvmgen::entry_record_result(&tt, f).is_some() { format!(" -> {}", f.ret) } else if crate::llvmgen::host_descriptor(&tt, &f.ret) && mirror_vec_elem(&tt, &f.ret).is_some() || crate::gtype::key_is_scalar_vec(&f.ret) { format!(" -> {}", rty(&f.ret, false)) } else if crate::llvmgen::host_descriptor(&tt, &f.ret) { format!(" -> {}", descriptor_type(&f.ret)) } else if f.ret == "unit" { String::new() } else if crate::llvmgen::view_ret(f) {
             // GAPFIX-2: a view result borrows the `from` arguments (`&'a`), or is read-only static data (`&'static`)
             let base = match f.ret.as_str() { "str" => "str", "array_u16" => "[u16]", _ => "[u8]" }; // GAPFIX-14a S4d
@@ -2824,7 +2838,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 .ok_or("missing borrowed record source")?;
             body.push(format!("let pruv__loan = {call};"));
             body.push("if pruv__loan.is_null() { return None; }".into());
-            record_loan(&mut body, &tt, &p.ty, target, &format!("(*{})", p.name), &format!("(*pruv__v_{})", p.name));
+            record_loan(&mut body, &tt, &p.ty, target, &format!("(*{})", p.name), &format!("(*pruv__v_{})", p.name), false);
             body.push("unreachable!(\"invalid borrowed record slot\")".into());
         } else if direct && f.ret == "option<usize>" {
             body.push(format!("let pruv__r = {call};"));
@@ -2882,7 +2896,26 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             // GAPFIX-14c5 A1-core: the element buffer moves to the host, each element adopted (pruv__adopt_vec_drop)
             body.push("let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };".into());
             body.push(format!("{callo};"));
-            if tt.byte_enums.contains(elem) {
+            if let Some(target) = crate::borrowed::record_list_result(f) {
+                let p = f.params.iter().find(|p| f.borrow_from.iter().flatten().any(|n| n == &p.name))
+                    .ok_or("missing borrowed vector source")?;
+                let mirror = if p.ty.starts_with("vec<") { format!("(*pruv__d_{})", p.name) } else { format!("(*pruv__v_{})", p.name) };
+                let host = format!("(*{})", p.name);
+                let mut lookup = Vec::new();
+                let nested = record_loan(&mut lookup, &tt, &p.ty, target, &host, &mirror, false);
+                // Direct buffers resolve in constant time. If the path crosses an
+                // outer vector, index its slots once instead of rescanning it per loan.
+                if nested {
+                    body.push("let mut pruv__loans = ::std::collections::HashMap::new(); if pruv__out.len > 0 {".into());
+                    record_loan(&mut body, &tt, &p.ty, target, &host, &mirror, true);
+                    body.push("} let pruv__resolve = |v| pruv__loans.get(&v).copied();".into());
+                } else {
+                    body.push(format!("let pruv__resolve = |pruv__loan: *const ::std::ffi::c_void| -> Option<&'a {target}> {{"));
+                    body.extend(lookup);
+                    body.push("None };".into());
+                }
+                body.push("pruv__adopt_vec_drop(pruv__out.data.cast::<*const ::std::ffi::c_void>(), pruv__out.len, pruv__out.cap, |v| pruv__resolve(v).expect(\"invalid borrowed record slot\"))".into());
+            } else if tt.byte_enums.contains(elem) {
                 body.push("pruv__adopt_vec(pruv__out.data.cast(), pruv__out.len, pruv__out.cap)".into());
             } else {
                 let inner = adopt_element(&tt, elem, "v");

@@ -115,7 +115,6 @@ record!(Part, id, text, created_at, attachment_ids, request_source);
 record!(Delivery, delegation_ids, chars, text, child_ids);
 record!(BranchFirst, id, request_source, merged, delivery);
 
-#[cfg(hand)]
 mod extra {
     use super::*;
     tags!(
@@ -126,6 +125,7 @@ mod extra {
     );
     record!(Attachment, id);
     record!(Item, id, state, text, delivery, attachments);
+    #[cfg(hand)]
     record!(IncomingDelivery, included, text, child_ids, sources);
     record!(Turn, id, request_source, merged, delivery);
     record!(Branch, first);
@@ -139,9 +139,11 @@ mod extra {
         from_queue,
         origin_approval
     );
+    #[cfg(hand)]
     record!(Reproduced, request_source, merged);
     pub fn judge(op: &str, i: &mut Input, o: &mut String) {
         match op {
+            #[cfg(hand)]
             "reproduce" => {
                 let turn = Turn::read(i);
                 let options = CopyOptions {
@@ -163,6 +165,7 @@ mod extra {
                     item.write(o);
                 }
             }
+            #[cfg(hand)]
             "apply" => {
                 let mut session = Session::read(i);
                 let mut turn = Turn::read(i);
@@ -244,10 +247,7 @@ fn main() {
                 clear_branch_source(&mut first, bool::read(i));
                 first.write(&mut o);
             }
-            #[cfg(hand)]
             _ => extra::judge(op, i, &mut o),
-            #[cfg(not(hand))]
-            _ => panic!("unported operation"),
         }
         assert!(i.next().is_none());
         println!("{o}");

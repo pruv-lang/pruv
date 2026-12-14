@@ -1,0 +1,9 @@
+pub struct Row { id: String, n: i64 }
+pub struct State { a: Option<Row>, b: Option<Row> }
+pub fn bad(inout s: State, c: bool) -> () ! alloc
+  requires is_some(s.a) && some_val(s.a).n == 0
+  ensures c ==> is_some(s.a) && some_val(s.a).n == 0
+{
+  let h = inout if c { s.a } else { s.b };
+  if let Some(f) = h { f.n = 7; }
+}

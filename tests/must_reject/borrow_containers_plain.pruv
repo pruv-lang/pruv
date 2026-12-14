@@ -1,0 +1,5 @@
+pub struct Item { n: i64 }
+pub fn select_items(a: Vec<Item>) -> Vec<ref Item> from(a) ! alloc {
+    let mut out: Vec<ref Item> = vec_new::<ref Item>();
+    return move out;
+}
