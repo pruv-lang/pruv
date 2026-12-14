@@ -1,0 +1,15 @@
+{
+  "name": "display",
+  "version": "0.1.0",
+  "root": "root.pruv",
+  "dependencies": {
+    "browdisp": {
+      "path": "../../browdisp",
+      "version": "0.1"
+    },
+    "text": {
+      "path": "../../pkgs/text",
+      "version": "0.1"
+    }
+  }
+}

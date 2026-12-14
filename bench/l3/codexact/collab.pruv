@@ -1,0 +1,190 @@
+// Collaboration activity rows only. Native agent cards use the separate native lane.
+mod root;
+pub enum Method { Call, Sub, Child, Close }
+pub struct Event {
+    method: Method, id: String, done: bool, status: String,
+    now: i64, start: Option<i64>, end: Option<i64>,
+    tool: String, prompt: String, model: String, effort: String,
+    receivers: Vec<String>, thread: String, path: String, kind: String,
+}
+pub struct Arg { key: String, value: String }
+pub struct Wire { key: String, args: Vec<Arg> }
+pub struct Row {
+    dropped: bool, id: String, start: i64, end: Option<i64>, status: Option<crate::root::ActivityState>,
+    title: String, title_wire: Wire, detail: String, truncated: bool, detail_wire: Wire,
+}
+fn at(value: Option<i64>, now:i64) -> i64 {
+    match value {
+        Some(x) => { if x > 0 && x < 8640000000000000 { return x; } }
+        None => {}
+    }
+    return now;
+}
+struct State {
+    models: HashMap<String,String>, starts: HashMap<String,i64>,
+    visible: HashMap<String,i64>, dropped: HashMap<String,bool>
+}
+fn child(inout state:State, thread:str, model:str) -> () ! alloc {
+    if !crate::root::item_accept(thread) { return; }
+    let known: bool = map_contains::<String,String>(state.models,thread);
+    if !known && len(state.models) >= 200 { return; }
+    if (len(model) > 0 || !known) && len(state.models) < 1099511627776 {
+        state.models = map_insert::<String,String>(move state.models,string_from(thread),string_from(model));
+    }
+}
+fn action(tag:str, sub:bool, english:bool) -> ref str from(tag) {
+    if sub {
+        if tag == "started" { if english { return "started"; } return "시작"; }
+        if tag == "interacted" { if english { return "message"; } return "메시지"; }
+        if tag == "interrupted" { if english { return "interrupted"; } return "중단"; }
+        if tag == "completed" { if english { return "ended"; } return "끝"; }
+    } else {
+        if tag == "spawnAgent" { if english { return "spawned"; } return "띄움"; }
+        if tag == "sendInput" || tag == "sendMessage" { if english { return "message"; } return "메시지"; }
+        if tag == "wait" { if english { return "waiting"; } return "기다림"; }
+        if tag == "closeAgent" { if english { return "closed"; } return "닫음"; }
+        if tag == "resumeAgent" { if english { return "resumed"; } return "다시 시작"; }
+        if tag == "interruptAgent" { if english { return "interrupted"; } return "중단"; }
+        if tag == "followupTask" { if english { return "follow-up"; } return "후속 작업"; }
+        if tag == "listAgents" { if english { return "list"; } return "목록"; }
+    }
+    return tag;
+}
+fn wire(key:str) -> Wire ! alloc {
+    return Wire { key:string_from(key), args:vec_new::<Arg>() };
+}
+fn arg(inout w:Wire, key:str, value:str) -> () ! alloc {
+    if len(w.args) < 1099511627776 {
+        w.args = vec_push::<Arg>(move w.args, Arg {key:string_from(key),value:string_from(value)});
+    }
+}
+fn names(key:str, tag:str, sub:bool) -> Wire ! alloc {
+    let mut w: Wire = wire(key);
+    arg(inout w,"action",action(tag,sub,false));
+    arg(inout w,"actionEn",action(tag,sub,true));
+    return move w;
+}
+fn append(inout s:String, piece:str) -> () ! alloc {
+    if len(s)+len(piece) <= 1099511627776 { s = string_push_str(move s,piece); }
+}
+fn call(inout row:Row, e:Event) -> () ! alloc {
+    if len(e.prompt) > 1099511627773 { return; }
+    let first: String = crate::root::title(e.prompt);
+    row.title = string_from("하위 에이전트 ");
+    append(inout row.title,action(e.tool,false,false));
+    if len(first)>0 {
+        append(inout row.title," · ");
+        append(inout row.title,first);
+        row.title_wire = names("wireWork.activity.subAgentPrompt",e.tool,false);
+        arg(inout row.title_wire,"prompt",first);
+    } else {
+        row.title_wire = names("wireWork.activity.subAgent",e.tool,false);
+    }
+    let model: bool = len(e.model)>0;
+    let effort: bool = len(e.effort)>0;
+    if len(e.prompt)==0 && (model || effort) {
+        let key: ref str = if model && effort { "wireWork.activity.modelEffort" }
+            else { if model { "wireWork.activity.modelOnly" } else { "wireWork.activity.effortOnly" } };
+        row.detail_wire = wire(key);
+        if model { arg(inout row.detail_wire,"model",e.model); }
+        if effort { arg(inout row.detail_wire,"effort",e.effort); }
+    }
+    let mut body: String = string_from(e.prompt);
+    if len(body)>0 && (model || effort) { append(inout body,"\n\n"); }
+    if model { append(inout body,"모델 "); append(inout body,e.model); }
+    if model && effort { append(inout body," · "); }
+    if effort { append(inout body,"추론 "); append(inout body,e.effort); }
+    let n: usize = crate::root::head_len(body);
+    row.truncated = n < len(body);
+    body = string_truncate(move body,i64(n));
+    row.detail = move body;
+}
+fn sub(inout row:Row,e:Event,model:str) -> () ! alloc {
+    let mut title: String = string_from("하위 에이전트 ");
+    append(inout title,action(e.kind,true,false));
+    append(inout title," · ");
+    append(inout title,e.path);
+    if len(model)>0 { append(inout title," · "); append(inout title,model); }
+    if len(title)>1099511627773 || len(e.path)>1099511627773 { return; }
+    row.title = crate::root::title(title);
+    if len(e.path)==0 {
+        row.title_wire = names("wireWork.activity.subAgent",e.kind,true);
+    } else {
+        let key: ref str = if len(model)==0 { "wireWork.activity.subAgentPath" } else { "wireWork.activity.subAgentPathModel" };
+        row.title_wire = names(key,e.kind,true);
+        let path: String = crate::root::title(e.path);
+        arg(inout row.title_wire,"agentPath",path);
+        if len(model)>0 { arg(inout row.title_wire,"model",model); }
+    }
+    if string_eq(e.kind,"interrupted") { row.status=Some(crate::root::ActivityState::Failed); }
+    else if e.done { row.status=Some(crate::root::ActivityState::Completed); }
+    else { row.status=Some(crate::root::ActivityState::Running); }
+}
+fn blank() -> Row ! alloc {
+    return Row { dropped:true, id:string_new(), start:0, end:None, status:None, title:string_new(), title_wire:wire(""),
+        detail:string_new(), truncated:false, detail_wire:wire("") };
+}
+pub fn collab(events:Vec<Event>) -> Vec<Row> ! alloc {
+    let mut state: State = State {
+        models:map_new::<String,String>(), starts:map_new::<String,i64>(),
+        visible:map_new::<String,i64>(), dropped:map_new::<String,bool>()
+    };
+    let mut out: Vec<Row> = vec_new::<Row>();
+    for i in 0..len(events)
+        invariant len(out) <= i
+    {
+        let e: ref Event = vec_get::<Event>(events,i);
+        if e.method == Method::Close { break; }
+        if e.method == Method::Child { child(inout state,e.thread,e.model); continue; }
+        if !crate::root::item_accept(e.id) { continue; }
+        if !e.done && len(state.starts) < 10000 && !map_contains::<String,i64>(state.starts,e.id) {
+            state.starts = map_insert::<String,i64>(move state.starts,string_from(e.id),at(e.start,e.now));
+        }
+        let mut id: String = string_from(e.id);
+        if e.method == Method::Sub {
+            child(inout state,e.thread,"");
+            append(inout id,":");
+            append(inout id,e.kind);
+        } else {
+            for receiver in e.receivers.iter() { child(inout state,receiver,e.model); }
+        }
+        let mut start: i64 = 0;
+        match map_get::<String,i64>(state.visible,id) {
+            Some(prior) => { start = prior; }
+            None => {
+                if map_contains::<String,bool>(state.dropped,id) { continue; }
+                if len(state.visible)>=200 {
+                    if len(state.dropped)<10000 {
+                        state.dropped=map_insert::<String,bool>(move state.dropped,move id,true);
+                    }
+                    out=vec_push::<Row>(move out,blank());
+                    continue;
+                }
+                match map_get::<String,i64>(state.starts,id) {
+                    Some(ms) => { start = ms; }
+                    None => {
+                        let stamp: Option<i64> = if e.start == None { e.end } else { e.start };
+                        start = at(stamp,e.now);
+                    }
+                }
+                state.visible=map_insert::<String,i64>(move state.visible,string_from(id),start);
+            }
+        }
+        let mut row: Row = blank();
+        row.dropped = false;
+        row.id = move id;
+        row.start = start;
+        if e.done { row.end = Some(at(e.end,e.now)); }
+        if e.method==Method::Sub {
+            match map_get::<String,String>(state.models,e.thread) {
+                Some(model) => { sub(inout row,e,model); }
+                None => { sub(inout row,e,""); }
+            }
+        } else {
+            row.status = crate::root::status(e.status,e.done);
+            call(inout row,e);
+        }
+        out=vec_push::<Row>(move out,move row);
+    }
+    return move out;
+}

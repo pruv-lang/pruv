@@ -1,0 +1,291 @@
+// Child model hints affect the activity title only. This stream emits card updates and observations.
+pub enum State { Starting, Running, Completed, Failed, Interrupted, Closed, Unconfirmed }
+pub struct Spawn {
+    present: bool, parent_snake: Option<String>, parent_camel: String,
+    path_snake: Option<String>, path_camel: Option<String>,
+}
+pub struct Message { ty: String, phase: String, text: String }
+pub struct Turn { items: Vec<Message> }
+pub struct Receiver { id: String, status: String, message: String }
+pub struct Event {
+    method:String, thread_id:String, id:String, ty:String, kind:String,
+    tool:String, text:String, phase:String, status:String, done:bool,
+    model:String, effort:String, path:String, to_model:String, parent:Option<String>,
+    camel:Spawn, snake:Spawn, start:i64, end:i64, data:Vec<Turn>,
+    receivers:Vec<String>, states:Vec<Receiver>,
+}
+pub struct Agent {
+    id:String, state:State, started:i64, completed:i64, task:String,
+    requested_model:String, requested_effort:String, call_id:String, path:String,
+    parent:String, configured_model:String, configured_effort:String,
+    model:String, answer:String, cut:bool, error:String,
+}
+pub struct Notice { agent:Agent, first:bool, ended:bool }
+struct Slot { agent:Agent, notified:bool }
+
+fn at(ms:i64, now:i64)->i64 {
+    if ms>0 && ms<8640000000000000 {return ms;}
+    return now;
+}
+fn valid(id:str)->bool ensures result ==> len(id) <= 800 {
+    return len(id)>0 && len(id)<=800 && id.encode_utf16().count()<=200;
+}
+fn terminal(s:State)->bool {
+    return s==State::Completed || s==State::Failed || s==State::Interrupted;
+}
+fn mapped(s:str)->Option<State> {
+    if s=="pendingInit" {return Some::<State>(State::Starting);}
+    if s=="running" {return Some::<State>(State::Running);}
+    if s=="completed" {return Some::<State>(State::Completed);}
+    if s=="errored" {return Some::<State>(State::Failed);}
+    if s=="interrupted" {return Some::<State>(State::Interrupted);}
+    if s=="shutdown" {return Some::<State>(State::Closed);}
+    return None::<State>;
+}
+fn trim(s:str)->ref str from(s) {
+    let mut lo:usize = 0;
+    let mut hi:usize = 0;
+    for (i,c) in s.char_indices()
+        invariant lo <= hi && hi <= index(c)
+        invariant is_char_boundary(s,lo) && is_char_boundary(s,hi)
+    {
+        if i64(c)!=65279 && (i64(c)==133 || !c.is_whitespace()) {
+            if hi==0 {lo=usize(i);}
+            hi=usize(i)+c.len_utf8();
+        }
+    }
+    return subview(s,i64(lo),i64(hi));
+}
+fn prefix(s:str, limit:usize)->ref str from(s) {
+    let mut units:usize = 0;
+    for (i,c) in s.char_indices()
+        invariant units <= 2*index(c)
+    {
+        units=units+c.len_utf16();
+        if units>limit {return subview(s,0,i64(i));}
+    }
+    return subview(s,0,len(s));
+}
+fn lookup(slots:Vec<Slot>, id:str)->usize ensures 0 <= result && result <= len(slots) {
+    for i in 0..len(slots) {
+        if string_eq(vec_get::<Slot>(slots,i).agent.id,id) {return usize(i);}
+    }
+    return len(slots);
+}
+fn fresh(id:str,start:i64)->Slot ! alloc {
+    return Slot{agent:Agent{id:string_from(id),state:State::Starting,started:start,completed:0,task:string_new(),
+        requested_model:string_new(),requested_effort:string_new(),call_id:string_new(),path:string_new(),
+        parent:string_new(),configured_model:string_new(),configured_effort:string_new(),model:string_new(),
+        answer:string_new(),cut:false,error:string_new()},notified:false};
+}
+fn assign(inout dst:String, value:str)->bool ! alloc {
+    if len(value)==0 || string_eq(dst,value) {return false;}
+    dst=string_from(value);
+    return true;
+}
+fn answer(inout a:Agent, body:str)->bool ! alloc {
+    let kept:ref str=prefix(body,200000);
+    let cut:bool=len(kept)<len(body);
+    let changed:bool=assign(inout a.answer,kept);
+    let differs:bool=changed||cut!=a.cut;
+    a.cut=cut;
+    return differs;
+}
+fn transition(inout slot:Slot, s:State, force:bool, end:i64)->bool ! alloc {
+    let prev:State=slot.agent.state;
+    let mut changed:bool=false;
+    if force {
+        if terminal(prev)||prev==State::Closed||prev==State::Unconfirmed {
+            slot.agent.completed=0;
+            slot.agent.error=string_new();
+            slot.agent.answer=string_new();
+            slot.agent.cut=false;
+            slot.notified=false;
+        }
+    } else if s==State::Closed || terminal(s) {
+        if s==State::Closed && terminal(prev) {return false;}
+        changed=slot.agent.completed!=end;
+        slot.agent.completed=end;
+        if s==State::Completed && len(slot.agent.error)>0 {slot.agent.error=string_new(); changed=true;}
+    } else if terminal(prev)||prev==State::Closed||prev==State::Unconfirmed||(s==State::Starting&&prev==State::Running) {
+        return false;
+    }
+    slot.agent.state=s;
+    return changed||s!=prev;
+}
+fn parent(e:Event)->ref str from(e) {
+    if string_eq(e.method,"childRead") {if let Some(p)=e.parent {return p;}}
+    if e.camel.present {
+        if let Some(p)=e.camel.parent_snake {return p;}
+        return e.camel.parent_camel;
+    }
+    if let Some(p)=e.snake.parent_snake {return p;}
+    return e.snake.parent_camel;
+}
+fn path(e:Event)->ref str from(e) {
+    if e.camel.present {
+        if let Some(p)=e.camel.path_snake {return p;}
+        if let Some(p)=e.camel.path_camel {return p;}
+    } else {
+        if let Some(p)=e.snake.path_snake {return p;}
+        if let Some(p)=e.snake.path_camel {return p;}
+    }
+    return e.path;
+}
+fn collab(inout slot:Slot, e:Event, end:i64)->bool ! alloc {
+    let mut changed:bool=false;
+    if string_eq(e.tool,"spawnAgent") {
+        if assign(inout slot.agent.task,prefix(e.text,20000)) {changed=true;}
+        if assign(inout slot.agent.requested_model,e.model) {changed=true;}
+        if assign(inout slot.agent.requested_effort,e.effort) {changed=true;}
+        if assign(inout slot.agent.call_id,e.id) {changed=true;}
+    }
+    for r in e.states.iter() {
+        if !string_eq(r.id,slot.agent.id) {continue;}
+        if let Some(state)=mapped(r.status) {
+            let body:ref str=trim(r.message);
+            if state==State::Completed && len(body)>0 {
+                if len(slot.agent.answer)==0 {
+                    if answer(inout slot.agent,body) {changed=true;}
+                }
+                slot.notified=true;
+            }
+            if state==State::Failed || state==State::Interrupted {
+                if assign(inout slot.agent.error,prefix(body,500)) {changed=true;}
+            }
+            if transition(inout slot,state,false,end) {changed=true;}
+        }
+        break;
+    }
+    return changed;
+}
+fn patch(inout slot:Slot,e:Event,now:i64)->bool ! alloc {
+    let mut changed:bool=false;
+    let method:ref str=e.method;
+    if method=="item" {
+        let end:i64=at(e.end,now);
+        if string_eq(e.ty,"collabAgentToolCall") {return collab(inout slot,e,end);}
+        if assign(inout slot.agent.path,e.path) {changed=true;}
+        if string_eq(e.kind,"started") && len(slot.agent.call_id)==0 && len(e.id)<=800 {
+            slot.agent.call_id=string_push_str(string_from(e.id),":started");
+            changed=true;
+        }
+        let mut state:State=State::Starting;
+        if string_eq(e.kind,"completed") {state=State::Completed;}
+        else if string_eq(e.kind,"interrupted") {state=State::Interrupted;}
+        else if !string_eq(e.kind,"started") {return changed;}
+        if transition(inout slot,state,false,end) {changed=true;}
+    } else if method=="childThread"||method=="childRead" {
+        if assign(inout slot.agent.parent,parent(e)) {changed=true;}
+        if method=="childThread" {
+            if assign(inout slot.agent.path,path(e)) {changed=true;}
+        }
+        if assign(inout slot.agent.configured_model,e.model) {changed=true;}
+        if assign(inout slot.agent.configured_effort,e.effort) {changed=true;}
+    } else if method=="childTurn" {
+        if !e.done {return transition(inout slot,State::Running,true,now);}
+        let mut state:State=State::Interrupted;
+        if string_eq(e.status,"completed") {state=State::Completed;}
+        else if string_eq(e.status,"failed") {state=State::Failed;}
+        if state!=State::Completed {
+            if assign(inout slot.agent.error,prefix(trim(e.text),500)) {changed=true;}
+        }
+        if transition(inout slot,state,false,now) {changed=true;}
+    } else if method=="childMessage" {
+        slot.notified=true;
+        changed=answer(inout slot.agent,trim(e.text));
+    } else if method=="childRerouted" {
+        changed=assign(inout slot.agent.model,e.to_model);
+    } else if method=="childLastTurn" {
+        if slot.notified||len(e.data)==0 {return false;}
+        let turn:ref Turn=vec_get::<Turn>(e.data,0);
+        let mut i:usize=len(turn.items);
+        while i>0 invariant 0<=i && i<=len(turn.items) decreases i {
+            i=i-1;
+            let m:ref Message=vec_get::<Message>(turn.items,i64(i));
+            if string_eq(m.ty,"agentMessage") && !string_eq(m.phase,"commentary") {
+                let body:ref str=trim(m.text);
+                if len(body)>0 {return answer(inout slot.agent,body);}
+            }
+        }
+    }
+    return changed;
+}
+fn apply(inout slots:Vec<Slot>, inout out:Vec<Notice>, e:Event,id:str,root:str,now:i64)->() ! alloc
+    requires len(slots)<=10 && len(out)<1099511627776
+    ensures len(slots)<=10 && len(out)<=len(old(out))+1
+{
+    if !valid(id) {return;}
+    let i:usize=lookup(slots,id);
+    let first:bool=i==len(slots);
+    if first && i>=10 {return;}
+    let method:ref str=e.method;
+    if method=="item" {
+        if string_eq(e.ty,"subAgentActivity") && (id==root||string_eq(e.path,"/root")||(!string_eq(e.kind,"started")&&first)){return;}
+    } else if method=="childThread"||method=="childRead" {
+        let p:ref str=parent(e);
+        if method=="childRead" {if first || !string_eq(e.id,id){return;}} else if id==root{return;}
+        if (first||method=="childRead")&&(len(p)==0||(p!=root&&lookup(slots,p)==len(slots))) {return;}
+    } else if method=="childTurn" {
+        if e.done && !string_eq(e.status,"failed") && !string_eq(e.status,"completed") && !string_eq(e.status,"interrupted") {return;}
+    } else if method=="childMessage" {
+        if string_eq(e.phase,"commentary")||len(trim(e.text))==0 {return;}
+    } else if method=="childRerouted" {
+        if len(e.to_model)==0 {return;}
+    } else if method=="childLastTurn" {
+        if first {return;}
+    } else {return;}
+    if first {slots=vec_push::<Slot>(move slots,fresh(id,at(e.start,now)));}
+    match vec_at_mut::<Slot>(inout slots,i64(i)) {
+        Some(slot)=>{
+            let prev:State=slot.agent.state;
+            let changed:bool=patch(inout slot,e,now);
+            if changed||first {
+                out=vec_push::<Notice>(move out,Notice{agent:slot.agent,first:first,
+                    ended:prev!=slot.agent.state&&terminal(slot.agent.state)});
+            }
+        }
+        None=>{}
+    }
+}
+pub fn native_stream(events:Vec<Event>,root:str,now:i64)->Vec<Notice> ! alloc
+    requires len(events)<=1000000
+    requires forall k in 0..len(events): len(events[k].receivers)<=1000000
+{
+    let mut slots:Vec<Slot> = vec_new::<Slot>();
+    let mut out:Vec<Notice> = vec_new::<Notice>();
+    for e in events.iter()
+        invariant len(slots)<=10 && len(out)<=1000000*index(e)
+    {
+        if string_eq(e.method,"close") {
+            let mut i:usize=0;
+            while i<len(slots)
+                invariant 0<=i && i<=len(slots) && len(slots)<=10
+                invariant len(out)<=1000000000000+i
+                decreases len(slots)-i
+            {
+                match vec_at_mut::<Slot>(inout slots,i64(i)) {
+                    Some(slot)=>{
+                        if slot.agent.state==State::Starting||slot.agent.state==State::Running {
+                            slot.agent.state=State::Unconfirmed;
+                            out=vec_push::<Notice>(move out,Notice{agent:slot.agent,first:false,ended:false});
+                        }
+                    }
+                    None=>{}
+                }
+                i=i+1;
+            }
+            break;
+        } else if string_eq(e.method,"item") {
+            if !valid(e.id) {continue;}
+            if string_eq(e.ty,"collabAgentToolCall") {
+                let before:i64=len(out);
+                for id in e.receivers.iter()
+                    invariant len(slots)<=10 && len(out)<=before+index(id)
+                {apply(inout slots,inout out,e,id,root,now);}
+            } else if string_eq(e.ty,"subAgentActivity") {apply(inout slots,inout out,e,e.thread_id,root,now);}
+        } else if string_eq(e.method,"childThread") {apply(inout slots,inout out,e,e.id,root,now);}
+        else {apply(inout slots,inout out,e,e.thread_id,root,now);}
+    }
+    return move out;
+}

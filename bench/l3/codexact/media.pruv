@@ -1,0 +1,257 @@
+mod root;
+mod text;
+
+
+pub enum Method { Start, Complete, Close }
+pub struct Hit { url:String, title:String, snippet:String }
+pub struct Change { path:String, moved:String, kind:String, diff:String }
+pub struct Event {
+    method:Method, id:String, ty:String, status:String,
+    started:Option<i64>, completed:Option<i64>,
+    query:String, action:String, action_query:String, queries:Vec<String>,
+    url:String, pattern:String, results:Vec<Hit>, path:String,
+    revised:Option<String>, old_prompt:String, saved:Option<String>, old_saved:String,
+    changes:Vec<Change>,
+}
+pub struct Wire { key:String, prompt:String }
+pub struct Stat { added:usize, removed:usize }
+pub struct Activity {
+    id:String, started:i64, completed:Option<i64>, status:Option<crate::root::ActivityState>,
+    kind:String, title:String, wire:Option<Wire>, image_path:String,
+    detail:String, truncated:bool, stat:Option<Stat>,
+}
+pub struct Web {
+    id:String, action:crate::root::WebKind, query:String, url:String,
+    results:Vec<Hit>, status:crate::root::WebStatus,
+}
+pub struct Image { id:String, path:String, prompt:String }
+pub struct Frame { activity:Option<Activity>, dropped:bool, web:Option<Web>, image:Option<Image> }
+
+fn at(ms:Option<i64>,now:i64)->i64 {
+    if let Some(v)=ms {if v>0 && v<8640000000000000 {return v;}}
+    return now;
+}
+fn add(inout dst:String, part:str)->() ! alloc {
+    if len(dst)+len(part)<=1099511627776 {dst=string_push_str(move dst,part);}
+}
+fn title(s:str)->String ! alloc {
+    if len(s)>1099511627773 {return string_new();}
+    return crate::root::title(s);
+}
+fn shown(e:Event)->String ! alloc {
+    if len(e.query)>0 {return title(e.query);}
+    if len(e.action_query)>0 {return title(e.action_query);}
+    let mut text:String=string_new();
+    for i in 0..len(e.queries) {
+        if i>0 {add(inout text,", ");}
+        add(inout text,vec_get::<String>(e.queries,i));
+    }
+    if len(text)==0 {
+        if string_eq(e.action,"open_page") {return title(e.url);}
+        if string_eq(e.action,"find_in_page") {
+            add(inout text,e.pattern);
+            if len(text)>0&&len(e.url)>0 {add(inout text," · ");}
+            add(inout text,e.url);
+        }
+    }
+    return title(text);
+}
+fn query(s:str)->String ! alloc {return string_from(subview(s,0,i64(crate::root::web_cut(s))));}
+fn web(e:Event)->Option<Web> ! alloc {
+    let k:Option<crate::root::WebKind> = crate::root::web_kind(e.action,len(e.query)>0);
+    if !crate::root::web_has_event(k,e.url) {return None::<Web>;}
+    match k {
+        Some(kind)=>{
+            let mut results:Vec<Hit> = vec_new::<Hit>();
+            for h in e.results.iter() invariant len(results)<=index(h) {
+                if len(h.url)>0 {
+                    results=vec_push::<Hit>(move results,Hit{url:string_from(h.url),title:string_from(h.title),snippet:string_from(h.snippet)});
+                }
+            }
+            let status:crate::root::WebStatus=crate::root::web_status(string_eq(e.status,"failed"),usize(len(results)),k);
+            let mut q:String=string_new();
+            let mut url:String=string_new();
+            if (kind==crate::root::WebKind::Search) {
+                if len(e.action_query)>0 {q=query(e.action_query);}
+                else if len(e.query)>0 {q=query(e.query);}
+                else if len(e.queries)>0 {q=query(vec_get::<String>(e.queries,0));}
+            } else {
+                url=string_from(e.url);
+                if (kind==crate::root::WebKind::Find) {q=query(e.pattern);}
+            }
+            return Some::<Web>(Web{id:string_from(e.id),action:kind,query:move q,url:move url,results:move results,status:status});
+        }
+        None=>{return None::<Web>;}
+    }
+}
+fn prompt(e:Event)->ref str from(e) {
+    if let Some(s)=e.revised {return s;}
+    return e.old_prompt;
+}
+fn saved(e:Event)->ref str from(e) {
+    if let Some(s)=e.saved {return s;}
+    return e.old_saved;
+}
+fn trim_prompt(s:str)->String ! alloc {
+    let trimmed:ref str=crate::text::trim(s);
+    let mut units:usize=0;
+    for (i,c) in trimmed.char_indices() invariant units<=2*index(c) {
+        units=units+c.len_utf16();
+        if units>500 {return string_from(subview(trimmed,0,i64(i)));}
+    }
+    return string_from(trimmed);
+}
+fn generated(e:Event,status:Option<crate::root::ActivityState>)->Option<Image> ! alloc {
+    if status!=Some(crate::root::ActivityState::Completed)||len(saved(e))==0 {return None::<Image>;}
+    return Some::<Image>(Image{id:string_from(e.id),path:string_from(saved(e)),prompt:trim_prompt(prompt(e))});
+}
+fn counts(diff:str)->Stat {
+    let mut added:usize=0;
+    let mut removed:usize=0;
+    for line in diff.split('\n')
+        invariant added<=index(line) && removed<=index(line)
+    {
+        if line.starts_with("+")&&!line.starts_with("+++") {added=added+1;}
+        if line.starts_with("-")&&!line.starts_with("---") {removed=removed+1;}
+    }
+    return Stat{added:added,removed:removed};
+}
+fn files(inout a:Activity,changes:Vec<Change>)->() ! alloc {
+    let mut names:Vec<String> = vec_new::<String>();
+    let mut all:String=string_new();
+    let mut diff:String=string_new();
+    for c in changes.iter() invariant len(names)<=index(c) {
+        if len(c.path)>0||len(c.moved)>0 {
+            let mut name:String=string_from(c.path);
+            if len(c.moved)>0 {add(inout name," → ");add(inout name,c.moved);}
+            if len(all)>0 {add(inout all,", ");}
+            add(inout all,name);
+            names=vec_push::<String>(move names,move name);
+        }
+        if len(c.diff)>0 {
+            if len(diff)>0 {add(inout diff,"\n");}
+            add(inout diff,c.diff);
+        }
+    }
+    a.title=title(all);
+    let mut text:String=string_new();
+    for i in 0..len(changes) {
+        let c:ref Change=vec_get::<Change>(changes,i);
+        if i>0 {add(inout text,"\n");}
+        if string_eq(c.kind,"add") {add(inout text,"추가 ");}
+        else if string_eq(c.kind,"delete") {add(inout text,"삭제 ");}
+        else {add(inout text,"수정 ");}
+        if i<len(names) {add(inout text,vec_get::<String>(names,i));}
+    }
+    if len(diff)>0 {
+        a.stat=Some::<Stat>(counts(diff));
+        if len(text)>0 {add(inout text,"\n\n");}
+        add(inout text,diff);
+    }
+    let end:usize=crate::root::head_len(text);
+    a.truncated=end<len(text);
+    let body:ref str=text;
+    a.detail=string_from(subview(body,0,i64(end)));
+}
+fn activity(e:Event,started:i64,completed:Option<i64>,status:Option<crate::root::ActivityState>)->Activity ! alloc {
+    let mut a:Activity=Activity{id:string_from(e.id),started:started,completed:completed,status:status,
+        kind:string_new(),title:string_new(),wire:None::<Wire>,image_path:string_new(),detail:string_new(),truncated:false,stat:None::<Stat>};
+    if string_eq(e.ty,"webSearch") {
+        a.kind=string_from("web-search");
+        a.title=shown(e);
+    } else if string_eq(e.ty,"imageView") {
+        a.kind=string_from("image");
+        a.title=title(e.path);
+        let p:ref str=e.path;
+        if len(p)>0&&p.encode_utf16().count()<=4096&&!p.contains("\0") {a.image_path=string_from(p);}
+    } else if string_eq(e.ty,"imageGeneration") {
+        a.kind=string_from("image");
+        a.title=string_from("그림 만듦");
+        let first:String=title(prompt(e));
+        if len(first)>0 {
+            add(inout a.title," · ");
+            add(inout a.title,first);
+            a.wire=Some::<Wire>(Wire{key:string_from("wireWork.activity.imageGeneratedPrompt"),prompt:move first});
+        } else {
+            a.wire=Some::<Wire>(Wire{key:string_from("wireWork.activity.imageGenerated"),prompt:string_new()});
+        }
+    } else if string_eq(e.ty,"fileChange") {
+        a.kind=string_from("file-change");
+        files(inout a,e.changes);
+    } else {
+        a.kind=string_from("notice");
+        if e.method==Method::Complete {
+            a.title=string_from("대화 문맥을 압축했어.");
+            a.wire=Some::<Wire>(Wire{key:string_from("wireWork.activity.compacted"),prompt:string_new()});
+        } else {
+            a.title=string_from("대화 문맥을 압축하고 있어.");
+            a.wire=Some::<Wire>(Wire{key:string_from("wireWork.activity.compacting"),prompt:string_new()});
+        }
+    }
+    return move a;
+}
+fn has_time(ms:Option<i64>)->bool ensures result==is_some(ms) {
+    if let Some(value)=ms {return true;}
+    return false;
+}
+fn emitted(f:Frame)->bool {
+    if f.dropped {return true;}
+    if let Some(row)=f.activity {return true;}
+    if let Some(search)=f.web {return true;}
+    if let Some(image)=f.image {return true;}
+    return false;
+}
+pub fn media_stream(events:Vec<Event>,now:i64)->Vec<Frame> ! alloc {
+    let mut out:Vec<Frame> = vec_new::<Frame>();
+    let mut entries:HashMap<String,i64> = map_new::<String,i64>();
+    let mut starts:HashMap<String,i64> = map_new::<String,i64>();
+    let mut dropped:HashSet<String> = set_new::<String>();
+    let mut closed:bool=false;
+    for e in events.iter()
+        invariant len(out)<=index(e) && len(entries)<=200 && len(starts)<=10000 && len(dropped)<=10000
+    {
+        if e.method==Method::Close {closed=true;continue;}
+        if !crate::root::item_accept(e.id) {continue;}
+        let done:bool=e.method==Method::Complete;
+        if !done&&len(starts)<10000&&!map_contains::<String,i64>(starts,e.id) {
+            starts=map_insert::<String,i64>(move starts,string_from(e.id),at(e.started,now));
+        }
+        let ty:ref str=e.ty;
+        if ty!="fileChange"&&ty!="imageView"&&ty!="imageGeneration"&&ty!="contextCompaction"&&ty!="webSearch"{continue;}
+        let status:Option<crate::root::ActivityState> = crate::root::status(e.status,done);
+        let mut f:Frame=Frame{activity:None::<Activity>,dropped:false,web:None::<Web>,image:None::<Image>};
+        if !closed {
+            let previous:Option<i64> = map_get::<String,i64>(entries,e.id);
+            if !has_time(previous)&&len(entries)>=200 {
+                if !set_contains::<String>(dropped,e.id) {
+                    if len(dropped)<10000 {let new_id:bool=set_insert::<String>(inout dropped,string_from(e.id));}
+                    f.dropped=true;
+                }
+            } else {
+                let mut started:i64=now;
+                match previous {
+                    Some(value)=>{started=value;}
+                    None=>{
+                        match map_get::<String,i64>(starts,e.id) {
+                            Some(initial)=>{started=initial;}
+                            None=>{
+                                if has_time(e.started) {started=at(e.started,now);}
+                                else {started=at(e.completed,now);}
+                            }
+                        }
+                        entries=map_insert::<String,i64>(move entries,string_from(e.id),started);
+                    }
+                }
+                let mut completed:Option<i64> = None::<i64>;
+                if done {completed=Some::<i64>(at(e.completed,now));}
+                f.activity=Some::<Activity>(activity(e,started,completed,status));
+            }
+        }
+        if done&&ty=="webSearch" {f.web=web(e);}
+        if done&&ty=="imageGeneration" {f.image=generated(e,status);}
+        if emitted(f) {
+            out=vec_push::<Frame>(move out,move f);
+        }
+    }
+    return move out;
+}

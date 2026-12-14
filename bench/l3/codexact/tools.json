@@ -1,0 +1,1 @@
+{"name":"toolstream","version":"0.1.0","root":"tools.pruv","dependencies":{"display":{"path":"display","version":"0.1"},"browdisp":{"path":"../browdisp","version":"0.1"}}}

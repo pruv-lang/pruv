@@ -1,0 +1,5 @@
+// type/entry_signature: "host entry crate::display cannot have the type Vec<crate::Field> in parameter args"
+// Ordered JSON objects and arrays are needed by app plans and browser_run step arguments.
+pub enum Argument { Text(s: String), Object(fields: Vec<Field>), Array(values: Vec<Argument>) }
+pub struct Field { name: String, value: Argument }
+pub fn display(args: Vec<Field>) -> String ! alloc { return string_new(); }

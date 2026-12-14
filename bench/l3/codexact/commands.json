@@ -1,0 +1,7 @@
+{
+  "name": "commands", "version": "0.1.0", "root": "commands.pruv",
+  "dependencies": {
+    "shellcheck": {"path": "../shellcheck", "version": "0.1"},
+    "text": {"path": "../pkgs/text", "version": "0.1"}
+  }
+}

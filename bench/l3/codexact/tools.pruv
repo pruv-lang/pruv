@@ -1,0 +1,130 @@
+// Tool arguments, output rows, clock and action dictionary match tools.rs.
+mod root;
+mod browdisp;
+mod display;
+pub enum Method { Start, Complete, Close }
+pub enum Endpoint { Mcp, Dynamic }
+pub struct Failure { ko: String, en: String }
+pub struct ToolCall {
+    method: Method, endpoint: Endpoint, id: String, started: Option<i64>,
+    completed: Option<i64>, duration: Option<f64>, status: String,
+    server: String, namespace: Option<String>, tool: String, success: Option<bool>,
+    input: crate::display::Input, result_parts: Vec<crate::root::ContentPart>, items: Vec<crate::root::ContentPart>,
+    error: Option<String>, failure: Option<Failure>
+}
+pub struct ToolRow {
+    id: String, started: i64, completed: Option<i64>, duration: Option<f64>,
+    status: Option<crate::root::ActivityState>, title: String, title_wire: Option<crate::display::TitleWire>,
+    detail: String, detail_wire: Option<crate::display::DetailWire>, truncated: bool
+}
+
+fn tool_name(ev: ToolCall,browser: bool) -> String ! alloc {
+    let mut name: String=string_new();
+    if ev.endpoint==Endpoint::Mcp {crate::display::add(inout name,ev.server);}
+    else {match ev.namespace {
+        Some(ns) => {crate::display::add(inout name,ns);}
+        None => {if browser {crate::display::add(inout name,"lair_app");}}
+    }}
+    if len(name)>0 && len(ev.tool)>0 {crate::display::add(inout name,".");}
+    crate::display::add(inout name,ev.tool);
+    return move name;
+}
+struct Head { text: String, cut: bool }
+fn head(ev: ToolCall,body: str,browser: bool,en: bool) -> Head ! alloc {
+    let mut out: String=string_new();
+    crate::display::arguments(inout out,ev.input,ev.tool,browser,en);
+    if len(out)>0 && (len(body)>0 || (browser && string_eq(ev.tool,"browser_evaluate"))) {crate::display::add(inout out,"\n\n");}
+    if browser {crate::display::result_text(inout out,body,ev.tool,en);} else {crate::display::add(inout out,body);}
+    let n: usize=crate::root::head_len(out);
+    let cut: bool=n<len(out);
+    if cut {out=string_truncate(move out,i64(n));}
+    return Head{text:move out,cut:cut};
+}
+fn detail(inout row: ToolRow,ev: ToolCall,browser: bool,failed: bool,body: str) -> () ! alloc {
+    let mut ko: Head=Head{text:string_new(),cut:false};
+    let mut en: Head=Head{text:string_new(),cut:false};
+    let mut app: bool=false;
+    if ev.method==Method::Complete && failed && !string_eq(ev.tool,"browser_evaluate") {
+        match ev.failure {
+            Some(f) => {ko=head(ev,f.ko,browser,false);en=head(ev,f.en,browser,true);app=true;}
+            None => {}
+        }
+    }
+    if !app {
+        ko=head(ev,body,browser,false);
+        if browser {
+            match ev.input {
+                crate::display::Input::Args(args) => {en=head(ev,body,true,true);}
+                _ => {}
+            }
+        }
+    }
+    row.truncated=ko.cut;
+    if crate::browdisp::detail_i18n(ko.text,en.text) {
+        row.truncated=row.truncated || en.cut;
+        let english: String = move en.text; row.detail_wire=Some(crate::display::DetailWire{key:string_from("wireWork.browserDetail"),ko:string_from(ko.text),en:move english});
+    }
+    let korean: String = move ko.text; row.detail=move korean;
+}
+fn at(ms: Option<i64>,now: i64) -> i64 {
+    match ms {
+        Some(m) => {if m>0 && m<8640000000000000 {return m;}}
+        None => {}
+    }
+    return now;
+}
+fn activity(ev: ToolCall,labels: Vec<crate::display::Label>,started: i64,now: i64) -> ToolRow ! alloc {
+    let browser: bool=ev.endpoint==Endpoint::Dynamic && ev.tool.starts_with("browser_");
+    let failed: bool=ev.endpoint==Endpoint::Dynamic && ev.success==Some(false);
+    let done: bool=ev.method==Method::Complete;
+    let name: String=tool_name(ev,browser);
+    let mut status: Option<crate::root::ActivityState> = crate::root::status(ev.status,done);
+    if failed {status=Some(crate::root::ActivityState::Failed);}
+    let mut completed: Option<i64> = None;
+    if done {completed=Some(at(ev.completed,now));}
+    let mut duration: Option<f64> = None;
+    match ev.duration {
+        Some(x) => {if x>=0.0 && x<=1.7976931348623157e308 {duration=Some(f64_round(x));}}
+        None => {}
+    }
+    let mut title: String=string_new();
+    if len(name)<=1099511627773 {title=crate::root::title(name);}
+    let mut row: ToolRow=ToolRow{id:string_from(ev.id),started:started,completed:completed,duration:duration,
+        status:status,title:move title,title_wire:None,detail:string_new(),detail_wire:None,truncated:false};
+    if crate::display::app_title(name) {
+        let wire: crate::display::TitleWire=crate::display::app_wire(ev.input,labels);
+        row.title=string_from("앱 동작 실행");crate::display::add(inout row.title,wire.suffix_ko);row.title_wire=Some(move wire);
+    }
+    let mut result_text: String=string_new();
+    if ev.endpoint==Endpoint::Mcp {result_text=crate::root::content_text(ev.result_parts);}
+    else {result_text=crate::root::content_text(ev.items);}
+    match ev.error {
+        Some(message) => {detail(inout row,ev,browser,failed,message);}
+        None => {detail(inout row,ev,browser,failed,result_text);}
+    }
+    return move row;
+}
+// Activity-only stream. The dropped-event sum type has a separate compiler repro.
+pub fn tools_stream(events: Vec<ToolCall>,labels: Vec<crate::display::Label>,now: i64) -> Vec<ToolRow> ! alloc {
+    let mut rows: Vec<ToolRow> = vec_new::<ToolRow>();
+    let mut starts: HashMap<String,i64> = map_new::<String,i64>();
+    for i in 0..len(events) invariant len(rows)<=i {
+        let ev: ref ToolCall=vec_get::<ToolCall>(events,i);
+        if ev.method==Method::Close {break;}
+        let id: ref str = ev.id; if len(id)==0 || id.encode_utf16().count()>200 {continue;}
+        let mut stamp: Option<i64> = ev.started;
+        match ev.started { Some(ms) => {} None => {stamp=ev.completed;} }
+        let mut started: i64=at(stamp,now);
+        match map_get::<String,i64>(starts,ev.id) {
+            Some(t) => {started=t;}
+            None => {
+                if len(starts)>=200 {continue;}
+                if ev.method==Method::Start {started=at(ev.started,now);}
+                starts=map_insert::<String,i64>(move starts,string_from(ev.id),started);
+            }
+        }
+        let row: ToolRow=activity(ev,labels,started,now);
+        rows=vec_push::<ToolRow>(move rows,move row);
+    }
+    return move rows;
+}

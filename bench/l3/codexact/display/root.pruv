@@ -1,0 +1,474 @@
+// Shared display policy for typed Claude and Codex tool calls.
+mod browdisp;
+mod text;
+
+pub fn trim(text:str)->ref str from(text) { return crate::text::trim(text); }
+
+pub enum Value { Text(s: String), Integer(n: i64), Flag(b: bool), Strings(items: Vec<String>), Null }
+pub struct Field { key: String, value: Value }
+pub struct Object { fields: Vec<Field> }
+pub enum Argument { Scalar(v: Value), Record(obj: Object), List(rows: Vec<Object>) }
+pub struct Member { key: String, value: Argument }
+pub enum Input { Absent, Raw(v: Value), Args(args: Vec<Member>) }
+pub struct Label { key: String, ko: String, en: String }
+pub struct TitleWire { key: String, suffix_ko: String, suffix_en: String }
+pub struct DetailWire { key: String, ko: String, en: String }
+pub fn add(inout out: String, s: str) -> () ! alloc {
+    if len(out) + len(s) <= 1099511627776 { out = string_push_str(move out,s); }
+}
+fn hex_digit(v: u8) -> u8
+    requires v < 16
+    ensures (result >= 48 && result <= 57) || (result >= 97 && result <= 102)
+{
+    if v < 10 { return u8(48 + i64(v)); }
+    return u8(87 + i64(v));
+}
+
+// Appends the body of JSON.stringify(text): runs copied whole, `"` `\` and controls escaped.
+fn push_escaped(take out: String, text: str) -> String ! alloc
+    requires len(out) + 6 * len(text) + 8 <= 1099511627776
+    ensures len(result) >= len(out) + len(text) && len(result) <= len(out) + 6 * len(text)
+{
+    let mut s: String = move out;
+    let mut run: usize = 0;
+    let mut k: usize = 0;
+    while k < len(text)
+        invariant 0 <= run && run <= k && k <= len(text) && is_char_boundary(text, i64(run))
+        invariant len(s) >= len(out) + run && len(s) <= len(out) + 6 * i64(run)
+        decreases len(text) - k
+    {
+        let c: u8 = u8(text[k]);
+        if c < 32 || c == 34 || c == 92 {
+            s = string_push_str(move s, subview(text, i64(run), i64(k)));
+            if c == 34 { s = string_push_str(move s, "\\\""); }
+            else if c == 92 { s = string_push_str(move s, "\\\\"); }
+            else if c == 8 { s = string_push_str(move s, "\\b"); }
+            else if c == 9 { s = string_push_str(move s, "\\t"); }
+            else if c == 10 { s = string_push_str(move s, "\\n"); }
+            else if c == 12 { s = string_push_str(move s, "\\f"); }
+            else if c == 13 { s = string_push_str(move s, "\\r"); }
+            else {
+                s = string_push_str(move s, "\\u00");
+                s = string_push_char(move s, hex_digit(c / 16));
+                s = string_push_char(move s, hex_digit(c % 16));
+            }
+            run = k + 1;
+        }
+        k = k + 1;
+    }
+    s = string_push_str(move s, subview(text, i64(run), len(text)));
+    return move s;
+}
+
+fn quoted(inout out: String, s: str) -> () ! alloc {
+    if len(out) + len(s) * 6 + 9 <= 1099511627776 {
+        out = string_push_str(move out,"\"");
+        out = push_escaped(move out,s);
+        out = string_push_str(move out,"\"");
+    }
+}
+fn summary(ko: str, en: str, n: usize, english: bool, count: bool) -> String ! alloc {
+    let mut out: String = string_new();
+    if english { add(inout out,en); } else { add(inout out,ko); }
+    if n <= 9223372036854775807 && len(out) + 20 <= 1099511627776 { out = string_push_int(move out,i64(n)); }
+    if english && count { if n == 1 { add(inout out," item"); } else { add(inout out," items"); } }
+    else if english { if n == 1 { add(inout out," char"); } else { add(inout out," chars"); } }
+    else if count { add(inout out,"개"); }
+    else { add(inout out,"자"); }
+    return move out;
+}
+fn omitted(inout out: String, en: bool) -> () ! alloc {
+    if en { quoted(inout out,"value omitted"); } else { quoted(inout out,"값 생략"); }
+}
+fn member(inout out: String, empty: bool, indent: str, key: str) -> () ! alloc {
+    if !empty { add(inout out,","); }
+    add(inout out,indent); quoted(inout out,key); add(inout out,": ");
+}
+pub fn allowed(tool: str, key: str) -> bool {
+    if tool == "browser_list" { return key == "candidates"; }
+    if tool == "browser_open" { return key == "url" || key == "keep" || key == "target" || key == "browserId"; }
+    if tool == "browser_navigate" { return key == "tabId" || key == "url" || key == "action"; }
+    if tool == "browser_read" { return key == "tabId" || key == "mode" || key == "offset" || key == "whole" || key == "ref" || key == "selector"; }
+    if tool == "browser_click" { return key == "tabId" || key == "ref" || key == "selector" || key == "x" || key == "y" || key == "button" || key == "double"; }
+    if tool == "browser_type" { return key == "tabId" || key == "ref" || key == "text" || key == "html" || key == "submit" || key == "paste"; }
+    if tool == "browser_press" { return key == "tabId" || key == "key"; }
+    if tool == "browser_dialog" { return key == "tabId" || key == "accept" || key == "text"; }
+    if tool == "browser_screenshot" { return key == "tabId" || key == "boardId"; }
+    if tool == "browser_console" { return key == "tabId" || key == "devtools"; }
+    if tool == "browser_hover" { return key == "tabId" || key == "ref" || key == "selector"; }
+    if tool == "browser_scroll" { return key == "tabId" || key == "ref" || key == "direction" || key == "pages"; }
+    if tool == "browser_fill" { return key == "tabId" || key == "fields"; }
+    if tool == "browser_upload" { return key == "tabId" || key == "ref" || key == "paths"; }
+    if tool == "browser_network" { return key == "tabId" || key == "requestId" || key == "failedOnly" || key == "contains" || key == "all"; }
+    if tool == "browser_wait" { return key == "tabId" || key == "text" || key == "selector" || key == "ref" || key == "gone" || key == "seconds"; }
+    if tool == "browser_close" { return key == "tabId"; }
+    if tool == "browser_resize" { return key == "tabId" || key == "width"; }
+    if tool == "browser_handoff" { return key == "tabId" || key == "reason"; }
+    if tool == "browser_evaluate" { return key == "tabId" || key == "expression"; }
+    if tool == "browser_drag" { return key == "tabId" || key == "from" || key == "to"; }
+    if tool == "browser_downloads" { return key == "wait" || key == "cancel" || key == "tabId"; }
+    if tool == "browser_logins" { return key == "tabId"; }
+    if tool == "browser_fill_login" { return key == "tabId" || key == "id" || key == "part"; }
+    if tool == "browser_profiles" { return key == "tabId"; }
+    if tool == "browser_cookies" { return key == "tabId"; }
+    if tool == "browser_clear_site_data" { return key == "tabId" || key == "kinds"; }
+    if tool == "browser_fill_profile" { return key == "tabId" || key == "id" || key == "section"; }
+    if tool == "browser_run" { return key == "steps" || key == "tabId"; }
+    return false;
+}
+fn hidden(name: str, key: str) -> bool {
+    if name == "request.sync-create" { return key == "passphrase"; }
+    if name == "request.sync-join" { return key == "passphrase"; }
+    if name == "request.sync-rejoin" { return key == "passphrase"; }
+    if name == "request.sync-unlock" { return key == "passphrase"; }
+    if name == "request.sync-passphrase" { return key == "current" || key == "next"; }
+    if name == "request.account-login" { return key == "code"; }
+    if name == "request.engine-login" { return key == "code"; }
+    if name == "request.mcp-login-finish" { return key == "url"; }
+    if name == "app.remote-update-address" { return key == "code" || key == "password"; }
+    if name == "app.remote-reregister" { return key == "code" || key == "password"; }
+    if name == "app.host-admin-oidc-set" { return key == "secret"; }
+    if name == "app.browser-import-cancel" { return key == "token"; }
+    if name == "request.secret-store" { return key == "value"; }
+    if name == "app.provider-key-set" { return key == "key"; }
+    if name == "app.mcp-secret-set" { return key == "value"; }
+    if name == "app.remote-connect" { return key == "code" || key == "password"; }
+    if name == "app.remote-ssh-register" { return key == "link" || key == "password"; }
+    if name == "app.remote-cloudflare-save-token" { return key == "token"; }
+    if name == "app.browser-vault-code" { return key == "text"; }
+    if name == "app.browser-import-start" { return key == "primaryPassword" || key == "token"; }
+    if name == "app.browser-import-delete-file" { return key == "token"; }
+    return false;
+}
+
+fn app_input(tool: str) -> bool {
+    return tool=="run_app_action" || tool.ends_with(".run_app_action") || tool.ends_with("__run_app_action");
+}
+pub fn app_title(name: str) -> bool {
+    return name=="run_app_action" || name=="lair_app.run_app_action" || name=="lair_app__run_app_action" ||
+           name=="lair_app_run_app_action" || name=="lair_app/run_app_action" || name=="mcp__lair_app.run_app_action" ||
+           name=="mcp__lair_app__run_app_action" || name=="mcp__lair_app_run_app_action" || name=="mcp__lair_app/run_app_action";
+}
+fn action_name(args: Vec<Member>) -> String ! alloc {
+    for i in 0..len(args) {
+        let arg: ref Member = vec_get::<Member>(args,i);
+        if string_eq(arg.key,"name") {
+            match arg.value {
+                Argument::Scalar(x) => { match x {
+                    Value::Text(s) => { let word: ref str = s; let trimmed: ref str = trim(word); return string_from(trimmed); }
+                    _ => {}
+                } }
+                _ => {}
+            }
+        }
+    }
+    return string_new();
+}
+pub fn suffix(labels: Vec<Label>, key: str) -> TitleWire ! alloc {
+    let mut wire: TitleWire = TitleWire { key:string_from("wireWork.activity.runAppAction"), suffix_ko:string_new(), suffix_en:string_new() };
+    if len(key)==0 { return move wire; }
+    let mut last: usize = 0;
+    for i in 0..len(key) invariant 0<=last && last<=i && is_char_boundary(key,i64(last)) {
+        if key[i]==46 { last=usize(i+1); }
+    }
+    for pass in 0..2 {
+        for i in 0..len(labels) {
+            let label: ref Label = vec_get::<Label>(labels,i);
+            if (pass==0 && string_eq(label.key,key)) || (pass==1 && string_eq(label.key,subview(key,i64(last),len(key)))) {
+                add(inout wire.suffix_ko," · "); add(inout wire.suffix_ko,label.ko);
+                add(inout wire.suffix_en," · "); add(inout wire.suffix_en,label.en);
+                return move wire;
+            }
+        }
+    }
+    return move wire;
+}
+fn secret_values(args: Vec<Member>, action: str) -> Vec<String> ! alloc {
+    let mut found: Vec<String> = vec_new::<String>();
+    for i in 0..len(args) {
+        let arg: ref Member = vec_get::<Member>(args,i);
+        if string_eq(arg.key,"args") {
+            match arg.value {
+                Argument::Record(obj) => {
+                    for j in 0..len(obj.fields) {
+                        let f: ref Field = vec_get::<Field>(obj.fields,j);
+                        if hidden(action,f.key) {
+                            match f.value {
+                                Value::Text(s) => { if len(s)>0 && len(found)<1099511627776 { found=vec_push::<String>(move found,string_from(s)); } }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    return move found;
+}
+fn masked(inout out: String,s: str,secrets: Vec<String>) -> () ! alloc {
+    if len(secrets)==0 { quoted(inout out,s); return; }
+    let mut safe: String = string_new();
+    let mut start: usize = 0;
+    for i in 0..len(s) invariant 0<=start && start<=len(s) && is_char_boundary(s,i64(start)) {
+        if usize(i)<start || !is_char_boundary(s,i) { continue; }
+        let mut longest: usize = 0; let tail: ref str = subview(s,i,len(s));
+        for j in 0..len(secrets) invariant 0<=longest && i64(longest)<=len(s)-i && is_char_boundary(s,i+i64(longest)) {
+            let secret: ref str = vec_get::<String>(secrets,j);
+            if len(secret)>longest && len(secret)<=len(s)-i && is_char_boundary(s,i+len(secret)) && tail.starts_with(secret) {
+                longest=len(secret);
+            }
+        }
+        if longest>0 {
+            add(inout safe,subview(s,i64(start),i)); add(inout safe,"***"); start=usize(i)+longest;
+        }
+    }
+    add(inout safe,subview(s,i64(start),len(s))); quoted(inout out,safe);
+}
+// Canonical HTTP(S) addresses and conservative masking of opaque query values.
+fn pair_text(inout out: String, name: str, raw: str) -> () ! alloc {
+    add(inout out,name); add(inout out,"=");
+    if len(name)<=68719476736 && len(raw)<=68719476736 && !name.contains("%") && !raw.contains("%")
+       && (crate::browdisp::query_value(name,raw)==crate::browdisp::QueryValue::Keep) { add(inout out,raw); }
+    else { add(inout out,"***"); }
+}
+fn address(inout out: String,s: str,en: bool) -> () ! alloc {
+    let mut base: usize = 0;
+    if s.starts_with("https://") {base=8;} else if s.starts_with("http://") {base=7;}
+    if base==0 || len(s)<=base || !is_char_boundary(s,i64(base)) {
+        let msg: String = summary("주소 ","address, ",s.encode_utf16().count(),en,false);
+        add(inout out,msg); return;
+    }
+    let mut host: usize = base;
+    let mut end: usize = len(s);
+    let mut query: usize = len(s);
+    let mut hash: usize = len(s);
+    for i in i64(base)..len(s)
+        invariant base<=host && host<=usize(i) && is_char_boundary(s,i64(host))
+        invariant hash==len(s)
+        invariant end==len(s) || (host<=end && end<usize(i))
+        invariant query==len(s) || (host<=query && query<usize(i) && s[query]==63 && end<=query)
+    {
+        let b: u8 = s[usize(i)];
+        if b==35 {hash=usize(i);break;}
+        if b==63 && query==len(s) {query=usize(i);}
+        if end==len(s) && (b==47 || b==63) {end=usize(i);}
+        if b==64 && end==len(s) {host=usize(i+1);}
+    }
+    add(inout out,subview(s,0,i64(base)));
+    if host>base {add(inout out,"***@");}
+    let cut: usize = if query<hash {query} else {hash};
+    if host<=cut && cut<=len(s) && is_char_boundary(s,i64(cut)) {add(inout out,subview(s,i64(host),i64(cut)));}
+    if end>=cut {add(inout out,"/");}
+    if 0<=query && query<hash && hash<=len(s) && is_char_boundary(s,i64(query+1)) && is_char_boundary(s,i64(hash)) {
+        let mut first: bool = true;
+        let search: ref str = subview(s,i64(query+1),i64(hash));
+        for pair in search.split('&') {
+            if len(pair)==0 {continue;}
+            if first {add(inout out,"?");} else {add(inout out,"&");}
+            first=false;
+            match pair.find("=") {
+                Some(pos) => {
+                    let p: i64 = i64(pos);
+                    if p<len(pair) && is_char_boundary(pair,p+1) {
+                        pair_text(inout out,subview(pair,0,p),subview(pair,p+1,len(pair)));
+                    }
+                }
+                None => { pair_text(inout out,pair,""); }
+            }
+        }
+    }
+    if hash<len(s) {add(inout out,"#***");}
+}
+pub fn result_text(inout out: String,s: str,tool: str,en: bool) -> () ! alloc {
+    if tool=="browser_evaluate" {
+        let msg: String = summary("결과 ","result, ",s.encode_utf16().count(),en,false);
+        add(inout out,msg); return;
+    }
+    if len(s)>68719476736 {return;}
+    let mut pos: usize = 0;
+    let spans: Vec<crate::browdisp::Span> = crate::browdisp::url_spans(s);
+    for i in 0..len(spans) invariant 0<=pos && pos<=len(s) && is_char_boundary(s,i64(pos)) {
+        let span: crate::browdisp::Span = vec_get::<crate::browdisp::Span>(spans,i);
+        if pos<=span.start && span.start<=span.end && span.end<=len(s) && is_char_boundary(s,i64(span.start)) && is_char_boundary(s,i64(span.end)) {
+            add(inout out,subview(s,i64(pos),i64(span.start)));
+            address(inout out,subview(s,i64(span.start),i64(span.end)),en);
+            pos=span.end;
+        }
+    }
+    add(inout out,subview(s,i64(pos),len(s)));
+}
+fn scalar(inout out: String,v: Value,secrets: Vec<String>,raw: bool,indent: str) -> () ! alloc {
+    match v {
+        Value::Text(s) => { if raw {add(inout out,s);} else {masked(inout out,s,secrets);} }
+        Value::Integer(n) => { if len(out)+20<=1099511627776 { out=string_push_int(move out,n); } }
+        Value::Flag(b) => { if b {add(inout out,"true");} else {add(inout out,"false");} }
+        Value::Null => { if !raw {add(inout out,"null");} }
+        Value::Strings(items) => {
+            add(inout out,"[");
+            for i in 0..len(items) {
+                if i>0 {add(inout out,",");}
+                add(inout out,indent); add(inout out,"  "); masked(inout out,vec_get::<String>(items,i),secrets);
+            }
+            if len(items)>0 {add(inout out,indent);}
+            add(inout out,"]");
+        }
+    }
+}
+fn display_value(inout out: String,v: Value,tool: str,key: str,en: bool) -> () ! alloc {
+    match v {
+        Value::Text(text) => {
+            let s: ref str = text;
+            let n: usize = s.encode_utf16().count();
+            if tool=="browser_evaluate" && key=="expression" { let msg: String = summary("스크립트 ","script, ",n,en,false); quoted(inout out,msg); }
+            else if ((tool=="browser_type" || tool=="browser_dialog") && (key=="text" || key=="html")) || (tool=="browser_fill" && key=="value") {
+                let msg: String = summary("글 ","text, ",n,en,false); quoted(inout out,msg);
+            }
+            else if key=="url" { let mut url: String=string_new(); address(inout url,s,en); quoted(inout out,url); }
+            else if n>300 {
+                let mut end: usize = usize(len(s));
+                if len(s)<=68719476736 {
+                    match crate::browdisp::plain_cut(s) {
+                        Some(pos) => { if is_char_boundary(s,i64(pos)) {end=pos;} }
+                        None => {}
+                    }
+                }
+                let mut t: String = string_from(subview(s,0,i64(end))); add(inout t,"…"); quoted(inout out,t);
+            }
+            else {quoted(inout out,s);}
+        }
+        Value::Strings(items) => {
+            if tool=="browser_fill" && key=="values" { let msg: String = summary("","",usize(len(items)),en,true); quoted(inout out,msg); }
+            else {omitted(inout out,en);}
+        }
+        Value::Null => {omitted(inout out,en);}
+        _ => {
+            if key=="expression" || key=="url" || (key=="text" && tool!="browser_wait") || key=="html" || key=="value" || key=="values" {omitted(inout out,en);}
+            else { let empty: Vec<String> = vec_new::<String>(); scalar(inout out,v,empty,false,"\n  "); }
+        }
+    }
+}
+
+fn expected(tool: str, pass: usize, key: str) -> bool {
+    if tool=="browser_drag" {
+        return (pass==0 && key=="ref") || (pass==1 && key=="selector") || (pass==2 && key=="x") || (pass==3 && key=="y");
+    }
+    if tool=="browser_fill" {
+        return (pass==0 && key=="ref") || (pass==1 && key=="value") || (pass==2 && key=="values");
+    }
+    return true;
+}
+fn record(inout out: String,obj: Object,tool: str,action: str,secrets: Vec<String>,en: bool,list: bool) -> () ! alloc {
+    add(inout out,"{");
+    let mut first: bool = true;
+    let mut both: bool = false;
+    if tool=="browser_drag" {
+        let mut x: bool=false;
+        let mut y: bool=false;
+        for i in 0..len(obj.fields) {
+            let f: ref Field = vec_get::<Field>(obj.fields,i);
+            match f.value {
+                Value::Integer(n) => {
+                    if string_eq(f.key,"x") {x=true;} if string_eq(f.key,"y") {y=true;}
+                }
+                _ => {}
+            }
+        }
+        both=x && y;
+    }
+    let mut passes: i64=1;
+    if tool=="browser_fill" {passes=3;} else if tool=="browser_drag" {passes=4;}
+    for pass in 0..passes {
+        for j in 0..len(obj.fields) {
+            let f: ref Field = vec_get::<Field>(obj.fields,j);
+            if !expected(tool,usize(pass),f.key) {continue;}
+            if !both && tool=="browser_drag" && (string_eq(f.key,"x") || string_eq(f.key,"y")) {continue;}
+            if list {member(inout out,first,"\n      ",f.key);} else {member(inout out,first,"\n    ",f.key);}
+            first=false;
+            if tool=="browser_fill" || tool=="browser_drag" {
+                if string_eq(f.key,"ref") || string_eq(f.key,"selector") {
+                    let limit: usize = if string_eq(f.key,"ref") {200} else {300};
+                    match f.value {
+                        Value::Text(text) => {
+                            let s: ref str = text;
+                            if s.encode_utf16().count()<=limit {quoted(inout out,s);} else {omitted(inout out,en);}
+                        }
+                        _ => {omitted(inout out,en);}
+                    }
+                } else {display_value(inout out,f.value,tool,f.key,en);}
+            } else if hidden(action,f.key) {quoted(inout out,"***");}
+            else if list {scalar(inout out,f.value,secrets,false,"\n      ");}
+            else {scalar(inout out,f.value,secrets,false,"\n    ");}
+        }
+    }
+    if !first { if list {add(inout out,"\n    ");} else {add(inout out,"\n  ");} }
+    add(inout out,"}");
+}
+pub fn arguments(inout out: String,input: Input,tool: str,browser: bool,en: bool) -> () ! alloc {
+    let mut secrets: Vec<String> = vec_new::<String>();
+    match input {
+        Input::Absent => {}
+        Input::Raw(v) => {scalar(inout out,v,secrets,true,"\n");}
+        Input::Args(args) => {
+            let mut action: String=string_new();
+            if app_input(tool) { action=action_name(args); secrets=secret_values(args,action); }
+            add(inout out,"{");
+            let mut dropped: usize=0;
+            let mut first: bool=true;
+            for i in 0..len(args) invariant 0<=dropped && dropped<=usize(i) {
+                let arg: ref Member = vec_get::<Member>(args,i);
+                if browser && !allowed(tool,arg.key) {dropped=dropped+1;continue;}
+                member(inout out,first,"\n  ",arg.key);first=false;
+                match arg.value {
+                    Argument::Scalar(v) => {
+                        if browser {display_value(inout out,v,tool,arg.key,en);}
+                        else {scalar(inout out,v,secrets,false,"\n  ");}
+                    }
+                    Argument::Record(obj) => {
+                        if browser && tool!="browser_drag" {omitted(inout out,en);}
+                        else if browser {record(inout out,obj,tool,"",secrets,en,false);}
+                        else if string_eq(arg.key,"args") {record(inout out,obj,"",action,secrets,en,false);}
+                        else {record(inout out,obj,"","",secrets,en,false);}
+                    }
+                    Argument::List(rows) => {
+                        if browser && tool!="browser_fill" && tool!="browser_run" {omitted(inout out,en);}
+                        else {
+                            add(inout out,"[");
+                            for j in 0..len(rows) {
+                                if browser && tool=="browser_run" && j>=20 {break;}
+                                if j>0 {add(inout out,",");}
+                                add(inout out,"\n    ");
+                                let obj: ref Object = vec_get::<Object>(rows,j);
+                                if browser {record(inout out,obj,tool,"",secrets,en,true);}
+                                else {record(inout out,obj,"","",secrets,en,true);}
+                            }
+                            if len(rows)>0 {add(inout out,"\n  ");}
+                            add(inout out,"]");
+                        }
+                    }
+                }
+            }
+            if dropped>0 {
+                if en {member(inout out,first,"\n  ","other fields");} else {member(inout out,first,"\n  ","다른 칸");}
+                first=false;
+                let text: String=summary("","",dropped,en,true);
+                quoted(inout out,text);
+            }
+            if !first {add(inout out,"\n");}
+            add(inout out,"}");
+        }
+    }
+}
+
+pub fn app_wire(input: Input,labels: Vec<Label>) -> TitleWire ! alloc {
+    match input {
+        Input::Args(args) => {
+            for i in 0..len(args) {
+                if string_eq(vec_get::<Member>(args,i).key,"plan") {return suffix(labels,"");}
+            }
+            let name: String=action_name(args);
+            return suffix(labels,name);
+        }
+        _ => {return suffix(labels,"");}
+    }
+}

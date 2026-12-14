@@ -7,7 +7,7 @@ import { stripTypeScriptTypes } from 'node:module';
 // the number of the host-return line: no Lair text is kept here.
 const [sourcePath, maxPath, hookLine, wire, seed, random] = process.argv.slice(2);
 const source = readFileSync(sourcePath, 'utf8').replaceAll('\r\n', '\n');
-const digest = 'eade6d80247bcc540d1365a7146daaf9df7fb9274f8d6d102e3ca8b6a934cfd2';
+const digest = 'c754c12d7b2062c4ad9f159230c4076b84702172cb126c136b54fb59168078d7';
 if (createHash('sha256').update(source).digest('hex') !== digest) throw Error('Pinned Lair source mismatch');
 const maxLine = readFileSync(maxPath, 'utf8').replace(/^export /, '');
 const hook = source.split('\n')[Number(hookLine) - 1];
