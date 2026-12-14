@@ -1,4 +1,4 @@
-"""Differential test for the Lair engine-import shadow port. No external engines."""
+"""Differential test for the Lair engine-import parser package (pkgs/engineimport). No external engines."""
 import argparse
 from collections import Counter
 import hashlib
@@ -11,6 +11,7 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
+PKG = ROOT / 'pkgs/engineimport'
 WORK = HERE / 'work'
 PIN = '7baf64c01'
 SUITE = Counter(claude=44, grok=37, qwen=41, codex=23, opencode=31, bound=6, policy=14, directory=3)
@@ -59,12 +60,12 @@ def build(args):
     rust = [RUSTC, '--edition=2021', '-O', '-Awarnings']
     run(*rust, '--cfg', 'hand', 'harness.rs', '-o', 'work/hand')
     run(*rust, '--crate-name', 'pruv_str', '--crate-type', 'rlib',
-        '../json/str_adapter/src/lib.rs', '-o', 'work/libpruv_str.rlib')
+        PKG / 'adapter/src/lib.rs', '-o', 'work/libpruv_str.rlib')
     lib = 'pruv_str=work/libpruv_str.rlib'
     flags = ['--rust-extern', lib, '--proof-cache', 'work/proofs', '--module-cache', 'work/modules']
     if not args.rust_only:
         flags.extend(['--also-llvm', 'work/gen.ll', 'work/llvm.rs'])
-    run(args.pruvc, 'root.pruv', '--manifest', 'pruv.json', *flags, '--emit', 'rs', '-o', 'work/gen.rs')
+    run(args.pruvc, PKG / 'root.pruv', '--manifest', PKG / 'pruv.json', *flags, '--emit', 'rs', '-o', 'work/gen.rs')
     run(*rust, '--cfg', 'generated', '--extern', lib, 'harness.rs', '-o', 'work/rust')
     if not args.rust_only:
         run(CLANG, '-O2', '-c', 'work/gen.ll', '-o', 'work/gen.o')

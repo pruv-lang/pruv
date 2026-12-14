@@ -18,15 +18,28 @@ use bound::index as bindings;
 use catalog::{directory, inspect};
 mod policy;
 use policy::policy as policies;
+// The caller's eight read limits (pkgs/engineimport root.pruv Limits).
+#[derive(Clone, Copy)]
+pub struct Limits {
+    pub window: i64,
+    pub line: i64,
+    pub turns: i64,
+    pub reply: i64,
+    pub total: i64,
+    pub head: i64,
+    pub items: i64,
+    pub text: i64,
+}
+
 struct Ranges {
     prefix: i64,
     suffix: i64,
 }
-fn ranges(engine: &str, size: i64) -> Ranges {
-    if matches!(engine, "claude" | "qwen" | "grok") && size > 8454144 {
+fn ranges(engine: &str, size: i64, lim: Limits) -> Ranges {
+    if matches!(engine, "claude" | "qwen" | "grok") && size > lim.window + lim.head {
         return Ranges {
-            prefix: 65536,
-            suffix: 8388608,
+            prefix: lim.head,
+            suffix: lim.window,
         };
     }
     if engine == "opencode" && size > 33554432 {

@@ -1,4 +1,4 @@
-// R-7-9a-d on the engine-import shadow. Run by check.py with UV_THREADPOOL_SIZE=1.
+// R-7-9a-d on the engine-import package (pkgs/engineimport). Run by check.py with UV_THREADPOOL_SIZE=1.
 // argv: the default addon and the addon with --napi-async inspect and codex_page.
 'use strict';
 const assert = require('node:assert/strict');
@@ -9,7 +9,7 @@ const { pathToFileURL } = require('node:url');
 
 const sync = require(process.argv[2]);
 const lazy = require(process.argv[3]);
-const SHADOW = path.resolve(__dirname, '../../../bench/l3/engineimport');
+const SHADOW = path.resolve(__dirname, '../../../bench/l3/engineimport');  // the case generator
 const KiB = 1024;
 const MiB = 1024 * KiB;
 const PATHS = {
@@ -19,6 +19,8 @@ const PATHS = {
 };
 const ENGINES = new Set(['claude', 'qwen', 'grok', 'codex', 'opencode']);
 const invalid = { code: 'InvalidArg' };
+// Lair IMPORT_LIMITS and LAST_PLAN_LIMITS, passed on every call.
+const LAIR = { window: 8 * MiB, line: MiB, turns: 200, reply: 32 * KiB, total: 2 * MiB, head: 64 * KiB, items: 30, text: 200 };
 let gen;
 let dir;
 
@@ -30,19 +32,19 @@ function inputs(c) {
   return { file, meta: c.meta, active, size: c.input.length };
 }
 
-function rest(c, size, now = gen.NOW) {
-  return [73, gen.FOLDER, gen.THREAD, PATHS[c.engine] ?? '', gen.MTIME, now, size];
+function rest(c, size, now = gen.NOW, lim = LAIR) {
+  return [73, gen.FOLDER, gen.THREAD, PATHS[c.engine] ?? '', gen.MTIME, now, size, lim];
 }
 
 function syncInspect(c, x, now) {
-  const { prefix, suffix } = sync.ranges(c.engine, x.size);
+  const { prefix, suffix } = sync.ranges(c.engine, x.size, LAIR);
   const b = Buffer.concat([c.input.subarray(0, prefix), c.input.subarray(c.input.length - suffix)]);
   return sync.inspect(c.engine, b, x.meta, x.active, ...rest(c, x.size, now));
 }
 
 // The asynchronous build reads the spans into PruvBytes without a JS copy.
 async function lazyRead(c, x) {
-  const { prefix, suffix } = lazy.ranges(c.engine, x.size);
+  const { prefix, suffix } = lazy.ranges(c.engine, x.size, LAIR);
   const read = await lazy.readPruvBytes(x.file, { head: prefix, tail: suffix });
   assert.equal(read.size, x.size);
   assert.equal(read.bytes.byteLength, prefix + suffix);
@@ -56,6 +58,36 @@ function lazyParse(c, x, read, now) {
 
 async function lazyInspect(c, x, now) {
   return lazyParse(c, x, await lazyRead(c, x), now);
+}
+
+// The caller's limits: the applied values come back, a value above a ceiling is rejected by name and
+// every entry refuses it, and smaller limits change the read.
+function limits() {
+  const over = { ...LAIR, window: 16 * MiB + 1 };
+  for (const mod of [sync, lazy]) {
+    assert.deepEqual(mod.effectiveLimits(LAIR), { applied: LAIR, rejected: '' });
+    assert.deepEqual(mod.effectiveLimits(over), { applied: over, rejected: 'window' });
+    assert.equal(mod.effectiveLimits({ ...LAIR, line: 4096 }).rejected, 'line');
+    assert.equal(mod.effectiveLimits({ ...LAIR, text: 0 }).rejected, 'text');
+    assert.throws(() => mod.ranges('claude', 10, over), invalid);
+    assert.throws(() => mod.codexStart(Buffer.from('{}'), gen.FOLDER, gen.THREAD, over), invalid);
+    assert.deepEqual(mod.ranges('claude', 3 * MiB, { ...LAIR, window: MiB, head: KiB }), { prefix: KiB, suffix: MiB });
+  }
+  let checked = 0;
+  for (const c of gen.generateCases()) {
+    if (c.engine !== 'claude') continue;
+    const b = c.input;
+    const full = sync.inspect('claude', b, c.meta, Buffer.alloc(0), ...rest(c, b.length));
+    if (full.read.error !== '' || full.read.turns.length < 3) continue;
+    assert.throws(() => sync.inspect('claude', b, c.meta, Buffer.alloc(0), ...rest(c, b.length, gen.NOW, { ...LAIR, turns: 0 })), invalid);
+    const two = sync.inspect('claude', b, c.meta, Buffer.alloc(0), ...rest(c, b.length, gen.NOW, { ...LAIR, turns: 2 }));
+    assert.equal(two.read.turns.length, 2, c.name);
+    assert.deepEqual(two.read.turns, full.read.turns.slice(-2), c.name);
+    assert.equal(two.read.omitted, true, c.name);
+    checked += 1;
+  }
+  assert.ok(checked > 0);
+  return checked;
 }
 
 async function cases() {
@@ -139,7 +171,7 @@ async function boundaries() {
 
 // Feeds Codex pages newest first until the reader stops. Each page is parsed once.
 async function incremental(mod, head, pages) {
-  let state = mod.codexStart(head, gen.FOLDER, gen.THREAD);
+  let state = mod.codexStart(head, gen.FOLDER, gen.THREAD, LAIR);
   let used = 0;
   // A failed head needs no page, like readCodex, which makes no turns request then.
   let more = mod.codexMore(state);
@@ -198,7 +230,7 @@ async function codex() {
     assert.equal(run.want.read.error, 'not-found', name);
   }
   for (const mod of [sync, lazy]) {
-    const state = mod.codexStart(Buffer.from('{'), gen.FOLDER, gen.THREAD);
+    const state = mod.codexStart(Buffer.from('{'), gen.FOLDER, gen.THREAD, LAIR);
     assert.equal(mod.codexMore(state), false);
     assert.equal(mod.codexFinish(state).read.error, 'read-failed');
   }
@@ -258,7 +290,7 @@ async function codex() {
   // gives the state back.
   const head = Buffer.from(JSON.stringify({ thread: base.thread, list: base.list }));
   const pages = pagesOf(3, 2, small);
-  const start = lazy.codexStart(head, gen.FOLDER, gen.THREAD);
+  const start = lazy.codexStart(head, gen.FOLDER, gen.THREAD, LAIR);
   const page = i => lazy.copyPruvBytes(Buffer.from(JSON.stringify(pages[i])));
   const first = lazy.codexPage(start, page(0));
   assert.throws(() => lazy.codexPage(start, page(1)), { message: 'state consumed' });
@@ -279,11 +311,12 @@ async function codex() {
   gen = await import(pathToFileURL(path.join(SHADOW, 'generator.mjs')).href);
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pruv-ei-'));
   try {
+    const capped = limits();
     const compared = await cases();
     const edges = await boundaries();
     const pages = await codex();
     console.log(`engineimport napi: ${compared} inspect cases, ${edges.shapes} size boundaries, ` +
-      `${pages} Codex page runs, ${edges.ticks} event loop ticks`);
+      `${pages} Codex page runs, ${edges.ticks} event loop ticks, ${capped} capped reads`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

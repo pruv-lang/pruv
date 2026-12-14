@@ -1,0 +1,96 @@
+# engineimport 0.2.0
+
+Pure parser for Lair's engine import: Claude, Grok, Qwen, Codex and OpenCode histories, listings,
+directories, session bindings and Grok copy policy. Callers pass bytes they have already read. The
+package performs no file access, process start or RPC call. Those stay in the host. Every function is
+proved by pruvc with no `assume`. The only trusted function is the UTF-8 conversion in `adapter/`.
+
+License: MIT or Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`).
+
+## Contents
+
+| Path | Role |
+| --- | --- |
+| `pruv.json`, `*.pruv` | The package (`root.pruv` holds the public entries) |
+| `lib/` | Pruv dependencies: json, jstr, lex, parse, access, text, time, claudehead, tailtext (all 0.1.0) |
+| `adapter/` | `pruv_str` Rust adapter crate used by the generated code |
+| `native/` | Node-API layer only: `build.rs` for napi-build and the `pruv_fs` adapter crate for PruvBytes |
+| `build.py` | Builds the core crate (host or wasm32) or a Node-API addon from this directory |
+| `bundle.py` | Packs the bundle and checks that an unpacked copy builds |
+
+## Public entries
+
+| Entry | Use |
+| --- | --- |
+| `effective_limits(asked) -> Effective` | `{applied, rejected}`. `rejected` names the first limit outside its range, `""` if all are accepted |
+| `ranges(engine, size, lim) -> Ranges` | Bytes to read: `{prefix, suffix}` of a file of `size` bytes |
+| `inspect(engine, b, meta, activity, live_pid, folder, thread, path, mtime, now, size, lim) -> Import` | Listing and history of one session. Claude, Grok and Qwen read the window and the listing edges. OpenCode takes the export. More than 32 MiB gives no turns and `omitted`. Codex takes the whole RPC document |
+| `codex_start(head, folder, thread, lim)`, `codex_more(s)`, `codex_page(s, page)`, `codex_finish(s)` | Codex read one page at a time, newest first, with the same result as `inspect` |
+| `directory(input, folder, now, lim) -> [Listing]` | Ranks session files or Grok summaries (at most 50) |
+| `bindings(input, temporary_prefix)` | Engine/thread keys with their owning session |
+| `policies(input, home)` | Project names, home choice and Grok copy rules |
+
+Byte fields such as prompt and reply stay bytes. Titles are folded to one line of at most 120
+UTF-16 units. The 200-unit listing title cut is not in the package; the host applies it.
+
+## Limits
+
+Lair passes all eight limits on every call. They are applied as given and never clamped.
+A value outside the range below is rejected. `effective_limits` names it, and each entry that takes
+`lim` fails its precondition check before reading. In Node-API this is an `InvalidArg` error. In Rust
+it is a panic with `pruv: requires violated`. Call `effective_limits` once with the configured
+values and refuse to import when `rejected` is not empty.
+
+| Field | Lair value | Range | Meaning |
+| --- | ---: | --- | --- |
+| `window` | 8388608 (`IMPORT_LIMITS.window`) | 1..16777216 | Bytes read from the end of a history file |
+| `line` | 1048576 (`IMPORT_LIMITS.line`) | 8192..16777216 | Longest parsed line. Longer lines are skipped |
+| `turns` | 200 (`IMPORT_LIMITS.turns`) | 1..100000 | Requests kept |
+| `reply` | 32768 (`IMPORT_LIMITS.reply`) | 1..16777216 | Bytes kept per prompt and per reply |
+| `total` | 2097152 (`IMPORT_LIMITS.total`) | 1..268435456 | Prompt and reply bytes kept over all requests |
+| `head` | 65536 (`IMPORT_LIMITS.edge`) | 1..16777216 | Bytes read from the start and end of a listed file |
+| `items` | 30 (`LAST_PLAN_LIMITS.items`) | 1..100000 | Plan items kept |
+| `text` | 200 (`LAST_PLAN_LIMITS.text`) | 1..100000 | UTF-16 units kept per plan item |
+
+The ranges keep the proofs bounded. For example, `window` × the JSON record limit must stay below the
+tool-count bound. Fixed rules that are not limits stay as they are: the OpenCode export limit (32 MiB),
+40 Codex pages, 50 listings, Grok summaries and metadata (64 KiB), and the 120-unit title.
+
+## Build
+
+Requires pruvc, Python 3 and Rust stable. The Node-API addon also needs Node.js. Commands run from
+the unpacked bundle. Output goes to `out/`.
+
+```sh
+# macOS and Linux
+python3 build.py --pruvc /path/to/pruvc core --wasm --offline   # out/core: host rlib and wasm32 rlib
+python3 build.py --pruvc /path/to/pruvc node                    # out/engineimport.node
+python3 build.py --pruvc /path/to/pruvc node --async            # out/engineimport_async.node
+```
+
+```powershell
+# Windows (PowerShell, MSVC Rust toolchain)
+py -3 build.py --pruvc C:\path\to\pruvc.exe core --wasm --offline
+py -3 build.py --pruvc C:\path\to\pruvc.exe node
+py -3 build.py --pruvc C:\path\to\pruvc.exe node --async
+```
+
+`--wasm` needs `rustup target add wasm32-unknown-unknown`. The core crate (`out/core`, crate name
+`engineimport`) depends only on `adapter/`, so it builds with `--offline`. The Node-API builds compile
+the same Pruv source with `--emit napi` and need the pinned crates `napi =3.17.0`, `napi-derive =3.8.0`
+and `napi-build =2.7.0`. The async build also needs `pruv_fs` from `native/fs` and its pinned crates.
+For an offline build, fetch these crates into the cargo cache or a vendor directory first. The async
+build exports `inspect` and `codex_page` as Promises that accept an `AbortSignal`, and it adds
+`readPruvBytes` and `copyPruvBytes`.
+
+## Bundle
+
+```sh
+python3 bundle.py --out DIR                        # DIR/engineimport-0.2.0.tar.gz and .sha256
+python3 bundle.py --out DIR --check /path/to/pruvc --node
+```
+
+`FILES.sha256` in the bundle lists every file. `tree-sha256` in the `.sha256` file is the hash of that
+list, which Lair pins together with the version. `--check` unpacks to a temporary directory. It
+builds the core for the host and for wasm32 and, with `--node`, builds both addons and loads them,
+with no access to the repository.

@@ -6,6 +6,17 @@ include!("work/gen.rs");
 #[cfg(native)]
 include!("work/llvm.rs");
 use std::{fmt::Write as _, fs, path::Path};
+// Lair IMPORT_LIMITS and LAST_PLAN_LIMITS at the pin.
+const LAIR: Limits = Limits {
+    window: 8388608,
+    line: 1048576,
+    turns: 200,
+    reply: 32768,
+    total: 2097152,
+    head: 65536,
+    items: 30,
+    text: 200,
+};
 fn quote(s: &str) -> String {
     let mut out = String::from("\"");
     for c in s.chars() {
@@ -38,7 +49,7 @@ fn case(dir: &Path) -> String {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = fs::File::open(dir.join("input")).unwrap();
     let size = i64::try_from(file.metadata().unwrap().len()).unwrap();
-    let span = ranges(engine, size);
+    let span = ranges(engine, size, LAIR);
     let mut input = vec![0; (span.prefix + span.suffix) as usize];
     let (head, tail) = input.split_at_mut(span.prefix as usize);
     file.read_exact(head).unwrap();
@@ -86,7 +97,7 @@ fn case(dir: &Path) -> String {
     let active = fs::read(dir.join("active")).unwrap();
     let (list, read, list_error) = if engine == "directory" {
         (
-            directory(&input, "/work", 1700000000000),
+            directory(&input, "/work", 1700000000000, LAIR),
             None,
             String::new(),
         )
@@ -103,6 +114,7 @@ fn case(dir: &Path) -> String {
             1699999999000,
             1700000000000,
             size,
+            LAIR,
         );
         (res.list, Some(res.read), res.list_error)
     };
