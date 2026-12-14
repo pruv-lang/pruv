@@ -1,6 +1,14 @@
 # Independent shadow kernels
 
-Each directory contains root.pruv (standalone, public typed API), hand.rs (standalone, same public API), judge.rs (included privately AFTER each implementation inside its module, test-only), cases.mjs. No crate dependency in product. Test-only Rust entry:
+Each suite has a typed Pruv kernel in `root.pruv`, its Rust reference in
+`hand.rs`, a test-only `judge.rs` included after each implementation and
+a synthetic generator in `cases.mjs`. The driver assembles dependencies
+before compiling. Detail and cleanup share process, gate shares policy,
+disks reuses the sibling mountlist, and snapshot combines commands,
+summary, gpu and windows. The wire reference uses sha2 for Pruv's built-in
+SHA-256 operation.
+
+A test-only Rust entry looks like this.
 
 ```rust
 pub fn judge(v: &serde_json::Value) -> serde_json::Value {
@@ -23,4 +31,16 @@ export default async function cases(load, add) {
 }
 ```
 
-load(name, options={}) evaluates a fresh archived TS file by basename without extension, with imports from stubs. Other imports are empty objects (no real side effects). Inject globals via options.globals (process etc), or options.process fields merged into synthetic process (default pid=9000, ppid=1, env={}, platform='linux', arch='x64', availableMemory=()=>0). Date.now uses options.now or above default. TZ UTC. add(name,input,expected) records JSON serializable synthetic case. English only. Each case must test actual TS against hand and Pruv. Do not put transformations or decisions in judge.rs, including result shaping. Split component tests at typed seams. Do not use a flat packet, or put blocked work in host. Write a minimal separate repro.pruv if a feature blocks you. Focus on compiling correct Pruv. Test borrow syntax from existing examples. No need for pruv.json. No shell builds, no commands that execute the original, no Git actions by workers.
+Each call to `load` evaluates a fresh instance of the archived file.
+The first argument is the basename without its extension. Supply imports
+under their original specifiers in `stubs`. Missing imports resolve to
+empty objects. Supply globals through `globals` or override individual
+synthetic process properties with `process`. The defaults are Linux x64,
+PID 9000, PPID 1, an empty environment and zero available memory.
+The default UTC clock reads 1790000000000 milliseconds since the epoch.
+
+Use `add(name, input, expected)` for each JSON-serializable case. Names
+must be unique in a suite. Obtain the expected observation from archived
+TS. Keep parsing, policy, unit conversion, clipping, ordering and response
+decisions inside both kernels. The adapter only decodes fixtures, invokes
+the implementation and serializes typed fields or event observations.
