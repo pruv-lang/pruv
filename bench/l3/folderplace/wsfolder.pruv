@@ -1,0 +1,454 @@
+// LMAP-EP: Lair 5ee126a9 src/backend/workspace.ts, the decision half, ported from hand/wsfolder.rs with the same shape:
+// within, problemOf, directory, validateWorkspace, rootFixed + sessionPathWithin, folderWithin (pathWithinProject /
+// delegationFolder), validateOutsideProject, checkFolderRoot, realFolderName, the createRealFolder name loop,
+// sessionFolderProblem, outsideProblem and the folderLock key choice. Every throw is a verdict code (README.md
+// "Verdicts"); the host keeps the fs calls, path parse / join / insideKey, broad-scope, the messages and wire keys, and
+// NFC (LG-19). form.pruv is bench/l3/pathcmp/form.pruv unchanged (samePath, comparePaths, withinKey).
+// Platform codes as pathcmp: 0 win32, 1 darwin, anything else other. Host errno codes: 0 none, 1 ENOENT, 2 ENOTDIR,
+// 3 EACCES, 4 EPERM, 5 any other (or no code).
+mod form;
+
+const MAX_PATH: i64 = 2147483648;
+const MAX_NAME: i64 = 1073741824;
+
+// problemOf: the problem of an fs error (1 missing, 3 denied, 4 other); 2 is "not a folder" (missing + where.file).
+fn problem_of_err(err: i64) -> i64
+  ensures result == 1 || result == 3 || result == 4
+  ensures (err == 1 || err == 2) ==> result == 1
+  ensures (err == 3 || err == 4) ==> result == 3
+{
+  if err == 1 || err == 2 {
+    return 1;
+  }
+  if err == 3 || err == 4 {
+    return 3;
+  }
+  return 4;
+}
+
+// node:path isAbsolute (posix: '/' first; win32: a separator first, or a drive letter, ':' and a separator)
+pub fn is_absolute(path: str, platform: i64) -> bool
+  ensures result == (len(path) > 0 && ((platform != 0 && path[0] == 47) || (platform == 0 && (crate::form::is_sep(path[0]) || (len(path) > 2 && crate::form::is_letter(path[0]) && path[1] == 58 && crate::form::is_sep(path[2]))))))
+{
+  let n: i64 = len(path);
+  if platform != 0 {
+    return n > 0 && path[0] == 47;
+  }
+  if n > 0 && crate::form::is_sep(path[0]) {
+    return true;
+  }
+  return n > 2 && crate::form::is_letter(path[0]) && path[1] == 58 && crate::form::is_sep(path[2]);
+}
+
+// within = withinPath(root, candidate): the host passes both insideKey values ('' for null)
+pub fn within(root_key: str, cand_key: str, platform: i64) -> bool
+  ensures (len(root_key) == 0 || len(cand_key) == 0) ==> !result
+  ensures len(root_key) > 0 && len(root_key) == len(cand_key) && (forall k in 0..len(root_key): root_key[k] == cand_key[k]) ==> result
+{
+  return len(root_key) > 0 && len(cand_key) > 0
+    && crate::form::within_key(root_key, cand_key, true, crate::form::platform_of(platform));
+}
+
+// directory: 31 absoluteRequired, plain problem 11 / 12 / 13 / 14, 0 a folder
+fn directory(path: str, platform: i64, err: i64, is_dir: bool) -> i64
+  ensures result == 0 || result == 31 || (11 <= result && result <= 14)
+  ensures !(len(path) > 0 && ((platform != 0 && path[0] == 47) || (platform == 0 && (crate::form::is_sep(path[0]) || (len(path) > 2 && crate::form::is_letter(path[0]) && path[1] == 58 && crate::form::is_sep(path[2])))))) ==> result == 31
+  ensures (len(path) > 0 && ((platform != 0 && path[0] == 47) || (platform == 0 && (crate::form::is_sep(path[0]) || (len(path) > 2 && crate::form::is_letter(path[0]) && path[1] == 58 && crate::form::is_sep(path[2])))))) && err != 0 ==> (result == 11 || result == 13 || result == 14)
+  ensures result == 0 ==> err == 0 && is_dir
+  ensures (len(path) > 0 && ((platform != 0 && path[0] == 47) || (platform == 0 && (crate::form::is_sep(path[0]) || (len(path) > 2 && crate::form::is_letter(path[0]) && path[1] == 58 && crate::form::is_sep(path[2])))))) && err == 0 && is_dir ==> result == 0
+{
+  if !is_absolute(path, platform) {
+    return 31;
+  }
+  if err != 0 {
+    return 10 + problem_of_err(err);
+  }
+  if !is_dir {
+    return 12;
+  }
+  return 0;
+}
+
+// validateWorkspace: directory, then 32 homeNotAllowed for a root or a folder holding home
+pub fn workspace_code(path: str, platform: i64, err: i64, is_dir: bool, is_root: bool, canon_key: str,
+                      home_key: str) -> i64
+  ensures result == 0 || result == 31 || result == 32 || (11 <= result && result <= 14)
+  ensures !(len(path) > 0 && ((platform != 0 && path[0] == 47) || (platform == 0 && (crate::form::is_sep(path[0]) || (len(path) > 2 && crate::form::is_letter(path[0]) && path[1] == 58 && crate::form::is_sep(path[2])))))) ==> result == 31
+  ensures (len(path) > 0 && ((platform != 0 && path[0] == 47) || (platform == 0 && (crate::form::is_sep(path[0]) || (len(path) > 2 && crate::form::is_letter(path[0]) && path[1] == 58 && crate::form::is_sep(path[2])))))) && err != 0 ==> (result == 11 || result == 13 || result == 14)
+  ensures result == 0 ==> err == 0 && is_dir && !is_root
+  ensures (len(path) > 0 && ((platform != 0 && path[0] == 47) || (platform == 0 && (crate::form::is_sep(path[0]) || (len(path) > 2 && crate::form::is_letter(path[0]) && path[1] == 58 && crate::form::is_sep(path[2])))))) && err == 0 && is_dir && !is_root && len(home_key) == 0 ==> result == 0
+{
+  let d: i64 = directory(path, platform, err, is_dir);
+  if d != 0 {
+    return d;
+  }
+  if is_root || within(canon_key, home_key, platform) {
+    return 32;
+  }
+  return 0;
+}
+
+// folderWithin: session problems 1..7 (directory and linked problems re-made with session = true)
+pub fn folder_within_code(root_key: str, path: str, canonical: str, platform: i64, err: i64, is_dir: bool,
+                          link_err: i64, linked: bool, canon_key: str) -> i64 ! alloc
+  requires len(path) <= MAX_PATH && len(canonical) <= MAX_PATH
+  ensures result == 31 || (0 <= result && result <= 7)
+  ensures !(len(path) > 0 && ((platform != 0 && path[0] == 47) || (platform == 0 && (crate::form::is_sep(path[0]) || (len(path) > 2 && crate::form::is_letter(path[0]) && path[1] == 58 && crate::form::is_sep(path[2])))))) ==> result == 31
+  ensures (len(path) > 0 && ((platform != 0 && path[0] == 47) || (platform == 0 && (crate::form::is_sep(path[0]) || (len(path) > 2 && crate::form::is_letter(path[0]) && path[1] == 58 && crate::form::is_sep(path[2])))))) && err != 0 ==> (result == 1 || result == 3 || result == 4)
+  ensures result == 0 ==> err == 0 && is_dir && link_err == 0 && !linked && len(root_key) > 0 && len(canon_key) > 0
+{
+  let d: i64 = directory(path, platform, err, is_dir);
+  if d == 31 {
+    return 31;
+  }
+  if d != 0 {
+    return d - 10;
+  }
+  if link_err != 0 {
+    return problem_of_err(link_err);
+  }
+  let p: crate::form::PathPlatform = crate::form::platform_of(platform);
+  if linked || !crate::form::same_path(canonical, path, p) {
+    if !linked && (crate::form::compare_paths(canonical, path, p) == crate::form::PathComparison::Case) {
+      return 6;
+    }
+    return 5;
+  }
+  if !within(root_key, canon_key, platform) {
+    return 7;
+  }
+  return 0;
+}
+
+// sessionPathWithin: validateWorkspace(root) and linked(root) problems go through rootFixed (band 21..24), then the
+// root case mismatch 26 / root changed 25, then folderWithin under the canonical root
+pub fn session_path_code(root: str, root_canonical: str, root_err: i64, root_is_dir: bool, root_is_root: bool,
+                         root_canon_key: str, home_key: str, root_link_err: i64, root_linked: bool, path: str,
+                         canonical: str, platform: i64, err: i64, is_dir: bool, link_err: i64, linked: bool,
+                         canon_key: str) -> i64 ! alloc
+  requires len(root) <= MAX_PATH && len(root_canonical) <= MAX_PATH && len(path) <= MAX_PATH
+  requires len(canonical) <= MAX_PATH
+  ensures result == 31 || result == 32 || (0 <= result && result <= 7) || (21 <= result && result <= 26)
+  ensures !(len(root) > 0 && ((platform != 0 && root[0] == 47) || (platform == 0 && (crate::form::is_sep(root[0]) || (len(root) > 2 && crate::form::is_letter(root[0]) && root[1] == 58 && crate::form::is_sep(root[2])))))) ==> result == 31
+  ensures (len(root) > 0 && ((platform != 0 && root[0] == 47) || (platform == 0 && (crate::form::is_sep(root[0]) || (len(root) > 2 && crate::form::is_letter(root[0]) && root[1] == 58 && crate::form::is_sep(root[2])))))) && root_err != 0 ==> (result == 21 || result == 23 || result == 24)
+  ensures root_linked && (len(root) > 0 && ((platform != 0 && root[0] == 47) || (platform == 0 && (crate::form::is_sep(root[0]) || (len(root) > 2 && crate::form::is_letter(root[0]) && root[1] == 58 && crate::form::is_sep(root[2])))))) && root_err == 0 && root_is_dir && !root_is_root
+    && len(home_key) == 0 && root_link_err == 0 ==> result == 25
+{
+  let w: i64 = workspace_code(root, platform, root_err, root_is_dir, root_is_root, root_canon_key, home_key);
+  if w == 31 || w == 32 {
+    return w;
+  }
+  if w != 0 {
+    return w + 10;
+  }
+  if root_link_err != 0 {
+    return 20 + problem_of_err(root_link_err);
+  }
+  let p: crate::form::PathPlatform = crate::form::platform_of(platform);
+  if !root_linked && (crate::form::compare_paths(root_canonical, root, p) == crate::form::PathComparison::Case) {
+    return 26;
+  }
+  if root_linked || !crate::form::same_path(root_canonical, root, p) {
+    return 25;
+  }
+  return folder_within_code(root_canon_key, path, canonical, platform, err, is_dir, link_err, linked, canon_key);
+}
+
+// validateOutsideProject: directory, then checkBroad (33 when it throws)
+pub fn outside_code(path: str, platform: i64, err: i64, is_dir: bool, broad_ok: bool) -> i64
+  ensures result == 0 || result == 31 || result == 33 || (11 <= result && result <= 14)
+  ensures result == 0 ==> err == 0 && is_dir && broad_ok
+{
+  let d: i64 = directory(path, platform, err, is_dir);
+  if d != 0 {
+    return d;
+  }
+  if !broad_ok {
+    return 33;
+  }
+  return 0;
+}
+
+fn lower(b: i64) -> i64
+  ensures (b < 65 || b > 90) ==> result == b
+{
+  if b >= 65 && b <= 90 {
+    return b + 32;
+  }
+  return b;
+}
+
+// /^\/volumes(\/[^/]+)?\/?$/ on the ASCII-folded canonical
+fn volume_path(canonical: str) -> bool
+  ensures result ==> len(canonical) >= 8 && canonical[0] == 47
+{
+  let n: i64 = len(canonical);
+  if n < 8 || canonical[0] != 47 || lower(canonical[1]) != 118 || lower(canonical[2]) != 111
+    || lower(canonical[3]) != 108 || lower(canonical[4]) != 117 || lower(canonical[5]) != 109
+    || lower(canonical[6]) != 101 || lower(canonical[7]) != 115 {
+    return false;
+  }
+  let mut i: i64 = 8;
+  if i == n {
+    return true;
+  }
+  if canonical[i] != 47 {
+    return false;
+  }
+  i = i + 1;
+  if i == n {
+    return true;
+  }
+  let mut j: i64 = i;
+  while j < n && canonical[j] != 47
+    invariant i <= j && j <= n
+    decreases n - j
+  {
+    j = j + 1;
+  }
+  if j == i {
+    return false;
+  }
+  return j == n || (j + 1 == n && canonical[j] == 47);
+}
+
+// checkFolderRoot: 34, the ENOENT branch (parent checks: 11 / plain problems / 35 parentLinked), 36 linkPath,
+// 37 tooWide, 38 systemFolder, 39 secret, 40 dataFolder. `canonical` is the host's (join(parentCanonical, base) when
+// the folder is missing).
+pub fn folder_root_code(path: str, platform: i64, err: i64, is_dir: bool, parent: str, parent_ok: bool,
+                        parent_link_err: i64, parent_linked: bool, parent_canonical: str, path_link_err: i64,
+                        path_linked: bool, canonical: str, is_root: bool, inside_home: bool, system: bool,
+                        sensitive: bool, data_overlap: bool) -> i64 ! alloc
+  requires len(path) <= MAX_PATH && len(parent) <= MAX_PATH && len(parent_canonical) <= MAX_PATH
+  requires len(canonical) <= MAX_PATH
+  ensures result == 0 || (11 <= result && result <= 14) || (34 <= result && result <= 40)
+  ensures !(len(path) > 0 && ((platform != 0 && path[0] == 47) || (platform == 0 && (crate::form::is_sep(path[0]) || (len(path) > 2 && crate::form::is_letter(path[0]) && path[1] == 58 && crate::form::is_sep(path[2])))))) ==> result == 34
+  ensures (len(path) > 0 && ((platform != 0 && path[0] == 47) || (platform == 0 && (crate::form::is_sep(path[0]) || (len(path) > 2 && crate::form::is_letter(path[0]) && path[1] == 58 && crate::form::is_sep(path[2])))))) && err == 0 && !is_dir ==> result == 12
+  ensures result == 0 ==> !is_root && !inside_home && !system && !sensitive && !data_overlap
+{
+  if !is_absolute(path, platform) {
+    return 34;
+  }
+  let p: crate::form::PathPlatform = crate::form::platform_of(platform);
+  let mut present: bool = true;
+  if err != 0 || !is_dir {
+    if err != 1 {
+      if err == 0 {
+        return 12;
+      }
+      return 10 + problem_of_err(err);
+    }
+    if len(parent) == 0 || string_eq(parent, path) || !parent_ok {
+      return 11;
+    }
+    if parent_link_err != 0 {
+      return 10 + problem_of_err(parent_link_err);
+    }
+    if parent_linked || !crate::form::same_path(parent_canonical, parent, p) {
+      return 35;
+    }
+    present = false;
+  }
+  if present {
+    if path_link_err != 0 {
+      return 10 + problem_of_err(path_link_err);
+    }
+    if path_linked || !crate::form::same_path(canonical, path, p) {
+      return 36;
+    }
+  }
+  let volume: bool = p == crate::form::PathPlatform::Darwin && volume_path(canonical);
+  if is_root || volume || inside_home {
+    return 37;
+  }
+  if system {
+    return 38;
+  }
+  if sensitive {
+    return 39;
+  }
+  if data_overlap {
+    return 40;
+  }
+  return 0;
+}
+
+// [<>:"/\\|?*\u0000-\u001f\u007f-\u009f  ]
+fn dropped(v: i64) -> bool
+  ensures v < 32 ==> result
+  ensures (v == 46 || v == 32) ==> !result
+{
+  return v < 32 || (v >= 127 && v <= 159) || v == 8232 || v == 8233 || v == 60 || v == 62 || v == 58 || v == 34
+    || v == 47 || v == 92 || v == 124 || v == 63 || v == 42;
+}
+
+// The kept chars of name with '.' / ' ' cut from the end; when marked, one '_' goes at byte `mark` of the result.
+fn filtered(name: str, mark: i64, marked: bool) -> String ! alloc
+  requires len(name) <= MAX_NAME
+  ensures len(result) <= len(name) + 1
+  ensures !marked ==> len(result) <= len(name)
+{
+  let mut out: String = string_with_capacity(len(name) + 1);
+  let mut keep: i64 = 0;
+  let mut done: bool = !marked;
+  for c in name.chars()
+    invariant len(out) <= index(c) + 1 && 0 <= keep && keep <= len(out) && is_char_boundary(out, keep)
+    invariant !done ==> len(out) <= index(c)
+    invariant !marked ==> done && len(out) <= index(c)
+  {
+    let v: i64 = i64(c);
+    if dropped(v) {
+      continue;
+    }
+    if !done && len(out) == mark {
+      out = string_push_char(move out, 95);
+      keep = len(out);
+      done = true;
+    }
+    out = string_push_char(move out, c);
+    if v != 46 && v != 32 {
+      keep = len(out);
+    }
+  }
+  if !done && len(out) == mark {
+    out = string_push_char(move out, 95);
+    keep = len(out);
+  }
+  out = string_truncate(move out, keep);
+  return move out;
+}
+
+// /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i: the prefix length (3 or 4), 0 when not reserved
+fn reserved_prefix(out: String) -> i64
+  ensures result == 0 || result == 3 || result == 4
+  ensures result > 0 ==> result <= len(out)
+{
+  let n: i64 = len(out);
+  if n < 3 {
+    return 0;
+  }
+  let a: i64 = lower(string_byte(out, 0));
+  let b: i64 = lower(string_byte(out, 1));
+  let c: i64 = lower(string_byte(out, 2));
+  let mut p: i64 = 0;
+  if (a == 99 && b == 111 && c == 110) || (a == 112 && b == 114 && c == 110) || (a == 97 && b == 117 && c == 120)
+    || (a == 110 && b == 117 && c == 108) {
+    p = 3;
+  } else if ((a == 99 && b == 111 && c == 109) || (a == 108 && b == 112 && c == 116)) && n > 3
+    && string_byte(out, 3) >= 49 && string_byte(out, 3) <= 57 {
+    p = 4;
+  }
+  if p == 0 || (n > p && string_byte(out, p) != 46) {
+    return 0;
+  }
+  return p;
+}
+
+// realFolderName on NFC text (the host normalizes)
+pub fn real_folder_name(name: str) -> String ! alloc
+  requires len(name) <= MAX_NAME
+  ensures len(result) >= 1
+  ensures len(name) == 0 ==> len(result) == 6 && result[0] == 102
+{
+  let mut out: String = filtered(name, 0, false);
+  let p: i64 = reserved_prefix(out);
+  if p > 0 {
+    out = filtered(name, p, true);
+  }
+  if len(out) == 0 {
+    let mut fallback: String = string_with_capacity(6);
+    fallback = string_push_str(move fallback, "folder");
+    return move fallback;
+  }
+  return move out;
+}
+
+// createRealFolder's target name: base for number 1, else base-number
+pub fn candidate_name(base: str, number: i64) -> String ! alloc
+  requires len(base) <= MAX_NAME
+  ensures number == 1 ==> len(result) == len(base)
+  ensures number != 1 ==> len(result) > len(base) + 1 && result[len(base)] == 45
+{
+  let mut out: String = string_with_capacity(len(base) + 6);
+  out = string_push_str(move out, base);
+  if number != 1 {
+    out = string_push_char(move out, 45);
+    out = string_push_int(move out, number);
+  }
+  return move out;
+}
+
+// createRealFolder's loop over mkdir results (0 made, 1 EEXIST, 2 other error) of numbers 1..: the number it stops at
+// (made or failed), 0 when all 1000 were EEXIST (folderRootTooManySame). Numbers past the list are made.
+pub fn next_folder_name(flags: [i64]) -> i64
+  requires len(flags) <= 1000
+  ensures 0 <= result && result <= 1000
+  ensures result == 0 ==> len(flags) == 1000 && (forall q in 0..1000: flags[q] == 1)
+  ensures result > 0 ==> (forall q in 0..result - 1: flags[q] == 1)
+  ensures result > 0 && result <= len(flags) ==> flags[result - 1] != 1
+  ensures result > len(flags) ==> result == len(flags) + 1
+{
+  let n: i64 = len(flags);
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n
+    invariant forall q in 0..k: flags[q] == 1
+    decreases n - k
+  {
+    if flags[k] != 1 {
+      return k + 1;
+    }
+    k = k + 1;
+  }
+  if n >= 1000 {
+    return 0;
+  }
+  return n + 1;
+}
+
+// sessionFolderProblem / outsideProblem on a verdict code
+pub fn session_problem(code: i64) -> bool
+  ensures result == (code >= 1 && code <= 7)
+{
+  return code >= 1 && code <= 7;
+}
+
+pub fn outside_problem(code: i64) -> bool
+  ensures result == (code == 7)
+{
+  return code == 7;
+}
+
+// folderLock's key: 1 lock.noWorkspace, then for a session problem whose `where` was kept (mine) 2 caseDiffers,
+// 3 moved, 4 notDir, 5 missing, 6 denied, 7 other, 8 outside; 0 text only
+pub fn lock_key(code: i64, mine: bool, no_workspace: bool) -> i64
+  ensures no_workspace ==> result == 1
+  ensures !no_workspace && (!mine || code < 1 || code > 7) ==> result == 0
+  ensures !no_workspace && mine && code >= 1 && code <= 7 ==> 2 <= result && result <= 8
+{
+  if no_workspace {
+    return 1;
+  }
+  if !mine || !session_problem(code) {
+    return 0;
+  }
+  if code == 6 {
+    return 2;
+  }
+  if code == 5 {
+    return 3;
+  }
+  if code == 2 {
+    return 4;
+  }
+  if code == 1 {
+    return 5;
+  }
+  if code == 3 {
+    return 6;
+  }
+  if code == 4 {
+    return 7;
+  }
+  return 8;
+}
