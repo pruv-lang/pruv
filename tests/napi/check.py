@@ -62,6 +62,25 @@ def check(work):
 """
     probe = work / "scan.pruv"
     generated = work / "scan.rs"
+    launch = """pub fn launch(file: str, script: str) -> Process ! proc, alloc {
+  let mut args: ProcessArgs = proc_args_push(proc_args_new(), "-e");
+  args = proc_args_push(move args, script);
+  return proc_spawn_direct(file, args, "");
+}
+"""
+    probe.write_text(launch, encoding="utf-8")
+    result = compile_entry(probe, "--napi-sync", "launch", dest=generated)
+    assert result.returncode == 0, result
+    compact = generated.read_text(encoding="utf-8")
+    assert "struct pruv_NodeProcess(" in compact and "type Lane =" not in compact
+    assert compact.count("env.spawn(task)?.promise_object()") == 2
+    # A second entry can return a different handle even if the first is direct.
+    probe.write_text(launch + launch.replace("launch(", "group(").replace("spawn_direct", "spawn_detached"),
+                     encoding="utf-8")
+    result = compile_entry(probe, "--napi-sync", "launch", dest=generated)
+    assert result.returncode == 0, result
+    mixed = generated.read_text(encoding="utf-8")
+    assert "type pruv_NodeProcess = pruv_Process" in mixed and "type Lane =" in mixed
     probe.write_text("pub fn ref(pid: i64) -> i64 ! proc { return proc_signal_raw(pid, false, 0); }",
                      encoding="utf-8")
     result = compile_entry(probe, "--napi-sync", "ref", dest=generated)
@@ -193,6 +212,11 @@ pub fn checked_close(take db: Connection, n: i64) -> bool ! fs
         manifest = manifest.replace("[dependencies]", f'[dependencies]\npruv_sqlite = {{ path = "{(BRIDGE.parent / "sqlite").as_posix()}" }}')
         (work / "Cargo.toml").write_text(manifest.replace("../../bench", (HERE.parents[1] / "bench").as_posix()),
                                         encoding="utf-8")
+        out.write_text(compact, encoding="utf-8")
+        subprocess.run(["node", str(work / "build.mjs")], check=True,
+                       env={**os.environ, "CARGO_TARGET_DIR": str(work / "target")})
+        subprocess.run(["node", "--expose-gc", str(HERE / "check.cjs"), str(work / "pruv_bridge.node"),
+                        "compact"], check=True, timeout=15)
         # Also exercise the Unix lazy-reader path selected by a Loop in the module.
         for loop in (False, True):
             if loop:

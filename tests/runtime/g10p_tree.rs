@@ -21,6 +21,10 @@ mod allocations {
 fn main() {
     let file = std::env::var("PRUV_PROC_CHILD").unwrap();
     let pid = i64::from(std::process::id());
+    assert_eq!(sol::direct(&file, "direct", ".", false), 7);
+    assert_eq!(sol::direct(&file, "sleep", "", true), if cfg!(windows) { 1 } else { -9 });
+    assert_eq!(sol::direct("", "quick", "", false), -1);
+    assert_eq!(sol::direct(&file, "quick", "no-such-directory", false), -2);
     assert!(!sol::marker(0, ""));
     #[cfg(target_os = "linux")]
     {

@@ -99,7 +99,7 @@ pub const FILE_PRELUDE: &str = "struct pruv_File { file: ::std::option::Option<:
 /// G10 proc A2 (docs/G10_PROC_SPEC.md section 5): the Process / ProcessArgs runtime (Python PROC_PRELUDE, same text).
 /// Lines of the form `//@hook NAME code` are test-only fault paths, dropped unless PRUV_PROC_TEST_HOOK equals NAME.
 pub const PROC_PRELUDE: &str = r##"#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
-struct pruv_ProcessArgs { args: ::std::vec::Vec<::std::string::String> }
+struct pruv_ProcessArgs { args: pruv_ArgStorage }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 enum PruvProcMsg { Chunk(::std::vec::Vec<u8>), Eof, Err }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
@@ -125,8 +125,6 @@ pub(crate) struct pruv_Process {
     stderr_eof: bool,
     stdout_buf: ::std::vec::Vec<u8>,
     stderr_buf: ::std::vec::Vec<u8>,
-    // L-gaps 16 (4.4za-QE): spawned by proc_spawn_quiet, so stream 2 is the null device
-    quiet: bool,
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 impl ::std::ops::Drop for pruv_Process {
@@ -155,8 +153,9 @@ fn pruv_proc_sigpipe() {}
 #[cfg(windows)]
 fn pruv_proc_batch(program: &str) -> bool {
     // Windows drops trailing dots and spaces from a file name, so x.bat. and x.bat followed by a space name it too
-    let l = program.trim_end_matches(|c: char| c == '.' || c == ' ').to_ascii_lowercase();
-    l.ends_with(".bat") || l.ends_with(".cmd")
+    let path = program.trim_end_matches(['.', ' ']).as_bytes();
+    let ext = &path[path.len().saturating_sub(4)..];
+    ext.eq_ignore_ascii_case(b".bat") || ext.eq_ignore_ascii_case(b".cmd")
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 #[cfg(not(windows))]
@@ -176,7 +175,7 @@ fn pruv_proc_status(st: ::std::process::ExitStatus) -> i64 {
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_failed(code: i64) -> pruv_Process {
-    pruv_Process { tree: None, child: None, stdin: None, outq: None, errq: None, error: code, stdin_open: false, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new(), quiet: false }
+    pruv_Process { tree: None, child: None, stdin: None, outq: None, errq: None, error: code, stdin_open: false, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new() }
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_fail(p: &mut pruv_Process, code: i64) {
@@ -225,18 +224,12 @@ fn pruv_proc_collector<R: ::std::io::Read + Send + 'static>(r: R, stream: i64) -
 #[allow(dead_code)]
 const PRUV_PROC_GRACE_MS: u64 = 50;
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
-fn pruv_proc_ended() -> PruvProcStream {
-    // the null device as a stream: already at end of file, no thread to join (R-6l-3)
-    let (_tx, rx) = ::std::sync::mpsc::channel::<PruvProcMsg>();
-    PruvProcStream { rx, rest: ::std::vec::Vec::new(), off: 0, done: true, failed: false, join: None, discard: ::std::sync::Arc::new(::std::sync::atomic::AtomicBool::new(false)) }
-}
-#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_spawn(program: &str, args: &pruv_ProcessArgs, cwd: &str) -> pruv_Process {
-    pruv_proc_spawn_in(program, args, cwd, &[], &[], false)
+    pruv_proc_spawn_in(program, args, cwd, &pruv_ArgStorage::EMPTY, &pruv_ArgStorage::EMPTY, false)
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_spawn_quiet(program: &str, args: &pruv_ProcessArgs, cwd: &str) -> pruv_Process {
-    pruv_proc_spawn_in(program, args, cwd, &[], &[], true)
+    pruv_proc_spawn_in(program, args, cwd, &pruv_ArgStorage::EMPTY, &pruv_ArgStorage::EMPTY, true)
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_spawn_env(program: &str, args: &pruv_ProcessArgs, cwd: &str, names: &pruv_ProcessArgs, values: &pruv_ProcessArgs) -> pruv_Process {
@@ -247,9 +240,9 @@ fn pruv_proc_spawn_env_quiet(program: &str, args: &pruv_ProcessArgs, cwd: &str, 
     pruv_proc_spawn_in(program, args, cwd, &names.args, &values.args, true)
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
-fn pruv_proc_spawn_in(program: &str, args: &pruv_ProcessArgs, cwd: &str, names: &[::std::string::String], values: &[::std::string::String], quiet: bool) -> pruv_Process {
+fn pruv_proc_spawn_in(program: &str, args: &pruv_ProcessArgs, cwd: &str, names: &pruv_ArgStorage, values: &pruv_ArgStorage, quiet: bool) -> pruv_Process {
     pruv_proc_sigpipe();
-    let mut cmd = match pruv_proc_command(program, args.args.iter().map(|s| s.as_str()), cwd, names, values) {
+    let mut cmd = match pruv_proc_command(program, args.args.iter(), cwd, names, values) {
         Ok(c) => c,
         Err(e) => return pruv_proc_failed(e),
     };
@@ -271,8 +264,8 @@ fn pruv_proc_spawn_in(program: &str, args: &pruv_ProcessArgs, cwd: &str, names: 
     if !bad {
         outq = match stdout { Some(r) => pruv_proc_collector(r, 1), None => None };
         // a quiet child has no stderr pipe: stream 2 is at end of file at once, with no reader thread (SD-LANG-18, R27)
-        errq = match stderr { Some(r) => pruv_proc_collector(r, 2), None if quiet => Some(pruv_proc_ended()), None => None };
-        bad = outq.is_none() || errq.is_none();
+        errq = match stderr { Some(r) => pruv_proc_collector(r, 2), None => None };
+        bad = outq.is_none() || (!quiet && errq.is_none());
         //@hook setup_late bad = true;
     }
     if bad {
@@ -285,7 +278,7 @@ fn pruv_proc_spawn_in(program: &str, args: &pruv_ProcessArgs, cwd: &str, names: 
         if let Some(q) = errq.take() { pruv_proc_discard(&q); let _ = pruv_proc_finish_stream(q, until); }
         return pruv_proc_failed(2);
     }
-    pruv_Process { tree: None, child: Some(child), stdin, outq, errq, error: 0, stdin_open: true, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new(), quiet }
+    pruv_Process { tree: None, child: Some(child), stdin, outq, errq, error: 0, stdin_open: true, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new() }
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_take(q: &mut PruvProcStream, max: usize) -> ::std::option::Option<::std::vec::Vec<u8>> {
@@ -389,7 +382,8 @@ fn pruv_proc_read(mut p: pruv_Process, stream: i64, max: i64) -> pruv_Process {
     let lim: usize = ::std::cmp::min(max as u64, usize::MAX as u64) as usize;
     let got: ::std::option::Option<::std::vec::Vec<u8>> = {
         let q = if stream == 1 { p.outq.as_mut() } else { p.errq.as_mut() };
-        match q { Some(q) => pruv_proc_take(q, lim), None => None }
+        // After successful setup, a missing collector denotes the null device.
+        match q { Some(q) => pruv_proc_take(q, lim), None => Some(::std::vec::Vec::new()) }
     };
     match got {
         Some(chunk) => {
@@ -407,8 +401,8 @@ fn pruv_proc_read_all(mut p: pruv_Process) -> pruv_Process {
     let mut a: ::std::vec::Vec<u8> = ::std::vec::Vec::new();
     let mut b: ::std::vec::Vec<u8> = ::std::vec::Vec::new();
     // fixed publication order: stdout, then stderr (both are always drained to EOF)
-    match p.outq.as_mut() { Some(q) => { if !pruv_proc_collect(q, &mut a) { ok = false; } } None => { ok = false; } }
-    match p.errq.as_mut() { Some(q) => { if !pruv_proc_collect(q, &mut b) { ok = false; } } None => { ok = false; } }
+    if let Some(q) = p.outq.as_mut() { if !pruv_proc_collect(q, &mut a) { ok = false; } }
+    if let Some(q) = p.errq.as_mut() { if !pruv_proc_collect(q, &mut b) { ok = false; } }
     if ok {
         p.stdout_buf = a;
         p.stderr_buf = b;
@@ -467,10 +461,6 @@ fn pruv_proc_wf(p: &pruv_Process) -> bool {
     p.error >= 0 && p.error <= 6 && (p.error == 0 || (!p.stdin_open && p.stdout_buf.is_empty() && p.stderr_buf.is_empty() && !p.stdout_eof && !p.stderr_eof))
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
-fn pruv_proc_args_new() -> pruv_ProcessArgs { pruv_ProcessArgs { args: ::std::vec::Vec::new() } }
-#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
-fn pruv_proc_args_push(mut a: pruv_ProcessArgs, arg: &str) -> pruv_ProcessArgs { a.args.push(::std::string::String::from(arg)); a }
-#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_cproc_buf(p: &pruv_Process, stream: i128) -> &::std::vec::Vec<u8> {
     if stream == 1 { &p.stdout_buf } else if stream == 2 { &p.stderr_buf } else { pruv_ud("process stream outside 1..2") }
 }
@@ -485,8 +475,60 @@ fn pruv_cproc_byte(p: &pruv_Process, stream: i128, i: i128) -> i128 {
 }
 "##;
 
-const PROC_COMMAND: &str = r#"fn pruv_proc_command<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a str> + ::std::clone::Clone,
-    cwd: &str, names: &[::std::string::String], values: &[::std::string::String]) -> ::std::result::Result<::std::process::Command, i64> {
+const PROC_COMMAND: &str = r#"// ProcessArgs owns its inputs even when the caller reuses a temporary string.
+// Keep short lists inline. End offsets preserve empty arguments and embedded NULs
+// until command validation. Spill once to the ordinary vector for larger inputs.
+#[allow(non_camel_case_types)]
+enum pruv_ArgStorage {
+    Inline { bytes: [u8; 24], ends: [u8; 5], count: u8 },
+    Heap(::std::vec::Vec<::std::string::String>),
+}
+
+impl pruv_ArgStorage {
+    const EMPTY: Self = Self::Inline { bytes: [0; 24], ends: [0; 5], count: 0 };
+
+    fn len(&self) -> usize {
+        match self { Self::Inline { count, .. } => *count as usize, Self::Heap(v) => v.len() }
+    }
+
+    fn iter(&self) -> impl ::std::iter::Iterator<Item=&str> + ::std::clone::Clone {
+        (0..self.len()).map(move |i| match self {
+            Self::Inline { bytes, ends, .. } => {
+                let start = if i == 0 { 0 } else { ends[i-1] as usize };
+                ::std::str::from_utf8(&bytes[start..ends[i] as usize]).unwrap()
+            }
+            Self::Heap(v) => v[i].as_str(),
+        })
+    }
+}
+
+#[allow(dead_code)]
+fn pruv_proc_args_new() -> pruv_ProcessArgs { pruv_ProcessArgs { args: pruv_ArgStorage::EMPTY } }
+#[allow(dead_code)]
+fn pruv_proc_args_push(mut a: pruv_ProcessArgs, arg: &str) -> pruv_ProcessArgs {
+    match &mut a.args {
+        pruv_ArgStorage::Heap(v) => v.push(arg.to_owned()),
+        pruv_ArgStorage::Inline { bytes, ends, count } => {
+            let n = *count as usize;
+            let start = if n == 0 { 0 } else { ends[n-1] as usize };
+            if n < ends.len() && arg.len() <= bytes.len() - start {
+                let end = start + arg.len();
+                bytes[start..end].copy_from_slice(arg.as_bytes());
+                ends[n] = end as u8;
+                *count += 1;
+            } else {
+                let mut v = ::std::vec::Vec::with_capacity((n + 1).max(4));
+                v.extend(a.args.iter().map(str::to_owned));
+                v.push(arg.to_owned());
+                a.args = pruv_ArgStorage::Heap(v);
+            }
+        }
+    }
+    a
+}
+
+fn pruv_proc_command<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a str> + ::std::clone::Clone,
+    cwd: &str, names: &pruv_ArgStorage, values: &pruv_ArgStorage) -> ::std::result::Result<::std::process::Command, i64> {
     use ::std::result::Result::{Ok, Err};
     if program.is_empty() || program.contains('\0') || cwd.contains('\0') || args.clone().any(|a| a.contains('\0')) {
         return Err(1);
@@ -525,20 +567,24 @@ fn pruv_proc_pid(p: &pruv_Process) -> i64 {
 }
 #[allow(dead_code)]
 fn pruv_proc_spawn_detached(program: &str, args: &pruv_ProcessArgs, cwd: &str) -> pruv_Process {
+    pruv_proc_spawn_null(program, args, cwd, true)
+}
+#[allow(dead_code)]
+fn pruv_proc_spawn_direct(program: &str, args: &pruv_ProcessArgs, cwd: &str) -> pruv_Process {
+    pruv_proc_spawn_null(program, args, cwd, false)
+}
+fn pruv_proc_spawn_null(program: &str, args: &pruv_ProcessArgs, cwd: &str, detached: bool) -> pruv_Process {
     use ::std::process::Stdio;
-    let mut cmd = match pruv_proc_command(program, args.args.iter().map(|s| s.as_str()), cwd, &[], &[]) {
+    let mut cmd = match pruv_proc_command(program, args.args.iter(), cwd, &pruv_ArgStorage::EMPTY, &pruv_ArgStorage::EMPTY) {
         Ok(c) => c,
         Err(e) => return pruv_proc_failed(e),
     };
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     let mut p = pruv_proc_failed(0);
-    p.quiet = true;
-    p.outq = Some(pruv_proc_ended());
-    p.errq = Some(pruv_proc_ended());
-    match pruv_tree::spawn(&mut cmd) {
+    match pruv_proc_launch(&mut cmd, detached) {
         Ok((child, tree)) => {
             p.child = Some(child);
-            p.tree = Some(tree);
+            p.tree = tree;
             p
         }
         Err(_) => pruv_proc_failed(2),
@@ -9812,9 +9858,6 @@ fn gen_rust_concrete_core(
     let mut mark = 0usize;
     let res: R<()> = (|| {
         g.prelude()?;
-        if napi && prog.functions.iter().any(|f| f.ret == "process") {
-            g.out.push(crate::napi::process_access(g.ev));
-        }
         mark = g.out.len();
         // P7: module constants, by their evaluated value, in declaration order
         if !prog.consts.is_empty() {
@@ -9858,6 +9901,20 @@ fn gen_rust_concrete_core(
             Some(p) => GenError::Diag(p),
             None => GenError::Msg(msg),
         });
+    }
+    if napi && prog.functions.iter().any(|f| f.ret == "process") {
+        // Decide after emitting every body, including helpers in other packages.
+        // Only pure direct launches can transfer just the child to the host.
+        let direct = !g.ev && g.proc_hook.is_empty() && g.fg.as_ref().is_some_and(|fg| {
+            let mut ops = fg.pkg_catalog().values().flatten().map(|(op, _)| op.as_str());
+            fg.called.is_empty() && ops.clone().any(|op| op == "proc_spawn_direct")
+                && ops.all(|op| !op.starts_with("proc_") || matches!(op,
+                    "proc_spawn_direct" | "proc_args_new" | "proc_args_push" | "proc_args_len"
+                    | "proc_start_marker" | "proc_start_id" | "proc_signal_raw" | "proc_signal"
+                    | "proc_alive" | "proc_group_gone" | "proc_pause" | "proc_pid"))
+        });
+        g.out.insert(mark, crate::napi::process_access(g.ev, direct));
+        mark += 1;
     }
     // G9: size / equality helpers discovered while the requires checks were generated go in front of the functions
     // (declaration order); nothing at all is added when no runtime requires needs them
@@ -11760,18 +11817,17 @@ fn pruv_ev_process(mut l: pruv_Loop, mut p: pruv_Process) -> pruv_Loop {
     let mut forced=false;
     //@hook spawn forced=true;
     if forced {let _=pruv_proc_finish(p,true);pruv_ev_fail(&mut l,2);return l;}
-    l.shared.state.lock().unwrap()[i]=PruvEvQueue::default();
+    // Null streams have no route to attach. Only null stderr is publicly observed
+    // on registration (R-6l-3); stdout EOF is still published by the first read.
+    l.shared.state.lock().unwrap()[i]=PruvEvQueue{ended:[p.outq.is_none(),p.errq.is_none()],..Default::default()};
     for (k,q) in [&mut p.outq,&mut p.errq].into_iter().enumerate() { if let Some(q)=q { q.rx.attach(l.shared.clone(),i,k); if q.off<q.rest.len(){let mut state=l.shared.state.lock().unwrap(); let tail=if q.off==0 {::std::mem::take(&mut q.rest)} else {q.rest[q.off..].to_vec()}; state[i].bytes[k].push_front(tail);q.rest.clear();q.off=0;} } }
-    // a quiet child's stream 2 is the null device: it counts as observed at end of file from the start (R-6l-3),
-    // in the queue too, so the exit event does not wait for the stderr reader thread to run
-    if p.quiet {l.shared.state.lock().unwrap()[i].ended[1]=true;}
     // R-6l-5e: a direct pipe is non-blocking while the slot reads it; one that cannot be switched starts its reader
     // (a reader that cannot start is the setup error 2, reported by the next wait as a slot error)
     #[allow(unused_mut)] let mut bad=false;
     #[cfg(unix)]
     for q in [&mut p.outq,&mut p.errq] { if let Some(q)=q { if let Some(f)=q.pipe.as_ref() { if !pruv_ev_sys::set_nonblocking(::std::os::unix::io::AsRawFd::as_raw_fd(f),true) && !pruv_proc_start(q) { bad=true; } } } }
     if bad { l.shared.state.lock().unwrap()[i].err=2; }
-    l.public[i]=PruvEvPublic{kind:3,open:p.stdin_open,ends:[false,p.quiet],..Default::default()};l.slots[i]=PruvEvResource::Process(p);l.last=i as i64;l
+    l.public[i]=PruvEvPublic{kind:3,open:p.stdin_open,ends:[false,p.errq.is_none()],..Default::default()};l.slots[i]=PruvEvResource::Process(p);l.last=i as i64;l
 }
 // R-6r-4a: one monotonic clock for every loop, in milliseconds since its first reading
 fn pruv_ev_clock() -> i64 { static T0: ::std::sync::OnceLock<::std::time::Instant> = ::std::sync::OnceLock::new(); T0.get_or_init(::std::time::Instant::now).elapsed().as_millis().min(1u128 << 62) as i64 }
@@ -12413,7 +12469,7 @@ fn pruv_ev_wf(l:&pruv_Loop)->bool {(0..=2).contains(&l.error) && l.slots.len()>=
 fn pruv_cev_slot(l:&pruv_Loop,i:i128)->usize {if i<0 || i>=l.public.len() as i128 {pruv_ud("loop slot out of range");}i as usize}
 "###;
 pub const ASYNC_PROC_PRELUDE: &str = r###"#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
-struct pruv_ProcessArgs { args: ::std::vec::Vec<::std::string::String> }
+struct pruv_ProcessArgs { args: pruv_ArgStorage }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 enum PruvProcMsg { Chunk(::std::vec::Vec<u8>), Eof, Err }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
@@ -12443,8 +12499,6 @@ pub(crate) struct pruv_Process {
     stderr_eof: bool,
     stdout_buf: ::std::vec::Vec<u8>,
     stderr_buf: ::std::vec::Vec<u8>,
-    // L-gaps 16 (4.4za-QE): spawned by proc_spawn_quiet, so stream 2 is the null device
-    quiet: bool,
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 impl ::std::ops::Drop for pruv_Process {
@@ -12473,8 +12527,9 @@ fn pruv_proc_sigpipe() {}
 #[cfg(windows)]
 fn pruv_proc_batch(program: &str) -> bool {
     // Windows drops trailing dots and spaces from a file name, so x.bat. and x.bat followed by a space name it too
-    let l = program.trim_end_matches(|c: char| c == '.' || c == ' ').to_ascii_lowercase();
-    l.ends_with(".bat") || l.ends_with(".cmd")
+    let path = program.trim_end_matches(['.', ' ']).as_bytes();
+    let ext = &path[path.len().saturating_sub(4)..];
+    ext.eq_ignore_ascii_case(b".bat") || ext.eq_ignore_ascii_case(b".cmd")
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 #[cfg(not(windows))]
@@ -12494,7 +12549,7 @@ fn pruv_proc_status(st: ::std::process::ExitStatus) -> i64 {
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_failed(code: i64) -> pruv_Process {
-    pruv_Process { tree: None, child: None, stdin: None, outq: None, errq: None, error: code, stdin_open: false, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new(), quiet: false }
+    pruv_Process { tree: None, child: None, stdin: None, outq: None, errq: None, error: code, stdin_open: false, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new() }
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_fail(p: &mut pruv_Process, code: i64) {
@@ -12590,20 +12645,12 @@ fn pruv_proc_start(q: &mut PruvProcStream) -> bool {
 #[allow(dead_code)]
 const PRUV_PROC_GRACE_MS: u64 = 50;
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
-fn pruv_proc_ended() -> PruvProcStream {
-    // the null device as a stream: already at end of file (in its queue too, so a loop slot sees it ended), no thread (R-6l-3)
-    let shared=pruv_ev_new(1).shared.clone();
-    shared.state.lock().unwrap()[0].ended[0]=true;
-    let route=::std::sync::Arc::new(::std::sync::Mutex::new((shared,0,0,false)));
-    PruvProcStream { rx: PruvEvRx {route}, rest: ::std::vec::Vec::new(), off: 0, done: true, failed: false, join: None, discard: ::std::sync::Arc::new(::std::sync::atomic::AtomicBool::new(false)), pipe: None, stream: 2 }
-}
-#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_spawn(program: &str, args: &pruv_ProcessArgs, cwd: &str) -> pruv_Process {
-    pruv_proc_spawn_in(program, args, cwd, &[], &[], false)
+    pruv_proc_spawn_in(program, args, cwd, &pruv_ArgStorage::EMPTY, &pruv_ArgStorage::EMPTY, false)
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_spawn_quiet(program: &str, args: &pruv_ProcessArgs, cwd: &str) -> pruv_Process {
-    pruv_proc_spawn_in(program, args, cwd, &[], &[], true)
+    pruv_proc_spawn_in(program, args, cwd, &pruv_ArgStorage::EMPTY, &pruv_ArgStorage::EMPTY, true)
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_spawn_env(program: &str, args: &pruv_ProcessArgs, cwd: &str, names: &pruv_ProcessArgs, values: &pruv_ProcessArgs) -> pruv_Process {
@@ -12614,9 +12661,9 @@ fn pruv_proc_spawn_env_quiet(program: &str, args: &pruv_ProcessArgs, cwd: &str, 
     pruv_proc_spawn_in(program, args, cwd, &names.args, &values.args, true)
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
-fn pruv_proc_spawn_in(program: &str, args: &pruv_ProcessArgs, cwd: &str, names: &[::std::string::String], values: &[::std::string::String], quiet: bool) -> pruv_Process {
+fn pruv_proc_spawn_in(program: &str, args: &pruv_ProcessArgs, cwd: &str, names: &pruv_ArgStorage, values: &pruv_ArgStorage, quiet: bool) -> pruv_Process {
     pruv_proc_sigpipe();
-    let mut cmd = match pruv_proc_command(program, args.args.iter().map(|s| s.as_str()), cwd, names, values) {
+    let mut cmd = match pruv_proc_command(program, args.args.iter(), cwd, names, values) {
         Ok(c) => c,
         Err(e) => return pruv_proc_failed(e),
     };
@@ -12638,8 +12685,8 @@ fn pruv_proc_spawn_in(program: &str, args: &pruv_ProcessArgs, cwd: &str, names: 
     if !bad {
         outq = match stdout { Some(r) => pruv_proc_collector(r, 1), None => None };
         // a quiet child has no stderr pipe: stream 2 is at end of file at once, with no reader thread (SD-LANG-18, R27)
-        errq = match stderr { Some(r) => pruv_proc_collector(r, 2), None if quiet => Some(pruv_proc_ended()), None => None };
-        bad = outq.is_none() || errq.is_none();
+        errq = match stderr { Some(r) => pruv_proc_collector(r, 2), None => None };
+        bad = outq.is_none() || (!quiet && errq.is_none());
         //@hook setup_late bad = true;
     }
     if bad {
@@ -12652,7 +12699,7 @@ fn pruv_proc_spawn_in(program: &str, args: &pruv_ProcessArgs, cwd: &str, names: 
         if let Some(q) = errq.take() { pruv_proc_discard(&q); let _ = pruv_proc_finish_stream(q, until); }
         return pruv_proc_failed(2);
     }
-    pruv_Process { tree: None, child: Some(child), stdin, outq, errq, error: 0, stdin_open: true, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new(), quiet }
+    pruv_Process { tree: None, child: Some(child), stdin, outq, errq, error: 0, stdin_open: true, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new() }
 }
 // a standalone (not loop) use reads both outputs with their reader threads, so neither pipe stalls the child
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
@@ -12817,7 +12864,8 @@ fn pruv_proc_read(mut p: pruv_Process, stream: i64, max: i64) -> pruv_Process {
     let lim: usize = ::std::cmp::min(max as u64, usize::MAX as u64) as usize;
     let got: ::std::option::Option<::std::vec::Vec<u8>> = {
         let q = if stream == 1 { p.outq.as_mut() } else { p.errq.as_mut() };
-        match q { Some(q) => pruv_proc_take(q, lim), None => None }
+        // After successful setup, a missing collector denotes the null device.
+        match q { Some(q) => pruv_proc_take(q, lim), None => Some(::std::vec::Vec::new()) }
     };
     match got {
         Some(chunk) => {
@@ -12836,8 +12884,8 @@ fn pruv_proc_read_all(mut p: pruv_Process) -> pruv_Process {
     let mut a: ::std::vec::Vec<u8> = ::std::vec::Vec::new();
     let mut b: ::std::vec::Vec<u8> = ::std::vec::Vec::new();
     // fixed publication order: stdout, then stderr (both are always drained to EOF)
-    match p.outq.as_mut() { Some(q) => { if !pruv_proc_collect(q, &mut a) { ok = false; } } None => { ok = false; } }
-    match p.errq.as_mut() { Some(q) => { if !pruv_proc_collect(q, &mut b) { ok = false; } } None => { ok = false; } }
+    if let Some(q) = p.outq.as_mut() { if !pruv_proc_collect(q, &mut a) { ok = false; } }
+    if let Some(q) = p.errq.as_mut() { if !pruv_proc_collect(q, &mut b) { ok = false; } }
     if ok {
         p.stdout_buf = a;
         p.stderr_buf = b;
@@ -12898,10 +12946,6 @@ fn pruv_proc_buf(p: &pruv_Process, stream: i64) -> &::std::vec::Vec<u8> {
 fn pruv_proc_wf(p: &pruv_Process) -> bool {
     p.error >= 0 && p.error <= 6 && (p.error == 0 || (!p.stdin_open && p.stdout_buf.is_empty() && p.stderr_buf.is_empty() && !p.stdout_eof && !p.stderr_eof))
 }
-#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
-fn pruv_proc_args_new() -> pruv_ProcessArgs { pruv_ProcessArgs { args: ::std::vec::Vec::new() } }
-#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
-fn pruv_proc_args_push(mut a: pruv_ProcessArgs, arg: &str) -> pruv_ProcessArgs { a.args.push(::std::string::String::from(arg)); a }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_cproc_buf(p: &pruv_Process, stream: i128) -> &::std::vec::Vec<u8> {
     if stream == 1 { &p.stdout_buf } else if stream == 2 { &p.stderr_buf } else { pruv_ud("process stream outside 1..2") }

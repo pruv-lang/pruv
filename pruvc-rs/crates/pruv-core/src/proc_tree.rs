@@ -1,4 +1,16 @@
 // Emitted verbatim in both the Rust program and the LLVM host shim.
+// The command already has CREATE_NO_WINDOW on Windows. Only detached
+// launches request a new group and (on Windows) a suspended start and Job.
+fn pruv_proc_launch(cmd: &mut ::std::process::Command, detached: bool)
+    -> ::std::io::Result<(::std::process::Child, Option<pruv_tree::Tree>)>
+{
+    if detached {
+        pruv_tree::spawn(cmd).map(|(child, tree)| (child, Some(tree)))
+    } else {
+        cmd.spawn().map(|child| (child, None))
+    }
+}
+
 #[cfg(unix)]
 #[allow(dead_code)]
 mod pruv_tree {
@@ -177,7 +189,7 @@ mod pruv_tree {
 #[allow(dead_code)]
 mod pruv_tree {
     use ::std::{collections::BTreeMap, io, mem::size_of, process::{Child, Command},
-        ptr::{null, null_mut}, sync::{Arc, Mutex, Weak}};
+        ptr::{null, null_mut}, sync::Mutex};
     use ::std::os::windows::{io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle}, process::CommandExt};
 
     // JOBOBJECT_EXTENDED_LIMIT_INFORMATION, including the embedded basic limits and IO_COUNTERS.
@@ -232,27 +244,52 @@ mod pruv_tree {
     const ERROR_ACCESS_DENIED: i32 = 5;
     const ERROR_INVALID_PARAMETER: i32 = 87;
 
-    // A weak lookup gives pid-based group operations access to the very same
-    // job. Only a live Tree owns one, and closing the last handle kills the job.
-    static JOBS: Mutex<BTreeMap<u32, Weak<OwnedHandle>>> = Mutex::new(BTreeMap::new());
+    // Tree owns the handle. Group queries borrow its value only while holding
+    // JOBS: Drop takes the same lock before the OwnedHandle can close. Keep
+    // common small sets inline and retain ordered lookup for larger sets.
+    struct Jobs {
+        slots: [(u32, usize); 4],
+        extra: BTreeMap<u32, usize>,
+    }
+    static JOBS: Mutex<Jobs> = Mutex::new(Jobs {
+        slots: [(0, 0); 4],
+        extra: BTreeMap::new(),
+    });
+
+    impl Jobs {
+        fn insert(&mut self, pid: u32, job: usize) {
+            if let Some(slot) = self.slots.iter_mut().find(|s| s.0 == pid) {
+                slot.1 = job;
+            } else if let Some(old) = self.extra.get_mut(&pid) {
+                *old = job;
+            } else if let Some(slot) = self.slots.iter_mut().find(|s| s.0 == 0) {
+                *slot = (pid, job);
+            } else {
+                self.extra.insert(pid, job);
+            }
+        }
+
+        fn get(&self, pid: u32) -> Option<&usize> {
+            self.slots.iter().find(|s| s.0 == pid).map(|s| &s.1).or_else(|| self.extra.get(&pid))
+        }
+    }
 
     pub(super) struct Tree {
         pid: u32,
-        job: Arc<OwnedHandle>,
+        job: OwnedHandle,
     }
 
     impl Drop for Tree {
         fn drop(&mut self) {
             let mut jobs = JOBS.lock().unwrap_or_else(|e| e.into_inner());
-            if jobs.get(&self.pid).is_some_and(|w| w.as_ptr() == Arc::as_ptr(&self.job)) {
-                jobs.remove(&self.pid);
+            let key = (self.pid, self.job.as_raw_handle() as usize);
+            // A reused PID may already refer to another live handle.
+            if let Some(slot) = jobs.slots.iter_mut().find(|s| **s == key) {
+                *slot = (0, 0);
+            } else if jobs.extra.get(&self.pid) == Some(&key.1) {
+                jobs.extra.remove(&self.pid);
             }
         }
-    }
-
-    fn lookup(pid: i64) -> Option<Arc<OwnedHandle>> {
-        let id = u32::try_from(pid).ok()?;
-        JOBS.lock().unwrap_or_else(|e| e.into_inner()).get(&id)?.upgrade()
     }
 
     fn checked(ok: i32) -> io::Result<()> {
@@ -273,7 +310,7 @@ mod pruv_tree {
         const EXTENDED_LIMIT_INFORMATION: i32 = 9;
         let raw = unsafe { CreateJobObjectW(null_mut(), null()) };
         if raw.is_null() { return Err(io::Error::last_os_error()); }
-        let job = Arc::new(unsafe { OwnedHandle::from_raw_handle(raw) });
+        let job = unsafe { OwnedHandle::from_raw_handle(raw) };
         let limits = Limits { flags: KILL_ON_JOB_CLOSE, ..Default::default() };
         checked(unsafe { SetInformationJobObject(raw, EXTENDED_LIMIT_INFORMATION, &limits, size_of::<Limits>() as u32) })?;
         // std drops the primary thread handle. Resume by process handle only
@@ -291,14 +328,14 @@ mod pruv_tree {
             return Err(e);
         }
         let pid = child.id();
-        JOBS.lock().unwrap_or_else(|e| e.into_inner()).insert(pid, Arc::downgrade(&job));
+        JOBS.lock().unwrap_or_else(|e| e.into_inner()).insert(pid, raw as usize);
         Ok((child, Tree { pid, job }))
     }
 
-    fn empty(job: &OwnedHandle) -> io::Result<bool> {
+    fn empty(job: RawHandle) -> io::Result<bool> {
         const BASIC_ACCOUNTING_INFORMATION: i32 = 1;
         let mut info = Accounting::default();
-        checked(unsafe { QueryInformationJobObject(job.as_raw_handle(), BASIC_ACCOUNTING_INFORMATION,
+        checked(unsafe { QueryInformationJobObject(job, BASIC_ACCOUNTING_INFORMATION,
             &mut info, size_of::<Accounting>() as u32, null_mut()) })?;
         Ok(info.active == 0)
     }
@@ -320,12 +357,14 @@ mod pruv_tree {
         // An unregistered Job gives no evidence of absence. Both signals
         // terminate forcibly on Windows.
         if group {
-            let Some(job) = lookup(pid) else { return 3 };
-            return match empty(&job) {
+            let jobs = JOBS.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(&value) = jobs.get(pid as u32) else { return 3 };
+            let job = value as RawHandle;
+            return match empty(job) {
                 Err(e) => failure(e),
                 Ok(true) => 1,
                 Ok(false) if sig == 0 => 0,
-                Ok(false) => checked(unsafe { TerminateJobObject(job.as_raw_handle(), 1) })
+                Ok(false) => checked(unsafe { TerminateJobObject(job, 1) })
                     .map_or_else(failure, |_| 0),
             };
         }

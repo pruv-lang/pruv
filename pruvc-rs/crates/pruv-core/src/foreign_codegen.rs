@@ -1036,9 +1036,9 @@ impl ForeignGen {
                 body.extend(self.ens_line("pruv_r >= 0 && (pruv_r as u64) <= (1u64 << 40)", "0 <= result && result <= 2^40"));
                 Ok(self.fn_text(name, &format!("a: &{}", A), Some("i64"), &with(body, "pruv_r")))
             }
-            "proc_spawn" | "proc_spawn_quiet" | "proc_spawn_detached" => {
+            "proc_spawn" | "proc_spawn_quiet" | "proc_spawn_detached" | "proc_spawn_direct" => {
                 let mut body = vec![format!("let pruv_r: {} = pruv_{}(program, args, cwd);", P, op)];
-                if op == "proc_spawn_detached" {
+                if matches!(op, "proc_spawn_detached" | "proc_spawn_direct") {
                     body.extend(self.ens_line(
                         "!pruv_r.stdin_open && (0..=2).contains(&pruv_r.error) && pruv_proc_wf(&pruv_r)",
                         "closed stdin and success or spawn error",
