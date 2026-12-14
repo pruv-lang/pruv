@@ -62,6 +62,8 @@ fn literal_at(s: str, pos: i64, lit: str) -> bool
 // Empty string pieces still contribute separators in Claude and Qwen.
 fn human_parts(d: crate::json::JsonDocument, parts: i64, qwen: bool) -> String ! alloc
   requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+  requires crate::json::doc_parents(d) && crate::json::doc_ordered(d) && d.tape[4] == -1
+  ensures len(result) <= 5 * len(d.source)
 {
   let mut out: String = string_new();
   let mut seen: bool = false;
@@ -69,7 +71,9 @@ fn human_parts(d: crate::json::JsonDocument, parts: i64, qwen: bool) -> String !
   while i >= 0
     invariant -1 <= i && i < len(d.tape)
     invariant !seen ==> len(out) == 0
-    decreases len(d.tape) - i
+    invariant len(out) <= 5 * len(d.source)
+    invariant i >= 0 ==> (i < len(d.tape)/6 && len(out) <= 5 * d.tape[6*i+1])
+    decreases if i < 0 { 0 } else { len(d.tape) - i }
   {
     if crate::data::kind(d, i) == 6 {
       if !qwen && crate::data::is(d, i, "type", "tool_result") {
@@ -100,6 +104,8 @@ fn human_parts(d: crate::json::JsonDocument, parts: i64, qwen: bool) -> String !
 
 pub fn human(d: crate::json::JsonDocument, qwen: bool) -> String ! alloc
   requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+  requires crate::json::doc_parents(d) && crate::json::doc_ordered(d) && d.tape[4] == -1
+  ensures len(result) <= 5 * len(d.source)
 {
   if !crate::data::is(d, 0, "type", "user") {
     return string_new();
@@ -202,6 +208,8 @@ pub fn title(d: crate::json::JsonDocument, qwen: bool) -> Title ! alloc
 // Grok filters empty strings before joining, regardless of block type.
 fn content_text(d: crate::json::JsonDocument, content: i64) -> String ! alloc
   requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+  requires crate::json::doc_parents(d) && crate::json::doc_ordered(d) && d.tape[4] == -1
+  ensures len(result) <= 5 * len(d.source)
 {
   let k: i64 = crate::data::kind(d, content);
   if k == 4 {
@@ -214,7 +222,9 @@ fn content_text(d: crate::json::JsonDocument, content: i64) -> String ! alloc
   let mut i: i64 = crate::data::first(d, content);
   while i >= 0
     invariant -1 <= i && i < len(d.tape)
-    decreases len(d.tape) - i
+    invariant len(out) <= 5 * len(d.source)
+    invariant i >= 0 ==> (i < len(d.tape)/6 && len(out) <= 5 * d.tape[6*i+1])
+    decreases if i < 0 { 0 } else { len(d.tape) - i }
   {
     if crate::data::kind(d, i) == 6 {
       let piece: String = crate::data::get(d, i, "text");
@@ -261,6 +271,10 @@ fn consume_grok(d: crate::json::JsonDocument, inout c: crate::turns::Collector, 
   requires crate::turns::tools_within(c, 1000000000000000 - len(d.tape))
   requires len(at) == 0 || len(at) == 24
   ensures crate::turns::ok(c)
+  requires crate::json::doc_parents(d) && crate::json::doc_ordered(d) && d.tape[4] == -1
+  ensures c.begun <= old(c).begun + 1
+  ensures c.active && !old(c).active ==> crate::turns::tools_within(c, len(d.tape))
+  ensures c.active && old(c).active ==> crate::turns::tools_within(c, old(c).drafts[len(old(c).drafts)-1].tools + len(d.tape))
 {
   if crate::data::is(d, 0, "type", "user") {
     let reason: i64 = crate::data::field(d, 0, "synthetic_reason");
@@ -284,7 +298,7 @@ fn consume_grok(d: crate::json::JsonDocument, inout c: crate::turns::Collector, 
         invariant -1 <= i && i < len(d.tape)
         invariant 0 <= count && count <= len(d.tape)
         invariant i >= 0 ==> count <= i
-        decreases len(d.tape) - i
+        decreases if i < 0 { 0 } else { len(d.tape) - i }
       {
         count = count + 1;
         i = crate::data::next(d, i);
@@ -302,13 +316,18 @@ fn consume_parts(d: crate::json::JsonDocument, parts: i64, qwen: bool,
   requires len(at) == 0 || len(at) == 24
   ensures crate::turns::ok(c)
   ensures c.begun == old(c).begun && c.active == old(c).active && c.lost == old(c).lost
+  ensures c.begun <= old(c).begun + 1
+  ensures c.active && !old(c).active ==> crate::turns::tools_within(c, len(d.tape))
+  ensures c.active && old(c).active ==> crate::turns::tools_within(c, old(c).drafts[len(old(c).drafts)-1].tools + len(d.tape))
 {
   let mut i: i64 = crate::data::first(d, parts);
   while i >= 0
     invariant -1 <= i && i < len(d.tape)
     invariant crate::turns::ok(c)
+    invariant c.begun == old(c).begun && c.active == old(c).active && c.lost == old(c).lost
+    invariant c.active ==> crate::turns::tools_within(c, old(c).drafts[len(old(c).drafts)-1].tools + (if i < 0 { len(d.tape) } else { i }))
     invariant i >= 0 ==> crate::turns::tools_within(c, 1000000000000000 - len(d.tape) + i)
-    decreases len(d.tape) - i
+    decreases if i < 0 { 0 } else { len(d.tape) - i }
   {
     if crate::data::kind(d, i) == 6 {
       if qwen {
@@ -342,6 +361,10 @@ pub fn consume(d: crate::json::JsonDocument, engine: str,
   requires crate::turns::ok(c) && c.begun < 1000000000000
   requires crate::turns::tools_within(c, 1000000000000000 - len(d.tape))
   ensures crate::turns::ok(c)
+  requires crate::json::doc_parents(d) && crate::json::doc_ordered(d) && d.tape[4] == -1
+  ensures c.begun <= old(c).begun + 1
+  ensures c.active && !old(c).active ==> crate::turns::tools_within(c, len(d.tape))
+  ensures c.active && old(c).active ==> crate::turns::tools_within(c, old(c).drafts[len(old(c).drafts)-1].tools + len(d.tape))
 {
   let grok: bool = len(engine) == 4 && literal_at(engine, 0, "grok");
   let qwen: bool = len(engine) == 4 && literal_at(engine, 0, "qwen");

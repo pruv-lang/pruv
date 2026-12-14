@@ -2584,6 +2584,9 @@ must_reject|tests/must_reject/sdlang_5_use_after_take.pruv	1 case: obl=0 1	--inf
 must_reject|tests/must_reject/sdlang_6_arith.pruv	1 case: obl=0 1	--infer=7f9bd7df3494
 must_reject|tests/must_reject/sdlang_6_requires.pruv	1 case: obl=1 1	--infer=16e40528b156
 must_reject|tests/must_reject/sdlang_6_wrong_ensures.pruv	1 case: obl=2 1	--infer=09bed430bbdc
+must_reject|tests/must_reject/shadow_ei_borrow.pruv	1 case: obl=0 1	--infer=8f00ed4aea58
+must_reject|tests/must_reject/shadow_ei_moved.pruv	1 case: obl=0 1	--infer=fb324707eaf1
+must_reject|tests/must_reject/shadow_ei_set.pruv	1 case: obl=1 1	--infer=83109a088fcf
 must_reject|tests/must_reject/span_negative.pruv	1 case: obl=1 1	--infer=daf0d9f46a24
 must_reject|tests/must_reject/span_reversed.pruv	1 case: obl=1 1	--infer=377cbb1343e9
 must_reject|tests/must_reject/t01_nested_assign.pruv	1 case: obl=47 1	--infer=114d042aa6bd
@@ -3628,6 +3631,7 @@ runtime|tests/runtime/sdlang_1_string_str.pruv	1 case: obl=42 1	--infer=87f3f282
 runtime|tests/runtime/sdlang_4_copy_range_fixed.pruv	1 case: obl=27 1	--infer=6c9e2cb9c408
 runtime|tests/runtime/sdlang_5_take_struct.pruv	1 case: obl=21 1	--infer=6ac76edf558d
 runtime|tests/runtime/sdlang_6_usize_pred.pruv	1 case: obl=14 1	--infer=5fc326f1e5f9
+runtime|tests/runtime/shadow_ei.pruv	1 case: obl=0 1	--infer=7d110a6a17ed
 runtime|tests/runtime/sort_inversion.pruv	1 case: obl=1 1	--infer=20b7093af839
 runtime|tests/runtime/sort_inversion_first.pruv	1 case: obl=1 1	--infer=9e74b483994e
 runtime|tests/runtime/sort_inversion_last.pruv	1 case: obl=1 1	--infer=20b7093af839

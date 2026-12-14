@@ -201,7 +201,7 @@ fn active_thread(engine: str, activity: [u8], live_pid: i64, thread: str) -> boo
       let mut i: i64 = crate::data::first(d,0);
       while i>=0
         invariant -1 <= i && i < len(d.tape)/6
-        decreases len(d.tape)-i
+        decreases if i < 0 { 0 } else { len(d.tape) - i }
       {
         let mut id: i64 = i;
         if crate::data::kind(d,id)!=4 { id = crate::data::field(d,i,"id"); }
@@ -249,7 +249,9 @@ fn rows(d: crate::json::JsonDocument, folder: str, now: i64) -> Vec<Listing> ! a
   let mut row: i64 = crate::data::first(d,crate::data::field(d,0,"entries"));
   while row>=0
     invariant -1<=row && row<len(d.tape)/6
-    decreases len(d.tape)-row
+    invariant row >= 0 ==> len(files) <= row
+    invariant len(files) <= len(d.tape)
+    decreases if row < 0 { 0 } else { len(d.tape) - row }
   {
     let name: str = string_into_str(crate::data::get(d,row,"name"));
     if is_grok || name.ends_with(".jsonl") {
@@ -265,7 +267,9 @@ fn rows(d: crate::json::JsonDocument, folder: str, now: i64) -> Vec<Listing> ! a
     row = crate::data::next(d,row);
   }
   if !is_grok { vec_sort_by::<Candidate>(inout files,newest); }
-  for i in 0..len(files) {
+  for i in 0..len(files)
+    invariant len(list) <= i
+  {
     if !is_grok && (len(list)==50 || (!qwen && i==50)) { break; }
     let f: ref Candidate = vec_get::<Candidate>(files,i);
     let raw: str = string_into_str(crate::data::get(d,f.row,"content"));

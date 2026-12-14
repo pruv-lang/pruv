@@ -3182,6 +3182,7 @@ impl<'a> FnVerifier<'a> {
         // A histogram after slots[i] = v differs from the old histogram
         // only at i. Look for the direct indexed read once per new body.
         let update = if kind == "count" && !ps.is_empty() { count_update(tc, k0, ps) } else { None };
+        let inserted = if kind == "count" && ps.is_empty() { counted_insert(tc, k0) } else { None };
         for (kind2, f2, tc2, shape2, arity2) in self.agg_shapes.iter() {
             if kind2 != kind {
                 continue;
@@ -3231,6 +3232,14 @@ impl<'a> FnVerifier<'a> {
             to.extend(os.iter().cloned());
             let a1 = f2.apply(&args);
             let a2 = f.apply(&args);
+            if let Some((old, i, present)) = &inserted {
+                if old.same(tc2) {
+                    // A new key adds at least its source slot. Other slots may have the same key.
+                    let fresh = z.and(&[x.le(i), i.lt(&y), present.not()]);
+                    let lower = a2.ge(&a1.add(&z.ite(&fresh, &z.int(1), &z.int(0))));
+                    new_lemmas.push(z.forall_multi(&args, &lower, &[a1.clone(), a2.clone()]));
+                }
+            }
             if let Some((old, i)) = &update {
                 if old.same(tc2) {
                     to[0] = i.clone();
@@ -10420,6 +10429,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn counted_string_set_insertion() {
+        // Repeated keys can make the count grow by more than one.
+        let source = r#"
+            struct Slot { uuid: String }
+            fn add(slots: Vec<Slot>, cursor: i64, inout seen: HashSet<String>) -> bool ! alloc
+              requires 0 <= cursor && cursor < len(slots) && len(slots) <= 8388608
+              requires len(seen) <= count(j in 0..len(slots): set_contains::<String>(seen, slots[j].uuid))
+              ensures len(seen) <= count(j in 0..len(slots): set_contains::<String>(seen, slots[j].uuid))
+            {
+              return set_insert::<String>(inout seen, vec_get::<Slot>(slots, cursor).uuid);
+            }
+        "#;
+        let mut program = pruv_core::parse(source).unwrap();
+        let tt = pruv_core::check::check(&mut program).unwrap();
+        let errors = crate::verify_program(&program, &tt, None).unwrap();
+        assert!(errors.is_empty(), "{errors:?}");
+
+        // Equality would require unique keys and no other entries in the set.
+        let stronger = source.replace("ensures len(seen) <=", "ensures len(seen) ==");
+        let mut program = pruv_core::parse(&stronger).unwrap();
+        let tt = pruv_core::check::check(&mut program).unwrap();
+        assert!(!crate::verify_program(&program, &tt, None).unwrap().is_empty());
+    }
+
+    #[test]
     fn lang50_option_expansion_and_symbol_fallback() {
         let mut program = pruv_core::parse(r#"
             enum Route { X, Y }
@@ -10499,6 +10533,29 @@ fn direct_slot_reads(body: &Ast, k: &Ast) -> bool {
         todo.extend(args);
     }
     found
+}
+
+/// Recognize count(j: contains(set + key(slots[i]), key(slots[j]))).
+/// Match the length projection to find i even when the bytes use a lambda.
+/// The full key must agree after substitution. Never infer key injectivity.
+fn counted_insert(body: &Ast, k: &Ast) -> Option<(Ast, Ast, Ast)> {
+    if body.decl_name().as_deref() != Some("select") { return None; }
+    let read = body.children();
+    let [array, key] = read.as_slice() else { return None };
+    if array.decl_name().as_deref() != Some("store") || key.decl_name().as_deref() != Some("strkey") { return None; }
+    let write = array.children();
+    let [base, added, value] = write.as_slice() else { return None };
+    if !value.is_true() || base.occurs(k) || added.occurs(k) || !array.same(&base.store(added, value))
+        || !body.same(&array.select(key)) { return None; }
+    let mut index = [None];
+    if !bind_params(key.children().first()?, added.children().first()?, std::slice::from_ref(k), k, &mut index) {
+        return None;
+    }
+    let i = index[0].take()?;
+    if !i.sort().is_int() || !key.substitute(std::slice::from_ref(k), std::slice::from_ref(&i)).same(added) {
+        return None;
+    }
+    Some((base.select(key), i, base.select(added)))
 }
 
 /// Undo one store only at reads indexed by the counted variable. The

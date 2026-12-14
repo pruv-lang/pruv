@@ -47,7 +47,6 @@ fn case(dir: &Path) -> String {
         file.read_exact(tail).unwrap();
     }
     let meta = fs::read(dir.join("meta")).unwrap();
-    #[cfg(not(native))]
     if engine == "bound" {
         return format!(
             "[{}]",
