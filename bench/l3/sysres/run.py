@@ -51,6 +51,9 @@ def run(tmp, pieces, args):
         root = HERE/name
         code = (root/'root.pruv').read_text()
         hand = (root/'hand.rs').read_text()
+        if name in ('detail', 'cleanup'):
+            code = (HERE/'process/root.pruv').read_text() + '\n' + code
+            hand = (HERE/'process/hand.rs').read_text() + '\n' + hand
         if name == 'disks':
             code = (HERE.parent/'mountlist/root.pruv').read_text() + '\n' + code
             hand = (HERE.parent/'mountlist/hand/mountlist.rs').read_text() + '\n' + hand
