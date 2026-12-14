@@ -1,4 +1,6 @@
-//! Text codecs at the stored-record boundary.
+//! Hand codecs and the remaining Cow and regex gaps.
+//! The const parameter selects the scanner at compile time.
+use super::optimized::{self, Fence, Fences};
 use regex::Regex;
 use serde_json::Value;
 use std::{borrow::Cow, sync::LazyLock};
@@ -54,18 +56,20 @@ pub fn prompt(s: &str, en: bool) -> Cow<'_, str> {
     if let Some(text) = parsed(s, en) {
         return Cow::Owned(text);
     }
-    Cow::Owned(
-        s.split("\n\n")
-            .map(|p| {
-                if p.starts_with(OPEN) {
-                    parsed(p, en).map(Cow::Owned).unwrap_or(Cow::Borrowed(p))
-                } else {
-                    Cow::Borrowed(p)
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n\n"),
-    )
+    Cow::Owned(mixed(s, en, |p, en| {
+        if p.starts_with(OPEN) {
+            parsed(p, en)
+        } else {
+            None
+        }
+    }))
+}
+
+pub fn mixed(s: &str, en: bool, parsed: impl Fn(&str, bool) -> Option<String>) -> String {
+    s.split("\n\n")
+        .map(|p| parsed(p, en).map(Cow::Owned).unwrap_or(Cow::Borrowed(p)))
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 macro_rules! pattern {
@@ -103,7 +107,7 @@ fn marker(s: &str, prefix: bool) -> Option<usize> {
             .position(|m| *m == name.trim_end_matches('>').trim_end_matches(space))
     }
 }
-fn fence(line: &str, open: &mut Option<(u8, usize)>) -> bool {
+fn fence(line: &str, state: &mut Fences) -> bool {
     let Some(&c @ (b'`' | b'~')) = line.as_bytes().first() else {
         return false;
     };
@@ -111,9 +115,11 @@ fn fence(line: &str, open: &mut Option<(u8, usize)>) -> bool {
     if n < 3 {
         return false;
     }
-    match *open {
-        None => *open = Some((c, n)),
-        Some((first, width)) if first == c && n >= width && n == line.len() => *open = None,
+    match state.open {
+        None => state.open = Some(Fence { mark: c, width: n }),
+        Some(Fence { mark: first, width }) if first == c && n >= width && n == line.len() => {
+            state.open = None
+        }
         _ => {}
     }
     true
@@ -196,28 +202,56 @@ fn block_end(lines: &[&str], kind: usize, drop: &mut [bool]) {
         drop[i] = false
     }
 }
-fn lines(s: &str) -> Vec<&str> {
-    let mut v: Vec<_> = s.split('\n').collect();
-    let n = v.len() - 1;
-    for line in &mut v[..n] {
-        *line = line.strip_suffix('\r').unwrap_or(line)
-    }
-    v
+fn plan_tag(t: &str, last: bool) -> bool {
+    ["<plan>", "</plan>"]
+        .iter()
+        .any(|m| *m == t || last && t.len() > 1 && m.starts_with(t))
 }
-pub fn reply(s: &str, streaming: bool) -> Cow<'_, str> {
-    if !(if streaming {
-        s.contains('<')
+fn lines(s: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    for line in s.lines() {
+        parts.push(line);
+    }
+    if s.is_empty() || s.ends_with('\n') {
+        parts.push("");
+    }
+    parts
+}
+
+// Keep the Cow join and block_end loop in the original Rust function.
+// The verified path uses its own borrowed lines, trim, marker and fence.
+pub fn reply<const PRUV: bool>(s: &str, streaming: bool) -> Cow<'_, str> {
+    let lines = if PRUV { optimized::lines } else { lines };
+    let trim = if PRUV { optimized::trim } else { trim };
+    let trim_end: fn(&str) -> &str = if PRUV {
+        optimized::trim_end
     } else {
-        s.contains("<<<")
-    }) {
+        |s: &str| s.trim_end_matches(space)
+    };
+    let plan_tag = if PRUV { optimized::plan_tag } else { plan_tag };
+    let marker = if PRUV { optimized::marker } else { marker };
+    let fence = |s: &str, state: &mut Fences| {
+        if PRUV {
+            optimized::fence(state, s)
+        } else {
+            fence(s, state)
+        }
+    };
+    if !PRUV
+        && !(if streaming {
+            s.contains('<')
+        } else {
+            s.contains("<<<")
+        })
+    {
         return Cow::Borrowed(s);
     }
     let parts = lines(s);
-    let mut open = None;
+    let mut state = Fences { open: None };
     let mut marks = Vec::new();
     for (i, line) in parts.iter().enumerate() {
         let text = trim(line);
-        if fence(text, &mut open) || open.is_some() {
+        if fence(text, &mut state) || state.open.is_some() {
             continue;
         }
         if let Some(kind) = marker(text, false) {
@@ -230,27 +264,22 @@ pub fn reply(s: &str, streaming: bool) -> Cow<'_, str> {
     if streaming {
         let tail = trim(parts.last().unwrap());
         let cut = marks.first().map(|m| m.0).or_else(|| {
-            (open.is_none() && !tail.is_empty() && marker(tail, true).is_some())
+            (state.open.is_none() && !tail.is_empty() && marker(tail, true).is_some())
                 .then_some(parts.len() - 1)
         });
         let body = match cut {
-            Some(n) => Cow::Owned(parts[..n].join("\n").trim_end_matches(space).to_owned()),
+            Some(n) => Cow::Owned(trim_end(&parts[..n].join("\n")).to_owned()),
             None => Cow::Borrowed(s),
         };
         if !body.contains('<') {
             return body;
         }
         let parts = lines(&body);
-        let mut open = None;
+        let mut state = Fences { open: None };
         let mut kept = Vec::new();
         for (i, line) in parts.iter().enumerate() {
             let t = trim(line);
-            if !fence(t, &mut open)
-                && open.is_none()
-                && ["<plan>", "</plan>"]
-                    .iter()
-                    .any(|m| *m == t || i + 1 == parts.len() && t.len() > 1 && m.starts_with(t))
-            {
+            if !fence(t, &mut state) && state.open.is_none() && plan_tag(t, i + 1 == parts.len()) {
                 continue;
             }
             kept.push(*line);
@@ -275,6 +304,6 @@ pub fn reply(s: &str, streaming: bool) -> Cow<'_, str> {
         .filter_map(|(line, skip)| (!skip).then_some(line))
         .collect::<Vec<_>>()
         .join("\n");
-    body.truncate(body.trim_end_matches(space).len());
+    body.truncate(trim_end(&body).len());
     Cow::Owned(body)
 }

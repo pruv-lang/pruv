@@ -1,0 +1,13 @@
+// The hand decoder keeps one recursive JSON value, including unknown fields.
+enum Value {
+    Null,
+    Text(text: String),
+    Array(items: Vec<Value>),
+    Object(fields: HashMap<String,Value>),
+}
+fn entries(value: Value) -> i64 {
+    match value {
+        Value::Array(items) => { return len(items); }
+        _ => { return 1; }
+    }
+}

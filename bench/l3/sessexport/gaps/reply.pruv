@@ -1,0 +1,4 @@
+// Calling only the regex gap from the reply loop must pass borrowed lines
+// and the mutable drop mask together, without allocating owned copies.
+trusted rust fn block_end(lines: Vec<ref str>, kind: usize, inout drop: [bool]) -> () ! alloc
+    ensures true = "::adapter::block_end";

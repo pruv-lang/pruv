@@ -1,0 +1,6 @@
+// The metadata decoder groups moved records without duplicating task text.
+struct Delegation { task: String }
+fn session() -> i64 ! alloc {
+    let by_turn: HashMap<String,Vec<Delegation>> = map_new::<String,Vec<Delegation>>();
+    return len(by_turn);
+}

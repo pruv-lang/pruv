@@ -1,11 +1,12 @@
 extern crate self as adapter;
 mod display;
 mod hand;
+#[allow(non_upper_case_globals)]
 mod optimized {
     include!(env!("PRUV_GENERATED"));
 }
 use serde::Deserialize;
-use std::{borrow::Cow, collections::HashMap, fmt::Write};
+use std::{borrow::Cow, collections::HashMap};
 
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -190,159 +191,66 @@ pub fn decode<'a>(row: &'a pruv_sqlite::Row) -> Option<Turn<'a>> {
 }
 pub fn release_turn(_: Turn) {}
 
-// The output owns the only document buffer. Normalize LF runs in place at the end.
-pub struct Output(String);
-pub fn output(n: i64) -> Output {
-    Output(String::with_capacity(
-        1024 + 4096 * n.clamp(0, 100_000) as usize,
-    ))
+pub fn local_parts(seconds: i64) -> (i64, i64, i64, i64, i64) {
+    use chrono::{Datelike, Local, TimeZone, Timelike};
+    let d = Local.timestamp_opt(seconds, 0).single().unwrap();
+    (
+        d.year() as i64,
+        d.month() as i64,
+        d.day() as i64,
+        d.hour() as i64,
+        d.minute() as i64,
+    )
 }
-pub fn finish_text(mut out: Output) -> String {
-    let mut run = 0;
-    if out.0.contains("\n\n\n") {
-        out.0.retain(|c| {
+
+// Embedded JSON gap. These are the same Value and borrowed entry views as
+// in the hand decoder. The caller validates every rendered field.
+pub type Entries = serde_json::Value;
+pub fn entries(s: &str) -> Option<Entries> {
+    serde_json::from_str(s).ok()
+}
+pub fn release_entries(_: Entries) {}
+fn items(v: &Entries) -> &[Entries] {
+    v.as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(std::slice::from_ref(v))
+}
+pub fn entry_count(v: &Entries) -> i64 {
+    items(v).len() as i64
+}
+pub fn entry_has_id(v: &Entries, i: i64) -> bool {
+    items(v)[i as usize].get("questionItemId").is_some()
+}
+pub fn entry_string<'a>(v: &'a Entries, i: i64, k: &str) -> Option<&'a str> {
+    items(v)[i as usize].get(k)?.as_str()
+}
+
+// Cow gaps. Borrowed replies never outlive the decoded row.
+pub fn mixed(s: &str, en: bool) -> String {
+    display::mixed(s, en, optimized::paragraph)
+}
+pub type Display<'a> = Cow<'a, str>;
+pub fn filtered<'a>(t: &'a Turn, streaming: bool) -> Display<'a> {
+    display::reply::<true>(&t.reply, streaming)
+}
+pub fn displayed<'a>(body: &'a Display) -> &'a str {
+    body
+}
+pub fn release_display(_: Display) {}
+
+// String::retain gap. Keep the document in the same allocation.
+fn finish_text(mut out: String) -> Vec<u8> {
+    if out.contains("\n\n\n") {
+        let mut run = 0usize;
+        out.retain(|c| {
             run = if c == '\n' { run + 1 } else { 0 };
             run <= 2
         });
     }
-    out.0.truncate(out.0.trim_end_matches(display::space).len());
-    out.0.push('\n');
-    out.0
+    optimized::normalize_end(&mut out);
+    out.into_bytes()
 }
-pub fn add(o: &mut Output, s: &str) {
-    o.0.push_str(s)
-}
-pub fn num(o: &mut Output, n: i64) {
-    write!(o.0, "{n}").unwrap()
-}
-pub fn grouped(o: &mut Output, n: i64) {
-    if n < 0 {
-        o.0.push('-')
-    }
-    fn digits(s: &mut String, n: u64) {
-        if n < 1000 {
-            write!(s, "{n}").unwrap()
-        } else {
-            digits(s, n / 1000);
-            write!(s, ",{:03}", n % 1000).unwrap()
-        }
-    }
-    digits(&mut o.0, n.unsigned_abs())
-}
-pub fn stamp(o: &mut Output, s: &str) {
-    use chrono::{DateTime, Datelike, Local, Timelike};
-    if let Ok(date) = DateTime::parse_from_rfc3339(s) {
-        let d = date.with_timezone(&Local);
-        write!(
-            o.0,
-            "{}-{:02}-{:02} {:02}:{:02}",
-            d.year(),
-            d.month(),
-            d.day(),
-            d.hour(),
-            d.minute()
-        )
-        .unwrap();
-    }
-}
-pub fn label(o: &mut Output, en: bool, ko: &str, english: &str) {
-    add(o, if en { english } else { ko })
-}
-pub fn origin(o: &mut Output, en: bool, id: &str) {
-    add(
-        o,
-        match id {
-            "codex" => "Codex",
-            "claude" => "Claude",
-            "grok" => "Grok",
-            "agy" => "Antigravity",
-            "opencode" => "OpenCode",
-            "kiro" => "Kiro",
-            "qwen" => "Qwen Code",
-            "gemini" => "Gemini CLI",
-            "copilot" => "GitHub Copilot",
-            "cursor" => "Cursor",
-            "lair" => {
-                if en {
-                    "Lair (production)"
-                } else {
-                    "운영 Lair"
-                }
-            }
-            other => other,
-        },
-    )
-}
-pub fn nonblank(s: &str) -> bool {
-    !s.trim_matches(display::space).is_empty()
-}
-pub fn first(o: &mut Output, s: &str, max: i64) {
-    let line = s
-        .split('\n')
-        .map(|x| x.trim_matches(display::space))
-        .find(|x| !x.is_empty())
-        .unwrap_or("");
-    let mut left = max;
-    for (i, c) in line.char_indices() {
-        left -= c.len_utf16() as i64;
-        if left < 0 {
-            add(o, &line[..i]);
-            if left == -1 && c.len_utf16() == 2 {
-                o.0.push('�')
-            }
-            o.0.push('…');
-            return;
-        }
-    }
-    add(o, line)
-}
-pub fn code(o: &mut Output, s: &str, limit: i64) {
-    let mut tmp = Output(String::new());
-    let value = if limit > 0 {
-        first(&mut tmp, s, limit);
-        &tmp.0
-    } else {
-        s
-    };
-    let double = value.contains('`');
-    add(o, if double { "`` " } else { "`" });
-    if value.contains('\n') {
-        add(o, &value.replace('\n', " "))
-    } else {
-        add(o, value)
-    }
-    add(o, if double { " ``" } else { "`" });
-}
-fn block(o: &mut Output, s: &str) {
-    let body = s.trim_end_matches(display::space);
-    add(o, body);
-    if (body.contains("```") || body.contains("~~~"))
-        && body
-            .split('\n')
-            .filter(|line| {
-                let line = line.trim_start_matches(display::space);
-                line.starts_with("```") || line.starts_with("~~~")
-            })
-            .count()
-            % 2
-            == 1
-    {
-        add(o, "\n```")
-    }
-    add(o, "\n\n")
-}
-pub fn prompt_block(o: &mut Output, s: &str, en: bool) {
-    block(o, &display::prompt(s, en))
-}
-pub fn steer_line(o: &mut Output, s: &str, en: bool) {
-    first(o, &display::prompt(s, en), 2000)
-}
-pub fn reply_block(o: &mut Output, s: &str, streaming: bool) {
-    let body = display::reply(s, streaming);
-    if nonblank(&body) {
-        block(o, &body)
-    }
-}
+
 pub fn sid<'a>(s: &'a Session) -> &'a str {
     &s.id
 }
@@ -513,17 +421,6 @@ pub fn report_count(t: &Turn, i: i64) -> i64 {
 pub fn report_line<'a>(t: &'a Turn, i: i64, j: i64) -> &'a str {
     &report_items(t, i)[j as usize]
 }
-pub type Paths<'a> = std::collections::HashSet<&'a str>;
-pub fn paths<'a>(t: &'a Turn) -> Paths<'a> {
-    if t.result_files.is_empty() {
-        return Paths::new();
-    }
-    t.changes.iter().map(|c| c.path.as_str()).collect()
-}
-pub fn changed(paths: &Paths, path: &str) -> bool {
-    paths.contains(path)
-}
-pub fn release_paths(_: Paths) {}
 fn report_items<'a>(t: &'a Turn, i: i64) -> &'a [String] {
     match i {
         0 => &t.report.verified,
@@ -547,8 +444,10 @@ pub fn delegation_status<'a>(s: &'a Session, i: i64, j: i64) -> &'a str {
     &s.by_turn[expected(s, i)][j as usize].status
 }
 pub fn delegation_task<'a>(s: &'a Session, i: i64, j: i64) -> &'a str {
-    let d = &s.by_turn[expected(s, i)][j as usize];
-    d.full_task.as_ref().unwrap_or(&d.task)
+    &s.by_turn[expected(s, i)][j as usize].task
+}
+pub fn full_task<'a>(s: &'a Session, i: i64, j: i64) -> Option<&'a str> {
+    s.by_turn[expected(s, i)][j as usize].full_task.as_deref()
 }
 pub fn compaction_count(s: &Session, i: i64) -> i64 {
     s.after.get(expected(s, i)).map_or(0, |v| v.len() as i64)
@@ -569,5 +468,8 @@ pub fn hand(path: String, json: String) -> napi::bindgen_prelude::Buffer {
 }
 #[napi_derive::napi]
 pub fn parsed(path: String, json: String) -> napi::bindgen_prelude::Buffer {
-    optimized::parsed(&path, &json).into()
+    optimized::parsed(&path, &json)
+        .map(finish_text)
+        .unwrap_or_default()
+        .into()
 }

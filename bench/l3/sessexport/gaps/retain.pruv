@@ -1,0 +1,8 @@
+// Document normalization needs String::retain with a mutable run counter.
+pub fn finish_text(inout out: String) -> () ! alloc {
+    let mut run: i64 = 0;
+    out.retain(|c: char| -> bool {
+        if c == '\n' { run = run + 1; } else { run = 0; }
+        return run <= 2;
+    });
+}

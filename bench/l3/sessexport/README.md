@@ -17,10 +17,10 @@ bundle). For example, in a shell with these dependencies installed separately:
 
 ```sh
 export NODE_PATH="$TOOLS/node_modules"
-python3 bench/l3/sessexport/run.py --lair "$LAIR" --esbuild "$NODE_PATH/.bin/esbuild" --pairs 9
+python3 bench/l3/sessexport/run.py --lair "$LAIR" --esbuild "$NODE_PATH/.bin/esbuild"
 ```
 
-Omit `--pairs 9` for the correctness suite. `--compiler PATH` overrides
+`--compiler PATH` overrides
 `pruvc-rs/target/release/pruvc`. The runner archives only `src` from the pinned
 commit, generates Rust with verification enabled, builds both implementations
 in one release addon, and removes its temporary directory on exit.
@@ -41,7 +41,13 @@ not test launching old Lair binaries or upgrading whole application databases.
 both native entries against TS in Korean and English under Asia/Seoul.
 It includes empty sessions, progress/usage patches, legacy shapes, every turn
 status, nested fields, future keys, markers and fences, Unicode clipping,
-multiple delegations and compactions, and incorrect row identity. Expected
+multiple delegations and compactions, and incorrect row identity.
+The 15 fixtures produce 30 bilingual comparisons. The six dedicated text
+fixtures cover single, mixed and malformed question replies, nested fence
+lengths and partial markers, clipping at one- and two-unit boundaries,
+grouping through the largest safe JS integer, sparse turns in every status
+and timestamps with offsets, fractional seconds and pre-epoch dates.
+
 Korean 5,000-turn results:
 
 | Case | Bytes | SHA-256 |
@@ -60,16 +66,43 @@ Korean 5,000-turn results:
 | files | Walk changes and filter mentioned files with a borrowed path set, preserving result order. |
 | history | Iterate per-turn delegations and compactions in insertion order and append optional usage. |
 
-The common Rust adapter provides SQLite field decoding, indexed access,
-text operations (including reply/async codecs), local dates, grouped numbers,
-and an in-place UTF-8 writer. Those operations are trusted. Pruv checks the
-resource lifetimes and control flow, including the request-number bound.
-Serde skips unrendered fields. Unescaped prompt/reply text borrows from the
-row, and escaped JSON needs only a row-local owned value. The buffer is moved
-into Node. Dates are stored RFC 3339 strings, counts are nonnegative integer
-values, and input is the persisted contiguous session, without unsaved edits.
+| Text functions | Ownership and traversal |
+| --- | --- |
+| output, add, num, digits, grouped | One reserved String. Recursive unsigned groups of three with decimal padding directly in the output. |
+| label, origin, nonblank, space, trim_start, trim_end, trim | Read-only UTF-8 slices. Include BOM and exclude U+0085 from whitespace. |
+| first, code, inline_code, block | First nonempty line, scalar offsets and UTF-16 widths, including replacement for a cut surrogate pair. One temporary for clipped code and a replacement string only for LF. Count fence prefixes only if present. |
+| timestamp, pair, stamp | Parse RFC 3339 and append local fields in Pruv. The shared isotime module supplies civil day arithmetic. Rust provides OS timezone conversion. Hand Rust uses chrono for parsing. |
+| parsed_question, paragraph, prompt_block, steer_line | Check tags and fields, iterate entries and format one answer buffer. Ordinary text is borrowed directly. |
+| reply_block, lines, marker, fence, plan_tag | Borrow line slices, keep a mark byte and width while scanning, and match full and streaming delimiters. |
+| normalize_end | Truncate the document in place and append one LF. |
+
+**Boundary still open.** The verified source owns the document buffer and
+the formatting functions above. The adapter supplies the SQLite and serde
+record views, local time and Node buffer transfer. Six gaps retain Rust code.
+The session decoder groups owned records by turn. Embedded question JSON
+uses a recursive serde_json value. Mixed paragraphs need a vector of Cow
+values. The reply loop needs to pass borrowed lines and a mutable drop mask
+to the regex block reader. Final LF collapse uses String::retain. See
+`src/lib.rs` and `src/display.rs` for those paths. The hand writer lives in
+`src/hand.rs`. The hand scanner and the generated scanner are selected at
+compile time. Set `PRUVC` to the absolute compiler path to reproduce the
+current type errors separately from the build.
+
+```sh
+cd bench/l3/sessexport
+for file in gaps/*.pruv; do
+  "$PRUVC" "$file" --emit rs --rust-extern adapter=. -o "${TMPDIR:-/tmp}/gap.rs"
+done
+```
+
+The stored session is contiguous, with nonnegative integer counts, RFC 3339
+timestamps and no unsaved edits. Serde skips unrendered fields. Unescaped
+prompt and reply text borrow the SQLite row. Escaped text is owned per row.
 
 ## Measurement
+
+The structure gate is open. Defer performance comparison until the gap
+repros are resolved. Then use `--pairs 11` with the command above.
 
 Each sample starts a fresh process with the same deferred skeletons and both
 implementations loaded. Native order alternates and TS rotates. After GC,

@@ -37,7 +37,7 @@ def build(work, args):
     subprocess.run([args.esbuild, entry, "--bundle", "--platform=node", "--packages=external",
                     f"--outfile={work / 'oracle.cjs'}"], cwd=work, check=True)
     generated = work / "generated.rs"
-    subprocess.run([args.compiler, "index.pruv", "--emit", "rs", "--rust-extern", "adapter=.",
+    subprocess.run([args.compiler, "index.pruv", "--lib", "../lib", "--emit", "rs", "--rust-extern", "adapter=.",
                     "--rust-extern", "pruv_sqlite=../../../bridge/sqlite", "-o", generated],
                    cwd=HERE, check=True)
     env = dict(os.environ, PRUV_GENERATED=str(generated), CARGO_TARGET_DIR=str(work / "target"))
