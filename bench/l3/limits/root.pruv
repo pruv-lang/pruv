@@ -297,22 +297,18 @@ fn copy_text(s: Option<String>) -> Option<String> ! alloc {
 
 fn copy_window(w: Window) -> Window ! alloc { return w; }
 
-fn replace_windows(previous: Option<Limits>, take windows: Vec<Window>) -> Limits ! alloc {
-  if let Some(p) = previous {
-    return Limits { windows: move windows, credits: p.credits, reset_credits: p.reset_credits, checked: copy_text(p.checked),
-      attempted: copy_text(p.attempted), checking: p.checking, error: copy_text(p.error), error_key: copy_text(p.error_key), error_args: copy_text(p.error_args) };
+fn without_request_only_windows(take previous: Option<Limits>) -> Option<Limits> {
+  let Some(old_limits) = previous else { return None; };
+  let mut current: Limits = move old_limits;
+  let mut kept: i64 = 0;
+  let n: i64 = len(current.windows);
+  for i in 0..n invariant len(current.windows) == n && 0 <= kept && kept <= i {
+    if is_request_only(vec_get::<Window>(current.windows,i)) { continue; }
+    if kept < i { current.windows.swap(kept,i); }
+    kept = kept + 1;
   }
-  return Limits { windows: move windows, credits: None, reset_credits: None, checked: None,
-    attempted: None, checking: None, error: None, error_key: None, error_args: None };
-}
-
-fn without_request_only_windows(previous: Option<Limits>) -> Option<Limits> ! alloc {
-  let Some(p) = previous else { return None; };
-  let mut out: Vec<Window> = vec_new::<Window>();
-  for w in &p.windows invariant len(out) <= index(w) {
-    if !is_request_only(w) { out = vec_push::<Window>(move out,copy_window(w)); }
-  }
-  return Some(replace_windows(previous,move out));
+  if kept < n { vec_drain::<Window>(inout current.windows,kept,n); }
+  return Some(move current);
 }
 
 pub fn merge_limits(previous: Option<Limits>, windows: Vec<Window>, full: bool, now: i64) -> Limits ! alloc
@@ -418,8 +414,7 @@ fn number_len(s: str) -> i64 ensures 0 <= result && result <= len(s) {
 
 fn parsed_date(s: str) -> Option<String> ! alloc {
   let Some(t) = iso_parse(s) else { return None; };
-  if t < -62167219200000 || t > 253402300799999 { return None; }
-  return Some(crate::isotime::iso_from_ms(t));
+  return format_date(t);
 }
 
 pub enum Failure { GrokUsageMissing, AgyQuotaMissing }
@@ -736,8 +731,7 @@ pub fn parse_reset_text(text: str, now: i64, zones: Vec<Transition>) -> Option<S
     at = reset_at(trim(left(body,i64(i))),now,zones,trim(zone));
   } else { at = reset_at(body,now,zones,""); }
   let Some(t) = at else { return None; };
-  if t < -62167219200000 || t > 253402300799999 { return None; }
-  return Some(crate::isotime::iso_from_ms(t));
+  return format_date(t);
 }
 
 fn all_models(s: str) -> bool {
@@ -898,4 +892,19 @@ pub fn failure_text(reason: Failure) -> FailureText ! alloc {
         message: string_from("사용량 모름 · agy 한도 출력을 읽지 못함") };
     }
   }
+}
+
+// Four-digit civil dates can normalize across either year boundary.
+// A Gregorian cycle keeps the same month, day and UTC time.
+fn format_date(t: i64) -> Option<String> ! alloc {
+  if t >= -62167219200000 && t <= 253402300799999 {
+    return Some(crate::isotime::iso_from_ms(t));
+  }
+  if t < -62167392000000 || t > 253402473599999 { return None; }
+  let shifted: i64 = if t < 0 { t + 12622780800000 } else { t - 12622780800000 };
+  let iso: String = crate::isotime::iso_from_ms(shifted);
+  let mut text: String = string_with_capacity(27);
+  if t < 0 { text = string_push_str(move text,"-000001"); }
+  else { text = string_push_str(move text,"+010000"); }
+  return Some(string_push_str(move text,tail(iso,4)));
 }

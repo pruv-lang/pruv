@@ -9,9 +9,9 @@ pub struct Limits {
   checked: Option<String>, attempted: Option<String>, checking: Option<bool>,
   error: Option<String>, error_key: Option<String>
 }
-pub fn without_request_only_windows(previous: Option<Limits>) -> Option<Limits> ! alloc {
-  return None;
+pub fn without_request_only_windows(take previous: Option<Limits>) -> Option<Limits> {
+  return move previous;
 }
-// --emit ll: codegen/unsupported_type (12:5)
-// host entry crate::without_request_only_windows has owned collections in its signature, which have no C ABI
-// fix: use the Rust backend
+// type/entry_signature (12:5)
+// host entry crate::without_request_only_windows cannot have the type Option<crate::Limits> in parameter previous: it holds an Option with an owned String, array or Vec payload
+// fix: keep it Pruv-callable (child `pub` or private) and expose a scalar/value wrapper at the root

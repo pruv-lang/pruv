@@ -331,21 +331,23 @@ fn judge(c: Case) {
                 },
             );
             push(out, reset_is_near(&i.reset, now) as u8);
+            let partial = merge_limits(l, &ws, false, now);
+            let full = merge_limits(l, &ws, true, now);
+            let q = queried_limits_info(&i, &ws, &c, &r, now);
             #[cfg(hand)]
             {
-                limits(out, without_request_only_windows(l).as_ref());
-                string(out, &with_limit_evidence(&i, &p, now));
+                let state = with_limit_evidence(&i, &p, now);
+                limits(out, without_request_only_windows(i.limits).as_ref());
+                string(out, &state);
             }
             #[cfg(not(hand))]
             {
-                let v = observe(&i, &p, now);
+                let v = observe(i, &p, now);
                 limits(out, v.stripped.as_ref());
                 string(out, &v.state);
             }
-            for full in [false, true] {
-                limits(out, Some(&merge_limits(l, &ws, full, now)))
-            }
-            let q = queried_limits_info(&i, &ws, &c, &r, now);
+            limits(out, Some(&partial));
+            limits(out, Some(&full));
             limits(out, Some(&q.limits));
             string(out, &q.state);
         }

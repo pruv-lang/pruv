@@ -367,42 +367,23 @@ fn key(w: &Window) -> String {
     }
     k
 }
-fn replace_windows(previous: &Option<Limits>, windows: Vec<Window>) -> Limits {
-    if let Some(p) = previous {
-        Limits {
-            windows,
-            credits: p.credits.clone(),
-            reset_credits: p.reset_credits.clone(),
-            checked: p.checked.clone(),
-            attempted: p.attempted.clone(),
-            checking: p.checking,
-            error: p.error.clone(),
-            error_key: p.error_key.clone(),
-            error_args: p.error_args.clone(),
+pub fn without_request_only_windows(previous: Option<Limits>) -> Option<Limits> {
+    let mut current = previous?;
+    let mut kept = 0;
+    let n = current.windows.len();
+    for i in 0..n {
+        if is_request_only(&current.windows[i]) {
+            continue;
         }
-    } else {
-        Limits {
-            windows,
-            credits: None,
-            reset_credits: None,
-            checked: None,
-            attempted: None,
-            checking: None,
-            error: None,
-            error_key: None,
-            error_args: None,
+        if kept < i {
+            current.windows.swap(kept, i);
         }
+        kept += 1;
     }
-}
-pub fn without_request_only_windows(previous: &Option<Limits>) -> Option<Limits> {
-    let p = previous.as_ref()?;
-    let mut out = Vec::new();
-    for w in &p.windows {
-        if !is_request_only(w) {
-            out.push(w.clone())
-        }
+    if kept < n {
+        current.windows.drain(kept..n);
     }
-    Some(replace_windows(previous, out))
+    Some(current)
 }
 pub fn merge_limits(previous: &Option<Limits>, windows: &[Window], full: bool, now: i64) -> Limits {
     let mut incoming = std::collections::HashSet::new();
@@ -514,9 +495,7 @@ fn number_len(s: &str) -> usize {
 }
 fn parsed_date(s: &str) -> Option<String> {
     let t = iso_parse(s)?;
-    (-62167219200000..=253402300799999)
-        .contains(&t)
-        .then(|| iso_text(t))
+    format_date(t)
 }
 
 pub enum Failure {
@@ -867,9 +846,7 @@ pub fn parse_reset_text(text: &str, now: i64, zones: &[Transition]) -> Option<St
             t
         }
     };
-    (-62167219200000..=253402300799999)
-        .contains(&at)
-        .then(|| iso_text(at))
+    format_date(at)
 }
 fn all_models(s: &str) -> bool {
     let a = tail(s, 3);
@@ -1049,4 +1026,23 @@ pub fn failure_text(reason: Failure) -> FailureText {
             message: "사용량 모름 · agy 한도 출력을 읽지 못함".into(),
         },
     }
+}
+
+fn format_date(t: i64) -> Option<String> {
+    if (-62167219200000..=253402300799999).contains(&t) {
+        return Some(iso_text(t));
+    }
+    if !(-62167392000000..=253402473599999).contains(&t) {
+        return None;
+    }
+    let shifted = if t < 0 {
+        t + 12622780800000
+    } else {
+        t - 12622780800000
+    };
+    let iso = iso_text(shifted);
+    let mut text = String::with_capacity(27);
+    text.push_str(if t < 0 { "-000001" } else { "+010000" });
+    text.push_str(&iso[4..]);
+    Some(text)
 }

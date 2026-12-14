@@ -14,8 +14,8 @@ WORK = HERE / 'work'
 PIN = '08769f2b7'
 SOURCES = ['src/backend/limits.ts', 'src/logic/limit-now.ts',
            'src/shared/i18n/core.ts', 'src/shared/i18n/wire.ts']
-EXPECTED = '253fdebe2c7fcd021e866901670f8f2f12afe5493ef48dc940ce9629432c7835'
-COUNT = 3719
+EXPECTED = '3873cf98a93d4b5d3b4bb58a34f5650d2ea29fca7a77863ae8645147b8b28d7d'
+COUNT = 3731
 LANES = ('hand', 'rust', 'llvm')
 
 

@@ -35,6 +35,12 @@ export function* cases() {
     quota,quota+'\r\nA\tweekly limit (all)\t0%\tbad', (quota+'\n').repeat(13),
     long+'\tWeekly limit\t100%\t2026-04-01','\tx\t50%','a\tweekly limits\t1%','g\tweekly limit\t101%',
     'a\tweekly limit\t3.%','g\tweekly limit\t0001%','g\tweekly limit\t50%\twrong']) yield ['T',now,text];
+  for(const text of ['Jan 12026 3pm','Dec 31 9999 11pm (America/New_York)',
+      ...['9999-12-31T24:00:00Z','0000-01-01T00:00:00+01:00'].map(t=>'group\tWeekly limit\t20%\t'+t)])
+    yield ['T',now,text];
+  for(const end of ['9999-12-31T24:00:00Z','9999-12-31T23:59:59-09:00','0000-01-01T00:00:00+01:00'])
+    yield ['E',now,{config:{creditUsagePercent:-0,currentPeriod:{type:'DAILY',end}}}];
+  yield ['E',now,{primary:{usedPercent:-0},secondary:{usedPercent:0},five_hour:{utilization:-0}}];
   for(const m of 'Jan February mar Apr may June July August Sept Oct November Dec'.split(' '))
     for(const z of ['', ' (Asia/Seoul)',' (UTC)',' (Asia/Kolkata)'])
       for(const h of [0,1,12,23,24]) {
@@ -66,6 +72,8 @@ export function* cases() {
 
   const request = {...w,id:'grok-free',minutes:1,usedPercent:100};
   const live = {...limits,windows:[request,w]};
+  for(const windows of [[request,w,request,{...w,id:'secondary'},request],[w,request,w], [request,request], [w,w]])
+    yield ['L',now,{engine:'grok',info:{...base,limits:{...limits,windows}},windows:[]}];
   const snapshots=[undefined,{windows:[]},limits,live,{windows:[{id:'primary',usedPercent:0,checkedAt:iso(0)}]},
     ...[-60001,-60000,-59999,0].flatMap(t=>[20,100,101].map(usedPercent=>({windows:[{...request,usedPercent,checkedAt:iso(t)}]}))),
     ...[undefined,0,-1,Number.MAX_SAFE_INTEGER].map(minutes=>({windows:[{...request,minutes}]})),

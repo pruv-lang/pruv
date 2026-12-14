@@ -19,7 +19,7 @@ const api=load(source('backend/limits').replace(/^export \{.*$/gm,''),{...wire,.
 
 const str=v=>typeof v==='string'?'s'+Buffer.from(v).toString('hex'):'-';
 const bool=v=>typeof v==='boolean'?+v:'-';
-const num=v=>typeof v==='number'?v:'-';
+const num=v=>typeof v==='number'?(Object.is(v,-0)?'-0':v):'-';
 const bits=v=>{
   if(v===undefined)return '-';
   const b=Buffer.alloc(8);
