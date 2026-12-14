@@ -4974,9 +4974,8 @@ impl<'a> FnGen<'a> {
             args.push(format!("{target} {value}"));
         }
         if self.cost { self.cost_call(&callback.name, &args)?; }
-        let entry_needed = !self.verified && (!self.m.explicit || !callback.requires.is_empty());
-        let symbol = format!("{}__pruv_{}", mangle(&callback.name), if entry_needed { "entry" } else { "body" });
-        let matched = self.op(format!("call i1 @{symbol}({})", args.join(", ")))?;
+        let callee = self.call_target(callback, &closure.args, &mut args);
+        let matched = self.op(format!("call i1 {callee}({})", args.join(", ")))?;
         let tested = self.cur.clone();
         let all = e.name == "pruv_iter_all";
         if all { self.condbr(&matched, &advance, &done)?; } else { self.condbr(&matched, &done, &advance)?; }
@@ -5138,7 +5137,7 @@ impl<'a> FnGen<'a> {
         Ok(V::unit())
     }
 
-    /// Lifted sort callbacks pass captures as leading parameters. Like ordinary calls,
+    /// Lifted iterator and sort callbacks pass captures as leading parameters. Like ordinary calls,
     /// they must carry the host layout and shim context through every such parameter.
     fn call_target(&mut self, f: &Function, actuals: &[Expr], args: &mut Vec<String>) -> String {
         let mut callee = if self.m.explicit {
