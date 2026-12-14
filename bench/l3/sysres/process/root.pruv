@@ -106,37 +106,37 @@ pub fn parse_lstart(s: str) -> Option<f64> ! alloc
   return normalized_date(text);
 }
 
-fn field(s: str, inout at: i64, csv: bool) -> ref str from(s)
+fn field(s: str, inout at: usize, csv: bool) -> ref str from(s)
   requires 0 <= at && at <= len(s) && is_char_boundary(s,at)
   ensures old(at) <= at && at <= len(s) && is_char_boundary(s,at)
   ensures len(result) <= len(s)
 {
-  let mut start: i64 = at;
-  let tail: ref str = subview(s, at, len(s));
+  let mut start: usize = at;
+  let tail: ref str = subview(s, i64(at), len(s));
   for (i,c) in tail.char_indices()
-    invariant at == old(at) && len(tail) == len(s) - at
-    invariant at <= start && start <= at + index(c) && is_char_boundary(s,start)
+    invariant at == old(at) && len(tail) == len(s) - i64(at)
+    invariant at <= start && start <= at + usize(index(c)) && is_char_boundary(s,start)
   {
-    let p: i64 = at + i;
+    let p: usize = at + usize(i);
     if csv {
       if c == ',' {
         at = p+1;
-        return subview(s,start,p);
+        return subview(s,i64(start),i64(p));
       }
     } else if space(c) {
-      if start < p { at = p; return subview(s,start,p); }
-      start = p + i64(c.len_utf8());
+      if start < p { at = p; return subview(s,i64(start),i64(p)); }
+      start = p + c.len_utf8();
     }
   }
   at = len(s);
-  return subview(s,start,len(s));
+  return subview(s,i64(start),len(s));
 }
 
 fn parse_line(line: str, win: bool) -> Option<ProcessRow> ! alloc
   requires len(line) <= 2097152
 {
   let s: ref str = line.trim();
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   let pid_text: ref str = field(s, inout i, win);
   let parent_text: ref str = field(s, inout i, win);
   let third: ref str = field(s, inout i, win);
@@ -145,7 +145,7 @@ fn parse_line(line: str, win: bool) -> Option<ProcessRow> ! alloc
   let Some(pid) = str_parse_i64(pid_text) else { return None; };
   let Some(ppid) = str_parse_i64(parent_text) else { return None; };
   if win {
-    let extra: ref str = subview(s,i,len(s));
+    let extra: ref str = subview(s,i64(i),len(s));
     if len(extra) > 0 && !digits(extra,false) { return None; }
     let Some(ticks) = str_parse_f64(fourth) else { return None; };
     let Some(bytes) = str_parse_f64(third) else { return None; };
@@ -158,7 +158,7 @@ fn parse_line(line: str, win: bool) -> Option<ProcessRow> ! alloc
   if !digits(rss,false) || i == len(s) { return None; }
   let Some(pgid) = str_parse_i64(third) else { return None; };
   let Some(kib) = str_parse_f64(rss) else { return None; };
-  let start_text: String = normalize_start(subview(s,i,len(s)));
+  let start_text: String = normalize_start(subview(s,i64(i),len(s)));
   let start: Option<f64> = normalized_date(start_text);
   return Some(ProcessRow { pid: pid, ppid: ppid, pgid: pgid, cpu: str_parse_f64(fourth), memory: kib*1024.0,
     start: start, start_text: move start_text, start_id: None });
@@ -179,7 +179,7 @@ pub fn parse_table(output: str, win: bool) -> Vec<ProcessRow> ! alloc
 
 pub fn parse_proc_stat(s: str) -> Option<ProcStat> {
   let Some(close) = s.rfind(')') else { return None; };
-  let mut at: i64 = i64(close) + 2;
+  let mut at: usize = close + 2;
   if at > len(s) || !is_char_boundary(s,at) { return None; }
   for k in 0..11
     invariant 0 <= at && at <= len(s) && is_char_boundary(s,at)

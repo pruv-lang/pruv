@@ -245,15 +245,17 @@ pub fn parse_table(output: &str, win: bool) -> Vec<ProcessRow> {
 pub fn parse_proc_stat(s: &str) -> Option<ProcStat> {
     let close = s.rfind(')')?;
     let mut at = close + 2;
-    if !s.is_char_boundary(at) {
+    if at > s.len() || !s.is_char_boundary(at) {
         return None;
     }
-    for _ in 0..11 {
+    for _ in 0i64..11 {
         field(s, &mut at, false);
     }
-    let user: f64 = field(s, &mut at, false).parse().ok()?;
-    let sys: f64 = field(s, &mut at, false).parse().ok()?;
-    for _ in 13..19 {
+    let user_text = field(s, &mut at, false);
+    let sys_text = field(s, &mut at, false);
+    let user: f64 = user_text.parse().ok()?;
+    let sys: f64 = sys_text.parse().ok()?;
+    for _ in 13i64..19 {
         field(s, &mut at, false);
     }
     let start: f64 = field(s, &mut at, false).parse().ok()?;

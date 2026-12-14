@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
-import shutil
+import statistics
 import subprocess as sp
 import tempfile
 
@@ -51,6 +51,9 @@ def run(tmp, pieces, args):
         root = HERE/name
         code = (root/'root.pruv').read_text()
         hand = (root/'hand.rs').read_text()
+        if name == 'gate':
+            code = (HERE/'policy/root.pruv').read_text() + '\n' + code
+            hand = (HERE/'policy/hand.rs').read_text() + '\n' + hand
         if name in ('detail', 'cleanup'):
             code = (HERE/'process/root.pruv').read_text() + '\n' + code
             hand = (HERE/'process/hand.rs').read_text() + '\n' + hand
@@ -68,7 +71,14 @@ def run(tmp, pieces, args):
         src += [f'mod {name} {{', 'pub mod hand {', hand, judge, '}',
                 'pub mod generated {', out.read_text(), judge, '}}']
         arms.append(f'"{name}" => ({name}::hand::judge(v), {name}::generated::judge(v)),')
-    src += ['fn main(){ for line in std::io::stdin().lock().lines(){',
+    if args.time:
+        if 'process' not in pieces:
+            raise SystemExit('--time requires process')
+        src.append((HERE/'timing.rs').read_text())
+    src += ['fn main(){',
+            'if std::env::args().len()>1 { let data:String=std::io::read_to_string(std::io::stdin()).unwrap();'
+            'let inputs:Vec<String>=serde_json::from_str(&data).unwrap();timing(&inputs.iter().map(String::as_str).collect::<Vec<_>>());return;}' if args.time else '',
+            'for line in std::io::stdin().lock().lines(){',
             'let x:Value=serde_json::from_str(&line.unwrap()).unwrap(); let v=&x["input"];',
             'let pair=match x["piece"].as_str().unwrap(){', *arms, '_=>unreachable!()};',
             'println!("{}",serde_json::to_string(&pair).unwrap()); }}']
@@ -94,12 +104,19 @@ def run(tmp, pieces, args):
     print(f'{len(cases)-failures}/{len(cases)} matching TS, hand Rust and Pruv across {len(pieces)} suites')
     if failures:
         raise SystemExit(1)
+    if args.time:
+        inputs = [c['input']['text'] for c in cases if c['piece']=='process' and c['input']['op']=='stat']
+        pairs = json.loads(sp.check_output([tmp/'judge','time'],input=json.dumps(inputs),text=True))
+        med = statistics.median
+        print(f"proc stat {len(pairs)} pairs, ns/input: hand {med(h for h,p in pairs):.2f}, "
+              f"Pruv {med(p for h,p in pairs):.2f}, median ratio {med(p/h for h,p in pairs):.3f}")
 
 
 if __name__ == '__main__':
     os.chdir(HERE)
     parser = argparse.ArgumentParser()
     parser.add_argument('pieces', nargs='*')
+    parser.add_argument('--time', action='store_true')
     parser.add_argument('-v','--verbose',action='store_true')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='shadowsys_',suffix='_lair',dir='/tmp') as directory:
