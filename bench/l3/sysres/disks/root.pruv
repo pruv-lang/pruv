@@ -11,23 +11,75 @@ pub fn volume(dev: i64, stat: Stats) -> Option<Volume>
   return None;
 }
 
-pub fn mac_entry(line: str, info: str, system: str) -> Option<DiskEntry> ! alloc
-  requires len(line) <= MAX_TEXT
-{
-  match mac_df_mount(line) {
-    None => { return None; },
-    Some(path) => {
-      if !mac_wanted(path) || !mac_keep(path, info) { return None; }
-      let name: String = mac_name(path, info, system);
-      return Some(DiskEntry { name: move name, path: move path });
-    }
-  }
-}
-
 pub fn basename(path: str) -> String ! alloc {
   let span: Span = base_span(path, 0, len(path));
   if is_char_boundary(path, i64(span.start)) && is_char_boundary(path, i64(span.end)) {
     return string_from(subview(path, i64(span.start), i64(span.end)));
   }
   return string_new();
+}
+
+pub struct Probe { path: String, info: String, dev: Option<i64>, stat: Option<Stats> }
+pub struct Disk { name: String, free: f64, total: f64 }
+
+fn discover(os: str, output: str, system: str, labels: Vec<String>, targets: Vec<String>, probes: Vec<Probe>) -> Vec<DiskEntry> ! alloc
+  requires len(output) <= MAX_TEXT && len(labels) == len(targets)
+{
+  if os == "win32" { return discover_windows(output); }
+  if os == "linux" {
+    let mut bases: Vec<String> = vec_new::<String>();
+    for i in 0..len(targets)
+      invariant len(bases)==i
+    { bases = vec_push::<String>(move bases,basename(vec_get::<String>(targets,i))); }
+    return discover_linux(output,labels,bases);
+  }
+  let mut entries: Vec<DiskEntry> = vec_new::<DiskEntry>();
+  if os == "darwin" {
+    for line in output.lines()
+      invariant len(entries) <= index(line)
+    {
+      let Some(path) = mac_df_mount(line) else { continue; };
+      if !mac_wanted(path) { continue; }
+      let before: i64 = len(entries);
+      for j in 0..len(probes)
+        invariant len(entries) == before
+      {
+        let p: ref Probe = vec_get::<Probe>(probes,j);
+        if !string_eq(p.path,path) { continue; }
+        if mac_keep(path,p.info) {
+          let name: String = mac_name(path,p.info,system);
+          entries = vec_push::<DiskEntry>(move entries,DiskEntry { name: move name, path: move path });
+        }
+        break;
+      }
+    }
+  }
+  return move entries;
+}
+
+pub fn read_disks(os: str, output: str, system: str, labels: Vec<String>, targets: Vec<String>, probes: Vec<Probe>) -> Vec<Disk> ! alloc
+  requires len(output) <= MAX_TEXT && len(labels)==len(targets)
+{
+  let entries: Vec<DiskEntry> = discover(os,output,system,labels,targets,probes);
+  let mut disks: Vec<Disk> = vec_new::<Disk>();
+  for i in 0..len(entries)
+    invariant len(disks)<=i
+  {
+    let entry: ref DiskEntry = vec_get::<DiskEntry>(entries,i);
+    for j in 0..len(probes)
+      invariant len(disks)<=i
+    {
+      let p: ref Probe = vec_get::<Probe>(probes,j);
+      if !string_eq(p.path,entry.path) { continue; }
+      if let Some(dev) = p.dev {
+        if let Some(stat) = p.stat {
+          if let Some(v) = volume(dev,stat) {
+            disks = vec_push::<Disk>(move disks,Disk { name: string_from(entry.name), free: v.free, total: v.total });
+          }
+        }
+      }
+      break;
+    }
+  }
+  return move disks;
 }
