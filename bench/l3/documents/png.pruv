@@ -335,7 +335,7 @@ fn zlib(raw: [u8]) -> [u8] ! alloc
   return move out;
 }
 
-fn encode_png(width: i64, height: i64, kind: i64, data: [u8], max_pixels: i64) -> Option<[u8]> ! alloc
+pub fn encode_png(width: i64, height: i64, kind: i64, data: [u8], max_pixels: i64) -> Option<[u8]> ! alloc
   requires width <= 16777216 && height <= 16777216
   requires width > 0 && height > 0 ==> width * height <= 100000000
   requires 1 <= max_pixels && max_pixels <= 281474976710656
@@ -391,18 +391,6 @@ fn render(width: i64, height: i64, kind: i64, data: [u8], step: i64) -> [u8] ! a
   arr_append(inout out, idat, 0, len(idat));
   arr_append(inout out, iend, 0, len(iend));
   return move out;
-}
-
-// Test entry. A PNG is never empty.
-pub fn png_bytes(width: i64, height: i64, kind: i64, data: [u8], max_pixels: i64) -> [u8] ! alloc
-  requires width <= 16777216 && height <= 16777216
-  requires width > 0 && height > 0 ==> width * height <= 100000000
-  requires 1 <= max_pixels && max_pixels <= 281474976710656
-{
-  match encode_png(width, height, kind, data, max_pixels) {
-    None => { return alloc(0, 0); }
-    Some(bytes) => { return move bytes; }
-  }
 }
 
 fn block_header(inout out: [u8], last: bool, size: u16) -> () ! alloc

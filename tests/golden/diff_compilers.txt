@@ -467,6 +467,12 @@ must_reject|must_reject/cd37_ev_proc_wait.pruv	2 cases: exit 2	llvm=c818d45b5b27
 must_reject|must_reject/cd38_ev_error.pruv	2 cases: exit 2	llvm=8aedb1a42d15	rust=8aedb1a42d15
 must_reject|must_reject/cd39_ev_event_slot.pruv	2 cases: exit 2	llvm=8aedb1a42d15	rust=8aedb1a42d15
 must_reject|must_reject/cd40_ev_exit.pruv	2 cases: exit 2	llvm=8aedb1a42d15	rust=8aedb1a42d15
+must_reject|must_reject/entry_bound_call.pruv	2 cases: exit 2	llvm=d7fd3d52a65c	rust=d7fd3d52a65c
+must_reject|must_reject/entry_bytes_llvm.pruv	2 cases: exit 2	llvm=b9500bda45bf	rust=f678d9c95811
+must_reject|must_reject/entry_bytes_param.pruv	2 cases: exit 2	llvm=2d441004cd2a	rust=2d441004cd2a
+must_reject|must_reject/entry_event_take.pruv	2 cases: exit 2	llvm=ebc48a16afeb	rust=ebc48a16afeb
+must_reject|must_reject/entry_index_llvm.pruv	2 cases: exit 2	llvm=ea250c8c4918	rust=f0a606186ee8
+must_reject|must_reject/entry_index_map.pruv	2 cases: exit 2	llvm=bde7a29ef779	rust=bde7a29ef779
 must_reject|must_reject/g10_borrow_close.pruv	2 cases: exit 2	llvm=38076fda8116	rust=38076fda8116
 must_reject|must_reject/g10_branch_move.pruv	2 cases: exit 2	llvm=ccf211ecf3a4	rust=ccf211ecf3a4
 must_reject|must_reject/g10_double_close.pruv	2 cases: exit 2	llvm=8cb75465b9a5	rust=8cb75465b9a5

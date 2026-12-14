@@ -107,13 +107,15 @@ well-formed row offsets. It does not test filesystem failures or concurrent IO.
 ## Compiler gaps
 
 Use the release compiler with `--emit rs` on the separate reproducers.
-DOC-1 through DOC-3 are negative cases. The DOC-5 through DOC-7 examples
-in `gaps/guards.pruv` verify. Inspect the emitted Rust for the extra work.
+DOC-3 is a negative case. The DOC-5 through DOC-7 examples
+in `gaps/guards.pruv` verify. Compare normal emission with `--proven-entries`.
+The judge enables that flag for archive, decode, search and PNG. It calls
+`pruv_bind_binary` and `pruv_bind_decode_bytes` on immutable inputs. Each bind
+checks the input once. A single use still pays the validation cost. The timing
+driver uses ordinary checked entries.
 
 | ID | Minimal source | Effect |
 |---|---|---|
-| DOC-1 | gaps/index.pruv:2 | entry_signature rejects the f64 field of an index record at a host entry. build and score_index keep the typed index internally. The test calls search on texts, so reuse across host calls is untested. |
-| DOC-2 | gaps/png.pruv:1 | entry_signature rejects an owned byte array inside Option. encode_png keeps the optional return. The test entry maps None to empty bytes, which cannot encode a PNG. |
 | DOC-3 | gaps/wire.pruv:2 | foreign_owned_type rejects Option of a vector field. gaps/metadata.pruv preserves the uncompiled status writer for use with the archive JSON helpers. There is no host formatter. |
 | DOC-4 | png.pruv:303 | The stored stream lacks Node's level 1 compression. See PNG difference above. |
 | DOC-5 | gaps/guards.pruv:4,29 | The checked join entry walks all records before the body. byte_count shows the constant-time length and contract checks on flat inputs (DOC-5a). |
@@ -134,8 +136,10 @@ shims.d.ts are build and declaration files.
 ## Structure against hand Rust
 
 The paired sources use borrowed byte slices, UTF-8 text and borrowed typed
-collections. A Pruv vector parameter lowers to a borrowed Vec where the hand
-signature can take a slice. No input vector is copied. Signed length facts,
+collections. Eligible read-only vector parameters lower to slices under
+`--proven-entries`. The host receives an owned Index and lends it to score_index.
+The judge also checks search on the same input. Both PNG encoders return
+optional byte vectors and the judge compares the tags before encoding bytes. No input vector is copied. Signed length facts,
 checked public entry validation, scalar casts and the 2^40 representation
 guards are compiler or proof costs. The timings retain them. The guards are
 outside the supported Lair payload sizes. Only test drivers use JSON envelopes.
@@ -150,7 +154,7 @@ outside the supported Lair payload sizes. Only test drivers use JSON envelopes.
 | add, build, score_index, search | Lowercase per text, borrow tokens and allocate one owned key per distinct term. Mutate the last Posting or append. Iterate postings with seen and output-slot maps and a first-hit score vector. |
 | array_index, order, write_term, build_index | Consume the key map into ordered names, sort numeric keys only, move them out and write postings into the same output buffer. Both borrow the output string mutably and return an optional numeric index from array_index. |
 | png_step, mix, png_raw, png_ihdr | Integer binary search, channel arithmetic, nested row and column loops, optional inversion pass. Allocate one row buffer for the full raster and one header. Sampling lemmas erase. |
-| crc_table, png_chunk, block_header, zlib, render, encode_png, png_bytes | Fixed CRC table, one pass per checksum, reserved output per chunk and zlib stream, final concatenation. Only short inputs allocate padding. |
+| crc_table, png_chunk, block_header, zlib, render, encode_png | Fixed CRC table, one pass per checksum, reserved output per chunk and zlib stream, final concatenation. Only short inputs allocate padding. |
 | binary, units, hex_char, quote, quoted, lit, number, decimal, loc_json, chunk_table, block_table, archive_bytes | Borrow records, append UTF-8 to one binary buffer, count UTF-16 units and write each table to its own mutable string. Rust inlines scalar writes. |
 | read_span, own_loc, decode_text, read_chunks, valid_meta, repair_index | Scan rows for a contiguous read, then copy selected locations and texts. On repair, collect owned text strings and call the same index builder. Otherwise retain the original JSON content. |
 | under, root_ended, set_ended, access, cache_access, drop_paths, drop_caches, cache_sizes | Compare borrowed path bytes. Mutate ended roots and bounded stamp vectors. Allocate paths on insert, remove expired slots and scan backwards for subtree drops. |

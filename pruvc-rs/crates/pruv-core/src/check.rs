@@ -4599,6 +4599,36 @@ impl Checker {
                         "keep it Pruv-callable (child `pub` or private) and expose a scalar/value wrapper at the root"));
                 }
             }
+            // A borrowed enum can carry vectors of owned records with optional
+            // text. Only simple record trees cross here. The Rust wrapper walks
+            // the active variant and validates nested lengths before any use.
+            let text_event = |p: &Param| {
+                if napi || p.take || p.mode_pos.is_some() || p.by_ref { return false; }
+                let Some(TypeDecl::Enum(d)) = self.decls.get(&p.ty) else { return false };
+                if d.borrowing || !d.tparams.is_empty() { return false; }
+                let mut work = d.variants.iter().flat_map(|v| &v.fields).collect::<Vec<_>>();
+                let mut records = HashSet::new();
+                let (mut vector, mut optional) = (false, false);
+                while let Some(field) = work.pop() {
+                    if field.borrowed { return false; }
+                    match field.ty.as_str() {
+                        "bool" | "i64" | "string" | "vec<string>" => continue,
+                        "option<string>" => { optional = true; continue; }
+                        _ => {}
+                    }
+                    let key = if let Some(elem) = field.ty.strip_prefix("vec<").and_then(|t| t.strip_suffix('>')) {
+                        vector = true;
+                        elem
+                    } else { &field.ty };
+                    if !records.insert(key) { continue; }
+                    let Some(TypeDecl::Struct(s)) = self.decls.get(key) else { return false };
+                    if s.host.is_some() || s.sealed || !s.tparams.is_empty() || self.type_sccs.iter().any(|c| c.iter().any(|name| name == key)) {
+                        return false;
+                    }
+                    work.extend(&s.fields);
+                }
+                vector && optional
+            };
             let mut sig: Vec<(String, &str)> = f.params.iter().enumerate().filter(|(i, p)| {
                 !(self.struct_decl(&p.ty).is_some_and(|s| s.sealed || s.host.is_some() && p.mode_pos.is_none() && !p.take) || *i == 0 && self.explicit && p.mode_pos.is_some()
                     && matches!(self.decls.get(&p.ty), Some(TypeDecl::Struct(_)))
@@ -4614,7 +4644,7 @@ impl Checker {
                     || p.mode_pos.is_none() && (crate::llvmgen::host_enum(&self.tt, &p.ty).is_some() || crate::llvmgen::host_tuple(&self.tt, &p.ty).is_some())
                     || p.mode_pos.is_none() && (crate::llvmgen::host_record_param(&self.tt, p).is_some()
                         || !p.take && rust_records.contains(&p.ty))
-                    || p.mode_pos.is_none() && self.owned_aggregate(&GType::from_key(&p.ty)))
+                    || p.mode_pos.is_none() && self.owned_aggregate(&GType::from_key(&p.ty)) || text_event(p))
             }).map(|(_, p)| (format!("parameter {}", p.name), p.ty.as_str())).collect();
             if let Some(p) = f.params.iter().skip(if self.explicit { 1 } else { 0 })
                 .find(|p| p.mode_pos.is_some() && matches!(self.decls.get(&p.ty), Some(TypeDecl::Struct(_))))
@@ -4649,12 +4679,12 @@ impl Checker {
                 || crate::llvmgen::host_enum(&self.tt, ty).is_some();
             // GAPFIX-16 (LMAPPLAN109-G2): an `Option<R>` result of a native owning record (GAPFIX-7b out form), with the
             // record's own nested Option fields laid out natively like `-> R`
-            let native_option_result = napi && f.ret == "option<array_u8>"
+            let native_option_result = f.ret == "option<array_u8>"
                 || crate::llvmgen::owning_record_option(&self.tt, &f.ret)
                 || crate::llvmgen::native_option_result(&self.tt, &f.ret)
                 || crate::llvmgen::host_option_payload(&f.ret).is_some_and(|p| self.struct_decl(p).is_some_and(|s| s.host.is_some()));
             let owned_option = f.params.iter().enumerate()
-                .filter(|(j, p)| !self.struct_decl(&p.ty).is_some_and(|s| s.sealed) && !state_first(*j, p) && !native_record(&p.ty)
+                .filter(|(j, p)| !self.struct_decl(&p.ty).is_some_and(|s| s.sealed) && !state_first(*j, p) && !native_record(&p.ty) && !text_event(p)
                     && crate::llvmgen::host_record_param(&self.tt, p).is_none_or(|s| !crate::llvmgen::expanded_host_record(s)) && !read_option(p) && !(p.mode_pos.is_none() && !p.take && host_map(&p.ty)))
                 .map(|(_, p)| (format!("parameter {}", p.name), p.ty.as_str()))
                 .chain(std::iter::once(("the result".to_string(), f.ret.as_str()))
@@ -4694,8 +4724,17 @@ impl Checker {
                         "use an i64 or a plain enum error"));
                 }
             }
+            // DOC-1: a direct Rust result can move a String-keyed posting
+            // index as a whole. Do not widen option, parameter or map-value rules.
+            let index_record = !napi && ret.is_user_type() && ret.args.is_empty()
+                && !crate::gtype::is_tuple_name(&ret.name)
+                && self.struct_decl(&f.ret).is_some_and(|d| d.tparams.is_empty() && d.host.is_none()
+                    && d.fields.iter().any(|a| a.ty == "hashmap<string,i64>")
+                    && d.fields.iter().all(|a| matches!(a.ty.as_str(), "hashmap<string,i64>" | "i64" | "f64")
+                        || a.ty.starts_with("vec<") && (host_vector(&a.ty)
+                            || GType::from_key(&a.ty).args.first().is_some_and(|t| self.plain_collection_struct(t)))));
             // R-6f-12 (LG-27): a bare owned `Vec<String>` result moves to the Rust host by value.
-            if !(napi && f.ret == "process") && !self.handle(&ret) && f.ret != "result<vec<i64>>" && f.ret != "string" && f.ret != "vec<string>" && !nested_result && !string_result && !host_vector(&f.ret) && !host_map(&f.ret) && !self.is_result_record(record) && !self.is_result_enum(&ret) && !native_option_result && (crate::llvmgen::host_enum(&self.tt, &f.ret).is_none() && crate::llvmgen::host_tuple(&self.tt, &f.ret).is_none()) {
+            if !index_record && !(napi && f.ret == "process") && !self.handle(&ret) && f.ret != "result<vec<i64>>" && f.ret != "string" && f.ret != "vec<string>" && !nested_result && !string_result && !host_vector(&f.ret) && !host_map(&f.ret) && !self.is_result_record(record) && !self.is_result_enum(&ret) && !native_option_result && (crate::llvmgen::host_enum(&self.tt, &f.ret).is_none() && crate::llvmgen::host_tuple(&self.tt, &f.ret).is_none()) {
                 sig.push(("the result".to_string(), f.ret.as_str()));
             }
             for (what, key) in sig {
@@ -10517,6 +10556,9 @@ impl Checker {
             } else if let Some(base) = view.filter(|_| name != "Err") {
                 self.view_value(a, base, scope, c)?;
             } else {
+                if name == "Some" && want == GType::array_u8() {
+                    self.want_alloc(a, &want);
+                }
                 self.expect(a, &want, scope, c, None)?;
                 if !c {
                     // R-6e-31: an owned array payload follows the G2 buffer source rule of a struct field

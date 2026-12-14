@@ -2263,6 +2263,8 @@ struct Gen<'a> {
     raw: Option<String>,
     proven_entries: bool,
     proven_items: Vec<ProvenEntry>,
+    bound_entries: String,
+    slice_reads: HashSet<(String, String)>,
     /// P09: (name, params text, return text, parameter names) of each host entry's public item, in emission order
     raw_items: Vec<(String, String, String, Vec<String>)>,
     /// G4 A2: the host entries (Rust names)
@@ -2434,6 +2436,8 @@ impl<'a> Gen<'a> {
             raw: if explicit { prog.raw_entries.clone() } else { None },
             proven_entries: false,
             proven_items: Vec::new(),
+            bound_entries: String::new(),
+            slice_reads: HashSet::new(),
             raw_items: Vec::new(),
             entries,
             checks_needed,
@@ -2870,8 +2874,8 @@ impl<'a> Gen<'a> {
         }
         if !self.verified {
             self.out.push(SAFE_PRELUDE.to_string());
-            // A match binder can be the only byte array in the program.
-            if u8_used || self.prog.functions.iter().any(|f| f.trusted() && f.ret == "option<array_u8>") {
+            // A match binder or Some(alloc(...)) can be the only byte array.
+            if u8_used || self.prog.functions.iter().any(|f| f.ret == "option<array_u8>") {
                 self.out.push(SAFE_PRELUDE_U8.to_string());
             }
             if uses_array_type(self.prog, "array_u16") || self.field_uses("array_u16") {
@@ -3077,7 +3081,9 @@ impl<'a> Gen<'a> {
                 return crate::napi::STRINGS.into();
             }
             if let Some(t)=self.closure_type(f,p){return t}
-            let ty = if p.nominal_slice {
+            let ty = if !self.slice_reads.is_empty() && self.slice_reads.contains(&(f.name.clone(), p.name.clone())) {
+                format!("&[{}]", rty_g(&GType::from_key(&p.ty).args[0], false))
+            } else if p.nominal_slice {
                 format!("&[{}]", crate::llvmgen::native_vec_elem(&p.ty).unwrap())
             } else if p.borrowed_keys {
                 format!("&{}", Self::key_table_rty(&p.ty, "&"))
@@ -3555,7 +3561,8 @@ impl<'a> Gen<'a> {
         let mut guard = if is_pub && self.raw.as_deref() != Some("crate") { len_guard(f, host_entry) } else { Vec::new() };
         let mut owned = if is_pub && host_entry { owned_len_guards(f, self) } else { Vec::new() };
         let guarded: Vec<&str> = if guard.is_empty() { Vec::new() } else { len_params(f, host_entry).iter().map(|p| p.name.as_str()).collect() };
-        self.req_skip = if checked && self.fuse_plan(f).is_none() {
+        let fusion = if checked { self.fuse_plan(f) } else { None };
+        self.req_skip = if checked && fusion.is_none() {
             f.requires.iter().map(|r| self.req_implied(f, r, &guarded)).collect()
         } else {
             Vec::new()
@@ -3577,6 +3584,8 @@ impl<'a> Gen<'a> {
                 self.req_skip[0] = true;
             }
         }
+        let checks_start = self.out.len();
+        let mut fused_line = None;
         for line in &guard {
             self.emit(1, line);
         }
@@ -3592,11 +3601,11 @@ impl<'a> Gen<'a> {
                 self.emit(1, line);
             }
             // GAPFIX-14b S7: the budget only when a generated check reads it (quantifiers, structural ==, sizes)
-            if checks.iter().any(|c| uses_budget(c)) || self.fuse_plan(f).is_some() {
+            if checks.iter().any(|c| uses_budget(c)) || fusion.is_some() {
                 let line = format!("let mut pruv_budget: i64 = {};", fmt_underscore(self.budget));
                 self.emit(1, &line);
             }
-            match self.fuse_plan(f) {
+            match fusion {
                 None => {
                     for line in &checks {
                         self.emit(1, line);
@@ -3608,6 +3617,7 @@ impl<'a> Gen<'a> {
                         self.emit(1, line);
                     }
                     let text = self.fuse_text(f, &plan)?;
+                    fused_line = Some(self.out.len());
                     self.emit(1, &text);
                     for line in &checks[plan.start..] {
                         self.emit(1, line);
@@ -3622,6 +3632,33 @@ impl<'a> Gen<'a> {
                 p.name.clone()
             }
         });
+        // The closure captures the exact arguments whose representation and
+        // preconditions were checked. No replaceable slice or mutable alias escapes.
+        if self.proven_entries && host_entry && is_pub && self.verified && !self.trust && self.raw.is_none()
+            && f.borrow_from.is_none() && !self.prog.functions.iter().any(|h| h.trusted())
+            && param_types.iter().any(|t| t.starts_with('&'))
+            && (!f.requires.is_empty() || f.params.iter().any(|p| p.ty.starts_with("vec<")))
+            && f.params.iter().zip(param_types).all(|(p, t)| !p.take && p.mode_pos.is_none() && !p.by_ref
+                && (t == "&str" || t.starts_with("&[") && !t[1..].contains('&')
+                    || matches!(t.as_str(), "i64" | "usize" | "bool" | "u8" | "u16" | "f64" | "char")))
+        {
+            let inputs = f.params.iter().zip(param_types).map(|(p, t)| {
+                let ty = t.strip_prefix('&').map_or_else(|| t.clone(), |s| format!("&'a {s}"));
+                format!("{}: {ty}", p.name)
+            }).collect::<Vec<_>>().join(", ");
+            let result = ret.strip_prefix(" -> ").unwrap_or("()");
+            self.bound_entries.push_str(&format!(
+                "\n{allow}\n#[inline]\npub fn pruv_bind_{name}<'a>({inputs}) -> impl ::std::ops::Fn() -> {result} + 'a {{\n"));
+            // The fused branch computes and returns the result. Binding only
+            // validates inputs, using the original ordered requires below it.
+            for i in checks_start..self.out.len() {
+                if Some(i) == fused_line { continue; }
+                let check = &self.out[i];
+                self.bound_entries.push_str(check);
+                self.bound_entries.push('\n');
+            }
+            self.bound_entries.push_str(&format!("    move || {body_name}({args})\n}}\n"));
+        }
         self.emit(1, &format!("{}({})", body_name, args));
         // P9b: impl functions are not host entries (even `pub` ones, R-6x-5), so they get no proven twin
         if self.proven_entries && !guard.is_empty() && !self.prog.methods.iter().any(|m| m.func == f.name) {
@@ -9879,7 +9916,9 @@ fn gen_rust_concrete_core(
                         "use Rust raw_entries crate or unsafe",
                     )));
                 }
-                if crate::llvmgen::host_record_result(&tt, &f.ret).is_some()
+                if f.ret == "option<array_u8>" || tt.decl(&f.ret).is_some_and(|d|
+                    d.all_fields().iter().any(|a| a.ty == "hashmap<string,i64>"))
+                    || crate::llvmgen::host_record_result(&tt, &f.ret).is_some()
                     || f.params.iter().any(|p| crate::llvmgen::host_record_param(&tt, p).is_some())
                     || crate::llvmgen::host_tuple(&tt,&f.ret).is_some() || f.params.iter().any(|p| crate::llvmgen::host_tuple(&tt,&p.ty).is_some()) || crate::llvmgen::host_enum(&tt, &f.ret).is_some() || key_is_collection(&f.ret)
                     // R-6f-8: a `Result<String, E>` result owns a String, so it has no raw C ABI either
@@ -9928,6 +9967,9 @@ fn gen_rust_concrete_core(
         }
     }
     if proven_entries {
+        if g.unchecked_collections() && !trust_callers && prog.raw_entries.is_none() {
+            g.slice_reads = slice_reads(prog, &g.fmap);
+        }
         g.plan_fp();
     }
     let node_process = napi && prog.functions.iter().any(|f| f.ret == "process");
@@ -10107,6 +10149,7 @@ fn gen_rust_concrete_core(
     if !g.proven_items.is_empty() {
         text.push_str(&proven_module(&text, &g.proven_items, g.allow));
     }
+    text.push_str(&g.bound_entries);
     // P9b: last, so the modules above (which find items by their generated headers and copy bodies) are shaped too
     let text = crate::impl_shape::impl_shape(text, prog);
     let text = hide_bodies(text);
@@ -10781,6 +10824,51 @@ fn lazy_elem_params(prog: &Program, entries: &HashSet<String>, verified: bool) -
         }
     }
     (out, eq_elems)
+}
+
+/// A shared vector can use a slice when every use reads the length, indexes,
+/// iterates, or forwards to another such parameter. Propagate any incompatible
+/// use back to its callers, including through cycles.
+fn slice_reads(prog: &Program, fns: &HashMap<String, &Function>) -> HashSet<(String, String)> {
+    use crate::foreign_shim::{walk_expr, walk_stmts, Node};
+    let mut reads = HashSet::new();
+    let mut edges = Vec::new();
+    for f in prog.functions.iter().filter(|f| f.foreign.is_none()) {
+        for p in f.params.iter().filter(|p| p.ty.starts_with("vec<") && !p.take && !p.by_ref
+            && p.mode_pos.is_none() && !p.nominal_slice && !crate::borrowed::read_text_list(p)) {
+            let key = (f.name.clone(), p.name.clone());
+            let whole = |e: &Expr| matches!(e, Expr::Var(v) if v.name == p.name);
+            let (mut uses, mut allowed) = (0, 0);
+            let mut visit = |node: Node<'_>| match node {
+                Node::Expr(e) if whole(e) => uses += 1,
+                Node::ForMap(w) if whole(&w.place) => allowed += 1,
+                Node::Expr(Expr::Index(x)) if whole(&x.array) => allowed += 1,
+                Node::Expr(Expr::Call(c)) => {
+                    if let Some(h) = fns.get(&c.name) {
+                        for (arg, dest) in c.args.iter().zip(&h.params) {
+                            if whole(arg) && dest.ty == p.ty {
+                                allowed += 1;
+                                edges.push((key.clone(), (h.name.clone(), dest.name.clone())));
+                            }
+                        }
+                    } else if matches!(c.name.as_str(), "len" | "vec_get") && c.args.first().is_some_and(whole) {
+                        allowed += 1;
+                    }
+                }
+                _ => {}
+            };
+            for r in &f.requires { walk_expr(r, &mut visit); }
+            walk_stmts(&f.body, &mut visit);
+            if uses == allowed { reads.insert(key); }
+        }
+    }
+    loop {
+        let count = reads.len();
+        for (src, dst) in &edges {
+            if !reads.contains(dst) { reads.remove(src); }
+        }
+        if count == reads.len() { return reads; }
+    }
 }
 
 /// T0: the parameters whose length the public entry checks against 2^40 (arrays, including inout arrays, and str)

@@ -16,13 +16,15 @@ pub fn judge(v: &serde_json::Value) -> serde_json::Value {
                 bsize: s["bsize"].as_f64().unwrap(),
             }),
         })
-        .collect();
-    let result = read_disks(
+        .collect::<Vec<_>>();
+    let labels: Vec<String> = serde_json::from_value(v["labels"].clone()).unwrap();
+    let targets: Vec<String> = serde_json::from_value(v["targets"].clone()).unwrap();
+    let result = read!(
         v["platform"].as_str().unwrap(),
         v["output"].as_str().unwrap(),
         v["system"].as_str().unwrap(),
-        &serde_json::from_value(v["labels"].clone()).unwrap(),
-        &serde_json::from_value(v["targets"].clone()).unwrap(),
+        &labels,
+        &targets,
         &probes,
     );
     json!(result

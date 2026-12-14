@@ -106,7 +106,11 @@ macro_rules! archive_run {
             let d=&c["data"];
             archive_decoders!($m,loc,ocr);
             let chunks=archive_chunks!($m,d);
-            let bin=binary(&chunks);
+            macro_rules! assemble {
+                (hand) => { hand::binary(&chunks) };
+                (sol) => { sol::pruv_bind_binary(&chunks)() };
+            }
+            let bin=assemble!($m);
             let table=chunk_table(&chunks);
             let blocks=d["blocks"].as_array().map(|items|block_table(&items.iter().map(|b|Block{n:num(&b["n"]),kind:s(&b["kind"]),chars:num(&b["chars"])}).collect::<Vec<_>>()));
             let index=s(&d["index"]);

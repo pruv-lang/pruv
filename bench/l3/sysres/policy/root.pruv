@@ -1,7 +1,7 @@
 pub enum Pressure { Unknown, Normal, Warn, Critical }
 pub struct Headroom { pressure: Pressure, kernel: Pressure, limit: f64, maximum: f64 }
 pub struct Memory { total: f64, available: f64, free: f64, physical: f64, swap: Option<f64>, level: String, info: String, psi: String }
-pub struct Request { auto: bool, written: bool, execution: bool, message: String,
+pub struct Request { auto: bool, written: bool, execution: bool, message: Option<String>,
   continuation: bool, delivery: bool, scheduled: bool, ai: bool }
 
 fn reading(text: str, key: str, decimal: bool) -> f64
@@ -65,7 +65,7 @@ pub fn sample(os: str, m: Memory) -> Headroom {
 }
 
 pub fn direct(r: Request, via: str, parent: bool) -> bool {
-  if len(r.message)>0 { return false; }
+  if let Some(message) = r.message { if len(message)>0 { return false; } }
   return !parent && !r.auto && !r.written && !r.execution && !r.continuation && !r.delivery &&
     via != "ai" && !(via == "local" && r.scheduled) && !(via == "remote" && r.ai);
 }

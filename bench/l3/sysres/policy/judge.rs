@@ -15,10 +15,7 @@ pub fn judge(v: &serde_json::Value) -> serde_json::Value {
         auto: r["autoContinue"] == true,
         written: r["aiWritten"] == true,
         execution: !r["execution"].is_null(),
-        message: r["requestSource"]["message"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned(),
+        message: r["requestSource"]["message"].as_str().map(String::from),
         continuation: !r["continuation"].is_null(),
         delivery: !r["delivery"].is_null(),
         scheduled: r["sentFrom"]["scheduled"] == true,

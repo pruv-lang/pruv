@@ -69,7 +69,7 @@ struct Posting {
 struct List {
     postings: Vec<Posting>,
 }
-struct Index {
+pub struct Index {
     count: i64,
     avg: f64,
     lens: Vec<i64>,
@@ -93,7 +93,7 @@ fn add(idx: &mut Index, key: &str, cell: i64) {
         idx.lists.push(List { postings })
     }
 }
-fn build(texts: &[String]) -> Index {
+pub fn build(texts: &[String]) -> Index {
     let mut idx = Index {
         count: texts.len() as i64,
         avg: 1.,
@@ -121,7 +121,7 @@ pub struct Score {
     pub cell: i64,
     pub score: f64,
 }
-fn score_index(idx: &Index, query: &str) -> Vec<Score> {
+pub fn score_index(idx: &Index, query: &str) -> Vec<Score> {
     let lower = query.to_lowercase();
     let mut parts = vec![];
     tokens(&lower, &mut parts);

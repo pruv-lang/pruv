@@ -2184,7 +2184,7 @@ fn tree_count(t: Tree) -> i64
   verifier leaves to the runtime) reads the payload through a shared borrow: the option mirrors to `Option<&[T]>`
   (`o.as_deref()`) for an array payload and `Option<&Vec<T>>` (`o.as_ref()`) for a `Vec` payload, and `some_val` of
   `None` stops with "some_val of None", so the contract never moves or copies the buffer. A root host entry cannot take
-  or return such an option as a parameter or result type (except a read `Option<[u16]>` parameter, R-6f-11, a read `Option<String>` parameter, R-6f-15, and the direct vector options in R-6f-23 and R-6e-31m) (`type/entry_signature`;
+  or return such an option as a parameter or result type (except a read `Option<[u16]>` parameter, R-6f-11, a read `Option<String>` parameter, R-6f-15, a direct `Option<[u8]>` result (R-6f-3a), and the direct vector options in R-6f-23 and R-6e-31m) (`type/entry_signature`;
   since SD-LANG-8 the walk descends into type arguments, tuple components and struct fields, so a parameter
   `(i64, Option<[i64]>)` or a struct holding an R-6e-29 / R-6e-31 option field outside R-6p-21 is `type/entry_signature` too; an
   explicit first `inout` state struct is exempt as before). A constructor in a contract
@@ -3043,7 +3043,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   owns the moved-out result without a copy. A `Vec<String>` field is exposed as
   `::std::vec::Vec<::std::string::String>`. Its length and the length of each string must be at most
   2^40, as in R-6d-1. The entry trusts those length bounds for the returned field.
-  A `HashMap` field (`type/foreign_owned_type`, [reject](tests/spec/r6f_3_reject_map_field.pruv)) and other nested collections outside R-6p-21 remain rejected. LLVM supports scalar and string vector fields through the R-6f-16 word ABI.
+  Except for R-6f-3a, a `HashMap` field (`type/entry_signature`, [reject](tests/spec/r6f_3_reject_map_field.pruv)) and other nested collections outside R-6p-21 remain rejected. LLVM supports scalar and string vector fields through the R-6f-16 word ABI.
   LLVM also accepts vectors of plain scalar-field records. R-6p-21 adds native record results and nested record vector fields. Legacy mode is unchanged.
   The entry may also return a non-generic enum `E` whose payload fields are plain values, `Vec<i64>`,
   `Vec<bool>` or such a struct `R` without a `Vec<String>` field, with at least one owned field.
@@ -3053,6 +3053,22 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   distinct. See [runtime](tests/runtime/lang51_enum.pruv). The Rust entry returns `E` by value
   (`pub fn e(..) -> E`, a `pub enum`), so a variant's collections move to the host without a copy. Other
   payloads stay `type/entry_signature` and the LLVM backend rejects enums outside R-6p-16 with `codegen/unsupported_type`.
+- R-6f-3a **Rust host results and borrowed events.** A direct result of a root host entry can be
+  `Option<[u8]>`. Rust returns `Option<Vec<u8>>` by value. A direct `alloc` in `Some` takes the
+  expected byte element type. Inputs of this type stay [rejected](tests/must_reject/entry_bytes_param.pruv).
+  A root entry can also return a non-generic Pruv record containing a `HashMap<String, i64>` field
+  alongside other such maps, `i64`, `f64`, and vectors of host elements or plain collection records.
+  The existing restrictions on nested vectors and owned option fields still apply.
+  A map with [integer keys](tests/must_reject/entry_index_map.pruv) does not qualify.
+  Both results move the owned storage into the host. Neither adds a C layout
+  ([LLVM bytes](tests/must_reject/entry_bytes_llvm.pruv), [LLVM index](tests/must_reject/entry_index_llvm.pruv)).
+  A shared enum parameter can hold an owned vector of records and optional text. This additional
+  Rust form accepts a non-generic enum with non-recursive, non-generic, unsealed Pruv records,
+  vectors of those records, `Vec<String>`, `String`, `Option<String>`, `bool` and `i64`.
+  The caller lends the enum. The normal representation checks descend through the active variant,
+  including present text payloads that the function can read. This does not admit a
+  [consuming event](tests/must_reject/entry_event_take.pruv).
+  See the [Rust host probes](tests/l3/abi/check_proven_entries.py).
 - R-6f-4 **Owned String entry parameters.** A Rust host entry, with or without a state
   parameter, may take an owned `String` using `take key: String`; the wrapper passes ownership
   to the body without a copy. A direct LLVM host entry uses R-6p-13.
@@ -8755,12 +8771,26 @@ obligations):
   `PruvArr::new` / `new_mut` / `PruvStr::new`, which perform the same check with the same message and exit 101, so
   the bound is proved by the type: a twin skips the per-call check and runs the same representation checks,
   `requires` and body as its checked entry. A host that wraps resident state once pays the check once, not per
-  call. The checked entries stay unchanged. An entry with an owned length-checked parameter gets no twin. A user
+  call. The ordinary entries retain their checks. An entry with an owned length-checked parameter gets no twin. A user
   item whose generated Rust name is `PruvArr` or `PruvStr` is `codegen/proven_name_clash` (a private or
   specialized item gets a mangled name, such as `pruv_m_t_1_7_PruvArr`, and does not clash); the other generated names (`pruv_proven`,
   `pruv_proven_types`, `pruv_arr_slow`, `pruv_str_slow`) already carry the reserved `pruv_` prefix
   (`parse/reserved_name`). The guarantee covers every host style, a `#[path] mod` and a crate-root `include!` (see
   the next item).
+- With `--proven-entries`, a verified Rust root entry with immutable inputs can also expose
+  `pruv_bind_f(inputs) -> impl Fn() -> R`. Binding runs the ordinary entry checks in order,
+  including the nested length walk and any explicit size limit. The returned closure keeps
+  exactly those shared borrows and copied scalars for its lifetime. Each call invokes the
+  private body directly. The closure takes no replacement arguments. Mutation requires the
+  last use of the closure to have ended. Each invocation produces its own result.
+  This form requires a shared slice or `str` and either a vector parameter or a precondition.
+  Other parameters must be shared slices, `str`, or scalar `i64`, `usize`, `bool`, `u8`, `u16`,
+  `f64` or `char`. Views containing references, borrowed results, `take`, `inout`, explicit `ref`,
+  trusted functions, `--no-verify`, `--trust-callers` and raw entries are excluded.
+  With proved collection operations, shared vector reads through length, indexing, iteration
+  and forwarding to equivalent parameters use Rust slices throughout the call chain. A use
+  requiring a vector retains the vector reference, including at callers. Ordinary Rust
+  calls still validate inputs. An unproved Pruv call is [rejected](tests/must_reject/entry_bound_call.pruv).
 - Private bodies (every Rust-backend output): the whole generated program sits in a private module, unindented,
   `mod pruv_impl {\n<forwarders><program>}\n#[allow(unused_imports)]\npub use self::pruv_impl::*;\n`. The glob
   re-export reaches the `pub` items (checked entries, `pruv_proven`, `PruvArr`/`PruvStr`) and, inside the host crate,

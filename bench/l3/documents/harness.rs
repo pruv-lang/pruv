@@ -88,12 +88,13 @@ fn main() {
                 hand::decode_bytes(black_box(&d), ks),
                 sol::decode_bytes(black_box(&d), ks)
             );
-            macro_rules! run { ($m:ident) => {{
-                let decoded=$m::decode_bytes(&d,ks);
+            macro_rules! run { ($m:ident, $decoded:expr) => {{
+                let decoded=$decoded;
                 let enc=["utf-8","utf-16le","utf-16be","cp949"][decoded.encoding as usize];
                 json!([{"text":decoded.text,"encoding":enc},$m::looks_binary(&d)])
             }}}
-            println!("{}", json!([run!(hand), run!(sol)]));
+            let decode = sol::pruv_bind_decode_bytes(&d, ks);
+            println!("{}", json!([run!(hand, hand::decode_bytes(&d, ks)), run!(sol, decode())]));
         }
         #[cfg(chunker)]
         {
@@ -139,10 +140,13 @@ fn main() {
             let legacy = c["legacy"].as_str().unwrap();
             macro_rules! run {
                 ($m:ident) => {{
-                    let scores = $m::search(&texts, q)
+                    let index = $m::build(&texts);
+                    let scores = $m::score_index(&index, q)
                         .iter()
                         .map(|s| (s.cell, s.score))
                         .collect::<Vec<_>>();
+                    let combined = $m::search(&texts, q).into_iter().map(|s| (s.cell, s.score)).collect::<Vec<_>>();
+                    assert_eq!(scores, combined);
                     json!([
                         $m::needs_code_point_index(legacy),
                         $m::tokenize(q),
@@ -160,16 +164,13 @@ fn main() {
             bench!(
                 big,
                 2,
-                hand::png_bytes(w, h, k, black_box(&d), n),
-                sol::png_bytes(w, h, k, black_box(&d), n)
+                hand::encode_png(w, h, k, black_box(&d), n),
+                sol::encode_png(w, h, k, black_box(&d), n)
             );
-            println!(
-                "{}",
-                json!([
-                    hex(&hand::png_bytes(w, h, k, &d, n)),
-                    hex(&sol::png_bytes(w, h, k, &d, n))
-                ])
-            );
+            let a = hand::encode_png(w, h, k, &d, n);
+            let b = sol::encode_png(w, h, k, &d, n);
+            assert_eq!(a, b);
+            println!("{}", json!([hex(&a.unwrap_or_default()), hex(&b.unwrap_or_default())]));
         }
         #[cfg(archive)]
         {

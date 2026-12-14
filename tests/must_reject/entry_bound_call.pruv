@@ -1,0 +1,5 @@
+pub struct Part { text: String }
+pub fn first(parts: Vec<Part>) -> i64 requires len(parts) > 0 {
+    return len(vec_get::<Part>(parts, 0).text);
+}
+pub fn unproved(parts: Vec<Part>) -> i64 { return first(parts); }

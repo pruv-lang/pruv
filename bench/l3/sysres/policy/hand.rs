@@ -26,7 +26,7 @@ pub struct Request {
     pub auto: bool,
     pub written: bool,
     pub execution: bool,
-    pub message: String,
+    pub message: Option<String>,
     pub continuation: bool,
     pub delivery: bool,
     pub scheduled: bool,
@@ -122,7 +122,7 @@ pub fn sample(os: &str, m: &Memory) -> Headroom {
     }
 }
 pub fn direct(r: &Request, via: &str, parent: bool) -> bool {
-    if !r.message.is_empty() {
+    if r.message.as_ref().is_some_and(|m| !m.is_empty()) {
         return false;
     }
     !parent
