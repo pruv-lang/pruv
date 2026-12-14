@@ -10,7 +10,7 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 BRIDGE = HERE.parents[1] / "bridge/node"
-ASYNC = ("--napi-state", "Acc", "--napi-state", "Mark", *(arg for name in ("digest", "pair_len", "need", "fails", "scan", "acc_page", "mark_get")
+ASYNC = ("--napi-state", "Acc", "--napi-state", "Mark", *(arg for name in ("digest", "pair_len", "need", "fails", "scan", "acc_page", "mark_get", "mark_take")
                                    for arg in ("--napi-async", name)))
 
 # Test-only gate: hold the pool thread inside a task, and count started and finished checked calls.
@@ -42,6 +42,29 @@ mod pruv_gate {
     #[napi(js_name = "gateCounts")]
     pub fn counts() -> Vec<u32> { let g = GATE.lock().unwrap(); vec![g.1, g.2] }
 }
+
+// A second gate inside readPruvBytes, between the stat and the reads.
+mod pruv_read_gate {
+    use napi_derive::napi;
+    use std::sync::{Condvar, Mutex};
+    static GATE: Mutex<(bool, u32)> = Mutex::new((false, 0));
+    static CHANGED: Condvar = Condvar::new();
+    pub fn pass() {
+        let mut g = GATE.lock().unwrap();
+        g.1 += 1;
+        CHANGED.notify_all();
+        while g.0 { g = CHANGED.wait(g).unwrap(); }
+    }
+    #[napi(js_name = "readGateArm")]
+    pub fn arm() -> u32 { let mut g = GATE.lock().unwrap(); g.0 = true; g.1 }
+    #[napi(js_name = "readGateRelease")]
+    pub fn release() { GATE.lock().unwrap().0 = false; CHANGED.notify_all(); }
+    #[napi(js_name = "readGateWait")]
+    pub fn wait(n: u32) {
+        let mut g = GATE.lock().unwrap();
+        while g.1 < n { g = CHANGED.wait(g).unwrap(); }
+    }
+}
 """
 
 
@@ -58,7 +81,7 @@ def check_async(work, compile_entry):
     assert 'a0: &pruv_async::PruvBytes, a1: String, #[napi(ts_arg_type = "PruvBytes")] a2: &pruv_async::PruvBytes' in text
     # Submission clones the Arc. No byte input is copied on the async path.
     tasks = [part.split("\n    }\n", 1)[0] for part in text.split("pub fn export_")[1:] if "pruv_async::start(" in part.split("\n    }\n", 1)[0]]
-    assert len(tasks) == 7 and not any(".to_vec()" in task for task in tasks)
+    assert len(tasks) == 8 and not any(".to_vec()" in task for task in tasks)
     assert "let a0 = a0.bytes.clone();" in text
     assert "fn export_acc_start(a0: f64) -> napi::Result<PruvState_Acc>" in text
     assert "pruv_state::Access::Write)?;\n        pruv_async::start(" in text
@@ -98,6 +121,8 @@ def check_async(work, compile_entry):
         (base + "pub struct Box2 { a: Acc }\npub fn boxed(b: Box2) -> i64 { return b.a.pages; }", ("--napi-state", "Acc"), "top-level"),
         (base + "pub fn later(n: i64, s: Acc) -> i64 { return n; }", ("--napi-state", "Acc"), "first parameter"),
         (base + "pub fn emit_acc(inout s: Acc) -> i64 ! io { print(1); return s.pages; }", ("--napi-state", "Acc"), "first parameter"),
+        (base + "pub struct PruvBytes { n: i64 }\npub fn pb(n: i64) -> PruvBytes { return PruvBytes { n: n }; }",
+         ("--napi-state", "Acc", "--napi-state", "PruvBytes", "--napi-async", "digest"), "ambiguous JS name PruvBytes"),
     ]:
         probe.write_text(body, encoding="utf-8")
         result = compile_entry(probe, *flags, *(() if "--napi-state" in flags else ("--napi-state", "Acc")), dest=plain)
@@ -113,7 +138,9 @@ def check_async(work, compile_entry):
 """
     text = text.replace("mod pruv_node {", "mod pruv_node {" + probe_fn, 1)
     # The gate sits after the entry check, so a held task is running its checked call.
-    for old, new in [("let value = run();", "crate::pruv_gate::enter(); let value = run(); crate::pruv_gate::leave();")]:
+    # The reader gate sits between the stat and the reads, so a test can truncate the file there.
+    for old, new in [("let value = run(&mut self.hold);", "crate::pruv_gate::enter(); let value = run(&mut self.hold); crate::pruv_gate::leave();"),
+                     ("let size = info.size as u64;", "let size = info.size as u64; crate::pruv_read_gate::pass();")]:
         assert text.count(old) == 1, old
         text = text.replace(old, new)
     out.write_text(text + GATE, encoding="utf-8")

@@ -13,6 +13,10 @@ const abort = { name: 'AbortError', code: 'Cancelled', message: 'AbortError' };
 const sha = data => crypto.createHash('sha256').update(data).digest('hex');
 const started = () => m.gateCounts()[0];
 const finished = () => m.gateCounts()[1];
+// Block the JS thread, so a finished pool task cannot settle yet.
+const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const busy = { code: 'InvalidArg', message: 'state busy' };
+const consumed = { message: 'state consumed' };
 let unhandled = 0;
 process.on('unhandledRejection', () => { unhandled += 1; });
 
@@ -56,7 +60,8 @@ async function results(b) {
     new Uint8Array(new SharedArrayBuffer(3)), Object.create(m.PruvBytes.prototype), { byteLength: 3 }, null];
   for (const fake of fakes) assert.throws(() => m.digest(fake), invalid);
   assert.throws(() => m.need(1.5), invalid);
-  assert.throws(() => m.need(1, {}), TypeError);
+  // Anything but an AbortSignal is InvalidArg, with no exception left pending.
+  for (const bad of [{}, Object.create(AbortSignal.prototype)]) assert.throws(() => m.need(1, bad), invalid);
   assert.throws(() => m.need(1, 'signal'), Error);
   // One object serves many concurrent calls, and every call releases its clone.
   const big = m.copyPruvBytes(crypto.randomBytes(1 << 20));
@@ -191,6 +196,78 @@ async function states() {
   assert.equal(m.accFinish(m.accStart(0)), 0);
   assert.throws(() => m.accStart(-1), invalid);
 
+  // A synchronous inout call whose result fails to convert leaves the state failed.
+  const big = m.accStart(5);
+  assert.throws(() => m.accBig(big), Error);
+  assert.throws(() => m.accCount(big), { message: 'state failed' });
+
+  // Aborted after the checked call returned but before delivery: the result is dropped.
+  const late = m.accStart(5);
+  const lateMark = m.markNew(3);
+  for (const [call, after] of [
+    [signal => m.accPage(late, page, signal), () => assert.throws(() => m.accCount(late), { message: 'state failed' })],
+    [signal => m.markGet(lateMark, signal), async () => assert.equal(await m.markGet(lateMark), 3)],
+  ]) {
+    const stop = new AbortController();
+    const done = finished();
+    const pending = call(stop.signal);
+    while (finished() === done) pause(1);
+    pause(50);
+    stop.abort();
+    await assert.rejects(pending, abort);
+    await after();
+  }
+}
+
+async function leases() {
+  // A running borrow keeps its state busy until the Promise settles. Then it is usable again.
+  const watch = m.markNew(9);
+  let base = started();
+  m.gateArm();
+  const reading = new AbortController();
+  const read = m.markGet(watch, reading.signal);
+  m.gateWaitStarted(base + 1);
+  assert.throws(() => m.markTake(watch), busy);
+  reading.abort();
+  const done = finished();
+  m.gateRelease();
+  while (finished() === done) pause(1);
+  pause(50);
+  assert.throws(() => m.markEnd(watch), busy);
+  assert.throws(() => m.markGet(watch), busy);
+  await assert.rejects(read, abort);
+  assert.equal(await m.markGet(watch), 9);
+
+  // A queued take consumes at submission. Cancelled before it ran, it gives the state back on settlement.
+  const owned = m.markNew(11);
+  base = started();
+  m.gateArm();
+  const holder = m.need(1);
+  m.gateWaitStarted(base + 1);
+  const queued = new AbortController();
+  const taking = assert.rejects(m.markTake(owned, queued.signal), abort);
+  assert.throws(() => m.markGet(owned), consumed);
+  queued.abort();
+  assert.throws(() => m.markGet(owned), consumed);
+  m.gateRelease();
+  assert.equal(await holder, 1);
+  await taking;
+  assert.equal(await m.markGet(owned), 11);
+  assert.equal(await m.markTake(owned), 11);
+  assert.throws(() => m.markGet(owned), consumed);
+
+  // A running take that is aborted has consumed the state.
+  const gone = m.markNew(12);
+  base = started();
+  m.gateArm();
+  const running = new AbortController();
+  const call = m.markTake(gone, running.signal);
+  m.gateWaitStarted(base + 1);
+  running.abort();
+  m.gateRelease();
+  await assert.rejects(call, abort);
+  assert.throws(() => m.markGet(gone), consumed);
+
   // A borrowed small state stays usable. Take consumes it.
   const mark = m.markNew(7);
   assert.equal(await m.markGet(mark), 7);
@@ -230,14 +307,42 @@ async function reader() {
     }
     await assert.rejects(m.readPruvBytes(path.join(dir, 'missing')), { code: 'NotFound' });
     await assert.rejects(m.readPruvBytes(dir), { code: 'NotAFile' });
+    // The file kind is checked before the identity.
+    await assert.rejects(m.readPruvBytes(dir, { expectId: { dev: st.dev, ino: st.ino } }), { code: 'NotAFile' });
     for (const options of [{ head: -1 }, { tail: 1.5 }, { head: 2 ** 53 }, { expectId: 1 }, { expectId: { dev: -1n, ino: 1n } }]) {
       assert.throws(() => m.readPruvBytes(file, options), invalid);
     }
     assert.throws(() => m.readPruvBytes({}), invalid);
+    for (const signal of [{}, 5, Object.create(AbortSignal.prototype)]) {
+      assert.throws(() => m.readPruvBytes(file, { signal }), invalid);
+    }
     const fd = fs.openSync(file, 'r');
-    r = await m.readPruvBytes(fd, { head: 1, expectId: { dev: st.dev, ino: st.ino } });
-    fs.closeSync(fd);
-    assert.equal(r.bytes.byteLength, 1);
+    if (process.platform === 'win32') {
+      // A Node descriptor belongs to node.exe's C runtime: only paths are accepted.
+      assert.throws(() => m.readPruvBytes(fd), invalid);
+      fs.closeSync(fd);
+    } else {
+      // Positional reads keep the caller's file position.
+      const two = Buffer.alloc(2);
+      fs.readSync(fd, two);
+      r = await m.readPruvBytes(fd, { head: 1, tail: 2, expectId: { dev: st.dev, ino: st.ino } });
+      assert.equal(r.bytes.byteLength, 3);
+      assert.equal((await m.digest(r.bytes)).toString('hex'), sha('089'));
+      fs.readSync(fd, two);
+      assert.equal(two.toString(), '23');
+      fs.closeSync(fd);
+      assert.throws(() => m.readPruvBytes(fd), invalid);
+      assert.throws(() => m.readPruvBytes(2 ** 31), invalid);
+      // A file truncated after the stat rejects with ShortRead and no buffer.
+      const shrink = path.join(dir, 'shrink.bin');
+      fs.writeFileSync(shrink, '0123456789');
+      const seen = m.readGateArm();
+      const short = m.readPruvBytes(shrink, { head: 2, tail: 4 });
+      m.readGateWait(seen + 1);
+      fs.truncateSync(shrink, 5);
+      m.readGateRelease();
+      await assert.rejects(short, { code: 'ShortRead' });
+    }
     const pre = new AbortController();
     pre.abort();
     await assert.rejects(m.readPruvBytes(file, { signal: pre.signal }), abort);
@@ -251,6 +356,7 @@ async function reader() {
   await results(b);
   await cancellation(b);
   await states();
+  await leases();
   await reader();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(unhandled, 0);

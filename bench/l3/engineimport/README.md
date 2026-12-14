@@ -81,9 +81,12 @@ The Rust-only run omits the LLVM column and produces a different file digest.
   allowlist, conflicts, load capability, verification result and removal policy
   for normalized fixture roots. It performs no writes.
 
-- `codex_start`, `codex_page` and `codex_finish` read Codex one page at a time.
-  The start takes the list and thread responses. Pages follow newest first while
-  `codex_page` reports `more`. Each page is parsed once. The reader stops on the
+- `codex_start`, `codex_more`, `codex_page` and `codex_finish` read Codex one page
+  at a time. The start takes the list and thread responses. `codex_more` is false
+  before any page when the thread is missing, in another folder or unreadable, so
+  no turns request is made. Pages follow newest first while `codex_more` holds;
+  `codex_page` takes the state and returns it after the page, so the LLVM host ABI
+  can export it. Each page is parsed once. The reader stops on the
   page where `inspect` stops (an RPC error, the last page, 200 turns, 2 MiB or 40
   pages). `codex_finish` returns the `inspect` result. The one-shot path feeds the
   pages of one document through the same `codex_step`. A page that fails to parse

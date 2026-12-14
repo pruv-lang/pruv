@@ -9433,37 +9433,45 @@ Submission retains the native storage without copying its bytes. Mutable, consum
 unsupported. Other arguments use eager conversion. Default asynchronous exports retain their copying behavior.
 `PruvBytes` is an opaque, type-tagged class with a single `byteLength` getter. A Buffer, typed array, detached or
 shared buffer or any other object in its place throws `InvalidArg` synchronously. One object can serve many
-concurrent calls. When an entry is selected, the addon also exports `emptyPruvBytes()` (one shared empty object)
-and `copyPruvBytes(source, limit?)`, an explicit one-time copy of a Buffer, typed array or ArrayBuffer with no
-built-in size cap. With `--rust-extern pruv_fs=PATH` it also exports
-`readPruvBytes(pathOrFd, { expectId?, head?, tail?, signal? })`. The reader opens the path without following a
-final link (`IsLink`), stats the open handle (`NotAFile` unless a regular file), compares `{ dev, ino }` with
-`expectId` (`IdentityMismatch`), takes `head` bytes from the start and `tail` bytes from the end of the handle
-size without overlap, reads them positionally from the same handle into one buffer and closes it. It resolves
-to `{ bytes, size, mtimeMs, id }`. Invalid options or out-of-range sizes throw `InvalidArg`. Open and read failures
-(`NotFound`, `ReadFailed`, `ShortRead`) reject the Promise and expose no partial buffer. Requires Node-API 8.
+concurrent calls. When a selected entry takes `PruvBytes`, the addon also exports `emptyPruvBytes()` (one shared
+empty object) and `copyPruvBytes(source, limit?)`, an explicit one-time copy of a non-shared Uint8Array (a Buffer
+included; a detached view copies as empty) with no built-in size cap. With `--rust-extern pruv_fs=PATH` it also
+exports `readPruvBytes(pathOrFd, { expectId?, head?, tail?, signal? })`. The reader opens the path without
+following a final link (`IsLink`), stats the open handle (`NotAFile` unless a regular file, checked first), compares
+`{ dev, ino }` with `expectId` (`IdentityMismatch`), takes `head` bytes from the start and `tail` bytes from the end
+of the handle size without overlap, reads them positionally from the same handle into one buffer and closes it.
+A numeric descriptor is accepted only on Unix, where the reader duplicates it and leaves the caller's file
+position unchanged; on Windows it throws `InvalidArg`, so pass a path. It resolves to `{ bytes, size, mtimeMs,
+id }`. Invalid options, a closed descriptor or out-of-range sizes throw `InvalidArg`. Open and read failures
+(`NotFound`, `ReadFailed`, `ShortRead` for a file that shrank after the stat) and a buffer that cannot be
+allocated (`OutOfMemory`) reject the Promise and expose no partial buffer. Requires Node-API 8.
 
 R-7-9c The final optional `AbortSignal` controls delivery of the result. Cancellation before execution skips the
 checked call. Cancellation observed before completion rejects with `AbortError` and exposes no partial result.
 Running computation may finish before rejection. Cancellation after completion has no effect.
 An already aborted signal submits nothing. Each call listens on its own derived signal
 (`AbortSignal.any`, Node 20.3 or later), so the caller's `onabort` and other calls sharing the signal are
-unaffected. The rejection is an Error with `name` `AbortError` and `code` `Cancelled`. The Promise settles
-once, and the call releases its inputs on every path. A running checked call is not interrupted.
+unaffected. A value that is not an AbortSignal throws `InvalidArg`. The rejection is an Error with `name`
+`AbortError` and `code` `Cancelled`. The Promise settles once, and the call releases its inputs on every path.
+A running checked call is not interrupted.
 
 R-7-9d With `--emit napi`, repeat `--napi-state TYPE` to keep a public plain owned struct as an opaque native
 state object. An exported entry that returns the struct creates the object. An entry may take the struct as its
 first parameter: a borrow reads it, `inout` updates it in place and `take` consumes it. Elsewhere the struct
 fails with `codegen/napi_glue`, as does a selection that no exported entry uses. The object holds the Pruv
 value directly, so each call converts nothing. One call may use a state at a time; another throws `state busy`
-synchronously and a consumed state throws `state consumed`. A cancellation that skips an `inout` call leaves
-the state unchanged. If an `inout` call fails or is cancelled after it started, the state becomes unusable
-(`state failed`). A borrow always leaves the state usable. A take consumes the state before the call.
+synchronously and a consumed state throws `state consumed`. An asynchronous call holds the state until its
+Promise settles. A cancellation that skips an `inout` call leaves the state unchanged. If an `inout` call fails,
+its result fails to convert, or it is cancelled after it started, the state becomes unusable (`state failed`).
+A borrow always leaves the state usable. A take consumes the state when it is submitted; only a cancellation
+that skips the call gives the state back. Two state types with the same JS class name, or one named like
+another export, fail with `codegen/napi_glue`.
 
 Tests [selection](tests/spec/r7_9a_select.pruv), [JS name](tests/spec/r7_9a_name.pruv),
 [effect](tests/spec/r7_9a_effect.pruv), [bytes](tests/spec/r7_9b_bytes.pruv),
 [mutable bytes](tests/spec/r7_9b_inout.pruv), [signal](tests/spec/r7_9c_signal.pruv),
 [state](tests/spec/r7_9d_state.pruv), [state position](tests/spec/r7_9d_position.pruv),
+[state name](tests/spec/r7_9d_name.pruv),
 [Node](tests/napi/check_async.cjs) (run by [tests/napi/check.py](tests/napi/check.py) with `--node`),
 [engine import](tests/napi/engineimport/check.py) (`inspect` and the incremental Codex reader).
 

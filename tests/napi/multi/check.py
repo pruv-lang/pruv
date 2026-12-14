@@ -136,6 +136,15 @@ pub fn root_fn() -> bool { return true; }
                  ("--napi-async", child, "--napi-sync", child), ("--napi-async", "crate::a::hidden")):
         probe(*entry, "--napi-entry", child, *args, error="napi_glue")
     probe("--napi-async", child, error="napi_glue")
+    # R-7-9d: two state types with one JS class name are ambiguous.
+    saved = root.read_text(encoding="utf-8")
+    (work / "c.pruv").write_text("pub struct Acc { n: i64 }\npub fn make() -> Acc { return Acc { n: 1 }; }", encoding="utf-8")
+    (work / "d.pruv").write_text("pub struct Acc { n: i64 }\npub fn build() -> Acc { return Acc { n: 2 }; }", encoding="utf-8")
+    root.write_text("mod c; mod d;", encoding="utf-8")
+    states = ("--napi-entry", "crate::c::make", "--napi-entry", "crate::d::build")
+    assert 'js_name = "Acc"' in probe(*states, "--napi-state", "crate::c::Acc")
+    probe(*states, "--napi-state", "crate::c::Acc", "--napi-state", "crate::d::Acc", error="napi_glue")
+    root.write_text(saved, encoding="utf-8")
     probe("--napi-entry", "crate::a::child::restricted", error="entry_signature")
     (work / "ref").mkdir()
     (work / "ref.pruv").write_text("mod ref;", encoding="utf-8")

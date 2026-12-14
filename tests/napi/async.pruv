@@ -57,3 +57,12 @@ pub fn mark_new(n: i64) -> Mark { return Mark { n: n }; }
 pub fn mark_get(m: Mark) -> i64 { return m.n; }
 
 pub fn mark_end(take m: Mark) -> i64 { return m.n; }
+
+// Async take: a cancelled call that never started gives the state back.
+pub fn mark_take(take m: Mark) -> i64 { return m.n; }
+
+// The result does not fit a JS safe integer, so conversion fails after the update.
+pub fn acc_big(inout s: Acc) -> i64 requires s.pages < 1000000 {
+  s.pages = s.pages + 1;
+  return 9007199254740992;
+}

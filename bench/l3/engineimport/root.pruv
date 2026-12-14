@@ -24,14 +24,15 @@ pub fn inspect(engine: str, b: [u8], meta: [u8], activity: [u8], live_pid: i64, 
 {
   return crate::catalog::inspect(engine,b,meta,activity,live_pid,folder,thread,path,mtime,now,size);
 }
-// Incremental Codex read (R-7-9d). Feed pages newest first while the step reports more.
+// Incremental Codex read (R-7-9d). Feed pages newest first while codex_more holds.
 pub fn codex_start(head: [u8], folder: str, thread: str) -> crate::catalog::CodexState ! alloc
   ensures crate::catalog::codex_ok(result)
 { return crate::catalog::codex_start(head,folder,thread); }
-pub fn codex_page(inout s: crate::catalog::CodexState, page: [u8]) -> crate::catalog::CodexStep ! alloc
+pub fn codex_more(s: crate::catalog::CodexState) -> bool { return crate::catalog::codex_more(s); }
+pub fn codex_page(take s: crate::catalog::CodexState, page: [u8]) -> crate::catalog::CodexState ! alloc
   requires crate::catalog::codex_ok(s)
-  ensures crate::catalog::codex_ok(s)
-{ return crate::catalog::codex_page(inout s,page); }
+  ensures crate::catalog::codex_ok(result)
+{ return crate::catalog::codex_page(move s,page); }
 pub fn codex_finish(take s: crate::catalog::CodexState) -> crate::catalog::Import ! alloc
   requires crate::catalog::codex_ok(s)
   ensures len(result.list) <= 50

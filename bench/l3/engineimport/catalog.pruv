@@ -198,7 +198,6 @@ pub struct CodexState {
   list_error: String,
   early: String,
 }
-pub struct CodexStep { more: bool }
 pub pred fn codex_ok(s: CodexState) -> bool {
   return crate::exports::acc_ok(s.acc) && len(s.list) <= 50;
 }
@@ -229,19 +228,23 @@ pub fn codex_start(head: [u8], folder: str, thread: str) -> CodexState ! alloc
     crate::json::JsonParse::Failed(e) => { return codex_early("read-failed"); }
   }
 }
-pub fn codex_page(inout s: CodexState, page: [u8]) -> CodexStep ! alloc
+// Whether the reader needs a page. False before any page when the head already failed.
+pub fn codex_more(s: CodexState) -> bool { return !s.acc.stopped; }
+// Consumes the state and returns it after one page; `codex_more` tells whether another page is needed.
+pub fn codex_page(take s: CodexState, page: [u8]) -> CodexState ! alloc
   requires codex_ok(s)
-  ensures codex_ok(s)
+  ensures codex_ok(result)
 {
-  if s.acc.stopped { return CodexStep { more: false }; }
+  let mut st: CodexState = move s;
+  if st.acc.stopped { return move st; }
   match crate::parse::parse_json(page) {
     crate::json::JsonParse::Parsed(d) => {
-      let more: bool = crate::exports::codex_step(inout s.acc, d, 0);
-      return CodexStep { more: more };
+      let more: bool = crate::exports::codex_step(inout st.acc, d, 0);
+      return move st;
     }
     crate::json::JsonParse::Failed(e) => {
-      crate::exports::codex_halt(inout s.acc, "read-failed");
-      return CodexStep { more: false };
+      crate::exports::codex_halt(inout st.acc, "read-failed");
+      return move st;
     }
   }
 }
