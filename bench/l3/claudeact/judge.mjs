@@ -13,24 +13,24 @@ function judged(path, total, ranges) {
   const selected = [];
   for (const [start, end, digest] of ranges) {
     const part = lines.slice(start - 1, end);
-    assert.equal(createHash('sha256').update(part.join('\n')).digest('hex'), digest, 'Lair ff223ee4f ' + path + ' lines ' + start + '-' + end);
+    assert.equal(createHash('sha256').update(part.join('\n')).digest('hex'), digest, 'Lair a7f495457 ' + path + ' lines ' + start + '-' + end);
     selected.push(...part);
   }
   return selected;
 }
-// src/backend/claude-activity.ts at ff223ee4f.
+// src/backend/claude-activity.ts at a7f495457.
 const RANGES = [
   [12, 13, '1a1d51c5278a329d961ff1d28038b1a69a25825a06a55aaa38ac7f381e284d3d'],
   [15, 16, '7e8c72bc11b7aca22af5b7a01a58f5be537f9e456bf54f95aab8bbf0d9bfce56'],
-  [19, 61, 'e6ca193621c0dd24e75b3168ad817102c4fac8d9c4b17c11ad43fdbb9e95f6b4'],
+  [19, 61, '17acfaf424b12d8aac7eaf9385ccab7bdc896b739fd6e4fa3a7434656091f4ab'],
   [64, 110, '7140baeebc9e3e85ad2128c3421c3fcad65b8124f5a4f7c7ade7306565f1d935'],
   [116, 133, 'cfaaf06abedd10dd2b9be538e1b9236cb3638cc0ab8af15a3eccb762f9cd5115'],
-  [145, 172, '87f694fc9e5071fcbefdd3c560a595d08bdc36b08009c5722209398af00e0fa2'],
+  [145, 172, 'e01f0ce9abea6b15681e61bd9642e98d0295a4e3ddfa2f8e24bb8b9e7d3d381f'],
   [191, 195, '7459710a2397edabf8b81ab1773a9822aba77837fff7385fcf848a40515c91a3'],
   [198, 225, '940f9b08cf4e12bc356f1d940c6ed56f9d2b31e7aab06630d7a87152bc6f43c8'],
   [227, 306, 'ab48d46ea5bed56f06230b2b04948b4efcd6684fcbf7bc67805e890e8210b065'],
 ];
-// src/backend/provider-accounts.ts at ff223ee4f: only the key redaction the host runs before the port.
+// src/backend/provider-accounts.ts at a7f495457: only the key redaction the host runs before the port.
 const KEY_RANGES = [
   [15, 16, '38fb5824cdabdd5ade7d7161ae165b4126a81de02e8d5255d1cfbd1c9ef156ab'],
   [27, 27, 'd19d71ae39058f7c754042f4b1fb1170bdeb6841284de1f8f64554008e338fa4'],
@@ -63,16 +63,6 @@ const moduleText = [
 const oracle = resolve(out + '.ts');
 writeFileSync(oracle, moduleText);
 const L = await import(pathToFileURL(oracle).href);
-// The port's rules (KD-1) come from the same text with JS syntax edits: ASCII-only `trim()` and `\s`.
-let specText = moduleText;
-for (const [find, edit, hits] of [[/\.trim\(\)/g, ".replace(/^[\\t-\\r ]+|[\\t-\\r ]+$/g, '')", 0], [/#\+\\s\*/g, '#+[\\t-\\r ]*', 1]]) {
-  const found = specText.match(find)?.length ?? 0;
-  if (hits) assert.equal(found, hits, String(find)); else assert.ok(found > 0, String(find));
-  specText = specText.replace(find, () => edit);
-}
-const specOracle = resolve(out + '.spec.ts');
-writeFileSync(specOracle, specText);
-const S = await import(pathToFileURL(specOracle).href);
 
 const rows = [];
 // The same rows with the unredacted text as port input, for the run.py mutant `title_before_redact`.
@@ -80,7 +70,6 @@ const rawRows = [];
 const hex = s => Buffer.from(s, 'utf8').toString('hex') || '-';
 const atom = x => typeof x === 'string' ? hex(x) : typeof x === 'boolean' ? Number(x) : x;
 const encode = x => Array.isArray(x) ? (x.map(atom).join(',') || '_') : atom(x);
-const clean = s => s.replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, '');
 function row(entry, args, native, expected = native, kd = '-', rawArgs = args) {
   assert.notEqual(expected, undefined, entry);
   assert.ok(kd !== '-' || Object.is(encode(expected), encode(native)), entry);
@@ -88,27 +77,22 @@ function row(entry, args, native, expected = native, kd = '-', rawArgs = args) {
   rows.push(line(args));
   rawRows.push(line(rawArgs));
 }
-const trim = s => s.replace(/^[\t-\r ]+|[\t-\r ]+$/g, '');
 const first = s => s.split('\n')[0];
 // The port takes the text the host has already redacted; Lair's own answers start from the raw text.
 function textCase(s) {
   const r = K.redactProviderKeys(s);
   const t = L.titleOf(s);
-  const v = S.titleOfRedacted(r).replace(/[\uD800-\uDBFF]…$/, '…');
-  const splitPair = /[\uD800-\uDBFF]…$/.test(t);
-  const kd = t === v ? '-' : splitPair && t.replace(/[\uD800-\uDBFF]…$/, '…') === v ? 'KD-2' : 'KD-1';
-  row('title_range', [r], t, v, kd, [s]);
+  row('title_range', [r], t, t, '-', [s]);
   const lair = L.commandTitle(s);
   assert.equal(lair.title, t);
-  const cut = S.commandTitle(r).titleCut;
-  row('command_title', [r], [t, lair.titleCut], [v, cut], cut === lair.titleCut ? kd : 'KD-1', [s]);
+  const command = [t, lair.titleCut];
+  row('command_title', [r], command, command, '-', [s]);
   for (const [entry, value, input] of [['head_len', L.headOf(s), r], ['tail_start', L.tailOf(s), s]]) {
     const native = value.detail ?? '';
-    const expected = clean(native);
-    row(entry, [input], native, expected, native === expected ? '-' : 'KD-2', [s]);
+    row(entry, [input], native, native, '-', [s]);
   }
   const queried = L.webEventOf('id', 'WebSearch', {query:s}, {}, undefined).query ?? '';
-  row('query_end', [s], queried, clean(queried), queried === clean(queried) ? '-' : 'KD-2');
+  row('query_end', [s], queried);
 }
 function files(content) {
   const made = L.fileChangeOf('Write', {file_path:'p', content}, {type:'create'});
@@ -178,9 +162,8 @@ function todo(todos) {
 function why(reason, next) {
   const a = act.describe('mcp__lair_app__restart_and_continue', {reason,next});
   const raw = reason.trim() || first(next.trim());
-  const expected = trim(reason) || first(trim(next));
   assert.equal(a.titleI18n.args.text, L.titleOf(raw));
-  row('why_range', [reason,next], raw, expected, raw === expected ? '-' : 'KD-1');
+  row('why_range', [reason,next], raw);
   const delegated = act.describe('mcp__lair_app__delegate', {task:next});
   assert.equal(delegated.titleI18n.args.text, L.titleOf(first(next)));
   row('first_line_end', [next,0,Buffer.byteLength(next)], Buffer.byteLength(first(next)));
@@ -208,16 +191,14 @@ function web(name, input, block, detail) {
     row('keep_web_code', [failed,hasURL,hasCode], a?.code !== undefined);
   }
   if (!failed && !search && a?.status === 'failed') {
-    const expected = clean(a.error);
-    row('web_code_error', [String(detail.code),typeof detail.codeText === 'string' ? detail.codeText : ''], a.error, expected, a.error === expected ? '-' : 'KD-2');
+    row('web_code_error', [String(detail.code),typeof detail.codeText === 'string' ? detail.codeText : ''], a.error);
   }
   if (failed && a) {
     const s = L.resultText(block.content);
-    const raw = s.replace(/^Error:\s*/, '').slice(0,200);
-    const ascii = s.replace(/^Error:[\t-\r ]*/, '').slice(0,200);
-    const expected = clean(ascii);
-    assert.equal(a.error, raw || '도구 오류');
-    row('web_error_range', [s], raw, expected, raw === expected ? '-' : raw === ascii ? 'KD-2' : 'KD-1');
+    // web_error_range returns the span before the empty-error fallback.
+    const empty = !s.replace(/^Error:\s*/, '');
+    if (empty) assert.equal(a.error, '도구 오류');
+    row('web_error_range', [s], empty ? '' : a.error);
   }
 }
 function gate(closed, known, dropped, size, droppedSize) {
@@ -440,4 +421,4 @@ K.setKeys([]);
 
 writeFileSync(out, rows.join('\n')+'\n');
 writeFileSync(out + '.raw', rawRows.join('\n')+'\n');
-console.log(rows.length + ' cases from Lair ff223ee4f (' + (rows.length - generated) + ' fixed, of which ' + (rows.length - keyless) + ' with registered keys)');
+console.log(rows.length + ' cases from Lair a7f495457 (' + (rows.length - generated) + ' fixed, of which ' + (rows.length - keyless) + ' with registered keys)');

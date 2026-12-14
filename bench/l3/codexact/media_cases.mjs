@@ -44,6 +44,8 @@ const changes = [
 ];
 export function cases() {
   const all = [
+    [web({type:'search',query:'x'.repeat(299)+'🚀'})],
+    [done('imageGeneration',{revisedPrompt:'x'.repeat(499)+'🚀',savedPath:'split'})],
     [], [close], [done('unknown')], [done('webSearch',{query:'skip'},'')], [done('imageView',{},'x'.repeat(201))],
     [start('webSearch',{action}),web(action,{query:'top query',results})],
     [web(undefined,{query:'legacy'})], [web(undefined)], [web({type:'unknown'},{query:'top'})],

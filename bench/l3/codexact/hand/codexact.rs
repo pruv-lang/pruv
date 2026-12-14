@@ -486,11 +486,16 @@ fn trimmed(s: &str) -> String {
     return out;
 }
 
-pub fn draft_replace(done: bool, body: &str, draft: &str, count: usize) -> bool {
+pub fn draft_replace(done: bool, body: &str, split: bool, draft: &str, count: usize) -> bool {
     if done || body.len() == 0 || count >= 10000 { return false; }
     let range: Span = trim(draft, 0, draft.len());
     if !draft.is_char_boundary(range.start) || !draft.is_char_boundary(range.end) {
         return false;
+    }
+    // A split pair occupies one final unit in the raw draft and prevents right trimming.
+    if split {
+        let end: usize = draft.len();
+        return units(body) > units(&draft[range.start..end]) + 1;
     }
     return units(body) > units(&draft[range.start..range.end]);
 }

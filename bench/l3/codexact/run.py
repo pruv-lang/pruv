@@ -17,14 +17,14 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE / "root.pruv"
 HAND = HERE / "hand/codexact.rs"
 LAIR = Path(os.environ.get("LAIR_REPO", Path.home() / "Projects/lair"))
-LAIR_COMMIT = "ff223ee4f"
+LAIR_COMMIT = "a7f495457"
 SOURCE = "src/backend/codex-activity.ts"
 SHARED = "src/shared/session-run.ts"
 # (path, first line, last line, sha256 of those lines joined by "\n"): the whole judged module, its host-return line
 # (the judge adds an inspection call before it) and ACTIVITY_READ_PATHS_MAX.
 RANGES = [
-    (SOURCE, 1, 636, "07e085be97405882243889cdc2779bfcd3bdb3f452d4da1c96fd54ffe59aecfc"),
-    (SOURCE, 635, 635, "e2b4dd2261f598e90be34ed57cdafd5870f80f44d2f885c57edd8dd4c502a197"),
+    (SOURCE, 1, 646, "e12b45d3e4583a9b3fd5abd81f5a59059851877fe625072c20e592d5220f2251"),
+    (SOURCE, 645, 645, "e2b4dd2261f598e90be34ed57cdafd5870f80f44d2f885c57edd8dd4c502a197"),
     (SHARED, 139, 139, "2867f6c689a8c82d02e4bb660ba85cd3f3d5b43ff9a2e4717c1df285189d406a"),
 ]
 CELLS = ("agent_next", "title_cut_range", "web_kind", "read_paths", "command_action")

@@ -1,9 +1,12 @@
 import {readFileSync,writeFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {stripTypeScriptTypes} from 'node:module';
 import cases from './generator.mjs';
 // Replace only the Git transport. Keep each parser and result builder from Lair.
-const source=readFileSync(process.argv[2]+'/src/backend/git-history.ts','utf8')
- .replace(/^import .*$/gm,'').replace(/\bexport /g,'');
+const original=readFileSync(process.argv[2]+'/src/backend/git-history.ts','utf8').replaceAll('\r\n','\n');
+if(createHash('sha256').update(original).digest('hex')!=='91e593ae73228720233ac69b4fc1a3f2acbc38d5cef4feacfd6739a35c7243c5')
+ throw Error('Pinned git-history.ts mismatch');
+const source=original.replace(/^import .*$/gm,'').replace(/\bexport /g,'');
 const load=Function('gitRunBytes','wire','WireError',stripTypeScriptTypes(source)+
  ';return {list,detail,fileHistory,commitFile,revSet,resolveTips,readBranchRefs,syncSummary,syncSets,badgeUnpushed,gitLine,headOid,refOid,checkedPath,repoState,blobSide}');
 const bytes=x=>Buffer.from(x??'');

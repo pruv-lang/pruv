@@ -174,10 +174,10 @@ fn mcp_title(name: str) -> String ! alloc {
     }
     return title(name);
 }
-// A split surrogate consumed the final UTF-16 slot even if UTF-8 kept one fewer unit.
+// After a split pair the clipped input has room for one separator unit.
 fn join(inout out: String,s: str,tool: str,browser: bool,en: bool,already_cut: bool) -> bool ! alloc {
-    if already_cut {return len(s)>0 || (browser && tool=="browser_evaluate");}
     if len(out)>0 && (len(s)>0 || (browser && tool=="browser_evaluate")) {crate::display::add(inout out,"\n\n");}
+    if already_cut {return clip(inout out);}
     if browser {crate::display::result_text(inout out,s,tool,en);} else {crate::display::add(inout out,s);}
     return clip(inout out);
 }
@@ -200,8 +200,9 @@ fn generic(inout row: Row,name: str,input: crate::display::Input,labels: Vec<cra
     if (row.status!=Status::Running) {
         let final_cut: bool=join(inout row.detail,body,short,prefixed,false,cut);
         row.truncated=final_cut;
-        if browser && prefixed && !en_cut {
-            en_cut=join(inout en,body,short,true,true,false);
+        if browser && prefixed {
+            let joined_cut: bool=join(inout en,body,short,true,true,en_cut);
+            en_cut=en_cut || joined_cut;
         }
     }
     if browser && crate::browdisp::detail_i18n(row.detail,en) {

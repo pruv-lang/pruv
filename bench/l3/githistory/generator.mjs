@@ -9,8 +9,9 @@ for(const data of ['',log(),log(b,'HEAD -> refs/heads/한글, refs/remotes/o/dev
 }
 add('list',{data:log()+a,cut:true});
 const meta=['author',123,'커밋한 사람',456,'subject',' body\nsecond'+fs+'end '].join(fs);
+const splitBody=['author',123,'committer',456,'subject','x'.repeat(19999)+'😀'].join(fs);
 const changed=['A','가','M','x','D','d','R090','old','new','C100','orig','copy','T','t',''].join(z);
-for(const fields of [{},{line:a},{line:b},{oid:'bad'},{wanted:c},{wanted:d},{wanted:'bad'},{meta:''},{meta:meta+'가'.repeat(20001)},{changed:'A\0x\0'.repeat(2001)},{changed:'M\0xx\0R100\0old'},{cut:true},{metaCut:true},{cut:true,metaCut:true}]){
+for(const fields of [{},{line:a},{line:b},{oid:'bad'},{wanted:c},{wanted:d},{wanted:'bad'},{meta:''},{meta:splitBody},{meta:meta+'가'.repeat(20001)},{changed:'A\0x\0'.repeat(2001)},{changed:'M\0xx\0R100\0old'},{cut:true},{metaCut:true},{cut:true,metaCut:true}]){
  add('detail',{line:[a,b,c].join(' ')+'\n',wanted:'',meta,changed,metaCut:false,...fields});
 }
 for(const data of ['',header(),header()+'M\ta\n',header()+'D\told\n',header()+'C100\tx\ty\n',header()+'\nR095\told\tnew\n'+header(b),header()+'A\t"\\355\\225\\234"\n',header()+'A\t"\\377"\n',header()+'M\t"a\\tb\\n"\n',header('bad')+header(c),header().repeat(200)]){
@@ -38,6 +39,7 @@ for(const fields of [{},{data:refs('gone','')},{data:refs('behind 2001')},{data:
 for(const fields of [{},{data:'true\n한글/\n'},{data:'true'},{code:128,err:'DUBIOUS OWNERSHIP'},{absent:true},{data:'false\n'}]) add('repo',{data:'true\n\n',...fields});
 for(const fields of [{},{data:'  '},{code:1},{cut:true},{timeout:true},{data:'hello'},{data:b}])add('line',{data:' '+a+'\n',...fields});
 for(const path of ['a','a/b','../x','x/','C:/folder','a\\b','a\0b','한글'.repeat(2048),'😀'.repeat(2049),'']) add('path',{path});
+add('issue',{action:'list',code:128,err:'x'.repeat(299)+'😀',line:a+' '+b});
 for(const action of ['list','follow','meta','diff','parents','blob']){
  for(const err of [' ','\n 한글😀\n more','x'.repeat(401)])add('issue',{action,code:128,err,line:a+' '+b});
 }

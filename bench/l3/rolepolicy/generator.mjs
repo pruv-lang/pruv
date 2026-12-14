@@ -145,6 +145,12 @@ export function* resolutions(roles) {
   for(const [name,t,ctx] of readinessCases()) {
     yield ['rank-'+name,request(),list([t]),ctx];
     yield ['skip-'+name,request(),list([t,target({engine:'claude'})]),ctx];
+    if (name==='blocked-long') {
+      const split=structuredClone(ctx);
+      // The account prefix and folded reason occupy 30 units before the padding.
+      split.accounts[0].blocked='보류\r\n점검'+'한'.repeat(1869)+'🌿';
+      yield ['skip-blocked-split',request(),list([t,target({engine:'claude'})]),split];
+    }
   }
   const order=[target(),target({engine:'grok'}),target({engine:'claude',account:'c'})];
   for(const what of ['limited','model','options','speed','scoped','all','single','skip','fallback','alternate','auto','proof','disabled','pinned']) {

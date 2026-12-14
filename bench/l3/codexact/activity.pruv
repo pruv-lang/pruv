@@ -8,41 +8,45 @@ pub struct Row {
     id:String, note:bool, title:String, detail:String, truncated:bool,
     start:i64, end:i64, dropped:bool,
 }
-struct Part { text:String }
+struct Part { text:String, split:bool }
 struct Limits {
     starts:usize, commentary:usize, drafts:usize, summaries:usize, dropped:usize,
 }
 struct Slot {
-    id:String, note:bool, collecting:bool, draft:String, parts:Vec<Part>, body:String,
+    id:String, note:bool, collecting:bool, draft:String, split:bool, parts:Vec<Part>, body:String,
     start:i64, end:i64, sent:i64, timer:i64, visible:bool, dropped:bool,
 }
 fn time(ms:i64,now:i64)->i64 {
     if ms>0 && ms<8640000000000000 {return ms;}
     return now;
 }
-fn extend(inout dst:String,delta:str)->() ! alloc {
+// True when a split pair filled the last raw slot. Later deltas cannot reuse it.
+fn extend(inout dst:String,delta:str)->bool ! alloc {
     let mut units:usize=dst.encode_utf16().count();
     if units>4000 {
         let mut seen:usize=0;
         let mut stop:usize=0;
+        let mut split:bool=false;
         for (i,c) in dst.char_indices()
             invariant seen<=4000 && stop<=len(dst) && is_char_boundary(dst,i64(stop))
         {
             seen=seen+c.len_utf16();
-            if seen>4000 {break;}
+            if seen>4000 {split=seen==4001 && c.len_utf16()==2;break;}
             stop=usize(i)+c.len_utf8();
         }
         dst=string_truncate(move dst,i64(stop));
-        return;
+        return split;
     }
-    if units==4000 {return;}
+    if units==4000 {return false;}
     for c in delta.chars()
         invariant units<=4000
     {
         units=units+c.len_utf16();
-        if len(dst)>1099511627772 || units>4000 {break;}
+        if units>4000 {return units==4001 && c.len_utf16()==2;}
+        if len(dst)>1099511627772 {break;}
         dst=string_push_char(move dst,i64(c));
     }
+    return false;
 }
 fn reason(parts:Vec<Part>,summary:Vec<String>,done:bool)->String ! alloc {
     let mut body:String=string_new();
@@ -76,17 +80,17 @@ fn update(inout s:Slot,e:Event,inout limits:Limits)->bool ! alloc {
         let body:String=crate::root::message_body(e.text,s.draft,e.done);
         if e.done {
             if len(s.draft)>0 && limits.drafts>0 {limits.drafts=limits.drafts-1;}
-            s.draft=string_new();}
-        else if crate::root::draft_replace(false,body,s.draft,limits.drafts) {
+            s.draft=string_new();s.split=false;}
+        else if crate::root::draft_replace(false,body,s.split,s.draft,limits.drafts) {
             if len(s.draft)==0 && limits.drafts<10000 {limits.drafts=limits.drafts+1;}
-            s.draft=string_from(e.text);}
+            s.draft=string_from(e.text);s.split=false;}
         if len(body)==0 {return false;}
         s.body=move body;
         s.note=true;
     } else if e.method==Method::Message {
         if !s.collecting || len(e.text)==0 {return false;}
         if len(s.draft)==0 && limits.drafts<100000 {limits.drafts=limits.drafts+1;}
-        extend(inout s.draft,e.text);
+        if !s.split {let split:bool=extend(inout s.draft,e.text);s.split=split;}
         let body:String=crate::root::message_body(s.draft,"",true);
         if len(body)==0 {return false;}
         s.body=move body;
@@ -101,9 +105,9 @@ fn update(inout s:Slot,e:Event,inout limits:Limits)->bool ! alloc {
             while len(s.parts)<=e.index
                 invariant e.index>=0 && e.index<=100
                 decreases e.index+1-len(s.parts)
-            {s.parts=vec_push::<Part>(move s.parts,Part{text:string_new()});}
+            {s.parts=vec_push::<Part>(move s.parts,Part{text:string_new(),split:false});}
             match vec_at_mut::<Part>(inout s.parts,e.index) {
-                Some(p)=>{extend(inout p.text,e.text);}
+                Some(p)=>{if !p.split {let split:bool=extend(inout p.text,e.text);p.split=split;}}
                 None=>{}
             }
         }
@@ -195,7 +199,7 @@ pub fn activity_stream(events:Vec<Event>)->Vec<Row> ! alloc
             None=>{
                 if e.method==Method::Message {continue;}
                 by_id=map_insert::<String,usize>(move by_id,string_from(e.id),i);
-                slots=vec_push::<Slot>(move slots,Slot{id:string_from(e.id),note:false,collecting:false,draft:string_new(),parts:vec_new::<Part>(),body:string_new(),
+                slots=vec_push::<Slot>(move slots,Slot{id:string_from(e.id),note:false,collecting:false,draft:string_new(),split:false,parts:vec_new::<Part>(),body:string_new(),
                     start:0,end:0,sent:0,timer:0,visible:false,dropped:false});
             }
         }

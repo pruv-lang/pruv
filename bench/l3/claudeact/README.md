@@ -1,4 +1,4 @@
-# Claude activity streams at Lair ff223ee4f
+# Claude activity streams at Lair a7f495457
 
 Use a release compiler, Node with TypeScript and module hooks, rustc and LLVM 22.
 Set `PRUVC_RS` to the compiler and `LAIR_REPO` to a local Lair checkout if needed.
@@ -29,35 +29,34 @@ operations are inventoried in shape.py. Allocation sites are reviewed manually.
 
 ## Expected results
 
-444 sequences. Activity (80), commands (85) and files (136) are raw-equal.
-Tools (143) have 137 raw matches and six UTF-16 boundary differences at zero-based
-indices 16, 17, 19, 40, 41 and 43. In each, a JS detail ends in one unpaired high
-surrogate. Rust and Pruv retain complete Unicode scalars. The runner stores the
-unchanged TS hash, checks the exact differing field and requires equality on the rest.
-Six BMP controls are included. No other difference is accepted.
+444 sequences, all raw hashes equal. Activity (80), commands (85), files (136)
+and tools (143) include six split-pair regressions and their BMP controls.
+The tool result joins the clipped description and output with two newlines,
+then clips again. A description ending at 1,999 units can retain one newline.
 
 Activity includes thinking, notes, notices, WebFetch and WebSearch. It also replays
 each of the 21 populated EngineEvent output kinds between valid calls as an orphan
 result. File streams cover edits, writes, notebooks, change summaries, file callbacks
 and plan-folder decisions with POSIX /work and Windows C:\work as explicit current
 directories. Tool cases cover provisional and final rows, task and agent tools,
-questions, app actions, browser displays and 818 bilingual action names.
+questions, app actions, browser displays and 820 bilingual action names.
 
 Each family has independent state. The tool lane accepts up to 200 distinct IDs.
 The mixed output enum is blocked (gaps/events.pruv). The same recursive argument
 restriction as ../codexact/gaps/tools_nested.pruv applies. See ../codexact for
 the shared display domain. The stream uses an empty registered provider-key set.
-The separate 101,805-case decision suite includes 120 registered-key inputs,
-plus its original KD-1/2/3 classifications. Its extracted ranges and stubs apply
-only to that suite. The sections below describe the earlier decision benchmark.
+The separate 101,805-case decision suite includes 120 registered-key inputs.
+It checks the pinned title, detail, query and error text directly, including
+ECMAScript whitespace. The only remaining classification is for inherited
+object keys (1,569 rows with the default seed).
 
 ---
 
 # LMAP-HD / LMAP-ZK / LMAP-ADW: claudeact
 
-The decision half of `src/backend/claude-activity.ts` at Lair `fc7754176`: tool input to activity record fields and file change counting. Pruv base commit: `47197f73`.
+The decision half of `src/backend/claude-activity.ts` at Lair `a7f495457`: tool input to activity record fields and file change counting.
 
-`hand/claudeact.rs` and `root.pruv` have the same types, control flow and allocation spots. `judge.mjs` reads the pinned source file, checks each judged line range by line number and sha256, builds its own TypeScript module from those ranges (so the file's imports are not loaded) and computes the expected answers from that module. For the key redaction it does the same with a few ranges of `src/backend/provider-accounts.ts`. The port's own expectations (KD-1) come from the same module text with JS syntax edits (`trim()` and `\s` made ASCII). No source text of the original is kept in this folder.
+`hand/claudeact.rs` and `root.pruv` have the same types, control flow and allocation spots. `judge.mjs` reads the pinned source file, checks each judged line range by line number and sha256, builds its own TypeScript module from those ranges (so the file's imports are not loaded) and computes the expected answers from that module. For the key redaction it does the same with a few ranges of `src/backend/provider-accounts.ts`. No source text of the original is kept in this folder.
 
 | Original piece | Entries | Types |
 | --- | --- | --- |
@@ -89,17 +88,13 @@ Very large inputs are cut in the body instead of rejected at the entry: `result_
 
 The case lines carry numeric codes and column lists; `harness.rs` turns them into the enums and records.
 
-## Known differences
+## Decision-only boundary cases
 
-Each row has a spec judge in `judge.mjs`.
-
-- KD-1. Titles, the restart reason and the `Error:` prefix trim ASCII white space only.
-- KD-2. When a UTF-16 limit falls inside a surrogate pair, the whole character is dropped. TS keeps one surrogate.
 - KD-3. A tool name or todo status equal to an object prototype key is treated as a generic tool / the default status.
 
 ## Running
 
-From the repository root. `PRUVC_RS` can point to a prebuilt compiler. The source is read with `git show fc7754176:<path>` (`src/backend/claude-activity.ts` and `src/backend/provider-accounts.ts`) from the Lair checkout (`LAIR_REPO`, default `~/Projects/lair`), or from `--lair-copy DIR` (`DIR/<path>`). For a PC run pass an untracked copy outside `work/` and delete it afterwards.
+From the repository root. `PRUVC_RS` can point to a prebuilt compiler. The source is read with `git archive a7f495457 <path>` (`src/backend/claude-activity.ts` and `src/backend/provider-accounts.ts`) from the Lair checkout (`LAIR_REPO`, default `~/Projects/lair`), or from `--lair-copy DIR` (`DIR/<path>`). For a PC run pass an untracked copy outside `work/` and delete it afterwards.
 
 ```sh
 python3 bench/l3/claudeact/run.py --only cases

@@ -199,7 +199,7 @@ macro_rules! lane {
                     num!(match message_source(done, &text, &draft) { MessageSource::Text => 1, MessageSource::Draft => 2 });
                     txt!(&body[..head_len(&body)]);
                     num!(if body.is_empty() { 0 } else { body_status(item_body_status(done)) });
-                    num!(accepted && eligible && draft_replace(done, &body, &draft, count));
+                    num!(accepted && eligible && draft_replace(done, &body, false, &draft, count));
                 }
                 "reasoning" => {
                     let done = w.flag();

@@ -16,6 +16,7 @@ export function cases() {
     ], cwd:'/base', processId:'proc', source:'agent', terminalInteraction:{processId:'proc',stdin:'hello'}
   };
   const rows = [
+    [start('tail'),delta('tail','😀'+'x'.repeat(1999)),tick(200),end('tail')],
     [], [start('')], [end('')], [start('🌑'.repeat(100))], [start('🌑'.repeat(101))],
     [start('a'),end('a')], [end('b',{}, {completedAtMs:1000})],
     [start('c',full,{startedAtMs:777}),delta('c','한글'),tick(199),delta('c','!'),tick(1),

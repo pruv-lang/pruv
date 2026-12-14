@@ -259,13 +259,13 @@ fn mcp_title(name: &str) -> String {
     }
     title(name)
 }
-// A split surrogate consumed the final UTF-16 slot even if UTF-8 kept one fewer unit.
+// After a split pair the clipped input has room for one separator unit.
 fn join(out: &mut String, s: &str, tool: &str, browser: bool, en: bool, already_cut: bool) -> bool {
-    if already_cut {
-        return !s.is_empty() || (browser && tool == "browser_evaluate");
-    }
     if !out.is_empty() && (!s.is_empty() || (browser && tool == "browser_evaluate")) {
         add(out, "\n\n");
+    }
+    if already_cut {
+        return clip(out);
     }
     if browser {
         display::result_text(out, s, tool, en);
@@ -295,8 +295,9 @@ fn generic(row: &mut Row, name: &str, input: &Input, labels: &[Label], body: &st
     let mut en_cut = clip(&mut en);
     if row.status != Status::Running {
         row.truncated = join(&mut row.detail, body, short, prefixed, false, row.truncated);
-        if browser && prefixed && !en_cut {
-            en_cut = join(&mut en, body, short, true, true, false);
+        if browser && prefixed {
+            let joined_cut = join(&mut en, body, short, true, true, en_cut);
+            en_cut = en_cut || joined_cut;
         }
     }
     if browser && browdisp::detail_i18n(&row.detail, &en) {

@@ -122,7 +122,8 @@ for(const en of [false,true]) {
   const lang=language(en);
   for(const [i,x] of [undefined,null,42,[],true,{}, {engine:undefined},{unknown:null},{['한🌿'.repeat(15)]:1},
     {speed:[]},{model:'a'.repeat(201)},{model:'🌿'.repeat(100)},{engine:'존재하지 않음'},{engine:'x'.repeat(50)},
-    {account:' \t \r '},{engine:' codex ',model:'  모형🚀 ',speed:'fast',effort:'low',account:'default'},...ENGINE_IDS.map(engine=>({engine}))].entries()) {
+    {account:' \t \r '},{engine:' codex ',model:'  모형🚀 ',speed:'fast',effort:'low',account:'default'},...ENGINE_IDS.map(engine=>({engine})),
+    {['x'.repeat(39)+'🌿']:1},{engine:'x'.repeat(39)+'🌿'}].entries()) {
     const kind=x===undefined?'missing':x&&typeof x==='object'&&!Array.isArray(x)?'object':'invalid';
     const r=api.parseDelegateTarget(x,lang,table);
     row(en+'-'+i,'parse_target',[kind,kind==='object'?Object.entries(x).map(([k,v])=>field(v,k)):[],engines,en],
