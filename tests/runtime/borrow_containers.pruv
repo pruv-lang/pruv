@@ -36,6 +36,13 @@ pub fn remove_once(t: Turn, key: str) -> bool ! alloc {
     assert !again;
     return removed;
 }
+pub fn remove_mapped(t: Turn, m: HashMap<String, String>, k: str) -> bool ! alloc {
+    let mut ids: HashSet<ref str> = keys(t);
+    match map_get::<String, String>(m, k) {
+        Some(v) => { return set_remove::<ref str>(inout ids, v); },
+        None => { return false; }
+    }
+}
 pub fn length(a: str, b: str, first: bool, second: bool) -> i64 {
     let mut value: Option<ref str> = None;
     if first { value = Some(a); }

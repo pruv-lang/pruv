@@ -7508,11 +7508,13 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             Ok(format!("&({})[..]", self.arr_ref(key)?))
         } else if expr_ty(key).as_deref() == Some("boxed_str") {
             Ok(format!("({}).as_ref()", self.e(key)?))
-        } else if expr_ty(key).as_deref() == Some("string")
-            // An owned str local is a String. Generic lookups need &str, not &String.
-            || matches!(key, Expr::Var(v) if v.ty.as_deref() == Some("str") && !self.params.contains(&v.name)
-                && !self.refs.contains(&v.name) && !self.try_values.contains_key(&v.name)) {
+        } else if expr_ty(key).as_deref() == Some("string") {
             Ok(format!("{}.as_str()", self.e(key)?))
+        } else if matches!(key, Expr::Var(v) if v.ty.as_deref() == Some("str") && !self.params.contains(&v.name)
+                && !self.refs.contains(&v.name) && !self.try_values.contains_key(&v.name)) {
+            // A str local is either an owned String or a borrowed &str (e.g. a map_get Some binder).
+            // Generic lookups need &str; AsRef covers both (str::as_str is unstable).
+            Ok(format!("::core::convert::AsRef::<str>::as_ref(&{})", self.e(key)?))
         } else {
             self.arr_ref(key)
         }

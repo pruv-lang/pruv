@@ -52,6 +52,11 @@ fn main() {
     assert!(remove_once(&turn, ""));
     assert!(!remove_once(&turn, "no"));
     assert_eq!(turn.approvals[0].id.as_deref(), Some("é"));
+    let names: std::collections::HashMap<String, String> =
+        [("a", "é"), ("b", "no")].into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    assert!(remove_mapped(&turn, &names, "a"));
+    assert!(!remove_mapped(&turn, &names, "b"));
+    assert!(!remove_mapped(&turn, &names, "c"));
     assert_eq!(length("", "abc", false, false), -1);
     assert_eq!(length("", "abc", true, false), 0);
     assert_eq!(length("", "abc", true, true), 3);
