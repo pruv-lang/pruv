@@ -1,0 +1,18 @@
+mod policy;
+
+// A present key denotes WireText with no arguments.
+fn take_large_notice(inout s: crate::policy::State, session: str, shown_before: bool) -> Option<String> ! alloc
+    requires len(s.noticed) < 1099511627776
+    ensures len(s.noticed) <= len(old(s).noticed) + 1
+    ensures len(s.large_at) == len(old(s).large_at) && len(s.probing) == len(old(s).probing)
+{
+    if set_contains::<String>(s.noticed, session) { return None::<String>; }
+    if len(s.sessions) >= crate::policy::NOTICE_MAX {
+        let oldest: String = vec_remove::<String>(inout s.sessions, 0);
+        let removed: bool = set_remove::<String>(inout s.noticed, oldest);
+    }
+    let fresh: bool = set_insert::<String>(inout s.noticed, string_from(session));
+    s.sessions = vec_push::<String>(move s.sessions, string_from(session));
+    if shown_before { return None::<String>; }
+    return Some::<String>(string_from("wireWork.checkpoint.largeFolder"));
+}

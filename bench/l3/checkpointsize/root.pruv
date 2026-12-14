@@ -1,0 +1,87 @@
+// Sequence driver for the judge only. Probe ids are operation indices.
+mod policy;
+
+pub struct Op { kind: i64, key: String, reason: Option<String>, value: i64 }
+pub struct Row { kind: i64, key: String, value: i64 }
+
+fn row(kind: i64, value: i64) -> Row ! alloc {
+    return Row { kind: kind, key: string_new(), value: value };
+}
+
+fn bit(b: bool) -> i64 {
+    if b { return 1; }
+    return 0;
+}
+
+pub fn judge(ops: Vec<Op>) -> Vec<Row> ! alloc
+    requires len(ops) <= 1000000
+{
+    let mut s: crate::policy::State = crate::policy::new_state();
+    let mut rows: Vec<Row> = vec_new::<Row>();
+    for i in 0..len(ops)
+        invariant len(rows) == i
+        invariant len(s.large_at) <= i && len(s.noticed) <= i && len(s.probing) <= i
+        invariant len(s.folders) <= 256 && len(s.sessions) <= 2048
+    {
+        let op: ref Op = vec_get::<Op>(ops, i);
+        let mut r: Row = row(-1, -1);
+        if op.kind == 0 && op.value >= -9007199254740991 {
+            r = row(0, bit(crate::policy::is_large_folder(inout s, op.key, op.value)));
+        }
+        if op.kind == 1 {
+            r = row(1, bit(crate::policy::note_large_folder(inout s, op.key, op.reason, op.value)));
+        }
+        if op.kind == 2 {
+            r = row(2, bit(crate::policy::begin_probe(inout s, op.key, i)));
+        }
+        if op.kind == 3 {
+            match crate::policy::pending_probe(s, op.key) {
+                Some(id) => { r = row(3, id); }
+                None => { r = row(3, -1); }
+            }
+        }
+        if op.kind == 4 && op.value >= 0 && op.value < i {
+            let owner: bool = vec_get::<Row>(rows, op.value).value == 1;
+            crate::policy::done_probe(inout s, vec_get::<Op>(ops, op.value).key, owner);
+            r = row(4, -1);
+        }
+        // NOTICE_DISPATCH
+        rows = vec_push::<Row>(move rows, move r);
+    }
+
+    rows = vec_push::<Row>(move rows, row(6, crate::policy::MAX_FILE_BYTES));
+    rows = vec_push::<Row>(move rows, row(7, crate::policy::CROSS_EDIT_LIMIT));
+    rows = vec_push::<Row>(move rows, row(8, crate::policy::LARGE_FOLDER_RECHECK_MS));
+    rows = vec_push::<Row>(move rows, row(9, len(s.large_at)));
+    for j in 0..len(s.folders) invariant len(rows) <= len(ops) + 4 + j {
+        let folder: ref str = vec_get::<String>(s.folders, j);
+        match map_get::<String, i64>(s.large_at, folder) {
+            Some(at) => {
+                rows = vec_push::<Row>(move rows, Row { kind: 10, key: string_from(folder), value: at });
+            }
+            None => { rows = vec_push::<Row>(move rows, row(-1, -1)); }
+        }
+    }
+    rows = vec_push::<Row>(move rows, row(11, len(s.noticed)));
+    for k in 0..len(s.sessions) invariant len(rows) <= len(ops) + 261 + k {
+        let session: ref str = vec_get::<String>(s.sessions, k);
+        rows = vec_push::<Row>(move rows, Row {
+            kind: 12, key: string_from(session), value: bit(set_contains::<String>(s.noticed, session))
+        });
+    }
+    rows = vec_push::<Row>(move rows, row(13, len(s.probing)));
+    for n in 0..len(ops) invariant len(rows) <= len(ops) + 2310 + n {
+        let start: ref Op = vec_get::<Op>(ops, n);
+        if start.kind == 2 {
+            match crate::policy::pending_probe(s, start.key) {
+                Some(id) => {
+                    if id == n {
+                        rows = vec_push::<Row>(move rows, Row { kind: 14, key: string_from(start.key), value: id });
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+    return move rows;
+}
