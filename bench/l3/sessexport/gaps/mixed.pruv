@@ -1,0 +1,10 @@
+// Mixed paragraphs collect borrowed originals alongside owned replacements.
+struct View { text: ref str }
+enum Paragraph { Borrowed(value: View), Owned(value: String) }
+pub fn mixed(s: str) -> i64 ! alloc {
+    let mut parts: Vec<Paragraph> = vec_new::<Paragraph>();
+    for part in s.split("\n\n") {
+        parts.push(Paragraph::Borrowed(View { text: part }));
+    }
+    return len(parts);
+}

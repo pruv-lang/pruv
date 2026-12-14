@@ -1,0 +1,4 @@
+// One of the anchored, case-insensitive expressions from block_end.
+pub fn block_end(line: str) -> bool {
+    return line.is_match("(?i)^(?:Verified|Remaining)[:：]");
+}

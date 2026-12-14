@@ -6,7 +6,7 @@ const {fixture, checkFields} = require('./generate.cjs')
 const [root, mode, name] = process.argv.slice(2)
 const ts = require(root+'/oracle.cjs')
 const native = require(root+'/addon.node')
-const cases = ['empty','patches','old','versions','edges','markers','rich','product','full']
+const cases = ['empty','patches','old','versions','edges','markers','rich','questions','fences','clipping','numbers','partial','dates','product','full']
 const path = n => root+'/'+n+'.db'
 const sha = body => crypto.hash('sha256',body)
 
@@ -59,6 +59,7 @@ function check(n,en) {
   const ref=run.ts(), expected=sha(ref)
   assert.ok(!ref.includes('PRIVATE '),n)
   if(n==='product'&&!en) assert.equal(expected,'550b2b1c22a4345a0232f886afe354187050924415a17758afa67b7ab505de44')
+  if(n==='full'&&!en) assert.equal(expected,'b50c559eb14b0caebb7c8b32cbb018e635a219eab6959772641b5c0f6b7f3dff')
   for(const method of ['hand','pruv']){
     const actual=run[method]()
     assert.ok(actual.length>0,method+' rejected '+n)

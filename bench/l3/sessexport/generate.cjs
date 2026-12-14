@@ -99,6 +99,41 @@ function fixture(name) {
       'x\n<<<LAIR_RE','x\n<plan>\nplan\n</plan>\n<<<LAIR_MEMORY>>>\nPRIVATE MEMORY','```\n<<<LAIR_NEXT>>>\n```\n</<<< LAIR_NEXT>>>\nchip',
       ' <pla','x\n<<<LAIR_REPORT>>>\nVerified: one\n<<<LAIR_NEXT>>>\nnext',''].map((reply,i)=>({
         ...basic(i),prompt:i%2?asyncText:'\n\nBody\n\n'+asyncText,reply,status:[7,8,10].includes(i)?'running':'completed'}))
+  } else if(name==='questions'){
+    const wrap=value=>'<send_user_message_question_reply>\n'+JSON.stringify(value)+'\n</send_user_message_question_reply>'
+    const q={question:'What? 한글',answer:'First\n\nSecond',questionItemId:'["ignored"]'}
+    turns=[wrap(q),' \t'+wrap([q,{question:'',answer:'예'}])+'\uFEFF',
+      'prefix\n\n'+wrap(q)+'\n\n'+asyncText+'\n\nend',wrap([]),wrap([q,{...q,answer:null}]),
+      wrap({...q,questionItemId:42}),wrap({answer:'missing'}),wrap(null),asyncText.slice(0,-1),
+      asyncText.replace('[{','{bad'),wrap({...q,answer:'```js\nanswer'})].map((prompt,i)=>({
+        ...basic(i),prompt,steers:[{id:'s',createdAt:at,text:prompt}],reply:''}))
+  } else if(name==='fences'){
+    turns=['````md\n```\n<<<LAIR_REPORT>>>\nVerified: visible\n````\n<<<LAIR_REPORT>>>\nVerified: hidden',
+      '~~~\r\n<plan>\r\n<<<LAIR_NEXT>>>\r\n~~~\r\n<plan>\r\nkept\r\n</plan>\r\n<<<LAIR_M',
+      'a\n\u2003```ts\nx\n\n\n\nend\u00a0','~~~txt\nmessage\n~~~\n<<<LAIR_MEMORY>>>\nglobal: PRIVATE HIDDEN',
+      'a\n<<<LAIR_NEXT>>>\n- one\n- two\n\n# body','x\n<<<LAIR_RE','\n\n\n\n','text\r\n\r\n\r\nend\r']
+      .map((reply,i)=>({...basic(i),reply,status:i===1?'waiting-approval':i===5?'stopping':'completed'}))
+  } else if(name==='clipping'){
+    session.title='\uFEFF \n\u2002'+'한'.repeat(299)+'🙂x'
+    session.projectPath='a\n`폴더`'
+    memories=['\n\u00a0'+'🌊'.repeat(500)+'끝','각'.repeat(1001)+' \n']
+    turns=[-1,0,1].map((delta,i)=>{
+      const text=n=>'\t\n\uFEFF '+'한'.repeat(n+delta)+'🙂\nignored'
+      const question=text(300)
+      return {...basic(i),error:text(1000),steers:[{id:'s',createdAt:at,text:text(2000)}],
+        approvals:[{kind:'question',status:'accepted',questions:[{question}],answers:{[question]:text(500)}},
+          {kind:'command',status:'declined',command:'`'+text(300).trim()}],reply:'\u0085\n\uFEFF'}
+    })
+  } else if(name==='numbers'){
+    const counts=[0,1,999,1000,1001,999999,1000000,1000000000,Number.MAX_SAFE_INTEGER]
+    turns=counts.map((chars,i)=>({...basic(i),reply:'',usage:{inputTokens:chars,outputTokens:counts.at(-1-i)},
+      handoff:{from:engines,chars},execution:{engine:engines[i],model:'x'}}))
+  } else if(name==='partial'){
+    turns=statuses.map((status,i)=>({id:id(i),status,createdAt:at,prompt:'',reply:i%2?'':' \n'}))
+  } else if(name==='dates'){
+    turns=['2000-02-29T00:00:00.012345+09:00','1999-12-31T23:59:59.5-03:30',
+      '1969-12-31T23:59:59Z','2024-03-01T00:01:00+14:00','not a date',''].map((createdAt,i)=>({
+        ...basic(i),createdAt,completedAt:createdAt,reply:''}))
   } else if(name==='old'){
     legacy=true
     const minimal={id:'legacy',status:'completed',prompt:'Old',reply:'Text',createdAt:at}
