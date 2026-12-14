@@ -1,0 +1,10 @@
+enum Ordering { Less, Equal, Greater }
+fn compare(a: i64, b: i64) -> Ordering {
+  if a < b { return Ordering::Less; }
+  if a > b { return Ordering::Greater; }
+  return Ordering::Equal;
+}
+pub fn sort_rows(inout rows: Vec<i64>) -> () {
+  vec_sort_by::<i64>(inout rows, compare);
+}
+// type/closure_kind (8:34) expected a non-generic function name or a closure literal with 2 read i64 parameter(s) and an i64 result
