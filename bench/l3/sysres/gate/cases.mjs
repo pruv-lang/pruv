@@ -114,7 +114,14 @@ export default async function cases(load,add) {
   const setup=(ticket,key,owner,owners=['gone','B'])=>({kind:'setup',ticket,key,owner,owners});
   const done=key=>({kind:'done',key});
   const canWake=(id,item)=>({kind:'canWake',id,item});
+  const many=Array.from({length:10000},(_,i)=>({id:'D'+i,queue:[]}));
   const examples={
+    'restore-empty-10000':[step(0,'restore',normal,many)],
+    'restore-bulk-and-remove':[
+      step(0,'restore',normal,many.slice(0,1000).map(s=>({...s,queue:[queued]}))),
+      step(1,'restore',normal,many.slice(0,1000).map((s,i)=>i%2?s:{...s,queue:[direct]})),
+      step(2,'restore',normal,many.slice(0,1000)),
+    ],
     'restore-replaces-last-waiter':[
       step(0,'restore',warn,[waiting[0]]),step(1000,'restore',warn,[base[0],waiting[1]]),
       step(4000,'tick',warn,[waiting[1]]),step(5000,'tick',warn,[waiting[1]]),

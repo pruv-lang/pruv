@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 // Synchronous transitions over sampled headroom and external session snapshots.
 // A timer deadline represents the single scheduled callback. Worker tickets identify promises.
 pub struct Item {
@@ -78,13 +79,8 @@ pub fn new_gate() -> Gate {
         closed: false,
     }
 }
-fn session(sessions: &[Session], id: &str) -> Option<usize> {
-    for (i, s) in sessions.iter().enumerate() {
-        if s.id == id {
-            return Some(i);
-        }
-    }
-    None
+fn session(sessions: &[Session], by_id: &HashMap<&str, usize>, id: &str) -> Option<usize> {
+    by_id.get(id).copied().filter(|&i| i < sessions.len())
 }
 fn member(names: &[String], id: &str) -> bool {
     for name in names {
@@ -108,8 +104,8 @@ fn forget(names: &mut Vec<String>, id: &str) -> bool {
     }
     false
 }
-fn is_waiting(sessions: &[Session], id: &str) -> bool {
-    if let Some(i) = session(sessions, id) {
+fn is_waiting(sessions: &[Session], by_id: &HashMap<&str, usize>, id: &str) -> bool {
+    if let Some(i) = session(sessions, by_id, id) {
         for entry in &sessions[i].queue {
             if entry.waiting && entry.memory {
                 return true;
@@ -118,14 +114,17 @@ fn is_waiting(sessions: &[Session], id: &str) -> bool {
     }
     false
 }
-fn prune(g: &mut Gate, sessions: &[Session]) {
-    let mut i = g.queued.len();
-    while i > 0 {
-        i -= 1;
-        if !is_waiting(sessions, &g.queued[i]) {
-            g.queued.remove(i);
+fn prune(g: &mut Gate, sessions: &[Session], by_id: &HashMap<&str, usize>) {
+    let mut write = 0;
+    for i in 0..g.queued.len() {
+        if is_waiting(sessions, by_id, &g.queued[i]) {
+            if write < i {
+                g.queued.swap(write, i);
+            }
+            write += 1;
         }
     }
+    g.queued.truncate(write);
     if g.queued.is_empty() && g.workers.is_empty() {
         g.timer = None;
     }
@@ -135,8 +134,8 @@ fn schedule(g: &mut Gate, now: i64) {
         g.timer = Some(now + 4000);
     }
 }
-fn sync(g: &mut Gate, sessions: &[Session], id: &str, now: i64) {
-    if is_waiting(sessions, id) {
+fn sync(g: &mut Gate, sessions: &[Session], by_id: &HashMap<&str, usize>, id: &str, now: i64) {
+    if is_waiting(sessions, by_id, id) {
         insert_id(&mut g.queued, id);
         schedule(g, now);
     } else {
@@ -197,9 +196,9 @@ fn can_wake(g: &mut Gate, s: &Session, item: &Item, now: i64) -> bool {
     }
     false
 }
-fn wake_needed(g: &mut Gate, sessions: &[Session], now: i64) -> bool {
+fn wake_needed(g: &mut Gate, sessions: &[Session], by_id: &HashMap<&str, usize>, now: i64) -> bool {
     for i in 0..g.queued.len() {
-        if let Some(j) = session(sessions, &g.queued[i]) {
+        if let Some(j) = session(sessions, by_id, &g.queued[i]) {
             let s = &sessions[j];
             for item in &s.queue {
                 if item.waiting {
@@ -223,6 +222,7 @@ fn reserve(g: &mut Gate, setup: &str, now: i64) {
 fn delegate(
     g: &mut Gate,
     sessions: &[Session],
+    by_id: &HashMap<&str, usize>,
     id: &str,
     setup: &str,
     ticket: i64,
@@ -230,7 +230,7 @@ fn delegate(
     now: i64,
     h: Headroom,
 ) -> Option<bool> {
-    if aborted || g.closed || (setup.is_empty() && session(sessions, id).is_none()) {
+    if aborted || g.closed || (setup.is_empty() && session(sessions, by_id, id).is_none()) {
         return Some(false);
     }
     if available(g, h, false, now) {
@@ -245,9 +245,14 @@ fn delegate(
     schedule(g, now);
     None
 }
-fn setup_owner<'a>(owners: &'a [String], sessions: &[Session], key: &'a str) -> &'a str {
+fn setup_owner<'a>(
+    owners: &'a [String],
+    sessions: &[Session],
+    by_id: &HashMap<&str, usize>,
+    key: &'a str,
+) -> &'a str {
     for owner in owners {
-        if session(sessions, owner).is_some() {
+        if session(sessions, by_id, owner).is_some() {
             return owner;
         }
     }
@@ -256,6 +261,7 @@ fn setup_owner<'a>(owners: &'a [String], sessions: &[Session], key: &'a str) -> 
 fn finish_workers(
     g: &mut Gate,
     sessions: &[Session],
+    by_id: &HashMap<&str, usize>,
     out: &mut Outcome,
     now: i64,
     h: Headroom,
@@ -269,7 +275,8 @@ fn finish_workers(
         if let Some(ticket) = abort {
             finish = g.workers[i].ticket == ticket;
         } else if !cancel {
-            if g.workers[i].setup.is_empty() && session(sessions, &g.workers[i].id).is_none() {
+            if g.workers[i].setup.is_empty() && session(sessions, by_id, &g.workers[i].id).is_none()
+            {
                 finish = true;
             } else if available(g, h, false, now) {
                 ok = true;
@@ -308,16 +315,46 @@ pub fn advance(
         timer: None,
         closed: false,
     };
+    let mut index = HashMap::new();
+    for (i, s) in sessions.iter().enumerate() {
+        index.insert(s.id.as_str(), i);
+    }
+    let by_id = &index;
     match event {
         Event::Restore => {
-            for s in sessions {
-                sync(g, sessions, &s.id, now);
+            let mut prior = HashSet::new();
+            for id in &g.queued {
+                prior.insert(id.as_str());
+            }
+            let mut active = g.queued.len();
+            let mut pending = Vec::new();
+            let mut timer = g.timer;
+            for (row, s) in sessions.iter().enumerate() {
+                let existed = prior.contains(s.id.as_str());
+                if is_waiting(sessions, by_id, &s.id) {
+                    if !existed {
+                        active += 1;
+                        pending.push(row);
+                    }
+                    if timer.is_none() && !g.closed {
+                        timer = Some(now + 4000);
+                    }
+                } else if existed && active > 0 {
+                    active -= 1;
+                    if active == 0 && g.workers.is_empty() {
+                        timer = None;
+                    }
+                }
+            }
+            g.timer = timer;
+            for id in pending {
+                g.queued.push(sessions[id].id.clone());
             }
         }
-        Event::Sync(id) => sync(g, sessions, id, now),
+        Event::Sync(id) => sync(g, sessions, by_id, id, now),
         Event::Admit(id, spec, queue, recovery) => {
             let mut parent = false;
-            if let Some(i) = session(sessions, id) {
+            if let Some(i) = session(sessions, by_id, id) {
                 parent = sessions[i].parent;
             }
             let user = !*recovery && direct_batch(queue, spec, parent);
@@ -329,7 +366,7 @@ pub fn advance(
         }
         Event::FinishPreparation(id) => {
             forget(&mut g.preparing, id);
-            sync(g, sessions, id, now);
+            sync(g, sessions, by_id, id, now);
         }
         Event::Started(id) => {
             if id.is_empty() || member(&g.preparing, id) {
@@ -341,8 +378,8 @@ pub fn advance(
                 insert_id(&mut g.preparing, key);
                 out.accepted = Some(true);
             } else {
-                let id = setup_owner(owners, sessions, key);
-                out.accepted = delegate(g, sessions, id, key, *ticket, false, now, h);
+                let id = setup_owner(owners, sessions, by_id, key);
+                out.accepted = delegate(g, sessions, by_id, id, key, *ticket, false, now, h);
                 out.pending = out.accepted.is_none();
             }
         }
@@ -350,21 +387,23 @@ pub fn advance(
             forget(&mut g.preparing, key);
         }
         Event::Delegate(id, ticket, aborted) => {
-            out.accepted = delegate(g, sessions, id, "", *ticket, *aborted, now, h);
+            out.accepted = delegate(g, sessions, by_id, id, "", *ticket, *aborted, now, h);
             out.pending = out.accepted.is_none();
         }
-        Event::Abort(ticket) => finish_workers(g, sessions, &mut out, now, h, false, Some(*ticket)),
+        Event::Abort(ticket) => {
+            finish_workers(g, sessions, by_id, &mut out, now, h, false, Some(*ticket))
+        }
         Event::Tick => {
-            prune(g, sessions);
+            prune(g, sessions, by_id);
             if let Some(deadline) = g.timer {
                 if now >= deadline && !g.closed {
                     g.timer = None;
-                    finish_workers(g, sessions, &mut out, now, h, false, None);
+                    finish_workers(g, sessions, by_id, &mut out, now, h, false, None);
                     g.pressure = h.pressure;
                     g.wake_sample = h;
                     g.wake_at = Some(now);
                     if h.pressure != Pressure::Critical {
-                        out.wake = wake_needed(g, sessions, now);
+                        out.wake = wake_needed(g, sessions, by_id, now);
                     }
                     schedule(g, now);
                 }
@@ -372,21 +411,21 @@ pub fn advance(
         }
         Event::CanWake(id, item) => {
             let mut allowed = false;
-            if let Some(i) = session(sessions, id) {
+            if let Some(i) = session(sessions, by_id, id) {
                 allowed = can_wake(g, &sessions[i], item, now);
             }
             out.accepted = Some(allowed);
         }
         Event::Waiting => {}
-        Event::CancelWorkers => finish_workers(g, sessions, &mut out, now, h, true, None),
+        Event::CancelWorkers => finish_workers(g, sessions, by_id, &mut out, now, h, true, None),
         Event::Dispose => {
             g.closed = true;
             g.timer = None;
-            finish_workers(g, sessions, &mut out, now, h, true, None);
+            finish_workers(g, sessions, by_id, &mut out, now, h, true, None);
             g.queued.clear();
         }
     }
-    prune(g, sessions);
+    prune(g, sessions, by_id);
     for id in &g.queued {
         out.ids.push(id.clone());
     }
