@@ -300,3 +300,34 @@ pub fn clear_branch_source(inout first: Option<BranchFirst>, carried: bool) -> (
         f.merged = None;
     }
 }
+
+pub struct Turn { id: String, request_source: Option<Sources>, merged: Option<Vec<Part>>, delivery: Option<Delivery> }
+pub struct Branch { first: Option<BranchFirst> }
+pub enum State { Pending, Held, Waiting }
+pub struct Attachment { id: String }
+pub struct Item { id: String, state: State, text: String, delivery: Option<Vec<String>>, attachments: Option<Vec<Attachment>> }
+pub struct Session { parent: Option<String>, queue: Option<Vec<Item>>, branch: Option<Branch>, turns: Vec<Turn> }
+pub struct Recovery { origin: String, redeliver: Option<Delivery> }
+pub struct TurnStartSpec { id: String, merged: Option<Vec<Part>>, recovery: Option<Recovery>, from_queue: Option<Vec<Item>>, origin_approval: Option<String> }
+
+pub fn queued_deliveries_for_start(session: Session, spec: TurnStartSpec) -> Vec<ref Item> from(session) ! alloc {
+    let mut out: Vec<ref Item> = vec_new::<ref Item>();
+    if let Some(q) = spec.from_queue { return move out; }
+    if let Some(r) = spec.recovery {
+        if let Some(d) = r.redeliver { return move out; }
+    }
+    if let Some(approval) = spec.origin_approval { return move out; }
+    if let Some(items) = session.queue {
+        for i in 0..len(items) invariant len(out) <= i {
+            let item: ref Item = vec_get::<Item>(items, i);
+            if item.state != State::Pending || len(item.text) > 0 { continue; }
+            if let Some(ids) = item.delivery {
+                if let Some(files) = item.attachments {
+                    if len(files) > 0 { continue; }
+                }
+                vec_push::<ref Item>(inout out, vec_get::<Item>(items, i));
+            }
+        }
+    }
+    return move out;
+}

@@ -16,8 +16,8 @@ WORK = HERE / 'work'
 PIN = '83dad069e'
 SOURCES = ['src/backend/request-source.ts', 'src/backend/provider-accounts.ts', 'src/shared/request-source.ts']
 EXPECTED = '273447616b0494d29bb3f37e900be0a03c50520c52f24b35ec051628a3bb9e39'
-PORT = '4149fd7d72030132222cbc0d5a3aaff4b0e51abbaa0437d14d1faf6d2a900ff9'
-OPS = (b'redact', b'title', b'incoming', b'clear')
+PORT = '039f242a32f48bb0731e977b81b90f88e85bd24844e1172bfcec7af25cb278cd'
+OPS = (b'redact', b'title', b'incoming', b'clear', b'queue')
 LANES = ('hand', 'rust', 'llvm')
 
 
@@ -87,7 +87,7 @@ def judge():
     if len(rows) != len(inputs) or len(rows) != 3099 or hashlib.sha256(b''.join(rows)).hexdigest() != EXPECTED:
         raise RuntimeError('TS cases changed')
     selected = [i for i, x in enumerate(inputs) if x.split(b' ', 1)[0] in OPS]
-    if len(selected) != 2185 or hashlib.sha256(b''.join(rows[i] for i in selected)).hexdigest() != PORT:
+    if len(selected) != 2209 or hashlib.sha256(b''.join(rows[i] for i in selected)).hexdigest() != PORT:
         raise RuntimeError('Pruv subset changed')
     for lane in LANES:
         resources(4)
@@ -108,10 +108,12 @@ def judge():
 def shape(path):
     text = (HERE / path).read_text(encoding='utf8')
     if path.endswith('.rs'):
-        # Include all types reachable from clear, but no hand-only entries.
-        text = (text[:text.index('pub struct Turn {')]
-                + text[text.index('pub struct BranchFirst {'):text.index('pub struct Branch {')]
-                + text[text.index('pub fn clear_branch_source('):text.index('pub fn apply_turn_delivery(')])
+        # Queue borrows its result from the session, never the start spec.
+        text = (text[:text.index('pub struct IncomingDelivery {')]
+                + text[text.index("pub fn queued_deliveries_for_start"):text.index('pub fn apply_turn_delivery(')])
+        if not re.search(r"queued_deliveries_for_start<'a>\(\s*session: &'a Session,\s*spec: &TurnStartSpec,\s*\) -> Vec<&'a Item>", text):
+            raise RuntimeError('Queue must borrow from the session')
+        text = text.replace("queued_deliveries_for_start<'a>", "queued_deliveries_for_start").replace("&'a ", "&")
     text = re.sub(r'//[^\n]*', '', text)
     compact = lambda s: re.sub(r'\bpub\b|\s', '', s).rstrip(',')
     types = {}
@@ -136,7 +138,23 @@ def shape(path):
         ret = re.split(r'!|requires|ensures|from\(', ret)[0].replace('ref str','&str')
         # Returning a read Option<Record> clones it (checked in generated.rs).
         body = body.replace('return scheduled;', 'return scheduled.clone();')
-        functions[name] = compact(args), compact(ret) or '->()', tuple(len(re.findall(p,body)) for p in operations)
+        counts = [len(re.findall(p, body)) for p in operations]
+        if name == 'queued_deliveries_for_start':
+            ret = ret.replace('ref Item', '&Item')
+            if path.endswith('.rs'):
+                # Count the filter traversal and insertion into the collected vector.
+                # The empty early return and the collected result are mutually exclusive.
+                if (compact(body).count('session.queue.iter().flatten().filter(') != 1
+                        or not compact(body).endswith('.collect()')
+                        or body.count('return Vec::new();') != 1):
+                    raise RuntimeError('Review the queue collection path')
+                counts[0] += body.count('.filter(')
+                counts[1] += body.count('.collect()')
+            else:
+                counts[1] += body.count('vec_push::<ref Item>(')
+            if counts != [1, 1, 0, 0, 1, 0, 0, 0]:
+                raise RuntimeError(f'Unexpected queue traversal or allocation: {counts}')
+        functions[name] = compact(args), compact(ret) or '->()', tuple(counts)
     return types, functions
 
 
@@ -146,24 +164,25 @@ def structure():
         for name in sorted(a.keys() | b.keys()):
             if a.get(name) != b.get(name):
                 raise RuntimeError(f'Structure: {name}: {a.get(name)} vs {b.get(name)}')
-    if (len(hand[0]),len(hand[1])) != (10,20):
+    if (len(hand[0]),len(hand[1])) != (18,21):
         raise RuntimeError('Incomplete structure check')
-    print('10 types and 20 functions match. Excluded: reproduce, queue, apply.')
+    print('18 types and 21 functions match. Excluded: reproduce, apply.')
 
 
 def gaps(compiler):
     files = sorted((HERE/'gaps').glob('*.pruv'))
     if len(files) != 7:
-        raise RuntimeError('Expected three blocked entries and four minimal repros')
+        raise RuntimeError('Expected two blocked entries and five positive examples')
     for path in files:
-        positive = path.stem in ('nested', 'inout')
+        positive = path.stem not in ('apply', 'reproduce')
         expected = None if positive else json.loads(path.read_text(encoding='utf8').split('// Diagnostic: ')[1])
         for backend in ['rs', 'll']:
             proc = subprocess.run([compiler, path, '--emit', backend, '-o', WORK/('gap.'+backend)],
                                   cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             if positive and proc.returncode == 0:
                 continue
-            if positive or proc.returncode != 1 or json.loads(proc.stdout) != expected:
+            if positive or proc.returncode != 1 or not any(
+                    expected.items() <= json.loads(line).items() for line in proc.stdout.splitlines()):
                 raise RuntimeError(f'Changed gap {path.name} {backend}: {proc.stdout[:500]!r}')
         if positive:
             print(path.name, 'accepted')

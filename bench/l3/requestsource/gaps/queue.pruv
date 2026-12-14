@@ -14,7 +14,7 @@ pub fn queued_deliveries_for_start(session: Session, spec: TurnStartSpec) -> Vec
     }
     if let Some(approval) = spec.origin_approval { return move out; }
     if let Some(items) = session.queue {
-        for i in 0..len(items) {
+        for i in 0..len(items) invariant len(out) <= i {
             let item: ref Item = vec_get::<Item>(items, i);
             if item.state != State::Pending || len(item.text) > 0 { continue; }
             if let Some(ids) = item.delivery {
@@ -27,4 +27,3 @@ pub fn queued_deliveries_for_start(session: Session, spec: TurnStartSpec) -> Vec
     }
     return move out;
 }
-// Diagnostic: {"stage": "type", "line": 9, "col": 5, "code": "borrow_signature", "message": "borrowed type or from-list is not allowed here", "fix": "", "file": "queue.pruv"}

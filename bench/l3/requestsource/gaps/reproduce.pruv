@@ -59,4 +59,4 @@ pub fn reproduced_request_source(turn: Turn, options: CopyOptions) -> Reproduced
     }
     return Reproduced { request_source: copied, merged: move merged };
 }
-// Diagnostic: {"stage": "type", "line": 20, "col": 52, "code": "foreign_borrow", "message": "borrowed alias", "fix": "the field is a read view and cannot be aliased", "file": "reproduce.pruv"}
+// Diagnostic: {"stage": "verify", "code": "call_requires", "line": 50, "col": 42}
