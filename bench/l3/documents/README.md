@@ -24,10 +24,15 @@ coordinator checkout. run.py extracts only src/documents and the shared
 document limits under a fresh temporary directory and removes it on exit.
 The Mac guard reserves 20 percentage points above the 30% free-memory floor.
 No Python optimization flags are allowed. A hash mismatch fails the run.
-The optional times are in-process medians of 11 alternating pairs, including
-result destruction. They exclude fixture conversion, Node, disk and JSON
-transport. Each measured function receives the same data and performs the
-same algorithm on both sides. This is a local sample, not a deployment test.
+After comparison, --timing runs each large fixture in its own process.
+It warms both implementations once and prints 21 in-process pairs (alternating
+which goes first), nanoseconds per call including result destruction, medians,
+Pruv/hand and overlap of the middle 50% (sorted elements 6 through 16).
+Input conversion, Node, disk and JSON transport are outside the timer.
+For peak RSS, /usr/bin/time on macOS or GNU time on Linux measures a fresh
+process per implementation and fixture. The byte count includes the driver,
+input conversion and one call, without the judge or output serialization.
+The binary case prepares both typed input vectors on each side.
 
 ## Expected results
 
@@ -83,7 +88,8 @@ times the pixel budget covers the source area. Blending uses integer rounding
 with an odd denominator of 255, so no exact half-way case occurs.
 
 **PNG difference.** Pruv and hand Rust write identical stored DEFLATE blocks
-with Adler-32. Node uses level 1 compression. 79 of 133 cases have different
+with Adler-32. Both accumulate in i64 and reduce modulo 65521 at each
+stored block boundary (at most 65,535 bytes). Node uses level 1 compression. 79 of 133 cases have different
 encoded bytes. Stored blocks can increase file size. Check signature, chunk
 lengths, order, CRCs, complete zlib consumption, exact IHDR, inflated scanlines
 and IEND before hashing. No compressor or checksum is delegated in the port.
@@ -100,14 +106,19 @@ well-formed row offsets. It does not test filesystem failures or concurrent IO.
 
 ## Compiler gaps
 
-Run the release compiler with `--emit rs` on a minimal source below to see
-the current rejection. The negative cases are separate from the six roots.
+Use the release compiler with `--emit rs` on the separate reproducers.
+DOC-1 through DOC-3 are negative cases. The DOC-5 through DOC-7 examples
+in `gaps/guards.pruv` verify. Inspect the emitted Rust for the extra work.
 
 | ID | Minimal source | Effect |
 |---|---|---|
 | DOC-1 | gaps/index.pruv:2 | entry_signature rejects the f64 field of an index record at a host entry. build and score_index keep the typed index internally. The test calls search on texts, so reuse across host calls is untested. |
 | DOC-2 | gaps/png.pruv:1 | entry_signature rejects an owned byte array inside Option. encode_png keeps the optional return. The test entry maps None to empty bytes, which cannot encode a PNG. |
 | DOC-3 | gaps/wire.pruv:2 | foreign_owned_type rejects Option of a vector field. gaps/metadata.pruv preserves the uncompiled status writer for use with the archive JSON helpers. There is no host formatter. |
+| DOC-4 | png.pruv:303 | The stored stream lacks Node's level 1 compression. See PNG difference above. |
+| DOC-5 | gaps/guards.pruv:4,29 | The checked join entry walks all records before the body. byte_count shows the constant-time length and contract checks on flat inputs (DOC-5a). |
+| DOC-6 | gaps/guards.pruv:16 | arr_push emits a length guard even with a proven upper bound. Check the emitted header body before optimization. |
+| DOC-7 | gaps/guards.pruv:8 | The per-field bounds do not bound the accumulated output. Removing the conditional around arr_append fails verification. Hand Rust extends directly. |
 
 ## Dependencies
 
@@ -137,7 +148,7 @@ outside the supported Lair payload sizes. Only test drivers use JSON envelopes.
 | chunk_page, chunk_image, location, empty, add, flush, chunk_lines, chunk_blocks | Take drafts by value or mutate Group in place. Iterate lines or numbered blocks, retaining the joined buffer capacity across flushes. The hand group uses methods. |
 | cjk, needs_code_point_index, emit, tokens, tokenize | Single-pass state and run splits plus a second pass over bigram runs. Borrow token slices into a vector backed by one lowercase string. Only tokenize materializes all strings. |
 | add, build, score_index, search | Lowercase per text, borrow tokens and allocate one owned key per distinct term. Mutate the last Posting or append. Iterate postings with seen and output-slot maps and a first-hit score vector. |
-| array_index, order, write_term, build_index | Consume the key map into ordered names, sort numeric keys only, move them out and write postings into the same output buffer. Pruv transfers the buffer by move where Rust borrows it mutably. |
+| array_index, order, write_term, build_index | Consume the key map into ordered names, sort numeric keys only, move them out and write postings into the same output buffer. Both borrow the output string mutably and return an optional numeric index from array_index. |
 | png_step, mix, png_raw, png_ihdr | Integer binary search, channel arithmetic, nested row and column loops, optional inversion pass. Allocate one row buffer for the full raster and one header. Sampling lemmas erase. |
 | crc_table, png_chunk, block_header, zlib, render, encode_png, png_bytes | Fixed CRC table, one pass per checksum, reserved output per chunk and zlib stream, final concatenation. Only short inputs allocate padding. |
 | binary, units, hex_char, quote, quoted, lit, number, decimal, loc_json, chunk_table, block_table, archive_bytes | Borrow records, append UTF-8 to one binary buffer, count UTF-16 units and write each table to its own mutable string. Rust inlines scalar writes. |

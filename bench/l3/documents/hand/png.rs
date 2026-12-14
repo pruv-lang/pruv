@@ -214,19 +214,22 @@ fn block_header(out: &mut Vec<u8>, last: bool, n: u16) {
 fn zlib(raw: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(6 + raw.len() + 5 * raw.len().div_ceil(65535));
     out.extend_from_slice(&[120, 1]);
-    let (mut a, mut b) = (1u32, 0u32);
+    // Reduce Adler-32 once per stored block. a stays below 2^24 and b below 2^40.
+    let (mut a, mut b) = (1i64, 0i64);
     let mut at = 0;
     while at < raw.len() {
         let n = (raw.len() - at).min(65535);
         block_header(&mut out, at + n == raw.len(), n as u16);
         out.extend_from_slice(&raw[at..at + n]);
         for &v in &raw[at..at + n] {
-            a = (a + v as u32) % 65521;
-            b = (b + a) % 65521;
+            a += i64::from(v);
+            b += a;
         }
+        a %= 65521;
+        b %= 65521;
         at += n;
     }
-    out.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    out.extend_from_slice(&(((b << 16) | a) as u32).to_be_bytes());
     out
 }
 fn encode_png(w: i64, h: i64, k: i64, d: &[u8], max: i64) -> Option<Vec<u8>> {

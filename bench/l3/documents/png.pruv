@@ -316,15 +316,19 @@ fn zlib(raw: [u8]) -> [u8] ! alloc
     decreases len(raw) - at
   {
     let n: i64 = min(len(raw) - at, 65535);
-    let last: i64 = if at + n == len(raw) { 1 } else { 0 };
-    block_header(inout out, last, n);
+    block_header(inout out, at + n == len(raw), u16(n));
     arr_append(inout out, raw, at, n);
+    // A stored block has at most 65535 bytes. Reduce Adler-32 once per
+    // block. Even the last partial sum of a fits below 2^24.
     for i in at..at + n
-      invariant 0 <= a && a < 65521 && 0 <= b && b < 65521
+      invariant 0 <= a && a <= 65520 + 255 * (i - at)
+      invariant 0 <= b && b <= 65520 + 16777216 * (i - at)
     {
-      a = (a + raw[i]) % 65521;
-      b = (b + a) % 65521;
+      a = a + raw[i];
+      b = b + a;
     }
+    a = a % 65521;
+    b = b % 65521;
     at = at + n;
   }
   arr_push(inout out, b >> 8, b & 255, a >> 8, a & 255);
@@ -401,10 +405,12 @@ pub fn png_bytes(width: i64, height: i64, kind: i64, data: [u8], max_pixels: i64
   }
 }
 
-fn block_header(inout out: [u8], last: i64, n: i64) -> () ! alloc
-  requires 0 <= last && last <= 1 && 1 <= n && n <= 65535 && len(out) <= 2400000002
+fn block_header(inout out: [u8], last: bool, size: u16) -> () ! alloc
+  requires size > 0 && len(out) <= 2400000002
   ensures len(out) == old(len(out)) + 5
 {
-    arr_push(inout out, last, n & 255, n >> 8, 255 - (n & 255));
-    arr_push(inout out, 255 - (n >> 8));
+  let n: i64 = i64(size);
+  let flag: i64 = if last { 1 } else { 0 };
+  arr_push(inout out, flag, n & 255, n >> 8, 255 - (n & 255));
+  arr_push(inout out, 255 - (n >> 8));
 }

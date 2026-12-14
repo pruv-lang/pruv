@@ -9,8 +9,7 @@ pub fn repair_index(json: str, v: i64, status_present: bool, current: bool, rows
 {
   if !(valid_meta(v, status_present) && current) && crate::search::needs_code_point_index(json) {
     let mut texts: Vec<String> = vec_with_capacity::<String>(usize(len(rows)));
-    for i in 0..len(rows) invariant len(texts) <= i {
-      let r: ref Row = vec_get::<Row>(rows, i);
+    for r in rows.iter() invariant len(texts) <= index(r) {
       if r.o >= 0 && r.o <= len(bin) && r.b >= 0 && r.b <= len(bin) - r.o {
         texts = vec_push::<String>(move texts, decode_text(subview(bin, r.o, r.o + r.b)));
       }
@@ -21,10 +20,10 @@ pub fn repair_index(json: str, v: i64, status_present: bool, current: bool, rows
 }
 pub fn binary(chunks: Vec<Chunk>) -> [u8] ! alloc {
   let mut bin: [u8] = alloc(0, 0);
-  for i in 0..len(chunks) {
-    let chunk: ref Chunk = vec_get::<Chunk>(chunks, i);
+  for chunk in chunks.iter() {
     if len(bin) + len(chunk.text) <= 1099511627776 {
-      let text: ref str = chunk.text; arr_append(inout bin, text, 0, len(chunk.text));
+      let text: ref str = chunk.text;
+      arr_append(inout bin, text, 0, len(text));
     }
   }
   return move bin;
@@ -37,24 +36,24 @@ fn hex_char(n: i64) -> i64
   return 87 + n;
 }
 
-fn quote(take prefix: String, s: str) -> String ! alloc
-  requires len(prefix) <= 100000000000 && len(s) <= 1000000000
-  ensures len(result) <= len(prefix) + 7 * len(s) + 2
+fn quote(inout out: String, s: str) -> () ! alloc
+  requires len(out) <= 100000000000 && len(s) <= 1000000000
+  ensures len(out) <= len(old(out)) + 7 * len(s) + 2
 {
-  let plen: usize = len(prefix);
+  let plen: usize = len(out);
   let bytes: ref [u8] = str_bytes(s);
   let n: usize = len(bytes);
-  let mut out: String = string_push_char(move prefix, 34);
+  out = string_push_char(move out, 34);
   let mut start: usize = 0;
   let mut i: usize = 0;
   while i < n
     invariant i <= n && start <= i && len(out) <= plen + 1 + 7 * start
+    invariant is_char_boundary(s, start)
     decreases n - i
   {
     let b: u8 = bytes[i];
     if b < 32 || b == 34 || b == 92 {
       // An ASCII byte in UTF-8 starts and ends on a character boundary.
-      if !is_char_boundary(s, i64(start)) || !is_char_boundary(s, i64(i)) { return move out; }
       out = string_push_str(move out, subview(s, start, i));
       if b == 34 { out = string_push_str(move out, "\\\""); }
       else if b == 92 { out = string_push_str(move out, "\\\\"); }
@@ -72,10 +71,8 @@ fn quote(take prefix: String, s: str) -> String ! alloc
     }
     i = i + 1;
   }
-  if !is_char_boundary(s, i64(start)) || !is_char_boundary(s, i64(n)) { return move out; }
   out = string_push_str(move out, subview(s, start, n));
   out = string_push_char(move out, 34);
-  return move out;
 }
 struct Json { text: String }
 fn lit(inout j: Json, s: str) -> () ! alloc {
@@ -88,7 +85,7 @@ fn decimal(inout j: Json, n: f64) -> () ! alloc {
   if len(j.text) <= 1099511627000 { j.text = string_push_f64(move j.text, n); }
 }
 fn quoted(inout j: Json, s: str) -> () ! alloc {
-  if len(j.text) <= 100000000000 && len(s) <= 1000000000 { j.text = quote(move j.text, s); }
+  if len(j.text) <= 100000000000 && len(s) <= 1000000000 { quote(inout j.text, s); }
 }
 fn units(s: str) -> i64 {
   let mut n: i64 = 0;
@@ -164,19 +161,7 @@ pub fn under(path: str, root: str, sep: u8) -> bool {
   let rb: ref [u8] = str_bytes(root);
   let pn: usize = usize(len(path));
   let rn: usize = usize(len(root));
-  if pn < rn {
-    return false;
-  }
-  let mut k: usize = 0;
-  while k < rn
-    invariant k <= rn && rn <= pn && pn <= usize(len(pb)) && rn <= usize(len(rb))
-    decreases rn - k
-  {
-    if u8(pb[k]) != u8(rb[k]) {
-      return false;
-    }
-    k = k + 1;
-  }
+  if !path.starts_with(root) { return false; }
   if pn == rn {
     return true;
   }
@@ -234,16 +219,7 @@ pub fn is_version(name: str) -> bool {
 
 // /^\.(tmp|old)-/
 fn is_temp_name(name: str) -> bool {
-  if len(name) < 5 {
-    return false;
-  }
-  let b: ref [u8] = str_bytes(name);
-  if u8(b[0]) != 46 || u8(b[4]) != 45 {
-    return false;
-  }
-  let tmp: bool = u8(b[1]) == 116 && u8(b[2]) == 109 && u8(b[3]) == 112;
-  let old: bool = u8(b[1]) == 111 && u8(b[2]) == 108 && u8(b[3]) == 100;
-  return tmp || old;
+  return name.starts_with(".tmp-") || name.starts_with(".old-");
 }
 
 fn by_mtime(a: Counted, b: Counted) -> i64 {
@@ -330,8 +306,7 @@ pub struct Read { n: i64, loc: Loc, chars: i64, ocr: Option<Ocr>, text: Option<S
 pub fn read_span(rows: Vec<Row>, first: i64, last: i64) -> Option<Span> {
   let mut start: i64 = -1;
   let mut end: i64 = 0;
-  for i in 0..len(rows) {
-    let r: ref Row = vec_get::<Row>(rows, i);
+  for r in rows.iter() {
     if r.n < first || r.n > last { continue; }
     if r.o < 0 || r.o > 1099511627776 || r.b < 0 || r.b > 1099511627776 { return None; }
     if start < 0 { start = r.o; }
@@ -357,8 +332,7 @@ pub fn read_chunks(rows: Vec<Row>, first: i64, last: i64, start: i64, span: [u8]
   requires 0 <= start && start <= 1099511627776
 {
   let mut out: Vec<Read> = vec_new::<Read>();
-  for i in 0..len(rows) invariant len(out) <= i {
-    let r: ref Row = vec_get::<Row>(rows, i);
+  for r in rows.iter() invariant len(out) <= index(r) {
     if !heads && (r.n < first || r.n > last) { continue; }
     if heads {
       out = vec_push::<Read>(move out, Read { n: r.n, loc: own_loc(r.loc), chars: r.chars, ocr: r.ocr, text: None });

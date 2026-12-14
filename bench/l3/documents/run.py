@@ -57,6 +57,32 @@ def png_payload(encoded):
     return result
 
 
+def benchmark(exe, piece, index, case):
+    line = json.dumps(case) + '\n'
+
+    def run(mode, prefix=()):
+        return sp.run([*prefix, exe], input=line, text=True, capture_output=True,
+                      env=dict(os.environ, DOC_BENCH=mode), check=True)
+
+    pairs = json.loads(run('pairs').stdout)
+    assert len(pairs) == 21
+    hand, pruv = (sorted(values) for values in zip(*pairs))
+    overlap = max(hand[5], pruv[5]) <= min(hand[15], pruv[15])
+    print(piece, index, 'ns hand/Pruv', hand[10], pruv[10],
+          f'{pruv[10]/hand[10]:.4f}x', 'IQR overlap', overlap, 'pairs', pairs)
+    # A fresh child per side keeps the judge and other cases out of the peak.
+    if sys.platform == 'darwin':
+        prefix, pattern, scale = ['/usr/bin/time', '-l'], r'(\d+)\s+maximum resident set size', 1
+    elif sys.platform.startswith('linux') and Path('/usr/bin/time').exists():
+        prefix, pattern, scale = ['/usr/bin/time', '-f', 'rss=%M'], r'rss=(\d+)', 1024
+    else:
+        print('Peak RSS unavailable')
+        return
+    for side in ('hand', 'pruv'):
+        peak = re.search(pattern, run(side, prefix).stderr)
+        print(piece, index, side, 'peak RSS bytes', int(peak[1]) * scale)
+
+
 def judge(tmp, piece, args):
     if piece == 'decode' and (HERE/'ks.bin').read_bytes() != generate.ks_table():
         raise ValueError('KS grid differs from the pinned repertoire')
@@ -84,6 +110,7 @@ def judge(tmp, piece, args):
     guard()
     oracle = sp.check_output(['node','--disable-warning=ExperimentalWarning',HERE/'oracle.cjs',
                               tmp/'src/documents',piece],input=lines,text=True).rstrip('\n').split('\n')
+    guard()
     both = sp.check_output([exe],input=lines,text=True).rstrip('\n').split('\n')
     assert len(cases) == len(oracle) == len(both) > 0
     hashes = []
@@ -125,6 +152,11 @@ def judge(tmp, piece, args):
     if different:
         print(piece, different, 'different encodings' if piece == 'png' else f'score differences, max {largest_delta}')
     print(piece,len(hashes),'matched',digest(hashes),flush=True)
+    if args.timing:
+        for i, case in enumerate(cases):
+            if case.get('big'):
+                guard()
+                benchmark(exe, piece, i, case)
 
 
 if __name__ == '__main__':
@@ -135,9 +167,7 @@ if __name__ == '__main__':
     parser.add_argument('--timing',action='store_true')
     parser.add_argument('--hashes',action='store_true')
     args = parser.parse_args()
-    os.environ.pop('TIMING',None)
-    if args.timing:
-        os.environ['TIMING']='1'
+    os.environ.pop('DOC_BENCH', None)
     with tempfile.TemporaryDirectory(prefix='shadowdoc_',suffix='_lair',dir='/tmp') as d:
         print('Temporary archive:', d, flush=True)
         with sp.Popen(['git','-C',LAIR,'archive',REV,'src/documents','src/shared/document-limits.ts'],stdout=sp.PIPE) as archive:

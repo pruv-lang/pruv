@@ -36,22 +36,33 @@ fn time<T>(mut f: impl FnMut() -> T, n: usize) -> u128 {
 macro_rules! bench {
     ($enabled:expr, $n:expr, $a:expr, $b:expr) => {
         if $enabled {
-            let mut samples = Vec::new();
-            for i in 0..11 {
-                let (a, b);
-                if i % 2 == 0 {
-                    a = time(|| $a, $n);
-                    b = time(|| $b, $n);
-                } else {
-                    b = time(|| $b, $n);
-                    a = time(|| $a, $n);
+            match std::env::var("DOC_BENCH").unwrap().as_str() {
+                "hand" => {
+                    black_box($a);
                 }
-                samples.push((a, b));
+                "pruv" => {
+                    black_box($b);
+                }
+                "pairs" => {
+                    black_box($a);
+                    black_box($b);
+                    let mut pairs = Vec::with_capacity(21);
+                    for i in 0..21 {
+                        let (a, b);
+                        if i % 2 == 0 {
+                            a = time(|| $a, $n);
+                            b = time(|| $b, $n);
+                        } else {
+                            b = time(|| $b, $n);
+                            a = time(|| $a, $n);
+                        }
+                        pairs.push((a, b));
+                    }
+                    println!("{}", json!(pairs));
+                }
+                _ => panic!("invalid DOC_BENCH"),
             }
-            samples.sort_by_key(|x| x.0);
-            let a = samples[5].0;
-            samples.sort_by_key(|x| x.1);
-            eprintln!("{} hand {} ns, Pruv {} ns", stringify!($a), a, samples[5].1);
+            continue;
         }
     };
 }
@@ -66,7 +77,7 @@ mod archive_test;
 fn main() {
     for line in io::stdin().lock().lines() {
         let c: Value = serde_json::from_str(&line.unwrap()).unwrap();
-        let big = c["big"] == true && std::env::var_os("TIMING").is_some();
+        let big = c["big"] == true && std::env::var_os("DOC_BENCH").is_some();
         #[cfg(decode)]
         {
             let d = unhex(&c);
@@ -167,7 +178,7 @@ fn main() {
                 let p = archive_chunks!(sol, &c["data"]);
                 bench!(
                     true,
-                    10,
+                    200,
                     hand::binary(black_box(&h)),
                     sol::binary(black_box(&p))
                 );
