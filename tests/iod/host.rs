@@ -20,11 +20,17 @@ fn main() {
         // Final stored block containing "A", followed by an unrelated byte.
         assert_eq!(inflate(&[1, 1, 0, 254, 255, 65, 99], 1), Some(vec![65]));
     }
+    let mut previous = None;
     for pair in args.chunks_exact(2) {
         let ms = pair[0].parse().unwrap();
         let want = pair[1].parse::<i64>().unwrap();
         assert_eq!(checked::offset(ms), want, "at {ms}");
         assert_eq!(generated::offset(ms), want, "at {ms}");
+        if let Some((first, before)) = previous {
+            assert_eq!(checked::offset_change(first, ms), want - before);
+            assert_eq!(generated::offset_change(first, ms), want - before);
+        }
+        previous = Some((ms, want));
     }
     if args.is_empty() {
         let mut times = [Vec::new(), Vec::new()];

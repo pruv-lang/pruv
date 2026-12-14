@@ -1275,7 +1275,7 @@ the Node boundary.
 
 ### Raw DEFLATE and local time (Rust backend)
 
-[pruv_host](bridge/host/src/lib.rs) provides two independent host calls. Register the crate with
+[pruv_host](bridge/host/src/lib.rs) provides raw DEFLATE and local time operations. Register the crate with
 `--rust-extern pruv_host=PATH` and link it into the Rust host.
 
 ```pruv
@@ -1285,6 +1285,12 @@ trusted rust fn inflate_raw(data: [u8], cap: i64) -> Option<[u8]> ! alloc
 trusted rust fn local_offset_minutes(epoch_ms: i64) -> i64 ! fs, alloc
   ensures -1440 <= result && result <= 1440
   = "::pruv_host::local_offset_minutes";
+trusted rust type LocalZone = "::pruv_host::LocalZone";
+trusted rust fn local_zone() -> LocalZone ! fs, alloc ensures true = "::pruv_host::local_zone";
+trusted rust fn release_zone(take zone: LocalZone) -> () ensures true = "::pruv_host::release_zone";
+trusted rust fn offset_minutes(zone: LocalZone, epoch_ms: i64) -> i64
+  ensures -1440 <= result && result <= 1440
+  = "::pruv_host::offset_minutes";
 ```
 
 - `inflate_raw` borrows compressed bytes and moves an `Option<Vec<u8>>` into Pruv. A negative or
@@ -1298,6 +1304,11 @@ trusted rust fn local_offset_minutes(epoch_ms: i64) -> i64 ! fs, alloc
   can read system files (§6h) and allocate, hence `fs, alloc`. Only the system zone identity is cached.
   Each instant uses its own transition rules. An unknown zone or failed lookup falls back to UTC.
   Results depend on the timezone database version, which can differ from Node's.
+- For a batch, call `local_zone()` once and pass the borrowed handle to
+  `offset_minutes(zone, epoch_ms)` for each timestamp. The handle captures the zone identity
+  (including the UTC fallback) and uses the rules for each instant, even across daylight saving
+  transitions. Consume the handle with `release_zone(move zone)` on every exit. Later changes to
+  `TZ` apply to new handles and to `local_offset_minutes`.
   See the [declarations](tests/iod/host.pruv) and [runtime comparison](tests/iod/host.py).
 
 ## 6e. Recursion, recursive types and buffer fields (G9)
