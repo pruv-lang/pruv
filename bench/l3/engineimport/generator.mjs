@@ -166,6 +166,18 @@ function* claudeCases() {
     claudeAnswer('Answer'),
   ]);
 
+  // After trimming and title whitespace folding, the final emoji ends one
+  // UTF-16 unit below, exactly at, or one unit beyond each limit.
+  for (const [edge, delta] of [['under', -1], ['exact', 0], ['split', 1]]) {
+    const customTitle = `  🧭\t  \n${'x'.repeat(120 - 5 + delta)}😀  `;
+    const content = `  🧭${'界'.repeat(200 - 4 + delta)}😀  `;
+    yield make(`utf16-${edge}`, [
+      claudeUser('Plan work', { cwd: FOLDER }),
+      { type: 'custom-title', customTitle },
+      ...claudeCall('a', 'TodoWrite', { todos: [{ content, status: 'pending' }] }),
+    ]);
+  }
+
   yield make('filters', [
     claudeUser('Meta', { isMeta: true }),
     claudeUser('Sidechain', { isSidechain: true }),

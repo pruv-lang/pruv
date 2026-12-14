@@ -1,7 +1,7 @@
 # Engine import shadow
 
 This is a differential test of the data path in Lair's eight engine-import files at
-`8df146059`. It runs on synthetic POSIX homes with an injected clock. It never opens an
+`7baf64c01`. It runs on synthetic POSIX homes with an injected clock. It never opens an
 engine account, uses a real history, or starts an engine process.
 
 ## Run
@@ -37,23 +37,29 @@ file descriptor opened by TS. Engine errors are compared by code.
 
 | Runner | Compared | Equal | Missing Claude plan | Binding cases excluded |
 | --- | ---: | ---: | ---: | ---: |
-| Hand Rust | 195 | 195 | 0 | 0 |
-| Pruv via Rust | 195 | 195 | 0 | 0 |
-| Pruv via LLVM | 195 | 195 | 0 | 0 |
+| Hand Rust | 198 | 198 | 0 | 0 |
+| Pruv via Rust | 198 | 198 | 0 | 0 |
+| Pruv via LLVM | 198 | 198 | 0 | 0 |
 
-The generator emits 41 Claude, 37 Grok, 41 Qwen, 23 Codex, 30 OpenCode,
+The generator emits 44 Claude, 37 Grok, 41 Qwen, 23 Codex, 30 OpenCode,
 6 binding, 14 policy and 3 directory cases. These include current and older
 shapes, blank and invalid records, bad UTF-8, truncated and oversized lines,
 a disjoint 9 MiB file, ancestry cycles, plan changes, turn and byte limits,
 RPC failures and database metadata. Three directories test the distinct
 Claude, Qwen and Grok rules for choosing 50 items.
 
+The three `claude-utf16-*` cases exercise both the title after whitespace
+folding (120 UTF-16 units) and the trimmed plan item (200 units). A final
+emoji ends one unit below the limit, at the limit or one unit beyond it.
+Both ports stop before a character that would cross the limit. This matches
+the pinned TS slice followed by removal of a trailing high surrogate.
+
 `work/hashes.json` holds SHA-256 digests for every case and available runner.
 Objects are sorted by key and serialized as compact ASCII-escaped JSON. Array
 order matters. Fixture home prefixes normalize to `/home`. Every selected runner must match the entire TS result on all
-195 cases, including `read.lastPlan` and all six binding cases. The verified
+198 cases, including `read.lastPlan` and all six binding cases. The verified
 four-column ledger at this pin has SHA-256
-`aeaa18dabe587e5a398bdee2421fd66fd9f4853b263a78cfea90850192785547`.
+`81f01fa19b7358a5819e14873e7713d1c91e3ba7fe092a1818f85eea3c91a2c7`.
 The Rust-only run omits the LLVM column and produces a different file digest.
 
 ## Inputs, outputs and implementation
@@ -102,14 +108,15 @@ directory, set `PRUVC` to the compiler path and create `work/` first.
 
 This shadow does not establish complete parity with the live module. It assumes
 resolved fixture paths and stat results, one activity source and a supplied
-transport. It does not implement account discovery, process lifecycle, cancellation,
-filesystem identity races, arbitrary project-folder discovery, Windows path rules
-or transactional copy/rollback. SQLite schema discovery stays in the TS oracle.
+transport. The scripted RPC transport bypasses `withRpcChild`, including
+its 300-unit error-message cut. The shadow excludes account discovery,
+process lifecycle, cancellation, filesystem identity races, arbitrary project-folder
+discovery, Windows path rules and transactional copy/rollback. SQLite schema discovery stays in the TS oracle.
 The directory fixture is a JSON envelope of small files. The single-file read
 path uses the bounded ranges described above. The shared parser limits a document
 to 16 MiB, 1,048,576 records and nesting depth 128. OpenCode strips trailing JSON
 whitespace before parsing. Dates cover numeric timestamps and canonical UTC forms,
-not the full JavaScript Date.parse grammar. UTF-16 cuts through a surrogate and
-trailing replacement characters at a byte cut can differ. Function-level Rust shape parity remains open.
+not the full JavaScript Date.parse grammar. Trailing replacement characters at a
+byte cut can differ. Function-level Rust shape parity remains open.
 For example, the Qwen chain uses signed sentinel positions where Rust uses options,
 and the tracker checks capacity at the Pruv collection limit. No performance ratio is claimed.
