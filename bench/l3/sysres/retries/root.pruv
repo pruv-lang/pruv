@@ -1,0 +1,127 @@
+// Decisions over time-stamped parser outcomes. Probe and inventory results arrive from the caller.
+pub struct Apple { retry: i64, hardware: i64, ids: Vec<String> }
+pub struct Nvidia { retry: i64, apps_retry: i64, ids: Vec<String> }
+pub struct Windows { retry: i64, last: Option<i64>, ids: Vec<String> }
+pub struct Node { card: String, link: String }
+pub struct Amd { expires: i64, nodes: Vec<Node> }
+pub struct AppleRead { probe: bool, reload: bool }
+pub struct SmiRead { probe: bool, invalidate_count: i64, inventory: bool }
+pub struct WindowsRead { probe: bool, invalidate_count: i64, inventory: bool }
+
+fn same_ids(a: Vec<String>, b: Vec<String>) -> bool
+  ensures result ==> len(a) == len(b)
+{
+  if len(a) != len(b) { return false; }
+  let mut i: i64 = 0;
+  while i < len(a)
+    invariant 0 <= i && i <= len(a)
+    decreases len(a) - i
+  {
+    if !string_eq(vec_get::<String>(a, i), vec_get::<String>(b, i)) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn by_id(a: String, b: String) -> i64 { return str_cmp(a, b); }
+
+pub fn apple(inout s: Apple, at: i64, arm: bool, reset: bool, take input: Vec<String>) -> AppleRead ! alloc
+  requires 0 <= at && at <= 9007199254740992
+  ensures !arm ==> !result.probe
+  ensures result.reload ==> result.probe && len(input) > 0 && s.hardware == at
+  ensures result.probe && len(input) == 0 ==> s.retry == at + 15000
+{
+  if reset { s.hardware = 0; s.retry = 0; }
+  if !arm || at < s.retry { return AppleRead { probe: false, reload: false }; }
+  if len(input) == 0 {
+    s.retry = at + 15000;
+    return AppleRead { probe: true, reload: false };
+  }
+  let mut ids: Vec<String> = move input;
+  vec_sort_by::<String>(inout ids, by_id);
+  let reload: bool = s.hardware <= at - 86400000 || !same_ids(s.ids, ids);
+  if reload { s.hardware = at; s.ids = move ids; }
+  return AppleRead { probe: true, reload: reload };
+}
+
+pub fn nvidia(inout s: Nvidia, at: i64, apps: bool, reset: bool, failure: bool, take input: Vec<String>) -> SmiRead ! alloc
+  requires 0 <= at && at <= 9007199254740992
+  ensures result.probe && failure && apps ==> s.apps_retry == at + 60000
+  ensures result.probe && failure && !apps ==> s.retry == at + 60000
+  ensures result.inventory == (result.probe && !failure && !apps)
+  ensures 0 <= result.invalidate_count && result.invalidate_count <= 2
+{
+  let mut count: i64 = 0;
+  if reset { s.retry = 0; count = 1; }
+  let until: i64 = if apps { s.apps_retry } else { s.retry };
+  if at < until { return SmiRead { probe: false, invalidate_count: count, inventory: false }; }
+  if failure {
+    if apps { s.apps_retry = at + 60000; } else { s.retry = at + 60000; }
+  } else if !apps {
+    let mut ids: Vec<String> = move input;
+    vec_sort_by::<String>(inout ids, by_id);
+    if !same_ids(s.ids, ids) {
+      s.ids = move ids;
+      s.retry = 0;
+      count = count + 1;
+    }
+  }
+  return SmiRead { probe: true, invalidate_count: count, inventory: !failure && !apps };
+}
+
+pub fn windows(inout s: Windows, at: i64, reset: bool, failure: bool, take input: Vec<String>) -> WindowsRead ! alloc
+  requires 0 <= at && at <= 9007199254740992
+  ensures result.probe && failure ==> s.retry == at + 30000 && !is_some(s.last)
+  ensures result.inventory == result.probe
+  ensures 0 <= result.invalidate_count && result.invalidate_count <= 2
+{
+  let mut count: i64 = 0;
+  if reset { s.retry = 0; s.last = None; count = 1; }
+  let reuse: bool = match s.last { Some(last) => last > at - 4000, None => false };
+  if at < s.retry || reuse { return WindowsRead { probe: false, invalidate_count: count, inventory: false }; }
+  if !failure {
+    let mut ids: Vec<String> = move input;
+    vec_sort_by::<String>(inout ids, by_id);
+    if !same_ids(s.ids, ids) { s.ids = move ids; count = count + 1; }
+  }
+  if failure || len(s.ids) == 0 {
+    s.retry = at + 30000;
+    s.last = None;
+  } else { s.last = Some(at); }
+  return WindowsRead { probe: true, invalidate_count: count, inventory: true };
+}
+
+fn by_card(a: Node, b: Node) -> i64 { return str_cmp(a.card, b.card); }
+
+fn same_nodes(a: Vec<Node>, b: Vec<Node>) -> bool
+  ensures result ==> len(a) == len(b)
+{
+  if len(a) != len(b) { return false; }
+  let mut i: i64 = 0;
+  while i < len(a)
+    invariant 0 <= i && i <= len(a)
+    decreases len(a) - i
+  {
+    let x: ref Node = vec_get::<Node>(a, i);
+    let y: ref Node = vec_get::<Node>(b, i);
+    if !string_eq(x.card, y.card) || !string_eq(x.link, y.link) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub fn amd(inout s: Amd, at: i64, reset: bool, system: bool, incomplete: bool, take input: Vec<Node>) -> bool ! alloc
+  requires 0 <= at && at <= 9007199254740992
+  ensures !system ==> result
+  ensures result && system && incomplete ==> s.expires == at + 30000
+  ensures result && system && !incomplete ==> s.expires == at + 86400000
+{
+  if reset { s.expires = 0; s.nodes = vec_new::<Node>(); }
+  if !system { return true; }
+  let mut nodes: Vec<Node> = move input;
+  vec_sort_by::<Node>(inout nodes, by_card);
+  if at < s.expires && same_nodes(s.nodes, nodes) { return false; }
+  s.nodes = move nodes;
+  s.expires = if incomplete { at + 30000 } else { at + 86400000 };
+  return true;
+}
