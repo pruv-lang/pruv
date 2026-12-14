@@ -1,0 +1,33 @@
+// Compiled with the existing mountlist discovery functions.
+pub struct Stats { dev: i64, blocks: f64, bfree: f64, bavail: f64, bsize: f64 }
+pub struct Volume { free: f64, total: f64 }
+
+pub fn volume(dev: i64, stat: Stats) -> Option<Volume>
+  ensures dev != stat.dev ==> !is_some(result)
+{
+  if dev != stat.dev { return None; }
+  let total: f64 = (stat.blocks - stat.bfree + stat.bavail) * stat.bsize;
+  if total > 0.0 { return Some(Volume { free: stat.bavail * stat.bsize, total: total }); }
+  return None;
+}
+
+pub fn mac_entry(line: str, info: str, system: str) -> Option<DiskEntry> ! alloc
+  requires len(line) <= MAX_TEXT
+{
+  match mac_df_mount(line) {
+    None => { return None; },
+    Some(path) => {
+      if !mac_wanted(path) || !mac_keep(path, info) { return None; }
+      let name: String = mac_name(path, info, system);
+      return Some(DiskEntry { name: move name, path: move path });
+    }
+  }
+}
+
+pub fn basename(path: str) -> String ! alloc {
+  let span: Span = base_span(path, 0, len(path));
+  if is_char_boundary(path, i64(span.start)) && is_char_boundary(path, i64(span.end)) {
+    return string_from(subview(path, i64(span.start), i64(span.end)));
+  }
+  return string_new();
+}
