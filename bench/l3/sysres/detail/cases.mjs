@@ -78,6 +78,7 @@ export default async function cases(load,add){
   await scenario('missing',{text:null});
   await scenario('nongpu',{vendors:['apple'],pressure:'normal'});
   await scenario('titles',{workers:[worker(3,'',' \n  '+('가🐚').repeat(50)),worker(5,undefined,'  \n  ')]});
+  await scenario('split-surrogate',{workers:[worker(3,'','x'.repeat(119)+'🐚')]});
   await scenario('noowner',{roots:[root(7,null),root(5,''),root(8,'other'),root(78,'s'),root(1,'s')]});
   await scenario('windows',{platform:'win32',text:rows.map(([p,q])=>`${p},${q},${p*1024},638000000000000000,${p===4?'':15}`).join('\r\n'),
     roots:[root(7,'s'),root(8,'other')],workers:[worker(3,'638000000010000000'),worker(5,'638000000010000128')],vendors:['windows','nvidia'],pressure:'critical'});

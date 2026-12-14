@@ -15,7 +15,7 @@ export default async function cases(load,add) {
     ['http://[::1]','http://user@127.0.0.1:11434'],['127.0.0.1:80', 'http://localhost:11434#frag'],
     ['http://localhost','https://[::1]:4545/a'],['','http://[::]:11434/'],['','http://127.0.0.1:11434?x=y'],
     ['','ftp://localhost:11434'],['','http://localhost:99999'],['','http://0.0.0.0:11434'],
-    ['','http://localhost:11434','missing'],['','http://other.invalid:11434']
+    ['','http://localhost:11434','missing'],['','http://other.invalid:11434'],['','http://127.1:11434']
   ].entries()){
     let sent=false,target=null;
     const stubs={
