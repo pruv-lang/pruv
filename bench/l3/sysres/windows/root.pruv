@@ -1,0 +1,342 @@
+fn ecma_space(c: i64) -> bool {
+    return (c >= 9 && c <= 13) || c == 32 || c == 160 || c == 5760
+        || (c >= 8192 && c <= 8202) || c == 8232 || c == 8233
+        || c == 8239 || c == 8287 || c == 12288 || c == 65279;
+}
+
+fn digit_value(c: i64) -> i64 {
+    if c >= 48 && c <= 57 { return c - 48; }
+    if c >= 65 && c <= 70 { return c - 55; }
+    if c >= 97 && c <= 102 { return c - 87; }
+    return -1;
+}
+
+fn prefix_radix(c: i64) -> i64 {
+    if c == 120 || c == 88 { return 16; }
+    if c == 111 || c == 79 { return 8; }
+    if c == 98 || c == 66 { return 2; }
+    return 10;
+}
+
+fn parse_low_word(text: str) -> Option<i64> {
+    let mut started: bool = false;
+    let mut negative: bool = false;
+    let mut allow_prefix: bool = false;
+    let mut has_digit: bool = false;
+    let mut trailing: bool = false;
+    let mut radix: i64 = 10;
+    let mut word: i64 = 0;
+    for ch in text.chars() {
+        let c: i64 = i64(ch);
+        if ecma_space(c) {
+            if started { trailing = true; }
+            continue;
+        }
+        if trailing { return None; }
+        if !started {
+            started = true;
+            if c == 45 || c == 43 {
+                negative = c == 45;
+                continue;
+            }
+            if c == 48 {
+                allow_prefix = true;
+                has_digit = true;
+                continue;
+            }
+        }
+        if allow_prefix {
+            allow_prefix = false;
+            radix = prefix_radix(c);
+            if radix != 10 {
+                has_digit = false;
+                continue;
+            }
+        }
+        let digit: i64 = digit_value(c);
+        if digit < 0 || digit >= radix { return None; }
+        has_digit = true;
+        word = wrapping_add(wrapping_mul(word, radix), digit);
+    }
+    if started && !has_digit { return None; }
+    if negative { word = wrapping_mul(word, -1); }
+    return Some(word);
+}
+
+// Compare the same 64 LUID bits directly in registry and counter records.
+struct Device { vendor: f64, total: f64, name: String }
+struct Engine { luid: i64, label: String, busy: f64 }
+struct Totals { engines: Vec<Engine>, memory: Option<f64> }
+struct Groups { index: HashMap<i64, Totals>, order: Vec<i64> }
+pub struct GpuSample {
+    name: String, vendor: String, busy_percent: Option<f64>,
+    memory_used: Option<f64>, memory_total: Option<f64>, unified: bool,
+}
+pub struct WindowsGpuApp { pid: i64, busy_percent: Option<f64>, memory: Option<f64> }
+pub struct WindowsGpuRead { gpus: Vec<GpuSample>, apps: Vec<WindowsGpuApp> }
+
+fn cell_end(line: str, start: i64) -> i64
+    requires 0 <= start && start <= len(line)
+    ensures start <= result && result <= len(line)
+    ensures is_char_boundary(line,result)
+    ensures result < len(line) ==> is_char_boundary(line,result+1)
+{
+    let end: i64 = find_byte(line,59,start,len(line));
+    if end < 0 { return len(line); }
+    return end;
+}
+
+fn number(text: str) -> Option<f64> {
+    let t: ref str = text.trim();
+    if len(t) == 0 { return Some(0.0); }
+    if let Some(x) = str_parse_f64(t) {
+        if f64_is_finite(x) { return Some(x); }
+    }
+    return None;
+}
+
+fn hardware(output: str) -> HashMap<i64, Device> ! alloc
+    requires len(output) <= 2097152
+{
+    let mut devices: HashMap<i64,Device> = map_new::<i64,Device>();
+    for row in output.lines()
+        invariant len(devices) <= index(row)
+    {
+        let line: ref str = row.trim();
+        if !line.starts_with("D;") { continue; }
+        let end: i64 = cell_end(line, 2);
+        let field: ref str = subview(line,2,end);
+        let raw: ref str = field.trim();
+        if len(raw) == 0 { continue; }
+        if let Some(id) = parse_low_word(raw) {
+            let mut vendor: f64 = 0.0;
+            let mut total: f64 = 0.0;
+            let mut name: String = string_new();
+            if end < len(line) {
+                let mid: i64 = cell_end(line,end+1);
+                if let Some(x) = number(subview(line,end+1,mid)) { vendor = x; }
+                if mid < len(line) {
+                    let last: i64 = cell_end(line,mid+1);
+                    if let Some(x) = number(subview(line,mid+1,last)) { total = x; }
+                    if last < len(line) { let desc: ref str = subview(line,last+1,len(line)); let trimmed: ref str = desc.trim(); name = string_from(trimmed); }
+                }
+            }
+            devices = map_insert::<i64,Device>(move devices,id,Device{vendor:vendor,total:total,name:move name});
+        }
+    }
+    return move devices;
+}
+
+fn digits(name: str, at: i64, radix: i64) -> i64
+    requires 0 <= at && at <= len(name) && is_char_boundary(name,at)
+    ensures at <= result && result <= len(name) && is_char_boundary(name,result)
+{
+    let mut i: i64 = at;
+    while i < len(name)
+        invariant at <= i && i <= len(name) && is_char_boundary(name,i)
+        decreases len(name)-i
+    {
+        let d: i64 = digit_value(name[i]);
+        if d < 0 || d >= radix { break; }
+        i = i + 1;
+    }
+    return i;
+}
+
+fn hex(name: str, lo: i64, hi: i64) -> i64
+    requires 0 <= lo && lo <= hi && hi <= len(name)
+{
+    let mut value: i64 = 0;
+    for i in lo..hi {
+        value = wrapping_add(wrapping_mul(value,16),digit_value(name[i]));
+    }
+    return value;
+}
+
+fn luid(name: str) -> Option<i64> {
+    if let Some(at) = name.find("luid_0x") {
+        let hi: i64 = i64(at) + 7;
+        let end: i64 = digits(name,hi,16);
+        let suffix: ref str = subview(name,end,len(name));
+        if end == hi || end - hi > 8 || !suffix.starts_with("_0x") { return None; }
+        let lo: i64 = end + 3;
+        let stop: i64 = digits(name,lo,16);
+        if stop == lo || stop - lo > 8 || (stop < len(name) && name[stop] != 95) { return None; }
+        return Some(wrapping_mul(hex(name,hi,end),4294967296) | hex(name,lo,stop));
+    }
+    return None;
+}
+
+fn pid(name: str) -> Option<i64> {
+    if let Some(at) = name.find("pid_") {
+        if at > 0 && name[at-1] != 95 { return None; }
+        let start: i64 = i64(at) + 4;
+        let end: i64 = digits(name,start,10);
+        if end > start && end < len(name) && name[end] == 95 {
+            return str_parse_i64(subview(name,start,end));
+        }
+    }
+    return None;
+}
+
+fn engine(name: str) -> ref str from(name) {
+    if let Some(tag) = name.find("engtype_") {
+        let kind: ref str = subview(name,i64(tag)+8,len(name));
+        if len(kind) == 0 { return subview(name,0,0); }
+        if let Some(at) = name.find("phys_") {
+            let mid: i64 = digits(name,i64(at)+5,10);
+            let tail: ref str = subview(name,mid,len(name));
+            if mid > i64(at)+5 && tail.starts_with("_eng_") {
+                let end: i64 = digits(name,mid+5,10);
+                if end > mid+5 { return subview(name,i64(at),end); }
+            }
+        }
+        return kind.trim();
+    }
+    return subview(name,0,0);
+}
+
+fn add(inout totals: Totals, adapter: i64, label: str, value: f64) -> () ! alloc {
+    if len(label) == 0 {
+        let mut sum: f64 = value;
+        if let Some(old) = totals.memory { sum = sum + old; }
+        totals.memory = Some(sum);
+        return;
+    }
+    for pos in 0..len(totals.engines) {
+        match vec_at_mut::<Engine>(inout totals.engines,pos) {
+            Some(item) => {
+                if item.luid == adapter && string_eq(item.label,label) {
+                    item.busy = item.busy + value;
+                    return;
+                }
+            },
+            None => {},
+        }
+    }
+    if len(totals.engines) < 2097152 {
+        totals.engines = vec_push::<Engine>(move totals.engines,Engine{luid:adapter,label:string_from(label),busy:value});
+    }
+}
+
+fn update(inout groups: Groups, key: i64, adapter: i64, label: str, value: f64) -> () ! alloc
+    requires len(groups.order) < 1099511627776 && len(groups.index) < 1099511627776
+    ensures len(groups.order) <= len(old(groups).order)+1 && len(groups.index) <= len(old(groups).index)+1
+{
+    match map_get_mut::<i64,Totals>(inout groups.index,key) {
+        Some(row) => { add(inout row,adapter,label,value); },
+        None => {
+            let mut fresh: Totals = Totals{engines:vec_new::<Engine>(),memory:None};
+            add(inout fresh,adapter,label,value);
+            groups.index = map_insert::<i64,Totals>(move groups.index,key,move fresh);
+            groups.order = vec_push::<i64>(move groups.order,key);
+        },
+    }
+}
+
+fn busiest(row: Totals) -> Option<f64> {
+    if len(row.engines) == 0 { return None; }
+    let mut peak: f64 = 0.0;
+    for item in &row.engines {
+        if item.busy > peak { peak = item.busy; }
+    }
+    if peak > 100.0 { peak = 100.0; }
+    return Some(f64_round(peak * 10.0) / 10.0);
+}
+
+// Engine keys precede memory-only keys even if WMI returns the rows out of order.
+fn counters(output: str, inout adapters: Groups, inout apps: Groups, engines: bool) -> () ! alloc
+    requires len(output) <= 2097152
+    requires len(adapters.order) <= 2097152 && len(adapters.index) <= 2097152
+    requires len(apps.order) <= 2097152 && len(apps.index) <= 2097152
+    ensures len(adapters.order) <= len(old(adapters).order)+len(output)
+    ensures len(adapters.index) <= len(old(adapters).index)+len(output)
+    ensures len(apps.order) <= len(old(apps).order)+len(output)
+    ensures len(apps.index) <= len(old(apps).index)+len(output)
+{
+    for row in output.lines()
+        invariant len(adapters.order) <= len(old(adapters).order)+index(row)
+        invariant len(adapters.index) <= len(old(adapters).index)+index(row)
+        invariant len(apps.order) <= len(old(apps).order)+index(row)
+        invariant len(apps.index) <= len(old(apps).index)+index(row)
+    {
+        let line: ref str = row.trim();
+        if engines {
+            if !line.starts_with("E;") { continue; }
+        } else if !line.starts_with("P;") && !line.starts_with("M;") { continue; }
+        let end: i64 = cell_end(line,2);
+        if end == len(line) { continue; }
+        let stop: i64 = cell_end(line,end+1);
+        if let Some(value) = number(subview(line,end+1,stop)) {
+            let field: ref str = subview(line,2,end);
+            let name: String = field.to_lowercase();
+            if let Some(id) = luid(name) {
+                if engines {
+                    let label: ref str = engine(name);
+                    if len(label) == 0 { continue; }
+                    update(inout adapters,id,id,label,value);
+                    if let Some(p) = pid(name) { update(inout apps,p,id,label,value); }
+                } else if line.starts_with("M;") {
+                    update(inout adapters,id,id,"",value);
+                } else if let Some(p) = pid(name) { update(inout apps,p,id,"",value); }
+            }
+        }
+    }
+}
+
+fn collect(usage: str, inventory: str, skip_nvidia: bool) -> WindowsGpuRead ! alloc
+    requires len(usage) <= 2097152 && len(inventory) <= 2097152
+    ensures len(result.gpus) <= 2*len(usage) && len(result.apps) <= 2*len(usage)
+{
+    let mut adapters: Groups = Groups{index:map_new::<i64,Totals>(),order:vec_new::<i64>()};
+    let mut processes: Groups = Groups{index:map_new::<i64,Totals>(),order:vec_new::<i64>()};
+    counters(usage,inout adapters,inout processes,true);
+    counters(usage,inout adapters,inout processes,false);
+    let devices: HashMap<i64,Device> = hardware(inventory);
+    let mut gpus: Vec<GpuSample> = vec_new::<GpuSample>();
+    let mut apps: Vec<WindowsGpuApp> = vec_new::<WindowsGpuApp>();
+    if len(adapters.order) == 0 { return WindowsGpuRead{gpus:move gpus,apps:move apps}; }
+    for id in &adapters.order
+        invariant len(gpus) <= index(id)
+    {
+        let mut name: String = string_new();
+        let mut total: Option<f64> = None;
+        if let Some(device) = map_get::<i64,Device>(devices,id) {
+            if skip_nvidia && device.vendor == 4318.0 { continue; }
+            if device.total > 0.0 { total = Some(device.total); }
+            name = string_from(device.name);
+        }
+        if len(name) == 0 { name = string_from("GPU"); }
+        if let Some(row) = map_get::<i64,Totals>(adapters.index,id) {
+            gpus = vec_push::<GpuSample>(move gpus,GpuSample{name:move name,vendor:string_from("windows"),busy_percent:busiest(row),
+                memory_used:row.memory,memory_total:total,unified:false});
+        }
+    }
+    for id in &processes.order
+        invariant len(apps) <= index(id)
+    {
+        if let Some(row) = map_get::<i64,Totals>(processes.index,id) {
+            let mut memory: Option<f64> = None;
+            if let Some(x) = row.memory { memory = Some(f64_round(x)); }
+            apps = vec_push::<WindowsGpuApp>(move apps,WindowsGpuApp{pid:id,busy_percent:busiest(row),memory:memory});
+        }
+    }
+    return WindowsGpuRead{gpus:move gpus,apps:move apps};
+}
+
+// The command seam represents failed reads as None, including maxBuffer failures.
+pub fn windows_gpu(usage: Option<ref str>, inventory: Option<ref str>, skip_nvidia: bool) -> WindowsGpuRead ! alloc
+    ensures len(result.gpus) <= 4194304 && len(result.apps) <= 4194304
+{
+    if let Some(counters_text) = usage {
+        if len(counters_text) <= 2097152 {
+            if let Some(devices_text) = inventory {
+                if len(devices_text) <= 2097152 {
+                    return collect(counters_text,devices_text,skip_nvidia);
+                }
+            }
+            return collect(counters_text,"",skip_nvidia);
+        }
+    }
+    return WindowsGpuRead{gpus:vec_new::<GpuSample>(),apps:vec_new::<WindowsGpuApp>()};
+}

@@ -72,9 +72,10 @@ def run(tmp, pieces, args):
     (tmp/'main.rs').write_text('\n'.join(src))
     deps = PRUVC.parent/'deps'
     serde = max(deps.glob('libserde_json-*.rlib'), key=lambda p:p.stat().st_mtime)
+    sha = max(deps.glob('libsha2-*.rlib'), key=lambda p:p.stat().st_mtime)
     guard(2)
     sp.run(['rustc','--edition=2021','-L',f'dependency={deps}','--extern',f'serde_json={serde}',
-            '-C','lto=thin','-O', tmp/'main.rs','-o',tmp/'judge'], check=True)
+            '--extern',f'sha2={sha}','-C','lto=thin','-O', tmp/'main.rs','-o',tmp/'judge'], check=True)
     lines = sp.check_output([tmp/'judge'], input=data, text=True).splitlines()
     assert len(cases) == len(lines)
     failures = 0
