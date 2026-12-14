@@ -1,0 +1,4 @@
+pub struct Task { turn: String }
+pub fn groups() -> () ! alloc {
+  let mut by_turn: HashMap<ref str,Vec<ref Task>> = map_new::<ref str,Vec<ref Task>>();
+}

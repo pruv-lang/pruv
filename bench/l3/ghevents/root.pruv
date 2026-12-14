@@ -1,8 +1,5 @@
-// LMAP-QL: pure parts of Lair src/backend/github-events.ts (Lair commit 5f14b25b), ported from hand/ghevents.rs.
-// README.md has the structure table. Enums, Option fields and Vec fields are real record fields (R-6p-21), the same
-// shapes as the hand Rust (sort_by is vec_sort_by, R-6z2-5; match_events -> MatchOutput, merge_seen -> MergedSeen, one entry each since GAPFIX-4). What still differs has a row
-// in work/lgapplan/GAPS.md: an inout Vec parameter cannot grow (the accumulator is an inout `Acc` record), some event results still require copies.
-// Text is UTF-8; `===` is byte equality; lower() folds ASCII only (KD-1).
+// Pure GitHub events, Lair ff223ee4f. Only the clock and permissions are inputs.
+mod isotime;
 
 pub const EVENT_OLD_MS: i64 = 604800000;
 pub const EVENT_FORGET_MS: i64 = 7776000000;
@@ -180,23 +177,23 @@ pub fn draft_key(repo: str, number: i64) -> String ! alloc
 // ---------------------------------------------------------------- records
 pub struct PolledPr {
   number: i64, title: String, url: String, is_draft: bool,
-  created_at: String, created_ms: Option<i64>, updated_ms: Option<i64>,
+  created_at: String, updated_at: String,
   author: String, base_ref: String, head_ref: String, head_oid: String, rollup: String, rollup_oid: String
 }
 
 pub struct PolledLabel {
-  id: String, created_at: String, created_ms: Option<i64>, label: String, actor: String,
+  id: String, created_at: String, label: String, actor: String,
   number: i64, title: String, url: String
 }
 
 pub struct PollResult {
   opened: Vec<PolledPr>, updated: Vec<PolledPr>, labels: Vec<PolledLabel>, issue_count: i64,
-  issue_last_updated_ms: Option<i64>, label_window_full_ms: Vec<i64>
+  issue_last_updated: String, label_window_full: Vec<String>
 }
 
 pub struct Event {
   kind: EventKind, repo: String, key: String, number: i64, title: String, url: String, actor: String, at: String,
-  at_ms: Option<i64>, base_branch: String, head_branch: String, head_oid: String, ready: bool, label: String
+  base_branch: String, head_branch: String, head_oid: String, ready: bool, label: String
 }
 
 pub struct SkipLine { skip: Skip, count: i64, event: Option<Event> }
@@ -205,7 +202,7 @@ pub struct Perm { login: String, verdict: Verdict }
 
 pub struct Repeat { event: EventKind, drafts: bool, anyone: bool, branch: String, authors: Vec<String>, labels: Vec<String> }
 
-pub struct State { seen_keys: Vec<String>, pending: Vec<Event>, latest: Option<Event>, partial: bool, armed: i64, primed: bool }
+pub struct State { seen_keys: Vec<String>, pending: Vec<Event>, latest: Option<Event>, partial: bool, armed: String, primed: bool }
 
 struct Acc { seen: Vec<String>, old: Vec<Event>, fresh: Vec<Event> }
 
@@ -224,48 +221,18 @@ fn own(s: str) -> String ! alloc
 fn copy_event(e: Event) -> Event ! alloc
 {
   return Event { kind: e.kind, repo: own(e.repo), key: own(e.key), number: e.number, title: own(e.title), url: own(e.url),
-    actor: own(e.actor), at: own(e.at), at_ms: e.at_ms, base_branch: own(e.base_branch),
+    actor: own(e.actor), at: own(e.at), base_branch: own(e.base_branch),
     head_branch: own(e.head_branch), head_oid: own(e.head_oid), ready: e.ready, label: own(e.label) };
 }
 
-fn pr_event(pr: PolledPr, kind: EventKind, repo: str, take key: String, at: str, at_ms: Option<i64>, ready: bool) -> Event ! alloc
+fn pr_event(pr: PolledPr, kind: EventKind, repo: str, take key: String, at: str, ready: bool) -> Event ! alloc
 {
   return Event { kind: kind, repo: own(repo), key: move key, number: pr.number, title: own(pr.title), url: own(pr.url),
-    actor: own(pr.author), at: own(at), at_ms: at_ms, base_branch: own(pr.base_ref),
+    actor: own(pr.author), at: own(at), base_branch: own(pr.base_ref),
     head_branch: own(pr.head_ref), head_oid: own(pr.head_oid), ready: ready, label: string_new() };
 }
 // ---------------------------------------------------------------- text helpers
-// ASCII fold (KD-1: Unicode toLowerCase is not modelled); other bytes are copied as runs
-fn lower(s: str) -> String ! alloc
-  requires len(s) <= MAX_TEXT
-{
-  let mut out: String = string_new();
-  let mut start: i64 = 0;
-  let mut i: i64 = 0;
-  while i < len(s)
-    invariant 0 <= start && start <= i && i <= len(s) && len(out) <= start
-    decreases len(s) - i
-  {
-    let c: i64 = s[i];
-    if c >= 65 && c <= 90 && is_char_boundary(s, start) && is_char_boundary(s, i) && is_char_boundary(s, i + 1) {
-      out = string_push_str(move out, subview(s, start, i));
-      out = string_push_char(move out, c + 32);
-      start = i + 1;
-    }
-    i = i + 1;
-  }
-  if is_char_boundary(s, start) {
-    out = string_push_str(move out, subview(s, start, len(s)));
-  }
-  return move out;
-}
-
-// a list element is at most MAX_TEXT bytes (the host's contract; lower() would drop a longer one's tail)
-fn lower_field(s: str) -> String ! alloc
-{
-  if len(s) > MAX_TEXT { return string_new(); }
-  return lower(s);
-}
+fn lower_field(s: str) -> String ! alloc { return s.to_lowercase(); }
 
 fn lowered_list(list: Vec<String>) -> Vec<String> ! alloc
   requires len(list) < VEC_ROOM
@@ -329,9 +296,9 @@ fn verdict_of(perms: Vec<Perm>, login: str) -> Option<Verdict>
 fn by_time(a: Event, b: Event) -> i64
   ensures -1 <= result && result <= 1
 {
-  match a.at_ms {
+  match crate::isotime::ms_from_iso(a.at) {
     Some(x) => {
-      match b.at_ms {
+      match crate::isotime::ms_from_iso(b.at) {
         Some(y) => {
           if x != y {
             if x < y { return -1; }
@@ -408,7 +375,7 @@ fn push_need(take need: Vec<String>, login: str) -> Vec<String> ! alloc
   return vec_push::<String>(move need, string_from(login));
 }
 
-// ms values the host parsed with Date.parse stay inside the Date range; a wider one is clamped before it is subtracted
+// Clamp timestamps to the Date range before subtracting them.
 fn clamp_ms(x: i64) -> i64
   ensures 0 - TIME_MAX <= result && result <= TIME_MAX
 {
@@ -429,10 +396,10 @@ fn on_pr(pr: PolledPr, event: EventKind, drafts: bool, branch: str, authors: Vec
 {
   if len(branch) > 0 && !string_eq(pr.base_ref, branch) { return; }
   if len(authors) > 0 && !has_lower(authors, pr.author) { return; }
-  // matches!(pr.created_ms, Some(c) if c <= armed) and `c > armed`
+  // Compare the parsed creation time to the arming time.
   let mut created_le: bool = false;
   let mut created_gt: bool = false;
-  match pr.created_ms {
+  match crate::isotime::ms_from_iso(pr.created_at) {
     Some(c) => { created_le = c <= armed; created_gt = c > armed; },
     None => {}
   }
@@ -444,7 +411,7 @@ fn on_pr(pr: PolledPr, event: EventKind, drafts: bool, branch: str, authors: Vec
     }
     let key: String = key_of("pr:", repo, pr.number, 1, "");
     if known_has(known, key) {
-      acc.old = vec_push::<Event>(move acc.old, pr_event(pr, EventKind::PrOpened, repo, move key, pr.created_at, pr.created_ms, false));
+      acc.old = vec_push::<Event>(move acc.old, pr_event(pr, EventKind::PrOpened, repo, move key, pr.created_at, false));
       return;
     }
     let dk: String = draft_key(repo, pr.number);
@@ -453,11 +420,11 @@ fn on_pr(pr: PolledPr, event: EventKind, drafts: bool, branch: str, authors: Vec
         acc.seen = vec_push::<String>(move acc.seen, move key);
         return;
       }
-      acc.fresh = vec_push::<Event>(move acc.fresh, pr_event(pr, EventKind::PrOpened, repo, move key, now_iso, Some(now), true));
+      acc.fresh = vec_push::<Event>(move acc.fresh, pr_event(pr, EventKind::PrOpened, repo, move key, now_iso, true));
       return;
     }
     if created_gt {
-      acc.fresh = vec_push::<Event>(move acc.fresh, pr_event(pr, EventKind::PrOpened, repo, move key, pr.created_at, pr.created_ms, false));
+      acc.fresh = vec_push::<Event>(move acc.fresh, pr_event(pr, EventKind::PrOpened, repo, move key, pr.created_at, false));
     } else if !primed {
       acc.seen = vec_push::<String>(move acc.seen, move key);
     }
@@ -468,11 +435,11 @@ fn on_pr(pr: PolledPr, event: EventKind, drafts: bool, branch: str, authors: Vec
      || !string_eq(pr.rollup_oid, pr.head_oid) { return; }
   let key: String = key_of("checks:", repo, pr.number, 2, pr.head_oid);
   if known_has(known, key) {
-    acc.old = vec_push::<Event>(move acc.old, pr_event(pr, EventKind::ChecksFailed, repo, move key, now_iso, Some(now), false));
+    acc.old = vec_push::<Event>(move acc.old, pr_event(pr, EventKind::ChecksFailed, repo, move key, now_iso, false));
   } else if !primed {
     acc.seen = vec_push::<String>(move acc.seen, move key);
   } else {
-    acc.fresh = vec_push::<Event>(move acc.fresh, pr_event(pr, EventKind::ChecksFailed, repo, move key, now_iso, Some(now), false));
+    acc.fresh = vec_push::<Event>(move acc.fresh, pr_event(pr, EventKind::ChecksFailed, repo, move key, now_iso, false));
   }
   return;
 }
@@ -480,7 +447,7 @@ fn on_pr(pr: PolledPr, event: EventKind, drafts: bool, branch: str, authors: Vec
 fn label_event(item: PolledLabel, repo: str, take key: String) -> Event ! alloc
 {
   return Event { kind: EventKind::IssueLabeled, repo: own(repo), key: move key, number: item.number, title: own(item.title),
-    url: own(item.url), actor: own(item.actor), at: own(item.created_at), at_ms: item.created_ms,
+    url: own(item.url), actor: own(item.actor), at: own(item.created_at),
     base_branch: string_new(), head_branch: string_new(), head_oid: string_new(),
     ready: false, label: own(item.label) };
 }
@@ -498,7 +465,7 @@ fn on_label(item: PolledLabel, labels: Vec<String>, authors: Vec<String>, repo: 
     acc.old = vec_push::<Event>(move acc.old, label_event(item, repo, move key));
     return;
   }
-  match item.created_ms {
+  match crate::isotime::ms_from_iso(item.created_at) {
     Some(c) => {
       if c > armed {
         acc.fresh = vec_push::<Event>(move acc.fresh, label_event(item, repo, move key));
@@ -516,7 +483,7 @@ fn age_class(e: Event, now_ms: i64) -> i64
 {
   let mut class: i64 = 0;
   if e.kind != EventKind::ChecksFailed && !e.ready {
-    match e.at_ms {
+    match crate::isotime::ms_from_iso(e.at) {
       Some(t) => {
         let age: i64 = now_ms - clamp_ms(t);
         if age > EVENT_FORGET_MS { class = 2; } else if age > EVENT_OLD_MS { class = 1; }
@@ -527,13 +494,15 @@ fn age_class(e: Event, now_ms: i64) -> i64
   return class;
 }
 
-pub fn match_events(repeat: Repeat, repo: str, take state: State, poll: PollResult, now: i64, now_iso: str, since: Option<i64>,
+pub fn match_events(repeat: Repeat, repo: str, take state: State, poll: PollResult, now: i64, since: Option<i64>,
   perms: Vec<Perm>) -> MatchOutput ! alloc
-  requires len(repeat.branch) <= MAX_TEXT && len(repo) <= MAX_TEXT && len(now_iso) <= MAX_TEXT
+  requires len(repeat.branch) <= MAX_TEXT && len(repo) <= MAX_TEXT
+  requires -62167219200000 <= now && now <= 253402300799999
   requires len(repeat.authors) < LIST_LIMIT && len(repeat.labels) < LIST_LIMIT && len(state.seen_keys) < LIST_LIMIT
   requires len(state.pending) < LIST_LIMIT && len(poll.opened) < LIST_LIMIT && len(poll.updated) < LIST_LIMIT
-  requires len(poll.labels) < LIST_LIMIT && len(poll.label_window_full_ms) < LIST_LIMIT && len(perms) < LIST_LIMIT
+  requires len(poll.labels) < LIST_LIMIT && len(poll.label_window_full) < LIST_LIMIT && len(perms) < LIST_LIMIT
 {
+  let now_iso: String = crate::isotime::iso_from_ms(now);
   let mut known: HashSet<ref str> = set_new::<ref str>();
   let mut k: i64 = 0;
   while k < len(state.seen_keys)
@@ -555,7 +524,7 @@ pub fn match_events(repeat: Repeat, repo: str, take state: State, poll: PollResu
   let authors_l: Vec<String> = lowered_list(repeat.authors);
   let labels_l: Vec<String> = lowered_list(repeat.labels);
   let open: bool = repeat.anyone || len(authors_l) > 0;
-  let armed_ms: i64 = clamp_ms(state.armed);
+  let armed_ms: i64 = match crate::isotime::ms_from_iso(state.armed) { Some(v) => v, None => 0 };
   let now_ms: i64 = clamp_ms(now);
 
   let mut acc: Acc = Acc { seen: vec_new::<String>(), old: vec_new::<Event>(), fresh: vec_new::<Event>() };
@@ -685,15 +654,8 @@ pub fn match_events(repeat: Repeat, repo: str, take state: State, poll: PollResu
       k = k + 1;
     }
   }
-  let mut pending_out: Vec<Event> = vec_new::<Event>();
-  k = drop;
-  while k < n_all
-    invariant drop <= k && k <= n_all && n_all == len(all) && len(pending_out) == k - drop
-    decreases n_all - k
-  {
-    pending_out = vec_push::<Event>(move pending_out, copy_event(vec_get::<Event>(all, k)));
-    k = k + 1;
-  }
+  vec_drain::<Event>(inout all,0,drop);
+  let pending_out: Vec<Event> = move all;
 
   // the latest event of this poll that matches (G10), keeping the stored one when the key is the same
   let mut candidates: Vec<Event> = concat_events(old, add_sorted);
@@ -740,29 +702,29 @@ pub fn match_events(repeat: Repeat, repo: str, take state: State, poll: PollResu
     Some(s0) => {
       let since_ms: i64 = clamp_ms(s0);
       if len(poll.opened) >= PR_WINDOW_CREATED {
-        match vec_get::<PolledPr>(poll.opened, len(poll.opened) - 1).created_ms {
+        match crate::isotime::ms_from_iso(vec_get::<PolledPr>(poll.opened, len(poll.opened) - 1).created_at) {
           Some(t) => { if clamp_ms(t) > since_ms { partial = true; } },
           None => {}
         }
       }
       if len(poll.updated) >= PR_WINDOW_UPDATED {
-        match vec_get::<PolledPr>(poll.updated, len(poll.updated) - 1).updated_ms {
+        match crate::isotime::ms_from_iso(vec_get::<PolledPr>(poll.updated, len(poll.updated) - 1).updated_at) {
           Some(t) => { if clamp_ms(t) > since_ms { partial = true; } },
           None => {}
         }
       }
       if poll.issue_count >= ISSUE_WINDOW {
-        match poll.issue_last_updated_ms {
+        match crate::isotime::ms_from_iso(poll.issue_last_updated) {
           Some(t) => { if clamp_ms(t) > since_ms { partial = true; } },
           None => {}
         }
       }
       k = 0;
-      while k < len(poll.label_window_full_ms)
-        invariant 0 <= k && k <= len(poll.label_window_full_ms)
-        decreases len(poll.label_window_full_ms) - k
+      while k < len(poll.label_window_full)
+        invariant 0 <= k && k <= len(poll.label_window_full)
+        decreases len(poll.label_window_full) - k
       {
-        if clamp_ms(vec_get::<i64>(poll.label_window_full_ms, k)) > since_ms { partial = true; }
+        if let Some(t) = crate::isotime::ms_from_iso(vec_get::<String>(poll.label_window_full, k)) { if t > since_ms { partial = true; } }
         k = k + 1;
       }
     },
@@ -776,44 +738,28 @@ pub fn match_events(repeat: Repeat, repo: str, take state: State, poll: PollResu
 }
 
 // ---------------------------------------------------------------- mergeSeen
-pub struct SeenEntry { key: String, at: String, at_ms: Option<i64> }
+pub struct SeenEntry { key: String, at: String }
 
 pub struct MergedSeen { seen: Vec<SeenEntry>, overflow: i64 }
 
 fn copy_seen(e: SeenEntry) -> SeenEntry ! alloc
 {
-  return SeenEntry { key: own(e.key), at: own(e.at), at_ms: e.at_ms };
-}
-
-fn entry_keys(list: Vec<SeenEntry>) -> Vec<String> ! alloc
-  requires len(list) < VEC_ROOM
-  ensures len(result) == len(list)
-{
-  let mut out: Vec<String> = vec_new::<String>();
-  let mut i: i64 = 0;
-  while i < len(list)
-    invariant 0 <= i && i <= len(list) && len(out) == i
-    decreases len(list) - i
-  {
-    out = vec_push::<String>(move out, own(vec_get::<SeenEntry>(list, i).key));
-    i = i + 1;
-  }
-  return move out;
+  return SeenEntry { key: own(e.key), at: own(e.at) };
 }
 
 // 90-day forgetting, new keys stamped `stamp`, cap SEEN_MAX (the oldest dropped first)
-pub fn merge_seen(current: Vec<SeenEntry>, keys: Vec<String>, now: i64, stamp: str) -> MergedSeen ! alloc
-  requires len(current) < LIST_LIMIT && len(keys) < LIST_LIMIT && len(stamp) <= MAX_TEXT
+pub fn merge_seen(current: Vec<SeenEntry>, keys: Vec<String>, now: i64) -> MergedSeen ! alloc
+  requires len(current) < LIST_LIMIT && len(keys) < LIST_LIMIT
+  requires -62167219200000 <= now && now <= 253402300799999
 {
-  let cur_keys: Vec<String> = entry_keys(current);
+  let stamp: String = crate::isotime::iso_from_ms(now);
   let mut have: HashSet<ref str> = set_new::<ref str>();
   let mut i: i64 = 0;
-  while i < len(cur_keys)
-    invariant 0 <= i && i <= len(cur_keys) && len(have) <= i
-    decreases len(cur_keys) - i
+  while i < len(current)
+    invariant 0 <= i && i <= len(current) && len(have) <= i
+    decreases len(current) - i
   {
-    let key: ref str = vec_get::<String>(cur_keys, i);
-    let _added: bool = set_insert::<ref str>(inout have, key);
+    let _added: bool = set_insert::<ref str>(inout have, vec_get::<SeenEntry>(current,i).key);
     i = i + 1;
   }
   let now_ms: i64 = clamp_ms(now);
@@ -824,7 +770,7 @@ pub fn merge_seen(current: Vec<SeenEntry>, keys: Vec<String>, now: i64, stamp: s
     decreases len(current) - i
   {
     let mut keep: bool = true;
-    match vec_get::<SeenEntry>(current, i).at_ms {
+    match crate::isotime::ms_from_iso(vec_get::<SeenEntry>(current, i).at) {
       Some(t) => { keep = now_ms - clamp_ms(t) <= EVENT_FORGET_MS; },
       None => {}
     }
@@ -836,25 +782,17 @@ pub fn merge_seen(current: Vec<SeenEntry>, keys: Vec<String>, now: i64, stamp: s
   let kept: i64 = len(fresh);
   i = 0;
   while i < len(keys)
-    invariant 0 <= i && i <= len(keys) && len(have) <= len(cur_keys) + i && len(fresh) <= kept + i && kept <= len(current)
+    invariant 0 <= i && i <= len(keys) && len(have) <= len(current) + i && len(fresh) <= kept + i && kept <= len(current)
     decreases len(keys) - i
   {
     let key: ref str = vec_get::<String>(keys, i);
     if set_insert::<ref str>(inout have, key) {
-      fresh = vec_push::<SeenEntry>(move fresh, SeenEntry { key: own(key), at: own(stamp), at_ms: Some(now) });
+      fresh = vec_push::<SeenEntry>(move fresh, SeenEntry { key: own(key), at: own(stamp) });
     }
     i = i + 1;
   }
   let mut overflow: i64 = 0;
   if len(fresh) > SEEN_MAX { overflow = len(fresh) - SEEN_MAX; }
-  let mut out: Vec<SeenEntry> = vec_new::<SeenEntry>();
-  i = overflow;
-  while i < len(fresh)
-    invariant overflow <= i && i <= len(fresh) && len(out) == i - overflow
-    decreases len(fresh) - i
-  {
-    out = vec_push::<SeenEntry>(move out, copy_seen(vec_get::<SeenEntry>(fresh, i)));
-    i = i + 1;
-  }
-  return MergedSeen { seen: move out, overflow: overflow };
+  vec_drain::<SeenEntry>(inout fresh,0,overflow);
+  return MergedSeen { seen: move fresh, overflow: overflow };
 }

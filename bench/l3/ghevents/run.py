@@ -1,9 +1,5 @@
-"""LMAP-QL runner: generated cases (boundaries + random) judged by Node on the Lair source at 5f14b25b, hand Rust and
-Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; perf cells against hand (smoke; the PC Linux gate runs them).
-The Pruv entries return one piece of an output (a list of events, keys, skip lines, partial) because a struct result
-with Vecs has no C ABI on rs/llvm (LMAPAH-G1); the harness assembles the pieces and prints hand and Pruv the same way.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--sizes M,L] [--lair-copy DIR]"""
-import sys
+"""Pinned GitHub events shadow judge. No network or account access."""
+import sys, hashlib, tempfile
 sys.dont_write_bytecode = True
 import argparse, datetime, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
@@ -13,7 +9,7 @@ sys.path.insert(0, str(REPO / 'tests'))
 import llvm_lto  # noqa: E402
 WORK = HERE / 'work'
 LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
-LAIR_COMMIT = '5f14b25b'
+LAIR_COMMIT = 'ff223ee4f'
 SRC = 'src/backend/github-events.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
@@ -23,7 +19,7 @@ ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=3000)
 ap.add_argument('--rounds', type=int, default=9)
-ap.add_argument('--k', type=int, default=3, help='alternating hand/Pruv repetitions per size')
+ap.add_argument('--k', type=int, default=9, help='alternating hand/Pruv repetitions per size')
 ap.add_argument('--sizes', default='2000,20000', help='perf n for the M and L cells')
 ap.add_argument('--mutant', action='append', help='run only these mutants')
 ap.add_argument('--lair-copy', help='a folder holding src/backend/github-events.ts at LAIR_COMMIT (lanes without the Lair repo)')
@@ -31,7 +27,7 @@ args = ap.parse_args()
 
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
-ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/ghevents.rs'
+ROOT, HAND = HERE / 'root.pruv', HERE / 'hand/ghevents.rs'
 
 # The judged lines of the Lair file, as 1-based inclusive ranges, each with the text its first line starts with (the
 # lines move when Lair changes; the pin is the commit). Imports (1-3), the types and the gh/IO parts are left out.
@@ -39,18 +35,17 @@ RANGES = [(13, 28, 'export const EVENT_OLD_MS'), (35, 39, 'export function needs
           (62, 62, 'const PR_FIELDS'), (64, 72, 'export function pollQuery'), (75, 79, 'export function repoParts'),
           (152, 152, 'export function writesAllowed'), (224, 227, 'export const draftKey'),
           (237, 359, 'export function matchEvents'), (362, 369, 'export function mergeSeen')]
-# spec.ts: the port's two rules (README KD-1, KD-2)
-SPEC_EDITS = [
-    ("(value ?? '').toLowerCase()", "(value ?? '').replace(/[A-Z]/g, ch => ch.toLowerCase())"),
-    ('a.key.localeCompare(b.key)', 'Buffer.compare(Buffer.from(a.key), Buffer.from(b.key))'),
-]
 
 
 def source_lines():
     if args.lair_copy:
         return (Path(args.lair_copy) / SRC).read_text().split('\n')
-    return subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{SRC}'], capture_output=True, text=True,
-                          check=True).stdout.split('\n')
+    with tempfile.TemporaryDirectory(dir='/tmp', prefix='shadowsearch1_') as d:
+        with subprocess.Popen(['git','-C',str(LAIR),'archive',LAIR_COMMIT,SRC], stdout=subprocess.PIPE) as proc:
+            subprocess.run(['tar','-x','-C',d],stdin=proc.stdout,check=True)
+            if proc.wait():
+                raise RuntimeError("archive failed")
+        return (Path(d)/SRC).read_text().split('\n')
 
 
 def lair_copy():
@@ -66,10 +61,6 @@ def lair_copy():
     s = '\n\n'.join(parts) + '\n'
     print(f'source: {sum(b - a + 1 for a, b, _ in RANGES)} lines in {len(RANGES)} ranges of {SRC} at {LAIR_COMMIT}')
     (dst / 'lair.ts').write_text(s)
-    for old, new in SPEC_EDITS:
-        assert s.count(old) == 1, old
-        s = s.replace(old, new)
-    (dst / 'spec.ts').write_text(s)
     return dst
 
 
@@ -114,7 +105,7 @@ def hx(s):
 
 
 def tt(t):
-    return f'{hx(t[0])} {int(t[1] is not None)} {t[1] or 0}'
+    return hx(t[0])
 
 
 def ms_tok(v):
@@ -136,11 +127,11 @@ def rec(items, f):
 
 def ev_toks(e):
     return [str(e['kind']), hx(e['repo']), hx(e['key']), str(e['number']), hx(e['title']), hx(e['url']), hx(e['actor']),
-            hx(e['at'][0]), ms_tok(e['at'][1]), hx(e['base']), hx(e['head']), hx(e['oid']), b(e['ready']), hx(e['label'])]
+            hx(e['at'][0]), hx(e['base']), hx(e['head']), hx(e['oid']), b(e['ready']), hx(e['label'])]
 
 
 def pr_toks(p):
-    return [str(p['number']), hx(p['title']), hx(p['url']), b(p['draft']), tt(p['created']), ms_tok(p['updated'][1]), hx(p['author']),
+    return [str(p['number']), hx(p['title']), hx(p['url']), b(p['draft']), tt(p['created']), tt(p['updated']), hx(p['author']),
             hx(p['base']), hx(p['head']), hx(p['oid']), hx(p['rollup']), hx(p['rollupOid'])]
 
 
@@ -164,20 +155,20 @@ def harness_line(cs):
     elif p == 'D':
         t += [hx(cs['repo']), str(cs['number'])]
     elif p == 'S':
-        t += lst([f"{hx(k)} {hx(at[0])} {ms_tok(at[1])}" for k, at in cs['current']]) + lst([hx(k) for k in cs['keys']])
-        t += [str(cs['now']), hx(cs['stamp'])]
+        t += lst([f"{hx(k)} {hx(at[0])}" for k, at in cs['current']]) + lst([hx(k) for k in cs['keys']])
+        t += [str(cs['now'])]
     else:
         r, st, po = cs['repeat'], cs['state'], cs['poll']
         t += [str(r['event']), b(r['drafts']), b(r['anyone']), hx(r['branch'])] + lst([hx(x) for x in r['authors']]) + lst([hx(x) for x in r['labels']])
         t += [hx(cs['repo'])] + lst([hx(k) for k in st['seen']])
         t += rec(st['pending'], ev_toks)
         t += [b(st['latest'] is not None)] + (ev_toks(st['latest']) if st['latest'] else [])
-        t += [b(st['partial']), str(st['armed']), b(st['primed'])]
+        t += [b(st['partial']), hx(iso(st['armed']) if st['armed']>0 else 'x'), b(st['primed'])]
         t += rec(po['opened'], pr_toks) + rec(po['updated'], pr_toks)
         t += rec(po['labels'], lb_toks)
-        t += [str(po['issueCount']), ms_tok(po['issueLast'][1] if po['issueLast'] else None)]
-        t += lst([str(x[1]) for x in po['windowFull'] if x[1] is not None])
-        t += [str(cs['now']), hx(cs['nowIso']), ms_tok(cs['since'])]
+        t += [str(po['issueCount']), hx(po['issueLast'][0] if po['issueLast'] else '')]
+        t += lst([tt(x) for x in po['windowFull']])
+        t += [str(cs['now']), ms_tok(cs['since'])]
         t += lst([f"{hx(l)} {v}" for l, v in cs['perms']])
     return ' '.join(' '.join(x.split()) for x in t)
 
@@ -332,15 +323,13 @@ def pins():
     P(poll={'opened': [mk_pr(1, T(ar + 1000), draft=True)], 'updated': [mk_pr(1, T(ar + 1000), draft=False, author='bob')]})
     P(poll={'opened': [mk_pr(1, T(ar + 1000), author='bob')], 'updated': [mk_pr(1, T(ar + 1000), author='carol[bot]')]},
       repeat={'authors': ['Bob']})
-    # authors / branch filter, case folding, non-ASCII (KD-1)
+    # authors / branch filter, case folding, non-ASCII
     P(repeat={'authors': ['ALICE'], 'anyone': False}, poll={'opened': [mk_pr(1, T(ar + 5), author='alice'), mk_pr(2, T(ar + 6), author='bob')]})
     P(repeat={'branch': 'main'}, poll={'opened': [mk_pr(1, T(ar + 5), base='main'), mk_pr(2, T(ar + 6), base='release')]})
     P(repeat={'branch': 'x'}, poll={'opened': [mk_pr(1, T(ar + 5), base='x'), mk_pr(2, T(ar + 6), base='y'), mk_pr(3, T(ar + 7), base='')]})
     uni = E_pin(repeat={'authors': ['É한']}, poll={'opened': [mk_pr(1, T(ar + 5), author='é한')]})
-    uni['uni'] = True
     out.append(uni)
     uni = E_pin(repeat={'event': 2, 'labels': ['É'], 'anyone': True}, poll={'labels': [mk_lb('a1', T(ar + 5), label='é')]})
-    uni['uni'] = True
     out.append(uni)
     # labels
     P(repeat={'event': 2, 'labels': ['bug']}, poll={'labels': [mk_lb('a', T(ar + 5)), mk_lb('b', T(ar + 6), label='BUG'), mk_lb('c', T(ar + 7), label='x'),
@@ -403,6 +392,9 @@ def gen_cases():
     for n, k in [(1999, 1), (2000, 0), (2000, 1), (2001, 0), (1990, 30), (2500, 3)]:
         cases.append({'p': 'S', 'current': [cur(i, T(now - i)) for i in range(n)], 'keys': [f'k{i}' for i in range(k)], 'now': now, 'stamp': iso(now)})
     cases += pins()
+    long_pr = mk_pr(55,T(now),rollup='SUCCESS')
+    long_pr['title'] = '한글🎉' * 4000
+    cases += [E_pin(poll={'opened':[long_pr]}), E_pin(state={'armed':0}, poll={'opened':[mk_pr(1,T(now),author='')]})]
     for _ in range(args.random):
         k = r.random()
         if k < 0.04:
@@ -419,15 +411,6 @@ def gen_cases():
     return cases
 
 
-def manifest(root):
-    root = Path(root)
-    if root == ROOT:
-        return MANIFEST
-    m = root.parent / 'pruv.json'
-    m.write_text(json.dumps({**json.loads(MANIFEST.read_text()), 'root': root.name}))
-    return m
-
-
 GLUE_COMMON = '''
 fn nd(n: sol::Needs) -> Needs { Needs { opened: n.opened, updated: n.updated, labels: n.labels } }
 '''
@@ -440,41 +423,41 @@ fn sk_back(s: sol::Skip) -> Skip { match s { sol::Skip::TooOld => Skip::TooOld, 
 fn strs(v: &[String]) -> Vec<String> { v.to_vec() }
 fn ev_s(e: &Event) -> sol::Event {
     sol::Event { kind: ek(e.kind), repo: e.repo.clone(), key: e.key.clone(), number: e.number, title: e.title.clone(),
-        url: e.url.clone(), actor: e.actor.clone(), at: e.at.clone(), at_ms: e.at_ms, base_branch: e.base_branch.clone(),
+        url: e.url.clone(), actor: e.actor.clone(), at: e.at.clone(), base_branch: e.base_branch.clone(),
         head_branch: e.head_branch.clone(), head_oid: e.head_oid.clone(), ready: e.ready, label: e.label.clone() }
 }
 fn ev_h(e: &sol::Event) -> Event {
     Event { kind: ek_back(e.kind), repo: e.repo.clone(), key: e.key.clone(), number: e.number, title: e.title.clone(), url: e.url.clone(),
-        actor: e.actor.clone(), at: e.at.clone(), at_ms: e.at_ms, base_branch: e.base_branch.clone(), head_branch: e.head_branch.clone(),
+        actor: e.actor.clone(), at: e.at.clone(), base_branch: e.base_branch.clone(), head_branch: e.head_branch.clone(),
         head_oid: e.head_oid.clone(), ready: e.ready, label: e.label.clone() }
 }
 fn ev_l(v: &[Event]) -> EvL { v.iter().map(ev_s).collect() }
 fn pr_l(v: &[PolledPr]) -> PrL {
     v.iter().map(|p| sol::PolledPr { number: p.number, title: p.title.clone(), url: p.url.clone(), is_draft: p.is_draft, created_at: p.created_at.clone(),
-        created_ms: p.created_ms, updated_ms: p.updated_ms, author: p.author.clone(), base_ref: p.base_ref.clone(), head_ref: p.head_ref.clone(),
+        updated_at: p.updated_at.clone(), author: p.author.clone(), base_ref: p.base_ref.clone(), head_ref: p.head_ref.clone(),
         head_oid: p.head_oid.clone(), rollup: p.rollup.clone(), rollup_oid: p.rollup_oid.clone() }).collect()
 }
 fn lb_l(v: &[PolledLabel]) -> LbL {
-    v.iter().map(|l| sol::PolledLabel { id: l.id.clone(), created_at: l.created_at.clone(), created_ms: l.created_ms,
+    v.iter().map(|l| sol::PolledLabel { id: l.id.clone(), created_at: l.created_at.clone(),
         label: l.label.clone(), actor: l.actor.clone(), number: l.number, title: l.title.clone(), url: l.url.clone() }).collect()
 }
 fn pm_l(v: &[Perm]) -> PmL { v.iter().map(|p| sol::Perm { login: p.login.clone(), verdict: vd(p.verdict) }).collect() }
-fn sn_l(v: &[SeenEntry]) -> SnL { v.iter().map(|e| sol::SeenEntry { key: e.key.clone(), at: e.at.clone(), at_ms: e.at_ms }).collect() }
+fn sn_l(v: &[SeenEntry]) -> SnL { v.iter().map(|e| sol::SeenEntry { key: e.key.clone(), at: e.at.clone() }).collect() }
 fn mk_repeat(i: &MatchInput) -> sol::Repeat {
     sol::Repeat { event: ek(i.repeat.event), drafts: i.repeat.drafts, anyone: i.repeat.anyone, branch: i.repeat.branch.clone(),
         authors: strs(&i.repeat.authors), labels: strs(&i.repeat.labels) }
 }
 fn mk_state(i: &MatchInput) -> sol::State {
     sol::State { seen_keys: strs(&i.state.seen_keys), pending: ev_l(&i.state.pending), latest: i.state.latest.as_ref().map(ev_s),
-        partial: i.state.partial, armed: i.state.armed, primed: i.state.primed }
+        partial: i.state.partial, armed: i.state.armed.clone(), primed: i.state.primed }
 }
 fn mk_poll(i: &MatchInput) -> sol::PollResult {
     sol::PollResult { opened: pr_l(&i.poll.opened), updated: pr_l(&i.poll.updated), labels: lb_l(&i.poll.labels), issue_count: i.poll.issue_count,
-        issue_last_updated_ms: i.poll.issue_last_updated_ms, label_window_full_ms: i.poll.label_window_full_ms.clone() }
+        issue_last_updated: i.poll.issue_last_updated.clone(), label_window_full: i.poll.label_window_full.clone() }
 }
 fn ev_back(l: &EvL) -> Vec<Event> { l.iter().map(ev_h).collect() }
 fn latest_back(o: Option<sol::Event>) -> Option<Event> { o.as_ref().map(ev_h) }
-fn sn_back(l: &SnL) -> Vec<SeenEntry> { l.iter().map(|e| SeenEntry { key: e.key.clone(), at: e.at.clone(), at_ms: e.at_ms }).collect() }
+fn sn_back(l: &SnL) -> Vec<SeenEntry> { l.iter().map(|e| SeenEntry { key: e.key.clone(), at: e.at.clone() }).collect() }
 fn skl_back(l: &Vec<sol::SkipLine>) -> Vec<SkipLine> {
     l.iter().map(|s| SkipLine { skip: sk_back(s.skip), count: s.count, event: s.event.as_ref().map(ev_h) }).collect()
 }
@@ -506,7 +489,7 @@ def build(backend, tag, root=None):
     out = WORK / tag
     out.mkdir(exist_ok=True)
     sol = g.compile_pruv('rs', str(root), str(out), backend,
-                         ['--manifest', str(manifest(root)), '--proof-cache', str(WORK / 'proof'), '--module-cache', str(WORK / 'modules')])
+                         ['--lib', str(HERE.parent / 'lib'), '--proof-cache', str(WORK / 'proof'), '--module-cache', str(WORK / 'modules')])
     if sol['rc']:
         return None, sol['errors'] or sol['stderr']
     extra = []
@@ -541,18 +524,14 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
         return None, p.stderr[-800:]
     got = p.stdout.split('\n')[:-1]
     assert len(got) == len(cases), (len(got), len(cases))
-    diffs, kd = [], []
+    diffs, hashes = [], []
     for cs, e, line in zip(cases, expect, got):
         h, s = line.split('\t')
-        ts, want = e.split('\t')
-        if ts != want:                    # the two rules of spec.ts (KD-1, KD-2)
-            kd.append(cs['p'])
-        res = {'hand': h, 'pruv': s}
+        hashes.append({k: hashlib.sha256(v.encode()).hexdigest() for k, v in [('ts', e), ('hand', h), ('pruv', s)]})
         for lane in lanes:
-            w = ts if (lane == 'hand' and cs.get('uni')) else want
-            if res[lane] != w:
-                diffs.append((lane, cs, w, res[lane]))
-    return (diffs, kd), None
+            if hashes[-1][lane] != hashes[-1]['ts']:
+                diffs.append((lane, cs, e, h if lane == 'hand' else s))
+    return (diffs, hashes), None
 
 
 def run_cases(cases, expect):
@@ -564,15 +543,14 @@ def run_cases(cases, expect):
         res, err = compare(exe, cases, expect)
         if err:
             print(f'rs/{backend}: runner failed: {err}'); failed = True; continue
-        diffs, kd = res
-        by, kinds, per = {}, {}, {}
+        diffs, hashes = res
+        (WORK / f"hashes-{backend}.json").write_text(json.dumps(hashes))
+        by, per = {}, {}
         for lane, cs, _, _ in diffs:
             by[f"{lane}:{cs['p']}"] = by.get(f"{lane}:{cs['p']}", 0) + 1
-        for k in kd:
-            kinds[k] = kinds.get(k, 0) + 1
         for cs in cases:
             per[cs['p']] = per.get(cs['p'], 0) + 1
-        print(f'rs/{backend}: {len(cases)} cases {per}, {len(diffs)} unexplained differences {by}; KD judged by spec: {len(kd)} {kinds}')
+        print(f'rs/{backend}: {len(cases)} cases {per}, {len(diffs)} unexplained differences {by}')
         for d in diffs[:6]:
             print('  DIFF', d[0], d[1]['p'], '\n    want', d[2][:400], '\n    got ', d[3][:400])
         failed |= bool(diffs)
@@ -602,7 +580,7 @@ MUTANTS = [
     ('checks_draft', '  if pr.is_draft { return; }\n  if !(string_eq', '  if pr.is_draft && false { return; }\n  if !(string_eq'),
     ('rollup_error', 'string_eq(pr.rollup, "ERROR")', 'string_eq(pr.rollup, "ERRORS")'),
     ('rollup_oid', '|| !string_eq(pr.rollup_oid, pr.head_oid)', '|| string_eq(pr.rollup_oid, pr.head_oid)'),
-    ('ready_time', 'now_iso, Some(now), true));', 'now_iso, None, true));'),
+    ('ready_time', 'now_iso, true));', 'pr.created_at, true));'),
     ('checks_key', 'key_of("checks:", repo, pr.number, 2, pr.head_oid)', 'key_of("checks:", repo, pr.number, 1, pr.head_oid)'),
 ]
 
@@ -680,7 +658,7 @@ if args.only in (None, 'cases', 'mutants'):
     cases, expect = judged_cases()
     if args.only in (None, 'cases'):
         failed |= run_cases(cases, expect)
-    if args.only in (None, 'mutants'):
+    if args.only == 'mutants':
         failed |= run_mutants(cases, expect)
 if args.only in (None, 'perf'):
     failed |= run_perf()

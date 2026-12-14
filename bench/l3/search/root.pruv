@@ -1,0 +1,291 @@
+mod json;
+mod lex;
+mod parse;
+mod asyncdisp;
+mod keyredact;
+mod searchmatch;
+mod snippet;
+
+pub struct Display { hide: bool, english: bool, keys: Vec<String>, escaped: Vec<String> }
+pub struct Action { action: String, code: String, summary: String, detail: String }
+pub struct Named { id: String, text: String }
+pub struct Task { id: String, turn: String, description: String, task: String, archived: bool, full: Option<String> }
+pub struct Turn {
+  id: String, created: String, prompt: String, reply: String, kept: bool,
+  attachments: Vec<String>, steers: Vec<Named>, files: Vec<String>, actions: Vec<Action>, delivery: bool, chars: i64, delivered: String, ids: Vec<String>, children: Vec<String>
+}
+pub struct Child { id: String, session: String, title: String }
+pub struct Session {
+  id: String, title: String, path: String, updated: String, engine: String,
+  temporary: bool, allowed: bool, alive: bool, turns: Vec<Turn>, tasks: Vec<Task>, results: Vec<Child>
+}
+pub struct Hit { turn: String, target: String, area: String, snippet: String, at: String }
+pub struct Group {
+  id: String, title: String, updated: String, engine: String,
+  title_match: bool, hits: Vec<Hit>, more: i64
+}
+pub struct Results { query: String, sessions: Vec<Group>, truncated: bool, skipped: i64 }
+struct Scan { hits: Vec<Hit>, count: i64, first: String }
+
+fn trim_query(s: str) -> ref str from(s) {
+  let mut start: i64=0;
+  let mut end: i64=0;
+  for (i,c) in s.char_indices()
+    invariant 0<=start && start<=end && end<=index(c) && is_char_boundary(s,start) && is_char_boundary(s,end)
+  {
+    if (c.is_whitespace() && i64(c)!=133) || i64(c)==65279 { continue; }
+    if end==0 { start=i; }
+    end=i+i64(c.len_utf8());
+  }
+  return subview(s,start,end);
+}
+fn fold(c: u8) -> i64 {
+  if 65<=c && c<=90 { return i64(c)+32; }
+  return i64(c);
+}
+
+fn spot(s: str, q: str) -> Option<i64>
+  ensures is_some(result) ==> (0 <= some_val(result) && some_val(result)+len(q)<=len(s) && is_char_boundary(s,some_val(result)) && is_char_boundary(s,some_val(result)+len(q)))
+{
+  for (i,c) in s.char_indices() {
+    if i+len(q)>len(s) { break; }
+    let mut k: i64 = 0;
+    while k<len(q) && fold(u8(s[i+k]))==fold(u8(q[k]))
+      invariant 0<=k && k<=len(q)
+      decreases len(q)-k
+    { k=k+1; }
+    if k==len(q) && is_char_boundary(s,i+len(q)) { return Some(i); }
+  }
+  return None;
+}
+
+fn field(p: Display,t: Turn,q: str,area: str,id: str,value: str,first: bool,inout a: Scan) -> () ! alloc {
+  if first && a.count>0 { return; }
+  if let Some(i) = spot(value,q) {
+    if a.count<1099511627776 { a.count=a.count+1; }
+    if first { a.first=string_from(area); return; }
+    if len(a.hits)>=3 || len(value)>1099511627770 || len(id)>1099511627750 { return; }
+    let mut target: String = string_new();
+    if area=="steer" { target=string_from("steer:"); }
+    if area=="delegation" { target=string_from("delegation:"); }
+    target=string_push_str(move target,id);
+    if area=="reply" || area=="result" || area=="tool" { target=string_push_str(move target,":reply"); }
+    let mut preview: String=string_new();
+    if p.hide {
+      let shown: String=redact(p,value);
+      preview=hidden(shown,q);
+    } else {
+      preview=crate::snippet::snippet(value,usize(i),usize(i+len(q)),false);
+    }
+    let hit: Hit = Hit { turn:string_from(t.id),target:move target,area:string_from(area),
+      snippet:move preview,at:string_from(t.created) };
+    a.hits=vec_push::<Hit>(move a.hits,move hit);
+  }
+}
+
+fn fields(p: Display,s: Session,t: Turn,q: str,participant: bool,first: bool,code: bool,inout a: Scan) -> () ! alloc {
+  display(p,t,q,"prompt",t.id,t.prompt,first,inout a);
+  if !participant {
+    for ix in 0..len(t.attachments) {
+    let file: ref str=vec_get::<String>(t.attachments,ix); field(p,t,q,"attachment",t.id,file,first,inout a); }
+    for ix in 0..len(t.steers) {
+    let steer: ref Named=vec_get::<Named>(t.steers,ix); display(p,t,q,"steer",steer.id,steer.text,first,inout a); }
+  }
+  field(p,t,q,"reply",t.id,t.reply,first,inout a);
+  if participant { return; }
+  for ix in 0..len(t.files) {
+    let path: ref str=vec_get::<String>(t.files,ix); field(p,t,q,"result",t.id,path,first,inout a); }
+  for ix in 0..len(t.actions) {
+    if first && a.count>0 { return; }
+    let r: ref Action=vec_get::<Action>(t.actions,ix);
+    if len(r.action)+len(r.code)+len(r.summary)+len(r.detail)>1099511627773 { continue; }
+    let mut line: String = string_push_str(string_from(r.action)," ");
+    if code { line=string_push_str(move line,r.code); }
+    line=string_push_str(move line," ");
+    line=string_push_str(move line,r.summary);
+    line=string_push_str(move line," ");
+    line=string_push_str(move line,r.detail);
+    field(p,t,q,"tool",t.id,line,first,inout a);
+  }
+  for ix in 0..len(s.tasks) {
+    if first && a.count>0 { return; }
+    let d: ref Task=vec_get::<Task>(s.tasks,ix);
+    if d.turn!=t.id { continue; }
+    if d.archived {
+      if let Some(full)=d.full { field(p,t,q,"delegation",d.id,full,first,inout a); continue; }
+    }
+    field(p,t,q,"delegation",d.id,d.task,first,inout a);
+  }
+}
+
+fn newest(a: Session,b: Session) -> i64 { return str_cmp(b.updated,a.updated); }
+
+pub fn search(p: Display,list: Vec<Session>, query: str, participant: bool, skip: i64) -> Results ! alloc
+  requires len(list)<1073741824 && skip>=0
+{
+  let q: ref str=trim_query(query);
+  let mut rows: Vec<Group> = vec_new::<Group>();
+  if len(q)==0 || q.encode_utf16().count()>200 {
+    return Results { query:string_new(),sessions:move rows,truncated:false,skipped:0 };
+  }
+  let mut cut: bool=false;
+  let mut skipped: i64=0;
+  let mut order: Vec<ref Session> = vec_new::<ref Session>();
+  for i in 0..len(list)
+    invariant len(order)<=i
+  {
+    let s: ref Session=vec_get::<Session>(list,i);
+    if !s.temporary && (!participant || s.allowed) { vec_push::<ref Session>(inout order,vec_get::<Session>(list,i)); }
+  }
+  vec_sort_by::<ref Session>(inout order,newest);
+  let mut accepted: i64=0;
+  for j in 0..len(order)
+    invariant 0<=skipped && skipped<=j && len(rows)<=accepted && accepted<=50
+  {
+    let s: ref Session=vec_get::<ref Session>(order,j);
+    let title: bool=found(s.title,q) || (!participant && found(s.path,q));
+    if skipped<skip && title { skipped=skipped+1; continue; }
+    let mut a: Scan=Scan { hits:vec_new::<Hit>(),count:0,first:string_new() };
+    for ix in (0..len(s.turns)).rev() {
+    let t: ref Turn=vec_get::<Turn>(s.turns,ix);
+      if !t.kept { fields(p,s,t,q,participant,skipped<skip,true,inout a); }
+      if skipped<skip && a.count>0 { break; }
+    }
+    if a.count==0 && !title { continue; }
+    if skipped<skip { skipped=skipped+1; continue; }
+    if accepted>=50 { cut=true; break; }
+    accepted=accepted+1;
+    if !s.alive { continue; }
+    let engine: String=if len(s.engine)==0 { string_from("codex") } else { string_from(s.engine) };
+    let more: i64=max(0,max(0,a.count)-len(a.hits));
+    let hits: Vec<Hit> = move a.hits;
+    let shown: String=if p.hide { redact(p,s.title) } else { string_from(s.title) };
+    rows=vec_push::<Group>(move rows,Group { id:string_from(s.id),title:move shown,updated:string_from(s.updated),engine:move engine,title_match:title,hits:move hits,more:more });
+  }
+  return Results { query:string_from(q),sessions:move rows,truncated:cut,skipped:skip };
+}
+fn found(s: str,q: str) -> bool { return match spot(s,q) { Some(x)=>true,None=>false }; }
+
+pub struct Detail {
+  turn: String, areas: Vec<String>, delivery: bool, chars: i64,
+  task_count: i64, child_count: i64, tasks: Vec<Named>, children: Vec<Named>
+}
+
+fn clip(s: str) -> String ! alloc {
+  let mut left: usize=40;
+  for (i,c) in s.char_indices() {
+    if c.len_utf16()>left { return string_from(subview(s,0,i)); }
+    left=left-c.len_utf16();
+  }
+  return string_from(s);
+}
+
+fn member(ids: Vec<String>,id: str) -> bool {
+  for i in 0..len(ids) { if vec_get::<String>(ids,i)==id { return true; } }
+  return false;
+}
+
+fn name(s: Session,id: str) -> String ! alloc {
+  for i in 0..len(s.tasks) {
+    let d: ref Task=vec_get::<Task>(s.tasks,i);
+    if d.id==id {
+      if len(d.description)>0 { return clip(d.description); }
+      if len(d.task)>0 { return clip(d.task); }
+      break;
+    }
+  }
+  return clip(id);
+}
+
+pub fn find(p: Display,s: Session,query: str,participant: bool,detail: bool) -> Vec<Detail> ! alloc {
+  let q: ref str=trim_query(query);
+  let mut items: Vec<Detail> = vec_new::<Detail>();
+  if (!detail && len(q)==0) || q.encode_utf16().count()>200 || (participant && !s.allowed) { return move items; }
+  for i in 0..len(s.turns)
+    invariant len(items)<=i
+  {
+    let t: ref Turn=vec_get::<Turn>(s.turns,i);
+    let mut a: Scan=Scan { hits:vec_new::<Hit>(),count:0,first:string_new() };
+    if len(q)>0 { fields(p,s,t,q,participant,true,detail,inout a); }
+    let show: bool=detail && t.delivery;
+    let matched: bool=show && (len(q)==0 || found(t.delivered,q));
+    if a.count==0 && !matched { continue; }
+    let mut tasks: Vec<Named> = vec_new::<Named>();
+    let mut children: Vec<Named> = vec_new::<Named>();
+    if show {
+      for j in 0..len(t.ids) {
+        if len(tasks)>=3 { break; }
+        let id: ref str=vec_get::<String>(t.ids,j);
+        if !member(t.children,id) {
+          tasks=vec_push::<Named>(move tasks,Named { id:string_from(id),text:name(s,id) });
+        }
+      }
+      for j in 0..len(t.children) {
+        if len(children)>=3 { break; }
+        let id: ref str=vec_get::<String>(t.children,j);
+        for k in 0..len(s.results) {
+          let r: ref Child=vec_get::<Child>(s.results,k);
+          if r.id==id {
+            if len(children)<3 { children=vec_push::<Named>(move children,Named { id:string_from(r.session),text:clip(r.title) }); }
+            break;
+          }
+        }
+      }
+    }
+    let mut areas: Vec<String> = vec_new::<String>();
+    if detail && len(a.first)>0 {
+      let area: String=move a.first;
+      areas=vec_push::<String>(move areas,move area);
+    }
+    if matched { areas=vec_push::<String>(move areas,string_from("delivery")); }
+    items=vec_push::<Detail>(move items,Detail { turn:string_from(t.id),areas:move areas,delivery:show,chars:t.chars,
+      task_count:len(t.ids)-len(t.children),child_count:len(t.children),tasks:move tasks,children:move children });
+  }
+  return move items;
+}
+
+pub struct Score { tokens: Vec<String>, matched: Option<i64>, path: Option<f64> }
+pub fn score(query: str,target: str) -> Score ! alloc {
+  let lower: String=query.to_lowercase();
+  let text: String=target.to_lowercase();
+  let tokens: Vec<String> = split_words(lower);
+  return evaluate(move tokens,text);
+}
+fn split_words(lower: str) -> Vec<String> ! alloc {
+  let mut tokens: Vec<String> = vec_new::<String>();
+  let mut start: i64=0;
+  for (i,c) in lower.char_indices()
+    invariant 0<=start && start<=index(c) && is_char_boundary(lower,start) && len(tokens)<=start
+  {
+    if (c.is_whitespace() && i64(c)!=133) || i64(c)==65279 {
+      if start<i { tokens=vec_push::<String>(move tokens,string_from(subview(lower,start,i))); }
+      start=i+i64(c.len_utf8());
+    }
+  }
+  if start<len(lower) { tokens=vec_push::<String>(move tokens,string_from(subview(lower,start,len(lower)))); }
+  return move tokens;
+}
+fn evaluate(take tokens: Vec<String>,text: str) -> Score ! alloc {
+  if len(tokens)>1000 || len(text)>1048576 { return Score { tokens:move tokens,matched:None,path:None }; }
+  let matched: Option<i64> = crate::searchmatch::match_score(tokens,text);
+  let path: Option<f64> = crate::searchmatch::path_match_score(tokens,text);
+  return Score { tokens:move tokens,matched:matched,path:path };
+}
+
+fn redact(p: Display,s: str) -> String ! alloc {
+  if len(s)>1073741824 { return string_new(); }
+  return crate::keyredact::redact_provider_keys(s,p.keys,p.escaped);
+}
+fn hidden(shown: str,q: str) -> String ! alloc {
+  if len(shown)>1099511627770 { return string_new(); }
+  if let Some(i)=spot(shown,q) { return crate::snippet::snippet(shown,usize(i),usize(i+len(q)),true); }
+  return crate::snippet::snippet(shown,0,0,true);
+}
+fn display(p: Display,t: Turn,q: str,area: str,id: str,value: str,first: bool,inout a: Scan) -> () ! alloc {
+  if first && a.count>0 { return; }
+  if value.contains("<send_user_message_question_reply>") {
+    let lang: crate::asyncdisp::Lang=if p.english { crate::asyncdisp::Lang::En } else { crate::asyncdisp::Lang::Ko };
+    let shown: String=crate::asyncdisp::async_reply_display(value,lang);
+    field(p,t,q,area,id,shown,first,inout a);
+  } else { field(p,t,q,area,id,value,first,inout a); }
+}

@@ -1,0 +1,831 @@
+mod githist;
+
+pub struct Commit {
+  oid: String, short: String, parents: Vec<String>, author: String, at: i64,
+  subject: String, refs: Vec<crate::githist::HistoryRef>
+}
+pub struct Page { commits: Vec<Commit>, more: bool }
+pub struct Detail {
+  oid: String, short: String, parents: Vec<String>, parent: String, author: String,
+  author_at: i64, committer: String, committer_at: i64, subject: String, body: String,
+  truncated: bool, files: Vec<crate::githist::CommitFile>, incomplete: Notice, error: String
+}
+pub struct Item { oid: String, short: String, author: String, at: i64, subject: String,
+  path: String, old_path: String, kind: String }
+pub struct History { path: String, items: Vec<Item>, more: bool }
+
+fn parts(s: str,sep: char,inout out: Vec<ref str>) -> () from(s) ! alloc {
+  for v in s.split(sep) {
+    if len(out)<1099511627776 { vec_push::<ref str>(inout out,v); }
+  }
+}
+fn owned(v: Vec<ref str>,i: i64) -> String ! alloc requires i>=0 {
+  if i<len(v) { return string_from(vec_get::<ref str>(v,i)); }
+  return string_new();
+}
+fn numeric(v: Vec<ref str>,i: i64) -> i64 requires i>=0 {
+  if i<len(v) { return number(vec_get::<ref str>(v,i)); }
+  return 0;
+}
+fn number(s: str) -> i64 { return match str_parse_i64(s.trim()) { Some(v)=>v,None=>0 }; }
+fn short_id(s: str) -> String ! alloc {
+  if len(s)>=7 && is_char_boundary(s,7) { return string_from(subview(s,0,7)); }
+  return string_new();
+}
+fn words(s: str) -> Vec<String> ! alloc {
+  let mut out: Vec<String> = vec_new::<String>();
+  for word in s.split(' ') {
+    if len(word)>0 && len(out)<1099511627776 { out=vec_push::<String>(move out,string_from(word)); }
+  }
+  return move out;
+}
+fn commit(oid: str,v: Vec<ref str>) -> Commit ! alloc {
+  let mut parents: Vec<String> = vec_new::<String>();
+  if len(v)>1 { parents=words(vec_get::<ref str>(v,1)); }
+  let mut refs: Vec<crate::githist::HistoryRef> = vec_new::<crate::githist::HistoryRef>();
+  if len(v)>5 { let decoration: ref str=vec_get::<ref str>(v,5); if len(decoration)<=17179869184 { refs=crate::githist::parse_refs(decoration); } }
+  return Commit { oid:string_from(oid),short:short_id(oid),parents:move parents,author:owned(v,2),at:numeric(v,3),subject:owned(v,4),refs:move refs };
+}
+fn page(out: str,cut: bool) -> Page ! alloc {
+  let mut commits: Vec<Commit> = vec_new::<Commit>();
+  let mut more: bool=cut;
+  let mut records: Vec<ref str> = vec_new::<ref str>(); parts(out,'\u{1e}',inout records);
+  for i in 0..len(records) {
+    if i+1>=len(records) { break; }
+    let piece: ref str=vec_get::<ref str>(records,i);
+    let mut v: Vec<ref str> = vec_new::<ref str>(); parts(piece,'\u{1f}',inout v);
+    if len(v)==0 { continue; }
+    let first: ref str=vec_get::<ref str>(v,0);
+    let oid: ref str=record_start(first);
+    if !crate::githist::is_oid(oid) { continue; }
+    if len(commits)>=100 { more=true; break; }
+    commits=vec_push::<Commit>(move commits,commit(oid,v));
+  }
+  return Page { commits:move commits,more:more };
+}
+pub fn list(bytes: [u8],cut: bool) -> Page ! alloc {
+  let out: String=string_from_utf8_lossy(bytes);
+  return page(out,cut);
+}
+
+fn body_text(meta: str) -> ref str from(meta) {
+  let mut fields: i64=0;
+  for (i,c) in meta.char_indices()
+    invariant 0<=fields && fields<5
+  {
+    if i64(c)==31 {
+      fields=fields+1;
+      if fields==5 { return subview(meta,i+1,len(meta)); }
+    }
+  }
+  return subview(meta,len(meta),len(meta));
+}
+fn body_end(s: str) -> i64
+  ensures 0<=result && result<=len(s) && is_char_boundary(s,result)
+{
+  let mut left: usize=20000;
+  for (i,c) in s.char_indices() {
+    if c.len_utf16()>left { return i; }
+    left=left-c.len_utf16();
+  }
+  return len(s);
+}
+fn pick(parents: Vec<String>,wanted: str) -> String ! alloc {
+  if len(wanted)==0 {
+    if len(parents)>0 { return string_from(vec_get::<String>(parents,0)); }
+    return string_new();
+  }
+  if !crate::githist::is_oid(wanted) { return string_from("parentIdInvalid"); }
+  for i in 0..len(parents) {
+    if vec_get::<String>(parents,i)==wanted { return string_from(wanted); }
+  }
+  return string_from("notParent");
+}
+fn details(oid: str,parents_line: str,wanted: str,meta: str,changed: str,meta_cut: bool,diff_cut: bool) -> Detail ! alloc {
+  let mut parents: Vec<String> = words(parents_line.trim());
+  let mut error: String=string_new();
+  if !crate::githist::is_oid(oid) { error=string_from("commitIdInvalid"); }
+  else if len(parents)==0 || vec_get::<String>(parents,0)!=oid { error=string_from("commitMissing"); }
+  if len(parents)>0 { vec_drain::<String>(inout parents,0,1); }
+  let parent: String=pick(parents,wanted);
+  if len(error)==0 && (parent=="notParent" || parent=="parentIdInvalid") { error=string_from(parent); }
+  let mut v: Vec<ref str> = vec_new::<ref str>();
+  parts(meta,'\u{1f}',inout v);
+  let tail: ref str=body_text(meta);
+  let full: ref str=tail.trim();
+  let end: i64=body_end(full);
+  let mut files: Vec<crate::githist::CommitFile> = vec_new::<crate::githist::CommitFile>();
+  if len(changed)<=17179869184 { files=crate::githist::parse_name_status(changed,diff_cut); }
+  let mut reason: Notice=notice("","");
+  if diff_cut { reason=notice("출력이 한도(4 MB)를 넘어 다 읽지 못했어.","wireWork.git.history.outputLimit"); }
+  else if meta_cut { reason=notice("출력이 한도(1 MB)를 넘어 다 읽지 못했어.","wireWork.git.history.outputLimit"); }
+  else if len(files)>2000 { reason=notice("파일이 2000개를 넘어 앞의 2000개만 보여.","wireWork.git.history.filesLimit"); }
+  if len(files)>2000 { vec_truncate::<crate::githist::CommitFile>(inout files,2000); }
+  return Detail { oid:string_from(oid),short:short_id(oid),parents:move parents,parent:move parent,author:owned(v,0),
+    author_at:numeric(v,1),committer:owned(v,2),committer_at:numeric(v,3),subject:owned(v,4),
+    body:string_from(subview(full,0,end)),truncated:meta_cut || end<len(full),files:move files,incomplete:move reason,error:move error };
+}
+pub fn detail(oid: str,line: [u8],wanted: str,meta: [u8],changed: [u8],meta_cut: bool,diff_cut: bool) -> Detail ! alloc {
+  let p: String=string_from_utf8_lossy(line);
+  let m: String=string_from_utf8_lossy(meta);
+  let d: String=string_from_utf8_lossy(changed);
+  return details(oid,p,wanted,m,d,meta_cut,diff_cut);
+}
+// ---------------------------------------------------------------- unquote (git-history.ts:601)
+// The byte of a simple escape `\x` (`t n r a b f v " \`).
+fn simple_escape(c: u8) -> Option<u8>
+{
+  if c == 116 { return Some(9); }
+  if c == 110 { return Some(10); }
+  if c == 114 { return Some(13); }
+  if c == 97 { return Some(7); }
+  if c == 98 { return Some(8); }
+  if c == 102 { return Some(12); }
+  if c == 118 { return Some(11); }
+  if c == 34 { return Some(34); }
+  if c == 92 { return Some(92); }
+  return None;
+}
+
+fn is_octal(c: u8, top: u8) -> bool
+  ensures result == (c >= 48 && c <= top)
+{
+  return c >= 48 && c <= top;
+}
+
+fn unquote(value: str) -> String ! alloc
+{
+  let n: usize = len(value);
+  if n == 0 || value[0] != 34 || value[n - 1] != 34 {
+    return string_from(value);
+  }
+  if n == 1 {
+    return string_new();
+  }
+  let hi: usize = n - 1;
+  let size: usize = hi - 1;
+  let mut buf: [u8] = alloc(i64(size), 0);
+  let mut o: usize = 0;
+  let mut i: usize = 1;
+  while i < hi
+    invariant 1 <= i && i <= hi && o <= i - 1 && len(buf) == hi - 1
+    decreases hi - i
+  {
+    let c: u8 = value[i];
+    if c != 92 {
+      buf[o] = i64(c);
+      o = o + 1;
+      i = i + 1;
+      continue;
+    }
+    let mut next: Option<u8> = None;
+    if i + 1 < hi {
+      next = simple_escape(value[i + 1]);
+    }
+    match next {
+      Some(byte) => {
+        buf[o] = i64(byte);
+        o = o + 1;
+        i = i + 2;
+        continue;
+      }
+      None => {}
+    }
+    if i + 3 < hi && is_octal(value[i + 1], 51) && is_octal(value[i + 2], 55) && is_octal(value[i + 3], 55) {
+      buf[o] = i64(value[i + 1] - 48) * 64 + i64(value[i + 2] - 48) * 8 + i64(value[i + 3] - 48);
+      o = o + 1;
+      i = i + 4;
+      continue;
+    }
+    buf[o] = i64(c);
+    o = o + 1;
+    i = i + 1;
+  }
+  return text_of(subview(buf, 0, i64(o)));
+}
+
+fn status(s: str) -> bool {
+  if len(s)<2 || !(s[0]==65 || s[0]==77 || s[0]==68 || s[0]==82 || s[0]==84 || s[0]==67) { return false; }
+  for i in 1..len(s) {
+    if s[i]==9 { return true; }
+    if s[i]<48 || s[i]>57 { return false; }
+  }
+  return false;
+}
+
+fn item(oid: str,v: Vec<ref str>,lines: Vec<ref str>,tracking: str) -> Item ! alloc {
+  let mut path: String=string_new();
+  let mut old_path: String=string_new();
+  let mut kind: String=string_from("modified");
+  let mut changed: bool=false;
+  if len(lines)>0 {
+    for j in 1..len(lines) {
+      let line: ref str=vec_get::<ref str>(lines,j);
+      if !status(line) { continue; }
+      let mut cols: Vec<ref str> = vec_new::<ref str>();
+      parts(line,'\t',inout cols);
+      if line.starts_with("R") && len(cols)>=3 {
+        old_path=unquote(vec_get::<ref str>(cols,1));
+        path=unquote(vec_get::<ref str>(cols,2));
+        kind=string_from("renamed");
+        changed=true;
+      } else if len(cols)>=2 {
+        path=unquote(vec_get::<ref str>(cols,1));
+        if line.starts_with("A") { kind=string_from("added"); }
+        if line.starts_with("D") { kind=string_from("deleted"); }
+        changed=true;
+      }
+      break;
+    }
+  }
+  if !changed { path=string_from(tracking); }
+  return Item { oid:string_from(oid),short:short_id(oid),author:owned(v,1),at:numeric(v,2),subject:owned(v,3),
+    path:move path,old_path:move old_path,kind:move kind };
+}
+fn follow(out: str,path: str,cut: bool) -> History ! alloc {
+  let mut pieces: Vec<ref str> = vec_new::<ref str>();
+  parts(out,'\u{1e}',inout pieces);
+  let mut items: Vec<Item> = vec_new::<Item>();
+  let mut tracking: String=string_from(path);
+  for i in 0..len(pieces)
+    invariant len(items)<=i
+  {
+    if i==0 || (cut && i+1==len(pieces)) { continue; }
+    let piece: ref str=vec_get::<ref str>(pieces,i);
+    let mut lines: Vec<ref str> = vec_new::<ref str>();
+    parts(piece,'\n',inout lines);
+    if len(lines)==0 { continue; }
+    let header: ref str=vec_get::<ref str>(lines,0);
+    let mut v: Vec<ref str> = vec_new::<ref str>();
+    parts(header,'\u{1f}',inout v);
+    if len(v)==0 { continue; }
+    let oid: ref str=vec_get::<ref str>(v,0);
+    if !crate::githist::is_oid(oid) { continue; }
+    let row: Item=item(oid,v,lines,tracking);
+    if row.kind=="renamed" { tracking=string_from(row.old_path); }
+    items=vec_push::<Item>(move items,move row);
+  }
+  let more: bool=cut || len(items)>=200;
+  return History { path:string_from(path),items:move items,more:more };
+}
+pub fn file_history(bytes: [u8],prefix: str,rel: str,cut: bool) -> History ! alloc
+  requires len(prefix)+len(rel)<=1099511627776
+{
+  let out: String=string_from_utf8_lossy(bytes);
+  let path: String=string_push_str(string_from(prefix),rel);
+  return follow(out,path,cut);
+}
+fn text_of(b: [u8]) -> String ! alloc { return string_from_utf8_lossy(b); }
+
+pub struct Side { missing: bool, text: String, reason: String, key: String }
+pub struct View { path: String, old_path: String, kind: String, before: String, after: String, viewable: bool, reason: String, key: String }
+fn failure(reason: str) -> Side ! alloc {
+  return Side { missing:len(reason)==0,text:string_new(),reason:string_from(reason),key:string_new() };
+}
+fn valid(s: str,mode: i64) -> bool {
+  if len(s)==0 { return false; }
+  for i in 0..len(s) {
+    let c: i64=s[i];
+    if c>=48 && c<=57 { continue; }
+    if mode==1 && c>=97 && c<=102 { continue; }
+    if mode==2 && ((c>=97 && c<=122) || (c>=65 && c<=90) || c==95) { continue; }
+    return false;
+  }
+  return true;
+}
+fn content(s: str) -> String ! alloc {
+  let mut start: i64=0;
+  for (i,c) in s.char_indices()
+    invariant 0<=start && start<=index(c) && is_char_boundary(s,start)
+  {
+    if i>=6 || i64(c)!=65279 { break; }
+    start=i+i64(c.len_utf8());
+  }
+  return string_from(subview(s,start,len(s)));
+}
+fn side_issue(take error: Notice) -> Side ! alloc {
+  let text: String=move error.text;
+  let key: String=move error.key;
+  return Side { missing:false,text:string_new(),reason:move text,key:move key };
+}
+fn side(info: str,b: [u8],check: Status,blob: Status) -> Side ! alloc {
+  if check.timeout || check.overflow { return side_issue(incomplete(check,10,0)); }
+  let line: ref str=info.trim();
+  if missing(line) { return failure(""); }
+  let mut v: Vec<ref str> = vec_new::<ref str>();
+  parts(line,' ',inout v);
+  if len(v)!=3 || !valid(vec_get::<ref str>(v,0),1) || !valid(vec_get::<ref str>(v,1),2) || !valid(vec_get::<ref str>(v,2),0) {
+    return failure("파일 정보를 읽지 못했어.");
+  }
+  let kind: ref str=vec_get::<ref str>(v,1);
+  if kind=="commit" { return failure("하위 모듈이라 비교를 보일 수 없어."); }
+  if kind!="blob" { return failure("파일이 아니라 비교를 보일 수 없어."); }
+  let size: Option<i64> = str_parse_i64(vec_get::<ref str>(v,2));
+  if match size { Some(n)=>n>2097152,None=>true } { return failure("파일이 2 MiB 를 넘어 비교를 보일 수 없어."); }
+  if blob.code!=0 || blob.timeout || blob.overflow { return side_issue(read_issue(blob,"blob")); }
+  for i in 0..min(8000,len(b)) { if b[i]==0 { return failure("이진 파일이라 비교를 보일 수 없어."); } }
+  if let Some(s)=str_from_utf8_view(b) { return Side { missing:false,text:content(s),reason:string_new(),key:string_new() }; }
+  return failure("UTF-8 글이 아니라 비교를 보일 수 없어.");
+}
+pub fn commit_file(path: str,old_path: str,left: [u8],before: [u8],right: [u8],after: [u8],parents: [u8],left_info: Status,left_blob: Status,right_info: Status,right_blob: Status) -> View ! alloc {
+  let l: String=string_from_utf8_lossy(left);
+  let r: String=string_from_utf8_lossy(right);
+  let raw: String=text_of(parents);
+  let ids: Vec<String> = words(raw.trim());
+  let a: Side=if len(ids)<2 { failure("") } else { side(l,before,left_info,left_blob) };
+  let b: Side=side(r,after,right_info,right_blob);
+  let kind: String=if a.missing { string_from("added") } else if b.missing { string_from("deleted") } else { string_from("modified") };
+  let old: String=if old_path==path { string_new() } else { string_from(old_path) };
+  let reason: String=if len(a.reason)>0 { string_from(a.reason) } else { string_from(b.reason) };
+  let key: String=if len(a.reason)>0 { string_from(a.key) } else { string_from(b.key) };
+  let ok: bool=len(reason)==0;
+  let a_text: String=move a.text;
+  let b_text: String=move b.text;
+  return View { path:string_from(path),old_path:move old,kind:move kind,before:move a_text,after:move b_text,viewable:ok,reason:move reason,key:move key };
+}
+
+pub struct RevSet { oids: Vec<String>, count: i64, cut: bool }
+pub fn rev_set(bytes: [u8],total: [u8],success: bool) -> RevSet ! alloc {
+  let text: String=string_from_utf8_lossy(bytes);
+  let mut oids: Vec<String> = vec_new::<String>();
+  let mut count: i64=0;
+  for line in text.split('\n')
+    invariant 0<=count && count<=index(line)
+  {
+    if crate::githist::is_oid(line) {
+      count=count+1;
+      if len(oids)<2000 { oids=vec_push::<String>(move oids,string_from(line)); }
+    }
+  }
+  let cut: bool=count>2000;
+  if cut && success {
+    let s: String=string_from_utf8_lossy(total);
+    if len(s.trim())==0 { count=0; }
+    else if let Some(n)=str_parse_i64(s.trim()) { count=n; }
+  }
+  return RevSet { oids:move oids,count:count,cut:cut };
+}
+
+pub struct Tip { name: String, oid: String }
+fn trim_ref(s: str) -> String ! alloc {
+  if s.starts_with("refs/heads/") { return string_from(subview(s,11,len(s))); }
+  if s.starts_with("refs/remotes/") { return string_from(subview(s,13,len(s))); }
+  if s.starts_with("refs/tags/") { return string_from(subview(s,10,len(s))); }
+  return string_from(s);
+}
+pub fn tips(bytes: [u8],head: str) -> Vec<Tip> ! alloc {
+  let text: String=string_from_utf8_lossy(bytes);
+  let mut seen: HashSet<ref str> = set_new::<ref str>();
+  let first: bool=set_insert::<ref str>(inout seen,head);
+  let mut out: Vec<Tip> = vec_new::<Tip>();
+  out=vec_push::<Tip>(move out,Tip { name:string_from("HEAD"),oid:string_from(head) });
+  for line in text.split('\n')
+    invariant len(seen)<=len(out) && len(out)<=2000
+  {
+    if len(out)>=2000 { break; }
+    let mut v: Vec<ref str> = vec_new::<ref str>();
+    parts(line,' ',inout v);
+    if len(v)<5 { continue; }
+    let name: ref str=vec_get::<ref str>(v,4);
+    if len(name)==0 || (name.starts_with("refs/remotes/") && name.ends_with("/HEAD")) { continue; }
+    let mut ix: i64=0;
+    if vec_get::<ref str>(v,1)!="commit" {
+      if vec_get::<ref str>(v,1)!="tag" || vec_get::<ref str>(v,3)!="commit" { continue; }
+      ix=2;
+    }
+    let oid: ref str=vec_get::<ref str>(v,ix);
+    if !crate::githist::is_oid(oid) { continue; }
+    let fresh: bool=set_insert::<ref str>(inout seen,oid);
+    if fresh { out=vec_push::<Tip>(move out,Tip { name:trim_ref(name),oid:string_from(oid) }); }
+  }
+  return move out;
+}
+
+pub struct Remote { name: String, oid: String, kind: String, sym: String }
+pub struct Refs { remotes: Vec<Remote>, upstream: String, tracking: String, push: String, push_track: String }
+fn resolve(take name: String,indexes: HashMap<ref str,i64>,rows: Vec<Remote>) -> String ! alloc {
+  let mut current: String=move name;
+  for i in 0..4 {
+    if let Some(j)=map_get::<ref str,i64>(indexes,current) {
+      if j<0 || j>=len(rows) { break; }
+      let r: ref Remote=vec_get::<Remote>(rows,j);
+      if len(r.sym)==0 { break; }
+      current=string_from(r.sym);
+    } else { break; }
+  }
+  return move current;
+}
+pub fn read_refs(bytes: [u8],branch: str) -> Refs ! alloc
+  requires len(branch)<1099511627750
+{
+  let text: String=string_from_utf8_lossy(bytes);
+  let full: String=string_push_str(string_from("refs/heads/"),branch);
+  let mut upstream: String=string_new();
+  let mut tracking: String=string_new();
+  let mut push: String=string_new();
+  let mut push_track: String=string_new();
+  let mut rows: Vec<Remote> = vec_new::<Remote>();
+  let mut indexes: HashMap<ref str,i64> = map_new::<ref str,i64>();
+  for line in text.split('\n')
+    invariant len(indexes)<=len(rows)
+  {
+    let mut v: Vec<ref str> = vec_new::<ref str>();
+    parts(line,'\u{0}',inout v);
+    if len(v)==0 { continue; }
+    let name: ref str=vec_get::<ref str>(v,0);
+    if len(branch)>0 && name==full {
+      upstream=owned(v,4); tracking=owned(v,5); push=owned(v,6); push_track=owned(v,7);
+    } else if len(v)>=2 && name.starts_with("refs/remotes/") && crate::githist::is_oid(vec_get::<ref str>(v,1)) && len(rows)<1099511627776 {
+      indexes=map_insert::<ref str,i64>(move indexes,name,len(rows));
+      rows=vec_push::<Remote>(move rows,Remote { name:string_from(name),oid:owned(v,1),kind:owned(v,2),sym:owned(v,3) });
+    }
+  }
+  upstream=resolve(move upstream,indexes,rows);
+  push=resolve(move push,indexes,rows);
+  return Refs { remotes:move rows,upstream:move upstream,tracking:move tracking,push:move push,push_track:move push_track };
+}
+fn key(s: str) -> String ! alloc {
+  if let Some(a)=s.find(".") {
+    if let Some(b)=s.rfind('.') {
+      if a<b && b<usize(len(s)) && is_char_boundary(s,b+1) {
+        let first: ref str=subview(s,0,a);
+        let last: ref str=subview(s,b+1,usize(len(s)));
+        let prefix: String=first.to_lowercase();
+        let suffix: String=last.to_lowercase();
+        if len(prefix)+i64(b-a)+1+len(suffix)<=1099511627776 {
+          let mut out: String=string_push_str(move prefix,subview(s,a,b));
+          out=string_push_str(move out,".");
+          return string_push_str(move out,suffix);
+        }
+      }
+    }
+  }
+  return s.to_lowercase();
+}
+fn config(s: str) -> HashMap<String,String> ! alloc {
+  let mut map: HashMap<String,String> = map_new::<String,String>();
+  for entry in s.split('\u{0}') {
+    if len(entry)==0 || len(map)>=1099511627776 { continue; }
+    if let Some(i)=entry.find("\n") {
+      if i<usize(len(entry)) && is_char_boundary(entry,i+1) {
+        map=map_insert::<String,String>(move map,key(subview(entry,0,i)),string_from(subview(entry,i+1,usize(len(entry)))));
+      }
+    } else { map=map_insert::<String,String>(move map,key(entry),string_new()); }
+  }
+  return move map;
+}
+fn cfg(map: HashMap<String,String>,k: str) -> String ! alloc {
+  if let Some(v)=map_get::<String,String>(map,k) { let value: ref str=v; let trimmed: ref str=value.trim(); return string_from(trimmed); }
+  return string_new();
+}
+fn plus(a: str,b: str) -> String ! alloc {
+  if len(a)+len(b)>1099511627776 { return string_new(); }
+  return string_push_str(string_from(a),b);
+}
+fn after_prefix(s: str,prefix: str) -> String ! alloc {
+  if s.starts_with(prefix) && is_char_boundary(s,len(prefix)) { return string_from(subview(s,len(prefix),len(s))); }
+  return string_from(s);
+}
+fn track(s: str) -> crate::githist::Track ensures result.ahead<=9007199254740992 && result.behind<=9007199254740992 {
+  if len(s)<=17179869184 { return crate::githist::track_counts(s); }
+  return crate::githist::Track { ahead:0,behind:0 };
+}
+fn lookup(rows: Vec<Remote>,name: str,cached: bool,resolved: [u8]) -> String ! alloc {
+  if len(name)==0 { return string_new(); }
+  if cached && name.starts_with("refs/remotes/") {
+    let lower: String=name.to_lowercase();
+    let mut possible: bool=false;
+    for i in (0..len(rows)).rev() {
+      let r: ref Remote=vec_get::<Remote>(rows,i);
+      if r.name==name {
+        if r.kind=="commit" { return string_from(r.oid); }
+        possible=true;
+        break;
+      }
+      if !possible {
+        let raw_name: ref str=r.name; let key: String=raw_name.to_lowercase();
+        possible=key==lower;
+      }
+    }
+    if !possible { return string_new(); }
+  }
+  let raw: String=text_of(resolved);
+  let value: ref str=raw.trim();
+  if crate::githist::is_oid(value) { return string_from(value); }
+  return string_new();
+}
+pub struct Sync {
+  upstream: String, upstream_remote: String, upstream_oid: String, remote: String, branch: String, source: String, oid: String,
+  ahead: Option<i64>, behind: Option<i64>, unpushed: Option<i64>, truncated: bool
+}
+pub fn summary(refs: Refs,branch: str,settings: [u8],names: [u8],count: [u8],cached: bool,up_id: [u8],push_id: [u8]) -> Sync ! alloc {
+  let raw: String=string_from_utf8_lossy(settings);
+  let map: HashMap<String,String> = config(raw);
+  let list_names: String=string_from_utf8_lossy(names);
+  let stem: String=plus("branch.",branch);
+  let push_remote_key: String=plus(stem,".pushremote");
+  let push_remote: String=cfg(map,push_remote_key);
+  let default_remote: String=cfg(map,"remote.pushdefault");
+  let remote_key: String=plus(stem,".remote");
+  let remote: String=cfg(map,remote_key);
+  let merge_key: String=plus(stem,".merge");
+  let merge: String=cfg(map,merge_key);
+  let mode: String=cfg(map,"push.default");
+  let mut source: String=string_from("none");
+  let mut dest: String=string_new();
+  let mut target: String=if mode=="upstream" && len(merge)>0 { after_prefix(merge,"refs/heads/") } else { string_from(branch) };
+  if len(push_remote)>0 { dest=string_from(push_remote); source=string_from("branch.pushRemote"); }
+  else if len(default_remote)>0 { dest=string_from(default_remote); source=string_from("remote.pushDefault"); }
+  else if len(remote)>0 && remote!="." { dest=string_from(remote); source=string_from("upstream"); }
+  let mut single: String=string_new();
+  let mut origin: bool=false;
+  let mut n: i64=0;
+  let mut owner: String=string_new();
+  let short: String=after_prefix(refs.push,"refs/remotes/");
+  for line in list_names.split('\n')
+    invariant 0<=n && n<=index(line)
+  {
+    let r: ref str=line.trim();
+    if len(r)==0 { continue; }
+    n=n+1;
+    if n==1 { single=string_from(r); }
+    if r=="origin" { origin=true; }
+    let prefix: String=plus(r,"/");
+    if refs.push_track!="gone" && refs.push.starts_with("refs/remotes/") && len(r)>len(owner) && short.starts_with(prefix) { owner=string_from(r); }
+  }
+  if len(dest)==0 {
+    if n==1 { dest=move single; source=string_from("single-remote"); }
+    else if origin { dest=string_from("origin"); source=string_from("origin"); }
+  }
+  if len(owner)>0 {
+    if source=="none" { source=string_from("upstream"); }
+    dest=move owner;
+    let prefix: String=plus(dest,"/"); target=after_prefix(short,prefix);
+  }
+  let mut up: String=string_new();
+  let mut up_remote: String=string_new();
+  let mut up_oid: String=string_new();
+  let mut ahead: Option<i64> = None;
+  let mut behind: Option<i64> = None;
+  let mut unpushed: Option<i64> = None;
+  let mut truncated: bool=false;
+  if len(remote)>0 && len(merge)>0 {
+    up_remote=string_from(remote);
+    if refs.tracking!="gone" && refs.upstream.starts_with("refs/remotes/") {
+      up=after_prefix(refs.upstream,"refs/remotes/");
+
+    } else { let where_to: String=plus(remote,"/"); let suffix: String=after_prefix(merge,"refs/heads/"); up=plus(where_to,suffix); }
+    if refs.tracking!="gone" { up_oid=lookup(refs.remotes,refs.upstream,cached,up_id); }
+    if len(up_oid)>0 {
+      let counts: crate::githist::Track=track(refs.tracking);
+      ahead=Some(i64(counts.ahead)); behind=Some(i64(counts.behind));
+      if counts.behind>2000 { truncated=true; }
+    }
+  }
+  let mut oid: String=string_new();
+  if len(dest)>0 {
+    let left: String=plus("refs/remotes/",dest); let right: String=plus("/",target); let full: String=plus(left,right);
+    oid=lookup(refs.remotes,full,cached,push_id);
+    if cached && len(oid)>0 && refs.push==full && refs.push_track!="gone" {
+      let counts: crate::githist::Track=track(refs.push_track);
+      unpushed=Some(i64(counts.ahead));
+    } else {
+      let total: String=string_from_utf8_lossy(count);
+      if len(total.trim())==0 { unpushed=Some(0); }
+      else { unpushed=str_parse_i64(total.trim()); }
+    }
+    if let Some(value)=unpushed { if value>2000 { truncated=true; } }
+  }
+  return Sync { upstream:move up,upstream_remote:move up_remote,upstream_oid:move up_oid,remote:move dest,
+    branch:move target,source:move source,oid:move oid,ahead:ahead,behind:behind,unpushed:unpushed,truncated:truncated };
+}
+
+fn record_start(s: str) -> ref str from(s) {
+  for (i,c) in s.char_indices() {
+    if i64(c)!=10 { return subview(s,i,len(s)); }
+  }
+  return subview(s,len(s),len(s));
+}
+fn missing(line: str) -> bool {
+  if len(line)==0 || line=="missing" { return true; }
+  if len(line)<8 || !line.ends_with("missing") { return false; }
+  let c: i64=line[len(line)-8];
+  return !(c==95 || (c>=48 && c<=57) || (c>=65 && c<=90) || (c>=97 && c<=122));
+}
+
+pub struct Notice { text: String, key: String }
+fn notice(text: str,key: str) -> Notice ! alloc {
+  return Notice { text:string_from(text),key:string_from(key) };
+}
+pub struct Status { code: i64, err: String, overflow: bool, timeout: bool }
+fn incomplete(status: Status,seconds: i64,mb: i64) -> Notice ! alloc {
+  if status.timeout {
+    let start: String=string_push_int(string_new(),seconds);
+    return Notice { text:plus(start,"초 안에 다 읽지 못했어."),key:string_from("wireWork.git.history.timeout") };
+  }
+  if status.overflow {
+    let start: String=string_push_int(string_from("출력이 한도("),mb);
+    return Notice { text:plus(start," MB)를 넘어 다 읽지 못했어."),key:string_from("wireWork.git.history.outputLimit") };
+  }
+  return notice("","");
+}
+fn first_line(text: str) -> String ! alloc {
+  for piece in text.split('\n') {
+    let line: ref str=piece.trim();
+    if len(line)==0 { continue; }
+    let mut left: usize=300;
+    for (i,c) in line.char_indices() {
+      if c.len_utf16()>left { return string_from(subview(line,0,i)); }
+      left=left-c.len_utf16();
+    }
+    return string_from(line);
+  }
+  return string_new();
+}
+pub fn read_issue(status: Status,action: str) -> Notice ! alloc {
+  if status.timeout || status.overflow {
+    return incomplete(status,20,if action=="meta" { 1 } else if action=="blob" { 2 } else { 4 });
+  }
+  if status.code==0 { return notice("",""); }
+  let detail: String=first_line(status.err);
+  if action=="blob" { return Notice { text:plus("파일을 읽지 못했어. Git: ",detail),key:string_new() }; }
+  let mut prefix: String=string_from("기록을 읽지 못했어. Git: ");
+  let mut key: String=string_from("wireWork.git.history.readFailed");
+  if action=="follow" { prefix=string_from("파일 기록을 읽지 못했어. Git: "); key=string_from("wireWork.git.history.fileReadFailed"); }
+  if action=="meta" { prefix=string_from("커밋을 읽지 못했어. Git: "); key=string_from("wireWork.git.history.commitReadFailed"); }
+  if action=="diff" { prefix=string_from("바뀐 파일 목록을 읽지 못했어. Git: "); key=string_from("wireWork.git.history.changedFilesFailed"); }
+  if action=="parents" { prefix=string_from("그 커밋을 찾지 못했어. Git: "); key=string_from("wireWork.git.history.commitMissing"); }
+  if len(detail)==0 {
+    let code: String=string_push_int(string_from("종료 코드 "),status.code);
+    return Notice { text:plus(prefix,code),key:plus(key,"Code") };
+  }
+  if action=="parents" { key=string_from("wireWork.git.history.commitMissingGit"); }
+  return Notice { text:plus(prefix,detail),key:move key };
+}
+pub struct Repo { git: String, prefix: String, note: Notice }
+fn no_repo(git: str,text: str,key: str) -> Repo ! alloc {
+  return Repo { git:string_from(git),prefix:string_new(),note:notice(text,key) };
+}
+pub fn repo_state(bytes: [u8],status: Status,absent: bool) -> Repo ! alloc {
+  if absent { return no_repo("missing","Git 을 찾을 수 없어. Git 을 설치한 뒤 다시 해 줘.","wireWork.git.missing"); }
+  let text: String=text_of(bytes);
+  let mut lines: Vec<ref str> = vec_new::<ref str>();
+  parts(text,'\n',inout lines);
+  if status.code==0 && len(lines)>0 && vec_get::<ref str>(lines,0)=="true" {
+    return Repo { git:string_from("ok"),prefix:owned(lines,1),note:notice("","") };
+  }
+  let e: String=status.err.to_lowercase();
+  if e.contains("dubious ownership") { return no_repo("none","다른 사용자 소유 저장소라 Git 이 거절했어(safe.directory 설정이 필요해).","wireWork.git.dubiousOwner"); }
+  return no_repo("none","Git 저장소가 아닌 폴더야.","wireWork.git.notRepo");
+}
+pub fn git_line(bytes: [u8],status: Status,oid: bool,head: bool) -> String ! alloc {
+  if status.code!=0 || (!head && (status.timeout || status.overflow)) { return string_new(); }
+  let raw: String=text_of(bytes);
+  let s: ref str=raw.trim();
+  if oid && !crate::githist::is_oid(s) { return string_new(); }
+  return string_from(s);
+}
+pub fn checked_path(s: str) -> bool {
+  return len(s)<=17179869184 && crate::githist::checked_path(s);
+}
+
+pub struct Header { git: String, head: String, start: String, newer: i64, note: Notice, issue: Notice, error: String, moved: Option<bool> }
+fn header_error(err: str) -> Header ! alloc {
+  return Header { git:string_new(),head:string_new(),start:string_new(),newer:0,note:notice("",""),issue:notice("",""),error:string_from(err),moved:None };
+}
+fn refs_moved(previous: Vec<String>,current: Vec<Tip>) -> bool ! alloc
+  requires len(previous)<=2000
+{
+  let mut seen: HashSet<ref str> = set_new::<ref str>();
+  for i in 0..len(previous)
+    invariant len(seen)<=i
+  { let added: bool=set_insert::<ref str>(inout seen,vec_get::<String>(previous,i)); }
+  if len(seen)!=len(current) { return true; }
+  for i in 0..len(current) {
+    let t: ref Tip=vec_get::<Tip>(current,i);
+    if !set_contains::<ref str>(seen,t.oid) { return true; }
+  }
+  return false;
+}
+pub fn header(repo: Repo,head: str,start: str,prior: Vec<String>,has_tips: bool,scope: bool,current: Vec<Tip>,skip: i64,kind: [u8],present: bool,total: [u8],success: bool) -> Header ! alloc {
+  if skip<0 || skip>10000000 { return header_error("wireWork.git.history.positionInvalid"); }
+  let mut result_row: Header=header_error("");
+  result_row.git=string_from(repo.git);
+  if repo.git!="ok" { result_row.note=notice(repo.note.text,repo.note.key); return move result_row; }
+  if len(head)==0 {
+    result_row.git=string_from("empty");
+    result_row.note=notice("아직 커밋이 없어.","wireWork.git.history.empty");
+    return move result_row;
+  }
+  result_row.head=string_from(head);
+  let mut first: String=string_from(head);
+  if has_tips {
+    for i in 0..len(prior) {
+      if !crate::githist::is_oid(vec_get::<String>(prior,i)) { return header_error("wireWork.git.history.startIdInvalid"); }
+    }
+    if len(prior)==0 || len(prior)>2000 { return header_error("wireWork.git.history.startInvalid"); }
+    first=string_from(vec_get::<String>(prior,0));
+  } else if len(start)>0 {
+    if !crate::githist::is_oid(start) { return header_error("wireWork.git.history.startIdInvalid"); }
+    first=string_from(start);
+  }
+  result_row.start=string_from(first);
+  let ty: String=text_of(kind);
+  if !present || ty.trim()!="commit" {
+    result_row.note=notice("시작 커밋을 찾지 못했어. 다시 열어 줘.","wireWork.git.history.startMissingReopen");
+    result_row.issue=notice("시작 커밋을 찾지 못했어.","wireWork.git.history.startMissing");
+    return move result_row;
+  }
+  if head!=first && success {
+    let data: String=text_of(total);
+    let count: ref str=data.trim();
+    if valid(count,0) { result_row.newer=number(count); }
+  }
+  if has_tips && scope && len(prior)<=2000 { result_row.moved=Some(refs_moved(prior,current)); }
+  return move result_row;
+}
+
+pub struct Counts { ahead: Option<i64>, behind: Option<i64> }
+fn left_right(bytes: [u8]) -> Counts ! alloc {
+  let raw: String=text_of(bytes);
+  let s: ref str=raw.trim();
+  for (i,c) in s.char_indices() {
+    if !c.is_whitespace() { continue; }
+    let a: ref str=subview(s,0,i);
+    let rest: ref str=subview(s,i,len(s));
+    let b: ref str=rest.trim();
+    if valid(a,0) && valid(b,0) { return Counts { ahead:str_parse_i64(a),behind:str_parse_i64(b) }; }
+    break;
+  }
+  return Counts { ahead:None,behind:None };
+}
+pub fn badge(remote: str,total: [u8],ok: bool,cut: bool) -> Option<i64> ! alloc {
+  if len(remote)==0 || !ok || cut { return None; }
+  let raw: String=text_of(total);
+  let s: ref str=raw.trim();
+  if len(s)==0 { return Some(0); }
+  return str_parse_i64(s);
+}
+pub fn fallback_refs(upstream: [u8],push: [u8]) -> Refs ! alloc {
+  let a: String=text_of(upstream);
+  let b: String=text_of(push);
+  let u: ref str=a.trim();
+  let v: ref str=b.trim();
+  return Refs { remotes:vec_new::<Remote>(),upstream:string_from(u),tracking:string_new(),
+    push:string_from(v),push_track:string_new() };
+}
+pub struct Sets { sync: Sync, unpushed: Vec<String>, incoming: Vec<String>, truncated: bool }
+pub fn sync_sets(take summary_row: Sync,refs: Refs,cached: bool,counts: [u8],in_bytes: [u8],out_bytes: [u8],
+  in_total: [u8],out_total: [u8],in_ok: bool,out_ok: bool) -> Sets ! alloc {
+  let mut row: Sync=move summary_row;
+  row.truncated=false;
+  let mut incoming: Vec<String> = vec_new::<String>();
+  let mut unpushed: Vec<String> = vec_new::<String>();
+  let mut cut: bool=false;
+  if len(row.upstream_oid)>0 {
+    if !cached {
+      let pair: Counts=left_right(counts);
+      row.ahead=pair.ahead; row.behind=pair.behind;
+    }
+    let done: bool=match row.behind { Some(n)=>n==0,None=>false };
+    if (!cached || !done) && in_ok {
+      let inside: RevSet=rev_set(in_bytes,in_total,true);
+      cut=inside.cut;
+      let ids: Vec<String> = move inside.oids; incoming=move ids;
+    }
+  }
+  if len(row.remote)>0 {
+    let prefix: String=plus("refs/remotes/",row.remote);
+    let suffix: String=plus("/",row.branch);
+    let full: String=plus(prefix,suffix);
+    let settled: bool=cached && len(row.oid)>0 && refs.push==full && refs.push_track!="gone" && track(refs.push_track).ahead==0;
+    row.unpushed=None;
+    if settled { row.unpushed=Some(0); }
+    else if out_ok {
+      let outside: RevSet=rev_set(out_bytes,out_total,true);
+      cut=cut || outside.cut;
+      row.unpushed=Some(outside.count);
+      let ids: Vec<String> = move outside.oids; unpushed=move ids;
+    }
+  }
+  return Sets { sync:move row,unpushed:move unpushed,incoming:move incoming,truncated:cut };
+}
+pub fn related(head: str,row: Sync,base: str,shown: [u8]) -> Vec<Tip> ! alloc {
+  let mut out: Vec<Tip> = vec_new::<Tip>();
+  out=vec_push::<Tip>(move out,Tip { name:string_from("HEAD"),oid:string_from(head) });
+  if len(row.upstream_oid)>0 && row.upstream_oid!=head {
+    out=vec_push::<Tip>(move out,Tip { name:string_from(row.upstream),oid:string_from(row.upstream_oid) });
+  }
+  if len(row.oid)>0 && row.oid!=head && row.oid!=row.upstream_oid {
+    let stem: String=plus(row.remote,"/");
+    out=vec_push::<Tip>(move out,Tip { name:plus(stem,row.branch),oid:string_from(row.oid) });
+  }
+  if len(base)>0 {
+    let raw: String=text_of(shown);
+    let id: ref str=raw.trim();
+    if crate::githist::is_oid(id) && id!=head && id!=row.oid && id!=row.upstream_oid {
+      out=vec_push::<Tip>(move out,Tip { name:string_from(base),oid:string_from(id) });
+    }
+  }
+  return move out;
+}

@@ -1,0 +1,3 @@
+pub fn cut_pair() -> String ! alloc {
+  return string_push_char(string_new(),55296);
+}

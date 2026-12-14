@@ -1,0 +1,6 @@
+fn get(v: Vec<ref str>,i: i64) -> ref str from(v)
+  requires i>=0
+{
+  if i<len(v) { return vec_get::<ref str>(v,i); }
+  return "";
+}

@@ -1,13 +1,4 @@
-// LMAP-QL output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case on stdout.
-// run.py's lair copy holds lair.ts (the exact lines of src/backend/github-events.ts at Lair 5f14b25b, asserted by line
-// range) and spec.ts, which is lair.ts with the port's two rules (README KD-1: lower() folds ASCII only, KD-2: the key
-// tie-break of byTime compares bytes, where localeCompare uses ICU collation). Node strips the types and runs the lines
-// as written. A time is `[text, ms or null]`: the judge asserts Date.parse(text) is ms (null: NaN), so the generator's
-// ms values are what the host's Date.parse would give.
-// Encodings (harness.rs prints the same): text is hex ('-' for empty); a list is `L` + items `;`-joined; an event
-// `.`-joined kind code, repo, key, number, title, url, actor, at, base, head, oid, ready, label; a skip line
-// `name.count.event`; matchEvents -> add|pending|seen|skipped|partial|latest|needPermission; needs -> three bits;
-// repoParts -> host.owner.name or -; mergeSeen -> `L` + key.at items + `|` + overflow.
+// Original TS only. Fixture ms are checked here, never passed to either port.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
@@ -15,7 +6,7 @@ import { join } from 'node:path';
 const [lair, casesPath] = process.argv.slice(2);
 const load = f => import(pathToFileURL(join(lair, f)).href);
 const ts = await load('lair.ts');
-const spec = await load('spec.ts');
+
 
 const hx = s => (s === undefined || s === '') ? '-' : Buffer.from(s, 'utf8').toString('hex');
 const KINDS = ['pr-opened', 'checks-failed', 'issue-labeled'];
@@ -93,5 +84,5 @@ function judge(m, c) {
 
 const cases = JSON.parse(readFileSync(casesPath, 'utf8'));
 const out = [];
-for (const c of cases) out.push(`${judge(ts, c)}\t${judge(spec, c)}`);
+for (const c of cases) out.push(judge(ts,c));
 process.stdout.write(out.join('\n') + '\n');
