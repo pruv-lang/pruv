@@ -1,0 +1,91 @@
+trusted rust type ReadFile = "::std::fs::File";
+trusted rust struct Info {
+  kind: i64, size: i64, mtime_ms: f64,
+  dev_hi: i64, dev_lo: i64, ino_hi: i64, ino_lo: i64
+} = "::pruv_fs::Info";
+trusted rust struct Entry { name: String, kind: i64 } = "::pruv_fs::Entry";
+trusted rust fn lstat(path: str, inout err: i64) -> Option<Info> ! fs ensures true = "::pruv_fs::lstat";
+trusted rust fn stat(f: ReadFile, inout err: i64) -> Option<Info> ! fs ensures true = "::pruv_fs::stat";
+trusted rust fn same_file(a: Info, b: Info) -> bool ensures true = "::pruv_fs::same_file";
+trusted rust fn open_read(path: str, inout err: i64) -> Option<ReadFile> ! fs ensures true = "::pruv_fs::open_read";
+trusted rust fn close(take f: ReadFile) -> () ! fs ensures true = "::pruv_fs::close";
+trusted rust fn pread(inout f: ReadFile, offset: i64, count: i64, inout err: i64) -> Option<[u8]> ! fs, alloc
+  requires offset >= 0 && count >= 0
+  ensures is_some(result) ==> len(some_val(result)) <= count = "::pruv_fs::pread";
+trusted rust fn readdir(path: str, inout err: i64) -> Vec<Entry> ! fs, alloc ensures true = "::pruv_fs::readdir";
+trusted rust fn realpath(path: str, inout err: i64) -> String ! fs, alloc ensures true = "::pruv_fs::realpath";
+trusted rust fn under_home(win: bool, home: str, real: str) -> bool ensures true = "::pruv_fs::under_home";
+trusted rust fn is_windows() -> bool ensures true = "::pruv_fs::is_windows";
+trusted rust fn is_absolute(win: bool, path: str) -> bool ensures true = "::pruv_fs::is_absolute";
+trusted rust fn join(win: bool, a: str, b: str) -> String ! alloc ensures true = "::pruv_fs::join";
+trusted rust fn resolve(win: bool, a: str, b: str, inout err: i64) -> String ! fs, alloc ensures true = "::pruv_fs::resolve";
+trusted rust fn dirname(win: bool, path: str) -> String ! alloc ensures true = "::pruv_fs::dirname";
+trusted rust fn basename(win: bool, path: str) -> String ! alloc ensures true = "::pruv_fs::basename";
+trusted rust fn separator(win: bool) -> String ! alloc ensures true = "::pruv_fs::separator";
+
+pub fn path_kind(path: str) -> i64 ! fs {
+  let mut err: i64 = 0;
+  let Some(info) = lstat(path, inout err) else { if err == 1 { return -1; } return -2; };
+  return info.kind;
+}
+
+pub fn read_in(home: str, path: str, offset: i64, count: i64) -> Option<[u8]> ! fs, alloc
+  requires offset >= 0 && count >= 0
+{
+  let mut err: i64 = 0;
+  let Some(expected) = lstat(path, inout err) else { return None; };
+  if expected.kind != 1 { return None; }
+  let real: String = realpath(path, inout err);
+  if err != 0 || !under_home(is_windows(), home, real) { return None; }
+  let Some(f) = open_read(path, inout err) else { return None; };
+  let Some(actual) = stat(f, inout err) else { close(move f); return None; };
+  if !same_file(expected, actual) { close(move f); return None; }
+  let bytes: Option<[u8]> = pread(inout f, offset, count, inout err);
+  close(move f);
+  return move bytes;
+}
+
+pub fn child_kind(path: str, name: str) -> i64 ! fs, alloc {
+  let mut err: i64 = 0;
+  let entries: Vec<Entry> = readdir(path, inout err);
+  if err != 0 { return -1; }
+  let mut i: i64 = 0;
+  while i < len(entries) invariant 0 <= i && i <= len(entries) decreases len(entries) - i {
+    let e: ref Entry = vec_get::<Entry>(entries, i);
+    if string_eq(e.name, name) { return e.kind; }
+    i = i + 1;
+  }
+  return 0;
+}
+
+pub fn canonical(path: str) -> String ! fs, alloc {
+  let mut err: i64 = 0;
+  return realpath(path, inout err);
+}
+pub fn within(win: bool, home: str, real: str) -> bool { return under_home(win, home, real); }
+pub fn absolute(win: bool, path: str) -> bool { return is_absolute(win, path); }
+pub fn joined(win: bool, a: str, b: str) -> String ! alloc { return join(win, a, b); }
+pub fn resolved(win: bool, a: str, b: str) -> String ! fs, alloc {
+  let mut err: i64 = 0;
+  return resolve(win, a, b, inout err);
+}
+pub fn parent(win: bool, path: str) -> String ! alloc { return dirname(win, path); }
+pub fn base(win: bool, path: str) -> String ! alloc { return basename(win, path); }
+pub fn sep(win: bool) -> String ! alloc { return separator(win); }
+
+// Check the same chain for an exact name or a candidate from a directory scan.
+pub fn has_chats(home: str, name: str) -> bool ! fs, alloc {
+  let win: bool = is_windows();
+  let projects: String = join(win, home, "projects");
+  if path_kind(projects) != 2 { return false; }
+  let project: String = join(win, projects, name);
+  if path_kind(project) != 2 { return false; }
+  let chats: String = join(win, project, "chats");
+  return path_kind(chats) == 2;
+}
+
+pub fn modified_ms(path: str) -> f64 ! fs {
+  let mut err: i64 = 0;
+  let Some(info) = lstat(path, inout err) else { return -1.0; };
+  return info.mtime_ms;
+}

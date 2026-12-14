@@ -253,6 +253,17 @@ jobs:
         if: runner.os == 'Windows'
         run: python tests/m3_all.py --quick --only parse,check,trace,trace_infer,llvm,rust --log-dir m3-logs
 
+      # Pin the path oracle, including its Win32 namespace rules.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26.4.0
+      - name: Filesystem identity and path semantics (all platforms)
+        run: |
+          compiler=pruvc-rs/target/release/pruvc
+          if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
+          cargo test --release --manifest-path bridge/fs/Cargo.toml
+          python tests/iod/fs.py "$compiler"
+
       - name: Upload m3_all logs
         if: always()
         uses: actions/upload-artifact@v4

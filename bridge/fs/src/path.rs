@@ -1,0 +1,253 @@
+//! Lexical operations use the selected grammar even on a different host.
+use std::{env, io};
+
+pub fn is_windows() -> bool {
+    cfg!(windows)
+}
+
+fn sep(win: bool) -> char {
+    if win {
+        '\\'
+    } else {
+        '/'
+    }
+}
+pub fn separator(win: bool) -> String {
+    sep(win).to_string()
+}
+fn slash(c: char) -> bool {
+    matches!(c, '/' | '\\')
+}
+fn drive(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
+}
+pub fn is_absolute(win: bool, path: &str) -> bool {
+    if !win {
+        return path.starts_with('/');
+    }
+    path.starts_with(slash) || (drive(path) && path[2..].starts_with(slash))
+}
+
+// Return the two nonempty components of a UNC root and its end byte.
+// dirname keeps the caller's spelling, including repeated separators.
+fn unc(path: &str) -> Option<(&str, &str, usize)> {
+    if !path.starts_with(slash) || !path[1..].starts_with(slash) {
+        return None;
+    }
+    let rest = &path[2..];
+    let server = &rest[..rest.find(slash)?];
+    let tail = rest[server.len()..].trim_start_matches(slash);
+    let share = &tail[..tail.find(slash).unwrap_or(tail.len())];
+    if server.is_empty() || share.is_empty() {
+        return None;
+    }
+    Some((server, share, path.len() - tail.len() + share.len()))
+}
+
+pub fn dirname(win: bool, path: &str) -> String {
+    let root = if !win {
+        usize::from(path.starts_with('/'))
+    } else if let Some((_, _, end)) = unc(path) {
+        (end + 1).min(path.len())
+    } else if drive(path) {
+        2 + usize::from(is_absolute(true, path))
+    } else {
+        usize::from(path.starts_with(slash))
+    };
+    let is_sep = |c| c == '/' || (win && c == '\\');
+    let tail = path[root..].trim_end_matches(is_sep);
+    match tail.rfind(is_sep) {
+        Some(0) if !win && root == 1 => "//".into(),
+        Some(i) => path[..root + i].into(),
+        None if root > 0 => path[..root].into(),
+        None => ".".into(),
+    }
+}
+
+pub fn basename(win: bool, path: &str) -> String {
+    let text = if win && drive(path) { &path[2..] } else { path };
+    let is_sep = |c| c == '/' || (win && c == '\\');
+    text.trim_end_matches(is_sep)
+        .rsplit(is_sep)
+        .next()
+        .unwrap()
+        .into()
+}
+
+pub fn under_home(win: bool, home: &str, real: &str) -> bool {
+    fn prefix(home: &str, real: &str, sep: char) -> bool {
+        real.strip_prefix(home)
+            .is_some_and(|rest| home.ends_with(sep) || rest.starts_with(sep))
+    }
+    if !win {
+        return prefix(home, real, '/');
+    }
+    // Compare only the prefix and avoid allocating two normalized paths
+    // for each file in a directory scan.
+    fn folded(s: &str) -> impl Iterator<Item = char> + '_ {
+        s.chars()
+            .map(|c| if c == '/' { '\\' } else { c })
+            .flat_map(char::to_lowercase)
+    }
+    let mut candidate = folded(real);
+    folded(home).all(|c| candidate.next() == Some(c))
+        && (home.ends_with(slash) || candidate.next() == Some('\\'))
+}
+
+// Separate the device from the root: a rooted path can inherit a drive
+// from an earlier argument, and a drive-relative path can inherit a tail.
+fn split(win: bool, path: &str) -> (String, bool, &str) {
+    let abs = is_absolute(win, path);
+    if win {
+        if let Some((server, share, end)) = unc(path) {
+            if matches!(server, "?" | ".") {
+                return (format!("\\\\{server}"), true, &path[4..]);
+            }
+            return (format!("\\\\{server}\\{share}"), true, &path[end..]);
+        }
+        if drive(path) {
+            return (path[..2].into(), abs, &path[2..]);
+        }
+    }
+    (String::new(), abs, path)
+}
+
+fn normalize(win: bool, mut device: String, abs: bool, tail: &str, trailing: bool) -> String {
+    let mut parts = Vec::new();
+    for part in tail.split(|c| c == '/' || (win && c == '\\')) {
+        match part {
+            "" | "." => (),
+            ".." if parts.last().is_some_and(|s| *s != "..") => {
+                parts.pop();
+            }
+            ".." if abs => (),
+            _ => parts.push(part),
+        }
+    }
+    if abs {
+        device.push(sep(win));
+    }
+    if parts.is_empty() && !abs {
+        device.push('.');
+    }
+    for (i, part) in parts.iter().enumerate() {
+        if i > 0 {
+            device.push(sep(win));
+        }
+        device.push_str(part);
+    }
+    if trailing && (!abs || !parts.is_empty()) {
+        device.push(sep(win));
+    }
+    device
+}
+
+fn reserved(part: &str) -> bool {
+    let Some((name, _)) = part.split_once(':') else {
+        return false;
+    };
+    let name = name.to_ascii_uppercase();
+    matches!(name.as_str(), "AUX" | "CON" | "PRN" | "NUL")
+        || name
+            .strip_prefix("COM")
+            .or_else(|| name.strip_prefix("LPT"))
+            .is_some_and(|n| n.chars().count() == 1 && "123456789¹²³".contains(n))
+}
+
+pub fn join(win: bool, a: &str, b: &str) -> String {
+    let (first, second) = if a.is_empty() { (b, "") } else { (a, b) };
+    let mut raw = first.to_owned();
+    if !second.is_empty() {
+        raw.push(sep(win));
+        raw.push_str(second);
+    }
+    // Only an explicit server in the first argument starts a UNC share.
+    if win {
+        let without = raw.trim_start_matches(slash);
+        if raw.len() - without.len() >= 2
+            && !(first.len() > 2 && first.len() - first.trim_start_matches(slash).len() == 2)
+        {
+            raw = format!("\\{without}");
+        }
+        if raw.split('\\').any(reserved) {
+            return raw.replace('/', "\\");
+        }
+    }
+    let (mut device, abs, mut tail) = split(win, &raw);
+    // A reserved name in a slash-spelled namespace forms its own device
+    // root during join. Resolve treats it as an ordinary component.
+    if matches!(device.as_str(), r"\\?" | r"\\.") && reserved(tail) {
+        let end = tail.find(':').unwrap() + 1;
+        device = format!(r"\\?\{}", &tail[..end]);
+        tail = &tail[end..];
+    }
+    let relative = win && !abs && device.is_empty();
+    let trailing = raw.ends_with('/') || (win && raw.ends_with('\\'));
+    let mut result = normalize(win, device, abs, tail, trailing);
+    if relative
+        && (drive(&result) || raw.ends_with(':') || raw.contains(":/") || raw.contains(":\\"))
+    {
+        result.insert_str(0, ".\\");
+    }
+    result
+}
+
+fn cwd(win: bool, device: &str) -> io::Result<String> {
+    let mut dir = super::utf8(env::current_dir()?.into_os_string())?;
+    if !win && cfg!(windows) {
+        dir = dir[dir.find('\\').unwrap_or(0)..].replace('\\', "/");
+    }
+    if win
+        && !device.is_empty()
+        && dir.as_bytes().get(2) == Some(&b'\\')
+        && !dir.get(..2).is_some_and(|d| d.eq_ignore_ascii_case(device))
+    {
+        #[cfg(windows)]
+        return super::utf8(std::path::absolute(format!("{device}.")).map(|p| p.into_os_string())?);
+        #[cfg(not(windows))]
+        return Ok(format!("{device}\\"));
+    }
+    Ok(dir)
+}
+
+pub fn resolve(win: bool, a: &str, b: &str, err: &mut i64) -> String {
+    *err = 0;
+    let mut device = String::new();
+    let mut abs = false;
+    let mut tail = String::new();
+    for arg in [Some(b), Some(a), None] {
+        if abs && (!win || !device.is_empty()) {
+            break;
+        }
+        let current;
+        let path = match arg {
+            Some("") => continue,
+            Some(s) => s,
+            None => {
+                let Some(dir) = super::output(cwd(win, &device), err) else {
+                    return String::new();
+                };
+                current = dir;
+                &current
+            }
+        };
+        let (d, rooted, part) = split(win, path);
+        if !d.is_empty() {
+            if !device.is_empty() && !device.eq_ignore_ascii_case(&d) {
+                continue;
+            }
+            if device.is_empty() {
+                device = d;
+            }
+        }
+        if !abs {
+            if !tail.is_empty() {
+                tail.insert(0, '/');
+            }
+            tail.insert_str(0, part);
+            abs = rooted;
+        }
+    }
+    normalize(win, device, abs, &tail, false)
+}

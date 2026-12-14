@@ -1,0 +1,12 @@
+[package]
+name = "pruv_fs"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem"] }
+
+[profile.fast-release]
+inherits = "release"
+incremental = true

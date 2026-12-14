@@ -1,0 +1,5 @@
+// spec: R-6d-4 accept
+mod ops;
+pub fn plain_dir(path: str) -> bool ! fs {
+  return crate::ops::path_kind(path) == 2;
+}

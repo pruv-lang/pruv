@@ -1278,6 +1278,71 @@ before calling the checked entry. Later tasks on that JS object reject, includin
 The class owns the Rust value until a take or garbage collection. A scoped handle cannot cross
 the Node boundary.
 
+### File metadata and paths (Rust backend)
+
+Register [pruv_fs](bridge/fs/src/lib.rs) with `--rust-extern pruv_fs=PATH` and link the crate
+into the host for `--emit rs` or `--emit napi`. The [multi-module example](tests/spec/fsmeta/ops.pruv)
+keeps handles inside Pruv and lends directory entries without copying their names.
+
+```pruv
+trusted rust type ReadFile = "::std::fs::File";
+trusted rust struct Info {
+  kind: i64, size: i64, mtime_ms: f64,
+  dev_hi: i64, dev_lo: i64, ino_hi: i64, ino_lo: i64
+} = "::pruv_fs::Info";
+trusted rust struct Entry { name: String, kind: i64 } = "::pruv_fs::Entry";
+trusted rust fn lstat(path: str, inout err: i64) -> Option<Info> ! fs ensures true = "::pruv_fs::lstat";
+trusted rust fn stat(f: ReadFile, inout err: i64) -> Option<Info> ! fs ensures true = "::pruv_fs::stat";
+trusted rust fn same_file(a: Info, b: Info) -> bool ensures true = "::pruv_fs::same_file";
+trusted rust fn open_read(path: str, inout err: i64) -> Option<ReadFile> ! fs ensures true = "::pruv_fs::open_read";
+trusted rust fn close(take f: ReadFile) -> () ! fs ensures true = "::pruv_fs::close";
+trusted rust fn pread(inout f: ReadFile, offset: i64, count: i64, inout err: i64) -> Option<[u8]> ! fs, alloc
+  requires offset >= 0 && count >= 0
+  ensures is_some(result) ==> len(some_val(result)) <= count = "::pruv_fs::pread";
+trusted rust fn readdir(path: str, inout err: i64) -> Vec<Entry> ! fs, alloc ensures true = "::pruv_fs::readdir";
+trusted rust fn realpath(path: str, inout err: i64) -> String ! fs, alloc ensures true = "::pruv_fs::realpath";
+trusted rust fn under_home(win: bool, home: str, real: str) -> bool ensures true = "::pruv_fs::under_home";
+trusted rust fn is_windows() -> bool ensures true = "::pruv_fs::is_windows";
+trusted rust fn is_absolute(win: bool, path: str) -> bool ensures true = "::pruv_fs::is_absolute";
+trusted rust fn join(win: bool, a: str, b: str) -> String ! alloc ensures true = "::pruv_fs::join";
+trusted rust fn resolve(win: bool, a: str, b: str, inout err: i64) -> String ! fs, alloc ensures true = "::pruv_fs::resolve";
+trusted rust fn dirname(win: bool, path: str) -> String ! alloc ensures true = "::pruv_fs::dirname";
+trusted rust fn basename(win: bool, path: str) -> String ! alloc ensures true = "::pruv_fs::basename";
+trusted rust fn separator(win: bool) -> String ! alloc ensures true = "::pruv_fs::separator";
+```
+
+- Each operation with an `inout err` overwrites it. Zero means success, 1 means not found,
+  2 covers other failures (including invalid UTF-8), and 3 means a link was refused at open.
+  Failure returns `None` for optional results, an empty string for paths or an empty vector
+  for directory contents. Check the error before treating an empty listing as success.
+- `lstat` examines the final entry itself. `readdir` returns names in filesystem order without
+  following the entries or returning partial results. Kinds are 1 (regular file), 2 (directory),
+  3 (symbolic link, conservatively any Windows reparse point), and 4 (other).
+  `realpath` follows links and returns an absolute canonical path. Paths use the host grammar.
+- `open_read` owns a read-only file. It uses O_NOFOLLOW on macOS and Linux (ELOOP maps to 3)
+  and opens the reparse point itself on Windows, rejecting a reparse attribute on the handle.
+  Intermediate components may follow links. `stat` reads the open handle even after a rename.
+  Size is in bytes, and `mtime_ms` is milliseconds since the Unix epoch with a fractional part.
+  Identity is device and inode on Unix, volume serial and file index on Windows. Each unsigned
+  64-bit value is split into two unsigned 32-bit words carried as nonnegative i64 values, exact
+  in JS Numbers. Reconstruct each as `(BigInt(hi) << 32n) | BigInt(lo)`. `same_file` compares
+  all four words. Identity does not imply immutable contents.
+- `pread` reads at most `count` bytes from the given byte offset. A short read is valid and
+  EOF returns a present empty buffer. The handle is lent exclusively so Windows can
+  restore its cursor after a positioned read. A negative argument or count above 2^40 fails.
+  Every successful open must reach `close(move f)` on all paths, including identity mismatch.
+- [Path operations](bridge/fs/src/path.rs) take `win = false` for Node path.posix and
+  `true` for path.win32 on every host. `is_windows()` selects the native mode.
+  `join` normalizes two parts. `resolve` anchors them to the process working directory
+  when needed, respecting drive-relative names, UNC shares and device roots.
+  `dirname` and `basename` preserve component spelling. `separator` returns one character.
+  On canonical inputs, `under_home` tests the prefix formed by appending a separator to
+  home unless it already ends in one. Windows folds case and accepts both separators.
+  This comparison does no filesystem lookup or parent-directory normalization.
+
+Tests cover [the required effect](tests/spec/fsmeta_no_fs.pruv), [replacement while open](bridge/fs/tests/metadata.rs)
+and [both emit modes](tests/iod/fs.py) with a [generated Node comparison](tests/iod/fs.cjs).
+
 ### Raw DEFLATE and local time (Rust backend)
 
 [pruv_host](bridge/host/src/lib.rs) provides raw DEFLATE and local time operations. Register the crate with
