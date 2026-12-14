@@ -3429,10 +3429,14 @@ impl<'a> FnVerifier<'a> {
                 let mut bound = vec![x.clone(), y.clone()];
                 bound.extend(os.iter().cloned());
                 let mut body = y.le(&x).implies(&fapp.raw_eq(&z.int(0)));
-                // Unrolling and splitting introduce subranges with no
-                // explicit source occurrence. Their counts cannot be
-                // negative, even when only one endpoint is known.
-                if kind == "count" {
+                // Give derived subranges a lower bound for prefix proofs.
+                // On strided record fields this extra fact for every range
+                // exhausts the solver on parent links. Explicit counts keep
+                // their bounds and the range split is unchanged.
+                if kind == "count" && !tc.children().iter().any(|term| {
+                    term.decl_name().as_deref() == Some("select")
+                        && term.children().get(1).and_then(strided_index_point).is_some_and(|i| i.same(&k0))
+                }) {
                     body = z.and(&[body, fapp.ge_i(0)]);
                 }
                 self.lemmas.push(z.forall(&bound, &body, &[fapp.clone()]));
