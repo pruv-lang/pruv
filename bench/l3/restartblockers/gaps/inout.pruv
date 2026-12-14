@@ -5,5 +5,3 @@ pub fn settle(inout s: Session, turn_id: str) -> () ! alloc {
     d.delivered = Some(string_from(turn_id));
   }
 }
-// LLVM codegen/unsupported_type (3:5) crate::settle has an inout struct parameter, which needs the Rust backend
-// fix: use the Rust backend

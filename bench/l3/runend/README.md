@@ -76,11 +76,10 @@ The newline-terminated stream hash for TS, hand, rust and llvm is
   project to false and empty. All changed fields are observed, including
   the complete projected sessions after hold, cancellation with plan
   supersession and independent release.
-* The judge builds a borrowed set from running IDs. It clones snapshots
-  for mutation tests and moves owned arguments into internal functions.
-  The Rust harness only decodes, calls, serializes and times. Product
+* The judge builds a borrowed set from running IDs and moves owned progress arguments.
+  The Rust harness clones test snapshots, calls the mutable entries and serializes their results. Product
   split is **983 Pruv lines, 0 trusted host lines**. Test-only code is
-  55 Pruv lines plus the 265-line Rust harness. No trusted Rust decisions.
+  37 Pruv lines plus the 267-line Rust harness. No trusted Rust decisions.
 * Proof bounds are one million queue entries, turns, running IDs, selected
   indices and files per item. Key masking inputs and results, notice
   display text, reasons and string arguments must fit 1 GiB. The queue
@@ -105,8 +104,8 @@ separates local structure from export limitations.
 | merge_run_lists, replace_runs | Two-way merge and one reserved output builder | 0 |
 | wire, arg, one_arg, hold, recovery_hold, failed_hold, stopped_hold, queue_hold_after | Owned text and key, no arguments or one push | 0 |
 | queued_only_after_end | One short-circuit scan, no pending vector | 0 |
-| matches_hold, release_hold_text, hold_for_recovery | Prefer wire keys, mutate matching entries in one pass | 0, G1 export |
-| cancel_recovery_in, supersede_pending_plans | Take optional recovery, first match, release and in-place plan scan | 0, G1 export |
+| matches_hold, release_hold_text, hold_for_recovery | Prefer wire keys, mutate matching entries in one pass | 0 |
+| cancel_recovery_in, supersede_pending_plans | Take optional recovery, first match, release and in-place plan scan | 0 |
 | same_sent_from, same_budget_ref | Compare borrowed variants and identity fields | 0 |
 | take_queue_batch | One or two stable passes, first user index, UTF-16/file totals, one index vector | 0 |
 | copy_file, copy_text, copy_sender | Clone only payloads retained by the result | 0 |
@@ -117,14 +116,12 @@ separates local structure from export limitations.
 | has_blocks, note_source | Borrowed block checks and nullish detail choice | 0 |
 | with_note_blocks | Consume final parse, scan backwards and clone only winning blocks | 0 |
 | contains_ci, local_overflow | ASCII case-insensitive byte windows, literal alternatives, no allocation | 0 |
-| set_progress | Move text and optional wire into the turn | 0, G1 export |
-| masked_wire, settle_turn_failure | Enum dispatch, one argument vector, masked message and in-place updates | 0, G1 export |
+| set_progress | Move text and optional wire into the turn | 0 internally. A direct export still rejects `take msg: Option<Wire>` on both backends. The judge moves both arguments from Progress. |
+| masked_wire, settle_turn_failure | Enum dispatch, one argument vector, masked message and in-place updates | 0 |
 
 ### Reproducing the entry gaps and slice checks
 
-Run from this folder with an absolute PRUVC and work/ present. G1 and G5
-include their LLVM diagnostics and succeed on the Rust backend. G2 through
-G4 now compile on both backends.
+Run from this folder with an absolute PRUVC and work/ present. G5 includes its LLVM diagnostic and succeeds on the Rust backend. G1 through G4 compile on both backends.
 
 ```sh
 mkdir -p work
@@ -135,7 +132,7 @@ done
 
 | ID | Repro | Status |
 | --- | --- | --- |
-| SHADOW-RUNEND-G1 | gaps/inout.pruv | Direct mutable host entry for an owned nested Session on LLVM. Internal inout calls execute on both backends. |
+| SHADOW-RUNEND-G1 | gaps/inout.pruv | Closed. The harness mutates Session and Turn directly on both backends. |
 | SHADOW-RUNEND-G2 | gaps/strings.pruv | Closed. The form scans, redaction and attention judge borrow `&[String]`. |
 | SHADOW-RUNEND-G3 | gaps/runs.pruv | Closed. Merge and replacement borrow `&[Run]`. |
 | SHADOW-RUNEND-G4 | gaps/activity.pruv | Closed. Block selection borrows `&[Activity]`, including nested owned fields. |
@@ -150,12 +147,13 @@ ratios at least 1.5. No end-to-end or isolated kernel claims.
 
 | Entry | Rust | LLVM |
 | --- | ---: | ---: |
-| queue_hold_after | 0.800x | **3.016x** |
-| queued_only_after_end | **4.589x** | **68.639x** |
-| take_queue_batch | **1.856x** | **12.602x** |
+| queue_hold_after | 0.873x | 1.106x |
+| queued_only_after_end | **3.699x** | **22.774x** |
+| take_queue_batch | **1.848x** | **7.301x** |
 
 The waiting item has a continuation so batch selection stops at the first
 match. The hand timestamp predicate scans three entries. Generated public
-calls include nested input checks or LLVM conversion of the projected
-turn and session. Input decoding and output serialization are outside the
+calls include nested input checks. For queued_only_after_end and
+take_queue_batch the LLVM binding builds a mirror of the queue and
+checks turn lengths without constructing the turns vector. Input decoding and output serialization are outside the
 timed section. The smoke does not isolate individual overheads.

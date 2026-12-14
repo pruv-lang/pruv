@@ -110,7 +110,6 @@ impl<'a> Reader<'a> {
     }
 }
 
-#[cfg(hand)]
 fn observe_settle(s: &Session, noticed: &[String], turn_id: &str) -> Session {
     let mut target = s.clone();
     settle_restart_notices(&mut target, noticed, turn_id);

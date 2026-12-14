@@ -71,7 +71,7 @@ The storage boundary receives a cloned projection with the target ask
 replaced. The caller supplies an existing turn ID. TestStore models
 successful storage and an opaque error string. The TS save callback captures
 the exact projected session compared with prepare_save. No disk write is
-performed. The judge clones the session before calling the in-place
+performed. The Rust harness clones the session before calling the in-place
 settlement function, matching the TS test setup. See G1 below.
 
 The two supported instruction languages have complete tables. Language
@@ -113,12 +113,11 @@ The slice differences below come from inspecting generated Rust signatures.
 | prepare_save, save_restart_ask | Clone session once, replace first matching ask, lend snapshot to store and forward error | 0 |
 | notice_ids | Recompute groups, two borrowed sets, return IDs borrowed from noticed | 0 |
 | keep, settle_queue | Stable read and write cursors, swap retained entries and drop tail | 0 |
-| settle_restart_notices | Mutate matching delivery fields then compact queue | G1 export, G2 argument |
+| settle_restart_notices | Mutate matching delivery fields then compact queue | 0 |
 
 ## Reproduce the gaps
 
-From this folder with PRUVC absolute, the strings and runs probes succeed
-on both backends. The inout and entry probes succeed only with --emit rs.
+From this folder with PRUVC absolute, the probes compile on both backends.
 
 ```sh
 mkdir -p work
@@ -129,13 +128,11 @@ cat root.pruv gaps/settle.pruv > work/entry.pruv
 "$PRUVC" work/entry.pruv --emit ll -o work/entry.ll
 ```
 
-* SHADOW-RESTART-G1. LLVM rejects a public inout Session with nested
-  owned elements. The internal mutator is verified and executed on both
-  backends. The direct mutable host ABI remains unavailable.
+* SHADOW-RESTART-G1. Closed. The harness calls the mutable Session entry directly on both backends.
 * SHADOW-RESTART-G2 and G3. The explicit `[String]` and `[Run]` probes now
-  produce borrowed slices on both backends. The table describes the current
-  product declarations, which still use read vectors. The lifetime-bearing
-  notice_ids already lowers to a slice.
+  produce borrowed slices on both backends. Both notice_ids and
+  settle_restart_notices borrow noticed as a slice. The other G2 and G3
+  declarations in the table still use read vectors.
 
 ## Smoke, loaded
 
@@ -146,11 +143,12 @@ conversions. Only matching paths were timed. Bold marks ratios ≥1.5x.
 
 | Entry | Rust | LLVM |
 | --- | ---: | ---: |
-| write_settled | **3.508x** | **51.082x** |
-| restart_blockers | 1.090x | **1.615x** |
-| prepare_save | 0.996x | 1.314x |
+| write_settled | **3.503x** | **6.556x** |
+| restart_blockers | 1.066x | **1.548x** |
+| prepare_save | 1.015x | 1.318x |
 
 The first write has an outcome, so its hand predicate exits very early.
-Generated Rust checks nested lengths and LLVM converts the optional
-delegation. The LLVM session view collects temporary nested views. The
+Generated Rust checks nested lengths. The LLVM binding checks lengths
+and projects the optional delegation to mode and write. The LLVM session
+view still collects temporary nested views. The
 smoke does not isolate these costs or measure end-to-end restart latency.

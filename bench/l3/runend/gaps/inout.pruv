@@ -5,5 +5,3 @@ pub fn release(inout s: Session) -> () ! alloc {
     q.reason = Some(string_from("failed"));
   }
 }
-// LLVM codegen/unsupported_type (3:5) crate::release has an inout struct parameter, which needs the Rust backend
-// fix: use the Rust backend
