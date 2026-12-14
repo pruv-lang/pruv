@@ -1,0 +1,62 @@
+pub enum Kind { Schedule, Parent, Session, DelegationResult }
+pub struct RequestSource { kind: Kind, id: String, title: String, sender_title: Option<String>, session_id: Option<String> }
+pub struct Sources { message: Option<RequestSource>, results: Option<Vec<RequestSource>> }
+pub struct Part { id: String, text: String, created_at: String, attachment_ids: Option<Vec<String>>, request_source: Option<Sources> }
+pub struct Delivery { delegation_ids: Vec<String>, chars: i64, text: Option<String>, child_ids: Option<Vec<String>> }
+pub struct Turn { id: String, request_source: Option<Sources>, merged: Option<Vec<Part>>, delivery: Option<Delivery> }
+pub struct CopyOptions { id: String, copy_message: bool, copy_results: bool, files: HashMap<String, String>, uuids: Vec<String> }
+pub struct Reproduced { request_source: Option<Sources>, merged: Option<Vec<Part>> }
+
+pub fn reproduced_request_source(turn: Turn, options: CopyOptions) -> Reproduced ! alloc {
+    let mut copied: Option<Sources> = None;
+    if let Some(s) = turn.request_source {
+        let mut message: Option<RequestSource> = None;
+        let mut results: Option<Vec<RequestSource>> = None;
+        let mut present: bool = false;
+        if options.copy_message {
+            if let Some(m) = s.message { message = s.message; present = true; }
+        }
+        if options.copy_results {
+            if let Some(r) = s.results { results = s.results; present = true; }
+        }
+        if present { copied = Some(Sources { message: message, results: move results }); }
+    }
+    let mut merged: Option<Vec<Part>> = None;
+    if options.copy_message {
+        if let Some(parts) = turn.merged {
+            let mut any: bool = false;
+            for p in parts.iter() {
+                if let Some(s) = p.request_source {
+                    if let Some(m) = s.message { any = true; break; }
+                }
+            }
+            if any {
+                let mut index_id: i64 = 0;
+                let mut out: Vec<Part> = vec_with_capacity::<Part>(usize(len(parts)));
+                for p in parts.iter() {
+                    let mut files: Vec<String> = vec_new::<String>();
+                    if let Some(ids) = p.attachment_ids {
+                        for id in ids.iter() {
+                            if let Some(mapped) = map_get::<String, String>(options.files, id) {
+                                files.push(string_from(mapped));
+                            }
+                        }
+                    }
+                    let mut mapped_ids: Option<Vec<String>> = None;
+                    if len(files) > 0 { mapped_ids = Some(move files); }
+                    let mut id: String = string_new();
+                    if p.id == turn.id { id = string_from(options.id); }
+                    else {
+                        id = string_from(vec_get::<String>(options.uuids, index_id));
+                        index_id = index_id + 1;
+                    }
+                    out.push(Part { id: move id, text: string_from(p.text), created_at: string_from(p.created_at),
+                        attachment_ids: move mapped_ids, request_source: p.request_source });
+                }
+                merged = Some(move out);
+            }
+        }
+    }
+    return Reproduced { request_source: copied, merged: move merged };
+}
+// Diagnostic: {"stage": "type", "line": 6, "col": 64, "code": "foreign_owned_type", "message": "Vec<crate::Part> cannot be a type argument", "fix": "keep collections in their own bindings; Vec<T> and HashMap<K, V> are the only places they appear", "file": "reproduce.pruv"}

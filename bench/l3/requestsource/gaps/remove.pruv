@@ -1,0 +1,6 @@
+pub fn consume(key: str) -> bool ! alloc {
+    let mut ids: HashSet<ref str> = set_new::<ref str>();
+    let fresh: bool = set_insert::<ref str>(inout ids, key);
+    return set_remove::<ref str>(inout ids, key);
+}
+// Diagnostic: {"stage": "type", "line": 4, "col": 12, "code": "borrow_signature", "message": "borrowed type or from-list is not allowed here", "fix": "", "file": "remove.pruv"}

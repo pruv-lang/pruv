@@ -1,0 +1,30 @@
+pub struct Delivery { delegation_ids: Vec<String>, chars: i64, text: Option<String>, child_ids: Option<Vec<String>> }
+pub enum State { Pending, Held, Waiting }
+pub struct Attachment { id: String }
+pub struct Item { id: String, state: State, text: String, delivery: Option<Vec<String>>, attachments: Option<Vec<Attachment>> }
+pub struct Recovery { origin: String, redeliver: Option<Delivery> }
+pub struct Session { queue: Option<Vec<Item>> }
+pub struct TurnStartSpec { from_queue: Option<Vec<Item>>, recovery: Option<Recovery>, origin_approval: Option<String> }
+
+pub fn queued_deliveries_for_start(session: Session, spec: TurnStartSpec) -> Vec<ref Item> from(session) ! alloc {
+    let mut out: Vec<ref Item> = vec_new::<ref Item>();
+    if let Some(q) = spec.from_queue { return move out; }
+    if let Some(r) = spec.recovery {
+        if let Some(d) = r.redeliver { return move out; }
+    }
+    if let Some(approval) = spec.origin_approval { return move out; }
+    if let Some(items) = session.queue {
+        for i in 0..len(items) {
+            let item: ref Item = vec_get::<Item>(items, i);
+            if item.state != State::Pending || len(item.text) > 0 { continue; }
+            if let Some(ids) = item.delivery {
+                if let Some(files) = item.attachments {
+                    if len(files) > 0 { continue; }
+                }
+                vec_push::<ref Item>(inout out, vec_get::<Item>(items, i));
+            }
+        }
+    }
+    return move out;
+}
+// Diagnostic: {"stage": "type", "line": 9, "col": 5, "code": "borrow_signature", "message": "borrowed type or from-list is not allowed here", "fix": "", "file": "queue.pruv"}

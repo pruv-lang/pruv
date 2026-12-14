@@ -1,0 +1,82 @@
+pub enum Kind { Schedule, Parent, Session, DelegationResult }
+pub struct RequestSource { kind: Kind, id: String, title: String, sender_title: Option<String>, session_id: Option<String> }
+pub struct Sources { message: Option<RequestSource>, results: Option<Vec<RequestSource>> }
+pub struct Part { id: String, text: String, created_at: String, attachment_ids: Option<Vec<String>>, request_source: Option<Sources> }
+pub struct Delivery { delegation_ids: Vec<String>, chars: i64, text: Option<String>, child_ids: Option<Vec<String>> }
+pub struct Turn { id: String, request_source: Option<Sources>, merged: Option<Vec<Part>>, delivery: Option<Delivery> }
+pub struct BranchFirst { id: String, request_source: Option<Sources>, merged: Option<Vec<Part>>, delivery: Option<Delivery> }
+pub struct Branch { first: Option<BranchFirst> }
+pub enum State { Pending, Held, Waiting }
+pub struct Attachment { id: String }
+pub struct Item { id: String, state: State, text: String, delivery: Option<Vec<String>>, attachments: Option<Vec<Attachment>> }
+pub struct Session { parent: Option<String>, queue: Option<Vec<Item>>, branch: Option<Branch>, turns: Vec<Turn> }
+pub struct Recovery { origin: String, redeliver: Option<Delivery> }
+pub struct TurnStartSpec { id: String, merged: Option<Vec<Part>>, recovery: Option<Recovery>, from_queue: Option<Vec<Item>>, origin_approval: Option<String> }
+pub struct IncomingDelivery { included: Vec<String>, text: String, child_ids: Vec<String>, sources: Vec<RequestSource> }
+
+fn set_results(inout turn: Turn, take sources: Vec<RequestSource>) -> () ! alloc {
+    if let Some(old) = turn.request_source {
+        old.results = Some(move sources);
+    } else {
+        turn.request_source = Some(Sources { message: None, results: Some(move sources) });
+    }
+}
+
+pub fn apply_turn_delivery(inout session: Session, inout turn: Turn, spec: TurnStartSpec,
+    take delivery: IncomingDelivery) -> bool ! alloc
+{
+    let mut has_merged: bool = false;
+    let mut carried: bool = false;
+    if let Some(branch) = session.branch {
+        if let Some(first) = branch.first {
+            if first.id == spec.id {
+                if let Some(s) = first.request_source { turn.request_source = first.request_source; }
+                if let Some(parts) = first.merged { turn.merged = first.merged; has_merged = true; }
+                if let Some(d) = first.delivery { turn.delivery = first.delivery; carried = true; }
+            }
+        }
+    }
+    if !has_merged {
+        if let Some(parts) = spec.merged { turn.merged = spec.merged; }
+    }
+    if carried { return true; }
+    if let Some(recovery) = spec.recovery {
+        if let Some(d) = recovery.redeliver {
+            turn.delivery = recovery.redeliver;
+            let mut ids: HashSet<ref str> = set_new::<ref str>();
+            for id in d.delegation_ids.iter() {
+                let fresh: bool = set_insert::<ref str>(inout ids, id);
+            }
+            let mut start: i64 = max(0, len(session.turns) - 1);
+            for i in 0..len(session.turns) {
+                if vec_get::<Turn>(session.turns, i).id == recovery.origin { start = i; break; }
+            }
+            let mut out: Vec<RequestSource> = vec_new::<RequestSource>();
+            for i in start..len(session.turns) {
+                let previous: ref Turn = vec_get::<Turn>(session.turns, i);
+                if let Some(s) = previous.request_source {
+                    if let Some(results) = s.results {
+                        for source in results.iter() {
+                            if set_remove::<ref str>(inout ids, source.id) {
+                                let copy: RequestSource = source;
+                                out.push(move copy);
+                            }
+                        }
+                    }
+                }
+            }
+            if len(out) > 0 { set_results(inout turn, move out); }
+            return false;
+        }
+    }
+    if len(delivery.included) > 0 {
+        let mut children: Option<Vec<String>> = None;
+        if len(delivery.child_ids) > 0 { children = Some(move delivery.child_ids); }
+        let chars: i64 = i64(delivery.text.encode_utf16().count());
+        turn.delivery = Some(Delivery { delegation_ids: move delivery.included, chars: chars,
+            text: Some(move delivery.text), child_ids: move children });
+        set_results(inout turn, move delivery.sources);
+    }
+    return false;
+}
+// Diagnostic: {"stage": "type", "line": 60, "col": 32, "code": "borrow_signature", "message": "borrowed type or from-list is not allowed here", "fix": "", "file": "apply.pruv"}

@@ -1,0 +1,7 @@
+pub struct Item { id: String }
+pub fn select(items: Vec<Item>) -> Vec<ref Item> from(items) ! alloc {
+    let mut out: Vec<ref Item> = vec_new::<ref Item>();
+    if len(items) > 0 { vec_push::<ref Item>(inout out, vec_get::<Item>(items, 0)); }
+    return move out;
+}
+// Diagnostic: {"stage": "type", "line": 2, "col": 5, "code": "borrow_signature", "message": "borrowed type or from-list is not allowed here", "fix": "", "file": "borrowed.pruv"}
