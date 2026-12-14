@@ -319,7 +319,7 @@ pub fn req_read(id: i64, thread: str) -> [u8] ! alloc
 
 // cursor is the raw JSON token (with its quotes) received as nextCursor, or empty for the first page
 pub fn req_turns(id: i64, thread: str, cursor: [u8]) -> [u8] ! alloc
-  requires 1 <= id && id <= 99 && len(thread) <= 1000000 && len(cursor) <= 16777216
+  requires 1 <= id && id <= 99 && len(thread) <= 1000000 && len(cursor) <= crate::json::MAX_INPUT
 {
   let a: str = "{\"id\":";
   let b: str = ",\"method\":\"thread/turns/list\",\"params\":{\"threadId\":\"";
@@ -358,7 +358,7 @@ fn head(d: crate::json::JsonDocument, m: i64, lower: bool) -> [u8] ! alloc
   let stop: i64 = s.end - 1;
   let mut p: i64 = s.start + 1;
   while p < stop && len(out) < 300
-    invariant s.start + 1 <= p && p <= stop && stop <= len(d.source) && stop <= 16777216 && len(out) <= 300
+    invariant s.start + 1 <= p && p <= stop && stop <= len(d.source) && stop <= crate::json::MAX_INPUT && len(out) <= 300
     decreases stop - p
   {
     let st: crate::jstr::Step = crate::jstr::step(d.source, p, stop);

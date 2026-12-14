@@ -39,7 +39,7 @@ fn main() {
 '''
 
 def error(kind, position):
-    return -(kind * 33554432 + position) - 1
+    return -(kind * 33554433 + position) - 1
 
 
 # Expected values are fixed independently of the scanners, never computed by a parser.

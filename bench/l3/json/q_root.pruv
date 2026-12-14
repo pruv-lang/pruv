@@ -18,12 +18,12 @@ fn canonical(d: crate::json::JsonDocument) -> [i64] ! alloc
  requires crate::json::doc_members(d)
  requires crate::json::doc_counts(d)
 {
- if len(d.source) > 16777216 || len(d.tape) > 6291456 { return fail(0,18); }
+ if len(d.source) > crate::json::MAX_INPUT || len(d.tape) > crate::json::MAX_TAPE { return fail(0,18); }
  let mut a: [i64] = alloc(8*len(d.source)+4*len(d.tape)+1,0);
  let mut p: i64 = 0; let mut r: i64 = 0;
  p = put(inout a,p,len(d.tape)/6);
  while r < len(d.tape)/6
- invariant 0 <= r && r <= len(d.tape)/6 && len(d.tape) <= 6291456
+ invariant 0 <= r && r <= len(d.tape)/6 && len(d.tape) <= crate::json::MAX_TAPE
  invariant 0 <= p && p <= len(a)
  decreases len(d.tape)/6-r
  {
@@ -38,7 +38,7 @@ fn canonical(d: crate::json::JsonDocument) -> [i64] ! alloc
   if k == 7 {
    let s: i64 = d.tape[6*r+1]; let e: i64 = d.tape[6*r+2];
    if s < 0 || e < s || e > len(d.source) { return fail(0,18); }
-   let parsed: crate::json::JsonParse = crate::lines::parse_range(d.source,s,e, 1048576, 128);
+   let parsed: crate::json::JsonParse = crate::lines::parse_range(d.source,s,e, crate::json::MAX_RECORDS, 128);
    match parsed {
     crate::json::JsonParse::Failed(error) => { return fail(0,18); }
     crate::json::JsonParse::Parsed(keydoc) => { view = keydoc; id = 0; }
@@ -84,10 +84,10 @@ fn canonical(d: crate::json::JsonDocument) -> [i64] ! alloc
   if k == 1 || k == 2 { p = put(inout a,p,crate::access::boolean(d,r)); }
   if k == 5 {
    let n: i64 = crate::access::array_length(d,r);
-   if n < 0 || n > 1048576 { return fail(0,18); }
+   if n < 0 || n > crate::json::MAX_RECORDS { return fail(0,18); }
    p = put(inout a,p,n); let mut i: i64 = 0;
    while i < n
-   invariant 0 <= i && i <= n && n <= 1048576 && 0 <= p && p <= len(a)
+   invariant 0 <= i && i <= n && n <= crate::json::MAX_RECORDS && 0 <= p && p <= len(a)
    decreases n-i
    { p = put(inout a,p,crate::access::array_at(d,r,i)); i = i+1; }
   }
@@ -116,7 +116,7 @@ pub fn line_dump(input: [u8], offset: i64, is_final: bool) -> [i64] ! alloc
   crate::lines::JsonlStep::Done => { return fail(offset,0); }
   crate::lines::JsonlStep::NeedMore => { return fail(offset,1); }
   crate::lines::JsonlStep::Line(start,end,next) => {
-   let parsed: crate::json::JsonParse = crate::lines::parse_range(input,start,end, 1048576, 128);
+   let parsed: crate::json::JsonParse = crate::lines::parse_range(input,start,end, crate::json::MAX_RECORDS, 128);
    let mut payload: [i64] = alloc(0,0);
    match parsed {
     crate::json::JsonParse::Failed(error) => { payload = fail(error.position,error.kind); }

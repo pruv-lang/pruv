@@ -13,15 +13,14 @@ A difference is {area, detail, policy, severity}:
             'note' (reported, not a mismatch: explained deviations; observations outside the equivalence domain)
 
 Deviations handled (each only at its stated trigger and with its stated effect):
-  P1 invalid UTF-8 / depth > 128 / tape > 1,048,576 records in the export  -> Pruv: read-failed (detail json, stage parse), no data
+  P1 invalid UTF-8 / depth > 128 in the export  -> Pruv: read-failed (detail json, stage parse), no data
   P2 lone surrogate / split 120-unit title scalar                          -> U+FFFD / dropped split scalar (TS value transformed)
   P3 genuine U+FFFD at the 32,768-byte clip                                -> trailing U+FFFD of the clipped string ignored
   P4 unsupported export timestamp tokens                                   -> judged against the TS rerun on the case with ONLY those tokens edited
-  P5 export of 16,777,217..33,554,432 bytes with a successful exit         -> Pruv: CoreError/InputTooLarge exactly (stage not compared)
   P8 plan text slice splitting an astral scalar                            -> split scalar dropped (TS value transformed)
   P9 database numeric coercion                                             -> updatedMs/updatedAt/maybeOpen recomputed independently
      from the SQL-selected rows recorded in the TS trace (never by re-running SQL on normalised values)
-P6, P7, P10, P11, P12, P13 are EQUAL policies: they grant no relaxation of output or trace. A watchdog kill is never a success.
+P5, P6, P7, P10, P11, P12, P13 are EQUAL policies: they grant no relaxation of output or trace. A watchdog kill is never a success.
 
 Exact (never relaxed): results, row order, optional-field presence, error stage/class/code (+ native/raw cause facts), the SQL
 prepare/all/get sequence with typed parameters and typed ordered results, connection/statement lifetime, admission calls, temp
@@ -42,8 +41,6 @@ import struct
 from common import bytes_of, logical_path, normalize_trace, TraceAssertion
 
 SAFE = 9007199254740991
-EXPORT_MAX = 33554432
-PARSER_MAX = 16777216
 LONE = re.compile('[\ud800-\udfff]')
 HIGH_END = re.compile('[\ud800-\udbff]$')
 THREAD = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z')
@@ -180,7 +177,7 @@ def ts_updated(v):
     return x if math.isfinite(x) else 0
 
 
-# ---- export bytes: P1 / P4 / P5 triggers ---------------------------------------------------------------------------------
+# ---- export bytes: P1 / P4 triggers ---------------------------------------------------------------------------------
 STR = rb'"[^"\\]*(?:\\.[^"\\]*)*"'                  # unrolled string: linear and fast on multi-megabyte strings
 TOKEN = re.compile(STR + rb'|[\[\]{}:,]|-?[0-9][0-9.eE+\-]*|true|false|null|\s+', re.S)
 JSON_VALUE = re.compile(STR + rb'|-?[0-9][0-9.eE+\-]*|true|false|null', re.S)
@@ -188,22 +185,21 @@ DEPTH_TOKEN = re.compile(STR + rb'|[\[{]|[\]}]|-?[0-9][0-9.eE+\-]*|true|false|nu
 
 
 def deep_or_invalid(data):
-    """P1 trigger: invalid UTF-8, nesting over 128, or more than 1,048,576 tokens (an upper-level count of the six-word tape records)."""
+    """P1 trigger: invalid UTF-8 or nesting over 128."""
     try:
         data.decode('utf-8')
     except UnicodeDecodeError:
         return True
-    depth = tokens = 0
+    depth = 0
     for m in DEPTH_TOKEN.finditer(data):
         t = m.group(0)
-        tokens += 1
         if t in (b'[', b'{'):
             depth += 1
             if depth > 128:
                 return True
         elif t in (b']', b'}'):
             depth -= 1
-    return tokens > 1048576
+    return False
 
 
 def p4_supported(token):
@@ -318,7 +314,6 @@ def triggers(case):
     """The policies whose trigger input is present in the case (detected from the recipe, never declared)."""
     t = set()
     data = export_bytes(case)
-    exited_ok = (case.get('export') or {}).get('mode', 'output') == 'output' and (case.get('export') or {}).get('exit', 0) == 0
     if data is not None and case.get('mode') == 'read':
         if deep_or_invalid(data):
             t.add('P1')
@@ -329,8 +324,6 @@ def triggers(case):
             t.add('P3')
         if len(data) <= 4 * 1024 * 1024 and p4_edit(data) != data:
             t.add('P4')
-        if PARSER_MAX < len(data) <= EXPORT_MAX and exited_ok:
-            t.add('P5')
     texts = db_texts(case)
     if any(re.search('[\ud800-\udfff\U00010000-\U0010ffff]', x) for x in texts):
         t.add('P2')
@@ -555,15 +548,13 @@ def explain_result(case, ts_side, tr, ir, trig, baseline):
         if eq(b4, a4):
             return sorted(set(names + bl + ['P4']))
     err = ir.get('error') or {}
-    # P1/P5 only replace a parse that TypeScript actually reached: TS succeeded or failed at parse or later (an earlier TS error such as
+    # P1 only replaces a parse that TypeScript actually reached: TS succeeded or failed at parse or later (an earlier TS error such as
     # output-close EIO must stay an exact mismatch), and Pruv failed at its parse stage, not earlier.
     ts_parsed = tr.get('status') == 'ok' or (tr.get('status') == 'error' and (tr.get('error') or {}).get('stage') in POST_READ_STAGES)
     pruv_parse = ir.get('status') == 'error' and err.get('stage') == 'parse'
     if 'P1' in trig and ts_parsed and pruv_parse and err.get('class') == 'EngineImportError' and err.get('code') == 'read-failed' \
             and err.get('detail') == 'json':
         return sorted(set(names + ['P1']))
-    if 'P5' in trig and ts_parsed and pruv_parse and err.get('class') == 'CoreError' and err.get('code') == 'InputTooLarge':
-        return sorted(set(names + ['P5']))
     return False
 
 
@@ -699,7 +690,7 @@ def compare(case, ts, impl, base=None):
 
     # coverage / domain notes ---------------------------------------------------------------------------------------------
     declared = set(case.get('policies') or [])
-    deviations = {'P1', 'P2', 'P3', 'P4', 'P5', 'P8', 'P9'}
+    deviations = {'P1', 'P2', 'P3', 'P4', 'P8', 'P9'}
     missing = sorted(p for p in declared & deviations if p not in trig and not (p == 'P9' and 'P9?' in trig))
     if missing:
         diffs.append(D('policy-declared', 'declared %s but no trigger input was detected in the case' % '+'.join(missing), None, 'note'))

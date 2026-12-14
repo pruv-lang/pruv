@@ -119,7 +119,7 @@ fn put_at(at: str, inout pl: [i64], inout pb: [u8]) -> ()
 // hand `codex_plan(text, turn.completed.as_ref().or(turn.created.as_ref()).cloned())`: the stamps are
 // borrowed (`as_deref`), the first present one is kept as the plan time.
 pub fn codex_plan(text: str, completed: Option<String>, created: Option<String>, inout pl: [i64], inout pb: [u8]) -> ()
-  requires len(pl) == 64 && len(pb) == 18024 && len(text) <= 100000000
+  requires len(pl) == 64 && len(pb) == 18024 && len(text) <= crate::json::MAX_DECODED
   ensures len(pl) == 64 && len(pb) == 18024
   ensures -1 <= pl[0] && pl[0] <= 30 && 0 <= pl[1] && pl[1] <= 100000000 && 0 <= pl[62] && pl[62] <= 18000
   ensures items_ok(pl)

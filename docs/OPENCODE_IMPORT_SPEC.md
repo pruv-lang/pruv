@@ -116,9 +116,8 @@ apply to an export document.
 
 ### D6 — Keep the parser limits
 
-Reuse the shared parser's 16,777,216-byte source limit, depth 128 and tape 1,048,576 records. This is the explicit P5
-deviation for exports above 16 MiB and up to 32 MiB. Raising the parser limit is a separate decision with effects on
-other consumers.
+The shared parser accepts 33,554,432 bytes at depth up to 128. Its 33,554,432-record tape bound covers every export
+within the byte limit.
 
 ### D7 — Verification boundary
 
@@ -283,7 +282,7 @@ hides older ones; a nonarray `todos` is skipped and allows an older candidate.
 Each policy is **equal** or **Deviation**. Only the stated trigger and consequence are allowed.
 
 - **P1 — Deviation: parser rejection domain.** Trigger: invalid UTF-8 in export bytes (minimal: byte `FF` inside a JSON
-  string), nesting over 128, or tape over 1,048,576 records. Pruv returns `read-failed`; TS may replacement-decode or
+  string) or nesting over 128. Pruv returns `read-failed`; TS may replacement-decode or
   accept. No partial conversation; `InternalInvariant` is never a permitted result.
 - **P2 — Deviation: surrogates and title slices.** Trigger: a JSON value with `"\ud800"`, or a 120-unit title cut that
   splits an astral scalar (119 ASCII + `😀`). Pruv uses U+FFFD for lone surrogates and drops the split scalar. Key
@@ -294,8 +293,8 @@ Each policy is **equal** or **Deviation**. Only the stated trigger and consequen
   unsigned digit strings, exact Gregorian `YYYY-MM-DDTHH:mm:ss.sssZ`, years 0000–9999; 100,000,000,000 splits seconds
   from milliseconds. Triggers: `1.5`, `1e3`, `"1.5"`, signed numeric strings, offset/local dates → absent. Created and
   completed times may disappear; plan time may fall back from completed to created; collector time has no fallback.
-- **P5 — Deviation: bounded core.** Trigger: export size 16,777,217..33,554,432 bytes. Pruv returns `InputTooLarge`; TS
-  parses. 33,554,433 and above take the reference oversized branch and are equal. The host/core bank limit is `2^31`
+- **P5 — equal.** Both parsers accept exports through 33,554,432 bytes. Exports of 33,554,433 bytes and above
+  take the reference oversized branch. The host/core bank limit is `2^31`
   bytes/words and fails explicitly. No new session-count limit.
 - **P6 — equal: SQL order, selection and limit.** Fixtures: 51 sessions with an invalid newest ID; `/work`, `/work/`,
   `/work//`; equal update values; mixed storage classes. No resort or invented tiebreaker.
@@ -377,7 +376,7 @@ connection lifetime and count placement; child argv/cwd/env and regular-file std
 creation, modes, cleanup; error stage/class/code (not prose). Normalize only fixture-root prefixes, opaque handles,
 temp suffixes; assert the temp prefix and placement separately. Every Deviation needs a minimal trigger fixture and
 either a narrow transformed-TS rerun or an independently stated expected result (P4 reruns change only the unsupported
-timestamps; P9 expectations keep the SQL-selected rows; P5 requires exact `InputTooLarge`; P2/P3/P8 apply only at the
+timestamps; P9 expectations keep the SQL-selected rows; P5 requires equality; P2/P3/P8 apply only at the
 shown string boundary). Unexplained failures, policy differences and excluded-domain observations are reported
 separately; a watchdog kill is never success.
 
@@ -413,7 +412,6 @@ must be killed.
 - Separate statements are not a snapshot; live mutation between selection and counts is observable.
 - Export size is checked after completion; the 32 MiB threshold does not bound disk use while the child runs. Stat and
   read are separate; growth after the stat is not another oversized branch.
-- P5 leaves a 16–32 MiB parser-domain gap.
 - Windows folder normalization, SQL `NOCASE` and Windows child launch are outside the platform domain.
 - External AbortSignal and detached process-group/descendant management are not ported.
 - No JSONL tail window, line cap, RPC handshake or response-ID policy applies.
@@ -422,5 +420,5 @@ must be killed.
 ## Open questions (lead answers)
 
 1. Baseline: the pin equals current Lair (checked 2026-11-17, see Reference identity).
-2. P5's 16–32 MiB deviation is accepted for L3-7; raising the parser limit is a separate bundle if ever needed.
+2. P5 now requires equality through the 32 MiB export limit.
 3. SQLite build: `rusqlite` bundled, version closest to Node's SQLite 3.53.4, both versions recorded (D2).

@@ -179,7 +179,7 @@ pub fn codex_read_wire(binary: str, argv: str, cwd: str, folder: str, thread: st
   let mut done: bool = false;
   let mut events: i64 = 0;
   while !done && events < 1000000
-    invariant len(title) <= 100000000 && len(model) <= 100000000
+    invariant len(title) <= crate::json::MAX_DECODED && len(model) <= crate::json::MAX_DECODED
     invariant 0 <= events && events <= 1000000
     invariant 0 <= ctl.n
     invariant 0 <= st.at && st.at <= st.end && 0 <= st.end && st.end <= 65536 && len(chunk) == 65536
@@ -253,7 +253,7 @@ pub fn codex_read_wire(binary: str, argv: str, cwd: str, folder: str, thread: st
   let mut page: i64 = 0;
   while !fin && page < 40
     invariant 0 <= page && page <= 40
-    invariant len(cursor) <= 16777216
+    invariant len(cursor) <= crate::json::MAX_INPUT
     invariant 0 <= ctl.n
     invariant 0 <= st.at && st.at <= st.end && 0 <= st.end && st.end <= 65536 && len(chunk) == 65536
     invariant len(line) <= 8388608
@@ -273,7 +273,7 @@ pub fn codex_read_wire(binary: str, argv: str, cwd: str, folder: str, thread: st
       invariant 0 <= st.at && st.at <= st.end && 0 <= st.end && st.end <= 65536 && len(chunk) == 65536
       invariant len(line) <= 8388608
       invariant 0 <= page && page < 40 && id == page + 3
-      invariant len(cursor) <= 16777216
+      invariant len(cursor) <= crate::json::MAX_INPUT
       invariant crate::read::ok(held)
       decreases 1000000 - waits
     {

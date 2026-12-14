@@ -55,7 +55,7 @@ interfaces to implement, not presumed package APIs.
 
 | Module | Existing functions / types used | Constraint |
 |---|---|---|
-| `json` | `JsonDocument`, `JsonParse`, `check_tape`, `limit_input_bytes`, `limit_records`, `limit_depth`, `err_input_too_large` | 16,777,216 bytes, 1,048,576 six-word records, depth 128 |
+| `json` | `JsonDocument`, `JsonParse`, `check_tape`, `limit_input_bytes`, `limit_records`, `limit_depth`, `err_input_too_large` | 33,554,432 bytes, 33,554,432 six-word records, depth 128 |
 | `parse` | `parse(input: [u8]) -> json::JsonParse` | Whole document; distinguish Failed from Parsed |
 | `access` | `root`, `kind`, `field`, `raw_span`, `array_length`, `array_at`, `string_text`, `string_is`, `boolean`, `number` | Missing id is not a value; key lookup preserves UTF-16 identity and last-key semantics |
 | `jstr` | `string_units`, `string_utf8`, `adapter_probe` | Decode JSON values with P2; adapter is byte/str representation conversion only |
@@ -377,7 +377,7 @@ or tempRoot => engine-missing. Export metadata never rechecks thread or folder.
 
 ### JSON, entries, plan and collector
 
-Read bytes >16,777,216 after a non-oversized stat => CoreError/InputTooLarge (P5). Otherwise
+Read bytes >33,554,432 after a non-oversized stat => CoreError/InputTooLarge. Otherwise
 parse once. Invalid UTF-8/depth/tape/JSON failures => read-failed at parse, detail `json`;
 nonobject root, nonarray messages or ANY malformed message => read-failed/detail `shape`.
 Never publish partial turns. Validate each message as object with object info and array
@@ -631,8 +631,8 @@ Every Deviation needs its minimal trigger and exact expected effect. `oracle.py`
 not import Grok policy classifiers: their numbering/semantics differ. P1 => read-failed,
 no partial data. P2/P3/P8 change only the specified decoded string/cut boundary. P4 reruns
 TS with only unsupported export timestamp tokens changed to an invalid date string,
-preserving completed-to-created fallback for plan and no fallback for reply. P5 requires
-exact InputTooLarge in the 16–32 MiB gap; above 32 MiB is equal only after successful exit.
+preserving completed-to-created fallback for plan and no fallback for reply. P5 requires equality through 32 MiB.
+Above 32 MiB the oversized branch requires a successful exit.
 P9 uses independently computed Pruv numeric expectations on the original SQL-selected
 rows; never rerun SQL on normalized updated values. Equal P6/P7/P10/P11/P12/P13 grant
 no output/trace relaxation. Report explained deviations, unexplained failures and excluded

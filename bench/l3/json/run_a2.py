@@ -23,19 +23,30 @@ use std::io::{self, BufRead};
 fn main() {
  for line in io::stdin().lock().lines() {
   let line = line.unwrap();
+  if line.starts_with("bytes ") {
+   let size: usize = line[6..].parse().unwrap();
+   let mut data = vec![b'a'; size];
+   data[0] = b'"';
+   data[size - 1] = b'"';
+   let out = sol::parse_tape(&data);
+   if size == 33554432 {
+    assert_eq!(out, [4, 0, 33554432, 1, -1, 1]);
+   } else {
+    assert_eq!(out, [-1, 0, 1]);
+   }
+   println!("bytes-ok"); continue;
+  }
   if line.starts_with("limit ") {
    let children: usize = line[6..].parse().unwrap();
    let mut data = Vec::new(); data.push(b'[');
    for i in 0..children { if i > 0 { data.push(b','); } data.push(b'0'); }
    data.push(b']');
    let out = sol::parse_tape(&data);
-   if children == 1048575 {
-    assert_eq!(out.len(),6*(children+1));
-    assert_eq!(&out[..6], &[5,0,data.len() as i64,(children+1) as i64,-1,children as i64]);
-    for r in 1..=children {
-     assert_eq!(&out[6*r..6*r+6], &[3,(2*r-1) as i64,(2*r) as i64,(r+1) as i64,0,0]);
-    }
-   } else { assert_eq!(out,vec![-1,2097151,2]); }
+   assert_eq!(out.len(),6*(children+1));
+   assert_eq!(&out[..6], &[5,0,data.len() as i64,(children+1) as i64,-1,children as i64]);
+   for r in 1..=children {
+    assert_eq!(&out[6*r..6*r+6], &[3,(2*r-1) as i64,(2*r) as i64,(r+1) as i64,0,0]);
+   }
    println!("limit-ok"); continue;
   }
   let data: Vec<u8> = line.split_whitespace().map(|x| x.parse().unwrap()).collect();
@@ -144,7 +155,8 @@ def main():
  g2 = configure()
  payload = ''.join(' '.join(map(str,data))+'\n' for _,data,_ in FIXTURES)
  payload += 'limit 1048575\nlimit 1048576\n'
- expected = [' '.join(map(str,want)) for _,_,want in FIXTURES]+['limit-ok']*2
+ payload += 'bytes 33554432\nbytes 33554433\n'
+ expected = [' '.join(map(str,want)) for _,_,want in FIXTURES]+['limit-ok']*2+['bytes-ok']*2
  failed = False
  for compiler in COMPILER_SET:
   for backend in ('rust','llvm'):
@@ -168,11 +180,10 @@ def main():
     bads = [(i,w,g) for i,(w,g) in enumerate(zip(expected,got)) if w != g]
     for i,w,g in bads: print(f'{key}: MISMATCH fixture {i}: expected {w[:300]}, got {g[:300]}')
     failed |= bool(bads)
-    print(f'{key}: {len(expected)-len(bads)}/{len(expected)} fixtures as expected (includes exact record limit and one over)',flush=True)
+    print(f'{key}: {len(expected)-len(bads)}/{len(expected)} fixtures as expected (includes the former record boundary and the 32 MiB byte boundary)',flush=True)
    except Exception as exc:
     failed = True
     print(f'{key}: ERROR {exc}',file=sys.stderr,flush=True)
- print('InputTooLarge fixture skipped (16 MiB); depth 128/129 and record 1048576/1048577 included.')
  return int(failed)
 if __name__ == '__main__':
  raise SystemExit(main())

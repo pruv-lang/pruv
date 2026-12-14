@@ -6,7 +6,7 @@
 // open is the OpenCode attachment boolean; turns::skip_user is deliberately NOT used (it would mark the next prompt clipped).
 //
 // UNSURE / for the main agent:
-//  1. text_of stops collecting after 40000000 bytes of joined text (unreachable: the source is at most 16777216 bytes and decoding
+//  1. text_of stops collecting after 40000000 bytes of joined text (unreachable: the source is at most crate::json::MAX_INPUT bytes and decoding
 //     never grows a string), same guard style as grok entry.content.
 //  2. A timestamp defect (iso_of status -4, i.e. corrupt tape) is computed only where the timestamp is used and gives -1.
 //  3. A string is a nonempty model id iff its raw span (with quotes) is longer than 2 bytes (escapes decode to at least one scalar).
@@ -25,7 +25,7 @@ pub fn text_of(d: crate::json::JsonDocument, parts: i64, skip_marked: bool) -> s
   ensures len(result) <= 100000000
 {
   let n: i64 = crate::access::array_length(d, parts);
-  if n <= 0 || n > 1048576 || parts < 0 || parts >= len(d.tape) / 6 { return copy(""); }
+  if n <= 0 || n > crate::json::MAX_RECORDS || parts < 0 || parts >= len(d.tape) / 6 { return copy(""); }
   let mut child: i64 = parts + 1;
   let mut out: String = string_new();
   let mut first: bool = true;
@@ -60,10 +60,10 @@ pub fn text_of(d: crate::json::JsonDocument, parts: i64, skip_marked: bool) -> s
 // Number of object parts with type "tool" (bounded by the tape size).
 fn count_tools(d: crate::json::JsonDocument, parts: i64) -> i64 ! alloc
   requires crate::json::doc_members(d)
-  ensures 0 <= result && result <= len(d.tape) / 6 && result <= 1048576
+  ensures 0 <= result && result <= len(d.tape) / 6 && result <= crate::json::MAX_RECORDS
 {
   let n: i64 = crate::access::array_length(d, parts);
-  if n <= 0 || n > 1048576 || parts < 0 || parts >= len(d.tape) / 6 { return 0; }
+  if n <= 0 || n > crate::json::MAX_RECORDS || parts < 0 || parts >= len(d.tape) / 6 { return 0; }
   let mut child: i64 = parts + 1;
   let mut c: i64 = 0;
   let mut k: i64 = 0;
@@ -172,9 +172,9 @@ fn feed_assistant(d: crate::json::JsonDocument, info: i64, parts: i64, inout col
   requires crate::json::doc_strings(d)
   requires crate::turns::ok(collector) && collector.begun < 100000000
   requires (is_variant(mt.model, Model::Pair) ==> (len(variant_field(mt.model, Model::Pair, p)) <= 50331648 && len(variant_field(mt.model, Model::Pair, m)) <= 50331648))
-  requires crate::turns::tools_within(collector, 1000000000000000 - 1048576)
+  requires crate::turns::tools_within(collector, 1000000000000000 - crate::json::MAX_RECORDS)
   ensures collector.active == old(collector).active
-  ensures collector.active && old(collector).active ==> collector.drafts[len(collector.drafts) - 1].tools <= old(collector).drafts[len(old(collector).drafts) - 1].tools + 1048576
+  ensures collector.active && old(collector).active ==> collector.drafts[len(collector.drafts) - 1].tools <= old(collector).drafts[len(old(collector).drafts) - 1].tools + crate::json::MAX_RECORDS
   ensures crate::turns::ok(collector) && collector.begun <= 100000000
   ensures (is_variant(mt.model, Model::Pair) ==> (len(variant_field(mt.model, Model::Pair, p)) <= 50331648 && len(variant_field(mt.model, Model::Pair, m)) <= 50331648))
   ensures -1 <= result && result <= 1
@@ -203,9 +203,9 @@ pub fn feed(d: crate::json::JsonDocument, msg: i64, inout collector: crate::turn
   requires crate::json::doc_strings(d)
   requires crate::turns::ok(collector) && collector.begun < 100000000
   requires (is_variant(mt.model, Model::Pair) ==> (len(variant_field(mt.model, Model::Pair, p)) <= 50331648 && len(variant_field(mt.model, Model::Pair, m)) <= 50331648))
-  requires crate::turns::tools_within(collector, 1000000000000000 - 1048576)
+  requires crate::turns::tools_within(collector, 1000000000000000 - crate::json::MAX_RECORDS)
   ensures collector.active && !old(collector).active ==> collector.drafts[len(collector.drafts) - 1].tools == 0
-  ensures collector.active && old(collector).active ==> collector.drafts[len(collector.drafts) - 1].tools <= old(collector).drafts[len(old(collector).drafts) - 1].tools + 1048576
+  ensures collector.active && old(collector).active ==> collector.drafts[len(collector.drafts) - 1].tools <= old(collector).drafts[len(old(collector).drafts) - 1].tools + crate::json::MAX_RECORDS
   ensures crate::turns::ok(collector) && collector.begun <= 100000000
   ensures (is_variant(mt.model, Model::Pair) ==> (len(variant_field(mt.model, Model::Pair, p)) <= 50331648 && len(variant_field(mt.model, Model::Pair, m)) <= 50331648))
   ensures -1 <= result && result <= 1

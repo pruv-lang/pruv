@@ -2,8 +2,8 @@
 use std::cell::Cell;
 
 const WIDTH: usize = 6;
-const MAX_INPUT: usize = 16 * 1024 * 1024;
-const MAX_RECORDS: usize = 1024 * 1024;
+const MAX_INPUT: usize = 32 * 1024 * 1024;
+const MAX_RECORDS: usize = MAX_INPUT;
 const MAX_DEPTH: usize = 128;
 
 #[derive(Clone, Copy, Debug, Default)]

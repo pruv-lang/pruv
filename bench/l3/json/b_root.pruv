@@ -25,7 +25,7 @@ fn array_at(doc: crate::json::JsonDocument, id: i64, index: i64) -> i64
   let stop: i64 = doc.tape[6 * id + 3];
   let mut j: i64 = id + 1; let mut n: i64 = 0;
   while j < stop
-    invariant 0 <= id && id < j && j <= stop && stop == doc.tape[6 * id + 3] && id < len(doc.tape) / 6 && len(doc.tape) <= 100663296
+    invariant 0 <= id && id < j && j <= stop && stop == doc.tape[6 * id + 3] && id < len(doc.tape) / 6 && len(doc.tape) <= crate::json::MAX_TAPE
     invariant 0 <= n && n <= j
     decreases stop - j
   {
@@ -63,7 +63,7 @@ fn find(doc: crate::json::JsonDocument, id: i64, key: [i64], klen: i64) -> i64
   let stop: i64 = doc.tape[6 * id + 3];
   let mut j: i64 = id + 1; let mut found: i64 = -1;
   while j < stop
-    invariant 0 <= id && id < j && j <= stop && stop == doc.tape[6 * id + 3] && id < len(doc.tape) / 6 && len(doc.tape) <= 100663296
+    invariant 0 <= id && id < j && j <= stop && stop == doc.tape[6 * id + 3] && id < len(doc.tape) / 6 && len(doc.tape) <= crate::json::MAX_TAPE
     invariant found == -1 || (0 <= found && found < len(doc.tape) / 6 && doc.tape[6 * found + 4] == id)
     decreases stop - j
   {
@@ -83,13 +83,13 @@ fn field(doc: crate::json::JsonDocument, id: i64, key: str) -> i64
   requires crate::json::doc_parents(doc)
   ensures result >= 0 ==> (result < len(doc.tape) / 6 && doc.tape[6 * result + 4] == id)
 {
-  if len(key) > 16777216 { return -1; }
+  if len(key) > crate::json::MAX_INPUT { return -1; }
   if id < 0 || id >= len(doc.tape) / 6 || doc.tape[6 * id] == 7 { return -3; }
   if doc.tape[6 * id] != 6 { return -2; }
   let stop: i64 = doc.tape[6 * id + 3];
   let mut j: i64 = id + 1; let mut found: i64 = -1;
   while j < stop
-    invariant 0 <= id && id < j && j <= stop && stop == doc.tape[6 * id + 3] && id < len(doc.tape) / 6 && len(doc.tape) <= 100663296
+    invariant 0 <= id && id < j && j <= stop && stop == doc.tape[6 * id + 3] && id < len(doc.tape) / 6 && len(doc.tape) <= crate::json::MAX_TAPE
     invariant found == -1 || (0 <= found && found < len(doc.tape) / 6 && doc.tape[6 * found + 4] == id)
     decreases stop - j
   {
@@ -122,7 +122,7 @@ fn field_units(doc: crate::json::JsonDocument, id: i64, key: [i64]) -> i64
   ensures result >= 0 ==> (result < len(doc.tape) / 6 && doc.tape[6 * result + 4] == id)
 { return find(doc, id, key, len(key)); }
 fn unit_words(raw: [u8]) -> [i64] ! alloc
-  requires len(raw) <= 16777216
+  requires len(raw) <= crate::json::MAX_INPUT
 {
   let stop: i64 = len(raw) - 1;
   let mut count: i64 = 0;

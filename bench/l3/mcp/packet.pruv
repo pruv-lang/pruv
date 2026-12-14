@@ -13,7 +13,7 @@ pub fn append_bytes(inout p: [i64], b: [u8], s: i64, e: i64) -> () ! alloc
 // ---- Per-page tool records, line for line in the shape of perf/hand_packet.rs core_hand. ----
 // Token span of a JSON string node (hand `str_span`); status 0 only for a string with an ok raw span.
 pub fn str_span(d: crate::json::JsonDocument, id: i64) -> crate::access::Span
-  ensures result.status == 0 ==> (0 <= result.start && result.start <= result.end && result.end <= len(d.source) && result.end <= 16777216)
+  ensures result.status == 0 ==> (0 <= result.start && result.start <= result.end && result.end <= len(d.source) && result.end <= crate::json::MAX_INPUT)
 {
   // hand: `let id = id?; if t[6*id] != 4 { return None; } span(src, t, id)`; the tape invariant gives span's range checks.
   if id < 0 || id >= len(d.tape)/6 || d.tape[6*id] != 4 { return crate::access::Span { status: -2, start: 0, end: 0 }; }
@@ -63,8 +63,8 @@ fn step(src: [u8], p: i64, stop: i64) -> Step
 // hand `decode`: the string token src[s..e] (quotes included) decoded to UTF-16 units pushed onto out; stops once
 // `limit` units were pushed (a step may overshoot by one unit). A plain byte (< 128, not a backslash) is its own unit.
 fn decode(src: [u8], s: i64, e: i64, inout out: [i64], limit: i64) -> () ! alloc
-  requires 0 <= s && s <= e && e <= len(src) && e <= 16777216
-  requires len(out) <= 200000000 && 1 <= limit && limit <= 16777216
+  requires 0 <= s && s <= e && e <= len(src) && e <= crate::json::MAX_INPUT
+  requires len(out) <= 200000000 && 1 <= limit && limit <= crate::json::MAX_INPUT
   ensures len(old(out)) <= len(out) && len(out) <= len(old(out)) + limit + 1
   ensures forall k in 0..len(old(out)): out[k] == old(out)[k]
 {
@@ -90,7 +90,7 @@ fn decode(src: [u8], s: i64, e: i64, inout out: [i64], limit: i64) -> () ! alloc
 // it as `spill`), then a peek at the next unit: when the cut would split a surrogate pair the high unit is dropped too.
 // Returns the pair-safe count n; out ends at its old length + n.
 fn put_units(src: [u8], s: i64, e: i64, inout out: [i64], cap: i64) -> i64 ! alloc
-  requires 0 <= s && s <= e && e <= len(src) && e <= 16777216
+  requires 0 <= s && s <= e && e <= len(src) && e <= crate::json::MAX_INPUT
   requires len(out) <= 200000000 && 2 <= cap && cap <= 16000000
   ensures 0 <= result && result <= cap
   ensures len(out) == len(old(out)) + result
@@ -131,7 +131,7 @@ fn put_units(src: [u8], s: i64, e: i64, inout out: [i64], cap: i64) -> i64 ! all
 // hand `key_eq`: the decoded string token src[s..e] equals the ASCII key. A plain token (no backslash, no byte >= 128)
 // is compared byte for byte; any other token is decoded into a temporary of capacity len(key)+1.
 fn key_eq(src: [u8], s: i64, e: i64, key: [u8]) -> bool ! alloc
-  requires 0 <= s && s <= e && e <= len(src) && e <= 16777216 && len(key) <= 64
+  requires 0 <= s && s <= e && e <= len(src) && e <= crate::json::MAX_INPUT && len(key) <= 64
 {
   let mut p: i64 = s; let mut q: i64 = s;
   if e-s >= 2 { p=s+1; q=e-1; }
@@ -247,7 +247,7 @@ fn unit_ok(u: i64) -> bool { return !(u < 32 || (127 <= u && u <= 159) || u == 8
 // hand `put_name`: the name decoded onto out while each unit is checked (unit_ok, 1..200 units); the unit count, or
 // -1 with out cut back when the name is not usable (stops at the first bad unit or the 201st unit).
 fn put_name(src: [u8], s: i64, e: i64, inout out: [i64]) -> i64 ! alloc
-  requires 0 <= s && s <= e && e <= len(src) && e <= 16777216 && len(out) <= 200000000
+  requires 0 <= s && s <= e && e <= len(src) && e <= crate::json::MAX_INPUT && len(out) <= 200000000
   ensures result == -1 || (1 <= result && result <= 200)
   ensures result == -1 ==> len(out) == len(old(out))
   ensures result >= 0 ==> len(out) == len(old(out)) + result
@@ -282,7 +282,7 @@ fn put_name(src: [u8], s: i64, e: i64, inout out: [i64]) -> i64 ! alloc
 // out.
 fn put_field(src: [u8], sp: crate::access::Span, cap: i64, nonempty: bool, inout out: [i64], slot: i64) -> () ! alloc
   requires 0 <= slot && slot+1 < len(out) && 2 <= cap && cap <= 16000000 && len(out) <= 100100000
-  requires sp.status == 0 ==> (0 <= sp.start && sp.start <= sp.end && sp.end <= len(src) && sp.end <= 16777216)
+  requires sp.status == 0 ==> (0 <= sp.start && sp.start <= sp.end && sp.end <= len(src) && sp.end <= crate::json::MAX_INPUT)
   ensures len(old(out)) <= len(out) && (len(out) == len(old(out)) || len(out) <= 100000000)
 {
   out[slot] = -1;
@@ -320,11 +320,11 @@ pub fn page(inout p: [i64], d: crate::json::JsonDocument, tools: i64, count: i64
   p = move out;
   let mut j: i64 = tools+1; let mut seen: i64 = 0;
   let mut obj: i64 = objects; let mut cnt: i64 = count;
-  while j < stop && seen < 1048576 && obj < 500
+  while j < stop && seen < crate::json::MAX_RECORDS && obj < 500
     invariant tools < j && stop <= len(d.tape)/6
-    invariant 0 <= seen && seen <= 1048576 && objects <= obj && obj <= 500 && count <= cnt && cnt <= 500
+    invariant 0 <= seen && seen <= crate::json::MAX_RECORDS && objects <= obj && obj <= 500 && count <= cnt && cnt <= 500
     invariant 5010 <= len(p) && len(p) <= 100000000 + 200*cnt
-    decreases 1048576-seen
+    decreases crate::json::MAX_RECORDS-seen
   {
     let cur: i64 = j; j = d.tape[6*j+3]; seen=seen+1;
     if d.tape[6*cur] == 6 {
@@ -377,6 +377,7 @@ pub fn put_message(inout p: [i64], d: crate::json::JsonDocument, id: i64) -> () 
   let lp: i64 = len(p);
   let mut inner: i64 = sp.end-sp.start; if inner >= 2 { inner=inner-2; }
   arr_reserve(inout p,inner);
+  // The error packet has room for 20 million words. MCP lines are capped at 4 MiB.
   decode(d.source,sp.start,sp.end,inout p,16777216);
   p[6]=lp; p[7]=len(p)-lp;
 }

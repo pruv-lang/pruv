@@ -34,9 +34,10 @@ fn main() {
    "range" => sol::range_summary(&data,a,b),
    "absolute" => vec![sol::absolute_offset(a,b,c)],
    "limit" => {
-    // One oversized-range fixture, with enclosing bytes outside the selected range.
-    let mut big = vec![b' ';16777219]; big[0] = 255;
-    sol::range_summary(&big,1,16777218)
+    // Only the selected bytes count. Both enclosing bytes are invalid UTF-8.
+    let mut big = vec![b' ';a as usize + 2];
+    big[0] = 255; big[a as usize] = b'0'; big[a as usize + 1] = 255;
+    sol::range_summary(&big,1,a+1)
    },
    _ => panic!("unknown fixture"),
   };
@@ -139,7 +140,8 @@ def fixtures():
         (b'xx\xffyy', 2, 3, [0, 0, 4, 0, 0]),
         (b'xx', 1, 1, [0, 0, 5, 0, 0])]:
         add('range', data, want, lo, hi)
-    add('limit', b'', [0, 0, 1, 0, 0])
+    add('limit', b'', [1, -1, 0, 1, 33554432], 33554432)
+    add('limit', b'', [0, 0, 1, 0, 0], 33554433)
     for a, b, c in [(0,0,0),(100,20,3),(2**63-1,0,0),(2**63-2,1,1),
                     (2**63-1,1,0),(0,2**63-1,1),(-1,0,0),(0,-1,0),
                     (0,0,-1),(-2**63,0,0)]:

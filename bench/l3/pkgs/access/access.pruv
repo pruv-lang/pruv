@@ -29,11 +29,11 @@ pub fn value(doc: crate::json::JsonDocument, id: i64) -> Result<ref [i64]> from(
 
 pub fn span(doc: crate::json::JsonDocument, rec: [i64]) -> ref [u8] from(doc)
   requires len(rec) == 6 && 0 <= rec[1] && rec[1] <= rec[2] && rec[2] <= len(doc.source)
-  ensures len(result) == rec[2] - rec[1] && len(result) <= 16777216
+  ensures len(result) == rec[2] - rec[1] && len(result) <= crate::json::MAX_INPUT
 { return subview(doc.source, rec[1], rec[2]); }
 
 fn valid(doc: crate::json::JsonDocument, id: i64) -> bool
-  ensures result ==> (0 <= id && id < len(doc.tape) / 6 && len(doc.tape) <= 100663296)
+  ensures result ==> (0 <= id && id < len(doc.tape) / 6 && len(doc.tape) <= crate::json::MAX_TAPE)
   ensures result ==> (0 <= doc.tape[6 * id] && doc.tape[6 * id] <= 6)
 {
   // DB34: the JsonDocument invariant gives the tape bound and kinds 0..7; only the key kind 7 is not a value ID.
@@ -46,7 +46,7 @@ pub fn kind(doc: crate::json::JsonDocument, id: i64) -> i64
 pub struct Span { status: i64, start: i64, end: i64 }
 pub fn raw_span(doc: crate::json::JsonDocument, id: i64) -> Span
   ensures result.status == 0 || result.status == -3 || result.status == -4
-  ensures result.status == 0 ==> (0 <= result.start && result.start <= result.end && result.end <= len(doc.source) && result.end <= 16777216)
+  ensures result.status == 0 ==> (0 <= result.start && result.start <= result.end && result.end <= len(doc.source) && result.end <= crate::json::MAX_INPUT)
   ensures result.status == 0 ==> (0 <= id && id < len(doc.tape) / 6 && result.start == doc.tape[6 * id + 1] && result.end == doc.tape[6 * id + 2])
 {
   match value(doc, id) {
@@ -96,7 +96,7 @@ fn find(doc: crate::json::JsonDocument, id: i64, key: [i64], klen: i64) -> i64
   let stop: i64 = doc.tape[6 * id + 3];
   let mut j: i64 = id + 1; let mut found: i64 = -1;
   while j < stop
-    invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6 && len(doc.tape) <= 100663296
+    invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6 && len(doc.tape) <= crate::json::MAX_TAPE
     invariant member_at(doc, id, j, stop)
     invariant found == -1 || (0 <= found && found < len(doc.tape) / 6 && doc.tape[6 * found + 4] == id)
     decreases stop - j
@@ -130,14 +130,14 @@ fn may_match(source: [u8], s: i64, e: i64, key: str) -> bool
 // SD29-Q7: no length / first-byte prefilter (hand `text.is_ascii() && !body.contains(&b'\\')` then `body == text`,
 // which `ascii_equal` is).
 fn key_equal(source: [u8], s: i64, e: i64, key: str, ascii: bool) -> bool
-  requires 0 <= s && s <= e && e <= len(source) && e <= 16777216 && len(key) <= 16777216
+  requires 0 <= s && s <= e && e <= len(source) && e <= crate::json::MAX_INPUT && len(key) <= crate::json::MAX_INPUT
 {
   if ascii { return crate::jstr::ascii_equal(source, s, e, key); }
   return crate::jstr::text_equal(source, s, e, key);
 }
 fn find_text(doc: crate::json::JsonDocument, id: i64, key: str) -> i64
   requires crate::json::doc_members(doc)
-  requires len(key) <= 16777216
+  requires len(key) <= crate::json::MAX_INPUT
   ensures result >= 0 ==> (result < len(doc.tape) / 6 && doc.tape[6 * result + 4] == id)
 {
   reveal crate::json::doc_members;
@@ -147,7 +147,7 @@ fn find_text(doc: crate::json::JsonDocument, id: i64, key: str) -> i64
   let stop: i64 = doc.tape[6 * id + 3];
   let mut j: i64 = id + 1; let mut found: i64 = -1;
   while j < stop
-    invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6 && len(doc.tape) <= 100663296
+    invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6 && len(doc.tape) <= crate::json::MAX_TAPE
     invariant member_at(doc, id, j, stop)
     invariant found == -1 || (0 <= found && found < len(doc.tape) / 6 && doc.tape[6 * found + 4] == id)
     decreases stop - j
@@ -166,7 +166,7 @@ fn find_text(doc: crate::json::JsonDocument, id: i64, key: str) -> i64
 // The end of object `id`'s members (its skip link), or -3 for a bad id, -2 for another kind.
 pub fn members_end(doc: crate::json::JsonDocument, id: i64) -> i64
   requires crate::json::doc_members(doc)
-  ensures result >= 0 ==> (0 <= id && id < result && result <= len(doc.tape) / 6 && len(doc.tape) <= 100663296)
+  ensures result >= 0 ==> (0 <= id && id < result && result <= len(doc.tape) / 6 && len(doc.tape) <= crate::json::MAX_TAPE)
   ensures result >= 0 ==> (result == doc.tape[6 * id + 3] && doc.tape[6 * id] == 6 && member_at(doc, id, id + 1, result))
 {
   reveal crate::json::doc_members;
@@ -236,7 +236,7 @@ pub fn field(doc: crate::json::JsonDocument, id: i64, key: str) -> i64
   requires crate::json::doc_members(doc)
   ensures result >= 0 ==> (result < len(doc.tape) / 6 && doc.tape[6 * result + 4] == id)
 {
-  if len(key) > 16777216 { return -1; }
+  if len(key) > crate::json::MAX_INPUT { return -1; }
   return find_text(doc, id, key);
 }
 
@@ -265,7 +265,7 @@ pub fn string_is(doc: crate::json::JsonDocument, id: i64, lit: str) -> i64 ! all
   if k != 4 { return 0; }
   let s: Span = raw_span(doc, id);
   if s.status != 0 { return s.status; }
-  if len(lit) <= 16777216 && is_ascii(lit) {
+  if len(lit) <= crate::json::MAX_INPUT && is_ascii(lit) {
     if crate::jstr::ascii_equal(doc.source, s.start, s.end, lit) { return 1; }
     return 0;
   }
@@ -320,7 +320,7 @@ fn raw_is(data: [u8], a: i64, b: i64, lit: str) -> i64
 pub fn view_root_type(data: [u8], lo: i64, tape: [i64], records: i64) -> i64 ! alloc
   ensures -1 <= result && result <= 2
 {
-  if lo < 0 || lo > len(data) || records < 1 || records > 1048576 || 6 * records > len(tape) { return -1; }
+  if lo < 0 || lo > len(data) || records < 1 || records > crate::json::MAX_RECORDS || 6 * records > len(tape) { return -1; }
   let room: i64 = len(data) - lo;
   let rk: i64 = tape[0];
   if rk < 0 || rk > 6 { return -1; }
@@ -329,7 +329,7 @@ pub fn view_root_type(data: [u8], lo: i64, tape: [i64], records: i64) -> i64 ! a
   if stop <= 0 || stop > records { return -1; }
   let mut j: i64 = 1; let mut found: i64 = -1;
   while j < stop
-    invariant 1 <= j && j <= stop && stop <= records && records <= 1048576 && 6 * records <= len(tape)
+    invariant 1 <= j && j <= stop && stop <= records && records <= crate::json::MAX_RECORDS && 6 * records <= len(tape)
     invariant found == -1 || (1 <= found && found < records)
     invariant 0 <= lo && lo <= len(data) && room == len(data) - lo
     decreases stop - j
@@ -461,7 +461,7 @@ pub fn plain_str(doc: crate::json::JsonDocument, id: i64) -> Option<ref str> fro
 // `arr_append` of the raw span; otherwise the escape decode appends. 0 on success, negative on a corrupt tape or
 // another kind (as string_text_owned). The document must come from a parser that validated string tokens.
 pub fn string_append(doc: crate::json::JsonDocument, id: i64, inout out: [u8]) -> i64 ! alloc
-  requires len(out) <= 50331648
+  requires len(out) <= crate::json::MAX_DECODED
   ensures result <= 0
   ensures result == 0 ==> (0 <= id && id < len(doc.tape) / 6 && len(out) <= old(len(out)) + 3 * (doc.tape[6 * id + 2] - doc.tape[6 * id + 1]))
   ensures result != 0 ==> len(out) == old(len(out))

@@ -3,8 +3,8 @@
 mod json;
 
 pub fn check_tape(tape: [i64], input_length: i64) -> bool
-  ensures result ==> (len(tape) % 6 == 0 && len(tape) >= 6 && len(tape) <= 6291456)
-  ensures result ==> (input_length >= 1 && input_length <= 16777216)
+  ensures result ==> (len(tape) % 6 == 0 && len(tape) >= 6 && len(tape) <= crate::json::MAX_TAPE)
+  ensures result ==> (input_length >= 1 && input_length <= crate::json::MAX_INPUT)
 {
   return crate::json::check_tape(tape, input_length);
 }

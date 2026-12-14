@@ -86,17 +86,17 @@ Accept one complete JSON value followed only by JSON whitespace:
 - Reject trailing commas, comments, single quotes, leading `+`, leading zeroes, incomplete fractions/exponents, `NaN`, `Infinity`, unescaped U+0000–U+001F, and trailing non-whitespace data.
 - Unescaped U+2028 and U+2029 inside strings are valid.
 
-Initial limits:
+Default limits:
 
 | Resource | Limit |
 |---|---:|
-| Input bytes per document or JSON Lines record | 16,777,216 |
-| Tape records, including object-key records | 1,048,576 |
+| Input bytes per document or JSON Lines record | 33,554,432 |
+| Tape records, including object-key records | 33,554,432 |
 | Simultaneously open arrays and objects | 128 |
 
 A scalar has container depth zero; a root array or object has depth one. Reject the opening delimiter that would create depth 129.
 
-These are explicit operational limits for untrusted import data, not measured Lair requirements. The depth limit bounds explicit stack storage; the record limit bounds tape allocation. They are documented differences from otherwise accepted `JSON.parse` inputs.
+The input limit matches the OpenCode export limit. Each record starts on a distinct byte, so the default record limit accepts every document within the byte limit. The tape holds at most 201,326,592 words. Callers of bounded range parsing may select a smaller record limit. The depth limit bounds stack storage.
 
 ### Errors
 
@@ -202,7 +202,7 @@ The library is a normal child module, for example `json.pruv`, loaded through G4
 
 Use scalar `Result<i64>` or small value enums where sufficient. String/array-bearing results use dedicated non-generic enums. Missing fields, JSON null and wrong-kind errors remain distinct.
 
-`parse_range` requires valid caller-provided range bounds. It has no precondition that the selected bytes are valid JSON or UTF-8. The 16 MiB limit applies to the range, not the enclosing file.
+`parse_range` requires valid caller-provided range bounds. It has no precondition that the selected bytes are valid JSON or UTF-8. The 32 MiB limit applies to the range, not the enclosing file.
 
 Accessor IDs and requested indexes are checked before use. Document integrity is a Pruv contract established by parsing, not an opaque-type guarantee: G4 does not provide private fields on a public type.
 
@@ -271,7 +271,7 @@ No arbitrary fuel exhaustion may become successful parsing or truncated output.
 
 Prove success implies:
 
-- Tape length is exactly `6*m`, with `1 <= m <= 1048576`.
+- Tape length is exactly `6*m`, with `1 <= m <= 33554432`.
 - Every kind is admitted.
 - Every span satisfies `0 <= start < end <= input_length`.
 - Every record satisfies `r < skip[r] <= m`.

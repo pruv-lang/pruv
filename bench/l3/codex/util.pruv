@@ -5,7 +5,7 @@ pub fn field(d: crate::json::JsonDocument, id: i64, key: str) -> i64 ! alloc
 { return crate::access::field(d,id,key); }
 // The raw JSON token of value id (its source bytes), empty for a bad id: one copy of the source range.
 pub fn raw(d: crate::json::JsonDocument, id: i64) -> [u8] ! alloc
-  ensures len(result) <= 16777216
+  ensures len(result) <= crate::json::MAX_INPUT
 {
   let s: crate::access::Span = crate::access::raw_span(d,id);
   if s.status != 0 { let e: [u8] = alloc(0,0); return e; }
@@ -94,16 +94,15 @@ pub fn trim_span(b: [u8], n: i64) -> Bounds
 }
 // The decoded text of string value id (lone surrogates became U+FFFD in the decoder, policy P2); "" for anything else.
 pub fn str_at(d: crate::json::JsonDocument, id: i64) -> str ! alloc
-  ensures len(result) <= 50331648
+  ensures len(result) <= crate::json::MAX_DECODED
   ensures len(result) > 0 ==> (0 <= id && id < len(d.tape) / 6 && len(result) <= 3 * (d.tape[6 * id + 2] - d.tape[6 * id + 1]))
 {
   let none: str = "";
   let t: crate::jstr::Text = crate::access::string_text_scanned_owned(d, id);
   match t {
     crate::jstr::Text::Decoded(x) => {
-      // The decoded text is at most 3 x the token span (access), the span lies in the source and the source is at most
-      // 16777216 bytes (JsonDocument invariant), so 3 x 16777216 = 50331648.
-      assert 0 <= d.tape[6 * id + 1] && d.tape[6 * id + 1] < d.tape[6 * id + 2] && d.tape[6 * id + 2] <= len(d.source) && len(d.source) <= 16777216;
+      // The decoded text is at most three times the token span, which lies in the bounded source.
+      assert 0 <= d.tape[6 * id + 1] && d.tape[6 * id + 1] < d.tape[6 * id + 2] && d.tape[6 * id + 2] <= len(d.source) && len(d.source) <= crate::json::MAX_INPUT;
       return move x;
     }
     crate::jstr::Text::InternalInvariant(e) => { return copy(none); }
@@ -111,7 +110,7 @@ pub fn str_at(d: crate::json::JsonDocument, id: i64) -> str ! alloc
 }
 // Length of s in UTF-16 code units (a four-byte scalar is two units).
 pub fn units16(s: str) -> i64
-  requires len(s) <= 100000000
+  requires len(s) <= crate::json::MAX_DECODED
   ensures 0 <= result && result <= 2 * len(s)
 {
   let mut i: i64 = 0; let mut u: i64 = 0;

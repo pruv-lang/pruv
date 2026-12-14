@@ -55,7 +55,7 @@ def fixtures(batch):
         payload = ''.join(f'{op} {lo} {hi} {nums(d)}\n' for _,op,d,lo,hi,_ in a.FIXTURES)
         expected = [str(c[-1]) for c in a.FIXTURES]
     elif batch == 2:
-        names = [c[0] for c in a.FIXTURES] + ['record limit exact', 'record limit plus one']
+        names = [c[0] for c in a.FIXTURES] + ['former record limit', 'former record limit plus one']
         payload = ''.join(nums(d)+'\n' for _,d,_ in a.FIXTURES) + 'limit 1048575\nlimit 1048576\n'
         expected = [nums(w) for _,_,w in a.FIXTURES] + ['limit-ok']*2
     elif batch == 3:
@@ -80,7 +80,7 @@ JSON_COPY = {'trailing_comma': 'fn container_json', 'wrong_colon_kind': 'fn cont
 # Only executable source is changed; proof contracts remain intact.
 MUTANTS = [
  ('json','depth_constant',0,'Depth 128 to 129','{ return 128; }','{ return 129; }'),
- ('json','record_constant',0,'Record cap plus one','{ return 1048576; }','{ return 1048577; }'),
+ ('json','record_constant',0,'Record cap plus one','{ return MAX_RECORDS; }','{ return MAX_RECORDS + 1; }'),
  ('json','span_empty',0,'Allow empty source spans','s >= e || e > input_length','s > e || e > input_length'),
  ('json','skip_equal',0,'Allow skip equal to record','sk <= r || sk > m','sk < r || sk > m'),
  ('lex','leading_zero',1,'Accept a leading zero','if pos < end && input[pos] >= 48 && input[pos] <= 57 { return Err::<(), Fault>(Fault { position: pos, kind: 13 }); }','if pos < end && input[pos] >= 48 && input[pos] <= 57 { digits(input, inout pos, end)?; }'),
@@ -89,7 +89,7 @@ MUTANTS = [
  ('lex','wrong_literal_position',1,'Wrong literal error position','if input[pos] != expected { return Err::<(), Fault>(Fault { position: pos, kind: 12 }); }','if input[pos] != expected { return Err::<(), Fault>(Fault { position: pos - 1, kind: 12 }); }'),
  ('lex','utf8_comparison',1,'Reject valid UTF-8 boundary','if c == 237 && b >= 160','if c == 237 && b >= 159'),
  ('parse','trailing_comma',2,'Accept trailing commas','if pos < end && input[pos] == close { return Err::<i64, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 10 }); }','if pos < end && input[pos] == close { pos = pos + 1; return Ok::<i64, crate::lex::Fault>(children); }'),
- ('parse','record_bound',2,'Reject one record too early','if id == 1048576 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 2 }); }\n  append_record(inout tape, id, kind, start, pos, parent, plain);','if id == 1048575 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 2 }); }\n  append_record(inout tape, id, kind, start, pos, parent, plain);'),
+ ('parse','record_bound',2,'Restore the former record cap','if id == crate::json::MAX_RECORDS { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 2 }); }\n  append_record(inout tape, id, kind, start, pos, parent, plain);','if id == 1048576 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 2 }); }\n  append_record(inout tape, id, kind, start, pos, parent, plain);'),
  ('parse','depth_bound',2,'Move primary depth guard to 129','if depth == 128 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 3 }); }','if depth == 129 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 3 }); }'),
  ('parse','skip_not_advanced',2,'Do not advance scalar skip','arr_push(inout tape, k, s, e, r + 1, parent, count);','arr_push(inout tape, k, s, e, r, parent, count);'),
  ('parse','wrong_colon_kind',2,'Wrong missing-colon error','if input[pos] != 58 { return Err::<i64, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 8 }); }','if input[pos] != 58 { return Err::<i64, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 9 }); }'),

@@ -62,6 +62,8 @@ def mut(base, rec, slot, value):
 
 # (name, expected, input_length, flat tape)
 FIXTURES = [
+    ('valid 32 MiB source', True, 33554432, tape([STR, 0, 33554432, 1, -1, 0])),
+    ('oversized source', False, 33554433, tape([STR, 0, 33554433, 1, -1, 0])),
     ('valid scalar root', True, 1, tape([NUM, 0, 1, 1, -1, 0])),
     ('valid string root', True, 5, tape([STR, 0, 5, 1, -1, 0])),
     ('valid empty array', True, 2, tape([ARR, 0, 2, 1, -1, 0])),

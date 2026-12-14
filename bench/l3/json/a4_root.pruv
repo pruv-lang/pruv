@@ -51,7 +51,7 @@ pub fn query(input: [u8], ops: [i64], key: [i64], text: str, mode: i64) -> [i64]
         if span.end - span.start >= 2 { q = span.start + 1; stop = span.end - 1; }
         let first: i64 = q; let mut count: i64 = 0;
         while q < stop
-          invariant first <= q && q <= stop && stop <= len(d.source) && stop <= 16777216 && 0 <= count && count <= q - first
+          invariant first <= q && q <= stop && stop <= len(d.source) && stop <= crate::json::MAX_INPUT && 0 <= count && count <= q - first
           decreases stop - q
         {
           let s: crate::jstr::Step = crate::jstr::step(d.source, q, stop);
@@ -62,7 +62,7 @@ pub fn query(input: [u8], ops: [i64], key: [i64], text: str, mode: i64) -> [i64]
         arr_reserve(inout words, count);
         q = first;
         while q < stop
-          invariant first <= q && q <= stop && stop <= len(d.source) && stop <= 16777216 && len(words) <= q - first
+          invariant first <= q && q <= stop && stop <= len(d.source) && stop <= crate::json::MAX_INPUT && len(words) <= q - first
           decreases stop - q
         {
           let s: crate::jstr::Step = crate::jstr::step(d.source, q, stop);

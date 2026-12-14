@@ -129,7 +129,7 @@ pub fn tool(inout c: Collector) -> ()
 // leaves unused bytes that later calls must not fill).
 pub fn answer(inout c: Collector, text: str, at: Option<[u8; 24]>) -> () ! alloc
   requires ok(c)
-  requires len(text) <= 100000000
+  requires len(text) <= crate::json::MAX_DECODED
   ensures ok(c) && c.begun == old(c).begun && c.active == old(c).active && c.lost == old(c).lost
   ensures len(c.drafts) == len(old(c).drafts)
   ensures (c.active && is_some(at)) ==> is_some(c.drafts[len(c.drafts) - 1].completed)

@@ -205,7 +205,7 @@ pub fn elements(d: crate::json::JsonDocument, c: i64) -> [i64] ! alloc
 {
   let mut ids: [i64] = alloc(0, 0);
   let n: i64 = crate::access::array_length(d, c);
-  if n <= 0 || n > 1048576 || c < 0 || c >= len(d.tape) / 6 { return ids; }
+  if n <= 0 || n > crate::json::MAX_RECORDS || c < 0 || c >= len(d.tape) / 6 { return ids; }
   arr_reserve(inout ids, n);
   let mut child: i64 = c + 1;
   for k in 0..n
