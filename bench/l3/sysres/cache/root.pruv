@@ -1,0 +1,74 @@
+// The caller retains the actual payload. Cache values are opaque snapshot IDs.
+pub enum Kind { Hardware, OneSecond, Disks }
+pub struct Cache { value: Option<i64>, at: f64, retry: f64, pending: bool, stale: bool }
+pub struct Read { started: bool, value: Option<i64> }
+
+pub fn empty() -> Cache {
+  return Cache { value: None, at: 0.0, retry: 0.0, pending: false, stale: false };
+}
+
+pub fn invalidate(inout c: Cache) -> ()
+  ensures c.stale == old(c.pending)
+{
+  c.at = 0.0;
+  c.retry = 0.0;
+  c.stale = c.pending;
+}
+
+pub fn get(inout c: Cache, kind: Kind, now: f64, matches: bool, warm: bool) -> bool
+  ensures old(c.pending) ==> !result
+  ensures result ==> c.pending
+{
+  if c.pending { return false; }
+  let age: f64 = now-c.at;
+  if kind == Kind::Hardware && now < c.retry { return false; }
+  if let Some(value) = c.value {
+    let reuse: bool = match kind {
+      Kind::Disks => warm || age<60000.0,
+      Kind::OneSecond => age<1000.0,
+      Kind::Hardware => matches && age<86400000.0,
+    };
+    if reuse { return false; }
+  }
+  c.pending = true;
+  return true;
+}
+
+pub fn finish(inout c: Cache, kind: Kind, now: f64, next: Option<i64>, matches: bool) -> ()
+  ensures !c.pending && !c.stale
+{
+  c.pending = false;
+  if c.stale { c.stale = false; return; }
+  if let Some(value) = next {
+    c.value = Some(value);
+    c.at = now;
+    c.retry = if kind == Kind::Hardware && !matches { now+30000.0 } else { 0.0 };
+  } else if kind == Kind::Hardware { c.retry = now+30000.0; }
+  else if kind == Kind::Disks {
+    c.at = now;
+    match c.value { None => { c.value = Some(0); } Some(id) => {} }
+  } else { c.value = None; }
+}
+
+fn accepts(expected: Option<i64>, value: Option<i64>) -> bool {
+  if let Some(want) = expected {
+    if let Some(id) = value { return id == want; }
+    return false;
+  }
+  return true;
+}
+
+pub fn read(inout c: Cache, kind: Kind, now: f64, next: Option<i64>, expected: Option<i64>, reset: bool, race: bool, warm: bool) -> Read {
+  if reset { invalidate(inout c); }
+  let before: Option<i64> = c.value;
+  let started: bool = get(inout c,kind,now,accepts(expected,before),warm);
+  if started {
+    if race { invalidate(inout c); }
+    finish(inout c,kind,now,next,accepts(expected,next));
+  }
+  let mut value: Option<i64> = c.value;
+
+  if kind == Kind::Disks { if let Some(id) = before { value = Some(id); } }
+  if warm { value = None; }
+  return Read { started: started, value: value };
+}
