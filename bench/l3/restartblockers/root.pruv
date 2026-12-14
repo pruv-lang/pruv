@@ -425,7 +425,7 @@ pub fn prepare_save(s: Session, turn_id: str, a: Ask) -> Session ! alloc {
   return move copy;
 }
 
-fn notice_ids(s: Session, noticed: Vec<String>) -> HashSet<ref str> from(noticed) ! alloc
+fn notice_ids(s: Session, noticed: [String]) -> HashSet<ref str> from(noticed) ! alloc
   requires len(s.items) <= 1000000 && len(s.queue) <= 1000000 && len(s.turns) <= 100000
   requires forall a in 0..len(s.queue): len(s.queue[a].delivery) <= 10000
   requires forall a in 0..len(s.turns): len(s.turns[a].steers) <= 1000
@@ -476,7 +476,7 @@ fn settle_queue(inout queue: Vec<Queued>, ids: HashSet<ref str>) -> () ! alloc {
   }
   vec_drain::<Queued>(inout queue, w, n);
 }
-fn settle_restart_notices(inout s: Session, noticed: Vec<String>, turn_id: str) -> () ! alloc
+pub fn settle_restart_notices(inout s: Session, noticed: [String], turn_id: str) -> () ! alloc
   requires len(s.items) <= 1000000 && len(s.queue) <= 1000000 && len(s.turns) <= 100000
   requires forall a in 0..len(s.queue): len(s.queue[a].delivery) <= 10000
   requires forall a in 0..len(s.turns): len(s.turns[a].steers) <= 1000

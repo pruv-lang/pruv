@@ -194,14 +194,6 @@ record!(
     execution, topic, choice, mode, approve, revise
 );
 variants!(Origin, 0 => Ai, 1 => Delivery, 2 => Schedule);
-record!(
-    Changes,
-    held,
-    before_cancel,
-    cancelled,
-    after_cancel,
-    released
-);
 record!(Progress, text, msg);
 record!(Selection, spec);
 record!(Refs, items);
@@ -256,10 +248,20 @@ fn main() {
         take_queue_batch(&s, user_first, &waiting_id).write(out);
         observe_spec(&s, user_first, &waiting_id, refs).write(out);
         observe_attention(&s, 0, &running, &v, &reasons, &l).write(out);
-        observe_failure(t, &e, local, &parsed, &l).write(out);
+        let mut failed = t.clone();
+        settle_turn_failure(&mut failed, &e, local, &parsed, &l);
+        failed.write(out);
         observe_progress(t, progress).write(out);
         with_note_blocks(parsed, &activity).write(out);
-        observe_changes(&s, &origin, &end, &t.id).write(out);
+        let mut copy = s.clone();
+        hold_for_recovery(&mut copy, &origin).write(out);
+        copy.write(out);
+        cancel_recovery_in(&mut copy, &end).write(out);
+        supersede_pending_plans(&mut copy, &t.id);
+        copy.write(out);
+        let mut released = s.clone();
+        release_hold_text(&mut released, &origin);
+        released.write(out);
         println!("{}", &out[1..]);
     }
 }

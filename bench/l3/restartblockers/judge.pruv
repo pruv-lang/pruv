@@ -1,15 +1,3 @@
-// The TS judge also clones the session before testing the mutator.
-pub fn observe_settle(s: Session, noticed: Vec<String>, turn_id: str) -> Session ! alloc
-  requires len(s.items) <= 1000000 && len(s.queue) <= 1000000 && len(s.turns) <= 100000
-  requires forall a in 0..len(s.queue): len(s.queue[a].delivery) <= 10000
-  requires forall a in 0..len(s.turns): len(s.turns[a].steers) <= 1000
-  requires forall a in 0..len(s.turns): forall b in 0..len(s.turns[a].steers): len(s.turns[a].steers[b].delivery) <= 10000
-{
-  let mut target: Session = s;
-  settle_restart_notices(inout target, noticed, turn_id);
-  return move target;
-}
-
 // The storage probe only models success or a simulated I/O failure.
 // The judge compares the complete projected snapshot separately.
 struct TestStore { fail: bool }

@@ -206,14 +206,6 @@ pub enum Origin {
     Schedule,
 }
 #[derive(Clone)]
-pub struct Changes {
-    pub held: bool,
-    pub before_cancel: Session,
-    pub cancelled: bool,
-    pub after_cancel: Session,
-    pub released: Session,
-}
-#[derive(Clone)]
 pub struct Progress {
     pub text: String,
     pub msg: Option<Wire>,
@@ -448,7 +440,7 @@ fn matches_hold(q: &Queued, key: &str, text: &str) -> bool {
         None => q.reason.as_deref() == Some(text),
     }
 }
-fn release_hold_text(s: &mut Session, origin: &str) {
+pub fn release_hold_text(s: &mut Session, origin: &str) {
     for q in &mut s.queue {
         if q.state == "held"
             && q.held_for.as_deref() == Some(origin)
@@ -462,7 +454,7 @@ fn release_hold_text(s: &mut Session, origin: &str) {
 fn present(x: &Option<String>) -> bool {
     x.as_ref().is_some_and(|x| !x.is_empty())
 }
-fn hold_for_recovery(s: &mut Session, origin: &str) -> bool {
+pub fn hold_for_recovery(s: &mut Session, origin: &str) -> bool {
     let mut changed = false;
     for q in &mut s.queue {
         if q.delivery
@@ -478,7 +470,7 @@ fn hold_for_recovery(s: &mut Session, origin: &str) -> bool {
     }
     changed
 }
-fn cancel_recovery_in(s: &mut Session, end: &str) -> bool {
+pub fn cancel_recovery_in(s: &mut Session, end: &str) -> bool {
     let Some(r) = s.recovery.take() else {
         return false;
     };
@@ -488,7 +480,7 @@ fn cancel_recovery_in(s: &mut Session, end: &str) -> bool {
     release_hold_text(s, &r.origin);
     true
 }
-fn supersede_pending_plans(s: &mut Session, id: &str) {
+pub fn supersede_pending_plans(s: &mut Session, id: &str) {
     for t in &mut s.turns {
         if t.id != id && t.plan.as_deref() == Some("pending") {
             t.plan = Some("superseded".into())
@@ -893,7 +885,7 @@ fn masked_wire(o: &Option<Wire>, l: &Language) -> Option<Wire> {
         args,
     })
 }
-fn settle_turn_failure(t: &mut Turn, e: &Failure, local: bool, parsed: &Parsed, l: &Language) {
+pub fn settle_turn_failure(t: &mut Turn, e: &Failure, local: bool, parsed: &Parsed, l: &Language) {
     let (status, text, key) = match e.kind {
         Kind::ExecutionUnknownError => (
             "unknown",
@@ -923,27 +915,6 @@ fn settle_turn_failure(t: &mut Turn, e: &Failure, local: bool, parsed: &Parsed, 
 }
 
 // Judge only.
-pub fn observe_changes(s: &Session, origin: &str, end: &str, id: &str) -> Changes {
-    let mut copy = s.clone();
-    let held = hold_for_recovery(&mut copy, origin);
-    let before_cancel = copy.clone();
-    let cancelled = cancel_recovery_in(&mut copy, end);
-    supersede_pending_plans(&mut copy, id);
-    let mut released = s.clone();
-    release_hold_text(&mut released, origin);
-    Changes {
-        held,
-        before_cancel,
-        cancelled,
-        after_cancel: copy,
-        released,
-    }
-}
-pub fn observe_failure(t: &Turn, e: &Failure, local: bool, parsed: &Parsed, l: &Language) -> Turn {
-    let mut copy = t.clone();
-    settle_turn_failure(&mut copy, e, local, parsed, l);
-    copy
-}
 pub fn observe_progress(t: &Turn, p: Progress) -> Turn {
     let mut copy = t.clone();
     set_progress(&mut copy, p.text, p.msg);

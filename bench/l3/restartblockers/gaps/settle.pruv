@@ -7,5 +7,3 @@ pub fn settle_entry(inout s: Session, noticed: Vec<String>, turn_id: str) -> () 
 {
   settle_restart_notices(inout s, noticed, turn_id);
 }
-// LLVM codegen/unsupported_type (778:5 in the combined file) crate::settle_entry has an inout struct parameter, which needs the Rust backend
-// fix: use the Rust backend

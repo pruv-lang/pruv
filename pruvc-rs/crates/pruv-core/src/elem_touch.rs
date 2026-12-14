@@ -85,15 +85,34 @@ struct Ctx<'a> {
     proof: HashSet<(String, String)>,
     /// PERF-14 S2: EqOnly fields and `take` entry parameters (see the module note)
     ext: bool,
+    /// Direct bindings validate all lengths separately, also through read calls.
+    direct: bool,
 }
 
 /// The touch of every read user-record / enum / Vec-of-those parameter of the host entries that is not `All`.
 pub(crate) fn entry_touch(prog: &Program, entries: &HashSet<String>, table: &TypeTable, recursive: &dyn Fn(&str) -> bool, ext: bool) -> HashMap<(String, String), Touch> {
-    let mut cx = Ctx { fns: prog.functions.iter().map(|f| (f.name.as_str(), f)).collect(), table, recursive, memo: HashMap::new(), busy: HashSet::new(), proof: proof_read_set(prog), ext };
+    entry_touch_impl(prog, entries, table, recursive, ext, false)
+}
+
+/// Direct record views still validate every length, including those used only in
+/// erased proof code. Compute what must be materialized separately from that walk.
+pub(crate) fn binding_touch(prog: &Program, entries: &HashSet<String>, table: &TypeTable, recursive: &dyn Fn(&str) -> bool) -> HashMap<(String, String), Touch> {
+    entry_touch_impl(prog, entries, table, recursive, false, true)
+}
+
+fn entry_touch_impl(prog: &Program, entries: &HashSet<String>, table: &TypeTable, recursive: &dyn Fn(&str) -> bool, ext: bool, bindings: bool) -> HashMap<(String, String), Touch> {
+    let mut cx = Ctx { fns: prog.functions.iter().map(|f| (f.name.as_str(), f)).collect(), table, recursive, memo: HashMap::new(), busy: HashSet::new(), proof: proof_read_set(prog), ext, direct: false };
+    let mut direct = Vec::new();
     let mut out = HashMap::new();
     for f in prog.functions.iter().filter(|f| entries.contains(&f.name)) {
         for p in &f.params {
             if user_root(&cx, &p.ty).is_none() || !reaches_buffer(table, &p.ty, &mut HashSet::new()) {
+                continue;
+            }
+            if bindings && !p.take && p.mode_pos.is_none()
+                && (matches!(table.decl(&p.ty), Some(TypeDecl::Struct(_)))
+                    || crate::llvmgen::host_option_payload(&p.ty).is_some_and(|t| matches!(table.decl(t), Some(TypeDecl::Struct(_))))) {
+                direct.push((f, p));
                 continue;
             }
             let t = if p.take { take_touch(&mut cx, f, p) } else { param_touch(&mut cx, &f.name, &p.name) };
@@ -101,6 +120,14 @@ pub(crate) fn entry_touch(prog: &Program, entries: &HashSet<String>, table: &Typ
                 out.insert((f.name.clone(), p.name.clone()), t);
             }
         }
+    }
+    // Summaries used to omit validation walks must never be shared with
+    // materialization-only summaries, even for the same helper function.
+    cx.memo.clear();
+    cx.direct = true;
+    for (f, p) in direct {
+        let t = param_touch(&mut cx, &f.name, &p.name);
+        if !t.is_all() { out.insert((f.name.clone(), p.name.clone()), t); }
     }
     out
 }
@@ -153,8 +180,8 @@ fn reaches_decl(table: &TypeTable, name: &str, seen: &mut HashSet<String>) -> bo
 fn plain_param<'a>(cx: &Ctx<'a>, fname: &str, pname: &str) -> Option<(&'a Function, &'a Param)> {
     let f = *cx.fns.get(fname)?;
     let p = f.params.iter().find(|p| p.name == pname)?;
-    (f.foreign.is_none() && !f.trusted() && !p.take && p.mode_pos.is_none() && !p.proof_read
-        && !cx.proof.contains(&(fname.to_string(), pname.to_string()))).then_some((f, p))
+    (f.foreign.is_none() && !f.trusted() && !p.take && p.mode_pos.is_none()
+        && (cx.direct || !p.proof_read && !cx.proof.contains(&(fname.to_string(), pname.to_string())))).then_some((f, p))
 }
 
 fn param_touch(cx: &mut Ctx<'_>, fname: &str, pname: &str) -> Touch {
@@ -442,6 +469,15 @@ fn scan(cx: &mut Ctx<'_>, f: &Function, q0: &str, vec: bool, elem: &str, take: b
     // matches whose binders are all unused read only the tag of their scrutinee
     for m in &matches {
         let unused = m.arms.iter().all(|a| a.pats.iter().all(|p| p.is_none()) && a.binders.iter().all(|b| !mentions(&a.body, b)));
+        // A direct Option<S> match is a read of the tag and of the union of the
+        // binder uses. The arm walk includes loop bounds, assertions and invariants.
+        if cx.direct && !unused && is_name(&m.scrutinee, q) {
+            if let Some(t) = binder_touch(cx, m, elem, &[], &rebound) {
+                handled.insert(&m.scrutinee as *const Expr);
+                touch = touch.merge(t);
+            }
+            continue;
+        }
         if !unused {
             // GAPFIX-21: `match root.f { Some(b) => .. b.g .. }` on an `Option<S>` field reads the payload only
             // through the binder's projections (and read passes), so the payload touch is what the binder reads
@@ -532,7 +568,12 @@ fn scan(cx: &mut Ctx<'_>, f: &Function, q0: &str, vec: bool, elem: &str, take: b
             Expr::FieldAccess(fa) => {
                 if let Some(r) = elem_root(cx, &fa.base) {
                     handled.insert(r);
-                    let t = field_set.get(&ptr).cloned().unwrap_or(Touch::All);
+                    // Keep a contracted field in full. Its siblings need only their
+                    // validation walk on the direct typed binding path.
+                    let t = if cx.direct && in_contract.contains(&r) {
+                        len_ok.insert(r);
+                        Touch::All
+                    } else { field_set.get(&ptr).cloned().unwrap_or(Touch::All) };
                     let mut m = BTreeMap::new();
                     m.insert(fa.field.clone(), t);
                     touch = std::mem::replace(&mut touch, Touch::All).merge(Touch::Part(m));

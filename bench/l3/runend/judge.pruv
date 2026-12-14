@@ -1,23 +1,5 @@
 
 // Judge-only setup, snapshots and adapters for in-place actions.
-pub struct Changes { held: bool, before_cancel: Session, cancelled: bool, after_cancel: Session, released: Session }
-pub fn observe_changes(s: Session, origin: str, end: str, id: str) -> Changes ! alloc {
-  let mut copy: Session = s;
-  let held: bool = hold_for_recovery(inout copy, origin);
-  let before: Session = copy;
-  let cancelled: bool = cancel_recovery_in(inout copy, end);
-  supersede_pending_plans(inout copy, id);
-  let mut released: Session = s;
-  release_hold_text(inout released, origin);
-  return Changes { held: held, before_cancel: move before, cancelled: cancelled, after_cancel: move copy, released: move released };
-}
-pub fn observe_failure(t: Turn, e: Failure, local: bool, parsed: Parsed, l: Language) -> Turn ! alloc
-  requires len(e.message) <= MAX_TEXT
-{
-  let mut copy: Turn = t;
-  settle_turn_failure(inout copy, e, local, parsed, l);
-  return move copy;
-}
 pub struct Progress { text: String, msg: Option<Wire> }
 pub fn observe_progress(t: Turn, take p: Progress) -> Turn ! alloc {
   let mut copy: Turn = t;

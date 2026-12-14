@@ -73,11 +73,16 @@ fn vec_string(ty: &str) -> bool {
     matches!(ty, "vec<string>" | "Vec<String>")
 }
 
+// Before normalization a [String] key source still has its array spelling.
+fn string_source(ret: &str, ty: &str) -> bool {
+    vec_string(ty) || table_type(ret) && matches!(ty, "array<String>" | "array<string>")
+}
+
 /// R-6g9-22 and R-6g9-23 lend read Vec<String> parameters as slices.
 pub(crate) fn lends_string_vec(f: &Function, name: &str) -> bool {
     f.borrowed_result && (f.ret == "str" || is_option_str_view(&f.ret) || text_list_result(f) || table_type(&f.ret))
         && f.borrow_from.as_ref().is_some_and(|from| from.iter().any(|n| n == name))
-        && f.params.iter().any(|p| p.name == name && vec_string(&p.ty))
+        && f.params.iter().any(|p| p.name == name && string_source(&f.ret, &p.ty))
 }
 
 // The proof model retains Vec<String>. Only the outer vector owns storage.
@@ -623,7 +628,7 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
                         continue;
                     }
                     let read_vec = (f.ret == "str" || is_option_str_view(&f.ret) || table_type(&f.ret))
-                        && vec_string(&p.ty) && p.mode_pos.is_none();
+                        && string_source(&f.ret, &p.ty) && p.mode_pos.is_none();
                     // LG7-4 (R-6g9-24): a `ref str` result of a non-generic internal fn may view an owned String
                     // field (or a read-matched `Option<String>` field's payload) of a read record parameter
                     // (`a: S` or `a: ref S`); hand `fn f<'a>(a: &'a S) -> &'a str`
@@ -2300,6 +2305,27 @@ fn view_lists(f: &Function, funcs: &HashMap<&str, &Function>) -> Res<Vec<String>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn forward_slice_key_table() {
+        let src = "fn make(xs: [String]) -> HashSet<ref str> from(xs) ! alloc {
+                let mut s: HashSet<ref str> = set_new::<ref str>();
+                if len(xs) > 0 {
+                    let added: bool = set_insert::<ref str>(inout s, vec_get::<String>(xs, 0));
+                }
+                return move s;
+            }
+            fn forward(xs: Vec<String>) -> HashSet<ref str> from(xs) ! alloc {
+                let keys: HashSet<ref str> = make(xs);
+                return move keys;
+            }
+            pub fn count(xs: Vec<String>) -> i64 ! alloc {
+                let keys: HashSet<ref str> = forward(xs);
+                return len(keys);
+            }";
+        let mut unit = crate::modules::load_source(std::path::Path::new("main.pruv"), src).unwrap_or_else(|_| panic!("load"));
+        crate::check::check_explicit(&mut unit.prog, unit.g4.as_mut().unwrap(), &[]).unwrap();
+    }
+
     #[test]
     fn list_and_option_sources_are_checked_before_emission() {
         for (code, src) in [

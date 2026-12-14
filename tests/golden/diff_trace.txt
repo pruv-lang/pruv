@@ -388,6 +388,8 @@ must_reject|tests/must_reject/cd37_ev_proc_wait.pruv	1 case: obl=3 1	default=a54
 must_reject|tests/must_reject/cd38_ev_error.pruv	1 case: obl=1 1	default=48faca866ab7
 must_reject|tests/must_reject/cd39_ev_event_slot.pruv	1 case: obl=1 1	default=2efda1a38cd2
 must_reject|tests/must_reject/cd40_ev_exit.pruv	1 case: obl=1 1	default=1d48fe5c4a2f
+must_reject|tests/must_reject/e4_option_projection.pruv	1 case: obl=2 1	default=2c0acfcece75
+must_reject|tests/must_reject/e4_state_position.pruv	1 case: obl=0 1	default=27327b10921c
 must_reject|tests/must_reject/entry_bound_call.pruv	1 case: obl=2 1	default=0c6060c6024d
 must_reject|tests/must_reject/entry_bytes_llvm.pruv	1 case: obl=2 1	default=1d3a8d329d10
 must_reject|tests/must_reject/entry_bytes_param.pruv	1 case: obl=0 1	default=26b3d8151b3c
@@ -2637,6 +2639,7 @@ must_reject|tests/must_reject/vl_store.pruv	1 case: obl=0 1	default=b45f76c914a2
 runtime|tests/runtime/cd_ensures_prev.pruv	1 case: obl=4 1	default=a60aa83edc05
 runtime|tests/runtime/cd_euclid_mod.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/cd_reach_index.pruv	1 case: obl=1 1	default=77d9c47d11c0
+runtime|tests/runtime/e4_nested_state.pruv	1 case: obl=4 1	default=a2ac086cbc56
 runtime|tests/runtime/fz01_index_assign_order.pruv	1 case: obl=4 1	default=7c992e6f7c12
 runtime|tests/runtime/fz02_const_div_zero.pruv	1 case: obl=1 1	default=4b155b5230b7
 runtime|tests/runtime/fz03_const_overflow.pruv	1 case: obl=1 1	default=31338a379e05

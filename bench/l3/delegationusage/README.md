@@ -121,11 +121,12 @@ only at or above 1.5x.
 
 | Entry | Rust | LLVM |
 | --- | ---: | ---: |
-| direct_usage_of | 1.236x | **7.920x** |
-| delegation_usage_total | 1.068x | **7.931x** |
-| delegation_row_usage | **2.150x** | **37.471x** |
+| direct_usage_of | 1.220x | **2.367x** |
+| delegation_usage_total | 1.061x | **6.897x** |
+| delegation_row_usage | **2.103x** | **33.231x** |
 
 The small fixture makes fixed costs prominent. Generated Rust checks
-nested lengths at entry. LLVM view_Session and view_Delegation collect
-temporary vectors even for unused fields. These are observations in
-the generated bindings. The smoke run does not isolate their costs.
+nested lengths at entry. The LLVM direct_usage_of binding checks items and
+compactions without building their vectors. The two delegation bindings
+still collect both prior and attempts before the mode branch. The smoke
+run does not isolate their costs.

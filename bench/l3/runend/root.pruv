@@ -519,7 +519,7 @@ fn matches_hold(q: Queued, key: str, fallback: str) -> bool {
   if let Some(w) = q.reason_wire { return string_eq(w.key, key); }
   return is(q.reason, fallback);
 }
-fn release_hold_text(inout s: Session, origin: str) -> () ! alloc {
+pub fn release_hold_text(inout s: Session, origin: str) -> () ! alloc {
   for i in 0..len(s.queue) {
     if let Some(q) = vec_at_mut::<Queued>(inout s.queue, i) {
       if q.state == "held" && is(q.held_for, origin) && matches_hold(q, "wireWork.held.recoveryWaiting", "자동으로 이어 가기를 기다리고 있어.") {
@@ -529,7 +529,7 @@ fn release_hold_text(inout s: Session, origin: str) -> () ! alloc {
     }
   }
 }
-fn hold_for_recovery(inout s: Session, origin: str) -> bool ! alloc {
+pub fn hold_for_recovery(inout s: Session, origin: str) -> bool ! alloc {
   let mut changed: bool = false;
   for i in 0..len(s.queue) {
     if let Some(q) = vec_at_mut::<Queued>(inout s.queue, i) {
@@ -543,7 +543,7 @@ fn hold_for_recovery(inout s: Session, origin: str) -> bool ! alloc {
   }
   return changed;
 }
-fn cancel_recovery_in(inout s: Session, end: str) -> bool ! alloc {
+pub fn cancel_recovery_in(inout s: Session, end: str) -> bool ! alloc {
   let mut old: Option<Recovery> = None;
   swap(inout old, inout s.recovery);
   if let Some(r) = old {
@@ -559,7 +559,7 @@ fn cancel_recovery_in(inout s: Session, end: str) -> bool ! alloc {
   }
   return false;
 }
-fn supersede_pending_plans(inout s: Session, id: str) -> () ! alloc {
+pub fn supersede_pending_plans(inout s: Session, id: str) -> () ! alloc {
   for i in 0..len(s.turns) {
     if let Some(t) = vec_at_mut::<Turn>(inout s.turns, i) {
       if !string_eq(t.id, id) && is(t.plan, "pending") { t.plan = Some(string_from("superseded")); }
@@ -950,7 +950,7 @@ fn masked_wire(o: Option<Wire>, l: Language) -> Option<Wire> ! alloc {
   }
   return None;
 }
-fn settle_turn_failure(inout t: Turn, e: Failure, local: bool, parsed: Parsed, l: Language) -> () ! alloc
+pub fn settle_turn_failure(inout t: Turn, e: Failure, local: bool, parsed: Parsed, l: Language) -> () ! alloc
   requires len(e.message) <= MAX_TEXT
 {
   match e.kind {

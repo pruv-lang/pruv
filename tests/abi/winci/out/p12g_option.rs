@@ -506,7 +506,7 @@ extern "C" {
 pub fn read(e: &Event) -> i64 {
     unsafe {
         let mut pruv__k = pruv_conv::Keep::new();
-        let pruv__v_e = ::std::mem::ManuallyDrop::new({ let pruv__a = &e; let k = &mut pruv__k; unsafe { use pruv_conv::*; use pruv_elements as pe; view_Event((*pruv__a), &mut *k) } });
+        let pruv__v_e = ::std::mem::ManuallyDrop::new({ let pruv__a = &e; let k = &mut pruv__k; unsafe { use pruv_conv::*; use pruv_elements as pe; pe::Event { kind: view_EventKind((&(*pruv__a).kind), &mut *k), status: {  view_Status((&(*pruv__a).status), &mut *k) }, at_ms: {  match (&(*pruv__a).at_ms) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(*pruv_v), ::std::option::Option::None => pe::PruvOption::None } }, key: { pruv_ck((&(*pruv__a).key).len()); view_str("") }, ids: view_slice((&(*pruv__a).ids)), latest: { if let ::std::option::Option::Some(pruv_part) = (&(*pruv__a).latest) { pruv_ck((&pruv_part.ids).len()); } pe::PruvOption::None }, note: { if let ::std::option::Option::Some(pruv_part) = (&(*pruv__a).note) { pruv_ck(pruv_part.len()); } pe::PruvOption::None }, flag: {  match (&(*pruv__a).flag) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(*pruv_v), ::std::option::Option::None => pe::PruvOption::None } }, bits: { pruv_ck((&(*pruv__a).bits).len()); blank_owned() }, labels: { pruv_ck((&(*pruv__a).labels).len()); for pruv_elem in (&(*pruv__a).labels).iter() { pruv_ck(pruv_elem.len()); } blank_owned() }, items: { pruv_ck((&(*pruv__a).items).len()); for pruv_elem in (&(*pruv__a).items).iter() { pruv_ck((&pruv_elem.ids).len()); } blank_owned() } } } });
         pruv_abi_read__typed((&*pruv__v_e as *const pruv_elements::Event).cast())
     }
 }
@@ -552,7 +552,7 @@ pub fn rows(v: ::std::vec::Vec<Event>) -> ::std::vec::Vec<Event> {
 pub fn overlap(b: &mut [u8], e: &Event) -> i64 {
     unsafe {
         let mut pruv__k = pruv_conv::Keep::new();
-        let pruv__v_e = ::std::mem::ManuallyDrop::new({ let pruv__a = &e; let k = &mut pruv__k; unsafe { use pruv_conv::*; use pruv_elements as pe; view_Event((*pruv__a), &mut *k) } });
+        let pruv__v_e = ::std::mem::ManuallyDrop::new({ let pruv__a = &e; let k = &mut pruv__k; unsafe { use pruv_conv::*; use pruv_elements as pe; pe::Event { kind: view_EventKind((&(*pruv__a).kind), &mut *k), status: {  view_Status((&(*pruv__a).status), &mut *k) }, at_ms: {  match (&(*pruv__a).at_ms) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(*pruv_v), ::std::option::Option::None => pe::PruvOption::None } }, key: { pruv_ck((&(*pruv__a).key).len()); view_str("") }, ids: view_slice((&(*pruv__a).ids)), latest: { if let ::std::option::Option::Some(pruv_part) = (&(*pruv__a).latest) { pruv_ck((&pruv_part.ids).len()); } pe::PruvOption::None }, note: { if let ::std::option::Option::Some(pruv_part) = (&(*pruv__a).note) { pruv_ck(pruv_part.len()); } pe::PruvOption::None }, flag: {  match (&(*pruv__a).flag) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(*pruv_v), ::std::option::Option::None => pe::PruvOption::None } }, bits: { pruv_ck((&(*pruv__a).bits).len()); blank_owned() }, labels: { pruv_ck((&(*pruv__a).labels).len()); for pruv_elem in (&(*pruv__a).labels).iter() { pruv_ck(pruv_elem.len()); } blank_owned() }, items: { pruv_ck((&(*pruv__a).items).len()); for pruv_elem in (&(*pruv__a).items).iter() { pruv_ck((&pruv_elem.ids).len()); } blank_owned() } } } });
         pruv_abi_overlap__typed(b.as_mut_ptr(), b.len() as i64, (&*pruv__v_e as *const pruv_elements::Event).cast())
     }
 }

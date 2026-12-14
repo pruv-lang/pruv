@@ -998,7 +998,10 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod, mixed: bool) ->
                 scan.line(format!("store i1 true, ptr {slot}"));
             });
             roots.push((p.ty.as_str(), slot));
-            typed_roots.push(false);
+            // The Rust binding constructs the active record from typed fields and
+            // checks all buffer lengths, just as for a direct record below. Raw and
+            // mixed entries retain the full descriptor and content walks.
+            typed_roots.push(crate::llvmgen::host_record_any(tt, g_arg(&p.ty)).is_some());
             if mixed { inouts.push((ptr, (size + 8).to_string(), 1)); }
         } else if wide_option(&p.ty) || crate::llvmgen::host_enum(tt, &p.ty).is_some() {
             if !mixed { scan.lines.push(TYPED_BEGIN.into()); }
@@ -2624,7 +2627,9 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
     // GAPFIX-1b: a relaxed Vec<String> signature (take next to other takes / arrays, read next to `inout` arrays) has no
     // raw C symbol: the raw entry checks no overlap of string element buffers, the typed one is called from safe Rust
     // GAPFIX14C3-B2: the raw C ABI excludes sealed records (SPEC R-6f-20), so a sealed signature has only the twin
-    if crate::llvmgen::vec_string_typed_only(f) || mixed && !mixed_raw_signature(tt, f)
+    // Nested mutable state has no raw C surface. Only the Rust binding transfers its ownership.
+    if f.params.iter().any(|p| crate::llvmgen::host_state(tt, p).is_some_and(crate::llvmgen::nested_state))
+        || crate::llvmgen::vec_string_typed_only(f) || mixed && !mixed_raw_signature(tt, f)
         || crate::llvmgen::sealed_signature(f, tt) { return Ok(typed); }
     out.push_str(&format!("\n{typed}"));
     Ok(out)
