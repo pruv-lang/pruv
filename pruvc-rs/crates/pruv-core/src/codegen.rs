@@ -1759,7 +1759,18 @@ fn large_size_literal(ty: &str, value: &str) -> bool {
     }
 }
 
-/// The value of an integer subtree made only of literals (`65536 * 65536`, `usize(1) << 40`).
+/// An integer subtree made only of literals (`65536 * 65536`, `usize(1) << 40`).
+fn literal_only(e: &Expr) -> bool {
+    match e {
+        Expr::IntLit(l) => l.kind != LitKind::Float,
+        Expr::Unary(u) => u.op == "-" && literal_only(&u.operand),
+        Expr::Call(c) => matches!(c.name.as_str(), "usize" | "isize") && c.args.len() == 1 && literal_only(&c.args[0]),
+        Expr::Binary(b) => literal_only(&b.left) && literal_only(&b.right),
+        _ => false,
+    }
+}
+
+/// The exact value of a literal-only subtree; None when it is not computable here (overflow, division by zero).
 fn literal_value(e: &Expr) -> Option<i128> {
     match e {
         Expr::IntLit(l) if l.kind != LitKind::Float => l.value.parse().ok(),
@@ -1771,12 +1782,27 @@ fn literal_value(e: &Expr) -> Option<i128> {
                 "+" => l.checked_add(r),
                 "-" => l.checked_sub(r),
                 "*" => l.checked_mul(r),
+                "/" => l.checked_div(r),
+                "%" => l.checked_rem(r),
+                "&" => Some(l & r),
+                "|" => Some(l | r),
+                "^" => Some(l ^ r),
                 "<<" if (0..64).contains(&r) => l.checked_mul(1 << r),
+                ">>" if (0..64).contains(&r) => Some(l >> r),
                 _ => None,
             }
         }
         _ => None,
     }
+}
+
+/// A literal-only subtree is 32-bit safe when its exact value fits the 32-bit form of its type. Any other value,
+/// or one not computable here, takes the 64-bit evaluation (`isize(1) << 63` is `i64::MIN` there, as in LLVM).
+fn literal_fits_32(ty: &str, e: &Expr) -> bool {
+    literal_value(e).is_some_and(|v| match ty {
+        "usize" => (0..=u32::MAX as i128).contains(&v),
+        _ => (i32::MIN as i128..=i32::MAX as i128).contains(&v),
+    })
 }
 
 /// Min, max and div_ceil compute in the evaluation width of their arguments.
@@ -1790,7 +1816,7 @@ fn wide_size(e: &Expr) -> Option<&'static str> {
     match e {
         Expr::IntLit(l) if large_size_literal(ty, &l.value) => Some(wide),
         // A literal-only product or shift may exceed 32 bits although each literal fits.
-        Expr::Binary(_) if literal_value(e).is_some_and(|v| large_size_literal(ty, &v.to_string())) => Some(wide),
+        Expr::Binary(_) if literal_only(e) && !literal_fits_32(ty, e) => Some(wide),
         // Shift counts have their own type and form a separate expression.
         Expr::Binary(b) if matches!(b.op.as_str(), "<<" | ">>") => wide_size(&b.left),
         Expr::Binary(b) => wide_size(&b.left).or_else(|| wide_size(&b.right)),
@@ -1800,6 +1826,8 @@ fn wide_size(e: &Expr) -> Option<&'static str> {
         Expr::Call(c) if width_call(&c.name) => c.args.iter().find_map(wide_size),
         Expr::Call(c) if c.name == ty => match c.args.first()? {
             Expr::IntLit(l) if large_size_literal(ty, &l.value) => Some(wide),
+            // A conversion of a pointer-sized conversion (`isize(usize(x))`) keeps the 64-bit value between them.
+            Expr::Call(inner) if matches!(inner.name.as_str(), "usize" | "isize") && inner.args.len() == 1 => Some(wide),
             // A conversion between the two pointer-sized types keeps the wide source value.
             src if matches!(expr_ty(src).as_deref(), Some("usize" | "isize")) => wide_size(src).map(|_| wide),
             _ => None,
@@ -8583,9 +8611,14 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 Expr::Call(c) if matches!(c.name.as_str(), "usize" | "isize")
                     && expr_ty(&c.args[0]).as_deref() == Some(c.name.as_str()) =>
                     return self.e_inner(&c.args[0], wide),
+                // A large literal (also a typed constant) is written at the wide width, never stored in usize/isize.
                 Expr::Call(c) if matches!(c.name.as_str(), "usize" | "isize")
-                    && matches!(&c.args[0], Expr::IntLit(l) if large_size_literal(&c.name, &l.value)) =>
-                    return Ok(format!("({} as {ty})", self.e(&c.args[0])?)),
+                    && matches!(&c.args[0], Expr::IntLit(l) if large_size_literal(&c.name, &l.value)) => {
+                    let Expr::IntLit(l) = &c.args[0] else { unreachable!() };
+                    let own = if c.name == "usize" { "u64" } else { "i64" };
+                    let lit = if l.value.starts_with('-') { format!("({}{own})", l.value) } else { format!("{}{own}", l.value) };
+                    return Ok(if own == ty { lit } else { format!("({lit} as {ty})") });
+                }
                 // Any other integer conversion to a pointer-sized type converts straight to the wide type, with
                 // the 64-bit range check, instead of passing through a 32-bit usize/isize.
                 Expr::Call(c) if matches!(c.name.as_str(), "usize" | "isize") && c.args.len() == 1

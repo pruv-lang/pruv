@@ -6638,7 +6638,7 @@ mutate|tests/runtime/t0_r01_len_i64.pruv	6 cases: ok 4, error parse/syntax 2	0/c
 mutate|tests/runtime/t0_r02_len_str.pruv	6 cases: error parse/syntax 4, ok 2	0/check=f2aa571ec8c8	1/check=b976e4809e77	2/check=fd914019f86a	3/check=34de23d90b47	4/check=ba32d20f93d4	5/check=077cffef2665
 mutate|tests/runtime/t0_r03_len_edge.pruv	6 cases: error parse/syntax 3, ok 2, error type/useless_expr 1	0/check=4fc1ca45921b	1/check=03e952a37d60	2/check=03e952a37d60	3/check=a1f6537e3220	4/check=92fbbd5069db	5/check=d5f72c315f6b
 mutate|tests/runtime/text_span.pruv	6 cases: error parse/syntax 4, ok 2	0/check=39c73899fe50	1/check=1e2eaaaefecf	2/check=3ee75e51aa8e	3/check=c0ff2aa478b6	4/check=d0a8548bca68	5/check=8d1486387743
-mutate|tests/runtime/wasm32_rt_sizes.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, ok 1	0/check=53a099e3d602	1/check=429976eb6ccc	2/check=db1b3baad6a7	3/check=1064864d5f8d	4/check=85ca2d947afc	5/check=715b4d909215
+mutate|tests/runtime/wasm32_rt_sizes.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 2	0/check=f6c600ef7640	1/check=cf1e8e98ce7e	2/check=db1b3baad6a7	3/check=1064864d5f8d	4/check=8dacd5128766	5/check=6608c64b9825
 runtime|tests/runtime/borrow_containers.pruv	1 case: ok 1	check=9d49ccdae1c6
 runtime|tests/runtime/cd_ensures_prev.pruv	1 case: ok 1	check=9e74452f1c18
 runtime|tests/runtime/cd_euclid_mod.pruv	1 case: ok 1	check=fbf200349c50
@@ -7675,4 +7675,4 @@ runtime|tests/runtime/t0_r01_len_i64.pruv	1 case: ok 1	check=f262625ceed0
 runtime|tests/runtime/t0_r02_len_str.pruv	1 case: ok 1	check=34de23d90b47
 runtime|tests/runtime/t0_r03_len_edge.pruv	1 case: ok 1	check=03e952a37d60
 runtime|tests/runtime/text_span.pruv	1 case: ok 1	check=648a3855e5ad
-runtime|tests/runtime/wasm32_rt_sizes.pruv	1 case: ok 1	check=3de6a192dbdf
+runtime|tests/runtime/wasm32_rt_sizes.pruv	1 case: ok 1	check=af88d62f872e

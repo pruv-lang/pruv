@@ -51,6 +51,19 @@ pub fn top(n: usize) -> i64 {
   }
 }
 pub fn top_value(n: isize) -> i64 { return match n { -2147483649 => 1, _ => 2 }; }
+// Audit follow-ups: a shift past the i64 range, literal division, nested conversions of a variable, a large constant.
+const CAP: usize = 4294967296;
+pub struct U { x: usize }
+pub fn tz_shift() -> i64 { return trailing_zeros(usize(1) << 63); }
+pub fn tz_ishift() -> i64 { return trailing_zeros(isize(1) << 63); }
+pub fn product_div(n: usize) -> bool { return n < (131072 / 2) * 65536; }
+pub fn product_rem(n: usize) -> bool { return n < (65536 % 65537) * (8 / 4) * 32768; }
+pub fn nested_pos() -> bool { return isize(usize(4294967296)) > 0; }
+pub fn cast_chain(x: u64) -> i64 requires x <= 4294967296 { return i64(isize(usize(x))); }
+pub fn cast_store(x: u64) -> isize requires x <= 4294967296 { return isize(usize(x)); }
+pub fn cap_cast() -> bool { return isize(CAP) > 0; }
+pub fn ufield(r: U) -> usize requires r.x < 4294967296 { return r.x; }
+pub fn ufield_above(r: U) -> usize requires r.x > 4294967296 { return r.x; }
 pub fn tz_zero() -> i64 { return trailing_zeros(usize(0)); }
 pub fn tz(n: usize) -> i64 { return trailing_zeros(n); }
 pub fn tz_signed(n: isize) -> i64 { return trailing_zeros(n); }

@@ -6261,7 +6261,7 @@ read by the checker, the verifier and both backends.
   also accept unsigned positions as in R-6p-5e. A signed index other than `i64` is `type/small_int_unsupported`.
   Hash maps use keyed operations without bracket syntax. Numeric range bounds are P4. On a 32-bit Rust target (wasm32) the Rust
   backend keeps these 64-bit answers for the expressions listed under "wasm32 output"; a value stored in a
-  target-sized `usize`/`isize` that does not fit traps there instead of wrapping.
+  target-sized `usize`/`isize` that does not fit traps there instead of wrapping (see the known limits there).
   **Measures:** a `decreases` measure may be of any integer type. **Arrays** of these widths (`[u32]`, `[usize]`, ...)
   are `parse/small_int_unsupported` (parity row P3-1), except for a read parameter `[usize]` (R-6p-21). Code: Rust spells each type by its name, proven arithmetic is
   plain operators, and a proven `usize` index is `*a.get_unchecked(i)` (other unsigned widths add `as usize`); LLVM
@@ -9517,13 +9517,14 @@ engine's trap message when none was recorded, as for an allocation failure) and 
 `pruv_w_<name>`, ...) trust their caller and are meant for the glue only. Generated length stops compare in `u64`.
 
 `usize` and `isize` keep their 64-bit meaning (R-6p-5) in these Rust backend expressions on wasm32. A "large literal"
-is a `usize` literal above `u32::MAX` or an `isize` literal outside the `i32` range, including a product, sum or shift
-made only of literals (`65536 * 65536`, `usize(1) << 40`):
+is a `usize` literal above `u32::MAX` or an `isize` literal outside the `i32` range (also a typed constant), including
+an expression made only of literals whose value leaves that range (`65536 * 65536`, `(131072 / 2) * 65536`,
+`usize(1) << 40`, `isize(1) << 63`):
 - A comparison or arithmetic expression containing a large literal is evaluated in `u64` or `i64` on both sides, and
   so are `min`, `max` and `div_ceil` calls with such an operand. A sum compared to a 2^40 cap cannot wrap at 2^32.
-- A cast between `usize`, `isize` and the other integer types (`isize(usize(x))`, `isize(n + 4294967296)`) converts
-  the 64-bit value; as on 64-bit machines, a source value that does not fit the target is a verifier error
-  (`verify/cast_range`) and traps under `--no-verify`.
+- A cast between `usize`, `isize` and the other integer types inside such an expression (`isize(n + 4294967296)`),
+  and a cast of a `usize`/`isize` cast (`i64(isize(usize(x)))`), converts the 64-bit value; as on 64-bit machines,
+  a source value that does not fit the target is a verifier error (`verify/cast_range`) and traps under `--no-verify`.
 - Runtime `requires` checks compare a `usize`/`isize` field with a large literal in `u64`/`i64`, and contract bit
   operations (`|`, `&`, `^`, shifts) on `usize`/`isize` compute in `u64`/`i64`.
 - A large literal in a tuple `match` pattern becomes a guard comparing the component in `u64`/`i64`; a top-level
@@ -9536,9 +9537,9 @@ The wasm32 implementation of `find_byte` needs no libc. `tests/check_codegen_bou
 Known limits:
 - Storage and function signatures still use target-sized `usize` and `isize`. A widened result, cast or large
   literal that does not fit when stored in such a value (including a `match` scrutinee) traps. Arithmetic without a
-  large literal and other conversions (including `alloc`, `resize`,
-  `reserve`, `truncate`, `floor_char_boundary` and event-loop slots) still assume 64-bit sizes and can give a wrong
-  result for out-of-range values on wasm32.
+  large literal, a single conversion of a 64-bit value (`usize(x)` with `x: u64`, written `x as usize` like hand
+  Rust), and `alloc`, `resize`, `reserve`, `truncate`, `floor_char_boundary` and event-loop slots still assume 64-bit
+  sizes and can give a wrong result for out-of-range values on wasm32.
 - The process, network and event-loop runtimes require host OS support (including Unix signals and polling or
   Windows APIs). LLVM bindings and their foreign, parallel and Unicode shims require the native runtime and host
   libraries. These are outside the standalone wasm32 Rust output path.

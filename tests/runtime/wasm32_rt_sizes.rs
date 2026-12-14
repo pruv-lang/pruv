@@ -20,6 +20,10 @@ fn main() {
     assert_eq!((sol::top_value(i32::MIN as isize - 1), sol::top_value(i32::MIN as isize)), (1, 2));
     assert_eq!((sol::tz_zero(), sol::tz(bb(0)), sol::tz(big), sol::tz_signed(bb(0)), sol::tz_signed(bb(-8))), (64, 64, 32, 64, 3));
     assert_eq!((sol::tz_big(bb(0)), sol::tz_big(bb(1))), (32, 0));
+    assert_eq!((sol::tz_shift(), sol::tz_ishift(), sol::cast_chain(bb(1u64 << 32)), sol::cast_store(bb(1u64 << 32))), (63, 63, 1 << 32, 1 << 32));
+    assert!(sol::product_div(big - 1) && !sol::product_div(big) && sol::product_rem(big - 1) && !sol::product_rem(big));
+    assert!(sol::nested_pos() && sol::cap_cast() && sol::ufield(sol::U { x: bb(big - 1) }) == big - 1);
+    assert_eq!(sol::ufield_above(sol::U { x: bb(big + 1) }), big + 1);
     for (n, at, b, lo, hi, want) in [
         (10i64, 3i64, 0i64, 4i64, 4i64, 4i64), (10, 3, 7, 3, 10, 3), (10, 9, 7, 0, 10, 9), (10, 3, 0, 4, 10, 10),
         (10, 9, 7, 0, 9, 9), (10, 5, 255, 0, 10, 5), (10, 5, 255, 6, 10, 10), (1, 0, 255, 0, 1, 0),

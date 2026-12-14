@@ -234,9 +234,9 @@ WASM_PROBES = {
     "field_above": "field_above(R { x: i32::MIN as isize }) == i32::MIN as isize",
     "bits": "bits(0) == 0",
     "tuple": "tuple(u32::MAX as usize, true) == 2 && tuple(0, true) == 2",
-    "tuple_value": "tuple_value(u32::MAX as usize, true) == 2",
-    "tuple_option": "tuple_option(Some(u32::MAX as usize), true) == 2 && tuple_option(None, true) == 2",
-    "tuple_signed": "tuple_signed(i32::MIN as isize, true) == 2",
+    "tuple_value": "tuple_value(u32::MAX as usize, true) == 2 && tuple_value(0, true) == 2",
+    "tuple_option": "tuple_option(Some(u32::MAX as usize), true) == 2 && tuple_option(Some(0), true) == 2 && tuple_option(None, true) == 2",
+    "tuple_signed": "tuple_signed(i32::MIN as isize, true) == 2 && tuple_signed(i32::MAX as isize, true) == 2",
     "tuple_local": "tuple_local(0, true) == 2",
     "top": "top(u32::MAX as usize) == 2 && top(0) == 2",
     "top_value": "top_value(i32::MIN as isize) == 2",
@@ -244,11 +244,30 @@ WASM_PROBES = {
     "tz": "tz(0) == 64 && tz(8) == 3",
     "tz_signed": "tz_signed(0) == 64 && tz_signed(-8) == 3",
     "tz_big": "tz_big(0) == 32 && tz_big(1) == 0",
+    "tz_shift": "tz_shift() == 63 && tz_ishift() == 63",
+    "product_div": "product_div(u32::MAX as usize) && product_rem(u32::MAX as usize)",
+    "nested_pos": "nested_pos()",
+    "cast_chain": "cast_chain(5) == 5",
+    "cast_store": "cast_store(5) == 5",
+    "cap_cast": "cap_cast()",
+    "ufield": "ufield(U { x: u32::MAX as usize }) == u32::MAX as usize",
     "find_empty": "find(10, 3, 0, 4, 4) == 4",
     "find_first": "find(10, 3, 7, 3, 10) == 3",
     "find_last": "find(10, 9, 7, 0, 10) == 9",
     "find_miss": "find(10, 3, 0, 4, 10) == 10 && find(10, 9, 7, 0, 9) == 9",
     "find_255": "find(10, 5, 255, 0, 10) == 5 && find(10, 5, 255, 6, 10) == 10",
+}
+
+# On wasm32 these must stop: a 64-bit result stored in a 32-bit usize/isize, or a violated requires.
+WASM_TRAPS = {
+    "ufield_above": "ufield_above(U { x: u32::MAX as usize }) == 0",
+}
+# Exported for wasm32 only, where these u64 inputs reach the 64-bit conversion chain.
+WASM_ONLY = {
+    "cast_chain_big": "cast_chain(4294967296) == 4294967296",
+}
+WASM_ONLY_TRAPS = {
+    "cast_store_big": "cast_store(4294967296) == 0",
 }
 
 # Only a 64-bit target can hold these inputs.
@@ -258,6 +277,8 @@ WASM_NATIVE_ONLY = """
     assert!(tuple_value(big, true) == 1 && tuple_option(Some(big), true) == 1 && tuple_local(big, true) == 1);
     assert!(tuple_signed(i32::MIN as isize - 1, true) == 1 && tz(big) == 32 && ceil_big(big + 1) == 2);
     assert!(top(big) == 1 && top(big + 4) == 3 && top(big + 5) == 2 && top_value(i32::MIN as isize - 1) == 1);
+    assert!(cast_chain(1 << 32) == 1 << 32 && cast_store(1 << 32) == 1 << 32 && ufield(U { x: big - 1 }) == big - 1);
+    assert!(ufield_above(U { x: big + 1 }) == big + 1 && !product_div(big) && !product_rem(big));
 """
 
 WASM_RUNNER = """
@@ -285,8 +306,12 @@ def check_wasm32(drv, work):
     assert node, "node is required for the wasm32 run"
     src = WASM_SIZES
     (work / "run.cjs").write_text(WASM_RUNNER)
-    probes = "".join(f"\n#[unsafe(no_mangle)]\npub extern \"C\" fn probe_{k}() -> i32 {{ ({v}) as i32 }}\n"
-                     for k, v in WASM_PROBES.items())
+    probe = "\n{}#[unsafe(no_mangle)]\npub extern \"C\" fn probe_{}() -> i32 {{ ({}) as i32 }}\n"
+    wasm_only = '#[cfg(target_arch = "wasm32")]\n'
+    probes = "".join(probe.format("", k, v) for k, v in {**WASM_PROBES, **WASM_TRAPS}.items()) + \
+        "".join(probe.format(wasm_only, k, v) for k, v in {**WASM_ONLY, **WASM_ONLY_TRAPS}.items())
+    names = [*WASM_PROBES, *WASM_TRAPS, *WASM_ONLY, *WASM_ONLY_TRAPS]
+    traps = {*WASM_TRAPS, *WASM_ONLY_TRAPS}
     calls = "".join(f"    assert_eq!(probe_{k}(), 1, \"{k}\");\n" for k in WASM_PROBES)
     main = f"\n#[cfg(not(target_arch = \"wasm32\"))]\nfn main() {{\n{calls}{WASM_NATIVE_ONLY}}}\n"
     failures = []
@@ -312,14 +337,14 @@ def check_wasm32(drv, work):
             if build.returncode != 0:
                 failures.append(f"{tag} wasm32 build: {build.stderr[-1500:]}")
                 continue
-            run = subprocess.run([node, work / "run.cjs", wasm, *WASM_PROBES], capture_output=True, text=True)
+            run = subprocess.run([node, work / "run.cjs", wasm, *names], capture_output=True, text=True)
             if run.returncode != 0:
                 failures.append(f"{tag} node: {run.stderr[-600:]}")
                 continue
             got = json.loads(run.stdout)
             if any("memchr" in i for i in got["imports"]):
                 failures.append(f"{tag} wasm32 imports memchr: {got['imports']}")
-            bad = {k: v for k, v in got["results"].items() if v != "1"}
+            bad = {k: v for k, v in got["results"].items() if v.startswith("trap") != (k in traps) or (k not in traps and v != "1")}
             if bad:
                 failures.append(f"{tag} wasm32 results: {bad}")
     assert not failures, "\n".join(failures)
