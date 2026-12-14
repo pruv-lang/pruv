@@ -1,0 +1,16 @@
+pub struct Approval { item_id: Option<String>, kind: String }
+pub struct Turn { approvals: Vec<Approval> }
+fn question_ids(t: Turn) -> HashSet<ref str> from(t) ! alloc {
+  let mut ids: HashSet<ref str> = set_new::<ref str>();
+  for i in 0..len(t.approvals) invariant len(ids) <= i {
+    let x: ref Approval = vec_get::<Approval>(t.approvals, i);
+    if x.kind == "question" || x.kind == "elicitation" {
+      if let Some(id) = x.item_id {
+        let added: bool = set_insert::<ref str>(inout ids, id);
+      }
+    }
+  }
+  return move ids;
+}
+
+// type/borrow_signature (3:1) borrowed type or from-list is not allowed here

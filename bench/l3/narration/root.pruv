@@ -1,9 +1,4 @@
-// LMAP-ACX: progress narration of Lair dc75b4738 (src/logic/narration.ts splitProgress, stripMarkers with isSeparator,
-// splitInline, scan and the consts), ported from hand/narration.rs with the same types and fns. Text is UTF-8 read as
-// bytes; every cut is an ASCII byte or a whole multi-byte match ("› " = E2 80 BA 20, "。" = E3 80 82, "…" = E2 80 A6).
-// `trim()` / `\s` are ASCII 9..13 and 32 (KD-1). Item spans read back from a Vec are tested with span_ok and
-// is_char_boundary before use (always true at run time: the verifier does not carry facts about Vec elements, LMAPE-G6).
-
+// Narration at Lair 83dad069e. Each span denotes a UTF-8 byte range.
 const MAX_TEXT: i64 = 1073741824;
 
 // One line or piece of the text, as a span text[start..end].
@@ -16,45 +11,75 @@ pub struct Fence { ch: u8, run: usize, rest: usize }
 
 pub struct Split { body: String, progress: Vec<String>, ends_with_progress: bool }
 
-// `\s` / `trim()` white space, ASCII form (KD-1).
-fn is_ws(b: u8) -> bool
-  ensures result == (b == 32 || (b >= 9 && b <= 13))
+fn space_at(t: str, k: usize) -> usize
+  requires k < len(t)
+  ensures result <= 3 && k + result <= len(t)
 {
-  return b == 32 || (b >= 9 && b <= 13);
+  let n: usize = len(t);
+  let c: i64 = i64(t[k]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && k + 1 < n && t[k + 1] == 160 { return 2; }
+  if k + 2 < n {
+    let d: i64 = i64(t[k + 1]);
+    let e: i64 = i64(t[k + 2]);
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    { return 3; }
+  }
+  return 0;
 }
 
-// first index in a..b that is not white space
+fn space_before(t: str, lo: usize, hi: usize) -> usize
+  requires lo < hi && hi <= len(t)
+  ensures result <= 3 && lo + result <= hi
+{
+  let c: i64 = i64(t[hi - 1]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 { return 2; }
+  if hi - lo >= 3 {
+    let a: i64 = i64(t[hi - 3]);
+    let d: i64 = i64(t[hi - 2]);
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+
 fn trim_start(t: str, a: usize, b: usize) -> usize
   requires a <= b && b <= len(t)
   ensures a <= result && result <= b
-  ensures result == b || !is_ws(u8(t[result]))
-  ensures result == a || is_ws(u8(t[a]))
 {
   let mut i: usize = a;
-  while i < b && is_ws(u8(t[i]))
+  while i < b
     invariant a <= i && i <= b
-    invariant i == a || is_ws(u8(t[a]))
     decreases b - i
   {
-    i = i + 1;
+    let n: usize = space_at(t, i);
+    if n == 0 || i + n > b { break; }
+    i = i + n;
   }
   return i;
 }
-
-// end of a..b without trailing white space (never below a)
 fn trim_end(t: str, a: usize, b: usize) -> usize
   requires a <= b && b <= len(t)
   ensures a <= result && result <= b
-  ensures result == a || !is_ws(u8(t[result - 1]))
-  ensures result == b || is_ws(u8(t[b - 1]))
 {
   let mut i: usize = b;
-  while i > a && is_ws(u8(t[i - 1]))
+  while i > a
     invariant a <= i && i <= b
-    invariant i == b || is_ws(u8(t[b - 1]))
     decreases i - a
   {
-    i = i - 1;
+    let n: usize = space_before(t, a, i);
+    if n == 0 { break; }
+    i = i - n;
   }
   return i;
 }
@@ -63,7 +88,6 @@ fn trim_end(t: str, a: usize, b: usize) -> usize
 fn is_blank(t: str, a: usize, b: usize) -> bool
   requires a <= b && b <= len(t)
   ensures a == b ==> result
-  ensures result ==> (a == b || is_ws(u8(t[a])))
 {
   return trim_start(t, a, b) == b;
 }
@@ -570,6 +594,7 @@ fn ends_of(text: str, items: Vec<Item>) -> bool
 pub fn strip_markers(text: str) -> String ! alloc
   requires len(text) <= MAX_TEXT
 {
+  if !text.contains("›") { return string_from(text); }
   let items: Vec<Item> = scan(text, false);
   return join_lines(text, items, 0, len(items));
 }
@@ -600,7 +625,7 @@ fn progress_of(text: str, items: Vec<Item>) -> Vec<String> ! alloc
   return move out;
 }
 
-pub fn split_progress(text: str, streaming: bool) -> Split ! alloc
+fn slow_split(text: str, streaming: bool) -> Split ! alloc
   requires len(text) <= MAX_TEXT
 {
   let items: Vec<Item> = scan(text, streaming);
@@ -608,4 +633,1336 @@ pub fn split_progress(text: str, streaming: bool) -> Split ! alloc
   let progress: Vec<String> = progress_of(text, items);
   let ends_with_progress: bool = ends_of(text, items);
   return Split { body: move body, progress: move progress, ends_with_progress: ends_with_progress };
+}
+
+// Body-only reply block parsing. Lexical rules adapted from LMAP-ADQ.
+pub enum Delim {
+  Next,
+  Report,
+  Memory,
+}
+
+pub enum Field {
+  Verified,
+  Unverified,
+  Remaining,
+}
+
+pub struct BlockFence {
+  mark: u8,
+  run: usize,
+}
+
+fn is_word(c: u8) -> bool
+  ensures result == ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95)
+{
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
+}
+
+fn lower(c: u8) -> u8
+  ensures (c >= 65 && c <= 90) ==> result == c + 32
+  ensures !(c >= 65 && c <= 90) ==> result == c
+{
+  if c >= 65 && c <= 90 {
+    return c + 32;
+  }
+  return c;
+}
+
+fn char_len(c: u8) -> usize
+  ensures 1 <= result && result <= 4
+  ensures c < 128 ==> result == 1
+  ensures c >= 240 ==> result == 4
+{
+  if c < 128 {
+    return 1;
+  }
+  if c < 224 {
+    return 2;
+  }
+  if c < 240 {
+    return 3;
+  }
+  return 4;
+}
+
+fn units(s: str) -> usize
+  requires len(s) <= MAX_TEXT
+  ensures result <= 2 * len(s)
+  ensures (forall k in 0..i64(len(s)): s[k] < 128) ==> result == len(s)
+{
+  let mut n: usize = 0;
+  let mut i: usize = 0;
+  while i < len(s)
+    invariant i <= len(s)
+    invariant n <= 2 * i
+    invariant (forall k in 0..i64(i): s[k] < 128) ==> n == i
+    decreases len(s) - i
+  {
+    let c: u8 = s[i];
+    if c < 128 || c >= 192 {
+      n = n + 1;
+    }
+    if c >= 240 {
+      n = n + 1;
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+fn part(s: str, lo: usize, hi: usize) -> ref str from(s)
+  ensures len(result) <= len(s)
+{
+  if lo <= hi && hi <= len(s) && is_char_boundary(s, i64(lo)) && is_char_boundary(s, i64(hi)) {
+    return subview(s, i64(lo), i64(hi));
+  }
+  return subview(s, 0, 0);
+}
+
+fn tail(s: str, p: usize) -> ref str from(s)
+  ensures len(result) <= len(s)
+{
+  return part(s, p, len(s));
+}
+
+
+fn skip_space(s: str, p: usize) -> usize
+  requires p <= len(s)
+  ensures p <= result && result <= len(s)
+{
+  return trim_start(s, p, len(s));
+}
+fn trim_right(s: str) -> ref str from(s)
+  ensures len(result) <= len(s)
+{
+  return part(s, 0, trim_end(s, 0, len(s)));
+}
+fn trim(s: str) -> ref str from(s)
+  ensures len(result) <= len(s)
+{
+  return trim_right(tail(s, skip_space(s, 0)));
+}
+fn is_open(open: Option<BlockFence>) -> bool
+  ensures result == is_some(open)
+{
+  match open {
+    Some(o) => {
+      return true;
+    }
+    None => {
+      return false;
+    }
+  }
+}
+
+fn eq_at(s: str, p: usize, lit: str) -> bool
+  requires len(s) <= MAX_TEXT && p <= MAX_TEXT + 8 && len(lit) <= 64
+  ensures result ==> p + len(lit) <= len(s)
+  ensures result ==> forall k in 0..i64(len(lit)): s[i64(p) + k] == lit[k]
+{
+  let n: usize = len(lit);
+  if p + n > len(s) {
+    return false;
+  }
+  let mut k: usize = 0;
+  while k < n
+    invariant k <= n
+    invariant forall j in 0..i64(k): s[i64(p) + j] == lit[j]
+    decreases n - k
+  {
+    if s[p + k] != lit[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+fn eq_at_ci(s: str, p: usize, lit: str) -> bool
+  requires len(s) <= MAX_TEXT && p <= MAX_TEXT && len(lit) <= 64
+  ensures result ==> p + len(lit) <= len(s)
+{
+  let n: usize = len(lit);
+  if p + n > len(s) {
+    return false;
+  }
+  let mut k: usize = 0;
+  while k < n
+    invariant k <= n
+    decreases n - k
+  {
+    if lower(s[p + k]) != lit[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+fn is_prefix_of(s: str, whole: str) -> bool
+  requires len(whole) <= 64
+  ensures result ==> len(s) <= len(whole)
+  ensures result ==> forall k in 0..i64(len(s)): s[k] == whole[k]
+{
+  return len(s) <= len(whole) && eq_at(whole, 0, s);
+}
+
+fn delim_text(d: Delim) -> str
+  ensures len(result) <= 17
+{
+  match d {
+    Delim::Next => {
+      return "<<<LAIR_NEXT>>>";
+    }
+    Delim::Report => {
+      return "<<<LAIR_REPORT>>>";
+    }
+    Delim::Memory => {
+      return "<<<LAIR_MEMORY>>>";
+    }
+  }
+}
+
+fn delim_name(d: Delim) -> str
+  ensures len(result) <= 11
+{
+  match d {
+    Delim::Next => {
+      return "LAIR_NEXT";
+    }
+    Delim::Report => {
+      return "LAIR_REPORT";
+    }
+    Delim::Memory => {
+      return "LAIR_MEMORY";
+    }
+  }
+}
+
+fn delim_at(i: usize) -> Delim
+{
+  if i == 0 {
+    return Delim::Next;
+  }
+  if i == 1 {
+    return Delim::Report;
+  }
+  return Delim::Memory;
+}
+
+fn junk_end(line: str) -> usize
+  requires len(line) <= MAX_TEXT
+  ensures result <= len(line)
+  ensures result <= 16
+{
+  let mut p: usize = 0;
+  let mut n: usize = 0;
+  while p < len(line)
+    invariant p <= len(line)
+    invariant n <= 4 && p <= 4 * n
+    decreases len(line) - p
+  {
+    let c: u8 = line[p];
+    let mut w: usize = 1;
+    if c >= 240 {
+      w = 2;
+    }
+    if n + w > 4 {
+      return p;
+    }
+    if c == 60 {
+      if p + 1 < len(line) && line[p + 1] == 60 {
+        return p;
+      }
+    } else if is_word(c) || space_at(line, p) > 0 || c == 96 {
+      return p;
+    }
+    n = n + w;
+    p = p + char_len(c);
+    if p > len(line) {
+      return len(line);
+    }
+  }
+  return p;
+}
+
+fn name_start(line: str) -> Option<usize>
+  requires len(line) <= MAX_TEXT
+  ensures is_some(result) ==> 3 <= some_val(result) && some_val(result) <= len(line)
+{
+  let mut p: usize = junk_end(line);
+  let s: usize = p;
+  while p < len(line) && line[p] == 60
+    invariant s <= p && p <= len(line)
+    decreases len(line) - p
+  {
+    p = p + 1;
+  }
+  if p - s < 3 {
+    return None;
+  }
+  return Some(skip_space(line, p));
+}
+
+fn word_end(line: str, p: usize) -> usize
+  requires p <= len(line)
+  ensures p <= result && result <= len(line)
+{
+  let mut q: usize = p;
+  while q < len(line) && is_word(line[q])
+    invariant p <= q && q <= len(line)
+    decreases len(line) - q
+  {
+    q = q + 1;
+  }
+  return q;
+}
+
+fn delimiter_of(line: str) -> Option<Delim>
+  requires len(line) <= MAX_TEXT
+  ensures is_some(result) ==> len(line) >= 3
+{
+  let mut ns: usize = 0;
+  match name_start(line) {
+    Some(p) => {
+      ns = p;
+    }
+    None => {
+      return None;
+    }
+  }
+  if ns > len(line) {
+    return None;
+  }
+  let ne: usize = word_end(line, ns);
+  if ne == ns {
+    return None;
+  }
+  let mut p: usize = skip_space(line, ne);
+  while p < len(line) && line[p] == 62
+    invariant ne <= p && p <= len(line)
+    decreases len(line) - p
+  {
+    p = p + 1;
+  }
+  if p != len(line) {
+    return None;
+  }
+  let name: ref str = part(line, ns, ne);
+  let mut i: usize = 0;
+  while i < 3
+    invariant i <= 3
+    decreases 3 - i
+  {
+    let want: str = delim_name(delim_at(i));
+    if string_eq(name, want) {
+      if len(line) >= 3 {
+        return Some(delim_at(i));
+      }
+    }
+    i = i + 1;
+  }
+  return None;
+}
+
+fn is_delimiter_prefix(line: str) -> bool
+  requires len(line) <= MAX_TEXT
+{
+  let mut i: usize = 0;
+  while i < 3
+    invariant i <= 3
+    decreases 3 - i
+  {
+    let full: str = delim_text(delim_at(i));
+    if is_prefix_of(line, full) {
+      return true;
+    }
+    i = i + 1;
+  }
+  let mut ns: usize = 0;
+  match name_start(line) {
+    Some(p) => {
+      ns = p;
+    }
+    None => {
+      return false;
+    }
+  }
+  if ns > len(line) || word_end(line, ns) != len(line) {
+    return false;
+  }
+  let word: ref str = tail(line, ns);
+  i = 0;
+  while i < 3
+    invariant i <= 3
+    decreases 3 - i
+  {
+    let want: str = delim_name(delim_at(i));
+    if is_prefix_of(word, want) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn fence_of(line: str) -> Option<BlockFence>
+  ensures is_some(result) ==> 3 <= some_val(result).run && some_val(result).run <= len(line)
+  ensures is_some(result) ==> (some_val(result).mark == 96 || some_val(result).mark == 126)
+{
+  if len(line) == 0 {
+    return None;
+  }
+  let z: usize = 0;
+  let c: u8 = line[z];
+  if c != 96 && c != 126 {
+    return None;
+  }
+  let mut p: usize = 0;
+  while p < len(line) && line[p] == c
+    invariant p <= len(line)
+    decreases len(line) - p
+  {
+    p = p + 1;
+  }
+  if p < 3 {
+    return None;
+  }
+  return Some(BlockFence { mark: c, run: p });
+}
+
+fn fence_after(open: Option<BlockFence>, f: BlockFence, size: usize) -> Option<BlockFence>
+  ensures !is_some(open) ==> is_some(result)
+{
+  match open {
+    None => {
+      return Some(f);
+    }
+    Some(o) => {
+      if f.mark == o.mark && f.run >= o.run && f.run == size {
+        return None;
+      }
+      return Some(BlockFence { mark: o.mark, run: o.run });
+    }
+  }
+}
+
+fn is_plan_mark(line: str) -> bool
+{
+  return string_eq(line, "<plan>") || string_eq(line, "</plan>");
+}
+
+fn is_plan_prefix(line: str) -> bool
+  ensures result ==> 2 <= len(line) && len(line) <= 7
+{
+  return len(line) > 1 && (is_prefix_of(line, "<plan>") || is_prefix_of(line, "</plan>"));
+}
+
+fn bullet_len(s: str, p: usize) -> usize
+  requires p <= len(s) && len(s) <= MAX_TEXT
+  ensures result <= len(s) - p && result <= 3
+{
+  if p >= len(s) {
+    return 0;
+  }
+  let c: u8 = s[p];
+  if c == 45 || c == 42 {
+    return 1;
+  }
+  if eq_at(s, p, "•") || eq_at(s, p, "▪") || eq_at(s, p, "◦") {
+    return 3;
+  }
+  if eq_at(s, p, "·") {
+    return 2;
+  }
+  return 0;
+}
+
+fn number_end(s: str) -> Option<usize>
+  ensures is_some(result) ==> 3 <= some_val(result) && some_val(result) <= len(s)
+{
+  let mut q: usize = 0;
+  while q < len(s) && s[q] >= 48 && s[q] <= 57
+    invariant q <= len(s)
+    decreases len(s) - q
+  {
+    q = q + 1;
+  }
+  if q == 0 || q >= len(s) || (s[q] != 46 && s[q] != 41) {
+    return None;
+  }
+  q = q + 1;
+  if q >= len(s) { return None; }
+  let width: usize = space_at(s, q);
+  if width == 0 { return None; }
+  return Some(skip_space(s, q + width));
+}
+
+fn chip_bullet_end(s: str) -> usize
+  requires len(s) <= MAX_TEXT
+  ensures result <= len(s)
+{
+  let mut p: usize = 0;
+  let mut w: usize = bullet_len(s, p);
+  if w > 0 {
+    while w > 0
+      invariant p <= len(s) && w <= len(s) - p
+      decreases len(s) - p
+    {
+      p = p + w;
+      w = bullet_len(s, p);
+    }
+    return skip_space(s, p);
+  }
+  match number_end(s) {
+    Some(e) => {
+      return e;
+    }
+    None => {
+      return 0;
+    }
+  }
+}
+
+fn open_quote_len(s: str) -> usize
+  requires len(s) <= MAX_TEXT
+  ensures result <= len(s)
+{
+  if len(s) == 0 {
+    return 0;
+  }
+  let z: usize = 0;
+  let c: u8 = s[z];
+  if c == 34 || c == 39 {
+    return 1;
+  }
+  if eq_at(s, 0, "“") || eq_at(s, 0, "‘") || eq_at(s, 0, "「") || eq_at(s, 0, "『") {
+    return 3;
+  }
+  return 0;
+}
+
+fn close_quote_len(s: str) -> usize
+  requires len(s) <= MAX_TEXT
+  ensures result <= len(s)
+{
+  let n: usize = len(s);
+  if n == 0 {
+    return 0;
+  }
+  let c: u8 = s[n - 1];
+  if c == 34 || c == 39 {
+    return 1;
+  }
+  if n >= 3 && (eq_at(s, n - 3, "”") || eq_at(s, n - 3, "’") || eq_at(s, n - 3, "」") || eq_at(s, n - 3, "』")) {
+    return 3;
+  }
+  return 0;
+}
+
+fn is_heading(s: str) -> bool
+  ensures result ==> len(s) >= 2 && s[0] == 35
+{
+  let mut p: usize = 0;
+  while p < len(s) && s[p] == 35
+    invariant p <= len(s)
+    invariant forall k in 0..i64(p): s[k] == 35
+    decreases len(s) - p
+  {
+    p = p + 1;
+  }
+  return p > 0 && p <= 6 && p < len(s) && (space_at(s, p) > 0);
+}
+
+fn br_end(s: str, p: usize) -> Option<usize>
+  requires p < len(s) && len(s) <= MAX_TEXT
+  ensures is_some(result) ==> p + 4 <= some_val(result) && some_val(result) <= len(s)
+{
+  let mut q: usize = p + 1;
+  if q < len(s) && s[q] == 47 {
+    q = q + 1;
+  }
+  if q + 1 >= len(s) || lower(s[q]) != 98 || lower(s[q + 1]) != 114 {
+    return None;
+  }
+  q = skip_space(s, q + 2);
+  if q < len(s) && s[q] == 47 {
+    q = q + 1;
+  }
+  if q < len(s) && s[q] == 62 {
+    return Some(q + 1);
+  }
+  return None;
+}
+
+fn without_br(line: str) -> String ! alloc
+  requires len(line) <= MAX_TEXT
+{
+  let mut out: String = string_with_capacity(i64(len(line)));
+  let mut s: usize = 0;
+  let mut p: usize = 0;
+  while p < len(line)
+    invariant s <= p && p <= len(line)
+    decreases len(line) - p
+  {
+    if line[p] == 60 {
+      match br_end(line, p) {
+        Some(e) => {
+          out.push_str(part(line, s, p));
+          out.push_str(" ");
+          p = e;
+          s = e;
+          continue;
+        }
+        None => {}
+      }
+    }
+    p = p + 1;
+  }
+  out.push_str(tail(line, s));
+  return move out;
+}
+
+fn field_at(i: usize) -> Field
+{
+  if i == 0 {
+    return Field::Verified;
+  }
+  if i == 1 {
+    return Field::Unverified;
+  }
+  return Field::Remaining;
+}
+
+fn label_words(field: Field, english: bool) -> usize
+  ensures 1 <= result && result <= 3
+{
+  match field {
+    Field::Verified => {
+      return 1;
+    }
+    Field::Unverified => {
+      if english {
+        return 2;
+      }
+      return 3;
+    }
+    Field::Remaining => {
+      if english {
+        return 1;
+      }
+      return 2;
+    }
+  }
+}
+
+fn label_word(field: Field, english: bool, w: usize) -> str
+  ensures len(result) <= 9
+{
+  match field {
+    Field::Verified => {
+      if english {
+        return "verified";
+      }
+      return "확인함";
+    }
+    Field::Unverified => {
+      if english {
+        if w == 0 {
+          return "not";
+        }
+        return "verified";
+      }
+      if w == 0 {
+        return "확인";
+      }
+      if w == 1 {
+        return "못";
+      }
+      return "함";
+    }
+    Field::Remaining => {
+      if english {
+        return "remaining";
+      }
+      if w == 0 {
+        return "남은";
+      }
+      return "일";
+    }
+  }
+}
+
+fn bold_end(s: str, p: usize) -> usize
+  requires p <= len(s) && len(s) <= MAX_TEXT
+  ensures result == p || (result == p + 2 && result <= len(s))
+{
+  if eq_at(s, p, "**") || eq_at(s, p, "__") {
+    return p + 2;
+  }
+  return p;
+}
+
+fn around_bold(s: str, p: usize) -> usize
+  requires p <= len(s) && len(s) <= MAX_TEXT
+  ensures p <= result && result <= len(s)
+{
+  return skip_space(s, bold_end(s, skip_space(s, p)));
+}
+
+fn colon_end(s: str, p: usize) -> Option<usize>
+  requires p <= len(s) && len(s) <= MAX_TEXT
+  ensures is_some(result) ==> p < some_val(result) && some_val(result) <= len(s) && some_val(result) <= p + 3
+{
+  if p < len(s) && s[p] == 58 {
+    return Some(p + 1);
+  }
+  if eq_at(s, p, "：") {
+    return Some(p + 3);
+  }
+  return None;
+}
+
+fn label_in(s: str, field: Field, english: bool) -> Option<usize>
+  requires len(s) <= MAX_TEXT
+  ensures is_some(result) ==> 0 < some_val(result) && some_val(result) <= len(s)
+{
+  let mut p: usize = skip_space(s, bold_end(s, 0));
+  let mut w: usize = 0;
+  let nw: usize = label_words(field, english);
+  while w < nw
+    invariant w <= nw && p <= len(s)
+    decreases nw - w
+  {
+    let word: str = label_word(field, english, w);
+    if w > 0 {
+      p = skip_space(s, p);
+    }
+    if !eq_at_ci(s, p, word) {
+      return None;
+    }
+    p = p + len(word);
+    w = w + 1;
+  }
+  match colon_end(s, around_bold(s, p)) {
+    Some(e) => {
+      return Some(around_bold(s, e));
+    }
+    None => {
+      return None;
+    }
+  }
+}
+
+fn label_end(s: str, field: Field) -> Option<usize>
+  requires len(s) <= MAX_TEXT
+  ensures is_some(result) ==> 0 < some_val(result) && some_val(result) <= len(s)
+{
+  match label_in(s, field, false) {
+    Some(e) => {
+      return Some(e);
+    }
+    None => {
+      return label_in(s, field, true);
+    }
+  }
+}
+
+fn report_bullet_end(s: str) -> usize
+  requires len(s) <= MAX_TEXT
+  ensures result <= len(s)
+{
+  let w: usize = bullet_len(s, 0);
+  if w > 0 {
+    if w < len(s) && (space_at(s, w) > 0) {
+      return skip_space(s, w);
+    }
+    return 0;
+  }
+  match number_end(s) {
+    Some(e) => {
+      return e;
+    }
+    None => {
+      return 0;
+    }
+  }
+}
+
+fn is_terminator(s: str, p: usize) -> bool
+  requires p < len(s) && len(s) <= MAX_TEXT
+  ensures s[p] == 13 ==> result
+{
+  // U+2028 / U+2029 = E2 80 A8 / E2 80 A9
+  return s[p] == 13 || (p + 2 < len(s) && s[p] == 226 && s[p + 1] == 128 && (s[p + 2] == 168 || s[p + 2] == 169));
+}
+
+fn candidate_word_end(s: str, p: usize) -> Option<usize>
+  requires p <= len(s) && len(s) <= MAX_TEXT
+  ensures is_some(result) ==> p <= some_val(result) && some_val(result) <= len(s)
+{
+  if eq_at_ci(s, p, "전역") {
+    return Some(p + len("전역"));
+  }
+  if eq_at_ci(s, p, "프로젝트") {
+    return Some(p + len("프로젝트"));
+  }
+  if eq_at_ci(s, p, "이 대화") {
+    return Some(p + len("이 대화"));
+  }
+  if eq_at_ci(s, p, "대화") {
+    return Some(p + len("대화"));
+  }
+  if eq_at_ci(s, p, "규칙") {
+    return Some(p + len("규칙"));
+  }
+  if eq_at_ci(s, p, "global") {
+    return Some(p + len("global"));
+  }
+  if eq_at_ci(s, p, "project") {
+    return Some(p + len("project"));
+  }
+  if eq_at_ci(s, p, "session") {
+    return Some(p + len("session"));
+  }
+  if eq_at_ci(s, p, "conversation") {
+    return Some(p + len("conversation"));
+  }
+  if eq_at_ci(s, p, "rules") {
+    return Some(p + len("rules"));
+  }
+  return None;
+}
+
+fn candidate_bullet_len(s: str, p: usize) -> usize
+  requires p <= len(s) && len(s) <= MAX_TEXT
+  ensures result <= len(s) - p && result <= 3
+{
+  if p >= len(s) {
+    return 0;
+  }
+  let c: u8 = s[p];
+  if c == 45 || c == 42 {
+    return 1;
+  }
+  if eq_at(s, p, "•") {
+    return 3;
+  }
+  if eq_at(s, p, "·") {
+    return 2;
+  }
+  return 0;
+}
+
+fn until_end(s: str, p: usize) -> usize
+  requires p <= len(s) && len(s) <= MAX_TEXT
+  ensures p <= result && result <= len(s)
+{
+  if p < len(s) && s[p] == 91 {
+    let q: usize = skip_space(s, p + 1);
+    if q < len(s) && s[q] == 126 {
+      let mut r: usize = q + 1;
+      while r < len(s) && s[r] != 93
+        invariant q < r && r <= len(s)
+        decreases len(s) - r
+      {
+        r = r + 1;
+      }
+      if r < len(s) {
+        return skip_space(s, r + 1);
+      }
+    }
+  }
+  return p;
+}
+
+fn has_candidate_prefix(line: str) -> bool
+  requires len(line) <= MAX_TEXT
+{
+  let mut p: usize = skip_space(line, 0);
+  let bw: usize = candidate_bullet_len(line, p);
+  if bw > 0 && p + bw < len(line) && space_at(line, p + bw) > 0 {
+    p = skip_space(line, p + bw);
+  }
+  p = skip_space(line, bold_end(line, p));
+  let mut e: usize = 0;
+  match candidate_word_end(line, p) {
+    Some(end) => {
+      e = end;
+    }
+    None => {
+      return false;
+    }
+  }
+  if e > len(line) {
+    return false;
+  }
+  p = until_end(line, skip_space(line, e));
+  p = skip_space(line, bold_end(line, p));
+  match colon_end(line, p) {
+    Some(c) => {
+      p = c;
+    }
+    None => {
+      return false;
+    }
+  }
+  if p > len(line) {
+    return false;
+  }
+  p = around_bold(line, p);
+  while p < len(line)
+    invariant p <= len(line)
+    decreases len(line) - p
+  {
+    if is_terminator(line, p) {
+      return false;
+    }
+    p = p + 1;
+  }
+  return true;
+}
+
+// Ordinary text and a single final marker need no vector of lines.
+fn needs_scan(s: str) -> bool {
+  if (len(s) > 0 && space_at(s, 0) > 0) || s.contains("\n\n\n\n") { return true; }
+  for i in 0..len(s) {
+    if s[i] == 10 {
+      let mut p: usize = usize(i + 1);
+      while p < len(s) && s[p] != 10
+        invariant p <= len(s)
+        decreases len(s) - p
+      {
+        let w: usize = space_at(s, p);
+        if w == 0 { break; }
+        p = p + w;
+      }
+      if p > usize(i + 1) && p < len(s) && s[p] == 10 { return true; }
+    }
+  }
+  return false;
+}
+
+pub fn split_progress(s: str, streaming: bool) -> Split ! alloc
+  requires len(s) <= MAX_TEXT
+{
+  if is_blank(s, 0, len(s)) {
+    return Split { body: string_new(), progress: vec_new::<String>(), ends_with_progress: false };
+  }
+  if needs_scan(s) { return slow_split(s, streaming); }
+  let mut stop: usize = len(s);
+  let mut progress: Vec<String> = vec_new::<String>();
+  if let Some(p) = s.find("›") {
+    let rest: ref str = tail(s, p + 3);
+    if p == 0 || s[p - 1] != 10 || !eq_at(rest, 0, " ") || rest.contains("\n")
+      || rest.contains("›") || rest.contains("|") || s.contains("```") || s.contains("~~~") {
+      return slow_split(s, streaming);
+    }
+    stop = p - 1;
+    let last: ref str = tail(rest, 1);
+    if len(trim(last)) > 0 { progress.push(string_from(last)); }
+  }
+  let body: ref str = part(s, 0, stop);
+  let cut: usize = line_end(body, len(trim_right(body)));
+  return Split { body: string_from(part(body, 0, cut)), progress: move progress, ends_with_progress: stop < len(s) };
+}
+
+fn raw_line(s: str, p: usize, e: usize) -> ref str from(s)
+  ensures len(result) <= len(s)
+{
+  if e < len(s) && e > p && s[e - 1] == 13 { return part(s, p, e - 1); }
+  return part(s, p, e);
+}
+
+pub struct Boundary { at: usize, after: usize, kind: Delim }
+fn next_block(s: str, start: usize, streaming: bool) -> Option<Boundary>
+  requires len(s) <= MAX_TEXT && start <= len(s) + 1
+  ensures is_some(result) ==> some_val(result).after <= len(s) + 1 && some_val(result).at <= len(s)
+{
+  let mut p: usize = start;
+  let mut open: Option<BlockFence> = None;
+  while p < len(s)
+    invariant p <= len(s) + 1
+    decreases len(s) + 1 - i64(p)
+  {
+    let e: usize = line_end(s, p);
+    let line: ref str = trim(raw_line(s, p, e));
+    if let Some(f) = fence_of(line) { open = fence_after(open, f, len(line)); }
+    else if !is_open(open) {
+      if let Some(kind) = delimiter_of(line) { return Some(Boundary { at: p, after: e + 1, kind: kind }); }
+      if streaming && e == usize(len(s)) && len(line) > 0 && is_delimiter_prefix(line) {
+        return Some(Boundary { at: p, after: e + 1, kind: Delim::Next });
+      }
+    }
+    p = e + 1;
+  }
+  return None;
+}
+
+fn without_plan_marks(s: str, streaming: bool) -> String ! alloc
+  requires len(s) <= MAX_TEXT
+{
+  if !s.contains("<plan>") && !s.contains("</plan>") &&
+    (!streaming || (!s.contains("<p") && !s.contains("</"))) { return string_from(s); }
+  let mut out: String = string_new();
+  let mut open: Option<BlockFence> = None;
+  let mut kept: bool = false;
+  let mut changed: bool = false;
+  let mut p: usize = 0;
+  while p <= len(s)
+    invariant p <= len(s) + 1
+    decreases len(s) + 1 - i64(p)
+  {
+    let e: usize = line_end(s, p);
+    let raw: ref str = raw_line(s, p, e);
+    let line: ref str = trim(raw);
+    let mut drop_line: bool = false;
+    if let Some(f) = fence_of(line) { open = fence_after(open, f, len(line)); }
+    else if !is_open(open) {
+      drop_line = is_plan_mark(line) || (streaming && e == usize(len(s)) && is_plan_prefix(line));
+    }
+    if drop_line { changed = true; }
+    else {
+      if kept { out.push_str("\n"); }
+      out.push_str(raw);
+      kept = true;
+    }
+    p = e + 1;
+  }
+  if changed || !s.contains("\r\n") { return move out; }
+  return string_from(s);
+}
+
+pub fn visible_reply(s: str, streaming: bool) -> String ! alloc
+  requires len(s) <= MAX_TEXT
+{
+  if !s.contains("<") { return string_from(s); }
+  if !streaming && !s.contains("<<<") { return without_plan_marks(s, false); }
+  if let Some(m) = next_block(s, 0, streaming) {
+    let body: ref str = trim_right(part(s, 0, m.at));
+    if !body.contains("\r\n") { return without_plan_marks(body, streaming); }
+    let prefix: String = body.replace("\r\n", "\n");
+    return without_plan_marks(trim_right(prefix), streaming);
+  }
+  return without_plan_marks(s, streaming);
+}
+
+fn heading(s: str) -> bool
+  requires len(s) <= MAX_TEXT
+{
+  for i in 0..3 {
+    if let Some(offset) = label_end(s, field_at(usize(i))) { return true; }
+  }
+  return false;
+}
+
+pub struct Chip { empty: bool, valid: bool, bulleted: bool }
+
+fn read_chip(line: str) -> Chip ! alloc
+  requires len(line) <= MAX_TEXT
+{
+  if !line.contains("<") { return classify_chip(line); }
+  let clean: String = without_br(line);
+  if len(clean) > MAX_TEXT { return Chip { empty: false, valid: false, bulleted: false }; }
+  return classify_chip(trim(clean));
+}
+
+fn classify_chip(raw: str) -> Chip
+  requires len(raw) <= MAX_TEXT
+{
+  let offset: usize = chip_bullet_end(raw);
+  let rest: ref str = tail(raw, offset);
+  let lo: usize = open_quote_len(rest);
+  let mut hi: usize = len(rest);
+  let n: usize = close_quote_len(rest);
+  if hi - n >= lo { hi = hi - n; }
+  let chip: ref str = trim(part(rest, lo, hi));
+  return Chip { empty: len(raw) == 0,
+    valid: len(chip) > 0 && units(chip) <= 60 && !chip.contains("`") && !is_heading(chip), bulleted: offset > 0 };
+}
+
+pub struct Extent { end: usize, first: usize, second: usize }
+fn extent(s: str, kind: Delim, from: usize, to: usize) -> Extent ! alloc
+  requires len(s) <= MAX_TEXT && to <= len(s) && from <= len(s) + 1
+{
+  let mut p: usize = from;
+  let mut end: usize = from;
+  let mut first: usize = to;
+  let mut second: usize = to;
+  let mut bulleted: bool = false;
+  let mut gap: bool = false;
+  let mut count: usize = 0;
+  while p < to
+    invariant p <= len(s) + 1 && count <= p
+    decreases len(s) + 1 - i64(p)
+  {
+    let e: usize = line_end(s, p);
+    let raw: ref str = raw_line(s, p, e);
+    let line: ref str = trim(raw);
+    match kind {
+      Delim::Memory => {
+        if len(line) == 0 { if end > from { break; } }
+        else if has_candidate_prefix(raw) || (end > from && raw.contains("LAIR_MEMORY")) { end = e + 1; }
+        else { break; }
+      }
+      Delim::Report => {
+        if len(line) > 0 {
+          let k: usize = report_bullet_end(line);
+          if heading(tail(line, k)) || (end > from && k > 0) { end = e + 1; }
+          else if end == from && second == to && units(line) <= 120 {
+            if first == to { first = p; } else { second = p; }
+          } else { break; }
+        }
+      }
+      Delim::Next => {
+        if len(line) == 0 {
+          if count > 0 {
+            if !bulleted || count >= 3 { break; }
+            gap = true;
+          }
+        } else {
+          if gap && chip_bullet_end(line) == 0 { break; }
+          gap = false;
+          let chip: Chip = read_chip(line);
+          if chip.empty { if count > 0 { end = e + 1; } }
+          else {
+            if !chip.valid { break; }
+            if count == 0 { bulleted = chip.bulleted; }
+            count = count + 1;
+            end = e + 1;
+          }
+        }
+      }
+    }
+    p = e + 1;
+  }
+  return Extent { end: end, first: first, second: second };
+}
+
+pub fn split_reply_body(s: str) -> String ! alloc
+  requires len(s) <= MAX_TEXT
+{
+  if !s.contains("<<<") { return string_from(s); }
+  let mut mark: Boundary = Boundary { at: len(s), after: len(s), kind: Delim::Next };
+  if let Some(m) = next_block(s, 0, false) { mark = m; } else { return string_from(s); }
+  let mut out: String = string_with_capacity(len(s));
+  let mut p: usize = 0;
+  let mut skip: Extent = Extent { end: 0, first: 0, second: 0 };
+  while p < len(s)
+    invariant p <= len(s) + 1 && mark.after <= len(s) + 1 && mark.at <= len(s)
+    decreases len(s) + 1 - i64(p)
+  {
+    let e: usize = line_end(s, p);
+    if p == mark.at {
+      let kind: Delim = mark.kind;
+      let from: usize = mark.after;
+      if let Some(m) = next_block(s, from, false) { mark = m; }
+      else { mark = Boundary { at: len(s), after: len(s), kind: Delim::Next }; }
+      skip = extent(s, kind, from, mark.at);
+    } else if p >= skip.end || p == skip.first || p == skip.second {
+      out.push_str(raw_line(s, p, e));
+      out.push_str("\n");
+    }
+    p = e + 1;
+  }
+  let cut: usize = trim_end(out, 0, len(out));
+  if is_char_boundary(out, i64(cut)) { out = string_truncate(move out, i64(cut)); }
+  return move out;
+}
+// Project only fields consulted by narration. An absent detail behaves as "".
+pub struct Activity {
+  id: String, kind: String, title: String, detail: String,
+  progress_only: bool, truncated: bool, asks_user: Option<bool>, note_id: Option<String>,
+}
+pub struct Approval { item_id: Option<String>, kind: String }
+pub struct Turn {
+  reply: String, status: String, narration: Option<bool>,
+  activity: Vec<Activity>, approvals: Vec<Approval>,
+}
+pub struct Note { id: String, text: String, truncated: bool }
+pub struct TurnDisplay {
+  body: String, notes: Vec<Note>, live: Option<String>, last: Option<String>, reply_progress: Vec<String>,
+}
+
+pub fn narration_on(t: Turn) -> bool {
+  if let Some(enabled) = t.narration { return enabled; }
+  return false;
+}
+
+fn note_text(a: Activity) -> ref str from(a) {
+  if len(a.detail) == 0 { return a.title; }
+  return a.detail;
+}
+
+fn asks_user(t: Turn, a: Activity) -> bool {
+  if let Some(asks) = a.asks_user { if asks { return true; } }
+  else {
+    let s: ref str = a.title;
+    if s == "질문 ·" || s == "새로 시작 예약 ·" || s.starts_with("질문 · ") || s.starts_with("새로 시작 예약 · ")
+      || s == "질문 준비 중" || s == "새로 시작 예약 준비 중"
+      || (a.kind == "plan" && (s == "계획을 앱에 넘겼어" || s == "계획 넘김 준비 중")) { return true; }
+  }
+  for x in &t.approvals {
+    if let Some(id) = x.item_id {
+      if id == a.id && (x.kind == "question" || x.kind == "elicitation") { return true; }
+    }
+  }
+  return false;
+}
+
+pub fn folds_as_progress(t: Turn, at: usize) -> bool ! alloc {
+  if at >= len(t.activity) { return false; }
+  let a: ref Activity = vec_get::<Activity>(t.activity, at);
+  if a.kind != "note" || a.progress_only || a.truncated { return false; }
+  let s: ref str = trim(note_text(a));
+  if len(s) == 0 || len(s) > 1200 || units(s) > 400 || s.matches('\n').count() >= 4 { return false; }
+  let parsed: Split = split_progress(s, false);
+  if len(parsed.progress) > 0 { return false; }
+  let mut grouped: bool = false;
+  let mut legacy: bool = false;
+  let mut asked: bool = false;
+  for i in (i64(at) + 1)..len(t.activity) {
+    let tool: ref Activity = vec_get::<Activity>(t.activity, i);
+    if tool.kind == "note" { break; }
+    if tool.kind == "reasoning" || tool.kind == "notice" { continue; }
+    let mut attached: bool = false;
+    let mut untagged: bool = true;
+    if let Some(id) = tool.note_id {
+      attached = id == a.id;
+      untagged = len(id) == 0;
+    }
+    if attached {
+      grouped = true;
+      if asks_user(t, tool) { return false; }
+    } else if !grouped && untagged {
+      legacy = true;
+      asked = asked || asks_user(t, tool);
+    }
+  }
+  return grouped || (legacy && !asked);
+}
+
+fn first_line(s: str, strip: bool) -> Option<String> ! alloc
+  requires len(s) <= MAX_TEXT
+{
+  let mut p: usize = 0;
+  while p < len(s)
+    invariant p <= len(s) + 1
+    decreases len(s) + 1 - i64(p)
+  {
+    let e: usize = line_end(s, p);
+    let mut a: usize = p;
+    if strip && is_mark(s, p, e) { a = a + 4; }
+    let line: ref str = trim(part(s, a, e));
+    if len(line) > 0 { return Some(string_from(line)); }
+    p = e + 1;
+  }
+  return None;
+}
+
+fn latest(split: Split) -> Option<String> ! alloc {
+  if len(split.progress) == 0 { return None; }
+  return Some(string_from(vec_get::<String>(split.progress, len(split.progress) - 1)));
+}
+
+fn recent(t: Turn, at: usize, folded: bool, full: bool) -> Option<String> ! alloc {
+  if at >= len(t.activity) { return None; }
+  let a: ref Activity = vec_get::<Activity>(t.activity, at);
+  let text: ref str = note_text(a);
+  if len(text) > MAX_TEXT { return None; }
+  if !folded && a.progress_only { return first_line(text, true); }
+  let split: Split = split_progress(text, false);
+  if len(split.progress) > 0 || !folded { return latest(split); }
+  if !full { return first_line(text, false); }
+  let line: ref str = trim(text);
+  if len(line) == 0 { return None; }
+  return Some(string_from(line));
+}
+
+// Avoid a full-size intermediate String for plain replies and notes.
+fn split_content(s: str, reply: bool, growing: bool) -> Split ! alloc
+  requires len(s) <= MAX_TEXT
+{
+  if reply {
+    if !s.contains("<") { return split_progress(s, growing); }
+    let shown: String = visible_reply(s, growing);
+    if len(shown) <= MAX_TEXT { return split_progress(shown, growing); }
+  } else if s.contains("<<<") {
+    let body: String = split_reply_body(s);
+    if len(body) <= MAX_TEXT { return split_progress(body, false); }
+  }
+  return split_progress(s, false);
+}
+
+pub fn turn_display(t: Turn, growing: bool) -> TurnDisplay ! alloc
+  requires len(t.reply) <= MAX_TEXT && len(t.activity) <= 1000000
+{
+  let mut notes: Vec<Note> = vec_new::<Note>();
+  if !narration_on(t) {
+    return TurnDisplay { body: visible_reply(t.reply, growing), notes: move notes, live: None, last: None, reply_progress: vec_new::<String>() };
+  }
+  let mut split: Split = split_content(t.reply, true, growing);
+  let raw: ref str = trim(t.reply);
+  let mut folded: HashSet<ref str> = set_new::<ref str>();
+  let mut at: usize = len(t.activity);
+  for i in 0..len(t.activity) invariant len(folded) <= i {
+    let a: ref Activity = vec_get::<Activity>(t.activity, i);
+    if a.kind == "note" {
+      at = usize(i);
+      if folds_as_progress(t, usize(i)) {
+        let added: bool = set_insert::<ref str>(inout folded, a.id);
+      }
+    }
+  }
+  for a in &t.activity {
+    if a.kind != "note" || a.progress_only || set_contains::<ref str>(folded, a.id) { continue; }
+    let source: ref str = note_text(a);
+    if len(source) > MAX_TEXT || (!a.truncated && trim(source) == raw) { continue; }
+    let note: Split = split_content(source, false, false);
+    if len(trim(note.body)) == 0 { continue; }
+    let text: String = move note.body;
+    notes.push(Note { id: string_from(a.id), text: move text, truncated: a.truncated });
+  }
+  let mut same: bool = false;
+  let mut fold: bool = false;
+  if at < len(t.activity) {
+    let a: ref Activity = vec_get::<Activity>(t.activity, at);
+    same = !a.truncated && trim(note_text(a)) == raw;
+    fold = set_contains::<ref str>(folded, a.id);
+  }
+  let hidden: bool = (growing || t.status != "completed") && same && fold;
+  if hidden { split.body = string_new(); }
+  let mut live: Option<String> = None;
+  let mut last: Option<String> = None;
+  let empty: bool = len(trim(split.body)) == 0;
+  if growing && (split.ends_with_progress || empty) {
+    if split.ends_with_progress && len(split.progress) > 0 { live = latest(split); }
+    else { live = recent(t, at, fold, true); }
+  }
+  if !growing && empty && len(notes) == 0 {
+    if (!hidden || split.ends_with_progress) && len(split.progress) > 0 { last = latest(split); }
+    else { last = recent(t, at, fold, false); }
+  }
+  if same { split.progress = vec_new::<String>(); }
+  let result_body: String = move split.body;
+  let progress: Vec<String> = move split.progress;
+  return TurnDisplay { body: move result_body, notes: move notes, live: move live, last: move last,
+    reply_progress: move progress };
+}
+
+pub fn display_text(view: TurnDisplay) -> String ! alloc {
+  let mut out: String = string_new();
+  for n in &view.notes {
+    if len(trim(n.text)) > 0 {
+      if len(out) > 0 { out.push_str("\n\n"); }
+      out.push_str(n.text);
+    }
+  }
+  if len(trim(view.body)) > 0 {
+    if len(out) > 0 { out.push_str("\n\n"); }
+    out.push_str(view.body);
+  }
+  if len(out) == 0 { if let Some(last) = view.last { out.push_str(last); } }
+  return move out;
 }

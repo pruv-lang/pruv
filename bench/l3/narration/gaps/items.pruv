@@ -1,0 +1,4 @@
+pub enum Item { Body(start: usize, end: usize, fenced: bool), Progress(start: usize, end: usize), Hidden }
+pub fn count(items: [Item]) -> usize { return usize(len(items)); }
+// type/type_argument (2:5) crate::Item cannot be an array element
+// fix: arrays hold i64, u8, u16, bool, f64 or an Element type parameter
