@@ -1,0 +1,7 @@
+pub struct Entry { name: String, used: Option<f64> }
+pub fn utilization(events: [Entry]) -> Option<f64> {
+  if len(events) > 0 { return events[0].used; }
+  return None;
+}
+// type/type_argument (2:5) crate::Entry cannot be an array element
+// fix: arrays hold i64, u8, u16, bool, f64 or an Element type parameter
