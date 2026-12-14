@@ -140,7 +140,9 @@ fn sync(g: &mut Gate, sessions: &[Session], id: &str, now: i64) {
         insert_id(&mut g.queued, id);
         schedule(g, now);
     } else {
-        forget(&mut g.queued, id);
+        if forget(&mut g.queued, id) && g.queued.is_empty() && g.workers.is_empty() {
+            g.timer = None;
+        }
     }
 }
 fn count(g: &mut Gate, now: i64) -> i64 {
@@ -163,9 +165,7 @@ fn available(g: &mut Gate, h: Headroom, user: bool, now: i64) -> bool {
     ready(h, user, n as f64, g.closed)
 }
 fn direct_item(item: &Item, parent: bool) -> bool {
-    let mut request = item.request;
-    request.parent = parent;
-    direct(request, &item.via)
+    direct(&item.request, &item.via, parent)
 }
 fn direct_batch(items: &[Item], spec: &Item, parent: bool) -> bool {
     if items.is_empty() {

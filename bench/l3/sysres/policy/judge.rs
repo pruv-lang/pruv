@@ -1,19 +1,24 @@
 pub fn judge(v: &serde_json::Value) -> serde_json::Value {
     use serde_json::json;
-    let memory = |key: &str| Memory {
+    let memory = |v: &serde_json::Value| Memory {
         total: v["total"].as_f64().unwrap(),
-        available: v[key].as_f64().unwrap(),
-        free: v[key].as_f64().unwrap(),
+        available: v["available"].as_f64().unwrap(),
+        free: v["available"].as_f64().unwrap(),
         physical: v["physical"].as_f64().unwrap(),
         swap: v["swap"].as_f64(),
+        level: v["level"].as_str().unwrap().into(),
+        info: v["info"].as_str().unwrap().into(),
+        psi: v["psi"].as_str().unwrap().into(),
     };
     let r = &v["request"];
     let req = Request {
-        parent: !r["parent"].is_null(),
         auto: r["autoContinue"] == true,
         written: r["aiWritten"] == true,
         execution: !r["execution"].is_null(),
-        message: !r["requestSource"]["message"].is_null(),
+        message: r["requestSource"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
         continuation: !r["continuation"].is_null(),
         delivery: !r["delivery"].is_null(),
         scheduled: r["sentFrom"]["scheduled"] == true,
@@ -21,13 +26,11 @@ pub fn judge(v: &serde_json::Value) -> serde_json::Value {
     };
     let (h, user, retry, ok) = admission(
         v["platform"].as_str().unwrap(),
-        memory("available"),
-        v["level"].as_str().unwrap(),
-        v["info"].as_str().unwrap(),
-        v["psi"].as_str().unwrap(),
-        memory("next"),
-        req,
+        &memory(&v["first"]),
+        &memory(&v["second"]),
+        &req,
         r["sentFrom"]["via"].as_str().unwrap_or(""),
+        !r["parent"].is_null(),
         v["count"].as_f64().unwrap(),
         v["closed"] == true,
     );

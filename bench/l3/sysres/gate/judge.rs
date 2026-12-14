@@ -9,11 +9,13 @@ pub fn judge(v: &serde_json::Value) -> serde_json::Value {
     fn item(r: &Value) -> Item {
         Item {
             request: Request {
-                parent: !r["parent"].is_null(),
                 auto: r["autoContinue"] == true,
                 written: r["aiWritten"] == true,
                 execution: !r["execution"].is_null(),
-                message: !r["requestSource"]["message"].is_null(),
+                message: r["requestSource"]["message"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
                 continuation: !r["continuation"].is_null(),
                 delivery: !r["delivery"].is_null(),
                 scheduled: r["sentFrom"]["scheduled"] == true,

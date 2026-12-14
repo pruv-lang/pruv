@@ -1,7 +1,7 @@
 pub enum Pressure { Unknown, Normal, Warn, Critical }
 pub struct Headroom { pressure: Pressure, kernel: Pressure, limit: f64, maximum: f64 }
-pub struct Memory { total: f64, available: f64, free: f64, physical: f64, swap: Option<f64> }
-pub struct Request { parent: bool, auto: bool, written: bool, execution: bool, message: bool,
+pub struct Memory { total: f64, available: f64, free: f64, physical: f64, swap: Option<f64>, level: String, info: String, psi: String }
+pub struct Request { auto: bool, written: bool, execution: bool, message: String,
   continuation: bool, delivery: bool, scheduled: bool, ai: bool }
 
 fn reading(text: str, key: str, decimal: bool) -> f64 {
@@ -29,20 +29,20 @@ fn reading(text: str, key: str, decimal: bool) -> f64 {
   return -1.0;
 }
 
-pub fn sample(os: str, m: Memory, level: str, info: str, psi: str) -> Headroom {
+pub fn sample(os: str, m: Memory) -> Headroom {
   let mut available: f64 = m.free;
   let mut kernel: Pressure = Pressure::Unknown;
   if os == "darwin" {
     available = m.available;
-    let code: ref str = level.trim();
+    let code: ref str = m.level.trim();
     if code == "1" { kernel = Pressure::Normal; }
     if code == "2" { kernel = Pressure::Warn; }
     if code == "4" { kernel = Pressure::Critical; }
   } else if os == "linux" {
-    let kib: f64 = reading(info,"MemAvailable:",false);
+    let kib: f64 = reading(m.info,"MemAvailable:",false);
     available = if kib >= 0.0 && f64_is_finite(kib) { kib*1024.0 } else { m.available };
-    let full: f64 = reading(psi,"full avg10=",true);
-    let some: f64 = reading(psi,"some avg10=",true);
+    let full: f64 = reading(m.psi,"full avg10=",true);
+    let some: f64 = reading(m.psi,"some avg10=",true);
     if full >= 5.0 { kernel = Pressure::Critical; }
     else if full >= 1.0 || some >= 10.0 { kernel = Pressure::Warn; }
     else if full >= 0.0 { kernel = Pressure::Normal; }
@@ -62,8 +62,9 @@ pub fn sample(os: str, m: Memory, level: str, info: str, psi: str) -> Headroom {
   return Headroom { pressure: pressure, kernel: kernel, limit: f64_min(maximum,slots), maximum: maximum };
 }
 
-pub fn direct(r: Request, via: str) -> bool {
-  return !r.parent && !r.auto && !r.written && !r.execution && !r.message && !r.continuation && !r.delivery &&
+pub fn direct(r: Request, via: str, parent: bool) -> bool {
+  if len(r.message)>0 { return false; }
+  return !parent && !r.auto && !r.written && !r.execution && !r.continuation && !r.delivery &&
     via != "ai" && !(via == "local" && r.scheduled) && !(via == "remote" && r.ai);
 }
 
@@ -86,10 +87,10 @@ pub fn ready(h: Headroom, user: bool, count: f64, closed: bool) -> bool
   return !closed && h.pressure != Pressure::Critical && (user || (h.pressure != Pressure::Warn && count < h.limit));
 }
 
-pub fn admission(os: str, m: Memory, level: str, info: str, psi: str, next: Memory, r: Request, via: str, count: f64, closed: bool) -> (Headroom,bool,bool,bool) {
-  let first: Headroom = sample(os,m,level,info,psi);
-  let user: bool = direct(r,via);
+pub fn admission(os: str, m: Memory, next: Memory, r: Request, via: str, parent: bool, count: f64, closed: bool) -> (Headroom,bool,bool,bool) {
+  let first: Headroom = sample(os,m);
+  let user: bool = direct(r,via,parent);
   let retry: bool = confirm(first,user,count);
-  let h: Headroom = if retry { combine(first,sample(os,next,level,info,psi)) } else { first };
+  let h: Headroom = if retry { combine(first,sample(os,next)) } else { first };
   return (h,user,retry,ready(h,user,count,closed));
 }

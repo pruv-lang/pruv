@@ -115,6 +115,11 @@ export default async function cases(load,add) {
   const done=key=>({kind:'done',key});
   const canWake=(id,item)=>({kind:'canWake',id,item});
   const examples={
+    'restore-replaces-last-waiter':[
+      step(0,'restore',warn,[waiting[0]]),step(1000,'restore',warn,[base[0],waiting[1]]),
+      step(4000,'tick',warn,[waiting[1]]),step(5000,'tick',warn,[waiting[1]]),
+    ],
+    'empty-message':[step(0,admit('A',{requestSource:{message:''}}),warn)],
     'restore-sync-prune':[
       step(0,'restore',warn,waiting),step(20,{kind:'sync',id:'B'},warn,waiting),
       step(2000,'tick',warn,waiting),step(4000,'tick',warn,waiting),

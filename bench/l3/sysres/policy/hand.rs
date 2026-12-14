@@ -18,14 +18,15 @@ pub struct Memory {
     pub free: f64,
     pub physical: f64,
     pub swap: Option<f64>,
+    pub level: String,
+    pub info: String,
+    pub psi: String,
 }
-#[derive(Clone, Copy)]
 pub struct Request {
-    pub parent: bool,
     pub auto: bool,
     pub written: bool,
     pub execution: bool,
-    pub message: bool,
+    pub message: String,
     pub continuation: bool,
     pub delivery: bool,
     pub scheduled: bool,
@@ -60,12 +61,12 @@ fn reading(text: &str, key: &str, decimal: bool) -> f64 {
     -1.0
 }
 
-pub fn sample(os: &str, m: Memory, level: &str, info: &str, psi: &str) -> Headroom {
+pub fn sample(os: &str, m: &Memory) -> Headroom {
     let mut available = m.free;
     let mut kernel = Pressure::Unknown;
     if os == "darwin" {
         available = m.available;
-        let code = level.trim();
+        let code = m.level.trim();
         if code == "1" {
             kernel = Pressure::Normal;
         }
@@ -76,14 +77,14 @@ pub fn sample(os: &str, m: Memory, level: &str, info: &str, psi: &str) -> Headro
             kernel = Pressure::Critical;
         }
     } else if os == "linux" {
-        let kib = reading(info, "MemAvailable:", false);
+        let kib = reading(&m.info, "MemAvailable:", false);
         available = if kib >= 0.0 && kib.is_finite() {
             kib * 1024.0
         } else {
             m.available
         };
-        let full = reading(psi, "full avg10=", true);
-        let some = reading(psi, "some avg10=", true);
+        let full = reading(&m.psi, "full avg10=", true);
+        let some = reading(&m.psi, "some avg10=", true);
         if full >= 5.0 {
             kernel = Pressure::Critical;
         } else if full >= 1.0 || some >= 10.0 {
@@ -120,12 +121,14 @@ pub fn sample(os: &str, m: Memory, level: &str, info: &str, psi: &str) -> Headro
         maximum,
     }
 }
-pub fn direct(r: Request, via: &str) -> bool {
-    !r.parent
+pub fn direct(r: &Request, via: &str, parent: bool) -> bool {
+    if !r.message.is_empty() {
+        return false;
+    }
+    !parent
         && !r.auto
         && !r.written
         && !r.execution
-        && !r.message
         && !r.continuation
         && !r.delivery
         && via != "ai"
@@ -167,21 +170,19 @@ pub fn ready(h: Headroom, user: bool, count: f64, closed: bool) -> bool {
 }
 pub fn admission(
     os: &str,
-    m: Memory,
-    level: &str,
-    info: &str,
-    psi: &str,
-    next: Memory,
-    r: Request,
+    m: &Memory,
+    next: &Memory,
+    r: &Request,
     via: &str,
+    parent: bool,
     count: f64,
     closed: bool,
 ) -> (Headroom, bool, bool, bool) {
-    let first = sample(os, m, level, info, psi);
-    let user = direct(r, via);
+    let first = sample(os, m);
+    let user = direct(r, via, parent);
     let retry = confirm(first, user, count);
     let h = if retry {
-        combine(first, sample(os, next, level, info, psi))
+        combine(first, sample(os, next))
     } else {
         first
     };

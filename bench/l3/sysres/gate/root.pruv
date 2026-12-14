@@ -106,6 +106,7 @@ fn sync(inout g: Gate, sessions: Vec<Session>, id: str, now: i64) -> () ! alloc
         schedule(inout g,now);
     } else {
         let removed: bool = forget(inout g.queued,id);
+        if removed && len(g.queued)==0 && len(g.workers)==0 { g.timer = None; }
     }
 }
 
@@ -143,9 +144,7 @@ fn available(inout g: Gate, h: Headroom, user: bool, now: i64) -> bool
 }
 
 fn direct_item(item: Item, parent: bool) -> bool {
-    let mut request: Request = item.request;
-    request.parent = parent;
-    return direct(request,item.via);
+    return direct(item.request,item.via,parent);
 }
 
 fn direct_batch(items: Vec<Item>, spec: Item, parent: bool) -> bool {
