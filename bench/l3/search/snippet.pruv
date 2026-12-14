@@ -327,7 +327,7 @@ fn finish(take initial: String, cut: bool) -> String ! alloc
     return move out;
 }
 
-pub fn snippet(value: str, match_start: usize, match_end: usize) -> String ! alloc
+pub fn snippet(value: str, match_start: usize, match_end: usize, hide: bool) -> String ! alloc
   requires match_start <= match_end && match_end <= usize(len(value)) && len(value) <= 1099511627770
   requires is_char_boundary(value, i64(match_start)) && is_char_boundary(value, i64(match_end))
   ensures len(result) <= len(value) + 6
@@ -378,7 +378,7 @@ pub fn snippet(value: str, match_start: usize, match_end: usize) -> String ! all
         }
     }
 
-    references(bytes,from,to,inout blank);
+    if !hide { references(bytes,from,to,inout blank); }
     let empty: [u8; 0] = [];
     let before: String = append(string_new(), value, blank, from, from, match_start);
     let after: String = append(string_new(), value, blank, from, match_end, to);

@@ -17,3 +17,10 @@ for(const q of ['alpha','경로','archive','png','한글']) cases.push({q,list,p
 for(const skip of [1,3,60]) cases.push({q:'alpha',list:Array.from({length:55},(_,i)=>({...old,id:String(i)})),skip,participant:false});
 cases.push({q:'needle',list:[{...session,turns:[{...turn,prompt:'가'.repeat(65533)+'😀needle'+'z'.repeat(500)}]}],skip:0,participant:false});
 for(const [q,text] of [['ㄱㅅ','경상'],['팿','패치'],['달','닭'],['닭','달기'],['x y','y/Xx'],['É','é'],['가\u3000나','나가'],['abc','a/bc'],['',''],['😀','a😀b'],['a','a'.repeat(9000)],['bc','bbb'],['한글','dir/한글.md']]) cases.push({q,text});
+const envelope='<send_user_message_question_reply>\n'+JSON.stringify([{question:'가나다',answer:'violet',questionItemId:'["request_user_input_async","q",1]'}])+'\n</send_user_message_question_reply>';
+for(const english of [false,true]) for(const q of ['violet','question','질문','questionItemId']){
+ cases.push({english,q,participant:false,skip:0,list:[{...session,turns:[{...turn,prompt:envelope,steers:[{id:'ss',text:'hey\n\n'+envelope}]}]}]});
+}
+for(const q of ['dummyabc','visible','한글','dummyabcabc']){
+ cases.push({q,participant:false,skip:0,hide:true,keys:['dummyabc','abcabcab'],escaped:['synthetic'],list:[{...session,title:'dummyabc visible',turns:[{...turn,prompt:'dummyabcabcab visible '+ref,reply:'synthetic visible'}]}]});
+}

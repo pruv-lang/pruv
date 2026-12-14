@@ -81,4 +81,5 @@ def run_suite(here, sources, count, timing=False):
 
 if __name__ == '__main__':
     run_suite(Path(__file__).resolve().parent, ['src/backend/requests/search.ts', 'src/logic/search-match.ts',
-              'src/shared/chat-ref.ts', 'src/shared/async-reply.ts', 'src/backend/requests/ai-result.ts'], 41, True)
+              'src/shared/chat-ref.ts', 'src/shared/async-reply.ts', 'src/backend/requests/ai-result.ts',
+              'src/backend/provider-accounts.ts','src/shared/i18n/core.ts','src/shared/i18n/async-question.ts'], 53, True)

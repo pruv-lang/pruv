@@ -141,15 +141,21 @@ fn main() {
         }
         let list: Vec<_> = rows(&c["list"]).map(session).collect();
         let p = flag(&c["participant"]);
-        let r = search(&list, &q, p, c["skip"].as_i64().unwrap());
-        let ids: Vec<_> = find(&list[0], &q, p, false)
+        let display = Display {
+            hide: flag(&c["hide"]),
+            english: flag(&c["english"]),
+            keys: rows(&c["keys"]).map(text).collect(),
+            escaped: rows(&c["escaped"]).map(text).collect(),
+        };
+        let r = search(&display, &list, &q, p, c["skip"].as_i64().unwrap());
+        let ids: Vec<_> = find(&display, &list[0], &q, p, false)
             .into_iter()
             .map(|d| d.turn)
             .collect();
         let detail: Vec<_> = if p {
             vec![]
         } else {
-            find(&list[0], &q, false, true)
+            find(&display, &list[0], &q, false, true)
                 .into_iter()
                 .map(item)
                 .collect()

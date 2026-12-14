@@ -1,3 +1,13 @@
+#[path = "../asyncdisp/hand/asyncdisp.rs"]
+mod asyncdisp;
+#[path = "../keyredact/hand/keyredact.rs"]
+mod keyredact;
+struct Display {
+    hide: bool,
+    english: bool,
+    keys: Vec<String>,
+    escaped: Vec<String>,
+}
 #[path = "../searchmatch/hand/searchmatch.rs"]
 mod searchmatch;
 mod snippet;
@@ -117,7 +127,16 @@ fn spot(s: &str, q: &str) -> Option<usize> {
 fn found(s: &str, q: &str) -> bool {
     spot(s, q).is_some()
 }
-fn field(t: &Turn, q: &str, area: &str, id: &str, value: &str, first: bool, a: &mut Scan) {
+fn field(
+    p: &Display,
+    t: &Turn,
+    q: &str,
+    area: &str,
+    id: &str,
+    value: &str,
+    first: bool,
+    a: &mut Scan,
+) {
     if first && a.count > 0 {
         return;
     }
@@ -145,12 +164,17 @@ fn field(t: &Turn, q: &str, area: &str, id: &str, value: &str, first: bool, a: &
             turn: t.id.clone(),
             target,
             area: area.into(),
-            snippet: snippet::snippet(value, i, i + q.len()),
+            snippet: if p.hide {
+                hidden(&redact(p, value), q)
+            } else {
+                snippet::snippet(value, i, i + q.len(), false)
+            },
             at: t.created.clone(),
         });
     }
 }
 fn fields(
+    p: &Display,
     s: &Session,
     t: &Turn,
     q: &str,
@@ -159,23 +183,26 @@ fn fields(
     code: bool,
     a: &mut Scan,
 ) {
-    field(t, q, "prompt", &t.id, &t.prompt, first, a);
+    display(p, t, q, "prompt", &t.id, &t.prompt, first, a);
     if !participant {
         for f in &t.attachments {
-            field(t, q, "attachment", &t.id, f, first, a)
+            field(p, t, q, "attachment", &t.id, f, first, a)
         }
         for r in &t.steers {
-            field(t, q, "steer", &r.id, &r.text, first, a)
+            display(p, t, q, "steer", &r.id, &r.text, first, a)
         }
     }
-    field(t, q, "reply", &t.id, &t.reply, first, a);
+    field(p, t, q, "reply", &t.id, &t.reply, first, a);
     if participant {
         return;
     }
     for f in &t.files {
-        field(t, q, "result", &t.id, f, first, a)
+        field(p, t, q, "result", &t.id, f, first, a)
     }
     for r in &t.actions {
+        if first && a.count > 0 {
+            return;
+        }
         let mut line = r.action.clone();
         line.push(' ');
         if code {
@@ -185,9 +212,12 @@ fn fields(
         line.push_str(&r.summary);
         line.push(' ');
         line.push_str(&r.detail);
-        field(t, q, "tool", &t.id, &line, first, a)
+        field(p, t, q, "tool", &t.id, &line, first, a)
     }
     for d in &s.tasks {
+        if first && a.count > 0 {
+            return;
+        }
         if d.turn != t.id {
             continue;
         }
@@ -196,13 +226,13 @@ fn fields(
         } else {
             &d.task
         };
-        field(t, q, "delegation", &d.id, v, first, a)
+        field(p, t, q, "delegation", &d.id, v, first, a)
     }
 }
 fn newest(a: &Session, b: &Session) -> std::cmp::Ordering {
     b.updated.cmp(&a.updated)
 }
-fn search(list: &Vec<Session>, query: &str, participant: bool, skip: i64) -> Results {
+fn search(p: &Display, list: &Vec<Session>, query: &str, participant: bool, skip: i64) -> Results {
     let q = query.trim();
     let mut rows = Vec::new();
     if q.is_empty() || q.encode_utf16().count() > 200 {
@@ -236,7 +266,7 @@ fn search(list: &Vec<Session>, query: &str, participant: bool, skip: i64) -> Res
         };
         for t in s.turns.iter().rev() {
             if !t.kept {
-                fields(s, t, q, participant, skipped < skip, true, &mut a)
+                fields(p, s, t, q, participant, skipped < skip, true, &mut a)
             }
             if skipped < skip && a.count > 0 {
                 break;
@@ -265,7 +295,11 @@ fn search(list: &Vec<Session>, query: &str, participant: bool, skip: i64) -> Res
         let more = (a.count - a.hits.len() as i64).max(0);
         rows.push(Group {
             id: s.id.clone(),
-            title: s.title.clone(),
+            title: if p.hide {
+                redact(p, &s.title)
+            } else {
+                s.title.clone()
+            },
             updated: s.updated.clone(),
             engine,
             title_match: title,
@@ -307,7 +341,7 @@ fn name(s: &Session, id: &str) -> String {
     }
     clip(id)
 }
-fn find(s: &Session, query: &str, participant: bool, detail: bool) -> Vec<Detail> {
+fn find(p: &Display, s: &Session, query: &str, participant: bool, detail: bool) -> Vec<Detail> {
     let q = query.trim();
     let mut items = vec![];
     if (!detail && q.is_empty()) || q.encode_utf16().count() > 200 || (participant && !s.allowed) {
@@ -320,7 +354,7 @@ fn find(s: &Session, query: &str, participant: bool, detail: bool) -> Vec<Detail
             first: String::new(),
         };
         if !q.is_empty() {
-            fields(s, t, q, participant, true, detail, &mut a)
+            fields(p, s, t, q, participant, true, detail, &mut a)
         }
         let show = detail && t.delivery;
         let matched = show && (q.is_empty() || found(&t.delivered, q));
@@ -403,5 +437,41 @@ fn evaluate(tokens: Vec<String>, text: &str) -> Score {
         matched: searchmatch::match_score(&tokens, text),
         path: searchmatch::path_match_score(&tokens, text),
         tokens,
+    }
+}
+
+fn redact(p: &Display, s: &str) -> String {
+    keyredact::redact_provider_keys(s, &p.keys, &p.escaped)
+}
+fn hidden(shown: &str, q: &str) -> String {
+    if let Some(i) = spot(shown, q) {
+        snippet::snippet(shown, i, i + q.len(), true)
+    } else {
+        snippet::snippet(shown, 0, 0, true)
+    }
+}
+fn display(
+    p: &Display,
+    t: &Turn,
+    q: &str,
+    area: &str,
+    id: &str,
+    value: &str,
+    first: bool,
+    a: &mut Scan,
+) {
+    if first && a.count > 0 {
+        return;
+    }
+    if value.contains("<send_user_message_question_reply>") {
+        let lang = if p.english {
+            asyncdisp::Lang::En
+        } else {
+            asyncdisp::Lang::Ko
+        };
+        let shown = asyncdisp::async_reply_display(value, lang);
+        field(p, t, q, area, id, &shown, first, a)
+    } else {
+        field(p, t, q, area, id, value, first, a)
     }
 }

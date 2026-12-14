@@ -251,7 +251,7 @@ fn finish(mut out: String, cut: bool) -> String {
     out
 }
 
-pub fn snippet(value: &str, match_start: usize, match_end: usize) -> String {
+pub fn snippet(value: &str, match_start: usize, match_end: usize, hide: bool) -> String {
     let bytes = value.as_bytes();
     let n = value.len();
     let from = walk_left(value, match_start, reach(), true);
@@ -297,7 +297,9 @@ pub fn snippet(value: &str, match_start: usize, match_end: usize) -> String {
         }
     }
 
-    references(bytes, from, to, &mut blank);
+    if !hide {
+        references(bytes, from, to, &mut blank);
+    }
     let empty: &[u8] = &[];
     let before = append(String::new(), value, &blank, from, from, match_start);
     let after = append(String::new(), value, &blank, from, match_end, to);

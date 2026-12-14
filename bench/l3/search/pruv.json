@@ -1,1 +1,31 @@
-{"name":"search","version":"0.1.0","root":"root.pruv","dependencies":{"searchmatch":{"path":"../searchmatch","version":"0.1"}}}
+{
+  "name": "search",
+  "version": "0.1.0",
+  "root": "root.pruv",
+  "dependencies": {
+    "searchmatch": {
+      "path": "../searchmatch",
+      "version": "0.1"
+    },
+    "json": {
+      "path": "../pkgs/json",
+      "version": "0.1"
+    },
+    "lex": {
+      "path": "../pkgs/lex",
+      "version": "0.1"
+    },
+    "parse": {
+      "path": "../pkgs/parse",
+      "version": "0.1"
+    },
+    "asyncdisp": {
+      "path": "../asyncdisp",
+      "version": "0.1"
+    },
+    "keyredact": {
+      "path": "../keyredact",
+      "version": "0.1"
+    }
+  }
+}
