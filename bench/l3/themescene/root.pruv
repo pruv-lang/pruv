@@ -1,0 +1,442 @@
+// JSON scanner and quoting adapted from ../lairlink. Only ASCII fields survive validation.
+fn part(s: str, lo: usize, hi: usize) -> ref str from(s)
+  ensures len(result) <= len(s)
+{
+  if lo <= hi && hi <= len(s) && is_char_boundary(s, i64(lo)) && is_char_boundary(s, i64(hi)) {
+    return subview(s, i64(lo), i64(hi));
+  }
+  return subview(s, 0, 0);
+}
+
+fn alpha(b: u8) -> bool {
+    return (b >= 65 && b <= 90) || (b >= 97 && b <= 122);
+}
+
+fn digit(b: u8) -> bool ensures result == (b >= 48 && b <= 57) {
+    return b >= 48 && b <= 57;
+}
+
+fn hex_digit(c: u8) -> i64 ensures -1 <= result && result <= 15 {
+    if digit(c) { return i64(c) - 48; }
+    if c >= 65 && c <= 70 { return i64(c) - 55; }
+    if c >= 97 && c <= 102 { return i64(c) - 87; }
+    return -1;
+}
+
+fn hex4(s: str, start: usize) -> i64 requires start <= len(s) ensures -1 <= result && result <= 65535 ensures result >= 0 ==> start + 4 <= len(s) {
+    if start > len(s) || start + 4 > len(s) { return -1; }
+    let mut n: i64 = 0;
+    for i in start..(start+4)
+        invariant 0 <= n && n <= 65535
+        invariant i == start ==> n == 0
+        invariant i == start+1 ==> n < 16
+        invariant i == start+2 ==> n < 256
+        invariant i == start+3 ==> n < 4096
+    {
+        let d: i64 = hex_digit(s[i]);
+        if d < 0 { return -1; }
+        n = n * 16 + d;
+    }
+    return n;
+}
+struct Quoted { text: String, end: usize }
+
+fn quoted(s: str, start: usize) -> Option<Quoted> ! alloc requires start < len(s) ensures is_some(result) ==> some_val(result).end > start && some_val(result).end <= len(s) {
+    let mut out: String = string_new();
+    let mut run: usize = start + 1;
+    let mut i: usize = run;
+    while i < len(s) invariant start < i && i <= len(s) decreases len(s) - i {
+        let b: u8 = s[i];
+        if b < 32 { return None; }
+        if b != 34 && b != 92 { i = i + 1; continue; }
+        out.push_str(part(s, run, i));
+        i = i + 1;
+        if b == 34 { return Some(Quoted { text: move out, end: i }); }
+        if i >= len(s) { return None; }
+        let e: u8 = s[i];
+        i = i + 1;
+        if e == 34 || e == 47 || e == 92 { out.push(i64(e)); }
+        else if e == 98 { out.push(8); }
+        else if e == 102 { out.push(12); }
+        else if e == 110 { out.push('\n'); }
+        else if e == 114 { out.push('\r'); }
+        else if e == 116 { out.push('\t'); }
+        else if e == 117 {
+            let mut c: i64 = hex4(s, i);
+            if c < 0 { return None; }
+            i = i + 4;
+            if c >= 55296 && c < 56320 && i + 6 <= len(s) && s[i] == 92 && s[i+1] == 117 {
+                let low: i64 = hex4(s, i + 2);
+                if low >= 56320 && low < 57344 {
+                    c = 65536 + (c - 55296) * 1024 + (low - 56320);
+                    i = i + 6;
+                }
+            }
+            if c >= 55296 && c < 57344 { c = 65533; }
+            out.push(c);
+        } else { return None; }
+        run = i;
+    }
+    return None;
+}
+
+fn atom_end(s: str, start: usize) -> usize requires start < len(s) ensures result <= len(s) + 5 {
+    let rest: ref str = part(s, start, len(s));
+    if rest.starts_with("true") || rest.starts_with("null") { return start + 4; }
+    if rest.starts_with("false") { return start + 5; }
+    let mut i: usize = start;
+    if s[i] == 45 { i = i + 1; }
+    if i >= len(s) || !digit(s[i]) { return start; }
+    if s[i] == 48 { i = i + 1; }
+    else { while i < len(s) && digit(s[i]) invariant i <= len(s) decreases len(s) - i { i = i + 1; } }
+    if i < len(s) && s[i] == 46 {
+        i = i + 1;
+        if i >= len(s) || !digit(s[i]) { return start; }
+        while i < len(s) && digit(s[i]) invariant i <= len(s) decreases len(s) - i { i = i + 1; }
+    }
+    if i < len(s) && (s[i] == 69 || s[i] == 101) {
+        i = i + 1;
+        if i < len(s) && (s[i] == 43 || s[i] == 45) { i = i + 1; }
+        if i >= len(s) || !digit(s[i]) { return start; }
+        while i < len(s) && digit(s[i]) invariant i <= len(s) decreases len(s) - i { i = i + 1; }
+    }
+    return i;
+}
+// Preorder tokens. No recursion on user-controlled nesting.
+enum Kind { Object, Array, Key, Text, Atom }
+struct Token { kind: Kind, depth: usize, text: String }
+enum Expect { Value, FirstItem, FirstKey, Key, Colon, After }
+
+fn parse_json(s: str) -> Option<Vec<Token>> ! alloc {
+    let mut tokens: Vec<Token> = vec_new::<Token>();
+    let mut objects: Vec<bool> = vec_new::<bool>();
+    let mut state: Expect = Expect::Value;
+    let mut i: usize = 0;
+    while i < len(s) invariant i <= len(s)+5 decreases usize(len(s))+5 - i {
+        let b: u8 = s[i];
+        if b == 32 || b == 9 || b == 10 || b == 13 { i = i + 1; continue; }
+        let depth: usize = len(objects);
+        if b == 125 || b == 93 {
+            if depth == 0 || vec_get::<bool>(objects, depth - 1) != (b == 125) { return None; }
+            if match state { Expect::After => false, Expect::FirstKey => false, Expect::FirstItem => false, _ => true } { return None; }
+            let popped: Option<bool> = objects.pop();
+            state = Expect::After;
+            i = i + 1;
+            continue;
+        }
+        if let Expect::After = state {
+            if depth == 0 || b != 44 { return None; }
+            if vec_get::<bool>(objects, depth - 1) { state = Expect::Key; } else { state = Expect::Value; }
+            i = i + 1;
+            continue;
+        }
+        if let Expect::Colon = state {
+            if b != 58 { return None; }
+            state = Expect::Value;
+            i = i + 1;
+            continue;
+        }
+        let key: bool = match state { Expect::FirstKey => true, Expect::Key => true, _ => false };
+        if b == 34 {
+            if let Some(q) = quoted(s, i) {
+                let mut parsed: Quoted = move q;
+                i = parsed.end;
+                let kind: Kind = if key { Kind::Key } else { Kind::Text };
+                tokens.push(Token { kind: kind, depth: depth, text: replace(inout parsed.text, string_new()) });
+                if key { state = Expect::Colon; } else { state = Expect::After; }
+            } else { return None; }
+        } else if key { return None; }
+        else if b == 123 || b == 91 {
+            let object: bool = b == 123;
+            let tag: Kind = if object { Kind::Object } else { Kind::Array };
+            tokens.push(Token { kind: tag, depth: depth, text: string_new() });
+            objects.push(object);
+            if object { state = Expect::FirstKey; } else { state = Expect::FirstItem; }
+            i = i + 1;
+        } else {
+            let end: usize = atom_end(s, i);
+            if end <= i { return None; }
+            tokens.push(Token { kind: Kind::Atom, depth: depth, text: string_from(part(s, i, end)) });
+            i = end;
+            state = Expect::After;
+        }
+    }
+    if len(objects) != 0 || (match state { Expect::After => false, _ => true }) { return None; }
+    return Some(move tokens);
+}
+
+fn quote(inout out: String, s: str) -> () ! alloc {
+    let hex: ref str = "0123456789abcdef";
+    out.push('"');
+    for ch in s.chars() {
+        let c: i64 = i64(ch);
+        if c == 34 || c == 92 { out.push('\\'); out.push(ch); }
+        else if c == 8 { out.push_str("\\b"); }
+        else if c == 9 { out.push_str("\\t"); }
+        else if c == 10 { out.push_str("\\n"); }
+        else if c == 12 { out.push_str("\\f"); }
+        else if c == 13 { out.push_str("\\r"); }
+        else if c < 32 {
+            out.push_str("\\u00");
+            out.push(i64(hex[usize(c) / 16]));
+            out.push(i64(hex[usize(c) % 16]));
+        } else { out.push(ch); }
+    }
+    out.push('"');
+}
+
+pub enum ThemeSceneLayer { Back, Front }
+pub struct ThemeSceneFile { path: String, file: String, bytes: usize }
+pub struct ThemeScene { entry: String, layer: ThemeSceneLayer, files: Vec<ThemeSceneFile> }
+pub struct SceneBundleFile { path: String, bytes: [u8] }
+struct ScenePathClaims { seen: HashSet<String> }
+
+fn scene_path_claims() -> ScenePathClaims ! alloc
+    ensures len(result.seen) == 0
+{
+    return ScenePathClaims { seen: set_new::<String>() };
+}
+
+impl ScenePathClaims {
+    fn claim(inout self, path: str) -> bool ! alloc
+        requires len(self.seen) < 1099511627776
+        ensures len(self.seen) <= len(old(self).seen) + 1
+    {
+        let key: String = path.to_lowercase();
+        return set_insert::<String>(inout self.seen, move key);
+    }
+}
+
+pub fn claim_paths(paths: Vec<String>) -> Vec<bool> ! alloc {
+    let mut claims: ScenePathClaims = scene_path_claims();
+    let mut answers: Vec<bool> = vec_with_capacity::<bool>(len(paths));
+    for i in 0..usize(len(paths))
+        invariant len(claims.seen) <= i && len(answers) == i
+    {
+        let fresh: bool = claims.claim(vec_get::<String>(paths, i));
+        answers.push(fresh);
+    }
+    return move answers;
+}
+
+pub fn scene_extension(path: str) -> String ! alloc {
+    let start: usize = match path.rfind('.') { Some(i) => i + 1, None => 0 };
+    let tail: ref str = part(path, start, len(path));
+    return tail.to_lowercase();
+}
+
+pub fn is_scene_entry(path: str) -> bool {
+    let mut n: usize = len(path);
+    if n > 0 && (path[n - 1] == 76 || path[n - 1] == 108) { n = n - 1; }
+    return n >= 4 && path[n - 4] == 46 && (path[n - 3] == 72 || path[n - 3] == 104)
+        && (path[n - 2] == 84 || path[n - 2] == 116) && (path[n - 1] == 77 || path[n - 1] == 109);
+}
+
+fn allowed(ext: str) -> bool {
+    return ext == "html" || ext == "htm" || ext == "js" || ext == "mjs" || ext == "css" || ext == "json"
+        || ext == "txt" || ext == "glsl" || ext == "frag" || ext == "vert" || ext == "svg" || ext == "png"
+        || ext == "jpg" || ext == "jpeg" || ext == "gif" || ext == "webp" || ext == "avif" || ext == "mp4"
+        || ext == "webm" || ext == "mp3" || ext == "ogg" || ext == "wav" || ext == "woff2" || ext == "ttf"
+        || ext == "otf" || ext == "wasm";
+}
+
+pub fn is_scene_path(path: str) -> bool ! alloc {
+    if len(path) == 0 || len(path) > 120 { return false; }
+    // All accepted segments are ASCII, so bytes and UTF-16 units agree on survivors.
+    let mut depth: usize = 1;
+    let mut first: bool = true;
+    for i in 0..usize(len(path)) invariant depth <= 4 {
+        let b: u8 = path[i];
+        if b == 47 {
+            if first || depth == 4 { return false; }
+            depth = depth + 1;
+            first = true;
+        } else {
+            if !(alpha(b) || digit(b) || b == 95 || b == 45 || (!first && b == 46)) { return false; }
+            first = false;
+        }
+    }
+    if first { return false; }
+    let ext: String = scene_extension(path);
+    return allowed(ext);
+}
+
+fn stored_name(file: str, ext: str) -> bool {
+    if len(file) < 18 || len(file) > 22 || file[16] != 46 || part(file, 17, len(file)) != ext { return false; }
+    for i in 0..usize(16) {
+        let b: u8 = file[i];
+        if !digit(b) && !(97 <= b && b <= 102) { return false; }
+    }
+    return true;
+}
+
+// Preorder ranges are half open. For duplicate keys JSON.parse retains the last value.
+fn member(tokens: Vec<Token>, object: usize, end: usize, key: str) -> usize
+    requires object < end && end <= len(tokens)
+{
+    let mut found: usize = end;
+    let depth: usize = vec_get::<Token>(tokens, object).depth;
+    for i in object + 1..end {
+        let t: ref Token = vec_get::<Token>(tokens, i);
+        if t.depth > 0 && t.depth - 1 == depth && (match t.kind { Kind::Key => true, _ => false }) && t.text == key {
+            found = i + 1;
+        }
+    }
+    return found;
+}
+
+fn after(tokens: Vec<Token>, pos: usize) -> usize
+    requires pos < len(tokens)
+    ensures pos < result && result <= len(tokens)
+{
+    let mut i: usize = pos + 1;
+    while i < len(tokens) && vec_get::<Token>(tokens, i).depth > vec_get::<Token>(tokens, pos).depth
+        invariant pos < i && i <= len(tokens)
+        decreases len(tokens) - i
+    { i = i + 1; }
+    return i;
+}
+
+fn text_index(tokens: Vec<Token>, object: usize, end: usize, key: str) -> Option<usize>
+    requires object < end && end <= len(tokens)
+    ensures is_some(result) ==> some_val(result) < end
+{
+    let i: usize = member(tokens, object, end, key);
+    if i < end && (match vec_get::<Token>(tokens, i).kind { Kind::Text => true, _ => false }) { return Some(i); }
+    return None;
+}
+
+fn byte_count(tokens: Vec<Token>, object: usize, end: usize) -> Option<usize>
+    requires object < end && end <= len(tokens)
+    ensures is_some(result) ==> some_val(result) <= 33554432
+{
+    let i: usize = member(tokens, object, end, "bytes");
+    if i >= end || (match vec_get::<Token>(tokens, i).kind { Kind::Atom => false, _ => true }) { return None; }
+    let atom: ref str = vec_get::<Token>(tokens, i).text;
+    let Some(x) = str_parse_f64(atom) else { return None; };
+    if x >= 0.0 && x <= 33554432.0 && f64_fract(x) == 0.0 { return Some(usize(i64(x))); }
+    return None;
+}
+
+fn read_record(tokens: Vec<Token>) -> Option<ThemeScene> ! alloc {
+    let n: usize = len(tokens);
+    if n == 0 || (match vec_get::<Token>(tokens, 0).kind { Kind::Object => false, _ => true }) { return None; }
+    let k: usize = member(tokens, 0, n, "files");
+    if k >= n || (match vec_get::<Token>(tokens, k).kind { Kind::Array => false, _ => true }) { return None; }
+    let Some(l) = text_index(tokens, 0, n, "layer") else { return None; };
+    let name: ref str = vec_get::<Token>(tokens, l).text;
+    if name != "back" && name != "front" { return None; }
+    let layer: ThemeSceneLayer = if name == "back" { ThemeSceneLayer::Back } else { ThemeSceneLayer::Front };
+    let Some(e) = text_index(tokens, 0, n, "entry") else { return None; };
+    let entry: ref str = vec_get::<Token>(tokens, e).text;
+    if !is_scene_entry(entry) { return None; }
+    let mut claims: ScenePathClaims = scene_path_claims();
+    let mut files: Vec<ThemeSceneFile> = vec_new::<ThemeSceneFile>();
+    let mut total: usize = 0;
+    let mut found: bool = false;
+    let mut i: usize = k + 1;
+    while i < n && vec_get::<Token>(tokens, i).depth > 1
+        invariant i <= n && total <= 33554432 && len(claims.seen) <= i
+        decreases n - i
+    {
+        if len(files) >= 32 || (match vec_get::<Token>(tokens, i).kind { Kind::Object => false, _ => true }) { return None; }
+        let end: usize = after(tokens, i);
+        let Some(p) = text_index(tokens, i, end, "path") else { return None; };
+        let Some(f) = text_index(tokens, i, end, "file") else { return None; };
+        let path: ref str = vec_get::<Token>(tokens, p).text;
+        let file: ref str = vec_get::<Token>(tokens, f).text;
+        if !is_scene_path(path) { return None; }
+        let fresh: bool = claims.claim(path);
+        if !fresh { return None; }
+        let ext: String = scene_extension(path);
+        if !stored_name(file, ext) { return None; }
+        let Some(bytes) = byte_count(tokens, i, end) else { return None; };
+        total = total + bytes;
+        if total > 33554432 { return None; }
+        found = found || path == entry;
+        files.push(ThemeSceneFile { path: string_from(path), file: string_from(file), bytes: bytes });
+        i = end;
+    }
+    if !found { return None; }
+    return Some(ThemeScene { entry: string_from(entry), layer: layer, files: move files });
+}
+
+pub fn read_theme_scene(raw: str) -> Option<ThemeScene> ! alloc {
+    let Some(tokens) = parse_json(raw) else { return None; };
+    return read_record(tokens);
+}
+
+// Empty output is reserved for a result beyond the Pruv allocation limit.
+pub fn encode_scene_bundle(files: Vec<SceneBundleFile>) -> [u8] ! alloc {
+    let mut head: String = string_new();
+    head.push('[');
+    let mut size: usize = 4;
+    for i in 0..usize(len(files)) invariant 4 <= size && size <= 1099511627776 {
+        let file: ref SceneBundleFile = vec_get::<SceneBundleFile>(files, i);
+        if len(head) > 1 { head.push(','); }
+        head.push_str("{\"path\":");
+        quote(inout head, file.path);
+        head.push_str(",\"bytes\":");
+        if len(head) + 20 > 1099511627776 || size + usize(len(file.bytes)) > 1099511627776 { return alloc(0, 0); }
+        head = string_push_int(move head, len(file.bytes));
+        head.push('}');
+        size = size + usize(len(file.bytes));
+    }
+    head.push(']');
+    if i64(size) + len(head) > 1099511627776 { return alloc(0, 0); }
+    let mut out: [u8] = alloc(0, 0);
+    arr_reserve(inout out, i64(size) + len(head));
+    let n: i64 = len(head);
+    arr_push(inout out, n / 16777216 % 256, n / 65536 % 256, n / 256 % 256, n % 256);
+    let header: ref str = head;
+    arr_append(inout out, str_bytes(header), 0, len(head));
+    for j in 0..usize(len(files)) {
+        let file: ref SceneBundleFile = vec_get::<SceneBundleFile>(files, j);
+        if len(out) + len(file.bytes) > 1099511627776 { return alloc(0, 0); }
+        arr_append(inout out, file.bytes, 0, len(file.bytes));
+    }
+    return move out;
+}
+
+fn unpack(tokens: Vec<Token>, data: [u8], start: usize) -> Option<Vec<SceneBundleFile>> ! alloc
+    requires start <= len(data)
+{
+    if len(tokens) == 0 || (match vec_get::<Token>(tokens, 0).kind { Kind::Array => false, _ => true }) { return None; }
+    // An exact payload match makes the prechecked remaining length the total.
+    let mut files: Vec<SceneBundleFile> = vec_new::<SceneBundleFile>();
+    let mut claims: ScenePathClaims = scene_path_claims();
+    let mut i: usize = 1;
+    let mut at: usize = start;
+    while i < len(tokens)
+        invariant i <= len(tokens) && len(claims.seen) <= i && at <= len(data)
+        decreases len(tokens) - i
+    {
+        if len(files) >= 32 || (match vec_get::<Token>(tokens, i).kind { Kind::Object => false, _ => true }) { return None; }
+        let end: usize = after(tokens, i);
+        let Some(p) = text_index(tokens, i, end, "path") else { return None; };
+        let path: ref str = vec_get::<Token>(tokens, p).text;
+        if !is_scene_path(path) { return None; }
+        let fresh: bool = claims.claim(path);
+        if !fresh || (len(files) == 0 && !is_scene_entry(path)) { return None; }
+        let Some(size) = byte_count(tokens, i, end) else { return None; };
+        if at + size > len(data) { return None; }
+        let bytes: [u8] = copy(subview(data, i64(at), i64(at + size)));
+        files.push(SceneBundleFile { path: string_from(path), bytes: move bytes });
+        at = at + size;
+        i = end;
+    }
+    if at != len(data) || len(files) == 0 { return None; }
+    return Some(move files);
+}
+
+pub fn decode_scene_bundle(data: [u8]) -> Option<Vec<SceneBundleFile>> ! alloc {
+    if len(data) < 4 { return None; }
+    let length: usize = usize(load_be(data, 0, 4));
+    let start: usize = 4 + length;
+    if length > 16384 || start > len(data) || usize(len(data)) - start > 33554432 { return None; }
+    let Some(raw) = str_from_utf8_view(subview(data, 4, i64(start))) else { return None; };
+    let skip: usize = if len(raw) >= 3 && raw[0] == 239 && raw[1] == 187 && raw[2] == 191 { 3 } else { 0 };
+    let head: ref str = part(raw, skip, len(raw));
+    let Some(tokens) = parse_json(head) else { return None; };
+    return unpack(tokens, data, start);
+}
