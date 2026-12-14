@@ -375,7 +375,7 @@ fn push_need(take need: Vec<String>, login: str) -> Vec<String> ! alloc
   return vec_push::<String>(move need, string_from(login));
 }
 
-// ms values the host parsed with Date.parse stay inside the Date range; a wider one is clamped before it is subtracted
+// Clamp timestamps to the Date range before subtracting them.
 fn clamp_ms(x: i64) -> i64
   ensures 0 - TIME_MAX <= result && result <= TIME_MAX
 {
@@ -396,7 +396,7 @@ fn on_pr(pr: PolledPr, event: EventKind, drafts: bool, branch: str, authors: Vec
 {
   if len(branch) > 0 && !string_eq(pr.base_ref, branch) { return; }
   if len(authors) > 0 && !has_lower(authors, pr.author) { return; }
-  // matches!(pr.created_ms, Some(c) if c <= armed) and `c > armed`
+  // Compare the parsed creation time to the arming time.
   let mut created_le: bool = false;
   let mut created_gt: bool = false;
   match crate::isotime::ms_from_iso(pr.created_at) {

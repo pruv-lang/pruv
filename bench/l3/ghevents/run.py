@@ -27,7 +27,7 @@ args = ap.parse_args()
 
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
-ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/ghevents.rs'
+ROOT, HAND = HERE / 'root.pruv', HERE / 'hand/ghevents.rs'
 
 # The judged lines of the Lair file, as 1-based inclusive ranges, each with the text its first line starts with (the
 # lines move when Lair changes; the pin is the commit). Imports (1-3), the types and the gh/IO parts are left out.
@@ -323,15 +323,13 @@ def pins():
     P(poll={'opened': [mk_pr(1, T(ar + 1000), draft=True)], 'updated': [mk_pr(1, T(ar + 1000), draft=False, author='bob')]})
     P(poll={'opened': [mk_pr(1, T(ar + 1000), author='bob')], 'updated': [mk_pr(1, T(ar + 1000), author='carol[bot]')]},
       repeat={'authors': ['Bob']})
-    # authors / branch filter, case folding, non-ASCII (KD-1)
+    # authors / branch filter, case folding, non-ASCII
     P(repeat={'authors': ['ALICE'], 'anyone': False}, poll={'opened': [mk_pr(1, T(ar + 5), author='alice'), mk_pr(2, T(ar + 6), author='bob')]})
     P(repeat={'branch': 'main'}, poll={'opened': [mk_pr(1, T(ar + 5), base='main'), mk_pr(2, T(ar + 6), base='release')]})
     P(repeat={'branch': 'x'}, poll={'opened': [mk_pr(1, T(ar + 5), base='x'), mk_pr(2, T(ar + 6), base='y'), mk_pr(3, T(ar + 7), base='')]})
     uni = E_pin(repeat={'authors': ['É한']}, poll={'opened': [mk_pr(1, T(ar + 5), author='é한')]})
-    uni['uni'] = True
     out.append(uni)
     uni = E_pin(repeat={'event': 2, 'labels': ['É'], 'anyone': True}, poll={'labels': [mk_lb('a1', T(ar + 5), label='é')]})
-    uni['uni'] = True
     out.append(uni)
     # labels
     P(repeat={'event': 2, 'labels': ['bug']}, poll={'labels': [mk_lb('a', T(ar + 5)), mk_lb('b', T(ar + 6), label='BUG'), mk_lb('c', T(ar + 7), label='x'),
@@ -411,15 +409,6 @@ def gen_cases():
         else:
             cases.append(gen_E(r))
     return cases
-
-
-def manifest(root):
-    root = Path(root)
-    if root == ROOT:
-        return MANIFEST
-    m = root.parent / 'pruv.json'
-    m.write_text(json.dumps({**json.loads(MANIFEST.read_text()), 'root': root.name}))
-    return m
 
 
 GLUE_COMMON = '''
