@@ -48,14 +48,24 @@ fn kind(t: fs::FileType) -> i64 {
 }
 
 fn info(kind: i64, size: u64, time: SystemTime, dev: u64, ino: u64) -> io::Result<Info> {
-    let (sign, d) = match time.duration_since(UNIX_EPOCH) {
-        Ok(d) => (1.0, d),
-        Err(e) => (-1.0, e.duration()),
+    // libuv uses floor seconds and a nonnegative nanosecond fraction.
+    // Negating a rounded positive sum can differ by one ULP before 1970.
+    let (sec, nsec) = match time.duration_since(UNIX_EPOCH) {
+        Ok(d) => (d.as_secs() as f64, d.subsec_nanos()),
+        Err(e) => {
+            let d = e.duration();
+            let sec = -i128::from(d.as_secs());
+            match d.subsec_nanos() {
+                0 => (sec as f64, 0),
+                ns => ((sec - 1) as f64, 1_000_000_000 - ns),
+            }
+        }
     };
+    let size = if kind == LINK { 0 } else { size };
     Ok(Info {
         kind,
         size: size.try_into().map_err(|_| io::ErrorKind::InvalidData)?,
-        mtime_ms: sign * (d.as_secs() as f64 * 1000.0 + d.subsec_nanos() as f64 / 1e6),
+        mtime_ms: sec * 1e3 + f64::from(nsec) / 1e6,
         dev_hi: (dev >> 32) as i64,
         dev_lo: dev as u32 as i64,
         ino_hi: (ino >> 32) as i64,
@@ -134,7 +144,19 @@ mod win {
     }
 }
 
+// A trailing separator asks the OS to traverse a final directory link.
+// Preserve root-only paths, including Windows drive and UNC roots.
+fn entry_path(path: &str) -> &str {
+    let trimmed = path.trim_end_matches(std::path::is_separator);
+    if trimmed.len() != path.len() && std::path::Path::new(path).parent().is_none() {
+        path
+    } else {
+        trimmed
+    }
+}
+
 pub fn lstat(path: &str, err: &mut i64) -> Option<Info> {
+    let path = entry_path(path);
     #[cfg(unix)]
     let result = fs::symlink_metadata(path).and_then(metadata);
     #[cfg(windows)]
@@ -151,30 +173,43 @@ pub fn stat(file: &File, err: &mut i64) -> Option<Info> {
 }
 
 pub fn open_read(path: &str, err: &mut i64) -> Option<File> {
+    let path = entry_path(path);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        // OpenOptionsExt takes raw ABI flags. O_NONBLOCK also prevents a
-        // substituted FIFO from waiting for a writer before the handle check.
-        #[cfg(target_os = "macos")]
-        const OPEN: (i32, i32) = (0x100 | 0x4, 62); // flags, ELOOP
-        #[cfg(target_os = "linux")]
-        const OPEN: (i32, i32) = (
-            if cfg!(any(target_arch = "arm", target_arch = "aarch64")) {
-                0x8000
-            } else {
-                0x20000
-            } | 0x800,
-            40,
-        );
+        // Raw ABI values in order: O_NOFOLLOW, O_NONBLOCK, ELOOP.
+        // O_NONBLOCK avoids waiting for a writer on a substituted FIFO.
+        const OPEN_ABI: (i32, i32, i32) = if cfg!(all(
+            target_os = "macos",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        )) {
+            (0x100, 0x4, 62)
+        } else if cfg!(all(
+            target_os = "linux",
+            any(target_arch = "arm", target_arch = "aarch64")
+        )) {
+            (0x8000, 0x800, 40)
+        } else if cfg!(all(
+            target_os = "linux",
+            any(
+                target_arch = "x86",
+                target_arch = "x86_64",
+                target_arch = "riscv64"
+            )
+        )) {
+            (0x20000, 0x800, 40)
+        } else {
+            panic!("pruv_fs needs verified open flags for this Unix ABI")
+        };
+        let (no_follow, non_block, eloop) = OPEN_ABI;
         let result = OpenOptions::new()
             .read(true)
-            .custom_flags(OPEN.0)
+            .custom_flags(no_follow | non_block)
             .open(path);
         if let Err(e) = &result {
             // An intermediate loop also reports ELOOP. Only classify a
             // confirmed final link as refused. Never reopen the path.
-            if e.raw_os_error() == Some(OPEN.1)
+            if e.raw_os_error() == Some(eloop)
                 && fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink())
             {
                 *err = IS_LINK;
@@ -289,4 +324,41 @@ pub fn readdir(path: &str, err: &mut i64) -> Vec<Entry> {
         .collect()
     });
     output(result, err).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn before_epoch() {
+        let millis = |d| info(FILE, 0, UNIX_EPOCH - d, 0, 0).unwrap().mtime_ms;
+        assert_eq!(millis(Duration::from_secs(5)), -5000.0);
+        // Windows SystemTime stores 100 ns ticks.
+        #[cfg(unix)]
+        assert_eq!(millis(Duration::new(4, 666_666_667)), -4666.666667);
+        assert_eq!(
+            millis(Duration::new(4, 666_666_700)),
+            -5000.0 + 333_333_300.0 / 1e6
+        );
+    }
+
+    #[test]
+    fn entry_roots() {
+        assert_eq!(entry_path("/"), "/");
+        assert_eq!(entry_path("///"), "///");
+        assert_eq!(entry_path("dir/link///"), "dir/link");
+        #[cfg(unix)]
+        assert_eq!(entry_path("link\\/"), "link\\");
+        #[cfg(windows)]
+        for root in [
+            r"C:\",
+            r"\\server\share\",
+            r"\\?\C:\",
+            r"\\?\UNC\server\share\",
+        ] {
+            assert_eq!(entry_path(root), root);
+        }
+    }
 }

@@ -261,7 +261,7 @@ jobs:
         run: |
           compiler=pruvc-rs/target/release/pruvc
           if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
-          cargo test --release --manifest-path bridge/fs/Cargo.toml
+          cargo test --locked --release --manifest-path bridge/fs/Cargo.toml
           python tests/iod/fs.py "$compiler"
 
       - name: Upload m3_all logs

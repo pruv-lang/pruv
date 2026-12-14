@@ -1315,7 +1315,10 @@ trusted rust fn separator(win: bool) -> String ! alloc ensures true = "::pruv_fs
   2 covers other failures (including invalid UTF-8), and 3 means a link was refused at open.
   Failure returns `None` for optional results, an empty string for paths or an empty vector
   for directory contents. Check the error before treating an empty listing as success.
-- `lstat` examines the final entry itself. `readdir` returns names in filesystem order without
+- `lstat` and `open_read` strip trailing host separators before examining the final entry,
+  preserving root paths (including drive and UNC roots). Thus `redirect/` still denotes
+  the link itself. The example's `child_kind` also ignores trailing separators on the
+  entry name. `readdir` returns names in filesystem order without
   following the entries or returning partial results. Kinds are 1 (regular file), 2 (directory),
   3 (symbolic link, conservatively any Windows reparse point), and 4 (other).
   `realpath` follows links and returns an absolute canonical path. Paths use the host grammar.
@@ -1324,7 +1327,9 @@ trusted rust fn separator(win: bool) -> String ! alloc ensures true = "::pruv_fs
   On Unix, ELOOP gives 3 only when a subsequent non-following metadata lookup confirms
   a final symlink. An intermediate loop gives 2. Intermediate components may follow links.
   `stat` reads the open handle even after a rename.
-  Size is in bytes, and `mtime_ms` is milliseconds since the Unix epoch with a fractional part.
+  Size is in bytes. For kind 3 it is always zero, independent of the link text or target.
+  `mtime_ms` uses the Node calculation `sec * 1e3 + nsec / 1e6` in f64, with seconds
+  rounded down from the Unix epoch and a nonnegative nanosecond remainder even before 1970.
   Identity is device and inode on Unix, volume serial and file index on Windows. Each unsigned
   64-bit value is split into two unsigned 32-bit words carried as nonnegative i64 values, exact
   in JS Numbers. Reconstruct each as `(BigInt(hi) << 32n) | BigInt(lo)`. `same_file` compares

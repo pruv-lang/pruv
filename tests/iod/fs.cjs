@@ -28,8 +28,13 @@ fs.mkdirSync(path.join(projects, 'project', 'chats'), { recursive: true });
 fs.symlinkSync(path.join(projects, 'project'), path.join(projects, 'redirect'),
   process.platform === 'win32' ? 'junction' : 'dir');
 assert.equal(m.hasChats(root, 'project'), true);
-assert.equal(m.hasChats(root, 'redirect'), false);
-assert.equal(m.childKind(projects, 'redirect'), 3);
+const suffixesForHost = process.platform === 'win32' ? ['', '/', '///', '\\', '\\/'] : ['', '/', '///'];
+for (const suffix of suffixesForHost) {
+  assert.equal(m.hasChats(root, 'redirect' + suffix), false);
+  assert.equal(m.pathKind(path.join(projects, 'redirect') + suffix), 3);
+  assert.equal(m.childKind(projects, 'redirect' + suffix), 3);
+  assert.equal(m.hasChats(root, 'project' + suffix), true);
+}
 assert.equal(m.within(true, 'C:/HOME', 'c:\\home/x'), true);
 assert.equal(m.within(true, 'C:/', 'c:\\dir'), true);
 assert.equal(m.within(true, '//Server/share/', '\\\\server\\SHARE\\x'), true);

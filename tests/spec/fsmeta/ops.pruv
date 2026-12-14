@@ -47,12 +47,20 @@ pub fn read_in(home: str, path: str, offset: i64, count: i64) -> Option<[u8]> ! 
 
 pub fn child_kind(path: str, name: str) -> i64 ! fs, alloc {
   let mut err: i64 = 0;
+  let win: bool = is_windows();
+  let mut end: i64 = len(name);
+  while end > 0 && (name[end - 1] == 47 || (win && name[end - 1] == 92))
+    invariant 0 <= end && end <= len(name) && is_char_boundary(name, end)
+    decreases end {
+    end = end - 1;
+  }
+  let child: ref str = subview(name, 0, end);
   let entries: Vec<Entry> = readdir(path, inout err);
   if err != 0 { return -1; }
   let mut i: i64 = 0;
   while i < len(entries) invariant 0 <= i && i <= len(entries) decreases len(entries) - i {
     let e: ref Entry = vec_get::<Entry>(entries, i);
-    if string_eq(e.name, name) { return e.kind; }
+    if string_eq(e.name, child) { return e.kind; }
     i = i + 1;
   }
   return 0;

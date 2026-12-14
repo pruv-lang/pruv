@@ -35,7 +35,9 @@ fn read_snapshot() {
     #[cfg(windows)]
     std::os::windows::fs::symlink_file(&path, &link).unwrap();
     assert_eq!(lstat(root, &mut err).unwrap().kind, DIRECTORY);
-    assert_eq!(lstat(alias, &mut err).unwrap().kind, LINK);
+    let link_info = lstat(alias, &mut err).unwrap();
+    assert_eq!((link_info.kind, link_info.size), (LINK, 0));
+    assert_eq!(lstat(&format!("{alias}///"), &mut err).unwrap(), link_info);
     assert_eq!(realpath(name, &mut err), realpath(alias, &mut err));
     assert_eq!(err, 0);
     assert!(open_read(alias, &mut err).is_none());
@@ -57,6 +59,18 @@ fn read_snapshot() {
         assert_eq!(err, IS_LINK);
         assert!(open_read(cycle.join("file").to_str().unwrap(), &mut err).is_none());
         assert_eq!(err, READ_FAILED);
+    }
+    let redirect = dir.join("redirect");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.join("child"), &redirect).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(dir.join("child"), &redirect).unwrap();
+    for suffix in ["", "/", "///", std::path::MAIN_SEPARATOR_STR] {
+        let redirect = format!("{}{suffix}", redirect.to_str().unwrap());
+        let m = lstat(&redirect, &mut err).unwrap();
+        assert_eq!((m.kind, m.size), (LINK, 0));
+        assert!(open_read(&redirect, &mut err).is_none());
+        assert_eq!(err, IS_LINK);
     }
     let before = lstat(name, &mut err).unwrap();
     assert_eq!((before.kind, before.size), (FILE, 6));
