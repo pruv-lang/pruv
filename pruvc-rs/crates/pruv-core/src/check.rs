@@ -12199,7 +12199,7 @@ impl Checker {
                                 && targs.as_ref().unwrap()[0] == GType::array_u8()) {
                         continue;
                     }
-                    if matches!(n.as_str(), "string_lowercase" | "string_replace" | "string_contains_text" | "string_contains_char") && !c && !self.in_view {
+                    if matches!(n.as_str(), "string_lowercase" | "string_nfc" | "string_replace" | "string_contains_text" | "string_contains_char") && !c && !self.in_view {
                         continue;
                     }
                     if !c && !self.in_view && (matches!(n.as_str(), "pruv_find" | "pruv_starts_with" | "pruv_ends_with")
@@ -12979,7 +12979,7 @@ impl Checker {
                                 self.check_expected_type(arg, &want, None, actual)?;
                             }
                         }
-                    } else if cat.is_some() && matches!(n.as_str(), "string_lowercase" | "string_replace" | "string_contains_char" | "string_contains_text") && want == strt() {
+                    } else if cat.is_some() && matches!(n.as_str(), "string_lowercase" | "string_nfc" | "string_replace" | "string_contains_char" | "string_contains_text") && want == strt() {
                         self.string_place_view_value(arg, &want, scope, c)?;
                     } else if key_table && i == 1 && (n == "map_insert" || matches!(arg, Expr::Call(x) if x.name == "subview")) {
                         self.borrowed_insert_key(arg, &want, scope, c)?;

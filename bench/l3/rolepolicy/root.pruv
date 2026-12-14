@@ -1139,11 +1139,12 @@ pub fn parse_target(kind: str, fields: Vec<Field>, engines: Vec<Engine>, en: boo
   if !any { return parse_error(msg_target_empty(en), "wireWork.request.target.empty", ""); }
   return Parsed {target: move t, error: string_new(), wire: empty_wire(), code: string_new()};
 }
-// Absolute POSIX paths, already in the platform's normalization form.
+// Darwin absolute paths use NFC before lexical resolution.
 fn path_key(path: str) -> String ! alloc {
   if !path.starts_with("/") { return string_new(); }
+  let key: String = path.nfc();
   let mut result: String = string_new();
-  for part in path.split('/') {
+  for part in key.split('/') {
     if len(part) == 0 || part == "." { continue; }
     if part == ".." {
       if let Some(i) = result.rfind('/') { result = string_truncate(move result, i64(i)); }

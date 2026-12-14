@@ -1402,13 +1402,22 @@ pub fn parse_target(kind: &str, fields: &Vec<Field>, engines: &Vec<Engine>, en: 
         code: String::new(),
     };
 }
-// Absolute POSIX paths, already in the platform's normalization form.
+fn nfc(s: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    if s.is_ascii() {
+        s.to_owned()
+    } else {
+        s.nfc().collect::<String>()
+    }
+}
+// Darwin absolute paths use NFC before lexical resolution.
 fn path_key(path: &str) -> String {
     if !path.starts_with("/") {
         return String::new();
     }
+    let key = nfc(path);
     let mut result: String = String::new();
-    for part in path.split('/') {
+    for part in key.split('/') {
         if part.is_empty() || part == "." {
             continue;
         }

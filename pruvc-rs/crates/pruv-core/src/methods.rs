@@ -578,7 +578,7 @@ impl Resolver<'_> {
             Expr::Call(c) if matches!(c.name.as_str(), "string_trim_char" | "string_trim") => Some("str".into()),
             Expr::Call(c) if c.name == "str_from_utf8_view" => Some("option<@ref<str>>".into()),
             Expr::Call(c) if matches!(c.name.as_str(), "string_new" | "string_from" | "string_with_capacity"
-                | "string_replace" | "string_lowercase" | "string_from_utf8_lossy") && !self.fn_ret.contains_key(&c.name) => Some("string".into()),
+                | "string_replace" | "string_lowercase" | "string_nfc" | "string_from_utf8_lossy") && !self.fn_ret.contains_key(&c.name) => Some("string".into()),
             Expr::FieldAccess(fa) => {
                 let base = GType::from_key(&self.value_type(&fa.base, scopes)?);
                 let f = self.fields.get(&base.name).and_then(|fs| fs.get(&fa.field))?;
@@ -748,6 +748,7 @@ impl Resolver<'_> {
                         let op = match m.as_str() {
                             "replace" => Some("string_replace"),
                             "to_lowercase" => Some("string_lowercase"),
+                            "nfc" => Some("string_nfc"),
                             "find" => Some("pruv_find"),
                             "rfind" => Some("pruv_rfind_char"),
                             "contains" => Some("string_contains_text"),

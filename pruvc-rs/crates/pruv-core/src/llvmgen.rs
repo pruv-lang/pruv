@@ -11159,13 +11159,14 @@ impl<'a> FnGen<'a> {
             let header = self.op(format!("call {ARR} @pruv_utf8_lossy(ptr {}, i64 {})", bytes.a, bytes.b))?;
             return self.fresh(V::agg(header, "string"), owned);
         }
-        if n == "string_lowercase" {
+        if matches!(n, "string_lowercase" | "string_nfc") {
+            let op = if n == "string_nfc" { "nfc" } else { "string" };
             self.m.g6_v2 = true;
             self.m.vec_elems.insert(("u8".into(), false));
             let text = self.ev_text_view(arg(&e.args, 0)?)?;
-            self.m.unicode_ops.insert("string".into());
+            self.m.unicode_ops.insert(op.into());
             let slot = self.g6_out(ARR);
-            self.ins(format!("call void @{}pruv_unicode_string(ptr {}, i64 {}, ptr {slot})", self.m.sym_pre, text.a, text.b))?;
+            self.ins(format!("call void @{}pruv_unicode_{op}(ptr {}, i64 {}, ptr {slot})", self.m.sym_pre, text.a, text.b))?;
             let header = self.op(format!("load {ARR}, ptr {slot}"))?;
             return self.fresh(V::agg(header, "string"), owned);
         }

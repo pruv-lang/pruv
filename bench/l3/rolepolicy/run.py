@@ -64,7 +64,10 @@ def guard(percent):
 
 def build(pruvc):
     codec()
-    rust = [RUSTC, '--edition=2021', '-O', '-Awarnings', 'harness.rs']
+    deps = pruvc.parent / 'deps'
+    nfc = max(deps.glob('libunicode_normalization-*.rlib'), key=lambda f: f.stat().st_mtime)
+    rust = [RUSTC, '--edition=2021', '-O', '-Clto=thin', '-Awarnings', 'harness.rs',
+            '--extern', f'unicode_normalization={nfc}', '-L', f'dependency={deps}']
     guard(4)
     run(*rust, '--cfg', 'hand', '-o', 'work/hand')
     guard(2)
@@ -159,10 +162,15 @@ def judge(rows, repeat):
             for row in failures[:30]:
                 print(row)
             raise SystemExit(f'{len(failures)} differences')
-    ledger = digest(json.dumps(hashes, sort_keys=True).encode())
-    if len(rows) != 1990 or ledger != EXPECTED:
+    # Keep the original ledger pinned. Each extra path must select project 1.
+    baseline = hashes.copy()
+    for key in ('policy_project/nfc-session', 'policy_project/nfc-root'):
+        if baseline.pop(key) != {tag: digest(number(1)) for tag in ['ts', *tags]}:
+            raise SystemExit(f'Unexpected project for {key}')
+    ledger = digest(json.dumps(baseline, sort_keys=True).encode())
+    if len(rows) != 1992 or ledger != EXPECTED:
         raise SystemExit(f'Unexpected inventory or ledger: {len(rows)}, {ledger}')
-    print('All equal', ledger)
+    print('All equal', digest(json.dumps(hashes, sort_keys=True).encode()))
     if repeat:
         print('Median ns/call', {tag: statistics.median(t) / repeat / len(rows) for tag, t in times.items()})
         print('Nine rounds, ns', times)
@@ -178,5 +186,6 @@ if __name__ == '__main__':
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True)
     if not args.reuse:
+        os.environ['RUSTUP_TOOLCHAIN'] = (ROOT / 'pruvc-rs/rust-toolchain.toml').read_text().split('"')[1]
         build(args.pruvc.resolve())
     judge(oracle(args), args.repeat)

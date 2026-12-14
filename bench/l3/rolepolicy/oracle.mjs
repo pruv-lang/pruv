@@ -132,6 +132,9 @@ for(const en of [false,true]) {
   for(const [i,[a,b]] of [[undefined,undefined],['',' '],['a','b'],['a',' a '],['\ufeff  한글 🌿　',undefined],[undefined,'legacy'],[false,''],['',null],['\u0085',undefined]].entries())
     row(en+'-'+i,'parse_folder',[field(a),field(b),en],api.parseDelegateFolder(a,b,lang));
 }
+// The project suite exercises Darwin path comparison on every judge host.
+const platform = Object.getOwnPropertyDescriptor(process,'platform');
+Object.defineProperty(process,'platform',{value:'darwin'});
 const projects=[{id:'root',path:'/',fallback:-1},{id:'one',path:'/work',fallback:0},{id:'two',path:'/work/한글',fallback:1},
   {id:'equal',path:'/work/한글/.',fallback:0},{id:'blank',path:'',fallback:-1}];
 const rolePolicy=f=>({roles:{},rules:{startFallback:f<0?undefined:!!f}});
@@ -146,6 +149,13 @@ for(const [i,[project,path]] of [['',''],['','/work'],['','/work/한글'],['','/
       !!api.startFallbackOrder(recovery,{...session,rolePolicy:rolePolicy(fallback)},map));
   }
 }
+// The session and project each supply the decomposed spelling in one case.
+for(const [name,path,root] of [['session','/work/한글/sub','/work/한글'],['root','/work/café/./sub','/work/cafe\u0301']]) {
+  const rows=[projects[1],{...projects[2],path:root}];
+  const result=api.policyProject({projectPath:path},new Map(rows.map(p=>[p.id,p])));
+  row('nfc-'+name,'policy_project',[{project:'',path,fallback:-1},rows],rows.findIndex(p=>p.id===result?.id));
+}
+Object.defineProperty(process,'platform',platform);
 for(const engine of ['claude','codex']) {
   const models=['opus','sonnet','haiku','exact','exact[1m]'].map(id=>g.model({id,resolved:'r-'+id})),ts=models.map(model);
   for(const id of ['opus','r-opus','r-opus[1M]','claude-sonnet-5-5','claude-opus-4-5[1m]','claude-haiku-4','claude-haiku-1--2','claude-opus-','claude-opus-4-','exact[1m]','exact[1M]','한글','']) {

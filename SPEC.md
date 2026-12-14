@@ -7048,6 +7048,12 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   Rust's full-string conversion, including contextual Greek final sigma. Both backends check
   the 2^40 byte representation limit after conversion. LLVM needs the generated Rust bindings
   for these methods. Standalone LLVM object and executable targets report `codegen/foreign_target`.
+  `s.nfc() -> String` borrows a UTF-8 `str` or `String` and requires `! alloc`. It returns an
+  owned canonical composition (NFC, Unicode 17.0, matching Node 26.4.0 on scalar strings).
+  Both backends copy ASCII directly and otherwise collect the NFC iterator. Link the Rust
+  output or LLVM Rust bindings with `unicode-normalization = "=0.1.25"`. The same output
+  length limit applies. Proof preserves emptiness in both directions, not byte length.
+  [NFC effect](tests/must_reject/gapfixe2_nfc_alloc.pruv),
   [Runtime and proof](tests/spec/lang53_unicode.pruv), [wrong arity](tests/must_reject/lang53_unicode_arity.pruv),
   [missing effect](tests/must_reject/lang53_unicode_alloc.pruv).
 

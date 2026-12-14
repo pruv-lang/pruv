@@ -1209,6 +1209,7 @@ must_reject|must_reject/gapfix5b_remove_oob.pruv	2 cases: exit 2	llvm=d48ed1dc6e
 must_reject|must_reject/gapfix5b_swap_alias.pruv	2 cases: exit 2	llvm=04a6afea45ea	rust=04a6afea45ea
 must_reject|must_reject/gapfix5b_wrapper_length.pruv	2 cases: exit 2	llvm=752be73fe8ea	rust=752be73fe8ea
 must_reject|must_reject/gapfixe2_map_havoc.pruv	2 cases: exit 2	llvm=2f094d3c7bed	rust=2f094d3c7bed
+must_reject|must_reject/gapfixe2_nfc_alloc.pruv	2 cases: exit 2	llvm=4ff9bea48535	rust=4ff9bea48535
 must_reject|must_reject/gapfixe2_partial_alias.pruv	2 cases: exit 2	llvm=fb021b53dae6	rust=fb021b53dae6
 must_reject|must_reject/gapfixe2_partial_reuse.pruv	2 cases: exit 2	llvm=6ab66f17d277	rust=6ab66f17d277
 must_reject|must_reject/gf35_and.pruv	2 cases: exit 2	llvm=2ba74c2338ee	rust=2ba74c2338ee

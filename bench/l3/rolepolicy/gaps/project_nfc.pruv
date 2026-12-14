@@ -1,3 +1,0 @@
-// Darwin's insideKey normalizes before lexical resolution.
-pub fn project_key(path: str) -> String ! alloc { return path.nfc(); }
-// type/unknown_method at 2:63: type 'str' has no method 'nfc'

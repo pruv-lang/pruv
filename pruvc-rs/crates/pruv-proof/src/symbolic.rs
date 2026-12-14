@@ -7770,7 +7770,7 @@ impl<'a> FnVerifier<'a> {
                 let c3 = z.forall(std::slice::from_ref(&j), &body, &[]);
                 Ok(Val::Bool(z.and(&[c1, c2, c3])))
             }
-            "string_lowercase" | "string_from_utf8_lossy" => {
+            "string_lowercase" | "string_nfc" | "string_from_utf8_lossy" => {
                 let text = argv(0)?.try_arr()?;
                 let result = self.try_fresh(n, &Ty::User("string".into()))?;
                 let bytes = result.try_arr()?;

@@ -1130,6 +1130,7 @@ must_reject|tests/must_reject/gapfix5b_remove_oob.pruv	1 case: obl=1 1	default=b
 must_reject|tests/must_reject/gapfix5b_swap_alias.pruv	1 case: obl=3 1	default=83b27569430e
 must_reject|tests/must_reject/gapfix5b_wrapper_length.pruv	1 case: obl=4 1	default=b17ab4b8881a
 must_reject|tests/must_reject/gapfixe2_map_havoc.pruv	1 case: obl=7 1	default=ebf09ad07455
+must_reject|tests/must_reject/gapfixe2_nfc_alloc.pruv	1 case: obl=0 1	default=0f9be80fb67c
 must_reject|tests/must_reject/gapfixe2_partial_alias.pruv	1 case: obl=0 1	default=2d027a745407
 must_reject|tests/must_reject/gapfixe2_partial_reuse.pruv	1 case: obl=0 1	default=113089b9e7bd
 must_reject|tests/must_reject/gf35_and.pruv	1 case: obl=1 1	default=4803af1cf546
