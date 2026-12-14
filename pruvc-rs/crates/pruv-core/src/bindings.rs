@@ -905,7 +905,7 @@ fn struct_inout_abi_error_at(
             && !(host && crate::llvmgen::host_inout_buffer(p))
             && !(host && !entries_only && prog.raw_entries.as_deref() != Some("c") && crate::llvmgen::float_signature(f, &tt)
                 && tt.decl(&p.ty).is_some_and(|d| crate::emit_common::flat_abi_record(d, &tt.decls)))
-            && !(host && !entries_only && prog.raw_entries.as_deref() != Some("c") && j == 0 && crate::llvmgen::host_state(&tt, p).is_some())) {
+            && !(host && !entries_only && prog.raw_entries.as_deref() != Some("c") && j == 0 && (crate::llvmgen::host_state(&tt, p).is_some() || crate::llvmgen::option_state(&tt, p)))) {
             // before the plan, f.name already holds the source identity (crate::m::f), as Python's disp
             let name = meta.map_or(f.name.as_str(), |m| m.disp.as_str());
             let (message, fix) = if entries_only {
@@ -2033,7 +2033,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         o.push("pub mod pruv_elements {".into());
         if record_order.iter().any(|ty| crate::llvmgen::host_option_payload(ty).is_some())
             || prog.functions.iter().zip(prog.explicit.iter().flat_map(|m| &m.fns))
-                .any(|(f, mark)| mark.host_entry && crate::llvmgen::native_option_result(&tt, &f.ret)) {
+                .any(|(f, mark)| mark.host_entry && (crate::llvmgen::native_option_result(&tt, &f.ret) || f.params.iter().any(|p| crate::llvmgen::option_state(&tt, p)))) {
             o.push("#[repr(C, u8)]\npub enum PruvOption<T> { None, Some(T) }".into());
         }
         if prog.functions.iter().zip(prog.explicit.iter().flat_map(|m| &m.fns))
@@ -2230,6 +2230,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 ps.push(if p.take { "*mut pruv_owned::PruvOwnedRaw" } else { "*const pruv_owned::PruvOwnedRaw" });
             } else if split_options && wide_option(&p.ty) {
                 ps.extend(["i64", if p.ty == "option<f64>" { "f64" } else { "usize" }]);
+            } else if crate::llvmgen::option_state(&tt, p) { ps.push("*mut ::std::ffi::c_void");
             } else if wide_option(&p.ty) || crate::llvmgen::owning_record_option(&tt, &p.ty) || crate::llvmgen::host_enum(&tt, &p.ty).is_some() || crate::llvmgen::host_record_param(&tt, p).is_some() { ps.push(if p.take { "*mut ::std::ffi::c_void" } else { "*const ::std::ffi::c_void" }); } else if crate::llvmgen::host_descriptor(&tt, &p.ty) {
                 ps.push(if p.take { "*mut pruv_owned::PruvOwnedRaw" } else { "*const pruv_owned::PruvOwnedRaw" });
             } else if crate::llvmgen::host_state(&tt, p).is_some() {
@@ -2365,6 +2366,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                         else { "&[::std::string::String]" })
                 } else if crate::llvmgen::mixed_vec_string(&tt, f, p) {
                     format!("{}: {}pruv_owned::PruvOwned<pruv_owned::PruvText>", p.name, if p.take { "" } else { "&" })
+                } else if crate::llvmgen::option_state(&tt, p) {
+                    format!("{}: &mut {}", p.name, rty(&p.ty, false))
                 } else if p.by_ref && crate::llvmgen::owning_record_option(&tt, &p.ty) {
                     format!("{}: ::std::option::Option<&{}>", p.name, g_arg(&p.ty))
                 } else if crate::llvmgen::owning_record_option(&tt, &p.ty) {
@@ -2530,6 +2533,13 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 let w = format!("pruv__w_{}", p.name);
                 strings_param(&mut pre, &w, &p.name, p.take, crate::llvmgen::mixed_vec_string(&tt, f, p));
                 args.push(if p.take { format!("&mut {w}") } else { format!("&{w}") });
+            } else if crate::llvmgen::option_state(&tt, p) {
+                // Leave None behind until the updated native value has been adopted.
+                let name = &p.name;
+                let moved = conv_move(&tt, &shared_records, &p.ty, &format!("{name}.take()"));
+                pre.push(format!("let mut pruv__s_{name} = {};", conv_expr_path(&moved)));
+                args.push(format!("(&mut pruv__s_{name} as *mut pruv_elements::PruvOption<pruv_elements::{}>).cast()", g_arg(&p.ty)));
+                post.push(format!("*{name} = {};", adopt_element(&tt, &p.ty, &format!("pruv__s_{name}"))));
             } else if crate::llvmgen::owning_record_option(&tt, &p.ty) && !host_views.contains(&(f.name.clone(), p.name.clone())) {
                 // GAPFIX-14c5 A1-core: a non-owning mirror view of the host value (never dropped)
                 let t = g_arg(&p.ty);

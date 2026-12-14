@@ -1,5 +1,5 @@
-struct Posting { ids: Vec<usize> }
-struct Index { rows: Vec<Row>, grams: HashMap<i64,Posting>, defaults: Vec<usize> }
+pub struct Posting { ids: Vec<usize> }
+pub struct Index { rows: Vec<Row>, grams: HashMap<i64,Posting>, defaults: Vec<usize> }
 fn index_field(inout grams: HashMap<i64,Posting>, s: str, id: usize) -> () ! alloc {
     let mut prev: i64 = -1;
     for u in s.encode_utf16() invariant -1 <= prev && prev <= 65535 {
@@ -24,7 +24,7 @@ fn index_field(inout grams: HashMap<i64,Posting>, s: str, id: usize) -> () ! all
     }
 }
 
-fn make_index(entries: [Entry]) -> Index ! alloc {
+pub fn make_index(entries: [Entry]) -> Index ! alloc {
     let order: Vec<usize> = name_order(entries);
     let mut rows: Vec<Row> = vec_with_capacity::<Row>(usize(len(entries)));
     let mut picks: Vec<Pick> = vec_with_capacity::<Pick>(usize(len(entries)));

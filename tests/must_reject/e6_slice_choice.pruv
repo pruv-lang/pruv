@@ -1,0 +1,7 @@
+struct Score { total: i64 }
+fn replace(inout v: Vec<Score>) -> () ! alloc { v = vec_new::<Score>(); }
+fn bad(inout xs: [Score], c: bool) -> () ! alloc {
+  let d = inout if c { xs } else { xs };
+  replace(inout d);
+}
+pub fn main() -> () {}

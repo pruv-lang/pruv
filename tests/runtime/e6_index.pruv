@@ -1,0 +1,9 @@
+pub struct Posting { ids: Vec<usize> }
+pub struct Index { grams: HashMap<i64,Posting>, defaults: Vec<usize> }
+pub fn make_index(id: usize) -> Index ! alloc {
+  let mut ids: Vec<usize> = vec_new::<usize>();
+  ids.push(id);
+  let mut grams: HashMap<i64,Posting> = map_new::<i64,Posting>();
+  grams = map_insert::<i64,Posting>(move grams, 7, Posting{ids: move ids});
+  return Index { grams: move grams, defaults: vec_new::<usize>() };
+}

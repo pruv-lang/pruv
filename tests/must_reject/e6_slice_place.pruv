@@ -1,0 +1,6 @@
+struct Score { total: i64 }
+fn bad(inout xs: [Score]) -> () {
+  let d = inout xs;
+  vec_truncate::<Score>(inout d, 0);
+}
+pub fn main() -> () {}

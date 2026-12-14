@@ -1,0 +1,4 @@
+pub struct Row { key: String }
+pub fn bad(rows: [Row], token: [u8]) -> bool {
+  return token.iter().any(|i: i64| -> bool { return len(rows[i].key) == 1; });
+}

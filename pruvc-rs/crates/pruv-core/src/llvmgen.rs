@@ -237,6 +237,13 @@ pub(crate) fn owning_record_option(tt: &TypeTable, ty: &str) -> bool {
             && !legacy_value_child_record(tt, s))
 }
 
+/// The typed binding can move the entire Option into a native slot and back.
+/// Only owning records qualify, never a scalar, enum or vector payload.
+pub(crate) fn option_state(tt: &TypeTable, p: &Param) -> bool {
+    p.mode_pos.is_some() && !tt.raw_c && host_option_payload(&p.ty)
+        .is_some_and(|t| matches!(tt.decl(t), Some(TypeDecl::Struct(_))) && owning_record_option(tt, &p.ty))
+}
+
 /// GAPFIX-30: the element key of an `Option<Vec<T>>` whose vector is a native element-record or value-enum vector
 pub(crate) fn opt_vec_elem_option<'a>(tt: &TypeTable, ty: &'a str) -> Option<&'a str> {
     host_option_payload(ty).filter(|t| host_vec_struct_any(tt, t).is_some() || host_vec_enum(tt, t).is_some())
@@ -425,6 +432,8 @@ fn record_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>, f
                 || enum_options && (enum_on_path(tt, t, path).is_some()
                     || entry_fields && !tt.raw_c && value_enum(tt, t).is_some() && s.fields.iter().any(|f| f.ty.starts_with("vec<")))
                 // GAPFIX-30: an `Option<Vec<R|E>>` field of an element or entry record (native `{ i1, { ptr, len, cap } }`)
+                // Nested typed records use the existing recursive string-vector converter.
+                || !tt.raw_c && enum_options && t == "vec<string>"
                 || (entry_fields || enum_payload && !tt.raw_c) && matches!(t, "vec<i64>" | "vec<bool>")
                 || enum_options && (host_vec_enum(tt, t).is_some() || t.strip_prefix("vec<").and_then(|e| e.strip_suffix('>'))
                     .is_some_and(|e| matches!(tt.decl(e), Some(TypeDecl::Struct(_)))) && record_vector_field(tt, t, path, forms)))
@@ -2524,7 +2533,7 @@ pub fn host_unsupported_ext(f: &Function, tt: &TypeTable) -> bool {
     (is_ext_t(tt, &f.ret) && f.ret != "result<vec<i64>>" && host_record_result(tt, &f.ret).is_none() && !host_owned_result_record(tt, &f.ret) && !host_descriptor(tt, &f.ret) && !host_vec_string_ret(f) && host_enum(tt, &f.ret).is_none() && host_tuple(tt, &f.ret).is_none() && host_string_sum(tt, &f.ret).is_none()) || f.params.iter().any(|p|
         (p.mode_pos.is_some() && host_record(tt, &p.ty).is_some() && host_state(tt, p).is_none()) ||
         is_ext_t(tt, &p.ty) && sealed_record(tt, &p.ty).is_none() && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_record_param(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none() && !host_vec_string(f, p) && !mixed_vec_string(tt, f, p) && !host_opt_u16(f, p) && !host_opt_string(f, p) && !host_opt_vec_param(p) && map_kind(p).is_none() && !host_nested_param(f, p)
-            && !(p.mode_pos.is_none() && !p.take && owning_record_option(tt, &p.ty)))
+            && !option_state(tt, p) && !(p.mode_pos.is_none() && !p.take && owning_record_option(tt, &p.ty)))
 }
 
 /// internal LLVM result type: an extended (G9) aggregate result goes through explicit output storage
@@ -4974,9 +4983,8 @@ impl<'a> FnGen<'a> {
             args.push(format!("{target} {value}"));
         }
         if self.cost { self.cost_call(&callback.name, &args)?; }
-        let entry_needed = !self.verified && (!self.m.explicit || !callback.requires.is_empty());
-        let symbol = format!("{}__pruv_{}", mangle(&callback.name), if entry_needed { "entry" } else { "body" });
-        let matched = self.op(format!("call i1 @{symbol}({})", args.join(", ")))?;
+        let callee = self.call_target(callback, &closure.args, &mut args);
+        let matched = self.op(format!("call i1 {callee}({})", args.join(", ")))?;
         let tested = self.cur.clone();
         let all = e.name == "pruv_iter_all";
         if all { self.condbr(&matched, &advance, &done)?; } else { self.condbr(&matched, &done, &advance)?; }
@@ -5138,7 +5146,7 @@ impl<'a> FnGen<'a> {
         Ok(V::unit())
     }
 
-    /// Lifted sort callbacks pass captures as leading parameters. Like ordinary calls,
+    /// Lifted iterator and sort callbacks pass captures as leading parameters. Like ordinary calls,
     /// they must carry the host layout and shim context through every such parameter.
     fn call_target(&mut self, f: &Function, actuals: &[Expr], args: &mut Vec<String>) -> String {
         let mut callee = if self.m.explicit {
@@ -6133,7 +6141,12 @@ impl<'a> FnGen<'a> {
             let mut owner = None;
             if let Some(b0) = arm.binders.first() {
                 if arm.ctor == "Some" || arm.ctor == "Ok" {
-                    if let Some(slot) = temporary.clone().or(self.gmatch_owner(st_, &x)?) {
+                    if st_.mutable_option {
+                        let Expr::Var(v) = &st_.scrutinee else { return Err("missing option place".into()) };
+                        let Bind::Slot(slot) = self.lookup(&v.name)? else { return Err("missing option slot".into()) };
+                        let gp = self.op(format!("getelementptr inbounds {}, ptr {}, i32 0, i32 1", st(&ty, false), slot.a))?;
+                        bind.push((b0.clone(), Bind::Slot(V::agg(gp, &x))));
+                    } else if let Some(slot) = temporary.clone().or(self.gmatch_owner(st_, &x)?) {
                         // SD-LANG-15: the `Some(q)` binder of an owned `Option<P>` local (P an extended record) that no
                         // arm names again is the payload storage of that local, so `move q` takes the value and zeroes
                         // the payload (the local's drop then frees nothing twice)

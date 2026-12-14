@@ -393,6 +393,13 @@ must_reject|tests/must_reject/e4_state_position.pruv	1 case: obl=0 1	--infer=8ce
 must_reject|tests/must_reject/e5_host_sort.pruv	1 case: obl=2 1	--infer=d2534598bff0
 must_reject|tests/must_reject/e5_resize.pruv	1 case: obl=0 1	--infer=34238d51dd72
 must_reject|tests/must_reject/e5_usize.pruv	1 case: obl=0 1	--infer=631c97c9fcd2
+must_reject|tests/must_reject/e6_alias.pruv	1 case: obl=0 1	--infer=0af8e0b4805c
+must_reject|tests/must_reject/e6_host.pruv	1 case: obl=1 1	--infer=8efd18d2cbcf
+must_reject|tests/must_reject/e6_index.pruv	1 case: obl=0 1	--infer=cdd57cbbf92d
+must_reject|tests/must_reject/e6_live.pruv	1 case: obl=0 1	--infer=4c6fda099891
+must_reject|tests/must_reject/e6_proof.pruv	1 case: obl=2 1	--infer=0d27c08385ff
+must_reject|tests/must_reject/e6_slice_choice.pruv	1 case: obl=0 1	--infer=f386da6d3333
+must_reject|tests/must_reject/e6_slice_place.pruv	1 case: obl=0 1	--infer=678daa931d9f
 must_reject|tests/must_reject/entry_bound_call.pruv	1 case: obl=2 1	--infer=89113a1a4a2c
 must_reject|tests/must_reject/entry_bytes_llvm.pruv	1 case: obl=2 1	--infer=ec0624a505ad
 must_reject|tests/must_reject/entry_bytes_param.pruv	1 case: obl=0 1	--infer=0b0d5fdef63b
@@ -593,7 +600,7 @@ must_reject|tests/must_reject/g12_2_opt_opt_vec_rec.pruv	1 case: obl=0 1	--infer
 must_reject|tests/must_reject/g12_2_opt_vec_inout_param.pruv	1 case: obl=0 1	--infer=c477a5a31f86
 must_reject|tests/must_reject/g12_2_opt_vec_nested_element.pruv	1 case: obl=0 1	--infer=6352e05f119f
 must_reject|tests/must_reject/g12_2_opt_vec_rec_move_reuse.pruv	1 case: obl=0 1	--infer=c391c4e13226
-must_reject|tests/must_reject/g12_4_opt_record_inout.pruv	1 case: obl=0 1	--infer=36ef6705befa
+must_reject|tests/must_reject/g12_4_opt_record_inout.pruv	1 case: obl=0 1	--infer=346bf0468ac6
 must_reject|tests/must_reject/g12_4_vec_enum_i32_payload.pruv	1 case: obl=0 1	--infer=81b40643583a
 must_reject|tests/must_reject/g13_2_result_enum_err_match_twice.pruv	1 case: obl=0 1	--infer=9fc312bfb32a
 must_reject|tests/must_reject/g13_2_result_payload_enum_err.pruv	1 case: obl=0 1	--infer=17eefc3fc85d
@@ -1249,7 +1256,7 @@ must_reject|tests/must_reject/lang36_unguarded_or.pruv	1 case: obl=0 1	--infer=b
 must_reject|tests/must_reject/lang37_extend_alias.pruv	1 case: obl=0 1	--infer=e5ecaa969acd
 must_reject|tests/must_reject/lang37_extend_bound.pruv	1 case: obl=1 1	--infer=3fa4a8868338
 must_reject|tests/must_reject/lang37_extend_source.pruv	1 case: obl=0 1	--infer=08b784353b9c
-must_reject|tests/must_reject/lang37_optional_turn_inout.pruv	1 case: obl=0 1	--infer=4257bac16e52
+must_reject|tests/must_reject/lang37_optional_turn_inout.pruv	1 case: obl=0 1	--infer=5937722171df
 must_reject|tests/must_reject/lang38_ceil_arity.pruv	1 case: obl=0 1	--infer=480f6988337e
 must_reject|tests/must_reject/lang38_ceil_false_contract.pruv	1 case: obl=1 1	--infer=868b8efce5c8
 must_reject|tests/must_reject/lang38_ceil_reserved.pruv	1 case: obl=0 1	--infer=ca8eda6d8f61
@@ -2643,7 +2650,11 @@ runtime|tests/runtime/cd_ensures_prev.pruv	1 case: obl=4 1	--infer=1dc3ddfa016b
 runtime|tests/runtime/cd_euclid_mod.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/cd_reach_index.pruv	1 case: obl=1 1	--infer=284ffa58704f
 runtime|tests/runtime/e4_nested_state.pruv	1 case: obl=60 1	--infer=3f9fad04ace9
-runtime|tests/runtime/e5_slices.pruv	1 case: obl=15 1	--infer=9c30d2052493
+runtime|tests/runtime/e5_slices.pruv	1 case: obl=21 1	--infer=7b6ac9bfb849
+runtime|tests/runtime/e6_host.pruv	1 case: obl=4 1	--infer=898d44f6c9dd
+runtime|tests/runtime/e6_host_sort.pruv	1 case: obl=27 1	--infer=8262e0c0db72
+runtime|tests/runtime/e6_index.pruv	1 case: obl=4 1	--infer=daeb7bfdf0e4
+runtime|tests/runtime/e6_owned.pruv	1 case: obl=2 1	--infer=09a109085a88
 runtime|tests/runtime/fz01_index_assign_order.pruv	1 case: obl=4 1	--infer=75f3db06c52b
 runtime|tests/runtime/fz02_const_div_zero.pruv	1 case: obl=1 1	--infer=6fcb0970c495
 runtime|tests/runtime/fz03_const_overflow.pruv	1 case: obl=1 1	--infer=159e8dd9ba75

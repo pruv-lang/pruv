@@ -288,3 +288,15 @@ pub fn incoming_request_source(parent: Option<String>, sender: SentFrom, text: s
         _ => { return None; }
     }
 }
+
+pub struct Sources { message: Option<RequestSource>, results: Option<Vec<RequestSource>> }
+pub struct Part { id: String, text: String, created_at: String, attachment_ids: Option<Vec<String>>, request_source: Option<Sources> }
+pub struct Delivery { delegation_ids: Vec<String>, chars: i64, text: Option<String>, child_ids: Option<Vec<String>> }
+pub struct BranchFirst { id: String, request_source: Option<Sources>, merged: Option<Vec<Part>>, delivery: Option<Delivery> }
+pub fn clear_branch_source(inout first: Option<BranchFirst>, carried: bool) -> () ! alloc {
+    if let Some(f) = first {
+        if carried { f.delivery = None; }
+        f.request_source = None;
+        f.merged = None;
+    }
+}

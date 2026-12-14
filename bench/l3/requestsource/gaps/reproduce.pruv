@@ -59,4 +59,4 @@ pub fn reproduced_request_source(turn: Turn, options: CopyOptions) -> Reproduced
     }
     return Reproduced { request_source: copied, merged: move merged };
 }
-// Diagnostic: {"stage": "type", "line": 6, "col": 64, "code": "foreign_owned_type", "message": "Vec<crate::Part> cannot be a type argument", "fix": "keep collections in their own bindings; Vec<T> and HashMap<K, V> are the only places they appear", "file": "reproduce.pruv"}
+// Diagnostic: {"stage": "type", "line": 20, "col": 52, "code": "foreign_borrow", "message": "borrowed alias", "fix": "the field is a read view and cannot be aliased", "file": "reproduce.pruv"}

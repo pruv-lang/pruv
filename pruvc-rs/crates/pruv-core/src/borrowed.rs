@@ -932,7 +932,13 @@ pub(crate) fn walk_statement<'a>(
             s.invariants.iter().for_each(&mut *expr);
             block(&s.body);
         }
-        Stmt::Match(s) => { expr(&s.scrutinee); for a in &s.arms { block(&a.body); } }
+        Stmt::Match(s) => {
+            if s.mutable_option {
+                if let Expr::Var(v) = &s.scrutinee { write(&v.name, &[], s.line, s.col); }
+            }
+            expr(&s.scrutinee);
+            for a in &s.arms { block(&a.body); }
+        }
         Stmt::Break(_) | Stmt::Continue(_) => {}
         Stmt::Return(s) => s.value.iter().for_each(expr),
         Stmt::Assert(s) => expr(&s.cond),
@@ -1959,6 +1965,10 @@ impl Analysis<'_> {
                             };
                             let bit = graph.borrows.len();
                             graph.borrows.push(roots.clone());
+                            // Views derived from the mutable binder must also block
+                            // writes through that binder, not just through its owner.
+                            let mut roots = roots;
+                            if s.mutable_option { merge(&mut roots, Source::direct(binder), Access::Read); }
                             let origin = if scoped { Origin::Scoped(roots) } else { Origin::View(roots) };
                             let old_origin = locals.insert(binder.clone(), origin);
                             let old_bit = scope.insert(binder, bit);

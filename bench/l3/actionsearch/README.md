@@ -18,7 +18,7 @@ Omit `--smoke` for correctness only. The driver archives the pinned sources into
 a temporary directory, runs their catalog builder, and exports the 816-entry
 default list to `work/defaultActions.json`. It combines the shared root and
 test probes for verified Rust and LLVM emission. For the full Rust lane it
-adds the index functions and batch test entry under `gaps/`.
+adds `index.pruv` and the batch test entry under `gaps/`.
 The separate minimal repros are excluded. No custom trusted functions are used.
 The harness only decodes fixtures, calls entries and encodes or times results.
 
@@ -86,7 +86,7 @@ Gap numbers below refer to SHADOW-ACTSEARCH-Gn.
 | append | Mutate caller's text builder, borrowed part | 0 |
 | search_fields | Borrow entry, one text builder, key loop and vector, lowercase strings | 0 |
 | index_field | Mutate map, one UTF-16 walk, one id vector per new pair | 0, LLVM G1 |
-| make_index | Borrow entries, own rows, picks and map, row and key loops | 0 internally, G1/G5 |
+| make_index | Borrow entries, own rows, picks and map, row and key loops | 0, LLVM G1 |
 | delimiter | Scalar comparisons | 0 |
 | tokens | Borrow query slices into a mutable view vector, one scalar walk | 0 |
 | segment | Two nested borrowed splits | 0 |
@@ -102,13 +102,15 @@ Gap numbers below refer to SHADOW-ACTSEARCH-Gn.
 
 For a minimal repro, copy one file as `work/root.pruv` next to a copy of
 `pruv.json`, then run verified pruvc with that manifest and the indicated emit
-mode. The remaining gaps are listed below. The three positive examples in
+mode. The remaining gap is listed below. The three positive examples in
 `gaps/name_order.pruv`, `gaps/ranked_slice.pruv` and `gaps/score_slice.pruv`
 compile on both backends.
 
 - G1 `gaps/postings.pruv`, ll. LLVM rejects the map of postings inside Index.
-- G5 `gaps/return_index.pruv`, rs. The index can stay in Pruv but cannot be
-  returned from a root host entry. The full test holds it inside the batch.
+
+G5 is covered by the public Rust entry `make_index`. The full judge checks its
+returned rows and posting IDs before running the batch. The minimal Rust
+example is `gaps/return_index.pruv`.
 
 Smoke, loaded on arm64 macOS, rustc 1.99.1 and clang 22.1.8. Only the matching
 search_fields path was timed, including entry bindings. Ten alternating pairs

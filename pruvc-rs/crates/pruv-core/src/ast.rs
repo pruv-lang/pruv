@@ -427,7 +427,7 @@ impl ValueMatch {
             }) })],
             pats: Vec::new(), pat_lets: 0,
         }).collect();
-        Match { line: call.line, col: call.col, scrutinee: call.args[0].clone(), arms, form: MatchForm::Match, els: Vec::new(), borrow: Self::is_view(call) }
+        Match { line: call.line, col: call.col, scrutinee: call.args[0].clone(), arms, form: MatchForm::Match, els: Vec::new(), borrow: Self::is_view(call), mutable_option: false }
     }
 
     pub fn is_yield(call: &Call) -> bool {
@@ -806,7 +806,9 @@ pub struct Match { pub line: i64, pub col: i64, pub scrutinee: Expr, pub arms: V
     pub form: MatchForm, pub els: Vec<Stmt>,
     /// R-6e-31h (SD-LANG-12): set by the checker when the scrutinee is a borrowed `Option<String>` / `Option<[T]>`
     /// place; the Some binder is a read view of the payload and nothing moves (Rust `x.as_deref()`).
-    pub borrow: bool }
+    pub borrow: bool,
+    /// The Some binder exclusively borrows an inout option's record payload.
+    pub mutable_option: bool }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Par { pub line: i64, pub col: i64, pub calls: Vec<Expr> }

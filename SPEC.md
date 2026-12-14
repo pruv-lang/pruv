@@ -3068,7 +3068,12 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   A root entry can also return a non-generic Pruv record containing a `HashMap<String, i64>` field
   alongside other such maps, `i64`, `f64`, and vectors of host elements or plain collection records.
   The existing restrictions on nested vectors and owned option fields still apply.
-  A map with [integer keys](tests/must_reject/entry_index_map.pruv) does not qualify.
+  A Rust entry can also return an unsealed, non-generic index record without invariants containing
+  one or more `HashMap<i64, P>` fields and otherwise only host vectors. Each posting record `P` is an
+  unsealed, non-generic record without invariants with a single owned `Vec<usize>` field. The caller
+  owns the [returned index](tests/runtime/e6_index.pruv). This does not admit an
+  [index parameter](tests/must_reject/e6_index.pruv) or a [scalar integer map](tests/must_reject/entry_index_map.pruv).
+  LLVM still lacks the integer-keyed posting map layout.
   Both results move the owned storage into the host. Neither adds a C layout
   ([LLVM bytes](tests/must_reject/entry_bytes_llvm.pruv), [LLVM index](tests/must_reject/entry_index_llvm.pruv)).
   A shared enum parameter can hold an owned vector of records and optional text. This additional
@@ -3579,7 +3584,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   borrowed bytes with zero capacity. A plain scalar-field record returned by one LLVM entry can be passed
   directly to an `inout` parameter of the same type. Tests: [inout](tests/spec/lg_ownout_gate.pruv), [record](tests/spec/r6f_16_string_record_result.pruv),
   [sum](tests/spec/lg_ownout_record_sum.pruv), reject [second match](tests/must_reject/lg_ownout_result_match_twice.pruv),
-  [owned option field](tests/must_reject/r6f_16_option_vec_field.pruv), reject
+  [optional floating-point vector](tests/must_reject/r6f_16_option_vec_field.pruv), reject
   [`Option<[i64]>` field](tests/spec/r6f_16_option_array_field.pruv), [tuple](tests/spec/r6f_16_tuple_result.pruv).
   GAPFIX-13 (LMAPPLAN104-G1, LMAPUN-G1, 2026-12-08): the error of such a `Result<R, E>` may also be a non-generic
   fieldless enum (hand Rust `-> Result<Config, Refusal>`, `Config` with `String`, `Option<String>`, `Vec<String>` and
@@ -6772,12 +6777,17 @@ read by the checker, the verifier and both backends.
   [vector field move](tests/must_reject/lang49_entry_move.pruv).
 
   A read `[usize]` borrows the initialized prefix of a `Vec<usize>` or a host slice.
-  The index and length rules above apply. Owned, taken and mutable `[usize]` arrays remain unsupported.
+  The index and length rules above apply. `xs.iter().count()` returns the length as `usize`.
+  A subview of a taken `Vec<usize>` borrows the vector while evaluating the range.
+  Owned, taken and mutable `[usize]` arrays remain unsupported.
   An internal function may borrow `inout xs: [R]` for a non-generic record satisfying the
   read-slice restrictions above with only `i64` fields. It accepts a mutable vector place
   or a reborrow of a mutable slice. Use `vec_at_mut::<R>(inout xs, i)` to edit an element.
-  The slice cannot be moved, replaced, resized, or passed as a vector. It has no host entry ABI.
-  See [runtime](tests/runtime/e5_slices.pruv), [read forwarding](tests/must_reject/e5_usize.pruv)
+  The slice cannot be moved, replaced, resized, or passed as a vector. A place binding cannot
+  alias the slice, either [directly](tests/must_reject/e6_slice_place.pruv) or through
+  [a conditional place](tests/must_reject/e6_slice_choice.pruv). Passing it to a read slice
+  parameter reborrows it even when a cost clause is checked at runtime. It has no host entry ABI.
+  See [slices and cost checks](tests/runtime/e5_slices.pruv), [read forwarding](tests/must_reject/e5_usize.pruv)
   and [resize rejection](tests/must_reject/e5_resize.pruv).
 
   A native `Vec<E>` can also hold a non-generic enum owning text. Alongside empty variants and i64, bool,
@@ -6803,7 +6813,19 @@ read by the checker, the verifier and both backends.
   A raw tag outside 0..=1 fails with `pruv: invalid representation: n (option tag)`. Only Some activates
   the record checks, including string lengths. Matching Some exposes the record's usual field facts.
   Tests cover [read Some and None](tests/spec/g12_4_opt_record_param.pruv) and
-  [refused inout](tests/must_reject/g12_4_opt_record_inout.pruv).
+  [refused non-leading state](tests/must_reject/g12_4_opt_record_inout.pruv).
+  A typed host entry may take `inout Option<S>` first when `S` is an owning native record eligible
+  for the read option layout. The Rust type is `&mut Option<S>`. Matching the parameter in a statement
+  lends the Some payload exclusively for the arm. Writes update that record on normal exit and early
+  return. None has no payload. Whole-option assignment remains forbidden. The LLVM binding moves the
+  active payload into a native option slot with a byte tag and adopts the final value once. There is
+  no raw C entry for this form. Tests cover [mutation](tests/runtime/e6_owned.pruv),
+  [reborrowing the owner](tests/must_reject/e6_alias.pruv), [live field views](tests/must_reject/e6_live.pruv)
+  and [postconditions on early return](tests/must_reject/e6_proof.pruv).
+  In typed entry and vector element records an `Option<Vec<String>>` field uses the native
+  optional descriptor layout, including inside `Option<Vec<R>>`. None, Some of an empty vector
+  and Some of a populated vector remain distinct. Copying the enclosing record copies the strings
+  and both vector levels independently. See [round trip](tests/runtime/e6_owned.pruv).
   A path back to the same record, including through Option, Vec or enum payloads, is rejected
   with `codegen/unsupported_type` or the existing recursive-type diagnostic. Generic record fields,
   fixed arrays and f64 payloads remain outside this ABI. R-6p-15 inout state still admits only
@@ -6986,7 +7008,8 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   Each consumer stops as soon as its answer is known. The inline predicate reads the current
   element and may read captures. String elements reach the predicate as borrowed `str`.
   [Bounds and runtime](tests/spec/lang39_consumers.pruv), [wrong result type](tests/must_reject/lang39_consumer_callback.pruv),
-  [escaping predicate](tests/must_reject/lang39_consumer_escape.pruv).
+  [escaping predicate](tests/must_reject/lang39_consumer_escape.pruv),
+  [host-view captures](tests/runtime/e6_host.pruv), [unproved capture index](tests/must_reject/e6_host.pruv).
 - R-6q-5 **Mutable iterator loops (P16).** `for x in P.iter_mut()`, `for x in P.iter_mut().rev()`,
   `for (i, x) in P.iter_mut().enumerate()` and `for (x, y) in P.iter_mut().zip(Q.iter())` iterate a mutable place `P`
   (a `let mut` slice or fixed array, an `inout` slice parameter, or a field path of one) of the R-6q-2 scalar element
@@ -8664,6 +8687,7 @@ docs/RUST_PARITY_SPEC.md section 17.
   non-decreasing, with **no** order guaranteed for ties. Rust uses the corresponding unstable slice methods.
   LLVM uses insertion sort through 20 elements and max-heapsort above that, with one held element,
   no heap scratch and O(n log n) worst-case comparisons. See [both backends and allocation counts](tests/spec/bm25g_sort.pruv),
+  [nested host captures at the 20-element boundary](tests/runtime/e6_host_sort.pruv),
   [caller proof](tests/spec/r6z2_vec_sort_proof.pruv) and [unprovable tie order](tests/spec/bm25g_tie.pruv).
   Tests are [runtime](tests/runtime/r6z2_vec_sort_run.pruv), [merge path](tests/runtime/r6z2_vec_sort_merge_run.pruv),
   [enum elements](tests/runtime/r6z2_vec_sort_enum_run.pruv),
