@@ -1,4 +1,4 @@
-# engineimport 0.2.1
+# engineimport 0.3.0
 
 Pure parser for Lair's engine import: Claude, Grok, Qwen, Codex and OpenCode histories, listings,
 directories, session bindings and Grok copy policy. Callers pass bytes they have already read. The
@@ -26,6 +26,7 @@ License: MIT or Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`).
 | `ranges(engine, size, lim) -> Ranges` | Bytes to read: `{prefix, suffix}` of a file of `size` bytes |
 | `inspect(engine, b, meta, activity, live_pid, folder, thread, path, mtime, now, size, lim) -> Import` | Listing and history of one session. Claude, Grok and Qwen read the window and the listing edges. OpenCode takes the export. More than 32 MiB gives no turns and `omitted`. Codex takes the whole RPC document |
 | `codex_start(head, folder, thread, lim)`, `codex_more(s)`, `codex_page(s, page)`, `codex_finish(s)` | Codex read one page at a time, newest first, with the same result as `inspect` |
+| `codex_borrow_pair(inout s, promptBytes, replyBytes, start, end)` | Reserve a single nonblank, unmodified prompt and answer without copying either. Pass exact UTF-8 sizes, no tools or plan. A nonnegative result is the newest-first index to fill from immutable host strings after successful finish (output is oldest first). On -1 send the turn normally, on -2 stop. End each open page with codex_decoded, even for an empty remainder. |
 | `codex_decoded(inout s, fields, more)` | Pass an already decoded page as field triples. Start each turn with an empty string, start time and end time. Follow with item type, phase and text for each item. |
 | `window_read(b, engine, initial, initial_model, lim) -> Record` | Claude, Grok or Qwen history over the last `lim.window` bytes of `b`, starting from the given title and model. `omitted` is set when `b` is longer than the window |
 | `window_edge(b, engine, tail, lim) -> Edge` | Listing fields from the first (`tail` false) or last `lim.head` bytes of `b` (Claude, Grok or Qwen) |
@@ -100,7 +101,7 @@ build exports `inspect` and `codex_page` as Promises that accept an `AbortSignal
 ## Bundle
 
 ```sh
-python3 bundle.py --out DIR                        # DIR/engineimport-0.2.1.tar.gz and .sha256
+python3 bundle.py --out DIR                        # DIR/engineimport-0.3.0.tar.gz and .sha256
 python3 bundle.py --out DIR --check /path/to/pruvc --node
 ```
 

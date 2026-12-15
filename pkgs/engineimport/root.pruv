@@ -36,6 +36,12 @@ pub fn codex_page(take s: crate::catalog::CodexState, page: [u8]) -> crate::cata
   requires crate::catalog::codex_ok(s)
   ensures crate::catalog::codex_ok(result)
 { return crate::catalog::codex_page(move s,page); }
+// Reserve an unchanged prompt/reply pair before the remaining fields of a page.
+pub fn codex_borrow_pair(inout s: crate::catalog::CodexState, prompt: i64, reply: i64, start: str, end: str) -> i64 ! alloc
+  requires crate::catalog::codex_ok(s)
+  ensures crate::catalog::codex_ok(s)
+  ensures result >= -2 && result < crate::limits::TURNS_MAX
+{ return crate::exports::borrow_pair(inout s.acc,prompt,reply,start,end); }
 pub fn codex_decoded(inout s: crate::catalog::CodexState, take fields: Vec<crate::exports::Field>, more: bool) -> () ! alloc
   requires crate::catalog::codex_ok(s)
   ensures crate::catalog::codex_ok(s)
