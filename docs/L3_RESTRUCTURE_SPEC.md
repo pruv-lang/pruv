@@ -1195,6 +1195,9 @@ Gaps found in R bundles, worked around and batched into one language bundle when
 | G-B2-L2 | Rust `borrow_signature` reports one message for all positions; Python splits it per position. | Split the Rust messages per position like Python. Open. |
 | G-B2-L3 | `inout str` `from` sources are checked differently (`pruvc/check.py` ~1566 vs `check.rs` check_modes). | Align the accepted sources in both compilers. Open. |
 | G-B2-L4 | SPEC.md ~1506 still says borrowing structs are "Rust only", but B2 added LLVM support. B2 also did not rerun the full suites after its audit fixes (CI covers it). | Fix the wording. Closed in B7: the R-6g-11 *Code* item now says both backends and points to R-6g9-1 / R-6g9-2 for LLVM. |
+| G-PKG-1 | The LLVM host ABI cannot take a nested `inout` state (a struct field that is itself passed `inout` through a host entry); engineimport keeps such state on the Rust backend only (PARSERPKG). | Lower nested `inout` state through the LLVM host ABI like a top-level `inout` parameter. Open. |
+| G-PKG-2 | LLVM `--rust-bindings` exposes only the encoded type names, while `--emit rs` also re-exports module public types by path under `pruv_paths` (PARSERPKG). | Emit the same `pruv_paths` re-exports in the LLVM Rust bindings. Open. |
+| G-PKG-3 | Advisory: the N-API host ignores the returned status when it removes the onabort listener, deletes a reference and runs the cleanup hook (PARSERPKG audit). | Check and report those statuses, or document why each is safe to ignore. Open. |
 
 Queued with the debt list (not product perf):
 
