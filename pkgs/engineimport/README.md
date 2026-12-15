@@ -26,8 +26,8 @@ License: MIT or Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`).
 | `ranges(engine, size, lim) -> Ranges` | Bytes to read: `{prefix, suffix}` of a file of `size` bytes |
 | `inspect(engine, b, meta, activity, live_pid, folder, thread, path, mtime, now, size, lim) -> Import` | Listing and history of one session. Claude, Grok and Qwen read the window and the listing edges. OpenCode takes the export. More than 32 MiB gives no turns and `omitted`. Codex takes the whole RPC document |
 | `codex_start(head, folder, thread, lim)`, `codex_more(s)`, `codex_page(s, page)`, `codex_finish(s)` | Codex read one page at a time, newest first, with the same result as `inspect` |
-| `window_read(b, engine, initial, initial_model, lim) -> Record` | Claude, Grok or Qwen history over the window bytes (the `suffix` span of `ranges`), starting from the given title and model |
-| `window_edge(b, engine, tail, lim) -> Edge` | Listing fields from the first (`tail` false) or last `lim.head` bytes of a Claude, Grok or Qwen file |
+| `window_read(b, engine, initial, initial_model, lim) -> Record` | Claude, Grok or Qwen history over the last `lim.window` bytes of `b`, starting from the given title and model. `omitted` is set when `b` is longer than the window |
+| `window_edge(b, engine, tail, lim) -> Edge` | Listing fields from the first (`tail` false) or last `lim.head` bytes of `b` (Claude, Grok or Qwen) |
 | `directory(input, folder, now, lim) -> [Listing]` | Ranks session files or Grok summaries (at most 50) |
 | `bindings(input, temporary_prefix)` | Engine/thread keys with their owning session |
 | `policies(input, home)` | Project names, home choice and Grok copy rules |
@@ -35,7 +35,13 @@ License: MIT or Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`).
 Rust and wasm32 callers of the core crate name the result types by their module paths, such as
 `engineimport::catalog::Import`, `engineimport::catalog::Listing`, `engineimport::catalog::CodexState`,
 `engineimport::data::Record` and `engineimport::window::Edge`. `Limits`, `Effective` and `Ranges` are at
-the crate root.
+the crate root. The same paths are under `engineimport::pruv_paths` (such as
+`engineimport::pruv_paths::catalog::Import`); a crate item of your own with a module's name wins over the
+root path.
+
+`b` of `inspect`, `window_read` and `window_edge` is the same buffer: the `prefix` bytes of `ranges` from the start
+of the file followed by its `suffix` bytes from the end, or the whole file when `suffix` is 0. Pass it whole, never
+the suffix alone. The suffix is max(`head`, `window`) bytes, so both readers stay inside it for any accepted limits.
 
 Byte fields such as prompt and reply stay bytes. Titles are folded to one line of at most 120
 UTF-16 units. The 200-unit listing title cut is not in the package; the host applies it.

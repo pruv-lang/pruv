@@ -50,6 +50,10 @@ prompt, a 9 MiB reply and 20000 tool parts), ancestry cycles, plan changes,
 turn and byte limits, RPC failures and database metadata. Three directories test the distinct
 Claude, Qwen and Grok rules for choosing 50 items.
 
+For the 122 Claude, Grok and Qwen cases each runner also writes `window_read` and both
+`window_edge` ends on the `ranges` buffer, with the Lair limits and with a 4 KiB head over a 1 KiB
+window. No oracle covers these, so every runner must match the hand Rust output.
+
 The three `claude-utf16-*` cases exercise both the title after whitespace
 folding (120 UTF-16 units) and the trimmed plan item (200 units). A final
 emoji ends one unit below the limit, at the limit or one unit beyond it.

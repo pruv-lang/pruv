@@ -37,19 +37,76 @@ fn opt(out: &mut String, key: &str, v: &str) {
         write!(out, ",\"{key}\":{}", quote(v)).unwrap()
     }
 }
-fn case(dir: &Path) -> String {
-    let engine = dir
-        .file_name()
+// The read object without its braces; a macro because the three builds name the record type differently.
+macro_rules! record {
+    ($s:expr, $r:expr) => {{
+        let s: &mut String = $s;
+        let r = $r;
+    if !r.error.is_empty() {
+        write!(s, "\"error\":{}", quote(&r.error)).unwrap()
+    } else {
+        write!(s, "\"omittedBefore\":{},\"turns\":[", r.omitted).unwrap();
+        for (i, t) in r.turns.iter().enumerate() {
+            if i != 0 {
+                s.push(',')
+            }
+            write!(
+                s,
+                "{{\"prompt\":{},\"reply\":{},\"tools\":{}",
+                quote(std::str::from_utf8(&t.prompt).unwrap()),
+                quote(std::str::from_utf8(&t.reply).unwrap()),
+                t.tools
+            )
+            .unwrap();
+            if let Some(v) = &t.created {
+                opt(s, "createdAt", v)
+            }
+            if let Some(v) = &t.completed {
+                opt(s, "completedAt", v)
+            }
+            if t.clipped {
+                s.push_str(",\"clipped\":true")
+            }
+            s.push('}');
+        }
+        s.push(']');
+        opt(s, "title", &r.title);
+        opt(s, "model", &r.model);
+        if !r.plan.items.is_empty() {
+            s.push_str(",\"lastPlan\":{\"items\":[");
+            for (i, item) in r.plan.items.iter().enumerate() {
+                if i != 0 {
+                    s.push(',')
+                }
+                write!(s, "{{\"text\":{}", quote(&item.text)).unwrap();
+                opt(s, "status", &item.status);
+                s.push('}');
+            }
+            s.push(']');
+            opt(s, "at", &r.plan.at);
+            if r.plan.more > 0 {
+                write!(s, ",\"more\":{}", r.plan.more).unwrap()
+            }
+            s.push('}');
+        }
+    }
+    }};
+}
+fn engine_of(dir: &Path) -> &str {
+    dir.file_name()
         .unwrap()
         .to_str()
         .unwrap()
         .split('-')
         .next()
-        .unwrap();
+        .unwrap()
+}
+// The file size and the ranges spans joined, as inspect takes them.
+fn spans(dir: &Path, engine: &str, lim: Limits) -> (i64, Vec<u8>) {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = fs::File::open(dir.join("input")).unwrap();
     let size = i64::try_from(file.metadata().unwrap().len()).unwrap();
-    let span = ranges(engine, size, LAIR);
+    let span = ranges(engine, size, lim);
     let mut input = vec![0; (span.prefix + span.suffix) as usize];
     let (head, tail) = input.split_at_mut(span.prefix as usize);
     file.read_exact(head).unwrap();
@@ -57,6 +114,48 @@ fn case(dir: &Path) -> String {
         file.seek(SeekFrom::End(-span.suffix)).unwrap();
         file.read_exact(tail).unwrap();
     }
+    (size, input)
+}
+// window_read and both window_edge ends on the ranges buffer, with the Lair limits and with a head above the
+// window. No oracle covers them: run.py compares the three builds with each other.
+fn windows(dir: &Path) -> Option<String> {
+    let engine = engine_of(dir);
+    if !matches!(engine, "claude" | "qwen" | "grok") {
+        return None;
+    }
+    let narrow = Limits { window: 1024, head: 4096, ..LAIR };
+    let mut s = String::from("[");
+    for (i, lim) in [LAIR, narrow].into_iter().enumerate() {
+        let (_, input) = spans(dir, engine, lim);
+        if i != 0 {
+            s.push(',')
+        }
+        s.push_str("{\"read\":{");
+        record!(&mut s, &window_read(&input, engine, "start", "m", lim));
+        s.push('}');
+        for tail in [false, true] {
+            let e = window_edge(&input, engine, tail, lim);
+            write!(
+                s,
+                ",\"{}\":{{\"cwd\":{},\"hasCwd\":{},\"entry\":{},\"hasEntry\":{},\"title\":{},\"at\":{}}}",
+                if tail { "tail" } else { "head" },
+                quote(&e.cwd),
+                e.has_cwd,
+                quote(&e.entry),
+                e.has_entry,
+                quote(&e.title),
+                quote(&e.at)
+            )
+            .unwrap();
+        }
+        s.push('}');
+    }
+    s.push(']');
+    Some(s)
+}
+fn case(dir: &Path) -> String {
+    let engine = engine_of(dir);
+    let (size, input) = spans(dir, engine, LAIR);
     let meta = fs::read(dir.join("meta")).unwrap();
     if engine == "bound" {
         return format!(
@@ -153,54 +252,7 @@ fn case(dir: &Path) -> String {
     opt(&mut s, "listError", &list_error);
     s.push_str(",\"read\":{");
 
-    if !r.error.is_empty() {
-        write!(s, "\"error\":{}", quote(&r.error)).unwrap()
-    } else {
-        write!(s, "\"omittedBefore\":{},\"turns\":[", r.omitted).unwrap();
-        for (i, t) in r.turns.iter().enumerate() {
-            if i != 0 {
-                s.push(',')
-            }
-            write!(
-                s,
-                "{{\"prompt\":{},\"reply\":{},\"tools\":{}",
-                quote(std::str::from_utf8(&t.prompt).unwrap()),
-                quote(std::str::from_utf8(&t.reply).unwrap()),
-                t.tools
-            )
-            .unwrap();
-            if let Some(v) = &t.created {
-                opt(&mut s, "createdAt", v)
-            }
-            if let Some(v) = &t.completed {
-                opt(&mut s, "completedAt", v)
-            }
-            if t.clipped {
-                s.push_str(",\"clipped\":true")
-            }
-            s.push('}');
-        }
-        s.push(']');
-        opt(&mut s, "title", &r.title);
-        opt(&mut s, "model", &r.model);
-        if !r.plan.items.is_empty() {
-            s.push_str(",\"lastPlan\":{\"items\":[");
-            for (i, item) in r.plan.items.iter().enumerate() {
-                if i != 0 {
-                    s.push(',')
-                }
-                write!(s, "{{\"text\":{}", quote(&item.text)).unwrap();
-                opt(&mut s, "status", &item.status);
-                s.push('}');
-            }
-            s.push(']');
-            opt(&mut s, "at", &r.plan.at);
-            if r.plan.more > 0 {
-                write!(s, ",\"more\":{}", r.plan.more).unwrap()
-            }
-            s.push('}');
-        }
-    }
+    record!(&mut s, &r);
     s.push_str("}}");
     s
 }
@@ -216,5 +268,8 @@ fn main() {
             "llvm"
         };
         fs::write(dir.join(tag), result).unwrap();
+        if let Some(w) = windows(dir) {
+            fs::write(dir.join(format!("{tag}.window")), w).unwrap();
+        }
     }
 }

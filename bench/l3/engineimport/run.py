@@ -99,6 +99,17 @@ def judge(cases, tags):
                 counts['equal'] += 1
             else:
                 failures.append((tag, p.name))
+            # window_read and window_edge have no oracle: every build must match the first one.
+            window = p / f'{tag}.window'
+            if window.exists():
+                got = digest(json.loads(window.read_bytes()))
+                row[f'{tag}.window'] = got
+                if got == row.setdefault('window', got):
+                    counts['window'] += 1
+                else:
+                    failures.append((tag + '.window', p.name))
+        if counts['window'] != SUITE['claude'] + SUITE['grok'] + SUITE['qwen']:
+            failures.append((tag + '.window', f"{counts['window']} cases"))
         print(tag, len(cases), dict(counts))
     (WORK / 'hashes.json').write_text(json.dumps(rows, indent=2, sort_keys=True) + '\n')
     if failures:

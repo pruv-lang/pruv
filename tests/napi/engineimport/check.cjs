@@ -90,35 +90,126 @@ function limits() {
   return checked;
 }
 
-// window_read and window_edge with the caller's limits: fewer turns give the last turns of the full read, a
-// head smaller than the first line finds nothing, and a value above a ceiling is refused.
+// Each limit at min-1, min, max and max+1: the value outside the range is rejected by name and every entry
+// refuses it, the value inside is accepted.
+const RANGE = {
+  window: [1, 16 * MiB], line: [8192, 16 * MiB], turns: [1, 100000], reply: [1, 16 * MiB],
+  total: [1, 256 * MiB], head: [1, 16 * MiB], items: [1, 100000], text: [1, 100000],
+};
+
+function fields() {
+  const dir = [...gen.generateCases()].find(c => c.engine === 'directory');
+  const head = Buffer.from('{"type":"user","cwd":"/work"}\n');
+  let checked = 0;
+  for (const mod of [sync, lazy]) {
+    for (const [name, [lo, hi]] of Object.entries(RANGE)) {
+      for (const v of [lo - 1, lo, hi, hi + 1]) {
+        const lim = { ...LAIR, [name]: v };
+        const bad = v < lo || v > hi;
+        assert.deepEqual(mod.effectiveLimits(lim), { applied: lim, rejected: bad ? name : '' }, `${name}=${v}`);
+        const calls = [
+          () => mod.ranges('claude', 10, lim),
+          () => mod.directory(dir.input, '/work', gen.NOW, lim),
+          () => mod.windowRead(head, 'claude', '', '', lim),
+          () => mod.windowEdge(head, 'qwen', true, lim),
+          () => mod.codexStart(Buffer.from('{}'), gen.FOLDER, gen.THREAD, lim),
+        ];
+        if (mod === sync) calls.push(() => sync.inspect('claude', head, Buffer.alloc(0), Buffer.alloc(0), ...rest({ engine: 'claude' }, head.length, gen.NOW, lim)));
+        for (const call of calls) {
+          if (bad) assert.throws(call, invalid, `${name}=${v}`); else call();
+        }
+        checked += 1;
+      }
+    }
+  }
+  return checked;
+}
+
+// The spans of ranges joined, as inspect takes them, read the same as the whole file for window_read,
+// window_edge (both ends) and inspect, also when head is larger than window.
+function joined(c, lim) {
+  const { prefix, suffix } = sync.ranges(c.engine, c.input.length, lim);
+  return Buffer.concat([c.input.subarray(0, prefix), c.input.subarray(c.input.length - suffix)]);
+}
+
+// window_read and window_edge with the caller's limits on Claude, Qwen and Grok: fewer turns give the last
+// turns of the full read, a head smaller than the first line finds nothing, a value above a ceiling is
+// refused, and the ranges buffer reads like the whole file.
 function windows() {
   const over = { ...LAIR, head: 16 * MiB + 1 };
-  const line = JSON.stringify({ type: 'user', cwd: '/work', entrypoint: 'cli', message: { role: 'user', content: 'hello there' } });
+  const line = JSON.stringify({ type: 'user', cwd: '/work', entrypoint: 'cli', timestamp: '2023-11-14T22:13:19.000Z',
+    message: { role: 'user', content: 'hello there' } });
   const head = Buffer.from(line + '\n');
   for (const mod of [sync, lazy]) {
     const edge = mod.windowEdge(head, 'claude', false, LAIR);
     assert.equal(edge.cwd, '/work');
     assert.equal(edge.hasCwd, true);
     assert.equal(edge.hasEntry, true);
-    assert.deepEqual(mod.windowEdge(head, 'claude', false, { ...LAIR, head: 16 }),
-      { cwd: '', hasCwd: false, entry: '', hasEntry: false, title: '', at: '' });
-    assert.throws(() => mod.windowEdge(head, 'claude', false, over), invalid);
+    // The tail end gives the listing time (and title), not the start fields.
+    const last = mod.windowEdge(head, 'claude', true, LAIR);
+    assert.equal(last.at, '2023-11-14T22:13:19.000Z');
+    assert.equal(last.hasCwd, false);
+    for (const tail of [false, true]) {
+      assert.deepEqual(mod.windowEdge(head, 'claude', tail, { ...LAIR, head: 16 }),
+        { cwd: '', hasCwd: false, entry: '', hasEntry: false, title: '', at: '' });
+      assert.throws(() => mod.windowEdge(head, 'claude', tail, over), invalid);
+    }
     assert.throws(() => mod.windowRead(head, 'claude', '', '', over), invalid);
   }
-  let checked = 0;
+  const sets = [
+    LAIR,
+    { ...LAIR, window: 4 * KiB, head: KiB },
+    { ...LAIR, window: KiB, head: 4 * KiB },  // head above window: the listing tail must stay whole
+    { ...LAIR, window: 256 * KiB, head: 2 * MiB },
+  ];
+  const count = { capped: 0, small: 0, large: 0, titled: 0, engines: new Set() };
   for (const c of gen.generateCases()) {
-    if (c.engine !== 'claude') continue;
-    const full = sync.windowRead(c.input, 'claude', 'start', '', LAIR);
-    if (full.error !== '' || full.turns.length < 3) continue;
-    const two = sync.windowRead(c.input, 'claude', 'start', '', { ...LAIR, turns: 2 });
-    assert.deepEqual(two.turns, full.turns.slice(-2), c.name);
-    assert.equal(two.omitted, true, c.name);
-    assert.deepEqual(lazy.windowRead(c.input, 'claude', 'start', '', { ...LAIR, turns: 2 }), two, c.name);
-    checked += 1;
+    if (!PATHS[c.engine]) continue;
+    const full = sync.windowRead(c.input, c.engine, 'start', '', LAIR);
+    if (full.error === '' && full.turns.length >= 3) {
+      const two = sync.windowRead(c.input, c.engine, 'start', '', { ...LAIR, turns: 2 });
+      assert.deepEqual(two.turns, full.turns.slice(-2), c.name);
+      assert.equal(two.omitted, true, c.name);
+      assert.deepEqual(lazy.windowRead(c.input, c.engine, 'start', '', { ...LAIR, turns: 2 }), two, c.name);
+      count.capped += 1;
+      count.engines.add(c.engine);
+    }
+    for (const lim of sets) {
+      const b = joined(c, lim);
+      const whole = sync.windowRead(c.input, c.engine, 'start', 'm', lim);
+      assert.deepEqual(sync.windowRead(b, c.engine, 'start', 'm', lim), whole, c.name);
+      if (c.input.length > lim.window) assert.equal(whole.omitted, true, c.name);
+      for (const tail of [false, true]) {
+        assert.deepEqual(sync.windowEdge(b, c.engine, tail, lim), sync.windowEdge(c.input, c.engine, tail, lim), c.name);
+        assert.deepEqual(lazy.windowEdge(b, c.engine, tail, lim), sync.windowEdge(b, c.engine, tail, lim), c.name);
+      }
+      const x = { meta: c.meta, active: Buffer.alloc(0) };
+      const at = (buf) => sync.inspect(c.engine, buf, x.meta, x.active, ...rest(c, c.input.length, gen.NOW, lim));
+      const got = at(b);
+      assert.deepEqual(got, at(c.input), c.name);
+      if (b.length < c.input.length) count.large += 1; else count.small += 1;
+      if (lim.head > lim.window && b.length < c.input.length && got.list.length && got.list[0].title !== '') count.titled += 1;
+    }
   }
-  assert.ok(checked > 0);
-  return checked;
+  // The title and time sit between the last window and the last head bytes: a suffix of only `window`
+  // bytes would lose both.
+  const at = '2023-11-14T22:13:19.000Z';
+  const filler = n => Array.from({ length: n }, (_, i) => JSON.stringify({ type: 'progress', n: i, pad: 'p'.repeat(60) }) + '\n').join('');
+  const file = Buffer.from(line + '\n' + filler(200) + JSON.stringify({ type: 'custom-title', customTitle: 'Kept title' }) + '\n' +
+    JSON.stringify({ type: 'user', timestamp: at, message: { role: 'user', content: 'later' } }) + '\n' + filler(30));
+  const c = { name: 'claude-head-over-window', engine: 'claude', input: file, meta: Buffer.alloc(0) };
+  const lim = { ...LAIR, window: KiB, head: 4 * KiB };
+  const b = joined(c, lim);
+  assert.ok(b.length < file.length && file.length - file.indexOf('Kept title') < 4 * KiB && file.length - file.indexOf('later') > KiB);
+  const edge = sync.windowEdge(b, 'claude', true, lim);
+  assert.equal(edge.title, 'Kept title');
+  assert.equal(edge.at, at);
+  const listed = sync.inspect('claude', b, c.meta, Buffer.alloc(0), ...rest(c, file.length, gen.NOW, lim));
+  assert.equal(listed.list[0].title, 'Kept title');
+  assert.deepEqual(listed, sync.inspect('claude', file, c.meta, Buffer.alloc(0), ...rest(c, file.length, gen.NOW, lim)));
+  assert.deepEqual([...count.engines].sort(), ['claude', 'grok', 'qwen']);
+  assert.ok(count.small > 0 && count.large > 0 && count.titled > 0, JSON.stringify({ ...count, engines: 0 }));
+  return count;
 }
 
 async function cases() {
@@ -343,12 +434,14 @@ async function codex() {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pruv-ei-'));
   try {
     const capped = limits();
+    const bounded = fields();
     const windowed = windows();
     const compared = await cases();
     const edges = await boundaries();
     const pages = await codex();
     console.log(`engineimport napi: ${compared} inspect cases, ${edges.shapes} size boundaries, ` +
-      `${pages} Codex page runs, ${edges.ticks} event loop ticks, ${capped} capped reads, ${windowed} window reads`);
+      `${pages} Codex page runs, ${edges.ticks} event loop ticks, ${capped} capped reads, ${bounded} limit values, ` +
+      `window reads ${windowed.capped} capped, ${windowed.small} whole, ${windowed.large} split, ${windowed.titled} titled with head > window`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
