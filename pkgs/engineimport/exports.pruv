@@ -1,3 +1,4 @@
+trusted rust fn interrupted() -> bool ensures true = "::pruv_str::interrupted";
 fn has_prefix(s: str, prefix: str) -> bool
   ensures result ==> len(prefix) <= len(s)
 {
@@ -254,6 +255,117 @@ pub fn codex_halt(inout a: CodexAcc, code: str) -> () ! alloc
   a.failure = string_from(code);
 }
 
+fn accept(inout a: CodexAcc, take raw: RawTurn) -> bool ! alloc
+  requires acc_ok(a) && !a.stopped
+  requires 0 <= raw.reply_bytes && raw.reply_bytes <= a.lim.reply
+  requires 0 <= raw.tools && raw.tools <= 1000000000000000
+  requires len(raw.created) == 0 || len(raw.created) == 24
+  requires len(raw.completed) == 0 || len(raw.completed) == 24
+  requires forall j in 0..len(raw.replies): len(raw.replies[j]) <= 1000000000
+  ensures acc_ok(a) && a.pages == old(a).pages && result == !a.stopped
+{
+  // Inspect plans before filtering turns or applying the budget.
+  if !a.plan_seen && len(raw.plan_text) > 0 {
+    a.plan_seen = true;
+    if len(raw.completed) > 0 {
+      a.last_plan = crate::plan::codex_plan(raw.plan_text, raw.completed, a.lim);
+    } else {
+      a.last_plan = crate::plan::codex_plan(raw.plan_text, raw.created, a.lim);
+    }
+  }
+
+  if len(raw.prompt) > 0 || len(raw.replies) > 0 {
+    let size: i64 = len(raw.prompt) + raw.reply_bytes;
+    if len(a.newest) >= a.lim.turns || a.bytes + size > a.lim.total {
+      a.more = true;
+      a.stopped = true;
+      return false;
+    }
+    a.bytes = a.bytes + size;
+    a.newest = vec_push::<RawTurn>(move a.newest, move raw);
+  }
+  return true;
+}
+
+fn page_end(inout a: CodexAcc, more: bool) -> bool
+  requires acc_ok(a) && !a.stopped
+  ensures acc_ok(a) && a.pages == old(a).pages + 1 && result == !a.stopped
+{
+  a.pages = a.pages + 1;
+  if !more {
+    a.stopped = true;
+    return false;
+  }
+  if a.pages == 40 {
+    a.more = true;
+    a.stopped = true;
+    return false;
+  }
+  return true;
+}
+
+pub struct Field { value: String }
+// Already-decoded RPC fields. Each triple starts a turn ("", start, end)
+// or supplies an item (type, phase, text). Missing types arrive as "unknown".
+pub fn decoded_page(inout a: CodexAcc, take fields: Vec<Field>, more: bool) -> () ! alloc
+  requires acc_ok(a)
+  ensures acc_ok(a)
+{
+  if a.stopped { return; }
+  let mut values: Vec<Field> = move fields;
+  let mut i: i64 = 0;
+  while i+3 <= len(values)
+    invariant 0 <= i && i <= len(values)
+    invariant acc_ok(a) && !a.stopped
+    decreases len(values)-i
+  {
+    let start: i64 = i;
+    let count_fields: i64 = len(values);
+    let created: String = crate::data::time_string(vec_get::<Field>(values,i+1).value);
+    let completed: String = crate::data::time_string(vec_get::<Field>(values,i+2).value);
+    i = i+3;
+    let mut raw: RawTurn = RawTurn { prompt: string_new(), replies: vec_new::<String>(), tools: 0,
+      plan_text: string_new(), created: move created, completed: move completed, reply_bytes: 0 };
+    while i+3 <= len(values) && len(vec_get::<Field>(values,i).value) > 0
+      invariant start+3 <= i && i <= len(values) && len(values) == count_fields
+      invariant acc_ok(a) && !a.stopped
+      invariant 0 <= raw.tools && raw.tools <= i && len(raw.replies) <= i
+      invariant 0 <= raw.reply_bytes && raw.reply_bytes <= a.lim.reply
+      invariant len(raw.created) == 0 || len(raw.created) == 24
+      invariant len(raw.completed) == 0 || len(raw.completed) == 24
+      invariant forall j in 0..len(raw.replies): len(raw.replies[j]) <= 1000000000
+      decreases len(values)-i
+    {
+      let kind: String = string_from(vec_get::<Field>(values,i).value);
+      let commentary: bool = vec_get::<Field>(values,i+1).value == "commentary";
+      match vec_at_mut::<Field>(inout values,i+2) {
+        Some(v) => {
+          let piece: String = replace(inout v.value,string_new());
+          if kind == "userMessage" {
+            if !crate::text::is_blank(piece) {
+              if len(raw.prompt)+len(piece)+2 > 1099511627776 { codex_halt(inout a,"read-failed"); return; }
+              crate::data::join(inout raw.prompt,piece);
+            }
+          } else if kind == "agentMessage" {
+            if !commentary && !crate::text::is_blank(piece) {
+              if len(piece) > 1000000000 { codex_halt(inout a,"read-failed"); return; }
+              raw.reply_bytes = raw.reply_bytes + len(piece);
+              if raw.reply_bytes > a.lim.reply { raw.reply_bytes = a.lim.reply; }
+              raw.replies = vec_push::<String>(move raw.replies,move piece);
+            }
+          } else if kind == "plan" {
+            if !crate::text::is_blank(piece) { raw.plan_text = move piece; }
+          } else if kind != "reasoning" { raw.tools = raw.tools+1; }
+        }
+        None => {}
+      }
+      i = i+3;
+    }
+    if !accept(inout a,move raw) { return; }
+  }
+  let next: bool = page_end(inout a,more);
+}
+
 // Reads one page object. Returns true when the next older page is needed.
 pub fn codex_step(inout a: CodexAcc, d: crate::json::JsonDocument, page: i64) -> bool ! alloc
   requires crate::json::doc_members(d) && crate::json::doc_strings(d)
@@ -263,7 +375,6 @@ pub fn codex_step(inout a: CodexAcc, d: crate::json::JsonDocument, page: i64) ->
   ensures result == !a.stopped
   ensures result ==> a.pages == old(a).pages + 1
 {
-  a.pages = a.pages + 1;
   let err: i64 = crate::data::field(d,page,"rpcError");
   if crate::data::kind(d,err) == 6 {
     a.stopped = true;
@@ -287,46 +398,18 @@ pub fn codex_step(inout a: CodexAcc, d: crate::json::JsonDocument, page: i64) ->
     invariant crate::limits::ok(a.lim) && len(a.newest) <= a.lim.turns
     invariant forall k in 0..len(a.newest): ready(a.newest[k])
     invariant 0 <= a.bytes && a.bytes <= a.lim.total
-    invariant a.pages == old(a).pages + 1 && 0 < a.pages && a.pages <= 40 && !a.stopped
+    invariant a.pages == old(a).pages && 0 <= a.pages && a.pages < 40 && !a.stopped
     decreases if turn < 0 { 0 } else { len(d.tape) - turn }
   {
     if crate::data::kind(d, turn) == 6 {
       let raw: RawTurn = read_turn(d, turn, a.lim.reply);
 
-      // Inspect plans before filtering turns or applying the budget.
-      if !a.plan_seen && len(raw.plan_text) > 0 {
-        a.plan_seen = true;
-        if len(raw.completed) > 0 {
-          a.last_plan = crate::plan::codex_plan(raw.plan_text, raw.completed, a.lim);
-        } else {
-          a.last_plan = crate::plan::codex_plan(raw.plan_text, raw.created, a.lim);
-        }
-      }
-
-      if len(raw.prompt) > 0 || len(raw.replies) > 0 {
-        let size: i64 = len(raw.prompt) + raw.reply_bytes;
-        if len(a.newest) >= a.lim.turns || a.bytes + size > a.lim.total {
-          a.more = true;
-          a.stopped = true;
-          return false;
-        }
-        a.bytes = a.bytes + size;
-        a.newest = vec_push::<RawTurn>(move a.newest, move raw);
-      }
+      if !accept(inout a,move raw) { return false; }
     }
     turn = crate::data::next(d, turn);
   }
   let cursor: String = crate::data::get(d, page, "nextCursor");
-  if len(cursor) == 0 || !has_data {
-    a.stopped = true;
-    return false;
-  }
-  if a.pages == 40 {
-    a.more = true;
-    a.stopped = true;
-    return false;
-  }
-  return true;
+  return page_end(inout a,len(cursor) > 0 && has_data);
 }
 
 pub fn codex_close(take a: CodexAcc, take head: CodexHead) -> crate::data::Record ! alloc
@@ -442,6 +525,7 @@ pub fn opencode(d: crate::json::JsonDocument, fallback: str, lim: crate::Limits)
     invariant open ==> c.active
     decreases if message < 0 { 0 } else { len(d.tape) - message }
   {
+    if interrupted() { return crate::data::fail("read-failed"); }
     let info: i64 = crate::data::field(d, message, "info");
     let parts: i64 = crate::data::field(d, message, "parts");
     if crate::data::kind(d, message) != 6 || crate::data::kind(d, info) != 6 || crate::data::kind(d, parts) != 5 {

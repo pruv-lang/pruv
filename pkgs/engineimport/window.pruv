@@ -1,14 +1,10 @@
+trusted rust fn interrupted() -> bool ensures true = "::pruv_str::interrupted";
 pub struct Edge { cwd: String, has_cwd: bool, entry: String, has_entry: bool, title: String, at: String }
 fn newline(b: [u8], start: i64, end: i64) -> i64
   requires 0 <= start && start <= end && end <= len(b)
   ensures start <= result && result <= end
 {
-  let mut i: i64 = start;
-  while i < end && b[i] != 10
-    invariant start <= i && i <= end
-    decreases end-i
-  { i = i+1; }
-  return i;
+  return find_byte(b,10,start,end);
 }
 pub fn edge(b: [u8], qwen: bool, tail: bool, head: i64) -> Edge ! alloc
   requires 1 <= head
@@ -83,20 +79,70 @@ fn dropped(head: str, engine: str) -> bool ! alloc {
 }
 fn decode(b: [u8]) -> str ! alloc { return string_into_str(string_from_utf8_lossy(b)); }
 
-// Keep byte ranges and ancestry only. Replay the selected branch in file order.
-struct Slot { lo: i64, hi: i64, uuid: String, parent: String, dropped: bool }
-fn chain(slots: Vec<Slot>, leaf: i64, data: [u8], inout c: crate::turns::Collector,
+// Resolve ancestry after scanning. Keep only the effects of a row, never
+// a JSON tree or a position that requires parsing the same row again.
+struct Slot {
+  uuid: String, parent: String, dropped: bool, at: String, prompt: String,
+  replies: Vec<String>, tools: i64, model: String, plan: crate::data::Plan
+}
+fn blank() -> Slot ! alloc
+  ensures result.tools == 0 && len(result.replies) == 0
+{
+  let mut plan: crate::data::Plan = crate::data::empty_plan();
+  // Distinguish "no change" from an explicit empty todo list.
+  plan.more = -1;
+  return Slot { uuid: string_new(), parent: string_new(), dropped: false, at: string_new(),
+    prompt: string_new(), replies: vec_new::<String>(), tools: 0, model: string_new(), plan: move plan };
+}
+fn project(d: crate::json::JsonDocument, lim: crate::Limits) -> Slot ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+  requires crate::json::doc_parents(d) && crate::json::doc_ordered(d) && d.tape[4] == -1
+  requires crate::limits::ok(lim)
+{
+  let mut row: Slot = blank();
+  row.uuid = crate::data::get(d,0,"uuid");
+  row.parent = crate::data::get(d,0,"parentUuid");
+  row.at = crate::data::iso(d,crate::data::field(d,0,"timestamp"));
+  row.prompt = crate::messages::human(d,true);
+  if !crate::data::is(d,0,"type","assistant") { return move row; }
+  row.model = crate::data::get(d,0,"model");
+  let msg: i64 = crate::data::field(d,0,"message");
+  let parts: i64 = crate::data::field(d,msg,"parts");
+  if crate::data::kind(d,parts) != 5 { return move row; }
+  crate::plan::parts_plan(inout row.plan,d,parts,row.at,true,lim);
+  assert row.tools == 0 && len(row.replies) == 0;
+  let mut i: i64 = crate::data::first(d,parts);
+  while i >= 0
+    invariant -1 <= i && i < len(d.tape)/6
+    invariant i >= 0 ==> row.tools <= i && len(row.replies) <= i
+    decreases if i < 0 { 0 } else { len(d.tape)-i }
+  {
+    if crate::data::kind(d,i) == 6 && !crate::data::flag(d,i,"thought") {
+      let id: i64 = crate::data::field(d,i,"text");
+      if crate::data::kind(d,id) == 4 {
+        row.replies = vec_push::<String>(move row.replies,crate::data::text(d,id));
+      } else if crate::data::kind(d,crate::data::field(d,i,"functionCall")) == 6 {
+        row.tools = row.tools+1;
+      }
+    }
+    i = crate::data::next(d,i);
+  }
+  return move row;
+}
+fn chain(take rows: Vec<Slot>, leaf: i64, inout c: crate::turns::Collector,
          inout model: String, inout plan: crate::data::Plan) -> bool ! alloc
   requires crate::turns::ok(c) && c.begun == 0
-  requires len(slots) <= crate::limits::WINDOW_MAX
-  requires forall j in 0..len(slots): 0 <= slots[j].lo && slots[j].lo <= slots[j].hi && slots[j].hi <= len(data)
+  requires len(rows) <= crate::limits::WINDOW_MAX
   ensures crate::turns::ok(c)
 {
+  let mut slots: Vec<Slot> = move rows;
   let mut by_uuid: HashMap<String,i64> = map_new::<String,i64>();
   let mut start: i64 = -1;
   for i in 0..len(slots)
+    invariant crate::turns::ok(c)
     invariant len(by_uuid) <= i
   {
+    if interrupted() { return true; }
     if len(vec_get::<Slot>(slots,i).uuid) > 0 {
       by_uuid = map_insert::<String,i64>(move by_uuid,string_from(vec_get::<Slot>(slots,i).uuid),i);
       start = i;
@@ -107,9 +153,11 @@ fn chain(slots: Vec<Slot>, leaf: i64, data: [u8], inout c: crate::turns::Collect
   let mut seen: HashSet<String> = set_new::<String>();
   let mut cut: bool = false;
   while cursor >= 0 && cursor < len(slots)
+    invariant crate::turns::ok(c)
     invariant len(seen) <= count(j in 0..len(slots): set_contains::<String>(seen,slots[j].uuid))
     decreases len(slots)+1-len(seen)
   {
+    if interrupted() { return true; }
     let added: bool = set_insert::<String>(inout seen,vec_get::<Slot>(slots,cursor).uuid);
     if !added || len(vec_get::<Slot>(slots,cursor).parent) == 0 { break; }
     match map_get::<String,i64>(by_uuid,vec_get::<Slot>(slots,cursor).parent) {
@@ -123,6 +171,7 @@ fn chain(slots: Vec<Slot>, leaf: i64, data: [u8], inout c: crate::turns::Collect
     invariant crate::turns::ok(c) && c.begun <= i
     invariant crate::turns::tools_within(c, crate::json::MAX_RECORDS * i)
   {
+    if interrupted() { return true; }
     if vec_get::<Slot>(slots,i).dropped {
       if started { crate::turns::skip_user(inout c); }
       pending = true;
@@ -134,11 +183,25 @@ fn chain(slots: Vec<Slot>, leaf: i64, data: [u8], inout c: crate::turns::Collect
     }
     if !started && pending { crate::turns::skip_user(inout c); }
     started = true;
-    let raw: str = decode(subview(data,vec_get::<Slot>(slots,i).lo,vec_get::<Slot>(slots,i).hi));
-    let bytes: ref [u8] = str_bytes(raw);
-    match crate::parse::parse_json(bytes) {
-      crate::json::JsonParse::Parsed(d) => { crate::messages::consume(d,"qwen",inout c,inout model,inout plan); }
-      crate::json::JsonParse::Failed(e) => {}
+    match vec_at_mut::<Slot>(inout slots,i) {
+      Some(row) => {
+        if len(row.at) != 0 && len(row.at) != 24 { return true; }
+        if len(row.prompt)>0 && len(row.prompt)<=1000000000 {
+          crate::turns::begin(inout c,row.prompt,crate::data::stamp(row.at));
+        } else {
+          if len(row.model)>0 { model = string_from(row.model); }
+          if row.plan.more >= 0 { plan = replace(inout row.plan,crate::data::empty_plan()); }
+          for j in 0..len(row.replies)
+            invariant crate::turns::ok(c) && c.begun <= i
+            invariant crate::turns::tools_within(c,crate::json::MAX_RECORDS*i)
+          {
+            let piece: ref str = vec_get::<String>(row.replies,j);
+            if len(piece)<=1000000000 { crate::turns::answer(inout c,piece,crate::data::stamp(row.at)); }
+          }
+          if row.tools >= 0 && row.tools <= crate::json::MAX_RECORDS { crate::turns::tool(inout c,row.tools); }
+        }
+      }
+      None => {}
     }
   }
   return cut;
@@ -163,12 +226,12 @@ pub fn read(b: [u8], engine: str, take initial: String, take initial_model: Stri
     invariant 0 <= i && i <= len(b)+1
     invariant len(b) - i <= w && 1 <= w && w <= crate::limits::WINDOW_MAX
     invariant len(slots) <= w - len(b) + i && len(slots) <= w
-    invariant forall j in 0..len(slots): 0 <= slots[j].lo && slots[j].lo <= slots[j].hi && slots[j].hi <= len(b)
     invariant crate::turns::ok(c) && c.begun <= w - len(b) + i
     invariant engine == "qwen" ==> c.begun == 0
     invariant crate::turns::tools_within(c, crate::json::MAX_RECORDS * (w - len(b) + i))
     decreases len(b)+1-i
   {
+    if interrupted() { return crate::data::fail("read-failed"); }
     let lo: i64 = i;
     let hi: i64 = newline(b,i,len(b));
     i = hi+1;
@@ -176,14 +239,20 @@ pub fn read(b: [u8], engine: str, take initial: String, take initial_model: Stri
       let head: str = decode(subview(b,lo,lo+8192));
       if dropped(head,engine) {
         if engine == "qwen" {
-          slots = vec_push::<Slot>(move slots,Slot { lo: lo, hi: hi, uuid: string_new(), parent: string_new(), dropped: true });
+          let mut gap: Slot = blank();
+          gap.dropped = true;
+          slots = vec_push::<Slot>(move slots,move gap);
         } else { crate::turns::skip_user(inout c); }
       }
       continue;
     }
     if hi == len(b) { break; }
-    let raw: str = decode(subview(b,lo,hi));
-    let bytes: ref [u8] = str_bytes(raw);
+    // Borrow ordinary lines. Only allocate a replacement for damaged UTF-8.
+    let line: ref [u8] = subview(b,lo,hi);
+    let mut repaired: String = string_new();
+    if !utf8_valid(line) { repaired = string_from_utf8_lossy(line); }
+    let fixed: str = string_into_str(move repaired);
+    let bytes: ref [u8] = if len(fixed)>0 { str_bytes(fixed) } else { line };
     match crate::parse::parse_json(bytes) {
       crate::json::JsonParse::Failed(e) => {}
       crate::json::JsonParse::Parsed(d) => {
@@ -197,21 +266,21 @@ pub fn read(b: [u8], engine: str, take initial: String, take initial_model: Stri
             }
           }
           if engine == "qwen" {
-            let uuid: String = crate::data::get(d,0,"uuid");
-            if len(uuid)>0 && (crate::data::is(d,0,"type","user") || crate::data::is(d,0,"type","assistant") || crate::data::is(d,0,"type","tool_result")) {
+            let row: Slot = project(d,lim);
+            if len(row.uuid)>0 && (crate::data::is(d,0,"type","user") || crate::data::is(d,0,"type","assistant") || crate::data::is(d,0,"type","tool_result")) {
               leaf = len(slots);
             }
-            slots = vec_push::<Slot>(move slots,Slot { lo: lo, hi: hi, uuid: move uuid, parent: crate::data::get(d,0,"parentUuid"), dropped: false });
+            slots = vec_push::<Slot>(move slots,move row);
           } else {
             if engine == "claude" { crate::plan::track(inout tracker,d); }
-            crate::messages::consume(d,engine,inout c,inout model,inout plan);
+            crate::messages::consume(d,engine,inout c,inout model);
           }
         }
       }
     }
   }
   if engine == "qwen" {
-    let cut: bool = chain(slots,leaf,b,inout c,inout model,inout plan);
+    let cut: bool = chain(move slots,leaf,inout c,inout model,inout plan);
     omitted = omitted || cut;
   }
   if engine == "claude" { plan = crate::plan::last(move tracker, lim); }
