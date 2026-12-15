@@ -36,6 +36,10 @@ pub fn codex_page(take s: crate::catalog::CodexState, page: [u8]) -> crate::cata
   requires crate::catalog::codex_ok(s)
   ensures crate::catalog::codex_ok(result)
 { return crate::catalog::codex_page(move s,page); }
+pub fn codex_decoded(inout s: crate::catalog::CodexState, take fields: Vec<crate::exports::Field>, more: bool) -> () ! alloc
+  requires crate::catalog::codex_ok(s)
+  ensures crate::catalog::codex_ok(s)
+{ crate::exports::decoded_page(inout s.acc,move fields,more); }
 pub fn codex_finish(take s: crate::catalog::CodexState) -> crate::catalog::Import ! alloc
   requires crate::catalog::codex_ok(s)
   ensures len(result.list) <= 50

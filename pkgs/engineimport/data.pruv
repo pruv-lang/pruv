@@ -91,7 +91,7 @@ fn decimal(s: str) -> bool {
   }
   return len(s)>0;
 }
-fn time_string(s: str) -> String ! alloc
+pub fn time_string(s: str) -> String ! alloc
   ensures len(result) == 0 || len(result) == 24
 {
   let t: ref str = crate::text::trim(s);

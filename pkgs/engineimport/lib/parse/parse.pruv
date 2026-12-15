@@ -40,6 +40,20 @@ fn string_token(input: [u8], start: i64, end: i64, inout pos: i64) -> Result<boo
   ensures !is_ok(result) ==> (err_val(result).position == pos && 0 < err_val(result).kind && err_val(result).kind <= 17)
 {
   pos = pos + 1;
+  // The overwhelmingly common case is an unescaped string. Scan whole
+  // words and validate its UTF-8 span, falling back for escaped strings.
+  if end - pos >= 16 {
+    let stop: i64 = skip_to_escape(input,pos,end);
+    if stop < end && input[stop] == 34 {
+      let invalid: i64 = crate::lex::validate_utf8(input,pos,stop);
+      if invalid >= 0 {
+        pos = invalid;
+        return Err::<bool, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 4 });
+      }
+      pos = stop+1;
+      return Ok::<bool, crate::lex::Fault>(true);
+    }
+  }
   let mut plain: bool = true;
   while pos < end
     invariant start < pos && pos <= end && end <= len(input)
@@ -795,6 +809,7 @@ fn scan_records(input: [u8], inout tape: [i64], max_records: i64, max_depth: i64
 }
 
 // JSON entry checks UTF-8 while scanning each string.
+trusted rust fn interrupted() -> bool ensures true = "::pruv_str::interrupted";
 fn record_json(input: [u8], inout pos: i64, inout tape: [i64], parent: i64, depth: i64, key: bool) -> Result<(), crate::lex::Fault> ! alloc
   requires 0 <= pos && pos <= len(input) && len(input) <= crate::json::MAX_INPUT
   requires 0 <= depth && depth <= 128 && len(tape) % 6 == 0 && len(tape) <= crate::json::MAX_TAPE
@@ -817,6 +832,9 @@ fn record_json(input: [u8], inout pos: i64, inout tape: [i64], parent: i64, dept
   ensures (!key && depth < 128 && len(old(tape)) < crate::json::MAX_TAPE && old(pos) + 2 == len(input) && input[old(pos)] == 123 && input[old(pos) + 1] == 125) ==> (is_ok(result) && pos == len(input))
   decreases 5 * (129 - depth) + 2
 {
+  if len(input) > 65536 && pos+2 < len(input) && len(tape) % 1536 == 0 && interrupted() {
+    return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 18 });
+  }
   let end: i64 = len(input);
   crate::lex::skip_whitespace(input, inout pos, end);
   let start: i64 = pos;
@@ -1277,7 +1295,7 @@ pub fn parse_json(input: [u8]) -> crate::json::JsonParse from(input) ! alloc
   let root: Result<(), crate::lex::Fault> = scan_records_json(input, inout tape);
   match root {
     Err(fault) => {
-      if fault.kind != 4 {
+      if fault.kind != 4 && fault.kind != 18 {
         let invalid: i64 = crate::lex::validate_utf8(input, fault.position, n);
         if invalid >= 0 { return crate::json::JsonParse::Failed(crate::json::JsonError { position: invalid, kind: 4 }); }
       }
