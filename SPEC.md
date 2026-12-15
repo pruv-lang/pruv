@@ -6700,7 +6700,14 @@ read by the checker, the verifier and both backends.
   supported by the native entry layout. Only the first parameter may be mutable state. The binding moves
   each field into the native layout, converts element arrays where layouts differ and transfers the final
   fields back to the same host record on return. Element arrays need not retain their addresses or capacity.
-  These entries have no raw C symbol. See [nested state](tests/runtime/e4_nested_state.pruv) and
+  G-PKG-1 also admits a state with a direct record field, even without a vector. The state and
+  its children must satisfy the recursive native entry record layout. Children can themselves hold
+  records, String, supported vectors (including vectors of records), scalars and options. The typed
+  binding takes `&mut State`, leaves a valid empty value during conversion, and writes back the final
+  state on every return, including an early return or `Err`. A process stop does not return.
+  See [nested write-back](tests/runtime/gpkg1_state.pruv) and [unsupported map](tests/must_reject/gpkg1_map_state.pruv).
+  These entries have no raw C symbol. See [raw C rejection](tests/must_reject/gpkg1_raw_state.pruv),
+  [nested state](tests/runtime/e4_nested_state.pruv) and
   [state position](tests/must_reject/e4_state_position.pruv).
   Tests: [scalar state](tests/spec/r6f_2_llvm_entry.pruv), [value-only vector field rejection](tests/spec/r6p_15_state_vec.pruv), [C and Rust ownership checks](tests/abi/check_owned_state.py),
   [C layout and overlap](tests/abi/winci/c_caller_p12g_state.c).
@@ -7015,8 +7022,7 @@ read by the checker, the verifier and both backends.
   and both vector levels independently. See [round trip](tests/runtime/e6_owned.pruv).
   A path back to the same record, including through Option, Vec or enum payloads, is rejected
   with `codegen/unsupported_type` or the existing recursive-type diagnostic. Generic record fields,
-  fixed arrays and f64 payloads remain outside this ABI. R-6p-15 inout state still admits only
-  integer, bool, String and [u8] fields.
+  fixed arrays and f64 payloads remain outside this ABI. R-6p-15 defines the separate rules for flat and nested `inout` state.
   Entry records may also contain `Option<Vec<i64>>` or `Option<Vec<bool>>`. A tag byte at offset 0
   selects None (0) or Some (1). Only Some has an active vector descriptor at offset 8 (32 bytes total,
   alignment 8). A present empty vector differs from None. Rust callers use native `Option<Vec<T>>`;

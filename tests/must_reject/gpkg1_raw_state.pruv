@@ -1,0 +1,3 @@
+pub struct Inner { count: i64 }
+pub struct State { inner: Inner }
+pub fn update(inout s: State) -> () { s.inner.count = 0; }

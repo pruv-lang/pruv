@@ -1,0 +1,36 @@
+// Even a state with no vector or owning fields uses a typed inout entry.
+pub struct Flags { seen: bool, count: i64 }
+pub struct Plain { flags: Flags }
+pub fn mark(inout s: Plain) -> bool {
+  let before: bool = s.flags.seen;
+  s.flags.seen = true;
+  return before;
+}
+
+pub struct Item { name: String }
+pub struct Plan { title: String, items: Vec<Item> }
+pub struct Page { plan: Plan, note: Option<String> }
+pub struct State { page: Page, rows: Vec<Item>, flags: Flags, status: Option<i64> }
+
+// No top-level vector: ownership is reached only through the child.
+pub fn retitle(inout p: Page, stop: bool) -> bool ! alloc {
+  p.plan.title = string_from("replaced");
+  if stop { return false; }
+  p.plan.items = vec_new::<Item>();
+  return true;
+}
+
+pub fn apply_page(inout s: State, take rows: Vec<Item>, fail: bool) -> Result<i64, i64> ! alloc
+  requires len(s.page.plan.items) < 1000
+{
+  s.page.plan.items = vec_push::<Item>(move s.page.plan.items, Item { name: string_from("added") });
+  s.page.plan.title = string_from("changed");
+  s.page.note = None;
+  s.status = Some(7);
+  if fail { return Err::<i64, i64>(-3); }
+  s.rows = move rows;
+  s.flags.seen = true;
+  s.page.note = Some(string_from("done"));
+  s.status = None;
+  return Ok::<i64, i64>(len(s.rows));
+}

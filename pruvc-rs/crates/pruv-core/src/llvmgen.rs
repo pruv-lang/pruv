@@ -212,16 +212,18 @@ pub(crate) fn host_state<'a>(tt: &'a TypeTable, p: &Param) -> Option<&'a StructD
         || host_option_payload(&f.ty).is_some_and(|t| t == "i64" || t == "bool" || t == "u8" || crate::intwidth::is_wide_arg(t)))) {
         return Some(s);
     }
-    // The typed binding can leave each top-level slot initialized with Default
-    // while the native mirror owns its buffers. Keep value-only vectors on the old ABI.
+    // Entry layout validation already walks the entire acyclic field graph.
+    // A direct child record opts into typed transfer, even for a value-only
+    // child. Keep the existing restriction for vector-only state.
     if tt.raw_c { return None; }
-    host_record_any(tt, &p.ty).filter(|s| nested_state(s)
-        && s.fields.iter().all(|f| flat_record_field(&f.ty) || f.ty.starts_with("vec<") || host_option_payload(&f.ty).is_some())
-        && s.fields.iter().any(|f| host_vec_struct_any(tt, &f.ty).is_some_and(|e| field_owns_storage(tt, &e.name))))
+    host_record_any(tt, &p.ty).filter(|s| s.fields.iter().any(|f| matches!(tt.decl(&f.ty), Some(TypeDecl::Struct(_))))
+        || s.fields.iter().all(|f| flat_record_field(&f.ty) || f.ty.starts_with("vec<") || host_option_payload(&f.ty).is_some())
+            && s.fields.iter().any(|f| host_vec_struct_any(tt, &f.ty).is_some_and(|e| field_owns_storage(tt, &e.name))))
 }
 
+/// On an admitted state, only flat fields and scalar options use the old ABI.
 pub(crate) fn nested_state(s: &StructDecl) -> bool {
-    s.fields.iter().any(|f| f.ty.starts_with("vec<"))
+    s.fields.iter().any(|f| !flat_record_field(&f.ty) && host_option_payload(&f.ty).is_none())
 }
 
 pub(crate) fn host_option_payload(ty: &str) -> Option<&str> {
@@ -17150,6 +17152,9 @@ pub(crate) fn typed_f64_scalars(f: &Function, tt: &TypeTable) -> bool {
 fn native_layout_type(tt: &TypeTable, p: Option<&Param>, ty: &str) -> bool {
     wide_option(ty) || host_enum(tt, ty).is_some() || host_vec_struct(tt, ty).is_some_and(expanded_host_record)
         || p.map_or_else(|| host_record_result(tt, ty).is_some(), |p| p.mode_pos.is_none() && host_record_param(tt, p).is_some())
+        // Preserve the flat float adapter. Owning nested state uses the native mirror.
+        || p.is_some_and(|p| p.mode_pos.is_some() && host_state(tt, p).is_some_and(nested_state)
+            && !tt.decl(ty).is_some_and(|d| crate::emit_common::flat_abi_record(d, &tt.decls)))
         || host_option_payload(ty).is_some_and(|t| host_record_any(tt, t).is_some_and(expanded_host_record))
         // GAPFIX-30 audit: `Option<Vec<R>>` read params and `Option<Vec<R>>` / `Result<Vec<R>, F>` results of a native
         // element record are on the native layout too (f64 fields as `double` slots)
