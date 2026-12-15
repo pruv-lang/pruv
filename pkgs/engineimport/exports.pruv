@@ -73,6 +73,22 @@ pub struct RawTurn {
   reply_bytes: i64,
 }
 
+// Retain one extra scalar so the collector can still distinguish an
+// exact fit from a clipped answer at a multi-byte boundary.
+fn bounded(take text: String, room: i64) -> String ! alloc
+  requires len(text) <= 1000000000 && 0 <= room && room <= crate::limits::REPLY_MAX
+  ensures len(result) <= 1000000000
+{
+  if len(text) <= room+4 { return move text; }
+  let view: ref str = text;
+  let b: ref [u8] = str_bytes(view);
+  let end: i64 = crate::turns::clip_len(b,room+4);
+  let prefix: ref [u8] = subview(b,0,end);
+  let out: String = string_from_utf8_lossy(prefix);
+  if len(out) > 1000000000 { return string_new(); }
+  return move out;
+}
+
 fn read_turn(d: crate::json::JsonDocument, turn: i64, reply: i64) -> RawTurn ! alloc
   requires 1 <= reply && reply <= crate::limits::REPLY_MAX
   requires crate::json::doc_members(d) && crate::json::doc_strings(d)
@@ -106,10 +122,11 @@ fn read_turn(d: crate::json::JsonDocument, turn: i64, reply: i64) -> RawTurn ! a
       } else if crate::data::is(d, item, "type", "agentMessage") {
         if !crate::data::is(d, item, "phase", "commentary") {
           let piece: String = item_text(d, item);
-          if !crate::text::is_blank(piece) {
+          if reply_bytes < reply && !crate::text::is_blank(piece) {
+            let room: i64 = reply-reply_bytes;
             reply_bytes = reply_bytes + len(piece);
             if reply_bytes > reply { reply_bytes = reply; }
-            replies = vec_push::<String>(move replies, move piece);
+            replies = vec_push::<String>(move replies, bounded(move piece,room));
           }
         }
       } else if crate::data::is(d, item, "type", "plan") {
@@ -282,7 +299,9 @@ fn accept(inout a: CodexAcc, take raw: RawTurn) -> bool ! alloc
       return false;
     }
     a.bytes = a.bytes + size;
-    a.newest = vec_push::<RawTurn>(move a.newest, move raw);
+    let mut kept: RawTurn = move raw;
+    kept.plan_text = string_new();
+    a.newest = vec_push::<RawTurn>(move a.newest, move kept);
   }
   return true;
 }
@@ -319,6 +338,7 @@ pub fn decoded_page(inout a: CodexAcc, take fields: Vec<Field>, more: bool) -> (
     invariant acc_ok(a) && !a.stopped
     decreases len(values)-i
   {
+    if interrupted() { codex_halt(inout a,"read-failed"); return; }
     let start: i64 = i;
     let count_fields: i64 = len(values);
     let created: String = crate::data::time_string(vec_get::<Field>(values,i+1).value);
@@ -336,6 +356,7 @@ pub fn decoded_page(inout a: CodexAcc, take fields: Vec<Field>, more: bool) -> (
       invariant forall j in 0..len(raw.replies): len(raw.replies[j]) <= 1000000000
       decreases len(values)-i
     {
+      if interrupted() { codex_halt(inout a,"read-failed"); return; }
       let kind: String = string_from(vec_get::<Field>(values,i).value);
       let commentary: bool = vec_get::<Field>(values,i+1).value == "commentary";
       match vec_at_mut::<Field>(inout values,i+2) {
@@ -347,11 +368,12 @@ pub fn decoded_page(inout a: CodexAcc, take fields: Vec<Field>, more: bool) -> (
               crate::data::join(inout raw.prompt,piece);
             }
           } else if kind == "agentMessage" {
-            if !commentary && !crate::text::is_blank(piece) {
+            if !commentary && raw.reply_bytes < a.lim.reply && !crate::text::is_blank(piece) {
+              let room: i64 = a.lim.reply-raw.reply_bytes;
               if len(piece) > 1000000000 { codex_halt(inout a,"read-failed"); return; }
               raw.reply_bytes = raw.reply_bytes + len(piece);
               if raw.reply_bytes > a.lim.reply { raw.reply_bytes = a.lim.reply; }
-              raw.replies = vec_push::<String>(move raw.replies,move piece);
+              raw.replies = vec_push::<String>(move raw.replies,bounded(move piece,room));
             }
           } else if kind == "plan" {
             if !crate::text::is_blank(piece) { raw.plan_text = move piece; }

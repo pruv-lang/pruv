@@ -176,7 +176,7 @@ pub fn byte_boundary(s: [u8], i: i64) -> bool
   return i == 0 || i == len(s) || (0 < i && i < len(s) && (s[i] < 128 || s[i] >= 192));
 }
 
-fn clip_len(s: [u8], max: i64) -> i64
+pub fn clip_len(s: [u8], max: i64) -> i64
   requires 0 <= max && max <= 100_000_000
   requires len(s) <= 1_000_000_000
   ensures result <= max
