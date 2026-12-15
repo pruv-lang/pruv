@@ -102,7 +102,8 @@ G4 A2 projects: tests/runtime/g4_*/ (listed in tests/g4/fixtures.json group "run
 root.pruv + companion modules, main.rs (the host driver, appended after `mod sol;` like tests/runtime/X.rs) and spec.json
 (the fields of tests/runtime/X.json plus the optional "gen_absent": [strings] that must NOT occur in the generated Rust,
 rust backend only). A runtime spec may list "extra_editions": [Rust editions] on which the host driver must also
-type-check (it is built and run on 2021). The project is copied to a new work directory before it is compiled; the row sample is its root.pruv.
+type-check (it is built and run on 2021), and "gen_include": true writes the driver without `mod sol;`, with
+"@GEN@" replaced by the path of the generated Rust (for a driver that include!s it at its crate root). The project is copied to a new work directory before it is compiled; the row sample is its root.pruv.
 examples/g4_*/root.pruv (+ companions) are examples rows (default / no-verify / trust-callers). G4 A3: their llvm rows run
 for real (the guard is gone); every G4 llvm row also checks the exported symbols of the .ll: the defined external symbols
 must be exactly the host-entry `pruv_abi_*` symbols (runtime projects: spec.json "llvm_exports"; project examples: the
@@ -1624,11 +1625,15 @@ def runtime_job(j, t, spec, flags, name, suffix, llvm):
             if err:
                 return False, err
         with open(main, "w") as fh:
+            text = open(drv).read()
             if rlib:
                 fh.write('#![allow(dead_code, unused_imports)]\n')
+            elif spec.get("gen_include"):   # the driver include!s the generated Rust itself at "@GEN@"
+                fh.write('#![allow(dead_code, unused_imports)]\n')
+                text = text.replace("@GEN@", gen.replace("\\", "/"))
             else:
                 fh.write('#![allow(dead_code, unused_imports)]\n#[path = "%s"] mod sol;\n' % gen.replace("\\", "/"))   # Windows: a #[path] string takes no backslash escapes
-            fh.write(open(drv).read())
+            fh.write(text)
         exe = os.path.join(work, key + "_bin")
         r = subprocess.run([RUSTC, "-O", "--edition", "2021", main, "-o", exe] + link + xlink,
                            capture_output=True, text=True, timeout=300)

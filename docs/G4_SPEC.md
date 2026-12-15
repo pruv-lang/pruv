@@ -222,7 +222,12 @@ Emit source-public types as public Rust types, with transparent fields and varia
 Private nominal types are private Rust items. Concrete generic types inherit their
 declaration's visibility; public API closure prevents private arguments leaking.
 Public Rust type emission does not grant an extended type a new host-callable ABI.
-Module public types use their encoded Rust names; no alias/re-export layer is added.
+Module public types keep their encoded Rust names and are also re-exported by module path:
+`crate::a::T` becomes `pruv_paths::a::T` in the generated file (a module named `ref` is `r#ref`).
+A glob `pub use` puts the top modules at the root too, so a host's own items of the same name
+(`extern crate alloc`, `mod x`) shadow them instead of clashing. Modules named `core`, `std` or a
+`--rust-extern` name stay under `pruv_paths` only, since at the root they would hide that crate.
+Generic public types have no path entry; their instances keep the encoded names.
 
 Keep all nongeneric definitions as specialization roots in this release.
 Roots control materialization, not export eligibility; no reachability optimization is needed.

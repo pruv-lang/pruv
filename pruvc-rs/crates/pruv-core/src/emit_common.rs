@@ -704,17 +704,22 @@ pub(crate) fn emit_record_types(
 }
 
 /// Rust module paths for the public types declared in modules of an explicit program: `crate::a::b::T` is also
-/// reachable as `a::b::T` from the crate root, through `pub use` of the encoded item (which stays as it is). The
-/// tree mirrors the Pruv module path, so equal names in different modules never meet. Pruv rejects module names
-/// starting with `pruv_` and a module that shares a name with an item, so the tree cannot clash with generated
-/// items or root items. A first component that names a `--rust-extern` crate (`externs`) is left out, since the
-/// generated code refers to that crate by the same name. Dependency package types and generic types are not mirrored.
+/// reachable as `pruv_paths::a::b::T` and, through a glob re-export, as `a::b::T` from the crate root. Each path is
+/// a `pub use` of the encoded item, which stays as it is. The tree mirrors the Pruv module path (`ref` is written
+/// `r#ref`), so equal names in different modules never meet; `pruv_` is reserved in Pruv, so `pruv_paths` and
+/// `pruv_paths_root` cannot meet a user name. The root names come in through a glob, so an item of the same name
+/// in a host that `include!`s the file wins over them instead of clashing. Top-level names that would hide a
+/// crate from code that glob-imports this one (`core`, `std` and the `--rust-extern` crates in `externs`) stay
+/// under `pruv_paths` only. Dependency package types and generic types are not mirrored.
 pub fn module_type_paths(prog: &Program, externs: &[String]) -> String {
     use std::collections::BTreeMap;
     #[derive(Default)]
     struct Node {
         items: BTreeMap<String, String>,
         children: BTreeMap<String, Node>,
+    }
+    fn rust_name(c: &str) -> String {
+        if c == crate::lexer::REF_IDENT { "r#ref".to_string() } else { c.to_string() }
     }
     fn write(node: &Node, depth: usize, out: &mut String) {
         let pad = "    ".repeat(depth);
@@ -723,14 +728,13 @@ pub fn module_type_paths(prog: &Program, externs: &[String]) -> String {
             out.push_str(&format!("{pad}pub use {sup}{stem} as {name};\n"));
         }
         for (name, child) in &node.children {
-            out.push_str(&format!("{pad}pub mod {name} {{\n"));
+            out.push_str(&format!("{pad}pub mod {} {{\n", rust_name(name)));
             write(child, depth + 1, out);
             out.push_str(&format!("{pad}}}\n"));
         }
     }
     let Some(x) = prog.explicit.as_ref() else { return String::new() };
     let mut root = Node::default();
-    let mut left: std::collections::BTreeSet<&str> = Default::default();
     for (d, public) in prog.types.iter().zip(x.type_pub.iter()) {
         let stem = d.name();
         // nongeneric program-package types declared outside the root (root types keep their source name)
@@ -742,27 +746,32 @@ pub fn module_type_paths(prog: &Program, externs: &[String]) -> String {
         if comps.len() < 2 {
             continue;
         }
-        if externs.iter().any(|e| e == comps[0]) {
-            left.insert(comps[0]);
-            continue;
-        }
         let mut node = &mut root;
         for c in &comps[..comps.len() - 1] {
             node = node.children.entry(c.to_string()).or_default();
         }
         node.items.insert(comps[comps.len() - 1].to_string(), stem.to_string());
     }
-    if root.children.is_empty() && left.is_empty() {
+    if root.children.is_empty() {
         return String::new();
     }
-    let mut out = String::from("\n// Module paths of the public module types: crate::a::T is also a::T here.\n");
-    for m in left {
-        out.push_str(&format!("// module {m} is not mirrored: the name is a --rust-extern crate\n"));
+    let mut out = String::from("\n// Module paths of the public module types: crate::a::T is pruv_paths::a::T and a::T here.\n");
+    out.push_str("#[allow(unused_imports)]\npub mod pruv_paths {\n");
+    write(&root, 1, &mut out);
+    out.push_str("}\n");
+    let kept: Vec<&String> = root
+        .children
+        .keys()
+        .filter(|m| !matches!(m.as_str(), "core" | "std") && !externs.iter().any(|e| e == *m))
+        .collect();
+    for m in root.children.keys().filter(|m| !kept.contains(m)) {
+        out.push_str(&format!("// {m} stays under pruv_paths: at the crate root it would hide the crate of that name\n"));
     }
-    for (name, child) in &root.children {
-        out.push_str(&format!("#[allow(unused_imports)]\npub mod {name} {{\n"));
-        write(child, 1, &mut out);
-        out.push_str("}\n");
+    if !kept.is_empty() {
+        let names: Vec<String> = kept.iter().map(|m| rust_name(m)).collect();
+        out.push_str("#[allow(unused_imports)]\nmod pruv_paths_root {\n");
+        out.push_str(&format!("    pub use super::pruv_paths::{{{}}};\n", names.join(", ")));
+        out.push_str("}\n#[allow(unused_imports)]\npub use self::pruv_paths_root::*;\n");
     }
     out
 }

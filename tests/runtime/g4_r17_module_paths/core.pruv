@@ -1,0 +1,2 @@
+// companion module of g4_r17_module_paths (path crate::core, the name of a Rust crate)
+pub struct Cell { c: i64 }
