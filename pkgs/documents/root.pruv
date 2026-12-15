@@ -360,6 +360,17 @@ pub fn scan_block(inout s: Scan, block: [u8]) -> ()
   ensures s.from == old(s.from) && s.target == old(s.target) && s.to == old(s.to)
 {
     let n: usize = usize(len(block));
+    // With the window closed, the target can no longer be past EOF.
+    // The two past-EOF fallback positions now serve only as upper bounds.
+    if s.newlines>=s.to {
+        let more:usize=count_lf(block);
+        s.newlines=s.newlines+more;
+        s.offset=s.offset+n;
+        s.last=u8(block[n-1]);
+        s.prev_start=s.last_start;
+        s.last_start=s.offset;
+        return;
+    }
     let mut i: usize = 0;
     while i < n
       invariant i <= n && i64(n) == len(block)
@@ -690,6 +701,50 @@ pub fn label(inout dst:[u8],stride:i64,left:i64,top:i64,w:i64,h:i64,x:i64,y:i64,
   crate::png::label(inout dst,stride,left,top,w,h,x,y,rows);
 }
 
+// Keep spreadsheet policies out of the host's codec callbacks.
+pub fn cell_string(s:str) -> String ! alloc {
+  let t:(usize,usize)=crate::chunker::trim_bounds(s);
+  let value:ref str=subview(s,t.0,t.1);
+  let mut out:String=string_with_capacity(len(value));
+  for (i,c) in value.char_indices()
+    invariant len(out)<=4*index(c)
+  {
+    if len(out)>1099511627772 { break; }
+    if i%32768<4 && stopped() { break; }
+    if i64(c)==13 && i+1<len(value) && value[i+1]==10 { continue; }
+    if i64(c)==10 { out=string_push_char(move out,32); }
+    else { out=string_push_char(move out,c); }
+  }
+  return move out;
+}
+
+pub fn cell_bool(v:bool) -> String ! alloc {
+  if v { return string_from("TRUE"); }
+  return string_from("FALSE");
+}
+
+pub fn cell_precision(n:f64) -> i64 {
+  if n<1000000000000000.0 && n> -1000000000000000.0 && f64_floor(n)==n { return 0; }
+  return 15;
+}
+
+pub fn cell_date(parts:Vec<i64>) -> String ! alloc {
+  if len(parts)!=6 { return string_from("Invalid Date"); }
+  let mut out:String=string_push_int(string_new(),vec_get::<i64>(parts,0));
+  for i in 1..5
+    invariant len(out)<=128*i
+  {
+    if i==3 && vec_get::<i64>(parts,3)==0 && vec_get::<i64>(parts,4)==0 && vec_get::<i64>(parts,5)==0 { break; }
+    let n:i64=vec_get::<i64>(parts,i);
+    if i==3 { out=string_push_str(move out," "); }
+    else if i==4 { out=string_push_str(move out,":"); }
+    else { out=string_push_str(move out,"-"); }
+    if n<10 { out=string_push_str(move out,"0"); }
+    out=string_push_int(move out,n);
+  }
+  return move out;
+}
+
 pub fn codec_window(rows:Vec<crate::sheets::Row>,cut:i64) -> Vec<crate::sheets::Cell> ! alloc {
   return crate::sheets::rectangle(rows,cut);
 }
@@ -781,6 +836,33 @@ pub fn jpeg_size(w:i64,h:i64) -> (i64,i64)
 {
   return (crate::jpeg::shrink_width(w,h),crate::jpeg::shrink_height(w,h));
 }
+// The native YCbCr codec can only reduce even-width images with these orientations.
+pub fn attachment_size(b:[u8],orientation:i64) -> (i64,i64)
+{
+  if orientation!=1 && orientation!=6 { return (0,0); }
+  let mut i:i64=2;
+  while i+9<=len(b)
+    invariant 2<=i && i<=1099511627776
+    decreases len(b)+10-i
+  {
+    if b[i]!=255 { break; }
+    let marker:i64=b[i+1];
+    if marker==255 { i=i+1; continue; }
+    if marker==218 || marker==217 { break; }
+    let size:i64=b[i+2]*256+b[i+3];
+    if size<2 { break; }
+    if marker==192 || marker==193 || marker==194 {
+      let w:i64=b[i+7]*256+b[i+8];
+      let h:i64=b[i+5]*256+b[i+6];
+      if w<1 || h<1 || w>8192 || h>8192 || w%2!=0 || (w<=2000 && h<=2000) { break; }
+      return jpeg_size(w,h);
+    }
+    if size+2>len(b)-i { break; }
+    i=i+size+2;
+  }
+  return (0,0);
+}
+
 pub fn jpeg_pixels(b:[u8],w:i64,h:i64,o:i64) -> Option<Pixels> ! alloc {
   if w<1 || w>65535 || h<1 || h>65535 || len(b)!=w*h*3 || o<1 || o>8 { return None; }
   let data:[u8]=crate::jpeg::shrink_pixels(b,w,h,o);
@@ -790,12 +872,85 @@ pub fn jpeg_pixels(b:[u8],w:i64,h:i64,o:i64) -> Option<Pixels> ! alloc {
   return Some::<Pixels>(Pixels { w:size.0,h:size.1,data:move data });
 }
 
-pub fn scan_page(text:str,minimum:i64) -> bool { return crate::pdf::scanned(text,minimum); }
-pub fn plan_page(scan:bool,count:i64,pixels:Vec<f64>,used:i64,limit:i64,minimum:i64,cap:i64) -> crate::pdf::Plan ! alloc {
-  return crate::pdf::plan(scan,count,pixels,used,limit,minimum,cap);
+// The async host supplies only the codec response requested by this document.
+// 0: text of next page, 1: image inventory, 2: OCR of picked images, 3: end.
+pub struct PdfJob {
+  last:i64, minimum:i64, limit:i64, tiny:i64, cap:i64, below:f64,
+  pages:Vec<Page>, phase:i64, text:String, scan:bool, attempts:i64,
+  skipped_count:bool, units:i64, confidence:f64,
+  image_notes:Vec<Count>, over_cap:Vec<Count>, lost:Vec<Count>, small:Vec<Count>,
+  skipped:Vec<i64>, unreadable:Vec<i64>, blank:Vec<i64>, blurry:Vec<i64>
 }
-pub fn finish_page(text:str,results:Vec<String>,scores:Vec<f64>,failed:bool,below:f64) -> crate::pdf::Reading ! alloc {
-  return crate::pdf::combine(text,results,scores,failed,below);
+pub struct Count { page:i64, count:i64 }
+
+pub fn start_pdf(total:i64,pages:i64,minimum:i64,limit:i64,tiny:i64,cap:i64,below:f64) -> PdfJob ! alloc {
+  let mut last:i64=total;
+  if pages<last { last=pages; }
+  let mut phase:i64=0;
+  if last<=0 { phase=3; }
+  return PdfJob { last:last, minimum:minimum, limit:limit, tiny:tiny, cap:cap, below:below,
+    pages:vec_new::<Page>(), phase:phase, text:string_new(), scan:false, attempts:0,
+    skipped_count:false, units:0, confidence:0.0,
+    image_notes:vec_new::<Count>(), over_cap:vec_new::<Count>(), lost:vec_new::<Count>(), small:vec_new::<Count>(),
+    skipped:vec_new::<i64>(), unreadable:vec_new::<i64>(), blank:vec_new::<i64>(), blurry:vec_new::<i64>() };
+}
+
+fn count_page(inout list:Vec<Count>,n:i64,value:i64) -> () ! alloc {
+  if value>0 && len(list)<1099511627776 {
+    list=vec_push::<Count>(move list,Count {page:n,count:value});
+  }
+}
+
+fn mark_page(inout list:Vec<i64>,n:i64) -> () ! alloc {
+  if len(list)<1099511627776 { list=vec_push::<i64>(move list,n); }
+}
+
+pub fn pdf_step(inout job:PdfJob,take text:String,early:bool,count:i64,pixels:Vec<f64>,
+                results:Vec<String>,scores:Vec<f64>,failed:bool) -> Vec<i64> ! alloc {
+  if job.phase==3 || len(job.pages)>=1099511627776 { return vec_new::<i64>(); }
+  let n:i64=len(job.pages)+1;
+  let mut ocr:Option<crate::chunker::Ocr> = None;
+  if job.phase==0 {
+    job.scan=crate::pdf::scanned(text,job.minimum);
+    job.text=move text;
+    if job.scan || early {
+      job.phase=1;
+      return vec_new::<i64>();
+    }
+    job.skipped_count=true;
+  } else if job.phase==1 {
+    let p:crate::pdf::Plan=crate::pdf::plan(job.scan,count,pixels,job.attempts,job.limit,job.tiny,job.cap);
+    count_page(inout job.image_notes,n,p.note);
+    count_page(inout job.over_cap,n,p.excess);
+    count_page(inout job.lost,n,p.lost);
+    count_page(inout job.small,n,p.tiny);
+    if p.skipped { mark_page(inout job.skipped,n); }
+    if p.unreadable { mark_page(inout job.unreadable,n); }
+    if p.run && job.attempts<1099511627776 {
+      job.attempts=job.attempts+1;
+      job.phase=2;
+      return move p.pick;
+    }
+  } else {
+    let mut r:crate::pdf::Reading=crate::pdf::combine(job.text,results,scores,failed,job.below);
+    if r.failed { mark_page(inout job.unreadable,n); }
+    if r.blank { mark_page(inout job.blank,n); }
+    if r.blurry { mark_page(inout job.blurry,n); }
+    if r.used && job.units<1099511627776 {
+      job.units=job.units+1;
+      job.confidence=job.confidence+r.confidence;
+      ocr=Some::<crate::chunker::Ocr>(crate::chunker::Ocr { confidence:r.confidence, blurry:r.blurry });
+    }
+    let joined:String=replace(inout r.text,string_new());
+    job.text=move joined;
+  }
+  let body:String=replace(inout job.text,string_new());
+  if len(job.pages)<1099511627776 {
+    job.pages=vec_push::<Page>(move job.pages,Page { n:usize(n),text:move body,ocr:ocr });
+  }
+  job.phase=0;
+  if n>=job.last { job.phase=3; }
+  return vec_new::<i64>();
 }
 
 pub struct OcrText { text:String, confidence:f64, blurry:bool }

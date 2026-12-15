@@ -169,6 +169,32 @@ pub fn viewport(sheets:Vec<Sheet>,wanted:str,row:i64,col:i64,rows:i64,cols:i64) 
   return View { sheet:index,rows:clip(row,rows,item.rows),cols:clip(col,cols,item.cols) };
 }
 
+// A row is indivisible. Only count ahead when the remaining input could
+// exceed the cell budget, before field() can emit a piece of this row.
+fn exceeds(s:str,start:i64,sep:i64,left:i64) -> bool
+  requires 0<=start && start<=len(s) && len(s)<=104857600
+{
+  if left>=(len(s)-start+1)/2 { return false; }
+  let mut mark:i64=start;
+  let mut used:i64=0;
+  for i in start..len(s)+1
+    invariant start<=mark && mark<=i && 0<=used && used<=i
+  {
+    if i%32768==0 && crate::stopped() { return true; }
+    if i<len(s) && s[i]!=sep && s[i]!=10 { continue; }
+    if mark<i && i<=len(s) && is_char_boundary(s,mark) && is_char_boundary(s,i) {
+      let trimmed:(usize,usize)=crate::chunker::trim_bounds(subview(s,mark,i));
+      if trimmed.1>trimmed.0 {
+        used=used+1;
+        if used>left { return true; }
+      }
+    }
+    if i>=len(s) || s[i]==10 { break; }
+    mark=i+1;
+  }
+  return false;
+}
+
 // Unquoted UTF-8 tables need no per-cell JS allocation. Ambiguous dialects
 // and quoted records are decoded by the same host codec as workbook imports.
 pub fn csv(s: str, name: str, tab: bool, max: i64, cells: i64, chars: i64, area:Area) -> Option<Book> ! alloc
@@ -207,6 +233,14 @@ pub fn csv(s: str, name: str, tab: bool, max: i64, cells: i64, chars: i64, area:
     invariant 1 <= column && column <= i+1 && 0 <= filled && filled <= i
   {
     if i%32768==0 && crate::stopped() { return None; }
+    if area.row==0 && b.stopped==0 && column==1 && i==start && i<len(s)
+        && b.cells>=0 && b.cells<=1099511627776 && cells>=0 {
+      if exceeds(s,i,sep,cells-b.cells) {
+        b.stopped=1;
+        b.row=row;
+        b.by_cells=true;
+      }
+    }
     let mut c: i64 = 10;
     if i<len(s) { c = s[i]; }
 
@@ -229,16 +263,19 @@ pub fn csv(s: str, name: str, tab: bool, max: i64, cells: i64, chars: i64, area:
       nonempty=true;
       if bounds.1>bounds.0 {
         filled=filled+1;
-        if b.cells>1099511627776 || b.cells+filled>cells || b.chars>chars { return None; }
+        if area.row==0 && b.stopped==0 && filled==1 && b.chars>chars {
+          b.stopped=1;
+          b.row=row;
+        }
         if area.row>0 { show(inout b.window,area,row,column,subview(raw,bounds.0,bounds.1)); }
-        else { field(inout b,inout g,inout l,name,row,column,subview(raw,bounds.0,bounds.1),max); }
+        else if b.stopped==0 { field(inout b,inout g,inout l,name,row,column,subview(raw,bounds.0,bounds.1),max); }
       }
     }
     start=i+1;
     if c!=10 { column=column+1; continue; }
     if column>width { width=column; }
     if nonempty { rows=row; cols=width; }
-    if filled>0 {
+    if filled>0 && b.stopped==0 && area.row==0 {
       if b.cells>1099511627776 { return None; }
       b.cells=b.cells+filled;
       piece(inout b,inout g,inout l,name,row,max);
@@ -251,7 +288,7 @@ pub fn csv(s: str, name: str, tab: bool, max: i64, cells: i64, chars: i64, area:
     column=1;
     nonempty=false;
     filled=0;
-    if area.row==0 { l=line(row); }
+    if area.row==0 && b.stopped==0 { l=line(row); }
   }
   flush(inout b,inout g,name);
   b.sizes=vec_push::<Size>(vec_new::<Size>(),Size { rows:rows, cols:cols });
@@ -466,6 +503,26 @@ pub fn xlsx(meta:str,s:str,max:i64,cells:i64,chars:i64,area:Area) -> Option<Book
     row=row+1;
     let mut cur:i64=skip(s,digits(s,open,row),"\">");
     if cur<=pos { return None; }
+    if area.row==0 && b.stopped==0 && b.cells>=0 && b.cells<=1099511627776 {
+      // The dense format requires identical widths. The first row has
+      // no preceding width, so count its cells for small custom limits.
+      let mut need:i64=width;
+      if row==1 && cells<16384 {
+        for k in cur..len(s)
+          invariant 0<=need && need<=16384
+        {
+          if k%32768==0 && crate::stopped() { return None; }
+          if s[k]!=60 { continue; }
+          if skip(s,k,"</row>")>=0 { break; }
+          if skip(s,k,"<c r=")>=0 && need<16384 { need=need+1; }
+        }
+      }
+      if b.cells+need>cells || b.chars>chars {
+        b.stopped=1;
+        b.row=row;
+        b.by_cells=b.cells+need>cells;
+      }
+    }
     let mut l:Line=line(row);
     let mut c:i64=0;
     while cur<len(s)
@@ -493,8 +550,7 @@ pub fn xlsx(meta:str,s:str,max:i64,cells:i64,chars:i64,area:Area) -> Option<Book
       } else { next=skip(s,stop,"</t></is></c>"); }
       if next<=cur { return None; }
       if area.row>0 { capture(inout b,area,row,c,subview(raw,bounds.0,bounds.1)); }
-      else {
-        if b.cells>=cells || b.cells>=1099511627776 || b.chars>chars { return None; }
+      else if b.stopped==0 && b.cells<1099511627776 {
         b.cells=b.cells+1;
         field(inout b,inout g,inout l,name,row,c,subview(raw,bounds.0,bounds.1),max);
       }
@@ -502,7 +558,7 @@ pub fn xlsx(meta:str,s:str,max:i64,cells:i64,chars:i64,area:Area) -> Option<Book
     }
     let after:i64=skip(s,cur,"</row>");
     if after<=pos || c==0 || (width!=0 && width!=c) { return None; }
-    if area.row==0 { piece(inout b,inout g,inout l,name,row,max); }
+    if area.row==0 && b.stopped==0 { piece(inout b,inout g,inout l,name,row,max); }
     width=c;
     pos=after;
   }
