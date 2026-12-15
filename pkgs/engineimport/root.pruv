@@ -40,6 +40,15 @@ pub fn codex_finish(take s: crate::catalog::CodexState) -> crate::catalog::Impor
   requires crate::catalog::codex_ok(s)
   ensures len(result.list) <= 50
 { return crate::catalog::codex_finish(move s); }
+// The Claude, Grok and Qwen history read over the window bytes (the `suffix` span of `ranges`), with the
+// given title and model as the starting values.
+pub fn window_read(b: [u8], engine: str, initial: str, initial_model: str, lim: crate::Limits) -> crate::data::Record ! alloc
+  requires crate::limits::ok(lim)
+{ return crate::window::read(b,engine,string_from(initial),string_from(initial_model),lim); }
+// Listing fields from the first (`tail` false) or last `lim.head` bytes of a Claude, Grok or Qwen file.
+pub fn window_edge(b: [u8], engine: str, tail: bool, lim: crate::Limits) -> crate::window::Edge ! alloc
+  requires crate::limits::ok(lim)
+{ return crate::window::edge(b,engine=="qwen",tail,lim.head); }
 pub fn policies(input: [u8], home: str) -> crate::policy::Policy ! alloc
   requires len(home) <= 1099511627754
 { return crate::policy::policy(input,home); }

@@ -90,6 +90,37 @@ function limits() {
   return checked;
 }
 
+// window_read and window_edge with the caller's limits: fewer turns give the last turns of the full read, a
+// head smaller than the first line finds nothing, and a value above a ceiling is refused.
+function windows() {
+  const over = { ...LAIR, head: 16 * MiB + 1 };
+  const line = JSON.stringify({ type: 'user', cwd: '/work', entrypoint: 'cli', message: { role: 'user', content: 'hello there' } });
+  const head = Buffer.from(line + '\n');
+  for (const mod of [sync, lazy]) {
+    const edge = mod.windowEdge(head, 'claude', false, LAIR);
+    assert.equal(edge.cwd, '/work');
+    assert.equal(edge.hasCwd, true);
+    assert.equal(edge.hasEntry, true);
+    assert.deepEqual(mod.windowEdge(head, 'claude', false, { ...LAIR, head: 16 }),
+      { cwd: '', hasCwd: false, entry: '', hasEntry: false, title: '', at: '' });
+    assert.throws(() => mod.windowEdge(head, 'claude', false, over), invalid);
+    assert.throws(() => mod.windowRead(head, 'claude', '', '', over), invalid);
+  }
+  let checked = 0;
+  for (const c of gen.generateCases()) {
+    if (c.engine !== 'claude') continue;
+    const full = sync.windowRead(c.input, 'claude', 'start', '', LAIR);
+    if (full.error !== '' || full.turns.length < 3) continue;
+    const two = sync.windowRead(c.input, 'claude', 'start', '', { ...LAIR, turns: 2 });
+    assert.deepEqual(two.turns, full.turns.slice(-2), c.name);
+    assert.equal(two.omitted, true, c.name);
+    assert.deepEqual(lazy.windowRead(c.input, 'claude', 'start', '', { ...LAIR, turns: 2 }), two, c.name);
+    checked += 1;
+  }
+  assert.ok(checked > 0);
+  return checked;
+}
+
 async function cases() {
   let compared = 0;
   for (const c of gen.generateCases()) {
@@ -312,11 +343,12 @@ async function codex() {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pruv-ei-'));
   try {
     const capped = limits();
+    const windowed = windows();
     const compared = await cases();
     const edges = await boundaries();
     const pages = await codex();
     console.log(`engineimport napi: ${compared} inspect cases, ${edges.shapes} size boundaries, ` +
-      `${pages} Codex page runs, ${edges.ticks} event loop ticks, ${capped} capped reads`);
+      `${pages} Codex page runs, ${edges.ticks} event loop ticks, ${capped} capped reads, ${windowed} window reads`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

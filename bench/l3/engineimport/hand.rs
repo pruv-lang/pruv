@@ -53,3 +53,9 @@ fn ranges(engine: &str, size: i64, lim: Limits) -> Ranges {
         suffix: 0,
     }
 }
+fn window_read(b: &[u8], engine: &str, initial: &str, initial_model: &str, lim: Limits) -> data::Record {
+    window::read(b, engine, initial.to_string(), initial_model.to_string(), lim)
+}
+fn window_edge(b: &[u8], engine: &str, tail: bool, lim: Limits) -> window::Edge {
+    window::edge(b, engine == "qwen", tail, lim.head as usize)
+}
