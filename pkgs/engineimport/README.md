@@ -1,9 +1,9 @@
-# engineimport 0.2.0
+# engineimport 0.2.1
 
 Pure parser for Lair's engine import: Claude, Grok, Qwen, Codex and OpenCode histories, listings,
 directories, session bindings and Grok copy policy. Callers pass bytes they have already read. The
 package performs no file access, process start or RPC call. Those stay in the host. Every function is
-proved by pruvc with no `assume`. The only trusted function is the UTF-8 conversion in `adapter/`.
+proved by pruvc with no `assume`. The Rust adapter converts UTF-8 and polls the caller’s optional cancellation callback.
 
 License: MIT or Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`).
 
@@ -26,6 +26,7 @@ License: MIT or Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`).
 | `ranges(engine, size, lim) -> Ranges` | Bytes to read: `{prefix, suffix}` of a file of `size` bytes |
 | `inspect(engine, b, meta, activity, live_pid, folder, thread, path, mtime, now, size, lim) -> Import` | Listing and history of one session. Claude, Grok and Qwen read the window and the listing edges. OpenCode takes the export. More than 32 MiB gives no turns and `omitted`. Codex takes the whole RPC document |
 | `codex_start(head, folder, thread, lim)`, `codex_more(s)`, `codex_page(s, page)`, `codex_finish(s)` | Codex read one page at a time, newest first, with the same result as `inspect` |
+| `codex_decoded(inout s, fields, more)` | Pass an already decoded page as field triples. Start each turn with an empty string, start time and end time. Follow with item type, phase and text for each item. |
 | `window_read(b, engine, initial, initial_model, lim) -> Record` | Claude, Grok or Qwen history over the last `lim.window` bytes of `b`, starting from the given title and model. `omitted` is set when `b` is longer than the window |
 | `window_edge(b, engine, tail, lim) -> Edge` | Listing fields from the first (`tail` false) or last `lim.head` bytes of `b` (Claude, Grok or Qwen) |
 | `directory(input, folder, now, lim) -> [Listing]` | Ranks session files or Grok summaries (at most 50) |
@@ -99,11 +100,11 @@ build exports `inspect` and `codex_page` as Promises that accept an `AbortSignal
 ## Bundle
 
 ```sh
-python3 bundle.py --out DIR                        # DIR/engineimport-0.2.0.tar.gz and .sha256
+python3 bundle.py --out DIR                        # DIR/engineimport-0.2.1.tar.gz and .sha256
 python3 bundle.py --out DIR --check /path/to/pruvc --node
 ```
 
 `FILES.sha256` in the bundle lists every file. `tree-sha256` in the `.sha256` file is the hash of that
-list, which Lair pins together with the version. `--check` unpacks to a temporary directory. It
+list. Lair checks a separate digest of the parser sources and adapters. `--check` unpacks to a temporary directory. It
 builds the core for the host and for wasm32 and, with `--node`, builds both addons and loads them,
 with no access to the repository.
