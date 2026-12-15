@@ -101,7 +101,8 @@ stage/code in the sibling root.json).
 G4 A2 projects: tests/runtime/g4_*/ (listed in tests/g4/fixtures.json group "runtime") are runtime rows of project form:
 root.pruv + companion modules, main.rs (the host driver, appended after `mod sol;` like tests/runtime/X.rs) and spec.json
 (the fields of tests/runtime/X.json plus the optional "gen_absent": [strings] that must NOT occur in the generated Rust,
-rust backend only). The project is copied to a new work directory before it is compiled; the row sample is its root.pruv.
+rust backend only). A runtime spec may list "extra_editions": [Rust editions] on which the host driver must also
+type-check (it is built and run on 2021). The project is copied to a new work directory before it is compiled; the row sample is its root.pruv.
 examples/g4_*/root.pruv (+ companions) are examples rows (default / no-verify / trust-callers). G4 A3: their llvm rows run
 for real (the guard is gone); every G4 llvm row also checks the exported symbols of the .ll: the defined external symbols
 must be exactly the host-entry `pruv_abi_*` symbols (runtime projects: spec.json "llvm_exports"; project examples: the
@@ -1633,6 +1634,11 @@ def runtime_job(j, t, spec, flags, name, suffix, llvm):
                            capture_output=True, text=True, timeout=300)
         if r.returncode != 0:
             return False, "rustc: " + r.stderr[-400:]
+        for edition in spec.get("extra_editions", []):   # the host driver must also type-check on these Rust editions
+            r = subprocess.run([RUSTC, "--edition", edition, "--emit=metadata", main, "-o", exe + "_" + edition + ".rmeta"]
+                               + link + xlink, capture_output=True, text=True, timeout=300)
+            if r.returncode != 0:
+                return False, "rustc --edition %s: %s" % (edition, r.stderr[-400:])
         g6_count = bool(llvm and spec.get("g6_drop_balance"))   # G6 A3 (G6_SPEC 13.4)
         env = dict(os.environ, PRUV_G6_COUNT="1") if g6_count else None
         if t.startswith(("g10p_", "g10a_")):

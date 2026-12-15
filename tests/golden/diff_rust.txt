@@ -306,6 +306,7 @@ g4|tests/runtime/g4_r12_raw_validation/root.pruv	4 cases: ok 4	VT=4774cbd60622	V
 g4|tests/runtime/g4_r13_same_spelled_layouts/root.pruv	4 cases: ok 4	VT=dc2e8e410209	Vt=97d16558c0c7	vT=bf1f64aa6e9a	vt=4f58638a99e3
 g4|tests/runtime/g4_r14_child_main/root.pruv	4 cases: ok 4	VT=5d00c5e20972	Vt=5d00c5e20972	vT=a84eba3e44b4	vt=a84eba3e44b4
 g4|tests/runtime/g4_r16_value_match/root.pruv	4 cases: ok 4	VT=ae9f26761b20	Vt=d664cf540cd9	vT=c37ac9cba7ac	vt=8b25b9e8ee6b
+g4|tests/runtime/g4_r17_module_paths/root.pruv	4 cases: ok 4	VT=ba8d5699833e	Vt=a8313b8b314a	vT=e2cbb2fcc48f	vt=74d479787a86
 g9|tests/g9/frontend/a01_list_enum.pruv	4 cases: ok 4	VT=a234fe66524d	Vt=a234fe66524d	vT=13c68129a42f	vt=13c68129a42f
 g9|tests/g9/frontend/a02_tree_contains.pruv	4 cases: ok 4	VT=eddb38860395	Vt=eddb38860395	vT=1808a69b6951	vt=1808a69b6951
 g9|tests/g9/frontend/a03_list_builder.pruv	4 cases: ok 4	VT=656c781a59c7	Vt=7292ceddeb01	vT=f2b7cb6316ce	vt=28f1d5f42fe1

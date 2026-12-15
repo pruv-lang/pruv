@@ -334,6 +334,7 @@ g4|tests/runtime/g4_r12_raw_validation/root.pruv	1 case: ok 1	parse=d6496abb57e1
 g4|tests/runtime/g4_r13_same_spelled_layouts/root.pruv	1 case: ok 1	parse=118d3a7d471e
 g4|tests/runtime/g4_r14_child_main/root.pruv	1 case: ok 1	parse=abbb8e3a290e
 g4|tests/runtime/g4_r16_value_match/root.pruv	1 case: ok 1	parse=bb81465e9c66
+g4|tests/runtime/g4_r17_module_paths/root.pruv	1 case: ok 1	parse=cc823117b416
 g5|tests/g5/frontend/f01_i64_set_at.pruv	1 case: ok 1	parse=86694cde01a8
 g5|tests/g5/frontend/f02_u8_store.pruv	1 case: ok 1	parse=319e68cd2190
 g5|tests/g5/frontend/f03_bool_store.pruv	1 case: ok 1	parse=eeee40b28d07
@@ -2874,7 +2875,7 @@ mutate|tests/g5/frontend/f07_read_forwarding.pruv	6 cases: error parse/syntax 4,
 mutate|tests/g5/frontend/f08_two_arrays.pruv	6 cases: error parse/syntax 3, ok 2, error parse/bad_char 1	0/parse=519ae76ea181	1/parse=6660b1146d74	2/parse=3824ef733209	3/parse=a271a73f7223	4/parse=cd923448094b	5/parse=8c446eea792f
 mutate|tests/g5/frontend/f09_copy_of_inout.pruv	6 cases: error parse/syntax 5, ok 1	0/parse=b64e0d262e25	1/parse=c7c04cae77d9	2/parse=fe63d7c22e3c	3/parse=deb2a01ba3cc	4/parse=5f2a2f947c4a	5/parse=deb2a01ba3cc
 mutate|tests/g5/frontend/f10_call_results.pruv	6 cases: error parse/syntax 3, ok 3	0/parse=fd0b68c2a4da	1/parse=ee2352f9fd2c	2/parse=41039b5c2cdb	3/parse=7785a9c96bf0	4/parse=ee2352f9fd2c	5/parse=43c41a7ede86
-mutate|tests/g5/frontend/f11_module_call/root.pruv	6 cases: error parse/bad_char 2, error parse/module_file 2, ok 2	0/parse=ee2352f9fd2c	1/parse=ee2352f9fd2c	2/parse=9c429c93a95c	3/parse=633c940b7223	4/parse=c63699b45191	5/parse=01bde935d3ee
+mutate|tests/g5/frontend/f11_module_call/root.pruv	6 cases: error parse/bad_char 2, error parse/module_file 2, ok 2	0/parse=ee2352f9fd2c	1/parse=ee2352f9fd2c	2/parse=642ff962cf07	3/parse=af487182f139	4/parse=c63699b45191	5/parse=fbaa69eeacc8
 mutate|tests/g5/frontend/f12_old_in_ensures.pruv	6 cases: error parse/syntax 4, ok 2	0/parse=8c446eea792f	1/parse=f1327095c9a2	2/parse=092b85c2553c	3/parse=8c7812663e7a	4/parse=46bfcbf792f4	5/parse=60669100d579
 mutate|tests/g5/frontend/f13_old_invariant_assert.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, error parse/reserved_name	0/parse=cc67679bcf56	1/parse=e9df8cc82272	2/parse=d88b0b31100b	3/parse=47e4aadb0994	4/parse=8c446eea792f	5/parse=f4a47b774a44
 mutate|tests/g5/frontend/f14_compat_identifiers.pruv	6 cases: error parse/syntax 3, ok 3	0/parse=b81d5f13569b	1/parse=f5451610bf69	2/parse=ee2352f9fd2c	3/parse=cf400e6088b0	4/parse=2489950aa566	5/parse=7bbbbe5bce67
@@ -2889,9 +2890,9 @@ mutate|tests/g5/proof/p06_forwarding.pruv	6 cases: error parse/syntax 4, error p
 mutate|tests/g5/proof/p07_old_across_calls.pruv	6 cases: error parse/syntax 5, ok 1	0/parse=597672e09275	1/parse=49120454a828	2/parse=6c42af8dd955	3/parse=42080cc107dc	4/parse=deb2a01ba3cc	5/parse=39b49f764c68
 mutate|tests/g5/proof/p08_untouched_locals.pruv	6 cases: error parse/syntax 5, ok 1	0/parse=957c7fedf00e	1/parse=b2dfdfdaccfa	2/parse=b664a2f9dccb	3/parse=be44d8d4b6c6	4/parse=d4f84f98c1ef	5/parse=6b56d6423960
 mutate|tests/g5/proof/p09_legacy_unit_ensures.pruv	6 cases: error parse/syntax 4, ok 2	0/parse=df16ab8a8ac3	1/parse=7cfdce91cebb	2/parse=c3865bb86d78	3/parse=e14cec80d407	4/parse=ee2352f9fd2c	5/parse=d57e25d5a588
-mutate|tests/g5/proof/p10_explicit_unit_post/root.pruv	6 cases: error parse/syntax 3, ok 2, error parse/module_file 1	0/parse=12e4c218979f	1/parse=1dce6880507f	2/parse=ee2352f9fd2c	3/parse=ee2352f9fd2c	4/parse=178965d967f8	5/parse=04ace4c93f35
+mutate|tests/g5/proof/p10_explicit_unit_post/root.pruv	6 cases: error parse/syntax 3, ok 2, error parse/module_file 1	0/parse=f9fda0759ba8	1/parse=6a80c447b7e9	2/parse=ee2352f9fd2c	3/parse=ee2352f9fd2c	4/parse=203cbf647c45	5/parse=7b16b27175fd
 mutate|tests/g5/proof/p11_direct_recursion.pruv	6 cases: error parse/syntax 4, ok 2	0/parse=60669100d579	1/parse=4f5755dc19eb	2/parse=c7e876b08bd2	3/parse=4f5755dc19eb	4/parse=66c563e2ad33	5/parse=31500e0389b6
-mutate|tests/g5/proof/p12_cross_module_mutual/root.pruv	6 cases: error parse/module_file 3, error parse/reserved_name 2, ok 1	0/parse=ee2352f9fd2c	1/parse=8f2dfde7f52d	2/parse=19b2bb8a4f57	3/parse=3990b49b9238	4/parse=61e2746f7eda	5/parse=17367bf90cbf
+mutate|tests/g5/proof/p12_cross_module_mutual/root.pruv	6 cases: error parse/module_file 3, error parse/reserved_name 2, ok 1	0/parse=ee2352f9fd2c	1/parse=88c9454bfeed	2/parse=35352e5b5cbd	3/parse=3990b49b9238	4/parse=be3869305b67	5/parse=a1c3f59a8764
 mutate|tests/g5/proof/p13_loop_calls_old.pruv	6 cases: error parse/syntax 5, ok 1	0/parse=0cec47ae94f6	1/parse=3b9868d2723f	2/parse=5199c18c06e1	3/parse=dd51ed28a7c8	4/parse=ad929658a146	5/parse=5e02dd47c1c1
 mutate|tests/g5/proof/p14_refined_local.pruv	6 cases: error parse/syntax 5, ok 1	0/parse=a82c73f0f5e8	1/parse=7ec99043afeb	2/parse=8c446eea792f	3/parse=d9de2ab7469a	4/parse=d7b4c8e07f96	5/parse=fdc05ce9cd77
 mutate|tests/g5/proof/p15_old_loop_invariants.pruv	6 cases: error parse/syntax 5, error parse/string_character 1	0/parse=05f533887ebd	1/parse=f349ee1326f7	2/parse=0600a38901f9	3/parse=92062b44fa1f	4/parse=ca32a29e2fc4	5/parse=7e8f6abd2a46
@@ -3530,7 +3531,7 @@ mutate|tests/must_reject/g5_escape_return.pruv	6 cases: ok 5, error parse/syntax
 mutate|tests/must_reject/g5_escape_store.pruv	6 cases: ok 5, error parse/syntax 1	0/parse=7217c1ec74c9	1/parse=401607887c97	2/parse=401607887c97	3/parse=401607887c97	4/parse=ee2352f9fd2c	5/parse=ee2352f9fd2c
 mutate|tests/must_reject/g5_field_place.pruv	6 cases: error parse/syntax 4, ok 2	0/parse=debc14707f20	1/parse=debc14707f20	2/parse=d533539cc29e	3/parse=558a5a14568a	4/parse=15161b0e5eff	5/parse=2cb8fe5f5c9a
 mutate|tests/must_reject/g5_foreign_inout.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, ok 1	0/parse=c01ed420a1c5	1/parse=dd018be58932	2/parse=c8d661478ffc	3/parse=7aac298d75e2	4/parse=5ea898cbfa8c	5/parse=1487b6cdf0dd
-mutate|tests/must_reject/g5_host_entry/root.pruv	6 cases: error parse/module_file 3, error parse/syntax 3	0/parse=f98ca9d490e8	1/parse=3b26c309aa01	2/parse=abafdd58642e	3/parse=933e0c762cc4	4/parse=d0a45847dd57	5/parse=de390c219475
+mutate|tests/must_reject/g5_host_entry/root.pruv	6 cases: error parse/module_file 3, error parse/syntax 3	0/parse=dc87ea0cdd9d	1/parse=c2fa90f34514	2/parse=9a6c1c2606c1	3/parse=2e49276c023a	4/parse=4d8a3d3990d2	5/parse=d8a2239356bc
 mutate|tests/must_reject/g5_immutable_local.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, ok 1	0/parse=0e25685c105c	1/parse=fe2eb6480edb	2/parse=a726d3820650	3/parse=57c70d1243a3	4/parse=f9ebe8ec07cb	5/parse=b658d36478a2
 mutate|tests/must_reject/g5_inout_type_bool.pruv	6 cases: error parse/syntax 3, ok 3	0/parse=8b4bbbaacc8f	1/parse=c59138578681	2/parse=2e491fa09346	3/parse=5d6ecb62cdc3	4/parse=ee2352f9fd2c	5/parse=0efb961e4be1
 mutate|tests/must_reject/g5_inout_type_i64.pruv	6 cases: ok 5, error parse/syntax 1	0/parse=ee2352f9fd2c	1/parse=421f2546935c	2/parse=421f2546935c	3/parse=4ec50417b86f	4/parse=421f2546935c	5/parse=421f2546935c
@@ -5723,6 +5724,7 @@ mutate|tests/runtime/g4_r12_raw_validation/root.pruv	6 cases: error parse/module
 mutate|tests/runtime/g4_r13_same_spelled_layouts/root.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 2	0/parse=f2a84e53cda3	1/parse=a9e009eaaf17	2/parse=3040fb874a29	3/parse=d953d34615e6	4/parse=2b8dfa9268d0	5/parse=a4ef1440e006
 mutate|tests/runtime/g4_r14_child_main/root.pruv	6 cases: error parse/module_file 3, error parse/bad_char 2, error parse/syntax 1	0/parse=38d25b54d201	1/parse=f97286572eb0	2/parse=20a98d15e1c5	3/parse=1a6a3c0657e6	4/parse=d0063a64a8e4	5/parse=e2ac22723336
 mutate|tests/runtime/g4_r16_value_match/root.pruv	6 cases: error parse/syntax 5, error parse/module_file 1	0/parse=29e751f10de7	1/parse=7415f9f38831	2/parse=73a9b1d73291	3/parse=707f926b3136	4/parse=0ad354130a1d	5/parse=0d4ba7e2d2f2
+mutate|tests/runtime/g4_r17_module_paths/root.pruv	6 cases: error parse/syntax 4, error parse/module_file 1, error parse/reserved_n	0/parse=125572f8c2a8	1/parse=d738df17a6d9	2/parse=13c71467a7e3	3/parse=4dec2c584be8	4/parse=6936d0cc3cfe	5/parse=03fb303ef578
 mutate|tests/runtime/g5_r01_i64_update.pruv	6 cases: error parse/syntax 3, ok 2, error parse/bad_int 1	0/parse=ee2352f9fd2c	1/parse=e10885da2e34	2/parse=b92e9073cea0	3/parse=032c549273dd	4/parse=ccde11e36099	5/parse=fef162b68e9a
 mutate|tests/runtime/g5_r02_u8_bool_update.pruv	6 cases: error parse/syntax 4, ok 2	0/parse=ba9b03ae05fe	1/parse=c492b5c27c63	2/parse=a1de7f939728	3/parse=7aeeb01bd2b7	4/parse=8c96de692265	5/parse=58102ee16c35
 mutate|tests/runtime/g5_r03_generic_instances.pruv	6 cases: error parse/syntax 3, ok 2, error parse/reserved_name 1	0/parse=0f061d81f98d	1/parse=d3c50e16af6c	2/parse=bf6a0c579174	3/parse=02156b1c09ce	4/parse=e500037d096d	5/parse=ed9a0dab00a8
@@ -5730,7 +5732,7 @@ mutate|tests/runtime/g5_r04_repeated_reborrows.pruv	6 cases: error parse/syntax 
 mutate|tests/runtime/g5_r05_read_forwarding.pruv	6 cases: error parse/syntax 5, ok 1	0/parse=076906a5be1d	1/parse=61ac1c63a9d8	2/parse=31296d76eda3	3/parse=b046fb64f384	4/parse=ee2352f9fd2c	5/parse=1bf742028da4
 mutate|tests/runtime/g5_r06_two_outputs.pruv	6 cases: ok 3, error parse/syntax 2, error parse/char_literal 1	0/parse=a6e324ecb2aa	1/parse=de05489a8db1	2/parse=3db25604a93c	3/parse=84d43fb662e4	4/parse=92a4b2df74f2	5/parse=e98b4519b266
 mutate|tests/runtime/g5_r07_recursive_call.pruv	6 cases: error parse/syntax 4, error parse/string_character 1, ok 1	0/parse=d7772dcf4a53	1/parse=b90f8c783aa5	2/parse=92b5aafa53c5	3/parse=f033f470dece	4/parse=2cc6607952be	5/parse=541851fa0a76
-mutate|tests/runtime/g5_r08_module_call/root.pruv	6 cases: error parse/syntax 3, error parse/module_file 2, error parse/reserved_n	0/parse=1bae726c93f6	1/parse=a404466ed154	2/parse=82e5190372a5	3/parse=7616d47b06b0	4/parse=0b8ee14e79ab	5/parse=44d4a71ca83d
+mutate|tests/runtime/g5_r08_module_call/root.pruv	6 cases: error parse/syntax 3, error parse/module_file 2, error parse/reserved_n	0/parse=b52c361c3f97	1/parse=034a4eed9b32	2/parse=69444cfa8635	3/parse=b6f4e4edb52e	4/parse=229b03489428	5/parse=c246966459c5
 mutate|tests/runtime/g5_r09_copied_owner.pruv	6 cases: error parse/reserved_name 2, error parse/syntax 2, ok 2	0/parse=83f9bc8d72ed	1/parse=76ba9b9b8226	2/parse=ee2352f9fd2c	3/parse=9ebb8a1f1877	4/parse=30d1bdbc8b49	5/parse=390a0259b5a9
 mutate|tests/runtime/g5_r10_early_return.pruv	6 cases: error parse/syntax 2, ok 2, error parse/bad_char 1, error parse/reserve	0/parse=d17b0d0709c1	1/parse=54869e40329f	2/parse=73fcb7344203	3/parse=d663f1545654	4/parse=9ae62eb2e00d	5/parse=ee2352f9fd2c
 mutate|tests/runtime/g5_r11_safe_requires_violation.pruv	6 cases: error parse/syntax 4, ok 2	0/parse=de2020d1c002	1/parse=d954488ce403	2/parse=071957fcfe74	3/parse=b8a81f60ac9f	4/parse=c7ce8fde6cee	5/parse=4634683afa7e
@@ -5740,7 +5742,7 @@ mutate|tests/runtime/g5_r14_aliased_read_args.pruv	6 cases: error parse/syntax 5
 mutate|tests/runtime/g5_r15_safe_private_failure.pruv	6 cases: ok 4, error parse/syntax 2	0/parse=888bd729ac20	1/parse=bae98f0d167a	2/parse=e1d9111213a7	3/parse=6c74c7dbeac5	4/parse=6290f8b4cc30	5/parse=7c7b9cdebf05
 mutate|tests/runtime/g5_r16_host_wrappers.pruv	6 cases: error parse/syntax 6	0/parse=3972bd5917ce	1/parse=694f226265e8	2/parse=99e43564d28b	3/parse=4cb741e09035	4/parse=5a22b420b440	5/parse=8c446eea792f
 mutate|tests/runtime/g5_r17_borrowed_lifetime.pruv	6 cases: error parse/syntax 4, ok 2	0/parse=44921ef84639	1/parse=416ba00becb6	2/parse=302973a283a3	3/parse=71a4ceb77a1b	4/parse=9f6b15c08676	5/parse=ee2352f9fd2c
-mutate|tests/runtime/g5_r18_cross_module_generic/root.pruv	6 cases: error parse/module_file 3, error parse/syntax 3	0/parse=2c643763de01	1/parse=1b6ec44a1ccb	2/parse=ec2e589cdefd	3/parse=f4bbb364ef14	4/parse=2511e7ff1419	5/parse=f6042dc278fb
+mutate|tests/runtime/g5_r18_cross_module_generic/root.pruv	6 cases: error parse/module_file 3, error parse/syntax 3	0/parse=dd5eb63db740	1/parse=e07efc94e953	2/parse=aebd7558a9ff	3/parse=4202077148b7	4/parse=f59a6cb2c583	5/parse=7e900d0afb71
 mutate|tests/runtime/g5_r19_prefix_sums.pruv	6 cases: error parse/syntax 5, ok 1	0/parse=293fcdb06e7f	1/parse=eb4ab4f9d565	2/parse=8555554f0d09	3/parse=00051fcaf2ec	4/parse=a303b515f62d	5/parse=ffa854fdd8a5
 mutate|tests/runtime/g5_r20_two_inout_ranges.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, ok 1	0/parse=4f56fa061e21	1/parse=3ad386ad9af6	2/parse=7dacbaec0dac	3/parse=47b9634c1ba7	4/parse=7d14890b9cd8	5/parse=e29811af59e6
 mutate|tests/runtime/g6_a01_min_max.pruv	6 cases: error parse/syntax 4, ok 2	0/parse=3824ef733209	1/parse=40e5a384fdd4	2/parse=356759735cd7	3/parse=f441513b07c0	4/parse=6a4074dd1b13	5/parse=f142700f5580

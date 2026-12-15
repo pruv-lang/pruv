@@ -23,7 +23,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 NAME = json.loads((HERE / "pruv.json").read_text())["name"]
 VERSION = json.loads((HERE / "pruv.json").read_text())["version"]
-SKIP_DIRS = {"out", "target", "__pycache__", "gaps"}  # gaps/: compiler repros, not part of the package
+SKIP_DIRS = {"out", "target", "__pycache__"}
 SKIP_FILES = {".DS_Store", "FILES.sha256"}
 # Text that must not appear in the bundle: repository-only and developer paths.
 # Joined at run time so that this file passes its own check.

@@ -1,7 +1,0 @@
-// Gap: a public entry that returns a struct declared in a module exposes it to Rust callers only under a
-// mangled name (`pruv_m_t_..._Item`), with no `pub mod m` or `pub use` alias. A Rust or wasm32 caller of
-// the `--emit rs` crate cannot name the type in its own signatures. engineimport declares Limits and
-// Effective in root.pruv for this reason; Import, Listing and CodexState stay mangled.
-//   pruvc root.pruv --emit rs -o gap.rs   (gives `pub struct pruv_m_t_2_1_m_4_Item` and `pub fn make(..) -> pruv_m_t_2_1_m_4_Item`)
-mod m;
-pub fn make(x: i64) -> crate::m::Item { return crate::m::Item { x: x }; }

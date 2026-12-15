@@ -1,0 +1,36 @@
+// G4 A2 runtime: the public types of modules are also named by their module paths in the generated Rust
+// (crate::catalog::Import as sol::catalog::Import), nested modules nest, same-named types of different modules stay
+// apart and a root type of the same name does not clash
+mod catalog;
+mod a;
+
+pub struct Import { n: i64 }
+
+pub fn make(x: i64) -> crate::catalog::Import
+  requires 0 <= x && x <= 1000
+  ensures result.x == x
+{
+  return crate::catalog::make(x);
+}
+
+pub fn inner(x: i64) -> crate::a::inner::Import
+  requires 0 <= x && x <= 1000
+  ensures result.y == x + 1
+{
+  return crate::a::inner::Import { y: x + 1 };
+}
+
+pub fn kind(x: i64) -> crate::catalog::Kind
+  requires 0 <= x && x <= 1000
+{
+  if x == 0 { return crate::catalog::Kind::Empty; }
+  return crate::catalog::Kind::Some(x);
+}
+
+pub fn total(p: crate::catalog::Import, q: crate::a::inner::Import, r: Import) -> i64
+  requires 0 <= p.x && p.x <= 1000
+  requires 0 <= q.y && q.y <= 1000
+  requires 0 <= r.n && r.n <= 1000
+{
+  return p.x + q.y + r.n + crate::catalog::hidden(p.x);
+}

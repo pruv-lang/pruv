@@ -32,6 +32,11 @@ License: MIT or Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`).
 | `bindings(input, temporary_prefix)` | Engine/thread keys with their owning session |
 | `policies(input, home)` | Project names, home choice and Grok copy rules |
 
+Rust and wasm32 callers of the core crate name the result types by their module paths, such as
+`engineimport::catalog::Import`, `engineimport::catalog::Listing`, `engineimport::catalog::CodexState`,
+`engineimport::data::Record` and `engineimport::window::Edge`. `Limits`, `Effective` and `Ranges` are at
+the crate root.
+
 Byte fields such as prompt and reply stay bytes. Titles are folded to one line of at most 120
 UTF-16 units. The 200-unit listing title cut is not in the package; the host applies it.
 

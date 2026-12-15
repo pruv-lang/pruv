@@ -288,6 +288,7 @@ g4|tests/runtime/g4_r12_raw_validation/root.pruv	4 cases: ok 4	VT=f69325557c33	V
 g4|tests/runtime/g4_r13_same_spelled_layouts/root.pruv	4 cases: ok 4	VT=98a8c3887c34	Vt=24f462d181d8	vT=49ab93362e55	vt=d903cfb9847e
 g4|tests/runtime/g4_r14_child_main/root.pruv	4 cases: ok 4	VT=bb519ad0a65f	Vt=bb519ad0a65f	vT=b174bd77ce5e	vt=b174bd77ce5e
 g4|tests/runtime/g4_r16_value_match/root.pruv	4 cases: ok 4	VT=3e525763350e	Vt=370507da3823	vT=fd8e4e8373bb	vt=a513bed368cd
+g4|tests/runtime/g4_r17_module_paths/root.pruv	4 cases: ok 4	VT=b2fbfa6daca7	Vt=3401a8dcaa6a	vT=31c2dfb15728	vt=e03415330228
 g9|tests/g9/frontend/a01_list_enum.pruv	4 cases: ok 4	VT=d85cd53fa4df	Vt=d85cd53fa4df	vT=128788706df6	vt=128788706df6
 g9|tests/g9/frontend/a02_tree_contains.pruv	4 cases: ok 4	VT=b9d148c1fb71	Vt=b9d148c1fb71	vT=bbce875471c5	vt=bbce875471c5
 g9|tests/g9/frontend/a03_list_builder.pruv	4 cases: ok 4	VT=702b4eed009e	Vt=6dae3b11b9a3	vT=c497b71a668e	vt=51f22a1c59b0
