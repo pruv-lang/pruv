@@ -360,16 +360,19 @@ pub fn scan_block(inout s: Scan, block: [u8]) -> ()
   ensures s.from == old(s.from) && s.target == old(s.target) && s.to == old(s.to)
 {
     let n: usize = usize(len(block));
-    // With the window closed, the target can no longer be past EOF.
-    // The two past-EOF fallback positions now serve only as upper bounds.
-    if s.newlines>=s.to {
-        let more:usize=count_lf(block);
-        s.newlines=s.newlines+more;
-        s.offset=s.offset+n;
-        s.last=u8(block[n-1]);
-        s.prev_start=s.last_start;
-        s.last_start=s.offset;
-        return;
+    // Outside the window, count whole blocks without branching on every byte.
+    // Before "from", either the window is absent at EOF, or the line break
+    // opening it will overwrite last_start before that position is used.
+    if s.newlines + 1 < s.from || s.newlines >= s.to {
+        let more: usize = count_lf(block);
+        if s.newlines + more + 1 < s.from || s.newlines >= s.to {
+            s.newlines = s.newlines + more;
+            s.offset = s.offset + n;
+            s.last = u8(block[n - 1]);
+            s.prev_start = s.last_start;
+            s.last_start = s.offset;
+            return;
+        }
     }
     let mut i: usize = 0;
     while i < n
