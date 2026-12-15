@@ -1,0 +1,67 @@
+// Unformatted WordprocessingML. Rich packages need the Mammoth codec.
+pub struct Paragraphs { chunks: Vec<crate::chunker::Draft>, table: String, html: String, count: i64 }
+
+pub fn paragraphs(s: str, limit: i64, budget: i64) -> Option<Paragraphs> ! alloc
+  requires 2 <= limit && limit <= 10000000 && len(s) <= 314572800
+{
+  let mut pos: i64 = crate::zip::skip(s,crate::zip::start(s),"<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>");
+  if pos < 0 { return None; }
+  let mut g: crate::chunker::Group = crate::chunker::empty();
+  let mut html: String = string_with_capacity(len(s));
+  let mut table: String = string_from("[");
+  let mut n: i64 = 0;
+  let mut used: i64 = 0;
+  while pos < len(s)
+    invariant 0 <= pos && pos <= len(s) && is_char_boundary(s,pos)
+    invariant 0 <= n && n <= pos && 0 <= used && used <= 3*pos
+    invariant len(html) <= 100*pos && len(table) <= 100*pos+1
+    invariant 0 <= g.size && g.size <= limit+1 && len(g.joined) <= 4*g.size
+    decreases len(s)-pos
+  {
+    if n % 64 == 0 && crate::stopped() { return None; }
+    let mut start: i64 = crate::zip::skip(s,pos,"<w:p><w:r><w:t>");
+    if start<0 { start=crate::zip::skip(s,pos,"<w:p><w:r><w:t xml:space=\"preserve\">"); }
+    if start <= pos {
+      if crate::zip::skip(s,pos,"</w:body></w:document>") != len(s) { return None; }
+      crate::chunker::flush(inout g,true);
+      table = string_push_str(move table,"]");
+      return Some::<Paragraphs>(Paragraphs { chunks: move g.out, table: move table, html: move html, count: n });
+    }
+    let mut end: i64 = start;
+    let mut units: i64 = 0;
+    let mut gap: bool = true;
+    let tail: ref str = subview(s,start,len(s));
+    for (i,c) in tail.char_indices()
+      invariant start <= end && end <= len(s) && is_char_boundary(s,end)
+      invariant 0 <= units && units <= 2*(end-start)
+    {
+      if i%32768<4 && crate::stopped() { return None; }
+      if c == '<' { break; }
+      if c == '&' || c == '>' || i64(c) < 32 || i64(c) == 65279 || (c.is_whitespace() && (gap || c != ' ')) { return None; }
+      gap = c == ' ';
+      if start+i != end || end+i64(c.len_utf8()) > len(s) || !is_char_boundary(s,end+i64(c.len_utf8())) { return None; }
+      end = end+i64(c.len_utf8());
+      units = units+i64(c.len_utf16());
+    }
+    if gap || end <= start || used+units+1 > budget { return None; }
+    let next: i64 = crate::zip::skip(s,end,"</w:t></w:r></w:p>");
+    if next <= end { return None; }
+    let text: ref str = subview(s,start,end);
+    if n > 0 { table = string_push_str(move table,","); }
+    n = n+1;
+    used = used+units+1;
+    crate::chunker::add(inout g,true,usize(n),text,units,limit);
+    html = string_push_str(move html,"<p data-block=\"");
+    html = string_push_int(move html,n);
+    html = string_push_str(move html,"\">");
+    html = string_push_str(move html,text);
+    html = string_push_str(move html,"</p>");
+    table = string_push_str(move table,"{\"n\":");
+    table = string_push_int(move table,n);
+    table = string_push_str(move table,",\"kind\":\"p\",\"chars\":");
+    table = string_push_int(move table,units);
+    table = string_push_str(move table,"}");
+    pos = next;
+  }
+  return None;
+}

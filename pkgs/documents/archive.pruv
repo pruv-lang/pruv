@@ -1,0 +1,121 @@
+fn hex_char(n: i64) -> i64
+  requires n >= 0 && n <= 15
+  ensures result >= 48 && result <= 102
+{
+  if n < 10 { return 48 + n; }
+  return 87 + n;
+}
+
+fn quote(inout out: String, s: str) -> () ! alloc
+  requires len(out) <= 100000000000 && len(s) <= 1000000000
+  ensures len(out) <= len(old(out)) + 7 * len(s) + 2
+{
+  let plen: usize = len(out);
+  let bytes: ref [u8] = str_bytes(s);
+  let n: usize = len(bytes);
+  out = string_push_char(move out, 34);
+  let mut start: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && start <= i && len(out) <= plen + 1 + 7 * start
+    invariant is_char_boundary(s, start)
+    decreases n - i
+  {
+    let b: u8 = bytes[i];
+    if b < 32 || b == 34 || b == 92 {
+      // An ASCII byte in UTF-8 starts and ends on a character boundary.
+      out = string_push_str(move out, subview(s, start, i));
+      if b == 34 { out = string_push_str(move out, "\\\""); }
+      else if b == 92 { out = string_push_str(move out, "\\\\"); }
+      else if b == 8 { out = string_push_str(move out, "\\b"); }
+      else if b == 12 { out = string_push_str(move out, "\\f"); }
+      else if b == 10 { out = string_push_str(move out, "\\n"); }
+      else if b == 13 { out = string_push_str(move out, "\\r"); }
+      else if b == 9 { out = string_push_str(move out, "\\t"); }
+      else {
+        out = string_push_str(move out, "\\u00");
+        out = string_push_char(move out, hex_char(i64(b) / 16));
+        out = string_push_char(move out, hex_char(i64(b) % 16));
+      }
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  out = string_push_str(move out, subview(s, start, n));
+  out = string_push_char(move out, 34);
+}
+struct Json { text: String }
+fn lit(inout j: Json, s: str) -> () ! alloc {
+  if len(j.text) + len(s) <= 1099511627776 { j.text = string_push_str(move j.text, s); }
+}
+fn number(inout j: Json, n: i64) -> () ! alloc {
+  if len(j.text) <= 1099511627700 { j.text = string_push_int(move j.text, n); }
+}
+fn decimal(inout j: Json, n: f64) -> () ! alloc {
+  if len(j.text) <= 1099511627000 { j.text = string_push_f64(move j.text, n); }
+}
+fn quoted(inout j: Json, s: str) -> () ! alloc {
+  if len(j.text) <= 100000000000 && len(s) <= 1000000000 { quote(inout j.text, s); }
+}
+pub fn units(s: str) -> i64 ensures 0 <= result && result <= 2*len(s) {
+  let mut n: i64 = 0;
+  for c in s.chars() invariant 0 <= n && n <= 2 * index(c) { n = n + i64(c.len_utf16()); }
+  return n;
+}
+fn loc_json(inout j: Json, loc: crate::chunker::Loc) -> () ! alloc {
+  match loc {
+    crate::chunker::Loc::Page(page) => { if page > 1099511627776 { return; } lit(inout j, "{\"kind\":\"page\",\"page\":"); number(inout j, i64(page)); }
+    crate::chunker::Loc::Lines(first, last) => {
+      if first > 1099511627776 || last > 1099511627776 { return; }
+      lit(inout j, "{\"kind\":\"lines\",\"from\":"); number(inout j, i64(first));
+      lit(inout j, ",\"to\":"); number(inout j, i64(last));
+    }
+    crate::chunker::Loc::Block(first, last) => {
+      if first > 1099511627776 || last > 1099511627776 { return; }
+      lit(inout j, "{\"kind\":\"block\",\"from\":"); number(inout j, i64(first));
+      lit(inout j, ",\"to\":"); number(inout j, i64(last));
+    }
+    crate::chunker::Loc::Cells(sheet, range, r1, r2, c1, c2) => {
+      lit(inout j, "{\"kind\":\"cells\",\"sheet\":"); quoted(inout j, sheet);
+      lit(inout j, ",\"range\":"); quoted(inout j, range);
+      lit(inout j, ",\"row1\":"); number(inout j, r1);
+      lit(inout j, ",\"row2\":"); number(inout j, r2);
+      lit(inout j, ",\"col1\":"); number(inout j, c1);
+      lit(inout j, ",\"col2\":"); number(inout j, c2);
+    }
+    crate::chunker::Loc::Image => { lit(inout j, "{\"kind\":\"image\""); }
+  }
+  lit(inout j, "}");
+}
+pub struct Table { text:String, chars:i64 }
+pub fn chunk_table(chunks: Vec<crate::chunker::Draft>) -> Table ! alloc {
+  let mut chars:i64=0;
+  let mut j: Json = Json { text: string_from("[") };
+  let mut offset: i64 = 0;
+  let mut i: i64 = 0;
+  for c in chunks.iter() invariant i == index(c) && 0<=chars && chars<=1099511627776 && 0 <= offset && offset <= 1099511627776 {
+    if i%128==0 && crate::stopped() { break; }
+    let size:i64=units(c.text);
+    if chars+size>1099511627776 { break; }
+    chars=chars+size;
+    if i > 0 { lit(inout j, ","); }
+    lit(inout j, "{\"n\":"); number(inout j, i + 1);
+    lit(inout j, ",\"loc\":"); loc_json(inout j, c.loc);
+    lit(inout j, ",\"chars\":"); number(inout j, size);
+    match c.ocr {
+      Some(o) => {
+        lit(inout j, ",\"ocr\":{\"confidence\":"); decimal(inout j, o.confidence);
+        if o.blurry { lit(inout j, ",\"blurry\":true}"); } else { lit(inout j, ",\"blurry\":false}"); }
+      }
+      None => {}
+    }
+    lit(inout j, ",\"o\":"); number(inout j, offset);
+    lit(inout j, ",\"b\":"); number(inout j, len(c.text));
+    lit(inout j, "}");
+    if offset + len(c.text) > 1099511627776 { break; }
+    offset = offset + len(c.text);
+    i = i+1;
+  }
+  lit(inout j, "]");
+  return Table { text:move j.text, chars:chars };
+}
