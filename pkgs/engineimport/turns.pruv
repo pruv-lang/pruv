@@ -5,7 +5,10 @@
 
 pub struct Draft { prompt: [u8], reply: [u8], used: i64, tools: i64, created: Option<String>, completed: Option<String>, clipped: bool }
 
-pub struct Collector { drafts: VecDeque<Draft>, begun: i64, active: bool, lost: bool, lim: crate::Limits }
+// Final clipping also counts immutable strings held outside the collector.
+// Charges are sparse and sorted by increasing newest-first index.
+pub struct Charge { index: i64, bytes: i64 }
+pub struct Collector { charges: Vec<Charge>, drafts: VecDeque<Draft>, begun: i64, active: bool, lost: bool, lim: crate::Limits }
 
 pub pred fn ok(c: Collector) -> bool {
   return crate::limits::ok(c.lim) &&
@@ -29,7 +32,7 @@ pub fn new_collector(l: crate::Limits) -> Collector ! alloc
   requires crate::limits::ok(l)
   ensures ok(result) && result.lim == l && result.begun == 0 && !result.active && !result.lost
 {
-  return Collector { drafts: vec_new::<Draft>(), begun: 0, active: false, lost: false, lim: l };
+  return Collector { charges: vec_new::<Charge>(), drafts: vec_new::<Draft>(), begun: 0, active: false, lost: false, lim: l };
 }
 
 // begin: new current draft (evicting the oldest once `turns` exist), prompt clipped to `reply` bytes (longest
@@ -154,14 +157,22 @@ pub fn finish(take c: Collector) -> Finished ! alloc
   let mut owned: Collector = move c;
   let mut bytes: i64 = 0;
   let mut kept: i64 = 0;
+  let mut charge: i64 = 0;
   let n: i64 = len(owned.drafts);
   while kept < n
+    invariant 0 <= charge && charge <= len(owned.charges)
     invariant 0 <= kept && kept <= n && n == len(owned.drafts) && ok(owned)
     invariant 0 <= bytes && bytes <= owned.lim.total
     decreases n - kept
   {
     let w: i64 = n - 1 - kept;
     bytes = bytes + len(vec_get::<Draft>(owned.drafts, w).prompt) + len(vec_get::<Draft>(owned.drafts, w).reply);
+    if charge < len(owned.charges) && vec_get::<Charge>(owned.charges,charge).index == kept {
+      let extra: i64 = vec_get::<Charge>(owned.charges,charge).bytes;
+      if extra < 0 || extra > owned.lim.total { break; }
+      bytes = bytes + extra;
+      charge = charge+1;
+    }
     if bytes > owned.lim.total { break; }
     kept = kept + 1;
   }

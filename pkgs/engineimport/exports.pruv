@@ -238,6 +238,7 @@ pub fn codex_head(d: crate::json::JsonDocument, folder: str) -> CodexHead ! allo
 // The turns read so far, newest first. Pages arrive newest first, one at a time.
 // A stopped reader requests no further page. A failure replaces the record.
 pub struct CodexAcc {
+  charges: Vec<crate::turns::Charge>,
   last_plan: crate::data::Plan,
   plan_seen: bool,
   newest: Vec<RawTurn>,
@@ -259,6 +260,7 @@ pub fn codex_acc(lim: crate::Limits) -> CodexAcc ! alloc
   ensures acc_ok(result) && !result.stopped
 {
   return CodexAcc {
+    charges: vec_new::<crate::turns::Charge>(),
     last_plan: crate::data::empty_plan(), plan_seen: false, newest: vec_new::<RawTurn>(), bytes: 0,
     more: false, pages: 0, stopped: false, failure: string_new(), lim: lim,
   };
@@ -272,8 +274,9 @@ pub fn codex_halt(inout a: CodexAcc, code: str) -> () ! alloc
   a.failure = string_from(code);
 }
 
-fn accept(inout a: CodexAcc, take raw: RawTurn) -> bool ! alloc
+fn accept(inout a: CodexAcc, take raw: RawTurn, borrowed_prompt: i64) -> bool ! alloc
   requires acc_ok(a) && !a.stopped
+  requires 0 <= borrowed_prompt && borrowed_prompt <= a.lim.reply
   requires 0 <= raw.reply_bytes && raw.reply_bytes <= a.lim.reply
   requires 0 <= raw.tools && raw.tools <= 1000000000000000
   requires len(raw.created) == 0 || len(raw.created) == 24
@@ -291,8 +294,8 @@ fn accept(inout a: CodexAcc, take raw: RawTurn) -> bool ! alloc
     }
   }
 
-  if len(raw.prompt) > 0 || len(raw.replies) > 0 {
-    let size: i64 = len(raw.prompt) + raw.reply_bytes;
+  if borrowed_prompt > 0 || len(raw.prompt) > 0 || len(raw.replies) > 0 {
+    let size: i64 = borrowed_prompt + len(raw.prompt) + raw.reply_bytes;
     if len(a.newest) >= a.lim.turns || a.bytes + size > a.lim.total {
       a.more = true;
       a.stopped = true;
@@ -304,6 +307,36 @@ fn accept(inout a: CodexAcc, take raw: RawTurn) -> bool ! alloc
     a.newest = vec_push::<RawTurn>(move a.newest, move kept);
   }
   return true;
+}
+
+// An immutable, already decoded pair needs no storage here. Charge its exact
+// UTF-8 lengths against the same budget and retain the timestamps in an
+// ordinary draft. The caller supplies the two strings at the returned
+// newest-first index after finish. An empty answer still sets completedAt.
+pub fn borrow_pair(inout a: CodexAcc, prompt: i64, reply: i64, start: str, end: str) -> i64 ! alloc
+  requires acc_ok(a)
+  ensures acc_ok(a)
+  ensures result >= -2 && result < crate::limits::TURNS_MAX
+{
+  if a.stopped { return -2; }
+  if prompt <= 0 || prompt > a.lim.reply || reply <= 0 || reply > a.lim.reply { return -1; }
+  let index: i64 = len(a.newest);
+  if index >= a.lim.turns {
+    a.more = true;
+    a.stopped = true;
+    return -2;
+  }
+  let replies: Vec<String> = vec_new::<String>();
+  let raw: RawTurn = RawTurn { prompt: string_new(), replies: vec_push::<String>(move replies,string_new()),
+    tools: 0, plan_text: string_new(), created: crate::data::time_string(start),
+    completed: crate::data::time_string(end), reply_bytes: reply };
+  if !accept(inout a,move raw,prompt) { return -2; }
+  if len(a.charges) >= crate::limits::TURNS_MAX {
+    codex_halt(inout a,"read-failed");
+    return -2;
+  }
+  a.charges = vec_push::<crate::turns::Charge>(move a.charges, crate::turns::Charge { index: index, bytes: prompt+reply });
+  return index;
 }
 
 fn page_end(inout a: CodexAcc, more: bool) -> bool
@@ -383,7 +416,7 @@ pub fn decoded_page(inout a: CodexAcc, take fields: Vec<Field>, more: bool) -> (
       }
       i = i+3;
     }
-    if !accept(inout a,move raw) { return; }
+    if !accept(inout a,move raw,0) { return; }
   }
   let next: bool = page_end(inout a,more);
 }
@@ -426,7 +459,7 @@ pub fn codex_step(inout a: CodexAcc, d: crate::json::JsonDocument, page: i64) ->
     if crate::data::kind(d, turn) == 6 {
       let raw: RawTurn = read_turn(d, turn, a.lim.reply);
 
-      if !accept(inout a,move raw) { return false; }
+      if !accept(inout a,move raw,0) { return false; }
     }
     turn = crate::data::next(d, turn);
   }
@@ -456,6 +489,8 @@ pub fn codex_close(take a: CodexAcc, take head: CodexHead) -> crate::data::Recor
   let title: String = replace(inout h.title, string_new());
   let model: String = replace(inout h.model, string_new());
   let plan: crate::data::Plan = replace(inout acc.last_plan, crate::data::empty_plan());
+  let charges: Vec<crate::turns::Charge> = replace(inout acc.charges,vec_new::<crate::turns::Charge>());
+  c.charges = move charges;
   return crate::data::finish(move c, acc.more, move title, move model, move plan);
 }
 
