@@ -37,14 +37,18 @@ fn string_token(input: [u8], start: i64, end: i64, inout pos: i64) -> Result<boo
   requires 0 <= start && start < end && end <= len(input) && pos == start && input[start] == 34
   ensures start <= pos && pos <= end
   ensures is_ok(result) ==> (start + 2 <= pos && utf8_valid_span(input, start + 1, pos - 1))
-  ensures !is_ok(result) ==> (err_val(result).position == pos && 0 < err_val(result).kind && err_val(result).kind <= 17)
+  ensures !is_ok(result) ==> (err_val(result).position == pos && 0 < err_val(result).kind && err_val(result).kind <= 18)
 {
   pos = pos + 1;
   // The overwhelmingly common case is an unescaped string. Scan whole
   // words and validate its UTF-8 span, falling back for escaped strings.
   if end - pos >= 16 {
-    let stop: i64 = skip_to_escape(input,pos,end);
-    if stop < end && input[stop] == 34 {
+    // Bound both the scan and UTF-8 validation. A long or escaped string
+    // continues through the scalar loop with periodic cancellation points.
+    let mut bound: i64 = end;
+    if end-pos > 65536 { bound = pos+65536; }
+    let stop: i64 = skip_to_escape(input,pos,bound);
+    if stop < bound && input[stop] == 34 {
       let invalid: i64 = crate::lex::validate_utf8(input,pos,stop);
       if invalid >= 0 {
         pos = invalid;
@@ -54,12 +58,17 @@ fn string_token(input: [u8], start: i64, end: i64, inout pos: i64) -> Result<boo
       return Ok::<bool, crate::lex::Fault>(true);
     }
   }
+  let mut poll_at: i64 = pos+16384;
   let mut plain: bool = true;
   while pos < end
     invariant start < pos && pos <= end && end <= len(input)
     invariant utf8_valid_span(input, start + 1, pos)
     decreases end - pos
   {
+    if pos >= poll_at {
+      if interrupted() { return Err::<bool, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 18 }); }
+      poll_at = pos+16384;
+    }
     let c: i64 = input[pos];
     if c == 34 { pos = pos + 1; return Ok::<bool, crate::lex::Fault>(plain); }
     if c < 32 { return Err::<bool, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 16 }); }
