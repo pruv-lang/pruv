@@ -2,7 +2,7 @@ pub struct Ocr { confidence: f64, blurry: bool }
 pub enum Loc { Cells(sheet: String, range: String, row1: i64, row2: i64, col1: i64, col2: i64), Page(page: usize), Lines(first: usize, last: usize), Block(first: usize, last: usize), Image }
 pub struct Draft { loc: Loc, text: String, ocr: Option<Ocr> }
 
-fn space(c: char) -> bool {
+pub fn space(c: char) -> bool {
   return i64(c) == 65279 || (i64(c) != 133 && c.is_whitespace());
 }
 
@@ -10,6 +10,15 @@ pub fn trim_bounds(s: str) -> (usize, usize)
   ensures 0 <= result.0 && result.0 <= result.1 && result.1 <= len(s)
   ensures is_char_boundary(s, result.0) && is_char_boundary(s, result.1)
 {
+  // Only these lead and trailing bytes can be ECMAScript whitespace.
+  if len(s)>0 {
+    let a:i64=s[0];
+    let z:i64=s[len(s)-1];
+    if a>32 && a!=194 && a!=225 && a!=226 && a!=227 && a!=239 &&
+       z>32 && (z<128 || (z>138 && z!=159 && z!=160 && z!=168 && z!=169 && z!=175 && z!=191)) {
+      return (0,len(s));
+    }
+  }
   let mut lo: usize = 0;
   let mut hi: usize = 0;
   for (i, c) in s.char_indices()
@@ -114,7 +123,14 @@ pub fn empty() -> Group ! alloc
 pub fn flush(inout g: Group, block: bool) -> () ! alloc
   requires 0 <= g.size && len(g.joined) <= 4 * g.size ensures g.size == 0 && len(g.joined) == 0 {
   if g.size > 0 {
-    let t: String = trimmed(g.joined);
+    let bounds:(usize,usize)=trim_bounds(g.joined);
+    let mut t:String=string_new();
+    if bounds.0==0 && bounds.1==len(g.joined) {
+      t=replace(inout g.joined,string_new());
+    } else {
+      let body:ref str=g.joined;
+      t=string_from(subview(body,bounds.0,bounds.1));
+    }
     if len(t) > 0 && len(g.out) < 1099511627776 {
       let draft: Draft = Draft { loc: location(block, g.first, g.last), text: move t, ocr: None }; g.out = vec_push::<Draft>(move g.out, move draft);
     }

@@ -20,6 +20,95 @@ fn ci_at(s: str, at: i64, end: i64, lit: str) -> bool
   return true;
 }
 
+fn entity_code(s: str, at: i64, end: i64) -> i64
+  ensures 0 <= result && result <= 127
+  requires 0 <= at && at <= end && end <= len(s)
+{
+  let n: i64 = end - at;
+  if n == 3 && ci_at(s, at, end, "amp") { return 38; }
+  if n == 2 && ci_at(s, at, end, "lt") { return 60; }
+  if n == 2 && ci_at(s, at, end, "gt") { return 62; }
+  if n == 4 && ci_at(s, at, end, "quot") { return 34; }
+  if n == 4 && ci_at(s, at, end, "apos") { return 39; }
+  if n == 4 && ci_at(s, at, end, "nbsp") { return 32; }
+  return 0;
+}
+
+fn digit(c: i64, radix: i64) -> i64
+  ensures -1 <= result && result <= 15
+{
+  if 48 <= c && c <= 57 { return c - 48; }
+  let d: i64 = lower(c);
+  if radix == 16 && 97 <= d && d <= 102 { return d - 87; }
+  return -1;
+}
+
+pub fn decode_entities(s: str) -> String ! alloc
+  requires len(s) <= LIMIT - 4
+  ensures len(s) == 0 ==> len(result) == 0
+  ensures len(s) == 1 ==> len(result) == 1 && result[0] == s[0]
+{
+  let n: i64 = len(s);
+  let mut out: String = string_with_capacity(n);
+  let mut run: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= run && run <= i && i <= n && is_char_boundary(s, run)
+    invariant n <= 1 ==> run == 0 && len(out) == 0
+    invariant len(out) <= run
+    decreases n - i
+  {
+    if s[i] == 38 && i + 1 < n {
+      let numeric: bool = s[i + 1] == 35;
+      let mut j: i64 = i + 1;
+      let mut radix: i64 = 10;
+      if numeric {
+        j = j + 1;
+        if j < n && lower(s[j]) == 120 { radix = 16; j = j + 1; }
+      }
+      let start: i64 = j;
+      let mut code: i64 = 0;
+      while j < n
+        invariant i < start && start <= j && j <= n && 0 <= code && code <= 17825791
+        decreases n - j
+      {
+        if numeric {
+          let d: i64 = digit(s[j], radix);
+          if d < 0 { break; }
+          if code <= 1114111 { code = code * radix + d; }
+        } else {
+          let c: i64 = lower(s[j]);
+          if c < 97 || c > 122 { break; }
+        }
+        j = j + 1;
+      }
+      if j > start && j < n && s[j] == 59 {
+        let named: i64 = entity_code(s, start, j);
+        if numeric || named != 0 {
+          out = string_push_str(move out, subview(s, run, i));
+          if numeric {
+            if code > 0 && code <= 1114111 {
+              if 55296 <= code && code <= 57343 {
+                out = string_push_str(move out, "�");
+              } else {
+                out = string_push_char(move out, code);
+              }
+            }
+          } else {
+            out = string_push_char(move out, named);
+          }
+          run = j + 1;
+        }
+        i = j + 1;
+        continue;
+      }
+    }
+    i = i + 1;
+  }
+  out = string_push_str(move out, subview(s, run, n));
+  return move out;
+}
+
 fn escapes(c: i64, attr: bool) -> bool
   ensures result == (c == 38 || c == 60 || c == 62 || (c == 34 && attr))
 {

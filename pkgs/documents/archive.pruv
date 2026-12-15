@@ -59,7 +59,12 @@ fn quoted(inout j: Json, s: str) -> () ! alloc {
 }
 pub fn units(s: str) -> i64 ensures 0 <= result && result <= 2*len(s) {
   let mut n: i64 = 0;
-  for c in s.chars() invariant 0 <= n && n <= 2 * index(c) { n = n + i64(c.len_utf16()); }
+  // UTF-8 continuation bytes contribute zero. Four-byte leads add a surrogate pair.
+  for i in 0..len(s) invariant 0<=n && n<=2*i {
+    let c:i64=s[i];
+    if c<128 || c>=192 { n=n+1; }
+    if c>=240 { n=n+1; }
+  }
   return n;
 }
 fn loc_json(inout j: Json, loc: crate::chunker::Loc) -> () ! alloc {

@@ -1,4 +1,6 @@
+mod jpeg;
 mod pdf;
+mod html;
 mod rich;
 mod png;
 mod search;
@@ -28,20 +30,20 @@ fn lines(s: str, encoding: crate::decode::Encoding, limit: i64, budget: i64) -> 
   let mut n: i64 = 0;
   let mut kept: i64 = 0;
   let mut units: i64 = 0;
-  let mut poll: i64 = 0;
-  for (i,c) in s.char_indices()
-    invariant 0 <= start && start <= index(c) && is_char_boundary(s,start)
-    invariant 0 <= n && n <= index(c) && 0 <= kept && kept <= n
+  for i in 0..len(s)
+    invariant 0 <= start && start <= i && is_char_boundary(s,start)
+    invariant 0 <= n && n <= i && 0 <= kept && kept <= n
     invariant 0 <= used && used <= 3 * start
-    invariant 0 <= units && units <= 2 * (index(c) - start)
+    invariant 0 <= units && units <= 2 * (i - start)
     invariant 0 <= g.size && g.size <= limit+1 && len(g.joined) <= 4 * g.size
   {
-    if i >= poll {
-      if interrupted() { return Text { chunks: vec_new::<crate::chunker::Draft>(), lines: 0, kept: 0, encoding: encoding }; }
-      poll = i + 32768;
+    if i%32768==0 && interrupted() {
+      return Text { chunks: vec_new::<crate::chunker::Draft>(), lines: 0, kept: 0, encoding: encoding };
     }
-    if c != '\n' {
-      units = units + i64(c.len_utf16());
+    let c:i64=s[i];
+    if c!=10 || !is_char_boundary(s,i) || !is_char_boundary(s,i+1) {
+      if c<128 || c>=192 { units=units+1; }
+      if c>=240 { units=units+1; }
       continue;
     }
     let mut end: i64 = i;
@@ -55,7 +57,7 @@ fn lines(s: str, encoding: crate::decode::Encoding, limit: i64, budget: i64) -> 
       crate::chunker::add(inout g, false, usize(n), subview(s,start,end), units, limit);
       kept = n;
     }
-    start = i + i64(c.len_utf8());
+    start = i + 1;
     units = 0;
   }
   let mut last: i64 = len(s);
@@ -73,6 +75,8 @@ fn lines(s: str, encoding: crate::decode::Encoding, limit: i64, budget: i64) -> 
   crate::chunker::flush(inout g,false);
   return Text { chunks: move g.out, lines: n, kept: kept, encoding: encoding };
 }
+
+pub fn looks_binary(b:[u8]) -> bool { return crate::decode::looks_binary(b); }
 
 pub fn read_text(b: [u8], ks: [u8], limit: i64, budget: i64) -> Text ! alloc
   requires 2 <= limit && limit <= 10000000 && len(b) <= 104857600 && len(ks) == 17672
@@ -106,10 +110,29 @@ pub fn read_word(b: [u8], limit: i64, budget: i64) -> Option<crate::word::Paragr
   return None;
 }
 
-pub fn read_sheets(sheets: Vec<crate::sheets::Sheet>, max: i64, cells: i64, chars: i64) -> crate::sheets::Book ! alloc
-  requires 2 <= max && max <= 10000000
+pub struct Reader { book:crate::sheets::Book, group:crate::sheets::Group }
+pub fn start_book() -> Reader ! alloc {
+  return Reader { book:crate::sheets::book(),group:crate::sheets::group("") };
+}
+pub fn start_sheet(inout state:Reader,name:str,rows:i64,cols:i64) -> () ! alloc
+  requires len(name)<=1000000
 {
-  return crate::sheets::read(sheets,max,cells,chars);
+  if len(state.book.sizes)<1099511627776 {
+    state.book.sizes=vec_push::<crate::sheets::Size>(move state.book.sizes,crate::sheets::Size { rows:rows,cols:cols });
+  }
+  state.group=crate::sheets::group(name);
+}
+pub fn feed_row(inout state:Reader,name:str,n:i64,values:Vec<String>,max:i64,cells:i64,chars:i64) -> bool ! alloc
+  requires 2<=max && max<=10000000
+{
+  crate::sheets::feed(inout state.book,inout state.group,name,n,values,max,cells,chars);
+  return state.book.stopped==0 && !stopped();
+}
+pub fn finish_sheet(inout state:Reader,name:str) -> () ! alloc {
+  crate::sheets::flush(inout state.book,inout state.group,name);
+}
+pub fn viewport(sheets:Vec<crate::sheets::Sheet>,wanted:str,row:i64,col:i64,rows:i64,cols:i64) -> crate::sheets::View {
+  return crate::sheets::viewport(sheets,wanted,row,col,rows,cols);
 }
 
 pub fn read_csv(b: [u8], name: str, tab: bool, max: i64, cells: i64, chars: i64, area:crate::sheets::Area) -> Option<crate::sheets::Book> ! alloc
@@ -173,7 +196,7 @@ pub fn rank(sources:Vec<crate::search::Source>,minimum:f64,budget:f64,limit:f64)
 pub struct Pixels { w:i64, h:i64, data:[u8] }
 pub fn pixels(w:i64,h:i64,kind:i64,data:[u8],max_pixels:i64) -> Option<Pixels> ! alloc {
   if w<1 || w>16777216 || h<1 || h>16777216 || kind<1 || kind>3 || max_pixels<1 || max_pixels>281474976710656 { return None; }
-  if w*h>100000000 || (kind==1 && len(data)<h*((w+7)>>3)) || (kind==2 && len(data)<w*h*3) || (kind==3 && len(data)<w*h*4) { return None; }
+  if w*h>274877906944 || (kind==1 && len(data)<h*((w+7)>>3)) || (kind==2 && len(data)<w*h*3) || (kind==3 && len(data)<w*h*4) { return None; }
   let step:i64=crate::png::png_step(w,h,kind,max_pixels);
   if step<1 || w/step<1 || h/step<1 { return None; }
   let raw:[u8]=crate::png::png_raw(w,h,kind,data,step);
@@ -595,8 +618,21 @@ pub fn read_xlsx(meta:str,s:str,max:i64,cells:i64,chars:i64,area:crate::sheets::
   return crate::sheets::xlsx(meta,s,max,cells,chars,area);
 }
 
-pub struct RichBody { body:Body, table:String, html:String, blocks:i64 }
-pub fn read_rich(roots:i64,kind:[i64],first:[i64],count:[i64],text:Vec<String>,colspan:Vec<String>,rowspan:Vec<String>,href:Vec<String>,limit:i64,budget:i64) -> RichBody ! alloc
+pub struct RichBody { body:Body, table:String, html:String, blocks:i64, images:i64 }
+pub fn read_rich(s:str,limit:i64,budget:i64) -> Option<RichBody> ! alloc
+  requires 2<=limit && limit<=10000000
+{
+  match crate::html::parse(s) {
+    Some(t) => {
+      let mut out:RichBody=render_rich(t.roots,t.kind,t.first,t.count,t.text,t.colspan,t.rowspan,t.href,limit,budget);
+      out.images=t.images;
+      return Some::<RichBody>(move out);
+    }
+    None => { return None; }
+  }
+}
+
+fn render_rich(roots:i64,kind:[i64],first:[i64],count:[i64],text:Vec<String>,colspan:Vec<String>,rowspan:Vec<String>,href:Vec<String>,limit:i64,budget:i64) -> RichBody ! alloc
   requires 2<=limit && limit<=10000000
 {
   let found:Vec<crate::rich::Found> = crate::rich::collect_blocks(roots,kind,first,count,text);
@@ -628,7 +664,7 @@ pub fn read_rich(roots:i64,kind:[i64],first:[i64],count:[i64],text:Vec<String>,c
   crate::chunker::flush(inout g,true);
   if len(table)<1099511627776 { table=string_push_str(move table,"]"); }
   let html:String=crate::rich::render_html(roots,kind,first,count,text,colspan,rowspan,href,numbers);
-  return RichBody { body:cap(replace(inout g.out,vec_new::<crate::chunker::Draft>()),budget),table:move table,html:move html,blocks:n };
+  return RichBody { body:cap(replace(inout g.out,vec_new::<crate::chunker::Draft>()),budget),table:move table,html:move html,blocks:n,images:0 };
 }
 
 pub fn plate(w:i64,h:i64,rgb:[u8]) -> [u8] ! alloc
@@ -679,20 +715,14 @@ pub fn read_pdf(bytes:[u8],limit:i64,budget:i64,pages:i64) -> Option<Pdf> ! allo
   return None;
 }
 
-// The file layer reads exactly one contiguous span. Borrow the UTF-8 pieces
-// until N-API creates their final JavaScript strings.
-pub fn chunks(s:str, widths:[i64]) -> Vec<ref str> from(s) ! alloc {
-  let mut at:i64=0;
-  let mut out:Vec<ref str> = vec_new::<ref str>();
-  for i in 0..len(widths)
-    invariant 0<=at && at<=len(s) && is_char_boundary(s,at) && len(out)==i
-  {
-    let n:i64=widths[i];
-    if n<0 || n>len(s)-at || !is_char_boundary(s,at+n) || (i%128==0 && stopped()) { break; }
-    vec_push::<ref str>(inout out,subview(s,at,at+n));
-    at=at+n;
-  }
-  return move out;
+// One range per file read. The host decodes bytes straight into JS strings.
+pub fn chunks(total:i64,first:i64,last:i64) -> (i64,i64) {
+  let mut lo:i64=0;
+  let mut hi:i64=total;
+  if first>total || last<1 || first>last { return (0,0); }
+  if first>1 { lo=first-1; }
+  if last<total { hi=last; }
+  return (lo,hi);
 }
 
 // Count the compact block records without building a second tree for preview.
@@ -740,4 +770,64 @@ pub fn docx_preview(s:str) -> i64 {
     n=n+1;
   }
   return n;
+}
+
+pub fn jpeg_orientation(b:[u8]) -> i64 {
+  if len(b)<4 || b[0]!=255 || b[1]!=216 || b[2]!=255 { return 0; }
+  return crate::jpeg::jpeg_orientation(b);
+}
+pub fn jpeg_size(w:i64,h:i64) -> (i64,i64)
+  requires 1<=w && w<=65535 && 1<=h && h<=65535
+{
+  return (crate::jpeg::shrink_width(w,h),crate::jpeg::shrink_height(w,h));
+}
+pub fn jpeg_pixels(b:[u8],w:i64,h:i64,o:i64) -> Option<Pixels> ! alloc {
+  if w<1 || w>65535 || h<1 || h>65535 || len(b)!=w*h*3 || o<1 || o>8 { return None; }
+  let data:[u8]=crate::jpeg::shrink_pixels(b,w,h,o);
+  if len(data)==0 || stopped() { return None; }
+  let size:(i64,i64)=jpeg_size(w,h);
+  if o>=5 { return Some::<Pixels>(Pixels { w:size.1,h:size.0,data:move data }); }
+  return Some::<Pixels>(Pixels { w:size.0,h:size.1,data:move data });
+}
+
+pub fn scan_page(text:str,minimum:i64) -> bool { return crate::pdf::scanned(text,minimum); }
+pub fn plan_page(scan:bool,count:i64,pixels:Vec<f64>,used:i64,limit:i64,minimum:i64,cap:i64) -> crate::pdf::Plan ! alloc {
+  return crate::pdf::plan(scan,count,pixels,used,limit,minimum,cap);
+}
+pub fn finish_page(text:str,results:Vec<String>,scores:Vec<f64>,failed:bool,below:f64) -> crate::pdf::Reading ! alloc {
+  return crate::pdf::combine(text,results,scores,failed,below);
+}
+
+pub struct OcrText { text:String, confidence:f64, blurry:bool }
+
+pub fn read_ocr(s:str,score:f64,below:f64) -> OcrText ! alloc {
+  let mut out:String=string_with_capacity(len(s));
+  let mut spaces:usize=0;
+  let mut lines:i64=0;
+  for (i,c) in s.char_indices()
+    invariant len(out)<=4*index(c)
+    invariant 0<=spaces && spaces<=index(c)
+    invariant 0<=lines && lines<=2
+  {
+    if i%32768<4 && crate::stopped() { break; }
+    if c=='\n' {
+      if spaces>0 && spaces<=len(out) && is_char_boundary(out,len(out)-spaces) {
+        let end:usize=len(out)-spaces;
+        out=string_truncate(move out,i64(end));
+      }
+      spaces=0;
+      if lines==2 { continue; }
+      lines=lines+1;
+    } else if c==' ' || c=='\t' {
+      spaces=spaces+1;
+    } else {
+      spaces=0;
+      lines=0;
+    }
+    if len(out)<=1099511627772 { out=string_push_char(move out,c); }
+  }
+  let body:ref str=out;
+  let bounds:(usize,usize)=crate::chunker::trim_bounds(body);
+  let confidence:f64=f64_floor(score*10.0+0.5)/10.0;
+  return OcrText { text:string_from(subview(body,bounds.0,bounds.1)), confidence:confidence, blurry:confidence<below };
 }

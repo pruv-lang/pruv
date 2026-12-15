@@ -215,3 +215,56 @@ pub fn parse(s:str,limit:i64) -> Option<Vec<crate::Page>> ! alloc
   if !c.ok || c.pos!=len(s) { return None; }
   return Some::<Vec<crate::Page>>(move pages);
 }
+
+pub fn scanned(s:str,minimum:i64) -> bool {
+  let mut count:i64=0;
+  for (i,c) in s.char_indices()
+    invariant 0<=count && count<=index(c)
+  {
+    if !crate::chunker::space(c) {
+      count=count+i64(c.len_utf16());
+      if count>=minimum { return false; }
+    }
+  }
+  return count<minimum;
+}
+
+pub struct Plan { pick:Vec<i64>, tiny:i64, excess:i64, lost:i64, note:i64, skipped:bool, unreadable:bool, run:bool }
+pub fn plan(scan:bool,count:i64,pixels:Vec<f64>,used:i64,limit:i64,minimum:i64,cap:i64) -> Plan ! alloc {
+  let mut p:Plan=Plan { pick:vec_new::<i64>(),tiny:0,excess:0,lost:0,note:0,skipped:false,unreadable:false,run:false };
+  if count<1 { return move p; }
+  if !scan { p.note=count; return move p; }
+  if used>=limit { p.skipped=true; return move p; }
+  if len(pixels)==0 { p.unreadable=true; return move p; }
+  p.run=true;
+  if count>len(pixels) { p.lost=count-len(pixels); }
+  for i in 0..len(pixels)
+    invariant 0<=p.tiny && p.tiny<=i && 0<=p.excess && p.excess<=i && len(p.pick)<=i
+  {
+    if vec_get::<f64>(pixels,i)<f64(minimum) { p.tiny=p.tiny+1; }
+    else if len(p.pick)>=cap { p.excess=p.excess+1; }
+    else { p.pick=vec_push::<i64>(move p.pick,i); }
+  }
+  return move p;
+}
+
+pub struct Reading { text:String, confidence:f64, blurry:bool, blank:bool, failed:bool, used:bool }
+pub fn combine(s:str,text:Vec<String>,scores:Vec<f64>,failed:bool,below:f64) -> Reading ! alloc {
+  let mut body:String=string_from(s);
+  let mut weight:f64=0.0;
+  let mut total:f64=0.0;
+  for i in 0..len(text) {
+    let item:ref str=vec_get::<String>(text,i);
+    if i>=len(scores) || len(item)==0 || len(body)+len(item)>=1099511627776 { continue; }
+    if len(body)>0 { body=string_push_str(move body,"\n"); }
+    body=string_push_str(move body,item);
+    let length:f64=f64(crate::archive::units(item));
+    weight=weight+vec_get::<f64>(scores,i)*length;
+    total=total+length;
+  }
+  let mut score:f64=0.0;
+  if total>0.0 { score=f64_floor(weight/total*10.0+0.5)/10.0; }
+  let blank:bool=!failed && len(body)==0;
+  return Reading { text:move body, confidence:score, blurry:total>0.0 && score<below,
+    blank:blank, failed:failed, used:total>0.0 };
+}

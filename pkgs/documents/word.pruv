@@ -32,18 +32,20 @@ pub fn paragraphs(s: str, limit: i64, budget: i64) -> Option<Paragraphs> ! alloc
     let mut gap: bool = true;
     let tail: ref str = subview(s,start,len(s));
     for (i,c) in tail.char_indices()
-      invariant start <= end && end <= len(s) && is_char_boundary(s,end)
-      invariant 0 <= units && units <= 2*(end-start)
+      invariant 0 <= units && units <= 2*index(c)
     {
-      if i%32768<4 && crate::stopped() { return None; }
-      if c == '<' { break; }
-      if c == '&' || c == '>' || i64(c) < 32 || i64(c) == 65279 || (c.is_whitespace() && (gap || c != ' ')) { return None; }
-      gap = c == ' ';
-      if start+i != end || end+i64(c.len_utf8()) > len(s) || !is_char_boundary(s,end+i64(c.len_utf8())) { return None; }
-      end = end+i64(c.len_utf8());
-      units = units+i64(c.len_utf16());
+      if c == '<' { end = start+i; break; }
+      if c == ' ' {
+        if gap { return None; }
+        gap=true;
+      } else {
+        if c == '&' || c == '>' || i64(c) < 32 || (i64(c)>=128 && (i64(c)==65279 || c.is_whitespace())) { return None; }
+        gap=false;
+      }
+      if i>=32768 && i%32768<4 && crate::stopped() { return None; }
+      units=units+i64(c.len_utf16());
     }
-    if gap || end <= start || used+units+1 > budget { return None; }
+    if gap || end<=start || end>len(s) || !is_char_boundary(s,end) || units>2*(end-start) || used+units+1>budget { return None; }
     let next: i64 = crate::zip::skip(s,end,"</w:t></w:r></w:p>");
     if next <= end { return None; }
     let text: ref str = subview(s,start,end);
