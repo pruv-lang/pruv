@@ -385,7 +385,9 @@ async function commands() {
       require('node:fs').writeFileSync(${JSON.stringify(pidfile)}, String(leaf.pid));
       leaf.unref();
       process.stdout.write('A');`;
-    assert.equal(await run(inherited, 3000), 'AB');
+    // The deadline only bounds a hang: a timeout after the leader exits returns the
+    // prefix 'A', and a slow Windows runner can spend seconds starting the leaf.
+    assert.equal(await run(inherited, 20000), 'AB');
     const holder = Number(fs.readFileSync(pidfile, 'utf8'));
     assert(holder > 1);
     await eventually(async () => !await m.isAlive(holder), 'short-lived leaf did not exit');
