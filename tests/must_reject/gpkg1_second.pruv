@@ -1,0 +1,3 @@
+pub struct Child { n: i64 }
+pub struct State { child: Child }
+pub fn check(n: i64, inout s: State) -> () { s.child.n = n; }

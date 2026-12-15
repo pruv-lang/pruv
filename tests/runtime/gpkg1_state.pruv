@@ -1,0 +1,122 @@
+// Even a state with no vector or owning fields uses a typed inout entry.
+pub struct Flags { seen: bool, count: i64 }
+pub struct Plain { flags: Flags }
+pub fn mark(inout s: Plain) -> bool {
+  let before: bool = s.flags.seen;
+  s.flags.seen = true;
+  return before;
+}
+
+pub struct Item { name: String }
+pub struct Plan { title: String, items: Vec<Item> }
+pub struct Page { plan: Plan, note: Option<String> }
+pub struct State { page: Page, rows: Vec<Item>, flags: Flags, status: Option<i64> }
+
+// No top-level vector: ownership is reached only through the child.
+pub fn retitle(inout p: Page, stop: bool) -> bool ! alloc {
+  p.plan.title = string_from("replaced");
+  if stop { return false; }
+  p.plan.items = vec_new::<Item>();
+  return true;
+}
+
+pub fn apply_page(inout s: State, take rows: Vec<Item>, fail: bool) -> Result<i64, i64> ! alloc, io
+  requires len(s.page.plan.items) < 1000
+{
+  print(len(s.page.plan.items));
+  s.page.plan.items = vec_push::<Item>(move s.page.plan.items, Item { name: string_from("added") });
+  s.page.plan.title = string_from("changed");
+  s.page.note = None;
+  s.status = Some(7);
+  if fail { return Err::<i64, i64>(-3); }
+  s.rows = move rows;
+  s.flags.seen = true;
+  s.page.note = Some(string_from("done"));
+  s.status = None;
+  return Ok::<i64, i64>(len(s.rows));
+}
+
+pub struct Seen { seen: bool }
+pub struct Route { user: String, port: u16 }
+pub struct Router { flags: Seen, route: Option<Route> }
+fn port_of(r: Option<Route>) -> i64 {
+  if let Some(route) = r { return i64(route.port); }
+  return -1;
+}
+pub fn visit(inout s: Router, clear: bool) -> i64 ! alloc {
+  s.flags.seen = true;
+  if clear { s.route = None; return -1; }
+  let port: i64 = port_of(s.route);
+  if port >= 0 { return port; }
+  s.route = Some(Route { user: string_from("next"), port: u16(65535) });
+  return 0;
+}
+
+pub struct Text { title: String, data: [u8] }
+pub struct Document { text: Text }
+fn edit(inout t: Text, stop: bool) -> bool ! alloc {
+  t.title = string_from("edited");
+  if stop { return false; }
+  if len(t.data) > 0 { t.data[0] = 255; }
+  return true;
+}
+pub fn save(inout d: Document, inout log: String, stop: bool) -> bool ! alloc {
+  log = string_from("saved");
+  return edit(inout d.text, stop);
+}
+
+pub enum Tag { Cold, Hot }
+pub enum Mode { Idle, Text(value: String) }
+pub struct Choice { item: Option<Item>, tag: Tag, mode: Mode }
+pub struct Selection { choice: Choice }
+fn has_item(item: Option<Item>) -> bool {
+  if let Some(value) = item { return true; }
+  return false;
+}
+pub fn select(inout s: Selection, keep: bool) -> () ! alloc {
+  if keep { return; }
+  if has_item(s.choice.item) {
+    s.choice.item = None;
+    s.choice.tag = Tag::Cold;
+    s.choice.mode = Mode::Idle;
+    return;
+  }
+  s.choice.item = Some(Item { name: string_from("new") });
+  s.choice.tag = Tag::Hot;
+  s.choice.mode = Mode::Text(string_from("text"));
+}
+
+pub struct Number { n: i64 }
+pub struct Lists { ids: Vec<i64>, labels: Vec<String>, bits: Option<Vec<bool>>, numbers: Vec<Number> }
+pub struct Batch { lists: Lists }
+pub fn refill(inout b: Batch, step: i64) -> () ! alloc {
+  if step == 0 { return; }
+  b.lists.ids = vec_new::<i64>();
+  b.lists.labels = vec_new::<String>();
+  b.lists.numbers = vec_new::<Number>();
+  if step == 1 {
+    b.lists.bits = Some(vec_new::<bool>());
+    return;
+  }
+  if step == 2 {
+    b.lists.ids = vec_push::<i64>(vec_new::<i64>(), -9);
+    b.lists.labels = vec_push::<String>(vec_new::<String>(), string_from("β"));
+    b.lists.numbers = vec_push::<Number>(vec_new::<Number>(), Number { n: 71 });
+    b.lists.bits = Some(vec_push::<bool>(vec_new::<bool>(), true));
+    return;
+  }
+  b.lists.bits = None;
+}
+
+pub struct Reading { value: f64, unit: String }
+pub struct Widths { byte: u8, port: u16, offset: i32 }
+pub struct Sample { reading: Reading, widths: Widths }
+pub fn measure(inout s: Sample, x: f64) -> f64 ! alloc {
+  let old_value: f64 = s.reading.value;
+  s.reading.value = x;
+  s.reading.unit = string_from("ms");
+  s.widths.byte = u8(255);
+  s.widths.port = u16(65535);
+  s.widths.offset = i32(-123);
+  return old_value;
+}

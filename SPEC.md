@@ -6700,7 +6700,18 @@ read by the checker, the verifier and both backends.
   supported by the native entry layout. Only the first parameter may be mutable state. The binding moves
   each field into the native layout, converts element arrays where layouts differ and transfers the final
   fields back to the same host record on return. Element arrays need not retain their addresses or capacity.
-  These entries have no raw C symbol. See [nested state](tests/runtime/e4_nested_state.pruv) and
+  G-PKG-1 also admits a state with a direct record field, even without a vector. The state and
+  its children must satisfy the recursive native entry record layout. Children can themselves hold
+  records, String, byte buffers, supported vectors (including vectors of records), enums, scalars
+  and options. An optional child alone or an enum alone does not qualify a state for this extension.
+  Narrow integers keep their native widths, including in an optional record. Flat floating-point
+  records still follow the 16-level limit in R-6z1-7d. The typed
+  binding takes `&mut State`, leaves a valid empty value during conversion, and writes back the final
+  state on every return, including an early return or `Err`. A process stop does not return.
+  See [nested write-back](tests/runtime/gpkg1_state.pruv) and [unsupported map](tests/must_reject/gpkg1_map_state.pruv).
+  These entries have no raw C symbol. See [raw C rejection](tests/must_reject/gpkg1_raw_state.pruv),
+  [raw C vector state rejection](tests/must_reject/gpkg1_raw_vec_state.pruv),
+  [nested state](tests/runtime/e4_nested_state.pruv) and
   [state position](tests/must_reject/e4_state_position.pruv).
   Tests: [scalar state](tests/spec/r6f_2_llvm_entry.pruv), [value-only vector field rejection](tests/spec/r6p_15_state_vec.pruv), [C and Rust ownership checks](tests/abi/check_owned_state.py),
   [C layout and overlap](tests/abi/winci/c_caller_p12g_state.c).
@@ -6844,11 +6855,13 @@ read by the checker, the verifier and both backends.
   enum with R-6p-16 owned payloads, an Option of i64, bool, String, S or either enum kind, or a Vec of i64, bool,
   String or S, where S is an eligible record. The record uses the same native layout as a read
   parameter through `const S *`, a take parameter through `S *`, a result through a final `S *out`,
-  or a `Vec<S>` element. For a top-level owned record, an eligible direct record field is inlined
-  at natural alignment and may not itself have a direct record field. Only a direct record field that owns storage
-  makes the record native this way; a record whose direct record fields are all value-only keeps its earlier ABI
-  ([test](tests/spec/r6f_16_value_nested_result.pruv)), and value-only direct record fields next to an owning one are
-  inlined the same way ([test](tests/spec/r6p_21_nested_mixed_fields.pruv)). A record with an owning direct record
+  or a `Vec<S>` element. Eligible direct record fields are inlined at natural alignment and may
+  themselves have direct record fields along an acyclic path. This also applies to the typed
+  mutable state in R-6p-15 ([two levels](tests/runtime/gpkg1_state.pruv)). A record result whose
+  direct record fields are all value-only and which contains no `f64` keeps its earlier word ABI
+  ([test](tests/spec/r6f_16_value_nested_result.pruv)) only where that word ABI existed: if the record also
+  has a `Vec` of enums or of records that are not plain vector elements, the result is native. Value-only direct record fields next to an owning one
+  are inlined the same way ([test](tests/spec/r6p_21_nested_mixed_fields.pruv)). A record with an owning direct record
   field is native as a direct parameter or result and, since GAPFIX-18, as the payload of a read `Option` parameter
   or an `Option` result; it is not a `Result` payload ([Result](tests/must_reject/r6p_21_nested_result_payload.pruv)).
   LANG-57 supports an optional value enum beside vector fields in a typed entry record. A record
@@ -7014,9 +7027,10 @@ read by the checker, the verifier and both backends.
   and Some of a populated vector remain distinct. Copying the enclosing record copies the strings
   and both vector levels independently. See [round trip](tests/runtime/e6_owned.pruv).
   A path back to the same record, including through Option, Vec or enum payloads, is rejected
-  with `codegen/unsupported_type` or the existing recursive-type diagnostic. Generic record fields,
-  fixed arrays and f64 payloads remain outside this ABI. R-6p-15 inout state still admits only
-  integer, bool, String and [u8] fields.
+  with `codegen/unsupported_type` or the existing recursive-type diagnostic. Generic record fields
+  and fixed arrays remain outside this ABI. Native entry records can hold `f64` and `Option<f64>`
+  fields in double-precision slots, including in a child with a String. R-6p-15 defines the rules
+  for flat and nested `inout` state.
   Entry records may also contain `Option<Vec<i64>>` or `Option<Vec<bool>>`. A tag byte at offset 0
   selects None (0) or Some (1). Only Some has an active vector descriptor at offset 8 (32 bytes total,
   alignment 8). A present empty vector differs from None. Rust callers use native `Option<Vec<T>>`;
@@ -7024,7 +7038,7 @@ read by the checker, the verifier and both backends.
   An optional result of a record with such a field uses the native outer tag and record payload.
   Tests: [optional scalar vector](tests/spec/r6p_21_entry_option_vec.pruv), [entry records](tests/spec/r6p_21_entry_record.pruv), [C and Rust ownership](tests/abi/check_owned_option.py). GAPFIX-7b: [enum options](tests/spec/r6p_21_option_enum.pruv), [String and byte buffers](tests/spec/r6p_21_flat_buffers.pruv),
   [nested record](tests/spec/r6p_21_nested_record.pruv), [owned fields runtime](tests/runtime/r6p_21_owned_fields.pruv),
-  [enum options in `Vec<S>` elements](tests/runtime/r6p_21_vec_option_enum.pruv), [depth 2 reject](tests/must_reject/r6p_21_deep_entry.pruv),
+  [enum options in `Vec<S>` elements](tests/runtime/r6p_21_vec_option_enum.pruv), [unsupported child field](tests/must_reject/gpkg1_map_state.pruv),
   [nested holder with a sibling vector](tests/runtime/gapfix36_rt_results.pruv), [C and Rust callers](tests/abi/check_entry_record_fields.py).
 
 - R-6p-23 **Wide integer type arguments.** For each `w` in `u64 usize u32 i32`, the Rust backend emits
@@ -8641,7 +8655,9 @@ and R-6z1-7.
   presence tag and a value (zero for None). Raw callers retain descriptor checks.
   See [mixed slices and scalar options](tests/spec/lang54.pruv). A host entry takes and returns `f64`, records and enums
   holding `f64`, `Vec<f64>` (borrowed as `&Vec<f64>`, or `take` by value) and `inout` records with `f64` fields
-  (`&mut`); the host ABI is the Rust type itself. A `trusted rust fn` and a foreign function may take and return
+  (`&mut`). The Rust caller uses the declared types. On LLVM, mixed records such as a child with
+  `f64` and String use the native mirror under R-6p-15 and R-6p-21. Flat records in the floating-point
+  adapter follow R-6z1-7d. A `trusted rust fn` and a foreign function may take and return
   `f64`. The Pruv form of req `turns_of`/`open_steps` (G6) takes the external tool count as `f64` and decides
   `tools > 0.0` in Pruv (docs/RUST_PARITY_SPEC.md section 9, G6). A host record (R-6d-4) field may be `f64` or
   `Option<f64>` (P18a-3, docs/RUST_PARITY_SPEC.md section 16.9): the Rust field is the same type, the proof keeps the
@@ -8669,7 +8685,7 @@ and R-6z1-7.
   ([nested record](tests/spec/r6z1_host_nested_record_llvm.pruv), [runtime](tests/runtime/sdl37_rt_f64_nested.pruv),
   [nested postcondition](tests/must_reject/sdl37_f64_nested_host_ensures.pruv);
   SD-LANG-38: [16 deep](tests/spec/r6z1_host_nested16_llvm.pruv) builds and [runs](tests/runtime/sdl38_rt_f64_nested16.pruv), [17 deep](tests/spec/r6z1_host_nested17_llvm.pruv)
-  is `codegen/unsupported_type`).
+  is `codegen/unsupported_type`, including [mutable state](tests/must_reject/gpkg1_depth.pruv)).
   R-6z1-7e (SD-LANG-37): a trusted Rust call with `f64` arguments may return `Option<i64>`, `Option<bool>`, `Result<i64>`
   or `Result<bool>` on LLVM; the adapter writes the tag and payload words and the caller rebuilds the value, so `None`,
   `Err(e)` and the payloads come back as in Rust ([optional foreign result](tests/spec/r6z1_foreign_mixed_llvm.pruv),
