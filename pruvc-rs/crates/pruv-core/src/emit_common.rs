@@ -136,6 +136,9 @@ pub(crate) fn has_llvm_unsupported_int_sig(f: &Function, tt: &TypeTable) -> bool
             p.take || p.mode_pos.is_some()
         } else if crate::llvmgen::host_opt_u16(f, p) || crate::llvmgen::owning_record_option(tt, &p.ty) || crate::llvmgen::host_record_param(tt, p).is_some() {
             false // L-LG10: a read Option<[u16]> param has a (flag, ptr, len) host layout
+        } else if crate::llvmgen::host_state(tt, p).is_some_and(crate::llvmgen::nested_state) {
+            // The native state mirror uses the actual field width, including inside Option<Record>.
+            false
         } else {
             unsupported(&p.ty, tt, &mut seen, false)
         })
@@ -559,13 +562,14 @@ pub(crate) fn f64_map_record(d: &TypeDecl, types: &[TypeDecl]) -> bool {
 /// A record of `f64` / `i64` / `bool` fields, or (SD-LANG-37 R-6z1-7d) fields that are such records themselves
 /// (nested by value, no cycle): its LLVM layout is the C layout of the matching nested repr(C) structs.
 pub(crate) fn flat_abi_record(d: &TypeDecl, types: &[TypeDecl]) -> bool {
-    fn flat(d: &TypeDecl, types: &[TypeDecl], depth: usize) -> bool {
-        depth < 16 && matches!(d, TypeDecl::Struct(s) if s.host.is_none() && !s.fields.is_empty()
-            && !crate::gtype::is_tuple_name(&s.name)
-            && s.fields.iter().all(|f| !f.borrowed && (matches!(f.ty.as_str(), "f64" | "i64" | "bool")
-                || types.iter().find(|t| t.name() == f.ty).is_some_and(|t| flat(t, types, depth + 1)))))
-    }
-    flat(d, types, 0)
+    flat_record_within(d, types, 16)
+}
+
+pub(crate) fn flat_record_within(d: &TypeDecl, types: &[TypeDecl], remaining: usize) -> bool {
+    remaining > 0 && matches!(d, TypeDecl::Struct(s) if s.host.is_none() && !s.fields.is_empty()
+        && !crate::gtype::is_tuple_name(&s.name)
+        && s.fields.iter().all(|f| !f.borrowed && (matches!(f.ty.as_str(), "f64" | "i64" | "bool")
+            || types.iter().find(|t| t.name() == f.ty).is_some_and(|t| flat_record_within(t, types, remaining - 1)))))
 }
 
 /// the nested flat records a flat record holds (transitively, dependencies first), the record itself last

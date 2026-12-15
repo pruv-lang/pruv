@@ -1,0 +1,4 @@
+// A map has no native entry field layout, including inside a child record.
+pub struct Inner { items: HashMap<i64, i64> }
+pub struct State { inner: Inner }
+pub fn read(inout s: State) -> i64 { return 0; }

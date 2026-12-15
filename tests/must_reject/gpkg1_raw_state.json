@@ -1,0 +1,1 @@
+{"stage":"codegen","code":"unsupported_type","message":"host entry crate::update takes an inout struct, which has no C ABI","fix":"use Rust raw_entries crate or unsafe","flags":["--manifest","tests/must_reject/gpkg1_raw_manifest.json","--backend","llvm","--emit","ll","--rust-bindings","/tmp/pruv_gpkg1_raw_state.rs"]}

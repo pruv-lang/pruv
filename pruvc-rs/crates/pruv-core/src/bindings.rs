@@ -908,7 +908,8 @@ fn struct_inout_abi_error_at(
             && !(host && !entries_only && prog.raw_entries.as_deref() != Some("c") && j == 0 && (crate::llvmgen::host_state(&tt, p).is_some() || crate::llvmgen::option_state(&tt, p)))) {
             // before the plan, f.name already holds the source identity (crate::m::f), as Python's disp
             let name = meta.map_or(f.name.as_str(), |m| m.disp.as_str());
-            let (message, fix) = if entries_only {
+            let (message, fix) = if entries_only || host && tt.raw_c && f.params.first().is_some_and(|p|
+                p.mode_pos.is_some() && tt.is_struct(&p.ty)) {
                 (format!("host entry {name} takes an inout struct, which has no C ABI"), "use Rust raw_entries crate or unsafe")
             } else {
                 // The LLVM collection check validates nominal vector elements after the ABI check.
@@ -1263,6 +1264,28 @@ fn abi_c_free(out: &mut String, tt: &TypeTable, ty: &str, field: &str, indent: &
             out.push_str(&format!("{indent}for (int64_t i = 0; i < {field}.len; ++i) {{\n{indent}    {name}_free(({name} *){field}.data + i);\n{indent}}}\n"));
         }
         out.push_str(&format!("{indent}pruv_owned_free_v1({field}.data, {field}.cap, {size}, {align});\n{indent}{field} = (pruv_owned_v1){{0}};\n"));
+    }
+}
+
+/// Leave the caller a valid, allocation-free value while converting a nested
+/// state. Only leaves need Default. The entry layout excludes cycles and
+/// invariants, and options and vectors stop recursion at None and empty.
+fn empty_state(tt: &TypeTable, ty: &str) -> String {
+    match tt.decl(ty) {
+        Some(TypeDecl::Struct(s)) => {
+            let fields = s.fields.iter().map(|f| format!("{}: {}", f.name, empty_state(tt, &f.ty))).collect::<Vec<_>>();
+            format!("{ty} {{ {} }}", fields.join(", "))
+        }
+        Some(TypeDecl::Enum(e)) => {
+            let v = &e.variants[0];
+            let mut value = format!("{ty}::{}", v.name);
+            if !v.fields.is_empty() {
+                let fields = v.fields.iter().map(|f| empty_state(tt, &f.ty)).collect::<Vec<_>>();
+                value.push_str(&format!("({})", fields.join(", ")));
+            }
+            value
+        }
+        None => "::std::default::Default::default()".into(),
     }
 }
 
@@ -2712,9 +2735,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 // GAPFIX-14c5 A1-core (review 1.1): every owned field moves in with its real cap; the body may grow or
                 // replace it; on return the final descriptors are adopted back into the host value once
                 let m = if crate::llvmgen::nested_state(s) {
-                    // A nested move/adoption may allocate. Leave valid empty fields behind even on unwind.
-                    let fields = s.fields.iter().map(|field| format!("{0}: ::std::mem::take(&mut {1}.{0})", field.name, p.name)).collect::<Vec<_>>();
-                    format!("pruv_conv::move_{0}({0} {{ {1} }})", s.name, fields.join(", "))
+                    format!("pruv_conv::move_{}(::std::mem::replace({}, {}))", s.name, p.name, empty_state(&tt, &s.name))
                 } else if shared_records.contains(s.name.as_str()) { format!("::std::ptr::read({})", p.name) }
                     else { format!("pruv_conv::move_{}(::std::ptr::read({}))", s.name, p.name) };
                 pre.push(format!("let mut pruv__s_{} = ::std::mem::ManuallyDrop::new({m});", p.name));
