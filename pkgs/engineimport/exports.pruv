@@ -181,18 +181,16 @@ fn collect_turn(inout c: crate::turns::Collector, turn: RawTurn) -> () ! alloc
   crate::turns::tool(inout c, turn.tools);
 }
 
-fn codex_model(d: crate::json::JsonDocument, meta: i64) -> String ! alloc
+fn codex_model_id(d: crate::json::JsonDocument, meta: i64) -> String ! alloc
   requires crate::json::doc_members(d) && crate::json::doc_strings(d)
 {
   let model: i64 = crate::data::field(d, meta, "model");
-  let mut id: String = string_new();
   if crate::data::kind(d, model) == 4 {
-    id = crate::data::text(d, model);
+    return crate::data::text(d, model);
   } else if crate::data::kind(d, model) == 6 {
-    id = crate::data::get(d, model, "id");
+    return crate::data::get(d, model, "id");
   }
-  if crate::data::units(id) > 200 { return string_new(); }
-  return crate::data::owned(crate::text::trim(id));
+  return string_new();
 }
 
 fn has_phrase(s: str, phrase: str) -> bool {
@@ -216,6 +214,18 @@ pub fn codex_missing(code: str) -> CodexHead ! alloc {
   return CodexHead { failure: string_from(code), title: string_new(), model: string_new() };
 }
 
+// Both readers check the folder before processing the raw name and model ID.
+pub fn codex_fields(name: str, id: str) -> CodexHead ! alloc {
+  let trimmed: ref str = crate::text::trim(name);
+  if len(trimmed) > 1099511627772 { return codex_missing("read-failed"); }
+  let title: String = crate::data::line(trimmed);
+  let mut model: String = string_new();
+  if crate::data::units(id) <= 200 {
+    model = crate::data::owned(crate::text::trim(id));
+  }
+  return CodexHead { failure: string_new(), title: move title, model: move model };
+}
+
 pub fn codex_head(d: crate::json::JsonDocument, folder: str) -> CodexHead ! alloc
   requires crate::json::doc_members(d) && crate::json::doc_strings(d)
   requires crate::json::doc_parents(d) && crate::json::doc_ordered(d) && d.tape[4] == -1
@@ -229,10 +239,9 @@ pub fn codex_head(d: crate::json::JsonDocument, folder: str) -> CodexHead ! allo
   if !crate::data::same_folder(cwd, folder) {
     return codex_missing("not-found");
   }
-  let model: String = codex_model(d, meta);
+  let id: String = codex_model_id(d, meta);
   let name: String = crate::data::get(d, meta, "name");
-  let title: String = crate::data::line(crate::text::trim(name));
-  return CodexHead { failure: string_new(), title: move title, model: move model };
+  return codex_fields(name, id);
 }
 
 // The turns read so far, newest first. Pages arrive newest first, one at a time.
