@@ -17152,9 +17152,10 @@ pub(crate) fn typed_f64_scalars(f: &Function, tt: &TypeTable) -> bool {
 fn native_layout_type(tt: &TypeTable, p: Option<&Param>, ty: &str) -> bool {
     wide_option(ty) || host_enum(tt, ty).is_some() || host_vec_struct(tt, ty).is_some_and(expanded_host_record)
         || p.map_or_else(|| host_record_result(tt, ty).is_some(), |p| p.mode_pos.is_none() && host_record_param(tt, p).is_some())
-        // Preserve the flat float adapter. Owning nested state uses the native mirror.
+        // Keep every flat state on the float adapter, including its depth check.
+        // host_state already established acyclicity, so the declaration count bounds the path.
         || p.is_some_and(|p| p.mode_pos.is_some() && host_state(tt, p).is_some_and(nested_state)
-            && !tt.decl(ty).is_some_and(|d| crate::emit_common::flat_abi_record(d, &tt.decls)))
+            && !tt.decl(ty).is_some_and(|d| crate::emit_common::flat_record_within(d, &tt.decls, tt.decls.len())))
         || host_option_payload(ty).is_some_and(|t| host_record_any(tt, t).is_some_and(expanded_host_record))
         // GAPFIX-30 audit: `Option<Vec<R>>` read params and `Option<Vec<R>>` / `Result<Vec<R>, F>` results of a native
         // element record are on the native layout too (f64 fields as `double` slots)

@@ -1177,8 +1177,16 @@ must_reject|tests/must_reject/gf35_quant.pruv	1 case: obl=1 1	--infer=d840ef1f9f
 must_reject|tests/must_reject/gf35_result_binding.pruv	1 case: obl=2 1	--infer=c2055f7f340c
 must_reject|tests/must_reject/gf35_result_match.pruv	1 case: obl=1 1	--infer=d9724d008303
 must_reject|tests/must_reject/gf35_unpicked_match.pruv	1 case: obl=1 1	--infer=07da352e923e
+must_reject|tests/must_reject/gpkg1_depth.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+must_reject|tests/must_reject/gpkg1_enum_only.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+must_reject|tests/must_reject/gpkg1_generic.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/gpkg1_map_state.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+must_reject|tests/must_reject/gpkg1_option_only.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/gpkg1_raw_state.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+must_reject|tests/must_reject/gpkg1_raw_vec_state.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+must_reject|tests/must_reject/gpkg1_sealed.pruv	1 case: obl=0 1	--infer=c4d05a12d691
+must_reject|tests/must_reject/gpkg1_second.pruv	1 case: obl=0 1	--infer=88d2e64a34f7
+must_reject|tests/must_reject/gpkg1_two.pruv	1 case: obl=0 1	--infer=5d0c7a25b4ed
 must_reject|tests/must_reject/l2_str_map_get_mut_llvm.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/l2_str_map_record_llvm.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/l2_str_map_remove_llvm.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
@@ -3106,7 +3114,7 @@ runtime|tests/runtime/gf32_sort_capture.pruv	1 case: obl=285 1	--infer=14db42796
 runtime|tests/runtime/gf35_ctor_guard.pruv	1 case: obl=1 1	--infer=744a2d971744
 runtime|tests/runtime/gf35_opaque_actual.pruv	1 case: obl=1 1	--infer=782791e08312
 runtime|tests/runtime/gf3b_some_move_field.pruv	1 case: obl=1 1	--infer=bacd811ad599
-runtime|tests/runtime/gpkg1_state.pruv	1 case: obl=5 1	--infer=14227f597687
+runtime|tests/runtime/gpkg1_state.pruv	1 case: obl=22 1	--infer=9ba34401db66
 runtime|tests/runtime/hc2_rt_sorted_fixed.pruv	1 case: obl=8 1	--infer=ec17497485d8
 runtime|tests/runtime/hc3_rt_param_shadow.pruv	1 case: obl=2 1	--infer=848b4d59ccb6
 runtime|tests/runtime/k14g2_rt_vec_scalar.pruv	1 case: obl=87 1	--infer=5ffa9e7e3471

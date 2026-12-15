@@ -909,7 +909,7 @@ fn struct_inout_abi_error_at(
             // before the plan, f.name already holds the source identity (crate::m::f), as Python's disp
             let name = meta.map_or(f.name.as_str(), |m| m.disp.as_str());
             let (message, fix) = if entries_only || host && tt.raw_c && f.params.first().is_some_and(|p|
-                p.mode_pos.is_some() && matches!(tt.decl(&p.ty), Some(TypeDecl::Struct(s)) if s.fields.iter().any(|f| tt.is_struct(&f.ty)))) {
+                p.mode_pos.is_some() && tt.is_struct(&p.ty)) {
                 (format!("host entry {name} takes an inout struct, which has no C ABI"), "use Rust raw_entries crate or unsafe")
             } else {
                 // The LLVM collection check validates nominal vector elements after the ABI check.

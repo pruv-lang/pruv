@@ -1260,8 +1260,16 @@ must_reject|must_reject/gf35_quant.pruv	2 cases: exit 2	llvm=2ba74c2338ee	rust=2
 must_reject|must_reject/gf35_result_binding.pruv	2 cases: exit 2	llvm=3b356a0df801	rust=3b356a0df801
 must_reject|must_reject/gf35_result_match.pruv	2 cases: exit 2	llvm=d472366b4408	rust=d472366b4408
 must_reject|must_reject/gf35_unpicked_match.pruv	2 cases: exit 2	llvm=f558fe8afa6a	rust=f558fe8afa6a
+must_reject|must_reject/gpkg1_depth.pruv	2 cases: exit 2	llvm=1d82a4bb9664	rust=eb637978ae7b
+must_reject|must_reject/gpkg1_enum_only.pruv	2 cases: exit 2	llvm=1e849755657c	rust=17107618e786
+must_reject|must_reject/gpkg1_generic.pruv	2 cases: exit 2	llvm=67a4725d0487	rust=ebd94280fda5
 must_reject|must_reject/gpkg1_map_state.pruv	2 cases: exit 2	llvm=dd47c21cd6f5	rust=3c9fdb489c16
+must_reject|must_reject/gpkg1_option_only.pruv	2 cases: exit 2	llvm=c463eb4e9491	rust=97066e952e2c
 must_reject|must_reject/gpkg1_raw_state.pruv	2 cases: exit 2	llvm=4c8fa3aef9e7	rust=8c8ab3eb09aa
+must_reject|must_reject/gpkg1_raw_vec_state.pruv	2 cases: exit 2	llvm=1fc28fc9d115	rust=5980a81246ec
+must_reject|must_reject/gpkg1_sealed.pruv	2 cases: exit 2	llvm=8b6e85e4bd13	rust=8b6e85e4bd13
+must_reject|must_reject/gpkg1_second.pruv	2 cases: exit 2	llvm=548b1ede1eb1	rust=548b1ede1eb1
+must_reject|must_reject/gpkg1_two.pruv	2 cases: exit 2	llvm=e1986672308a	rust=e1986672308a
 must_reject|must_reject/l2_str_map_get_mut_llvm.pruv	2 cases: exit 2	llvm=02d6b3b6ce03	rust=248a127382c7
 must_reject|must_reject/l2_str_map_record_llvm.pruv	2 cases: exit 2	llvm=81ff340714c1	rust=6f60d2e22d92
 must_reject|must_reject/l2_str_map_remove_llvm.pruv	2 cases: exit 2	llvm=b914645c9c81	rust=e292393c0bac
@@ -3873,8 +3881,8 @@ runtime|runtime/gf35_ctor_guard	2 cases: exit 2	llvm=f8a9a09f8fff	rust=5b7234a09
 runtime|runtime/gf35_opaque_actual [--no-verify]	2 cases: exit 2	llvm=a28b152c13be	rust=f89ad63101f7
 runtime|runtime/gf3b_some_move_field [--no-verify]	2 cases: exit 2	llvm=e1a2c2f889cf	rust=e3ed9c3f02c5
 runtime|runtime/gf3b_some_move_field [default]	2 cases: exit 2	llvm=e1a2c2f889cf	rust=9629fc7d5693
-runtime|runtime/gpkg1_state [--no-verify]	2 cases: exit 2	llvm=a0e8aaf370d3	rust=39a75d723b6a
-runtime|runtime/gpkg1_state [default]	2 cases: exit 2	llvm=3545e76b6fa0	rust=fa045d824282
+runtime|runtime/gpkg1_state [--no-verify]	2 cases: exit 2	llvm=1b0c00f782bc	rust=5bba6ab9104c
+runtime|runtime/gpkg1_state [default]	2 cases: exit 2	llvm=4ca328898897	rust=4483a16be10a
 runtime|runtime/hc2_rt_sorted_fixed [--no-verify]	2 cases: exit 2	llvm=1903d0b7bb48	rust=c4a47d359f4c
 runtime|runtime/hc3_rt_param_shadow	2 cases: exit 2	llvm=52378945259b	rust=bb914637258f
 runtime|runtime/k14g2_rt_vec_scalar [--no-verify]	2 cases: exit 2	llvm=b58ff1d9c8d6	rust=0ea56a399001

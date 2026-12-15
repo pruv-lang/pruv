@@ -6379,7 +6379,11 @@
 {"backend": null, "compiler": "rs", "flags": ["--backend", "llvm", "--emit", "ll", "--rust-bindings", "/tmp/pruv_g18_option_enum_u32_result_bindings.rs"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g18_option_enum_u32_result.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--backend", "llvm", "--emit", "ll", "--rust-bindings", "/tmp/pruv_g18_option_record_contract_bindings.rs"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g18_option_record_contract.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--backend", "llvm", "--emit", "ll", "--rust-bindings", "/tmp/pruv_gapfix34_inout_option_string_bindings.rs"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/gapfix34_inout_option_string.pruv"}
+{"backend": null, "compiler": "rs", "flags": ["--backend", "llvm", "--emit", "ll", "--rust-bindings", "/tmp/pruv_gpkg1_depth.rs"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/gpkg1_depth.pruv"}
+{"backend": null, "compiler": "rs", "flags": ["--backend", "llvm", "--emit", "ll", "--rust-bindings", "/tmp/pruv_gpkg1_enum_only.rs"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/gpkg1_enum_only.pruv"}
+{"backend": null, "compiler": "rs", "flags": ["--backend", "llvm", "--emit", "ll", "--rust-bindings", "/tmp/pruv_gpkg1_generic.rs"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/gpkg1_generic.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--backend", "llvm", "--emit", "ll", "--rust-bindings", "/tmp/pruv_gpkg1_map_state.rs"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/gpkg1_map_state.pruv"}
+{"backend": null, "compiler": "rs", "flags": ["--backend", "llvm", "--emit", "ll", "--rust-bindings", "/tmp/pruv_gpkg1_option_only.rs"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/gpkg1_option_only.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--backend", "llvm", "--emit", "ll", "--rust-bindings", "/tmp/pruv_l2_str_map_get_mut_llvm_bindings.rs"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/l2_str_map_get_mut_llvm.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--backend", "llvm", "--emit", "ll", "--rust-bindings", "/tmp/pruv_l2_str_map_record_llvm_bindings.rs"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/l2_str_map_record_llvm.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--backend", "llvm", "--emit", "ll", "--rust-bindings", "/tmp/pruv_l2_str_map_remove_llvm_bindings.rs"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/l2_str_map_remove_llvm.pruv"}
@@ -6548,6 +6552,7 @@
 {"backend": null, "compiler": "rs", "flags": ["--infer"], "group": "s5_proof", "mode": "infer", "sample": "tests/s5/proof/zero.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--manifest", "tests/must_reject/g14c_d_raw_c_manifest.json"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g14c_d_raw_c_result_string.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--manifest", "tests/must_reject/gpkg1_raw_manifest.json", "--backend", "llvm", "--emit", "ll", "--rust-bindings", "/tmp/pruv_gpkg1_raw_state.rs"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/gpkg1_raw_state.pruv"}
+{"backend": null, "compiler": "rs", "flags": ["--manifest", "tests/must_reject/gpkg1_raw_vec_manifest.json", "--backend", "llvm", "--emit", "ll", "--rust-bindings", "/tmp/pruv_gpkg1_raw_vec_state.rs"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/gpkg1_raw_vec_state.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--manifest", "tests/must_reject/r6p_8_raw_manifest.json"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/r6p_8_raw_c.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--no-verify"], "group": "g10_async_frontend", "mode": "no-verify", "sample": "tests/g10_async/frontend/async_only.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--no-verify"], "group": "g10_async_frontend", "mode": "no-verify", "sample": "tests/g10_async/frontend/both_branch.pruv"}
@@ -8151,6 +8156,9 @@
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/gf35_result_binding.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/gf35_result_match.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/gf35_unpicked_match.pruv"}
+{"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/gpkg1_sealed.pruv"}
+{"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/gpkg1_second.pruv"}
+{"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/gpkg1_two.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/l3_cx_arg_array_type.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/l3_cx_arg_type.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/l3_cx_arity.pruv"}

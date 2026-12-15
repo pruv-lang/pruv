@@ -1177,8 +1177,16 @@ must_reject|tests/must_reject/gf35_quant.pruv	1 case: obl=1 1	default=e4340be9e1
 must_reject|tests/must_reject/gf35_result_binding.pruv	1 case: obl=2 1	default=fd1b9dd607ca
 must_reject|tests/must_reject/gf35_result_match.pruv	1 case: obl=1 1	default=c385117a6297
 must_reject|tests/must_reject/gf35_unpicked_match.pruv	1 case: obl=1 1	default=09aa1fda400e
+must_reject|tests/must_reject/gpkg1_depth.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+must_reject|tests/must_reject/gpkg1_enum_only.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+must_reject|tests/must_reject/gpkg1_generic.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/gpkg1_map_state.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+must_reject|tests/must_reject/gpkg1_option_only.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/gpkg1_raw_state.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+must_reject|tests/must_reject/gpkg1_raw_vec_state.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+must_reject|tests/must_reject/gpkg1_sealed.pruv	1 case: obl=0 1	default=2016828ef7b6
+must_reject|tests/must_reject/gpkg1_second.pruv	1 case: obl=0 1	default=6cf6cde89a2d
+must_reject|tests/must_reject/gpkg1_two.pruv	1 case: obl=0 1	default=c086552ba7d8
 must_reject|tests/must_reject/l2_str_map_get_mut_llvm.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/l2_str_map_record_llvm.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/l2_str_map_remove_llvm.pruv	1 case: obl=0 1	default=c0f6163aeb7a
@@ -3106,7 +3114,7 @@ runtime|tests/runtime/gf32_sort_capture.pruv	1 case: obl=171 1	default=f94d36274
 runtime|tests/runtime/gf35_ctor_guard.pruv	1 case: obl=1 1	default=9125e1bb7d94
 runtime|tests/runtime/gf35_opaque_actual.pruv	1 case: obl=1 1	default=2f1987b43534
 runtime|tests/runtime/gf3b_some_move_field.pruv	1 case: obl=1 1	default=079c3e3f497d
-runtime|tests/runtime/gpkg1_state.pruv	1 case: obl=5 1	default=cf73b7d57bbe
+runtime|tests/runtime/gpkg1_state.pruv	1 case: obl=22 1	default=2d3243ccae12
 runtime|tests/runtime/hc2_rt_sorted_fixed.pruv	1 case: obl=8 1	default=96991fc1a587
 runtime|tests/runtime/hc3_rt_param_shadow.pruv	1 case: obl=2 1	default=ef0a48a95990
 runtime|tests/runtime/k14g2_rt_vec_scalar.pruv	1 case: obl=60 1	default=9c3f30b0f629
