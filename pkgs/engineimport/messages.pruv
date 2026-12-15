@@ -403,7 +403,7 @@ pub fn consume(d: crate::json::JsonDocument, engine: str,
     if crate::data::kind(d, parts) != 5 {
       return;
     }
-    crate::plan::parts_plan(inout plan, d, parts, at, true);
+    crate::plan::parts_plan(inout plan, d, parts, at, true, c.lim);
     consume_parts(d, parts, true, inout c, at);
     return;
   }

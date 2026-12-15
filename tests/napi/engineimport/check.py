@@ -1,4 +1,4 @@
-"""R-7-9a-d on the engine-import shadow (bench/l3/engineimport).
+"""R-7-9a-d on the engine-import parser package (pkgs/engineimport).
 
 Builds two Node-API 8 addons from the same root: the default exports and a build with
 `--napi-async inspect --napi-async codex_page`. check.cjs compares them on the generated
@@ -16,7 +16,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-SHADOW = ROOT / "bench/l3/engineimport"
+PKG = ROOT / "pkgs/engineimport"
 BRIDGE = ROOT / "bridge"
 STATE = ("--napi-state", "crate::catalog::CodexState")
 BUILDS = {
@@ -30,7 +30,7 @@ def build(compiler, work, name, flags):
     (crate / "src").mkdir(parents=True)
     subprocess.run([compiler, "root.pruv", "--manifest", "pruv.json", "--rust-extern", "pruv_str=adapter",
                     "--proof-cache", work / "proofs", "--module-cache", work / "modules",
-                    "--emit", "napi", *flags, "-o", crate / "src/lib.rs"], cwd=SHADOW, check=True)
+                    "--emit", "napi", *flags, "-o", crate / "src/lib.rs"], cwd=PKG, check=True)
     shutil.copy(BRIDGE / "node/build.rs", crate)
     fs = f'pruv_fs = {{ path = "{(BRIDGE / "fs").as_posix()}" }}\n' if "pruv_fs=adapter" in flags else ""
     (crate / "Cargo.toml").write_text(f'''[package]
@@ -41,7 +41,7 @@ publish = false
 [lib]
 crate-type = ["cdylib"]
 [dependencies]
-pruv_str = {{ package = "pruv-str-adapter", path = "{(SHADOW.parent / "json/str_adapter").as_posix()}" }}
+pruv_str = {{ package = "pruv-str-adapter", path = "{(PKG / "adapter").as_posix()}" }}
 {fs}napi = {{ version = "=3.17.0", default-features = false, features = ["napi8"] }}
 napi-derive = "=3.8.0"
 [build-dependencies]

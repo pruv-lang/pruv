@@ -1,7 +1,8 @@
 # Engine import shadow
 
 This is a differential test of the data path in Lair's eight engine-import files at
-`7baf64c01`. It runs on synthetic POSIX homes with an injected clock. It never opens an
+`7baf64c01`. The Pruv side is the public parser package [`pkgs/engineimport`](../../../pkgs/engineimport/README.md).
+The hand Rust reference and the harness stay here. It runs on synthetic POSIX homes with an injected clock. It never opens an
 engine account, uses a real history, or starts an engine process.
 
 ## Run
@@ -65,6 +66,8 @@ The Rust-only run omits the LLVM column and produces a different file digest.
 
 ## Inputs, outputs and implementation
 
+- Every entry that reads takes Lair's eight limits (`harness.rs` `LAIR`: IMPORT_LIMITS and
+  LAST_PLAN_LIMITS at the pin). The package README lists them and their ranges.
 - `ranges` selects bytes for file reads. A large JSONL file needs its first
   64 KiB and final 8 MiB. The list uses the original stat size. OpenCode
   needs at most one byte above the 32 MiB export threshold.
@@ -99,8 +102,9 @@ Qwen's selected parent chain. `messages` handles Claude, Grok and Qwen content.
 `exports` consumes Codex and OpenCode responses. `plan` handles plan parsing and
 limits. `data` wraps JSON access, dates and text. Both implementations use
 owned strings, borrowed byte slices and vectors, a deque of drafts and hash
-collections for lookup. Pruv reuses the L3 JSON, text, time, turns, claudehead
-and tailtext packages. The reference uses the corresponding hand parser, hand
+collections for lookup. Pruv reuses the L3 JSON, text, time, claudehead
+and tailtext packages, copied into `pkgs/engineimport/lib`, and has its own
+turn collector that takes the limits. The reference uses the corresponding hand parser, hand
 text helpers and a local Rust collector. `harness.rs` performs file I/O, supplies
 fixture constants and serializes results. No TS result enters either implementation.
 

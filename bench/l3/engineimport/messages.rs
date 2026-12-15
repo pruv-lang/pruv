@@ -331,7 +331,7 @@ pub fn consume(
         if kind(d, parts) != 5 {
             return;
         }
-        crate::plan::parts_plan(plan, d, parts, &at, true);
+        crate::plan::parts_plan(plan, d, parts, &at, true, c.lim);
         consume_parts(d, parts, true, c, &at);
         return;
     }

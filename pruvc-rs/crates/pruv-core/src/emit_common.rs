@@ -703,6 +703,70 @@ pub(crate) fn emit_record_types(
     s
 }
 
+/// Rust module paths for the public types declared in modules of an explicit program: `crate::a::b::T` is also
+/// reachable as `a::b::T` from the crate root, through `pub use` of the encoded item (which stays as it is). The
+/// tree mirrors the Pruv module path, so equal names in different modules never meet. Pruv rejects module names
+/// starting with `pruv_` and a module that shares a name with an item, so the tree cannot clash with generated
+/// items or root items. A first component that names a `--rust-extern` crate (`externs`) is left out, since the
+/// generated code refers to that crate by the same name. Dependency package types and generic types are not mirrored.
+pub fn module_type_paths(prog: &Program, externs: &[String]) -> String {
+    use std::collections::BTreeMap;
+    #[derive(Default)]
+    struct Node {
+        items: BTreeMap<String, String>,
+        children: BTreeMap<String, Node>,
+    }
+    fn write(node: &Node, depth: usize, out: &mut String) {
+        let pad = "    ".repeat(depth);
+        let sup = "super::".repeat(depth);
+        for (name, stem) in &node.items {
+            out.push_str(&format!("{pad}pub use {sup}{stem} as {name};\n"));
+        }
+        for (name, child) in &node.children {
+            out.push_str(&format!("{pad}pub mod {name} {{\n"));
+            write(child, depth + 1, out);
+            out.push_str(&format!("{pad}}}\n"));
+        }
+    }
+    let Some(x) = prog.explicit.as_ref() else { return String::new() };
+    let mut root = Node::default();
+    let mut left: std::collections::BTreeSet<&str> = Default::default();
+    for (d, public) in prog.types.iter().zip(x.type_pub.iter()) {
+        let stem = d.name();
+        // nongeneric program-package types declared outside the root (root types keep their source name)
+        if !*public || !stem.starts_with("pruv_m_t_") {
+            continue;
+        }
+        let Some(ident) = x.tdisp.get(stem).and_then(|i| i.strip_prefix("crate::")) else { continue };
+        let comps: Vec<&str> = ident.split("::").collect();
+        if comps.len() < 2 {
+            continue;
+        }
+        if externs.iter().any(|e| e == comps[0]) {
+            left.insert(comps[0]);
+            continue;
+        }
+        let mut node = &mut root;
+        for c in &comps[..comps.len() - 1] {
+            node = node.children.entry(c.to_string()).or_default();
+        }
+        node.items.insert(comps[comps.len() - 1].to_string(), stem.to_string());
+    }
+    if root.children.is_empty() && left.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("\n// Module paths of the public module types: crate::a::T is also a::T here.\n");
+    for m in left {
+        out.push_str(&format!("// module {m} is not mirrored: the name is a --rust-extern crate\n"));
+    }
+    for (name, child) in &root.children {
+        out.push_str(&format!("#[allow(unused_imports)]\npub mod {name} {{\n"));
+        write(child, 1, &mut out);
+        out.push_str("}\n");
+    }
+    out
+}
+
 fn show_list(xs: &[Expr]) -> String {
     xs.iter().map(show).collect::<Vec<_>>().join(", ")
 }

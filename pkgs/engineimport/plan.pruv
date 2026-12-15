@@ -101,24 +101,26 @@ fn status_of(d: crate::json::JsonDocument, id: i64) -> String ! alloc
   return string_new();
 }
 
-fn add_item(inout plan: crate::data::Plan, raw: str, status: str) -> () ! alloc
+fn add_item(inout plan: crate::data::Plan, raw: str, status: str, lim: crate::Limits) -> () ! alloc
+  requires crate::limits::ok(lim)
   requires 0 <= plan.more && plan.more < 9223372036854775807
   ensures 0 <= plan.more && plan.more <= old(plan).more + 1
 {
   let value: ref str = trim(raw);
   if len(value) == 0 { return; }
-  if len(plan.items) >= 30 {
+  if len(plan.items) >= lim.items {
     plan.more = plan.more + 1;
     return;
   }
   let item: crate::data::Item = crate::data::Item {
-    text: crate::data::short(value, 200),
+    text: crate::data::short(value, lim.text),
     status: crate::data::owned(status),
   };
   plan.items = vec_push::<crate::data::Item>(move plan.items, move item);
 }
 
-fn fit(tasks: Vec<Task>, at: str) -> crate::data::Plan ! alloc
+fn fit(tasks: Vec<Task>, at: str, lim: crate::Limits) -> crate::data::Plan ! alloc
+  requires crate::limits::ok(lim)
 {
   let mut plan: crate::data::Plan = crate::data::empty_plan();
   let mut i: i64 = 0;
@@ -127,7 +129,7 @@ fn fit(tasks: Vec<Task>, at: str) -> crate::data::Plan ! alloc
     invariant 0 <= plan.more && plan.more <= i
     decreases len(tasks) - i
   {
-    add_item(inout plan, vec_get::<Task>(tasks, i).text, vec_get::<Task>(tasks, i).status);
+    add_item(inout plan, vec_get::<Task>(tasks, i).text, vec_get::<Task>(tasks, i).status, lim);
     i = i + 1;
   }
   if len(plan.items) > 0 {
@@ -188,7 +190,8 @@ fn codex_line(s: str) -> ref str from(s)
   return subview(value, start, len(value));
 }
 
-pub fn codex_plan(text: str, at: str) -> crate::data::Plan ! alloc
+pub fn codex_plan(text: str, at: str, lim: crate::Limits) -> crate::data::Plan ! alloc
+  requires crate::limits::ok(lim)
 {
   let mut plan: crate::data::Plan = crate::data::empty_plan();
   let b: ref [u8] = str_bytes(text);
@@ -201,12 +204,12 @@ pub fn codex_plan(text: str, at: str) -> crate::data::Plan ! alloc
     decreases len(b) - i
   {
     if b[i] == 10 {
-      add_item(inout plan, codex_line(subview(text, start, i)), "");
+      add_item(inout plan, codex_line(subview(text, start, i)), "", lim);
       start = i + 1;
     }
     i = i + 1;
   }
-  add_item(inout plan, codex_line(subview(text, start, len(text))), "");
+  add_item(inout plan, codex_line(subview(text, start, len(text))), "", lim);
   if len(plan.items) > 0 {
     plan.at = crate::data::owned(at);
   }
@@ -239,7 +242,8 @@ fn part_todos(d: crate::json::JsonDocument, part: i64, qwen: bool) -> i64 ! allo
 }
 
 pub fn parts_plan(inout plan: crate::data::Plan, d: crate::json::JsonDocument,
-                  parts: i64, at: str, qwen: bool) -> () ! alloc
+                  parts: i64, at: str, qwen: bool, lim: crate::Limits) -> () ! alloc
+  requires crate::limits::ok(lim)
   requires crate::json::doc_members(d) && crate::json::doc_strings(d)
 {
   if crate::data::kind(d, parts) != 5 { return; }
@@ -257,7 +261,7 @@ pub fn parts_plan(inout plan: crate::data::Plan, d: crate::json::JsonDocument,
   }
   if selected >= 0 {
     let tasks: Vec<Task> = read_todos(d, selected);
-    plan = fit(tasks, at);
+    plan = fit(tasks, at, lim);
   }
 }
 
@@ -472,10 +476,11 @@ pub fn track(inout t: Tracker, d: crate::json::JsonDocument) -> () ! alloc
   }
 }
 
-pub fn last(take t: Tracker) -> crate::data::Plan ! alloc
+pub fn last(take t: Tracker, lim: crate::Limits) -> crate::data::Plan ! alloc
+  requires crate::limits::ok(lim)
 {
   if t.broken || len(t.tasks) == 0 {
     return crate::data::empty_plan();
   }
-  return fit(t.tasks, t.at);
+  return fit(t.tasks, t.at, lim);
 }

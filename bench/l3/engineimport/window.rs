@@ -1,3 +1,4 @@
+use crate::Limits;
 use crate::{claudehead, data::*, json, messages, plan, turns};
 use std::collections::{HashMap, HashSet};
 
@@ -16,7 +17,7 @@ fn newline(b: &[u8], start: usize, end: usize) -> usize {
     }
     i
 }
-pub fn edge(b: &[u8], qwen: bool, tail: bool) -> Edge {
+pub fn edge(b: &[u8], qwen: bool, tail: bool, head: usize) -> Edge {
     let mut out = Edge {
         cwd: String::new(),
         has_cwd: false,
@@ -25,9 +26,9 @@ pub fn edge(b: &[u8], qwen: bool, tail: bool) -> Edge {
         title: String::new(),
         at: String::new(),
     };
-    let end = if tail { b.len() } else { b.len().min(65536) };
-    let mut i = if tail && end > 65536 {
-        newline(b, end - 65536, end) + 1
+    let end = if tail { b.len() } else { b.len().min(head) };
+    let mut i = if tail && end > head {
+        newline(b, end - head, end) + 1
     } else {
         0
     };
@@ -159,16 +160,17 @@ fn chain(
     }
     cut
 }
-pub fn read(b: &[u8], engine: &str, mut title: String, mut model: String) -> Record {
-    let mut c = turns::new_collector();
+pub fn read(b: &[u8], engine: &str, mut title: String, mut model: String, lim: Limits) -> Record {
+    let w = lim.window as usize;
+    let mut c = turns::new_collector(lim);
     let mut plan = empty_plan();
     let mut tracker = plan::tracker();
     let mut slots = Vec::new();
     let mut leaf = None;
     let mut rank = 0;
-    let mut omitted = b.len() > 8388608;
+    let mut omitted = b.len() > w;
     let mut i = if omitted {
-        newline(b, b.len() - 8388608, b.len()) + 1
+        newline(b, b.len() - w, b.len()) + 1
     } else {
         0
     };
@@ -176,7 +178,7 @@ pub fn read(b: &[u8], engine: &str, mut title: String, mut model: String) -> Rec
         let lo = i;
         let hi = newline(b, i, b.len());
         i = hi + 1;
-        if hi - lo > 1048576 {
+        if hi - lo > lim.line as usize {
             if dropped(&String::from_utf8_lossy(&b[lo..lo + 8192]), engine) {
                 if engine == "qwen" {
                     slots.push(Slot {
@@ -236,7 +238,7 @@ pub fn read(b: &[u8], engine: &str, mut title: String, mut model: String) -> Rec
         omitted |= chain(&slots, leaf, b, &mut c, &mut model, &mut plan)
     }
     if engine == "claude" {
-        plan = plan::last(tracker)
+        plan = plan::last(tracker, lim)
     }
     finish(c, omitted, title, model, plan)
 }

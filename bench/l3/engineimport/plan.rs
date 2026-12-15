@@ -1,4 +1,5 @@
 use crate::data::*;
+use crate::Limits;
 use crate::json::JsonDocument;
 use std::collections::HashMap;
 
@@ -123,26 +124,26 @@ fn status_of(d: &JsonDocument<'_>, id: i64) -> String {
     String::new()
 }
 
-fn add_item(plan: &mut Plan, raw: &str, status: &str) {
+fn add_item(plan: &mut Plan, raw: &str, status: &str, lim: Limits) {
     let value = trim(raw);
     if value.is_empty() {
         return;
     }
-    if plan.items.len() >= 30 {
+    if plan.items.len() as i64 >= lim.items {
         plan.more += 1;
         return;
     }
     plan.items.push(Item {
-        text: short(value, 200),
+        text: short(value, lim.text),
         status: copy(status),
     });
 }
 
-fn fit(tasks: &Vec<Task>, at: &str) -> Plan {
+fn fit(tasks: &Vec<Task>, at: &str, lim: Limits) -> Plan {
     let mut plan = empty_plan();
     let mut i = 0;
     while i < tasks.len() {
-        add_item(&mut plan, &tasks[i].text, &tasks[i].status);
+        add_item(&mut plan, &tasks[i].text, &tasks[i].status, lim);
         i += 1;
     }
     if !plan.items.is_empty() {
@@ -197,19 +198,19 @@ fn codex_line(s: &str) -> &str {
     &value[skip_space(value, i)..]
 }
 
-pub fn codex_plan(text: &str, at: &str) -> Plan {
+pub fn codex_plan(text: &str, at: &str, lim: Limits) -> Plan {
     let mut plan = empty_plan();
     let b = text.as_bytes();
     let mut start = 0;
     let mut i = 0;
     while i < b.len() {
         if b[i] == 10 {
-            add_item(&mut plan, codex_line(&text[start..i]), "");
+            add_item(&mut plan, codex_line(&text[start..i]), "", lim);
             start = i + 1;
         }
         i += 1;
     }
-    add_item(&mut plan, codex_line(&text[start..]), "");
+    add_item(&mut plan, codex_line(&text[start..]), "", lim);
     if !plan.items.is_empty() {
         plan.at = copy(at);
     }
@@ -245,7 +246,7 @@ fn part_todos(d: &JsonDocument<'_>, part: i64, qwen: bool) -> i64 {
     field(d, input, "todos")
 }
 
-pub fn parts_plan(plan: &mut Plan, d: &JsonDocument<'_>, parts: i64, at: &str, qwen: bool) {
+pub fn parts_plan(plan: &mut Plan, d: &JsonDocument<'_>, parts: i64, at: &str, qwen: bool, lim: Limits) {
     if kind(d, parts) != 5 {
         return;
     }
@@ -260,7 +261,7 @@ pub fn parts_plan(plan: &mut Plan, d: &JsonDocument<'_>, parts: i64, at: &str, q
     }
     if selected >= 0 {
         let tasks = read_todos(d, selected);
-        *plan = fit(&tasks, at);
+        *plan = fit(&tasks, at, lim);
     }
 }
 
@@ -440,9 +441,9 @@ pub fn track(t: &mut Tracker, d: &JsonDocument<'_>) {
     }
 }
 
-pub fn last(t: Tracker) -> Plan {
+pub fn last(t: Tracker, lim: Limits) -> Plan {
     if t.broken || t.tasks.is_empty() {
         return empty_plan();
     }
-    fit(&t.tasks, &t.at)
+    fit(&t.tasks, &t.at, lim)
 }

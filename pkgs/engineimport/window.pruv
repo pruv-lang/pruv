@@ -10,12 +10,14 @@ fn newline(b: [u8], start: i64, end: i64) -> i64
   { i = i+1; }
   return i;
 }
-pub fn edge(b: [u8], qwen: bool, tail: bool) -> Edge ! alloc {
+pub fn edge(b: [u8], qwen: bool, tail: bool, head: i64) -> Edge ! alloc
+  requires 1 <= head
+{
   let mut out: Edge = Edge { cwd: string_new(), has_cwd: false, entry: string_new(), has_entry: false, title: string_new(), at: string_new() };
   let mut end: i64 = len(b);
   let mut i: i64 = 0;
-  if !tail && end > 65536 { end = 65536; }
-  if tail && end > 65536 { i = newline(b,end-65536,end)+1; }
+  if !tail && end > head { end = head; }
+  if tail && end > head { i = newline(b,end-head,end)+1; }
   let mut rank: i64 = 0;
   while i < end
     invariant 0 <= i && i <= end+1 && end <= len(b)
@@ -86,7 +88,7 @@ struct Slot { lo: i64, hi: i64, uuid: String, parent: String, dropped: bool }
 fn chain(slots: Vec<Slot>, leaf: i64, data: [u8], inout c: crate::turns::Collector,
          inout model: String, inout plan: crate::data::Plan) -> bool ! alloc
   requires crate::turns::ok(c) && c.begun == 0
-  requires len(slots) <= 8388608
+  requires len(slots) <= crate::limits::WINDOW_MAX
   requires forall j in 0..len(slots): 0 <= slots[j].lo && slots[j].lo <= slots[j].hi && slots[j].hi <= len(data)
   ensures crate::turns::ok(c)
 {
@@ -142,8 +144,11 @@ fn chain(slots: Vec<Slot>, leaf: i64, data: [u8], inout c: crate::turns::Collect
   return cut;
 }
 
-pub fn read(b: [u8], engine: str, take initial: String, take initial_model: String) -> crate::data::Record ! alloc {
-  let mut c: crate::turns::Collector = crate::turns::new_collector();
+pub fn read(b: [u8], engine: str, take initial: String, take initial_model: String, lim: crate::Limits) -> crate::data::Record ! alloc
+  requires crate::limits::ok(lim)
+{
+  let w: i64 = lim.window;
+  let mut c: crate::turns::Collector = crate::turns::new_collector(lim);
   let mut plan: crate::data::Plan = crate::data::empty_plan();
   let mut tracker: crate::plan::Tracker = crate::plan::tracker();
   let mut title: String = move initial;
@@ -151,23 +156,23 @@ pub fn read(b: [u8], engine: str, take initial: String, take initial_model: Stri
   let mut slots: Vec<Slot> = vec_new::<Slot>();
   let mut leaf: i64 = -1;
   let mut rank: i64 = 0;
-  let mut omitted: bool = len(b)>8388608;
+  let mut omitted: bool = len(b)>w;
   let mut i: i64 = 0;
-  if omitted { i = newline(b,len(b)-8388608,len(b))+1; }
+  if omitted { i = newline(b,len(b)-w,len(b))+1; }
   while i < len(b)
     invariant 0 <= i && i <= len(b)+1
-    invariant len(b) - i <= 8388608
-    invariant len(slots) <= 8388608 - len(b) + i && len(slots) <= 8388608
+    invariant len(b) - i <= w && 1 <= w && w <= crate::limits::WINDOW_MAX
+    invariant len(slots) <= w - len(b) + i && len(slots) <= w
     invariant forall j in 0..len(slots): 0 <= slots[j].lo && slots[j].lo <= slots[j].hi && slots[j].hi <= len(b)
-    invariant crate::turns::ok(c) && c.begun <= 8388608 - len(b) + i
+    invariant crate::turns::ok(c) && c.begun <= w - len(b) + i
     invariant engine == "qwen" ==> c.begun == 0
-    invariant crate::turns::tools_within(c, crate::json::MAX_RECORDS * (8388608 - len(b) + i))
+    invariant crate::turns::tools_within(c, crate::json::MAX_RECORDS * (w - len(b) + i))
     decreases len(b)+1-i
   {
     let lo: i64 = i;
     let hi: i64 = newline(b,i,len(b));
     i = hi+1;
-    if hi-lo > 1048576 {
+    if hi-lo > lim.line {
       let head: str = decode(subview(b,lo,lo+8192));
       if dropped(head,engine) {
         if engine == "qwen" {
@@ -209,6 +214,6 @@ pub fn read(b: [u8], engine: str, take initial: String, take initial_model: Stri
     let cut: bool = chain(slots,leaf,b,inout c,inout model,inout plan);
     omitted = omitted || cut;
   }
-  if engine == "claude" { plan = crate::plan::last(move tracker); }
+  if engine == "claude" { plan = crate::plan::last(move tracker, lim); }
   return crate::data::finish(move c,omitted,move title,move model,move plan);
 }

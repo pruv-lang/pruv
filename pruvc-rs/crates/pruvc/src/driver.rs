@@ -517,6 +517,8 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
                 }
                 None => None,
             };
+            // Module paths for the public types of modules (crate::a::T as a::T), after every generated part
+            rs_text.push_str(&pruv_core::emit_common::module_type_paths(gprog, &a.rust_extern));
             write_text(&a.out, &rs_text)?;
             if let Some((path, js)) = &glue {
                 write_text(path, js)?;

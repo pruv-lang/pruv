@@ -1,4 +1,5 @@
 use crate::data::*;
+use crate::Limits;
 use crate::json::JsonDocument;
 use crate::plan;
 use crate::turns;
@@ -59,7 +60,7 @@ struct RawTurn {
     reply_bytes: i64,
 }
 
-fn read_turn(d: &JsonDocument<'_>, turn: i64) -> RawTurn {
+fn read_turn(d: &JsonDocument<'_>, turn: i64, reply: i64) -> RawTurn {
     let mut prompt = String::new();
     let mut replies: Vec<String> = Vec::new();
     let mut tools: i64 = 0;
@@ -78,8 +79,8 @@ fn read_turn(d: &JsonDocument<'_>, turn: i64) -> RawTurn {
                     let piece = item_text(d, item);
                     if !js_trim(&piece).is_empty() {
                         reply_bytes += piece.len() as i64;
-                        if reply_bytes > 32768 {
-                            reply_bytes = 32768;
+                        if reply_bytes > reply {
+                            reply_bytes = reply;
                         }
                         replies.push(piece);
                     }
@@ -138,7 +139,7 @@ fn has_phrase(s: &str, phrase: &str) -> bool {
         .any(|w| w.eq_ignore_ascii_case(phrase.as_bytes()))
 }
 
-pub fn codex(d: &JsonDocument<'_>, folder: &str) -> Record {
+pub fn codex(d: &JsonDocument<'_>, folder: &str, lim: Limits) -> Record {
     let meta = field(d, 0, "thread");
     let cwd_id = field(d, meta, "cwd");
     if kind(d, field(d, meta, "rpcError")) == 6 || kind(d, meta) != 6 || kind(d, cwd_id) != 4 {
@@ -178,21 +179,21 @@ pub fn codex(d: &JsonDocument<'_>, folder: &str) -> Record {
         let has_data = turn >= 0;
         while turn >= 0 {
             if kind(d, turn) == 6 {
-                let raw = read_turn(d, turn);
+                let raw = read_turn(d, turn, lim.reply);
 
                 // Inspect plans before filtering turns or applying the budget.
                 if !plan_seen && !raw.plan_text.is_empty() {
                     plan_seen = true;
                     if !raw.completed.is_empty() {
-                        last_plan = plan::codex_plan(&raw.plan_text, &raw.completed);
+                        last_plan = plan::codex_plan(&raw.plan_text, &raw.completed, lim);
                     } else {
-                        last_plan = plan::codex_plan(&raw.plan_text, &raw.created);
+                        last_plan = plan::codex_plan(&raw.plan_text, &raw.created, lim);
                     }
                 }
 
                 if !raw.prompt.is_empty() || !raw.replies.is_empty() {
                     let size = raw.prompt.len() as i64 + raw.reply_bytes;
-                    if newest.len() >= 200 || bytes + size > 2097152 {
+                    if newest.len() as i64 >= lim.turns || bytes + size > lim.total {
                         more = true;
                         break;
                     }
@@ -216,7 +217,7 @@ pub fn codex(d: &JsonDocument<'_>, folder: &str) -> Record {
         page = next(d, page);
     }
 
-    let mut c = turns::new_collector();
+    let mut c = turns::new_collector(lim);
     let mut left = newest.len();
     while left > 0 {
         left -= 1;
@@ -257,13 +258,13 @@ fn message_parts(d: &JsonDocument<'_>, parts: i64, skip_marked: bool) -> Message
     MessageParts { body, tools }
 }
 
-pub fn opencode(d: &JsonDocument<'_>, fallback: &str) -> Record {
+pub fn opencode(d: &JsonDocument<'_>, fallback: &str, lim: Limits) -> Record {
     let messages = field(d, 0, "messages");
     if kind(d, 0) != 6 || kind(d, messages) != 5 {
         return fail("read-failed");
     }
 
-    let mut c = turns::new_collector();
+    let mut c = turns::new_collector(lim);
     let mut last_plan = empty_plan();
     let mut model = String::new();
     let mut open = false;
@@ -294,10 +295,10 @@ pub fn opencode(d: &JsonDocument<'_>, fallback: &str) -> Record {
 
             // Model and plan updates also apply outside an open user turn.
             if !completed.is_empty() {
-                plan::parts_plan(&mut last_plan, d, parts, &completed, false);
+                plan::parts_plan(&mut last_plan, d, parts, &completed, false, lim);
             } else {
                 let created = iso(d, field(d, time, "created"));
-                plan::parts_plan(&mut last_plan, d, parts, &created, false);
+                plan::parts_plan(&mut last_plan, d, parts, &created, false, lim);
             }
 
             if open {

@@ -10,4 +10,5 @@ bench/fuzz/out/
 tests/_diff_fail/
 bench/perf/work/
 bridge/wasm/out/
+pkgs/*/out/
 bench/l3/*/work/
