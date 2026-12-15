@@ -6859,7 +6859,8 @@ read by the checker, the verifier and both backends.
   themselves have direct record fields along an acyclic path. This also applies to the typed
   mutable state in R-6p-15 ([two levels](tests/runtime/gpkg1_state.pruv)). A record result whose
   direct record fields are all value-only and which contains no `f64` keeps its earlier word ABI
-  ([test](tests/spec/r6f_16_value_nested_result.pruv)). Value-only direct record fields next to an owning one
+  ([test](tests/spec/r6f_16_value_nested_result.pruv)) only where that word ABI existed: if the record also
+  has a `Vec` of enums or of records that are not plain vector elements, the result is native. Value-only direct record fields next to an owning one
   are inlined the same way ([test](tests/spec/r6p_21_nested_mixed_fields.pruv)). A record with an owning direct record
   field is native as a direct parameter or result and, since GAPFIX-18, as the payload of a read `Option` parameter
   or an `Option` result; it is not a `Result` payload ([Result](tests/must_reject/r6p_21_nested_result_payload.pruv)).
