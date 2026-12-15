@@ -71,6 +71,7 @@
     {"name": "g4_r14_child_main", "root": "tests/runtime/g4_r14_child_main/root.pruv"},
     {"name": "g4_r16_value_match", "root": "tests/runtime/g4_r16_value_match/root.pruv"},
     {"name": "g4_r17_module_paths", "root": "tests/runtime/g4_r17_module_paths/root.pruv"},
+    {"name": "g4_r18_module_paths_include", "root": "tests/runtime/g4_r18_module_paths_include/root.pruv"},
     {"name": "g4_lgaps13_vec_doc", "root": "tests/runtime/g4_lgaps13_vec_doc/root.pruv"},
     {"name": "g4_lgaps20_fixed_module", "root": "tests/runtime/g4_lgaps20_fixed_module/root.pruv"}
   ]

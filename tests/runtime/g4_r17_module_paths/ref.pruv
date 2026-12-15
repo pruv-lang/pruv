@@ -1,0 +1,2 @@
+// companion module of g4_r17_module_paths (path crate::ref, a Rust keyword)
+pub struct Pin { p: i64 }

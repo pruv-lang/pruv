@@ -36,10 +36,11 @@ struct Ranges {
     suffix: i64,
 }
 fn ranges(engine: &str, size: i64, lim: Limits) -> Ranges {
-    if matches!(engine, "claude" | "qwen" | "grok") && size > lim.window + lim.head {
+    let tail = lim.window.max(lim.head);
+    if matches!(engine, "claude" | "qwen" | "grok") && size > tail + lim.head {
         return Ranges {
             prefix: lim.head,
-            suffix: lim.window,
+            suffix: tail,
         };
     }
     if engine == "opencode" && size > 33554432 {

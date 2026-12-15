@@ -1,6 +1,6 @@
 // L3-1 A1 text helpers (mirror of src claude.ts/tail.ts): ECMAScript whitespace, trim, one_line, clip_bytes,
 // engine_line and the raw-prefix dropped_user scanner.
-// one_line follows bench/l0/one_line.pruv. clip_bytes accepts up to 100_000_000 bytes and keeps genuine U+FFFD
+// one_line follows the Lair one-line rule. clip_bytes accepts up to 100_000_000 bytes and keeps genuine U+FFFD
 // (policy P3: no trailing-U+FFFD stripping).
 // ECMAScript whitespace: TAB LF VT FF CR SPACE U+00A0 U+1680 U+2000..U+200A U+2028 U+2029 U+202F U+205F
 // U+3000 U+FEFF (not U+180E, U+200B, U+0085).

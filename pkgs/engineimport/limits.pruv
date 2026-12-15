@@ -46,7 +46,9 @@ pub fn valid(l: crate::Limits) -> bool
     1 <= l.items && l.items <= ITEMS_MAX && 1 <= l.text && l.text <= TEXT_MAX;
 }
 
-fn rejected(l: crate::Limits) -> str {
+fn rejected(l: crate::Limits) -> str
+  ensures (len(result) == 0) == ok(l)
+{
   if l.window < 1 || l.window > WINDOW_MAX { return "window"; }
   if l.line < LINE_MIN || l.line > LINE_MAX { return "line"; }
   if l.turns < 1 || l.turns > TURNS_MAX { return "turns"; }

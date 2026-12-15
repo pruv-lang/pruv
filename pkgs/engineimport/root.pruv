@@ -40,12 +40,15 @@ pub fn codex_finish(take s: crate::catalog::CodexState) -> crate::catalog::Impor
   requires crate::catalog::codex_ok(s)
   ensures len(result.list) <= 50
 { return crate::catalog::codex_finish(move s); }
-// The Claude, Grok and Qwen history read over the window bytes (the `suffix` span of `ranges`), with the
-// given title and model as the starting values.
+// The Claude, Grok and Qwen history read, with the given title and model as the starting values. `b` is the
+// buffer `inspect` takes: the `prefix` span of `ranges` followed by its `suffix` span (the whole file when
+// `suffix` is 0). The read covers the last `lim.window` bytes of `b`, skips the partial first line and sets
+// `omitted` when `b` is longer than the window.
 pub fn window_read(b: [u8], engine: str, initial: str, initial_model: str, lim: crate::Limits) -> crate::data::Record ! alloc
   requires crate::limits::ok(lim)
 { return crate::window::read(b,engine,string_from(initial),string_from(initial_model),lim); }
-// Listing fields from the first (`tail` false) or last `lim.head` bytes of a Claude, Grok or Qwen file.
+// Listing fields from the first (`tail` false) or last `lim.head` bytes of a Claude, Grok or Qwen file, over
+// the same `ranges` buffer as `window_read`.
 pub fn window_edge(b: [u8], engine: str, tail: bool, lim: crate::Limits) -> crate::window::Edge ! alloc
   requires crate::limits::ok(lim)
 { return crate::window::edge(b,engine=="qwen",tail,lim.head); }
@@ -68,17 +71,20 @@ pub struct Limits { window: i64, line: i64, turns: i64, reply: i64, total: i64, 
 // rejected: the first limit outside its range ("" when accepted).
 pub struct Effective { applied: Limits, rejected: String }
 
-// Keep exactly the two spans inspected by the list and history readers: the first `head` bytes and the
-// last `window` bytes when there is a gap, else the whole file. len(buffer)-window still points to the
-// start of the tail. OpenCode needs at most one byte above the 32 MiB export threshold.
+// Keep exactly the spans inspected by the list and history readers: the first `head` bytes and the last
+// max(`head`, `window`) bytes when there is a gap, else the whole file. The history reader takes the last
+// `window` bytes of the joined buffer and the listing tail the last `head` bytes, so both stay inside the
+// suffix for every accepted pair of limits. OpenCode needs at most one byte above the 32 MiB export threshold.
 pub struct Ranges { prefix: i64, suffix: i64 }
 pub fn ranges(engine: str, size: i64, lim: crate::Limits) -> Ranges
   requires size >= 0
   requires crate::limits::ok(lim)
   ensures result.prefix >= 0 && result.suffix >= 0 && result.prefix+result.suffix <= size
 {
-  if (engine=="claude" || engine=="qwen" || engine=="grok") && size>lim.window+lim.head {
-    return Ranges { prefix: lim.head, suffix: lim.window };
+  let mut tail: i64 = lim.window;
+  if lim.head > tail { tail = lim.head; }
+  if (engine=="claude" || engine=="qwen" || engine=="grok") && size>tail+lim.head {
+    return Ranges { prefix: lim.head, suffix: tail };
   }
   if engine=="opencode" && size>33554432 {
     return Ranges { prefix: 33554433, suffix: 0 };

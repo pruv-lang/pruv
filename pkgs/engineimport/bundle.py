@@ -4,7 +4,7 @@
     python3 bundle.py --out DIR --check PRUVC    # also unpack to a temp dir and build core (host + wasm32)
     python3 bundle.py --out DIR --check PRUVC --node   # and both Node-API addons
 
-The bundle holds every file of this directory except build output. FILES.sha256 inside it lists the
+The bundle holds the git-tracked files of this directory. FILES.sha256 inside it lists the
 SHA-256 of each file; the bundle checksum is the SHA-256 of that list, so it does not depend on the
 archive encoding. The .sha256 file records it with the version and the archive's own SHA-256.
 """
@@ -23,32 +23,41 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 NAME = json.loads((HERE / "pruv.json").read_text())["name"]
 VERSION = json.loads((HERE / "pruv.json").read_text())["version"]
-SKIP_DIRS = {"out", "target", "__pycache__"}
-SKIP_FILES = {".DS_Store", "FILES.sha256"}
-# Text that must not appear in the bundle: repository-only and developer paths.
+# Text that must not appear in the bundle: repository-internal and developer paths.
 # Joined at run time so that this file passes its own check.
-FORBIDDEN = [b"/".join(p) for p in ((b"bench", b"l3"), (b"tests", b"napi"), (b"", b"Users", b""))] + [b"pruv-" + b"internal"]
+FORBIDDEN = [b"/".join(p) for p in ((b"bench", b""), (b"tests", b""), (b"docs", b"notes"), (b"", b"Users", b""),
+                                     (b"", b"home", b""))] + [b"C:\\" + b"Users\\", b"pruv-" + b"internal"]
 
 
 def files():
-    out = []
-    for root, dirs, names in os.walk(HERE):
-        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
-        for n in sorted(names):
-            if n not in SKIP_FILES and not n.startswith("."):
-                out.append(Path(root, n).relative_to(HERE).as_posix())
-    return sorted(out)
+    # Only tracked files: build output, caches and local scratch files never enter the bundle.
+    out = subprocess.run(["git", "ls-files", "-z", "--", "."], cwd=HERE, check=True, capture_output=True).stdout
+    return sorted(n for n in out.decode().split("\0") if n and n != "FILES.sha256")
 
 
 def listing(base, names):
     return "".join(f"{hashlib.sha256((base / n).read_bytes()).hexdigest()}  {n}\n" for n in names).encode()
 
 
+def forbidden(name, data):
+    # Both the path inside the bundle and the file text are checked: a tracked test file is refused too.
+    return [f.decode() for f in FORBIDDEN if f in name.encode() or f in data]
+
+
+def self_test():
+    # The words are joined here so that this file itself holds none of them.
+    t, n, u = "tests" + "/", "docs" + "/notes", "/" + "Users/"
+    assert forbidden(t + "sample.txt", b"ok") == [t], "a forbidden path"
+    assert forbidden("adapter/" + n + "/a.md", b"ok") == [n], "a nested forbidden path"
+    assert forbidden("a.txt", ("see " + u + "x").encode()) == [u], "forbidden text"
+    assert forbidden("src/lib.rs", b"ok") == [], "a clean file"
+
+
 def pack(out):
+    self_test()
     names = files()
     for n in names:
-        data = (HERE / n).read_bytes()
-        hit = [f.decode() for f in FORBIDDEN if f in data]
+        hit = forbidden(n, (HERE / n).read_bytes())
         if hit:
             raise SystemExit(f"{n} contains {hit}")
     index = listing(HERE, names)
@@ -82,6 +91,9 @@ def check(archive, tree, pruvc, node):
         base = Path(tmp) / f"{NAME}-{VERSION}"
         index = (base / "FILES.sha256").read_bytes()
         names = [line.split("  ", 1)[1] for line in index.decode().splitlines()]
+        with tarfile.open(archive) as tar:
+            members = sorted(m.name for m in tar.getmembers())
+        assert members == sorted(f"{NAME}-{VERSION}/{n}" for n in [*names, "FILES.sha256"]), "archive members"
         assert hashlib.sha256(index).hexdigest() == tree, "tree checksum"
         assert listing(base, names) == index, "file checksums"
         # The copy sees no repository: it builds in the temporary directory with only the compiler path.

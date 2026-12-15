@@ -1,0 +1,2 @@
+// companion module of g4_r17_module_paths (path crate::g6_adapter, also the --rust-extern crate)
+pub struct Wrapped { w: i64 }
