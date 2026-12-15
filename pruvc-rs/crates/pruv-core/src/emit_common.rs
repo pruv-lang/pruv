@@ -762,9 +762,11 @@ pub fn module_type_paths(prog: &Program, externs: &[String]) -> String {
     let kept: Vec<&String> = root
         .children
         .keys()
-        .filter(|m| !matches!(m.as_str(), "core" | "std") && !externs.iter().any(|e| e == *m))
+        // The Rust spelling is compared: the module `ref` is `r#ref` and meets no crate, not even one named pruv_ident_ref.
+        .filter(|m| { let r = rust_name(m); !matches!(r.as_str(), "core" | "std") && !externs.iter().any(|e| *e == r) })
         .collect();
     for m in root.children.keys().filter(|m| !kept.contains(m)) {
+        let m = rust_name(m);
         out.push_str(&format!("// {m} stays under pruv_paths: at the crate root it would hide the crate of that name\n"));
     }
     if !kept.is_empty() {

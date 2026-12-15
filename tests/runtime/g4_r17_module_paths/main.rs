@@ -1,5 +1,6 @@
 // The host names the module types by their module paths; the mangled names still work. The glob import does not
-// hide the crates core and g6_adapter, whose same-named modules stay under pruv_paths.
+// hide the crates core and g6_adapter, whose same-named modules stay under pruv_paths. The crate pruv_ident_ref does
+// not keep r#ref from the root.
 use sol::*;
 
 fn show(k: catalog::Kind) -> i64 {

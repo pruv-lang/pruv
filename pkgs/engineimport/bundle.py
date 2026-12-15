@@ -39,11 +39,25 @@ def listing(base, names):
     return "".join(f"{hashlib.sha256((base / n).read_bytes()).hexdigest()}  {n}\n" for n in names).encode()
 
 
+def forbidden(name, data):
+    # Both the path inside the bundle and the file text are checked: a tracked test file is refused too.
+    return [f.decode() for f in FORBIDDEN if f in name.encode() or f in data]
+
+
+def self_test():
+    # The words are joined here so that this file itself holds none of them.
+    t, n, u = "tests" + "/", "docs" + "/notes", "/" + "Users/"
+    assert forbidden(t + "sample.txt", b"ok") == [t], "a forbidden path"
+    assert forbidden("adapter/" + n + "/a.md", b"ok") == [n], "a nested forbidden path"
+    assert forbidden("a.txt", ("see " + u + "x").encode()) == [u], "forbidden text"
+    assert forbidden("src/lib.rs", b"ok") == [], "a clean file"
+
+
 def pack(out):
+    self_test()
     names = files()
     for n in names:
-        data = (HERE / n).read_bytes()
-        hit = [f.decode() for f in FORBIDDEN if f in data]
+        hit = forbidden(n, (HERE / n).read_bytes())
         if hit:
             raise SystemExit(f"{n} contains {hit}")
     index = listing(HERE, names)

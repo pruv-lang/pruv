@@ -227,6 +227,9 @@ Module public types keep their encoded Rust names and are also re-exported by mo
 A glob `pub use` puts the top modules at the root too, so a host's own items of the same name
 (`extern crate alloc`, `mod x`) shadow them instead of clashing. Modules named `core`, `std` or a
 `--rust-extern` name stay under `pruv_paths` only, since at the root they would hide that crate.
+The extern check uses the Rust spelling, so the module `ref` (`r#ref`) is kept even with an extern
+named `pruv_ident_ref`. The names `pruv_paths` and `pruv_paths_root` are reserved: a host file
+must not declare items with these names.
 Generic public types have no path entry; their instances keep the encoded names.
 
 Keep all nongeneric definitions as specialization roots in this release.
