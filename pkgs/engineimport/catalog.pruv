@@ -195,7 +195,7 @@ pub fn inspect(engine: str, b: [u8], meta: [u8], activity: [u8], live_pid: i64, 
   }
   return reject("not-found");
 }
-// Codex read one page at a time. The head holds the list and thread responses.
+// Codex read one page at a time. Only a JSON head can include a listing.
 // Pages follow newest first while codex_page reports more. The result equals inspect.
 pub struct CodexState {
   head: crate::exports::CodexHead,
@@ -216,6 +216,25 @@ fn codex_early(code: str, lim: crate::Limits) -> CodexState ! alloc
   return CodexState { head: crate::exports::codex_missing(""), acc: move acc, list: vec_new::<Listing>(),
                       list_error: string_new(), early: string_from(code) };
 }
+fn codex_state(take first: crate::exports::CodexHead, lim: crate::Limits) -> CodexState ! alloc
+  requires crate::limits::ok(lim)
+  ensures codex_ok(result)
+{
+  let mut acc: crate::exports::CodexAcc = crate::exports::codex_acc(lim);
+  acc.stopped = len(first.failure) > 0;
+  return CodexState { head: move first, acc: move acc, list: vec_new::<Listing>(),
+                      list_error: string_new(), early: string_new() };
+}
+pub fn codex_start_fields(cwd: str, name: str, model: str, folder: str, thread: str, lim: crate::Limits) -> CodexState ! alloc
+  requires crate::limits::ok(lim)
+  ensures codex_ok(result)
+{
+  if !crate::data::valid(thread) { return codex_early("not-found",lim); }
+  if !crate::data::same_folder(cwd,folder) {
+    return codex_state(crate::exports::codex_missing("not-found"),lim);
+  }
+  return codex_state(crate::exports::codex_fields(name,model),lim);
+}
 pub fn codex_start(head: [u8], folder: str, thread: str, lim: crate::Limits) -> CodexState ! alloc
   requires crate::limits::ok(lim)
   ensures codex_ok(result)
@@ -225,13 +244,13 @@ pub fn codex_start(head: [u8], folder: str, thread: str, lim: crate::Limits) -> 
     crate::json::JsonParse::Parsed(d) => {
       let root: i64 = crate::data::field(d,0,"list");
       let first: crate::exports::CodexHead = crate::exports::codex_head(d,folder);
-      let mut acc: crate::exports::CodexAcc = crate::exports::codex_acc(lim);
-      acc.stopped = len(first.failure) > 0;
+      let mut state: CodexState = codex_state(move first,lim);
       if crate::data::kind(d,crate::data::field(d,root,"rpcError")) == 6 {
-        return CodexState { head: move first, acc: move acc, list: vec_new::<Listing>(),
-                            list_error: string_from("codex-unsupported"), early: string_new() };
+        state.list_error = string_from("codex-unsupported");
+      } else {
+        state.list = codex_list(d);
       }
-      return CodexState { head: move first, acc: move acc, list: codex_list(d), list_error: string_new(), early: string_new() };
+      return move state;
     }
     crate::json::JsonParse::Failed(e) => { return codex_early("read-failed",lim); }
   }

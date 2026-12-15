@@ -31,6 +31,11 @@ pub fn codex_start(head: [u8], folder: str, thread: str, lim: crate::Limits) -> 
   requires crate::limits::ok(lim)
   ensures crate::catalog::codex_ok(result)
 { return crate::catalog::codex_start(head,folder,thread,lim); }
+// Successful thread/read with a string cwd and no listing. Pass untrimmed fields.
+pub fn codex_start_fields(cwd: str, name: str, model: str, folder: str, thread: str, lim: crate::Limits) -> crate::catalog::CodexState ! alloc
+  requires crate::limits::ok(lim)
+  ensures crate::catalog::codex_ok(result)
+{ return crate::catalog::codex_start_fields(cwd,name,model,folder,thread,lim); }
 pub fn codex_more(s: crate::catalog::CodexState) -> bool { return crate::catalog::codex_more(s); }
 pub fn codex_page(take s: crate::catalog::CodexState, page: [u8]) -> crate::catalog::CodexState ! alloc
   requires crate::catalog::codex_ok(s)
