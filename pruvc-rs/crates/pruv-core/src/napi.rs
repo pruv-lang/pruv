@@ -107,7 +107,15 @@ struct Emitter<'a> {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Access { Take, Read, Write }
 
+pub(crate) fn is_cancel(s: &crate::ast::StructDecl) -> bool {
+    s.is_handle() && s.host.as_deref() == Some("::pruv_fs::Cancel")
+}
+
 impl Emitter<'_> {
+    fn cancel(&self, ty: &str) -> bool {
+        matches!(self.program.types.iter().find(|d| d.name() == ty), Some(TypeDecl::Struct(s)) if is_cancel(s))
+    }
+
     fn map(&mut self, ty: &str, value: &str, input: bool) -> Result<Mapping, String> {
         let make = |js: &str, expr: String| Ok(Mapping { js: js.into(), expr });
         let inner = |prefix| ty.strip_prefix(prefix).and_then(|s| s.strip_suffix('>'));
@@ -326,6 +334,7 @@ impl Emitter<'_> {
         if mutable_bytes && self.emitted.insert("&mut [u8]".into()) {
             self.records.push_str(BYTE_VIEW);
         }
+        let mut cooperative = false;
         let mut lease = None;
         for (i, (_, raw)) in h.params.iter().enumerate() {
             let ty = normalize(raw);
@@ -337,6 +346,17 @@ impl Emitter<'_> {
                 params.push(format!("a0: &{class}"));
                 args.push(arg.into());
                 lease = Some(access);
+                continue;
+            }
+            if self.cancel(ty.trim_start_matches('&')) {
+                if !worker || !ty.starts_with('&') || i != usize::from(lease.is_some()) {
+                    return Err("Cancel must be borrowed first (after native state) on an async entry".into());
+                }
+                cooperative = true;
+                self.emitted.insert("#cancel".into());
+                params.push(format!("#[napi(ts_arg_type = \"AbortSignal\")] {n}: napi::bindgen_prelude::Object<'_>"));
+                writeln!(bindings, "        let watch = pruv_async::watch(&env, {n})?;").unwrap();
+                args.push("&watch.flag".into());
                 continue;
             }
             if let Some(class) = self.handle(ty.trim_start_matches('&')) {
@@ -419,6 +439,9 @@ impl Emitter<'_> {
             None => (ret.as_str(), ""),
         };
         let optional = ty.strip_prefix("Option<").and_then(|t| t.strip_suffix('>'));
+        if self.cancel(optional.unwrap_or(ty)) {
+            return Err("Cancel is an input signal only".into());
+        }
         let state = self.state(ty).filter(|(_, access)| *access == Access::Take);
         let m = if let Some((class, _)) = state {
             Mapping { expr: format!("{class} {{ slot: pruv_state::new(answer) }}"), js: class }
@@ -450,6 +473,30 @@ impl Emitter<'_> {
         let name = &h.name;
         if worker {
             params.insert(0, "env: napi::Env".into());
+            if cooperative {
+                params.push("#[napi(ts_arg_type = \"AbortSignal\")] signal: Option<napi::bindgen_prelude::Object<'_>>".into());
+                let (submit, queue) = if serial {
+                    self.emitted.insert("#proc_state".into());
+                    ("pruv_async::serial(env, &QUEUE, |env| advance(&QUEUE, env), ",
+                        "        thread_local! { static QUEUE: Queue = Default::default(); }\n")
+                } else {
+                    ("pruv_async::start(env, ", "")
+                };
+                let hold = if lease.is_some() { "(a0, watch)" } else { "watch" };
+                let (deliver, result) = match lease {
+                    Some(Access::Write | Access::Read) =>
+                        ("|env, value, hold| pruv_state::settle(env, value, &mut hold.0)", "napi::bindgen_prelude::Unknown<'static>"),
+                    _ => ("pruv_async::keep", m.js.as_str()),
+                };
+                return Ok(format!(r#"    #[napi(js_name = {js:?})]
+    pub fn export_{name}({}) -> napi::Result<PromiseRaw<'static, {result}>> {{
+{bindings}{queue}        {submit}signal, {hold}, move |{hold}| {{
+            let answer = checked(|| super::pruv_impl::{name}({}))?{unwrap};
+            Ok({})
+        }}, {deliver})
+    }}
+"#, params.join(", "), args.join(", "), m.expr));
+            }
             if let Some(access) = lease {
                 self.emitted.insert("#proc_state".into());
                 params.push("#[napi(ts_arg_type = \"AbortSignal\")] signal: Option<napi::bindgen_prelude::Object<'_>>".into());
@@ -769,7 +816,8 @@ fn emit_glue(rs: &str, program: &Program, options: &Options<'_>, llvm: bool) -> 
         }
         let worker = !inline && f.effects.iter().any(|e| e != "alloc");
         workers += usize::from(worker);
-        let proc_state = proc && f.effects.iter().all(|e| matches!(e.as_str(), "proc" | "alloc"));
+        let cancel = proc && f.params.get(1).is_some_and(|p| emitter.cancel(&p.ty));
+        let proc_state = proc && f.effects.iter().all(|e| matches!(e.as_str(), "proc" | "alloc") || cancel && e == "fs");
         wrappers.push_str(&emitter.wrapper(header, &js, worker, proc, sync_fs, proc_state).map_err(|ty| error(format!("unsupported type {ty}")))?);
     }
     if emitter.emitted.contains("#process") {
@@ -813,9 +861,11 @@ fn emit_glue(rs: &str, program: &Program, options: &Options<'_>, llvm: bool) -> 
         emitter.records.push_str(if workers == 1 { "    use self::submit_job as submit;\n" } else { SHARED_SUBMIT });
     }
     let proc_state = emitter.emitted.contains("#proc_state");
-    if tasks != 0 || proc_state {
+    let cooperative = emitter.emitted.contains("#cancel");
+    if tasks != 0 || proc_state || cooperative {
         emitter.records.push_str(ASYNC);
         if proc_state { emitter.records.push_str(SERIAL_STATE); }
+        if cooperative { emitter.records.push_str(COOPERATIVE); }
         if bytes { emitter.records.push_str(BYTES); }
         if reader { emitter.records.push_str(READER); }
         emitter.records.push_str("    }\n");
@@ -1308,6 +1358,35 @@ const ASYNC: &str = r#"
                     Err(e)
                 }
             }
+        }
+"#;
+
+// R-7-9e. Never pass the cooperative signal to AsyncTask: it only changes
+// the value observed by checked code, independently of delivery cancellation.
+const COOPERATIVE: &str = r#"
+        pub(super) struct Watch {
+            pub(super) flag: Arc<::pruv_fs::Cancel>,
+            env: sys::napi_env,
+            signal: SignalRef,
+        }
+        // Only the task's hold owns this guard. Compute borrows the flag.
+        // Submission failures, skipped FIFO entries and finally all drop
+        // the hold on the originating JS thread, never on a pool thread.
+        unsafe impl Send for Watch {}
+        impl Drop for Watch {
+            fn drop(&mut self) { release(self.env, &self.signal); }
+        }
+
+        pub(super) fn watch(env: &Env, signal: Object<'_>) -> napi::Result<Watch> {
+            let raw = env.raw();
+            let derived = derive(raw, signal.raw())?;
+            let mut reference = std::ptr::null_mut();
+            check_status!(unsafe { sys::napi_create_reference(raw, derived, 1, &mut reference) })?;
+            let watch = Watch { flag: Arc::new(::pruv_fs::new_cancel(-1)), env: raw, signal: SignalRef(reference) };
+            let listener = unsafe { AbortSignal::from_napi_value(raw, derived) }?;
+            let flag = watch.flag.clone();
+            listener.on_abort(move || flag.cancel());
+            Ok(watch)
         }
 "#;
 

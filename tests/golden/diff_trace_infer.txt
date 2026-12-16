@@ -2653,6 +2653,12 @@ must_reject|tests/must_reject/shadow_ei_moved.pruv	1 case: obl=0 1	--infer=fb324
 must_reject|tests/must_reject/shadow_ei_set.pruv	1 case: obl=1 1	--infer=83109a088fcf
 must_reject|tests/must_reject/span_negative.pruv	1 case: obl=1 1	--infer=daf0d9f46a24
 must_reject|tests/must_reject/span_reversed.pruv	1 case: obl=1 1	--infer=377cbb1343e9
+must_reject|tests/must_reject/streamprim_alloc.pruv	1 case: obl=0 1	--infer=be69490f25f8
+must_reject|tests/must_reject/streamprim_position.pruv	1 case: obl=0 1	--infer=4e63bed8aa12
+must_reject|tests/must_reject/streamprim_read.pruv	1 case: obl=0 1	--infer=0b07e8e1e9f9
+must_reject|tests/must_reject/streamprim_short.pruv	1 case: obl=0 1	--infer=b3f824b9e9ed
+must_reject|tests/must_reject/streamprim_stale.pruv	1 case: obl=0 1	--infer=d0eeda2c2512
+must_reject|tests/must_reject/streamprim_twice.pruv	1 case: obl=0 1	--infer=fa5ba2fc1a09
 must_reject|tests/must_reject/t01_nested_assign.pruv	1 case: obl=47 1	--infer=114d042aa6bd
 must_reject|tests/must_reject/t02_match_in_loop.pruv	1 case: obl=41 1	--infer=5e73305278e0
 must_reject|tests/must_reject/t03_array_len_loop.pruv	1 case: obl=21 1	--infer=a2c1f9446e70

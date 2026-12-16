@@ -91,12 +91,29 @@ fn read_snapshot() {
     assert!(pread(&mut f, 6, 9, &mut err).unwrap().is_empty());
     assert!(pread(&mut f, -1, 1, &mut err).is_none());
     assert_eq!(err, READ_FAILED);
+    let mut buf = [b'_'; 5];
+    assert_eq!(pread_into(&mut f, 1, &mut buf, 3, &mut err), 3);
+    assert_eq!((&buf, err), (b"bcd__", 0));
+    assert_eq!(pread_into(&mut f, 5, &mut buf, 5, &mut err), 1);
+    assert_eq!((&buf, err), (b"fcd__", 0));
+    for (offset, count, expected) in [
+        (6, 4, 0),
+        (0, 0, 0),
+        (0, 6, READ_FAILED),
+        (-1, 1, READ_FAILED),
+        (0, -1, READ_FAILED),
+    ] {
+        assert_eq!(pread_into(&mut f, offset, &mut buf, count, &mut err), 0);
+        assert_eq!(err, expected);
+    }
     assert_eq!(f.stream_position().unwrap(), 1);
     close(f);
     // A write-only descriptor forces an OS read error after argument checks.
     let mut writer = fs::OpenOptions::new().write(true).open(&path).unwrap();
     writer.seek(SeekFrom::Start(3)).unwrap();
     assert!(pread(&mut writer, 0, 2, &mut err).is_none());
+    assert_eq!(err, READ_FAILED);
+    assert_eq!(pread_into(&mut writer, 1, &mut buf, 3, &mut err), 0);
     assert_eq!(err, READ_FAILED);
     assert_eq!(writer.stream_position().unwrap(), 3);
     drop(writer);

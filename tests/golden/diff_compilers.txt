@@ -2736,6 +2736,12 @@ must_reject|must_reject/shadow_ei_moved.pruv	2 cases: exit 2	llvm=49bc7070f549	r
 must_reject|must_reject/shadow_ei_set.pruv	2 cases: exit 2	llvm=26da021187ec	rust=26da021187ec
 must_reject|must_reject/span_negative.pruv	2 cases: exit 2	llvm=3911bb498415	rust=3911bb498415
 must_reject|must_reject/span_reversed.pruv	2 cases: exit 2	llvm=fb9b4e0fbe03	rust=fb9b4e0fbe03
+must_reject|must_reject/streamprim_alloc.pruv	2 cases: exit 2	llvm=93b8e0c49f9a	rust=93b8e0c49f9a
+must_reject|must_reject/streamprim_position.pruv	2 cases: exit 2	llvm=0b5c12bab4ba	rust=0b5c12bab4ba
+must_reject|must_reject/streamprim_read.pruv	2 cases: exit 2	llvm=493bd1d166b8	rust=493bd1d166b8
+must_reject|must_reject/streamprim_short.pruv	2 cases: exit 2	llvm=05e5bc6334d6	rust=05e5bc6334d6
+must_reject|must_reject/streamprim_stale.pruv	2 cases: exit 2	llvm=2d39554c5526	rust=2d39554c5526
+must_reject|must_reject/streamprim_twice.pruv	2 cases: exit 2	llvm=6e8ba9b75c86	rust=6e8ba9b75c86
 must_reject|must_reject/t01_nested_assign.pruv	2 cases: exit 2	llvm=96e4fe641389	rust=96e4fe641389
 must_reject|must_reject/t02_match_in_loop.pruv	2 cases: exit 2	llvm=ef5a430f7836	rust=ef5a430f7836
 must_reject|must_reject/t03_array_len_loop.pruv	2 cases: exit 2	llvm=72f6e0b43d3d	rust=72f6e0b43d3d

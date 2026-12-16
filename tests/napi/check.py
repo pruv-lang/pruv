@@ -130,9 +130,20 @@ def check_async(work, compile_entry):
     # Ordinary JS records still cannot expose a native process index.
     ordinary = compile_entry(tracker, dest=work / "ordinary.rs")
     assert ordinary.returncode == 1 and json.loads(ordinary.stdout)["code"] == "entry_signature", ordinary
-    combined.write_text(src.read_text(encoding="utf-8") + "\n" + tracker.read_text(encoding="utf-8"), encoding="utf-8")
+    sources = [src, tracker]
+    for name in ("r7_9e_cancel", "streamprim", "stream_ed"):
+        source = HERE.parent / "spec" / (name + ".pruv")
+        sources.append(source)
+        # LLVM has no --napi-state selection. Use the standalone Cancel entry.
+        llvm = source.with_name("r7_9e_sync.pruv") if name == "r7_9e_cancel" else source
+        result = subprocess.run([sys.argv[1], str(llvm), "--backend", "llvm", "--rust-extern",
+                                 "pruv_fs=adapter", "--rust-extern", "pruv_crypto=adapter",
+                                 "-o", str(work / (name + ".ll"))], capture_output=True, text=True)
+        assert result.returncode == 1 and json.loads(result.stdout)["code"] == "unsupported_type", result
+    combined.write_text("\n".join(p.read_text(encoding="utf-8") for p in sources), encoding="utf-8")
     result = compile_entry(combined, "--rust-extern", "pruv_fs=adapter", *ASYNC, "--napi-async", "digest",
-                           "--napi-state", "Tracker", "--napi-state", "Registry", dest=out)
+                           "--napi-state", "Tracker", "--napi-state", "Registry", "--napi-state", "Progress",
+                           "--rust-extern", "pruv_crypto=adapter", dest=out)
     assert result.returncode == 0, result
     text = out.read_text(encoding="utf-8")
     assert "pruv_async::serial(env, &QUEUE" in text and "pub struct PruvState_Tracker" in text
@@ -146,7 +157,7 @@ def check_async(work, compile_entry):
     assert 'a0: &pruv_async::PruvBytes, a1: String, #[napi(ts_arg_type = "PruvBytes")] a2: &pruv_async::PruvBytes' in text
     # Submission clones the Arc. No byte input is copied on the async path.
     tasks = [part.split("\n    }\n", 1)[0] for part in text.split("pub fn export_")[1:] if "pruv_async::start(" in part.split("\n    }\n", 1)[0]]
-    assert len(tasks) == 8 and not any(".to_vec()" in task for task in tasks)
+    assert len(tasks) == 9 and not any(".to_vec()" in task for task in tasks)
     assert "let a0 = a0.bytes.clone();" in text
     assert "fn export_acc_start(a0: f64) -> napi::Result<PruvState_Acc>" in text
     assert "pruv_state::Access::Write)?;\n        pruv_async::start(" in text
@@ -210,7 +221,9 @@ def check_async(work, compile_entry):
     text = text.replace("mod pruv_node {", "mod pruv_node {" + probe_fn, 1)
     # The gate sits after the entry check, so a held task is running its checked call.
     # The reader gate sits between the stat and the reads, so a test can truncate the file there.
-    for old, new in [("J::to_napi_value(env.raw(), value)?",
+    # Freeze the first completed cancellation observation inside the Pruv loop.
+    for old, new in [("::pruv_fs::cancelled(flag);", "::pruv_fs::cancelled(flag); crate::pruv_read_gate::pass();"),
+                     ("J::to_napi_value(env.raw(), value)?",
                       "napi::bindgen_prelude::ToNapiValue::to_napi_value(env.raw(), crate::pruv_gate::Probe(value))?"),
                      ("let value = run(&mut self.hold);", "crate::pruv_gate::enter(); let value = run(&mut self.hold); crate::pruv_gate::leave();"),
                      ("let size = info.size as u64;", "let size = info.size as u64; crate::pruv_read_gate::pass();")]:
@@ -227,6 +240,7 @@ publish = false
 crate-type = ["cdylib"]
 [dependencies]
 pruv_fs = {{ path = "{(BRIDGE.parent / 'fs').as_posix()}" }}
+pruv_crypto = {{ path = "{(BRIDGE.parent / 'crypto').as_posix()}" }}
 sha2 = "=0.10.9"
 napi = {{ version = "=3.17.0", default-features = false, features = ["napi8"] }}
 napi-derive = "=3.8.0"

@@ -1,0 +1,1 @@
+{"flags":["--rust-extern","pruv_crypto=adapter"],"stage":"effect","code":"missing_effect"}

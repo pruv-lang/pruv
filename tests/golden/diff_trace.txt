@@ -2653,6 +2653,12 @@ must_reject|tests/must_reject/shadow_ei_moved.pruv	1 case: obl=0 1	default=e051e
 must_reject|tests/must_reject/shadow_ei_set.pruv	1 case: obl=1 1	default=3667ad176ad6
 must_reject|tests/must_reject/span_negative.pruv	1 case: obl=1 1	default=6e18473ba5e5
 must_reject|tests/must_reject/span_reversed.pruv	1 case: obl=1 1	default=1ceeaa707db6
+must_reject|tests/must_reject/streamprim_alloc.pruv	1 case: obl=0 1	default=532d695fb138
+must_reject|tests/must_reject/streamprim_position.pruv	1 case: obl=0 1	default=54c3e22cfca4
+must_reject|tests/must_reject/streamprim_read.pruv	1 case: obl=0 1	default=50e9a09d262a
+must_reject|tests/must_reject/streamprim_short.pruv	1 case: obl=0 1	default=098373804429
+must_reject|tests/must_reject/streamprim_stale.pruv	1 case: obl=0 1	default=c8af5da53c3d
+must_reject|tests/must_reject/streamprim_twice.pruv	1 case: obl=0 1	default=a6ad903f0f96
 must_reject|tests/must_reject/t01_nested_assign.pruv	1 case: obl=9 1	default=04839cc25675
 must_reject|tests/must_reject/t02_match_in_loop.pruv	1 case: obl=10 1	default=4532a684d3df
 must_reject|tests/must_reject/t03_array_len_loop.pruv	1 case: obl=9 1	default=aa36274ba533

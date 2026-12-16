@@ -1,4 +1,4 @@
-// R-7-9a-d under UV_THREADPOOL_SIZE=1. The test gate holds the pool thread
+// R-7-9a-e under UV_THREADPOOL_SIZE=1. The test gate holds the pool thread
 // inside a task, so queued and running cancellation are deterministic.
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
@@ -456,7 +456,141 @@ async function reader() {
   }
 }
 
+async function cooperative() {
+  const any = AbortSignal.any;
+  const derived = [];
+  AbortSignal.any = function (signals) {
+    const local = any.call(this, signals);
+    derived.push(local);
+    return local;
+  };
+  try {
+    const pre = AbortSignal.abort();
+    assert.equal(await m.chunks(pre, 8), 0);
+    const live = new AbortController();
+    const own = () => {};
+    live.signal.onabort = own;
+    const seen = m.readGateArm();
+    const running = m.chunks(live.signal, 8);
+    m.readGateWait(seen + 1);
+    live.abort();
+    m.readGateRelease();
+    assert.equal(await running, 1);
+    assert.equal(live.signal.onabort, own);
+    const late = new AbortController();
+    assert.equal(await m.chunks(late.signal, 7), 7);
+    late.abort();
+    assert.throws(() => m.chunks({}, 1), invalid);
+    const fresh = new AbortController().signal;
+    assert.throws(() => m.chunks(fresh, 1, {}), invalid);
+    await assert.rejects(m.chunks(fresh, -1));
+    await assert.rejects(m.chunks(pre, 8, pre), abort);
+    const both = new AbortController();
+    const n = m.readGateArm();
+    const cancelled = m.chunks(both.signal, 8, both.signal);
+    m.readGateWait(n + 1);
+    both.abort();
+    m.readGateRelease();
+    await assert.rejects(cancelled, abort);
+
+    const a = m.startProgress(), b = m.startProgress(), c = m.startProgress();
+    const next = started() + 1;
+    m.gateArm();
+    const first = m.runProgress(a, fresh);
+    m.gateWaitStarted(next);
+    const stop = new AbortController();
+    const queued = m.runProgress(b, stop.signal);
+    assert.throws(() => m.runProgress(b, fresh), busy);
+    const skip = new AbortController();
+    const skipped = assert.rejects(m.runProgress(c, fresh, skip.signal), abort);
+    assert.throws(() => m.progressCount(b), busy);
+    stop.abort();
+    skip.abort();
+    m.gateRelease();
+    assert.equal(await first, 8);
+    assert.equal(await queued, 0);
+    await skipped;
+    assert.equal(m.progressCount(a), 8);
+    assert.equal(m.progressCount(b), 0);
+    assert.equal(m.progressCount(c), 0);
+    assert(derived.length >= 10);
+    assert(derived.every(s => s.onabort == null));
+  } finally {
+    m.gateRelease();
+    m.readGateRelease();
+    AbortSignal.any = any;
+  }
+}
+
+async function streams() {
+  const data = Buffer.from('abcdefg');
+  const want = Buffer.from(sha(data), 'hex');
+  assert.deepEqual(m.digestPair(data.subarray(0, 3), data.subarray(3)), want);
+  const out = Buffer.alloc(34, 7);
+  m.digestInto(data, out);
+  assert.deepEqual(out, Buffer.concat([want, Buffer.from([7, 7])]));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pruv-stream-'));
+  try {
+    const file = path.join(dir, 'sample');
+    fs.writeFileSync(file, data);
+    assert.deepEqual(await m.hashFile(file, 7, 3), want);
+    assert.deepEqual(await m.hashFile(file, 0, 4), Buffer.from(sha(''), 'hex'));
+    assert.equal(await m.hashFile(file, 8, 4), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  const hex = s => Buffer.from(s, 'hex');
+  const der = raw => Buffer.concat([hex('302a300506032b6570032100'), raw]);
+  const check = (key, sig, msg, expected) => {
+    const publicKey = crypto.createPublicKey({ key, type: 'spki', format: 'der' });
+    const answer = crypto.verify(null, msg, publicKey, sig);
+    if (expected !== undefined) assert.equal(answer, expected);
+    const mid = Math.ceil(msg.length / 2);
+    assert.equal(m.verifyStream(key, sig, msg.subarray(0, mid), msg.subarray(mid)), answer);
+  };
+  // RFC 8032, section 7.1, tests 1 and 2.
+  const k = der(hex('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a'));
+  const sig = hex('e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155' +
+                  '5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b');
+  const k2 = der(hex('3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c'));
+  const empty = Buffer.alloc(0);
+  check(k, sig, empty, true);
+  check(k2, hex('92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da' +
+                '085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00'), hex('72'), true);
+  check(k2, sig, empty, false);
+  check(k, sig.subarray(1), empty, false);
+  check(k, Buffer.concat([sig, hex('00')]), empty, false);
+  const largeS = Buffer.from(sig);
+  largeS.fill(255, 32);
+  check(k, largeS, empty, false);
+  const malformed = Buffer.from(k);
+  malformed[8] = 0x71;
+  // The bridge requires exactly one DER object, even on Node versions
+  // whose key decoder ignores bytes following it.
+  assert.equal(m.verifyStream(Buffer.concat([k, hex('00')]), sig, empty, empty), false);
+  for (const key of [k.subarray(1), malformed]) {
+    assert.throws(() => crypto.createPublicKey({ key, type: 'spki', format: 'der' }));
+    assert.equal(m.verifyStream(key, sig, empty, empty), false);
+  }
+  const id = Buffer.alloc(32);
+  id[0] = 1;
+  check(der(id), Buffer.concat([id, Buffer.alloc(32)]), empty);
+  check(der(Buffer.alloc(32)), Buffer.alloc(64), empty);
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const key = publicKey.export({ format: 'der', type: 'spki' });
+  for (const length of [7900, 1 << 20]) {
+    const msg = Buffer.alloc(length, 81);
+    const signature = crypto.sign(null, msg, privateKey);
+    check(key, signature, msg, true);
+    msg[length - 1] ^= 1;
+    check(key, signature, msg, false);
+  }
+}
+
 (async () => {
+  await cooperative();
+  await streams();
   const b = bytesApi();
   await results(b);
   await cancellation(b);
