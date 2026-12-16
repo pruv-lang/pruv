@@ -1308,8 +1308,24 @@ pub fn parse_json(input: [u8]) -> crate::json::JsonParse from(input) ! alloc
     Err(fault) => {
       if n >= 16384 && interrupted() { return crate::json::JsonParse::Failed(crate::json::JsonError { position: fault.position, kind: 18 }); }
       if fault.kind != 4 && fault.kind != 18 {
-        let invalid: i64 = crate::lex::validate_utf8(input, fault.position, n);
-        if invalid >= 0 { return crate::json::JsonParse::Failed(crate::json::JsonError { position: invalid, kind: 4 }); }
+        // Keep the first UTF-8 error, including a scalar split by a poll boundary.
+        let mut at: i64 = fault.position;
+        while at < n
+          invariant 0 <= at && at <= n && n == len(input)
+          decreases n-at
+        {
+          let stop: i64 = if n-at > 16384 { at+16384 } else { n };
+          let invalid: i64 = crate::lex::validate_utf8(input, at, stop);
+          if invalid >= 0 {
+            if stop == n || invalid <= stop-4 {
+              return crate::json::JsonParse::Failed(crate::json::JsonError { position: invalid, kind: 4 });
+            }
+            at = invalid;
+          } else { at = stop; }
+          if at < n && interrupted() {
+            return crate::json::JsonParse::Failed(crate::json::JsonError { position: at, kind: 18 });
+          }
+        }
       }
       return crate::json::JsonParse::Failed(crate::json::JsonError { position: fault.position, kind: fault.kind });
     }

@@ -364,14 +364,29 @@ pub fn realpath(path: &str, err: &mut i64) -> String {
 }
 
 pub fn readdir(path: &str, err: &mut i64) -> Vec<Entry> {
-    read_entries(path, || false, err)
+    read_entries(path, || false, err, |_| {})
 }
 
 pub fn readdir_cancel(path: &str, flag: &Cancel, err: &mut i64) -> Vec<Entry> {
-    read_entries(path, || cancelled(flag), err)
+    readdir_cancel_checked(path, flag, err, |_| {})
 }
 
-fn read_entries(path: &str, stopped: impl Fn() -> bool, err: &mut i64) -> Vec<Entry> {
+/// Run the generated representation guard before collecting each entry.
+pub fn readdir_cancel_checked(
+    path: &str,
+    flag: &Cancel,
+    err: &mut i64,
+    check: impl Fn(&Entry),
+) -> Vec<Entry> {
+    read_entries(path, || cancelled(flag), err, check)
+}
+
+fn read_entries(
+    path: &str,
+    stopped: impl Fn() -> bool,
+    err: &mut i64,
+    check: impl Fn(&Entry),
+) -> Vec<Entry> {
     let result = fs::read_dir(path).and_then(|dir| {
         dir.map(|item| {
             if stopped() {
@@ -384,10 +399,12 @@ fn read_entries(path: &str, stopped: impl Fn() -> bool, err: &mut i64) -> Vec<En
             let kind = win::entry_kind(&e.metadata()?);
             // Node replaces invalid sequences with U+FFFD, so callers that
             // match exact names skip such entries instead of failing the scan.
-            Ok(Entry {
+            let entry = Entry {
                 name: e.file_name().to_string_lossy().into_owned(),
                 kind,
-            })
+            };
+            check(&entry);
+            Ok(entry)
         })
         .collect()
     });
