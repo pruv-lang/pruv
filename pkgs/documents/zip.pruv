@@ -1,0 +1,174 @@
+// Only the central directory is relevant to the pre-inflate size check.
+pub enum Total { Invalid, Unbounded, Bytes(n: i64) }
+
+pub fn zip_total(data: [u8]) -> Total {
+  let mut end: i64 = len(data) - 22;
+  if end < 0 { return Total::Invalid; }
+  while load_le(data, end, 4) != 101010256
+    invariant 0 <= end && end + 22 <= len(data)
+    decreases end
+  {
+    if end == 0 || end == len(data) - 65557 { return Total::Invalid; }
+    end = end - 1;
+  }
+  let count: i64 = load_le(data, end + 10, 2);
+  let mut at: i64 = load_le(data, end + 16, 4);
+  if count == 65535 || at == 4294967295 { return Total::Unbounded; }
+  let mut total: i64 = 0;
+  for i in 0..count
+    invariant 0 <= at && at <= 4294967295 + len(data) + 196605
+    invariant 0 <= total && total <= i * 4294967294
+  {
+    if at + 46 > len(data) || load_le(data, at, 4) != 33639248 { return Total::Invalid; }
+    let size: i64 = load_le(data, at + 24, 4);
+    if size == 4294967295 { return Total::Unbounded; }
+    total = total + size;
+    at = at + 46 + load_le(data, at + 28, 2) + load_le(data, at + 30, 2) + load_le(data, at + 32, 2);
+  }
+  return Total::Bytes(total);
+}
+
+pub struct Part { id:i64, offset: i64, compressed: i64, size: i64 }
+fn named(data: [u8], start: i64, n: i64, name: str) -> bool
+  requires start >= 0 && n >= 0 && start+n <= len(data)
+{
+  if n != len(name) { return false; }
+  for i in 0..n { if data[start+i] != name[i] { return false; } }
+  return true;
+}
+
+// Only simple single-part documents can bypass the full XML codecs.
+// The package relationships must select the same parts as the file names.
+pub fn parts(data:[u8], budget:i64, sheet:bool) -> Vec<Part> ! alloc {
+  let empty:Vec<Part> = vec_new::<Part>();
+  let end:i64=len(data)-22;
+  let mut count:i64=3;
+  if sheet { count=5; }
+  if end<0 || load_le(data,end,4)!=101010256 || load_le(data,end+10,2)!=count { return move empty; }
+  let mut at:i64=load_le(data,end+16,4);
+  let mut total:i64=0;
+  let mut out:Vec<Part> = vec_new::<Part>();
+  for i in 0..count
+    invariant 0<=at && at<=4294967295+len(data)+196605 && len(out)==i && 0<=total && total<=i*4294967294
+  {
+    if at+46>end || load_le(data,at,4)!=33639248 { return move empty; }
+    let n:i64=load_le(data,at+28,2);
+    if at+46+n>end { return move empty; }
+    let mut id:i64=0;
+    if named(data,at+46,n,"_rels/.rels") { id=1; }
+    else if named(data,at+46,n,"[Content_Types].xml") { id=2; }
+    else if !sheet && named(data,at+46,n,"word/document.xml") { id=3; }
+    else if sheet && named(data,at+46,n,"xl/worksheets/sheet1.xml") { id=3; }
+    else if sheet && named(data,at+46,n,"xl/workbook.xml") { id=4; }
+    else if sheet && named(data,at+46,n,"xl/_rels/workbook.xml.rels") { id=5; }
+    else { return move empty; }
+    for existing in out.iter() { if existing.id==id { return move empty; } }
+    let local:i64=load_le(data,at+42,4);
+    let compressed:i64=load_le(data,at+20,4);
+    let size:i64=load_le(data,at+24,4);
+    if size==4294967295 || total+size>budget { return move empty; }
+    total=total+size;
+    if local+30+n>end || load_le(data,local,4)!=67324752 || load_le(data,at+10,2)!=8 || load_le(data,at+8,2)!=0 { return move empty; }
+    if load_le(data,local+26,2)!=n || load_le(data,local+8,2)!=8 || load_le(data,local+6,2)!=0 { return move empty; }
+    for k in 0..n { if data[local+30+k]!=data[at+46+k] { return move empty; } }
+    let offset:i64=local+30+n+load_le(data,local+28,2);
+    if offset+compressed>end || size<1 || size>budget || (id!=3 && size>65536) { return move empty; }
+    out=vec_push::<Part>(move out,Part { id:id,offset:offset,compressed:compressed,size:size });
+    at=at+46+n+load_le(data,at+30,2)+load_le(data,at+32,2);
+  }
+  if at!=end { return move empty; }
+  return move out;
+}
+
+pub fn skip(s: str, pos: i64, tag: str) -> i64
+  requires 0 <= pos && pos <= len(s) && is_char_boundary(s,pos)
+  ensures result == -1 || (result >= pos && result <= len(s) && is_char_boundary(s,result))
+{
+  let end: i64 = pos+len(tag);
+  if end > len(s) || !is_char_boundary(s,end) || !string_eq(subview(s,pos,end),tag) { return -1; }
+  return end;
+}
+
+
+// The supported OPC subset has one office part and no external relationships.
+// Permit a declaration and inter-element whitespace without changing text nodes.
+pub fn whitespace(s:str,at:i64) -> i64
+  ensures result==-1 || (0<=result && result<=len(s) && is_char_boundary(s,result))
+{
+  if at<0 || at>len(s) || !is_char_boundary(s,at) { return -1; }
+  let mut i:i64=at;
+  while i<len(s)
+    invariant at<=i && i<=len(s)
+    decreases len(s)-i
+  {
+    if s[i]!=9 && s[i]!=10 && s[i]!=13 && s[i]!=32 { break; }
+    i=i+1;
+  }
+  if !is_char_boundary(s,i) { return -1; }
+  return i;
+}
+
+pub fn start(s:str) -> i64
+  ensures 0<=result && result<=len(s) && is_char_boundary(s,result)
+{
+  let mut p:i64=0;
+  if s.starts_with("<?xml ") {
+    for i in 6..len(s) {
+      if i>512 || s[i]==60 { return 0; }
+      if s[i]==62 && s[i-1]==63 { p=i+1; break; }
+    }
+  }
+  let n:i64=whitespace(s,p);
+  if n<0 { return 0; }
+  return n;
+}
+
+fn tag(s:str,pos:i64,t:str) -> i64
+  ensures result==-1 || (pos>=0 && pos<=result && result<=len(s) && is_char_boundary(s,result))
+{
+  let i:i64=whitespace(s,pos);
+  if i<0 || pos<0 || i<pos { return -1; }
+  return skip(s,i,t);
+}
+
+fn relationship(s:str,part:str,kind:str) -> bool {
+  let root:i64=tag(s,start(s),"<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
+  let rel:i64=tag(s,root,"<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/");
+  let t:i64=tag(s,rel,kind);
+  let target:i64=tag(s,t,"\" Target=\"");
+  let end:i64=tag(s,tag(s,target,part),"\"/>");
+  return whitespace(s,tag(s,end,"</Relationships>"))==len(s);
+}
+
+pub fn metadata(rel:str,types:str,links:str,sheet:bool) -> bool {
+  if sheet {
+    if !relationship(rel,"xl/workbook.xml","officeDocument") || !relationship(links,"worksheets/sheet1.xml","worksheet") { return false; }
+  } else if !relationship(rel,"word/document.xml","officeDocument") { return false; }
+  let mut pos:i64=tag(types,start(types),"<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">");
+  let mut xml:bool=false;
+  let mut relationships:bool=false;
+  let mut main:bool=false;
+  let mut page:bool=false;
+  for i in 0..4 {
+    let mut next:i64=-1;
+    if !xml {
+      next=tag(types,pos,"<Default Extension=\"xml\" ContentType=\"application/xml\"/>");
+      if next>=0 { xml=true; pos=next; continue; }
+    }
+    if !relationships {
+      next=tag(types,pos,"<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>");
+      if next>=0 { relationships=true; pos=next; continue; }
+    }
+    if !main {
+      if sheet { next=tag(types,pos,"<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>"); }
+      else { next=tag(types,pos,"<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>"); }
+      if next>=0 { main=true; pos=next; continue; }
+    }
+    if sheet && !page {
+      next=tag(types,pos,"<Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>");
+      if next>=0 { page=true; pos=next; continue; }
+    }
+    break;
+  }
+  return main && (!sheet || page) && whitespace(types,tag(types,pos,"</Types>"))==len(types);
+}

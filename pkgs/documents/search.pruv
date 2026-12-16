@@ -1,0 +1,260 @@
+fn cjk(c: char) -> bool {
+  return c.is_hangul() || c.is_han() || c.is_hiragana() || c.is_katakana();
+}
+
+fn emit(s: str, east: bool, count: i64, inout out: Vec<ref str>) -> () from(s) ! alloc ensures len(out) <= 1099511627776 {
+  if (!east || count <= 8) && len(out) < 1099511627776 {
+    vec_push::<ref str>(inout out, s);
+  }
+  if east && count > 2 {
+    let mut prev: i64 = 0;
+    for (i, c) in s.char_indices()
+      invariant 0 <= prev && prev <= index(c) && is_char_boundary(s, prev)
+    {
+      if i > 0 && len(out) < 1099511627776 {
+        vec_push::<ref str>(inout out, subview(s, prev, i + i64(c.len_utf8())));
+      }
+      prev = i;
+    }
+  }
+}
+
+fn tokens(s: str, inout out: Vec<ref str>) -> () from(s) ! alloc ensures len(out) <= 1099511627776 {
+  let mut start: i64 = 0;
+  let mut count: i64 = 0;
+  let mut east: bool = false;
+  for (i, c) in s.char_indices()
+    invariant 0 <= start && start <= index(c) && is_char_boundary(s, start)
+    invariant 0 <= count && count <= index(c)
+  {
+    let word: bool = c.is_letter() || c.is_numeric();
+    let e: bool = word && cjk(c);
+    if count > 0 && (!word || e != east) {
+      emit(subview(s, start, i), east, count, inout out);
+      count = 0;
+    }
+    if word {
+      if count == 0 { start = i; east = e; }
+      count = count + 1;
+    }
+  }
+  if count > 0 { emit(subview(s, start, len(s)), east, count, inout out); }
+}
+
+pub fn tokenize(text: str) -> Vec<String> ! alloc {
+  let lower: String = text.to_lowercase();
+  let mut parts: Vec<ref str> = vec_new::<ref str>();
+  tokens(lower, inout parts);
+  let mut out: Vec<String> = vec_with_capacity::<String>(usize(len(parts)));
+  for i in 0..len(parts) invariant len(out) == i {
+    out = vec_push::<String>(move out, string_from(vec_get::<ref str>(parts, i)));
+  }
+  return move out;
+}
+
+pub struct Posting { cell: i64, tf: i64 }
+pub struct List { postings: Vec<Posting> }
+pub struct Index { count: i64, avg: f64, lens: Vec<i64>, lists: Vec<List> }
+
+pub struct Score { cell: i64, score: f64 }
+
+pub fn score_index(idx: Index) -> Vec<Score> ! alloc {
+  let mut scores: Vec<Score> = vec_new::<Score>();
+  let mut slots: HashMap<i64, i64> = map_new::<i64, i64>();
+  for list in idx.lists.iter() {
+    if crate::stopped() { break; }
+        let df: f64 = f64(len(list.postings));
+        let idf: f64 = f64_ln(1.0 + (f64(idx.count) - df + 0.5) / (df + 0.5));
+        for j in 0..len(list.postings) {
+          if j%1024==0 && crate::stopped() { break; }
+          let p: Posting = vec_get::<Posting>(list.postings, j);
+          if p.cell < 0 || p.cell >= len(idx.lens) { continue; }
+          let tf: f64 = f64(p.tf);
+          let norm: f64 = tf + 1.2 * (0.25 + 0.75 * f64(vec_get::<i64>(idx.lens, p.cell)) / idx.avg);
+          let delta: f64 = idf * tf * 2.2 / norm;
+          match map_get::<i64, i64>(slots, p.cell) {
+            Some(k) => {
+              if k >= 0 {
+                match vec_at_mut::<Score>(inout scores, k) {
+                  Some(hit) => { hit.score = hit.score + delta; }
+                  None => {}
+                }
+              }
+            }
+            None => {
+              if len(scores) < 1099511627776 && len(slots) < 1099511627776 {
+                slots = map_insert::<i64, i64>(move slots, p.cell, len(scores));
+                scores = vec_push::<Score>(move scores, Score { cell: p.cell, score: delta });
+              }
+            }
+          }
+        }
+  }
+  return move scores;
+}
+
+pub struct Source { idx: Index, chars: Vec<i64> }
+pub struct Hit { source:i64, cell:i64, score:f64, chars:i64 }
+pub struct ResultSet { picked:Vec<Hit>, matched:i64, used:i64 }
+fn better(a:Hit, b:Hit) -> i64 {
+  if a.score > b.score { return -1; }
+  if a.score < b.score { return 1; }
+  if a.source < b.source { return -1; }
+  if a.source > b.source { return 1; }
+  if a.cell < b.cell { return -1; }
+  if a.cell > b.cell { return 1; }
+  return 0;
+}
+
+pub fn collect_hits(source:Source,i:i64,minimum:f64) -> Vec<Hit> ! alloc {
+  let mut hits:Vec<Hit> = vec_new::<Hit>();
+  let scores:Vec<Score> = score_index(source.idx);
+  for hit in scores.iter()
+    invariant len(hits)<=1099511627776
+  {
+    if crate::stopped() { break; }
+    if hit.score<=0.0 || hit.score<minimum || hit.cell<0 || hit.cell>=len(source.chars) { continue; }
+    let chars:i64=vec_get::<i64>(source.chars,hit.cell);
+    if len(hits)<1099511627776 {
+      hits=vec_push::<Hit>(move hits,Hit{source:i,cell:hit.cell,score:hit.score,chars:chars});
+    }
+  }
+  return move hits;
+}
+
+pub fn rank(take items:Vec<Hit>,budget:f64,limit:f64) -> ResultSet ! alloc {
+  let mut hits:Vec<Hit> = move items;
+  vec_sort_by::<Hit>(inout hits,better);
+  let mut picked:Vec<Hit> = vec_new::<Hit>();
+  let mut used:i64=0;
+  for h in hits.iter()
+    invariant 0<=used && used<=9007199254740991 && len(picked)<=1099511627776
+  {
+    if crate::stopped() || f64(len(picked))>=limit { break; }
+    if h.chars>=0 && h.chars<=4294967295 && used+h.chars<=9007199254740991 && f64(used+h.chars)<=budget && len(picked)<1099511627776 {
+      picked=vec_push::<Hit>(move picked,Hit{source:h.source,cell:h.cell,score:h.score,chars:h.chars});
+      used=used+h.chars;
+    }
+  }
+  return ResultSet { picked:move picked,matched:len(hits),used:used };
+}
+
+// Only called with the immutable bytes just emitted by the BM25 builder.
+// The on-disk reader checks arbitrary and older JSON separately.
+fn numbers(b:[u8],at:i64) -> Vec<i64> ! alloc {
+  let mut values:Vec<i64> = vec_new::<i64>();
+  if at<0 || at>=len(b) { return move values; }
+  let mut n:i64=0;
+  for i in at..len(b)
+    invariant 0<=n && n<=4294967295 && len(values)<=i
+  {
+    if i%32768==0 && crate::stopped() { break; }
+    let c:i64=i64(b[i]);
+    if c>=48 && c<=57 {
+      n=n*10+c-48;
+      if n>4294967295 { break; }
+    } else {
+      if i>at { values=vec_push::<i64>(move values,n); }
+      if c!=44 { break; }
+      n=0;
+    }
+  }
+  return move values;
+}
+
+// Keep byte offsets, never duplicate the token strings or the full posting lists.
+pub struct Entry { key:i64, start:i64 }
+pub struct Directory { ids:Vec<Entry> }
+fn key_of(e:Entry) -> i64 ensures result==e.key { return e.key; }
+fn token_key(s:str) -> i64 {
+  // The index writer emits integer keys in numeric order. Preserve that
+  // order so a large numeric sheet does not need to shuffle all its keys.
+  if len(s)>0 && len(s)<=10 {
+    let mut n:i64=0;
+    for i in 0..len(s) invariant 0<=n && n<=4294967295 {
+      if s[i]<48 || s[i]>57 { n=4294967295; break; }
+      n=n*10+i64(s[i])-48;
+      if n>=4294967295 { n=4294967295; break; }
+    }
+    if n<4294967295 { return n; }
+  }
+  let mut h:i64=0;
+  for i in 0..len(s) invariant 0<=h && h<4294967296 {
+    h=(h*65599+i64(s[i]))%4294967296;
+  }
+  return 4294967296+h;
+}
+fn lookup(b:[u8],dir:Directory,word:str) -> i64 {
+  let key:i64=token_key(word);
+  let mut lo:i64=0;
+  let mut hi:i64=len(dir.ids);
+  while lo<hi invariant 0<=lo && lo<=hi && hi<=len(dir.ids) decreases hi-lo {
+    let mid:i64=lo+(hi-lo)/2;
+    if vec_get::<Entry>(dir.ids,mid).key<key { lo=mid+1; } else { hi=mid; }
+  }
+  for j in lo..len(dir.ids) {
+    let e:Entry=vec_get::<Entry>(dir.ids,j);
+    if e.key!=key { break; }
+    let a:i64=e.start;
+    if a<0 || a>=len(b) || len(word)>=len(b)-a { continue; }
+    let end:i64=a+len(word);
+    if b[end]!=34 { continue; }
+    match str_from_utf8_view(subview(b,a,end)) {
+      Some(s) => { if s==word { return end+3; } }
+      None => {}
+    }
+  }
+  return -1;
+}
+
+pub fn directory(b:[u8]) -> Directory ! alloc {
+  let mut ids:Vec<Entry> = vec_new::<Entry>();
+  let begin:i64=find_byte(b,91,0,len(b));
+  let mut pos:i64=find_byte(b,123,begin,len(b))+1;
+  while pos<len(b)
+    invariant 0<=pos && pos<=len(b)+1
+    decreases len(b)-pos
+  {
+    if crate::stopped() || len(ids)>=1099511627776 { break; }
+    let start:i64=find_byte(b,34,pos,len(b))+1;
+    if start>=len(b) { break; }
+    let end:i64=find_byte(b,34,start,len(b));
+    if end+3>=len(b) { break; }
+    pos=end+3;
+    match str_from_utf8_view(subview(b,start,end)) {
+      Some(key) => { ids=vec_push::<Entry>(move ids,Entry {key:token_key(key),start:start}); }
+      None => { break; }
+    }
+  }
+  ids.sort_unstable_by_key(key_of);
+  return Directory { ids:move ids };
+}
+
+pub fn recent(b:[u8],words:Vec<String>,dir:Directory) -> Index ! alloc {
+  let begin:i64=find_byte(b,91,0,len(b));
+  let lens:Vec<i64> = numbers(b,begin+1);
+  let mut total:i64=0;
+  for n in lens.iter()
+    invariant 0<=total && total<=4503599627370496
+  {
+    if n<0 || n>4294967295 || total>4503599627370496-n { break; }
+    total=total+n;
+  }
+  let mut avg:f64=1.0;
+  if len(lens)>0 && total>len(lens) { avg=f64(total)/f64(len(lens)); }
+  let mut lists:Vec<List> = vec_new::<List>();
+  for word in words.iter() {
+    if crate::stopped() || len(lists)>=1099511627776 { break; }
+    let pos:i64=lookup(b,dir,word);
+    if pos>=0 {
+      let pairs:Vec<i64> = numbers(b,pos);
+      let mut postings:Vec<Posting> = vec_with_capacity::<Posting>(usize(len(pairs)/2));
+      for k in 0..len(pairs)/2 invariant len(postings)==k {
+        let p:Posting=Posting { cell:vec_get::<i64>(pairs,2*k),tf:vec_get::<i64>(pairs,2*k+1) };
+        postings=vec_push::<Posting>(move postings,move p);
+      }
+      lists=vec_push::<List>(move lists,List { postings:move postings });
+    }
+  }
+  return Index { count:len(lens), avg:avg, lens:move lens, lists:move lists };
+}

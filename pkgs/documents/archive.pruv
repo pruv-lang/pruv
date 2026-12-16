@@ -1,0 +1,241 @@
+fn hex_char(n: i64) -> i64
+  requires n >= 0 && n <= 15
+  ensures result >= 48 && result <= 102
+{
+  if n < 10 { return 48 + n; }
+  return 87 + n;
+}
+
+fn quote(inout out: String, s: str) -> () ! alloc
+  requires len(out) <= 100000000000 && len(s) <= 1000000000
+  ensures len(out) <= len(old(out)) + 7 * len(s) + 2
+{
+  let plen: usize = len(out);
+  let bytes: ref [u8] = str_bytes(s);
+  let n: usize = len(bytes);
+  out = string_push_char(move out, 34);
+  let mut start: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && start <= i && len(out) <= plen + 1 + 7 * start
+    invariant is_char_boundary(s, start)
+    decreases n - i
+  {
+    let b: u8 = bytes[i];
+    if b < 32 || b == 34 || b == 92 {
+      // An ASCII byte in UTF-8 starts and ends on a character boundary.
+      out = string_push_str(move out, subview(s, start, i));
+      if b == 34 { out = string_push_str(move out, "\\\""); }
+      else if b == 92 { out = string_push_str(move out, "\\\\"); }
+      else if b == 8 { out = string_push_str(move out, "\\b"); }
+      else if b == 12 { out = string_push_str(move out, "\\f"); }
+      else if b == 10 { out = string_push_str(move out, "\\n"); }
+      else if b == 13 { out = string_push_str(move out, "\\r"); }
+      else if b == 9 { out = string_push_str(move out, "\\t"); }
+      else {
+        out = string_push_str(move out, "\\u00");
+        out = string_push_char(move out, hex_char(i64(b) / 16));
+        out = string_push_char(move out, hex_char(i64(b) % 16));
+      }
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  out = string_push_str(move out, subview(s, start, n));
+  out = string_push_char(move out, 34);
+}
+struct Json { text: String }
+fn lit(inout j: Json, s: str) -> () ! alloc {
+  if len(j.text) + len(s) <= 1099511627776 { j.text = string_push_str(move j.text, s); }
+}
+fn number(inout j: Json, n: i64) -> () ! alloc {
+  if len(j.text) <= 1099511627700 { j.text = string_push_int(move j.text, n); }
+}
+fn decimal(inout j: Json, n: f64) -> () ! alloc {
+  if len(j.text) <= 1099511627000 { j.text = string_push_f64(move j.text, n); }
+}
+fn quoted(inout j: Json, s: str) -> () ! alloc {
+  if len(j.text) <= 100000000000 && len(s) <= 1000000000 { quote(inout j.text, s); }
+}
+pub fn units(s: str) -> i64 ensures 0 <= result && result <= 2*len(s) {
+  let mut n: i64 = 0;
+  // UTF-8 continuation bytes contribute zero. Four-byte leads add a surrogate pair.
+  for i in 0..len(s) invariant 0<=n && n<=2*i {
+    let c:i64=s[i];
+    if c<128 || c>=192 { n=n+1; }
+    if c>=240 { n=n+1; }
+  }
+  return n;
+}
+fn loc_json(inout j: Json, loc: crate::chunker::Loc) -> () ! alloc {
+  match loc {
+    crate::chunker::Loc::Page(page) => { if page > 1099511627776 { return; } lit(inout j, "{\"kind\":\"page\",\"page\":"); number(inout j, i64(page)); }
+    crate::chunker::Loc::Lines(first, last) => {
+      if first > 1099511627776 || last > 1099511627776 { return; }
+      lit(inout j, "{\"kind\":\"lines\",\"from\":"); number(inout j, i64(first));
+      lit(inout j, ",\"to\":"); number(inout j, i64(last));
+    }
+    crate::chunker::Loc::Block(first, last) => {
+      if first > 1099511627776 || last > 1099511627776 { return; }
+      lit(inout j, "{\"kind\":\"block\",\"from\":"); number(inout j, i64(first));
+      lit(inout j, ",\"to\":"); number(inout j, i64(last));
+    }
+    crate::chunker::Loc::Cells(sheet, range, r1, r2, c1, c2) => {
+      lit(inout j, "{\"kind\":\"cells\",\"sheet\":"); quoted(inout j, sheet);
+      lit(inout j, ",\"range\":"); quoted(inout j, range);
+      lit(inout j, ",\"row1\":"); number(inout j, r1);
+      lit(inout j, ",\"row2\":"); number(inout j, r2);
+      lit(inout j, ",\"col1\":"); number(inout j, c1);
+      lit(inout j, ",\"col2\":"); number(inout j, c2);
+    }
+    crate::chunker::Loc::Image => { lit(inout j, "{\"kind\":\"image\""); }
+  }
+  lit(inout j, "}");
+}
+pub struct Table { text:String, chars:i64 }
+pub fn chunk_table(chunks: Vec<crate::chunker::Draft>) -> Table ! alloc {
+  let mut chars:i64=0;
+  let mut j: Json = Json { text: string_from("[") };
+  let mut offset: i64 = 0;
+  let mut i: i64 = 0;
+  for c in chunks.iter() invariant i == index(c) && 0<=chars && chars<=1099511627776 && 0 <= offset && offset <= 1099511627776 {
+    if i%128==0 && crate::stopped() { break; }
+    let size:i64=units(c.text);
+    if chars+size>1099511627776 { break; }
+    chars=chars+size;
+    if i > 0 { lit(inout j, ","); }
+    lit(inout j, "{\"n\":"); number(inout j, i + 1);
+    lit(inout j, ",\"loc\":"); loc_json(inout j, c.loc);
+    lit(inout j, ",\"chars\":"); number(inout j, size);
+    match c.ocr {
+      Some(o) => {
+        lit(inout j, ",\"ocr\":{\"confidence\":"); decimal(inout j, o.confidence);
+        if o.blurry { lit(inout j, ",\"blurry\":true}"); } else { lit(inout j, ",\"blurry\":false}"); }
+      }
+      None => {}
+    }
+    lit(inout j, ",\"o\":"); number(inout j, offset);
+    lit(inout j, ",\"b\":"); number(inout j, len(c.text));
+    lit(inout j, "}");
+    if offset + len(c.text) > 1099511627776 { break; }
+    offset = offset + len(c.text);
+    i = i+1;
+  }
+  lit(inout j, "]");
+  return Table { text:move j.text, chars:chars };
+}
+
+// chunks.json has the same field order in both archive writers. Keep only
+// the public header projection and byte ranges, never a second object tree.
+pub struct Row { at:i64, stop:i64, offset:i64, end:i64, chars:i64 }
+pub struct Catalog { heads:String, rows:Vec<Row> }
+pub struct Selection { heads:String, start:i64, end:i64, cuts:Vec<i64> }
+
+fn tag(s:str,at:i64,t:str) -> i64
+  ensures result == -1 || (at<=result && result<=len(s))
+{
+  if at<0 || at>len(s) || !is_char_boundary(s,at) { return -1; }
+  return crate::zip::skip(s,at,t);
+}
+
+// A quoted sheet name cannot contain an unescaped quote after a comma.
+fn field(s:str,at:i64,t:str) -> i64
+  ensures result == -1 || (at<=result && result<len(s))
+{
+  if at<0 || at>=len(s) { return -1; }
+  let mut pos:i64=at;
+  while pos<len(s) invariant at<=pos && pos<=len(s) decreases len(s)-pos {
+    let i:i64=find_byte(s,44,pos,len(s));
+    if i>=len(s) { break; }
+    if tag(s,i,t)>=0 { return i; }
+    pos=i+1;
+  }
+  return -1;
+}
+
+fn uint(s:str,at:i64) -> (i64,i64) {
+  if at<0 || at>=len(s) || s[at]<48 || s[at]>57 { return (-1,-1); }
+  let mut pos:i64=at;
+  let mut n:i64=0;
+  while pos<len(s) && s[pos]>=48 && s[pos]<=57
+    invariant at<=pos && pos<=len(s) && 0<=n && n<=4294967295
+    decreases len(s)-pos
+  {
+    n=n*10+i64(s[pos])-48;
+    if n>4294967295 { return (-1,-1); }
+    pos=pos+1;
+  }
+  return (n,pos);
+}
+
+pub fn catalog(s:str) -> Option<Catalog> ! alloc {
+  if len(s)<2 || s[0]!=91 || s[len(s)-1]!=93 { return None; }
+  let mut rows:Vec<Row> = vec_new::<Row>();
+  let mut j:Json=Json {text:string_from("[")};
+  let mut pos:i64=1;
+  let mut offset:i64=0;
+  while pos<len(s)-1
+    invariant 1<=pos && pos<len(s) && len(rows)<=1000000 && 0<=offset && offset<=4294967295
+    decreases len(s)-pos
+  {
+    if len(rows)>=1000000 || (len(rows)%128==0 && crate::stopped()) { return None; }
+    let mut start:i64=pos;
+    if len(rows)>0 {
+      if s[pos]!=44 { return None; }
+      start=pos+1;
+      lit(inout j,",");
+    }
+    let num:(i64,i64)=uint(s,tag(s,start,"{\"n\":"));
+    if num.0!=len(rows)+1 { return None; }
+    let loc:i64=tag(s,num.1,",\"loc\":");
+    let count:i64=field(s,loc,",\"chars\":");
+    let size:(i64,i64)=uint(s,tag(s,count,",\"chars\":"));
+    if size.0<0 { return None; }
+    let mark:i64=field(s,size.1,",\"o\":");
+    let off:(i64,i64)=uint(s,tag(s,mark,",\"o\":"));
+    if off.0!=offset { return None; }
+    let bytes:(i64,i64)=uint(s,tag(s,off.1,",\"b\":"));
+    let next:i64=tag(s,bytes.1,"}");
+    if next<=pos || next>=len(s) || bytes.0<0 || bytes.0>4294967295-offset || size.0>bytes.0 { return None; }
+    if start>mark || mark>=len(s) || !is_char_boundary(s,start) || !is_char_boundary(s,mark) { return None; }
+    let at:i64=len(j.text);
+    lit(inout j,subview(s,start,mark));
+    lit(inout j,"}");
+    let end:i64=offset+bytes.0;
+    rows=vec_push::<Row>(move rows,Row {at:at,stop:len(j.text),offset:offset,end:end,chars:size.0});
+    pos=next;
+    offset=end;
+  }
+  lit(inout j,"]");
+  return Some(Catalog {heads:move j.text,rows:move rows});
+}
+
+fn projection(s:str,start:i64,end:i64) -> String ! alloc {
+  let mut j:Json=Json {text:string_from("[")};
+  if start>=0 && start<=end && end<=len(s) && is_char_boundary(s,start) && is_char_boundary(s,end) {
+    lit(inout j,subview(s,start,end));
+  }
+  lit(inout j,"]");
+  return move j.text;
+}
+
+pub fn select_rows(table:Catalog,first:i64,last:i64) -> Selection ! alloc {
+  let mut cuts:Vec<i64> = vec_new::<i64>();
+  let mut lo:i64=0;
+  let mut hi:i64=len(table.rows);
+  if first>1 { lo=first-1; }
+  if last<hi { hi=last; }
+  if lo>=hi || hi>1000000 {
+    return Selection {heads:string_from("[]"),start:0,end:0,cuts:move cuts};
+  }
+  let a:Row=vec_get::<Row>(table.rows,lo);
+  let z:Row=vec_get::<Row>(table.rows,hi-1);
+  let mut used:i64=0;
+  for k in lo..hi invariant len(cuts)<=k && 0<=used && used<=4294967295 {
+    let n:i64=vec_get::<Row>(table.rows,k).chars;
+    if n<0 || n>4294967295-used { break; }
+    used=used+n;
+    cuts=vec_push::<i64>(move cuts,used);
+  }
+  return Selection {heads:projection(table.heads,a.at,z.stop),start:a.offset,end:z.end,cuts:move cuts};
+}
