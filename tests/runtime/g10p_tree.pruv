@@ -166,10 +166,11 @@ pub fn duplex(file: str, flood: bool) -> bool ! proc, alloc {
   }
 }
 
-pub fn terminal(file: str, cols: i64, cancel: bool, input: str) -> i64 ! proc, alloc {
+pub fn terminal(file: str, path: str, cols: i64, cancel: bool, input: str) -> i64 ! proc, alloc {
   let a: ProcessArgs = proc_args_push(proc_args_new(), "terminal");
-  let mut p: Process = proc_spawn_pty(file, a, "", proc_args_push(proc_args_new(), "PRUV_TERM"),
-    proc_args_push(proc_args_new(), "tty"), cols, 24);
+  let mut p: Process = proc_spawn_pty(file, a, "",
+    proc_args_push(proc_args_push(proc_args_new(), "PRUV_TERM"), "PATH"),
+    proc_args_push(proc_args_push(proc_args_new(), "tty"), path), cols, 24);
   if !proc_ok(p) {
     let failed: Result<i64> = proc_wait(move p);
     match failed { Err(e) => { return -e; } Ok(code) => { return 90; } }

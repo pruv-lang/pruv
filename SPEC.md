@@ -5676,7 +5676,11 @@ whatever a descendant holds (R-6l-5).
   `proc_close_stdin` disables input. Unix PTYs share one bidirectional device so logical
   input closure does not inject an EOF character. `proc_read_all` services both streams
   until EOF. Wait discards output while waiting for the leader. Kill cancels the group
-  or Job before reap. A Loop cannot own these handles. Registration consumes and cancels
+  or Job before reap. If Windows Job termination fails, close the output pipes, attempt
+  to terminate the leader directly and wait at most one second for that attempt. The
+  operation consumes the handle and reports error 6 even if the fallback succeeds.
+  Releasing the Job still requests cleanup. Error 6 does not establish that all
+  members have exited. A Loop cannot own these handles. Registration consumes and cancels
   them with loop error 1. Use ordinary pipes for Loop registration.
   Tests [accept](tests/spec/r6l_10_session.pruv), [reject](tests/spec/r6l_10_drop.pruv),
   [runtime](tests/runtime/g10p_tree.pruv), [closed input](tests/must_reject/g10p_direct_env_write.pruv),
@@ -9528,7 +9532,10 @@ A running checked call is not interrupted.
 R-7-9d With `--emit napi`, repeat `--napi-state TYPE` to keep a public plain owned struct as an opaque native
 state object. An exported entry that returns the struct creates the object. An entry may take the struct as its
 first parameter: a borrow reads it, `inout` updates it in place and `take` consumes it. Elsewhere the struct
-fails with `codegen/napi_glue`, as does a selection that no exported entry uses. The object holds the Pruv
+fails with `codegen/napi_glue`, as does a selection that no exported entry uses. One exception is
+[a non-first inout state](tests/must_reject/r7_9d_proc_inout_position.pruv), including a second
+`inout` state. Host signature checking rejects it earlier with `type/entry_signature`. A
+[non-first read](tests/spec/r7_9d_proc_position.pruv) reaches Node glue. The object holds the Pruv
 value directly. Its owned fields may include HashMap values and vectors of records, even when the
 fields have no JS representation. This exemption is limited to the selected native state. It does
 not extend to ordinary JS records, nested state arguments or other host targets.
@@ -9541,7 +9548,8 @@ as in R-7-9c, without an explicit `--napi-async` selection. The state is reserve
 including time spent in the FIFO. A queued cancellation skips the checked call when its turn arrives.
 One call may use a state at a time. Another throws `state busy`
 synchronously and a consumed state throws `state consumed`. An asynchronous call holds the state until its
-Promise settles. A cancellation that skips an `inout` call leaves the state unchanged. If an `inout` call fails,
+Promise settles. It remains busy during JS conversion, including re-entrant calls.
+A cancellation that skips an `inout` call leaves the state unchanged. If an `inout` call fails,
 its result fails to convert, or it is cancelled after it started, the state becomes unusable (`state failed`).
 A borrow always leaves the state usable. A take consumes the state when it is submitted; only a cancellation
 that skips the call gives the state back. Two state types with the same JS class name, or one named like
@@ -9566,6 +9574,11 @@ accepts integer stream 1 or 2 and a maximum of 1..65536 bytes, returning a Buffe
 empty Buffer at EOF, or null when no bytes are ready. `tryWrite(buffer)` accepts a
 prefix and returns its length, zero when busy. Retry the remaining suffix. On Windows
 acceptance includes bounded submission to the pipe writer (at most two 16 KiB chunks).
+A failed Windows write is retained. Once observed, `tryWrite` and `closeStdin` throw
+and `wait` rejects with write error 4. Closing stdin does not synchronously flush
+the queue. After leader exit, a wait allows up to one second for writer completion
+and reports error 4 if delivery is still unconfirmed. An explicit `close` cancels
+pending input and reports any termination failure instead.
 `closeStdin()` ends input. `resize(cols, rows)` checks integer dimensions 1..32767
 and returns the result of `proc_resize`. Invalid arguments, unavailable streams and
 I/O errors throw. These methods share the same consumption checks.

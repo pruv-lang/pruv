@@ -13,6 +13,44 @@ BRIDGE = HERE.parents[1] / "bridge/node"
 ASYNC = ("--napi-state", "Acc", "--napi-state", "Mark", *(arg for name in ("digest", "pair_len", "need", "fails", "scan", "acc_page", "mark_get", "mark_take")
                                    for arg in ("--napi-async", name)))
 
+# Test-only instrumentation. Register each original allocation before the
+# conversion loop. Observe actual deallocation, including untouched suffixes.
+DROPS = r"""
+mod usage_drops {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+
+    static ACTIVE: AtomicBool = AtomicBool::new(false);
+    static PTRS: [AtomicUsize; 601] = [const { AtomicUsize::new(0) }; 601];
+    pub fn track(index: usize, ptr: usize) {
+        PTRS[index].store(ptr, Relaxed);
+        if index == 600 { ACTIVE.store(true, Relaxed); }
+    }
+    struct Tracking;
+    #[global_allocator]
+    static ALLOC: Tracking = Tracking;
+    unsafe impl GlobalAlloc for Tracking {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 { unsafe { System.alloc(layout) } }
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            if ACTIVE.load(Relaxed) {
+                for slot in &PTRS {
+                    if slot.load(Relaxed) == ptr as usize {
+                        slot.store(0, Relaxed);
+                        break;
+                    }
+                }
+            }
+            unsafe { System.dealloc(ptr, layout) }
+        }
+    }
+    #[napi_derive::napi(js_name = "usageLive")]
+    pub fn live() -> i32 {
+        if !ACTIVE.swap(false, Relaxed) { return -1; }
+        PTRS.iter().filter(|p| p.load(Relaxed) != 0).count() as i32
+    }
+}
+"""
+
 # Test-only gate: hold the pool thread inside a task, and count started and finished checked calls.
 GATE = r"""
 mod pruv_gate {
@@ -20,6 +58,20 @@ mod pruv_gate {
     use std::sync::{Condvar, Mutex};
     static GATE: Mutex<(bool, u32, u32)> = Mutex::new((false, 0, 0));
     static CHANGED: Condvar = Condvar::new();
+    thread_local! { static FAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+    #[napi(js_name = "failConversion")]
+    pub fn fail_conversion() { FAIL.set(true); }
+    pub struct Probe<J>(pub J);
+    impl<J: napi::bindgen_prelude::ToNapiValue> napi::bindgen_prelude::ToNapiValue for Probe<J> {
+        unsafe fn to_napi_value(raw: napi::sys::napi_env, value: Self) -> napi::Result<napi::sys::napi_value> {
+            if FAIL.replace(false) {
+                let env = napi::Env::from_raw(raw);
+                let _: bool = env.run_script("globalThis.probeBusy()")?;
+                return Err(napi::Error::from_reason("injected JS conversion failure"));
+            }
+            unsafe { J::to_napi_value(raw, value.0) }
+        }
+    }
     pub fn enter() {
         let mut g = GATE.lock().unwrap();
         g.1 += 1;
@@ -84,6 +136,11 @@ def check_async(work, compile_entry):
     assert result.returncode == 0, result
     text = out.read_text(encoding="utf-8")
     assert "pruv_async::serial(env, &QUEUE" in text and "pub struct PruvState_Tracker" in text
+    assert "aborted(" not in text.split("fn launch<H,", 1)[1].split("let call = Call", 1)[0]
+    misplaced = HERE.parent / "must_reject/r7_9d_proc_inout_position.pruv"
+    result = compile_entry(misplaced, "--napi-state", "Tally", dest=work / "misplaced.rs")
+    diag = json.loads(result.stdout)
+    assert result.returncode == 1 and (diag["stage"], diag["code"]) == ("type", "entry_signature"), result
     # Selection reaches Rust generation: the async scan converts its array eagerly.
     assert "fn export_scan(env: napi::Env, a0: Vec<String>, " in text
     assert 'a0: &pruv_async::PruvBytes, a1: String, #[napi(ts_arg_type = "PruvBytes")] a2: &pruv_async::PruvBytes' in text
@@ -153,7 +210,9 @@ def check_async(work, compile_entry):
     text = text.replace("mod pruv_node {", "mod pruv_node {" + probe_fn, 1)
     # The gate sits after the entry check, so a held task is running its checked call.
     # The reader gate sits between the stat and the reads, so a test can truncate the file there.
-    for old, new in [("let value = run(&mut self.hold);", "crate::pruv_gate::enter(); let value = run(&mut self.hold); crate::pruv_gate::leave();"),
+    for old, new in [("J::to_napi_value(env.raw(), value)?",
+                      "napi::bindgen_prelude::ToNapiValue::to_napi_value(env.raw(), crate::pruv_gate::Probe(value))?"),
+                     ("let value = run(&mut self.hold);", "crate::pruv_gate::enter(); let value = run(&mut self.hold); crate::pruv_gate::leave();"),
                      ("let size = info.size as u64;", "let size = info.size as u64; crate::pruv_read_gate::pass();")]:
         assert text.count(old) == 1, old
         text = text.replace(old, new)
@@ -431,9 +490,24 @@ pub fn checked_close(take db: Connection, n: i64) -> bool ! fs
                        env={**os.environ, "CARGO_TARGET_DIR": str(work / "target")})
         subprocess.run(["node", str(HERE / "check.cjs"), str(work / "pruv_bridge.node"),
                         "single"], check=True, timeout=15)
-        # Also exercise the Unix lazy-reader path selected by a Loop in the module.
+        # Test usage.cjs on both hosts. The second addon links the typed host
+        # with the table object and runtime.c compiled with PRUV_RUST_ALLOCATOR.
         for loop in (False, True):
             if loop:
+                tool = Path(sys.argv[1]).resolve().with_name(
+                    "pruvc-ir-tool.exe" if sys.platform == "win32" else "pruvc-ir-tool")
+                subprocess.run([tool, "obj", work / "usage.ll", "-o", work / "usage.o"], check=True)
+                subprocess.run([tool, "runtime", "--variant", "rust", "-o", work / "runtime.o"], check=True)
+                shutil.copyfile(typed, usage)
+                (work / "build.rs").write_text("""fn main() {
+    napi_build::setup();
+    let root = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+    for obj in ["usage.o", "runtime.o"] {
+        println!("cargo:rustc-link-arg={root}/{obj}");
+    }
+}
+""", encoding="utf-8")
+                # Also exercise the Unix lazy-reader path selected by a Loop.
                 # Keep the ordinary build on 2021 and compile the async prelude and memchr on 2024.
                 cargo = work / "Cargo.toml"
                 cargo.write_text(cargo.read_text(encoding="utf-8").replace('edition = "2021"', 'edition = "2024"'),
@@ -453,7 +527,31 @@ pub fn loop_probe() -> Result<i64> ! proc, async, net, alloc {
                 text = out.read_text(encoding="utf-8")
                 assert "fn pruv_proc_start(" in text
                 assert "fn memchr(" in text
-            out.write_text(text.replace("mod pruv_node {", "mod pruv_node {" + probe, 1), encoding="utf-8")
+            table = usage.read_text(encoding="utf-8")
+            marker = "let len = rows.0.len();"
+            assert table.count(marker) == 1
+            table = table.replace(marker, marker + """
+            if len == 600 {
+                super::usage_drops::track(0, rows.0.as_ptr() as usize);
+                for (i, item) in rows.0.iter().enumerate() {
+                    super::usage_drops::track(i + 1, item.image_name.as_ptr() as usize);
+                }
+            }
+""")
+            usage.write_text(table + DROPS, encoding="utf-8")
+            # Only the test addon simulates resource exhaustion and Job failure.
+            closer = "std::thread::Builder::new().spawn(move || drop(rx.recv()))?;"
+            assert text.count(closer) == 1 and text.count("self.job.terminate()") == 1
+            tested = text.replace(closer, """
+                if std::env::var_os("PRUV_TEST_NO_CLOSER").is_some() {
+                    return Err(io::Error::other("no closer"));
+                }
+                """ + closer).replace("self.job.terminate()", """
+                if std::env::var_os("PRUV_TEST_JOB_FAILURE").is_some() {
+                    return Err(io::Error::other("job failure"));
+                }
+                self.job.terminate()""")
+            out.write_text(tested.replace("mod pruv_node {", "mod pruv_node {" + probe, 1), encoding="utf-8")
             # A host item can shadow the Rust backend's glob re-export, but not the checked call.
             with out.open("a", encoding="utf-8") as host:
                 host.write("\nfn next_value(_: i64) -> i64 { 7 }\nmod counter;\nmod record;\nmod store;\nmod usage;\n")
@@ -461,7 +559,7 @@ pub fn loop_probe() -> Result<i64> ! proc, async, net, alloc {
                            env={**os.environ, "CARGO_TARGET_DIR": str(work / "target")})
             subprocess.run(["node", "--expose-gc", str(HERE / "check.cjs"), str(work / "pruv_bridge.node"),
                             str(db), "direct" if loop else "mixed"], check=True, timeout=60)
-            subprocess.run(["node", HERE / "usage.cjs", work / "pruv_bridge.node"], check=True, timeout=30)
+            subprocess.run(["node", HERE / "usage.cjs", work / "pruv_bridge.node", "--check-drops"], check=True, timeout=30)
 
 
 if __name__ == "__main__":

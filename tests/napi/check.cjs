@@ -176,7 +176,7 @@ async function interactive(dir) {
   `, false);
   let consumed = false;
   try {
-    assert.equal(child.tryRead(1, 1), null);
+    assert.equal(child.tryRead(1, 65536), null);
     assert.throws(() => child.tryRead(0, 100), invalid);
     assert.throws(() => child.tryRead(1, 65537), invalid);
     assert.equal(child.resize(80, 24), false);
@@ -186,6 +186,7 @@ async function interactive(dir) {
     for (const [stream, expected] of [[1, Buffer.from([0, 255, 1])], [2, Buffer.from('end')]]) {
       const chunks = [];
       await eventually(() => {
+        // A smaller request must not expose the high-water scratch buffer.
         const b = child.tryRead(stream, 2);
         if (b === null) return false;
         assert(Buffer.isBuffer(b) && b.length <= 2);
@@ -200,6 +201,74 @@ async function interactive(dir) {
     assert.throws(() => child.tryRead(1, 2), invalid);
     assert.equal(await wait, 0);
   } finally { if (!consumed) await child.close(); }
+
+  // The child never reads stdin. Filling its pipe must eventually report
+  // backpressure without blocking JS or preventing cancellation.
+  const idle = await m.interactive(process.execPath, 'setTimeout(() => {}, 15000)', false);
+  try {
+    const block = Buffer.alloc(65536);
+    let written = 0;
+    let blocked = false;
+    for (let i = 0; i < 256; ++i) {
+      const n = idle.tryWrite(block);
+      assert(n >= 0 && n <= block.length);
+      if (!n) { blocked = true; break; }
+      written += n;
+    }
+    assert(written > 0 && blocked);
+  } finally { await idle.close(); }
+
+  if (process.platform === 'win32') {
+    // The failed closer reservation leaves the console available for a retry.
+    const retry = await m.interactive(process.execPath, 'process.stdout.write("retry")', true);
+    let waited = false;
+    try {
+      process.env.PRUV_TEST_NO_CLOSER = '1';
+      await eventually(() => {
+        try { retry.poll(); return false; }
+        catch (e) { assert.match(e.message, /no closer/); return true; }
+      }, 'no closer error');
+      delete process.env.PRUV_TEST_NO_CLOSER;
+      const chunks = [];
+      await eventually(() => {
+        const b = retry.tryRead(1, 4096);
+        if (!b) return false;
+        if (!b.length) return true;
+        chunks.push(b);
+        return false;
+      }, 'retry did not drain');
+      assert(Buffer.concat(chunks).toString().includes('retry'));
+      const wait = retry.wait();
+      waited = true;
+      assert.equal(await wait, 0);
+    } finally {
+      delete process.env.PRUV_TEST_NO_CLOSER;
+      if (!waited) await retry.close();
+    }
+
+    // Leave output paused. Failing the Job request must not wait for a reader.
+    const stuck = await m.interactive(process.execPath,
+      'process.stdout.write("z".repeat(2097152)); setTimeout(() => {}, 15000)', true);
+    const pid = stuck.pid();
+    process.env.PRUV_TEST_JOB_FAILURE = '1';
+    try { await assert.rejects(stuck.close(), { message: 'Process close error: 6' }); }
+    finally { delete process.env.PRUV_TEST_JOB_FAILURE; }
+    assert.throws(() => stuck.wait(), invalid);
+    await eventually(async () => !await m.isAlive(pid), 'leader survived fallback');
+
+    // Submission succeeds even though the child no longer has a read end.
+    // closeStdin can race the writer, but wait must not lose its error.
+    const gone = await m.interactive(process.execPath, 'process.exit(0)', false);
+    let consumed = false;
+    try {
+      await eventually(() => gone.poll(), 'child did not exit');
+      assert.equal(gone.tryWrite(Buffer.from('x')), 1);
+      try { gone.closeStdin(); } catch (e) { assert(e instanceof Error); }
+      const wait = gone.wait();
+      consumed = true;
+      await assert.rejects(wait, { message: 'Process wait error: 4' });
+    } finally { if (!consumed) await gone.close(); }
+  }
 
   // Only the consumer initiates OS reads. A second PTY must finish while
   // the first is full. Deliver the last bytes before consuming the handle.

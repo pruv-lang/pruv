@@ -16,6 +16,8 @@ mod pruv_interactive {
         err: Option<File>,
         terminal: bool,
         status: Option<i64>,
+        #[cfg(windows)]
+        terminating: bool,
     }
 
     enum Leader {
@@ -44,6 +46,8 @@ mod pruv_interactive {
                 terminal: err.is_none(),
                 err,
                 status: None,
+                #[cfg(windows)]
+                terminating: false,
             };
             for f in s.out.iter().chain(&s.err) {
                 platform::prepare(f)?;
@@ -73,7 +77,22 @@ mod pruv_interactive {
             self.terminal && self.status.is_none() && platform::resize(self, cols, rows)
         }
         pub(super) fn close_stdin(&mut self) {
+            #[cfg(windows)]
+            if let Some(platform::Input::Queued { tx, .. }) = &mut self.input {
+                // Closing the sender lets the writer flush its bounded queue.
+                // Keep the completion channel even after closeStdin returns.
+                *tx = None;
+                return;
+            }
             self.input = None;
+        }
+
+        pub(super) fn write_status(&mut self) -> io::Result<()> {
+            #[cfg(windows)]
+            if let Some(input) = &mut self.input {
+                return input.status(false);
+            }
+            Ok(())
         }
 
         pub(super) fn write(&mut self, data: &[u8], block: bool) -> io::Result<usize> {
@@ -137,48 +156,68 @@ mod pruv_interactive {
             if !kill {
                 self.drain(true).map_err(|_| 3i64)?;
             }
-            let mut failed = false;
+            #[cfg(windows)]
+            if kill {
+                self.terminating = true;
+                let failed = match &mut self.child {
+                    Leader::Child(c, tree) => tree.kill(c).is_err(),
+                    Leader::Console(c) => c.kill().is_err(),
+                };
+                if failed {
+                    // Do not wait on a live writer or repeat the request in Drop.
+                    self.out = None;
+                    self.err = None;
+                    platform::terminate_leader(&self.child);
+                    return Err(6);
+                }
+            }
             match &mut self.child {
-                Leader::Child(c, tree) => {
-                    if kill && (self.status.is_none() || cfg!(windows)) {
-                        failed = tree.kill(c).is_err();
-                        if self.status.is_none() {
-                            let _ = c.kill();
-                        }
-                    }
+                Leader::Child(c, _tree) => {
+                    #[cfg(unix)]
+                    let failed = if kill && self.status.is_none() {
+                        let failed = _tree.kill(c).is_err();
+                        let _ = c.kill();
+                        failed
+                    } else { false };
                     self.status = Some(pruv_proc_status(c.wait().map_err(|_| 5i64)?));
+                    #[cfg(unix)]
+                    if failed { return Err(6); }
                 }
                 #[cfg(windows)]
                 Leader::Console(c) => {
-                    if kill {
-                        failed = c.kill().is_err();
-                    }
                     self.status = Some(c.wait().map_err(|_| 5i64)?);
                 }
             }
-            if failed {
-                Err(6)
-            } else {
-                Ok(self.status.unwrap())
+            #[cfg(windows)]
+            if !kill {
+                if let Some(input) = &mut self.input {
+                    input.status(true).map_err(|_| 4i64)?;
+                }
             }
+            Ok(self.status.unwrap())
         }
     }
     impl Drop for Session {
         fn drop(&mut self) {
             self.out = None;
             self.err = None;
+            #[cfg(windows)]
+            if self.terminating { return; }
             if self.status.is_none() {
                 let _ = self.finish(true);
             }
         }
     }
 
-    #[cfg(unix)]
+    #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+    compile_error!("interactive Unix processes require Linux or macOS");
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     mod platform {
         use super::*;
         use std::os::{
-            fd::{AsRawFd, FromRawFd, OwnedFd},
-            unix::process::CommandExt,
+            fd::{AsRawFd, OwnedFd},
+            unix::{ffi::OsStrExt, fs::OpenOptionsExt, process::CommandExt},
         };
         #[repr(C)]
         struct Size {
@@ -195,22 +234,21 @@ mod pruv_interactive {
         }
         #[cfg(target_os = "macos")]
         type Count = u32;
-        #[cfg(not(target_os = "macos"))]
-        type Count = usize;
+        #[cfg(target_os = "linux")]
+        type Count = std::os::raw::c_ulong;
         #[cfg(target_os = "macos")]
         const FLAGS: (i32, usize, usize) = (4, 0x20007461, 0x80087467);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "linux")]
         const FLAGS: (i32, usize, usize) = (0x800, 0x540e, 0x5414);
+        #[cfg(target_os = "macos")]
+        const O_NOCTTY: i32 = 0x20000;
+        #[cfg(target_os = "linux")]
+        const O_NOCTTY: i32 = 0x100;
 
-        #[cfg_attr(target_os = "linux", link(name = "util"))]
         unsafe extern "C" {
-            fn openpty(
-                master: *mut i32,
-                slave: *mut i32,
-                name: *mut u8,
-                term: *const u8,
-                size: *const Size,
-            ) -> i32;
+            fn grantpt(fd: i32) -> i32;
+            fn unlockpt(fd: i32) -> i32;
+            fn ptsname_r(fd: i32, name: *mut std::ffi::c_char, len: usize) -> i32;
             fn setsid() -> i32;
             fn ioctl(fd: i32, op: usize, ...) -> i32;
             fn fcntl(fd: i32, op: i32, ...) -> i32;
@@ -284,16 +322,22 @@ mod pruv_interactive {
         }
         pub(super) fn pty(cmd: &mut Command, (cols, rows): (u16, u16)) -> io::Result<Session> {
             let size = Size { rows, cols, x: 0, y: 0 };
-            let (mut m, mut s) = (-1, -1);
+            // OpenOptions sets O_CLOEXEC at open time on both platforms. No
+            // unrelated concurrent spawn can inherit the slave and delay EOF.
+            let mut options = File::options();
+            options.read(true).write(true).custom_flags(O_NOCTTY);
+            let master = options.open("/dev/ptmx")?;
+            let fd = master.as_raw_fd();
+            let mut name = [0u8; 128];
             unsafe {
-                check(openpty(&mut m, &mut s, std::ptr::null_mut(), std::ptr::null(), &size))?;
+                check(grantpt(fd))?;
+                check(unlockpt(fd))?;
+                let rc = check(ptsname_r(fd, name.as_mut_ptr().cast(), name.len()))?;
+                if rc != 0 { return Err(io::Error::from_raw_os_error(rc)); }
             }
-            let master = unsafe { File::from_raw_fd(m) };
-            let slave = unsafe { File::from_raw_fd(s) };
-            unsafe {
-                check(fcntl(m, 2, 1))?;
-                check(fcntl(s, 2, 1))?;
-            }
+            let path = std::ffi::CStr::from_bytes_until_nul(&name).map_err(|_| ErrorKind::InvalidData)?;
+            let slave = options.open(std::ffi::OsStr::from_bytes(path.to_bytes()))?;
+            check(unsafe { ioctl(slave.as_raw_fd(), FLAGS.2, &size) })?;
             let input = master.try_clone()?;
             cmd.stdin(slave.try_clone()?).stdout(slave.try_clone()?).stderr(slave);
             // Command installs the slave on fd 0 before this post-fork hook.
@@ -452,7 +496,34 @@ mod pruv_interactive {
         // chunk is in flight and one queued. Never retain a JS buffer.
         pub(super) enum Input {
             Direct(File),
-            Queued(SyncSender<Vec<u8>>),
+            Closed,
+            Queued {
+                tx: Option<SyncSender<Vec<u8>>>,
+                done: std::sync::mpsc::Receiver<io::Result<()>>,
+                error: Option<ErrorKind>,
+            },
+        }
+        impl Input {
+            pub(super) fn status(&mut self, wait: bool) -> io::Result<()> {
+                let Self::Queued { done, error, .. } = self else { return Ok(()) };
+                if let Some(kind) = *error { return Err(kind.into()); }
+                // Only a consuming wait may block, after leader exit. An
+                // inherited stdin must not hold up the caller indefinitely.
+                let result = if wait {
+                    done.recv_timeout(std::time::Duration::from_secs(1))
+                        .unwrap_or_else(|_| Err(ErrorKind::BrokenPipe.into()))
+                } else {
+                    match done.try_recv() {
+                        Ok(result) => result,
+                        Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(()),
+                        Err(_) => Err(ErrorKind::BrokenPipe.into()),
+                    }
+                };
+                match result {
+                    Ok(()) => { *self = Self::Closed; Ok(()) }
+                    Err(e) => { *error = Some(e.kind()); Err(e) }
+                }
+            }
         }
         pub(super) fn input(f: File) -> io::Result<Input> {
             Ok(Input::Direct(f))
@@ -464,16 +535,15 @@ mod pruv_interactive {
                 }
                 let mut pipe = f.try_clone()?;
                 let (tx, rx) = sync_channel::<Vec<u8>>(1);
+                let (complete, done) = sync_channel(1);
                 std::thread::Builder::new().spawn(move || {
-                    while let Ok(b) = rx.recv() {
-                        if pipe.write_all(&b).is_err() {
-                            break;
-                        }
-                    }
+                    let result = rx.into_iter().try_for_each(|b| pipe.write_all(&b));
+                    let _ = complete.send(result);
                 })?;
-                *input = Input::Queued(tx);
+                *input = Input::Queued { tx: Some(tx), done, error: None };
             }
-            let Input::Queued(tx) = input else { unreachable!() };
+            input.status(false)?;
+            let Input::Queued { tx: Some(tx), .. } = input else { return Err(ErrorKind::BrokenPipe.into()) };
             let n = bytes.len().min(16384);
             match tx.try_send(bytes[..n].to_vec()) {
                 Ok(()) => Ok(n),
@@ -496,6 +566,16 @@ mod pruv_interactive {
             job: pruv_tree::Tree,
             pseudo: Option<Pseudo>,
         }
+        pub(super) fn terminate_leader(leader: &Leader) {
+            let h = match leader {
+                Leader::Child(child, _) => child.as_raw_handle(),
+                Leader::Console(c) => c.process.as_raw_handle(),
+            };
+            unsafe {
+                TerminateProcess(h, 1);
+                WaitForSingleObject(h, 1000);
+            }
+        }
         impl Console {
             pub(super) fn kill(&self) -> io::Result<()> {
                 self.job.terminate()
@@ -505,8 +585,15 @@ mod pruv_interactive {
                     0 => {
                         // On older Windows, closing a console can wait for
                         // the final output to be drained by the reader.
-                        if let Some(pty) = self.pseudo.take() {
-                            std::thread::Builder::new().spawn(move || drop(pty))?;
+                        if self.pseudo.is_some() {
+                            // Reserve the closer before transferring ownership.
+                            // A failed spawn must not run ClosePseudoConsole here.
+                            let (tx, rx) = sync_channel::<Pseudo>(1);
+                            std::thread::Builder::new().spawn(move || drop(rx.recv()))?;
+                            if let Err(e) = tx.send(self.pseudo.take().unwrap()) {
+                                self.pseudo = Some(e.0);
+                                return Err(ErrorKind::BrokenPipe.into());
+                            }
                         }
                         self.wait().map(Some)
                     }
@@ -557,8 +644,26 @@ mod pruv_interactive {
             line.extend(std::iter::repeat_n(92, slashes * 2));
             line.push(34);
         }
+        // CreateProcessW does not search the supplied environment. Honor its
+        // PATH first for bare names, then let Windows resolve the quoted argv[0].
+        fn application(cmd: &Command) -> Option<Vec<u16>> {
+            let program = cmd.get_program();
+            if program.as_encoded_bytes().iter().any(|&c| matches!(c, b'/' | b'\\' | b':')) {
+                return None;
+            }
+            let path = cmd.get_envs().find(|(k, _)| k.eq_ignore_ascii_case("PATH"))?.1?;
+            let mut name = program.to_owned();
+            if !std::path::Path::new(program).extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
+                name.push(".exe");
+            }
+            std::env::split_paths(path)
+                .filter(|dir| !dir.as_os_str().is_empty())
+                .map(|dir| dir.join(&name))
+                .find(|file| file.is_file())
+                .map(|file| wide(file.as_os_str()))
+        }
         pub(super) fn pty(cmd: &mut Command, (cols, rows): (u16, u16)) -> io::Result<Session> {
-            let app = wide(cmd.get_program());
+            let app = application(cmd);
             let cwd = cmd.get_current_dir().map(|p| wide(p.as_os_str()));
             let mut line = Vec::new();
             quote(&mut line, cmd.get_program());
@@ -613,6 +718,7 @@ mod pruv_interactive {
             let list = attrs.as_mut_ptr().cast();
             let mut si: Startup = unsafe { std::mem::zeroed() };
             si.cb = size_of::<Startup>() as u32;
+            si.flags = 0x100; // STARTF_USESTDHANDLES with all three handles null.
             si.attributes = list;
             let mut info: Info = unsafe { std::mem::zeroed() };
             unsafe {
@@ -629,7 +735,7 @@ mod pruv_interactive {
                 .and_then(|_| {
                     // Extended startup info, Unicode environment and suspended launch.
                     check(CreateProcessW(
-                        app.as_ptr(),
+                        app.as_ref().map_or(null(), |v| v.as_ptr()),
                         line.as_mut_ptr(),
                         null_mut(),
                         null_mut(),
@@ -651,7 +757,7 @@ mod pruv_interactive {
             {
                 unsafe {
                     TerminateProcess(info.process, 1);
-                    WaitForSingleObject(info.process, u32::MAX);
+                    WaitForSingleObject(info.process, 1000);
                 }
                 return Err(e);
             }

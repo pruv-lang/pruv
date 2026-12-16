@@ -31,10 +31,21 @@ fn main() {
     assert!(sol::duplex(&file, false));
     assert!(sol::duplex(&file, true));
     let input = if cfg!(windows) { "abc\r" } else { "abc\n" };
-    assert_eq!(sol::terminal(&file, 0, false, input), -1);
-    assert_eq!(sol::terminal(&file, 32768, false, input), -1);
-    assert_eq!(sol::terminal(&file, 80, true, input), 92);
-    assert_eq!(sol::terminal(&file, 80, false, input), 22);
+    assert_eq!(sol::terminal(&file, "", 0, false, input), -1);
+    assert_eq!(sol::terminal(&file, "", 32768, false, input), -1);
+    assert_eq!(sol::terminal(&file, "", 80, true, input), 92);
+    assert_eq!(sol::terminal(&file, "", 80, false, input), 22);
+    #[cfg(windows)]
+    {
+        // Use the child PATH from a different working directory, with and without .exe.
+        let exe = std::path::Path::new(&file);
+        let path = exe.parent().unwrap().to_str().unwrap();
+        for name in [exe.file_name().unwrap(), exe.file_stem().unwrap()] {
+            assert_eq!(sol::terminal(name.to_str().unwrap(), path, 80, false, input), 22);
+        }
+        // An empty PATH still permits Windows system commands.
+        assert_eq!(sol::terminal("cmd.exe", "", 80, true, input), 92);
+    }
     assert_eq!(sol::direct(&file, "direct", ".", false), 7);
     assert_eq!(sol::direct(&file, "sleep", "", true), if cfg!(windows) { 1 } else { -9 });
     assert_eq!(sol::direct("", "quick", "", false), -1);

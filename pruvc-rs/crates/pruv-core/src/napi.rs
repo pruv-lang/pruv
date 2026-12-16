@@ -453,7 +453,11 @@ impl Emitter<'_> {
             if let Some(access) = lease {
                 self.emitted.insert("#proc_state".into());
                 params.push("#[napi(ts_arg_type = \"AbortSignal\")] signal: Option<napi::bindgen_prelude::Object<'_>>".into());
-                let deliver = if access == Access::Take { "pruv_async::keep" } else { "pruv_state::settle" };
+                let (deliver, result) = if access == Access::Take {
+                    ("pruv_async::keep", m.js.as_str())
+                } else {
+                    ("pruv_state::settle", "napi::bindgen_prelude::Unknown<'static>")
+                };
                 return Ok(format!(r#"    #[napi(js_name = {js:?})]
     pub fn export_{name}({}) -> napi::Result<PromiseRaw<'static, {}>> {{
 {bindings}        thread_local! {{ static QUEUE: Queue = Default::default(); }}
@@ -462,7 +466,7 @@ impl Emitter<'_> {
             Ok({})
         }}, {deliver})
     }}
-"#, params.join(", "), m.js, args.join(", "), m.expr));
+"#, params.join(", "), result, args.join(", "), m.expr));
             }
             let queue = if let Some(lane) = lane {
                 format!("        let queue = Some(&{lane});")
@@ -545,12 +549,13 @@ impl Emitter<'_> {
         // The task holds the lease and drops it on the JS thread after settling. A
         // borrowed state returns to its class only when the result is delivered;
         // otherwise the dropped lease marks an inout state failed.
-        let (hold, deliver) = match lease {
+        let (hold, deliver, result) = match lease {
             Some(access) => {
                 writeln!(bindings, "        let a0 = pruv_state::lease(&a0.slot, pruv_state::Access::{access:?})?;").unwrap();
-                ("a0", if access == Access::Take { "pruv_async::keep" } else { "pruv_state::settle" })
+                if access == Access::Take { ("a0", "pruv_async::keep", m.js.as_str()) }
+                else { ("a0", "pruv_state::settle", "napi::bindgen_prelude::Unknown<'static>") }
             }
-            None => ("()", "pruv_async::keep"),
+            None => ("()", "pruv_async::keep", m.js.as_str()),
         };
         let name = &h.name;
         // Results convert to their owned JS representation on the pool, before
@@ -562,7 +567,7 @@ impl Emitter<'_> {
             Ok({})
         }}, {deliver})
     }}
-"#, params.join(", "), m.js, if lease.is_some() { "a0" } else { "_" }, args.join(", "), m.expr))
+"#, params.join(", "), result, if lease.is_some() { "a0" } else { "_" }, args.join(", "), m.expr))
     }
 
     fn has_bytes(&self, ty: &str, seen: &mut HashSet<String>) -> bool {
@@ -1104,10 +1109,16 @@ const STATE: &str = r#"
             }
         }
 
-        // An asynchronous call keeps its lease until the JS thread settles the Promise.
-        pub fn settle<J, S>(_: &napi::Env, value: J, lease: &mut Lease<S>) -> napi::Result<J> {
+        // Convert under the lease, so re-entry sees Busy and a conversion
+        // error drops a lent writer as Failed. Only pass the JS handle on.
+        pub fn settle<J: napi::bindgen_prelude::ToNapiValue, S>(env: &napi::Env, value: J, lease: &mut Lease<S>)
+            -> napi::Result<napi::bindgen_prelude::Unknown<'static>>
+        {
+            use napi::bindgen_prelude::{FromNapiValue, Unknown};
+            let raw = unsafe { J::to_napi_value(env.raw(), value)? };
+            let converted = unsafe { Unknown::from_napi_value(env.raw(), raw)? };
             lease.restore();
-            Ok(value)
+            Ok(converted)
         }
     }
 "#;
@@ -1260,6 +1271,9 @@ const ASYNC: &str = r#"
         {
             let raw = env.raw();
             let derived = signal.map(|s| derive(raw, s.raw())).transpose()?;
+            if let Some(v) = derived {
+                if aborted(raw, v)? { return rejected(raw); }
+            }
             launch(raw, derived, hold, run, deliver, None)
         }
 
@@ -1277,12 +1291,8 @@ const ASYNC: &str = r#"
             let abort = match signal {
                 None => None,
                 Some(derived) => {
-                    if aborted(raw, derived)? {
-                        // Never submit. Dropping the closure and the lease releases the inputs now.
-                        drop(run);
-                        drop(hold);
-                        return rejected(raw);
-                    }
+                    // Callers have checked cancellation. An Ok here must
+                    // own a submitted task and its finally callback.
                     let abort = unsafe { AbortSignal::from_napi_value(raw, derived) }?;
                     let flag = cancelled.clone();
                     abort.on_abort(move || flag.store(true, Ordering::Release));
@@ -1661,12 +1671,12 @@ impl pruv_Process {
     }
     pub(super) fn node_read(&mut self, stream: i64, max: usize) -> ::std::io::Result<Option<Vec<u8>>> {
         let session = self.session.as_deref_mut().ok_or(::std::io::ErrorKind::Unsupported)?;
-        // Reuse the vacant process buffer across idle polls. Transfer ownership
-        // to JS only on a successful read.
+        // Keep the high-water buffer on the handle. A short JS read owns only
+        // its returned bytes, even when the caller requested a large maximum.
         let buf = if stream == 1 { &mut self.stdout_buf } else { &mut self.stderr_buf };
-        buf.resize(max, 0);
-        match session.read(stream, buf, false) {
-            Ok(n) => { buf.truncate(n); Ok(Some(::std::mem::take(buf))) }
+        if buf.len() < max { buf.resize(max, 0); }
+        match session.read(stream, &mut buf[..max], false) {
+            Ok(n) => Ok(Some(buf[..n].to_vec())),
             Err(e) if e.kind() == ::std::io::ErrorKind::WouldBlock => Ok(None),
             Err(e) => Err(e),
         }
@@ -1679,9 +1689,11 @@ impl pruv_Process {
         }
     }
     pub(super) fn node_close_stdin(&mut self) -> ::std::io::Result<()> {
-        self.node_stream()?.close_stdin();
+        let session = self.node_stream()?;
+        session.close_stdin();
+        let result = session.write_status();
         self.stdin_open = false;
-        Ok(())
+        result
     }
     pub(super) fn node_resize(&self, cols: i64, rows: i64) -> bool {
         pruv_proc_resize(self, cols, rows)
@@ -1750,7 +1762,10 @@ impl pruv_Process {
 impl ::std::ops::Drop for pruv_NodeProcess {
     fn drop(&mut self) {
         if let Some(mut child) = self.0.take() {
-            let _ = child.kill();
+            let killed = child.kill();
+            #[cfg(windows)]
+            if killed.is_err() { return; }
+            let _ = killed;
             let _ = child.wait();
         }
     }
@@ -1767,10 +1782,12 @@ impl pruv_NodeProcess {
     #[inline(always)]
     pub(super) fn node_finish(mut self, kill: bool) -> ::std::result::Result<i64, i64> {
         let mut child = self.0.take().unwrap();
-        // As in pruv_proc_finish, tolerate an exit racing the kill, and
-        // always reap. Report a failed kill before a failed wait.
+        // Tolerate an exit racing the kill. On Windows do not wait
+        // indefinitely for a process that rejected the request.
         let failed = kill && !matches!(child.try_wait(), Ok(Some(_)))
             && child.kill().is_err() && !matches!(child.try_wait(), Ok(Some(_)));
+        #[cfg(windows)]
+        if failed { return Err(6); }
         let status = child.wait();
         if failed { Err(6) } else { status.map(pruv_proc_status).map_err(|_| 5) }
     }

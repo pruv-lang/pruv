@@ -206,6 +206,22 @@ async function procStates() {
   await assert.rejects(pending, abort);
   await probe;
   assert.throws(() => m.trackerCount(second), { message: 'state failed' });
+  // Unlike the worker-side range check below, this fails in ToNapiValue
+  // on the JS thread. A re-entrant read during conversion must still see Busy.
+  const converting = fresh();
+  let reentered = false;
+  globalThis.probeBusy = () => {
+    assert.throws(() => m.trackerCount(converting), busy);
+    reentered = true;
+    return true;
+  };
+  try {
+    m.failConversion();
+    await assert.rejects(update(converting), { message: 'injected JS conversion failure' });
+  } finally { delete globalThis.probeBusy; }
+  assert(reentered);
+  assert.throws(() => m.trackerCount(converting), { message: 'state failed' });
+
   await assert.rejects(m.trackerFail(third), invalid);
   assert.throws(() => m.trackerCount(third), { message: 'state failed' });
 
@@ -216,6 +232,20 @@ async function procStates() {
   await borrowed.probe;
   assert.equal(m.trackerCount(tracker), answer === null ? 0 : 1);
   await assert.rejects(m.registryEnd(registry, pre.signal), abort);
+  assert.equal(m.registryCount(registry), 1);
+  const queuedTake = new AbortController();
+  const startCount = started();
+  m.gateArm();
+  const leader = m.registryEnd(m.registryStart(1));
+  m.gateWaitStarted(startCount + 1);
+  const notTaken = assert.rejects(m.registryEnd(registry, queuedTake.signal), abort);
+  const tail = m.registryEnd(m.registryStart(2));
+  try {
+    assert.throws(() => m.registryCount(registry), consumed);
+    queuedTake.abort();
+  } finally { m.gateRelease(); }
+  await Promise.all([leader, notTaken, tail]);
+  assert.equal(started(), startCount + 2);
   assert.equal(m.registryCount(registry), 1);
   const end = m.registryEnd(registry);
   assert.throws(() => m.registryCount(registry), consumed);

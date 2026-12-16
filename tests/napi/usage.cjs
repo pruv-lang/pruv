@@ -17,12 +17,18 @@ async function check(n) {
 }
 
 async function main() {
-  if (process.argv[3] !== undefined) {
+  if (process.argv[3] !== undefined && process.argv[3] !== '--check-drops') {
     console.log(JSON.stringify(await check(Number(process.argv[3]))));
     return;
   }
   assert.equal(await m.usage(-1), null);
   await check(0);
+  // Queue a valid call before each conversion fails, across the scope boundary.
+  for (const index of [255, 256, 257, 300]) {
+    const bad = assert.rejects(m.usage(-index), { code: 'InvalidArg', message: 'expected a safe integer in range' });
+    await Promise.all([bad, check(3)]);
+    if (process.argv[3] === '--check-drops') assert.equal(m.usageLive(), 0, 'leaked rows at ' + index);
+  }
   await check(30000);
 }
 main().catch(e => { console.error(e); process.exitCode = 1; });

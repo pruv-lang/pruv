@@ -2298,6 +2298,7 @@ must_reject|tests/must_reject/r6z2_vec_sort_requires.pruv	1 case: obl=0 1	defaul
 must_reject|tests/must_reject/r6z2_vec_sort_strict.pruv	1 case: obl=3 1	default=6bebd9332def
 must_reject|tests/must_reject/r6z2_vec_sort_string_key.pruv	1 case: obl=0 1	default=64312fe07186
 must_reject|tests/must_reject/r6z2_vec_sort_unstable.pruv	1 case: obl=11 1	default=a954ab16428b
+must_reject|tests/must_reject/r7_9d_proc_inout_position.pruv	1 case: obl=0 1	default=ee33c5006913
 must_reject|tests/must_reject/ref_sort_binder.pruv	1 case: obl=0 1	default=46f9c8259731
 must_reject|tests/must_reject/ref_sort_callback.pruv	1 case: obl=0 1	default=25d278cc59de
 must_reject|tests/must_reject/ref_sort_element.pruv	1 case: obl=0 1	default=add351c28513
@@ -2795,7 +2796,7 @@ runtime|tests/runtime/g10p_r23_quiet.pruv	1 case: obl=48 1	default=54d91bf1cc60
 runtime|tests/runtime/g10p_r24_env_quiet.pruv	1 case: obl=74 1	default=73b6664759a4
 runtime|tests/runtime/g10p_run.pruv	1 case: obl=19 1	default=282d8ad2ab96
 runtime|tests/runtime/g10p_sdl18_orphan.pruv	1 case: obl=3 1	default=19d341fd96db
-runtime|tests/runtime/g10p_tree.pruv	1 case: obl=113 1	default=4b9ffcacb65b
+runtime|tests/runtime/g10p_tree.pruv	1 case: obl=115 1	default=5b7af7993739
 runtime|tests/runtime/g14a_0_field_keys.pruv	1 case: obl=41 1	default=d8156bdbf3da
 runtime|tests/runtime/g14a_1_string_place_lend.pruv	1 case: obl=60 1	default=9cff5553cc4e
 runtime|tests/runtime/g14a_1b_string_place_edges.pruv	1 case: obl=20 1	default=d5608b779a7b
