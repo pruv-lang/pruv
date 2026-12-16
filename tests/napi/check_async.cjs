@@ -260,7 +260,57 @@ async function procStates() {
   assert.equal(await end, 1);
 }
 
+function syncStateConversion() {
+  const s = m.accStart(2);
+  assert.deepEqual(m.accStep(s), { stepCount: 1 });
+  assert.equal(m.accCount(s), 1);
+  const failure = new Error('step conversion failed');
+  const failed = { code: 'InvalidArg', message: 'state failed' };
+  // Writing the result field runs JS inside ToNapiValue, after the update.
+  let seen;
+  Object.defineProperty(Object.prototype, 'stepCount', {
+    configurable: true,
+    set(value) {
+      assert.throws(() => m.accCount(s), busy);
+      seen = value;
+      Object.defineProperty(this, 'stepCount', { value, enumerable: true });
+    },
+  });
+  try {
+    assert.deepEqual(m.accStep(s), { stepCount: 2 });
+    assert.equal(seen, 2);
+    assert.equal(m.accCount(s), 2);
+  } finally { delete Object.prototype.stepCount; }
+
+  const taken = m.accStart(1);
+  Object.defineProperty(Object.prototype, 'stepCount', {
+    configurable: true,
+    set() {
+      throw failure;
+    },
+  });
+  try {
+    assert.throws(() => m.accView(s), e => e === failure);
+    assert.equal(m.accCount(s), 2);
+    assert.throws(() => m.accEnd(taken), e => e === failure);
+    assert.throws(() => m.accCount(taken), consumed);
+    assert.throws(() => m.accStep(s), e => e === failure);
+  } finally { delete Object.prototype.stepCount; }
+  assert.throws(() => m.accCount(s), failed);
+
+  const set = m.accStart(1);
+  assert.equal(m.accSet(set, 7), 7);
+  assert.equal(m.accCount(set), 7);
+  assert.equal(m.accReset(set), undefined);
+  assert.equal(m.accCount(set), 0);
+  assert.equal(m.accIncrement(set), 1);
+  assert.equal(m.accCount(set), 1);
+  assert.throws(() => m.accSet(set, -1), { code: 'GenericFailure', message: 'Pruv Err: -1' });
+  assert.throws(() => m.accCount(set), failed);
+}
+
 async function states() {
+  syncStateConversion();
   const s = m.accStart(3);
   assert.equal(s.constructor, m.Acc);
   assert.throws(() => new m.Acc(), Error);
