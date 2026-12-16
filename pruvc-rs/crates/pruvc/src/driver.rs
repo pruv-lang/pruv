@@ -472,7 +472,7 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
                 Default::default()
             };
             let (rs_text, manifest) = if a.kind == Kind::Napi {
-                pruv_core::codegen::gen_rust_napi(gprog, a.verify, a.budget, &a.foreign_checks, &a.rust_extern_specs, &napi_async)
+                pruv_core::codegen::gen_rust_napi_states(gprog, a.verify, a.budget, &a.foreign_checks, &a.rust_extern_specs, &napi_async, &a.napi_state)
             } else {
                 pruv_core::codegen::gen_rust_concrete_with_entries(
                     gprog,

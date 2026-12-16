@@ -589,8 +589,10 @@ async function streams() {
 }
 
 (async () => {
-  await cooperative();
-  await streams();
+  if (process.argv[3] !== 'lease') {
+    await cooperative();
+    await streams();
+  }
   const b = bytesApi();
   await results(b);
   await cancellation(b);
