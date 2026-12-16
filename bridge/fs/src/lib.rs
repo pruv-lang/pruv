@@ -364,8 +364,19 @@ pub fn realpath(path: &str, err: &mut i64) -> String {
 }
 
 pub fn readdir(path: &str, err: &mut i64) -> Vec<Entry> {
+    read_entries(path, || false, err)
+}
+
+pub fn readdir_cancel(path: &str, flag: &Cancel, err: &mut i64) -> Vec<Entry> {
+    read_entries(path, || cancelled(flag), err)
+}
+
+fn read_entries(path: &str, stopped: impl Fn() -> bool, err: &mut i64) -> Vec<Entry> {
     let result = fs::read_dir(path).and_then(|dir| {
         dir.map(|item| {
+            if stopped() {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
             let e = item?;
             #[cfg(unix)]
             let kind = kind(e.file_type()?);
