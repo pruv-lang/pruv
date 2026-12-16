@@ -623,8 +623,11 @@ async function commands() {
     await interactive(dir);
     await detachedTree(dir);
     const pidfile = path.join(dir, 'pid');
+    // unref lets the leader exit. On Windows, detach the leaf from libuv's
+    // kill-on-close Job so it can still write through the inherited pipe.
     const inherited = `const leaf = require('node:child_process').spawn(process.execPath,
-      ['-e', 'setTimeout(()=>process.stdout.write("B"), 200)'], {stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true});
+      ['-e', 'setTimeout(()=>process.stdout.write("B"), 200)'],
+      {stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true, detached: process.platform === 'win32'});
       require('node:fs').writeFileSync(${JSON.stringify(pidfile)}, String(leaf.pid));
       leaf.unref();
       process.stdout.write('A');`;
