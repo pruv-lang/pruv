@@ -5736,8 +5736,9 @@ whatever a descendant holds (R-6l-5).
   reaping the leader relinquishes the group number. Interactive handles use direct I/O,
   without eager output collectors. Reads stop when the consumer stops. A blocking
   single-stream read or write can stall if the peer needs the other stream serviced.
-  `proc_close_stdin` disables input. Unix PTYs share one bidirectional device so logical
-  input closure does not inject an EOF character. `proc_read_all` services both streams
+  `proc_close_stdin` disables further writes without injecting EOF on a PTY.
+  Unix PTYs share one bidirectional device. Windows keeps the ConPTY input pipe open
+  until console teardown after leader exit. `proc_read_all` services both streams
   until EOF. Wait discards output while waiting for the leader. Kill cancels the group
   or Job before reap. If Windows Job termination fails, close the output pipes, attempt
   to terminate the leader directly and wait at most one second for that attempt. The

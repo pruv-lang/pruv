@@ -170,7 +170,12 @@ async function immediateTree() {
 
 async function interactive(dir) {
   const fs = require('node:fs');
-  const child = await m.interactive(process.execPath, `
+  // The PTY has an explicit environment. Windows Node needs SystemRoot
+  // to initialize its random number generator before running the script.
+  const systemRoot = process.platform === 'win32' ? process.env.SystemRoot : '';
+  if (process.platform === 'win32') assert(systemRoot, 'missing SystemRoot for Node PTY');
+  const launch = (script, tty) => m.interactive(process.execPath, script, tty, systemRoot);
+  const child = await launch(`
     process.stdin.pipe(process.stdout);
     process.stdin.on('end', () => process.stderr.write('end'));
   `, false);
@@ -204,7 +209,7 @@ async function interactive(dir) {
 
   // The child never reads stdin. Filling its pipe must eventually report
   // backpressure without blocking JS or preventing cancellation.
-  const idle = await m.interactive(process.execPath, 'setTimeout(() => {}, 15000)', false);
+  const idle = await launch('setTimeout(() => {}, 15000)', false);
   try {
     const block = Buffer.alloc(65536);
     let written = 0;
@@ -220,7 +225,7 @@ async function interactive(dir) {
 
   if (process.platform === 'win32') {
     // The failed closer reservation leaves the console available for a retry.
-    const retry = await m.interactive(process.execPath, 'process.stdout.write("retry")', true);
+    const retry = await launch('process.stdout.write("retry")', true);
     let waited = false;
     try {
       process.env.PRUV_TEST_NO_CLOSER = '1';
@@ -237,17 +242,18 @@ async function interactive(dir) {
         chunks.push(b);
         return false;
       }, 'retry did not drain');
-      assert(Buffer.concat(chunks).toString().includes('retry'));
       const wait = retry.wait();
       waited = true;
-      assert.equal(await wait, 0);
+      const output = Buffer.concat(chunks).toString();
+      assert.equal(await wait, 0, output);
+      assert.match(output, /retry/);
     } finally {
       delete process.env.PRUV_TEST_NO_CLOSER;
       if (!waited) await retry.close();
     }
 
     // Leave output paused. Failing the Job request must not wait for a reader.
-    const stuck = await m.interactive(process.execPath,
+    const stuck = await launch(
       'process.stdout.write("z".repeat(2097152)); setTimeout(() => {}, 15000)', true);
     const pid = stuck.pid();
     process.env.PRUV_TEST_JOB_FAILURE = '1';
@@ -258,7 +264,7 @@ async function interactive(dir) {
 
     // Submission succeeds even though the child no longer has a read end.
     // closeStdin can race the writer, but wait must not lose its error.
-    const gone = await m.interactive(process.execPath, 'process.exit(0)', false);
+    const gone = await launch('process.exit(0)', false);
     let consumed = false;
     try {
       await eventually(() => gone.poll(), 'child did not exit');
@@ -274,7 +280,7 @@ async function interactive(dir) {
   // the first is full. Deliver the last bytes before consuming the handle.
   async function fastExit() {
     const size = require('node:path').join(dir, 'tty-size');
-    const other = await m.interactive(process.execPath, `
+    const other = await launch(`
       const fs = require('node:fs');
       process.stdin.once('data', () => {
         process.stdin.pause();
@@ -291,6 +297,11 @@ async function interactive(dir) {
     try {
       assert(other.resize(92, 35));
       assert.equal(other.tryWrite(Buffer.from('go\r')), 3);
+      if (process.platform === 'win32') {
+        // The queued write must drain without disconnecting the console.
+        other.closeStdin();
+        assert.throws(() => other.tryWrite(Buffer.from('x')));
+      }
       const pieces = [];
       await eventually(() => {
         for (let i = 0; i < 128; ++i) {
@@ -321,7 +332,7 @@ async function interactive(dir) {
   // host resumes. Submit one write at a time, including on nonblocking TTYs.
   const ready = require('node:path').join(dir, 'tty-ready');
   const done = require('node:path').join(dir, 'tty-done');
-  const tty = await m.interactive(process.execPath, `
+  const tty = await launch(`
     const fs = require('node:fs');
     if (!process.stdout.isTTY || process.env.TERM !== 'xterm-256color') process.exit(31);
     fs.writeFileSync(${JSON.stringify(ready)}, '1');
@@ -340,15 +351,36 @@ async function interactive(dir) {
     await fastExit();
     await new Promise(resolve => setTimeout(resolve, 100));
     assert(!fs.existsSync(done), 'PTY drained while paused');
-    let total = 0;
-    await eventually(() => {
-      for (let i = 0; i < 128; ++i) {
-        const buf = tty.tryRead(1, 65536);
-        if (!buf || !buf.length) break;
-        total += buf.length;
+    const start = performance.now();
+    let total = 0, reads = 0, lastRead = 0, eof = false, marked = false;
+    try {
+      while (!marked) {
+        const before = total;
+        for (let i = 0; i < 128; ++i) {
+          const buf = tty.tryRead(1, 65536);
+          if (buf === null) break;
+          if (!buf.length) { eof = true; break; }
+          total += buf.length;
+          reads++;
+        }
+        const elapsed = performance.now() - start;
+        if (total !== before) lastRead = elapsed;
+        assert(!eof, 'unexpected EOF while resuming PTY');
+        // A 1 ms timer can cost a full Windows timer tick per ConPTY burst.
+        // Yield to the event loop between bursts, backing off once idle.
+        const active = process.platform === 'win32' && reads > 0 && elapsed - lastRead < 2;
+        if (total !== before || !active) marked = fs.existsSync(done);
+        if (marked) break;
+        assert(elapsed < 3000, 'PTY did not resume');
+        if (active) await new Promise(setImmediate);
+        else await new Promise(resolve => setTimeout(resolve, 1));
       }
-      return fs.existsSync(done);
-    }, 'PTY did not resume', 1);
+    } finally {
+      if (process.platform === 'win32' || !marked) {
+        console.log('PTY resume', JSON.stringify({ mode: process.argv[4], bytes: total, reads,
+          lastReadMs: Math.round(lastRead), elapsedMs: Math.round(performance.now() - start), eof, marked }));
+      }
+    }
     assert(total > 0);
     if (process.platform !== 'win32') assert(total >= 1048576);
   } finally { await tty.close(); }
@@ -359,7 +391,7 @@ async function interactive(dir) {
   // delivery on overflow or timeout, signal the owned group and still get
   // one exit result. Never signal a PID after reaping the leader.
   const leaf = require('node:path').join(dir, 'hidden-leaf');
-  const hidden = await m.interactive(process.execPath, `
+  const hidden = await launch(`
     const fs = require('node:fs');
     const lines = require('node:readline').createInterface({ input: process.stdin, terminal: false });
     lines.on('line', line => {
@@ -612,8 +644,11 @@ async function commands() {
     await interactive(dir);
     await detachedTree(dir);
     const pidfile = path.join(dir, 'pid');
+    // unref lets the leader exit. On Windows, detach the leaf from libuv's
+    // kill-on-close Job so it can still write through the inherited pipe.
     const inherited = `const leaf = require('node:child_process').spawn(process.execPath,
-      ['-e', 'setTimeout(()=>process.stdout.write("B"), 200)'], {stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true});
+      ['-e', 'setTimeout(()=>process.stdout.write("B"), 200)'],
+      {stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true, detached: process.platform === 'win32'});
       require('node:fs').writeFileSync(${JSON.stringify(pidfile)}, String(leaf.pid));
       leaf.unref();
       process.stdout.write('A');`;

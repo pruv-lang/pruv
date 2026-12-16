@@ -360,8 +360,9 @@ typedef struct { uint64_t start, end; int64_t kind; } pruv_region_iv;
 typedef struct { pruv_region_iv *v; int64_t n, cap, bad_owned, bad_inout; } pruv_region_ctx;
 
 void pruv_region_push_v1(pruv_region_ctx *c, const void *p, int64_t cap, int64_t size, int64_t kind) {
-    uint64_t bytes, start = (uint64_t)(uintptr_t)p;
-    if (cap < 0 || size < 0 || __builtin_mul_overflow((uint64_t)cap, (uint64_t)size, &bytes)
+    uint64_t start = (uint64_t)(uintptr_t)p;
+    uint64_t bytes = (uint64_t)cap * (uint64_t)size;
+    if (cap < 0 || size < 0 || (size && (uint64_t)cap > UINT64_MAX / (uint64_t)size)
             || bytes > UINTPTR_MAX - start) { if (kind) c->bad_inout++; else c->bad_owned++; return; }
     if (c->n == c->cap) {
         int64_t cap2 = c->cap ? c->cap * 2 : 64;
