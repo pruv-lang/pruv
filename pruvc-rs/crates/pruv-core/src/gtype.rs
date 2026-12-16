@@ -429,6 +429,11 @@ pub(crate) fn key_is_owned_descriptor(key: &str) -> bool {
     key == "string" || key_is_scalar_vec(key)
 }
 
+/// Owned field types also include float vectors. Do not widen the integer ABI.
+pub(crate) fn key_is_field_vec(key: &str) -> bool {
+    key == "vec<f64>" || key_is_scalar_vec(key)
+}
+
 pub(crate) fn key_is_scalar_vec(key: &str) -> bool {
     matches!(key, "vec<i64>" | "vec<bool>" | "vec<u64>" | "vec<usize>" | "vec<u32>" | "vec<i32>")
 }
@@ -459,7 +464,7 @@ pub(crate) fn key_is_nested_collection_field(key: &str) -> bool {
 pub(crate) fn key_is_owned_field(key: &str, tt: &crate::typeinfo::TypeTable) -> bool {
     // R-6e-29: an `Option<String>` field owns its String like a String field
     // R-6e-31: an `Option<[i64]>` / `Option<Vec<i64>>` field owns its buffer the same way
-    key_is_scalar_vec(key) || crate::llvmgen::host_vec_enum(tt, key).is_some() || matches!(key, "string" | "boxed_str" | "option<string>" | "option<boxed_str>") || key_is_nested_collection_field(key)
+    key_is_field_vec(key) || crate::llvmgen::host_vec_enum(tt, key).is_some() || matches!(key, "string" | "boxed_str" | "option<string>" | "option<boxed_str>") || key_is_nested_collection_field(key)
         || GType::try_from_key(key).is_ok_and(|t| t.has_buffer_value())
 }
 
