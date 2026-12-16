@@ -92,6 +92,30 @@ struct Mapping {
     expr: String,
 }
 
+// napi-derive infers declarations from the Rust signature, not TypeName.
+// A settled writer passes an Unknown handle, so retain the mapped return
+// type here. Only a top-level Option omits undefined in napi-rs.
+fn ts_return_type(js: &str, nested: bool) -> String {
+    use convert_case::{Case, Casing};
+    let inner = |prefix| js.strip_prefix(prefix).and_then(|s| s.strip_suffix('>'));
+    if let Some(item) = inner("Option<") {
+        let suffix = if nested { " | undefined | null" } else { " | null" };
+        return format!("{}{suffix}", ts_return_type(item, true));
+    }
+    if let Some(item) = inner("Vec<") {
+        return format!("Array<{}>", ts_return_type(item, true));
+    }
+    match js {
+        "()" => "void".into(),
+        "bool" => "boolean".into(),
+        "f64" => "number".into(),
+        "String" => "string".into(),
+        _ if js.starts_with("PruvOut_") => js.to_case(Case::Pascal),
+        // Buffer and exported classes retain their Rust names.
+        _ => js.into(),
+    }
+}
+
 struct Emitter<'a> {
     program: &'a Program,
     records: String,
@@ -326,7 +350,7 @@ impl Emitter<'_> {
         let mut bindings = String::new();
         let mut acquire = String::new();
         let mut lane = None;
-        let mut ts = "";
+        let mut ts = String::new();
         let mutable_bytes = h.params.iter().any(|(_, raw)| normalize(raw) == "&mut [u8]");
         if worker && mutable_bytes {
             return Err("inout [u8] (requires a synchronous Node call)".into());
@@ -392,7 +416,7 @@ impl Emitter<'_> {
                     self.records.push_str("    use napi::bindgen_prelude::Array;\n");
                     self.records.push_str(STREAM);
                 }
-                ts = ", ts_args_type = \"a0: string[]\"";
+                ts.push_str(", ts_args_type = \"a0: string[]\"");
                 params.push(format!("{n}: Array<'_>"));
                 args.push(format!("&Strings({n})"));
                 continue;
@@ -540,6 +564,7 @@ impl Emitter<'_> {
         let (result, ok) = match lease {
             Some(Access::Write) => {
                 params.insert(0, "env: napi::Env".into());
+                write!(ts, ", ts_return_type = {:?}", ts_return_type(&m.js, false)).unwrap();
                 ("napi::bindgen_prelude::Unknown<'static>", format!("pruv_state::settle(&env, {}, &mut a0)", m.expr))
             }
             Some(Access::Read) => (m.js.as_str(), format!("let value = {};\n        a0.restore();\n        Ok(value)", m.expr)),

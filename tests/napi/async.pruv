@@ -55,6 +55,27 @@ pub fn acc_step(inout s: Acc) -> SyncStep requires s.pages < 1000000 {
   return SyncStep { step_count: Some::<i64>(s.pages) };
 }
 
+pub fn acc_view(s: Acc) -> SyncStep {
+  return SyncStep { step_count: Some::<i64>(s.pages) };
+}
+
+pub fn acc_end(take s: Acc) -> SyncStep {
+  return SyncStep { step_count: Some::<i64>(s.pages) };
+}
+
+pub fn acc_reset(inout s: Acc) -> () { s.pages = 0; }
+
+pub fn acc_increment(inout s: Acc) -> i64 requires s.pages < 1000000 {
+  s.pages = s.pages + 1;
+  return s.pages;
+}
+
+pub fn acc_set(inout s: Acc, n: i64) -> Result<i64, i64> {
+  s.pages = n;
+  if n < 0 { return Err(n); }
+  return Ok(s.pages);
+}
+
 pub fn acc_finish(take s: Acc) -> i64 requires s.bytes >= 0 { return s.bytes; }
 
 // A small state passes by value in Rust. A borrow must not consume it.

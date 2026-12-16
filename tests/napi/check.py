@@ -255,6 +255,10 @@ def check_async(work, compile_entry):
     assert "fn export_acc_start(a0: f64) -> napi::Result<PruvState_Acc>" in text
     assert "pruv_state::Access::Write)?;\n        pruv_async::start(" in text
     assert "fn export_acc_count(a0: &PruvState_Acc) -> napi::Result<f64>" in text
+    # A settled writer returns an opaque JS handle to napi-rs. Keep the
+    # original declaration for records, unit and unwrapped Result values.
+    for entry, result_type in (("accStep", "PruvOutSyncStep"), ("accReset", "void"), ("accSet", "number")):
+        assert f'#[napi(js_name = "{entry}", ts_return_type = "{result_type}")]' in text
     # No FIFO or handle lane: each call is its own pool task.
     assert not any("queue" in task or "submit(" in task for task in tasks) and "fn read_pruv_bytes(" in text
     plain = work / "plain.rs"
