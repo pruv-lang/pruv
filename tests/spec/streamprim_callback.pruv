@@ -1,0 +1,4 @@
+// spec: R-6d-5 R-6y-8 accept
+trusted rust fn visit(f: FnMut() -> [u8]) -> () ! alloc ensures true = "::adapter::visit";
+fn bytes() -> [u8] ! alloc { return alloc(1, 0); }
+pub fn run() -> () ! alloc { visit(bytes); }

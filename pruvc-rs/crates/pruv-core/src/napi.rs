@@ -1259,8 +1259,43 @@ const ASYNC: &str = r#"
             }
         }
 
-        // napi-rs installed an onabort listener on the derived signal. Clear it, so a
-        // long-lived caller signal does not keep completed calls reachable.
+        fn event(env: sys::napi_env, signal: sys::napi_value, method: &std::ffi::CStr) -> napi::Result<()> {
+            unsafe {
+                let mut function = std::ptr::null_mut();
+                let mut args = [std::ptr::null_mut(); 2];
+                check_status!(sys::napi_get_named_property(env, signal, method.as_ptr(), &mut function))?;
+                check_status!(sys::napi_create_string_utf8(env, c"abort".as_ptr(), 5, &mut args[0]))?;
+                check_status!(sys::napi_get_named_property(env, signal, c"onabort".as_ptr(), &mut args[1]))?;
+                check_status!(sys::napi_call_function(env, signal, function, args.len(), args.as_ptr(), std::ptr::null_mut()))?;
+            }
+            Ok(())
+        }
+
+        // Node keeps the EventHandler wrapper even after onabort = null.
+        // Capture napi-rs's function in an own data property on our private
+        // signal so add/removeEventListener receive the very same function.
+        fn listen(env: sys::napi_env, signal: sys::napi_value) -> napi::Result<(AbortSignal, SignalRef)> {
+            unsafe {
+                let mut null = std::ptr::null_mut();
+                check_status!(sys::napi_get_null(env, &mut null))?;
+                let slot = sys::napi_property_descriptor {
+                    utf8name: c"onabort".as_ptr(), name: std::ptr::null_mut(), method: None,
+                    getter: None, setter: None, value: null, attributes: sys::PropertyAttributes::writable,
+                    data: std::ptr::null_mut(),
+                };
+                check_status!(sys::napi_define_properties(env, signal, 1, &slot))?;
+                let listener = AbortSignal::from_napi_value(env, signal)?;
+                let mut reference = std::ptr::null_mut();
+                check_status!(sys::napi_create_reference(env, signal, 1, &mut reference))?;
+                let reference = SignalRef(reference);
+                if let Err(e) = event(env, signal, c"addEventListener") {
+                    release(env, &reference);
+                    return Err(e);
+                }
+                Ok((listener, reference))
+            }
+        }
+
         fn release(env: sys::napi_env, signal: &SignalRef) {
             if signal.0.is_null() {
                 return;
@@ -1271,6 +1306,7 @@ const ASYNC: &str = r#"
                 if sys::napi_get_reference_value(env, signal.0, &mut value) == sys::Status::napi_ok && !value.is_null()
                     && sys::napi_get_null(env, &mut null) == sys::Status::napi_ok
                 {
+                    let _ = event(env, value, c"removeEventListener");
                     sys::napi_set_named_property(env, value, c"onabort".as_ptr(), null);
                 }
                 sys::napi_delete_reference(env, signal.0);
@@ -1347,24 +1383,22 @@ const ASYNC: &str = r#"
             F: FnOnce(&mut H) -> napi::Result<T> + Send + 'static,
         {
             let cancelled = Arc::new(AtomicBool::new(false));
-            let mut reference = std::ptr::null_mut();
-            let abort = match signal {
-                None => None,
+            let (abort, reference) = match signal {
+                None => (None, SignalRef(std::ptr::null_mut())),
                 Some(derived) => {
                     // Callers have checked cancellation. An Ok here must
                     // own a submitted task and its finally callback.
-                    let abort = unsafe { AbortSignal::from_napi_value(raw, derived) }?;
+                    let (abort, reference) = listen(raw, derived)?;
                     let flag = cancelled.clone();
                     abort.on_abort(move || flag.store(true, Ordering::Release));
-                    check_status!(unsafe { sys::napi_create_reference(raw, derived, 1, &mut reference) })?;
-                    Some(abort)
+                    (Some(abort), reference)
                 }
             };
-            let call = Call { run: Some(run), hold, deliver, cancelled, signal: SignalRef(reference), finish };
+            let call = Call { run: Some(run), hold, deliver, cancelled, signal: SignalRef(reference.0), finish };
             match unsafe { ToNapiValue::to_napi_value(raw, AsyncTask::with_optional_signal(call, abort)) } {
                 Ok(promise) => Ok(PromiseRaw::new(raw, promise)),
                 Err(e) => {
-                    release(raw, &SignalRef(reference));
+                    release(raw, &reference);
                     Err(e)
                 }
             }
@@ -1390,10 +1424,8 @@ const COOPERATIVE: &str = r#"
         pub(super) fn watch(env: &Env, signal: Object<'_>) -> napi::Result<Watch> {
             let raw = env.raw();
             let derived = derive(raw, signal.raw())?;
-            let mut reference = std::ptr::null_mut();
-            check_status!(unsafe { sys::napi_create_reference(raw, derived, 1, &mut reference) })?;
-            let watch = Watch { flag: Arc::new(::pruv_fs::new_cancel(-1)), env: raw, signal: SignalRef(reference) };
-            let listener = unsafe { AbortSignal::from_napi_value(raw, derived) }?;
+            let (listener, signal) = listen(raw, derived)?;
+            let watch = Watch { flag: Arc::new(::pruv_fs::new_cancel(-1)), env: raw, signal };
             let flag = watch.flag.clone();
             listener.on_abort(move || flag.cancel());
             Ok(watch)

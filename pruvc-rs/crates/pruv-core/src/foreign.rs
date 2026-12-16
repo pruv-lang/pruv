@@ -973,8 +973,9 @@ pub(crate) fn host_view(f: &Function) -> bool {
         && f.borrow_from.as_deref().is_some_and(|names| names == ["host"])
 }
 
-pub(crate) fn allowed_result(t: &GType) -> bool {
+pub(crate) fn allowed_result(t: &GType, borrowed: bool) -> bool {
     trusted_value(&t.to_key()) || *t == GType::unit() || scalar_opt_result(t) || owned_result(t)
+        || !borrowed && *t == GType::array_u8()
 }
 
 pub(crate) fn allowed_param(t: &GType) -> bool {
@@ -1027,7 +1028,7 @@ pub fn check_foreign_decl(f: &Function, externs: &[String], types: &crate::typei
         if record(&elem.to_key()).is_some_and(|s| s.host.is_some()));
     let handle = record(&f.ret).is_some_and(|s| s.is_handle());
     if !handle && !(f.borrowed_result && (f.ret == "str" || crate::borrowed::is_option_str_view(&f.ret)))
-        && !allowed_result(&ret) && !host_container && f.ret != "option<array_u8>" && !(f.ret == "array_u8" && !f.borrowed_result) {
+        && !allowed_result(&ret, f.borrowed_result) && !host_container && f.ret != "option<array_u8>" {
         return Err(err(
             fl,
             fc,

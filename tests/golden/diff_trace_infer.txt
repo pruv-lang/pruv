@@ -2654,8 +2654,16 @@ must_reject|tests/must_reject/shadow_ei_set.pruv	1 case: obl=1 1	--infer=83109a0
 must_reject|tests/must_reject/span_negative.pruv	1 case: obl=1 1	--infer=daf0d9f46a24
 must_reject|tests/must_reject/span_reversed.pruv	1 case: obl=1 1	--infer=377cbb1343e9
 must_reject|tests/must_reject/streamprim_alloc.pruv	1 case: obl=0 1	--infer=be69490f25f8
+must_reject|tests/must_reject/streamprim_cancel_option.pruv	1 case: obl=0 1	--infer=ad6e47b5cefc
+must_reject|tests/must_reject/streamprim_cancel_return.pruv	1 case: obl=0 1	--infer=fdaad7cfd431
+must_reject|tests/must_reject/streamprim_cancel_state.pruv	1 case: obl=0 1	--infer=4586b18a9c22
+must_reject|tests/must_reject/streamprim_cancel_take.pruv	1 case: obl=0 1	--infer=40c3b619a353
+must_reject|tests/must_reject/streamprim_count.pruv	1 case: obl=0 1	--infer=75da9967104b
+must_reject|tests/must_reject/streamprim_ed_update.pruv	1 case: obl=0 1	--infer=c08db0a4c53a
 must_reject|tests/must_reject/streamprim_position.pruv	1 case: obl=0 1	--infer=4e63bed8aa12
 must_reject|tests/must_reject/streamprim_read.pruv	1 case: obl=0 1	--infer=0b07e8e1e9f9
+must_reject|tests/must_reject/streamprim_sha_twice.pruv	1 case: obl=0 1	--infer=fd7226c17172
+must_reject|tests/must_reject/streamprim_sha_update.pruv	1 case: obl=0 1	--infer=5513be3aa782
 must_reject|tests/must_reject/streamprim_short.pruv	1 case: obl=0 1	--infer=b3f824b9e9ed
 must_reject|tests/must_reject/streamprim_stale.pruv	1 case: obl=0 1	--infer=d0eeda2c2512
 must_reject|tests/must_reject/streamprim_twice.pruv	1 case: obl=0 1	--infer=fa5ba2fc1a09

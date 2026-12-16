@@ -6404,6 +6404,10 @@
 {"backend": null, "compiler": "rs", "flags": ["--emit", "exe"], "group": "g8_frontend", "mode": "exe", "only_compiler": "rs", "sample": "tests/g8/frontend/local_name/root.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--emit", "exe"], "group": "g8_frontend", "mode": "exe", "only_compiler": "rs", "sample": "tests/g8/frontend/root_calls/root.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--emit", "exe"], "group": "g8_frontend", "mode": "exe", "only_compiler": "rs", "sample": "tests/g8/frontend/wrappers/root.pruv"}
+{"backend": null, "compiler": "rs", "flags": ["--emit", "napi", "--rust-extern", "pruv_fs=adapter", "--napi-state", "Progress"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/streamprim_cancel_state.pruv"}
+{"backend": null, "compiler": "rs", "flags": ["--emit", "napi", "--rust-extern", "pruv_fs=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/streamprim_cancel_option.pruv"}
+{"backend": null, "compiler": "rs", "flags": ["--emit", "napi", "--rust-extern", "pruv_fs=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/streamprim_cancel_return.pruv"}
+{"backend": null, "compiler": "rs", "flags": ["--emit", "napi", "--rust-extern", "pruv_fs=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/streamprim_cancel_take.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--emit", "napi"], "group": "codegen_boundaries", "mode": "codegen", "only_compiler": "rs", "sample": "tests/napi/entries.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--emit", "obj"], "group": "g8_frontend", "mode": "obj", "only_compiler": "rs", "sample": "tests/g8/frontend/catalog/root.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--emit", "obj"], "group": "g8_frontend", "mode": "obj", "only_compiler": "rs", "sample": "tests/g8/frontend/child_calls/root.pruv"}
@@ -6831,9 +6835,13 @@
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "p13_host=libp13_host.rlib"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_g4_reject_recursion.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "p13_host=libp13_host.rlib"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_g4_reject_requires.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_crypto=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/streamprim_alloc.pruv"}
+{"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_crypto=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/streamprim_ed_update.pruv"}
+{"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_crypto=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/streamprim_sha_twice.pruv"}
+{"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_crypto=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/streamprim_sha_update.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_crypto=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/streamprim_short.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_crypto=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/streamprim_twice.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_fs=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/fs_access_missing_effect.pruv"}
+{"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_fs=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/streamprim_count.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_fs=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/streamprim_position.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_fs=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/streamprim_read.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_fs=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/streamprim_stale.pruv"}

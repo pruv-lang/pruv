@@ -1,0 +1,1 @@
+{"flags":["--rust-extern","adapter=adapter"],"stage":"codegen","code":"unsupported_type","backend":"llvm"}

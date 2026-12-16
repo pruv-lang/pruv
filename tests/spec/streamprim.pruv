@@ -5,7 +5,8 @@ trusted rust fn sha256_update(inout h: Sha, chunk: [u8]) -> () ensures true = ":
 trusted rust fn sha256_finish(take h: Sha) -> [u8] ! alloc
   ensures len(result) == 32 = "::pruv_crypto::sha256_finish";
 trusted rust fn sha256_finish_into(take h: Sha, inout out: [u8]) -> ()
-  requires len(out) >= 32 ensures true = "::pruv_crypto::sha256_finish_into";
+  requires len(out) >= 32
+  ensures len(out) > 32 && len(old(out)) > 32 ==> out[32] == old(out)[32] = "::pruv_crypto::sha256_finish_into";
 
 pub fn digest_pair(a: [u8], b: [u8]) -> [u8] ! alloc
   ensures len(result) == 32 && result[31] >= 0 && result[31] <= 255

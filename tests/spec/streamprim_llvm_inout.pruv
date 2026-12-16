@@ -1,0 +1,4 @@
+// spec: R-6d-6 reject
+trusted rust fn fill(inout buf: [u8]) -> i64 ! fs
+  ensures 0 <= result && result <= len(buf) = "::adapter::fill";
+pub fn run(inout buf: [u8]) -> i64 ! fs { return fill(inout buf); }

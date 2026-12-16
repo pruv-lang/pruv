@@ -1,0 +1,4 @@
+// spec: R-7-9e reject
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+pub struct Progress { count: i64 }
+pub fn misplaced(inout p: Progress, n: i64, flag: Stop) -> i64 ! proc, fs { return n; }

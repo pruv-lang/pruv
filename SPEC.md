@@ -643,7 +643,7 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
 - `sha256(b: [u8]) -> [u8] ! alloc` is a reserved code-only builtin. It borrows the input and returns a
   fresh 32-byte SHA-256 digest in standard byte order. The verifier knows its length and byte range and
   assumes no digest contents. Rust hosts including Node-API link `sha2 = "=0.10.9"` (Rust 2021).
-  Enable its `asm` feature on aarch64 for runtime SHA2 dispatch. x86_64 already detects SHA-NI
+  Enable its `asm` feature on non-Windows aarch64 for runtime SHA2 dispatch. x86_64 already detects SHA-NI
   without that feature. The streaming bridge enables the same settings for both uses in one host.
   A non-escaping immutable local can keep the digest in a fixed 32-byte array under the usual
   stack limits. An owned result remains a byte vector. The allocation effect and cost stay unchanged.
@@ -1284,7 +1284,10 @@ the Node boundary.
 
 Register [pruv_crypto](bridge/crypto/src/lib.rs) with `--rust-extern pruv_crypto=PATH`.
 The host links the same crate. These declarations use ordinary linear handles and
-trusted contracts. LLVM reports [codegen/unsupported_type](tests/spec/streamprim_llvm.pruv).
+trusted contracts. LLVM reports `codegen/unsupported_type` for an
+[owned byte result](tests/spec/streamprim_llvm.pruv), a
+[mutable byte slice](tests/spec/streamprim_llvm_inout.pruv) or a
+[handle](tests/spec/streamprim_llvm_handle.pruv).
 
 ```pruv
 trusted rust type Sha = "::pruv_crypto::Sha256";
@@ -1305,9 +1308,12 @@ trusted rust fn ed25519_finish(take v: Ed) -> bool ensures true = "::pruv_crypto
 R-6d-5 A trusted Rust function may return an owned `[u8]` as `Vec<u8>` with `! alloc`.
 The representation check enforces the 2^40 length bound in every mode. A trusted
 `inout [u8]` parameter receives a fixed-length mutable slice. The verifier keeps the
-length and the range 0 through 255 and forgets the contents unless constrained by
-postconditions. [Incremental SHA-256](tests/spec/streamprim.pruv) borrows each chunk
-(including a `subview`) and consumes the state exactly once. The owned digest is
+length, including for a [struct field](tests/spec/streamprim_field.pruv), and the
+range 0 through 255. It forgets the contents unless constrained by postconditions.
+[Incremental SHA-256](tests/spec/streamprim.pruv) borrows each chunk and consumes
+the state exactly once. For a subrange, first bind the view with
+`let prefix: ref [u8] = subview(buf, 0, n);`, then pass it to
+`sha256_update(inout h, prefix);`. The owned digest is
 32 bytes in standard order. The allocation-free form writes the first 32 bytes and
 leaves the rest untouched. The verifier assumes no digest contents.
 [Short output](tests/must_reject/streamprim_short.pruv) and
@@ -8536,7 +8542,8 @@ closure literal of R-6z2-5, which both back ends take, also in a one-module prog
   - A `trusted rust fn` may have one or more `FnMut` read parameters. The host receives them as
     `&mut dyn FnMut(A..) -> R`, with `&mut T` for an `inout` parameter.
   - The signature's parameter types must be trusted parameter types (R-6d-1) or an `inout` host record (R-6d-4),
-    and its result a trusted result type (unit allowed); otherwise `type/foreign_signature`. A trusted fn with a callback may also take an `inout` host record itself (the host
+    and its result a trusted result type, including unit and [owned bytes](tests/spec/streamprim_callback.pruv).
+    Other signatures are `type/foreign_signature`. A trusted fn with a callback may also take an `inout` host record itself (the host
     receives `&mut T`, and the record is any value of its type after the call).
   - The argument is a Pruv function name or a literal without captures. Captures are `type/closure_capture`.
   - A named function must have no `requires` other than `requires true`, since the host calls it with any arguments

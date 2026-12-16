@@ -760,8 +760,7 @@ pub fn lower(prog: &mut Program) -> R<()> {
                             "closure parameter must be read"))
             }
             if f.foreign.is_some() {
-                if !crate::foreign::allowed_result(&crate::gtype::GType::from_key(&sig.ret))
-                    {
+                if !crate::foreign::allowed_result(&crate::gtype::GType::from_key(&sig.ret), false) {
                     return Err(err(f.line, f.col, "foreign_signature",
                                 "unsupported trusted callback result"))
                 }

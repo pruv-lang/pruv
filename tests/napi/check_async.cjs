@@ -515,6 +515,8 @@ async function cooperative() {
     assert.equal(m.progressCount(c), 0);
     assert(derived.length >= 10);
     assert(derived.every(s => s.onabort == null));
+    const { getEventListeners } = require('node:events');
+    assert(derived.every(s => getEventListeners(s, 'abort').length === 0));
   } finally {
     m.gateRelease();
     m.readGateRelease();
@@ -525,7 +527,9 @@ async function cooperative() {
 async function streams() {
   const data = Buffer.from('abcdefg');
   const want = Buffer.from(sha(data), 'hex');
-  assert.deepEqual(m.digestPair(data.subarray(0, 3), data.subarray(3)), want);
+  const a = data.subarray(0, 3), b = data.subarray(3);
+  assert.deepEqual(m.digestPair(a, b), want);
+  assert.deepEqual(m.digestPair(b, a), Buffer.from(sha(Buffer.concat([b, a])), 'hex'));
   const out = Buffer.alloc(34, 7);
   m.digestInto(data, out);
   assert.deepEqual(out, Buffer.concat([want, Buffer.from([7, 7])]));
@@ -556,6 +560,10 @@ async function streams() {
   const k2 = der(hex('3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c'));
   const empty = Buffer.alloc(0);
   check(k, sig, empty, true);
+  const invalidPoint = Buffer.alloc(32);
+  invalidPoint[0] = 2; // y = 2 does not decompress to an Edwards point.
+  assert.equal(m.edBeginError(der(invalidPoint), sig), 1);
+  assert.equal(m.edBeginError(k, sig), 0);
   check(k2, hex('92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da' +
                 '085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00'), hex('72'), true);
   check(k2, sig, empty, false);
@@ -580,9 +588,12 @@ async function streams() {
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
   const key = publicKey.export({ format: 'der', type: 'spki' });
   for (const length of [7900, 1 << 20]) {
+    const mid = length / 2;
     const msg = Buffer.alloc(length, 81);
+    msg.fill(82, mid);
     const signature = crypto.sign(null, msg, privateKey);
     check(key, signature, msg, true);
+    check(key, signature, Buffer.concat([msg.subarray(mid), msg.subarray(0, mid)]), false);
     msg[length - 1] ^= 1;
     check(key, signature, msg, false);
   }

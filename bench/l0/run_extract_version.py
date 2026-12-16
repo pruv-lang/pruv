@@ -209,7 +209,7 @@ name = "runner"
 path = "main.rs"
 [dependencies]
 sha2 = "=0.10.9"
-[target.'cfg(target_arch = "aarch64")'.dependencies]
+[target.'cfg(all(target_arch = "aarch64", not(windows)))'.dependencies]
 sha2 = { version = "=0.10.9", features = ["asm"] }
 [workspace]
 ''')

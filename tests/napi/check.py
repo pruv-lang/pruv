@@ -324,6 +324,22 @@ def run_async(work, out, text, streams):
         observe = "::pruv_fs::cancelled(flag);"
         assert text.count(observe) == 1
         text = text.replace(observe, observe + " crate::pruv_read_gate::pass();")
+        # Run the checked byte postcondition in a separate Rust binary so the
+        # combined Node fixture still exercises its default foreign checks.
+        main = out.with_name("main.rs")
+        subprocess.run([sys.argv[1], str(HERE.parent / "spec/streamprim.pruv"), "-o", str(main),
+                        "--rust-extern", "pruv_fs=adapter", "--rust-extern", "pruv_crypto=adapter",
+                        "--foreign-checks", "all"], check=True)
+        assert "out.to_vec()" in main.read_text(encoding="utf-8")
+        with main.open("a", encoding="utf-8") as rust:
+            rust.write("""
+fn main() {
+    let mut out = [7u8; 34];
+    digest_into(b"abc", &mut out);
+    assert_eq!(&out[..32], digest_pair(b"a", b"bc").as_slice());
+    assert_eq!(&out[32..], &[7, 7]);
+}
+""")
     for old, new in [("J::to_napi_value(env.raw(), value)?",
                       "napi::bindgen_prelude::ToNapiValue::to_napi_value(env.raw(), crate::pruv_gate::Probe(value))?"),
                      ("let value = run(&mut self.hold);", "crate::pruv_gate::enter(); let value = run(&mut self.hold); crate::pruv_gate::leave();"),
@@ -351,6 +367,9 @@ napi-build = "=2.7.0"
 ''', encoding="utf-8")
     target = Path(os.environ.get("CARGO_TARGET_DIR", work / "target")).resolve()
     subprocess.run(["cargo", "build", "--release", "--target-dir", target], cwd=out.parents[1], check=True)
+    if streams:
+        exe = "pruv_async_check.exe" if sys.platform == "win32" else "pruv_async_check"
+        subprocess.run([str(target / "release" / exe)], check=True, timeout=10)
     lib = {"win32": "pruv_async_check.dll", "darwin": "libpruv_async_check.dylib", "linux": "libpruv_async_check.so"}[sys.platform]
     shutil.copy(target / "release" / lib, work / "async.node")
     subprocess.run(["node", str(HERE / "check_async.cjs"), str(work / "async.node"), "streams" if streams else "lease"],
