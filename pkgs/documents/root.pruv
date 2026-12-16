@@ -29,48 +29,31 @@ fn lines(s: str, encoding: crate::decode::Encoding, limit: i64, budget: i64) -> 
   let mut used: i64 = 0;
   let mut n: i64 = 0;
   let mut kept: i64 = 0;
-  let mut units: i64 = 0;
-  for i in 0..len(s)
-    invariant 0 <= start && start <= i && is_char_boundary(s,start)
-    invariant 0 <= n && n <= i && 0 <= kept && kept <= n
+  while start < len(s)
+    invariant 0 <= start && start <= len(s) && is_char_boundary(s,start)
+    invariant 0 <= n && n <= start && 0 <= kept && kept <= n
     invariant 0 <= used && used <= 3 * start
-    invariant 0 <= units && units <= 2 * (i - start)
     invariant 0 <= g.size && g.size <= limit+1 && len(g.joined) <= 4 * g.size
+    decreases len(s)-start
   {
-    if i%32768==0 && interrupted() {
-      return Text { chunks: vec_new::<crate::chunker::Draft>(), lines: 0, kept: 0, encoding: encoding };
+    if n%64==0 && interrupted() { break; }
+    let next:i64=find_byte(s,10,start,len(s));
+    let mut end:i64=next;
+    if end>start && s[end-1]==13 { end=end-1; }
+    if next==len(s) && end==start { break; }
+    if !is_char_boundary(s,end) { break; }
+    let text:ref str=subview(s,start,end);
+    n=n+1;
+    if used<=budget {
+      let units:i64=crate::archive::units(text);
+      used=used+units+1;
+      if used<=budget {
+        crate::chunker::add(inout g,false,usize(n),text,units,limit);
+        kept=n;
+      }
     }
-    let c:i64=s[i];
-    if c!=10 || !is_char_boundary(s,i) || !is_char_boundary(s,i+1) {
-      if c<128 || c>=192 { units=units+1; }
-      if c>=240 { units=units+1; }
-      continue;
-    }
-    let mut end: i64 = i;
-    if end > start && s[end-1] == 13 && is_char_boundary(s,end-1) {
-      end = end - 1;
-      if units > 0 { units = units - 1; }
-    }
-    n = n + 1;
-    used = used + units + 1;
-    if used <= budget {
-      crate::chunker::add(inout g, false, usize(n), subview(s,start,end), units, limit);
-      kept = n;
-    }
-    start = i + 1;
-    units = 0;
-  }
-  let mut last: i64 = len(s);
-  if last > start && s[last-1] == 13 && is_char_boundary(s,last-1) {
-    last = last - 1;
-    if units > 0 { units = units - 1; }
-  }
-  if last > start {
-    n = n + 1;
-    if used + units + 1 <= budget {
-      crate::chunker::add(inout g, false, usize(n), subview(s,start,last), units, limit);
-      kept = n;
-    }
+    if next==len(s) || !is_char_boundary(s,next+1) { break; }
+    start=next+1;
   }
   crate::chunker::flush(inout g,false);
   return Text { chunks: move g.out, lines: n, kept: kept, encoding: encoding };
@@ -188,6 +171,9 @@ pub fn read_pages(pages:Vec<Page>,image:bool,limit:i64,budget:i64) -> Body ! all
 
 pub fn query_terms(query:str) -> Vec<String> ! alloc {
   return crate::search::tokenize(query);
+}
+pub fn recent_index(b:[u8],words:Vec<String>) -> crate::search::Index ! alloc {
+  return crate::search::recent(b,words);
 }
 pub fn rank(sources:Vec<crate::search::Source>,minimum:f64,budget:f64,limit:f64) -> crate::search::ResultSet ! alloc {
   return crate::search::rank(sources,minimum,budget,limit);

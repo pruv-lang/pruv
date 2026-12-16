@@ -8,7 +8,7 @@ pub fn paragraphs(s: str, limit: i64, budget: i64) -> Option<Paragraphs> ! alloc
   if pos < 0 { return None; }
   let mut g: crate::chunker::Group = crate::chunker::empty();
   let mut html: String = string_with_capacity(len(s));
-  let mut table: String = string_from("[");
+  let mut table: String = string_push_str(string_with_capacity(len(s)/12),"[");
   let mut n: i64 = 0;
   let mut used: i64 = 0;
   while pos < len(s)
@@ -27,23 +27,32 @@ pub fn paragraphs(s: str, limit: i64, budget: i64) -> Option<Paragraphs> ! alloc
       table = string_push_str(move table,"]");
       return Some::<Paragraphs>(Paragraphs { chunks: move g.out, table: move table, html: move html, count: n });
     }
-    let mut end: i64 = start;
-    let mut units: i64 = 0;
-    let mut gap: bool = true;
-    let tail: ref str = subview(s,start,len(s));
-    for (i,c) in tail.char_indices()
-      invariant 0 <= units && units <= 2*index(c)
+    let end:i64=find_byte(s,60,start,len(s));
+    let mut units:i64=0;
+    let mut gap:bool=true;
+    // A valid UTF-8 continuation never contributes a UTF-16 unit.
+    for i in start..end
+      invariant 0<=units && units<=2*(i-start)
     {
-      if c == '<' { end = start+i; break; }
-      if c == ' ' {
+      let c:i64=s[i];
+      if i%32768==0 && crate::stopped() { return None; }
+      if c==32 {
         if gap { return None; }
         gap=true;
       } else {
-        if c == '&' || c == '>' || i64(c) < 32 || (i64(c)>=128 && (i64(c)==65279 || c.is_whitespace())) { return None; }
+        if c<32 || c==38 || c==62 { return None; }
+        if c==194 || c==225 || c==226 || c==227 || c==239 {
+          if !is_char_boundary(s,i) { return None; }
+          let rest:ref str=subview(s,i,len(s));
+          for ch in rest.chars() {
+            if i64(ch)==65279 || ch.is_whitespace() { return None; }
+            break;
+          }
+        }
         gap=false;
       }
-      if i>=32768 && i%32768<4 && crate::stopped() { return None; }
-      units=units+i64(c.len_utf16());
+      if c<128 || c>=192 { units=units+1; }
+      if c>=240 { units=units+1; }
     }
     if gap || end<=start || end>len(s) || !is_char_boundary(s,end) || units>2*(end-start) || used+units+1>budget { return None; }
     let next: i64 = crate::zip::skip(s,end,"</w:t></w:r></w:p>");

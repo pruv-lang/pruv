@@ -138,3 +138,77 @@ pub fn rank(sources:Vec<Source>, minimum:f64, budget:f64, limit:f64) -> ResultSe
   }
   return ResultSet { picked:move picked,matched:len(hits),used:used };
 }
+
+// Only called with the immutable bytes just emitted by the BM25 builder.
+// The on-disk reader checks arbitrary and older JSON separately.
+fn numbers(b:[u8],at:i64) -> Vec<i64> ! alloc {
+  let mut values:Vec<i64> = vec_new::<i64>();
+  if at<0 || at>=len(b) { return move values; }
+  let mut n:i64=0;
+  for i in at..len(b)
+    invariant 0<=n && n<=4294967295 && len(values)<=i
+  {
+    if i%32768==0 && crate::stopped() { break; }
+    let c:i64=i64(b[i]);
+    if c>=48 && c<=57 {
+      n=n*10+c-48;
+      if n>4294967295 { break; }
+    } else {
+      if i>at { values=vec_push::<i64>(move values,n); }
+      if c!=44 { break; }
+      n=0;
+    }
+  }
+  return move values;
+}
+
+pub fn recent(b:[u8],words:Vec<String>) -> Index ! alloc {
+  let begin:i64=find_byte(b,91,0,len(b));
+  let lens:Vec<i64> = numbers(b,begin+1);
+  let mut total:i64=0;
+  for n in lens.iter()
+    invariant 0<=total && total<=4503599627370496
+  {
+    if n<0 || n>4294967295 || total>4503599627370496-n { break; }
+    total=total+n;
+  }
+  let mut avg:f64=1.0;
+  if len(lens)>0 && total>len(lens) { avg=f64(total)/f64(len(lens)); }
+  let mut lists:Vec<List> = vec_new::<List>();
+  let mut ids:HashMap<Box<str>,i64,Fx> = map_new::<Box<str>,i64,Fx>();
+  for word in words.iter() {
+    if len(ids)>=1099511627776 || len(lists)>=1099511627776 { break; }
+    ids=map_insert::<Box<str>,i64,Fx>(move ids,string_into_boxed_str(string_from(word)),len(lists));
+    lists=vec_push::<List>(move lists,List { postings:vec_new::<Posting>() });
+  }
+  // Keep query order for exact floating point summation, and skip unrelated postings.
+  let mut left:i64=len(lists);
+  let mut pos:i64=find_byte(b,123,begin,len(b))+1;
+  while pos<len(b) && left>0
+    invariant 0<=pos && pos<=len(b)+1
+    decreases len(b)-pos
+  {
+    if crate::stopped() { break; }
+    let start:i64=find_byte(b,34,pos,len(b))+1;
+    if start>=len(b) { break; }
+    let end:i64=find_byte(b,34,start,len(b));
+    if end+3>=len(b) { break; }
+    pos=end+3;
+    match str_from_utf8_view(subview(b,start,end)) {
+      Some(key) => {
+        if let Some(id)=map_get::<Box<str>,i64,Fx>(ids,key) {
+          let pairs:Vec<i64> = numbers(b,pos);
+          let mut postings:Vec<Posting> = vec_with_capacity::<Posting>(usize(len(pairs)/2));
+          for k in 0..len(pairs)/2 invariant len(postings)==k {
+            let p:Posting=Posting { cell:vec_get::<i64>(pairs,2*k),tf:vec_get::<i64>(pairs,2*k+1) };
+            postings=vec_push::<Posting>(move postings,move p);
+          }
+          if id>=0 && id<len(lists) { lists[id]=List { postings:move postings }; }
+          left=left-1;
+        }
+      }
+      None => { break; }
+    }
+  }
+  return Index { count:len(lens), avg:avg, lens:move lens, lists:move lists };
+}

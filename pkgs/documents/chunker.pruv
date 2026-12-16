@@ -150,7 +150,10 @@ pub fn add(inout g: Group, block: bool, n: usize, s: str, units:i64, limit: i64)
     return;
   }
   if g.size > 0 && g.size + units + 1 > limit { flush(inout g, block); }
-  if g.size == 0 { g.first = n; }
+  if g.size == 0 {
+    g.first = n;
+    if limit <= 8192 && len(s)>0 { g.joined = string_with_capacity(limit+len(s)); }
+  }
   else { g.joined = string_push_char(move g.joined, '\n'); }
   g.joined = string_push_str(move g.joined, s);
   g.size = g.size + units + 1;
