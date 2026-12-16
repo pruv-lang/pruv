@@ -167,11 +167,22 @@ pub struct Entry { key:i64, start:i64 }
 pub struct Directory { ids:Vec<Entry> }
 fn key_of(e:Entry) -> i64 ensures result==e.key { return e.key; }
 fn token_key(s:str) -> i64 {
+  // The index writer emits integer keys in numeric order. Preserve that
+  // order so a large numeric sheet does not need to shuffle all its keys.
+  if len(s)>0 && len(s)<=10 {
+    let mut n:i64=0;
+    for i in 0..len(s) invariant 0<=n && n<=4294967295 {
+      if s[i]<48 || s[i]>57 { n=4294967295; break; }
+      n=n*10+i64(s[i])-48;
+      if n>=4294967295 { n=4294967295; break; }
+    }
+    if n<4294967295 { return n; }
+  }
   let mut h:i64=0;
   for i in 0..len(s) invariant 0<=h && h<4294967296 {
     h=(h*65599+i64(s[i]))%4294967296;
   }
-  return h;
+  return 4294967296+h;
 }
 fn lookup(b:[u8],dir:Directory,word:str) -> i64 {
   let key:i64=token_key(word);

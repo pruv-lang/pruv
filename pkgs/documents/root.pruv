@@ -795,14 +795,12 @@ pub fn read_pdf(bytes:[u8],limit:i64,budget:i64,pages:i64) -> Option<Pdf> ! allo
   return None;
 }
 
-// One range per file read. The host decodes bytes straight into JS strings.
-pub fn chunks(total:i64,first:i64,last:i64) -> (i64,i64) {
-  let mut lo:i64=0;
-  let mut hi:i64=total;
-  if first>total || last<1 || first>last { return (0,0); }
-  if first>1 { lo=first-1; }
-  if last<total { hi=last; }
-  return (lo,hi);
+pub fn open_chunks(s:str) -> Option<crate::archive::Catalog> ! alloc {
+  return crate::archive::catalog(s);
+}
+
+pub fn chunks(table:crate::archive::Catalog,first:i64,last:i64) -> crate::archive::Selection ! alloc {
+  return crate::archive::select_rows(table,first,last);
 }
 
 // Count the compact block records without building a second tree for preview.
