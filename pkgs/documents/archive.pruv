@@ -171,7 +171,7 @@ fn uint(s:str,at:i64) -> (i64,i64) {
 pub fn catalog(s:str) -> Option<Catalog> ! alloc {
   if len(s)<2 || s[0]!=91 || s[len(s)-1]!=93 { return None; }
   let mut rows:Vec<Row> = vec_new::<Row>();
-  let mut j:Json=Json {text:string_new()};
+  let mut j:Json=Json {text:string_from("[")};
   let mut pos:i64=1;
   let mut offset:i64=0;
   while pos<len(s)-1
@@ -206,6 +206,7 @@ pub fn catalog(s:str) -> Option<Catalog> ! alloc {
     pos=next;
     offset=end;
   }
+  lit(inout j,"]");
   return Some(Catalog {heads:move j.text,rows:move rows});
 }
 
