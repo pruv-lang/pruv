@@ -40,32 +40,97 @@ mod pruv_node {
     }
 "#;
 
-// Read the actual typed array only after all argument conversions (including
-// object getters). Do not create Rust references until all ranges are checked.
-const BYTE_VIEW: &str = r#"
-    fn byte_view(arg: napi::bindgen_prelude::Unknown<'_>) -> napi::Result<(*mut u8, usize)> {
+// Decode ordinary arrays in napi-derive's original argument order. A later
+// getter can still detach a typed array, so keep only its rooted JS handle.
+const NUMBERS: &str = r#"
+    pub struct Numbers<'a> {
+        arg: napi::bindgen_prelude::Unknown<'a>,
+        array: Option<Vec<f64>>,
+    }
+
+    impl<'a> napi::bindgen_prelude::FromNapiValue for Numbers<'a> {
+        unsafe fn from_napi_value(env: napi::sys::napi_env, value: napi::sys::napi_value) -> napi::Result<Self> {
+            use napi::bindgen_prelude::{FromNapiValue, Unknown};
+            let mut is_array = false;
+            napi::check_status!(unsafe { napi::sys::napi_is_array(env, value, &mut is_array) })?;
+            let arg = unsafe { Unknown::from_napi_value(env, value)? };
+            let array = if is_array {
+                Some(unsafe { Vec::<f64>::from_napi_value(env, value)? })
+            } else {
+                None
+            };
+            Ok(Self { arg, array })
+        }
+    }
+"#;
+
+// Read typed arrays only after all conversions. Node roots the arguments for
+// the synchronous callback. No Rust slices exist until all ranges are checked.
+const TYPED_VIEW: &str = r#"
+    fn typed_view<T>(
+        arg: napi::bindgen_prelude::Unknown<'_>,
+        expected: napi::sys::napi_typedarray_type,
+        reason: &'static str,
+    ) -> napi::Result<(*mut T, usize)> {
         use napi::{JsValue, sys};
         let a = arg.value();
         let mut kind = 0;
         let mut len = 0;
         let mut data = std::ptr::null_mut();
         let mut buffer = std::ptr::null_mut();
+        let mut offset = 0;
+        let mut base = std::ptr::null_mut();
+        let mut capacity = 0;
         let mut ordinary = false;
-        // Node keeps the arguments rooted throughout this synchronous callback.
-        // SharedArrayBuffer cannot provide exclusive access, even for one view.
+        let mut detached = false;
         let valid = unsafe {
             sys::napi_get_typedarray_info(a.env, a.value, &mut kind, &mut len, &mut data,
-                &mut buffer, std::ptr::null_mut()) == sys::Status::napi_ok
-                && kind == sys::TypedarrayType::uint8_array
+                &mut buffer, &mut offset) == sys::Status::napi_ok
+                && kind == expected
                 && sys::napi_is_arraybuffer(a.env, buffer, &mut ordinary) == sys::Status::napi_ok
                 && ordinary
+                && sys::napi_is_detached_arraybuffer(a.env, buffer, &mut detached) == sys::Status::napi_ok
+                && !detached
+                && sys::napi_get_arraybuffer_info(a.env, buffer, &mut base, &mut capacity) == sys::Status::napi_ok
         };
-        if !valid || len > isize::MAX as usize || (len != 0 && data.is_null()) {
-            return Err(napi::Error::new(napi::Status::InvalidArg, "expected a non-shared Uint8Array"));
+        let invalid = || napi::Error::new(napi::Status::InvalidArg, reason);
+        let width = std::mem::size_of::<T>();
+        let bytes = len.checked_mul(width).ok_or_else(invalid)?;
+        if !valid || bytes > isize::MAX as usize || offset % width != 0
+            || offset > capacity || bytes > capacity - offset
+        {
+            return Err(invalid());
         }
-        Ok((if len == 0 { std::ptr::NonNull::<u8>::dangling().as_ptr() } else { data.cast() }, len))
+        if len == 0 {
+            return Ok((std::ptr::NonNull::<T>::dangling().as_ptr(), 0));
+        }
+        // napi_get_typedarray_info already includes the view's byte offset.
+        let addr = data as usize;
+        if data.is_null() || base.is_null() || addr % std::mem::align_of::<T>() != 0
+            || (base as usize).checked_add(offset) != Some(addr) || addr.checked_add(bytes).is_none()
+        {
+            return Err(invalid());
+        }
+        Ok((data.cast(), len))
     }
 "#;
+
+const VIEW_OVERLAP: &str = r#"
+    fn overlaps<T, U>((a, n): (*mut T, usize), (b, m): (*mut U, usize)) -> bool {
+        let a = a as usize;
+        let b = b as usize;
+        n != 0 && m != 0 && a < b + m * std::mem::size_of::<U>() && b < a + n * std::mem::size_of::<T>()
+    }
+"#;
+
+fn slice_view(ty: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    match ty {
+        "&[u8]" | "&mut [u8]" => Some(("u8", "Uint8Array", "uint8_array")),
+        "&[f64]" => Some(("f64", "Float64Array", "float64_array")),
+        "&[i64]" => Some(("i64", "BigInt64Array", "bigint64_array")),
+        _ => None,
+    }
+}
 
 fn js_name(name: &str) -> String {
     if name == crate::lexer::REF_IDENT {
@@ -351,18 +416,20 @@ impl Emitter<'_> {
         let mut acquire = String::new();
         let mut lane = None;
         let mut ts = String::new();
-        let mutable_bytes = h.params.iter().any(|(_, raw)| normalize(raw) == "&mut [u8]");
-        if worker && mutable_bytes {
+        let types: Vec<_> = h.params.iter().map(|(_, raw)| normalize(raw)).collect();
+        if worker && types.iter().any(|ty| ty == "&mut [u8]") {
             return Err("inout [u8] (requires a synchronous Node call)".into());
         }
+        // Keep the existing Uint8Array binding for entries with only read-only bytes.
+        let borrow = !worker && types.iter().any(|ty| ty != "&[u8]" && slice_view(ty).is_some());
         let mut views = Vec::new();
-        if mutable_bytes && self.emitted.insert("&mut [u8]".into()) {
-            self.records.push_str(BYTE_VIEW);
+        let mut pointers = String::new();
+        if borrow && self.emitted.insert("#typed_view".into()) {
+            self.records.push_str(TYPED_VIEW);
         }
         let mut cooperative = false;
         let mut lease = None;
-        for (i, (_, raw)) in h.params.iter().enumerate() {
-            let ty = normalize(raw);
+        for (i, ty) in types.into_iter().enumerate() {
             let n = format!("a{i}");
             if let Some((class, access, arg)) = self.state_param(&ty) {
                 if i != 0 || worker && !proc_state {
@@ -412,6 +479,9 @@ impl Emitter<'_> {
                 continue;
             }
             if ty == STRINGS {
+                if borrow {
+                    return Err("streaming JS getters cannot run with borrowed typed arrays".into());
+                }
                 if self.emitted.insert(STRINGS.into()) {
                     self.records.push_str("    use napi::bindgen_prelude::Array;\n");
                     self.records.push_str(STREAM);
@@ -421,9 +491,34 @@ impl Emitter<'_> {
                 args.push(format!("&Strings({n})"));
                 continue;
             }
-            if mutable_bytes && matches!(ty.as_str(), "&mut [u8]" | "&[u8]") {
+            if let Some((item, js_type, kind)) = slice_view(&ty).filter(|_| borrow) {
                 let write = ty == "&mut [u8]";
-                params.push(format!("#[napi(ts_arg_type = \"Uint8Array\")] {n}: napi::bindgen_prelude::Unknown<'_>"));
+                let check = format!("napi::sys::TypedarrayType::{kind}, \"expected a non-shared {js_type}\"");
+                if item == "u8" {
+                    params.push(format!("#[napi(ts_arg_type = \"{js_type}\")] {n}: napi::bindgen_prelude::Unknown<'_>"));
+                    writeln!(pointers, "        let {n} = typed_view::<u8>({n}, {check})?;").unwrap();
+                } else {
+                    if self.emitted.insert("#numbers".into()) {
+                        self.records.push_str(NUMBERS);
+                    }
+                    params.push(format!("#[napi(ts_arg_type = \"number[] | {js_type}\")] {n}: Numbers<'_>"));
+                    // Keep the converted Vec alive through the checked call.
+                    let owned = self.map(&format!("Option<Vec<{item}>>"), &format!("{n}.array"), true)?;
+                    writeln!(bindings, "        let {n}_owned = {};", owned.expr).unwrap();
+                    writeln!(pointers, "        let {n} = if let Some(values) = &{n}_owned {{
+            (values.as_ptr().cast_mut(), values.len())
+        }} else {{
+            let view = typed_view::<{item}>({n}.arg, {check})?;").unwrap();
+                    if item == "i64" {
+                        // Reuse the i64 -> JS safe range before a state can be consumed.
+                        let safe = self.map(item, "value", false)?;
+                        writeln!(pointers, "            for index in 0..view.1 {{
+                let value = unsafe {{ view.0.add(index).read() }};
+                {};
+            }}", safe.expr).unwrap();
+                    }
+                    pointers.push_str("            view\n        };\n");
+                }
                 views.push((i, write));
                 let suffix = if write { "_mut" } else { "" };
                 args.push(format!("unsafe {{ std::slice::from_raw_parts{suffix}({n}.0, {n}.1) }}"));
@@ -440,11 +535,14 @@ impl Emitter<'_> {
         }
         // No JS calls between acquiring the pointers and completing the entry.
         // Compare byte ranges, since Buffer subarrays can share a backing store.
+        bindings.push_str(&pointers);
         for (index, &(i, write)) in views.iter().enumerate() {
-            writeln!(bindings, "        let a{i} = byte_view(a{i})?;").unwrap();
             for &(j, other_write) in &views[..index] {
                 if write || other_write {
-                    writeln!(bindings, "        if a{i}.1 != 0 && a{j}.1 != 0 && (a{i}.0 as usize) < a{j}.0 as usize + a{j}.1 && (a{j}.0 as usize) < a{i}.0 as usize + a{i}.1 {{
+                    if self.emitted.insert("#view_overlap".into()) {
+                        self.records.push_str(VIEW_OVERLAP);
+                    }
+                    writeln!(bindings, "        if overlaps(a{i}, a{j}) {{
             return Err(napi::Error::new(napi::Status::InvalidArg, \"overlapping byte arguments\"));
         }}").unwrap();
                 }
