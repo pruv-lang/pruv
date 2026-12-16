@@ -204,11 +204,20 @@ pub fn csv(s: str, name: str, tab: bool, max: i64, cells: i64, chars: i64, area:
 {
   // Reject ambiguous dialects before allocating chunks or a preview index.
   let mut comma:bool=false;
-  for i in 0..len(s) {
-    if i%32768==0 && crate::stopped() { return None; }
-    let c:i64=s[i];
-    if c==34 || (!tab && (c==9 || c==59 || c==124)) { return None; }
-    if c==44 { comma=true; }
+  let mut block:i64=0;
+  while block<len(s)
+    invariant 0<=block && block<=len(s)
+    decreases len(s)-block
+  {
+    if crate::stopped() { return None; }
+    let mut end:i64=block+32768;
+    if end>len(s) { end=len(s); }
+    if find_byte(s,34,block,end)<end { return None; }
+    if !tab {
+      if find_byte(s,9,block,end)<end || find_byte(s,59,block,end)<end || find_byte(s,124,block,end)<end { return None; }
+      if !comma && find_byte(s,44,block,end)<end { comma=true; }
+    }
+    block=end;
   }
   if !tab && !comma { return None; }
   let mut b: Book = book();

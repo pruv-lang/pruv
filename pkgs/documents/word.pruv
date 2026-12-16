@@ -28,36 +28,12 @@ pub fn paragraphs(s: str, limit: i64, budget: i64) -> Option<Paragraphs> ! alloc
       return Some::<Paragraphs>(Paragraphs { chunks: move g.out, table: move table, html: move html, count: n });
     }
     let end:i64=find_byte(s,60,start,len(s));
-    let mut units:i64=0;
-    let mut gap:bool=true;
-    // A valid UTF-8 continuation never contributes a UTF-16 unit.
-    for i in start..end
-      invariant 0<=units && units<=2*(i-start)
-    {
-      let c:i64=s[i];
-      if i%32768==0 && crate::stopped() { return None; }
-      if c==32 {
-        if gap { return None; }
-        gap=true;
-      } else {
-        if c<32 || c==38 || c==62 { return None; }
-        if c==194 || c==225 || c==226 || c==227 || c==239 {
-          if !is_char_boundary(s,i) { return None; }
-          let rest:ref str=subview(s,i,len(s));
-          for ch in rest.chars() {
-            if i64(ch)==65279 || ch.is_whitespace() { return None; }
-            break;
-          }
-        }
-        gap=false;
-      }
-      if c<128 || c>=192 { units=units+1; }
-      if c>=240 { units=units+1; }
-    }
-    if gap || end<=start || end>len(s) || !is_char_boundary(s,end) || units>2*(end-start) || used+units+1>budget { return None; }
+    if end<=start || end>len(s) || !is_char_boundary(s,end) { return None; }
+    let text:ref str=subview(s,start,end);
+    let units:i64=plain_units(text);
+    if units<0 || units>2*(end-start) || used+units+1>budget { return None; }
     let next: i64 = crate::zip::skip(s,end,"</w:t></w:r></w:p>");
     if next <= end { return None; }
-    let text: ref str = subview(s,start,end);
     if n > 0 { table = string_push_str(move table,","); }
     n = n+1;
     used = used+units+1;
@@ -75,4 +51,44 @@ pub fn paragraphs(s: str, limit: i64, budget: i64) -> Option<Paragraphs> ! alloc
     pos = next;
   }
   return None;
+}
+
+// Reduce independent byte counts in bounded runs. Only candidate Unicode
+// spaces need decoding, and a cancellation never waits for a whole paragraph.
+fn plain_units(s:str) -> i64
+  requires len(s)<=314572800
+{
+  if len(s)==0 || s[0]==32 || s[len(s)-1]==32 { return -1; }
+  let mut begin:i64=0;
+  let mut units:i64=0;
+  let mut unusual:i64=0;
+  let mut invalid:i64=0;
+  while begin<len(s)
+    invariant 0<=begin && begin<=len(s)
+    invariant 0<=units && units<=2*begin && 0<=unusual && unusual<=begin && 0<=invalid && invalid<=2*begin
+    decreases len(s)-begin
+  {
+    if begin>0 && crate::stopped() { return -1; }
+    let mut stop:i64=begin+32768;
+    if stop>len(s) { stop=len(s); }
+    for i in begin..stop
+      invariant 0<=units && units<=2*i && 0<=unusual && unusual<=i && 0<=invalid && invalid<=2*i
+    {
+      let c:i64=s[i];
+      if c<128 || c>=192 { units=units+1; }
+      if c>=240 { units=units+1; }
+      if c<32 || c==38 || c==62 { invalid=invalid+1; }
+      if i>0 && c==32 && s[i-1]==32 { invalid=invalid+1; }
+      if c==194 || (c>=225 && c<=227) || c==239 { unusual=unusual+1; }
+    }
+    begin=stop;
+  }
+  if invalid!=0 { return -1; }
+  if unusual!=0 {
+    for (i,ch) in s.char_indices() {
+      if i%32768<4 && crate::stopped() { return -1; }
+      if ch!=' ' && (i64(ch)==65279 || ch.is_whitespace()) { return -1; }
+    }
+  }
+  return units;
 }

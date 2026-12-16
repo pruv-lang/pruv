@@ -37,7 +37,18 @@ fn lines(s: str, encoding: crate::decode::Encoding, limit: i64, budget: i64) -> 
     decreases len(s)-start
   {
     if n%64==0 && interrupted() { break; }
-    let next:i64=find_byte(s,10,start,len(s));
+    let mut next:i64=start;
+    while next<len(s)
+      invariant start<=next && next<=len(s)
+      decreases len(s)-next
+    {
+      let mut stop:i64=next+32768;
+      if stop>len(s) { stop=len(s); }
+      let found:i64=find_byte(s,10,next,stop);
+      if found<stop { next=found; break; }
+      next=stop;
+      if interrupted() { break; }
+    }
     let mut end:i64=next;
     if end>start && s[end-1]==13 { end=end-1; }
     if next==len(s) && end==start { break; }
@@ -45,7 +56,27 @@ fn lines(s: str, encoding: crate::decode::Encoding, limit: i64, budget: i64) -> 
     let text:ref str=subview(s,start,end);
     n=n+1;
     if used<=budget {
-      let units:i64=crate::archive::units(text);
+      let mut units:i64=0;
+      let mut first:i64=0;
+      while first<len(text)
+        invariant 0<=first && first<=len(text) && is_char_boundary(text,first)
+        invariant 0<=units && units<=2*first
+        decreases len(text)-first
+      {
+        let mut last:i64=first+32768;
+        if last>=len(text) { last=len(text); }
+        else {
+          if interrupted() { break; }
+          while last>first && !is_char_boundary(text,last)
+            invariant first<=last && last<=len(text)
+            decreases last-first
+          { last=last-1; }
+        }
+        if last<=first || !is_char_boundary(text,last) { break; }
+        units=units+crate::archive::units(subview(text,first,last));
+        first=last;
+      }
+      if first<len(text) { break; }
       used=used+units+1;
       if used<=budget {
         crate::chunker::add(inout g,false,usize(n),text,units,limit);
@@ -156,14 +187,13 @@ fn cap(take input: Vec<crate::chunker::Draft>, budget:i64) -> Body ! alloc {
   return move out;
 }
 
-pub fn read_pages(pages:Vec<Page>,image:bool,limit:i64,budget:i64) -> Body ! alloc
+pub fn read_pages(pages:Vec<Page>,limit:i64,budget:i64) -> Body ! alloc
   requires 2<=limit && limit<=10000000
 {
   let mut out:Vec<crate::chunker::Draft> = vec_new::<crate::chunker::Draft>();
   for p in pages.iter() {
     if stopped() { break; }
-    let mut loc:crate::chunker::Loc=crate::chunker::Loc::Page(p.n);
-    if image { loc=crate::chunker::Loc::Image; }
+    let loc:crate::chunker::Loc=crate::chunker::Loc::Page(p.n);
     out=crate::chunker::extend(move out,p.text,limit,loc,p.ocr);
   }
   return cap(move out,budget);
@@ -750,7 +780,7 @@ pub fn read_pdf(bytes:[u8],limit:i64,budget:i64,pages:i64) -> Option<Pdf> ! allo
     Some(s) => {
       if len(s)>104857600 { return None; }
       match crate::pdf::parse(s,pages) {
-        Some(data) => { return Some::<Pdf>(Pdf {body:read_pages(data,false,limit,budget),count:len(data)}); }
+        Some(data) => { return Some::<Pdf>(Pdf {body:read_pages(data,limit,budget),count:len(data)}); }
         None => {}
       }
     }
@@ -974,4 +1004,16 @@ pub fn read_ocr(s:str,score:f64,below:f64) -> OcrText ! alloc {
   let bounds:(usize,usize)=crate::chunker::trim_bounds(body);
   let confidence:f64=f64_floor(score*10.0+0.5)/10.0;
   return OcrText { text:string_from(subview(body,bounds.0,bounds.1)), confidence:confidence, blurry:confidence<below };
+}
+
+pub struct ImageBody { body:Body, confidence:f64, blurry:bool, empty:bool }
+
+pub fn read_image(raw:str,score:f64,below:f64,limit:i64,budget:i64) -> ImageBody ! alloc
+  requires 2<=limit && limit<=10000000
+{
+  let clean:OcrText=read_ocr(raw,score,below);
+  let ocr:crate::chunker::Ocr=crate::chunker::Ocr {confidence:clean.confidence,blurry:clean.blurry};
+  let chunks:Vec<crate::chunker::Draft> =crate::chunker::extend(vec_new::<crate::chunker::Draft>(),clean.text,limit,
+    crate::chunker::Loc::Image,Some::<crate::chunker::Ocr>(ocr));
+  return ImageBody {body:cap(move chunks,budget),confidence:clean.confidence,blurry:clean.blurry,empty:len(clean.text)==0};
 }
