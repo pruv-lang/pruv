@@ -260,7 +260,34 @@ async function procStates() {
   assert.equal(await end, 1);
 }
 
+function syncStateConversion() {
+  const s = m.accStart(2);
+  assert.deepEqual(m.accStep(s), { stepCount: 1 });
+  assert.equal(m.accCount(s), 1);
+  const failure = new Error('step conversion failed');
+  const read = () => {
+    try { return m.accCount(s); }
+    catch (e) { return { code: e.code, message: e.message }; }
+  };
+  // Writing the result field runs JS inside ToNapiValue, after the update.
+  let during;
+  Object.defineProperty(Object.prototype, 'stepCount', {
+    configurable: true,
+    set() {
+      during = read();
+      throw failure;
+    },
+  });
+  try {
+    assert.throws(() => m.accStep(s), e => e === failure);
+  } finally { delete Object.prototype.stepCount; }
+  assert.deepEqual({ during, after: read() }, {
+    during: busy, after: { code: 'InvalidArg', message: 'state failed' },
+  });
+}
+
 async function states() {
+  syncStateConversion();
   const s = m.accStart(3);
   assert.equal(s.constructor, m.Acc);
   assert.throws(() => new m.Acc(), Error);

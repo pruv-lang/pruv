@@ -427,13 +427,9 @@ impl Emitter<'_> {
             }
         }
         // Lease last: a failed argument conversion must not touch the state.
-        let restore = match lease {
-            None => "",
-            Some(access) => {
-                writeln!(bindings, "        let mut a0 = pruv_state::lease(&a0.slot, pruv_state::Access::{access:?})?;").unwrap();
-                if access == Access::Take { "" } else { "        a0.restore();\n" }
-            }
-        };
+        if let Some(access) = lease {
+            writeln!(bindings, "        let mut a0 = pruv_state::lease(&a0.slot, pruv_state::Access::{access:?})?;").unwrap();
+        }
         let ret = normalize(&h.ret);
         let (ty, unwrap) = match ret.strip_prefix("Result<").and_then(|s| s.strip_suffix('>')) {
             Some(parts) => (split_params(parts)[0], r#".map_err(|e| napi::Error::new(napi::Status::GenericFailure, format!("Pruv Err: {:?}", e)))?"#),
@@ -539,10 +535,17 @@ impl Emitter<'_> {
     }}
 "#, params.join(", "), m.js, m.expr));
         }
-        // A borrowed state returns only after its result converts. A failed inout call
-        // or conversion drops the lease, which marks the state failed.
-        let ok = if restore.is_empty() { format!("        Ok({})\n", m.expr) } else { format!("        let value = {};\n{restore}        Ok(value)\n", m.expr) };
-        Ok(format!("    #[napi(js_name = {js:?}{ts})]\n    pub fn export_{name}({}) -> napi::Result<{}> {{\n{bindings}{acquire}        let answer = checked(|| {call})?{unwrap};\n{ok}    }}\n", params.join(", "), m.js))
+        // napi-rs normally builds the JS value after this wrapper returns.
+        // Settle a writer here so re-entry and conversion errors see the lease.
+        let (result, ok) = match lease {
+            Some(Access::Write) => {
+                params.insert(0, "env: napi::Env".into());
+                ("napi::bindgen_prelude::Unknown<'static>", format!("pruv_state::settle(&env, {}, &mut a0)", m.expr))
+            }
+            Some(Access::Read) => (m.js.as_str(), format!("let value = {};\n        a0.restore();\n        Ok(value)", m.expr)),
+            _ => (m.js.as_str(), format!("Ok({})", m.expr)),
+        };
+        Ok(format!("    #[napi(js_name = {js:?}{ts})]\n    pub fn export_{name}({}) -> napi::Result<{result}> {{\n{bindings}{acquire}        let answer = checked(|| {call})?{unwrap};\n        {ok}\n    }}\n", params.join(", ")))
     }
 
     // R-7-9a/b: one independent libuv task per call, without a FIFO or handle lane.

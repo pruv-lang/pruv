@@ -47,6 +47,14 @@ pub fn acc_page(inout s: Acc, page: [u8]) -> Step ! alloc
 
 pub fn acc_count(s: Acc) -> i64 { return s.pages; }
 
+// napi-rs sets present optional fields separately, invoking inherited setters.
+pub struct SyncStep { step_count: Option<i64> }
+
+pub fn acc_step(inout s: Acc) -> SyncStep requires s.pages < 1000000 {
+  s.pages = s.pages + 1;
+  return SyncStep { step_count: Some::<i64>(s.pages) };
+}
+
 pub fn acc_finish(take s: Acc) -> i64 requires s.bytes >= 0 { return s.bytes; }
 
 // A small state passes by value in Rust. A borrow must not consume it.

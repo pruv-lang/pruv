@@ -9612,9 +9612,11 @@ as in R-7-9c, without an explicit `--napi-async` selection. The state is reserve
 including time spent in the FIFO. A queued cancellation skips the checked call when its turn arrives.
 One call may use a state at a time. Another throws `state busy`
 synchronously and a consumed state throws `state consumed`. An asynchronous call holds the state until its
-Promise settles. It remains busy during JS conversion, including re-entrant calls.
-A cancellation that skips an `inout` call leaves the state unchanged. If an `inout` call fails,
-its result fails to convert, or it is cancelled after it started, the state becomes unusable (`state failed`).
+Promise settles. During JS result conversion, asynchronous borrows and both synchronous and
+asynchronous `inout` calls keep the state busy, including for re-entrant calls.
+If a synchronous or asynchronous `inout` call fails or its result fails to convert to JS, the state
+becomes unusable (`state failed`). Cancelling an `inout` call after it starts also leaves the state
+failed. A cancellation that skips the call leaves the state unchanged.
 A borrow always leaves the state usable. A take consumes the state when it is submitted; only a cancellation
 that skips the call gives the state back. Two state types with the same JS class name, or one named like
 another export, fail with `codegen/napi_glue`.
