@@ -291,6 +291,11 @@ async function interactive(dir) {
     try {
       assert(other.resize(92, 35));
       assert.equal(other.tryWrite(Buffer.from('go\r')), 3);
+      if (process.platform === 'win32') {
+        // The queued write must drain without disconnecting the console.
+        other.closeStdin();
+        assert.throws(() => other.tryWrite(Buffer.from('x')));
+      }
       const pieces = [];
       await eventually(() => {
         for (let i = 0; i < 128; ++i) {

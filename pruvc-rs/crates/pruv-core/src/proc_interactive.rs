@@ -557,11 +557,16 @@ mod pruv_interactive {
             }
         }
 
-        struct Pseudo(usize);
+        struct Pseudo {
+            handle: usize,
+            // Losing the last writer tells conhost to close the session.
+            // Keep it alive even after close_stdin and the queued writer finish.
+            _input: File,
+        }
         impl Drop for Pseudo {
             fn drop(&mut self) {
                 unsafe {
-                    ClosePseudoConsole(self.0 as RawHandle);
+                    ClosePseudoConsole(self.handle as RawHandle);
                 }
             }
         }
@@ -620,7 +625,7 @@ mod pruv_interactive {
             let Leader::Console(c) = &s.child else { return false };
             c.pseudo.as_ref().is_some_and(|h| unsafe {
                 ResizePseudoConsole(
-                    h.0 as RawHandle,
+                    h.handle as RawHandle,
                     Coord {
                         x: cols as i16,
                         y: rows as i16,
@@ -721,6 +726,7 @@ mod pruv_interactive {
             env.push(0);
 
             let (reader, input) = pipe()?;
+            let keep_input = input.try_clone()?;
             let (output, writer) = pipe()?;
             let mut handle = null_mut();
             let hr = unsafe {
@@ -738,7 +744,7 @@ mod pruv_interactive {
             if hr < 0 {
                 return Err(io::Error::from_raw_os_error(hr));
             }
-            let pseudo = Pseudo(handle as usize);
+            let pseudo = Pseudo { handle: handle as usize, _input: keep_input };
             drop((reader, writer));
             let job = pruv_tree::job()?;
             let mut size = 0;

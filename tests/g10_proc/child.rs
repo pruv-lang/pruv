@@ -260,6 +260,8 @@ fn main() {
             #[cfg(windows)]
             {
                 use std::os::windows::io::AsRawHandle;
+                // Give conhost time to react if close_stdin broke the input pipe.
+                std::thread::sleep(std::time::Duration::from_millis(200));
                 #[repr(C)]
                 #[derive(Default)]
                 struct Screen {
