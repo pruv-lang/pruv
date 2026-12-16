@@ -120,6 +120,85 @@ mod pruv_read_gate {
 """
 
 
+def check_state_lease(work, compile_entry):
+    src = work / "lease.pruv"
+    out = work / "lease.rs"
+    src.write_text("""pub struct Store { names: Vec<String> }
+pub fn probe(s: Store, other: Vec<String>, label: str, n: i64) -> i64 ! alloc
+requires n > 0
+{
+  if len(s.names) > 0 { return len(vec_get::<String>(s.names, 0)); }
+  if len(other) > 0 { return len(vec_get::<String>(other, 0)); }
+  return len(label);
+}
+""", encoding="utf-8")
+    state = ("--napi-state", "Store")
+    result = compile_entry(src, *state, dest=out)
+    assert result.returncode == 0, result
+    text = out.read_text(encoding="utf-8")
+    checked = text.split("pub fn probe(", 1)[1].split("\n}", 1)[0]
+    leased = text.split("pub(super) unsafe fn pruv_napi_lease_probe(", 1)[1].split("\n}", 1)[0]
+    for guard in ("s.names.len()", "s.names.iter()"):
+        assert guard in checked and guard not in leased, guard
+    for guard in ("other.len() as u64", "label.len() as u64", "requires violated: crate::probe"):
+        assert guard in checked and guard in leased, guard
+    assert "checked(|| unsafe { super::pruv_impl::pruv_napi_lease_probe(" in text
+
+    result = subprocess.run([sys.argv[1], str(src), "-o", str(out), "--emit", "rs"],
+                            capture_output=True, text=True)
+    assert result.returncode == 0 and "pruv_napi_lease_" not in out.read_text(encoding="utf-8"), result
+    for flags in [(), (*state, "--no-verify"), (*state, "--rust-extern", "host=adapter")]:
+        if "--rust-extern" in flags:
+            with src.open("a", encoding="utf-8") as f:
+                f.write('trusted rust fn read(n: i64) -> i64 ! io ensures true = "::host::read";\n'
+                        'pub fn fetch(n: i64) -> i64 ! io { return read(n); }\n')
+        result = compile_entry(src, *flags, dest=out)
+        assert result.returncode == 0 and "pruv_napi_lease_" not in out.read_text(encoding="utf-8"), result
+
+
+def check_close_direct(work, compact, mixed):
+    # Exercise the actual Windows close loop on every host. Only the OS child
+    # is a test double. Never start or kill a real process to simulate failure.
+    def close(text):
+        start = text.index("fn pruv_close_direct(")
+        assert "return pruv_close_direct(child);" in text
+        return text[start:text.index("\n}", start) + 2]
+
+    body = close(compact)
+    assert body == close(mixed)
+    assert "#[cfg(not(windows))]\n            let _ = c.wait();" in mixed
+    assert "#[cfg(not(windows))]\n            let _ = child.wait();" in compact
+    src = work / "close.rs"
+    exe = work / ("close.exe" if os.name == "nt" else "close")
+    src.write_text(body.replace("::std::process::Child", "Child") + r"""
+type Poll = Result<Option<i64>, ()>;
+struct Child { polls: std::vec::IntoIter<Poll>, kill: Option<Result<(), ()>> }
+impl Child {
+    fn try_wait(&mut self) -> Poll { self.polls.next().unwrap_or(Ok(None)) }
+    fn kill(&mut self) -> Result<(), ()> { self.kill.take().expect("unexpected kill") }
+}
+fn pruv_proc_status(status: i64) -> i64 { status }
+fn main() {
+    let run = |polls: Vec<Poll>, kill| pruv_close_direct(Child { polls: polls.into_iter(), kill });
+    let pending = Ok(None);
+    let exited = Ok(Some(17));
+    let failed = Some(Err(()));
+    let killed = Some(Ok(()));
+    assert_eq!(run(vec![exited], None), Ok(17));
+    assert_eq!(run(vec![pending, exited], failed), Ok(17));
+    assert_eq!(run(vec![pending, pending], failed), Err(6));
+    assert_eq!(run(vec![pending, Err(())], failed), Err(6));
+    assert_eq!(run(vec![pending, Err(())], killed), Err(5));
+    assert_eq!(run(vec![pending, pending, exited], killed), Ok(17));
+    let start = std::time::Instant::now();
+    assert_eq!(run(vec![pending], killed), Err(6));
+    assert!(start.elapsed().as_millis() >= 250);
+}
+""", encoding="utf-8")
+    subprocess.run(["rustc", "--edition=2021", str(src), "-o", str(exe)], check=True)
+    subprocess.run([str(exe)], check=True, timeout=5)
+
+
 def check_async(work, compile_entry):
     """R-7-9a-d: --napi-async, PruvBytes, cancellation and --napi-state."""
     src = HERE / "async.pruv"
@@ -135,6 +214,12 @@ def check_async(work, compile_entry):
                            "--napi-state", "Tracker", "--napi-state", "Registry", dest=out)
     assert result.returncode == 0, result
     text = out.read_text(encoding="utf-8")
+    # Synchronous and proc leases use the verified alias. Async workers
+    # and entries without an input state keep their normal checked calls.
+    for name in ("tracker_count", "tracking_table"):
+        assert f"checked(|| unsafe {{ super::pruv_impl::pruv_napi_lease_{name}(" in text
+    for name in ("acc_page", "acc_start"):
+        assert f"checked(|| super::pruv_impl::{name}(" in text
     assert "pruv_async::serial(env, &QUEUE" in text and "pub struct PruvState_Tracker" in text
     assert "aborted(" not in text.split("fn launch<H,", 1)[1].split("let call = Call", 1)[0]
     misplaced = HERE.parent / "must_reject/r7_9d_proc_inout_position.pruv"
@@ -328,6 +413,8 @@ def check(work):
     mixed = generated.read_text(encoding="utf-8")
     assert "type pruv_NodeProcess = pruv_Process" in mixed and "type Lane =" in mixed
     assert "PruvProcStream" in mixed
+    check_close_direct(work, compact, mixed)
+    check_state_lease(work, compile_entry)
     probe.write_text("pub fn ref(pid: i64) -> i64 ! proc { return proc_signal_raw(pid, false, 0); }",
                      encoding="utf-8")
     result = compile_entry(probe, "--napi-sync", "ref", dest=generated)

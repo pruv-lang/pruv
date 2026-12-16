@@ -135,8 +135,6 @@ impl ::std::ops::Drop for pruv_Process {
         if let Some(mut c) = self.child.take() {
             if let Some(tree) = &self.tree { let _ = tree.kill(&mut c); }
             let _ = c.kill();
-            // Windows releases the child handle on drop, even if termination failed.
-            #[cfg(not(windows))]
             let _ = c.wait();
         }
     }
@@ -3720,6 +3718,10 @@ impl<'a> Gen<'a> {
             self.entry(f, ps, param_types, ret, body_name, Some(&alias), Some(true), Some(checked))?;
         }
         let leased = state && name != f.name && name == format!("pruv_napi_lease_{}", f.name);
+        if leased {
+            self.emit(0, "/// # Safety");
+            self.emit(0, "/// The first argument must be opaque state produced and maintained by verified entries.");
+        }
         let allow = self.allow;
         self.emit(0, allow);
         self.emit_inline(f);
@@ -10321,7 +10323,7 @@ fn gen_rust_concrete_core(
     let node_process = napi.is_some() && prog.functions.iter().any(|f| f.ret == "process");
     let mut mark = 0usize;
     let res: R<()> = (|| {
-        g.prelude(node_process && !g.ev)?;
+        g.prelude(node_process)?;
         mark = g.out.len();
         // P7: module constants, by their evaluated value, in declaration order
         if !prog.consts.is_empty() {
@@ -10386,15 +10388,15 @@ fn gen_rust_concrete_core(
                     | "proc_start_marker" | "proc_start_id" | "proc_signal_raw" | "proc_signal"
                     | "proc_alive" | "proc_group_gone" | "proc_pause" | "proc_pid"))
         });
-        if !g.ev {
-            let runtime = if direct {
-                [PROC_PLATFORM, proc_observers!("&[u8]"), PROC_COMMAND, include_str!("proc_tree.rs")].join("\n")
-            } else {
-                proc_prelude(&g.proc_hook)
-            };
-            g.out.insert(mark, runtime);
-            mark += 1;
-        }
+        let runtime = if direct {
+            [PROC_PLATFORM, proc_observers!("&[u8]"), PROC_COMMAND, include_str!("proc_tree.rs")].join("\n")
+        } else if g.ev {
+            crate::napi::process_runtime(async_proc_prelude(&g.proc_hook, &g.async_hook))
+        } else {
+            crate::napi::process_runtime(proc_prelude(&g.proc_hook))
+        };
+        g.out.insert(mark, runtime);
+        mark += 1;
         g.out.insert(mark, crate::napi::process_access(g.ev, direct));
         mark += 1;
     }
@@ -13111,8 +13113,6 @@ impl ::std::ops::Drop for pruv_Process {
         if let Some(mut c) = self.child.take() {
             if let Some(tree) = &self.tree { let _ = tree.kill(&mut c); }
             let _ = c.kill();
-            // Windows releases the child handle on drop, even if termination failed.
-            #[cfg(not(windows))]
             let _ = c.wait();
         }
     }

@@ -1649,6 +1649,14 @@ const READER: &str = r#"
         }
 "#;
 
+// The Node finalizer must not block on Windows if termination failed.
+// Windows releases the child handle on drop. Unix still needs a reaper.
+pub(crate) fn process_runtime(mut runtime: String) -> String {
+    let wait = runtime.find("            let _ = c.wait();").expect("process Drop wait");
+    runtime.insert_str(wait, "            #[cfg(not(windows))]\n");
+    runtime
+}
+
 // Keep the native child and the Job private to the generated implementation.
 pub(crate) fn process_access(has_loop: bool, direct: bool) -> String {
     if direct { return [DIRECT_PROCESS, CLOSE_DIRECT].concat(); }
@@ -1737,8 +1745,13 @@ fn pruv_close_direct(mut child: ::std::process::Child) -> ::std::result::Result<
     let failed = child.kill().is_err();
     let start = ::std::time::Instant::now();
     loop {
-        if let Some(status) = child.try_wait().map_err(|_| 5i64)? { return Ok(pruv_proc_status(status)); }
-        if failed || start.elapsed().as_millis() >= 250 { return Err(6); }
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(pruv_proc_status(status)),
+            _ if failed => return Err(6),
+            Err(_) => return Err(5),
+            Ok(None) => {}
+        }
+        if start.elapsed().as_millis() >= 250 { return Err(6); }
         ::std::thread::sleep(::std::time::Duration::from_millis(5));
     }
 }
