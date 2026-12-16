@@ -1780,7 +1780,10 @@ fn struct_len_changes(prog: &ast::Program, resizes: &HashSet<(String, usize)>) -
                 return;
             };
             let target = (call.name.clone(), i);
-            if let Some(callee) = funcs.get(call.name.as_str()).filter(|f| f.foreign.is_none()) {
+            // A trusted byte output is a fixed-size slice, even when the
+            // caller lends a field. Use the same resize facts as for locals.
+            if let Some(callee) = funcs.get(call.name.as_str()).filter(|f| f.foreign.is_none()
+                || f.trusted() && f.params.get(i).is_some_and(|p| p.ty == "array_u8")) {
                 if callee.params.get(i).is_some_and(|p| is_struct(&p.ty)) {
                     forwarded.push((key.clone(), path, target));
                 } else if resizes.contains(&target) {

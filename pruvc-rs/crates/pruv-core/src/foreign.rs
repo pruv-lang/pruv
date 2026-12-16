@@ -973,8 +973,9 @@ pub(crate) fn host_view(f: &Function) -> bool {
         && f.borrow_from.as_deref().is_some_and(|names| names == ["host"])
 }
 
-pub(crate) fn allowed_result(t: &GType) -> bool {
+pub(crate) fn allowed_result(t: &GType, borrowed: bool) -> bool {
     trusted_value(&t.to_key()) || *t == GType::unit() || scalar_opt_result(t) || owned_result(t)
+        || !borrowed && *t == GType::array_u8()
 }
 
 pub(crate) fn allowed_param(t: &GType) -> bool {
@@ -1027,7 +1028,7 @@ pub fn check_foreign_decl(f: &Function, externs: &[String], types: &crate::typei
         if record(&elem.to_key()).is_some_and(|s| s.host.is_some()));
     let handle = record(&f.ret).is_some_and(|s| s.is_handle());
     if !handle && !(f.borrowed_result && (f.ret == "str" || crate::borrowed::is_option_str_view(&f.ret)))
-        && !allowed_result(&ret) && !host_container && f.ret != "option<array_u8>" {
+        && !allowed_result(&ret, f.borrowed_result) && !host_container && f.ret != "option<array_u8>" {
         return Err(err(
             fl,
             fc,
@@ -1037,9 +1038,9 @@ pub fn check_foreign_decl(f: &Function, externs: &[String], types: &crate::typei
         ));
     }
     // An Option is not itself a collection, but Some transfers a byte allocation.
-    if f.ret == "option<array_u8>" && !f.effects.iter().any(|e| e == "alloc") {
+    if matches!(f.ret.as_str(), "array_u8" | "option<array_u8>") && !f.effects.iter().any(|e| e == "alloc") {
         return Err(PruvError::new("effect", fl, fc, "missing_effect",
-            format!("trusted rust fn {} returns Option<[u8]> and must declare `alloc`", f.name),
+            format!("trusted rust fn {} returns {} and must declare `alloc`", f.name, format_type(&ret)),
             "add `alloc` to the function's effects"));
     }
     for prm in &f.params {
@@ -1050,7 +1051,7 @@ pub fn check_foreign_decl(f: &Function, externs: &[String], types: &crate::typei
             && !crate::gtype::is_tuple_name(&s.name) && s.invariants.is_empty()
             && s.fields.iter().all(|f| !f.borrowed && (f.ty == "bool" || crate::intwidth::of(&f.ty).is_some_and(|w| !w.is_char()))));
         let mutable = decl.is_some_and(|s| s.is_handle()) || prm.ty == "bool" || crate::intwidth::of(&prm.ty).is_some_and(|w| !w.is_char())
-            || crate::gtype::key_is_scalar_vec(&prm.ty) || plain;
+            || prm.ty == "array_u8" || crate::gtype::key_is_scalar_vec(&prm.ty) || plain;
         if let Some((ml, mc)) = prm.mode_pos.filter(|_| !mutable && !(callback && host)) {
             // G5 A0: rejected whether or not the declaration is ever called; points at the `inout` token
             return Err(err(

@@ -642,7 +642,9 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
 
 - `sha256(b: [u8]) -> [u8] ! alloc` is a reserved code-only builtin. It borrows the input and returns a
   fresh 32-byte SHA-256 digest in standard byte order. The verifier knows its length and byte range and
-  assumes no digest contents. Rust hosts including Node-API link `sha2 = "0.10"` (Rust 2021).
+  assumes no digest contents. Rust hosts including Node-API link `sha2 = "=0.10.9"` (Rust 2021).
+  Enable its `asm` feature on non-Windows aarch64 for runtime SHA2 dispatch. x86_64 already detects SHA-NI
+  without that feature. The streaming bridge enables the same settings for both uses in one host.
   A non-escaping immutable local can keep the digest in a fixed 32-byte array under the usual
   stack limits. An owned result remains a byte vector. The allocation effect and cost stay unchanged.
   LLVM reports `codegen/unsupported_type`. [Proof](tests/napi/entries.pruv), [vectors](tests/napi/check.cjs).
@@ -1062,7 +1064,7 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   (section 7, length bound). A trusted `Vec<String>` result requires the Rust backend and the same
   length limit applies to each returned String. On the Rust backend, a trusted function can also return
   `Option<H>` or `Vec<H>` for a declared host record `H` (R-6d-4). `Vec<H>` requires `! alloc` and has the
-  same length bound. The Rust backend also accepts a trusted `Option<[u8]>` result with `! alloc`.
+  same length bound. The Rust backend also accepts trusted `[u8]` (R-6d-5) and `Option<[u8]>` results with `! alloc`.
   The `Some` payload has the same length bound, checked even with foreign checks off.
   The Rust function transfers the native result to its caller.
   Other result types outside the trusted signature, such as `[i64]`, are `type/foreign_signature`.
@@ -1278,6 +1280,57 @@ before calling the checked entry. Later tasks on that JS object reject, includin
 The class owns the Rust value until a take or garbage collection. A scoped handle cannot cross
 the Node boundary.
 
+### Streaming digests and signatures (Rust backend)
+
+Register [pruv_crypto](bridge/crypto/src/lib.rs) with `--rust-extern pruv_crypto=PATH`.
+The host links the same crate. These declarations use ordinary linear handles and
+trusted contracts. LLVM reports `codegen/unsupported_type` for an
+[owned byte result](tests/spec/streamprim_llvm.pruv), a
+[mutable byte slice](tests/spec/streamprim_llvm_inout.pruv) or a
+[handle](tests/spec/streamprim_llvm_handle.pruv).
+
+```pruv
+trusted rust type Sha = "::pruv_crypto::Sha256";
+trusted rust fn sha256_begin() -> Sha ensures true = "::pruv_crypto::sha256_begin";
+trusted rust fn sha256_update(inout h: Sha, chunk: [u8]) -> () ensures true = "::pruv_crypto::sha256_update";
+trusted rust fn sha256_finish(take h: Sha) -> [u8] ! alloc
+  ensures len(result) == 32 = "::pruv_crypto::sha256_finish";
+trusted rust fn sha256_finish_into(take h: Sha, inout out: [u8]) -> ()
+  requires len(out) >= 32 ensures true = "::pruv_crypto::sha256_finish_into";
+
+trusted rust type Ed = "::pruv_crypto::Ed25519";
+trusted rust fn ed25519_begin(spki: [u8], signature: [u8], inout err: i64) -> Option<Ed>
+  ensures true = "::pruv_crypto::ed25519_begin";
+trusted rust fn ed25519_update(inout v: Ed, chunk: [u8]) -> () ensures true = "::pruv_crypto::ed25519_update";
+trusted rust fn ed25519_finish(take v: Ed) -> bool ensures true = "::pruv_crypto::ed25519_finish";
+```
+
+R-6d-5 A trusted Rust function may return an owned `[u8]` as `Vec<u8>` with `! alloc`.
+The representation check enforces the 2^40 length bound in every mode. A trusted
+`inout [u8]` parameter receives a fixed-length mutable slice. The verifier keeps the
+length, including for a [struct field](tests/spec/streamprim_field.pruv), and the
+range 0 through 255. It forgets the contents unless constrained by postconditions.
+[Incremental SHA-256](tests/spec/streamprim.pruv) borrows each chunk and consumes
+the state exactly once. For a subrange, first bind the view with
+`let prefix: ref [u8] = subview(buf, 0, n);`, then pass it to
+`sha256_update(inout h, prefix);`. The owned digest is
+32 bytes in standard order. The allocation-free form writes the first 32 bytes and
+leaves the rest untouched. The verifier assumes no digest contents.
+[Short output](tests/must_reject/streamprim_short.pruv) and
+[missing effect](tests/must_reject/streamprim_alloc.pruv) are rejected.
+
+R-6d-7 [Ed25519 verification](tests/spec/stream_ed.pruv) hashes the original message
+incrementally in order, including an empty message. It uses ed25519-dalek 2.2.0
+`verify_stream` with `hazmat` and `fast`, without Ed25519ph or legacy scalar handling.
+Begin requires the exact RFC 8410 Ed25519 SPKI DER encoding (absent parameters, 32 key
+bytes). It returns None with error 1 for an invalid key and 2 for an invalid signature
+length or noncanonical S. Success sets error 0. Finish consumes the verifier and returns
+whether the signature matches. [A second finish](tests/must_reject/streamprim_twice.pruv)
+is a move error. This follows ordinary verification, including its acceptance of some
+small-order inputs. It does not guarantee a strong key. Invalid DER is a failed begin
+where Node key construction can throw. Trailing bytes are always rejected here.
+See the [Node comparisons](tests/napi/check_async.cjs).
+
 ### File metadata and paths (Rust backend)
 
 Register [pruv_fs](bridge/fs/src/lib.rs) with `--rust-extern pruv_fs=PATH` and link the crate
@@ -1300,6 +1353,9 @@ trusted rust fn close(take f: ReadFile) -> () ! fs ensures true = "::pruv_fs::cl
 trusted rust fn pread(inout f: ReadFile, offset: i64, count: i64, inout err: i64) -> Option<[u8]> ! fs, alloc
   requires offset >= 0 && count >= 0
   ensures is_some(result) ==> len(some_val(result)) <= count = "::pruv_fs::pread";
+trusted rust fn pread_into(inout f: ReadFile, offset: i64, inout buf: [u8], count: i64, inout err: i64) -> i64 ! fs
+  requires offset >= 0 && 0 <= count && count <= len(buf)
+  ensures 0 <= result && result <= count && result <= len(buf) = "::pruv_fs::pread_into";
 trusted rust fn readdir(path: str, inout err: i64) -> Vec<Entry> ! fs, alloc ensures true = "::pruv_fs::readdir";
 trusted rust fn realpath(path: str, inout err: i64) -> String ! fs, alloc ensures true = "::pruv_fs::realpath";
 trusted rust fn under_home(win: bool, home: str, real: str) -> bool ensures true = "::pruv_fs::under_home";
@@ -1349,6 +1405,13 @@ trusted rust fn separator(win: bool) -> String ! alloc ensures true = "::pruv_fs
   The handle is lent exclusively so Windows can restore its cursor after a positioned read.
   A negative argument or count above 2^40 fails.
   Every successful open must reach `close(move f)` on all paths, including identity mismatch.
+- R-6d-6 [pread_into](tests/spec/streamprim.pruv) reads once into the first `count` bytes
+  of the caller's reusable slice, retrying interruptions and preserving the Windows
+  cursor as for `pread`. It allocates nothing. A short read is valid. Only use the
+  returned prefix on success. Zero means EOF or a zero request when error is zero,
+  and failure otherwise. Invalid offsets or counts (negative, count above 2^40 or
+  larger than the slice) give error 2. The checked caller proves the bounds.
+  [Missing fs effect](tests/must_reject/streamprim_read.pruv).
 - [Path operations](bridge/fs/src/path.rs) take `win = false` for Node path.posix and
   `true` for path.win32 on every host. `is_windows()` selects the native mode.
   `join` normalizes two parts. `resolve` anchors them to the process working directory
@@ -8479,7 +8542,8 @@ closure literal of R-6z2-5, which both back ends take, also in a one-module prog
   - A `trusted rust fn` may have one or more `FnMut` read parameters. The host receives them as
     `&mut dyn FnMut(A..) -> R`, with `&mut T` for an `inout` parameter.
   - The signature's parameter types must be trusted parameter types (R-6d-1) or an `inout` host record (R-6d-4),
-    and its result a trusted result type (unit allowed); otherwise `type/foreign_signature`. A trusted fn with a callback may also take an `inout` host record itself (the host
+    and its result a trusted result type, including unit and [owned bytes](tests/spec/streamprim_callback.pruv).
+    Other signatures are `type/foreign_signature`. A trusted fn with a callback may also take an `inout` host record itself (the host
     receives `&mut T`, and the record is any value of its type after the call).
   - The argument is a Pruv function name or a literal without captures. Captures are `type/closure_capture`.
   - A named function must have no `requires` other than `requires true`, since the host calls it with any arguments
@@ -9554,6 +9618,23 @@ its result fails to convert, or it is cancelled after it started, the state beco
 A borrow always leaves the state usable. A take consumes the state when it is submitted; only a cancellation
 that skips the call gives the state back. Two state types with the same JS class name, or one named like
 another export, fail with `codegen/napi_glue`.
+
+R-7-9e With `--rust-extern pruv_fs=PATH`, an asynchronous effectful Node entry may
+borrow a handle declared as `"::pruv_fs::Cancel"` as its first parameter, or immediately
+after a native process state. The latter also permits `fs` alongside `proc` and optional
+`alloc`. Use the default worker mode. A synchronous export, a consuming input or a
+returned Cancel is rejected (`codegen/napi_glue` or an earlier `type/entry_signature`
+for an invalid handle signature). The required JS argument is an AbortSignal. Use napi-rs 3.17.0 for its
+standalone abort callbacks, including immediate notification for an already aborted signal.
+The worker receives its own flag. Aborting sets the flag on the JS thread, observable
+at the next `cancelled` check. An already aborted input starts set. This signal alone
+neither skips the call nor changes its settlement. A blocking operation must finish
+before the next check. A separate optional final signal still controls delivery as in
+R-7-9c. Passing the same signal twice requests both behaviors, including AbortError
+on cancelled delivery. State reservations, FIFO order and failure rules follow R-7-9d.
+Each call releases its derived listeners on completion, rejection or skipped submission.
+Later aborts have no effect. Tests cover [workers and state](tests/spec/r7_9e_cancel.pruv),
+[sync rejection](tests/spec/r7_9e_sync.pruv) and [settlement](tests/napi/check_async.cjs).
 
 Tests [selection](tests/spec/r7_9a_select.pruv), [JS name](tests/spec/r7_9a_name.pruv),
 [effect](tests/spec/r7_9a_effect.pruv), [bytes](tests/spec/r7_9b_bytes.pruv),

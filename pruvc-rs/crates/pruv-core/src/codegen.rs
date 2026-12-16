@@ -8478,12 +8478,16 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
             for (i, (total, lengths)) in uses {
                 let p = &f.params[i];
-                if total == lengths && GType::from_key(&p.ty).is_vector() {
+                if total == lengths && (p.ty == "array_u8" || GType::from_key(&p.ty).is_vector()) {
                     self.vars.insert(format!("pruv_old_len_{i}"), "usize".into());
                     body.push(format!("let pruv_old_len_{i} = {}.len();", p.name));
                 } else {
                     self.vars.insert(format!("pruv_old_{i}"), p.ty.clone());
-                    body.push(format!("let pruv_old_{i} = (*{}).clone();", p.name));
+                    if p.ty == "array_u8" {
+                        body.push(format!("let pruv_old_{i} = {}.to_vec();", p.name));
+                    } else {
+                        body.push(format!("let pruv_old_{i} = (*{}).clone();", p.name));
+                    }
                 }
             }
         }
@@ -8523,7 +8527,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 "if result.as_ref().is_some_and(|s| (s.len() as u128) > (1u128 << 40)) {{ pruv_g6_repr({}); }}",
                 rstr(&format!("{}: result length", disp))
             ));
-        } else if key_is_collection(&f.ret) || f.borrowed_result {
+        } else if f.ret == "array_u8" || key_is_collection(&f.ret) || f.borrowed_result {
             // G6b: an owned result's length fits the 2^40 model in every check mode
             body.push(format!(
                 "if (result.len() as u128) > (1u128 << 40) {{ pruv_g6_repr({}); }}",
@@ -8569,6 +8573,8 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             if source == Some(&p.name) {
                 let mode = if p.mode_pos.is_some() { "mut " } else { "" };
                 format!("{}: &'a {mode}{}", p.name, p.ty)
+            } else if p.mode_pos.is_some() && p.ty == "array_u8" {
+                format!("{}: &mut [u8]", p.name)
             } else if let Some(t)=self.closure_type(f,p){format!("{}: {t}",p.name)} else if p.mode_pos.is_some(){format!("{}: &mut {}",p.name,rty(&p.ty,false))} else if host(&p.ty) && !p.take { format!("{}: &{}", p.name, rty(&p.ty, true)) } else { format!("{}: {}", p.name, rty(&p.ty, true)) }
         });
         let ret: Option<&str> = if f.ret == "unit" { None } else { Some(rt.as_str()) };

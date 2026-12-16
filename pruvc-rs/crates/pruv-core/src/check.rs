@@ -1483,7 +1483,9 @@ fn resizing_params(prog: &Program, length_only: bool) -> HashSet<(String, usize)
         if params.is_empty() { continue; }
         // Bodyless calls, including trusted Rust calls, may resize their mutable vectors.
         if f.foreign.is_some() {
-            resizes.extend(params.values().map(|i| (f.name.clone(), *i)));
+            // A trusted byte output is always an &mut [u8], never an &mut Vec<u8>.
+            resizes.extend(params.values().filter(|&&i| !(f.trusted() && f.params[i].ty == "array_u8"))
+                .map(|i| (f.name.clone(), *i)));
         }
         walk_resize_uses(&f.body, &HashMap::new(), &mut |_, root, call| {
             let Some(index) = root.and_then(|name| params.get(name)) else { return; };
@@ -2138,7 +2140,7 @@ impl Checker {
         }
         self.tt = TypeTable::new(&prog.types);
         self.add_native_holders();
-        self.resolve_types(prog)?;
+        self.resolve_types(prog, napi_states)?;
         graph?;
         self.inhabitance(&prog.types)?; // G9 A0: every declaration needs a finite value
         self.compute_extended(&prog.types);
@@ -2465,7 +2467,7 @@ impl Checker {
         plain_struct(ty, &|name| self.struct_decl(name))
     }
 
-    fn check_handle_signatures(&self, prog: &Program) -> Res<()> {
+    fn check_handle_signatures(&self, prog: &Program, napi_states: Option<&[String]>) -> Res<()> {
         let scoped: HashSet<_> = prog.functions.iter()
             .filter(|f| f.trusted() && f.borrow_from.is_some() && !f.borrowed_result)
             .map(|f| f.scoped_option().unwrap_or(&f.ret)).collect();
@@ -2488,7 +2490,10 @@ impl Checker {
                 self.reject_handle_args(f.line, f.col, &t.args)?;
                 if !self.handle(&t) { continue; }
                 resource = true;
-                if p.by_ref || entry && (j != 0 || result || p.mode_pos.is_some() || scoped.contains(p.ty.as_str())) {
+                // R-7-9e: a native state occupies the first slot of a proc call.
+                let after_state = entry && j == 1 && !p.take && self.napi_state(&f.params[0].ty, napi_states)
+                    && self.struct_decl(&p.ty).is_some_and(crate::napi::is_cancel);
+                if p.by_ref || entry && (j != 0 && !after_state || result || p.mode_pos.is_some() || scoped.contains(p.ty.as_str())) {
                     return Err(terr(f.line, f.col, "entry_signature", "unsupported handle parameter", ""));
                 }
             }
@@ -3583,7 +3588,7 @@ impl Checker {
         }
     }
 
-    fn resolve_types(&mut self, prog: &Program) -> Res<()> {
+    fn resolve_types(&mut self, prog: &Program, napi_states: Option<&[String]>) -> Res<()> {
         for d in &prog.types {
             self.enter(&decl_owner(d.name()), &d.tparams());
             let groups: Vec<&Vec<FieldDecl>> = match d {
@@ -3692,7 +3697,7 @@ impl Checker {
                 }
             }
         }
-        if !self.handles.is_empty() { self.check_handle_signatures(prog)?; }
+        if !self.handles.is_empty() { self.check_handle_signatures(prog, napi_states)?; }
         for (i, f) in prog.functions.iter().enumerate() {
             self.enter(&fn_owner(&f.name), &f.tparams);
             for p in &f.params {
@@ -4513,18 +4518,22 @@ impl Checker {
                     .all(|(_, fd)| self.only_string_options(&GType::from_key(&fd.ty), seen))))
     }
 
-    /// Host entries allow plain signatures, scalar vectors and eligible record and enum results.
-    fn check_entries(&self, prog: &Program, napi_states: Option<&[String]>) -> Res<()> {
-        let napi = napi_states.is_some();
-        // R-7-9d: only selected top-level state values stay in native storage.
-        // Their collections never cross the JS record conversion boundary.
-        let state = |key: &str| napi_states.is_some_and(|names| {
+    fn napi_state(&self, key: &str, napi_states: Option<&[String]>) -> bool {
+        napi_states.is_some_and(|names| {
             if names.is_empty() { return false; }
             let path = crate::napi::source_path(key);
             names.iter().any(|name| name == path.as_ref() || Some(name.as_str()) == path.strip_prefix("crate::"))
                 && self.struct_decl(key).is_some_and(|d| !d.sealed && d.host.is_none()
                     && !d.is_handle() && d.tparams.is_empty() && d.fields.iter().all(|f| !f.borrowed))
-        });
+        })
+    }
+
+    /// Host entries allow plain signatures, scalar vectors and eligible record and enum results.
+    fn check_entries(&self, prog: &Program, napi_states: Option<&[String]>) -> Res<()> {
+        let napi = napi_states.is_some();
+        // R-7-9d: only selected top-level state values stay in native storage.
+        // Their collections never cross the JS record conversion boundary.
+        let state = |key: &str| self.napi_state(key, napi_states);
         fn new_collection(ty: &GType) -> bool {
             matches!(ty.to_key().as_str(), "vec<string>" | "hashmap<i64,bool>" | "hashmap<i64,i64>")
                 || ty.name == "hashmap" && ty.args.first().is_some_and(|k| k.to_key() == "string")

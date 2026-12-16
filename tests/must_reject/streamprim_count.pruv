@@ -1,0 +1,11 @@
+// spec: R-6d-6 reject
+trusted rust type ReadFile = "::std::fs::File";
+trusted rust fn pread_into(inout f: ReadFile, offset: i64, inout buf: [u8], count: i64, inout err: i64) -> i64 ! fs
+  requires offset >= 0 && 0 <= count && count <= len(buf)
+  ensures 0 <= result && result <= count && result <= len(buf) = "::pruv_fs::pread_into";
+fn bad(inout f: ReadFile) -> i64 ! fs, alloc {
+  let mut err: i64 = 0;
+  let mut buf: [u8] = alloc(3, 0);
+  return pread_into(inout f, 0, inout buf, 4, inout err);
+}
+pub fn other() -> i64 { return 0; }

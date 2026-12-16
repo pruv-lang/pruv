@@ -1,0 +1,59 @@
+// spec: R-6d-5 R-6d-6 accept
+trusted rust type Sha = "::pruv_crypto::Sha256";
+trusted rust fn sha256_begin() -> Sha ensures true = "::pruv_crypto::sha256_begin";
+trusted rust fn sha256_update(inout h: Sha, chunk: [u8]) -> () ensures true = "::pruv_crypto::sha256_update";
+trusted rust fn sha256_finish(take h: Sha) -> [u8] ! alloc
+  ensures len(result) == 32 = "::pruv_crypto::sha256_finish";
+trusted rust fn sha256_finish_into(take h: Sha, inout out: [u8]) -> ()
+  requires len(out) >= 32
+  ensures len(out) > 32 && len(old(out)) > 32 ==> out[32] == old(out)[32] = "::pruv_crypto::sha256_finish_into";
+
+pub fn digest_pair(a: [u8], b: [u8]) -> [u8] ! alloc
+  ensures len(result) == 32 && result[31] >= 0 && result[31] <= 255
+{
+  let mut h: Sha = sha256_begin();
+  sha256_update(inout h, a);
+  sha256_update(inout h, b);
+  let d: [u8] = sha256_finish(move h);
+  return move d;
+}
+
+pub fn digest_into(a: [u8], inout out: [u8]) -> ()
+  requires len(out) >= 32
+{
+  let mut h: Sha = sha256_begin();
+  sha256_update(inout h, a);
+  sha256_finish_into(move h, inout out);
+  assert out[31] >= 0 && out[31] <= 255;
+}
+
+trusted rust type ReadFile = "::std::fs::File";
+trusted rust fn open_read(path: str, inout err: i64) -> Option<ReadFile> ! fs ensures true = "::pruv_fs::open_read";
+trusted rust fn close(take f: ReadFile) -> () ! fs ensures true = "::pruv_fs::close";
+trusted rust fn pread_into(inout f: ReadFile, offset: i64, inout buf: [u8], count: i64, inout err: i64) -> i64 ! fs
+  requires offset >= 0 && 0 <= count && count <= len(buf)
+  ensures 0 <= result && result <= count && result <= len(buf) = "::pruv_fs::pread_into";
+
+pub fn hash_file(path: str, size: i64, chunk: i64) -> Option<[u8]> ! fs, alloc
+  requires size >= 0 && 1 <= chunk && chunk <= 1048576
+{
+  let mut err: i64 = 0;
+  let Some(f) = open_read(path, inout err) else { return None; };
+  let mut buf: [u8] = alloc(chunk, 0);
+  let mut h: Sha = sha256_begin();
+  let mut offset: i64 = 0;
+  while offset < size
+    invariant 0 <= offset && offset <= size && len(buf) == chunk
+    decreases size - offset {
+    let count: i64 = if size - offset < chunk { size - offset } else { chunk };
+    let n: i64 = pread_into(inout f, offset, inout buf, count, inout err);
+    if err != 0 || n == 0 { break; }
+    let prefix: ref [u8] = subview(buf, 0, n);
+    sha256_update(inout h, prefix);
+    offset = offset + n;
+  }
+  close(move f);
+  let d: [u8] = sha256_finish(move h);
+  if offset != size { return None; }
+  return Some(move d);
+}

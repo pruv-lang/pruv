@@ -200,7 +200,7 @@ fn main() {
 
 
 def check_async(work, compile_entry):
-    """R-7-9a-d: --napi-async, PruvBytes, cancellation and --napi-state."""
+    """R-7-9a-e: --napi-async, PruvBytes, cancellation and --napi-state."""
     src = HERE / "async.pruv"
     out = work / "async/src/lib.rs"
     out.parent.mkdir(parents=True)
@@ -209,17 +209,36 @@ def check_async(work, compile_entry):
     # Ordinary JS records still cannot expose a native process index.
     ordinary = compile_entry(tracker, dest=work / "ordinary.rs")
     assert ordinary.returncode == 1 and json.loads(ordinary.stdout)["code"] == "entry_signature", ordinary
-    combined.write_text(src.read_text(encoding="utf-8") + "\n" + tracker.read_text(encoding="utf-8"), encoding="utf-8")
-    result = compile_entry(combined, "--rust-extern", "pruv_fs=adapter", *ASYNC, "--napi-async", "digest",
-                           "--napi-state", "Tracker", "--napi-state", "Registry", dest=out)
+    sources = [src, tracker]
+    flags = ("--rust-extern", "pruv_fs=adapter", *ASYNC, "--napi-async", "digest",
+             "--napi-state", "Tracker", "--napi-state", "Registry")
+    combined.write_text("\n".join(p.read_text(encoding="utf-8") for p in sources), encoding="utf-8")
+    result = compile_entry(combined, *flags, dest=out)
     assert result.returncode == 0, result
-    text = out.read_text(encoding="utf-8")
+    leased = out.read_text(encoding="utf-8")
     # Synchronous and proc leases use the verified alias. Async workers
     # and entries without an input state keep their normal checked calls.
     for name in ("tracker_count", "tracking_table"):
-        assert f"checked(|| unsafe {{ super::pruv_impl::pruv_napi_lease_{name}(" in text
+        assert f"checked(|| unsafe {{ super::pruv_impl::pruv_napi_lease_{name}(" in leased
     for name in ("acc_page", "acc_start"):
-        assert f"checked(|| super::pruv_impl::{name}(" in text
+        assert f"checked(|| super::pruv_impl::{name}(" in leased
+    for name in ("r7_9e_cancel", "streamprim", "stream_ed"):
+        source = HERE.parent / "spec" / (name + ".pruv")
+        sources.append(source)
+        # LLVM has no --napi-state selection. Use the standalone Cancel entry.
+        llvm = source.with_name("r7_9e_sync.pruv") if name == "r7_9e_cancel" else source
+        result = subprocess.run([sys.argv[1], str(llvm), "--backend", "llvm", "--rust-extern",
+                                 "pruv_fs=adapter", "--rust-extern", "pruv_crypto=adapter",
+                                 "-o", str(work / (name + ".ll"))], capture_output=True, text=True)
+        assert result.returncode == 1 and json.loads(result.stdout)["code"] == "unsupported_type", result
+    combined.write_text("\n".join(p.read_text(encoding="utf-8") for p in sources), encoding="utf-8")
+    result = compile_entry(combined, *flags, "--napi-state", "Progress", "--rust-extern", "pruv_crypto=adapter", dest=out)
+    assert result.returncode == 0, result
+    text = out.read_text(encoding="utf-8")
+    # Trusted functions disable unchecked collection access for the entire
+    # module. State and cancellation must still use the checked entry together.
+    assert "pruv_napi_lease_" not in text
+    assert "checked(|| super::pruv_impl::run_progress(a0.get(), &watch.flag))" in text
     assert "pruv_async::serial(env, &QUEUE" in text and "pub struct PruvState_Tracker" in text
     assert "aborted(" not in text.split("fn launch<H,", 1)[1].split("let call = Call", 1)[0]
     misplaced = HERE.parent / "must_reject/r7_9d_proc_inout_position.pruv"
@@ -231,7 +250,7 @@ def check_async(work, compile_entry):
     assert 'a0: &pruv_async::PruvBytes, a1: String, #[napi(ts_arg_type = "PruvBytes")] a2: &pruv_async::PruvBytes' in text
     # Submission clones the Arc. No byte input is copied on the async path.
     tasks = [part.split("\n    }\n", 1)[0] for part in text.split("pub fn export_")[1:] if "pruv_async::start(" in part.split("\n    }\n", 1)[0]]
-    assert len(tasks) == 8 and not any(".to_vec()" in task for task in tasks)
+    assert len(tasks) == 9 and not any(".to_vec()" in task for task in tasks)
     assert "let a0 = a0.bytes.clone();" in text
     assert "fn export_acc_start(a0: f64) -> napi::Result<PruvState_Acc>" in text
     assert "pruv_state::Access::Write)?;\n        pruv_async::start(" in text
@@ -287,6 +306,11 @@ def check_async(work, compile_entry):
         assert diag["code"] == "napi_glue" and reason in diag["message"], (flags, diag)
     if "--node" not in sys.argv:
         return
+    run_async(work, out, leased, streams=False)
+    run_async(work, out, text, streams=True)
+
+
+def run_async(work, out, text, streams):
     # napi8 for type tags. The bytes refcount probe sees the PruvBytes storage.
     probe_fn = """
     #[napi(js_name = "bytesRefs")]
@@ -295,6 +319,27 @@ def check_async(work, compile_entry):
     text = text.replace("mod pruv_node {", "mod pruv_node {" + probe_fn, 1)
     # The gate sits after the entry check, so a held task is running its checked call.
     # The reader gate sits between the stat and the reads, so a test can truncate the file there.
+    # Freeze the first completed cancellation observation inside the Pruv loop.
+    if streams:
+        observe = "::pruv_fs::cancelled(flag);"
+        assert text.count(observe) == 1
+        text = text.replace(observe, observe + " crate::pruv_read_gate::pass();")
+        # Run the checked byte postcondition in a separate Rust binary so the
+        # combined Node fixture still exercises its default foreign checks.
+        main = out.with_name("main.rs")
+        subprocess.run([sys.argv[1], str(HERE.parent / "spec/streamprim.pruv"), "-o", str(main),
+                        "--rust-extern", "pruv_fs=adapter", "--rust-extern", "pruv_crypto=adapter",
+                        "--foreign-checks", "all"], check=True)
+        assert "out.to_vec()" in main.read_text(encoding="utf-8")
+        with main.open("a", encoding="utf-8") as rust:
+            rust.write("""
+fn main() {
+    let mut out = [7u8; 34];
+    digest_into(b"abc", &mut out);
+    assert_eq!(&out[..32], digest_pair(b"a", b"bc").as_slice());
+    assert_eq!(&out[32..], &[7, 7]);
+}
+""")
     for old, new in [("J::to_napi_value(env.raw(), value)?",
                       "napi::bindgen_prelude::ToNapiValue::to_napi_value(env.raw(), crate::pruv_gate::Probe(value))?"),
                      ("let value = run(&mut self.hold);", "crate::pruv_gate::enter(); let value = run(&mut self.hold); crate::pruv_gate::leave();"),
@@ -312,6 +357,7 @@ publish = false
 crate-type = ["cdylib"]
 [dependencies]
 pruv_fs = {{ path = "{(BRIDGE.parent / 'fs').as_posix()}" }}
+pruv_crypto = {{ path = "{(BRIDGE.parent / 'crypto').as_posix()}" }}
 sha2 = "=0.10.9"
 napi = {{ version = "=3.17.0", default-features = false, features = ["napi8"] }}
 napi-derive = "=3.8.0"
@@ -321,9 +367,13 @@ napi-build = "=2.7.0"
 ''', encoding="utf-8")
     target = Path(os.environ.get("CARGO_TARGET_DIR", work / "target")).resolve()
     subprocess.run(["cargo", "build", "--release", "--target-dir", target], cwd=out.parents[1], check=True)
+    if streams:
+        exe = "pruv_async_check.exe" if sys.platform == "win32" else "pruv_async_check"
+        subprocess.run([str(target / "release" / exe)], check=True, timeout=10)
     lib = {"win32": "pruv_async_check.dll", "darwin": "libpruv_async_check.dylib", "linux": "libpruv_async_check.so"}[sys.platform]
     shutil.copy(target / "release" / lib, work / "async.node")
-    subprocess.run(["node", str(HERE / "check_async.cjs"), str(work / "async.node")], check=True, timeout=60,
+    subprocess.run(["node", str(HERE / "check_async.cjs"), str(work / "async.node"), "streams" if streams else "lease"],
+                   check=True, timeout=60,
                    env={**os.environ, "UV_THREADPOOL_SIZE": "1"})
 
 

@@ -1,0 +1,10 @@
+// spec: R-6d-7 reject
+trusted rust type Ed = "::pruv_crypto::Ed25519";
+trusted rust fn begin(key: [u8], sig: [u8], inout err: i64) -> Option<Ed> ensures true = "::pruv_crypto::ed25519_begin";
+trusted rust fn finish(take v: Ed) -> bool ensures true = "::pruv_crypto::ed25519_finish";
+pub fn twice(k: [u8], sig: [u8]) -> bool {
+  let mut err: i64 = 0;
+  let Some(v) = begin(k, sig, inout err) else { return false; };
+  let first: bool = finish(move v);
+  return finish(move v);
+}

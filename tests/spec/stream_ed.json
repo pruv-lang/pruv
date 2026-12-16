@@ -1,0 +1,1 @@
+{"flags":["--rust-extern","pruv_crypto=adapter"],"gen_contains":["::pruv_crypto::ed25519_begin(","::pruv_crypto::ed25519_finish("]}

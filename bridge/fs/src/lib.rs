@@ -261,13 +261,40 @@ pub fn pread(file: &mut File, offset: i64, len: i64, err: &mut i64) -> Option<Ve
         *err = READ_FAILED;
         return None;
     }
+    positioned(file, err, |file, err| read_bytes(file, offset, len, err))
+}
+
+/// Read one prefix without changing the caller's cursor or allocating.
+/// A short read (including EOF) succeeds. Check err before using the buffer.
+#[inline]
+pub fn pread_into(file: &mut File, offset: i64, buf: &mut [u8], count: i64, err: &mut i64) -> i64 {
+    if offset < 0 || !(0..=1 << 40).contains(&count) || count as u64 > buf.len() as u64 {
+        *err = READ_FAILED;
+        return 0;
+    }
+    *err = 0;
+    if count == 0 {
+        return 0;
+    }
+    positioned(file, err, |file, err| {
+        read_at(file, &mut buf[..count as usize], offset as u64, err)
+    })
+    .unwrap_or(0) as i64
+}
+
+#[inline]
+fn positioned<T>(
+    file: &mut File,
+    err: &mut i64,
+    read: impl FnOnce(&File, &mut i64) -> Option<T>,
+) -> Option<T> {
     #[cfg(windows)]
     {
         // Windows seek_read moves the synchronous handle's cursor. Pruv
         // lends the handle exclusively, including the restore on failure.
         use std::io::{Seek, SeekFrom};
         let saved = output(file.stream_position(), err)?;
-        let result = read_bytes(file, offset, len, err);
+        let result = read(file, err);
         if file.seek(SeekFrom::Start(saved)).is_err() {
             *err = READ_FAILED;
             return None;
@@ -275,7 +302,21 @@ pub fn pread(file: &mut File, offset: i64, len: i64, err: &mut i64) -> Option<Ve
         result
     }
     #[cfg(unix)]
-    read_bytes(file, offset, len, err)
+    read(file, err)
+}
+
+#[inline]
+fn read_at(file: &File, buf: &mut [u8], position: u64, err: &mut i64) -> Option<usize> {
+    loop {
+        #[cfg(unix)]
+        let read = std::os::unix::fs::FileExt::read_at(file, buf, position);
+        #[cfg(windows)]
+        let read = std::os::windows::fs::FileExt::seek_read(file, buf, position);
+        match read {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            other => return output(other, err),
+        }
+    }
 }
 
 fn read_bytes(file: &File, offset: i64, len: i64, err: &mut i64) -> Option<Vec<u8>> {
@@ -292,17 +333,7 @@ fn read_bytes(file: &File, offset: i64, len: i64, err: &mut i64) -> Option<Vec<u
         }
         bytes.resize(start + count, 0);
         let position = offset as u64 + start as u64;
-        let n = loop {
-            #[cfg(unix)]
-            let read = std::os::unix::fs::FileExt::read_at(file, &mut bytes[start..], position);
-            #[cfg(windows)]
-            let read =
-                std::os::windows::fs::FileExt::seek_read(file, &mut bytes[start..], position);
-            match read {
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                other => break output(other, err)?,
-            }
-        };
+        let n = read_at(file, &mut bytes[start..], position, err)?;
         if n < count {
             bytes.truncate(start + n);
             break;
