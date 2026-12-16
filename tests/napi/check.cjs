@@ -219,11 +219,27 @@ async function interactive(dir) {
   } finally { await idle.close(); }
 
   if (process.platform === 'win32') {
-    // The failed closer reservation leaves the console available for a retry.
-    const retry = await m.interactive(process.execPath, 'process.stdout.write("retry")', true);
+    // ConPTY renders a screen, so a short-lived child can exit before its
+    // first update reaches the pipe. Read only the prefix of the same update
+    // and leave "retry" unread across the failed closer reservation.
+    const retry = await m.interactive(process.execPath, `
+      process.stdin.once('data', () => process.exit(0));
+      process.stdout.write('READY:retry\\r\\n');
+    `, true);
     let waited = false;
     try {
+      let prefix = '';
+      await eventually(() => {
+        for (;;) {
+          const b = retry.tryRead(1, 1);
+          if (!b) return false;
+          assert(b.length, `unexpected EOF before READY: ${JSON.stringify(prefix)}`);
+          prefix += b.toString('latin1');
+          if (prefix.endsWith('READY:')) return true;
+        }
+      }, 'retry child did not render its marker');
       process.env.PRUV_TEST_NO_CLOSER = '1';
+      assert.equal(retry.tryWrite(Buffer.from('\r')), 1);
       await eventually(() => {
         try { retry.poll(); return false; }
         catch (e) { assert.match(e.message, /no closer/); return true; }
@@ -237,10 +253,10 @@ async function interactive(dir) {
         chunks.push(b);
         return false;
       }, 'retry did not drain');
-      assert(Buffer.concat(chunks).toString().includes('retry'));
       const wait = retry.wait();
       waited = true;
       assert.equal(await wait, 0);
+      assert.match(Buffer.concat(chunks).toString(), /retry/);
     } finally {
       delete process.env.PRUV_TEST_NO_CLOSER;
       if (!waited) await retry.close();
