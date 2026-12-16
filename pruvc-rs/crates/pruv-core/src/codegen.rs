@@ -135,6 +135,8 @@ impl ::std::ops::Drop for pruv_Process {
         if let Some(mut c) = self.child.take() {
             if let Some(tree) = &self.tree { let _ = tree.kill(&mut c); }
             let _ = c.kill();
+            // Windows releases the child handle on drop, even if termination failed.
+            #[cfg(not(windows))]
             let _ = c.wait();
         }
     }
@@ -2432,6 +2434,7 @@ struct Gen<'a> {
     /// (vec_get) instead of by a per-call loop in the entry glue (see lazy_elem_params)
     lazy_elems: HashSet<(String, String)>,
     napi_streams: HashMap<String, String>,
+    napi_states: HashSet<String>,
     /// GAPFIX-12 item 6a (R-6f-9b): the read parts of record / enum entry parameters (missing = no entry walk)
     touch: HashMap<(String, String), crate::elem_touch::Touch>,
     /// R-6f-9a: lazy pairs whose equality-only reads need no length check.
@@ -2696,6 +2699,7 @@ impl<'a> Gen<'a> {
             lg: HashSet::new(),
             lazy_elems: HashSet::new(),
             napi_streams: HashMap::new(),
+            napi_states: HashSet::new(),
             touch: HashMap::new(),
             eq_elems: HashSet::new(),
             body_named: HashSet::new(),
@@ -3707,10 +3711,19 @@ impl<'a> Gen<'a> {
         let name = name.unwrap_or(f.name.as_str());
         let is_pub = is_pub.unwrap_or_else(|| !self.legacy_private(f));
         let checked = checked.unwrap_or(!self.trust);
+        // The opaque Node state is created and mutated only by verified entries.
+        // Keep the ordinary Rust boundary fully checked. The sibling adapter
+        // alone can vouch for the first argument's representation on reentry.
+        let state = is_pub && self.explicit && f.params.first().is_some_and(|p| self.napi_states.contains(&p.ty));
+        if state && name == f.name {
+            let alias = format!("pruv_napi_lease_{}", f.name);
+            self.entry(f, ps, param_types, ret, body_name, Some(&alias), Some(true), Some(checked))?;
+        }
+        let leased = state && name != f.name && name == format!("pruv_napi_lease_{}", f.name);
         let allow = self.allow;
         self.emit(0, allow);
         self.emit_inline(f);
-        let vis = if is_pub { self.pub_vis() } else { "" };
+        let vis = if leased { "pub(super) unsafe " } else if is_pub { self.pub_vis() } else { "" };
         let lifetime = if f.borrow_from.is_some() || f.params.iter().any(|p| p.view_source.is_some()) { "<'a>" } else { "" };
         let header = format!("{vis}fn {name}{lifetime}({ps}){ret} {{");
         self.emit(0, &header);
@@ -3725,7 +3738,7 @@ impl<'a> Gen<'a> {
         // T0 also applies under trust_callers. The same-crate adapter owns it in raw_entries = "crate".
         let host_entry = self.fmarks.get(&f.name).is_some_and(|m| m.host_entry);
         let mut guard = if is_pub && self.raw.as_deref() != Some("crate") { len_guard(f, host_entry) } else { Vec::new() };
-        let mut owned = if is_pub && host_entry { owned_len_guards(f, self) } else { Vec::new() };
+        let mut owned = if is_pub && host_entry { owned_len_guards_from(f, self, usize::from(leased)) } else { Vec::new() };
         let guarded: Vec<&str> = if guard.is_empty() { Vec::new() } else { len_params(f, host_entry).iter().map(|p| p.name.as_str()).collect() };
         let fusion = if checked { self.fuse_plan(f) } else { None };
         self.req_skip = if checked && fusion.is_none() {
@@ -10199,7 +10212,19 @@ pub fn gen_rust_napi(
     externs: &[(String, String)],
     asynchronous: &HashSet<String>,
 ) -> Result<(String, Option<String>), GenError> {
-    gen_rust_concrete_core(prog, verified, false, budget, foreign_checks, externs, false, Some(asynchronous)).map(|(s, m, _)| (s, m))
+    gen_rust_napi_states(prog, verified, budget, foreign_checks, externs, asynchronous, &[])
+}
+
+pub fn gen_rust_napi_states(
+    prog: &Program,
+    verified: bool,
+    budget: u64,
+    foreign_checks: &str,
+    externs: &[(String, String)],
+    asynchronous: &HashSet<String>,
+    states: &[String],
+) -> Result<(String, Option<String>), GenError> {
+    gen_rust_concrete_core(prog, verified, false, budget, foreign_checks, externs, false, Some((asynchronous, states))).map(|(s, m, _)| (s, m))
 }
 
 fn gen_rust_concrete_core(
@@ -10211,7 +10236,7 @@ fn gen_rust_concrete_core(
     externs: &[(String, String)],
     proven_entries: bool,
     // Some under --emit napi, with the entries selected by --napi-async.
-    napi: Option<&HashSet<String>>,
+    napi: Option<(&HashSet<String>, &[String])>,
 ) -> Result<(String, Option<String>, TrustData), GenError> {
     if !matches!(foreign_checks, "requires" | "all" | "off") {
         return Err(GenError::Msg("foreign_checks must be requires, all or off".to_string()));
@@ -10274,7 +10299,8 @@ fn gen_rust_concrete_core(
     crate::emit_common::set_type_disp(prog.explicit.as_ref().map(|x| x.tdisp.clone()).unwrap_or_default());
     let mut g = Gen::new(prog, verified, trust_callers, budget, foreign_checks);
     g.proven_entries = proven_entries;
-    if let Some(asynchronous) = napi.filter(|_| g.unchecked_collections() && prog.raw_entries.is_none()) {
+    if let Some((asynchronous, states)) = napi.filter(|_| g.unchecked_collections() && prog.raw_entries.is_none()) {
+        g.napi_states = crate::napi::select_states(prog, states).map_err(GenError::Diag)?.into_keys().collect();
         g.napi_streams = crate::napi::streams(prog, &g.lazy_elems);
         // R-7-9a: a pool task cannot read a JS array, so selected entries convert eagerly.
         g.napi_streams.retain(|f, _| !asynchronous.contains(f));
@@ -10826,6 +10852,10 @@ pub fn raw_module_with(mode: &str, items: &[(String, String, String, Vec<String>
 
 /// Validate host-built state and vectors in place. Flat elements need no loop.
 fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
+    owned_len_guards_from(f, g, 0)
+}
+
+fn owned_len_guards_from(f: &Function, g: &Gen, start: usize) -> Vec<String> {
     use crate::elem_touch::Touch;
     // GAPFIX-12 item 6a: `touch` = the parts some code reads (R-6f-9b); an unread field or payload is not walked
     fn visit(ty: &GType, path: &str, g: &Gen, helpers: &mut std::collections::BTreeMap<String, String>, touch: &Touch) -> Vec<String> {
@@ -10935,7 +10965,7 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
     }
     let mut helpers = std::collections::BTreeMap::new();
     // Other public entries already check direct String parameters in len_guard.
-    let mut lines: Vec<_> = f.params.iter().filter(|p| p.ty.starts_with("vec<") || p.ty.starts_with("hashmap<string,")
+    let mut lines: Vec<_> = f.params.iter().skip(start).filter(|p| p.ty.starts_with("vec<") || p.ty.starts_with("hashmap<string,")
         || p.ty == "string" && g.raw.as_deref() == Some("crate")
         || g.table.decl(&p.ty).is_some() || GType::from_key(&p.ty).owns_string() || read_option(&p.ty))
         .flat_map(|p| {
@@ -13081,6 +13111,8 @@ impl ::std::ops::Drop for pruv_Process {
         if let Some(mut c) = self.child.take() {
             if let Some(tree) = &self.tree { let _ = tree.kill(&mut c); }
             let _ = c.kill();
+            // Windows releases the child handle on drop, even if termination failed.
+            #[cfg(not(windows))]
             let _ = c.wait();
         }
     }
