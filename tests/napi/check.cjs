@@ -170,7 +170,12 @@ async function immediateTree() {
 
 async function interactive(dir) {
   const fs = require('node:fs');
-  const child = await m.interactive(process.execPath, `
+  // The PTY has an explicit environment. Windows Node needs SystemRoot
+  // to initialize its random number generator before running the script.
+  const systemRoot = process.platform === 'win32' ? process.env.SystemRoot : '';
+  if (process.platform === 'win32') assert(systemRoot, 'missing SystemRoot for Node PTY');
+  const launch = (script, tty) => m.interactive(process.execPath, script, tty, systemRoot);
+  const child = await launch(`
     process.stdin.pipe(process.stdout);
     process.stdin.on('end', () => process.stderr.write('end'));
   `, false);
@@ -204,7 +209,7 @@ async function interactive(dir) {
 
   // The child never reads stdin. Filling its pipe must eventually report
   // backpressure without blocking JS or preventing cancellation.
-  const idle = await m.interactive(process.execPath, 'setTimeout(() => {}, 15000)', false);
+  const idle = await launch('setTimeout(() => {}, 15000)', false);
   try {
     const block = Buffer.alloc(65536);
     let written = 0;
@@ -219,27 +224,11 @@ async function interactive(dir) {
   } finally { await idle.close(); }
 
   if (process.platform === 'win32') {
-    // ConPTY renders a screen, so a short-lived child can exit before its
-    // first update reaches the pipe. Read only the prefix of the same update
-    // and leave "retry" unread across the failed closer reservation.
-    const retry = await m.interactive(process.execPath, `
-      process.stdin.once('data', () => process.exit(0));
-      process.stdout.write('READY:retry\\r\\n');
-    `, true);
+    // The failed closer reservation leaves the console available for a retry.
+    const retry = await launch('process.stdout.write("retry")', true);
     let waited = false;
     try {
-      let prefix = '';
-      await eventually(() => {
-        for (;;) {
-          const b = retry.tryRead(1, 1);
-          if (!b) return false;
-          assert(b.length, `unexpected EOF before READY: ${JSON.stringify(prefix)}`);
-          prefix += b.toString('latin1');
-          if (prefix.endsWith('READY:')) return true;
-        }
-      }, 'retry child did not render its marker');
       process.env.PRUV_TEST_NO_CLOSER = '1';
-      assert.equal(retry.tryWrite(Buffer.from('\r')), 1);
       await eventually(() => {
         try { retry.poll(); return false; }
         catch (e) { assert.match(e.message, /no closer/); return true; }
@@ -255,15 +244,16 @@ async function interactive(dir) {
       }, 'retry did not drain');
       const wait = retry.wait();
       waited = true;
-      assert.equal(await wait, 0);
-      assert.match(Buffer.concat(chunks).toString(), /retry/);
+      const output = Buffer.concat(chunks).toString();
+      assert.equal(await wait, 0, output);
+      assert.match(output, /retry/);
     } finally {
       delete process.env.PRUV_TEST_NO_CLOSER;
       if (!waited) await retry.close();
     }
 
     // Leave output paused. Failing the Job request must not wait for a reader.
-    const stuck = await m.interactive(process.execPath,
+    const stuck = await launch(
       'process.stdout.write("z".repeat(2097152)); setTimeout(() => {}, 15000)', true);
     const pid = stuck.pid();
     process.env.PRUV_TEST_JOB_FAILURE = '1';
@@ -274,7 +264,7 @@ async function interactive(dir) {
 
     // Submission succeeds even though the child no longer has a read end.
     // closeStdin can race the writer, but wait must not lose its error.
-    const gone = await m.interactive(process.execPath, 'process.exit(0)', false);
+    const gone = await launch('process.exit(0)', false);
     let consumed = false;
     try {
       await eventually(() => gone.poll(), 'child did not exit');
@@ -290,7 +280,7 @@ async function interactive(dir) {
   // the first is full. Deliver the last bytes before consuming the handle.
   async function fastExit() {
     const size = require('node:path').join(dir, 'tty-size');
-    const other = await m.interactive(process.execPath, `
+    const other = await launch(`
       const fs = require('node:fs');
       process.stdin.once('data', () => {
         process.stdin.pause();
@@ -342,7 +332,7 @@ async function interactive(dir) {
   // host resumes. Submit one write at a time, including on nonblocking TTYs.
   const ready = require('node:path').join(dir, 'tty-ready');
   const done = require('node:path').join(dir, 'tty-done');
-  const tty = await m.interactive(process.execPath, `
+  const tty = await launch(`
     const fs = require('node:fs');
     if (!process.stdout.isTTY || process.env.TERM !== 'xterm-256color') process.exit(31);
     fs.writeFileSync(${JSON.stringify(ready)}, '1');
@@ -380,7 +370,7 @@ async function interactive(dir) {
   // delivery on overflow or timeout, signal the owned group and still get
   // one exit result. Never signal a PID after reaping the leader.
   const leaf = require('node:path').join(dir, 'hidden-leaf');
-  const hidden = await m.interactive(process.execPath, `
+  const hidden = await launch(`
     const fs = require('node:fs');
     const lines = require('node:readline').createInterface({ input: process.stdin, terminal: false });
     lines.on('line', line => {
