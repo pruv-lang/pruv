@@ -351,15 +351,36 @@ async function interactive(dir) {
     await fastExit();
     await new Promise(resolve => setTimeout(resolve, 100));
     assert(!fs.existsSync(done), 'PTY drained while paused');
-    let total = 0;
-    await eventually(() => {
-      for (let i = 0; i < 128; ++i) {
-        const buf = tty.tryRead(1, 65536);
-        if (!buf || !buf.length) break;
-        total += buf.length;
+    const start = performance.now();
+    let total = 0, reads = 0, lastRead = 0, eof = false, marked = false;
+    try {
+      while (!marked) {
+        const before = total;
+        for (let i = 0; i < 128; ++i) {
+          const buf = tty.tryRead(1, 65536);
+          if (buf === null) break;
+          if (!buf.length) { eof = true; break; }
+          total += buf.length;
+          reads++;
+        }
+        const elapsed = performance.now() - start;
+        if (total !== before) lastRead = elapsed;
+        assert(!eof, 'unexpected EOF while resuming PTY');
+        // A 1 ms timer can cost a full Windows timer tick per ConPTY burst.
+        // Yield to the event loop between bursts, backing off once idle.
+        const active = process.platform === 'win32' && reads > 0 && elapsed - lastRead < 2;
+        if (total !== before || !active) marked = fs.existsSync(done);
+        if (marked) break;
+        assert(elapsed < 3000, 'PTY did not resume');
+        if (active) await new Promise(setImmediate);
+        else await new Promise(resolve => setTimeout(resolve, 1));
       }
-      return fs.existsSync(done);
-    }, 'PTY did not resume', 1);
+    } finally {
+      if (process.platform === 'win32' || !marked) {
+        console.log('PTY resume', JSON.stringify({ mode: process.argv[4], bytes: total, reads,
+          lastReadMs: Math.round(lastRead), elapsedMs: Math.round(performance.now() - start), eof, marked }));
+      }
+    }
     assert(total > 0);
     if (process.platform !== 'win32') assert(total >= 1048576);
   } finally { await tty.close(); }
