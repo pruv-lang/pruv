@@ -41,18 +41,15 @@ fn named(data: [u8], start: i64, n: i64, name: str) -> bool
 // The package relationships must select the same parts as the file names.
 pub fn parts(data:[u8], budget:i64, sheet:bool) -> Vec<Part> ! alloc {
   let empty:Vec<Part> = vec_new::<Part>();
-  match zip_total(data) {
-    Total::Bytes(n) => { if n>budget { return move empty; } }
-    _ => { return move empty; }
-  }
   let end:i64=len(data)-22;
   let mut count:i64=3;
   if sheet { count=5; }
   if end<0 || load_le(data,end,4)!=101010256 || load_le(data,end+10,2)!=count { return move empty; }
   let mut at:i64=load_le(data,end+16,4);
+  let mut total:i64=0;
   let mut out:Vec<Part> = vec_new::<Part>();
   for i in 0..count
-    invariant 0<=at && at<=4294967295+len(data)+196605 && len(out)==i
+    invariant 0<=at && at<=4294967295+len(data)+196605 && len(out)==i && 0<=total && total<=i*4294967294
   {
     if at+46>end || load_le(data,at,4)!=33639248 { return move empty; }
     let n:i64=load_le(data,at+28,2);
@@ -69,6 +66,8 @@ pub fn parts(data:[u8], budget:i64, sheet:bool) -> Vec<Part> ! alloc {
     let local:i64=load_le(data,at+42,4);
     let compressed:i64=load_le(data,at+20,4);
     let size:i64=load_le(data,at+24,4);
+    if size==4294967295 || total+size>budget { return move empty; }
+    total=total+size;
     if local+30+n>end || load_le(data,local,4)!=67324752 || load_le(data,at+10,2)!=8 || load_le(data,at+8,2)!=0 { return move empty; }
     if load_le(data,local+26,2)!=n || load_le(data,local+8,2)!=8 || load_le(data,local+6,2)!=0 { return move empty; }
     for k in 0..n { if data[local+30+k]!=data[at+46+k] { return move empty; } }

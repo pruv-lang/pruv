@@ -202,11 +202,17 @@ pub fn read_pages(pages:Vec<Page>,limit:i64,budget:i64) -> Body ! alloc
 pub fn query_terms(query:str) -> Vec<String> ! alloc {
   return crate::search::tokenize(query);
 }
-pub fn recent_index(b:[u8],words:Vec<String>) -> crate::search::Index ! alloc {
-  return crate::search::recent(b,words);
+pub fn term_directory(b:[u8]) -> crate::search::Directory ! alloc {
+  return crate::search::directory(b);
 }
-pub fn rank(sources:Vec<crate::search::Source>,minimum:f64,budget:f64,limit:f64) -> crate::search::ResultSet ! alloc {
-  return crate::search::rank(sources,minimum,budget,limit);
+pub fn recent_index(b:[u8],words:Vec<String>,dir:crate::search::Directory) -> crate::search::Index ! alloc {
+  return crate::search::recent(b,words,dir);
+}
+pub fn collect_hits(source:crate::search::Source,i:i64,minimum:f64) -> Vec<crate::search::Hit> ! alloc {
+  return crate::search::collect_hits(source,i,minimum);
+}
+pub fn rank(take hits:Vec<crate::search::Hit>,budget:f64,limit:f64) -> crate::search::ResultSet ! alloc {
+  return crate::search::rank(move hits,budget,limit);
 }
 
 pub struct Pixels { w:i64, h:i64, data:[u8] }
