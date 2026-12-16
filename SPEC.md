@@ -9624,7 +9624,11 @@ borrow a handle declared as `"::pruv_fs::Cancel"` as its first parameter, or imm
 after a native process state. The latter also permits `fs` alongside `proc` and optional
 `alloc`. Use the default worker mode. A synchronous export, a consuming input or a
 returned Cancel is rejected (`codegen/napi_glue` or an earlier `type/entry_signature`
-for an invalid handle signature). The required JS argument is an AbortSignal. Use napi-rs 3.17.0 for its
+for an invalid handle signature). The required JS argument is an AbortSignal or a PruvCancel from this module.
+Constructing `new PruvCancel()` creates one shared atomic stop flag. Its `cancel()`
+sets the flag permanently for every call sharing it. Workers retain the flag, not
+the JS object, and poll it directly without listeners or JS calls. This alternative
+controls cooperation only. For an AbortSignal, use napi-rs 3.17.0 for its
 standalone abort callbacks, including immediate notification for an already aborted signal.
 The worker receives its own flag. Aborting sets the flag on the JS thread, observable
 at the next `cancelled` check. An already aborted input starts set. This signal alone

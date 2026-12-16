@@ -355,7 +355,7 @@ impl Emitter<'_> {
                 }
                 cooperative = true;
                 self.emitted.insert("#cancel".into());
-                params.push(format!("#[napi(ts_arg_type = \"AbortSignal\")] {n}: napi::bindgen_prelude::Object<'_>"));
+                params.push(format!("#[napi(ts_arg_type = \"AbortSignal | PruvCancel\")] {n}: pruv_async::StopInput<'_>"));
                 writeln!(bindings, "        let watch = pruv_async::watch(&env, {n})?;").unwrap();
                 args.push("&watch.flag".into());
                 continue;
@@ -844,7 +844,7 @@ fn emit_glue(rs: &str, program: &Program, options: &Options<'_>, llvm: bool) -> 
     }
     let bytes = emitter.emitted.contains("#bytes");
     let reader = bytes && options.fs_reader;
-    let generated = [("ProcessHandle", emitter.emitted.contains("#process")), ("PruvBytes", bytes),
+    let generated = [("PruvCancel", emitter.emitted.contains("#cancel")), ("ProcessHandle", emitter.emitted.contains("#process")), ("PruvBytes", bytes),
         ("emptyPruvBytes", bytes), ("copyPruvBytes", bytes), ("readPruvBytes", reader)];
     let classes: Vec<_> = emitter.states.iter().filter(|(ty, _)| emitter.emitted.contains(&format!("PruvState_{ty}")))
         .map(|(_, js)| (js.as_str(), true)).collect();
@@ -1408,6 +1408,24 @@ const ASYNC: &str = r#"
 // R-7-9e. Never pass the cooperative signal to AsyncTask: it only changes
 // the value observed by checked code, independently of delivery cancellation.
 const COOPERATIVE: &str = r#"
+        #[napi_derive::napi]
+        pub struct PruvCancel {
+            flag: Arc<::pruv_fs::Cancel>,
+        }
+
+        #[napi_derive::napi]
+        impl PruvCancel {
+            #[napi(constructor)]
+            pub fn new() -> Self {
+                Self { flag: Arc::new(::pruv_fs::new_cancel(-1)) }
+            }
+            #[napi]
+            pub fn cancel(&self) { self.flag.cancel(); }
+        }
+
+        pub(super) type StopInput<'a> = napi::bindgen_prelude::Either<
+            napi::bindgen_prelude::ClassInstance<'a, PruvCancel>, Object<'a>>;
+
         pub(super) struct Watch {
             pub(super) flag: Arc<::pruv_fs::Cancel>,
             env: sys::napi_env,
@@ -1421,8 +1439,14 @@ const COOPERATIVE: &str = r#"
             fn drop(&mut self) { release(self.env, &self.signal); }
         }
 
-        pub(super) fn watch(env: &Env, signal: Object<'_>) -> napi::Result<Watch> {
+        pub(super) fn watch(env: &Env, input: StopInput<'_>) -> napi::Result<Watch> {
             let raw = env.raw();
+            let signal = match input {
+                StopInput::A(token) => return Ok(Watch {
+                    flag: token.flag.clone(), env: raw, signal: SignalRef(std::ptr::null_mut()),
+                }),
+                StopInput::B(signal) => signal,
+            };
             let derived = derive(raw, signal.raw())?;
             let (listener, signal) = listen(raw, derived)?;
             let watch = Watch { flag: Arc::new(::pruv_fs::new_cancel(-1)), env: raw, signal };

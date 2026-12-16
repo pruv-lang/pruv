@@ -413,7 +413,7 @@ pub fn close_write(file: WriteFile) {
 /// itself, so fixtures can stop at a fixed point. Only the copying thread checks.
 pub struct Cancel {
     set: Arc<AtomicBool>,
-    remaining: AtomicI64,
+    remaining: Option<AtomicI64>,
 }
 
 impl Cancel {
@@ -426,22 +426,24 @@ impl Cancel {
 pub fn new_cancel(after: i64) -> Cancel {
     Cancel {
         set: Arc::new(AtomicBool::new(after == 0)),
-        remaining: AtomicI64::new(after),
+        remaining: (after > 0).then(|| AtomicI64::new(after)),
     }
 }
 
+#[inline]
 pub fn cancelled(flag: &Cancel) -> bool {
     if flag.set.load(Ordering::Relaxed) {
         return true;
     }
-    match flag.remaining.load(Ordering::Relaxed) {
-        n if n < 0 => false,
+    // Normal workers only load the shared stop bit. Counts are for fixtures.
+    let Some(remaining) = &flag.remaining else { return false };
+    match remaining.load(Ordering::Relaxed) {
         0 => {
             flag.cancel();
             true
         }
         n => {
-            flag.remaining.store(n - 1, Ordering::Relaxed);
+            remaining.store(n - 1, Ordering::Relaxed);
             false
         }
     }
