@@ -311,7 +311,8 @@ impl Emitter<'_> {
         Ok(Some(Mapping { js: format!("Option<{name}>"), expr: format!("answer.map({name})") }))
     }
 
-    fn wrapper(&mut self, h: &Header, js: &str, worker: bool, serial: bool, sync_fs: bool, proc_state: bool) -> Result<String, String> {
+    #[allow(clippy::too_many_arguments)]
+    fn wrapper(&mut self, h: &Header, js: &str, worker: bool, serial: bool, sync_fs: bool, proc_state: bool, leased: bool) -> Result<String, String> {
         let mut params = Vec::new();
         let mut args = Vec::new();
         let mut bindings = String::new();
@@ -448,6 +449,12 @@ impl Emitter<'_> {
             self.map(ty, "answer", false)?
         };
         let name = &h.name;
+        let call = if leased && lease.is_some() {
+            // SAFETY: a0 is the opaque Pruv-owned state, never a decoded JS record.
+            format!("unsafe {{ super::pruv_impl::pruv_napi_lease_{name}({}) }}", args.join(", "))
+        } else {
+            format!("super::pruv_impl::{name}({})", args.join(", "))
+        };
         if worker {
             params.insert(0, "env: napi::Env".into());
             if let Some(access) = lease {
@@ -462,11 +469,11 @@ impl Emitter<'_> {
     pub fn export_{name}({}) -> napi::Result<PromiseRaw<'static, {}>> {{
 {bindings}        thread_local! {{ static QUEUE: Queue = Default::default(); }}
         pruv_async::serial(env, &QUEUE, |env| advance(&QUEUE, env), signal, a0, move |a0| {{
-            let answer = checked(|| super::pruv_impl::{name}({}))?{unwrap};
+            let answer = checked(|| {call})?{unwrap};
             Ok({})
         }}, {deliver})
     }}
-"#, params.join(", "), result, args.join(", "), m.expr));
+"#, params.join(", "), result, m.expr));
             }
             let queue = if let Some(lane) = lane {
                 format!("        let queue = Some(&{lane});")
@@ -479,16 +486,16 @@ impl Emitter<'_> {
     pub fn export_{name}({}) -> napi::Result<PromiseRaw<'static, {}>> {{
 {bindings}{queue}
         submit(env, queue, move || {{
-{acquire}            let answer = checked(|| super::pruv_impl::{name}({}))?{unwrap};
+{acquire}            let answer = checked(|| {call})?{unwrap};
             Ok({})
         }})
     }}
-"#, params.join(", "), m.js, args.join(", "), m.expr));
+"#, params.join(", "), m.js, m.expr));
         }
         // A borrowed state returns only after its result converts. A failed inout call
         // or conversion drops the lease, which marks the state failed.
         let ok = if restore.is_empty() { format!("        Ok({})\n", m.expr) } else { format!("        let value = {};\n{restore}        Ok(value)\n", m.expr) };
-        Ok(format!("    #[napi(js_name = {js:?}{ts})]\n    pub fn export_{name}({}) -> napi::Result<{}> {{\n{bindings}{acquire}        let answer = checked(|| super::pruv_impl::{name}({}))?{unwrap};\n{ok}    }}\n", params.join(", "), m.js, args.join(", ")))
+        Ok(format!("    #[napi(js_name = {js:?}{ts})]\n    pub fn export_{name}({}) -> napi::Result<{}> {{\n{bindings}{acquire}        let answer = checked(|| {call})?{unwrap};\n{ok}    }}\n", params.join(", "), m.js))
     }
 
     // R-7-9a/b: one independent libuv task per call, without a FIFO or handle lane.
@@ -639,7 +646,7 @@ pub struct Options<'a> {
 }
 
 // R-7-9d: map each --napi-state name to its Rust type and JS class name.
-fn select_states(program: &Program, names: &[String]) -> Result<HashMap<String, String>, PruvError> {
+pub(crate) fn select_states(program: &Program, names: &[String]) -> Result<HashMap<String, String>, PruvError> {
     let mut states = HashMap::new();
     for name in names {
         let fail = |detail: &str| PruvError::new("codegen", 0, 0, "napi_glue",
@@ -737,6 +744,9 @@ pub fn llvm_glue(rs: &str, program: &Program, options: &Options<'_>, verified: b
 fn emit_glue(rs: &str, program: &Program, options: &Options<'_>, llvm: bool) -> Result<String, PruvError> {
     let headers: HashMap<_, _> = rs.lines().filter_map(parse_header).map(|h| (h.name.clone(), h)).collect();
     let states = select_states(program, options.states)?;
+    let leases: HashSet<_> = rs.lines()
+        .filter_map(|line| line.strip_prefix("pub(super) unsafe fn pruv_napi_lease_"))
+        .filter_map(|rest| rest.split(['(', '<']).next()).collect();
     let mut emitter = Emitter { program, records: String::new(), emitted: HashSet::new(), states, taking: false, llvm };
     let mut names = HashSet::new();
     let mut wrappers = String::new();
@@ -770,7 +780,7 @@ fn emit_glue(rs: &str, program: &Program, options: &Options<'_>, llvm: bool) -> 
         let worker = !inline && f.effects.iter().any(|e| e != "alloc");
         workers += usize::from(worker);
         let proc_state = proc && f.effects.iter().all(|e| matches!(e.as_str(), "proc" | "alloc"));
-        wrappers.push_str(&emitter.wrapper(header, &js, worker, proc, sync_fs, proc_state).map_err(|ty| error(format!("unsupported type {ty}")))?);
+        wrappers.push_str(&emitter.wrapper(header, &js, worker, proc, sync_fs, proc_state, leases.contains(name.as_str())).map_err(|ty| error(format!("unsupported type {ty}")))?);
     }
     if emitter.emitted.contains("#process") {
         use crate::foreign_shim::{walk_stmts, Node};
@@ -1639,9 +1649,17 @@ const READER: &str = r#"
         }
 "#;
 
+// The Node finalizer must not block on Windows if termination failed.
+// Windows releases the child handle on drop. Unix still needs a reaper.
+pub(crate) fn process_runtime(mut runtime: String) -> String {
+    let wait = runtime.find("            let _ = c.wait();").expect("process Drop wait");
+    runtime.insert_str(wait, "            #[cfg(not(windows))]\n");
+    runtime
+}
+
 // Keep the native child and the Job private to the generated implementation.
 pub(crate) fn process_access(has_loop: bool, direct: bool) -> String {
-    if direct { return DIRECT_PROCESS.into(); }
+    if direct { return [DIRECT_PROCESS, CLOSE_DIRECT].concat(); }
     let start = if has_loop { "if !pruv_proc_start(q) { return Err(3); }" } else { "" };
     r#"
 #[allow(non_camel_case_types, dead_code)]
@@ -1702,11 +1720,42 @@ impl pruv_Process {
         pruv_proc_poll(self)
     }
     pub(super) fn node_finish(self, kill: bool) -> ::std::result::Result<i64, i64> {
-        pruv_proc_finish(self, kill)
+        #[cfg(windows)]
+        let mut this = self;
+        #[cfg(not(windows))]
+        let this = self;
+        #[cfg(windows)]
+        if kill && this.error == 0 && this.session.is_none() && this.tree.is_none()
+            && this.outq.is_none() && this.errq.is_none() {
+            if let Some(child) = this.child.take() { return pruv_close_direct(child); }
+        }
+        pruv_proc_finish(this, kill)
     }
 }
-"#.replace("START_READER", start)
+"#.replace("START_READER", start) + CLOSE_DIRECT
 }
+
+// TerminateProcess can fail or return before the process has stopped. Never
+// pin an async worker in wait() on the close path. Dropping the Windows handle
+// requires no further reaper. Report an unconfirmed close on timeout.
+const CLOSE_DIRECT: &str = r#"
+#[cfg(windows)]
+fn pruv_close_direct(mut child: ::std::process::Child) -> ::std::result::Result<i64, i64> {
+    if let Ok(Some(status)) = child.try_wait() { return Ok(pruv_proc_status(status)); }
+    let failed = child.kill().is_err();
+    let start = ::std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(pruv_proc_status(status)),
+            _ if failed => return Err(6),
+            Err(_) => return Err(5),
+            Ok(None) => {}
+        }
+        if start.elapsed().as_millis() >= 250 { return Err(6); }
+        ::std::thread::sleep(::std::time::Duration::from_millis(5));
+    }
+}
+"#;
 
 // A successful direct spawn has no streams, pending error or tree. Keep the
 // fallback kill/reap guard until compute, including when JS loses the handle.
@@ -1762,10 +1811,8 @@ impl pruv_Process {
 impl ::std::ops::Drop for pruv_NodeProcess {
     fn drop(&mut self) {
         if let Some(mut child) = self.0.take() {
-            let killed = child.kill();
-            #[cfg(windows)]
-            if killed.is_err() { return; }
-            let _ = killed;
+            let _ = child.kill();
+            #[cfg(not(windows))]
             let _ = child.wait();
         }
     }
@@ -1782,12 +1829,11 @@ impl pruv_NodeProcess {
     #[inline(always)]
     pub(super) fn node_finish(mut self, kill: bool) -> ::std::result::Result<i64, i64> {
         let mut child = self.0.take().unwrap();
-        // Tolerate an exit racing the kill. On Windows do not wait
-        // indefinitely for a process that rejected the request.
+        #[cfg(windows)]
+        if kill { return pruv_close_direct(child); }
+        // Tolerate an exit racing the kill.
         let failed = kill && !matches!(child.try_wait(), Ok(Some(_)))
             && child.kill().is_err() && !matches!(child.try_wait(), Ok(Some(_)));
-        #[cfg(windows)]
-        if failed { return Err(6); }
         let status = child.wait();
         if failed { Err(6) } else { status.map(pruv_proc_status).map_err(|_| 5) }
     }
