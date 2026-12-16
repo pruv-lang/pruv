@@ -354,7 +354,12 @@ def check(work):
         code = file.read_text(encoding="utf-8")
         assert "answer.map(PruvRows_Usage)" in code
         assert "collect::<napi::Result<Vec" not in code and "PruvOut_Usage" not in code
-        assert 'set_c_named_property(c"imageName"' in code
+        assert "#[napi(object)]\n    pub struct PruvRow_Usage" in code
+        assert '#[napi(js_name = "imageName")]' in code and "set_c_named_property" not in code
+        assert "iter.by_ref().take(256)" in code and "env.run_in_scope" in code
+        assert "let row = PruvRow_Usage {" in code and "pid: integer(v.pid as f64," in code
+        assert "PruvRow_Usage::to_napi_value(raw, row)?" in code
+        assert "napi_set_element(raw, array, i as u32, obj)" in code
     assert "pruv__adopt_vec_drop(" not in code and "v.image_name.into_string()" in code
     result = compile_entry(HERE / "usage.pruv", *flags, "--no-verify", dest=generated)
     assert result.returncode == 1 and json.loads(result.stdout)["code"] == "napi_glue", result

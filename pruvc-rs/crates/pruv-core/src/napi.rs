@@ -250,7 +250,9 @@ impl Emitter<'_> {
         }
         let name = format!("PruvRows_{item}");
         if self.emitted.insert(name.clone()) {
+            let row = format!("PruvRow_{item}");
             let mut fields = String::new();
+            let mut init = String::new();
             let mut keys = HashSet::new();
             for field in &record.fields {
                 let key = &field.name;
@@ -258,12 +260,14 @@ impl Emitter<'_> {
                 if js.is_empty() || !keys.insert(js.clone()) {
                     return Err(format!("{item}.{key} (ambiguous JS field)"));
                 }
+                let mapped = self.map(&normalize(&crate::emit_common::rty(&field.ty, false)), &format!("v.{key}"), false)?;
                 let value = if self.llvm && field.ty == "string" {
                     format!("v.{key}.into_string()")
                 } else {
-                    self.map(&normalize(&crate::emit_common::rty(&field.ty, false)), &format!("v.{key}"), false)?.expr
+                    mapped.expr
                 };
-                writeln!(fields, "                        obj.set_c_named_property(c{js:?}, {value})?;").unwrap();
+                writeln!(fields, "        #[napi(js_name = {js:?})]\n        pub {key}: {},", mapped.js).unwrap();
+                writeln!(init, "                            {key}: {value},").unwrap();
             }
             let path = if self.llvm { "pruv_elements::" } else { "" };
             let send = if self.llvm {
@@ -271,6 +275,10 @@ impl Emitter<'_> {
                 "\n    // Rows own only scalar fields and PruvText buffers from the Rust allocator.\n    unsafe impl Send for ".to_owned() + &name + " {}"
             } else { String::new() };
             writeln!(self.records, r#"
+    // Define all properties together, keeping only one converted row on the stack.
+    #[napi(object)]
+    pub struct {row} {{
+{fields}    }}
     pub struct {name}(Vec<super::pruv_impl::{path}{item}>);{send}
     impl napi::bindgen_prelude::TypeName for {name} {{
         fn type_name() -> &'static str {{ "Array" }}
@@ -278,7 +286,7 @@ impl Emitter<'_> {
     }}
     impl napi::bindgen_prelude::ToNapiValue for {name} {{
         unsafe fn to_napi_value(raw: napi::sys::napi_env, rows: Self) -> napi::Result<napi::sys::napi_value> {{
-            use napi::{{sys, JsValue, bindgen_prelude::{{JsObjectValue, Object}}}};
+            use napi::{{sys, bindgen_prelude::ToNapiValue}};
             let env = napi::Env::from_raw(raw);
             let len = rows.0.len();
             if len > u32::MAX as usize {{ return Err(napi::Error::from_reason("table too large")); }}
@@ -288,8 +296,10 @@ impl Emitter<'_> {
             while iter.len() != 0 {{
                 env.run_in_scope(|| {{
                     for (i, v) in iter.by_ref().take(256) {{
-                        let mut obj = Object::new(&env)?;
-{fields}                        napi::check_status!(unsafe {{ sys::napi_set_element(raw, array, i as u32, obj.raw()) }})?;
+                        let row = {row} {{
+{init}                        }};
+                        let obj = unsafe {{ {row}::to_napi_value(raw, row)? }};
+                        napi::check_status!(unsafe {{ sys::napi_set_element(raw, array, i as u32, obj) }})?;
                     }}
                     Ok(())
                 }})?;
