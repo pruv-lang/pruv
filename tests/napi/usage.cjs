@@ -22,7 +22,7 @@ async function main() {
     return;
   }
   assert.equal(await m.usage(-1), null);
-  await check(0);
+  for (const n of [0, 255, 256, 257]) await check(n);
   // Queue a valid call before each conversion fails, across the scope boundary.
   for (const index of [255, 256, 257, 300]) {
     const bad = assert.rejects(m.usage(-index), { code: 'InvalidArg', message: 'expected a safe integer in range' });

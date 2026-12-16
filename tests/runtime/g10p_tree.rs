@@ -43,8 +43,30 @@ fn main() {
         for name in [exe.file_name().unwrap(), exe.file_stem().unwrap()] {
             assert_eq!(sol::terminal(name.to_str().unwrap(), path, 80, false, input), 22);
         }
-        // An empty PATH still permits Windows system commands.
+        // A non-exe suffix must survive both PATH lookup and an explicit path.
+        let dir = std::env::current_dir().unwrap().join("pty path");
+        std::fs::create_dir(&dir).unwrap();
+        let com = dir.join("tool.com");
+        std::fs::copy(exe, &com).unwrap();
+        std::fs::write(dir.join("tool.com.exe"), b"wrong suffix").unwrap();
+        assert_eq!(sol::terminal("tool.com", dir.to_str().unwrap(), 80, false, input), 22);
+        assert_eq!(sol::terminal(com.to_str().unwrap(), "", 80, false, input), 22);
+
+        // A long explicit application name must not be parsed from argv[0].
+        let deep = dir.join("a".repeat(140)).join("b".repeat(140));
+        std::fs::create_dir_all(&deep).unwrap();
+        let deep = std::fs::canonicalize(deep).unwrap();
+        std::fs::copy(exe, deep.join("tool.exe")).unwrap();
+        for name in ["tool.exe", "tool"] {
+            assert_eq!(sol::terminal(deep.join(name).to_str().unwrap(), "", 80, false, input), 22);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // With an empty child PATH the system directory wins over the
+        // driver's private working directory, which contains an invalid image.
+        std::fs::File::create_new("cmd.exe").unwrap();
         assert_eq!(sol::terminal("cmd.exe", "", 80, true, input), 92);
+        std::fs::remove_file("cmd.exe").unwrap();
     }
     assert_eq!(sol::direct(&file, "direct", ".", false), 7);
     assert_eq!(sol::direct(&file, "sleep", "", true), if cfg!(windows) { 1 } else { -9 });

@@ -217,7 +217,15 @@ async function procStates() {
   };
   try {
     m.failConversion();
-    await assert.rejects(update(converting), { message: 'injected JS conversion failure' });
+    const failure = { message: 'injected JS conversion failure' };
+    await assert.rejects(m.trackerRead(converting), failure);
+    assert(reentered);
+    // A failed read restores the lease for synchronous and asynchronous use.
+    assert.equal(m.trackerCount(converting), 0);
+    assert.equal(await m.trackerRead(converting), 0);
+    reentered = false;
+    m.failConversion();
+    await assert.rejects(update(converting), failure);
   } finally { delete globalThis.probeBusy; }
   assert(reentered);
   assert.throws(() => m.trackerCount(converting), { message: 'state failed' });

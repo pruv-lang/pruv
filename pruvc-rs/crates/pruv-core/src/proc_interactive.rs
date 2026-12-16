@@ -212,7 +212,10 @@ mod pruv_interactive {
     #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
     compile_error!("interactive Unix processes require Linux or macOS");
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(all(target_os = "linux", not(any(target_arch = "x86_64", target_arch = "aarch64"))))]
+    compile_error!("interactive Linux processes require x86_64 or aarch64 ioctl constants");
+
+    #[cfg(any(target_os = "macos", all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"))))]
     mod platform {
         use super::*;
         use std::os::{
@@ -358,10 +361,10 @@ mod pruv_interactive {
     mod platform {
         use super::*;
         use std::{
-            ffi::{c_void, OsStr},
+            ffi::{c_void, OsStr, OsString},
             mem::size_of,
             os::windows::{
-                ffi::OsStrExt,
+                ffi::{OsStrExt, OsStringExt},
                 io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
             },
             ptr::{null, null_mut},
@@ -397,6 +400,8 @@ mod pruv_interactive {
 
         #[link(name = "kernel32")]
         unsafe extern "system" {
+            fn GetSystemDirectoryW(path: *mut u16, size: u32) -> u32;
+            fn GetWindowsDirectoryW(path: *mut u16, size: u32) -> u32;
             fn CreatePipe(read: *mut RawHandle, write: *mut RawHandle, attrs: *mut c_void, size: u32) -> i32;
             fn PeekNamedPipe(
                 h: RawHandle,
@@ -644,26 +649,55 @@ mod pruv_interactive {
             line.extend(std::iter::repeat_n(92, slashes * 2));
             line.push(34);
         }
-        // CreateProcessW does not search the supplied environment. Honor its
-        // PATH first for bare names, then let Windows resolve the quoted argv[0].
-        fn application(cmd: &Command) -> Option<Vec<u16>> {
+        fn application(cmd: &Command) -> io::Result<Vec<u16>> {
+            use std::{env, path::{Path, PathBuf}};
+
+            fn directory(get: unsafe extern "system" fn(*mut u16, u32) -> u32) -> Option<PathBuf> {
+                let mut buf = vec![0u16; 260];
+                loop {
+                    let n = unsafe { get(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+                    if n == 0 { return None; }
+                    if n < buf.len() { return Some(OsString::from_wide(&buf[..n]).into()); }
+                    buf.resize(n + 1, 0);
+                }
+            }
+
             let program = cmd.get_program();
-            if program.as_encoded_bytes().iter().any(|&c| matches!(c, b'/' | b'\\' | b':')) {
-                return None;
+            let path = Path::new(program);
+            let file = path.file_name().ok_or(ErrorKind::InvalidInput)?;
+            if program.as_encoded_bytes().ends_with(b"/") || program.as_encoded_bytes().ends_with(b"\\") {
+                return Err(ErrorKind::InvalidInput.into());
             }
-            let path = cmd.get_envs().find(|(k, _)| k.eq_ignore_ascii_case("PATH"))?.1?;
             let mut name = program.to_owned();
-            if !std::path::Path::new(program).extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
-                name.push(".exe");
+            let add_exe = !file.as_encoded_bytes().contains(&b'.');
+            if add_exe { name.push(".exe"); }
+            // Explicit paths bypass search. Preserve existing suffixes and allow an
+            // extensionless file if the inferred .exe does not exist.
+            if file != program {
+                if add_exe && !Path::new(&name).is_file() { return Ok(wide(program)); }
+                return Ok(wide(&name));
             }
-            std::env::split_paths(path)
-                .filter(|dir| !dir.as_os_str().is_empty())
-                .map(|dir| dir.join(&name))
-                .find(|file| file.is_file())
-                .map(|file| wide(file.as_os_str()))
+
+            // Match std's Windows search_paths order: child PATH, application
+            // directory, system directory, Windows directory, then parent PATH.
+            // Never give CreateProcessW a null application name: that adds an
+            // implicit current-directory search and limits the module token length.
+            let candidate = |dir: PathBuf| {
+                let path = dir.join(&name);
+                path.is_file().then(|| wide(path.as_os_str()))
+            };
+            let search = |paths: &OsStr| env::split_paths(paths)
+                .filter(|dir| !dir.as_os_str().is_empty()).find_map(candidate);
+            cmd.get_envs().find(|(k, _)| k.eq_ignore_ascii_case("PATH"))
+                .and_then(|(_, v)| v).and_then(search)
+                .or_else(|| env::current_exe().ok()?.parent().and_then(|dir| candidate(dir.to_owned())))
+                .or_else(|| directory(GetSystemDirectoryW).and_then(candidate))
+                .or_else(|| directory(GetWindowsDirectoryW).and_then(candidate))
+                .or_else(|| env::var_os("PATH").as_deref().and_then(search))
+                .ok_or_else(|| ErrorKind::NotFound.into())
         }
         pub(super) fn pty(cmd: &mut Command, (cols, rows): (u16, u16)) -> io::Result<Session> {
-            let app = application(cmd);
+            let app = application(cmd)?;
             let cwd = cmd.get_current_dir().map(|p| wide(p.as_os_str()));
             let mut line = Vec::new();
             quote(&mut line, cmd.get_program());
@@ -735,7 +769,7 @@ mod pruv_interactive {
                 .and_then(|_| {
                     // Extended startup info, Unicode environment and suspended launch.
                     check(CreateProcessW(
-                        app.as_ref().map_or(null(), |v| v.as_ptr()),
+                        app.as_ptr(),
                         line.as_mut_ptr(),
                         null_mut(),
                         null_mut(),
