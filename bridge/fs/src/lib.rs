@@ -2,6 +2,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod path;
@@ -411,7 +412,7 @@ pub fn close_write(file: WriteFile) {
 /// count from `new_cancel` lets that many checks pass before the flag sets
 /// itself, so fixtures can stop at a fixed point. Only the copying thread checks.
 pub struct Cancel {
-    set: AtomicBool,
+    set: Arc<AtomicBool>,
     remaining: AtomicI64,
 }
 
@@ -424,7 +425,7 @@ impl Cancel {
 /// Negative never trips by itself, zero starts cancelled.
 pub fn new_cancel(after: i64) -> Cancel {
     Cancel {
-        set: AtomicBool::new(after == 0),
+        set: Arc::new(AtomicBool::new(after == 0)),
         remaining: AtomicI64::new(after),
     }
 }
@@ -444,6 +445,41 @@ pub fn cancelled(flag: &Cancel) -> bool {
             false
         }
     }
+}
+
+// Synchronous parsers may only accept a plain polling function. Keep the
+// active flag local to this worker and restore the outer call even on unwind.
+thread_local! {
+    static POLL: std::cell::RefCell<Option<Arc<AtomicBool>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[must_use]
+pub struct CancelScope {
+    previous: Option<Arc<AtomicBool>>,
+    thread_bound: std::marker::PhantomData<std::rc::Rc<()>>,
+}
+
+impl Drop for CancelScope {
+    fn drop(&mut self) {
+        POLL.replace(self.previous.take());
+    }
+}
+
+/// Enter and leave scopes in stack order on the calling thread.
+pub fn enter_cancel(flag: &Cancel) -> CancelScope {
+    CancelScope {
+        previous: POLL.replace(Some(flag.set.clone())),
+        thread_bound: std::marker::PhantomData,
+    }
+}
+
+pub fn leave_cancel(scope: CancelScope) {
+    drop(scope);
+}
+
+/// Observe the external flag without consuming a deterministic check.
+pub fn interrupted() -> bool {
+    POLL.with_borrow(|slot| slot.as_ref().is_some_and(|flag| flag.load(Ordering::Relaxed)))
 }
 
 pub fn copy_stream(input: &mut File, dest: &mut WriteFile, cancel: &Cancel, err: &mut i64) {
