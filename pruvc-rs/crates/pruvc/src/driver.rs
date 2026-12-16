@@ -153,7 +153,7 @@ fn generate(a: &Args, prog: &Program, g4: Option<&pruv_core::modules::G4>, plan:
     // G6 A3: foreign_checks reaches the shim helpers; a G6 construct outside G6_SPEC 13.1 is a codegen/unsupported_type
     // diagnostic (nothing is written), like Python's PruvError from gen_llvm.
     let result = if let Some(plan) = plan {
-        pruv_core::llvmgen::gen_llvm_with_plan(prog, g4, plan, a.verify, a.trust_callers, a.budget, abi, &a.foreign_checks)
+        pruv_core::llvmgen::gen_llvm_with_plan(prog, g4, plan, a.verify, a.trust_callers, a.budget, abi, &a.foreign_checks, a.kind == Kind::Napi)
     } else {
         pruv_core::llvmgen::gen_llvm_concrete_ex(prog, a.verify, a.trust_callers, a.budget, abi, &a.foreign_checks)
     };
@@ -356,7 +356,7 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
             .map_err(|e| Fail::Lang(vec![e]))?;
     }
     let checked = match g4.as_mut() {
-        Some(g) => pruv_core::check::check_explicit_target(&mut prog, g, &a.rust_extern, a.kind == Kind::Napi),
+        Some(g) => pruv_core::check::check_explicit_target(&mut prog, g, &a.rust_extern, (a.kind == Kind::Napi).then_some(a.napi_state.as_slice())),
         None => pruv_core::check::check_with_externs(&mut prog, &a.rust_extern),
     };
     let tt = checked.map_err(|e| Fail::Lang(vec![e]))?;
@@ -489,7 +489,7 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
                 pruv_core::codegen::GenError::Diag(p) => Fail::Lang(vec![p]),
                 pruv_core::codegen::GenError::Msg(m) => Fail::Internal(m),
             })?;
-            let llvm_texts = match &a.also_llvm {
+            let mut llvm_texts = match &a.also_llvm {
                 Some(_) => Some(generate(a, &prog, g4.as_ref(), plan.as_ref())?),
                 None => None,
             };
@@ -503,6 +503,10 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
                     fs_reader: a.rust_extern.iter().any(|name| name == "pruv_fs"),
                 };
                 let wrappers = pruv_core::napi::glue(&rs_text, gprog, &options).map_err(|e| Fail::Lang(vec![e]))?;
+                if let Some((_, bindings)) = &mut llvm_texts {
+                    let glue = pruv_core::napi::llvm_glue(&rs_text, gprog, &options, a.verify).map_err(|e| Fail::Lang(vec![e]))?;
+                    *bindings = format!("mod pruv_impl {{\n{bindings}\n}}\n{glue}");
+                }
                 rs_text.push_str(&wrappers);
             }
             let glue = match &a.wasm_glue {

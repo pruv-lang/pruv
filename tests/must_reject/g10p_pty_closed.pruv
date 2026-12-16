@@ -1,0 +1,5 @@
+fn misuse(file: str) -> bool ! proc, alloc {
+  let p: Process = proc_spawn_pty(file, proc_args_new(), "", proc_args_new(), proc_args_new(), 80, 24);
+  let status: Result<i64> = proc_kill(move p);
+  return proc_resize(p, 90, 40);
+}

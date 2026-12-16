@@ -237,3 +237,13 @@ pub fn write_bytes(path: str, data: [u8]) -> Result<i64, i64> ! fs {
 pub fn write_now(path: str, data: [u8]) -> Result<i64, i64> ! fs {
   return write_bytes(path, data);
 }
+
+// Only these launches retain the pipes across the JS transfer.
+pub fn interactive(file: str, script: str, tty: bool) -> Process ! proc, alloc {
+  let args: ProcessArgs = proc_args_push(proc_args_push(proc_args_new(), "-e"), script);
+  if tty {
+    return proc_spawn_pty(file, args, "", proc_args_push(proc_args_new(), "TERM"),
+      proc_args_push(proc_args_new(), "xterm-256color"), 80, 24);
+  }
+  return proc_spawn_stream(file, args, "", proc_args_new(), proc_args_new());
+}

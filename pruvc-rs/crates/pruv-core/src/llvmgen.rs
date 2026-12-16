@@ -12918,7 +12918,7 @@ impl<'a> FnGen<'a> {
             n,
             "vec_new" | "map_new" | "set_new" | "map_with_capacity" | "set_with_capacity" | "vec_push" | "map_insert"
                 | "file_open_read" | "file_create" | "file_read_all" | "file_write_str" | "file_write_bytes"
-                | "proc_args_new" | "proc_args_push" | "proc_spawn" | "proc_spawn_detached" | "proc_spawn_direct" | "proc_spawn_env" | "proc_spawn_quiet" | "proc_spawn_env_quiet" | "proc_write_str" | "proc_write_bytes"
+                | "proc_args_new" | "proc_args_push" | "proc_spawn" | "proc_spawn_detached" | "proc_spawn_direct" | "proc_spawn_direct_env" | "proc_spawn_stream" | "proc_spawn_pty" | "proc_spawn_env" | "proc_spawn_quiet" | "proc_spawn_env_quiet" | "proc_write_str" | "proc_write_bytes"
                 | "proc_close_stdin" | "proc_read" | "proc_read_all"
                 | "net_connect" | "net_listen" | "net_accept" | "net_write_str" | "net_write_bytes"
                 | "net_shutdown_write" | "net_set_timeout" | "net_read" | "net_read_all" | "ev_new" | "ev_add_socket" | "ev_add_listener" | "ev_add_process" | "ev_add_timer" | "ev_wait" | "ev_wait_until" | "ev_refresh" | "ev_read" | "ev_read_into" | "ev_proc_read_into" | "ev_write" | "ev_shutdown_write" | "ev_accept" | "ev_proc_read" | "ev_proc_write" | "ev_proc_close_stdin" | "ev_proc_wait" | "ev_proc_wait_for" | "ev_proc_write_for" | "ev_remove"
@@ -12940,7 +12940,7 @@ impl<'a> FnGen<'a> {
         if matches!(
             n,
             "vec_get" | "set_insert" | "set_contains" | "set_remove" | "map_contains" | "file_close" | "file_ok" | "file_readable" | "file_writable" | "file_size" | "file_byte"
-                | "proc_pid" | "proc_alive" | "proc_group_gone" | "proc_signal_raw"
+                | "proc_resize" | "proc_launch_unattached" | "proc_pid" | "proc_alive" | "proc_group_gone" | "proc_signal_raw"
                 | "proc_args_len" | "proc_ok" | "proc_error" | "proc_stdin_open" | "proc_eof" | "proc_size" | "proc_byte"
                 | "net_ok" | "net_error" | "net_write_open" | "net_eof" | "net_size" | "net_byte"
                 | "net_listener_ok" | "net_listener_error" | "net_listener_port" | "ev_ok" | "ev_error" | "ev_cap" | "ev_count" | "ev_last" | "ev_kind" | "ev_eof" | "ev_write_open" | "ev_event_slot" | "ev_event_kind" | "ev_size" | "ev_byte" | "ev_exit" | "ev_now_ms"
@@ -17616,7 +17616,7 @@ pub fn gen_llvm_any_ex_g4(
             crate::mono::MonoError::Limit(p) => GenError::Diag(p),
             crate::mono::MonoError::Internal(m) => GenError::Msg(m),
         })?;
-        return gen_llvm_with_plan(prog, g4, &plan, verified, trust_callers, budget, target, foreign_checks);
+        return gen_llvm_with_plan(prog, g4, &plan, verified, trust_callers, budget, target, foreign_checks, false);
     }
     gen_llvm_concrete_ex(prog, verified, trust_callers, budget, target, foreign_checks)
 }
@@ -17631,12 +17631,13 @@ pub fn gen_llvm_with_plan(
     budget: u64,
     target: AbiTarget,
     foreign_checks: &str,
+    napi_tables: bool,
 ) -> Result<(String, String), crate::codegen::GenError> {
     if let Some(e) = crate::bindings::llvm_param_abi_error(source, g4)
         .or_else(|| crate::bindings::enum_specialization_error(source, &plan.program, g4)) {
         return Err(crate::codegen::GenError::Diag(e));
     }
-    gen_llvm_with_specializations(&plan.program, verified, trust_callers, budget, target, foreign_checks, &plan.args)
+    gen_llvm_with_specializations(&plan.program, verified, trust_callers, budget, target, foreign_checks, &plan.args, napi_tables)
 }
 
 /// The generator proper, for a CONCRETE program (a plan.program of mono.rs, or a program without G3): no type parameter
@@ -17759,7 +17760,7 @@ pub fn gen_llvm_concrete_ex(
     target: AbiTarget,
     foreign_checks: &str,
 ) -> Result<(String, String), crate::codegen::GenError> {
-    gen_llvm_with_specializations(prog, verified, trust_callers, budget, target, foreign_checks, &HashMap::new())
+    gen_llvm_with_specializations(prog, verified, trust_callers, budget, target, foreign_checks, &HashMap::new(), false)
 }
 
 pub fn gen_llvm_with_specializations(
@@ -17770,6 +17771,7 @@ pub fn gen_llvm_with_specializations(
     target: AbiTarget,
     foreign_checks: &str,
     specialized: &HashMap<String, Vec<crate::gtype::GType>>,
+    napi_tables: bool,
 ) -> Result<(String, String), crate::codegen::GenError> {
     use crate::codegen::GenError;
     if !matches!(foreign_checks, "requires" | "all" | "off") {
@@ -17841,7 +17843,7 @@ pub fn gen_llvm_with_specializations(
     if let Some(e) = g6_llvm_error(prog) {
         return Err(GenError::Diag(e));
     }
-    gen_llvm_body(prog, verified, trust_callers, budget, target, foreign_checks).map_err(decode_llvm_error)
+    gen_llvm_body(prog, verified, trust_callers, budget, target, foreign_checks, napi_tables).map_err(decode_llvm_error)
 }
 
 fn decode_llvm_error(s: String) -> crate::codegen::GenError {
@@ -18711,6 +18713,7 @@ fn gen_llvm_body(
     budget: u64,
     target: AbiTarget,
     foreign_checks: &str,
+    napi_tables: bool,
 ) -> R<(String, String)> {
     fn collect_par(stmts: &[Stmt], names: &mut BTreeSet<String>) {
         for stmt in stmts {
@@ -19234,7 +19237,7 @@ pub extern "C" fn pruv_panic_cost() -> ! {
             ir.push_str(&format!("!{} = !{{{}}}\n", i, body));
         }
     }
-    let mut bindings = crate::bindings::gen_bindings_with(prog, shim.as_deref(), verified)?;
+    let mut bindings = crate::bindings::gen_host_bindings(prog, shim.as_deref(), verified, napi_tables)?;
     bindings.push_str(&float_bindings);
     if m.unicode_ops.iter().any(|op| op == "nfc" || crate::unicode::ranges(op).is_some()) {
         bindings.push_str(&format!("\n{}\n", crate::unicode::NOTICE));

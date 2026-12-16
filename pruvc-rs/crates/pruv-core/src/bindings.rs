@@ -1919,6 +1919,10 @@ fn entry_type_closure(prog: &Program, tt: &TypeTable) -> std::collections::HashS
 
 /// shim: the `mod pruv_g6_shim` text of a G6 program (foreign_shim::build_shim); None for every other program.
 pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> Result<String, String> {
+    gen_host_bindings(prog, shim, verified, false)
+}
+
+pub(crate) fn gen_host_bindings(prog: &Program, shim: Option<&str>, verified: bool, napi_tables: bool) -> Result<String, String> {
     if let Some(e) = owned_collection_abi_error(prog, None) {
         return Err(format!("{}: {}", e.code, e.message));
     }
@@ -2448,7 +2452,10 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             })
             .collect();
         let ps = ps.join(", ");
-        let ret = if let Some(record) = crate::borrowed::record_result(f) {
+        let table = crate::llvmgen::option_record_vec_element(&f.ret).filter(|_| napi_tables);
+        let ret = if let Some(elem) = table {
+            format!(" -> Option<Vec<pruv_elements::{elem}>>")
+        } else if let Some(record) = crate::borrowed::record_result(f) {
             format!(" -> ::std::option::Option<&'a {record}>")
         } else if let Some(record) = crate::borrowed::record_list_result(f) {
             format!(" -> ::std::vec::Vec<&'a {record}>")
@@ -2982,7 +2989,15 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             body.push(format!("{}pruv_abi_{}({});", sp, typed_abi_name(f), a2.join(", ")));
             let at = if crate::llvmgen::host_string_sum_nested(&f.ret) { 2 } else { 1 };
             let payload = crate::llvmgen::host_option_payload(&f.ret).filter(|_| crate::llvmgen::host_opt_vec_ret(&f.ret));
-            if let Some(elem) = crate::llvmgen::option_record_vec_element(&f.ret).or_else(|| crate::llvmgen::result_vec_ok_elem(&tt, &f.ret)) {
+            if let Some(elem) = table {
+                // The typed host owns the ABI rows until JS consumes them. Their
+                // drop glue covers cancellation and a partially converted array.
+                body.push(format!(r#"let pruv__s = |o: &[i64; 4]| {{
+        unsafe extern "C" {{ fn pruv_runtime_rust_allocator_v2(); }}
+        let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
+        if o[3] == 0 {{ Vec::new() }} else {{ Vec::from_raw_parts(o[1] as *mut pruv_elements::{elem}, o[2] as usize, o[3] as usize) }}
+    }};"#));
+            } else if let Some(elem) = crate::llvmgen::option_record_vec_element(&f.ret).or_else(|| crate::llvmgen::result_vec_ok_elem(&tt, &f.ret)) {
                 // GAPFIX-30: also the Ok vector of a `Result<Vec<R|E>, F>` (40 bytes: tag, descriptor, error word)
                 let value = adopt_element(&tt, elem, "e");
                 body.push(format!("let pruv__s = |o: &[i64; {}]| pruv__adopt_vec_drop(o[1] as *mut pruv_elements::{elem}, o[2], o[3], |e| {value});", size / 8));

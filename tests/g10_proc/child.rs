@@ -238,6 +238,50 @@ fn main() {
         "exit" => {
             std::process::exit(num(2) as i32);
         }
+        "check-env" => {
+            assert_eq!(std::env::var("PRUV_LAUNCH").as_deref(), Ok("override"));
+            std::process::exit(21);
+        }
+        "terminal" => {
+            use std::io::IsTerminal;
+            assert!(std::io::stdin().is_terminal());
+            assert!(std::io::stdout().is_terminal());
+            assert!(std::io::stderr().is_terminal());
+            assert_eq!(std::env::var("PRUV_TERM").as_deref(), Ok("tty"));
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line).unwrap();
+            assert_eq!(line.trim_end(), "abc");
+            #[cfg(unix)]
+            {
+                let size = std::process::Command::new(if cfg!(target_os = "macos") { "/bin/stty" } else { "/usr/bin/stty" }).arg("size")
+                    .stdin(std::process::Stdio::inherit()).output().unwrap();
+                assert_eq!(String::from_utf8(size.stdout).unwrap().trim(), "34 91");
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::io::AsRawHandle;
+                #[repr(C)]
+                #[derive(Default)]
+                struct Screen {
+                    buffer: [i16; 2],
+                    cursor: [i16; 2],
+                    attributes: u16,
+                    window: [i16; 4],
+                    largest: [i16; 2],
+                }
+                extern "system" {
+                    fn GetConsoleScreenBufferInfo(handle: *mut core::ffi::c_void, info: *mut Screen) -> i32;
+                }
+                let mut info = Screen::default();
+                let output = std::io::stdout();
+                // The visible rectangle uses inclusive coordinates.
+                assert_ne!(unsafe { GetConsoleScreenBufferInfo(output.as_raw_handle(), &mut info) }, 0);
+                let [left, top, right, bottom] = info.window;
+                assert_eq!((right - left + 1, bottom - top + 1), (91, 34));
+            }
+            eprintln!("terminal complete");
+            std::process::exit(22);
+        }
         "direct" => {
             assert_eq!(std::io::stdin().read(&mut [0u8]).unwrap(), 0);
             put(1, b"out");

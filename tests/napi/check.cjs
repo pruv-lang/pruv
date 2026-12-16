@@ -124,11 +124,11 @@ assert.equal(m.lookup({}), 0);
 assert.equal(m.lookup({ 한글: '🌳', '': '', 'a b': 'x' }), 3);
 assert.throws(() => m.lookup({ bad: 3 }), /String/);
 
-async function eventually(check, message) {
+async function eventually(check, message, delay = 20) {
   const deadline = Date.now() + 3000;
   while (!await check()) {
     assert(Date.now() < deadline, message);
-    await new Promise(resolve => setTimeout(resolve, 20));
+    await new Promise(resolve => setTimeout(resolve, delay));
   }
 }
 
@@ -166,6 +166,168 @@ async function immediateTree() {
   } finally {
     assert.notEqual(await wait, 0);
   }
+}
+
+async function interactive(dir) {
+  const fs = require('node:fs');
+  const child = await m.interactive(process.execPath, `
+    process.stdin.pipe(process.stdout);
+    process.stdin.on('end', () => process.stderr.write('end'));
+  `, false);
+  let consumed = false;
+  try {
+    assert.equal(child.tryRead(1, 1), null);
+    assert.throws(() => child.tryRead(0, 100), invalid);
+    assert.throws(() => child.tryRead(1, 65537), invalid);
+    assert.equal(child.resize(80, 24), false);
+    assert.equal(child.tryWrite(Buffer.from([0, 255, 1])), 3);
+    child.closeStdin();
+    assert.throws(() => child.tryWrite(Buffer.from('x')));
+    for (const [stream, expected] of [[1, Buffer.from([0, 255, 1])], [2, Buffer.from('end')]]) {
+      const chunks = [];
+      await eventually(() => {
+        const b = child.tryRead(stream, 2);
+        if (b === null) return false;
+        assert(Buffer.isBuffer(b) && b.length <= 2);
+        if (!b.length) return true;
+        chunks.push(b);
+        return false;
+      }, 'missing stream EOF');
+      assert.deepEqual(Buffer.concat(chunks), expected);
+    }
+    const wait = child.wait();
+    consumed = true;
+    assert.throws(() => child.tryRead(1, 2), invalid);
+    assert.equal(await wait, 0);
+  } finally { if (!consumed) await child.close(); }
+
+  // Only the consumer initiates OS reads. A second PTY must finish while
+  // the first is full. Deliver the last bytes before consuming the handle.
+  async function fastExit() {
+    const size = require('node:path').join(dir, 'tty-size');
+    const other = await m.interactive(process.execPath, `
+      const fs = require('node:fs');
+      process.stdin.once('data', () => {
+        process.stdin.pause();
+        const check = setInterval(() => {
+          const [cols, rows] = process.stdout.getWindowSize();
+          if (cols !== 92 || rows !== 35) return;
+          clearInterval(check);
+          fs.writeFileSync(${JSON.stringify(size)}, cols + 'x' + rows);
+          process.stdout.write('BEGIN' + 'z'.repeat(262144) + 'LAST', () => process.exit(23));
+        }, 10);
+      });
+    `, true);
+    let ended = false;
+    try {
+      assert(other.resize(92, 35));
+      assert.equal(other.tryWrite(Buffer.from('go\r')), 3);
+      const pieces = [];
+      await eventually(() => {
+        for (let i = 0; i < 128; ++i) {
+          const data = other.tryRead(1, 8192);
+          if (data === null) return false;
+          if (!data.length) return true;
+          pieces.push(data);
+        }
+        return false;
+      }, 'fast PTY did not reach EOF after resize', 1);
+      assert.equal(fs.readFileSync(size, 'utf8'), '92x35');
+      const output = Buffer.concat(pieces).toString();
+      if (process.platform === 'win32') {
+        // ConPTY may wrap lines and emit VT updates.
+        assert(output.includes('BEGIN') && output.includes('LAST'));
+      } else {
+        assert(output.endsWith('BEGIN' + 'z'.repeat(262144) + 'LAST'));
+      }
+      const exit = other.wait();
+      ended = true;
+      assert.throws(() => other.wait(), invalid);
+      assert.throws(() => other.tryRead(1, 1), invalid);
+      assert.equal(await exit, 23);
+    } finally { if (!ended) await other.close(); }
+  }
+
+  // A writer blocked in the terminal cannot reach the marker until the
+  // host resumes. Submit one write at a time, including on nonblocking TTYs.
+  const ready = require('node:path').join(dir, 'tty-ready');
+  const done = require('node:path').join(dir, 'tty-done');
+  const tty = await m.interactive(process.execPath, `
+    const fs = require('node:fs');
+    if (!process.stdout.isTTY || process.env.TERM !== 'xterm-256color') process.exit(31);
+    fs.writeFileSync(${JSON.stringify(ready)}, '1');
+    const block = 'x'.repeat(16384);
+    let count = 0;
+    function flood() {
+      if (count === 128) fs.writeFileSync(${JSON.stringify(done)}, '1');
+      if (count++ < 256) process.stdout.write(block, flood);
+      else setTimeout(() => {}, 15000);
+    }
+    flood();
+  `, true);
+  const pid = tty.pid();
+  try {
+    await eventually(() => fs.existsSync(ready), 'PTY was not a terminal');
+    await fastExit();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert(!fs.existsSync(done), 'PTY drained while paused');
+    let total = 0;
+    await eventually(() => {
+      for (let i = 0; i < 128; ++i) {
+        const buf = tty.tryRead(1, 65536);
+        if (!buf || !buf.length) break;
+        total += buf.length;
+      }
+      return fs.existsSync(done);
+    }, 'PTY did not resume', 1);
+    assert(total > 0);
+    if (process.platform !== 'win32') assert(total >= 1048576);
+  } finally { await tty.close(); }
+  assert.throws(() => tty.resize(90, 30), invalid);
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+
+  // A hidden terminal keeps stdin across requests. The caller may stop
+  // delivery on overflow or timeout, signal the owned group and still get
+  // one exit result. Never signal a PID after reaping the leader.
+  const leaf = require('node:path').join(dir, 'hidden-leaf');
+  const hidden = await m.interactive(process.execPath, `
+    const fs = require('node:fs');
+    const lines = require('node:readline').createInterface({ input: process.stdin, terminal: false });
+    lines.on('line', line => {
+      if (line === 'one') process.stdout.write('ACK1');
+      if (line !== 'two') return;
+      const child = require('node:child_process').spawn(process.execPath,
+        ['-e', 'setTimeout(() => {}, 15000)'], { stdio: 'ignore' });
+      child.once('spawn', () => {
+        fs.writeFileSync(${JSON.stringify(leaf)}, String(child.pid));
+        process.stdout.write('ACK2' + 'y'.repeat(2097152));
+      });
+    });
+  `, true);
+  let stopped = false;
+  try {
+    for (const [line, ack] of [['one', 'ACK1'], ['two', 'ACK2']]) {
+      assert.equal(hidden.tryWrite(Buffer.from(line + '\r')), 4);
+      let seen = '';
+      await eventually(() => {
+        const data = hidden.tryRead(1, 256);
+        if (data) seen += data.toString();
+        return seen.includes(ack);
+      }, 'hidden PTY input stalled');
+    }
+    const leafPid = Number(fs.readFileSync(leaf, 'utf8'));
+    assert(leafPid > 1 && await m.isAlive(leafPid));
+    const root = hidden.pid();
+    assert.equal(m.rawSignal(root, true, 9), 0);
+    const exit = hidden.wait();
+    stopped = true;
+    assert.throws(() => hidden.close(), invalid);
+    assert.equal(await exit, process.platform === 'win32' ? 1 : -9);
+    await eventually(async () => !await m.isAlive(leafPid), 'hidden PTY descendant survived');
+    if (process.platform !== 'win32') {
+      await eventually(() => m.rawSignal(root, true, 0) === 1, 'hidden PTY group remained');
+    }
+  } finally { if (!stopped) await hidden.close(); }
 }
 
 async function detachedTree(dir) {
@@ -378,6 +540,7 @@ async function commands() {
     assert.equal(await run('process.stderr.write(Buffer.alloc(2097152, 255))'), null);
     assert.equal(await run('process.stderr.write(Buffer.alloc(2097153, 255))'), null);
     await immediateTree();
+    await interactive(dir);
     await detachedTree(dir);
     const pidfile = path.join(dir, 'pid');
     const inherited = `const leaf = require('node:child_process').spawn(process.execPath,

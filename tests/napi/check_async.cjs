@@ -158,6 +158,70 @@ async function cancellation(b) {
   assert.equal(await m.need(8), 8);
 }
 
+async function procStates() {
+  const fresh = () => m.trackerStart(process.pid);
+  const update = (t, signal) => m.trackingTable(t, ['-p', String(process.pid), '-o', 'pid='], 3000, 4096, signal);
+  const registry = m.registryStart(process.pid);
+  assert.equal(m.registryCount(registry), 1);
+  const tracker = fresh();
+  assert.deepEqual(Object.keys(tracker), []);
+  assert.throws(() => update(tracker, {}), invalid);
+  assert.equal(m.trackerCount(tracker), 0);
+  const pre = new AbortController();
+  pre.abort();
+  await assert.rejects(update(tracker, pre.signal), abort);
+  assert.equal(m.trackerCount(tracker), 0);
+
+  // A queued call owns its state even before it reaches the pool. Cancelling
+  // it skips the Pruv call, restores the state and advances to the third job.
+  const second = fresh(), third = fresh();
+  const before = started();
+  m.gateArm();
+  const first = update(tracker);
+  m.gateWaitStarted(before + 1);
+  const cancel = new AbortController();
+  const skipped = assert.rejects(update(second, cancel.signal), abort);
+  const last = update(third);
+  try {
+    assert.throws(() => update(tracker), busy);
+    assert.throws(() => m.trackerRead(second), busy);
+    assert.throws(() => m.trackerCount(third), busy);
+    cancel.abort();
+  } finally { m.gateRelease(); }
+  const [answer, , next] = await Promise.all([first, skipped, last]);
+  assert.equal(started(), before + 2);
+  assert.equal(m.trackerCount(second), 0);
+  if (process.platform !== 'win32') {
+    assert.deepEqual(answer, { count: 1 });
+    assert.deepEqual(next, answer);
+    assert.equal(m.trackerCount(tracker), 1);
+    assert.equal(await m.trackerRead(tracker), 1);
+  }
+
+  // A worker has computed the result but JS has not settled the Promise yet.
+  const running = new AbortController();
+  const { pending, probe } = computed(() => update(second, running.signal));
+  assert.throws(() => m.trackerCount(second), busy);
+  running.abort();
+  await assert.rejects(pending, abort);
+  await probe;
+  assert.throws(() => m.trackerCount(second), { message: 'state failed' });
+  await assert.rejects(m.trackerFail(third), invalid);
+  assert.throws(() => m.trackerCount(third), { message: 'state failed' });
+
+  const read = new AbortController();
+  const borrowed = computed(() => m.trackerRead(tracker, read.signal));
+  read.abort();
+  await assert.rejects(borrowed.pending, abort);
+  await borrowed.probe;
+  assert.equal(m.trackerCount(tracker), answer === null ? 0 : 1);
+  await assert.rejects(m.registryEnd(registry, pre.signal), abort);
+  assert.equal(m.registryCount(registry), 1);
+  const end = m.registryEnd(registry);
+  assert.throws(() => m.registryCount(registry), consumed);
+  assert.equal(await end, 1);
+}
+
 async function states() {
   const s = m.accStart(3);
   assert.equal(s.constructor, m.Acc);
@@ -359,6 +423,7 @@ async function reader() {
   await results(b);
   await cancellation(b);
   await states();
+  await procStates();
   await leases();
   await reader();
   await new Promise(resolve => setImmediate(resolve));

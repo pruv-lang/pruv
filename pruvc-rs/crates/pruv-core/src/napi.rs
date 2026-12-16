@@ -100,6 +100,7 @@ struct Emitter<'a> {
     states: HashMap<String, String>,
     /// The current entry's first Pruv parameter is `take`. A small borrowed struct can also pass by value.
     taking: bool,
+    llvm: bool,
 }
 
 // How an entry receives a native state: take, a shared borrow or inout.
@@ -237,7 +238,70 @@ impl Emitter<'_> {
         Some(name)
     }
 
-    fn wrapper(&mut self, h: &Header, js: &str, worker: bool, serial: bool, sync_fs: bool) -> Result<String, String> {
+    // An owned process table stays in its original Vec through Task::compute.
+    // Only the JS thread creates handles, scoped in batches so temporary field
+    // handles do not grow with the table. Dropping IntoIter frees any suffix.
+    fn table(&mut self, ty: &str) -> Result<Option<Mapping>, String> {
+        let Some(item) = ty.strip_prefix("Option<Vec<").and_then(|v| v.strip_suffix(">>")) else { return Ok(None) };
+        let Some(TypeDecl::Struct(record)) = self.program.types.iter().find(|d| d.name() == item) else { return Ok(None) };
+        if self.states.contains_key(item) || record.sealed || record.host.is_some() || record.fields.iter().any(|f|
+            f.borrowed || !matches!(f.ty.as_str(), "i64" | "f64" | "string" | "bool")) {
+            return Ok(None);
+        }
+        let name = format!("PruvRows_{item}");
+        if self.emitted.insert(name.clone()) {
+            let mut fields = String::new();
+            let mut keys = HashSet::new();
+            for field in &record.fields {
+                let key = &field.name;
+                let js = js_name(key);
+                if js.is_empty() || !keys.insert(js.clone()) {
+                    return Err(format!("{item}.{key} (ambiguous JS field)"));
+                }
+                let value = if self.llvm && field.ty == "string" {
+                    format!("v.{key}.into_string()")
+                } else {
+                    self.map(&normalize(&crate::emit_common::rty(&field.ty, false)), &format!("v.{key}"), false)?.expr
+                };
+                writeln!(fields, "                        obj.set_c_named_property(c{js:?}, {value})?;").unwrap();
+            }
+            let path = if self.llvm { "pruv_elements::" } else { "" };
+            let send = if self.llvm {
+                // Only the private, exclusively owned result can cross threads.
+                "\n    // Rows own only scalar fields and PruvText buffers from the Rust allocator.\n    unsafe impl Send for ".to_owned() + &name + " {}"
+            } else { String::new() };
+            writeln!(self.records, r#"
+    pub struct {name}(Vec<super::pruv_impl::{path}{item}>);{send}
+    impl napi::bindgen_prelude::TypeName for {name} {{
+        fn type_name() -> &'static str {{ "Array" }}
+        fn value_type() -> napi::ValueType {{ napi::ValueType::Object }}
+    }}
+    impl napi::bindgen_prelude::ToNapiValue for {name} {{
+        unsafe fn to_napi_value(raw: napi::sys::napi_env, rows: Self) -> napi::Result<napi::sys::napi_value> {{
+            use napi::{{sys, JsValue, bindgen_prelude::{{JsObjectValue, Object}}}};
+            let env = napi::Env::from_raw(raw);
+            let len = rows.0.len();
+            if len > u32::MAX as usize {{ return Err(napi::Error::from_reason("table too large")); }}
+            let mut array = std::ptr::null_mut();
+            napi::check_status!(unsafe {{ sys::napi_create_array_with_length(raw, len, &mut array) }})?;
+            let mut iter = rows.0.into_iter().enumerate();
+            while iter.len() != 0 {{
+                env.run_in_scope(|| {{
+                    for (i, v) in iter.by_ref().take(256) {{
+                        let mut obj = Object::new(&env)?;
+{fields}                        napi::check_status!(unsafe {{ sys::napi_set_element(raw, array, i as u32, obj.raw()) }})?;
+                    }}
+                    Ok(())
+                }})?;
+            }}
+            Ok(array)
+        }}
+    }}"#).unwrap();
+        }
+        Ok(Some(Mapping { js: format!("Option<{name}>"), expr: format!("answer.map({name})") }))
+    }
+
+    fn wrapper(&mut self, h: &Header, js: &str, worker: bool, serial: bool, sync_fs: bool, proc_state: bool) -> Result<String, String> {
         let mut params = Vec::new();
         let mut args = Vec::new();
         let mut bindings = String::new();
@@ -257,8 +321,8 @@ impl Emitter<'_> {
             let ty = normalize(raw);
             let n = format!("a{i}");
             if let Some((class, access, arg)) = self.state_param(&ty) {
-                if worker || i != 0 {
-                    return Err(format!("{ty} (a native state must be the first parameter of a pure entry)"));
+                if i != 0 || worker && !proc_state {
+                    return Err(format!("{ty} (a native state must be the first parameter of a pure or proc entry)"));
                 }
                 params.push(format!("a0: &{class}"));
                 args.push(arg.into());
@@ -364,12 +428,32 @@ impl Emitter<'_> {
                 js: "ProcessHandle".into(),
                 expr: r#"ProcessHandle { child: Some(answer.node_transfer().map_err(|e| napi::Error::from_reason(format!("Process spawn error: {e}")))?) }"#.into(),
             }
+        } else if worker && proc_state && lease.is_none() && unwrap.is_empty() {
+            match self.table(ty)? {
+                Some(m) => m,
+                None if self.llvm => return Err(ty.into()),
+                None => self.map(ty, "answer", false)?,
+            }
         } else {
             self.map(ty, "answer", false)?
         };
         let name = &h.name;
         if worker {
             params.insert(0, "env: napi::Env".into());
+            if let Some(access) = lease {
+                self.emitted.insert("#proc_state".into());
+                params.push("#[napi(ts_arg_type = \"AbortSignal\")] signal: Option<napi::bindgen_prelude::Object<'_>>".into());
+                let deliver = if access == Access::Take { "pruv_async::keep" } else { "pruv_state::settle" };
+                return Ok(format!(r#"    #[napi(js_name = {js:?})]
+    pub fn export_{name}({}) -> napi::Result<PromiseRaw<'static, {}>> {{
+{bindings}        thread_local! {{ static QUEUE: Queue = Default::default(); }}
+        pruv_async::serial(env, &QUEUE, |env| advance(&QUEUE, env), signal, a0, move |a0| {{
+            let answer = checked(|| super::pruv_impl::{name}({}))?{unwrap};
+            Ok({})
+        }}, {deliver})
+    }}
+"#, params.join(", "), m.js, args.join(", "), m.expr));
+            }
             let queue = if let Some(lane) = lane {
                 format!("        let queue = Some(&{lane});")
             } else if serial {
@@ -493,7 +577,7 @@ fn normalize(ty: &str) -> String {
 }
 
 // Pruv escapes the Rust keyword ref in every component, including module names.
-fn source_path(identity: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn source_path(identity: &str) -> std::borrow::Cow<'_, str> {
     if !identity.contains(crate::lexer::REF_IDENT) {
         return identity.into();
     }
@@ -612,9 +696,33 @@ pub fn select_async(program: &Program, sync: &[String], names: &[String]) -> Res
 }
 
 pub fn glue(rs: &str, program: &Program, options: &Options<'_>) -> Result<String, PruvError> {
+    emit_glue(rs, program, options, false)
+}
+
+// The typed LLVM companion has the same argument mapping and uses owned ABI
+// elements directly. LLVM contract failures terminate a process, so only total,
+// verified entries with unrefined parameters can use this companion.
+pub fn llvm_glue(rs: &str, program: &Program, options: &Options<'_>, verified: bool) -> Result<String, PruvError> {
+    for (i, _) in exported(program) {
+        let f = &program.functions[i];
+        if !verified || program.explicit.is_none() || program.raw_entries.is_some()
+            || !options.states.is_empty() || !options.sync.is_empty() || !options.asynchronous.is_empty()
+            || !f.requires.is_empty() || f.cost.is_some()
+            || !f.effects.iter().any(|e| e == "proc") || !f.effects.iter().all(|e| matches!(e.as_str(), "proc" | "alloc"))
+            || crate::llvmgen::option_record_vec_element(&f.ret).is_none()
+            || f.params.iter().any(|p| p.refine.is_some() || p.by_ref || p.take
+                || !matches!(p.ty.as_str(), "i64" | "f64" | "bool" | "str" | "vec<string>")) {
+            return Err(PruvError::new("codegen", f.line, f.col, "napi_glue",
+                "LLVM Node output requires verified, total proc table entries", "use --emit napi alone for other signatures"));
+        }
+    }
+    emit_glue(rs, program, options, true)
+}
+
+fn emit_glue(rs: &str, program: &Program, options: &Options<'_>, llvm: bool) -> Result<String, PruvError> {
     let headers: HashMap<_, _> = rs.lines().filter_map(parse_header).map(|h| (h.name.clone(), h)).collect();
     let states = select_states(program, options.states)?;
-    let mut emitter = Emitter { program, records: String::new(), emitted: HashSet::new(), states, taking: false };
+    let mut emitter = Emitter { program, records: String::new(), emitted: HashSet::new(), states, taking: false, llvm };
     let mut names = HashSet::new();
     let mut wrappers = String::new();
     let mut workers = 0;
@@ -646,7 +754,20 @@ pub fn glue(rs: &str, program: &Program, options: &Options<'_>) -> Result<String
         }
         let worker = !inline && f.effects.iter().any(|e| e != "alloc");
         workers += usize::from(worker);
-        wrappers.push_str(&emitter.wrapper(header, &js, worker, proc, sync_fs).map_err(|ty| error(format!("unsupported type {ty}")))?);
+        let proc_state = proc && f.effects.iter().all(|e| matches!(e.as_str(), "proc" | "alloc"));
+        wrappers.push_str(&emitter.wrapper(header, &js, worker, proc, sync_fs, proc_state).map_err(|ty| error(format!("unsupported type {ty}")))?);
+    }
+    if emitter.emitted.contains("#process") {
+        use crate::foreign_shim::{walk_stmts, Node};
+        let mut interactive = false;
+        for f in &program.functions {
+            walk_stmts(&f.body, &mut |node| {
+                if let Node::Expr(crate::ast::Expr::Call(c)) = node {
+                    interactive |= matches!(c.name.as_str(), "proc_spawn_stream" | "proc_spawn_pty");
+                }
+            });
+        }
+        if interactive { emitter.records.push_str(PROCESS_IO); }
     }
     let bytes = emitter.emitted.contains("#bytes");
     let reader = bytes && options.fs_reader;
@@ -676,8 +797,10 @@ pub fn glue(rs: &str, program: &Program, options: &Options<'_>) -> Result<String
         // Keep sharing the task implementation by result type across exports.
         emitter.records.push_str(if workers == 1 { "    use self::submit_job as submit;\n" } else { SHARED_SUBMIT });
     }
-    if tasks != 0 {
+    let proc_state = emitter.emitted.contains("#proc_state");
+    if tasks != 0 || proc_state {
         emitter.records.push_str(ASYNC);
+        if proc_state { emitter.records.push_str(SERIAL_STATE); }
         if bytes { emitter.records.push_str(BYTES); }
         if reader { emitter.records.push_str(READER); }
         emitter.records.push_str("    }\n");
@@ -846,6 +969,11 @@ const TASK: &str = r#"
     fn submit_job<T: Send + ToNapiValue + TypeName + 'static>(env: Env, queue: Option<Lane>,
         run: impl FnOnce() -> napi::Result<T> + Send + 'static) -> napi::Result<PromiseRaw<'static, T>> {
         let job = Job { run: Some(run), queue };
+        schedule(env, queue, move |env| env.spawn(job).map(|work| work.promise_object()))
+    }
+
+    fn schedule<T: ToNapiValue + TypeName + 'static>(env: Env, queue: Option<Lane>,
+        spawn: impl FnOnce(&Env) -> napi::Result<PromiseRaw<'static, T>> + 'static) -> napi::Result<PromiseRaw<'static, T>> {
         if let Some(q) = queue {
             let busy = q.with(|q| {
                 let mut state = q.borrow_mut();
@@ -860,9 +988,9 @@ const TASK: &str = r#"
                 // thread's FIFO. No JS references cross to the pool.
                 napi::check_status!(unsafe { napi::sys::napi_create_promise(env.raw(), &mut deferred, &mut promise) })?;
                 q.with(|q| q.borrow_mut().as_mut().unwrap().push_back(Box::new(move |env| {
-                    match env.spawn(job) {
+                    match spawn(env) {
                         Ok(work) => {
-                            let p = work.promise_object().value().value;
+                            let p = work.value().value;
                             (true, napi::check_status!(unsafe { napi::sys::napi_resolve_deferred(env.raw(), deferred, p) }))
                         }
                         Err(e) => {
@@ -876,8 +1004,8 @@ const TASK: &str = r#"
                 return Ok(PromiseRaw::new(env.raw(), promise));
             }
         }
-        match env.spawn(job) {
-            Ok(work) => Ok(work.promise_object()),
+        match spawn(&env) {
+            Ok(work) => Ok(work),
             Err(e) => {
                 if let Some(q) = queue { advance(q, &env)?; }
                 Err(e)
@@ -991,6 +1119,7 @@ const ASYNC: &str = r#"
             deliver: fn(&Env, T, &mut H) -> napi::Result<J>,
             cancelled: Arc<AtomicBool>,
             signal: SignalRef,
+            finish: Option<fn(&Env) -> napi::Result<()>>,
         }
 
         // The derived signal. Only the JS thread creates or deletes this reference.
@@ -1042,6 +1171,9 @@ const ASYNC: &str = r#"
             }
             fn finally(self, env: Env) -> napi::Result<()> {
                 release(env.raw(), &self.signal);
+                let finish = self.finish;
+                drop(self);
+                if let Some(next) = finish { next(&env)?; }
                 Ok(())
             }
         }
@@ -1117,12 +1249,24 @@ const ASYNC: &str = r#"
             F: FnOnce(&mut H) -> napi::Result<T> + Send + 'static,
         {
             let raw = env.raw();
+            let derived = signal.map(|s| derive(raw, s.raw())).transpose()?;
+            launch(raw, derived, hold, run, deliver, None)
+        }
+
+        fn launch<H, T, J, F>(raw: sys::napi_env, signal: Option<sys::napi_value>, hold: H, run: F,
+            deliver: fn(&Env, T, &mut H) -> napi::Result<J>, finish: Option<fn(&Env) -> napi::Result<()>>)
+            -> napi::Result<PromiseRaw<'static, J>>
+        where
+            H: Send + 'static,
+            T: Send + 'static,
+            J: ToNapiValue + TypeName + 'static,
+            F: FnOnce(&mut H) -> napi::Result<T> + Send + 'static,
+        {
             let cancelled = Arc::new(AtomicBool::new(false));
             let mut reference = std::ptr::null_mut();
             let abort = match signal {
                 None => None,
-                Some(signal) => {
-                    let derived = derive(raw, signal.raw())?;
+                Some(derived) => {
                     if aborted(raw, derived)? {
                         // Never submit. Dropping the closure and the lease releases the inputs now.
                         drop(run);
@@ -1136,7 +1280,7 @@ const ASYNC: &str = r#"
                     Some(abort)
                 }
             };
-            let call = Call { run: Some(run), hold, deliver, cancelled, signal: SignalRef(reference) };
+            let call = Call { run: Some(run), hold, deliver, cancelled, signal: SignalRef(reference), finish };
             match unsafe { ToNapiValue::to_napi_value(raw, AsyncTask::with_optional_signal(call, abort)) } {
                 Ok(promise) => Ok(PromiseRaw::new(raw, promise)),
                 Err(e) => {
@@ -1144,6 +1288,49 @@ const ASYNC: &str = r#"
                     Err(e)
                 }
             }
+        }
+"#;
+
+// Hold a derived signal only on the JS thread until the proc lane is free.
+// Install napi-rs's cancellation handler only when libuv receives the work.
+const SERIAL_STATE: &str = r#"
+        struct PendingSignal(sys::napi_env, sys::napi_ref);
+        impl Drop for PendingSignal {
+            fn drop(&mut self) { unsafe { sys::napi_delete_reference(self.0, self.1); } }
+        }
+        impl PendingSignal {
+            fn value(&self) -> napi::Result<sys::napi_value> {
+                let mut v = std::ptr::null_mut();
+                check_status!(unsafe { sys::napi_get_reference_value(self.0, self.1, &mut v) })?;
+                Ok(v)
+            }
+        }
+
+        pub fn serial<H, T, J, F>(env: Env, lane: super::Lane, finish: fn(&Env) -> napi::Result<()>,
+            signal: Option<Object<'_>>, hold: H, run: F, deliver: fn(&Env, T, &mut H) -> napi::Result<J>)
+            -> napi::Result<PromiseRaw<'static, J>>
+        where
+            H: Send + 'static,
+            T: Send + 'static,
+            J: ToNapiValue + TypeName + 'static,
+            F: FnOnce(&mut H) -> napi::Result<T> + Send + 'static,
+        {
+            let raw = env.raw();
+            let pending = if let Some(signal) = signal {
+                let derived = derive(raw, signal.raw())?;
+                if aborted(raw, derived)? { return rejected(raw); }
+                let mut reference = std::ptr::null_mut();
+                check_status!(unsafe { sys::napi_create_reference(raw, derived, 1, &mut reference) })?;
+                Some(PendingSignal(raw, reference))
+            } else { None };
+            super::schedule(env, Some(lane), move |env| {
+                let derived = pending.as_ref().map(PendingSignal::value).transpose()?;
+                // A skipped call has no finally callback. Let advance drain the FIFO.
+                if let Some(v) = derived {
+                    if aborted(env.raw(), v)? { return Err(abort_error(env)); }
+                }
+                launch(env.raw(), derived, hold, run, deliver, Some(finish))
+            })
         }
 "#;
 
@@ -1442,8 +1629,10 @@ pub(super) type pruv_NodeProcess = pruv_Process;
 #[allow(dead_code)]
 impl pruv_Process {
     pub(super) fn node_transfer(mut self) -> ::std::result::Result<Self, i64> {
+        if self.error != 0 { return Err(self.error); }
         self.node_pid()?;
-        // JS has no stream API. Close input, discard output and start any
+        if self.session.is_some() { return Ok(self); }
+        // Legacy handles close input, discard output and start any
         // deferred readers before publishing the handle.
         self.stdin = None;
         self.stdin_open = false;
@@ -1454,7 +1643,38 @@ impl pruv_Process {
         Ok(self)
     }
     pub(super) fn node_pid(&self) -> ::std::result::Result<u32, i64> {
+        if let Some(s) = &self.session { return Ok(s.pid()); }
         self.child.as_ref().map(|c| c.id()).ok_or(self.error)
+    }
+    fn node_stream(&mut self) -> ::std::io::Result<&mut pruv_interactive::Session> {
+        self.session.as_deref_mut().ok_or(::std::io::ErrorKind::Unsupported.into())
+    }
+    pub(super) fn node_read(&mut self, stream: i64, max: usize) -> ::std::io::Result<Option<Vec<u8>>> {
+        let session = self.session.as_deref_mut().ok_or(::std::io::ErrorKind::Unsupported)?;
+        // Reuse the vacant process buffer across idle polls. Transfer ownership
+        // to JS only on a successful read.
+        let buf = if stream == 1 { &mut self.stdout_buf } else { &mut self.stderr_buf };
+        buf.resize(max, 0);
+        match session.read(stream, buf, false) {
+            Ok(n) => { buf.truncate(n); Ok(Some(::std::mem::take(buf))) }
+            Err(e) if e.kind() == ::std::io::ErrorKind::WouldBlock => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+    pub(super) fn node_write(&mut self, data: &[u8]) -> ::std::io::Result<u32> {
+        match self.node_stream()?.write(&data[..data.len().min(65536)], false) {
+            Ok(n) => Ok(n as u32),
+            Err(e) if e.kind() == ::std::io::ErrorKind::WouldBlock => Ok(0),
+            Err(e) => Err(e),
+        }
+    }
+    pub(super) fn node_close_stdin(&mut self) -> ::std::io::Result<()> {
+        self.node_stream()?.close_stdin();
+        self.stdin_open = false;
+        Ok(())
+    }
+    pub(super) fn node_resize(&self, cols: i64, rows: i64) -> bool {
+        pruv_proc_resize(self, cols, rows)
     }
     pub(super) fn node_poll(&mut self) -> ::std::io::Result<bool> {
         pruv_proc_poll(self)
@@ -1608,6 +1828,35 @@ const PROCESS: &str = r#"
         #[napi(ts_return_type = "Promise<void>")]
         pub fn close(&mut self, env: napi::Env) -> napi::Result<napi::bindgen_prelude::PromiseRaw<'static, ProcessCompletion>> {
             self.finish(env, true)
+        }
+    }
+"#;
+
+const PROCESS_IO: &str = r#"
+    #[napi]
+    impl ProcessHandle {
+        #[napi]
+        pub fn try_read(&mut self, stream: f64, max: f64) -> napi::Result<Option<Buffer>> {
+            let child = self.child.as_mut().ok_or_else(closed)?;
+            let stream = integer(stream, 1., 2.)? as i64;
+            let max = integer(max, 1., 65536.)? as usize;
+            child.node_read(stream, max).map(|bytes| bytes.map(Buffer::from))
+                .map_err(|e| napi::Error::from_reason(e.to_string()))
+        }
+        #[napi]
+        pub fn try_write(&mut self, data: Buffer) -> napi::Result<u32> {
+            self.child.as_mut().ok_or_else(closed)?.node_write(&data)
+                .map_err(|e| napi::Error::from_reason(e.to_string()))
+        }
+        #[napi]
+        pub fn close_stdin(&mut self) -> napi::Result<()> {
+            self.child.as_mut().ok_or_else(closed)?.node_close_stdin()
+                .map_err(|e| napi::Error::from_reason(e.to_string()))
+        }
+        #[napi]
+        pub fn resize(&self, cols: f64, rows: f64) -> napi::Result<bool> {
+            let child = self.child.as_ref().ok_or_else(closed)?;
+            Ok(child.node_resize(integer(cols, 1., 32767.)? as i64, integer(rows, 1., 32767.)? as i64))
         }
     }
 "#;

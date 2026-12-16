@@ -539,7 +539,7 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
     }
     // The order below is the same as pruvc.py main: also-llvm -> budget -> rust-bindings -> bindings path
     if let Some((ll, rs)) = &r.also_llvm {
-        if kind != Kind::Rs {
+        if !matches!(kind, Kind::Rs | Kind::Napi) {
             return Err(if r.backend == Some("llvm") {
                 "--also-llvm requires --backend rust".to_string()
             } else {

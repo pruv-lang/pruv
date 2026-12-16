@@ -1,0 +1,1 @@
+{"backend":"none","flags":["--emit","napi","--napi-state","Tracker","--napi-state","Registry"],"gen_contains":["pub struct PruvState_Tracker","pub struct PruvState_Registry","pruv_async::serial(env, &QUEUE","pruv_state::Access::Write","pruv_state::Access::Read","pruv_state::Access::Take","pruv_state::settle"]}

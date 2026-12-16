@@ -1292,6 +1292,7 @@ trusted rust struct Info {
 } = "::pruv_fs::Info";
 trusted rust struct Entry { name: String, kind: i64 } = "::pruv_fs::Entry";
 trusted rust fn lstat(path: str, inout err: i64) -> Option<Info> ! fs ensures true = "::pruv_fs::lstat";
+trusted rust fn access(path: str, mode: i64, inout err: i64) -> bool ! fs ensures true = "::pruv_fs::access";
 trusted rust fn stat(f: ReadFile, inout err: i64) -> Option<Info> ! fs ensures true = "::pruv_fs::stat";
 trusted rust fn same_file(a: Info, b: Info) -> bool ensures true = "::pruv_fs::same_file";
 trusted rust fn open_read(path: str, inout err: i64) -> Option<ReadFile> ! fs ensures true = "::pruv_fs::open_read";
@@ -1317,6 +1318,11 @@ trusted rust fn separator(win: bool) -> String ! alloc ensures true = "::pruv_fs
   the stream copy observed cancellation.
   Failure returns `None` for optional results, an empty string for paths or an empty vector
   for directory contents. Check the error before treating an empty listing as success.
+- `access` follows links and returns true for existence (0) or all requested bits
+  (execute 1, write 2, read 4). Unix uses `access(2)`. On Windows execute and read
+  check existence and write rejects read-only files except directories. Invalid modes
+  outside 0–7 return false with error 2. This is a point-in-time check. See
+  [install_candidate](tests/spec/fsmeta/ops.pruv) for a regular-file and MZ prefix check.
 - `lstat` and `open_read` strip trailing host separators before examining the final entry,
   preserving root paths (including drive and UNC roots). Thus `redirect/` still denotes
   the link itself. The example's `child_kind` also ignores trailing separators on the
@@ -5556,11 +5562,16 @@ UTF-8 arguments with the same placement rules, affine with auto-drop; an argumen
 | `proc_args_new() -> ProcessArgs`, `proc_args_push(take a, arg: str) -> ProcessArgs` | alloc | build the list; `proc_args_len` counts it; push requires `proc_args_len(a) < 2^40` and adds one (R-6l-2) |
 | `proc_run(program: str, args: Vec<String>, cwd: str, env_names: ProcessArgs, env_values: ProcessArgs, timeout_ms: i64, cap: i64, keep_stdin_open: bool) -> Result<String, i64>` | proc, alloc | blocking capture with a deadline and independent decoded UTF-8 byte limits (R-6l-7) |
 | `proc_spawn_direct(program: str, args: ProcessArgs, cwd: str) -> Process` | proc, alloc | direct child only, null streams, closed stdin, must consume (R-6l-9) |
+| `proc_spawn_direct_env(program: str, args: ProcessArgs, cwd: str, env_names: ProcessArgs, env_values: ProcessArgs) -> Process` | proc, alloc | direct child with environment overrides (R-6l-9) |
+| `proc_launch_unattached(program: str, args: ProcessArgs, cwd: str) -> bool` | proc, alloc | start an independent application with null streams (R-6l-9) |
+| `proc_spawn_stream(program: str, args: ProcessArgs, cwd: str, env_names: ProcessArgs, env_values: ProcessArgs) -> Process` | proc, alloc | demand-driven pipes in an isolated group or Job (R-6l-10) |
+| `proc_spawn_pty(program: str, args: ProcessArgs, cwd: str, env_names: ProcessArgs, env_values: ProcessArgs, cols: i64, rows: i64) -> Process` | proc, alloc | controlling terminal with an explicit environment (R-6l-10) |
+| `proc_resize(p: Process, cols: i64, rows: i64) -> bool` | proc | borrow a terminal and request new dimensions (R-6l-10) |
 | `proc_spawn_detached(program: str, args: ProcessArgs, cwd: str) -> Process` | proc, alloc | new group, null streams, closed stdin, must consume (R-6l-8) |
 | `proc_pid(p: Process) -> i64` | proc | borrowed child pid in 0..4294967295, zero if spawn failed |
 | `proc_signal(pid: i64, group: bool, force: bool) -> Option<bool>` | proc | group or individual, KILL if force else TERM. Some(true) sent, Some(false) gone, None denied or indeterminate |
 | `proc_alive(pid: i64) -> bool`, `proc_group_gone(pid: i64) -> bool` | proc | individual existence and confirmed group absence |
-| `proc_signal_raw(pid: i64, group: bool, sig: i64) -> i64` | proc | 0 probe, 15 TERM, 9 KILL. Returns 0 success, 1 absent, 2 denied, 3 invalid or unknown |
+| `proc_signal_raw(pid: i64, group: bool, sig: i64) -> i64` | proc | 0 probe, 1 HUP, 15 TERM, 9 KILL. Returns 0 success, 1 absent, 2 denied, 3 invalid or unknown |
 | `proc_start_marker(pid: i64) -> Result<String, i64>` | proc, alloc | same-boot marker or Err(1) if unavailable |
 | `proc_start_id(pid: i64) -> Result<String, i64>` | proc, alloc | opaque start identifier or Err(1) if unavailable |
 | `proc_pause(ms: i64) -> ()` | proc | blocking poll delay in milliseconds, clamped to 0..50 |
@@ -5579,13 +5590,13 @@ UTF-8 arguments with the same placement rules, affine with auto-drop; an argumen
 `proc_error` is `0..6`: 0 none, 1 bad input (empty program, NUL, a Windows `.bat`/`.cmd` file, which is never
 run), 2 spawn failed, 3 read, 4 write, 5 reap, 6 kill request. The first error is kept; a failed update closes
 stdin and empties both buffers, so only `wait`/`kill` remain allowed. `Ok(7)` is exit code 7, not a failure; a
-Unix signal exit is the negative signal number, a Windows code its unsigned 32-bit value. Both output pipes are
+Unix signal exit is the negative signal number, a Windows code its unsigned 32-bit value. For ordinary spawns both output pipes are
 drained internally whichever stream is read, so a full stderr cannot hang a stdout reader. Observers never
 query the OS: the same value always answers the same, and new output becomes visible only at the next effect
 operation. Ordinary spawns provide no protocol deadlock, timeout or process tree handling; a wait returns at the reap of the direct child
 whatever a descendant holds (R-6l-5).
 
-- R-6l-7 All Windows process launches use CREATE_NO_WINDOW. Outside a Loop, `proc_run` borrows an
+- R-6l-7 Windows process launches use CREATE_NO_WINDOW except for the explicit pseudoconsole in R-6l-10. Outside a Loop, `proc_run` borrows an
   argument vector, inherits cwd and environment with the overrides and validation of `proc_spawn_env`,
   and drains stdout and stderr on the calling thread. With `keep_stdin_open` true the child
   receives a pipe held open without input until the direct child's exit is observed or the call is
@@ -5626,8 +5637,8 @@ whatever a descendant holds (R-6l-5).
   CREATE_NEW_PROCESS_GROUP and CREATE_NO_WINDOW and assigns a kill-on-close Job before resuming.
   `proc_signal_raw` distinguishes success (0), ESRCH or confirmed absence (1), EPERM or Windows
   access denial (2) and any other failure (3), including invalid targets, unsupported signals
-  and missing Jobs. Signal zero never delivers a signal. The other selectors are 15 and 9.
-  On Windows both signal choices terminate forcibly. Group operations need the live Job in the same generated
+  and missing Jobs. Signal zero never delivers a signal. Unix delivers 1 (SIGHUP), 15 (SIGTERM) or 9 (SIGKILL).
+  On Windows all three choices terminate forcibly. Group operations need the live Job in the same generated
   module. Missing Job means no delivery and no confirmation. Zero active processes confirms absence.
   `proc_kill` on a detached handle targets the group before reaping. After a poll reaps a Unix
   leader, automatic cleanup no longer signals its reusable group number. `proc_wait` reaps only
@@ -5643,8 +5654,33 @@ whatever a descendant holds (R-6l-5).
   the caller's group. Windows uses CREATE_NO_WINDOW without suspension or a new group.
   Wait, exit polling and kill cover only the direct child. Its PID does not identify a new
   group for signalling. Descendants receive no cleanup guarantee.
+  `proc_spawn_direct_env` adds the validation and inherited environment overrides of
+  `proc_spawn_env` while keeping direct ownership and closed stdin. `proc_launch_unattached`
+  uses the same argument validation and null streams, creates a new Unix session or Windows
+  process group without an owned Job, and reports whether launch succeeded. It provides no
+  later control or exit status. The runtime reaps the Unix child independently.
   Tests [accept](tests/spec/r6l_9_direct.pruv), [reject](tests/spec/r6l_9_stdin.pruv),
   [runtime and proof](tests/runtime/g10p_tree.pruv), [hand Rust](tests/g10_proc/detached.rs).
+- R-6l-10 `proc_spawn_stream` and `proc_spawn_pty` return must-consume processes with
+  the initial state, effects and input validation of `proc_spawn_env`. There are no
+  preconditions. Stream children inherit environment with overrides. A PTY receives
+  only the supplied environment, a controlling terminal (Unix session or Windows ConPTY),
+  and a single output on stream 1. Reading stream 2 immediately gives EOF. Dimensions are
+  columns then rows, both 1..32767. Invalid initial dimensions give spawn error 1.
+  `proc_resize` borrows its argument and returns a fresh OS outcome, false for invalid
+  sizes, nonterminals and failures. It changes no public process fields.
+  Each launch owns a Unix group or Windows kill-on-close Job as in R-6l-8. On Unix,
+  reaping the leader relinquishes the group number. Interactive handles use direct I/O,
+  without eager output collectors. Reads stop when the consumer stops. A blocking
+  single-stream read or write can stall if the peer needs the other stream serviced.
+  `proc_close_stdin` disables input. Unix PTYs share one bidirectional device so logical
+  input closure does not inject an EOF character. `proc_read_all` services both streams
+  until EOF. Wait discards output while waiting for the leader. Kill cancels the group
+  or Job before reap. A Loop cannot own these handles. Registration consumes and cancels
+  them with loop error 1. Use ordinary pipes for Loop registration.
+  Tests [accept](tests/spec/r6l_10_session.pruv), [reject](tests/spec/r6l_10_drop.pruv),
+  [runtime](tests/runtime/g10p_tree.pruv), [closed input](tests/must_reject/g10p_direct_env_write.pruv),
+  [ownership](tests/must_reject/g10p_stream_drop.pruv), [resize after close](tests/must_reject/g10p_pty_closed.pruv).
 - R-6l-1 A `proc_read` whose `max` is not proved to be in `1..=2^40` is `verify/call_requires`. Tests:
   [accept](tests/spec/r6l_1_read_max_ok.pruv), [reject](tests/spec/r6l_1_read_max_zero.pruv).
 - R-6l-2 `proc_args_push(take a, arg)` requires `proc_args_len(a) < 2^40` and ensures the count is one more; a
@@ -9369,7 +9405,7 @@ command-line error ("unrecognized arguments: --emit ..."). Tests: [accept](tests
 Other command-line options (both compilers unless noted): `--infer` turns on loop-invariant inference and
 `--show-inferred` (needs `--infer`) prints the per-loop inference record to stderr; `--rust-search PATH` (repeatable,
 not empty) is recorded with `--rust-extern` in the trust report and opens no file; `--also-llvm LL RS` (Rust source
-output only, `-o`, `LL` and `RS` pairwise distinct) also writes the LLVM IR and its Rust bindings from the same program;
+output or the Node table mode below, `-o`, `LL` and `RS` pairwise distinct) also writes the LLVM IR and its Rust bindings from the same program;
 `--manifest PATH` names the program's own `pruv.json` (an existing file whose root is the input; not with `--lib`,
 docs/G4B_SPEC.md).
 
@@ -9392,6 +9428,22 @@ with `codegen/napi_glue`, including collisions with root entries or the generate
 `ProcessHandle` class. Rename a function
 or select only one of the conflicting entries. The bare result `Option<[u8]>` is
 also supported for Node-API entries and maps to Buffer or null.
+
+An asynchronous, stateless `! proc` (optionally `alloc`) entry returning
+`Option<Vec<R>>` with plain owned `i64`, `f64`, `bool` and `String` fields
+transfers the vector to the JS thread. It consumes each row once in order,
+moving each String into Node-API's UTF-8 conversion. No second row vector
+is built. None maps to null and Some(empty) to an empty array. Integer
+range checks and field names follow the ordinary record rules.
+
+For a verified explicit module of these table producers, `--emit napi -o rust.rs
+--also-llvm table.ll typed.rs` emits two alternative Node addons. Link the
+typed host with the LLVM object and the Rust-allocator runtime. This mode
+requires total entries without `requires`, cost clauses, state, sync or async
+overrides, or raw exports. Parameters are unrefined read-only `i64`, `f64`,
+`bool`, `str` or `Vec<String>`. LLVM uses its normal fatal runtime failure
+policy, so use the Rust host for recoverable contract failures.
+Tests: [producer](tests/napi/usage.pruv), [30,000 rows](tests/napi/usage.cjs).
 
 For target-specific APIs the build selects a root file for the intended target.
 Each root declares common modules and just its own platform module. Pass the
@@ -9477,7 +9529,17 @@ R-7-9d With `--emit napi`, repeat `--napi-state TYPE` to keep a public plain own
 state object. An exported entry that returns the struct creates the object. An entry may take the struct as its
 first parameter: a borrow reads it, `inout` updates it in place and `take` consumes it. Elsewhere the struct
 fails with `codegen/napi_glue`, as does a selection that no exported entry uses. The object holds the Pruv
-value directly, so each call converts nothing. One call may use a state at a time; another throws `state busy`
+value directly. Its owned fields may include HashMap values and vectors of records, even when the
+fields have no JS representation. This exemption is limited to the selected native state. It does
+not extend to ordinary JS records, nested state arguments or other host targets.
+The usual parameter rules still apply. For example, the map-backed Tracker below can be read or
+updated in place, while the Registry with a vector of records also supports a consuming parameter.
+
+An asynchronous `! proc` or `! proc, alloc` entry may use a native state as its first parameter.
+It uses the same per-entry FIFO as other process calls. It accepts an optional final AbortSignal
+as in R-7-9c, without an explicit `--napi-async` selection. The state is reserved at submission,
+including time spent in the FIFO. A queued cancellation skips the checked call when its turn arrives.
+One call may use a state at a time. Another throws `state busy`
 synchronously and a consumed state throws `state consumed`. An asynchronous call holds the state until its
 Promise settles. A cancellation that skips an `inout` call leaves the state unchanged. If an `inout` call fails,
 its result fails to convert, or it is cancelled after it started, the state becomes unusable (`state failed`).
@@ -9489,14 +9551,39 @@ Tests [selection](tests/spec/r7_9a_select.pruv), [JS name](tests/spec/r7_9a_name
 [effect](tests/spec/r7_9a_effect.pruv), [bytes](tests/spec/r7_9b_bytes.pruv),
 [mutable bytes](tests/spec/r7_9b_inout.pruv), [signal](tests/spec/r7_9c_signal.pruv),
 [state](tests/spec/r7_9d_state.pruv), [state position](tests/spec/r7_9d_position.pruv),
-[state name](tests/spec/r7_9d_name.pruv),
+[state name](tests/spec/r7_9d_name.pruv), [collection state and process call](tests/spec/r7_9d_tracker.pruv),
+[process state position](tests/spec/r7_9d_proc_position.pruv),
 [Node](tests/napi/check_async.cjs) (run by [tests/napi/check.py](tests/napi/check.py) with `--node`),
 [engine import](tests/napi/engineimport/check.py) (`inspect` and the incremental Codex reader).
 
 R-7-10 A checked public `! proc, alloc` entry under `--emit napi` can return a bare `Process`.
 Its Promise transfers ownership to an opaque ProcessHandle or rejects on spawn failure.
 A `--napi-sync` export returns the handle immediately or throws on spawn failure.
-The transfer closes stdin and drains unexposed output in discard mode for piped children.
+For ordinary piped children transfer closes stdin and drains unexposed output in discard mode.
+The interactive launches of R-6l-10 transfer their streams intact. Modules using these
+launches also expose the following operations on ProcessHandle. `tryRead(stream, max)`
+accepts integer stream 1 or 2 and a maximum of 1..65536 bytes, returning a Buffer, an
+empty Buffer at EOF, or null when no bytes are ready. `tryWrite(buffer)` accepts a
+prefix and returns its length, zero when busy. Retry the remaining suffix. On Windows
+acceptance includes bounded submission to the pipe writer (at most two 16 KiB chunks).
+`closeStdin()` ends input. `resize(cols, rows)` checks integer dimensions 1..32767
+and returns the result of `proc_resize`. Invalid arguments, unavailable streams and
+I/O errors throw. These methods share the same consumption checks.
+
+Each interactive handle reads only on demand. Withhold calls to `tryRead` to pause
+that terminal and call it again to resume. No reader thread or queue receives
+terminal output on behalf of JS. The OS can still buffer data until its own limit.
+For ordered terminal delivery, decode stream 1 incrementally, flush the decoder at
+EOF and then consume the handle with `wait()`. A successful wait yields a single
+exit result. A negative Unix status denotes a signal by its absolute value.
+A leader's `poll()` result is not EOF and an early wait discards unread output.
+Keep stdin open across writes, including while reading is paused.
+
+For cancellation without a status use `close()`. To receive a status after
+termination, signal the owned group or registered Job using R-6l-8 before reaping
+the leader, then consume with `wait()`. This does not depend on JS resuming reads.
+Do not signal a previously reaped Unix group number. These operations do not
+impose any output cap, time limit or viewer selection policy.
 No new syntax or handle input conversion is needed. `pid()` returns the original number.
 `poll()` tries to reap the leader without waiting and returns whether it exited. Poll while
 waiting for group disappearance, since an unreaped Unix leader can keep its group present.

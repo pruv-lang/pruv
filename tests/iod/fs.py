@@ -14,10 +14,10 @@ SOURCE = HERE.parent / "spec/fsmeta/root.pruv"
 def check(work):
     compiler = Path(sys.argv[1]).resolve()
     flags = ["--napi-sync", "plain_dir"]
-    for name in "path_kind modified_ms has_chats child_kind canonical read_in absolute joined resolved parent base sep within copy_grok_session remove_grok_copy".split():
+    for name in "install_candidate path_kind modified_ms has_chats child_kind canonical read_in absolute joined resolved parent base sep within copy_grok_session remove_grok_copy".split():
         entry = "crate::ops::" + name
         flags.extend(["--napi-entry", entry])
-        if name in ("path_kind", "modified_ms", "has_chats", "child_kind", "canonical", "read_in", "resolved",
+        if name in ("install_candidate", "path_kind", "modified_ms", "has_chats", "child_kind", "canonical", "read_in", "resolved",
                     "copy_grok_session", "remove_grok_copy"):
             flags.extend(["--napi-sync", entry])
     for kind, dest, extra in [("rs", "generated.rs", []), ("napi", "lib.rs", flags)]:

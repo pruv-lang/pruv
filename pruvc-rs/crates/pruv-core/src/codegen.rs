@@ -114,6 +114,7 @@ struct PruvProcStream {
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 pub(crate) struct pruv_Process {
+    session: ::std::option::Option<::std::boxed::Box<pruv_interactive::Session>>,
     tree: ::std::option::Option<pruv_tree::Tree>,
     child: ::std::option::Option<::std::process::Child>,
     stdin: ::std::option::Option<::std::process::ChildStdin>,
@@ -177,10 +178,11 @@ fn pruv_proc_status(st: ::std::process::ExitStatus) -> i64 {
 
 const PROC_STREAMS: &str = r##"#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_failed(code: i64) -> pruv_Process {
-    pruv_Process { tree: None, child: None, stdin: None, outq: None, errq: None, error: code, stdin_open: false, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new() }
+    pruv_Process { session: None, tree: None, child: None, stdin: None, outq: None, errq: None, error: code, stdin_open: false, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new() }
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_fail(p: &mut pruv_Process, code: i64) {
+    if let Some(s) = &mut p.session { s.close_stdin(); }
     // the first published error is kept; an update failure closes stdin and empties the public state
     if p.error == 0 { p.error = code; }
     p.stdin = None;
@@ -280,7 +282,7 @@ fn pruv_proc_spawn_in(program: &str, args: &pruv_ProcessArgs, cwd: &str, names: 
         if let Some(q) = errq.take() { pruv_proc_discard(&q); let _ = pruv_proc_finish_stream(q, until); }
         return pruv_proc_failed(2);
     }
-    pruv_Process { tree: None, child: Some(child), stdin, outq, errq, error: 0, stdin_open: true, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new() }
+    pruv_Process { session: None, tree: None, child: Some(child), stdin, outq, errq, error: 0, stdin_open: true, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new() }
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_take(q: &mut PruvProcStream, max: usize) -> ::std::option::Option<::std::vec::Vec<u8>> {
@@ -359,6 +361,16 @@ fn pruv_proc_finish_stream(mut q: PruvProcStream, until: ::std::time::Instant) -
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_write(mut p: pruv_Process, data: &[u8]) -> pruv_Process {
     if p.error != 0 { return p; }
+    if let Some(s) = &mut p.session {
+        let mut rest = data;
+        while !rest.is_empty() {
+            match s.write(rest, true) {
+                Ok(0) | Err(_) => { pruv_proc_fail(&mut p, 4); break; }
+                Ok(n) => rest = &rest[n..],
+            }
+        }
+        return p;
+    }
     let ok: bool = match p.stdin.as_mut() {
         Some(w) => ::std::io::Write::write_all(w, data).is_ok(),
         None => false,
@@ -369,6 +381,11 @@ fn pruv_proc_write(mut p: pruv_Process, data: &[u8]) -> pruv_Process {
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_close(mut p: pruv_Process) -> pruv_Process {
     if p.error != 0 { return p; }
+    if let Some(s) = &mut p.session {
+        s.close_stdin();
+        p.stdin_open = false;
+        return p;
+    }
     let mut bad: bool = p.stdin.is_none();
     //@hook close bad = true;
     p.stdin = None;
@@ -382,7 +399,10 @@ fn pruv_proc_read(mut p: pruv_Process, stream: i64, max: i64) -> pruv_Process {
     if max <= 0 || max > (1i64 << 40) { pruv_g6_repr("max"); }
     if p.error != 0 { return p; }
     let lim: usize = ::std::cmp::min(max as u64, usize::MAX as u64) as usize;
-    let got: ::std::option::Option<::std::vec::Vec<u8>> = {
+    let got: ::std::option::Option<::std::vec::Vec<u8>> = if let Some(s) = &mut p.session {
+        let mut chunk = vec![0; lim.min(65536)];
+        s.read(stream, &mut chunk, true).ok().map(|n| { chunk.truncate(n); chunk })
+    } else {
         let q = if stream == 1 { p.outq.as_mut() } else { p.errq.as_mut() };
         // After successful setup, a missing collector denotes the null device.
         match q { Some(q) => pruv_proc_take(q, lim), None => Some(::std::vec::Vec::new()) }
@@ -402,6 +422,12 @@ fn pruv_proc_read_all(mut p: pruv_Process) -> pruv_Process {
     let mut ok: bool = true;
     let mut a: ::std::vec::Vec<u8> = ::std::vec::Vec::new();
     let mut b: ::std::vec::Vec<u8> = ::std::vec::Vec::new();
+    if let Some(s) = &mut p.session {
+        match s.drain(false) {
+            Ok((out, err)) => { a = out; b = err; }
+            Err(_) => ok = false,
+        }
+    }
     // fixed publication order: stdout, then stderr (both are always drained to EOF)
     if let Some(q) = p.outq.as_mut() { if !pruv_proc_collect(q, &mut a) { ok = false; } }
     if let Some(q) = p.errq.as_mut() { if !pruv_proc_collect(q, &mut b) { ok = false; } }
@@ -417,6 +443,10 @@ fn pruv_proc_read_all(mut p: pruv_Process) -> pruv_Process {
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_finish(mut p: pruv_Process, kill: bool) -> ::std::result::Result<i64, i64> {
+    if let Some(mut s) = p.session.take() {
+        let status = s.finish(kill);
+        return if p.error != 0 { Err(p.error) } else { status };
+    }
     // wait / kill: release stdin, (kill,) reap the direct child, discard the rest of both outputs and join the readers
     p.stdin = None;
     p.stdin_open = false;
@@ -565,6 +595,7 @@ fn pruv_proc_command<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'
 
 const PROC_LAUNCH: &str = r#"#[allow(dead_code)]
 fn pruv_proc_poll(p: &mut pruv_Process) -> ::std::io::Result<bool> {
+    if let Some(s) = &mut p.session { return s.poll(); }
     let Some(child) = p.child.as_mut() else { return Ok(true) };
     let done = child.try_wait()?.is_some();
     // Reaping relinquishes the Unix group id. Never use a cached id on close.
@@ -574,19 +605,20 @@ fn pruv_proc_poll(p: &mut pruv_Process) -> ::std::io::Result<bool> {
 }
 #[allow(dead_code)]
 fn pruv_proc_pid(p: &pruv_Process) -> i64 {
+    if let Some(s) = &p.session { return s.pid() as i64; }
     p.child.as_ref().map_or(0, |c| c.id() as i64)
 }
 #[allow(dead_code)]
 fn pruv_proc_spawn_detached(program: &str, args: &pruv_ProcessArgs, cwd: &str) -> pruv_Process {
-    pruv_proc_spawn_null(program, args, cwd, true)
+    pruv_proc_spawn_null(program, args, cwd, true, &pruv_ArgStorage::EMPTY, &pruv_ArgStorage::EMPTY)
 }
 #[allow(dead_code)]
 fn pruv_proc_spawn_direct(program: &str, args: &pruv_ProcessArgs, cwd: &str) -> pruv_Process {
-    pruv_proc_spawn_null(program, args, cwd, false)
+    pruv_proc_spawn_null(program, args, cwd, false, &pruv_ArgStorage::EMPTY, &pruv_ArgStorage::EMPTY)
 }
-fn pruv_proc_spawn_null(program: &str, args: &pruv_ProcessArgs, cwd: &str, detached: bool) -> pruv_Process {
+fn pruv_proc_spawn_null(program: &str, args: &pruv_ProcessArgs, cwd: &str, detached: bool, names: &pruv_ArgStorage, values: &pruv_ArgStorage) -> pruv_Process {
     use ::std::process::Stdio;
-    let mut cmd = match pruv_proc_command(program, args.args.iter(), cwd, &pruv_ArgStorage::EMPTY, &pruv_ArgStorage::EMPTY) {
+    let mut cmd = match pruv_proc_command(program, args.args.iter(), cwd, names, values) {
         Ok(c) => c,
         Err(e) => return pruv_proc_failed(e),
     };
@@ -623,6 +655,7 @@ pub fn proc_prelude(hook: &str) -> String {
     }
     out.push([PROC_COMMAND, PROC_LAUNCH].concat());
     out.push(include_str!("proc_tree.rs").to_owned());
+    out.push(include_str!("proc_interactive.rs").to_owned());
     out.join("\n")
 }
 
@@ -12352,7 +12385,7 @@ fn pruv_ev_listener(mut l: pruv_Loop, mut x: pruv_Listener) -> pruv_Loop {
 }
 fn pruv_ev_timer(mut l: pruv_Loop, ms: i64) -> pruv_Loop { l.last=-1; if let Some(i)=pruv_ev_free(&l) {if l.error==0 && (0..=86400000).contains(&ms) {l.slots[i]=PruvEvResource::Timer(::std::time::Instant::now()+::std::time::Duration::from_millis(ms as u64));l.public[i].kind=4;l.last=i as i64;return l;}} pruv_ev_fail(&mut l,1);l }
 fn pruv_ev_process(mut l: pruv_Loop, mut p: pruv_Process) -> pruv_Loop {
-    l.last=-1; let i=match pruv_ev_free(&l){Some(i) if l.error==0 && p.error==0=>i,_=>{let _=pruv_proc_finish(p,true);pruv_ev_fail(&mut l,1);return l;}};
+    l.last=-1; let i=match pruv_ev_free(&l){Some(i) if l.error==0 && p.error==0 && p.session.is_none()=>i,_=>{let _=pruv_proc_finish(p,true);pruv_ev_fail(&mut l,1);return l;}};
     let mut forced=false;
     //@hook spawn forced=true;
     if forced {let _=pruv_proc_finish(p,true);pruv_ev_fail(&mut l,2);return l;}
@@ -13027,6 +13060,7 @@ struct PruvProcStream {
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 pub(crate) struct pruv_Process {
+    session: ::std::option::Option<::std::boxed::Box<pruv_interactive::Session>>,
     tree: ::std::option::Option<pruv_tree::Tree>,
     child: ::std::option::Option<::std::process::Child>,
     stdin: ::std::option::Option<::std::process::ChildStdin>,
@@ -13088,10 +13122,11 @@ fn pruv_proc_status(st: ::std::process::ExitStatus) -> i64 {
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_failed(code: i64) -> pruv_Process {
-    pruv_Process { tree: None, child: None, stdin: None, outq: None, errq: None, error: code, stdin_open: false, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new() }
+    pruv_Process { session: None, tree: None, child: None, stdin: None, outq: None, errq: None, error: code, stdin_open: false, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new() }
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_fail(p: &mut pruv_Process, code: i64) {
+    if let Some(s) = &mut p.session { s.close_stdin(); }
     // the first published error is kept; an update failure closes stdin and empties the public state
     if p.error == 0 { p.error = code; }
     p.stdin = None;
@@ -13238,7 +13273,7 @@ fn pruv_proc_spawn_in(program: &str, args: &pruv_ProcessArgs, cwd: &str, names: 
         if let Some(q) = errq.take() { pruv_proc_discard(&q); let _ = pruv_proc_finish_stream(q, until); }
         return pruv_proc_failed(2);
     }
-    pruv_Process { tree: None, child: Some(child), stdin, outq, errq, error: 0, stdin_open: true, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new() }
+    pruv_Process { session: None, tree: None, child: Some(child), stdin, outq, errq, error: 0, stdin_open: true, stdout_eof: false, stderr_eof: false, stdout_buf: ::std::vec::Vec::new(), stderr_buf: ::std::vec::Vec::new() }
 }
 // a standalone (not loop) use reads both outputs with their reader threads, so neither pipe stalls the child
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
@@ -13377,6 +13412,16 @@ fn pruv_proc_write(mut p: pruv_Process, data: &[u8]) -> pruv_Process {
     if p.error != 0 { return p; }
     // the readers drain both outputs while the write blocks (a child that answers as it reads keeps going)
     pruv_proc_start_all(&mut p);
+    if let Some(s) = &mut p.session {
+        let mut rest = data;
+        while !rest.is_empty() {
+            match s.write(rest, true) {
+                Ok(0) | Err(_) => { pruv_proc_fail(&mut p, 4); break; }
+                Ok(n) => rest = &rest[n..],
+            }
+        }
+        return p;
+    }
     let ok: bool = match p.stdin.as_mut() {
         Some(w) => ::std::io::Write::write_all(w, data).is_ok(),
         None => false,
@@ -13387,6 +13432,11 @@ fn pruv_proc_write(mut p: pruv_Process, data: &[u8]) -> pruv_Process {
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_close(mut p: pruv_Process) -> pruv_Process {
     if p.error != 0 { return p; }
+    if let Some(s) = &mut p.session {
+        s.close_stdin();
+        p.stdin_open = false;
+        return p;
+    }
     let mut bad: bool = p.stdin.is_none();
     //@hook close bad = true;
     p.stdin = None;
@@ -13401,7 +13451,10 @@ fn pruv_proc_read(mut p: pruv_Process, stream: i64, max: i64) -> pruv_Process {
     if p.error != 0 { return p; }
     pruv_proc_start_all(&mut p);
     let lim: usize = ::std::cmp::min(max as u64, usize::MAX as u64) as usize;
-    let got: ::std::option::Option<::std::vec::Vec<u8>> = {
+    let got: ::std::option::Option<::std::vec::Vec<u8>> = if let Some(s) = &mut p.session {
+        let mut chunk = vec![0; lim.min(65536)];
+        s.read(stream, &mut chunk, true).ok().map(|n| { chunk.truncate(n); chunk })
+    } else {
         let q = if stream == 1 { p.outq.as_mut() } else { p.errq.as_mut() };
         // After successful setup, a missing collector denotes the null device.
         match q { Some(q) => pruv_proc_take(q, lim), None => Some(::std::vec::Vec::new()) }
@@ -13422,6 +13475,12 @@ fn pruv_proc_read_all(mut p: pruv_Process) -> pruv_Process {
     let mut ok: bool = true;
     let mut a: ::std::vec::Vec<u8> = ::std::vec::Vec::new();
     let mut b: ::std::vec::Vec<u8> = ::std::vec::Vec::new();
+    if let Some(s) = &mut p.session {
+        match s.drain(false) {
+            Ok((out, err)) => { a = out; b = err; }
+            Err(_) => ok = false,
+        }
+    }
     // fixed publication order: stdout, then stderr (both are always drained to EOF)
     if let Some(q) = p.outq.as_mut() { if !pruv_proc_collect(q, &mut a) { ok = false; } }
     if let Some(q) = p.errq.as_mut() { if !pruv_proc_collect(q, &mut b) { ok = false; } }
@@ -13437,6 +13496,10 @@ fn pruv_proc_read_all(mut p: pruv_Process) -> pruv_Process {
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_finish(mut p: pruv_Process, kill: bool) -> ::std::result::Result<i64, i64> {
+    if let Some(mut s) = p.session.take() {
+        let status = s.finish(kill);
+        return if p.error != 0 { Err(p.error) } else { status };
+    }
     // wait / kill: release stdin, (kill,) reap the direct child, discard the rest of both outputs and join the readers
     p.stdin = None;
     p.stdin_open = false;
@@ -13509,7 +13572,7 @@ pub fn async_filter(src:&str, hook:&str, prefix:&str)->String {
     }).collect::<Vec<_>>().join("\n")
 }
 pub fn async_prelude(hook:&str)->String {async_filter(ASYNC_PRELUDE,hook,"//@hook")}
-pub fn async_proc_prelude(proc_hook:&str, hook:&str)->String {async_filter(&async_filter(ASYNC_PROC_PRELUDE,proc_hook,"//@hook"),hook,"//@async_hook") + "\n" + PROC_COMMAND + PROC_LAUNCH + include_str!("proc_tree.rs")}
+pub fn async_proc_prelude(proc_hook:&str, hook:&str)->String {async_filter(&async_filter(ASYNC_PROC_PRELUDE,proc_hook,"//@hook"),hook,"//@async_hook") + "\n" + PROC_COMMAND + PROC_LAUNCH + include_str!("proc_tree.rs") + include_str!("proc_interactive.rs")}
 
 /// P9: a type alias right side the Rust module can name as written: no user type with type arguments or parameters.
 fn alias_printable(g: &GType) -> bool {

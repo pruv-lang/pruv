@@ -21,6 +21,20 @@ mod allocations {
 fn main() {
     let file = std::env::var("PRUV_PROC_CHILD").unwrap();
     let pid = i64::from(std::process::id());
+    assert_eq!(sol::launch_env(&file, "PRUV_LAUNCH"), 21);
+    assert_eq!(sol::launch_env(&file, "x=y"), -1);
+    for group in [false, true] {
+        assert_eq!(sol::hangup(&file, group), if cfg!(windows) { 1 } else { -1 });
+    }
+    assert!(!sol::independent(""));
+    assert!(sol::independent(&file));
+    assert!(sol::duplex(&file, false));
+    assert!(sol::duplex(&file, true));
+    let input = if cfg!(windows) { "abc\r" } else { "abc\n" };
+    assert_eq!(sol::terminal(&file, 0, false, input), -1);
+    assert_eq!(sol::terminal(&file, 32768, false, input), -1);
+    assert_eq!(sol::terminal(&file, 80, true, input), 92);
+    assert_eq!(sol::terminal(&file, 80, false, input), 22);
     assert_eq!(sol::direct(&file, "direct", ".", false), 7);
     assert_eq!(sol::direct(&file, "sleep", "", true), if cfg!(windows) { 1 } else { -9 });
     assert_eq!(sol::direct("", "quick", "", false), -1);

@@ -1,0 +1,6 @@
+trusted rust fn access(path: str, mode: i64, inout err: i64) -> bool ! fs ensures true = "::pruv_fs::access";
+
+fn executable(path: str) -> bool {
+  let mut err: i64 = 0;
+  return access(path, 1, inout err);
+}

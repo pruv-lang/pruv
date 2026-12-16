@@ -73,9 +73,17 @@ def check_async(work, compile_entry):
     src = HERE / "async.pruv"
     out = work / "async/src/lib.rs"
     out.parent.mkdir(parents=True)
-    result = compile_entry(src, "--rust-extern", "pruv_fs=adapter", *ASYNC, "--napi-async", "digest", dest=out)
+    combined = work / "tracker.pruv"
+    tracker = HERE.parent / "spec/r7_9d_tracker.pruv"
+    # Ordinary JS records still cannot expose a native process index.
+    ordinary = compile_entry(tracker, dest=work / "ordinary.rs")
+    assert ordinary.returncode == 1 and json.loads(ordinary.stdout)["code"] == "entry_signature", ordinary
+    combined.write_text(src.read_text(encoding="utf-8") + "\n" + tracker.read_text(encoding="utf-8"), encoding="utf-8")
+    result = compile_entry(combined, "--rust-extern", "pruv_fs=adapter", *ASYNC, "--napi-async", "digest",
+                           "--napi-state", "Tracker", "--napi-state", "Registry", dest=out)
     assert result.returncode == 0, result
     text = out.read_text(encoding="utf-8")
+    assert "pruv_async::serial(env, &QUEUE" in text and "pub struct PruvState_Tracker" in text
     # Selection reaches Rust generation: the async scan converts its array eagerly.
     assert "fn export_scan(env: napi::Env, a0: Vec<String>, " in text
     assert 'a0: &pruv_async::PruvBytes, a1: String, #[napi(ts_arg_type = "PruvBytes")] a2: &pruv_async::PruvBytes' in text
@@ -196,6 +204,7 @@ def check(work):
     assert "fn export_launch_now(a0: String, a1: String) -> napi::Result<ProcessHandle>" in text
     assert "fn export_raw_signal(a0: f64, a1: bool, a2: f64) -> napi::Result<f64>" in text
     assert "fn export_spawn_detached(env: napi::Env" in text
+    assert all("pub fn " + method + "(" in text for method in ("try_read", "try_write", "close_stdin", "resize"))
     assert "Box::new(run)" in text  # Share task code across worker entries.
     assert "fn export_write_now(a0: String, a1: Uint8Array) -> napi::Result<f64>" in text
     assert "fn export_write_bytes(env: napi::Env" in text
@@ -334,6 +343,21 @@ def check(work):
         diag = json.loads(result.stdout)
         assert diag["code"] == "napi_glue" and reason in diag["message"], diag
     assert out.read_text(encoding="utf-8") == text
+    # Both tables own their input rows until JS consumes them. LLVM uses the
+    # ABI element directly, including the owned PruvText field.
+    usage = out.with_name("usage.rs")
+    typed = work / "usage_typed.rs"
+    flags = ("--also-llvm", str(work / "usage.ll"), str(typed))
+    result = compile_entry(HERE / "usage.pruv", *flags, dest=usage)
+    assert result.returncode == 0, result
+    for file in (usage, typed):
+        code = file.read_text(encoding="utf-8")
+        assert "answer.map(PruvRows_Usage)" in code
+        assert "collect::<napi::Result<Vec" not in code and "PruvOut_Usage" not in code
+        assert 'set_c_named_property(c"imageName"' in code
+    assert "pruv__adopt_vec_drop(" not in code and "v.image_name.into_string()" in code
+    result = compile_entry(HERE / "usage.pruv", *flags, "--no-verify", dest=generated)
+    assert result.returncode == 1 and json.loads(result.stdout)["code"] == "napi_glue", result
     check_async(work, compile_entry)
     counter = out.with_name("counter.rs")
     result = compile_entry(HERE.parent / "runtime/p9b_rt_counter.pruv", dest=counter)
@@ -427,11 +451,12 @@ pub fn loop_probe() -> Result<i64> ! proc, async, net, alloc {
             out.write_text(text.replace("mod pruv_node {", "mod pruv_node {" + probe, 1), encoding="utf-8")
             # A host item can shadow the Rust backend's glob re-export, but not the checked call.
             with out.open("a", encoding="utf-8") as host:
-                host.write("\nfn next_value(_: i64) -> i64 { 7 }\nmod counter;\nmod record;\nmod store;\n")
+                host.write("\nfn next_value(_: i64) -> i64 { 7 }\nmod counter;\nmod record;\nmod store;\nmod usage;\n")
             subprocess.run(["node", str(work / "build.mjs")], check=True,
                            env={**os.environ, "CARGO_TARGET_DIR": str(work / "target")})
             subprocess.run(["node", "--expose-gc", str(HERE / "check.cjs"), str(work / "pruv_bridge.node"),
                             str(db), "direct" if loop else "mixed"], check=True, timeout=60)
+            subprocess.run(["node", HERE / "usage.cjs", work / "pruv_bridge.node"], check=True, timeout=30)
 
 
 if __name__ == "__main__":

@@ -88,3 +88,18 @@ fn bad(which: i64) -> i64 ! async, net, proc, alloc {
  let r: Result<i64> = ev_close(move l);
  return 0;
 }
+
+// Registration must cancel a demand-driven child, never publish a slot.
+fn reject_session(program: str) -> bool ! async, net, proc, alloc {
+ let args: ProcessArgs = proc_args_push(proc_args_new(), "sleep");
+ let p: Process = proc_spawn_stream(program, args, "", proc_args_new(), proc_args_new());
+ if !proc_ok(p) {
+  let failed: Result<i64> = proc_wait(move p);
+  return false;
+ }
+ let pid: i64 = proc_pid(p);
+ let l: Loop = ev_add_process(ev_new(1), move p);
+ let rejected: bool = !ev_ok(l) && ev_last(l) == -1 && !proc_alive(pid);
+ let result: Result<i64> = ev_close(move l);
+ match result { Ok(n) => { return false; } Err(e) => { return rejected && e == 1; } }
+}
