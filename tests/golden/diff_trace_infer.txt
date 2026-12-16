@@ -426,6 +426,7 @@ must_reject|tests/must_reject/entry_bytes_param.pruv	1 case: obl=0 1	--infer=0b0
 must_reject|tests/must_reject/entry_event_take.pruv	1 case: obl=0 1	--infer=952afabc7d0c
 must_reject|tests/must_reject/entry_index_llvm.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/entry_index_map.pruv	1 case: obl=0 1	--infer=faa5c1fb28c0
+must_reject|tests/must_reject/fs_access_missing_effect.pruv	1 case: obl=0 1	--infer=5d4ae24310fa
 must_reject|tests/must_reject/g10_borrow_close.pruv	1 case: obl=0 1	--infer=01f573610833
 must_reject|tests/must_reject/g10_branch_move.pruv	1 case: obl=0 1	--infer=863ca2ccb591
 must_reject|tests/must_reject/g10_double_close.pruv	1 case: obl=0 1	--infer=34dd9412920d
@@ -573,6 +574,7 @@ must_reject|tests/must_reject/g10n_v_write_after_shutdown.pruv	1 case: obl=3 1	-
 must_reject|tests/must_reject/g10n_v_write_unconfirmed.pruv	1 case: obl=2 1	--infer=1ac259b5bac8
 must_reject|tests/must_reject/g10p_borrowed_consume.pruv	1 case: obl=0 1	--infer=19e928237494
 must_reject|tests/must_reject/g10p_detached_after_close.pruv	1 case: obl=0 1	--infer=fa732f07ce86
+must_reject|tests/must_reject/g10p_direct_env_write.pruv	1 case: obl=1 1	--infer=85c9a5fe96d0
 must_reject|tests/must_reject/g10p_discard_borrowed_temp.pruv	1 case: obl=0 1	--infer=b42dc27fa7a7
 must_reject|tests/must_reject/g10p_discard_stmt.pruv	1 case: obl=0 1	--infer=aa64c84e8181
 must_reject|tests/must_reject/g10p_discard_update.pruv	1 case: obl=0 1	--infer=a714a60f2c36
@@ -592,7 +594,9 @@ must_reject|tests/must_reject/g10p_loop_outer.pruv	1 case: obl=0 1	--infer=a737e
 must_reject|tests/must_reject/g10p_main_signature.pruv	1 case: obl=0 1	--infer=ffbdb7ff0cf9
 must_reject|tests/must_reject/g10p_missing_proc_effect.pruv	1 case: obl=0 1	--infer=b8f09b395e2c
 must_reject|tests/must_reject/g10p_one_branch.pruv	1 case: obl=0 1	--infer=ef0cf2e484a9
+must_reject|tests/must_reject/g10p_pty_closed.pruv	1 case: obl=0 1	--infer=a9bd6952e845
 must_reject|tests/must_reject/g10p_quiet_unconsumed.pruv	1 case: obl=0 1	--infer=c1c57af457b0
+must_reject|tests/must_reject/g10p_stream_drop.pruv	1 case: obl=0 1	--infer=8da23ae32cdd
 must_reject|tests/must_reject/g10p_use_after_move.pruv	1 case: obl=0 1	--infer=95a4de076feb
 must_reject|tests/must_reject/g10p_v_bad_index.pruv	1 case: obl=3 1	--infer=b2609fc9e548
 must_reject|tests/must_reject/g10p_v_bad_max.pruv	1 case: obl=3 1	--infer=f291a94d2d9c
@@ -2294,6 +2298,7 @@ must_reject|tests/must_reject/r6z2_vec_sort_requires.pruv	1 case: obl=0 1	--infe
 must_reject|tests/must_reject/r6z2_vec_sort_strict.pruv	1 case: obl=3 1	--infer=cb71bb58ae48
 must_reject|tests/must_reject/r6z2_vec_sort_string_key.pruv	1 case: obl=0 1	--infer=89c7fb321ef9
 must_reject|tests/must_reject/r6z2_vec_sort_unstable.pruv	1 case: obl=11 1	--infer=43da49937ff3
+must_reject|tests/must_reject/r7_9d_proc_inout_position.pruv	1 case: obl=0 1	--infer=47420ad88c09
 must_reject|tests/must_reject/ref_sort_binder.pruv	1 case: obl=0 1	--infer=f0398855d502
 must_reject|tests/must_reject/ref_sort_callback.pruv	1 case: obl=0 1	--infer=73edd2baf8bc
 must_reject|tests/must_reject/ref_sort_element.pruv	1 case: obl=0 1	--infer=43233ce0f16b
@@ -2701,7 +2706,7 @@ runtime|tests/runtime/g10_r07_io_failure.pruv	1 case: obl=1 1	--infer=11772baf51
 runtime|tests/runtime/g10_r08_byte_bounds.pruv	1 case: obl=2 1	--infer=339cca230e23
 runtime|tests/runtime/g10a_r01_timer.pruv	1 case: obl=181 1	--infer=6db00912ec6f
 runtime|tests/runtime/g10a_r02_echo.pruv	1 case: obl=181 1	--infer=6db00912ec6f
-runtime|tests/runtime/g10a_r03_cancel.pruv	1 case: obl=181 1	--infer=6db00912ec6f
+runtime|tests/runtime/g10a_r03_cancel.pruv	1 case: obl=186 1	--infer=15f8dc353f7c
 runtime|tests/runtime/g10a_r04_listener.pruv	1 case: obl=181 1	--infer=6db00912ec6f
 runtime|tests/runtime/g10a_r05_spawn.pruv	1 case: obl=181 1	--infer=6db00912ec6f
 runtime|tests/runtime/g10a_r06_read.pruv	1 case: obl=181 1	--infer=6db00912ec6f
@@ -2791,7 +2796,7 @@ runtime|tests/runtime/g10p_r23_quiet.pruv	1 case: obl=68 1	--infer=24f641ebe4f7
 runtime|tests/runtime/g10p_r24_env_quiet.pruv	1 case: obl=115 1	--infer=90678a311d5e
 runtime|tests/runtime/g10p_run.pruv	1 case: obl=19 1	--infer=7507a1a34cb5
 runtime|tests/runtime/g10p_sdl18_orphan.pruv	1 case: obl=3 1	--infer=0e7e82077b5f
-runtime|tests/runtime/g10p_tree.pruv	1 case: obl=20 1	--infer=f9e5b2e3cfbc
+runtime|tests/runtime/g10p_tree.pruv	1 case: obl=115 1	--infer=ea88d10c08ef
 runtime|tests/runtime/g14a_0_field_keys.pruv	1 case: obl=67 1	--infer=799cb4656e75
 runtime|tests/runtime/g14a_1_string_place_lend.pruv	1 case: obl=60 1	--infer=0c16bbe728a1
 runtime|tests/runtime/g14a_1b_string_place_edges.pruv	1 case: obl=20 1	--infer=4bc976104e8a

@@ -1,0 +1,33 @@
+// Synthetic process table. No OS queries or external data.
+pub struct Usage { pid: i64, cpu: f64, image_name: String }
+
+// Fail around a handle scope boundary, with owned text left in the iterator.
+fn invalid_rows(index: i64) -> Option<Vec<Usage>> ! alloc {
+  let mut rows: Vec<Usage> = vec_new::<Usage>();
+  let mut i: i64 = 0;
+  while i < 600
+    invariant 0 <= i && i <= 600 && len(rows) == i
+    decreases 600 - i
+  {
+    let mut pid: i64 = i;
+    if i == index { pid = 9007199254740992; }
+    rows = vec_push::<Usage>(move rows, Usage { pid: pid, cpu: 1.25, image_name: string_from("sample-한") });
+    i = i + 1;
+  }
+  return Some(move rows);
+}
+
+pub fn usage(n: i64) -> Option<Vec<Usage>> ! proc, alloc {
+  if n == -255 || n == -256 || n == -257 || n == -300 { return invalid_rows(-n); }
+  if n < 0 || n > 30000 { return None; }
+  let mut rows: Vec<Usage> = vec_new::<Usage>();
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(rows) == i
+    decreases n - i
+  {
+    rows = vec_push::<Usage>(move rows, Usage { pid: i, cpu: 1.25, image_name: string_from("sample-한") });
+    i = i + 1;
+  }
+  return Some(move rows);
+}

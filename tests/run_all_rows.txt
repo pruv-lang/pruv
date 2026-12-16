@@ -6830,6 +6830,7 @@
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "p13_host=libp13_host.rlib"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_g4_reject_ensures.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "p13_host=libp13_host.rlib"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_g4_reject_recursion.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "p13_host=libp13_host.rlib"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_g4_reject_requires.pruv"}
+{"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_fs=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/fs_access_missing_effect.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_host=adapter"], "group": "codegen_boundaries", "mode": "codegen", "only_compiler": "rs", "sample": "tests/iod/host.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--trust-callers"], "group": "g10_async_frontend", "mode": "trust-callers", "sample": "tests/g10_async/frontend/async_only.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--trust-callers"], "group": "g10_async_frontend", "mode": "trust-callers", "sample": "tests/g10_async/frontend/both_branch.pruv"}
@@ -7516,6 +7517,7 @@
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g10n_v_write_unconfirmed.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g10p_borrowed_consume.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g10p_detached_after_close.pruv"}
+{"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g10p_direct_env_write.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g10p_discard_borrowed_temp.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g10p_discard_stmt.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g10p_discard_update.pruv"}
@@ -7535,7 +7537,9 @@
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g10p_main_signature.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g10p_missing_proc_effect.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g10p_one_branch.pruv"}
+{"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g10p_pty_closed.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g10p_quiet_unconsumed.pruv"}
+{"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g10p_stream_drop.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g10p_use_after_move.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g10p_v_bad_index.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g10p_v_bad_max.pruv"}
@@ -9277,6 +9281,7 @@
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/r6z2_vec_sort_strict.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/r6z2_vec_sort_string_key.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/r6z2_vec_sort_unstable.pruv"}
+{"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/r7_9d_proc_inout_position.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/ref_sort_binder.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/ref_sort_callback.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/ref_sort_element.pruv"}

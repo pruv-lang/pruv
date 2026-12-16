@@ -712,14 +712,14 @@ pub fn check_explicit(
     g4: &mut crate::modules::G4,
     externs: &[String],
 ) -> Result<TypeTable, PruvError> {
-    check_explicit_target(prog, g4, externs, false)
+    check_explicit_target(prog, g4, externs, None)
 }
 
 pub fn check_explicit_target(
     prog: &mut Program,
     g4: &mut crate::modules::G4,
     externs: &[String],
-    napi: bool,
+    napi_states: Option<&[String]>,
 ) -> Result<TypeTable, PruvError> {
     crate::modules::resolve(prog, g4)?;
     crate::methods::resolve(prog)?; // P9b: method calls become calls of the impl functions
@@ -742,7 +742,7 @@ pub fn check_explicit_target(
     c.host_entry = hosts.clone();
     c.excluded_sort_callbacks.extend(prog.functions.iter().zip(&hosts)
         .filter(|(_, host)| **host).map(|(f, _)| f.name.clone()));
-    c.run(prog, napi)?;
+    c.run(prog, napi_states)?;
     for (i, decl) in prog.types.iter().enumerate().skip(g4.ty_meta.len()) {
         g4.register_tuple(i, decl.name().to_owned());
     }
@@ -787,7 +787,7 @@ pub fn check_with_externs(prog: &mut Program, externs: &[String]) -> Result<Type
     check_host_structs(prog, externs)?;
     let mut c = Checker::new(prog, externs, &[])?;
     prog.uses_inout = Some(c.uses_inout); // G5 A0: lets the staging guard skip its walk for inout-free programs
-    c.run(prog, false)?;
+    c.run(prog, None)?;
     crate::borrowed::check(prog, &c.place_functions, &c.extended)?;
     if let Some(e) = c.deferred_view_alias { return Err(e); }
     prog.contract_vec_slice = c.contract_vec_slice;
@@ -2064,7 +2064,7 @@ impl Checker {
         }
     }
 
-    fn run(&mut self, prog: &mut Program, napi: bool) -> Res<()> {
+    fn run(&mut self, prog: &mut Program, napi_states: Option<&[String]>) -> Res<()> {
         for f in &prog.functions {
             for e in f.requires.iter().chain(&f.ensures).chain(&f.decreases).chain(&f.cost) {
                 Self::check_try_position(e, e.line(), e.col())?;
@@ -2145,7 +2145,7 @@ impl Checker {
         self.check_extended_uses(prog)?;
         self.check_modes(prog)?; // G5 A0: parameter modes, before host entries and bodies
         if self.explicit {
-            self.check_entries(prog, napi)?; // G4 A0: host-entry signatures
+            self.check_entries(prog, napi_states)?; // G4 A0: host-entry signatures
         }
         self.x_prepare(prog)?; // P06: which functions a contract may expand, and their raw bodies
         self.check_invariants(prog)?; // LG16: struct invariant declarations
@@ -4514,7 +4514,17 @@ impl Checker {
     }
 
     /// Host entries allow plain signatures, scalar vectors and eligible record and enum results.
-    fn check_entries(&self, prog: &Program, napi: bool) -> Res<()> {
+    fn check_entries(&self, prog: &Program, napi_states: Option<&[String]>) -> Res<()> {
+        let napi = napi_states.is_some();
+        // R-7-9d: only selected top-level state values stay in native storage.
+        // Their collections never cross the JS record conversion boundary.
+        let state = |key: &str| napi_states.is_some_and(|names| {
+            if names.is_empty() { return false; }
+            let path = crate::napi::source_path(key);
+            names.iter().any(|name| name == path.as_ref() || Some(name.as_str()) == path.strip_prefix("crate::"))
+                && self.struct_decl(key).is_some_and(|d| !d.sealed && d.host.is_none()
+                    && !d.is_handle() && d.tparams.is_empty() && d.fields.iter().all(|f| !f.borrowed))
+        });
         fn new_collection(ty: &GType) -> bool {
             matches!(ty.to_key().as_str(), "vec<string>" | "hashmap<i64,bool>" | "hashmap<i64,i64>")
                 || ty.name == "hashmap" && ty.args.first().is_some_and(|k| k.to_key() == "string")
@@ -4651,7 +4661,7 @@ impl Checker {
                 vector && optional
             };
             let mut sig: Vec<(String, &str)> = f.params.iter().enumerate().filter(|(i, p)| {
-                !(self.struct_decl(&p.ty).is_some_and(|s| s.sealed || s.host.is_some() && p.mode_pos.is_none() && !p.take) || *i == 0 && self.explicit && p.mode_pos.is_some()
+                !(*i == 0 && state(&p.ty) || self.struct_decl(&p.ty).is_some_and(|s| s.sealed || s.host.is_some() && p.mode_pos.is_none() && !p.take) || *i == 0 && self.explicit && p.mode_pos.is_some()
                     && (matches!(self.decls.get(&p.ty), Some(TypeDecl::Struct(_))) || crate::llvmgen::option_state(&self.tt, p))
                     || p.mode_pos.is_none() && (p.ty == "string" || host_vector(&p.ty))
                     // R-6g-14a (LG7-9): an `inout String` parameter (Rust `&mut String`)
@@ -4765,7 +4775,7 @@ impl Checker {
                                     || GType::from_key(&a.ty).args.first().is_some_and(|t| self.plain_collection_struct(t))))
                     });
             // R-6f-12 (LG-27): a bare owned `Vec<String>` result moves to the Rust host by value.
-            if !index_record && !(napi && f.ret == "process") && !self.handle(&ret) && f.ret != "result<vec<i64>>" && f.ret != "string" && f.ret != "vec<string>" && !nested_result && !string_result && !host_vector(&f.ret) && !host_map(&f.ret) && !self.is_result_record(record) && !self.is_result_enum(&ret) && !native_option_result && (crate::llvmgen::host_enum(&self.tt, &f.ret).is_none() && crate::llvmgen::host_tuple(&self.tt, &f.ret).is_none()) {
+            if !index_record && !state(&f.ret) && !(napi && f.ret == "process") && !self.handle(&ret) && f.ret != "result<vec<i64>>" && f.ret != "string" && f.ret != "vec<string>" && !nested_result && !string_result && !host_vector(&f.ret) && !host_map(&f.ret) && !self.is_result_record(record) && !self.is_result_enum(&ret) && !native_option_result && (crate::llvmgen::host_enum(&self.tt, &f.ret).is_none() && crate::llvmgen::host_tuple(&self.tt, &f.ret).is_none()) {
                 sig.push(("the result".to_string(), f.ret.as_str()));
             }
             for (what, key) in sig {

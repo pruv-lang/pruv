@@ -35,6 +35,7 @@ fn read_snapshot() {
     #[cfg(windows)]
     std::os::windows::fs::symlink_file(&path, &link).unwrap();
     assert_eq!(lstat(root, &mut err).unwrap().kind, DIRECTORY);
+    assert!(access(alias, 0, &mut err));
     let link_info = lstat(alias, &mut err).unwrap();
     assert_eq!((link_info.kind, link_info.size), (LINK, 0));
     assert_eq!(lstat(&format!("{alias}///"), &mut err).unwrap(), link_info);
@@ -257,4 +258,44 @@ fn readdir_lossy_names() {
     assert_eq!(err, 0);
     names.sort();
     assert_eq!(names, ["bad\u{FFFD}.json", "summary.json"]);
+}
+
+#[test]
+fn access_modes() {
+    let path = std::env::temp_dir().join(format!("pruv_access_{}", std::process::id()));
+    let name = path.to_str().unwrap();
+    let mut err = -1;
+    assert!(!access(name, 0, &mut err));
+    assert_eq!(err, NOT_FOUND);
+    fs::write(&path, b"MZ").unwrap();
+    for mode in [-1, 8] {
+        assert!(!access(name, mode, &mut err));
+        assert_eq!(err, READ_FAILED);
+    }
+    assert!(access(name, 0, &mut err));
+    assert_eq!(err, 0);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(access(name, 6, &mut err));
+        assert!(!access(name, 1, &mut err));
+        assert_eq!(err, READ_FAILED);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        let original = fs::metadata(&path).unwrap().permissions();
+        let mut perms = original.clone();
+        perms.set_readonly(true);
+        fs::set_permissions(&path, perms).unwrap();
+        assert!(access(name, 5, &mut err));
+        let writable = access(name, 2, &mut err);
+        fs::set_permissions(&path, original).unwrap();
+        assert!(!writable);
+        assert_eq!(err, READ_FAILED);
+    }
+    assert!(access(name, 7, &mut err));
+    assert_eq!(err, 0);
+    fs::remove_file(path).unwrap();
 }

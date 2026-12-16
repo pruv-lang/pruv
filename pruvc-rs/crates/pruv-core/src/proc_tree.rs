@@ -23,7 +23,7 @@ mod pruv_tree {
     const ESRCH: i32 = 3;
     const EPERM: i32 = 1;
 
-    pub(super) struct Tree(i32);
+    pub(super) struct Tree(pub(super) i32);
 
     pub(super) fn spawn(cmd: &mut Command) -> io::Result<(Child, Tree)> {
         let child = cmd.process_group(0).spawn()?;
@@ -73,7 +73,7 @@ mod pruv_tree {
     }
 
     pub(super) fn raw(pid: i64, group: bool, sig: i64) -> i64 {
-        if !matches!(sig, 0 | 15 | 9) { return 3; }
+        if !matches!(sig, 0 | 1 | 15 | 9) { return 3; }
         match send(pid, group, sig as i32) {
             Ok(()) => 0,
             Err(e) => match e.raw_os_error() {
@@ -298,6 +298,28 @@ mod pruv_tree {
 
     impl Tree {
         pub(super) fn kill(&self, _child: &mut Child) -> io::Result<()> {
+            self.terminate()
+        }
+    }
+
+    pub(super) fn job() -> io::Result<OwnedHandle> {
+        const KILL_ON_JOB_CLOSE: u32 = 0x2000;
+        const EXTENDED_LIMIT_INFORMATION: i32 = 9;
+        let raw = unsafe { CreateJobObjectW(null_mut(), null()) };
+        if raw.is_null() { return Err(io::Error::last_os_error()); }
+        let job = unsafe { OwnedHandle::from_raw_handle(raw) };
+        let limits = Limits { flags: KILL_ON_JOB_CLOSE, ..Default::default() };
+        checked(unsafe { SetInformationJobObject(raw, EXTENDED_LIMIT_INFORMATION, &limits, size_of::<Limits>() as u32) })?;
+        Ok(job)
+    }
+
+    pub(super) fn register(pid: u32, job: OwnedHandle) -> Tree {
+        JOBS.lock().unwrap_or_else(|e| e.into_inner()).insert(pid, job.as_raw_handle() as usize);
+        Tree { pid, job }
+    }
+
+    impl Tree {
+        pub(super) fn terminate(&self) -> io::Result<()> {
             checked(unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) })
         }
     }
@@ -306,13 +328,8 @@ mod pruv_tree {
         const CREATE_SUSPENDED: u32 = 4;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        const KILL_ON_JOB_CLOSE: u32 = 0x2000;
-        const EXTENDED_LIMIT_INFORMATION: i32 = 9;
-        let raw = unsafe { CreateJobObjectW(null_mut(), null()) };
-        if raw.is_null() { return Err(io::Error::last_os_error()); }
-        let job = unsafe { OwnedHandle::from_raw_handle(raw) };
-        let limits = Limits { flags: KILL_ON_JOB_CLOSE, ..Default::default() };
-        checked(unsafe { SetInformationJobObject(raw, EXTENDED_LIMIT_INFORMATION, &limits, size_of::<Limits>() as u32) })?;
+        let job = job()?;
+        let raw = job.as_raw_handle();
         // std drops the primary thread handle. Resume by process handle only
         // after assignment so even a child that forks immediately is covered.
         let mut child = cmd.creation_flags(CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW).spawn()?;
@@ -328,8 +345,7 @@ mod pruv_tree {
             return Err(e);
         }
         let pid = child.id();
-        JOBS.lock().unwrap_or_else(|e| e.into_inner()).insert(pid, raw as usize);
-        Ok((child, Tree { pid, job }))
+        Ok((child, register(pid, job)))
     }
 
     fn empty(job: RawHandle) -> io::Result<bool> {
@@ -352,9 +368,9 @@ mod pruv_tree {
     }
 
     pub(super) fn raw(pid: i64, group: bool, sig: i64) -> i64 {
-        if !matches!(sig, 0 | 15 | 9) || !(1..=u32::MAX as i64).contains(&pid) { return 3; }
+        if !matches!(sig, 0 | 1 | 15 | 9) || !(1..=u32::MAX as i64).contains(&pid) { return 3; }
         let failure = |e: io::Error| if e.raw_os_error() == Some(ERROR_ACCESS_DENIED) { 2 } else { 3 };
-        // An unregistered Job gives no evidence of absence. Both signals
+        // An unregistered Job gives no evidence of absence. All nonzero selectors
         // terminate forcibly on Windows.
         if group {
             let jobs = JOBS.lock().unwrap_or_else(|e| e.into_inner());

@@ -23,6 +23,22 @@ for (const [name, kind] of [['sample', 1], ['dir', 2], ['alias', 3]]) {
 assert.deepEqual(m.readIn(home, file, 2, 3), Buffer.from('cde'));
 assert.equal(m.readIn(home, link, 0, 1), null);
 assert.equal(m.readIn(home.slice(0, -1), file, 0, 1), null);
+const exe = path.join(root, 'probe.exe');
+assert.equal(m.installCandidate(root, false), false);
+assert.equal(m.installCandidate(exe, true), false);
+fs.writeFileSync(exe, 'M', {mode: 0o700});
+assert.equal(m.installCandidate(exe, true), false);
+fs.writeFileSync(exe, '#!');
+assert.equal(m.installCandidate(exe, true), false);
+fs.writeFileSync(exe, 'MZpayload');
+for (const mode of [0o600, 0o700]) {
+  fs.chmodSync(exe, mode);
+  let executable = true;
+  try { fs.accessSync(exe, fs.constants.X_OK); } catch { executable = false; }
+  assert.equal(m.installCandidate(exe, true), executable);
+  assert.equal(m.installCandidate(exe, false), executable);
+}
+fs.unlinkSync(exe);
 const projects = path.join(root, 'projects');
 fs.mkdirSync(path.join(projects, 'project', 'chats'), { recursive: true });
 fs.symlinkSync(path.join(projects, 'project'), path.join(projects, 'redirect'),

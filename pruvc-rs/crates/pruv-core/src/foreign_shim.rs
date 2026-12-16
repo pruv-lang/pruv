@@ -790,7 +790,15 @@ fn proc_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
                 "pruv_g6_guard(|| {{ let pruv_prog: &str = pruv_g6_str(p, n); let pruv_cwd: &str = pruv_g6_str(q, m); \
                  pruv_g6_new({}(pruv_prog, pruv_g6_ref::<{}>(a), pruv_cwd)) }})", helper, a_ty)));
         }
-        "proc_spawn_env" | "proc_spawn_env_quiet" => {
+        "proc_launch_unattached" => {
+            return Ok(fn_text(sym, "p: *const u8, n: i64, a: PruvH, q: *const u8, m: i64", Some("i64"), &format!(
+                "pruv_g6_guard(|| {helper}(pruv_g6_str(p, n), pruv_g6_ref::<{a_ty}>(a), pruv_g6_str(q, m)) as i64)")));
+        }
+        "proc_spawn_pty" => {
+            return Ok(fn_text(sym, "p: *const u8, n: i64, a: PruvH, q: *const u8, m: i64, en: PruvH, ev: PruvH, cols: i64, rows: i64", Some("PruvH"), &format!(
+                "pruv_g6_guard(|| pruv_g6_new({helper}(pruv_g6_str(p, n), pruv_g6_ref::<{a_ty}>(a), pruv_g6_str(q, m), pruv_g6_ref::<{a_ty}>(en), pruv_g6_ref::<{a_ty}>(ev), cols, rows)))")));
+        }
+        "proc_spawn_direct_env" | "proc_spawn_stream" | "proc_spawn_env" | "proc_spawn_env_quiet" => {
             return Ok(fn_text(sym, "p: *const u8, n: i64, a: PruvH, q: *const u8, m: i64, en: PruvH, ev: PruvH", Some("PruvH"), &format!(
                 "pruv_g6_guard(|| {{ let pruv_prog: &str = pruv_g6_str(p, n); let pruv_cwd: &str = pruv_g6_str(q, m); \
                  pruv_g6_new({}(pruv_prog, pruv_g6_ref::<{}>(a), pruv_cwd, pruv_g6_ref::<{}>(en), pruv_g6_ref::<{}>(ev))) }})",
@@ -828,11 +836,12 @@ fn proc_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
         _ => {}
     }
     let (params, arg) = match op {
+        "proc_resize" => ("h: PruvH, cols: i64, rows: i64", ", cols, rows"),
         "proc_eof" | "proc_size" => ("h: PruvH, stream: i64", ", stream"),
         "proc_byte" => ("h: PruvH, stream: i64, i: i64", ", stream, i"),
         _ => ("h: PruvH", ""),
     };
-    if matches!(op, "proc_pid" | "proc_ok" | "proc_error" | "proc_stdin_open" | "proc_eof" | "proc_size" | "proc_byte") {
+    if matches!(op, "proc_resize" | "proc_pid" | "proc_ok" | "proc_error" | "proc_stdin_open" | "proc_eof" | "proc_size" | "proc_byte") {
         return Ok(fn_text(sym, params, Some("i64"),
             &format!("pruv_g6_guard(|| {}(pruv_g6_ref::<{}>(h){}) as i64)", helper, p_ty, arg)));
     }

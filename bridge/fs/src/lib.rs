@@ -168,6 +168,25 @@ pub fn lstat(path: &str, err: &mut i64) -> Option<Info> {
     output(result, err)
 }
 
+pub fn access(path: &str, mode: i64, err: &mut i64) -> bool {
+    if !(0..=7).contains(&mode) {
+        *err = READ_FAILED;
+        return false;
+    }
+    #[cfg(unix)]
+    let result = rustix::fs::access(path, rustix::fs::Access::from_bits_retain(mode as _))
+        .map_err(io::Error::from);
+    #[cfg(windows)]
+    let result = fs::metadata(path).and_then(|m| {
+        if mode & 2 != 0 && !m.is_dir() && m.permissions().readonly() {
+            Err(io::ErrorKind::PermissionDenied.into())
+        } else {
+            Ok(())
+        }
+    });
+    output(result, err).is_some()
+}
+
 pub fn stat(file: &File, err: &mut i64) -> Option<Info> {
     #[cfg(unix)]
     let result = file.metadata().and_then(metadata);
