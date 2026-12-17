@@ -3,6 +3,7 @@
 //! checked entries implement the executable contract language, including budgets.
 //! `--napi-owned-output` applies only to Rust results. Pass owned storage to
 //! napi-rs 3.17.0 and let it handle hosts that disallow external buffers.
+//! `--napi-external-string` requires napi-rs 3.17.0 with the napi10 feature.
 
 use crate::ast::{Program, TypeDecl};
 use crate::diagnostic::PruvError;
@@ -39,6 +40,62 @@ mod pruv_node {
             };
             napi::Error::new(status, msg.to_owned())
         })
+    }
+"#;
+
+// Workers only move the owned String. napi-rs invokes ToNapiValue on the JS thread.
+const EXTERNAL_STRING: &str = r#"
+    pub struct PruvExternalString(String);
+
+    impl napi::bindgen_prelude::TypeName for PruvExternalString {
+        fn type_name() -> &'static str { "String" }
+        fn value_type() -> napi::ValueType { napi::ValueType::String }
+    }
+
+    impl napi::bindgen_prelude::ToNapiValue for PruvExternalString {
+        unsafe fn to_napi_value(env: napi::sys::napi_env, value: Self) -> napi::Result<napi::sys::napi_value> {
+            use napi::{sys, bindgen_prelude::ToNapiValue};
+            use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+
+            struct Owner {
+                text: String,
+                finalized: AtomicBool,
+            }
+
+            unsafe extern "C" fn finalize(
+                _: sys::node_api_basic_env,
+                _: *mut std::ffi::c_void,
+                hint: *mut std::ffi::c_void,
+            ) {
+                let owner = unsafe { Arc::from_raw(hint.cast::<Owner>()) };
+                owner.finalized.store(true, Ordering::Release);
+            }
+
+            let text = value.0;
+            if text.len() < 64 * 1024 || !text.is_ascii() {
+                return unsafe { String::to_napi_value(env, text) };
+            }
+
+            // Keep a local reference through the call. The hint owns a second
+            // reference, including the original String capacity and allocator.
+            let owner = Arc::new(Owner { text, finalized: AtomicBool::new(false) });
+            let hint = Arc::into_raw(Arc::clone(&owner));
+            let mut result = std::ptr::null_mut();
+            let mut copied = false;
+            let status = unsafe {
+                sys::node_api_create_external_string_latin1(
+                    env, owner.text.as_ptr().cast(), owner.text.len() as isize,
+                    Some(finalize), hint.cast_mut().cast(), &mut result, &mut copied,
+                )
+            };
+            // A sandbox copy invokes finalize synchronously. Never release the
+            // hint based on copied. Failure without a callback leaves it with us.
+            if status != sys::Status::napi_ok && !owner.finalized.load(Ordering::Acquire) {
+                unsafe { drop(Arc::from_raw(hint)) };
+            }
+            napi::check_status!(status)?;
+            Ok(result)
+        }
     }
 "#;
 
@@ -159,6 +216,20 @@ struct Mapping {
     expr: String,
 }
 
+impl Mapping {
+    fn is_external_string(&self) -> bool {
+        matches!(self.js.as_str(), "PruvExternalString" | "Option<PruvExternalString>")
+    }
+
+    fn promise_ts(&self) -> String {
+        if self.is_external_string() {
+            format!(", ts_return_type = \"Promise<{}>\"", ts_return_type(&self.js, false))
+        } else {
+            String::new()
+        }
+    }
+}
+
 // Option preserves its payload's position. A record field or vector element
 // must never inherit the top-level String conversion.
 #[derive(Clone, Copy, PartialEq)]
@@ -181,7 +252,7 @@ fn ts_return_type(js: &str, nested: bool) -> String {
         "()" => "void".into(),
         "bool" => "boolean".into(),
         "f64" => "number".into(),
-        "String" => "string".into(),
+        "String" | "PruvExternalString" => "string".into(),
         _ if js.starts_with("PruvOut_") => js.to_case(Case::Pascal),
         // Buffer and exported classes retain their Rust names.
         _ => js.into(),
@@ -198,6 +269,7 @@ struct Emitter<'a> {
     taking: bool,
     llvm: bool,
     owned_output: bool,
+    external_string: bool,
 }
 
 // How an entry receives a native state: take, a shared borrow or inout.
@@ -221,6 +293,12 @@ impl Emitter<'_> {
             "" | "()" if !input => return make("()", value.into()),
             "bool" | "f64" => return make(ty, value.into()),
             // Rust emission qualifies the standard string. A bare String can be a Pruv record.
+            "::std::string::String" if self.external_string && site == Site::Return => {
+                if self.emitted.insert("#external_string".into()) {
+                    self.records.push_str(EXTERNAL_STRING);
+                }
+                return make("PruvExternalString", format!("PruvExternalString({value})"));
+            }
             "::std::string::String" if self.owned_output && site == Site::Return =>
                 return make("Buffer", format!("Buffer::from({value}.into_bytes())")),
             "::std::string::String" => return make("String", value.into()),
@@ -610,6 +688,7 @@ impl Emitter<'_> {
             format!("super::pruv_impl::{name}({})", args.join(", "))
         };
         if worker {
+            let ts = m.promise_ts();
             params.insert(0, "env: napi::Env".into());
             if cooperative {
                 params.push("#[napi(ts_arg_type = \"AbortSignal\")] signal: Option<napi::bindgen_prelude::Object<'_>>".into());
@@ -626,7 +705,7 @@ impl Emitter<'_> {
                         ("|env, value, hold| pruv_state::settle(env, value, &mut hold.0)", "napi::bindgen_prelude::Unknown<'static>"),
                     _ => ("pruv_async::keep", m.js.as_str()),
                 };
-                return Ok(format!(r#"    #[napi(js_name = {js:?})]
+                return Ok(format!(r#"    #[napi(js_name = {js:?}{ts})]
     pub fn export_{name}({}) -> napi::Result<PromiseRaw<'static, {result}>> {{
 {bindings}{queue}        {submit}signal, {hold}, move |{hold}| {{
             let answer = checked(|| {call})?{unwrap};
@@ -643,7 +722,7 @@ impl Emitter<'_> {
                 } else {
                     ("pruv_state::settle", "napi::bindgen_prelude::Unknown<'static>")
                 };
-                return Ok(format!(r#"    #[napi(js_name = {js:?})]
+                return Ok(format!(r#"    #[napi(js_name = {js:?}{ts})]
     pub fn export_{name}({}) -> napi::Result<PromiseRaw<'static, {}>> {{
 {bindings}        thread_local! {{ static QUEUE: Queue = Default::default(); }}
         pruv_async::serial(env, &QUEUE, |env| advance(&QUEUE, env), signal, a0, move |a0| {{
@@ -660,7 +739,7 @@ impl Emitter<'_> {
             } else {
                 "        let queue = None;".into()
             };
-            return Ok(format!(r#"    #[napi(js_name = {js:?})]
+            return Ok(format!(r#"    #[napi(js_name = {js:?}{ts})]
     pub fn export_{name}({}) -> napi::Result<PromiseRaw<'static, {}>> {{
 {bindings}{queue}
         submit(env, queue, move || {{
@@ -670,12 +749,14 @@ impl Emitter<'_> {
     }}
 "#, params.join(", "), m.js, m.expr));
         }
+        if lease == Some(Access::Write) || m.is_external_string() {
+            write!(ts, ", ts_return_type = {:?}", ts_return_type(&m.js, false)).unwrap();
+        }
         // napi-rs normally builds the JS value after this wrapper returns.
         // Settle a writer here so re-entry and conversion errors see the lease.
         let (result, ok) = match lease {
             Some(Access::Write) => {
                 params.insert(0, "env: napi::Env".into());
-                write!(ts, ", ts_return_type = {:?}", ts_return_type(&m.js, false)).unwrap();
                 ("napi::bindgen_prelude::Unknown<'static>", format!("pruv_state::settle(&env, {}, &mut a0)", m.expr))
             }
             Some(Access::Read) => (m.js.as_str(), format!("let value = {};\n        a0.restore();\n        Ok(value)", m.expr)),
@@ -751,9 +832,10 @@ impl Emitter<'_> {
             None => ("()", "pruv_async::keep", m.js.as_str()),
         };
         let name = &h.name;
-        // Results convert to their owned JS representation on the pool, before
-        // the task drops its inputs. Only the JS thread reads the cancel flag's outcome.
-        Ok(format!(r#"    #[napi(js_name = {js:?})]
+        // The pool owns the result before dropping inputs. JS handles are
+        // created only after the JS thread checks cancellation.
+        let ts = m.promise_ts();
+        Ok(format!(r#"    #[napi(js_name = {js:?}{ts})]
     pub fn export_{name}({}) -> napi::Result<napi::bindgen_prelude::PromiseRaw<'static, {}>> {{
 {bindings}        pruv_async::start(env, signal, {hold}, move |{}| {{
             let answer = checked(|| super::pruv_impl::{name}({}))?{unwrap};
@@ -826,6 +908,10 @@ pub struct Options<'a> {
     /// Both include `Option`. Inputs, borrowed strings and string fields keep
     /// their existing types. Set to false for the default Node ABI.
     pub owned_output: bool,
+    /// `--napi-external-string` keeps top-level owned String and Option<String>
+    /// as JS strings, taking precedence over owned_output only for these results.
+    /// Requires Node-API 10. Set to false for the default Node ABI.
+    pub external_string: bool,
     /// --napi-sync public names.
     pub sync: &'a [String],
     /// Internal names of the entries selected by --napi-async (see select_async).
@@ -916,6 +1002,11 @@ pub fn glue(rs: &str, program: &Program, options: &Options<'_>) -> Result<String
 // elements directly. LLVM contract failures terminate a process, so only total,
 // verified entries with unrefined parameters can use this companion.
 pub fn llvm_glue(rs: &str, program: &Program, options: &Options<'_>, verified: bool) -> Result<String, PruvError> {
+    if options.external_string {
+        return Err(PruvError::new("codegen", 0, 0, "napi_glue",
+            "--napi-external-string cannot be combined with --also-llvm",
+            "use --emit napi with the Rust backend alone"));
+    }
     if options.owned_output {
         return Err(PruvError::new("codegen", 0, 0, "napi_glue",
             "--napi-owned-output cannot be combined with --also-llvm",
@@ -946,6 +1037,7 @@ fn emit_glue(rs: &str, program: &Program, options: &Options<'_>, llvm: bool) -> 
     let mut emitter = Emitter {
         program, records: String::new(), emitted: HashSet::new(), states, taking: false, llvm,
         owned_output: options.owned_output,
+        external_string: options.external_string,
     };
     if emitter.owned_output {
         emitter.records.push_str("    use napi::bindgen_prelude::Float64Array;\n");
