@@ -3348,9 +3348,15 @@ impl Parser<'_> {
                 ));
             }
             self.bump();
+            let kind = if self.at_ident("check_each", 0) {
+                self.bump();
+                ForeignKind::CheckEach
+            } else {
+                ForeignKind::Direct
+            };
             self.expect(";")?;
             let path = String::from_utf8_lossy(&decode_str_lit(&pt.val)).into_owned();
-            info = Some(ForeignInfo { path, line: pt.line, col: pt.col });
+            info = Some(ForeignInfo { path, line: pt.line, col: pt.col, kind });
             body = Vec::new();
         } else {
             body = self.block()?;

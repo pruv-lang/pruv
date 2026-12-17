@@ -1,0 +1,7 @@
+struct String { cells: Vec<Vec<i64>> }
+trusted rust struct Row { child: String, ids: Vec<i64> } = "::host::Row";
+trusted rust fn rows() -> Vec<Row> ! alloc ensures true = "::host::rows";
+fn count() -> i64 ! alloc {
+  let v: Vec<Row> = rows();
+  return len(v);
+}

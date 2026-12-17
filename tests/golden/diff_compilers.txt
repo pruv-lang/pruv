@@ -1010,10 +1010,14 @@ must_reject|must_reject/g6_borrow_move_then_read.pruv	2 cases: exit 2	llvm=da091
 must_reject|must_reject/g6_borrow_nested.pruv	2 cases: exit 2	llvm=9ad4efbfbf9a	rust=9ad4efbfbf9a
 must_reject|must_reject/g6_borrow_read_then_move.pruv	2 cases: exit 2	llvm=de7f29f601fb	rust=de7f29f601fb
 must_reject|must_reject/g6_borrow_return.pruv	2 cases: exit 2	llvm=b0b0338809c0	rust=b0b0338809c0
+must_reject|must_reject/g6_check_each_plain.pruv	2 cases: exit 2	llvm=36d65f0458ba	rust=36d65f0458ba
+must_reject|must_reject/g6_check_each_result.pruv	2 cases: exit 2	llvm=36d65f0458ba	rust=36d65f0458ba
 must_reject|must_reject/g6_contract_executable_updated.pruv	2 cases: exit 2	llvm=4d58e301d403	rust=4d58e301d403
 must_reject|must_reject/g6_contract_foreign_call.pruv	2 cases: exit 2	llvm=7c18eafdda6c	rust=7c18eafdda6c
 must_reject|must_reject/g6_contract_map_key.pruv	2 cases: exit 2	llvm=c64bdcba165d	rust=c64bdcba165d
 must_reject|must_reject/g6_export_main.pruv	2 cases: exit 2	llvm=802bd014b6eb	rust=802bd014b6eb
+must_reject|must_reject/g6_host_shadow.pruv	2 cases: exit 2	llvm=d1743ee7cee5	rust=d1743ee7cee5
+must_reject|must_reject/g6_host_shadow_each.pruv	2 cases: exit 2	llvm=d1743ee7cee5	rust=d1743ee7cee5
 must_reject|must_reject/g6_loop_branch_restore.pruv	2 cases: exit 2	llvm=02d22b7c9e92	rust=02d22b7c9e92
 must_reject|must_reject/g6_loop_missing_restore.pruv	2 cases: exit 2	llvm=02d22b7c9e92	rust=02d22b7c9e92
 must_reject|must_reject/g6_move_alias.pruv	2 cases: exit 2	llvm=2d3a24bebbe3	rust=2d3a24bebbe3

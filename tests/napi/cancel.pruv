@@ -1,0 +1,13 @@
+// R-7-9e: the cooperative input is independent of delivery cancellation.
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+trusted rust struct Entry { name: String, kind: i64 } = "::pruv_fs::Entry";
+trusted rust fn readdir_cancel(path: str, flag: Stop, inout err: i64) -> Vec<Entry> ! fs, alloc
+  ensures true = "::pruv_fs::readdir_cancel" check_each;
+
+pub struct Scan { count: i64, err: i64 }
+
+pub fn scan_dir(flag: Stop, path: str) -> Scan ! fs, alloc {
+  let mut err: i64 = 0;
+  let entries: Vec<Entry> = readdir_cancel(path, flag, inout err);
+  return Scan { count: len(entries), err: err };
+}

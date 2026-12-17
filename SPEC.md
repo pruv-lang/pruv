@@ -1067,6 +1067,18 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   same length bound. The Rust backend also accepts trusted `[u8]` (R-6d-5) and `Option<[u8]>` results with `! alloc`.
   The `Some` payload has the same length bound, checked even with foreign checks off.
   The Rust function transfers the native result to its caller.
+  For a host record in an `Option<H>` or `Vec<H>`, the same limit applies to each `String` and `Vec<i64>`
+  field. By default the Rust backend checks the fields after the call. A trusted function returning
+  `Vec<H>` where `H` has at least one such field may put `check_each` after its path string, before
+  the semicolon. A [vector of ordinary records](tests/must_reject/g6_check_each_plain.pruv), a vector of
+  scalar-only host records and [other result types](tests/must_reject/g6_check_each_result.pruv) are rejected
+  with `type/foreign_signature`. For a declared path `"::host::rows" check_each`, Rust calls
+  `::host::rows_checked` with the same arguments followed by an `impl Fn(&H)` field guard.
+  The companion is trusted to implement the declared contract and call the guard on every returned
+  record after its final mutation and let any guard failure propagate. The foreign manifest keeps
+  the declared path. Review the companion when the declaration uses `check_each`.
+  The guard replaces the second pass over the records. Both the field
+  guard and the separate vector length check run even with `--foreign-checks off`.
   Other result types outside the trusted signature, such as `[i64]`, are `type/foreign_signature`.
   A drop guard reports a panic while the foreign call unwinds. The LLVM adapter catches the unwind and exits 101. Tests:
   [accept](tests/spec/r6d_1_owned_results.pruv), [reject](tests/spec/r6d_1_array_result.pruv),
@@ -1173,8 +1185,11 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
 - R-6d-4 **Host records (LG1-2 G3).** A top-level item `trusted rust struct Name { f: T, .. } = "::crate::Path";`
   may be prefixed with `pub` to expose the host type in a public signature (including a read-only `ref Name` parameter). It
   declares a record whose Rust type is owned by a `--rust-extern` crate (or `::std`, as for fn paths). Field types are limited to `bool`,
-  `i8`..`i64`, `u8`..`u64`, `f64` (P18a-2), `Option<f64>` (P18a-3, R-6z1-7), `String` and `Vec<i64>`; type parameters and invariants are rejected
-  (`type/foreign_signature`); the path follows the `trusted rust fn` path rules (`type/foreign_path`). Inside Pruv
+  `i8`..`i64`, `u8`..`u64`, `f64` (P18a-2), `Option<f64>` (P18a-3, R-6z1-7), `String` and `Vec<i64>`.
+  These are the built-in types after name resolution. A user-defined type that shadows a built-in is rejected
+  as a host field (`type/foreign_signature`) [with](tests/must_reject/g6_host_shadow_each.pruv) or
+  [without](tests/must_reject/g6_host_shadow.pruv) `check_each`. Type parameters and invariants are also rejected
+  (`type/foreign_signature`). The path follows the `trusted rust fn` path rules (`type/foreign_path`). Inside Pruv
   the record is an ordinary struct value for construction, field reads and proofs. The Rust backend emits
   `use ::crate::Path as Name;` and no struct item, so the host type must have the same `pub` fields and derive
   `Clone`, `Debug` and `PartialEq` (these impls are trusted, like the fn body). A user `trusted rust fn` may take a
@@ -1432,6 +1447,8 @@ These declarations share the read handles and error codes above.
 ```pruv
 trusted rust type WriteFile = "::pruv_fs::WriteFile";
 trusted rust type Cancel = "::pruv_fs::Cancel";
+trusted rust fn readdir_cancel(path: str, flag: Cancel, inout err: i64) -> Vec<Entry> ! fs, alloc
+  ensures true = "::pruv_fs::readdir_cancel" check_each;
 trusted rust fn mkdir(path: str, recursive: bool, inout err: i64) -> () ! fs ensures true = "::pruv_fs::mkdir";
 trusted rust fn create_new(path: str, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::create_new";
 trusted rust fn write_all(inout f: WriteFile, data: [u8], inout err: i64) -> () ! fs ensures true = "::pruv_fs::write_all";
@@ -9710,7 +9727,9 @@ R-7-9c. Passing the same signal twice requests both behaviors, including AbortEr
 on cancelled delivery. State reservations, FIFO order and failure rules follow R-7-9d.
 Each call releases its derived listeners on completion, rejection or skipped submission.
 Later aborts have no effect. Tests cover [workers and state](tests/spec/r7_9e_cancel.pruv),
-[sync rejection](tests/spec/r7_9e_sync.pruv) and [settlement](tests/napi/check_async.cjs).
+[sync rejection](tests/spec/r7_9e_sync.pruv), [settlement](tests/napi/check_async.cjs) and
+[shared cancellation during a checked directory scan](tests/napi/cancel.cjs) with the
+[`check_each` declaration](tests/napi/cancel.pruv).
 
 Tests [selection](tests/spec/r7_9a_select.pruv), [JS name](tests/spec/r7_9a_name.pruv),
 [effect](tests/spec/r7_9a_effect.pruv), [bytes](tests/spec/r7_9b_bytes.pruv),

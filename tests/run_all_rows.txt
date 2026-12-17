@@ -6830,6 +6830,9 @@
 {"backend": null, "compiler": "rs", "flags": ["--no-verify"], "group": "s5_frontend", "mode": "no-verify", "sample": "tests/s5/frontend/recursive.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--no-verify"], "group": "s5_frontend", "mode": "no-verify", "sample": "tests/s5/frontend/sum.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--proven-entries"], "group": "l3_abi", "mode": "proven_entries", "sample": "tests/l3/abi/check_proven_entries.py"}
+{"backend": null, "compiler": "rs", "flags": ["--rust-extern", "host=libhost.rlib"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g6_check_each_plain.pruv"}
+{"backend": null, "compiler": "rs", "flags": ["--rust-extern", "host=libhost.rlib"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g6_host_shadow.pruv"}
+{"backend": null, "compiler": "rs", "flags": ["--rust-extern", "host=libhost.rlib"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g6_host_shadow_each.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "host=libhost.rlib"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/lang42_host_readonly.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "host=libhost.rlib"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/r6z1_host_opt_field.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "host=libhost.rlib"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/sdl37_f64_foreign_opt_ensures.pruv"}
@@ -7908,6 +7911,7 @@
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g6_borrow_nested.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g6_borrow_read_then_move.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g6_borrow_return.pruv"}
+{"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g6_check_each_result.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g6_contract_executable_updated.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g6_contract_foreign_call.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g6_contract_map_key.pruv"}

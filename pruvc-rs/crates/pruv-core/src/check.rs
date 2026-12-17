@@ -735,7 +735,6 @@ pub fn check_explicit_target(
     let src_names: Vec<String> = g4.fn_meta.iter().map(|m| m.src_name.clone()).collect();
     let hosts: Vec<bool> = g4.fn_meta.iter().map(|m| m.host_entry).collect();
     crate::borrowed::prepare(prog, &hosts)?;
-    check_host_structs(prog, externs)?;
     let mut c = Checker::new(prog, externs, &src_names)?;
     prog.uses_inout = Some(c.uses_inout); // G5 A0: lets the staging guard skip its walk for inout-free programs
     c.explicit = true;
@@ -761,18 +760,6 @@ pub fn check(prog: &mut Program) -> Result<TypeTable, PruvError> {
 }
 
 /// `check` with the crate names given with --rust-extern (G6: crates a trusted rust fn path may start with besides std).
-/// R-6d-4: every `trusted rust struct` declaration (fields, Rust path)
-fn check_host_structs(prog: &Program, externs: &[String]) -> Result<(), PruvError> {
-    for d in &prog.types {
-        if let TypeDecl::Struct(sd) = d {
-            if sd.host.is_some() {
-                crate::foreign::check_host_struct(sd, externs)?;
-            }
-        }
-    }
-    Ok(())
-}
-
 pub fn check_with_externs(prog: &mut Program, externs: &[String]) -> Result<TypeTable, PruvError> {
     crate::methods::resolve(prog)?; // P9b: method calls become calls of the impl functions
     crate::closures::lower(prog)?;
@@ -784,7 +771,6 @@ pub fn check_with_externs(prog: &mut Program, externs: &[String]) -> Result<Type
     check_u16_boundary(prog, public)?;
     expand_match_forms(prog)?;
     crate::borrowed::prepare(prog, &[])?;
-    check_host_structs(prog, externs)?;
     let mut c = Checker::new(prog, externs, &[])?;
     prog.uses_inout = Some(c.uses_inout); // G5 A0: lets the staging guard skip its walk for inout-free programs
     c.run(prog, None)?;
@@ -2078,6 +2064,12 @@ impl Checker {
         check_sealed(prog, |i| if self.explicit { self.host_entry.get(i) == Some(&true) } else { !prog.functions[i].pred && prog.functions[i].foreign.is_none() })?;
         // `decls` holds clones taken before normalization (Python shares the nodes): refresh them
         for d in &prog.types {
+            // R-6d-4: only normalized catalog keys denote host collection fields.
+            if let TypeDecl::Struct(sd) = d {
+                if sd.host.is_some() {
+                    crate::foreign::check_host_struct(sd, &self.externs)?;
+                }
+            }
             self.decls.insert(d.name().to_string(), d.clone());
         }
         // LANG-49: use the read Vec entry ABI for borrowed nominal elements. Normalize

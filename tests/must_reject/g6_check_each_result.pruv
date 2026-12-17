@@ -1,0 +1,2 @@
+// Only a Vec of host records with collection fields can use check_each.
+trusted rust fn numbers() -> Vec<i64> ! alloc ensures true = "::std::vec::Vec::new" check_each;

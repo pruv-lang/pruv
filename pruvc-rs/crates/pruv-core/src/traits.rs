@@ -8,7 +8,7 @@
 //! For each trait method it also adds the generic stub `pruv_trait_<Trait>__<m><PruvSelf: Trait>(..)` that a dot call on
 //! a bounded type parameter resolves to (methods.rs); mono.rs replaces a stub call by the impl method of the concrete
 //! type. Stubs and synthetic functions are removed before code generation (`strip`).
-use crate::ast::{ForeignInfo, Function, Program, Receiver};
+use crate::ast::{ForeignInfo, ForeignKind, Function, Program, Receiver};
 use crate::diagnostic::PruvError;
 use crate::lexer::{lex, Kind, Tok};
 
@@ -415,7 +415,7 @@ pub(crate) fn finish(p: &mut Program) -> R<()> {
     if p.traits.traits.is_empty() { return Ok(()); }
     for f in p.functions.iter_mut() {
         if stub_parts(&f.name).is_some() {
-            f.foreign = Some(ForeignInfo { path: "@trait".into(), line: f.line, col: f.col });
+            f.foreign = Some(ForeignInfo { path: "@trait".into(), line: f.line, col: f.col, kind: ForeignKind::Internal });
             f.body.clear();
         }
     }

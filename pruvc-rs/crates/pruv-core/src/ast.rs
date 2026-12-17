@@ -625,10 +625,23 @@ pub struct Param {
     pub nominal_slice: bool,
 }
 
+/// Only compiler-generated stubs skip trusted Rust signature and path checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForeignKind {
+    Internal,
+    Direct,
+    CheckEach,
+}
+
 /// G6 A0: the declaration data of a `trusted rust fn` (Python `Function.foreign`): the Rust path and the
 /// line/col of the path string token. The body of such a function is empty.
 #[derive(Debug, Clone, PartialEq)]
-pub struct ForeignInfo { pub path: String, pub line: i64, pub col: i64 }
+pub struct ForeignInfo {
+    pub path: String,
+    pub line: i64,
+    pub col: i64,
+    pub kind: ForeignKind,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TypeDecl {
@@ -920,7 +933,7 @@ impl Function {
         self.ret.strip_prefix("option<")?.strip_suffix('>')
     }
 
-    pub fn trusted(&self) -> bool { self.foreign.as_ref().is_some_and(|f| f.path != "@closure" && f.path != "@trait") }
+    pub fn trusted(&self) -> bool { self.foreign.as_ref().is_some_and(|f| f.kind != ForeignKind::Internal) }
     pub(crate) fn has_places(&self) -> bool {
         fn block(body: &[Stmt]) -> bool {
             body.iter().any(|st| match st {

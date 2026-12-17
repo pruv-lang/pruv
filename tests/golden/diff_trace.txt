@@ -927,10 +927,14 @@ must_reject|tests/must_reject/g6_borrow_move_then_read.pruv	1 case: obl=0 1	defa
 must_reject|tests/must_reject/g6_borrow_nested.pruv	1 case: obl=0 1	default=2c31b9bb72f8
 must_reject|tests/must_reject/g6_borrow_read_then_move.pruv	1 case: obl=0 1	default=5c494489c2c2
 must_reject|tests/must_reject/g6_borrow_return.pruv	1 case: obl=0 1	default=85841df66dc6
+must_reject|tests/must_reject/g6_check_each_plain.pruv	1 case: obl=0 1	default=2923122ac664
+must_reject|tests/must_reject/g6_check_each_result.pruv	1 case: obl=0 1	default=2923122ac664
 must_reject|tests/must_reject/g6_contract_executable_updated.pruv	1 case: obl=0 1	default=ed1876d1626e
 must_reject|tests/must_reject/g6_contract_foreign_call.pruv	1 case: obl=0 1	default=c984c1982698
 must_reject|tests/must_reject/g6_contract_map_key.pruv	1 case: obl=0 1	default=0abc40ddaee1
 must_reject|tests/must_reject/g6_export_main.pruv	1 case: obl=0 1	default=02f8d7529b6f
+must_reject|tests/must_reject/g6_host_shadow.pruv	1 case: obl=0 1	default=78af44e685b1
+must_reject|tests/must_reject/g6_host_shadow_each.pruv	1 case: obl=0 1	default=78af44e685b1
 must_reject|tests/must_reject/g6_loop_branch_restore.pruv	1 case: obl=0 1	default=e54efe17afd5
 must_reject|tests/must_reject/g6_loop_missing_restore.pruv	1 case: obl=0 1	default=e54efe17afd5
 must_reject|tests/must_reject/g6_move_alias.pruv	1 case: obl=0 1	default=4aaf3e925d3b

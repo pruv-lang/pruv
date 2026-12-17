@@ -1,0 +1,70 @@
+// R-7-9e: count actual directory callbacks, without relying on timer races.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const m = require(process.argv[2]);
+
+const seen = () => m.gateCounts()[0];
+const interrupted = { count: 0, err: 2 }; // read_entries maps Interrupted to READ_FAILED.
+
+async function check(dir) {
+  const size = 256;
+  const complete = { count: size, err: 0 };
+  for (let i = 0; i < size; i++) fs.writeFileSync(path.join(dir, String(i)), '');
+  const stopped = new m.PruvCancel();
+  stopped.cancel();
+  assert.deepEqual(await m.scanDir(stopped, dir), interrupted);
+  assert.equal(seen(), 0);
+
+  const token = new m.PruvCancel();
+  assert.deepEqual(await m.scanDir(token, dir), complete);
+  assert.deepEqual(await m.scanDir(token, dir), complete);
+  assert.equal(seen(), 2 * size);
+
+  // Both workers must have read one entry before the same flag stops them.
+  const before = seen();
+  m.gateArm();
+  const pending = [m.scanDir(token, dir), m.scanDir(token, dir)];
+  try {
+    m.gateWaitStarted(before + 2);
+    token.cancel();
+  } finally {
+    m.gateRelease();
+  }
+  assert.deepEqual(await Promise.all(pending), [interrupted, interrupted]);
+  assert.equal(seen(), before + 2);
+  token.cancel();
+  assert.deepEqual(await m.scanDir(token, dir), interrupted);
+  assert.equal(seen(), before + 2);
+  assert.deepEqual(await m.scanDir(new m.PruvCancel(), dir), complete);
+
+  const controller = new AbortController();
+  assert.deepEqual(await m.scanDir(controller.signal, dir), complete);
+  const start = seen();
+  m.gateArm();
+  const running = m.scanDir(controller.signal, dir);
+  try {
+    m.gateWaitStarted(start + 1);
+    controller.abort();
+  } finally {
+    m.gateRelease();
+  }
+  assert.deepEqual(await running, interrupted);
+  assert.deepEqual(await m.scanDir(controller.signal, dir), interrupted);
+  assert.equal(seen(), start + 1);
+
+  const bad = path.join(dir, 'bad');
+  fs.mkdirSync(bad);
+  // Whichever name the OS returns first must stop the traversal.
+  fs.writeFileSync(path.join(bad, '123456789'), '');
+  fs.writeFileSync(path.join(bad, 'abcdefghi'), '');
+  await assert.rejects(m.scanDir(new m.PruvCancel(), bad), {
+    code: 'InvalidArg',
+    message: /pruv: invalid representation: (crate::)?readdir_cancel: result field length$/,
+  });
+  assert.equal(seen(), start + 2);
+}
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pruv-cancel-'));
+check(dir).finally(() => fs.rmSync(dir, { recursive: true, force: true }));
