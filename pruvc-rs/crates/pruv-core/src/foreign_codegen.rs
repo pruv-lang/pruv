@@ -1540,6 +1540,82 @@ fn with_lifetime(text: &str, name: &str, ty: &str) -> String {
 
 // Emit only for proc_run. The Rust backend and the LLVM shim share the same worker.
 const PROC_RUN: &str = r#"
+// Only an external-string entry opens a scope. Track the returned allocation
+// on the calling thread, but share the vacant slot across libuv workers.
+#[allow(dead_code)]
+pub(crate) mod pruv_proc_output {
+    use ::std::{cell::Cell, string::String, sync::Mutex, time::{Duration, Instant}, vec::Vec};
+
+    const LIMIT: usize = 2 * 1024 * 1024;
+    const REUSE_AFTER: usize = 128 * 1024;
+    const LARGE: usize = LIMIT / 4;
+    static SPARE: Mutex<Option<(Instant, Vec<u8>)>> = Mutex::new(None);
+    ::std::thread_local! { static OUTPUT: Cell<Option<usize>> = const { Cell::new(None) }; }
+
+    pub(crate) struct Scope(Option<usize>);
+    impl Drop for Scope {
+        fn drop(&mut self) { OUTPUT.set(self.0); }
+    }
+
+    pub(crate) fn enter() -> Scope {
+        // Expire on the next entry, including a small command. No timer or
+        // background thread can outlive the addon.
+        if let Ok(mut slot) = SPARE.try_lock() {
+            if slot.as_ref().is_some_and(|(at, _)| at.elapsed() >= Duration::from_secs(5)) {
+                slot.take();
+            }
+        }
+        Scope(OUTPUT.replace(Some(0)))
+    }
+
+    fn recycle(mut bytes: Vec<u8>) {
+        if bytes.capacity() != LIMIT { return; }
+        bytes.clear();
+        if let Ok(mut slot) = SPARE.try_lock() {
+            if slot.is_none() { *slot = Some((Instant::now(), bytes)); }
+        }
+    }
+
+    impl Scope {
+        pub(crate) fn recycler(&self, text: &String) -> Option<fn(Vec<u8>)> {
+            // The address is only a selection hint, never a source of ownership.
+            if text.len() > REUSE_AFTER && text.capacity() == LIMIT && OUTPUT.get() == Some(text.as_ptr() as usize) {
+                Some(recycle)
+            } else { None }
+        }
+    }
+
+    pub(super) fn grow(text: &mut String, additional: usize, remaining: u64) {
+        let limit = text.len() as u64 + remaining;
+        let needed = text.len() + additional;
+        let eligible = limit == LIMIT as u64 && needed > REUSE_AFTER && OUTPUT.get().is_some();
+        let large = eligible && needed > LARGE;
+        // Probe once on crossing the reuse threshold, then only before a full allocation.
+        let spare = if eligible && (text.capacity() <= REUSE_AFTER || large) {
+            SPARE.try_lock().ok().and_then(|mut slot| slot.take())
+        } else { None };
+        if let Some((_, bytes)) = spare {
+            // Recycled vectors have length zero, even after UTF-16 output.
+            let mut next = String::from_utf8(bytes).unwrap();
+            next.push_str(text);
+            *text = next;
+        } else if large {
+            text.reserve_exact(LIMIT - text.len());
+        } else {
+            // Round short, irregular pipe reads to a common growth boundary.
+            // Keep a single small read exact and never round past the decoded cap.
+            let target = if text.is_empty() {
+                additional
+            } else {
+                needed.next_power_of_two().max(64)
+            };
+            text.reserve_exact((target as u64).min(limit) as usize - text.len());
+            return;
+        }
+        OUTPUT.set(Some(text.as_ptr() as usize));
+    }
+}
+
 fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a str> + ::std::clone::Clone, cwd: &str,
     names: &pruv_ProcessArgs, values: &pruv_ProcessArgs, timeout_ms: i64, cap: i64, keep_stdin_open: bool)
     -> ::std::result::Result<::std::string::String, i64> {
@@ -1573,11 +1649,12 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
     #[cfg(unix)]
     fn drain(exit_fd: i32, child: &mut Child, deadline: Instant, exited: &mut bool, mut accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
         -> Result<(), i64> {
-        use ::std::{io::Read, os::fd::AsRawFd};
-        let mut out = child.stdout.take().unwrap();
-        let mut err = child.stderr.take().unwrap();
+        use ::std::{mem::MaybeUninit, os::fd::AsRawFd};
+        unsafe extern "C" { fn read(fd: i32, buf: *mut ::std::ffi::c_void, count: usize) -> isize; }
+        let out = child.stdout.take().unwrap();
+        let err = child.stderr.take().unwrap();
         let mut fds = [out.as_raw_fd(), err.as_raw_fd(), exit_fd].map(|fd| PollFd { fd, events: 1, revents: 0 });
-        let mut buf = [0u8; 16384];
+        let mut buf = [MaybeUninit::<u8>::uninit(); 16384];
         // Observe exit without reaping. A timeout may only return a prefix
         // if we saw the exit before the deadline and a pipe is still open.
         remaining(deadline)?;
@@ -1598,12 +1675,16 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
             for (i, p) in fds[..2].iter_mut().enumerate() {
                 if p.revents == 0 { continue; }
                 if p.revents & (1 | 0x10) == 0 { return Err(3); }
-                match if i == 0 { out.read(&mut buf) } else { err.read(&mut buf) } {
-                    Ok(0) => { accept(i, &[])?; p.fd = -1; }
-                    Ok(n) => accept(i, &buf[..n])?,
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                    Err(_) => return Err(3),
+                // POSIX read initializes just the returned prefix. Never form a
+                // byte slice over the untouched part of the stack buffer.
+                let ptr = buf.as_mut_ptr().cast::<u8>();
+                let n = unsafe { read(p.fd, ptr.cast(), buf.len()) };
+                if n < 0 {
+                    if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted { continue; }
+                    return Err(3);
                 }
+                accept(i, unsafe { ::std::slice::from_raw_parts(ptr, n as usize) })?;
+                if n == 0 { p.fd = -1; }
             }
         }
         Ok(())
@@ -1805,16 +1886,9 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
                     let remaining = self.left;
                     self.left = remaining.checked_sub(n as u64).ok_or(8i64)?;
                     if keep {
-                        // Keep geometric growth, but don't retain a doubled allocation
-                        // beyond the decoded limit when the last read just crosses it.
-                        let capacity = stdout.capacity();
-                        if n > capacity - stdout.len() {
-                            // Reserve both parts before appending a replacement.
-                            if stdout.len() as u64 + remaining < (capacity as u64 * 2).max(8) {
-                                stdout.reserve_exact(remaining as usize);
-                            } else {
-                                stdout.reserve(n);
-                            }
+                        // Reserve both parts before appending a replacement.
+                        if n > stdout.capacity() - stdout.len() {
+                            pruv_proc_output::grow(stdout, n, remaining);
                         }
                         stdout.push_str(valid);
                         if replace { stdout.push('�'); }

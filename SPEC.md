@@ -9531,7 +9531,10 @@ and f64 vector fields of optional records. Direct `Option<Vec<f64>>` entry
 results remain outside R-6f-23.
 `--napi-external-string` requires Node-API 10 and keeps top-level owned
 strings as JS strings even with the other flag. ASCII results of at least
-64 KiB can use external Latin-1 storage. Both flags require the Rust Node
+64 KiB can use external Latin-1 storage. Non-ASCII strings of the same
+minimum byte size can use external UTF-16 storage when the allocation is
+aligned and each UTF-16 prefix fits in the corresponding UTF-8 prefix.
+Otherwise Node copies the UTF-8 input. Both flags require the Rust Node
 backend without `--also-llvm`. See the [column and row tests](tests/napi/columns.cjs).
 
 An asynchronous, stateless `! proc` (optionally `alloc`) entry returning

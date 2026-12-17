@@ -43,9 +43,59 @@ mod pruv_node {
     }
 "#;
 
-// Workers only move the owned String. napi-rs invokes ToNapiValue on the JS thread.
+// Prepare owned bytes on the worker. Only ToNapiValue calls Node on the JS thread.
 const EXTERNAL_STRING: &str = r#"
-    pub struct PruvExternalString(String);
+    enum Encoding { Utf8, Latin1, Utf16 }
+    pub struct PruvExternalString {
+        bytes: Vec<u8>,
+        encoding: Encoding,
+        recycle: Option<fn(Vec<u8>)>,
+    }
+
+    impl PruvExternalString {
+        fn new(recycle: Option<fn(Vec<u8>)>, text: String) -> Self {
+            let encoding = if text.len() < 64 * 1024 {
+                Encoding::Utf8
+            } else if text.is_ascii() {
+                Encoding::Latin1
+            } else if Self::fits(&text) {
+                Encoding::Utf16
+            } else {
+                Encoding::Utf8
+            };
+            let mut bytes = text.into_bytes();
+            if matches!(encoding, Encoding::Utf16) {
+                if !bytes.as_ptr().cast::<u16>().is_aligned() {
+                    return Self { bytes, encoding: Encoding::Utf8, recycle };
+                }
+                let (mut read, mut written) = (0, 0);
+                while read < bytes.len() {
+                    // The suffix is still valid UTF-8. Copy the scalar and end
+                    // the shared borrow before writing into the consumed prefix.
+                    let ch = unsafe { std::str::from_utf8_unchecked(&bytes[read..]) }.chars().next().unwrap();
+                    read += ch.len_utf8();
+                    for unit in ch.encode_utf16(&mut [0; 2]) {
+                        bytes[written..written + 2].copy_from_slice(&unit.to_ne_bytes());
+                        written += 2;
+                    }
+                }
+                bytes.truncate(written);
+            }
+            Self { bytes, encoding, recycle }
+        }
+
+        // Check every prefix before changing anything. An early ASCII scalar
+        // can overwrite unread input even when the final byte counts match.
+        fn fits(text: &str) -> bool {
+            let mut free = 0usize;
+            for ch in text.chars() {
+                free += ch.len_utf8();
+                let Some(left) = free.checked_sub(2 * ch.len_utf16()) else { return false };
+                free = left;
+            }
+            true
+        }
+    }
 
     impl napi::bindgen_prelude::TypeName for PruvExternalString {
         fn type_name() -> &'static str { "String" }
@@ -54,12 +104,22 @@ const EXTERNAL_STRING: &str = r#"
 
     impl napi::bindgen_prelude::ToNapiValue for PruvExternalString {
         unsafe fn to_napi_value(env: napi::sys::napi_env, value: Self) -> napi::Result<napi::sys::napi_value> {
-            use napi::{sys, bindgen_prelude::ToNapiValue};
+            use napi::sys;
             use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 
             struct Owner {
-                text: String,
+                value: PruvExternalString,
                 finalized: AtomicBool,
+            }
+
+            impl Drop for Owner {
+                fn drop(&mut self) {
+                    if *self.finalized.get_mut() {
+                        if let Some(recycle) = self.value.recycle {
+                            recycle(std::mem::take(&mut self.value.bytes));
+                        }
+                    }
+                }
             }
 
             unsafe extern "C" fn finalize(
@@ -71,22 +131,35 @@ const EXTERNAL_STRING: &str = r#"
                 owner.finalized.store(true, Ordering::Release);
             }
 
-            let text = value.0;
-            if text.len() < 64 * 1024 || !text.is_ascii() {
-                return unsafe { String::to_napi_value(env, text) };
+            let mut result = std::ptr::null_mut();
+            if matches!(value.encoding, Encoding::Utf8) {
+                napi::check_status!(unsafe {
+                    sys::napi_create_string_utf8(env, value.bytes.as_ptr().cast(), value.bytes.len() as _, &mut result)
+                })?;
+                if let Some(recycle) = value.recycle {
+                    recycle(value.bytes);
+                }
+                return Ok(result);
             }
 
-            // Keep a local reference through the call. The hint owns a second
-            // reference, including the original String capacity and allocator.
-            let owner = Arc::new(Owner { text, finalized: AtomicBool::new(false) });
+            // Both encodings retain the original Vec<u8> allocation and layout.
+            // A synchronous finalizer cannot recycle it during the API call.
+            let owner = Arc::new(Owner { value, finalized: AtomicBool::new(false) });
             let hint = Arc::into_raw(Arc::clone(&owner));
-            let mut result = std::ptr::null_mut();
+            let bytes = &owner.value.bytes;
             let mut copied = false;
             let status = unsafe {
-                sys::node_api_create_external_string_latin1(
-                    env, owner.text.as_ptr().cast(), owner.text.len() as isize,
-                    Some(finalize), hint.cast_mut().cast(), &mut result, &mut copied,
-                )
+                if matches!(owner.value.encoding, Encoding::Utf16) {
+                    sys::node_api_create_external_string_utf16(
+                        env, bytes.as_ptr().cast(), (bytes.len() / 2) as _,
+                        Some(finalize), hint.cast_mut().cast(), &mut result, &mut copied,
+                    )
+                } else {
+                    sys::node_api_create_external_string_latin1(
+                        env, bytes.as_ptr().cast(), bytes.len() as isize,
+                        Some(finalize), hint.cast_mut().cast(), &mut result, &mut copied,
+                    )
+                }
             };
             // A sandbox copy invokes finalize synchronously. Never release the
             // hint based on copied. Failure without a callback leaves it with us.
@@ -321,6 +394,7 @@ struct Emitter<'a> {
     llvm: bool,
     owned_output: bool,
     external_string: bool,
+    proc_output: bool,
 }
 
 // How an entry receives a native state: take, a shared borrow or inout.
@@ -348,7 +422,8 @@ impl Emitter<'_> {
                 if self.emitted.insert("#external_string".into()) {
                     self.records.push_str(EXTERNAL_STRING);
                 }
-                return make("PruvExternalString", format!("PruvExternalString({value})"));
+                let recycle = if self.proc_output { format!("output.recycler(&{value})") } else { "None".into() };
+                return make("PruvExternalString", format!("PruvExternalString::new({recycle}, {value})"));
             }
             "::std::string::String" if self.owned_output && site == Site::Return =>
                 return make("Buffer", format!("Buffer::from({value}.into_bytes())")),
@@ -785,6 +860,11 @@ impl Emitter<'_> {
         } else {
             format!("super::pruv_impl::{name}({})", args.join(", "))
         };
+        let proc_output = self.proc_output && m.is_external_string();
+        let scope = if proc_output {
+            let indent = if worker { "            " } else { "        " };
+            format!("let output = super::pruv_impl::pruv_proc_output::enter();\n{indent}")
+        } else { String::new() };
         if worker {
             let ts = m.promise_ts();
             params.insert(0, "env: napi::Env".into());
@@ -806,7 +886,7 @@ impl Emitter<'_> {
                 return Ok(format!(r#"    #[napi(js_name = {js:?}{ts})]
     pub fn export_{name}({}) -> napi::Result<PromiseRaw<'static, {result}>> {{
 {bindings}{queue}        {submit}signal, {hold}, move |{hold}| {{
-            let answer = checked(|| {call})?{unwrap};
+            {scope}let answer = checked(|| {call})?{unwrap};
             Ok({})
         }}, {deliver})
     }}
@@ -824,7 +904,7 @@ impl Emitter<'_> {
     pub fn export_{name}({}) -> napi::Result<PromiseRaw<'static, {}>> {{
 {bindings}        thread_local! {{ static QUEUE: Queue = Default::default(); }}
         pruv_async::serial(env, &QUEUE, |env| advance(&QUEUE, env), signal, a0, move |a0| {{
-            let answer = checked(|| {call})?{unwrap};
+            {scope}let answer = checked(|| {call})?{unwrap};
             Ok({})
         }}, {deliver})
     }}
@@ -837,11 +917,18 @@ impl Emitter<'_> {
             } else {
                 "        let queue = None;".into()
             };
+            // Keep the command closure in the libuv job even in multi-export addons.
+            let submit = if proc_output {
+                "submit_job"
+            } else {
+                self.emitted.insert("#submit".into());
+                "submit"
+            };
             return Ok(format!(r#"    #[napi(js_name = {js:?}{ts})]
     pub fn export_{name}({}) -> napi::Result<PromiseRaw<'static, {}>> {{
 {bindings}{queue}
-        submit(env, queue, move || {{
-{acquire}            let answer = checked(|| {call})?{unwrap};
+        {submit}(env, queue, move || {{
+{acquire}            {scope}let answer = checked(|| {call})?{unwrap};
             Ok({})
         }})
     }}
@@ -860,7 +947,7 @@ impl Emitter<'_> {
             Some(Access::Read) => (m.js.as_str(), format!("let value = {};\n        a0.restore();\n        Ok(value)", m.expr)),
             _ => (m.js.as_str(), format!("Ok({})", m.expr)),
         };
-        Ok(format!("    #[napi(js_name = {js:?}{ts})]\n    pub fn export_{name}({}) -> napi::Result<{result}> {{\n{bindings}{acquire}        let answer = checked(|| {call})?{unwrap};\n        {ok}\n    }}\n", params.join(", ")))
+        Ok(format!("    #[napi(js_name = {js:?}{ts})]\n    pub fn export_{name}({}) -> napi::Result<{result}> {{\n{bindings}{acquire}        {scope}let answer = checked(|| {call})?{unwrap};\n        {ok}\n    }}\n", params.join(", ")))
     }
 
     // R-7-9a/b: one independent libuv task per call, without a FIFO or handle lane.
@@ -1137,7 +1224,9 @@ fn emit_glue(rs: &str, program: &Program, options: &Options<'_>, llvm: bool) -> 
         program, records: String::new(), emitted: HashSet::new(), states, taking: false, llvm,
         owned_output: options.owned_output,
         external_string: options.external_string,
+        proc_output: false,
     };
+    let proc_run = options.external_string && rs.lines().any(|line| line == "pub(crate) mod pruv_proc_output {");
     if emitter.owned_output {
         emitter.records.push_str("    use napi::bindgen_prelude::Float64Array;\n");
     }
@@ -1160,11 +1249,13 @@ fn emit_glue(rs: &str, program: &Program, options: &Options<'_>, llvm: bool) -> 
         }
         emitter.taking = f.params.first().is_some_and(|p| p.take);
         if options.asynchronous.contains(name) {
+            emitter.proc_output = false;
             tasks += 1;
             wrappers.push_str(&emitter.async_wrapper(header, &js).map_err(|ty| error(format!("unsupported type {ty}")))?);
             continue;
         }
         let proc = f.effects.iter().any(|e| e == "proc");
+        emitter.proc_output = proc_run && proc;
         let inline = immediate.remove(public_name.as_ref());
         let sync_fs = inline && f.effects.iter().any(|e| e == "fs");
         if inline && (!(proc || sync_fs) || f.effects.iter().any(|e| !matches!(e.as_str(), "proc" | "fs" | "alloc"))) {
@@ -1217,9 +1308,10 @@ fn emit_glue(rs: &str, program: &Program, options: &Options<'_>, llvm: bool) -> 
     }
     if workers != 0 {
         emitter.records.push_str(TASK);
-        // A single closure fits directly in napi-rs's AsyncWork allocation.
-        // Keep sharing the task implementation by result type across exports.
-        emitter.records.push_str(if workers == 1 { "    use self::submit_job as submit;\n" } else { SHARED_SUBMIT });
+        if emitter.emitted.contains("#submit") {
+            // Share tasks by result type across ordinary exports.
+            emitter.records.push_str(if workers == 1 { "    use self::submit_job as submit;\n" } else { SHARED_SUBMIT });
+        }
     }
     let proc_state = emitter.emitted.contains("#proc_state");
     let cooperative = emitter.emitted.contains("#cancel");
