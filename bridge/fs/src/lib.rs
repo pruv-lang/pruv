@@ -466,21 +466,34 @@ pub fn read_next(file: &mut File, buf: &mut [u8], err: &mut i64) -> i64 {
 
 #[inline]
 fn read_chunk(file: &mut impl io::Read, buf: &mut [u8], err: &mut i64) -> i64 {
-    POLL.with_borrow(|slot| {
-        let count = if slot.is_some() {
-            buf.len().min(192 * 1024)
-        } else {
-            buf.len()
-        };
-        while let Some(result) = attempt(slot.as_deref(), || file.read(&mut buf[..count])) {
-            match result {
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                other => return output(other, err).unwrap_or(0) as i64,
+    // Select the slice and the polling policy once. Only the OS operation
+    // and its cancellation checks need to repeat after an interruption.
+    POLL.with_borrow(|slot| match slot.as_deref() {
+        None => read_retry(err, || Some(file.read(buf))),
+        Some(state) => {
+            let count = buf.len().min(192 * 1024);
+            let chunk = &mut buf[..count];
+            read_retry(err, || attempt(Some(state), || file.read(chunk)))
+        }
+    })
+}
+
+#[inline]
+fn read_retry(err: &mut i64, mut read: impl FnMut() -> Option<io::Result<usize>>) -> i64 {
+    loop {
+        match read() {
+            Some(Ok(n)) => {
+                *err = 0;
+                return n as i64;
+            }
+            Some(Err(e)) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Some(error) => return output(error, err).unwrap_or(0) as i64,
+            None => {
+                *err = CANCELLED;
+                return 0;
             }
         }
-        *err = CANCELLED;
-        0
-    })
+    }
 }
 
 // Only wrap the individual operation. Retire before releasing a returned
@@ -930,6 +943,36 @@ mod tests {
             let n = read_chunk(&mut data.as_slice(), &mut buf[..size], &mut err);
             assert_eq!((n, err), (size.min(192 * 1024) as i64, 0));
             assert_eq!(buf[n as usize - 1], 42);
+        }
+    }
+
+    #[test]
+    fn retry_keeps_scope_and_resets_error() {
+        struct Reader(usize, usize);
+        impl io::Read for Reader {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                assert_eq!(buf.len(), self.0);
+                self.1 += 1;
+                match self.1 {
+                    1 => Err(io::ErrorKind::Interrupted.into()),
+                    2 => Err(io::ErrorKind::NotFound.into()),
+                    3 => Ok(0),
+                    _ => panic!("unexpected retry"),
+                }
+            }
+        }
+        let mut buf = vec![0; 256 * 1024];
+        for scoped in [false, true] {
+            let flag = new_cancel(1);
+            let _scope = scoped.then(|| enter_cancel(&flag));
+            let mut reader = Reader(if scoped { 192 * 1024 } else { buf.len() }, 0);
+            let mut err = -1;
+            assert_eq!(read_chunk(&mut reader, &mut buf, &mut err), 0);
+            assert_eq!((reader.1, err), (2, NOT_FOUND));
+            assert_eq!(read_chunk(&mut reader, &mut buf, &mut err), 0);
+            assert_eq!((reader.1, err), (3, 0));
+            assert!(!cancelled(&flag));
+            assert!(cancelled(&flag));
         }
     }
 
