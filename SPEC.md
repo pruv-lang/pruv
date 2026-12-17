@@ -9608,21 +9608,26 @@ standard task promise so teardown can release pending callbacks.
 
 For external `proc_run` strings the generated module may cache **one** vacant
 allocation across workers. A successful result longer than 128 KiB can supply
-a buffer only when its capacity equals the command's decoded byte limit and is
-at most 2 MiB. A matching capture can take it after crossing 128 KiB. A return
-renews the five-second lease, even if an equal-capacity buffer stays in the
-slot. A take discards an expired buffer. An error releases a taken buffer and
-clears eligibility. These limits apply to the spare, independently of live
-results owned by the caller.
+a buffer only if it is the last command's own allocation, its capacity equals
+that command's decoded byte limit, and the capacity is at most 2 MiB. Equal
+capacity alone does not qualify a different live result. A matching capture
+can take it after crossing 128 KiB. A return can be refused when the slot
+is busy or its alarm is closed. An accepted return renews the five-second
+lease even if an equal-capacity buffer stays in the slot. A take discards
+an expired buffer. An error releases a taken buffer and clears eligibility.
+These limits apply to the spare, independently of live results owned by
+the caller.
 
 On Windows, with a 2 MiB limit, the first growth past 128 KiB takes a matching
 spare or reserves the limit directly. A successful result through 512 KiB
 then gives up the speculative tail. A fresh allocation shrinks in place when
 the allocator permits. For a borrowed buffer the runtime copies the result
 into separate storage and immediately offers the original buffer back. The
-compact result is ineligible for recycling. It retains room for expansion
-to UTF-16 when the host may convert in place. Latin-1 and long ASCII prefixes
-use the original byte length. Larger results keep the full reservation.
+compact result is ineligible for recycling. Latin-1 and long ASCII prefixes
+use the original byte length. Other compact results retain the larger of
+their UTF-8 and UTF-16 byte lengths. The runtime counts UTF-16 units while
+classifying the bytes in one pass. The host independently checks the exact
+length before converting in place. Larger results keep the full reservation.
 
 Hosts without a timer check expiry on access. To reclaim memory during idle
 periods, retry `pruv_proc_output::Alarm::claim()` at each eligible delivery,

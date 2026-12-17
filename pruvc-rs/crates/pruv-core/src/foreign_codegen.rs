@@ -1566,8 +1566,8 @@ fn with_lifetime(text: &str, name: &str, ty: &str) -> String {
 // Emit only for proc_run. The Rust backend and the LLVM shim share the same worker.
 const PROC_RUN: &str = r#"
 // External-string entries share at most one vacant allocation across workers.
-// Match the actual capacity to the last successful command's decoded cap.
-// No address or view of the allocation survives the move into the host.
+// Match the allocation and capacity of the last eligible command result.
+// Its address is only an identity check, never dereferenced or sent to JS.
 #[allow(dead_code)]
 pub(crate) mod pruv_proc_output {
     use ::std::{cell::Cell, string::String, sync::Mutex, time::{Duration, Instant}, vec::Vec};
@@ -1578,12 +1578,12 @@ pub(crate) mod pruv_proc_output {
     const TTL: Duration = Duration::from_secs(5);
     static SPARE: Mutex<Option<(Instant, Vec<u8>)>> = Mutex::new(None);
     //@hook reuse pub(crate) fn spare() -> ::std::sync::MutexGuard<'static, Option<(Instant, Vec<u8>)>> { SPARE.lock().unwrap() }
-    ::std::thread_local! { static OUTPUT: Cell<Option<usize>> = const { Cell::new(None) }; }
+    // A zero address cannot match a live String. During capture, distinguish
+    // an ordinary result from a checked-out spare until finish records it.
+    ::std::thread_local! { static OUTPUT: Cell<Option<(usize, usize)>> = const { Cell::new(None) }; }
 
-    // An actual String capacity cannot be usize::MAX. Use the existing
-    // result cell until finish replaces the marker on success or failure.
     #[cfg(windows)]
-    const FROM_SPARE: usize = usize::MAX;
+    const FROM_SPARE: (usize, usize) = (0, MAX_RETAINED);
 
     // Hosts opt in on the JS thread before handing out the first
     // recyclable result. Unmanaged hosts retain lazy expiry on access.
@@ -1623,7 +1623,7 @@ pub(crate) mod pruv_proc_output {
         None
     }
 
-    pub(crate) struct Scope(Option<usize>);
+    pub(crate) struct Scope(Option<(usize, usize)>);
     impl Drop for Scope {
         fn drop(&mut self) {
             OUTPUT.set(self.0);
@@ -1633,22 +1633,41 @@ pub(crate) mod pruv_proc_output {
 
     pub(crate) fn enter() -> Scope {
         if let Ok(mut slot) = SPARE.try_lock() { expire(&mut slot); }
-        Scope(OUTPUT.replace(Some(0)))
+        Scope(OUTPUT.replace(Some((0, 0))))
     }
 
-    // Keep the extra scan and copy off the small and large result paths.
+    // Keep the encoding check and copy off the small and large result paths.
     #[cfg(windows)]
     #[inline(never)]
     fn compact(text: &mut String) {
         let len = text.len();
         let bytes = text.as_bytes();
-        // The host keeps ASCII, long ASCII prefixes and Latin-1 in byte
-        // form. Otherwise preserve room for in-place UTF-16 expansion.
-        let target = if bytes[..(len / 5 * 4 + 1).min(len)].is_ascii() || bytes.iter().all(|&b| b < 0xc4) {
-            len
-        } else {
-            len.max(text.encode_utf16().count() * 2)
-        };
+        // The host keeps long ASCII prefixes and Latin-1 in byte form.
+        // Count UTF-16 units while checking the same bytes. Every lead
+        // contributes one unit and a four-byte scalar needs one more.
+        let (prefix, rest) = bytes.split_at((len / 5 * 4 + 1).min(len));
+        let mut widest = 0u8;
+        let mut units = 0usize;
+        for part in [prefix, rest] {
+            let (blocks, tail) = part.as_chunks::<64>();
+            for block in blocks {
+                // At most 128 units per block. Keep the reduction byte-wide.
+                let mut count = 0u8;
+                let mut high = 0u8;
+                for &b in block {
+                    high = high.max(b);
+                    count += u8::from(b & 0xc0 != 0x80) + u8::from(b >= 0xf0);
+                }
+                widest = widest.max(high);
+                units += usize::from(count);
+            }
+            for &b in tail {
+                widest = widest.max(b);
+                units += usize::from(b & 0xc0 != 0x80) + usize::from(b >= 0xf0);
+            }
+            if widest < 0x80 { break; }
+        }
+        let target = if widest < 0xc4 { len } else { len.max(units * 2) };
         if OUTPUT.get() == Some(FROM_SPARE) {
             let mut result = String::with_capacity(target);
             result.push_str(text);
@@ -1667,8 +1686,8 @@ pub(crate) mod pruv_proc_output {
                 }
             }
             OUTPUT.set(Some(match result {
-                Ok(text) if text.capacity() as u64 == cap as u64 => text.capacity(),
-                _ => 0,
+                Ok(text) if text.capacity() as u64 == cap as u64 => (text.as_ptr().addr(), text.capacity()),
+                _ => (0, 0),
             }));
         }
     }
@@ -1691,7 +1710,8 @@ pub(crate) mod pruv_proc_output {
 
     impl Scope {
         pub(crate) fn recycler(&self, text: &String) -> Option<fn(Vec<u8>)> {
-            if text.len() > REUSE_AFTER && text.capacity() <= MAX_RETAINED && OUTPUT.get() == Some(text.capacity()) {
+            if text.len() > REUSE_AFTER && text.capacity() <= MAX_RETAINED
+                && OUTPUT.get() == Some((text.as_ptr().addr(), text.capacity())) {
                 Some(recycle)
             } else { None }
         }

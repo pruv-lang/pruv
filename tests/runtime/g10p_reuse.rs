@@ -38,10 +38,20 @@ unsafe impl GlobalAlloc for Counting {
 }
 
 fn main() {
+    // Dense UTF-8 at the beginning, middle and end hides expanding ASCII
+    // between those regions. Four-byte scalars each need two UTF-16 units.
+    let uneven = || {
+        let dense = "\u{d55c}\u{1f600}".repeat(2048);
+        (dense.clone() + &"x".repeat(120000)).repeat(2) + &dense
+    };
     if let Some(mode) = std::env::args().nth(1) {
         use std::io::Write;
         // Produce a medium string that expands in UTF-16, or keep the pipe
         // open after writing enough to force the spare to be taken.
+        if mode == "uneven" {
+            std::io::stdout().write_all(uneven().as_bytes()).unwrap();
+            return;
+        }
         if mode == "latin" {
             std::io::stdout().write_all("\u{e9}abc".repeat(61440).as_bytes()).unwrap();
             return;
@@ -190,10 +200,24 @@ fn main() {
         assert_eq!(medium.capacity(), medium.len());
         assert!(scope.recycler(&medium).is_none());
         assert_eq!(spare().as_ref().unwrap().1.as_ptr(), original);
-        mixed();
+        // A later full result must not lend its eligibility to an earlier
+        // compact result of the same capacity in this entry.
+        let a = output(this, &vec!["mixed".into()], LIMIT as i64).unwrap();
+        assert_eq!(a, "\u{d55c}abc".repeat(51200));
+        assert_eq!(a.capacity(), 409600);
+        let b = capture(409600, 409600);
+        assert!(scope.recycler(&a).is_none());
+        assert!(scope.recycler(&b).is_some());
+        assert_eq!(spare().as_ref().unwrap().1.as_ptr(), original);
+        let skewed = output(this, &vec!["uneven".into()], LIMIT as i64).unwrap();
+        assert_eq!(skewed, uneven());
+        assert_eq!(skewed.capacity(), skewed.encode_utf16().count() * 2);
+        assert!(scope.recycler(&skewed).is_none());
         assert_eq!(spare().as_ref().unwrap().1.as_ptr(), original);
         let large = capture(1536 * 1024, LIMIT);
         assert_eq!(large.as_ptr(), original);
+        assert_eq!(a, "\u{d55c}abc".repeat(51200));
+        assert_eq!(skewed, uneven());
         assert_eq!(FULL_ALLOCS.load(SeqCst), before);
         assert!(medium.bytes().all(|b| b == b'x'));
         scope.recycler(&large).unwrap()(large.into_bytes());
