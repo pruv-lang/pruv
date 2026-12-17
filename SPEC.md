@@ -9633,7 +9633,14 @@ standalone abort callbacks, including immediate notification for an already abor
 The worker receives its own flag. Aborting sets the flag on the JS thread, observable
 at the next `cancelled` check. An already aborted input starts set. This signal alone
 neither skips the call nor changes its settlement. A blocking operation must finish
-before the next check. A separate optional final signal still controls delivery as in
+before the next check. For private sequential reads, `pruv_fs::read_next` returns
+at most 192 KiB per call. A short read may have more data after it. Callers poll
+between calls. Within an `enter_cancel` scope, `read_next` also checks the active
+flag before and after each OS read, including interrupted attempts. On observing
+cancellation it returns zero with `CANCELLED` (5). Discard the buffer, as the
+cursor may have advanced. The owner closes the file before returning a cancelled
+operation. Setting the flag does not wait for cleanup or change completed results.
+A separate optional final signal still controls delivery as in
 R-7-9c. Passing the same signal twice requests both behaviors, including AbortError
 on cancelled delivery. State reservations, FIFO order and failure rules follow R-7-9d.
 Each call releases its derived listeners on completion, rejection or skipped submission.

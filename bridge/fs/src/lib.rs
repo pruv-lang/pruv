@@ -284,17 +284,29 @@ pub fn pread(file: &mut File, offset: i64, len: i64, err: &mut i64) -> Option<Ve
     positioned(file, err, |file, err| read_bytes(file, offset, len, err))
 }
 
-/// Consume the next block of a private sequential reader. Positioned
-/// readers still use pread_into and retain their original cursor.
+/// Return one bounded prefix so even callers polling outside a cancel scope
+/// regain control between reads. Only a successful zero on a nonempty buffer
+/// means EOF. On cancellation discard the buffer and close the private file.
 #[inline]
 pub fn read_next(file: &mut File, buf: &mut [u8], err: &mut i64) -> i64 {
-    use std::io::Read;
-    loop {
-        match file.read(buf) {
+    read_chunk(file, buf, err)
+}
+
+#[inline]
+fn read_chunk(file: &mut impl io::Read, buf: &mut [u8], err: &mut i64) -> i64 {
+    let count = buf.len().min(192 * 1024);
+    while !interrupted() {
+        let result = file.read(&mut buf[..count]);
+        if interrupted() {
+            break;
+        }
+        match result {
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             other => return output(other, err).unwrap_or(0) as i64,
         }
     }
+    *err = CANCELLED;
+    0
 }
 
 /// Read one prefix without changing the caller's cursor or allocating.
@@ -470,7 +482,7 @@ pub fn close_write(file: WriteFile) {
 
 /// Cancellation shared with the host. Any thread may call `cancel`. A positive
 /// count from `new_cancel` lets that many checks pass before the flag sets
-/// itself, so fixtures can stop at a fixed point. Only the copying thread checks.
+/// itself, so fixtures can stop at a fixed point. Only the worker counts checks.
 pub struct Cancel {
     set: Arc<AtomicBool>,
     remaining: Option<AtomicI64>,
@@ -660,6 +672,60 @@ mod tests {
             millis(Duration::new(4, 666_666_700)),
             -5000.0 + 333_333_300.0 / 1e6
         );
+    }
+
+    #[test]
+    fn retry_then_short_read() {
+        struct Reader(bool);
+        impl io::Read for Reader {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                if !self.0 {
+                    self.0 = true;
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                let n = buf.len().min(65536);
+                buf[..n].fill(7);
+                Ok(n)
+            }
+        }
+        let mut err = -1;
+        let mut buf = vec![0; 256 * 1024];
+        let mut reader = Reader(false);
+        assert_eq!(read_chunk(&mut reader, &mut buf, &mut err), 65536);
+        assert_eq!(err, 0);
+        assert_eq!((buf[65535], buf[65536]), (7, 0));
+        assert_eq!(read_chunk(&mut reader, &mut buf, &mut err), 65536);
+        // A small record needs room for a one-byte growth probe.
+        let data = vec![42; 256 * 1024];
+        for size in [65536, 65537, buf.len()] {
+            let n = read_chunk(&mut data.as_slice(), &mut buf[..size], &mut err);
+            assert_eq!((n, err), (size.min(192 * 1024) as i64, 0));
+            assert_eq!(buf[n as usize - 1], 42);
+        }
+    }
+
+    #[test]
+    fn cancel_during_read() {
+        struct Reader<'a>(&'a Cancel, bool);
+        impl io::Read for Reader<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                assert!(!interrupted(), "retried after cancellation");
+                self.0.cancel();
+                if self.1 {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                buf[0] = 1;
+                Ok(1)
+            }
+        }
+        for eintr in [false, true] {
+            let flag = new_cancel(-1);
+            let _scope = enter_cancel(&flag);
+            let mut err = 0;
+            let n = read_chunk(&mut Reader(&flag, eintr), &mut [0], &mut err);
+            assert!(interrupted());
+            assert_eq!((n, err), (0, CANCELLED));
+        }
     }
 
     #[test]
