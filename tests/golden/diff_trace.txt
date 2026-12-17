@@ -3307,6 +3307,7 @@ runtime|tests/runtime/lmapxh_rt_record_text_view.pruv	1 case: obl=41 1	default=e
 runtime|tests/runtime/lmapxi_rt_call_some_push.pruv	1 case: obl=96 1	default=3b57da70f90a
 runtime|tests/runtime/m12_09_u64_enum.pruv	1 case: obl=13 1	default=a0cbdc8eaa44
 runtime|tests/runtime/mixed_vec_params.pruv	1 case: obl=18 1	default=ee98c6f0de4d
+runtime|tests/runtime/napi_columns.pruv	1 case: obl=2 1	default=35a43ad4c165
 runtime|tests/runtime/p12h_owned.pruv	1 case: obl=0 1	default=81d2ede11bd3
 runtime|tests/runtime/p12h_requires.pruv	1 case: obl=1 1	default=82ccd473a953
 runtime|tests/runtime/p12h_trusted.pruv	1 case: obl=0 1	default=5800168507f8

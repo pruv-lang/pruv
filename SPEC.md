@@ -9498,6 +9498,42 @@ with `codegen/napi_glue`, including collisions with root entries or the generate
 or select only one of the conflicting entries. The bare result `Option<[u8]>` is
 also supported for Node-API entries and maps to Buffer or null.
 
+For a verified, synchronous, pure or allocation-only entry with a single
+read-only `Vec<R>`, the Rust Node wrapper can read rows on demand. This applies
+to plain String and bool records used only through length and field projections
+(including a local row reference), with no internal callers or entry contracts.
+The array length is captured once. The first access to an index reads the row
+and its booleans. Each String is converted, checked against the representation
+bound and cached on its first use. A getter can run JS. Unvisited rows and
+unread strings need not be valid and their getters need not run. A failed read
+throws. A whole-row use, ownership transfer, worker call or unrecognized
+layout uses ordinary eager conversion. No JS-backed view crosses a worker
+boundary. A trusted function in the program, `--no-verify` or
+`--foreign-checks all` keeps eager row conversion.
+
+Numeric array and vector parameters accept ordinary JS number arrays and
+matching non-shared typed arrays. Use Float64Array for f64, Int32Array or
+Uint32Array for i32 or u32, and BigInt64Array or BigUint64Array for signed
+or unsigned 64-bit integers (including usize). Integer inputs must be safe
+integers within the element range, including BigInt elements. A synchronous
+read-only slice can borrow the view, including its byte offset. A read-only
+vector used only as a slice can use the same ABI. A detached view, mismatched
+kind or overlap of a borrowed column with an inout byte range fails before
+entry. An owned column is a snapshot and may overlap the byte input. Ordinary arrays
+are decoded to native storage. A typed input requiring ownership (including
+`take` and asynchronous calls) is copied once before use. Bytes retain the
+separate byte mappings below. Typed numeric inputs require Node-API 7 or newer.
+
+The default outputs are strings and ordinary arrays. `--napi-owned-output`
+exposes owned f64 vectors (including record fields) as Float64Array and
+top-level owned String results as UTF-8 Buffer. This includes `Option<String>`
+and f64 vector fields of optional records. Direct `Option<Vec<f64>>` entry
+results remain outside R-6f-23.
+`--napi-external-string` requires Node-API 10 and keeps top-level owned
+strings as JS strings even with the other flag. ASCII results of at least
+64 KiB can use external Latin-1 storage. Both flags require the Rust Node
+backend without `--also-llvm`. See the [column and row tests](tests/napi/columns.cjs).
+
 An asynchronous, stateless `! proc` (optionally `alloc`) entry returning
 `Option<Vec<R>>` with plain owned `i64`, `f64`, `bool` and `String` fields
 transfers the vector to the JS thread. It consumes each row once in order,

@@ -3435,7 +3435,7 @@ impl Checker {
             && matches!(self.decls.get(&a.name), Some(TypeDecl::Struct(d)) if d.tparams.is_empty() && d.host.is_none()
                 && d.fields.iter().all(|f| {
                     let t = GType::from_key(&f.ty);
-                    matches!(f.ty.as_str(), "string" | "option<string>" | "vec<string>") || crate::gtype::key_is_scalar_vec(&f.ty)
+                    matches!(f.ty.as_str(), "string" | "option<string>" | "vec<string>") || crate::gtype::key_is_field_vec(&f.ty)
                         || crate::llvmgen::host_vec_enum(&self.tt, &f.ty).is_some()
                         || t.has_buffer_value() && !crate::gtype::key_is_nested_collection_field(&f.ty)
                         || !t.contains_collection() && !self.depends_on_nested_record(&t)
@@ -4379,7 +4379,7 @@ impl Checker {
         let string_field = |key: &str| strings && matches!(key, "string" | "option<string>" | "array_u8");
         d.fields.iter().any(|f| GType::from_key(&f.ty).is_collection() || string_field(&f.ty))
             && d.fields.iter().all(|f| {
-                if crate::gtype::key_is_scalar_vec(&f.ty) || f.ty == "vec<string>" || string_field(&f.ty) {
+                if crate::gtype::key_is_field_vec(&f.ty) || f.ty == "vec<string>" || string_field(&f.ty) {
                     return true;
                 }
                 let ft = GType::from_key(&f.ty);
