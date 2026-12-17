@@ -11474,22 +11474,66 @@ mod tests {
 
     #[test]
     fn check_each_selects_the_companion_only_when_declared() {
-        let mut p = crate::parse(r#"
+        let src = r#"
             trusted rust struct Row { label: String, ids: Vec<i64> } = "::host::Row";
             trusted rust fn rows() -> Vec<Row> ! alloc ensures true = "::host::rows" check_each;
             trusted rust fn plain() -> Vec<Row> ! alloc ensures true = "::host::rows";
             fn count() -> i64 ! alloc {
                 let a: Vec<Row> = rows();
                 let b: Vec<Row> = plain();
-                return len(a) + len(b);
+                let check_each: i64 = len(a);
+                return check_each + len(b);
             }
-        "#).unwrap();
+        "#;
+        let dump = crate::dump::parse_dump_line(src.as_bytes());
+        assert_eq!(dump.matches(r#""check_each": true"#).count(), 1);
+        let mut p = crate::parse(src).unwrap();
         crate::check::check_with_externs(&mut p, &["host".into()]).unwrap();
-        let (rust, _) = gen_rust_ex(&p, true, false, 1 << 30, "off", &[]).unwrap();
+        let (rust, manifest) = gen_rust_ex(&p, true, false, 1 << 30, "off", &[]).unwrap();
+        assert_eq!(manifest.unwrap().matches(r#""path": "::host::rows""#).count(), 2);
         let guard = "(pruv_value.label.len() as u128) > (1u128 << 40) || (pruv_value.ids.len() as u128) > (1u128 << 40)";
         assert!(rust.contains(&format!("::host::rows_checked(|pruv_value| {{ if {guard}")));
         assert!(rust.contains("::host::rows();"));
         assert_eq!(rust.matches(&format!("result.iter().any(|pruv_value| {guard})")).count(), 1);
+        for name in ["rows", "plain"] {
+            let bound = format!(r#"if (result.len() as u128) > (1u128 << 40) {{ pruv_g6_repr("{name}: result length"); }}"#);
+            assert_eq!(rust.matches(&bound).count(), 1, "{name}");
+        }
+    }
+
+    #[test]
+    fn unmarked_readdir_cancel_scans_after_the_call() {
+        let mut p = crate::parse(r#"
+            trusted rust struct Entry { name: String } = "::pruv_fs::Entry";
+            trusted rust fn readdir_cancel(path: str) -> Vec<Entry> ! fs, alloc
+                ensures true = "::pruv_fs::readdir_cancel";
+            fn count(path: str) -> i64 ! fs, alloc {
+                let entries: Vec<Entry> = readdir_cancel(path);
+                return len(entries);
+            }
+        "#).unwrap();
+        crate::check::check_with_externs(&mut p, &["pruv_fs".into()]).unwrap();
+        let (rust, _) = gen_rust_ex(&p, true, false, 1 << 30, "off", &[]).unwrap();
+        assert!(!rust.contains("::pruv_fs::readdir_cancel_checked"));
+        let (_, after) = rust.split_once("::pruv_fs::readdir_cancel(path);").unwrap();
+        assert_eq!(after.matches("result.iter().any(|pruv_value| (pruv_value.name.len() as u128) > (1u128 << 40))").count(), 1);
+    }
+
+    #[test]
+    fn check_each_resolves_module_alias() {
+        let src = r#"
+            trusted rust struct Row { label: String } = "::host::Row";
+            type Rows = Vec<Row>;
+            trusted rust fn rows() -> crate::Rows ! alloc ensures true = "::host::rows" check_each;
+            pub fn count() -> i64 ! alloc {
+                let v: Rows = rows();
+                return len(v);
+            }
+        "#;
+        let mut unit = crate::modules::load_source(std::path::Path::new("main.pruv"), src).unwrap_or_else(|_| panic!("load"));
+        crate::check::check_explicit(&mut unit.prog, unit.g4.as_mut().unwrap(), &["host".into()]).unwrap();
+        let (rust, _) = gen_rust_ex_g4(&unit.prog, unit.g4.as_ref(), true, false, 1 << 30, "off", &[]).unwrap();
+        assert!(rust.contains("::host::rows_checked(|pruv_value|"));
     }
 
     #[test]
