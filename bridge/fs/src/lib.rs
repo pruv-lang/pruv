@@ -148,37 +148,65 @@ mod win {
                 return;
             }
             let state = Arc::clone(self);
-            match std::thread::Builder::new().spawn(move || state.wake()) {
+            match std::thread::Builder::new().spawn(move || state.wake(true)) {
                 Ok(helper) => {
                     *self.helper.lock().unwrap_or_else(|e| e.into_inner()) = Some(helper);
                 }
                 Err(_) => {
                     // Keep the wake guarantee even under resource pressure.
                     drop(workers);
-                    self.wake();
+                    self.wake(false);
                 }
             }
         }
 
-        fn wake(&self) {
+        fn wake(&self, helper: bool) {
+            // The last stop check may precede the OS call by an arbitrary
+            // scheduling delay. Retry a not-yet-pending request until the
+            // call is cancelled or its registration retires.
+            let mut delay = 1;
+            while self.interrupt_pending() {
+                let timeout = std::time::Duration::from_millis(delay);
+                if helper {
+                    std::thread::park_timeout(timeout);
+                } else {
+                    std::thread::sleep(timeout);
+                }
+                delay = (delay * 2).min(32);
+            }
+        }
+
+        fn interrupt_pending(&self) -> bool {
             use std::os::windows::io::{FromRawHandle, OwnedHandle};
             const THREAD_TERMINATE: u32 = 1;
+            const ERROR_NOT_FOUND: i32 = 1168;
+            let mut retry = false;
+            // SAFETY: no inputs. A synchronous fallback must never wait
+            // for the caller to leave its own registration.
+            let caller = unsafe { GetCurrentThreadId() };
             // Hold the registration lock through the last OS call. Never
             // save an ID to use after the worker can start another request.
             let workers = self.workers();
             for &id in workers.iter() {
+                if id == caller {
+                    continue;
+                }
                 // SAFETY: OpenThread returns null or an owned, non-inherited
                 // handle. The registration keeps the thread ID live. A
-                // denied open or a request not yet pending falls back to
-                // the flag checks. The signalling thread never closes a file.
+                // denied open falls back to the flag checks. The signalling thread never closes a file.
                 unsafe {
                     let raw = OpenThread(THREAD_TERMINATE, 0, id);
                     if !raw.is_null() {
                         let thread = OwnedHandle::from_raw_handle(raw);
-                        CancelSynchronousIo(thread.as_raw_handle());
+                        if CancelSynchronousIo(thread.as_raw_handle()) == 0
+                            && io::Error::last_os_error().raw_os_error() == Some(ERROR_NOT_FOUND)
+                        {
+                            retry = true;
+                        }
                     }
                 }
             }
+            retry
         }
     }
 
@@ -197,6 +225,7 @@ mod win {
                     .take();
                 drop(workers);
                 if let Some(helper) = helper {
+                    helper.thread().unpark();
                     let _ = helper.join();
                 }
             }
