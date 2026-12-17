@@ -434,11 +434,13 @@ def check_columns(work, compile_entry):
     result = compile_entry(src, *flags, dest=out)
     assert result.returncode == 0, result
     text = out.read_text(encoding="utf-8")
-    assert "fn export_echo(a0: String) -> napi::Result<String>" in text
+    assert 'fn export_echo(#[napi(ts_arg_type = "string")] a0: InputText) -> napi::Result<String>' in text
     assert "pub values: Vec<f64>" in text
     assert "fn read_column(values: &[f64])" in text
     assert "assert!(std::mem::size_of::<usize>() == 8)" in text
     assert "fn choose(items: &super::pruv_node::Rows" in text
+    assert "pub name: Text<'a>" in text and "pub text: RowString<'a>" in text
+    assert "fn repeat_read(items: &super::pruv_node::Rows" in text
     assert "fn export_queued_count(env: napi::Env, a0: Vec<PruvIn_Item>" in text
     assert "fn export_keep_items(a0: Vec<PruvIn_Item>" in text
     for extra in (("--no-verify",), ("--foreign-checks", "all")):
@@ -477,6 +479,28 @@ pub fn {label}_values(take v: Vec<f64>) -> Vec<f64> ! alloc {{ return move v; }}
         assert result.returncode == 0, result
     if "--node" not in sys.argv:
         return
+    # Equality alone cannot distinguish an in-place transcode from a fallback.
+    probe = r"""
+    #[napi]
+    pub fn check_encoding(text: String, spare: u32, expected: String) -> napi::Result<PruvExternalString> {
+        let mut text = text.into_boxed_str().into_string();
+        text.reserve_exact(spare as usize);
+        let addr = text.as_ptr();
+        let len = text.len();
+        let result = PruvExternalString::new(None, text);
+        let kind = match &result.encoding {
+            Encoding::Utf8 => "copy",
+            Encoding::Latin1 => "latin1",
+            Encoding::Utf16 if result.bytes.len() < len => "shorter",
+            Encoding::Utf16 if result.bytes.as_ptr() == addr => "in-place",
+            Encoding::Utf16 => "moved",
+            Encoding::Wide(_) => "wide",
+        };
+        if kind != expected { return Err(napi::Error::from_reason(kind)); }
+        Ok(result)
+    }
+"""
+    out.write_text(text.rstrip().removesuffix("}") + probe + "}\n", encoding="utf-8")
     (work / "src/lib.rs").write_text("mod columns; mod plain; mod owned; mod external; mod commands; mod mixed;", encoding="utf-8")
     manifest = work / "Cargo.toml"
     manifest.write_text(manifest.read_text(encoding="utf-8").replace('"napi8"', '"napi10"'), encoding="utf-8")

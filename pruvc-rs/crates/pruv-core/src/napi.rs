@@ -45,7 +45,7 @@ mod pruv_node {
 
 // Prepare owned bytes on the worker. Only ToNapiValue calls Node on the JS thread.
 const EXTERNAL_STRING: &str = r#"
-    enum Encoding { Utf8, Latin1, Utf16 }
+    enum Encoding { Utf8, Latin1, Utf16, Wide(Vec<u16>) }
     pub struct PruvExternalString {
         bytes: Vec<u8>,
         encoding: Encoding,
@@ -54,46 +54,95 @@ const EXTERNAL_STRING: &str = r#"
 
     impl PruvExternalString {
         fn new(recycle: Option<fn(Vec<u8>)>, text: String) -> Self {
-            let encoding = if text.len() < 64 * 1024 {
-                Encoding::Utf8
-            } else if text.is_ascii() {
-                Encoding::Latin1
-            } else if Self::fits(&text) {
-                Encoding::Utf16
-            } else {
-                Encoding::Utf8
-            };
+            let len = text.len();
+            if len < 64 * 1024 {
+                return Self { bytes: text.into_bytes(), encoding: Encoding::Utf8, recycle };
+            }
+            let bytes = text.as_bytes();
+            let (blocks, tail) = bytes.as_chunks::<64>();
+            let base = 64 * blocks.iter().take_while(|block| block.is_ascii()).count();
+            let prefix = base + bytes[base..].iter().take_while(|b| b.is_ascii()).count();
+            if prefix == len {
+                return Self { bytes: text.into_bytes(), encoding: Encoding::Latin1, recycle };
+            }
+            // Keep napi-rs's long ASCII prefix and compact Latin-1 conversions.
+            // Only UTF-8 lead bytes can exceed 0xc3. Check a block at a time.
+            if prefix > len / 5 * 4 || bytes[prefix] < 0xc4
+                && blocks[base / 64..].iter().all(|block| block.iter().copied().max().unwrap() < 0xc4)
+                && tail.iter().all(|&b| b < 0xc4)
+            {
+                return Self { bytes: text.into_bytes(), encoding: Encoding::Utf8, recycle };
+            }
+            // Each ASCII scalar grows by one byte and each three-byte scalar
+            // shrinks by one. Two- and four-byte scalars keep their width.
+            let delta = |b: &u8| i8::from(*b < 0x80) - i8::from(*b & 0xf0 == 0xe0);
+            let change = blocks[base / 64..].iter().map(|block|
+                block.iter().map(delta).sum::<i8>() as isize
+            ).sum::<isize>() + tail.iter().map(delta).sum::<i8>() as isize;
+            // Each signed block sum is in -64..=64. The skipped bytes are ASCII.
+            let size = (len + base).checked_add_signed(change).unwrap();
+            if size > text.capacity() || !bytes.as_ptr().cast::<u16>().is_aligned() {
+                let mut units = Vec::with_capacity(size / 2);
+                units.extend(bytes[..prefix].iter().map(|&b| u16::from(b)));
+                units.extend(text[prefix..].encode_utf16());
+                if let Some(recycle) = recycle { recycle(text.into_bytes()); }
+                return Self { bytes: Vec::new(), encoding: Encoding::Wide(units), recycle: None };
+            }
+
             let mut bytes = text.into_bytes();
-            if matches!(encoding, Encoding::Utf16) {
-                if !bytes.as_ptr().cast::<u16>().is_aligned() {
-                    return Self { bytes, encoding: Encoding::Utf8, recycle };
-                }
-                let (mut read, mut written) = (0, 0);
-                while read < bytes.len() {
-                    // The suffix is still valid UTF-8. Copy the scalar and end
-                    // the shared borrow before writing into the consumed prefix.
-                    let ch = unsafe { std::str::from_utf8_unchecked(&bytes[read..]) }.chars().next().unwrap();
+            if size > len { bytes.resize(size, 0); }
+            let (mut read, mut written) = (0, 0);
+            while read < len {
+                // Only the unread suffix is UTF-8. Do not borrow it across a write.
+                let ch = unsafe { std::str::from_utf8_unchecked(&bytes[read..len]) }.chars().next().unwrap();
+                if read == written && ch.is_ascii() {
+                    // Output would overtake input. Find the next equal boundary
+                    // (or the end), then expand this region from right to left.
+                    let start = read + 1;
+                    read += 1;
+                    written += 2;
+                    let tail = unsafe { std::str::from_utf8_unchecked(&bytes[start..len]) };
+                    let mut chars = tail.chars();
+                    let (mut end, mut dst) = loop {
+                        let Some(c) = chars.next() else { break (read, written) };
+                        read += c.len_utf8();
+                        written += 2 * c.len_utf16();
+                        if read == written {
+                            // Only a three-byte scalar can close the gap.
+                            bytes[written - 2..written].copy_from_slice(&(c as u16).to_ne_bytes());
+                            break (read - 3, written - 2);
+                        }
+                    };
+                    while end > start {
+                        // Every proper prefix of this region grows, so writing
+                        // its last scalar never touches the unconsumed prefix.
+                        let c = unsafe { std::str::from_utf8_unchecked(&bytes[start..end]) }.chars().next_back().unwrap();
+                        end -= c.len_utf8();
+                        for unit in c.encode_utf16(&mut [0; 2]).iter().rev() {
+                            dst -= 2;
+                            bytes[dst..dst + 2].copy_from_slice(&unit.to_ne_bytes());
+                        }
+                    }
+                    bytes[start - 1..start + 1].copy_from_slice(&(ch as u16).to_ne_bytes());
+                } else {
                     read += ch.len_utf8();
                     for unit in ch.encode_utf16(&mut [0; 2]) {
                         bytes[written..written + 2].copy_from_slice(&unit.to_ne_bytes());
                         written += 2;
                     }
                 }
-                bytes.truncate(written);
             }
-            Self { bytes, encoding, recycle }
-        }
-
-        // Check every prefix before changing anything. An early ASCII scalar
-        // can overwrite unread input even when the final byte counts match.
-        fn fits(text: &str) -> bool {
-            let mut free = 0usize;
-            for ch in text.chars() {
-                free += ch.len_utf8();
-                let Some(left) = free.checked_sub(2 * ch.len_utf16()) else { return false };
-                free = left;
+            bytes.truncate(written);
+            // A shrinking result must not pin the discarded UTF-8 tail in JS.
+            // The command recycler relies on retaining its original capacity.
+            if written < len && recycle.is_none() {
+                bytes.shrink_to_fit();
+                if !bytes.as_ptr().cast::<u16>().is_aligned() {
+                    let units = bytes.as_chunks::<2>().0.iter().copied().map(u16::from_ne_bytes).collect();
+                    return Self { bytes: Vec::new(), encoding: Encoding::Wide(units), recycle: None };
+                }
             }
-            true
+            Self { bytes, encoding: Encoding::Utf16, recycle }
         }
     }
 
@@ -132,7 +181,7 @@ const EXTERNAL_STRING: &str = r#"
             }
 
             if matches!(value.encoding, Encoding::Utf8) {
-                // Only the Utf16 path rewrites the original String's bytes.
+                // Utf8 retains the original String bytes.
                 let text = unsafe { std::str::from_utf8_unchecked(&value.bytes) };
                 let result = unsafe { <&str as ToNapiValue>::to_napi_value(env, text) }?;
                 if let Some(recycle) = value.recycle {
@@ -141,7 +190,7 @@ const EXTERNAL_STRING: &str = r#"
                 return Ok(result);
             }
 
-            // Both encodings retain the original Vec<u8> allocation and layout.
+            // The owner retains each allocation with its original element layout.
             // A synchronous finalizer cannot recycle it during the API call.
             let owner = Arc::new(Owner { value, finalized: AtomicBool::new(false) });
             let hint = Arc::into_raw(Arc::clone(&owner));
@@ -149,9 +198,13 @@ const EXTERNAL_STRING: &str = r#"
             let mut result = std::ptr::null_mut();
             let mut copied = false;
             let status = unsafe {
-                if matches!(owner.value.encoding, Encoding::Utf16) {
+                if !matches!(owner.value.encoding, Encoding::Latin1) {
+                    let (data, len) = match &owner.value.encoding {
+                        Encoding::Wide(units) => (units.as_ptr(), units.len()),
+                        _ => (bytes.as_ptr().cast(), bytes.len() / 2),
+                    };
                     sys::node_api_create_external_string_utf16(
-                        env, bytes.as_ptr().cast(), (bytes.len() / 2) as _,
+                        env, data, len as _,
                         Some(finalize), hint.cast_mut().cast(), &mut result, &mut copied,
                     )
                 } else {
@@ -168,6 +221,45 @@ const EXTERNAL_STRING: &str = r#"
             }
             napi::check_status!(status)?;
             Ok(result)
+        }
+    }
+"#;
+
+// A synchronous str needs storage only for the duration of the call.
+// Leave workers and owned String arguments on the normal owned ABI.
+const INPUT_TEXT: &str = r#"
+    pub struct InputText(TextStorage);
+    enum TextStorage {
+        Short([u8; 24], u8),
+        Long(String),
+    }
+
+    impl napi::bindgen_prelude::FromNapiValue for InputText {
+        unsafe fn from_napi_value(env: napi::sys::napi_env, value: napi::sys::napi_value) -> napi::Result<Self> {
+            let mut buf = [0; 24];
+            let mut n = 0;
+            let status = unsafe { napi::sys::napi_get_value_string_utf8(
+                env, value, buf.as_mut_ptr().cast(), buf.len(), &mut n,
+            ) };
+            // Node reserves one byte for NUL and never splits a scalar.
+            // If another four-byte scalar would fit, the read was complete.
+            // Retry the same primitive (never its getter) on a possible
+            // truncation or error, preserving napi-rs diagnostics.
+            if status == napi::sys::Status::napi_ok && n <= buf.len() - 5 {
+                Ok(Self(TextStorage::Short(buf, n as u8)))
+            } else {
+                unsafe { String::from_napi_value(env, value) }.map(|s| Self(TextStorage::Long(s)))
+            }
+        }
+    }
+
+    impl InputText {
+        pub fn as_str(&self) -> &str {
+            match &self.0 {
+                // Only the initialized, complete UTF-8 bytes returned by Node.
+                TextStorage::Short(buf, n) => unsafe { std::str::from_utf8_unchecked(&buf[..*n as usize]) },
+                TextStorage::Long(s) => s,
+            }
         }
     }
 "#;
@@ -736,24 +828,38 @@ impl Emitter<'_> {
                 args.push("a0".to_string());
                 continue;
             }
+            if !worker && !serial && !sync_fs && ty == "&str" {
+                if self.emitted.insert("#input_text".into()) { self.records.push_str(INPUT_TEXT); }
+                params.push(format!(r#"#[napi(ts_arg_type = "string")] {n}: InputText"#));
+                args.push(format!("{n}.as_str()"));
+                continue;
+            }
             if let Some(record) = ty.strip_prefix(ROWS).and_then(|s| s.strip_suffix("<'_>")) {
                 use convert_case::{Case, Casing};
                 let input = self.map(record, "row", Site::Input)?;
                 let ts_name = input.js.to_case(Case::Pascal);
+                if self.emitted.insert("#input_text".into()) { self.records.push_str(INPUT_TEXT); }
                 if self.emitted.insert("#rows".into()) { self.records.push_str(LAZY_ROWS); }
                 let row = format!("Row_{record}");
                 if self.emitted.insert(row.clone()) {
                     let Some(TypeDecl::Struct(r)) = self.program.types.iter().find(|d| d.name() == record) else { return Err(ty) };
+                    let strings = row_string_fields(self.program, r);
+                    if !strings.is_empty() && self.emitted.insert("#row_string".into()) {
+                        self.records.push_str(ROW_STRING);
+                    }
                     writeln!(self.records, "    pub type Rows_{record}<'a> = Rows<'a, {row}<'a>>;").unwrap();
                     writeln!(self.records, "    pub struct {row}<'a> {{").unwrap();
                     for f in &r.fields {
-                        let field = if f.ty == "string" { "Text<'a>" } else { "bool" };
+                        let field = if f.ty == "bool" { "bool" } else if strings.contains(f.name.as_str()) { "RowString<'a>" } else { "Text<'a>" };
                         writeln!(self.records, "        pub {}: {field},", f.name).unwrap();
                     }
                     writeln!(self.records, "    }}\n    impl<'a> From<RowObject<'a>> for {row}<'a> {{\n        fn from(obj: RowObject<'a>) -> Self {{ Self {{").unwrap();
                     for f in &r.fields {
                         let k = js_name(&f.name);
-                        let init = if f.ty == "string" { format!("Text(obj, c{k:?}, OnceCell::new())") } else { format!("read_field(obj, c{k:?})") };
+                        let init = if f.ty == "string" {
+                            let ctor = if strings.contains(f.name.as_str()) { "RowString" } else { "Text" };
+                            format!("{ctor}(obj, c{k:?}, OnceCell::new())")
+                        } else { format!("read_field(obj, c{k:?})") };
                         writeln!(self.records, "            {}: {init},", f.name).unwrap();
                     }
                     self.records.push_str("        } }\n    }\n");
@@ -1448,6 +1554,48 @@ pub fn specialize_rows(rs: &mut String, program: &Program, asynchronous: &HashSe
     for (range, new) in edits.into_iter().rev() { rs.replace_range(range, &new); }
 }
 
+// All entries sharing a record share one row layout. Only inline fields
+// whose every use is a byte comparison or a direct str borrow. Other
+// projections may need an actual &String, even through a private helper.
+fn row_string_fields<'a>(program: &Program, r: &'a crate::ast::StructDecl) -> HashSet<&'a str> {
+    use crate::ast::Expr;
+    use crate::foreign_shim::{walk_stmts, Node};
+    let ty = format!("vec<{}>", r.name);
+    let mut uses: HashMap<_, _> = r.fields.iter().filter(|f| f.ty == "string")
+        .map(|f| (f.name.as_str(), 0i64)).collect();
+    let mut count = |e: &Expr, delta| {
+        if let Expr::FieldAccess(x) = e {
+            if let Some(n) = uses.get_mut(x.field.as_str()) { *n += delta; }
+        }
+    };
+    for f in &program.functions {
+        if !matches!(f.params.as_slice(), [p] if p.ty == ty) { continue; }
+        walk_stmts(&f.body, &mut |node| match node {
+            Node::Expr(Expr::Call(c)) if c.name == "string_eq" => {
+                for arg in &c.args { count(arg, -1); }
+            }
+            Node::Let(l) if l.borrowed && l.ty == "str" => count(&l.value, -1),
+            Node::Expr(e) => count(e, 1),
+            _ => {}
+        });
+    }
+    uses.into_iter().filter_map(|(k, n)| (n != 0).then_some(k)).collect()
+}
+
+const ROW_STRING: &str = r#"
+    pub struct RowString<'a>(RowObject<'a>, &'static std::ffi::CStr, OnceCell<String>);
+    impl std::ops::Deref for RowString<'_> {
+        type Target = String;
+        fn deref(&self) -> &String {
+            self.2.get_or_init(|| {
+                let text: String = read_field(self.0, self.1);
+                assert!((text.len() as u64) <= (1u64 << 40), "pruv: invalid representation: str length");
+                text
+            })
+        }
+    }
+"#;
+
 const LAZY_ROWS: &str = r#"
     use std::{cell::{OnceCell, RefCell}, rc::Rc};
     use napi::bindgen_prelude::{JsObjectValue, Object as RowObject};
@@ -1457,15 +1605,19 @@ const LAZY_ROWS: &str = r#"
             Box::new(format!("pruv: invalid representation: field {key:?}"))))
     }
 
-    pub struct Text<'a>(RowObject<'a>, &'static std::ffi::CStr, OnceCell<String>);
+    pub struct Text<'a>(RowObject<'a>, &'static std::ffi::CStr, OnceCell<InputText>);
+    impl Text<'_> {
+        #[allow(dead_code)]
+        pub fn as_str(&self) -> &str { self }
+    }
     impl std::ops::Deref for Text<'_> {
-        type Target = String;
-        fn deref(&self) -> &String {
+        type Target = str;
+        fn deref(&self) -> &str {
             self.2.get_or_init(|| {
-                let text: String = read_field(self.0, self.1);
-                assert!((text.len() as u64) <= (1u64 << 40), "pruv: invalid representation: str length");
+                let text: InputText = read_field(self.0, self.1);
+                assert!((text.as_str().len() as u64) <= (1u64 << 40), "pruv: invalid representation: str length");
                 text
-            })
+            }).as_str()
         }
     }
 
