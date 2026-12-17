@@ -7,10 +7,15 @@ async function workerCommands() {
   const exec = code => api.execFile(process.execPath, ['-e', code])
   assert.equal(await exec('process.stdout.write("ok")'), 'ok')
   await assert.rejects(api.execFile('', []), { code: 'InvalidArg', message: /requires violated/ })
-  await exec(`
-    require('node:net').connect(${workerData}, '127.0.0.1')
-    setTimeout(() => process.exit(1), 5000).unref()
-  `)
+  try {
+    await exec(`
+      require('node:net').connect(${workerData.port}, '127.0.0.1')
+      setTimeout(() => process.exit(1), 5000).unref()
+    `)
+  } finally {
+    // Termination can discard the queued error even when the command settled.
+    Atomics.store(workerData.settled, 0, 1)
+  }
   assert.fail('command completed before worker termination')
 }
 
@@ -20,8 +25,9 @@ async function checkWorkerCommands() {
   try {
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
+    const settled = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT))
     worker = new Worker(__filename, {
-      argv: [process.argv[2]], execArgv: [], workerData: server.address().port,
+      argv: [process.argv[2]], execArgv: [], workerData: { port: server.address().port, settled },
     })
     // The connection proves that the child is running. Release it on EOF
     // only after requesting teardown of the worker's N-API environment.
@@ -33,6 +39,7 @@ async function checkWorkerCommands() {
     const stopped = worker.terminate()
     socket.end()
     const [[code]] = await Promise.all([exited, stopped])
+    assert.equal(Atomics.load(settled, 0), 0, 'worker command settled before termination')
     assert.equal(code, 1)
   } finally {
     server.close()

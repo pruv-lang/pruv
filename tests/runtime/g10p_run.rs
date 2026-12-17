@@ -142,7 +142,11 @@ fn main() {
     // At the maximum timeout the Darwin test hook reaps this small writer
     // before NOTE_EXIT registration. ESRCH must still leave both pipes armed.
     #[cfg(target_os = "macos")]
-    assert_eq!(run("env", "LC_ALL", "LC_ALL", 1 << 40, 18), 10);
+    {
+        assert_eq!(run("split_utf8", "", "", 1 << 40, 7), 14);
+        // Only stderr exceeds the cap. Dropping it would report success.
+        assert_eq!(run("ascii", "5", "1", 1 << 40, 4), 8);
+    }
     assert_eq!(run("env", "LC_ALL", "LC_ALL", 3000, 17), 8);
     assert_eq!(run("ascii", "65536", "65536", 3000, 65536), 0);
     // The child can be exiting but not yet waitable when the cap is observed.
