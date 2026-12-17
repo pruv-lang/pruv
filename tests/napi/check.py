@@ -416,6 +416,10 @@ pub trusted rust type Stop = "::pruv_fs::Cancel";
             if value.bytes.as_slice() == b"fail-conversion" {
                 return Err(napi::Error::from_reason("injected command conversion failure"));
             }
+            if value.bytes.as_slice() == b"throw-conversion" {
+                unsafe { napi::sys::napi_throw_error(env, c"InjectedException".as_ptr(), c"pending command exception".as_ptr()); }
+                return Err(napi::Error::from_reason("exception was lost"));
+            }
 """)
     out.write_text(text.replace(take, take + " TAKES.fetch_add(1, Relaxed);").replace(
         "pub(crate) mod pruv_proc_output {", """pub(crate) mod pruv_proc_output {
@@ -492,7 +496,10 @@ pub fn {label}_values(take v: Vec<f64>) -> Vec<f64> ! alloc {{ return move v; }}
     subprocess.run(["cargo", "build", "--release", "--lib", "--target-dir", target], cwd=work, check=True)
     lib = {"win32": "pruv_async_check.dll", "darwin": "libpruv_async_check.dylib", "linux": "libpruv_async_check.so"}[sys.platform]
     shutil.copy(target / "release" / lib, work / "columns.node")
-    subprocess.run(["node", "--expose-gc", HERE / "columns.cjs", work / "columns.node"], check=True, timeout=30)
+    result = subprocess.run(["node", "--expose-gc", HERE / "columns.cjs", work / "columns.node"],
+                            check=True, timeout=60, stdout=subprocess.PIPE)
+    if b"PASS columns" not in result.stdout.splitlines():
+        raise AssertionError(f"columns check exited without completing: {result.stdout!r}")
 
 
 def check(work):

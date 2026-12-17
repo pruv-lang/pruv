@@ -1697,7 +1697,16 @@ const SUBMIT_OUTPUT: &str = r#"
         fn resolve(&mut self, env: Env, value: T) -> napi::Result<()> {
             // Close the temporary string handle before Node runs microtasks.
             env.run_in_scope(|| {
-                match unsafe { ToNapiValue::to_napi_value(env.raw(), value) } {
+                let converted = unsafe { ToNapiValue::to_napi_value(env.raw(), value) };
+                // A JS exception takes precedence over the conversion status.
+                let mut pending = false;
+                napi::check_status!(unsafe { napi::sys::napi_is_exception_pending(env.raw(), &mut pending) })?;
+                if pending {
+                    let mut reason = std::ptr::null_mut();
+                    napi::check_status!(unsafe { napi::sys::napi_get_and_clear_last_exception(env.raw(), &mut reason) })?;
+                    return napi::check_status!(unsafe { napi::sys::napi_reject_deferred(env.raw(), self.result, reason) });
+                }
+                match converted {
                     Ok(v) => napi::check_status!(unsafe { napi::sys::napi_resolve_deferred(env.raw(), self.result, v) }),
                     Err(e) => self.reject(Env::from_raw(env.raw()), e),
                 }

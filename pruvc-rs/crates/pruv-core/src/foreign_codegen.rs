@@ -1776,7 +1776,7 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
         let mut events = [Event::default(); 3];
         let mut count = 3;
         while !*exited || pipes.iter().any(Option::is_some) {
-            let left = remaining(deadline)?;
+            let left = remaining(deadline)?.min(Duration::from_millis(i32::MAX as u64));
             let timeout = Timespec { sec: left.as_secs() as i64, nsec: left.subsec_nanos() as i64 };
             let n = unsafe { kevent64(q, changes.as_ptr(), count, events.as_mut_ptr(), 3, 0, &timeout) };
             if n < 0 {
@@ -2075,6 +2075,8 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
     let mut stdout = String::new();
     let mut streams = [Stream { left: cap as u64, tail: [0; 4], used: 0 }; 2];
     let mut exited = false;
+    //@hook bulk #[cfg(target_os = "macos")]
+    //@hook bulk if timeout_ms == 1 << 40 { child.wait().unwrap(); }
     let outcome = capture(&mut child, deadline, &mut exited, |i, bytes| {
         streams[i].feed(bytes, &mut stdout, i == 0)
     });

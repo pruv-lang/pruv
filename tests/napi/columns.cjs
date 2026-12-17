@@ -1,5 +1,44 @@
 const assert = require('node:assert/strict')
+const { once } = require('node:events')
+const { Worker, isMainThread, workerData } = require('node:worker_threads')
 const api = require(process.argv[2])
+
+async function workerCommands() {
+  const exec = code => api.execFile(process.execPath, ['-e', code])
+  assert.equal(await exec('process.stdout.write("ok")'), 'ok')
+  await assert.rejects(api.execFile('', []), { code: 'InvalidArg', message: /requires violated/ })
+  await exec(`
+    require('node:net').connect(${workerData}, '127.0.0.1')
+    setTimeout(() => process.exit(1), 5000).unref()
+  `)
+  assert.fail('command completed before worker termination')
+}
+
+async function checkWorkerCommands() {
+  const server = require('node:net').createServer()
+  let worker
+  try {
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    worker = new Worker(__filename, {
+      argv: [process.argv[2]], execArgv: [], workerData: server.address().port,
+    })
+    // The connection proves that the child is running. Release it on EOF
+    // only after requesting teardown of the worker's N-API environment.
+    const exited = once(worker, 'exit')
+    const [socket] = await Promise.race([
+      once(server, 'connection'),
+      exited.then(([code]) => assert.fail(`early worker exit ${code}`)),
+    ])
+    const stopped = worker.terminate()
+    socket.end()
+    const [[code]] = await Promise.all([exited, stopped])
+    assert.equal(code, 1)
+  } finally {
+    server.close()
+    if (worker && worker.threadId !== -1) await worker.terminate()
+  }
+}
 
 async function checkCommandStrings() {
   const command = expr => [process.execPath, ['-e', `process.stdout.write(${expr})`]]
@@ -8,6 +47,7 @@ async function checkCommandStrings() {
   assert.equal(await api.execCancel(new AbortController().signal, ...small), 'ok')
   assert.equal(await api.execMixed(...small), 'ok')
   assert.equal(await api.ordinary(7), 7)
+  assert.equal(await api.execFile(process.execPath, ['-e', 'process.exit(1)']), null)
 
   const cap = 2 ** 21
   const other = command('"B".repeat(2097152)')
@@ -22,12 +62,20 @@ async function checkCommandStrings() {
   const takes = api.spareTakes()
   assert.equal(await api.execFile(...other), 'B'.repeat(cap))
   assert.equal(api.spareTakes(), takes + 1)
-  const failed = api.execFile('', [])
-  const conversion = api.execFile(...command('"fail-conversion"'))
+  const rejects = (promise, code, message) => assert.rejects(promise, error => {
+    assert.ok(error instanceof Error)
+    assert.equal(error.code, code)
+    assert.match(error.message, message)
+    return true
+  })
+  const failed = rejects(api.execFile('', []), 'InvalidArg', /requires violated/)
+  const conversion = rejects(api.execFile(...command('"fail-conversion"')),
+    'GenericFailure', /injected command conversion failure/)
+  const pending = rejects(api.execFile(...command('"throw-conversion"')),
+    'InjectedException', /pending command exception/)
   const next = api.execFile(...small)
-  await assert.rejects(failed, /requires violated/)
-  await assert.rejects(conversion, /injected command conversion failure/)
-  assert.equal(await next, 'ok')
+  const results = await Promise.all([failed, conversion, pending, next])
+  assert.equal(results[3], 'ok')
   for (const [expr, expected] of [
     ['"A".repeat(2097152)', 'A'.repeat(cap)],
     ['"한".repeat(699050) + "é"', '한'.repeat(699050) + 'é'],
@@ -118,6 +166,7 @@ async function check() {
     '😀é'.repeat(12000), wide + '\0😀é', 'a\0' + 'é'.repeat(32768),
   ]) assert.equal(api.echo(s), s)
   await checkCommandStrings()
+  await checkWorkerCommands()
   const storage = new Float64Array([2.5])
   assert.equal(api.writeSnapshot(new Uint8Array(storage.buffer), storage), 2.5)
   assert.equal(new Uint8Array(storage.buffer)[0], 1)
@@ -132,4 +181,11 @@ async function check() {
   }
 }
 
-check().catch(e => { console.error(e); process.exitCode = 1 })
+if (!isMainThread) {
+  workerCommands().catch(error => { setImmediate(() => { throw error }) })
+  return
+}
+const watchdog = setTimeout(() => { throw Error('columns check stalled') }, 45000)
+check().then(() => console.log('PASS columns'))
+  .catch(e => { console.error(e); process.exitCode = 1 })
+  .finally(() => clearTimeout(watchdog))
