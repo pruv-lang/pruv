@@ -9,6 +9,9 @@ use pruv_impl::pruv_proc_output::{enter, spare};
 // Track just the two competing allocations, including the one the slot rejects.
 const RACE_CAP: usize = 640 * 1024 + 3;
 static LIVE: AtomicUsize = AtomicUsize::new(0);
+// GlobalAlloc's default realloc goes through alloc as well.
+#[cfg(windows)]
+static INTERMEDIATE: AtomicUsize = AtomicUsize::new(0);
 struct Counting;
 #[global_allocator]
 static ALLOC: Counting = Counting;
@@ -16,6 +19,8 @@ unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let p = System.alloc(layout);
         if !p.is_null() && layout.size() == RACE_CAP { LIVE.fetch_add(1, SeqCst); }
+        #[cfg(windows)]
+        if matches!(layout.size(), 262_144 | 524_288) { INTERMEDIATE.fetch_add(1, SeqCst); }
         p
     }
     unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
@@ -39,6 +44,23 @@ fn main() {
         let short = capture(n, n);
         assert_eq!(short.capacity(), n);
         assert!(scope.recycler(&short).is_none());
+    }
+    // No spare yet. Windows must skip both intermediate buffers at the
+    // ceiling without promoting small results or changing other targets.
+    const LIMIT: usize = 2 << 20;
+    assert_eq!(capture(512, LIMIT).capacity(), 512);
+    assert_eq!(capture(SMALL, LIMIT).capacity(), SMALL);
+    let medium = capture(SMALL + 1, LIMIT);
+    assert_eq!(medium.capacity(), if cfg!(windows) { SMALL + 1 } else { 2 * SMALL });
+    assert!(scope.recycler(&medium).is_none());
+    drop(medium);
+    assert_eq!(capture(4 * SMALL, LIMIT).capacity(), 4 * SMALL);
+    assert_eq!(capture(4 * SMALL + 1, LIMIT).capacity(), LIMIT);
+    #[cfg(windows)]
+    {
+        let before = INTERMEDIATE.load(SeqCst);
+        assert_eq!(capture(1536 * 1024, LIMIT).capacity(), LIMIT);
+        assert_eq!(INTERMEDIATE.load(SeqCst), before);
     }
     // Smaller caps should not trigger a speculative full reservation.
     assert_eq!(capture(272 * 1024, 1 << 20).capacity(), 512 * 1024);

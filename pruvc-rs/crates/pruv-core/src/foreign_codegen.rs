@@ -1021,8 +1021,8 @@ impl ForeignGen {
                 Ok(self.fn_text(name, "pid: i64", Some("::std::result::Result<::std::string::String, i64>"), &with(body, "pruv_r")))
             }
             "proc_run" => {
-                let mut body = vec!["let pruv_r = pruv_proc_run(program, args, cwd, names, values, timeout_ms, cap, keep_stdin_open);".into(),
-                    "pruv_proc_output::finish(cap, &pruv_r);".into()];
+                let mut body = vec!["let mut pruv_r = pruv_proc_run(program, args, cwd, names, values, timeout_ms, cap, keep_stdin_open);".into(),
+                    "pruv_proc_output::finish(cap, &mut pruv_r);".into()];
                 body.extend(self.ens_line("matches!(&pruv_r, Ok(s) if s.len() as u64 <= 1u64 << 40) || matches!(pruv_r, Err(1..=3 | 5..=9))",
                     "valid stdout or process failure"));
                 let wrapper = self.fn_text(&format!("{name}<'a>"),
@@ -1601,8 +1601,16 @@ pub(crate) mod pruv_proc_output {
         Scope(OUTPUT.replace(Some(0)))
     }
 
-    pub(super) fn finish(cap: i64, result: &Result<String, i64>) {
+    pub(super) fn finish(cap: i64, result: &mut Result<String, i64>) {
         if OUTPUT.get().is_some() {
+            // Return the speculative tail before a medium result escapes
+            // to JS. Only full-capacity results can become spares below.
+            #[cfg(windows)]
+            if let Ok(text) = result {
+                if text.capacity() == MAX_RETAINED && text.len() <= MAX_RETAINED / 4 {
+                    text.shrink_to_fit();
+                }
+            }
             OUTPUT.set(Some(match result {
                 Ok(text) if text.capacity() as u64 == cap as u64 => text.capacity(),
                 _ => 0,
@@ -1637,9 +1645,11 @@ pub(crate) mod pruv_proc_output {
         let limit = text.len() as u64 + remaining;
         let needed = text.len() + additional;
         let eligible = needed > REUSE_AFTER && limit <= MAX_RETAINED as u64 && OUTPUT.get().is_some();
-        // Preserve geometric growth for smaller caps. Only preallocate
-        // at the storage ceiling, where the last doubling is most costly.
-        let large = eligible && limit == MAX_RETAINED as u64 && needed > MAX_RETAINED / 4;
+        // On Windows the heap can retain the old 256 and 512 KiB buffers
+        // after relocation. Go straight to the ceiling at the first reuse
+        // probe, without charging small outputs for a full allocation.
+        let large = eligible && limit == MAX_RETAINED as u64
+            && (cfg!(windows) || needed > MAX_RETAINED / 4);
         // Probe once on crossing the reuse threshold, then only before a full allocation.
         let spare = if eligible && (text.capacity() <= REUSE_AFTER || large) {
             SPARE.try_lock().ok().and_then(|mut slot| {
