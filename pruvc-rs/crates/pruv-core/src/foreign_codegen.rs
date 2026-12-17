@@ -132,6 +132,14 @@ pub struct ForeignGen {
     pub borrowing: HashSet<String>,
 }
 
+impl crate::codegen::TrustData {
+    /// Includes helpers called across package boundaries. ForeignGen::called
+    /// tracks trusted functions only, not standard catalog operations.
+    pub fn uses_proc_run(&self) -> bool {
+        self.catalog.values().flatten().any(|(op, _)| op == "proc_run")
+    }
+}
+
 impl ForeignGen {
     pub fn new(mode: &str, budget: u64) -> ForeignGen {
         ForeignGen {
@@ -1013,7 +1021,8 @@ impl ForeignGen {
                 Ok(self.fn_text(name, "pid: i64", Some("::std::result::Result<::std::string::String, i64>"), &with(body, "pruv_r")))
             }
             "proc_run" => {
-                let mut body = vec!["let pruv_r = pruv_proc_run(program, args, cwd, names, values, timeout_ms, cap, keep_stdin_open);".into()];
+                let mut body = vec!["let pruv_r = pruv_proc_run(program, args, cwd, names, values, timeout_ms, cap, keep_stdin_open);".into(),
+                    "pruv_proc_output::finish(cap, &pruv_r);".into()];
                 body.extend(self.ens_line("matches!(&pruv_r, Ok(s) if s.len() as u64 <= 1u64 << 40) || matches!(pruv_r, Err(1..=3 | 5..=9))",
                     "valid stdout or process failure"));
                 let wrapper = self.fn_text(&format!("{name}<'a>"),
@@ -1508,6 +1517,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn proc_run_is_a_catalog_call() {
+        let mut data = crate::codegen::TrustData::default();
+        let mut fg = ForeignGen::new("requires", 0);
+        fg.record_pkg_catalog("proc_spawn", vec![]);
+        data.catalog = fg.pkg_catalog().clone();
+        assert!(!data.uses_proc_run());
+        fg.cur_pkg = Some("other".into());
+        fg.record_pkg_catalog("proc_run", vec![]);
+        data.catalog = fg.pkg_catalog().clone();
+        assert!(fg.called.is_empty());
+        assert!(data.uses_proc_run());
+    }
+
+    #[test]
     fn json_layout() {
         let doc = J::O(vec![
             ("b".to_string(), J::A(vec![])),
@@ -1540,46 +1563,63 @@ fn with_lifetime(text: &str, name: &str, ty: &str) -> String {
 
 // Emit only for proc_run. The Rust backend and the LLVM shim share the same worker.
 const PROC_RUN: &str = r#"
-// Only an external-string entry opens a scope. Track the returned allocation
-// on the calling thread, but share the vacant slot across libuv workers.
+// External-string entries share at most one vacant allocation across workers.
+// Match the actual capacity to the last successful command's decoded cap.
+// No address or view of the allocation survives the move into the host.
 #[allow(dead_code)]
 pub(crate) mod pruv_proc_output {
     use ::std::{cell::Cell, string::String, sync::Mutex, time::{Duration, Instant}, vec::Vec};
 
-    const LIMIT: usize = 2 * 1024 * 1024;
     const REUSE_AFTER: usize = 128 * 1024;
-    const LARGE: usize = LIMIT / 4;
+    // Bound total idle storage independently of the command's requested cap.
+    const MAX_RETAINED: usize = 2 * 1024 * 1024;
+    const TTL: Duration = Duration::from_secs(5);
     static SPARE: Mutex<Option<(Instant, Vec<u8>)>> = Mutex::new(None);
     ::std::thread_local! { static OUTPUT: Cell<Option<usize>> = const { Cell::new(None) }; }
 
+    // Expire lazily, including at the point of use. An idle addon cannot
+    // schedule a wakeup here without a host timer or a thread past unload.
+    fn expire(slot: &mut Option<(Instant, Vec<u8>)>) {
+        if slot.as_ref().is_some_and(|(at, _)| at.elapsed() >= TTL) {
+            slot.take();
+        }
+    }
+
     pub(crate) struct Scope(Option<usize>);
     impl Drop for Scope {
-        fn drop(&mut self) { OUTPUT.set(self.0); }
+        fn drop(&mut self) {
+            OUTPUT.set(self.0);
+            if let Ok(mut slot) = SPARE.try_lock() { expire(&mut slot); }
+        }
     }
 
     pub(crate) fn enter() -> Scope {
-        // Expire on the next entry, including a small command. No timer or
-        // background thread can outlive the addon.
-        if let Ok(mut slot) = SPARE.try_lock() {
-            if slot.as_ref().is_some_and(|(at, _)| at.elapsed() >= Duration::from_secs(5)) {
-                slot.take();
-            }
-        }
+        if let Ok(mut slot) = SPARE.try_lock() { expire(&mut slot); }
         Scope(OUTPUT.replace(Some(0)))
     }
 
+    pub(super) fn finish(cap: i64, result: &Result<String, i64>) {
+        if OUTPUT.get().is_some() {
+            OUTPUT.set(Some(match result {
+                Ok(text) if text.capacity() as u64 == cap as u64 => text.capacity(),
+                _ => 0,
+            }));
+        }
+    }
+
     fn recycle(mut bytes: Vec<u8>) {
-        if bytes.capacity() != LIMIT { return; }
         bytes.clear();
         if let Ok(mut slot) = SPARE.try_lock() {
-            if slot.is_none() { *slot = Some((Instant::now(), bytes)); }
+            expire(&mut slot);
+            if slot.as_ref().is_none_or(|(_, old)| old.capacity() != bytes.capacity()) {
+                *slot = Some((Instant::now(), bytes));
+            }
         }
     }
 
     impl Scope {
         pub(crate) fn recycler(&self, text: &String) -> Option<fn(Vec<u8>)> {
-            // The address is only a selection hint, never a source of ownership.
-            if text.len() > REUSE_AFTER && text.capacity() == LIMIT && OUTPUT.get() == Some(text.as_ptr() as usize) {
+            if text.len() > REUSE_AFTER && text.capacity() <= MAX_RETAINED && OUTPUT.get() == Some(text.capacity()) {
                 Some(recycle)
             } else { None }
         }
@@ -1588,11 +1628,16 @@ pub(crate) mod pruv_proc_output {
     pub(super) fn grow(text: &mut String, additional: usize, remaining: u64) {
         let limit = text.len() as u64 + remaining;
         let needed = text.len() + additional;
-        let eligible = limit == LIMIT as u64 && needed > REUSE_AFTER && OUTPUT.get().is_some();
-        let large = eligible && needed > LARGE;
+        let eligible = needed > REUSE_AFTER && limit <= MAX_RETAINED as u64 && OUTPUT.get().is_some();
+        // Preserve geometric growth for smaller caps. Only preallocate
+        // at the storage ceiling, where the last doubling is most costly.
+        let large = eligible && limit == MAX_RETAINED as u64 && needed > MAX_RETAINED / 4;
         // Probe once on crossing the reuse threshold, then only before a full allocation.
         let spare = if eligible && (text.capacity() <= REUSE_AFTER || large) {
-            SPARE.try_lock().ok().and_then(|mut slot| slot.take())
+            SPARE.try_lock().ok().and_then(|mut slot| {
+                expire(&mut slot);
+                slot.take_if(|(_, bytes)| bytes.capacity() == limit as usize)
+            })
         } else { None };
         if let Some((_, bytes)) = spare {
             // Recycled vectors have length zero, even after UTF-16 output.
@@ -1600,7 +1645,7 @@ pub(crate) mod pruv_proc_output {
             next.push_str(text);
             *text = next;
         } else if large {
-            text.reserve_exact(LIMIT - text.len());
+            text.reserve_exact(limit as usize - text.len());
         } else {
             // Round short, irregular pipe reads to a common growth boundary.
             // Keep a single small read exact and never round past the decoded cap.
@@ -1610,9 +1655,7 @@ pub(crate) mod pruv_proc_output {
                 needed.next_power_of_two().max(64)
             };
             text.reserve_exact((target as u64).min(limit) as usize - text.len());
-            return;
         }
-        OUTPUT.set(Some(text.as_ptr() as usize));
     }
 }
 
@@ -1879,6 +1922,26 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
             match b { 0xc0..=0xdf => 2, 0xe0..=0xef => 3, 0xf0..=0xf7 => 4, _ => 1 }
         }
 
+        // Uniform-width runs can be validated in independent lanes. Stop
+        // early on mixed text and leave invalid sequences to utf8_chunks.
+        fn uniform(data: &[u8]) -> bool {
+            match data[0] {
+                0xc2..=0xdf if data.len() % 2 == 0 => data.as_chunks::<2>().0.iter().all(|&[a,b]| {
+                    (0xc2..=0xdf).contains(&a) && b & 0xc0 == 0x80
+                }),
+                0xe0..=0xef if data.len() % 3 == 0 => data.as_chunks::<3>().0.iter().all(|&[a,b,c]| {
+                    let prefix = u16::from_be_bytes([a,b]);
+                    (0xe0a0..=0xefbf).contains(&prefix) && !(0xeda0..=0xedbf).contains(&prefix)
+                        && b & 0xc0 == 0x80 && c & 0xc0 == 0x80
+                }),
+                0xf0..=0xf4 if data.len() % 4 == 0 => data.as_chunks::<4>().0.iter().all(|&bytes| {
+                    let word = u32::from_be_bytes(bytes);
+                    (0xf090_0000..=0xf48f_ffff).contains(&word) && word & 0x00c0_c0c0 == 0x0080_8080
+                }),
+                _ => false,
+            }
+        }
+
         fn feed(&mut self, mut bytes: &[u8], stdout: &mut String, keep: bool) -> Result<(), i64> {
             let mut emit = |data: &[u8]| -> Result<(), i64> {
                 let mut append = |valid: &str, replace: bool| -> Result<(), i64> {
@@ -1896,6 +1959,11 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
                     Ok(())
                 };
                 // Validate a complete read in bulk, including long ASCII runs.
+                if data.len() >= 128 && Self::uniform(data) {
+                    // SAFETY: all complete lanes have 10xxxxxx continuations,
+                    // shortest forms, no surrogates and code points <= U+10FFFF.
+                    return append(unsafe { ::std::str::from_utf8_unchecked(data) }, false);
+                }
                 if let Ok(valid) = ::std::str::from_utf8(data) {
                     return append(valid, false);
                 }

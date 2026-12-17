@@ -38,7 +38,40 @@ fn resources() -> (usize, usize) {
     (std::fs::read_dir("/dev/fd").unwrap().count(), n as usize / 8)
 }
 
+// Send raw bytes through the same process fixture on both backends.
+// Keep every invalid sequence inside the read, away from the EOF tail.
+fn dense_utf8(case: usize) -> Vec<u8> {
+    let (ch, invalid): (char, &[u8]) = match case {
+        0 => ('é', &[0xc1, 0x80]),
+        1 => ('한', &[0xed, 0xa0, 0x80]),
+        2 => ('中', &[0xe0, 0x9f, 0x80]),
+        3 => ('😀', &[0xf0, 0x8f, 0xbf, 0xbf]),
+        4 => ('\u{10ffff}', &[0xf4, 0x90, 0x80, 0x80]),
+        _ => ('😀', &[0xf0, 0x90, 0x7f, 0x80]),
+    };
+    let mut bytes = ch.to_string().repeat(256).into_bytes();
+    if case < 6 {
+        let start = 200 * invalid.len();
+        bytes[start..start + invalid.len()].copy_from_slice(invalid);
+    }
+    bytes
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("dense-utf8") {
+        use std::io::Write;
+        let case = std::env::args().nth(2).unwrap().parse().unwrap();
+        std::io::stdout().write_all(&dense_utf8(case)).unwrap();
+        return;
+    }
+    let this = std::env::current_exe().unwrap();
+    for case in 0..7 {
+        let args = vec!["dense-utf8".to_owned(), case.to_string()];
+        let expected = String::from_utf8_lossy(&dense_utf8(case)).into_owned();
+        let cap = expected.len() as i64;
+        assert_eq!(sol::capture(this.to_str().unwrap(), &args, cap, &expected), 0);
+        assert_eq!(sol::capture(this.to_str().unwrap(), &args, cap - 1, ""), 8);
+    }
     let file = std::env::var("PRUV_PROC_CHILD").unwrap();
     let args = vec!["args".to_owned(), "a b".to_owned(), "한".to_owned()];
     assert_eq!(sol::host_args(&file, &args), 1);
