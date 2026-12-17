@@ -39,6 +39,7 @@ pub fn same_file(a: &Info, b: &Info) -> bool {
     (a.dev_hi, a.dev_lo, a.ino_hi, a.ino_lo) == (b.dev_hi, b.dev_lo, b.ino_hi, b.ino_lo)
 }
 
+#[cfg(unix)]
 fn kind(t: fs::FileType) -> i64 {
     if t.is_symlink() {
         LINK
@@ -120,15 +121,20 @@ mod win {
     }
 
     pub fn entry_kind(m: &fs::Metadata) -> i64 {
-        if m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        attributes_kind(m.file_attributes())
+    }
+
+    fn attributes_kind(flags: u32) -> i64 {
+        if flags & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             LINK
+        } else if flags & FILE_ATTRIBUTE_DIRECTORY != 0 {
+            DIRECTORY
         } else {
-            kind(m.file_type())
+            FILE
         }
     }
 
     pub fn metadata(file: &File) -> io::Result<Info> {
-        let m = file.metadata()?;
         let mut data = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
         // SAFETY: file owns a live handle throughout the call. On success the
         // API initializes every field of the caller-provided output structure.
@@ -138,11 +144,24 @@ mod win {
             }
             data.assume_init()
         };
-        let index = (u64::from(data.nFileIndexHigh) << 32) | u64::from(data.nFileIndexLow);
+        // Keep identity, attributes, length and modification time from the
+        // same handle query, including on a path being replaced concurrently.
+        let wide = |high: u32, low: u32| (u64::from(high) << 32) | u64::from(low);
+        let index = wide(data.nFileIndexHigh, data.nFileIndexLow);
+        // FILETIME is measured in 100 ns ticks since 1601, including pre-1970 dates.
+        let stamp = data.ftLastWriteTime;
+        let ticks = wide(stamp.dwHighDateTime, stamp.dwLowDateTime);
+        let epoch = UNIX_EPOCH - std::time::Duration::from_secs(11_644_473_600);
+        let modified = epoch
+            .checked_add(std::time::Duration::new(
+                ticks / 10_000_000,
+                (ticks % 10_000_000) as u32 * 100,
+            ))
+            .ok_or(io::ErrorKind::InvalidData)?;
         info(
-            entry_kind(&m),
-            m.len(),
-            m.modified()?,
+            attributes_kind(data.dwFileAttributes),
+            wide(data.nFileSizeHigh, data.nFileSizeLow),
+            modified,
             data.dwVolumeSerialNumber.into(),
             index,
         )
@@ -263,6 +282,19 @@ pub fn pread(file: &mut File, offset: i64, len: i64, err: &mut i64) -> Option<Ve
         return None;
     }
     positioned(file, err, |file, err| read_bytes(file, offset, len, err))
+}
+
+/// Consume the next block of a private sequential reader. Positioned
+/// readers still use pread_into and retain their original cursor.
+#[inline]
+pub fn read_next(file: &mut File, buf: &mut [u8], err: &mut i64) -> i64 {
+    use std::io::Read;
+    loop {
+        match file.read(buf) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            other => return output(other, err).unwrap_or(0) as i64,
+        }
+    }
 }
 
 /// Read one prefix without changing the caller's cursor or allocating.
