@@ -39,10 +39,23 @@ pub fn batch(take values: Vec<f64>, keep: bool) -> Option<ColumnBatch> ! alloc {
   if keep { return Some::<ColumnBatch>(ColumnBatch { values: move values }); }
   return None::<ColumnBatch>;
 }
-pub fn repeat_read(items: Vec<Item>) -> bool {
+fn matches_text(s: String) -> bool { return string_eq(s, "ok"); }
+pub fn compare_text(items: Vec<Item>) -> bool {
   if len(items) == 0 { return false; }
   let item: ref Item = vec_get::<Item>(items, 0);
-  return string_eq(item.text, "ok") && string_eq(item.text, "ok");
+  return str_cmp(item.text, "ok") == 0;
+}
+pub fn repeat_name(items: Vec<Item>) -> String ! alloc {
+  if len(items) == 0 { return string_new(); }
+  let item: ref Item = vec_get::<Item>(items, 0);
+  let name: ref str = item.name;
+  if string_eq(item.name, name) { return string_from(name); }
+  return string_new();
+}
+pub fn repeat_read(items: Vec<Item>) -> bool ! alloc {
+  if len(items) == 0 { return false; }
+  let item: ref Item = vec_get::<Item>(items, 0);
+  return string_eq(item.text, "ok") && matches_text(item.text) && string_eq(string_to_str(item.text), "ok");
 }
 pub fn checked_count(items: Vec<Item>) -> i64 requires len(items) > 0 { return len(items); }
 pub fn called_count(items: Vec<Item>) -> i64 { return len(items); }

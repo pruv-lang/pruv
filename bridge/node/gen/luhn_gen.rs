@@ -170,9 +170,44 @@ mod pruv_node {
             napi::Error::new(status, msg.to_owned())
         })
     }
+
+    pub struct InputText(TextStorage);
+    enum TextStorage {
+        Short([u8; 24], u8),
+        Long(String),
+    }
+
+    impl napi::bindgen_prelude::FromNapiValue for InputText {
+        unsafe fn from_napi_value(env: napi::sys::napi_env, value: napi::sys::napi_value) -> napi::Result<Self> {
+            let mut buf = [0; 24];
+            let mut n = 0;
+            let status = unsafe { napi::sys::napi_get_value_string_utf8(
+                env, value, buf.as_mut_ptr().cast(), buf.len(), &mut n,
+            ) };
+            // Node reserves one byte for NUL and never splits a scalar.
+            // If another four-byte scalar would fit, the read was complete.
+            // Retry the same primitive (never its getter) on a possible
+            // truncation or error, preserving napi-rs diagnostics.
+            if status == napi::sys::Status::napi_ok && n <= buf.len() - 5 {
+                Ok(Self(TextStorage::Short(buf, n as u8)))
+            } else {
+                unsafe { String::from_napi_value(env, value) }.map(|s| Self(TextStorage::Long(s)))
+            }
+        }
+    }
+
+    impl InputText {
+        pub fn as_str(&self) -> &str {
+            match &self.0 {
+                // Only the initialized, complete UTF-8 bytes returned by Node.
+                TextStorage::Short(buf, n) => unsafe { std::str::from_utf8_unchecked(&buf[..*n as usize]) },
+                TextStorage::Long(s) => s,
+            }
+        }
+    }
     #[napi(js_name = "luhn")]
-    pub fn export_luhn(a0: String) -> napi::Result<bool> {
-        let answer = checked(|| super::pruv_impl::luhn(&a0))?;
+    pub fn export_luhn(#[napi(ts_arg_type = "string")] a0: InputText) -> napi::Result<bool> {
+        let answer = checked(|| super::pruv_impl::luhn(a0.as_str()))?;
         Ok(answer)
     }
 }
