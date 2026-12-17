@@ -93,9 +93,41 @@ fn sequential_stop_and_close() {
         let n = read_next(&mut file, &mut buf[..size], &mut err) as usize;
         assert!(cancelled(&flag));
         assert_eq!(err, 0);
-        assert!((1..=size.min(CHUNK)).contains(&n));
+        assert!((1..=size).contains(&n));
         assert_eq!(file.stream_position().unwrap(), n as u64);
         close(file);
+        check_handle(&path, false);
+    }
+    #[cfg(windows)]
+    {
+        let name = path.to_str().unwrap();
+        let file = open_read(name, &mut err).unwrap();
+        let original = stat(&file, &mut err).unwrap();
+        let scope = enter_cancel(&new_cancel(0));
+        err = -1;
+        assert!(open_read(name, &mut err).is_none());
+        assert_eq!(err, CANCELLED);
+        err = -1;
+        assert_eq!(lstat(name, &mut err), None);
+        assert_eq!(err, CANCELLED);
+        err = -1;
+        assert_eq!(stat(&file, &mut err), None);
+        assert_eq!(err, CANCELLED);
+        check_handle(&path, true);
+        close(file);
+        check_handle(&path, false);
+        leave_cancel(scope);
+        let _next = enter_cancel(&new_cancel(-1));
+        let absent = format!("{name}.absent");
+        assert!(open_read(&absent, &mut err).is_none());
+        assert_eq!(err, NOT_FOUND);
+        err = -1;
+        assert_eq!(lstat(&absent, &mut err), None);
+        assert_eq!(err, NOT_FOUND);
+        let reopened = open_read(name, &mut err).unwrap();
+        assert_eq!(stat(&reopened, &mut err), Some(original));
+        assert_eq!(err, 0);
+        close(reopened);
         check_handle(&path, false);
     }
 }

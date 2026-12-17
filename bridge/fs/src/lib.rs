@@ -109,6 +109,109 @@ mod win {
     };
     use windows_sys::Win32::Storage::FileSystem::*;
 
+    // The bridge only enables the filesystem features of windows-sys.
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentThreadId() -> u32;
+        fn OpenThread(access: u32, inherit: i32, id: u32) -> std::os::windows::io::RawHandle;
+        fn CancelSynchronousIo(thread: std::os::windows::io::RawHandle) -> i32;
+    }
+
+    // Idle -> registered for one synchronous call -> retired. A shared
+    // cancellation flag may belong to several workers at the same time.
+    pub(super) struct Active<'a> {
+        state: &'a StopState,
+        id: u32,
+    }
+
+    impl StopState {
+        fn workers(&self) -> std::sync::MutexGuard<'_, std::collections::HashSet<u32>> {
+            self.active.lock().unwrap_or_else(|e| e.into_inner())
+        }
+
+        pub(super) fn register(&self) -> Option<Active<'_>> {
+            let mut workers = self.workers();
+            if self.set.load(Ordering::Relaxed) {
+                return None;
+            }
+            // SAFETY: no inputs. The worker cannot exit before retiring.
+            let id = unsafe { GetCurrentThreadId() };
+            workers.insert(id);
+            Some(Active { state: self, id })
+        }
+
+        pub(super) fn wake(&self) {
+            use std::os::windows::io::{FromRawHandle, OwnedHandle};
+            const THREAD_TERMINATE: u32 = 1;
+            // Hold the registration lock through the last OS call. Never
+            // save an ID to use after the worker can start another request.
+            let workers = self.workers();
+            for &id in workers.iter() {
+                // SAFETY: OpenThread returns null or an owned, non-inherited
+                // handle. The registration keeps the thread ID live. A
+                // denied open or a request not yet pending falls back to
+                // the flag checks. The signalling thread never closes a file.
+                unsafe {
+                    let raw = OpenThread(THREAD_TERMINATE, 0, id);
+                    if !raw.is_null() {
+                        let thread = OwnedHandle::from_raw_handle(raw);
+                        CancelSynchronousIo(thread.as_raw_handle());
+                    }
+                }
+            }
+        }
+    }
+
+    impl Drop for Active<'_> {
+        fn drop(&mut self) {
+            self.state.workers().remove(&self.id);
+        }
+    }
+
+    #[cfg(test)]
+    thread_local! {
+        pub(super) static STOP_ON_RETURN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        pub(super) static LAST_OPEN: std::cell::Cell<std::os::windows::io::RawHandle> =
+            const { std::cell::Cell::new(std::ptr::null_mut()) };
+    }
+
+    #[cfg(test)]
+    pub(super) fn wait_pending(id: u32) {
+        use std::os::windows::io::{FromRawHandle, OwnedHandle, RawHandle};
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetThreadIOPendingFlag(thread: RawHandle, pending: *mut i32) -> i32;
+        }
+        const THREAD_QUERY_INFORMATION: u32 = 64;
+        let start = std::time::Instant::now();
+        // SAFETY: the test keeps this worker registered and its pipe open.
+        // The query borrows the owned handle and a writable BOOL.
+        unsafe {
+            let raw = OpenThread(THREAD_QUERY_INFORMATION, 0, id);
+            assert!(!raw.is_null());
+            let thread = OwnedHandle::from_raw_handle(raw);
+            let mut pending = 0;
+            while pending == 0 {
+                assert_ne!(
+                    GetThreadIOPendingFlag(thread.as_raw_handle(), &mut pending),
+                    0
+                );
+                assert!(start.elapsed().as_secs() < 5);
+                std::thread::yield_now();
+            }
+        }
+    }
+
+    pub(super) fn checked<T>(err: &mut i64, call: impl FnOnce() -> io::Result<T>) -> Option<T> {
+        match POLL.with_borrow(|slot| attempt(slot.as_deref(), call)) {
+            Some(result) => output(result, err),
+            None => {
+                *err = CANCELLED;
+                None
+            }
+        }
+    }
+
     pub fn open(path: &str, data: bool) -> io::Result<File> {
         let mut opts = OpenOptions::new();
         if data {
@@ -116,8 +219,12 @@ mod win {
         } else {
             opts.access_mode(0);
         }
-        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
-            .open(path)
+        let file = opts
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)?;
+        #[cfg(test)]
+        LAST_OPEN.set(file.as_raw_handle());
+        Ok(file)
     }
 
     pub fn entry_kind(m: &fs::Metadata) -> i64 {
@@ -182,10 +289,12 @@ fn entry_path(path: &str) -> &str {
 pub fn lstat(path: &str, err: &mut i64) -> Option<Info> {
     let path = entry_path(path);
     #[cfg(unix)]
-    let result = fs::symlink_metadata(path).and_then(metadata);
+    return output(fs::symlink_metadata(path).and_then(metadata), err);
     #[cfg(windows)]
-    let result = win::open(path, false).and_then(|f| win::metadata(&f));
-    output(result, err)
+    {
+        let file = win::checked(err, || win::open(path, false))?;
+        stat(&file, err)
+    }
 }
 
 pub fn access(path: &str, mode: i64, err: &mut i64) -> bool {
@@ -209,10 +318,9 @@ pub fn access(path: &str, mode: i64, err: &mut i64) -> bool {
 
 pub fn stat(file: &File, err: &mut i64) -> Option<Info> {
     #[cfg(unix)]
-    let result = file.metadata().and_then(metadata);
+    return output(file.metadata().and_then(metadata), err);
     #[cfg(windows)]
-    let result = win::metadata(file);
-    output(result, err)
+    win::checked(err, || win::metadata(file))
 }
 
 pub fn open_read(path: &str, err: &mut i64) -> Option<File> {
@@ -263,8 +371,8 @@ pub fn open_read(path: &str, err: &mut i64) -> Option<File> {
     }
     #[cfg(windows)]
     {
-        let file = output(win::open(path, true), err)?;
-        if win::entry_kind(&output(file.metadata(), err)?) == LINK {
+        let file = win::checked(err, || win::open(path, true))?;
+        if win::entry_kind(&win::checked(err, || file.metadata())?) == LINK {
             *err = IS_LINK;
             return None;
         }
@@ -284,9 +392,9 @@ pub fn pread(file: &mut File, offset: i64, len: i64, err: &mut i64) -> Option<Ve
     positioned(file, err, |file, err| read_bytes(file, offset, len, err))
 }
 
-/// Return one bounded prefix so even callers polling outside a cancel scope
-/// regain control between reads. Only a successful zero on a nonempty buffer
-/// means EOF. On cancellation discard the buffer and close the private file.
+/// Limit each scoped read so the owner regains control between chunks.
+/// Only a successful zero on a nonempty buffer means EOF. On cancellation
+/// discard the buffer and close the private file.
 #[inline]
 pub fn read_next(file: &mut File, buf: &mut [u8], err: &mut i64) -> i64 {
     read_chunk(file, buf, err)
@@ -294,19 +402,49 @@ pub fn read_next(file: &mut File, buf: &mut [u8], err: &mut i64) -> i64 {
 
 #[inline]
 fn read_chunk(file: &mut impl io::Read, buf: &mut [u8], err: &mut i64) -> i64 {
-    let count = buf.len().min(192 * 1024);
-    while !interrupted() {
-        let result = file.read(&mut buf[..count]);
-        if interrupted() {
-            break;
+    POLL.with_borrow(|slot| {
+        let count = if slot.is_some() {
+            buf.len().min(192 * 1024)
+        } else {
+            buf.len()
+        };
+        while let Some(result) = attempt(slot.as_deref(), || file.read(&mut buf[..count])) {
+            match result {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                other => return output(other, err).unwrap_or(0) as i64,
+            }
         }
-        match result {
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            other => return output(other, err).unwrap_or(0) as i64,
-        }
+        *err = CANCELLED;
+        0
+    })
+}
+
+// Only wrap the individual operation. Retire before releasing a returned
+// File, invoking user code, retrying or returning the worker to its pool.
+#[inline]
+fn attempt<T>(state: Option<&StopState>, call: impl FnOnce() -> T) -> Option<T> {
+    let Some(state) = state else {
+        return Some(call());
+    };
+    #[cfg(windows)]
+    let active = state.register()?;
+    if state.set.load(Ordering::Relaxed) {
+        return None;
     }
-    *err = CANCELLED;
-    0
+    let value = call();
+    #[cfg(all(test, windows))]
+    win::STOP_ON_RETURN.with(|step| {
+        if let Some(remaining) = step.get().checked_sub(1) {
+            step.set(remaining);
+            if remaining == 0 {
+                state.set.store(true, Ordering::Relaxed);
+            }
+        }
+    });
+    let stopped = state.set.load(Ordering::Relaxed);
+    #[cfg(windows)]
+    drop(active);
+    (!stopped).then_some(value)
 }
 
 /// Read one prefix without changing the caller's cursor or allocating.
@@ -484,31 +622,48 @@ pub fn close_write(file: WriteFile) {
 /// count from `new_cancel` lets that many checks pass before the flag sets
 /// itself, so fixtures can stop at a fixed point. Only the worker counts checks.
 pub struct Cancel {
-    set: Arc<AtomicBool>,
+    state: Arc<StopState>,
     remaining: Option<AtomicI64>,
+}
+
+struct StopState {
+    set: AtomicBool,
+    #[cfg(windows)]
+    active: std::sync::Mutex<std::collections::HashSet<u32>>,
 }
 
 impl Cancel {
     pub fn cancel(&self) {
-        self.set.store(true, Ordering::Relaxed);
+        #[cfg(not(windows))]
+        self.state.set.store(true, Ordering::Relaxed);
+        #[cfg(windows)]
+        if !self.state.set.swap(true, Ordering::Relaxed) {
+            self.state.wake();
+        }
     }
 }
 
 /// Negative never trips by itself, zero starts cancelled.
 pub fn new_cancel(after: i64) -> Cancel {
     Cancel {
-        set: Arc::new(AtomicBool::new(after == 0)),
+        state: Arc::new(StopState {
+            set: AtomicBool::new(after == 0),
+            #[cfg(windows)]
+            active: std::sync::Mutex::default(),
+        }),
         remaining: (after > 0).then(|| AtomicI64::new(after)),
     }
 }
 
 #[inline]
 pub fn cancelled(flag: &Cancel) -> bool {
-    if flag.set.load(Ordering::Relaxed) {
+    if flag.state.set.load(Ordering::Relaxed) {
         return true;
     }
     // Normal workers only load the shared stop bit. Counts are for fixtures.
-    let Some(remaining) = &flag.remaining else { return false };
+    let Some(remaining) = &flag.remaining else {
+        return false;
+    };
     match remaining.load(Ordering::Relaxed) {
         0 => {
             flag.cancel();
@@ -524,12 +679,12 @@ pub fn cancelled(flag: &Cancel) -> bool {
 // Synchronous parsers may only accept a plain polling function. Keep the
 // active flag local to this worker and restore the outer call even on unwind.
 thread_local! {
-    static POLL: std::cell::RefCell<Option<Arc<AtomicBool>>> = const { std::cell::RefCell::new(None) };
+    static POLL: std::cell::RefCell<Option<Arc<StopState>>> = const { std::cell::RefCell::new(None) };
 }
 
 #[must_use]
 pub struct CancelScope {
-    previous: Option<Arc<AtomicBool>>,
+    previous: Option<Arc<StopState>>,
     thread_bound: std::marker::PhantomData<std::rc::Rc<()>>,
 }
 
@@ -542,7 +697,7 @@ impl Drop for CancelScope {
 /// Enter and leave scopes in stack order on the calling thread.
 pub fn enter_cancel(flag: &Cancel) -> CancelScope {
     CancelScope {
-        previous: POLL.replace(Some(flag.set.clone())),
+        previous: POLL.replace(Some(flag.state.clone())),
         thread_bound: std::marker::PhantomData,
     }
 }
@@ -553,7 +708,10 @@ pub fn leave_cancel(scope: CancelScope) {
 
 /// Observe the external flag without consuming a deterministic check.
 pub fn interrupted() -> bool {
-    POLL.with_borrow(|slot| slot.as_ref().is_some_and(|flag| flag.load(Ordering::Relaxed)))
+    POLL.with_borrow(|slot| {
+        slot.as_ref()
+            .is_some_and(|state| state.set.load(Ordering::Relaxed))
+    })
 }
 
 pub fn copy_stream(input: &mut File, dest: &mut WriteFile, cancel: &Cancel, err: &mut i64) {
@@ -699,6 +857,9 @@ mod tests {
         let data = vec![42; 256 * 1024];
         for size in [65536, 65537, buf.len()] {
             let n = read_chunk(&mut data.as_slice(), &mut buf[..size], &mut err);
+            assert_eq!((n, err), (size as i64, 0));
+            let _scope = enter_cancel(&new_cancel(-1));
+            let n = read_chunk(&mut data.as_slice(), &mut buf[..size], &mut err);
             assert_eq!((n, err), (size.min(192 * 1024) as i64, 0));
             assert_eq!(buf[n as usize - 1], 42);
         }
@@ -726,6 +887,179 @@ mod tests {
             assert!(interrupted());
             assert_eq!((n, err), (0, CANCELLED));
         }
+    }
+
+    #[test]
+    fn retire_before_discard() {
+        let flag = new_cancel(-1);
+        let _scope = enter_cancel(&flag);
+        struct ResultGuard<'a>(&'a StopState, &'a std::cell::Cell<bool>);
+        impl Drop for ResultGuard<'_> {
+            fn drop(&mut self) {
+                assert!(self.0.set.load(Ordering::Relaxed));
+                #[cfg(windows)]
+                assert!(self.0.active.lock().unwrap().is_empty());
+                self.1.set(true);
+            }
+        }
+        let dropped = std::cell::Cell::new(false);
+        let result = attempt(Some(&flag.state), || {
+            flag.cancel();
+            ResultGuard(&flag.state, &dropped)
+        });
+        assert!(result.is_none() && dropped.get());
+        assert!(attempt(Some(&flag.state), || panic!("started after stop")).is_none());
+        let next = new_cancel(-1);
+        let nested = enter_cancel(&next);
+        assert!(!interrupted());
+        assert_eq!(attempt(Some(&next.state), || 7), Some(7));
+        leave_cancel(nested);
+        assert!(interrupted());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cancel_open_and_query() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle;
+        let mut err = -1;
+        let path = std::env::temp_dir().join(format!("pruv-stop-{}", temp_suffix(&mut err)));
+        fs::write(&path, b"data").unwrap();
+        let name = path.to_str().unwrap();
+        let expected = lstat(name, &mut err).unwrap();
+        // Stop after a real open or the subsequent handle query, before
+        // publishing the result, regardless of filesystem or scheduler speed.
+        for step in [1, 2] {
+            for data in [true, false] {
+                let flag = new_cancel(-1);
+                let _scope = enter_cancel(&flag);
+                win::STOP_ON_RETURN.set(step);
+                win::LAST_OPEN.set(std::ptr::null_mut());
+                err = -1;
+                if data {
+                    assert!(open_read(name, &mut err).is_none());
+                } else {
+                    assert!(lstat(name, &mut err).is_none());
+                }
+                assert_eq!(err, CANCELLED);
+                assert!(flag.state.active.lock().unwrap().is_empty());
+                // An attributes-only handle need not prevent exclusive
+                // reopen. If the OS recycled its slot, exclude this file.
+                let raw = win::LAST_OPEN.get();
+                assert!(!raw.is_null());
+                let mut info = std::mem::MaybeUninit::uninit();
+                // SAFETY: the OS validates the handle value. Never assume
+                // ownership of it. Only read the output on success.
+                unsafe {
+                    if GetFileInformationByHandle(raw, info.as_mut_ptr()) != 0 {
+                        let m = info.assume_init();
+                        assert_ne!(
+                            (
+                                m.dwVolumeSerialNumber as i64,
+                                m.nFileIndexHigh as i64,
+                                m.nFileIndexLow as i64
+                            ),
+                            (expected.dev_lo, expected.ino_hi, expected.ino_lo)
+                        );
+                    }
+                }
+                drop(
+                    OpenOptions::new()
+                        .read(true)
+                        .share_mode(0)
+                        .open(name)
+                        .unwrap(),
+                );
+            }
+        }
+        fs::remove_file(path).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cancel_pending_pipe_read() {
+        use std::io::Read;
+        use std::os::windows::io::{FromRawHandle, RawHandle};
+        use std::sync::mpsc;
+        use std::time::Duration;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn CreatePipe(
+                read: *mut RawHandle,
+                write: *mut RawHandle,
+                attrs: *const std::ffi::c_void,
+                size: u32,
+            ) -> i32;
+        }
+
+        // An anonymous synchronous pipe with a live, idle writer cannot
+        // reach EOF. Closing the writer on timeout also unblocks a failed test.
+        let old = new_cancel(-1);
+        let shared = new_cancel(-1);
+        let independent = new_cancel(-1);
+        let (ready, started) = mpsc::channel();
+        let (finished, done) = mpsc::channel();
+        let limit = Duration::from_secs(5);
+        std::thread::scope(|threads| {
+            let mut writers = Vec::new();
+            for flag in [&shared, &shared, &independent] {
+                let (mut r, mut w) = (std::ptr::null_mut(), std::ptr::null_mut());
+                // SAFETY: both outputs are writable. On success each handle
+                // is transferred to one owner, with no inherited copies.
+                let mut reader = unsafe {
+                    assert_ne!(CreatePipe(&mut r, &mut w, std::ptr::null(), 0), 0);
+                    writers.push(File::from_raw_handle(w));
+                    File::from_raw_handle(r)
+                };
+                let (ready, finished) = (ready.clone(), finished.clone());
+                let old = &old;
+                let group = std::ptr::eq(flag, &shared);
+                threads.spawn(move || {
+                    let before = attempt(Some(&old.state), || 42);
+                    let _scope = enter_cancel(flag);
+                    let mut err = -1;
+                    let mut os_error = None;
+                    let result = win::checked(&mut err, || {
+                        ready.send(()).unwrap();
+                        let result = reader.read(&mut [0]);
+                        os_error = result.as_ref().err().and_then(io::Error::raw_os_error);
+                        result
+                    });
+                    close(reader);
+                    finished
+                        .send((group, before, result, err, os_error))
+                        .unwrap();
+                });
+            }
+            for _ in 0..3 {
+                started.recv_timeout(limit).unwrap();
+            }
+            assert!(old.state.active.lock().unwrap().is_empty());
+            assert_eq!(shared.state.active.lock().unwrap().len(), 2);
+            for flag in [&shared, &independent] {
+                for &id in flag.state.active.lock().unwrap().iter() {
+                    win::wait_pending(id);
+                }
+            }
+            old.cancel();
+            assert!(matches!(done.try_recv(), Err(mpsc::TryRecvError::Empty)));
+            shared.cancel();
+            for _ in 0..2 {
+                assert_eq!(
+                    done.recv_timeout(limit).unwrap(),
+                    (true, Some(42), None, CANCELLED, Some(995))
+                );
+            }
+            assert!(shared.state.active.lock().unwrap().is_empty());
+            assert_eq!(independent.state.active.lock().unwrap().len(), 1);
+            independent.cancel();
+            assert_eq!(
+                done.recv_timeout(limit).unwrap(),
+                (false, Some(42), None, CANCELLED, Some(995))
+            );
+            drop(writers);
+        });
+        assert!(independent.state.active.lock().unwrap().is_empty());
     }
 
     #[test]

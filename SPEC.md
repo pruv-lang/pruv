@@ -9633,13 +9633,22 @@ standalone abort callbacks, including immediate notification for an already abor
 The worker receives its own flag. Aborting sets the flag on the JS thread, observable
 at the next `cancelled` check. An already aborted input starts set. This signal alone
 neither skips the call nor changes its settlement. A blocking operation must finish
-before the next check. For private sequential reads, `pruv_fs::read_next` returns
-at most 192 KiB per call. A short read may have more data after it. Callers poll
-between calls. Within an `enter_cancel` scope, `read_next` also checks the active
-flag before and after each OS read, including interrupted attempts. On observing
+before the next check. For private sequential reads, `pruv_fs::read_next` may return a
+short prefix even before EOF. Callers poll between calls. Outside a scope the full
+buffer is offered to the OS. Within an `enter_cancel` scope, `read_next` limits
+each call to 192 KiB and checks the active flag before and after each OS read,
+including interrupted attempts. On observing
 cancellation it returns zero with `CANCELLED` (5). Discard the buffer, as the
 cursor may have advanced. The owner closes the file before returning a cancelled
 operation. Setting the flag does not wait for cleanup or change completed results.
+On Windows the same scope covers `open_read`, `lstat` and `stat`. A cancelled
+open or query returns no value and code 5. Each synchronous open, handle query
+or sequential read registers its worker separately. Cancellation requests an
+interrupt of pending I/O on those workers only. A request may miss the start
+of a call or be ignored by the driver. The flag checks still apply. Registration
+ends before closing a newly opened file, retrying or reusing the worker. A
+borrowed file remains the owner's responsibility. See the [file cancellation
+tests](bridge/fs/tests/cancel.rs).
 A separate optional final signal still controls delivery as in
 R-7-9c. Passing the same signal twice requests both behaviors, including AbortError
 on cancelled delivery. State reservations, FIFO order and failure rules follow R-7-9d.
