@@ -10,6 +10,9 @@ use pruv_impl::pruv_proc_output::{enter, spare, Alarm};
 const RACE_CAP: usize = 640 * 1024 + 3;
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 // GlobalAlloc's default realloc goes through alloc as well.
+const LIMIT: usize = 2 << 20;
+static FULL_ALLOCS: AtomicUsize = AtomicUsize::new(0);
+static FULL_LIVE: AtomicUsize = AtomicUsize::new(0);
 #[cfg(windows)]
 static INTERMEDIATE: AtomicUsize = AtomicUsize::new(0);
 struct Counting;
@@ -19,17 +22,34 @@ unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let p = System.alloc(layout);
         if !p.is_null() && layout.size() == RACE_CAP { LIVE.fetch_add(1, SeqCst); }
+        if !p.is_null() && layout.size() == LIMIT {
+            FULL_ALLOCS.fetch_add(1, SeqCst);
+            FULL_LIVE.fetch_add(1, SeqCst);
+        }
         #[cfg(windows)]
         if matches!(layout.size(), 262_144 | 524_288) { INTERMEDIATE.fetch_add(1, SeqCst); }
         p
     }
     unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
         if layout.size() == RACE_CAP { LIVE.fetch_sub(1, SeqCst); }
+        if layout.size() == LIMIT { FULL_LIVE.fetch_sub(1, SeqCst); }
         System.dealloc(p, layout);
     }
 }
 
 fn main() {
+    if let Some(mode) = std::env::args().nth(1) {
+        use std::io::Write;
+        // Produce a medium string that expands in UTF-16, or keep the pipe
+        // open after writing enough to force the spare to be taken.
+        if mode == "latin" {
+            std::io::stdout().write_all("\u{e9}abc".repeat(61440).as_bytes()).unwrap();
+            return;
+        }
+        std::io::stdout().write_all("\u{d55c}abc".repeat(51200).as_bytes()).unwrap();
+        if mode == "hold" { std::thread::sleep(Duration::from_secs(15)); }
+        return;
+    }
     let child = std::env::var("PRUV_PROC_CHILD").unwrap();
     let capture = |n: usize, cap: usize| {
         let args = vec!["ascii".to_owned(), "0".to_owned(), n.to_string()];
@@ -47,10 +67,12 @@ fn main() {
     }
     // No spare yet. Windows must skip both intermediate buffers at the
     // ceiling without promoting small results or changing other targets.
-    const LIMIT: usize = 2 << 20;
+    let initial = FULL_ALLOCS.load(SeqCst);
     assert_eq!(capture(512, LIMIT).capacity(), 512);
     assert_eq!(capture(SMALL, LIMIT).capacity(), SMALL);
+    assert_eq!(FULL_ALLOCS.load(SeqCst), initial);
     let medium = capture(SMALL + 1, LIMIT);
+    assert_eq!(FULL_ALLOCS.load(SeqCst), initial + usize::from(cfg!(windows)));
     assert_eq!(medium.capacity(), if cfg!(windows) { SMALL + 1 } else { 2 * SMALL });
     assert!(scope.recycler(&medium).is_none());
     drop(medium);
@@ -138,21 +160,78 @@ fn main() {
     drop(taken);
     assert_eq!(LIVE.load(SeqCst), 0);
 
-    // Same capacity as the preceding result, but a different decoded limit.
-    let full = capture(2 << 20, 2 << 20);
-    assert!(scope.recycler(&full).is_some());
-    drop(full);
+    // No callback has returned the first result yet. A separate medium
+    // capture must neither displace it nor claim its full-capacity callback.
+    let full = capture(LIMIT, LIMIT);
+    let give_full = scope.recycler(&full).unwrap();
+    let original = full.as_ptr();
+    let this = std::env::current_exe().unwrap();
+    let this = this.to_str().unwrap();
+    let mixed = || {
+        let text = output(this, &vec!["mixed".into()], LIMIT as i64).unwrap();
+        assert_eq!(text, "\u{d55c}abc".repeat(51200));
+        #[cfg(windows)]
+        assert_eq!(text.capacity(), text.encode_utf16().count() * 2);
+        assert!(scope.recycler(&text).is_none());
+    };
+    mixed();
+    assert!(spare().is_none());
+    assert_eq!(full.as_ptr(), original);
+    assert_eq!(FULL_LIVE.load(SeqCst), 1);
+    give_full(full.into_bytes());
+    #[cfg(windows)]
+    {
+        let before = FULL_ALLOCS.load(SeqCst);
+        let latin = output(this, &vec!["latin".into()], LIMIT as i64).unwrap();
+        assert_eq!(latin, "\u{e9}abc".repeat(61440));
+        assert_eq!(latin.capacity(), latin.len());
+        assert!(scope.recycler(&latin).is_none());
+        let medium = capture(300 * 1024, LIMIT);
+        assert_eq!(medium.capacity(), medium.len());
+        assert!(scope.recycler(&medium).is_none());
+        assert_eq!(spare().as_ref().unwrap().1.as_ptr(), original);
+        mixed();
+        assert_eq!(spare().as_ref().unwrap().1.as_ptr(), original);
+        let large = capture(1536 * 1024, LIMIT);
+        assert_eq!(large.as_ptr(), original);
+        assert_eq!(FULL_ALLOCS.load(SeqCst), before);
+        assert!(medium.bytes().all(|b| b == b'x'));
+        scope.recycler(&large).unwrap()(large.into_bytes());
+    }
+    // Overflow and timeout both consume the spare, then release it on error.
+    // The held result of equal capacity must not inherit a stale callback.
+    let mut held = String::with_capacity(LIMIT);
+    held.push_str(&"x".repeat(SMALL + 1));
+    for code in [8, 7] {
+        if code == 7 { recycle(Vec::with_capacity(LIMIT)); }
+        let before = FULL_ALLOCS.load(SeqCst);
+        assert_eq!(FULL_LIVE.load(SeqCst), 2);
+        let got = if code == 8 {
+            failure(&child, &vec!["ascii".into(), "0".into(), (LIMIT + 1).to_string()], 5000, LIMIT as i64)
+        } else {
+            failure(this, &vec!["hold".into()], 1500, LIMIT as i64)
+        };
+        assert_eq!(got, code);
+        assert!(spare().is_none());
+        assert_eq!(FULL_ALLOCS.load(SeqCst), before);
+        assert_eq!(FULL_LIVE.load(SeqCst), 1);
+        assert!(scope.recycler(&held).is_none());
+    }
+    drop(held);
+    assert_eq!(FULL_LIVE.load(SeqCst), 0);
+
+    // A matching capacity alone is insufficient with a different decoded limit.
     let partial = capture(1536 * 1024, 4 << 20);
     assert_eq!(partial.capacity(), 2 << 20);
     assert!(scope.recycler(&partial).is_none());
 
     // The host can opt in after unmanaged use. Claim only one alarm,
     // simulate its ticks and verify that renewal moves the next deadline.
+    recycle(Vec::with_capacity(RACE_CAP));
     let alarm = Alarm::claim().unwrap();
     assert!(Alarm::claim().is_none());
     assert_eq!(Alarm::delay(), Duration::from_secs(5));
-    assert!(alarm.remaining().is_none());
-    recycle(Vec::with_capacity(RACE_CAP));
+    assert!(alarm.remaining().is_some());
     assert_eq!(LIVE.load(SeqCst), 1);
     spare().as_mut().unwrap().0 = Instant::now() - Duration::from_secs(2);
     let left = alarm.remaining().unwrap();
@@ -170,17 +249,41 @@ fn main() {
     recycle(Vec::with_capacity(RACE_CAP));
     assert!(spare().is_none());
     assert_eq!(LIVE.load(SeqCst), 0);
-    // A racing return must never outlive the alarm, in either lock order.
-    let next = Alarm::claim().unwrap();
+    // Empty tick, close, then a late return. Once a new owner is watching,
+    // even the previous owner's callback can populate the monitored slot.
+    let first = Alarm::claim().unwrap();
+    let old = capture(RACE_CAP, RACE_CAP);
+    let late = scope.recycler(&old).unwrap();
+    assert!(first.remaining().is_none());
+    drop(first);
     recycle(Vec::with_capacity(RACE_CAP));
-    assert_eq!(LIVE.load(SeqCst), 1);
-    let start = Barrier::new(2);
-    std::thread::scope(|s| {
-        s.spawn(|| { start.wait(); recycle(Vec::with_capacity(RACE_CAP)); });
-        start.wait();
-        drop(next);
-    });
     assert!(spare().is_none());
+    let second = Alarm::claim().unwrap();
+    late(old.into_bytes());
+    assert!(second.remaining().is_some());
+    drop(second);
     assert_eq!(LIVE.load(SeqCst), 0);
-    drop(Alarm::claim().unwrap());
+
+    // Rendezvous before releasing either claim. Force each ordering of
+    // teardown and return, then let them race without ordering.
+    for round in 0..24 {
+        let start = Barrier::new(2);
+        let (a, b) = std::thread::scope(|s| {
+            let peer = s.spawn(|| { start.wait(); Alarm::claim() });
+            start.wait();
+            (Alarm::claim(), peer.join().unwrap())
+        });
+        assert_ne!(a.is_some(), b.is_some());
+        let owner = a.or(b).unwrap();
+        let give = || recycle(Vec::with_capacity(RACE_CAP));
+        std::thread::scope(|s| {
+            match round % 3 {
+                0 => { s.spawn(give).join().unwrap(); assert!(owner.remaining().is_some()); drop(owner); }
+                1 => { drop(owner); s.spawn(give).join().unwrap(); }
+                _ => { s.spawn(|| { start.wait(); give(); }); start.wait(); drop(owner); }
+            }
+        });
+        assert!(spare().is_none());
+        assert_eq!(LIVE.load(SeqCst), 0);
+    }
 }

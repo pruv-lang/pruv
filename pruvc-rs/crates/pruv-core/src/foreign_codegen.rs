@@ -1580,6 +1580,11 @@ pub(crate) mod pruv_proc_output {
     //@hook reuse pub(crate) fn spare() -> ::std::sync::MutexGuard<'static, Option<(Instant, Vec<u8>)>> { SPARE.lock().unwrap() }
     ::std::thread_local! { static OUTPUT: Cell<Option<usize>> = const { Cell::new(None) }; }
 
+    // An actual String capacity cannot be usize::MAX. Use the existing
+    // result cell until finish replaces the marker on success or failure.
+    #[cfg(windows)]
+    const FROM_SPARE: usize = usize::MAX;
+
     // Hosts opt in on the JS thread before handing out the first
     // recyclable result. Unmanaged hosts retain lazy expiry on access.
     use ::std::sync::atomic::{AtomicU8, Ordering};
@@ -1631,14 +1636,34 @@ pub(crate) mod pruv_proc_output {
         Scope(OUTPUT.replace(Some(0)))
     }
 
+    // Keep the extra scan and copy off the small and large result paths.
+    #[cfg(windows)]
+    #[inline(never)]
+    fn compact(text: &mut String) {
+        let len = text.len();
+        let bytes = text.as_bytes();
+        // The host keeps ASCII, long ASCII prefixes and Latin-1 in byte
+        // form. Otherwise preserve room for in-place UTF-16 expansion.
+        let target = if bytes[..(len / 5 * 4 + 1).min(len)].is_ascii() || bytes.iter().all(|&b| b < 0xc4) {
+            len
+        } else {
+            len.max(text.encode_utf16().count() * 2)
+        };
+        if OUTPUT.get() == Some(FROM_SPARE) {
+            let mut result = String::with_capacity(target);
+            result.push_str(text);
+            recycle(::std::mem::replace(text, result).into_bytes());
+        } else {
+            text.shrink_to(target);
+        }
+    }
+
     pub(super) fn finish(cap: i64, result: &mut Result<String, i64>) {
         if OUTPUT.get().is_some() {
-            // Return the speculative tail before a medium result escapes
-            // to JS. Only full-capacity results can become spares below.
             #[cfg(windows)]
             if let Ok(text) = result {
                 if text.capacity() == MAX_RETAINED && text.len() <= MAX_RETAINED / 4 {
-                    text.shrink_to_fit();
+                    compact(text);
                 }
             }
             OUTPUT.set(Some(match result {
@@ -1689,6 +1714,8 @@ pub(crate) mod pruv_proc_output {
             })
         } else { None };
         if let Some((_, bytes)) = spare {
+            #[cfg(windows)]
+            if bytes.capacity() == MAX_RETAINED { OUTPUT.set(Some(FROM_SPARE)); }
             // Recycled vectors have length zero, even after UTF-16 output.
             let mut next = String::from_utf8(bytes).unwrap();
             next.push_str(text);
