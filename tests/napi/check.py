@@ -763,6 +763,9 @@ pub fn loop_probe() -> Result<i64> ! proc, async, net, alloc {
                             str(db), "direct" if loop else "mixed"], check=True, timeout=60)
             subprocess.run(["node", HERE / "usage.cjs", work / "pruv_bridge.node", "--check-drops"], check=True, timeout=30)
 
+    if "--node" in sys.argv:
+        runpy.run_path(str(HERE / "cancel.py"))["check_cancel"](work / "async", compile_entry, GATE)
+
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="N1_napi_") as tmp:

@@ -108,7 +108,7 @@ fn generated(base: &Function, name: String, params: Vec<Param>, ret: String,
         requires: vec![],
         ensures: vec![],
         foreign: body.is_none().then(||
-                ForeignInfo { path: "@closure".into(), line, col }),
+                ForeignInfo { path: "@closure".into(), line, col, kind: ForeignKind::Internal }),
         body: body.unwrap_or_default(),
         borrow_from: None,
         borrowed_result: false,

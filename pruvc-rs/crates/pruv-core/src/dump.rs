@@ -467,15 +467,13 @@ fn function(f: &Function) -> Json {
     }
     tparams_extra(&mut fields, &f.tparams);
     if let Some(fo) = f.foreign.as_ref().filter(|_|f.trusted()) {
-        // G6 A0, written only when present: {"path", "line", "col"} of the path string token (line/col are decimal strings)
-        fields.push((
-            "foreign",
-            Json::Obj(vec![
-                ("path".to_string(), js(&fo.path)),
-                ("line".to_string(), Json::Str(plain_line(fo.line).to_string())),
-                ("col".to_string(), Json::Str(fo.col.to_string())),
-            ]),
-        ));
+        let mut foreign = vec![
+            ("path".to_string(), js(&fo.path)),
+            ("line".to_string(), Json::Str(plain_line(fo.line).to_string())),
+            ("col".to_string(), Json::Str(fo.col.to_string())),
+        ];
+        if fo.kind == ForeignKind::CheckEach { foreign.push(("check_each".to_string(), Json::Bool(true))); }
+        fields.push(("foreign", Json::Obj(foreign)));
     }
     if let Some(d) = &f.cost { fields.push(("cost", expr(d))); }
     if let Some(d) = &f.decreases {

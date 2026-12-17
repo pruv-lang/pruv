@@ -1024,11 +1024,19 @@ pub fn check_foreign_decl(f: &Function, externs: &[String], types: &crate::typei
         Some(crate::ast::TypeDecl::Struct(s)) => Some(s),
         _ => None,
     };
-    let host_container = matches!((ret.name.as_str(), ret.args.as_slice()), ("option" | "vec", [elem])
-        if record(&elem.to_key()).is_some_and(|s| s.host.is_some()));
+    let host_element = match (ret.name.as_str(), ret.args.as_slice()) {
+        ("option" | "vec", [elem]) => record(&elem.to_key()).filter(|s| s.host.is_some()),
+        _ => None,
+    };
+    if f.foreign.as_ref().is_some_and(|info| info.kind == ForeignKind::CheckEach)
+        && !(ret.name == "vec" && host_element.is_some_and(|s| s.fields.iter().any(|field| key_is_collection(&field.ty)))) {
+        return Err(err(fl, fc, "foreign_signature",
+            "check_each requires a Vec of trusted rust records with at least one collection field",
+            "remove check_each or return a Vec of host records with a String or Vec<i64> field"));
+    }
     let handle = record(&f.ret).is_some_and(|s| s.is_handle());
     if !handle && !(f.borrowed_result && (f.ret == "str" || crate::borrowed::is_option_str_view(&f.ret)))
-        && !allowed_result(&ret, f.borrowed_result) && !host_container && f.ret != "option<array_u8>" {
+        && !allowed_result(&ret, f.borrowed_result) && host_element.is_none() && f.ret != "option<array_u8>" {
         return Err(err(
             fl,
             fc,

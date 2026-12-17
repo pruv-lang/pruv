@@ -8499,8 +8499,8 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             else if source.is_some() && f.borrowed_result { "&'a str".to_string() }
             else if source.is_some() { format!("{}<'a>", f.ret) }
             else { rty(&f.ret, false) };
-        let path = match &f.foreign {
-            Some(i) => i.path.as_str(),
+        let (path, check_each) = match &f.foreign {
+            Some(i) => (i.path.as_str(), i.kind == ForeignKind::CheckEach),
             None => return Err("'NoneType' object is not subscriptable".to_string()),
         };
         // P19c: no catch_unwind frame on the happy path. On an unwind out of the foreign call the guard's Drop
@@ -8550,10 +8550,10 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     if !checks.is_empty() {
                         let condition = checks.join(" || ");
                         let message = rstr(&format!("{}: result field length", disp));
-                        if path == "::pruv_fs::readdir_cancel" {
-                            // Fuse the G6 guard with the cancellable collection loop.
+                        if check_each {
+                            let sep = if args.is_empty() { "" } else { ", " };
                             body[foreign_call] = format!(
-                                "let result: {rt} = {path}_checked({args}, |pruv_value| {{ if {condition} {{ pruv_g6_repr({message}); }} }});"
+                                "let result: {rt} = {path}_checked({args}{sep}|pruv_value| {{ if {condition} {{ pruv_g6_repr({message}); }} }});"
                             );
                         } else {
                             body.push(format!("if result.iter().any(|pruv_value| {condition}) {{ pruv_g6_repr({message}); }}"));
@@ -11452,6 +11452,45 @@ pub(crate) fn rust_char_lit(value: &str, byte: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_each_rejects_invalid_records_and_internal_paths() {
+        for (field, result, path, marker, code) in [
+            ("i64", "Vec<Row>", "::host::rows", "check_each", "foreign_signature"),
+            ("String", "Option<Row>", "::host::rows", "check_each", "foreign_signature"),
+            ("String", "Vec<Row>", "@closure", "check_each", "foreign_path"),
+            ("String", "Vec<Row>", "@trait", "check_each", "foreign_path"),
+            ("String", "Vec<Row>", "@closure", "", "foreign_path"),
+            ("String", "Vec<Row>", "@trait", "", "foreign_path"),
+        ] {
+            let mut p = crate::parse(&format!(r#"
+                trusted rust struct Row {{ label: {field} }} = "::host::Row";
+                trusted rust fn rows() -> {result} ! alloc ensures true = "{path}" {marker};
+            "#)).unwrap();
+            let error = crate::check::check_with_externs(&mut p, &["host".into()]).err().unwrap();
+            assert_eq!(error.code, code, "{result} {path} {marker}");
+        }
+    }
+
+    #[test]
+    fn check_each_selects_the_companion_only_when_declared() {
+        let mut p = crate::parse(r#"
+            trusted rust struct Row { label: String, ids: Vec<i64> } = "::host::Row";
+            trusted rust fn rows() -> Vec<Row> ! alloc ensures true = "::host::rows" check_each;
+            trusted rust fn plain() -> Vec<Row> ! alloc ensures true = "::host::rows";
+            fn count() -> i64 ! alloc {
+                let a: Vec<Row> = rows();
+                let b: Vec<Row> = plain();
+                return len(a) + len(b);
+            }
+        "#).unwrap();
+        crate::check::check_with_externs(&mut p, &["host".into()]).unwrap();
+        let (rust, _) = gen_rust_ex(&p, true, false, 1 << 30, "off", &[]).unwrap();
+        let guard = "(pruv_value.label.len() as u128) > (1u128 << 40) || (pruv_value.ids.len() as u128) > (1u128 << 40)";
+        assert!(rust.contains(&format!("::host::rows_checked(|pruv_value| {{ if {guard}")));
+        assert!(rust.contains("::host::rows();"));
+        assert_eq!(rust.matches(&format!("result.iter().any(|pruv_value| {guard})")).count(), 1);
+    }
 
     #[test]
     fn owned_byte_payload_last_use() {
