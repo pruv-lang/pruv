@@ -9575,6 +9575,17 @@ entries are independent. Calls from inside Pruv remain ordinary calls. No separa
 needed. Each active call occupies a libuv worker for its duration. Waiting calls hold their
 converted arguments in memory and do not occupy pool threads. The queue has no built-in size limit.
 
+With `--napi-external-string`, a module containing `proc_run` uses napi-rs
+3.17.0's promise settlement mode for ordinary `proc` workers returning an
+owned string or optional owned string. State and cancellation workers keep
+their existing settlement paths.
+In deferred mode the exported promise is separate from the pool task's async
+resource. The completion callback closes its temporary string handle before
+Node runs await continuations. The result can then be collected as soon as
+JS releases it. Only finalized or copied storage is eligible for reuse.
+Hosts using thenable settlement, including Node worker threads, keep the
+standard task promise so teardown can release pending callbacks.
+
 With `--emit napi`, repeat `--napi-sync NAME` using the bare Pruv name for a root
 entry or the exact `--napi-entry` path for a selected child, never the JS spelling.
 This flag does not add exports. It accepts individual public Pruv functions that declare

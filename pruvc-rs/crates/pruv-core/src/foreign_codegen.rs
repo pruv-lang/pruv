@@ -1678,10 +1678,26 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
     }
 
     #[cfg(unix)]
+    #[inline(never)]
+    fn read_pipe(fd: i32, i: usize, accept: &mut impl FnMut(usize, &[u8]) -> Result<(), i64>) -> Result<bool, i64> {
+        unsafe extern "C" { fn read(fd: i32, buf: *mut ::std::ffi::c_void, count: usize) -> isize; }
+        let mut buf = [::std::mem::MaybeUninit::<u8>::uninit(); 16384];
+        // POSIX read initializes just the returned prefix.
+        let ptr = buf.as_mut_ptr().cast::<u8>();
+        let n = unsafe { read(fd, ptr.cast(), buf.len()) };
+        if n < 0 {
+            if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted { return Ok(false); }
+            return Err(3);
+        }
+        accept(i, unsafe { ::std::slice::from_raw_parts(ptr, n as usize) })?;
+        Ok(n == 0)
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
     #[repr(C)]
     struct PollFd { fd: i32, events: i16, revents: i16 }
 
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "macos")))]
     fn ready(fds: &mut [PollFd], deadline: Instant, error: i64) -> Result<(), i64> {
         #[cfg(any(target_os="linux",target_os="android",target_os="solaris",target_os="illumos"))]
         type Nfds = ::std::os::raw::c_ulong;
@@ -1697,15 +1713,13 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
         }
     }
 
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "macos")))]
     fn drain(exit_fd: i32, child: &mut Child, deadline: Instant, exited: &mut bool, mut accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
         -> Result<(), i64> {
-        use ::std::{mem::MaybeUninit, os::fd::AsRawFd};
-        unsafe extern "C" { fn read(fd: i32, buf: *mut ::std::ffi::c_void, count: usize) -> isize; }
+        use ::std::os::fd::AsRawFd;
         let out = child.stdout.take().unwrap();
         let err = child.stderr.take().unwrap();
         let mut fds = [out.as_raw_fd(), err.as_raw_fd(), exit_fd].map(|fd| PollFd { fd, events: 1, revents: 0 });
-        let mut buf = [MaybeUninit::<u8>::uninit(); 16384];
         // Observe exit without reaping. A timeout may only return a prefix
         // if we saw the exit before the deadline and a pipe is still open.
         remaining(deadline)?;
@@ -1726,27 +1740,18 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
             for (i, p) in fds[..2].iter_mut().enumerate() {
                 if p.revents == 0 { continue; }
                 if p.revents & (1 | 0x10) == 0 { return Err(3); }
-                // POSIX read initializes just the returned prefix. Never form a
-                // byte slice over the untouched part of the stack buffer.
-                let ptr = buf.as_mut_ptr().cast::<u8>();
-                let n = unsafe { read(p.fd, ptr.cast(), buf.len()) };
-                if n < 0 {
-                    if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted { continue; }
-                    return Err(3);
-                }
-                accept(i, unsafe { ::std::slice::from_raw_parts(ptr, n as usize) })?;
-                if n == 0 { p.fd = -1; }
+                if read_pipe(p.fd, i, &mut accept)? { p.fd = -1; }
             }
         }
         Ok(())
     }
 
     #[cfg(target_os = "macos")]
-    fn capture(child: &mut Child, deadline: Instant, exited: &mut bool, accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
+    fn capture(child: &mut Child, deadline: Instant, exited: &mut bool, mut accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
         -> Result<(), i64> {
-        use ::std::{os::fd::{FromRawFd, OwnedFd}, ptr::{null, null_mut}};
+        use ::std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
         #[repr(C)]
-        #[derive(Default)]
+        #[derive(Default, Clone, Copy)]
         struct Event { ident: u64, filter: i16, flags: u16, fflags: u32, data: i64, udata: u64, ext: [u64; 2] }
         #[repr(C)]
         struct Timespec { sec: i64, nsec: i64 }
@@ -1758,17 +1763,59 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
         let q = unsafe { kqueue() };
         if q < 0 { return Err(5); }
         let _queue = unsafe { OwnedFd::from_raw_fd(q) };
-        // EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT.
-        let change = Event { ident: child.id() as u64, filter: -5, flags: 0x11, fflags: 0x80000000, ..Default::default() };
-        if unsafe { kevent64(q, &change, 1, null_mut(), 0, 0, null()) } < 0 {
-            // An already exiting leader can disappear from Darwin's lookup
-            // before waitpid reports it. Continue draining inherited writers.
-            if io::Error::last_os_error().raw_os_error() == Some(3) {
-                return drain(-1, child, deadline, exited, accept);
+        let mut pipes = [
+            Some(OwnedFd::from(child.stdout.take().unwrap())),
+            Some(OwnedFd::from(child.stderr.take().unwrap())),
+        ];
+        // EVFILT_READ stays level-triggered until close. Register NOTE_EXIT
+        // last so even a leader that has already exited leaves both reads armed.
+        let read = |i: usize| Event { ident: pipes[i].as_ref().unwrap().as_raw_fd() as u64,
+            filter: -1, flags: 1, udata: i as u64, ..Default::default() };
+        let changes = [read(0), read(1),
+            Event { ident: child.id() as u64, filter: -5, flags: 0x11, fflags: 0x80000000, ..Default::default() }];
+        let mut events = [Event::default(); 3];
+        let mut count = 3;
+        while !*exited || pipes.iter().any(Option::is_some) {
+            let left = remaining(deadline)?;
+            let timeout = Timespec { sec: left.as_secs() as i64, nsec: left.subsec_nanos() as i64 };
+            let n = unsafe { kevent64(q, changes.as_ptr(), count, events.as_mut_ptr(), 3, 0, &timeout) };
+            if n < 0 {
+                let e = io::Error::last_os_error();
+                if e.kind() == io::ErrorKind::Interrupted { continue; }
+                if count == 3 && e.raw_os_error() == Some(3) {
+                    // ESRCH from registration itself. Re-arm just the pipes.
+                    remaining(deadline)?;
+                    *exited = true;
+                    drop(child.stdin.take());
+                    count = 2;
+                    continue;
+                }
+                return Err(5);
             }
-            return Err(5);
+            count = 0;
+            remaining(deadline)?;
+            let mut ready = [false; 2];
+            for event in &events[..n as usize] {
+                let error = event.flags & 0x4000 != 0; // EV_ERROR
+                if event.filter == -5 {
+                    // ESRCH during registration counts as observed exit.
+                    if error && event.data != 3 { return Err(5); }
+                    *exited = true;
+                    drop(child.stdin.take());
+                } else {
+                    if error { return Err(3); }
+                    ready[event.udata as usize] = true;
+                }
+            }
+            // Observe exit before servicing either pipe. EV_EOF can accompany
+            // data. Only a zero-byte read retires the filter by closing the fd.
+            for (i, pipe) in pipes.iter_mut().enumerate() {
+                if ready[i] && read_pipe(pipe.as_ref().unwrap().as_raw_fd(), i, &mut accept)? {
+                    *pipe = None;
+                }
+            }
         }
-        drain(q, child, deadline, exited, accept)
+        Ok(())
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]

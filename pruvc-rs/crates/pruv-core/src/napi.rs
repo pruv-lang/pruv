@@ -919,7 +919,8 @@ impl Emitter<'_> {
             };
             // Keep the command closure in the libuv job even in multi-export addons.
             let submit = if proc_output {
-                "submit_job"
+                self.emitted.insert("#submit_output".into());
+                "submit_output"
             } else {
                 self.emitted.insert("#submit".into());
                 "submit"
@@ -1309,6 +1310,13 @@ fn emit_glue(rs: &str, program: &Program, options: &Options<'_>, llvm: bool) -> 
     if workers != 0 {
         emitter.records.push_str(TASK);
         if emitter.emitted.contains("#submit") {
+            emitter.records.push_str(SUBMIT_JOB);
+        }
+        if emitter.emitted.contains("#submit_output") {
+            emitter.records.push_str(SUBMIT_OUTPUT);
+        }
+        emitter.records.push_str(SCHEDULE);
+        if emitter.emitted.contains("#submit") {
             // Share tasks by result type across ordinary exports.
             emitter.records.push_str(if workers == 1 { "    use self::submit_job as submit;\n" } else { SHARED_SUBMIT });
         }
@@ -1661,13 +1669,75 @@ const TASK: &str = r#"
         }
     }
 
-    fn submit_job<T: Send + ToNapiValue + TypeName + 'static>(env: Env, queue: Option<Lane>,
+"#;
+
+const SUBMIT_JOB: &str = r#"    fn submit_job<T: Send + ToNapiValue + TypeName + 'static>(env: Env, queue: Option<Lane>,
         run: impl FnOnce() -> napi::Result<T> + Send + 'static) -> napi::Result<PromiseRaw<'static, T>> {
         let job = Job { run: Some(run), queue };
         schedule(env, queue, move |env| env.spawn(job).map(|work| work.promise_object()))
     }
 
-    fn schedule<T: ToNapiValue + TypeName + 'static>(env: Env, queue: Option<Lane>,
+"#;
+
+const SUBMIT_OUTPUT: &str = r#"
+    // The default task promise doubles as the async resource. Node keeps
+    // that resource through the await continuation, even after JS has let
+    // go of the string. Use it only as a completion signal for this job.
+    struct OutputJob<F> {
+        job: Job<F>,
+        result: napi::sys::napi_deferred,
+    }
+    // As with the queue, compute never touches the JS-thread-only deferred.
+    unsafe impl<F: Send> Send for OutputJob<F> {}
+
+    impl<T: Send + ToNapiValue + TypeName + 'static, F: FnOnce() -> napi::Result<T> + Send + 'static> napi::Task for OutputJob<F> {
+        type Output = T;
+        type JsValue = ();
+        fn compute(&mut self) -> napi::Result<T> { self.job.compute() }
+        fn resolve(&mut self, env: Env, value: T) -> napi::Result<()> {
+            // Close the temporary string handle before Node runs microtasks.
+            env.run_in_scope(|| {
+                match unsafe { ToNapiValue::to_napi_value(env.raw(), value) } {
+                    Ok(v) => napi::check_status!(unsafe { napi::sys::napi_resolve_deferred(env.raw(), self.result, v) }),
+                    Err(e) => self.reject(Env::from_raw(env.raw()), e),
+                }
+            })
+        }
+        fn reject(&mut self, env: Env, error: napi::Error) -> napi::Result<()> {
+            let reason = unsafe { ToNapiValue::to_napi_value(env.raw(), error) }?;
+            napi::check_status!(unsafe { napi::sys::napi_reject_deferred(env.raw(), self.result, reason) })
+        }
+        fn finally(self, env: Env) -> napi::Result<()> { self.job.finally(env) }
+    }
+
+    fn submit_output<T: Send + ToNapiValue + TypeName + 'static>(env: Env, queue: Option<Lane>,
+        run: impl FnOnce() -> napi::Result<T> + Send + 'static) -> napi::Result<PromiseRaw<'static, T>> {
+        let job = Job { run: Some(run), queue };
+        schedule(env, queue, move |env| {
+            // Keep napi-rs's teardown-safe settlement in workers and embedders.
+            if napi::bindgen_prelude::async_task_promise_settle_mode(env.raw()) != "deferred" {
+                return env.spawn(job).map(|work| work.promise_object());
+            }
+            let mut result = std::ptr::null_mut();
+            let mut promise = std::ptr::null_mut();
+            napi::check_status!(unsafe { napi::sys::napi_create_promise(env.raw(), &mut result, &mut promise) })?;
+            if let Err(error) = env.spawn(OutputJob { job, result }) {
+                // No caller received this promise. Release its deferred.
+                unsafe {
+                    let mut nil = std::ptr::null_mut();
+                    if napi::sys::napi_get_undefined(env.raw(), &mut nil) == napi::sys::Status::napi_ok {
+                        napi::sys::napi_resolve_deferred(env.raw(), result, nil);
+                    }
+                }
+                return Err(error);
+            }
+            Ok(PromiseRaw::new(env.raw(), promise))
+        })
+    }
+
+"#;
+
+const SCHEDULE: &str = r#"    fn schedule<T: ToNapiValue + TypeName + 'static>(env: Env, queue: Option<Lane>,
         spawn: impl FnOnce(&Env) -> napi::Result<PromiseRaw<'static, T>> + 'static) -> napi::Result<PromiseRaw<'static, T>> {
         if let Some(q) = queue {
             let busy = q.with(|q| {

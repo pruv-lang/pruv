@@ -400,7 +400,7 @@ pub trusted rust type Stop = "::pruv_fs::Cancel";
     assert "fn submit<" not in text and "Box::new(run)" not in text
     assert "<&str as ToNapiValue>::to_napi_value(" in text
     assert "node_api_create_external_string_utf16(" in text
-    for name, marker in [("exec_file", "submit_job(env, queue"), ("exec_sync", "fn export_exec_sync(a0:"),
+    for name, marker in [("exec_file", "submit_output(env, queue"), ("exec_sync", "fn export_exec_sync(a0:"),
                          ("exec_serial", "signal, a0, move"), ("exec_cancel", "signal, watch, move")]:
         wrapper = text[text.index(f"fn export_{name}("):].split("\n    }", 1)[0]
         assert marker in wrapper and "output.recycler(" in wrapper, wrapper
@@ -409,6 +409,14 @@ pub trusted rust type Stop = "::pruv_fs::Cancel";
     # Count successful takes, so output equality alone cannot hide a disabled recycler.
     take = "if let Some((_, bytes)) = spare {"
     assert text.count(take) == 1
+    # A conversion failure on the JS thread must reject the exported promise.
+    conversion = "unsafe fn to_napi_value(env: napi::sys::napi_env, value: Self) -> napi::Result<napi::sys::napi_value> {"
+    assert text.count(conversion) == 1
+    text = text.replace(conversion, conversion + """
+            if value.bytes.as_slice() == b"fail-conversion" {
+                return Err(napi::Error::from_reason("injected command conversion failure"));
+            }
+""")
     out.write_text(text.replace(take, take + " TAKES.fetch_add(1, Relaxed);").replace(
         "pub(crate) mod pruv_proc_output {", """pub(crate) mod pruv_proc_output {
     use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -423,7 +431,7 @@ pub fn ordinary(n: i64) -> i64 ! proc { return n; }
     result = compile_entry(src, "--napi-external-string", dest=mixed)
     assert result.returncode == 0, result
     text = mixed.read_text(encoding="utf-8")
-    assert "Box::new(run)" in text and "submit_job(env, queue, move" in text
+    assert "Box::new(run)" in text and "submit_output(env, queue, move" in text
 
 
 def check_columns(work, compile_entry):

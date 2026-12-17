@@ -11,6 +11,23 @@ async function checkCommandStrings() {
 
   const cap = 2 ** 21
   const other = command('"B".repeat(2097152)')
+  // The first result must be collectible without another event-loop turn.
+  // Keep the await in a separate function so its local is no longer live.
+  const first = async () => {
+    const text = await api.execFile(...command('"x\\0".repeat(786432)'))
+    assert.equal(text, 'x\0'.repeat(786432))
+  }
+  await first()
+  global.gc()
+  const takes = api.spareTakes()
+  assert.equal(await api.execFile(...other), 'B'.repeat(cap))
+  assert.equal(api.spareTakes(), takes + 1)
+  const failed = api.execFile('', [])
+  const conversion = api.execFile(...command('"fail-conversion"'))
+  const next = api.execFile(...small)
+  await assert.rejects(failed, /requires violated/)
+  await assert.rejects(conversion, /injected command conversion failure/)
+  assert.equal(await next, 'ok')
   for (const [expr, expected] of [
     ['"A".repeat(2097152)', 'A'.repeat(cap)],
     ['"한".repeat(699050) + "é"', '한'.repeat(699050) + 'é'],
