@@ -140,7 +140,27 @@ mod win {
             Some(Active { state: self, id })
         }
 
-        pub(super) fn wake(&self) {
+        pub(super) fn request_wake(self: &Arc<Self>) {
+            // OpenThread and CancelSynchronousIo can stall the signalling
+            // thread. Publish one helper while registrations are stable.
+            let workers = self.workers();
+            if workers.is_empty() {
+                return;
+            }
+            let state = Arc::clone(self);
+            match std::thread::Builder::new().spawn(move || state.wake()) {
+                Ok(helper) => {
+                    *self.helper.lock().unwrap_or_else(|e| e.into_inner()) = Some(helper);
+                }
+                Err(_) => {
+                    // Keep the wake guarantee even under resource pressure.
+                    drop(workers);
+                    self.wake();
+                }
+            }
+        }
+
+        fn wake(&self) {
             use std::os::windows::io::{FromRawHandle, OwnedHandle};
             const THREAD_TERMINATE: u32 = 1;
             // Hold the registration lock through the last OS call. Never
@@ -164,7 +184,22 @@ mod win {
 
     impl Drop for Active<'_> {
         fn drop(&mut self) {
-            self.state.workers().remove(&self.id);
+            let mut workers = self.state.workers();
+            workers.remove(&self.id);
+            if workers.is_empty() && self.state.set.load(Ordering::Relaxed) {
+                // The last worker owns teardown. Release the registry first:
+                // a delayed helper may still need to observe the empty set.
+                let helper = self
+                    .state
+                    .helper
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
+                drop(workers);
+                if let Some(helper) = helper {
+                    let _ = helper.join();
+                }
+            }
         }
     }
 
@@ -630,6 +665,8 @@ struct StopState {
     set: AtomicBool,
     #[cfg(windows)]
     active: std::sync::Mutex<std::collections::HashSet<u32>>,
+    #[cfg(windows)]
+    helper: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl Cancel {
@@ -638,7 +675,7 @@ impl Cancel {
         self.state.set.store(true, Ordering::Relaxed);
         #[cfg(windows)]
         if !self.state.set.swap(true, Ordering::Relaxed) {
-            self.state.wake();
+            self.state.request_wake();
         }
     }
 }
@@ -650,6 +687,8 @@ pub fn new_cancel(after: i64) -> Cancel {
             set: AtomicBool::new(after == 0),
             #[cfg(windows)]
             active: std::sync::Mutex::default(),
+            #[cfg(windows)]
+            helper: std::sync::Mutex::default(),
         }),
         remaining: (after > 0).then(|| AtomicI64::new(after)),
     }
