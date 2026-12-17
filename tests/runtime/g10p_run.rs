@@ -121,6 +121,11 @@ fn main() {
         assert!(PEAK.load(SeqCst) >= 1048576);
         assert_eq!(LARGE.load(SeqCst), 0, "stdout retained after return");
     }
+    // The final byte must not double the owned capture past the decoded limit.
+    PEAK.store(0, SeqCst);
+    assert_eq!(run("ascii", "0", "1048577", 3000, 1048577), 15);
+    assert_eq!(PEAK.load(SeqCst), 1048577);
+    assert_eq!(LARGE.load(SeqCst), 0);
     assert_eq!(run("sleep", "", "", 100, 0), 7);
     assert_eq!(run("exit", "1", "", 3000, 0), 9);
     assert_eq!(run("exit", "0", "", 3000, 0), 0);
