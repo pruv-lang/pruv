@@ -1800,15 +1800,33 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
 
         fn feed(&mut self, mut bytes: &[u8], stdout: &mut String, keep: bool) -> Result<(), i64> {
             let mut emit = |data: &[u8]| -> Result<(), i64> {
-                for chunk in data.utf8_chunks() {
-                    let valid = chunk.valid();
-                    let replace = !chunk.invalid().is_empty();
+                let mut append = |valid: &str, replace: bool| -> Result<(), i64> {
                     let n = valid.len() + if replace { 3 } else { 0 };
-                    self.left = self.left.checked_sub(n as u64).ok_or(8i64)?;
+                    let remaining = self.left;
+                    self.left = remaining.checked_sub(n as u64).ok_or(8i64)?;
                     if keep {
+                        // Keep geometric growth, but don't retain a doubled allocation
+                        // beyond the decoded limit when the last read just crosses it.
+                        let capacity = stdout.capacity();
+                        if n > capacity - stdout.len() {
+                            // Reserve both parts before appending a replacement.
+                            if stdout.len() as u64 + remaining < (capacity as u64 * 2).max(8) {
+                                stdout.reserve_exact(remaining as usize);
+                            } else {
+                                stdout.reserve(n);
+                            }
+                        }
                         stdout.push_str(valid);
                         if replace { stdout.push('�'); }
                     }
+                    Ok(())
+                };
+                // Validate a complete read in bulk, including long ASCII runs.
+                if let Ok(valid) = ::std::str::from_utf8(data) {
+                    return append(valid, false);
+                }
+                for chunk in data.utf8_chunks() {
+                    append(chunk.valid(), !chunk.invalid().is_empty())?;
                 }
                 Ok(())
             };

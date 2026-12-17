@@ -5574,7 +5574,7 @@ mutate|tests/runtime/g10p_r21_copy_contract.pruv	6 cases: error parse/syntax 6	0
 mutate|tests/runtime/g10p_r22_env.pruv	6 cases: error parse/syntax 4, ok 2	0/parse=d868a633cae4	1/parse=bf3e1580d3cd	2/parse=6f06b64917ec	3/parse=a058f1326199	4/parse=ee2352f9fd2c	5/parse=afe75d1e094e
 mutate|tests/runtime/g10p_r23_quiet.pruv	6 cases: ok 4, error parse/syntax 2	0/parse=7948efb53a78	1/parse=ee2352f9fd2c	2/parse=7948efb53a78	3/parse=055cce2b93ee	4/parse=61be573f6d87	5/parse=1d358c1ef290
 mutate|tests/runtime/g10p_r24_env_quiet.pruv	6 cases: ok 3, error parse/syntax 2, error parse/reserved_name 1	0/parse=ed2d462d430f	1/parse=f8a8b1b4798b	2/parse=d386cc4ee69c	3/parse=3d344a339043	4/parse=558ceefc0f9b	5/parse=6bd870844e99
-mutate|tests/runtime/g10p_run.pruv	6 cases: ok 3, error parse/bad_char 1, error parse/reserved_name 1, error parse/	0/parse=87e89ba588b4	1/parse=c7384c393e25	2/parse=c239a45d35cc	3/parse=484b7dc6f35d	4/parse=31b073cd6239	5/parse=687bb3a204e7
+mutate|tests/runtime/g10p_run.pruv	6 cases: error parse/syntax 2, ok 2, error parse/reserved_name 1, error parse/st	0/parse=0dc2560f2b30	1/parse=0267183c0569	2/parse=177b88be177e	3/parse=9b93ab39031e	4/parse=141216527546	5/parse=2551dca304b4
 mutate|tests/runtime/g10p_sdl18_orphan.pruv	6 cases: ok 3, error parse/syntax 2, error parse/reserved_name 1	0/parse=d8c610a88a2f	1/parse=890bee1f5144	2/parse=17abd804d8b5	3/parse=f328d569de58	4/parse=ee2352f9fd2c	5/parse=ab4f01c5ebca
 mutate|tests/runtime/g10p_tree.pruv	6 cases: ok 3, error parse/syntax 2, error parse/string_character 1	0/parse=bd854ad9fc2c	1/parse=e84bf2de34d5	2/parse=d2010003423e	3/parse=5ede9b689929	4/parse=db0fb5f008cf	5/parse=b89b0613c13f
 mutate|tests/runtime/g14a_0_field_keys.pruv	6 cases: error parse/syntax 5, error parse/bad_char 1	0/parse=de49ee80a1d8	1/parse=f95edaca18a8	2/parse=038b6fa1d199	3/parse=00eaa131a3b1	4/parse=59fefb3edec1	5/parse=073ba83e59da
@@ -6633,7 +6633,7 @@ runtime|tests/runtime/g10p_r21_copy_contract.pruv	1 case: ok 1	parse=915ca845dea
 runtime|tests/runtime/g10p_r22_env.pruv	1 case: ok 1	parse=35676f960c4a
 runtime|tests/runtime/g10p_r23_quiet.pruv	1 case: ok 1	parse=02e9394b7eca
 runtime|tests/runtime/g10p_r24_env_quiet.pruv	1 case: ok 1	parse=4e94a09e1a42
-runtime|tests/runtime/g10p_run.pruv	1 case: ok 1	parse=291a92908825
+runtime|tests/runtime/g10p_run.pruv	1 case: ok 1	parse=402e572719e3
 runtime|tests/runtime/g10p_sdl18_orphan.pruv	1 case: ok 1	parse=49ff54b66052
 runtime|tests/runtime/g10p_tree.pruv	1 case: ok 1	parse=aedd423cfbb2
 runtime|tests/runtime/g14a_0_field_keys.pruv	1 case: ok 1	parse=762c8c804f13
