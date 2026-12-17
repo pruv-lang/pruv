@@ -500,6 +500,7 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
                     sync: &a.napi_sync,
                     asynchronous: &napi_async,
                     states: &a.napi_state,
+                    owned_output: a.napi_owned_output,
                     fs_reader: a.rust_extern.iter().any(|name| name == "pruv_fs"),
                 };
                 let wrappers = pruv_core::napi::glue(&rs_text, gprog, &options).map_err(|e| Fail::Lang(vec![e]))?;

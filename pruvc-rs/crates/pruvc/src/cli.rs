@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 
 // The usage line on stdout is kept the same as Python pruvc.py (except for the executable name) (audit must-fix 3). New options are reported on stderr.
 pub const USAGE: &str = "usage: pruvc in.pruv -o OUT [--no-verify] [--trust-callers] [--proven-entries] [--backend rust|llvm] [--rust-bindings PATH] [--infer [--show-inferred]] [--rust-extern NAME=PATH] [--rust-search PATH] [--lib DIR] [--proof-cache DIR] [--module-cache DIR] [--foreign-checks requires|all|off]";
-pub const USAGE_MORE: &str = "       [--emit exe|obj|ll|rs|napi] [--napi-entry PATH] [--napi-sync NAME] [--napi-async NAME] [--napi-state TYPE] [--target TRIPLE] [-mcpu=CPU] [--wasm-glue PATH.mjs]";
+pub const USAGE_MORE: &str = "       [--emit exe|obj|ll|rs|napi] [--napi-entry PATH] [--napi-sync NAME] [--napi-async NAME] [--napi-state TYPE] [--napi-owned-output] [--target TRIPLE] [-mcpu=CPU] [--wasm-glue PATH.mjs]";
 
 /// Internal output kind (the result of the backend x emit decision table).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +44,9 @@ pub struct Args {
     pub napi_async: Vec<String>,
     /// --napi-state TYPE: an opaque native class for a public struct kept between Node calls.
     pub napi_state: Vec<String>,
+    /// --napi-owned-output returns `Vec<f64>` as Float64Array and top-level `String` or
+    /// `Option<String>` as UTF-8 Buffer across all entries. Inputs are unchanged.
+    pub napi_owned_output: bool,
     pub proven_entries: bool,
     /// --infer: turns on Houdini invariant inference.
     pub infer: bool,
@@ -93,7 +96,7 @@ pub fn usage_error(msg: &str) -> i32 {
 }
 
 // Option names and the number of values they take. The declaration order is also the order of argparse's abbreviation-ambiguity message.
-static OPTS: [(&str, usize); 27] = [
+static OPTS: [(&str, usize); 28] = [
     ("-o", 1),
     ("--no-verify", 0),
     ("--trust-callers", 0),
@@ -114,6 +117,7 @@ static OPTS: [(&str, usize); 27] = [
     ("--napi-sync", 1),
     ("--napi-async", 1),
     ("--napi-state", 1),
+    ("--napi-owned-output", 0),
     ("--target", 1),
     ("--lib", 1),
     ("--manifest", 1),
@@ -156,6 +160,7 @@ struct Raw {
     napi_sync: Vec<String>,
     napi_async: Vec<String>,
     napi_state: Vec<String>,
+    napi_owned_output: bool,
     target: Option<String>,
     mcpu: Option<String>,
 }
@@ -311,6 +316,7 @@ fn parse_raw(argv: &[String]) -> Result<Raw, String> {
                 "--infer" => r.infer = true,
                 "--show-inferred" => r.show_inferred = true,
                 "--proven-entries" => r.proven_entries = true,
+                "--napi-owned-output" => r.napi_owned_output = true,
                 _ => r.trust_callers = true,
             }
             continue;
@@ -525,6 +531,9 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
     if kind != Kind::Napi && !r.napi_state.is_empty() {
         return Err("--napi-state requires --emit napi".into());
     }
+    if kind != Kind::Napi && r.napi_owned_output {
+        return Err("--napi-owned-output requires --emit napi".into());
+    }
     if kind == Kind::Napi && r.trust_callers {
         return Err("--emit napi requires checked entries and cannot use --trust-callers".into());
     }
@@ -539,6 +548,9 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
     }
     // The order below is the same as pruvc.py main: also-llvm -> budget -> rust-bindings -> bindings path
     if let Some((ll, rs)) = &r.also_llvm {
+        if r.napi_owned_output {
+            return Err("--napi-owned-output cannot be combined with --also-llvm".into());
+        }
         if !matches!(kind, Kind::Rs | Kind::Napi) {
             return Err(if r.backend == Some("llvm") {
                 "--also-llvm requires --backend rust".to_string()
@@ -717,6 +729,7 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
         napi_sync: r.napi_sync,
         napi_async: r.napi_async,
         napi_state: r.napi_state,
+        napi_owned_output: r.napi_owned_output,
         proven_entries: r.proven_entries,
         infer: r.infer,
         show_inferred: r.show_inferred,

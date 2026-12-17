@@ -1,6 +1,8 @@
 //! Native Node-API wrappers for the Rust backend's checked public entry points.
 //! Use the same concrete Rust header parser as wasm. Never call a private body:
 //! checked entries implement the executable contract language, including budgets.
+//! `--napi-owned-output` applies only to Rust results. Pass owned storage to
+//! napi-rs 3.17.0 and let it handle hosts that disallow external buffers.
 
 use crate::ast::{Program, TypeDecl};
 use crate::diagnostic::PruvError;
@@ -157,6 +159,11 @@ struct Mapping {
     expr: String,
 }
 
+// Option preserves its payload's position. A record field or vector element
+// must never inherit the top-level String conversion.
+#[derive(Clone, Copy, PartialEq)]
+enum Site { Input, Return, Field, Element }
+
 // napi-derive infers declarations from the Rust signature, not TypeName.
 // A settled writer passes an Unknown handle, so retain the mapped return
 // type here. Only a top-level Option omits undefined in napi-rs.
@@ -190,6 +197,7 @@ struct Emitter<'a> {
     /// The current entry's first Pruv parameter is `take`. A small borrowed struct can also pass by value.
     taking: bool,
     llvm: bool,
+    owned_output: bool,
 }
 
 // How an entry receives a native state: take, a shared borrow or inout.
@@ -205,14 +213,19 @@ impl Emitter<'_> {
         matches!(self.program.types.iter().find(|d| d.name() == ty), Some(TypeDecl::Struct(s)) if is_cancel(s))
     }
 
-    fn map(&mut self, ty: &str, value: &str, input: bool) -> Result<Mapping, String> {
+    fn map(&mut self, ty: &str, value: &str, site: Site) -> Result<Mapping, String> {
+        let input = site == Site::Input;
         let make = |js: &str, expr: String| Ok(Mapping { js: js.into(), expr });
         let inner = |prefix| ty.strip_prefix(prefix).and_then(|s| s.strip_suffix('>'));
         match ty {
             "" | "()" if !input => return make("()", value.into()),
             "bool" | "f64" => return make(ty, value.into()),
             // Rust emission qualifies the standard string. A bare String can be a Pruv record.
+            "::std::string::String" if self.owned_output && site == Site::Return =>
+                return make("Buffer", format!("Buffer::from({value}.into_bytes())")),
             "::std::string::String" => return make("String", value.into()),
+            "Vec<f64>" if self.owned_output && matches!(site, Site::Return | Site::Field) =>
+                return make("Float64Array", format!("Float64Array::from({value})")),
             "::std::collections::HashMap<::std::string::String, ::std::string::String>" if input =>
                 return make("std::collections::HashMap<String, String>", value.into()),
             "str" if input => return make("String", value.into()),
@@ -239,13 +252,13 @@ impl Emitter<'_> {
             if item.starts_with("Option<") {
                 return Err(ty.into());
             }
-            let m = self.map(item, "v", input)?;
+            let m = self.map(item, "v", site)?;
             return make(&format!("Option<{}>", m.js),
                 format!("{value}.map(|v| -> napi::Result<_> {{ Ok({}) }}).transpose()?", m.expr));
         }
         let slice = ty.strip_prefix('[').and_then(|s| s.strip_suffix(']')).filter(|_| input);
         if let Some(item) = inner("Vec<").or(slice) {
-            let m = self.map(item, "v", input)?;
+            let m = self.map(item, "v", if input { Site::Input } else { Site::Element })?;
             let expr = if m.expr == "v" { value.into() } else {
                 format!("{value}.into_iter().map(|v| -> napi::Result<_> {{ Ok({}) }}).collect::<napi::Result<Vec<_>>>()?", m.expr)
             };
@@ -273,7 +286,7 @@ impl Emitter<'_> {
                     return Err(format!("{ty}.{key} (ambiguous JS field)"));
                 }
                 let field_ty = normalize(&crate::emit_common::rty(&f.ty, false));
-                let m = self.map(&field_ty, &format!("v.{key}"), input)?;
+                let m = self.map(&field_ty, &format!("v.{key}"), if input { Site::Input } else { Site::Field })?;
                 writeln!(fields, "        #[napi(js_name = {js:?})]\n        pub {key}: {},", m.js).unwrap();
                 writeln!(init, "            {key}: {},", m.expr).unwrap();
             }
@@ -357,7 +370,7 @@ impl Emitter<'_> {
                 if js.is_empty() || !keys.insert(js.clone()) {
                     return Err(format!("{item}.{key} (ambiguous JS field)"));
                 }
-                let mapped = self.map(&normalize(&crate::emit_common::rty(&field.ty, false)), &format!("v.{key}"), false)?;
+                let mapped = self.map(&normalize(&crate::emit_common::rty(&field.ty, false)), &format!("v.{key}"), Site::Field)?;
                 let value = if self.llvm && field.ty == "string" {
                     format!("v.{key}.into_string()")
                 } else {
@@ -503,7 +516,7 @@ impl Emitter<'_> {
                     }
                     params.push(format!("#[napi(ts_arg_type = \"number[] | {js_type}\")] {n}: Numbers<'_>"));
                     // Keep the converted Vec alive through the checked call.
-                    let owned = self.map(&format!("Option<Vec<{item}>>"), &format!("{n}.array"), true)?;
+                    let owned = self.map(&format!("Option<Vec<{item}>>"), &format!("{n}.array"), Site::Input)?;
                     writeln!(bindings, "        let {n}_owned = {};", owned.expr).unwrap();
                     writeln!(pointers, "        let {n} = if let Some(values) = &{n}_owned {{
             (values.as_ptr().cast_mut(), values.len())
@@ -511,7 +524,7 @@ impl Emitter<'_> {
             let view = typed_view::<{item}>({n}.arg, {check})?;").unwrap();
                     if item == "i64" {
                         // Reuse the i64 -> JS safe range before a state can be consumed.
-                        let safe = self.map(item, "value", false)?;
+                        let safe = self.map(item, "value", Site::Element)?;
                         writeln!(pointers, "            for index in 0..view.1 {{
                 let value = unsafe {{ view.0.add(index).read() }};
                 {};
@@ -524,7 +537,7 @@ impl Emitter<'_> {
                 args.push(format!("unsafe {{ std::slice::from_raw_parts{suffix}({n}.0, {n}.1) }}"));
                 continue;
             }
-            let m = self.map(ty.trim_start_matches('&'), &n, true)?;
+            let m = self.map(ty.trim_start_matches('&'), &n, Site::Input)?;
             params.push(format!("{n}: {}", m.js));
             if worker && ty == "&[u8]" {
                 writeln!(bindings, "        let {n} = {n}.to_vec();").unwrap();
@@ -584,10 +597,10 @@ impl Emitter<'_> {
             match self.table(ty)? {
                 Some(m) => m,
                 None if self.llvm => return Err(ty.into()),
-                None => self.map(ty, "answer", false)?,
+                None => self.map(ty, "answer", Site::Return)?,
             }
         } else {
-            self.map(ty, "answer", false)?
+            self.map(ty, "answer", Site::Return)?
         };
         let name = &h.name;
         let call = if leased && lease.is_some() {
@@ -705,7 +718,7 @@ impl Emitter<'_> {
                 _ if self.has_bytes(inner, &mut HashSet::new()) => return Err(format!("{inner} (nested byte input unsupported by --napi-async)")),
                 _ => {}
             }
-            let m = self.map(inner, &n, true)?;
+            let m = self.map(inner, &n, Site::Input)?;
             params.push(format!("{n}: {}", m.js));
             if m.expr != n {
                 writeln!(bindings, "        let {n} = {};", m.expr).unwrap();
@@ -724,7 +737,7 @@ impl Emitter<'_> {
         }
         let m = match self.state(ty).filter(|(_, access)| *access == Access::Take) {
             Some((class, _)) => Mapping { expr: format!("{class} {{ slot: pruv_state::new(answer) }}"), js: class },
-            None => self.map(ty, "answer", false)?,
+            None => self.map(ty, "answer", Site::Return)?,
         };
         // The task holds the lease and drops it on the JS thread after settling. A
         // borrowed state returns to its class only when the result is delivered;
@@ -808,6 +821,11 @@ pub fn select_entries(program: &mut Program, graph: Option<&mut crate::modules::
 }
 
 pub struct Options<'a> {
+    /// `--napi-owned-output` exposes Rust `Vec<f64>` results and result fields as
+    /// `Float64Array`, and top-level owned `String` results as UTF-8 `Buffer`.
+    /// Both include `Option`. Inputs, borrowed strings and string fields keep
+    /// their existing types. Set to false for the default Node ABI.
+    pub owned_output: bool,
     /// --napi-sync public names.
     pub sync: &'a [String],
     /// Internal names of the entries selected by --napi-async (see select_async).
@@ -898,6 +916,11 @@ pub fn glue(rs: &str, program: &Program, options: &Options<'_>) -> Result<String
 // elements directly. LLVM contract failures terminate a process, so only total,
 // verified entries with unrefined parameters can use this companion.
 pub fn llvm_glue(rs: &str, program: &Program, options: &Options<'_>, verified: bool) -> Result<String, PruvError> {
+    if options.owned_output {
+        return Err(PruvError::new("codegen", 0, 0, "napi_glue",
+            "--napi-owned-output cannot be combined with --also-llvm",
+            "use --emit napi with the Rust backend alone"));
+    }
     for (i, _) in exported(program) {
         let f = &program.functions[i];
         if !verified || program.explicit.is_none() || program.raw_entries.is_some()
@@ -920,7 +943,13 @@ fn emit_glue(rs: &str, program: &Program, options: &Options<'_>, llvm: bool) -> 
     let leases: HashSet<_> = rs.lines()
         .filter_map(|line| line.strip_prefix("pub(super) unsafe fn pruv_napi_lease_"))
         .filter_map(|rest| rest.split(['(', '<']).next()).collect();
-    let mut emitter = Emitter { program, records: String::new(), emitted: HashSet::new(), states, taking: false, llvm };
+    let mut emitter = Emitter {
+        program, records: String::new(), emitted: HashSet::new(), states, taking: false, llvm,
+        owned_output: options.owned_output,
+    };
+    if emitter.owned_output {
+        emitter.records.push_str("    use napi::bindgen_prelude::Float64Array;\n");
+    }
     let mut names = HashSet::new();
     let mut wrappers = String::new();
     let mut workers = 0;
