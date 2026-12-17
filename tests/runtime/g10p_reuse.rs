@@ -1,6 +1,29 @@
 // Exercise the same host hooks as the external-string wrapper, without Node.
 include!("@GEN@");
 
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::{Barrier, atomic::{AtomicUsize, Ordering::SeqCst}};
+use std::time::{Duration, Instant};
+use pruv_impl::pruv_proc_output::{enter, spare};
+
+// Track just the two competing allocations, including the one the slot rejects.
+const RACE_CAP: usize = 640 * 1024 + 3;
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+struct Counting;
+#[global_allocator]
+static ALLOC: Counting = Counting;
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let p = System.alloc(layout);
+        if !p.is_null() && layout.size() == RACE_CAP { LIVE.fetch_add(1, SeqCst); }
+        p
+    }
+    unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
+        if layout.size() == RACE_CAP { LIVE.fetch_sub(1, SeqCst); }
+        System.dealloc(p, layout);
+    }
+}
+
 fn main() {
     let child = std::env::var("PRUV_PROC_CHILD").unwrap();
     let capture = |n: usize, cap: usize| {
@@ -10,7 +33,13 @@ fn main() {
         assert!(text.bytes().all(|b| b == b'x'));
         text
     };
-    let scope = pruv_impl::pruv_proc_output::enter();
+    let scope = enter();
+    const SMALL: usize = 128 * 1024;
+    for n in [SMALL - 1, SMALL] {
+        let short = capture(n, n);
+        assert_eq!(short.capacity(), n);
+        assert!(scope.recycler(&short).is_none());
+    }
     // Smaller caps should not trigger a speculative full reservation.
     assert_eq!(capture(272 * 1024, 1 << 20).capacity(), 512 * 1024);
     assert_eq!(capture(528 * 1024, 1536 * 1024).capacity(), 1 << 20);
@@ -30,6 +59,62 @@ fn main() {
     assert_eq!(next.as_ptr() as usize, address);
     assert!(scope.recycler(&next).is_some());
     assert_eq!(other.len(), 512 * 1024);
+
+    // A failed command must clear the previous success even while it is live.
+    let args = vec!["ascii".to_owned(), "0".to_owned(), "1".to_owned()];
+    assert!(output(&child, &args, 0).is_none());
+    assert!(scope.recycler(&next).is_none());
+
+    // Return callbacks may outlive the command that supplied them.
+    recycle(next.into_bytes());
+    let replacement = capture(other.len(), other.len());
+    let replaced = replacement.as_ptr();
+    scope.recycler(&replacement).unwrap()(replacement.into_bytes());
+    assert_eq!(spare().as_ref().unwrap().1.as_ptr(), replaced);
+    // Bypass recycler's size gate with a previously obtained callback.
+    recycle(Vec::with_capacity((2 << 20) + 1));
+    assert_eq!(spare().as_ref().unwrap().1.as_ptr(), replaced);
+
+    // Equal capacity keeps the vacant buffer but renews its lease.
+    spare().as_mut().unwrap().0 = Instant::now() - Duration::from_secs(2);
+    let before = Instant::now();
+    recycle(other.into_bytes());
+    {
+        let slot = spare();
+        let (at, bytes) = slot.as_ref().unwrap();
+        assert!(*at >= before);
+        assert_eq!(bytes.as_ptr(), replaced);
+    }
+
+    // Inject an old return time without sleeping or shortening the production TTL.
+    spare().as_mut().unwrap().0 = Instant::now() - Duration::from_secs(5);
+    let expired = capture(SMALL + 1, 512 * 1024);
+    assert_eq!(expired.capacity(), 2 * SMALL);
+    assert!(spare().is_none());
+
+    let a = capture(RACE_CAP, RACE_CAP);
+    let give_a = scope.recycler(&a).unwrap();
+    let b = capture(RACE_CAP, RACE_CAP);
+    let give_b = scope.recycler(&b).unwrap();
+    let addresses = [a.as_ptr(), b.as_ptr()];
+    assert_ne!(addresses[0], addresses[1]);
+    assert_eq!(LIVE.load(SeqCst), 2);
+    let start = Barrier::new(2);
+    std::thread::scope(|s| {
+        for (give, bytes) in [(give_a, a.into_bytes()), (give_b, b.into_bytes())] {
+            let start = &start;
+            s.spawn(move || { start.wait(); give(bytes); });
+        }
+    });
+    assert_eq!(LIVE.load(SeqCst), 1);
+    let winner = spare().as_ref().unwrap().1.as_ptr();
+    assert!(addresses.contains(&winner));
+    let taken = capture(SMALL + 1, RACE_CAP);
+    assert_eq!(taken.as_ptr(), winner);
+    assert_eq!(taken.capacity(), RACE_CAP);
+    assert!(spare().is_none());
+    drop(taken);
+    assert_eq!(LIVE.load(SeqCst), 0);
 
     // Same capacity as the preceding result, but a different decoded limit.
     let full = capture(2 << 20, 2 << 20);

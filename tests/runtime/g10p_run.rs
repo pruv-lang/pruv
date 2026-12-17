@@ -38,6 +38,67 @@ fn resources() -> (usize, usize) {
     (std::fs::read_dir("/dev/fd").unwrap().count(), n as usize / 8)
 }
 
+static STREAM_CHECK: std::sync::Once = std::sync::Once::new();
+static BULK: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
+
+fn bulk_hit(width: usize) {
+    BULK[width - 1].fetch_add(1, SeqCst);
+}
+
+// Run the generated decoder with exact pipe boundaries on both backends.
+// ASCII goes through str::from_utf8, widths 2..=4 through uniform.
+fn check_stream(decode: impl Fn(&[&[u8]]) -> String) {
+    STREAM_CHECK.call_once(|| {
+        let check = |reads: &[&[u8]], width: usize| {
+            let all = reads.concat();
+            let expected = String::from_utf8_lossy(&all);
+            assert_eq!(decode(reads), expected);
+            for (i, hits) in BULK.iter().enumerate() {
+                assert_eq!(hits.swap(0, SeqCst), usize::from(i + 1 == width),
+                           "width {}, input length {}", i + 1, all.len());
+            }
+        };
+        check(&[&[b'a'; 127]], 0);
+        check(&[&[b'a'; 128]], 1);
+        check(&["é".repeat(63).as_bytes()], 0);
+        check(&["é".repeat(64).as_bytes()], 2);
+        check(&["中".repeat(43).as_bytes()], 3);
+        check(&["😀".repeat(32).as_bytes()], 4);
+
+        for ch in ["é", "中", "😀"] {
+            let width = ch.len();
+            let run = ch.repeat(128).into_bytes();
+            let at = 80 * width;
+            for pos in 1..width {
+                let mut bad = run.clone();
+                bad[at + pos] = b'A';
+                check(&[&bad], 0);
+            }
+            let mut mixed = run.clone();
+            mixed[at..at + width].fill(b'a');
+            check(&[&mixed], 0);
+            // Leave an invalid byte beyond the last full lane. The suffix
+            // scanner must not remove it as an incomplete character.
+            let mut uneven = run.clone();
+            uneven.push(0xff);
+            check(&[&uneven], 0);
+            for split in 1..width {
+                check(&[&run[..split], &run[split..]], width);
+            }
+        }
+        for (ch, bad) in [("é", 0xc0), ("é", 0xc1)].into_iter()
+            .chain((0xf5..=0xff).map(|b| ("😀", b)))
+        {
+            let mut run = ch.repeat(128).into_bytes();
+            run[80 * ch.len()] = bad;
+            check(&[&run], 0);
+        }
+        let mut surrogate = "中".repeat(128).into_bytes();
+        surrogate[240..242].copy_from_slice(&[0xed, 0xa0]);
+        check(&[&surrogate], 0);
+    });
+}
+
 // Send raw bytes through the same process fixture on both backends.
 // Keep every invalid sequence inside the read, away from the EOF tail.
 fn dense_utf8(case: usize) -> Vec<u8> {
@@ -72,6 +133,7 @@ fn main() {
         assert_eq!(sol::capture(this.to_str().unwrap(), &args, cap, &expected), 0);
         assert_eq!(sol::capture(this.to_str().unwrap(), &args, cap - 1, ""), 8);
     }
+    assert!(STREAM_CHECK.is_completed(), "missing bulk test hook");
     let file = std::env::var("PRUV_PROC_CHILD").unwrap();
     let args = vec!["args".to_owned(), "a b".to_owned(), "한".to_owned()];
     assert_eq!(sol::host_args(&file, &args), 1);

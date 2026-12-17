@@ -1028,7 +1028,9 @@ impl ForeignGen {
                 let wrapper = self.fn_text(&format!("{name}<'a>"),
                     "program: &str, args: impl ::std::iter::Iterator<Item=&'a str> + ::std::clone::Clone, cwd: &str, names: &pruv_ProcessArgs, values: &pruv_ProcessArgs, timeout_ms: i64, cap: i64, keep_stdin_open: bool",
                     Some("::std::result::Result<::std::string::String, i64>"), &with(body, "pruv_r"));
-                Ok(format!("{PROC_RUN}\n{wrapper}"))
+                let hook = std::env::var("PRUV_PROC_TEST_HOOK").unwrap_or_default();
+                let runtime = crate::codegen::async_filter(PROC_RUN, &hook, "//@hook");
+                Ok(format!("{runtime}\n{wrapper}"))
             }
             "proc_args_new" => {
                 let mut body = vec![format!("let pruv_r: {} = pruv_proc_args_new();", A)];
@@ -1575,6 +1577,7 @@ pub(crate) mod pruv_proc_output {
     const MAX_RETAINED: usize = 2 * 1024 * 1024;
     const TTL: Duration = Duration::from_secs(5);
     static SPARE: Mutex<Option<(Instant, Vec<u8>)>> = Mutex::new(None);
+    //@hook reuse pub(crate) fn spare() -> ::std::sync::MutexGuard<'static, Option<(Instant, Vec<u8>)>> { SPARE.lock().unwrap() }
     ::std::thread_local! { static OUTPUT: Cell<Option<usize>> = const { Cell::new(None) }; }
 
     // Expire lazily, including at the point of use. An idle addon cannot
@@ -1608,12 +1611,17 @@ pub(crate) mod pruv_proc_output {
     }
 
     fn recycle(mut bytes: Vec<u8>) {
+        if bytes.capacity() > MAX_RETAINED { return; }
         bytes.clear();
         if let Ok(mut slot) = SPARE.try_lock() {
-            expire(&mut slot);
-            if slot.as_ref().is_none_or(|(_, old)| old.capacity() != bytes.capacity()) {
-                *slot = Some((Instant::now(), bytes));
+            let now = Instant::now();
+            if let Some((at, old)) = slot.as_mut() {
+                if old.capacity() == bytes.capacity() && now.duration_since(*at) < TTL {
+                    *at = now;
+                    return;
+                }
             }
+            *slot = Some((now, bytes));
         }
     }
 
@@ -1925,6 +1933,7 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
         // Uniform-width runs can be validated in independent lanes. Stop
         // early on mixed text and leave invalid sequences to utf8_chunks.
         fn uniform(data: &[u8]) -> bool {
+            //@hook bulk if data.is_ascii() { crate::bulk_hit(1); }
             match data[0] {
                 0xc2..=0xdf if data.len() % 2 == 0 => data.as_chunks::<2>().0.iter().all(|&[a,b]| {
                     (0xc2..=0xdf).contains(&a) && b & 0xc0 == 0x80
@@ -1960,6 +1969,8 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
                 };
                 // Validate a complete read in bulk, including long ASCII runs.
                 if data.len() >= 128 && Self::uniform(data) {
+                    //@hook bulk assert!(::std::str::from_utf8(data).is_ok());
+                    //@hook bulk crate::bulk_hit(Self::width(data[0]));
                     // SAFETY: all complete lanes have 10xxxxxx continuations,
                     // shortest forms, no surrogates and code points <= U+10FFFF.
                     return append(unsafe { ::std::str::from_utf8_unchecked(data) }, false);
@@ -2001,6 +2012,13 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
         }
     }
 
+    //@hook bulk crate::check_stream(|reads| {
+    //@hook bulk     let mut stream = Stream { left: u64::MAX, tail: [0; 4], used: 0 };
+    //@hook bulk     let mut text = String::new();
+    //@hook bulk     for bytes in reads { stream.feed(bytes, &mut text, true).unwrap(); }
+    //@hook bulk     stream.feed(&[], &mut text, true).unwrap();
+    //@hook bulk     text
+    //@hook bulk });
     if !(1..=1i64 << 40).contains(&timeout_ms) || !(0..=1i64 << 40).contains(&cap) { return Err(1); }
     let mut cmd = pruv_proc_command(program, args, cwd, &names.args, &values.args)?;
     cmd.stdin(if keep_stdin_open { Stdio::piped() } else { Stdio::null() })
