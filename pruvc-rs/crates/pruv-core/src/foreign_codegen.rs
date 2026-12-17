@@ -1580,12 +1580,42 @@ pub(crate) mod pruv_proc_output {
     //@hook reuse pub(crate) fn spare() -> ::std::sync::MutexGuard<'static, Option<(Instant, Vec<u8>)>> { SPARE.lock().unwrap() }
     ::std::thread_local! { static OUTPUT: Cell<Option<usize>> = const { Cell::new(None) }; }
 
-    // Expire lazily, including at the point of use. An idle addon cannot
-    // schedule a wakeup here without a host timer or a thread past unload.
-    fn expire(slot: &mut Option<(Instant, Vec<u8>)>) {
-        if slot.as_ref().is_some_and(|(at, _)| at.elapsed() >= TTL) {
-            slot.take();
+    // Hosts opt in on the JS thread before handing out the first
+    // recyclable result. Unmanaged hosts retain lazy expiry on access.
+    use ::std::sync::atomic::{AtomicU8, Ordering};
+    const LAZY: u8 = 0;
+    const ARMED: u8 = 1;
+    const CLOSED: u8 = 2;
+    static WATCH: AtomicU8 = AtomicU8::new(LAZY);
+
+    // Only the owner schedules a wakeup. Drop on setup failure, host
+    // shutdown or an empty timer tick, before closing the host handle.
+    #[must_use]
+    pub(crate) struct Alarm(());
+    impl Alarm {
+        pub(crate) fn claim() -> Option<Self> {
+            if WATCH.swap(ARMED, Ordering::AcqRel) == ARMED { None } else { Some(Self(())) }
         }
+        pub(crate) fn delay() -> Duration { TTL }
+        pub(crate) fn remaining(&self) -> Option<Duration> {
+            expire(&mut SPARE.lock().unwrap_or_else(|p| p.into_inner()))
+        }
+    }
+    impl Drop for Alarm {
+        fn drop(&mut self) {
+            let mut slot = SPARE.lock().unwrap_or_else(|p| p.into_inner());
+            // A concurrent finalizer either returned before this clear or
+            // observes CLOSED under the same mutex and releases its bytes.
+            slot.take();
+            WATCH.store(CLOSED, Ordering::Release);
+        }
+    }
+
+    fn expire(slot: &mut Option<(Instant, Vec<u8>)>) -> Option<Duration> {
+        let age = slot.as_ref()?.0.elapsed();
+        if age < TTL { return Some(TTL - age); }
+        slot.take();
+        None
     }
 
     pub(crate) struct Scope(Option<usize>);
@@ -1622,6 +1652,7 @@ pub(crate) mod pruv_proc_output {
         if bytes.capacity() > MAX_RETAINED { return; }
         bytes.clear();
         if let Ok(mut slot) = SPARE.try_lock() {
+            if WATCH.load(Ordering::Acquire) == CLOSED { return; }
             let now = Instant::now();
             if let Some((at, old)) = slot.as_mut() {
                 if old.capacity() == bytes.capacity() && now.duration_since(*at) < TTL {

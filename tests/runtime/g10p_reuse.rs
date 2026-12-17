@@ -4,7 +4,7 @@ include!("@GEN@");
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::{Barrier, atomic::{AtomicUsize, Ordering::SeqCst}};
 use std::time::{Duration, Instant};
-use pruv_impl::pruv_proc_output::{enter, spare};
+use pruv_impl::pruv_proc_output::{enter, spare, Alarm};
 
 // Track just the two competing allocations, including the one the slot rejects.
 const RACE_CAP: usize = 640 * 1024 + 3;
@@ -145,4 +145,42 @@ fn main() {
     let partial = capture(1536 * 1024, 4 << 20);
     assert_eq!(partial.capacity(), 2 << 20);
     assert!(scope.recycler(&partial).is_none());
+
+    // The host can opt in after unmanaged use. Claim only one alarm,
+    // simulate its ticks and verify that renewal moves the next deadline.
+    let alarm = Alarm::claim().unwrap();
+    assert!(Alarm::claim().is_none());
+    assert_eq!(Alarm::delay(), Duration::from_secs(5));
+    assert!(alarm.remaining().is_none());
+    recycle(Vec::with_capacity(RACE_CAP));
+    assert_eq!(LIVE.load(SeqCst), 1);
+    spare().as_mut().unwrap().0 = Instant::now() - Duration::from_secs(2);
+    let left = alarm.remaining().unwrap();
+    assert!(left <= Duration::from_secs(3));
+    recycle(Vec::with_capacity(RACE_CAP));
+    assert!(alarm.remaining().unwrap() > left);
+    assert_eq!(LIVE.load(SeqCst), 1);
+    spare().as_mut().unwrap().0 = Instant::now() - Alarm::delay();
+    assert!(alarm.remaining().is_none());
+    assert_eq!(LIVE.load(SeqCst), 0);
+    recycle(Vec::with_capacity(RACE_CAP));
+    drop(alarm);
+    assert_eq!(LIVE.load(SeqCst), 0);
+    // A late finalizer may run after host teardown.
+    recycle(Vec::with_capacity(RACE_CAP));
+    assert!(spare().is_none());
+    assert_eq!(LIVE.load(SeqCst), 0);
+    // A racing return must never outlive the alarm, in either lock order.
+    let next = Alarm::claim().unwrap();
+    recycle(Vec::with_capacity(RACE_CAP));
+    assert_eq!(LIVE.load(SeqCst), 1);
+    let start = Barrier::new(2);
+    std::thread::scope(|s| {
+        s.spawn(|| { start.wait(); recycle(Vec::with_capacity(RACE_CAP)); });
+        start.wait();
+        drop(next);
+    });
+    assert!(spare().is_none());
+    assert_eq!(LIVE.load(SeqCst), 0);
+    drop(Alarm::claim().unwrap());
 }
