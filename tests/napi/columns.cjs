@@ -4,6 +4,7 @@ const { Worker, isMainThread, workerData } = require('node:worker_threads')
 const api = require(process.argv[2])
 
 async function workerCommands() {
+  await checkCommandCaps()
   const exec = code => api.execFile(process.execPath, ['-e', code])
   assert.equal(await exec('process.stdout.write("ok")'), 'ok')
   await assert.rejects(api.execFile('', []), { code: 'InvalidArg', message: /requires violated/ })
@@ -45,6 +46,41 @@ async function checkWorkerCommands() {
     server.close()
     if (worker && worker.threadId !== -1) await worker.terminate()
   }
+}
+
+async function checkCommandCaps() {
+  const threshold = 128 * 1024
+  const max = 2 ** 21
+  // Compact Latin-1 is copied on both hosts, so each eligible result
+  // returns its allocation before the next call, independent of GC timing.
+  const args = (n, cap) => [process.execPath, ['-e',
+    `process.stdout.write("é".repeat(${n >> 1}) + "x".repeat(${n % 2}))`], cap]
+  const expected = n => 'é'.repeat(n >> 1) + 'x'.repeat(n % 2)
+  for (const cap of [threshold - 1, threshold, threshold + 1, 384 * 1024, max + 1]) {
+    const eligible = cap > threshold && cap <= max
+    const before = api.spareTakes()
+    const held = api.execCappedSync(...args(cap, cap))
+    assert.equal(api.lastRecyclable(), eligible, `sync cap ${cap}`)
+    assert.equal(api.spareTakes(), before, 'different caps cannot share storage')
+    const pending = api.execCapped(...args(cap, cap))
+    assert.ok(pending instanceof Promise)
+    assert.equal(await pending, expected(cap))
+    assert.equal(api.lastRecyclable(), eligible, `async cap ${cap}`)
+    assert.equal(api.spareTakes(), before + Number(eligible))
+    assert.equal(api.execCappedSync(...args(cap, cap)), expected(cap))
+    assert.equal(api.spareTakes(), before + 2 * Number(eligible))
+    assert.equal(held, expected(cap))
+  }
+  // Neither a short result nor an error should supply a spare.
+  const cap = 512 * 1024
+  const before = api.spareTakes()
+  assert.equal(await api.execCapped(...args(threshold + 1, cap)), expected(threshold + 1))
+  assert.equal(api.lastRecyclable(), false)
+  const overflow = { code: 'GenericFailure', message: /Pruv Err: 8/ }
+  assert.throws(() => api.execCappedSync(...args(cap + 1, cap)), overflow)
+  await assert.rejects(api.execCapped(...args(cap + 1, cap)), overflow)
+  assert.equal(await api.execCapped(...args(cap, cap)), expected(cap))
+  assert.equal(api.spareTakes(), before)
 }
 
 async function checkCommandStrings() {
@@ -251,8 +287,9 @@ async function check() {
     ['a😀'.repeat(14000), 0, 'wide'], ['a😀'.repeat(14000), 14000, 'in-place'],
     ['a한'.repeat(16384), 0, 'in-place'], ['한a'.repeat(16384) + 'x', 1, 'in-place'],
   ]) assert.equal(api.checkEncoding(s, spare, expected), s)
-  await checkCommandStrings()
   await checkWorkerCommands()
+  await checkCommandCaps()
+  await checkCommandStrings()
   const storage = new Float64Array([2.5])
   assert.equal(api.writeSnapshot(new Uint8Array(storage.buffer), storage), 2.5)
   assert.equal(new Uint8Array(storage.buffer)[0], 1)

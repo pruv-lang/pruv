@@ -1222,6 +1222,8 @@ pub struct Options<'a> {
     /// as JS strings, taking precedence over owned_output only for these results.
     /// Requires Node-API 10. Set to false for the default Node ABI.
     pub external_string: bool,
+    /// Whether the generated module uses proc_run, including through dependencies.
+    pub uses_proc_run: bool,
     /// --napi-sync public names.
     pub sync: &'a [String],
     /// Internal names of the entries selected by --napi-async (see select_async).
@@ -1350,7 +1352,6 @@ fn emit_glue(rs: &str, program: &Program, options: &Options<'_>, llvm: bool) -> 
         external_string: options.external_string,
         proc_output: false,
     };
-    let proc_run = options.external_string && rs.lines().any(|line| line == "pub(crate) mod pruv_proc_output {");
     if emitter.owned_output {
         emitter.records.push_str("    use napi::bindgen_prelude::Float64Array;\n");
     }
@@ -1379,7 +1380,7 @@ fn emit_glue(rs: &str, program: &Program, options: &Options<'_>, llvm: bool) -> 
             continue;
         }
         let proc = f.effects.iter().any(|e| e == "proc");
-        emitter.proc_output = proc_run && proc;
+        emitter.proc_output = options.external_string && options.uses_proc_run && proc;
         let inline = immediate.remove(public_name.as_ref());
         let sync_fs = inline && f.effects.iter().any(|e| e == "fs");
         if inline && (!(proc || sync_fs) || f.effects.iter().any(|e| !matches!(e.as_str(), "proc" | "fs" | "alloc"))) {

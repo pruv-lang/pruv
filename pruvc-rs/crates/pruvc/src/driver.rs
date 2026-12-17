@@ -474,7 +474,7 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
             } else {
                 Default::default()
             };
-            let (rs_text, manifest) = if a.kind == Kind::Napi {
+            let (rs_text, manifest, uses_proc_run) = if a.kind == Kind::Napi {
                 pruv_core::codegen::gen_rust_napi_states(gprog, a.verify, a.budget, &a.foreign_checks, &a.rust_extern_specs, &napi_async, &a.napi_state)
             } else {
                 pruv_core::codegen::gen_rust_concrete_with_entries(
@@ -485,7 +485,7 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
                     &a.foreign_checks,
                     &a.rust_extern_specs,
                     a.proven_entries,
-                )
+                ).map(|(s, m)| (s, m, false))
             }
             .map_err(|e| match e {
                 // G9 A2: a runtime requires the Rust backend cannot lower yet is a diagnostic (Python PruvError)
@@ -505,6 +505,7 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
                     states: &a.napi_state,
                     owned_output: a.napi_owned_output,
                     external_string: a.napi_external_string,
+                    uses_proc_run,
                     fs_reader: a.rust_extern.iter().any(|name| name == "pruv_fs"),
                 };
                 if a.verify && a.foreign_checks != "all" && a.also_llvm.is_none() {
