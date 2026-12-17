@@ -7,6 +7,8 @@
 // The hand error `(usize, i64)`: the cursor and an A0 error kind (1..17).
 pub struct Fault { position: i64, kind: i64 }
 
+trusted rust fn interrupted() -> bool ensures true = "::pruv_str::interrupted";
+
 pub fn validate_utf8(input: [u8], start: i64, end: i64) -> i64
   requires 0 <= start && start <= end && end <= len(input)
   ensures result == -1 || (start <= result && result < end)
@@ -93,6 +95,7 @@ pub fn skip_whitespace(input: [u8], inout pos: i64, end: i64) -> ()
     let c: i64 = input[pos];
     if c != 32 && c != 9 && c != 10 && c != 13 { return; }
     pos = pos + 1;
+    if pos % 16384 == 0 && interrupted() { return; }
   }
 }
 
@@ -119,7 +122,7 @@ fn digits(input: [u8], inout pos: i64, end: i64) -> Result<(), Fault>
   requires 0 <= pos && pos <= end && end <= len(input)
   ensures old(pos) <= pos && pos <= end
   ensures is_ok(result) ==> old(pos) < pos
-  ensures !is_ok(result) ==> (err_val(result).position == pos && 0 < err_val(result).kind && err_val(result).kind <= 17)
+  ensures !is_ok(result) ==> (err_val(result).position == pos && 0 < err_val(result).kind && err_val(result).kind <= 18)
 {
   if pos == end { return Err::<(), Fault>(Fault { position: pos, kind: 5 }); }
   let first: i64 = input[pos];
@@ -132,6 +135,7 @@ fn digits(input: [u8], inout pos: i64, end: i64) -> Result<(), Fault>
     let c: i64 = input[pos];
     if c < 48 || c > 57 { return Ok::<(), Fault>(()); }
     pos = pos + 1;
+    if pos % 16384 == 0 && interrupted() { return Err::<(), Fault>(Fault { position: pos, kind: 18 }); }
   }
   return Ok::<(), Fault>(());
 }
@@ -141,7 +145,7 @@ pub fn scan_number(input: [u8], inout pos: i64, end: i64) -> Result<(), Fault>
   requires 0 <= pos && pos <= end && end <= len(input)
   ensures old(pos) <= pos && pos <= end
   ensures is_ok(result) ==> old(pos) < pos
-  ensures !is_ok(result) ==> (err_val(result).position == pos && 0 < err_val(result).kind && err_val(result).kind <= 17)
+  ensures !is_ok(result) ==> (err_val(result).position == pos && 0 < err_val(result).kind && err_val(result).kind <= 18)
 {
   if pos < end && input[pos] == 45 { pos = pos + 1; }
   if pos == end { return Err::<(), Fault>(Fault { position: pos, kind: 5 }); }

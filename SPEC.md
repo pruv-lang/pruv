@@ -9663,12 +9663,32 @@ borrow a handle declared as `"::pruv_fs::Cancel"` as its first parameter, or imm
 after a native process state. The latter also permits `fs` alongside `proc` and optional
 `alloc`. Use the default worker mode. A synchronous export, a consuming input or a
 returned Cancel is rejected (`codegen/napi_glue` or an earlier `type/entry_signature`
-for an invalid handle signature). The required JS argument is an AbortSignal. Use napi-rs 3.17.0 for its
+for an invalid handle signature). The required JS argument is an AbortSignal or a PruvCancel from this module.
+Constructing `new PruvCancel()` creates one shared atomic stop flag. Its `cancel()`
+sets the flag permanently for every call sharing it. Workers retain the flag, not
+the JS object, and poll it directly without listeners or JS calls. This alternative
+controls cooperation only. For an AbortSignal, use napi-rs 3.17.0 for its
 standalone abort callbacks, including immediate notification for an already aborted signal.
 The worker receives its own flag. Aborting sets the flag on the JS thread, observable
 at the next `cancelled` check. An already aborted input starts set. This signal alone
 neither skips the call nor changes its settlement. A blocking operation must finish
-before the next check. A separate optional final signal still controls delivery as in
+before the next check. For private sequential reads, `pruv_fs::read_next` may return a
+short prefix even before EOF. Callers poll between calls. Outside a scope the full
+buffer is offered to the OS. Within an `enter_cancel` scope, `read_next` limits
+each call to 192 KiB and checks the active flag before and after each OS read,
+including interrupted attempts. On observing
+cancellation it returns zero with `CANCELLED` (5). Discard the buffer, as the
+cursor may have advanced. The owner closes the file before returning a cancelled
+operation. Setting the flag does not wait for cleanup or change completed results.
+On Windows the same scope covers `open_read`, `lstat` and `stat`. A cancelled
+open or query returns no value and code 5. Each synchronous open, handle query
+or sequential read registers its worker separately. Cancellation requests an
+interrupt of pending I/O on those workers only. A request may miss the start
+of a call or be ignored by the driver. The flag checks still apply. Registration
+ends before closing a newly opened file, retrying or reusing the worker. A
+borrowed file remains the owner's responsibility. See the [file cancellation
+tests](bridge/fs/tests/cancel.rs).
+A separate optional final signal still controls delivery as in
 R-7-9c. Passing the same signal twice requests both behaviors, including AbortError
 on cancelled delivery. State reservations, FIFO order and failure rules follow R-7-9d.
 Each call releases its derived listeners on completion, rejection or skipped submission.

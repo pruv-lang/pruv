@@ -8515,6 +8515,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             rstr(&format!("pruv: foreign panic: {}\n", disp))
         ));
         body.push("let pruv_fg = pruv_ForeignGuard;".to_string());
+        let foreign_call = body.len();
         body.push(format!("let result: {} = {}({});", rt, path, args));
         body.push("::std::mem::forget(pruv_fg);".to_string());
         if f.borrowed_result && crate::borrowed::is_option_str_view(&f.ret) {
@@ -8547,8 +8548,16 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     let checks: Vec<String> = s.fields.iter().filter(|field| key_is_collection(&field.ty))
                         .map(|field| format!("(pruv_value.{}.len() as u128) > (1u128 << 40)", field.name)).collect();
                     if !checks.is_empty() {
-                        body.push(format!("if result.iter().any(|pruv_value| {}) {{ pruv_g6_repr({}); }}",
-                            checks.join(" || "), rstr(&format!("{}: result field length", disp))));
+                        let condition = checks.join(" || ");
+                        let message = rstr(&format!("{}: result field length", disp));
+                        if path == "::pruv_fs::readdir_cancel" {
+                            // Fuse the G6 guard with the cancellable collection loop.
+                            body[foreign_call] = format!(
+                                "let result: {rt} = {path}_checked({args}, |pruv_value| {{ if {condition} {{ pruv_g6_repr({message}); }} }});"
+                            );
+                        } else {
+                            body.push(format!("if result.iter().any(|pruv_value| {condition}) {{ pruv_g6_repr({message}); }}"));
+                        }
                     }
                 }
             }

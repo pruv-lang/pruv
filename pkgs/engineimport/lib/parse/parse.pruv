@@ -46,7 +46,7 @@ fn string_token(input: [u8], start: i64, end: i64, inout pos: i64) -> Result<boo
     // Bound both the scan and UTF-8 validation. A long or escaped string
     // continues through the scalar loop with periodic cancellation points.
     let mut bound: i64 = end;
-    if end-pos > 65536 { bound = pos+65536; }
+    if end-pos > 16384 { bound = pos+16384; }
     let stop: i64 = skip_to_escape(input,pos,bound);
     if stop < bound && input[stop] == 34 {
       let invalid: i64 = crate::lex::validate_utf8(input,pos,stop);
@@ -819,7 +819,7 @@ fn scan_records(input: [u8], inout tape: [i64], max_records: i64, max_depth: i64
 
 // JSON entry checks UTF-8 while scanning each string.
 trusted rust fn interrupted() -> bool ensures true = "::pruv_str::interrupted";
-fn record_json(input: [u8], inout pos: i64, inout tape: [i64], parent: i64, depth: i64, key: bool) -> Result<(), crate::lex::Fault> ! alloc
+fn record_json(input: [u8], inout pos: i64, inout poll_at: i64, inout tape: [i64], parent: i64, depth: i64, key: bool) -> Result<(), crate::lex::Fault> ! alloc
   requires 0 <= pos && pos <= len(input) && len(input) <= crate::json::MAX_INPUT
   requires 0 <= depth && depth <= 128 && len(tape) % 6 == 0 && len(tape) <= crate::json::MAX_TAPE
   requires len(tape) > 0 ==> (0 <= parent && 6 * parent < len(tape) && (tape[6 * parent] == 5 || tape[6 * parent] == 6) && tape[6 * parent + 1] < pos)
@@ -841,8 +841,9 @@ fn record_json(input: [u8], inout pos: i64, inout tape: [i64], parent: i64, dept
   ensures (!key && depth < 128 && len(old(tape)) < crate::json::MAX_TAPE && old(pos) + 2 == len(input) && input[old(pos)] == 123 && input[old(pos) + 1] == 125) ==> (is_ok(result) && pos == len(input))
   decreases 5 * (129 - depth) + 2
 {
-  if len(input) > 65536 && pos+2 < len(input) && len(tape) % 1536 == 0 && interrupted() {
-    return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 18 });
+  if pos >= poll_at && pos+2 < len(input) {
+    if interrupted() { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 18 }); }
+    poll_at = pos+16384;
   }
   let end: i64 = len(input);
   crate::lex::skip_whitespace(input, inout pos, end);
@@ -859,10 +860,10 @@ fn record_json(input: [u8], inout pos: i64, inout tape: [i64], parent: i64, dept
     if key { kind = 7; }
   } else if byte == 91 {
     reveal starts_from;
-    return open_container_json(input, inout pos, inout tape, parent, depth, 5);
+    return open_container_json(input, inout pos, inout poll_at, inout tape, parent, depth, 5);
   } else if byte == 123 {
     reveal starts_from;
-    return open_container_json(input, inout pos, inout tape, parent, depth, 6);
+    return open_container_json(input, inout pos, inout poll_at, inout tape, parent, depth, 6);
   } else if byte == 110 {
     crate::lex::scan_literal(input, inout pos, end, "null")?;
   } else if byte == 102 {
@@ -890,7 +891,7 @@ fn record_json(input: [u8], inout pos: i64, inout tape: [i64], parent: i64, dept
   return Ok::<(), crate::lex::Fault>(());
 }
 
-fn open_container_json(input: [u8], inout pos: i64, inout tape: [i64], parent: i64, depth: i64, kind: i64) -> Result<(), crate::lex::Fault> ! alloc
+fn open_container_json(input: [u8], inout pos: i64, inout poll_at: i64, inout tape: [i64], parent: i64, depth: i64, kind: i64) -> Result<(), crate::lex::Fault> ! alloc
   requires 0 <= pos && pos < len(input) && len(input) <= crate::json::MAX_INPUT
   requires 0 <= depth && depth <= 128 && len(tape) % 6 == 0 && len(tape) <= crate::json::MAX_TAPE
   requires kind == 5 || kind == 6
@@ -926,12 +927,12 @@ fn open_container_json(input: [u8], inout pos: i64, inout tape: [i64], parent: i
   reveal ordered;
   reveal object_members;
   reveal starts_from;
-  let children: i64 = container_json(input, inout pos, inout tape, id, depth + 1, kind == 6)?;
+  let children: i64 = container_json(input, inout pos, inout poll_at, inout tape, id, depth + 1, kind == 6)?;
   set_header(inout tape, base, id, start, pos, children, kind == 6);
   return Ok::<(), crate::lex::Fault>(());
 }
 
-fn container_json(input: [u8], inout pos: i64, inout tape: [i64], id: i64, depth: i64, object: bool) -> Result<i64, crate::lex::Fault> ! alloc
+fn container_json(input: [u8], inout pos: i64, inout poll_at: i64, inout tape: [i64], id: i64, depth: i64, object: bool) -> Result<i64, crate::lex::Fault> ! alloc
   requires 0 <= pos && pos <= len(input) && len(input) <= crate::json::MAX_INPUT
   requires 1 <= depth && depth <= 128 && len(tape) % 6 == 0 && len(tape) <= crate::json::MAX_TAPE
   requires 0 <= id && len(tape) == 6 * id + 6 && (tape[6 * id] == 5 || tape[6 * id] == 6) && tape[6 * id + 1] < pos
@@ -990,7 +991,7 @@ fn container_json(input: [u8], inout pos: i64, inout tape: [i64], id: i64, depth
   {
     if object {
       ghost let key_start: i64 = len(tape) / 6;
-      record_json(input, inout pos, inout tape, id, depth, true)?;
+      record_json(input, inout pos, inout poll_at, inout tape, id, depth, true)?;
       reveal contained, member_run in {
         assert object ==> member_run(tape, id, len(tape) / 6, true);
       }
@@ -1021,7 +1022,7 @@ fn container_json(input: [u8], inout pos: i64, inout tape: [i64], id: i64, depth
     assert linked(tape, id + 1, value_start, id);
     assert object_members(tape, id + 1, value_start);
     assert object ==> member_run(tape, id, value_start, true);
-    record_json(input, inout pos, inout tape, id, depth, false)?;
+    record_json(input, inout pos, inout poll_at, inout tape, id, depth, false)?;
     reveal contained, member_run in {
       assert object ==> member_run(tape, id, len(tape) / 6, false);
     }
@@ -1083,7 +1084,8 @@ fn scan_records_json(input: [u8], inout tape: [i64]) -> Result<(), crate::lex::F
   arr_reserve(inout tape, 192);
   let n: i64 = len(input);
   let mut pos: i64 = 0;
-  record_json(input, inout pos, inout tape, -1, 0, false)?;
+  let mut poll_at: i64 = 16384;
+  record_json(input, inout pos, inout poll_at, inout tape, -1, 0, false)?;
   crate::lex::skip_whitespace(input, inout pos, n);
   if pos != n { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 11 }); }
   navigation(tape, pos);
@@ -1304,9 +1306,26 @@ pub fn parse_json(input: [u8]) -> crate::json::JsonParse from(input) ! alloc
   let root: Result<(), crate::lex::Fault> = scan_records_json(input, inout tape);
   match root {
     Err(fault) => {
+      if n >= 16384 && interrupted() { return crate::json::JsonParse::Failed(crate::json::JsonError { position: fault.position, kind: 18 }); }
       if fault.kind != 4 && fault.kind != 18 {
-        let invalid: i64 = crate::lex::validate_utf8(input, fault.position, n);
-        if invalid >= 0 { return crate::json::JsonParse::Failed(crate::json::JsonError { position: invalid, kind: 4 }); }
+        // Keep the first UTF-8 error, including a scalar split by a poll boundary.
+        let mut at: i64 = fault.position;
+        while at < n
+          invariant 0 <= at && at <= n && n == len(input)
+          decreases n-at
+        {
+          let stop: i64 = if n-at > 16384 { at+16384 } else { n };
+          let invalid: i64 = crate::lex::validate_utf8(input, at, stop);
+          if invalid >= 0 {
+            if stop == n || invalid <= stop-4 {
+              return crate::json::JsonParse::Failed(crate::json::JsonError { position: invalid, kind: 4 });
+            }
+            at = invalid;
+          } else { at = stop; }
+          if at < n && interrupted() {
+            return crate::json::JsonParse::Failed(crate::json::JsonError { position: at, kind: 18 });
+          }
+        }
       }
       return crate::json::JsonParse::Failed(crate::json::JsonError { position: fault.position, kind: fault.kind });
     }

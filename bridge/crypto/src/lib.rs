@@ -1,9 +1,73 @@
 //! Streaming primitives for checked Rust entries. The Pruv declarations
 //! require the output slice to hold at least 32 bytes.
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 use sha2::Digest;
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 pub use sha2::Sha256;
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub use apple::Sha256;
+
+// CommonCrypto is part of libSystem. Keep the system ABI confined to this
+// adapter, including the 32-bit length of each individual update.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[allow(unsafe_code)]
+mod apple {
+    use sha2::digest::{consts::U32, FixedOutput, HashMarker, Output, OutputSizeUser, Update};
+
+    // CommonCrypto/CommonDigest.h, CC_SHA256_CTX. All fields are CC_LONG (u32).
+    #[repr(C)]
+    #[derive(Clone)]
+    pub struct Sha256 {
+        count: [u32; 2],
+        hash: [u32; 8],
+        wbuf: [u32; 16],
+    }
+
+    unsafe extern "C" {
+        fn CC_SHA256_Init(ctx: *mut Sha256) -> i32;
+        fn CC_SHA256_Update(ctx: *mut Sha256, data: *const u8, len: u32) -> i32;
+        fn CC_SHA256_Final(out: *mut u8, ctx: *mut Sha256) -> i32;
+    }
+
+    impl Default for Sha256 {
+        fn default() -> Self {
+            let mut ctx = Self {
+                count: [0; 2],
+                hash: [0; 8],
+                wbuf: [0; 16],
+            };
+            // SAFETY: ctx is an exclusive, correctly aligned CC_SHA256_CTX.
+            assert_eq!(unsafe { CC_SHA256_Init(&mut ctx) }, 1);
+            ctx
+        }
+    }
+
+    impl HashMarker for Sha256 {}
+    impl OutputSizeUser for Sha256 {
+        type OutputSize = U32;
+    }
+
+    impl Update for Sha256 {
+        fn update(&mut self, data: &[u8]) {
+            for part in data.chunks(u32::MAX as usize) {
+                // SAFETY: initialized, exclusive context and a live slice of this exact length.
+                assert_eq!(
+                    unsafe { CC_SHA256_Update(self, part.as_ptr(), part.len() as u32) },
+                    1
+                );
+            }
+        }
+    }
+
+    impl FixedOutput for Sha256 {
+        fn finalize_into(mut self, out: &mut Output<Self>) {
+            // SAFETY: the digest output owns 32 writable bytes, disjoint from the consumed context.
+            assert_eq!(unsafe { CC_SHA256_Final(out.as_mut_ptr(), &mut self) }, 1);
+        }
+    }
+}
 
 #[inline]
 pub fn sha256_begin() -> Sha256 {
