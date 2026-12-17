@@ -1,6 +1,41 @@
 const assert = require('node:assert/strict')
 const api = require(process.argv[2])
 
+async function checkCommandStrings() {
+  const command = expr => [process.execPath, ['-e', `process.stdout.write(${expr})`]]
+  const small = command('"ok"')
+  assert.equal(await api.execSerial(api.newSession(), ...small), 'ok')
+  assert.equal(await api.execCancel(new AbortController().signal, ...small), 'ok')
+  assert.equal(await api.execMixed(...small), 'ok')
+  assert.equal(await api.ordinary(7), 7)
+
+  const cap = 2 ** 21
+  const other = command('"B".repeat(2097152)')
+  for (const [expr, expected] of [
+    ['"A".repeat(2097152)', 'A'.repeat(cap)],
+    ['"한".repeat(699050) + "é"', '한'.repeat(699050) + 'é'],
+  ]) {
+    let held = api.execSync(...command(expr))
+    assert.equal(held, expected)
+    for (let i = 0; i < 3; i++) {
+      assert.equal(await api.execFile(...other), 'B'.repeat(cap))
+      assert.equal(held, expected)
+    }
+    held = null
+    await new Promise(resolve => setImmediate(resolve))
+    global.gc()
+    const before = api.spareTakes()
+    assert.equal(await api.execFile(...other), 'B'.repeat(cap))
+    assert.equal(api.spareTakes(), before + 1)
+  }
+  // The ASCII prefix forces a copy. The slot is available before the next GC.
+  const copied = api.execSync(...command('"a" + "é".repeat(1048575) + "a"'))
+  const before = api.spareTakes()
+  assert.equal(api.execSync(...other), 'B'.repeat(cap))
+  assert.equal(api.spareTakes(), before + 1)
+  assert.equal(copied, 'a' + 'é'.repeat(1048575) + 'a')
+}
+
 async function check() {
   const item = { name: 'wanted', text: 'ok', skip: false }
   const unused = new Proxy({}, { get() { throw new Error('unused row') } })
@@ -59,7 +94,13 @@ async function check() {
   assert.equal(batch.values[0], 5)
   assert.equal(await promise, 5)
   await assert.rejects(api.queued(f, AbortSignal.abort()), { name: 'AbortError' })
-  for (const s of ['hi', 'a'.repeat(65536), '한'.repeat(65536)]) assert.equal(api.echo(s), s)
+  const wide = '한'.repeat(21845) // 65535 bytes, one spare byte per scalar
+  for (const s of [
+    'hi', 'a'.repeat(65536), '한'.repeat(65536), 'a' + wide,
+    wide, wide + 'a', wide + 'aa', wide + 'a'.repeat(21845), wide + 'a'.repeat(21846),
+    '😀é'.repeat(12000), wide + '\0😀é', 'a\0' + 'é'.repeat(32768),
+  ]) assert.equal(api.echo(s), s)
+  await checkCommandStrings()
   const storage = new Float64Array([2.5])
   assert.equal(api.writeSnapshot(new Uint8Array(storage.buffer), storage), 2.5)
   assert.equal(new Uint8Array(storage.buffer)[0], 1)

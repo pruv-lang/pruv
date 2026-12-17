@@ -104,7 +104,7 @@ const EXTERNAL_STRING: &str = r#"
 
     impl napi::bindgen_prelude::ToNapiValue for PruvExternalString {
         unsafe fn to_napi_value(env: napi::sys::napi_env, value: Self) -> napi::Result<napi::sys::napi_value> {
-            use napi::sys;
+            use napi::{sys, bindgen_prelude::ToNapiValue};
             use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 
             struct Owner {
@@ -131,11 +131,10 @@ const EXTERNAL_STRING: &str = r#"
                 owner.finalized.store(true, Ordering::Release);
             }
 
-            let mut result = std::ptr::null_mut();
             if matches!(value.encoding, Encoding::Utf8) {
-                napi::check_status!(unsafe {
-                    sys::napi_create_string_utf8(env, value.bytes.as_ptr().cast(), value.bytes.len() as _, &mut result)
-                })?;
+                // Only the Utf16 path rewrites the original String's bytes.
+                let text = unsafe { std::str::from_utf8_unchecked(&value.bytes) };
+                let result = unsafe { <&str as ToNapiValue>::to_napi_value(env, text) }?;
                 if let Some(recycle) = value.recycle {
                     recycle(value.bytes);
                 }
@@ -147,6 +146,7 @@ const EXTERNAL_STRING: &str = r#"
             let owner = Arc::new(Owner { value, finalized: AtomicBool::new(false) });
             let hint = Arc::into_raw(Arc::clone(&owner));
             let bytes = &owner.value.bytes;
+            let mut result = std::ptr::null_mut();
             let mut copied = false;
             let status = unsafe {
                 if matches!(owner.value.encoding, Encoding::Utf16) {
