@@ -11,6 +11,18 @@ async function checkCommandStrings() {
 
   const cap = 2 ** 21
   const other = command('"B".repeat(2097152)')
+  // Both commands fill the 2 MiB slot. The expanding one must release
+  // its original bytes immediately. The next one can keep them in JS.
+  const wide = api.execSync(...command('"a😀".repeat(419430) + "aa"'))
+  const afterWide = api.spareTakes()
+  const mixed = api.execSync(...command('"a한".repeat(524288)'))
+  assert.equal(api.spareTakes(), afterWide + 1)
+  const afterMixed = api.spareTakes()
+  const copiedMixed = api.lastCopied()
+  assert.equal(api.execSync(...other), 'B'.repeat(cap))
+  assert.equal(api.spareTakes(), afterMixed + Number(copiedMixed))
+  assert.equal(wide, 'a😀'.repeat(419430) + 'aa')
+  assert.equal(mixed, 'a한'.repeat(524288))
   for (const [expr, expected] of [
     ['"A".repeat(2097152)', 'A'.repeat(cap)],
     ['"한".repeat(699050) + "é"', '한'.repeat(699050) + 'é'],
@@ -36,8 +48,30 @@ async function checkCommandStrings() {
   assert.equal(copied, 'a' + 'é'.repeat(1048575) + 'a')
 }
 
+function checkStringLimit() {
+  assert.equal(api.maxStringUnits(), require('node:buffer').constants.MAX_STRING_LENGTH)
+  assert.throws(() => api.oversized(2 ** 31 - 1), { code: 'GenericFailure' })
+  assert.throws(() => api.oversized(2 ** 31), { code: 'InvalidArg' })
+  // Only externalText has a reduced limit. Cover Latin-1, in-place UTF-16
+  // and expanding UTF-16, counting surrogate pairs as two code units.
+  for (const s of ['a'.repeat(65536), 'a한'.repeat(32768), 'a😀'.repeat(21845) + 'a']) {
+    assert.equal(s.length, 65536)
+    assert.equal(api.externalText(s, true), s)
+    assert.throws(() => api.externalText(s + 'a', true), {
+      code: 'GenericFailure',
+      message: 'Failed to convert rust `&str` into napi `string`',
+    })
+    assert.equal(api.externalText(s + 'a', false), null)
+  }
+}
+
 async function check() {
   const item = { name: 'wanted', text: 'ok', skip: false }
+  checkStringLimit()
+  for (const n of [19, 20, 23, 24]) {
+    assert.equal(api.isInline('x'.repeat(n)), n === 19)
+    assert.equal(api.isInline('x'.repeat(n - 4) + '😀'), n === 19)
+  }
   for (let n = 0; n <= 25; n++) {
     for (const suffix of ['', '\0', 'é', '한', '😀', '\ud800', '\udc00']) {
       const text = 'x'.repeat(n) + suffix
@@ -74,6 +108,14 @@ async function check() {
   let fields = 0
   assert.ok(api.repeatRead([{ ...item, get text() { fields++; return 'ok' } }]))
   assert.equal(fields, 1)
+  assert.equal(api.compareText([item]), true)
+  assert.equal(api.compareText([{ ...item, text: 'okay' }]), false)
+  let names = 0
+  const changing = [{ ...item, get name() { return ++names === 1 ? 'first' : '한'.repeat(8) } }]
+  assert.equal(api.repeatName(changing), 'first')
+  assert.equal(names, 1)
+  assert.equal(api.repeatName(changing), '한'.repeat(8))
+  assert.equal(names, 2)
   for (const call of [api.checkedCount, api.calledCount, api.forwardCount, api.wholeRow]) assert.throws(() => call([{}]))
   assert.throws(() => api.choose([{ ...item, text: 1 }]))
   assert.deepEqual(api.keepItems([item]), [item])
@@ -133,9 +175,9 @@ async function check() {
   for (const [s, spare, expected] of [
     [wide, 0, 'copy'], ['a'.repeat(65536), 0, 'latin1'],
     ['é'.repeat(32768), 0, 'copy'], ['a'.repeat(65536) + '한', 0, 'copy'],
-    ['a' + wide, 0, 'shorter'], ['a😀é한'.repeat(6554), 0, 'in-place'],
+    ['a' + wide, 0, 'shorter'], ['!' + wide, 0, 'wide'], ['a😀é한'.repeat(6554), 0, 'in-place'],
     ['a😀'.repeat(14000), 0, 'wide'], ['a😀'.repeat(14000), 14000, 'in-place'],
-    ['한a'.repeat(16384) + 'x', 1, 'in-place'],
+    ['a한'.repeat(16384), 0, 'in-place'], ['한a'.repeat(16384) + 'x', 1, 'in-place'],
   ]) assert.equal(api.checkEncoding(s, spare, expected), s)
   await checkCommandStrings()
   const storage = new Float64Array([2.5])
@@ -145,7 +187,7 @@ async function check() {
     const text = api[label + 'Text']
     const values = api[label + 'Values']([1.25])
     assert.equal(text('x', false), null)
-    for (const s of ['한글', 'z'.repeat(65536)]) {
+    for (const s of ['한글', 'z'.repeat(65536), 'a한'.repeat(16384), 'a😀'.repeat(14000)]) {
       assert.deepEqual(text(s, true), label === 'owned' ? Buffer.from(s) : s)
     }
     assert.deepEqual(values, label === 'owned' ? new Float64Array([1.25]) : [1.25])

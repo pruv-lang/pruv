@@ -40,6 +40,18 @@ pub fn batch(take values: Vec<f64>, keep: bool) -> Option<ColumnBatch> ! alloc {
   return None::<ColumnBatch>;
 }
 fn matches_text(s: String) -> bool { return string_eq(s, "ok"); }
+pub fn compare_text(items: Vec<Item>) -> bool {
+  if len(items) == 0 { return false; }
+  let item: ref Item = vec_get::<Item>(items, 0);
+  return str_cmp(item.text, "ok") == 0;
+}
+pub fn repeat_name(items: Vec<Item>) -> String ! alloc {
+  if len(items) == 0 { return string_new(); }
+  let item: ref Item = vec_get::<Item>(items, 0);
+  let name: ref str = item.name;
+  if string_eq(item.name, name) { return string_from(name); }
+  return string_new();
+}
 pub fn repeat_read(items: Vec<Item>) -> bool ! alloc {
   if len(items) == 0 { return false; }
   let item: ref Item = vec_get::<Item>(items, 0);

@@ -45,7 +45,10 @@ mod pruv_node {
 
 // Prepare owned bytes on the worker. Only ToNapiValue calls Node on the JS thread.
 const EXTERNAL_STRING: &str = r#"
-    enum Encoding { Utf8, Latin1, Utf16, Wide(Vec<u16>) }
+    // V8 String::kMaxLength counts code units, not UTF-8 bytes. Node can
+    // allocate an external resource before V8 rejects an oversized string.
+    const MAX_STRING_UNITS: usize = if usize::BITS == 32 { (1 << 28) - 16 } else { (1 << 29) - 24 };
+    enum Encoding { Utf8, Latin1, Utf16, Wide(Vec<u16>), TooLong(usize) }
     pub struct PruvExternalString {
         bytes: Vec<u8>,
         encoding: Encoding,
@@ -53,6 +56,12 @@ const EXTERNAL_STRING: &str = r#"
     }
 
     impl PruvExternalString {
+        // Drop the input without allocating a wide buffer. Report the error
+        // at JS delivery, just like an ordinary napi-rs string conversion.
+        fn too_long(units: usize) -> Self {
+            Self { bytes: Vec::new(), encoding: Encoding::TooLong(units), recycle: None }
+        }
+
         fn new(recycle: Option<fn(Vec<u8>)>, text: String) -> Self {
             let len = text.len();
             if len < 64 * 1024 {
@@ -63,6 +72,7 @@ const EXTERNAL_STRING: &str = r#"
             let base = 64 * blocks.iter().take_while(|block| block.is_ascii()).count();
             let prefix = base + bytes[base..].iter().take_while(|b| b.is_ascii()).count();
             if prefix == len {
+                if len > MAX_STRING_UNITS { return Self::too_long(len); }
                 return Self { bytes: text.into_bytes(), encoding: Encoding::Latin1, recycle };
             }
             // Keep napi-rs's long ASCII prefix and compact Latin-1 conversions.
@@ -81,6 +91,7 @@ const EXTERNAL_STRING: &str = r#"
             ).sum::<isize>() + tail.iter().map(delta).sum::<i8>() as isize;
             // Each signed block sum is in -64..=64. The skipped bytes are ASCII.
             let size = (len + base).checked_add_signed(change).unwrap();
+            if size / 2 > MAX_STRING_UNITS { return Self::too_long(size / 2); }
             if size > text.capacity() || !bytes.as_ptr().cast::<u16>().is_aligned() {
                 let mut units = Vec::with_capacity(size / 2);
                 units.extend(bytes[..prefix].iter().map(|&b| u16::from(b)));
@@ -180,6 +191,12 @@ const EXTERNAL_STRING: &str = r#"
                 owner.finalized.store(true, Ordering::Release);
             }
 
+            if let Encoding::TooLong(units) = value.encoding {
+                // Node rejects lengths above INT_MAX itself. An empty V8
+                // result for a smaller length is a generic failure.
+                let status = if units > i32::MAX as usize { napi::Status::InvalidArg } else { napi::Status::GenericFailure };
+                return Err(napi::Error::new(status, "Failed to convert rust `&str` into napi `string`"));
+            }
             if matches!(value.encoding, Encoding::Utf8) {
                 // Utf8 retains the original String bytes.
                 let text = unsafe { std::str::from_utf8_unchecked(&value.bytes) };
@@ -1584,6 +1601,9 @@ fn row_string_fields<'a>(program: &Program, r: &'a crate::ast::StructDecl) -> Ha
 
 const ROW_STRING: &str = r#"
     pub struct RowString<'a>(RowObject<'a>, &'static std::ffi::CStr, OnceCell<String>);
+    impl AsRef<str> for RowString<'_> {
+        fn as_ref(&self) -> &str { self }
+    }
     impl std::ops::Deref for RowString<'_> {
         type Target = String;
         fn deref(&self) -> &String {
@@ -1606,6 +1626,9 @@ const LAZY_ROWS: &str = r#"
     }
 
     pub struct Text<'a>(RowObject<'a>, &'static std::ffi::CStr, OnceCell<InputText>);
+    impl AsRef<str> for Text<'_> {
+        fn as_ref(&self) -> &str { self }
+    }
     impl Text<'_> {
         #[allow(dead_code)]
         pub fn as_str(&self) -> &str { self }

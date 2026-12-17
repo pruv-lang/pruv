@@ -409,6 +409,15 @@ pub trusted rust type Stop = "::pruv_fs::Cancel";
     # Count successful takes, so output equality alone cannot hide a disabled recycler.
     take = "if let Some((_, bytes)) = spare {"
     assert text.count(take) == 1
+    # A copying host immediately releases even an in-place external string.
+    marker = "napi::check_status!(status)?;\n            Ok(result)"
+    assert text.count(marker) == 1
+    text = text.replace(marker, "COPIED.store(copied, std::sync::atomic::Ordering::Relaxed);\n            " + marker)
+    text = text.replace("mod pruv_node {", """mod pruv_node {
+    static COPIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    #[napi]
+    pub fn last_copied() -> bool { COPIED.load(std::sync::atomic::Ordering::Relaxed) }
+""", 1)
     out.write_text(text.replace(take, take + " TAKES.fetch_add(1, Relaxed);").replace(
         "pub(crate) mod pruv_proc_output {", """pub(crate) mod pruv_proc_output {
     use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -441,6 +450,8 @@ def check_columns(work, compile_entry):
     assert "fn choose(items: &super::pruv_node::Rows" in text
     assert "pub name: Text<'a>" in text and "pub text: RowString<'a>" in text
     assert "fn repeat_read(items: &super::pruv_node::Rows" in text
+    assert "fn compare_text(items: &super::pruv_node::Rows" in text
+    assert "fn repeat_name(items: &super::pruv_node::Rows" in text
     assert "fn export_queued_count(env: napi::Env, a0: Vec<PruvIn_Item>" in text
     assert "fn export_keep_items(a0: Vec<PruvIn_Item>" in text
     for extra in (("--no-verify",), ("--foreign-checks", "all")):
@@ -479,8 +490,34 @@ pub fn {label}_values(take v: Vec<f64>) -> Vec<f64> ! alloc {{ return move v; }}
         assert result.returncode == 0, result
     if "--node" not in sys.argv:
         return
+    # Lower only the Option<String> fixture's limit. Test the real constant
+    # independently in columns, against the Node host loading the addon.
+    external = out.with_name("external.rs")
+    source = external.read_text(encoding="utf-8")
+    limit = next(line for line in source.splitlines() if "const MAX_STRING_UNITS:" in line)
+    external.write_text(source.replace(limit, "    const MAX_STRING_UNITS: usize = 65536;"), encoding="utf-8")
+
+    # Shrinking may legitimately move the allocation. Check before it does,
+    # and simulate a misaligned result without manufacturing an invalid Vec.
+    for old, new in [
+        ("let len = text.len();\n            if len < 64 * 1024", """let original = text.as_ptr();
+            let force_unaligned = text.starts_with('!');
+            let len = text.len();
+            if len < 64 * 1024"""),
+        ("bytes.shrink_to_fit();\n                if !bytes.as_ptr()", """assert_eq!(bytes.as_ptr(), original);
+                bytes.shrink_to_fit();
+                if force_unaligned || !bytes.as_ptr()"""),
+    ]:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
     # Equality alone cannot distinguish an in-place transcode from a fallback.
     probe = r"""
+    #[napi]
+    pub fn max_string_units() -> u32 { MAX_STRING_UNITS as u32 }
+    #[napi]
+    pub fn oversized(units: u32) -> PruvExternalString { PruvExternalString::too_long(units as usize) }
+    #[napi]
+    pub fn is_inline(text: InputText) -> bool { matches!(text.0, TextStorage::Short(..)) }
     #[napi]
     pub fn check_encoding(text: String, spare: u32, expected: String) -> napi::Result<PruvExternalString> {
         let mut text = text.into_boxed_str().into_string();
@@ -495,6 +532,7 @@ pub fn {label}_values(take v: Vec<f64>) -> Vec<f64> ! alloc {{ return move v; }}
             Encoding::Utf16 if result.bytes.as_ptr() == addr => "in-place",
             Encoding::Utf16 => "moved",
             Encoding::Wide(_) => "wide",
+            Encoding::TooLong(_) => "too long",
         };
         if kind != expected { return Err(napi::Error::from_reason(kind)); }
         Ok(result)
