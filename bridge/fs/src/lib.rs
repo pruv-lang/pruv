@@ -140,31 +140,95 @@ mod win {
             Some(Active { state: self, id })
         }
 
-        pub(super) fn wake(&self) {
+        pub(super) fn request_wake(self: &Arc<Self>) {
+            // OpenThread and CancelSynchronousIo can stall the signalling
+            // thread. Publish one helper while registrations are stable.
+            let workers = self.workers();
+            if workers.is_empty() {
+                return;
+            }
+            let state = Arc::clone(self);
+            match std::thread::Builder::new().spawn(move || state.wake(true)) {
+                Ok(helper) => {
+                    *self.helper.lock().unwrap_or_else(|e| e.into_inner()) = Some(helper);
+                }
+                Err(_) => {
+                    // Keep the wake guarantee even under resource pressure.
+                    drop(workers);
+                    self.wake(false);
+                }
+            }
+        }
+
+        fn wake(&self, helper: bool) {
+            // The last stop check may precede the OS call by an arbitrary
+            // scheduling delay. Retry a not-yet-pending request until the
+            // call is cancelled or its registration retires.
+            let mut delay = 1;
+            while self.interrupt_pending() {
+                let timeout = std::time::Duration::from_millis(delay);
+                if helper {
+                    std::thread::park_timeout(timeout);
+                } else {
+                    std::thread::sleep(timeout);
+                }
+                delay = (delay * 2).min(32);
+            }
+        }
+
+        fn interrupt_pending(&self) -> bool {
             use std::os::windows::io::{FromRawHandle, OwnedHandle};
             const THREAD_TERMINATE: u32 = 1;
+            const ERROR_NOT_FOUND: i32 = 1168;
+            let mut retry = false;
+            // SAFETY: no inputs. A synchronous fallback must never wait
+            // for the caller to leave its own registration.
+            let caller = unsafe { GetCurrentThreadId() };
             // Hold the registration lock through the last OS call. Never
             // save an ID to use after the worker can start another request.
             let workers = self.workers();
             for &id in workers.iter() {
+                if id == caller {
+                    continue;
+                }
                 // SAFETY: OpenThread returns null or an owned, non-inherited
                 // handle. The registration keeps the thread ID live. A
-                // denied open or a request not yet pending falls back to
-                // the flag checks. The signalling thread never closes a file.
+                // denied open falls back to the flag checks. The signalling thread never closes a file.
                 unsafe {
                     let raw = OpenThread(THREAD_TERMINATE, 0, id);
                     if !raw.is_null() {
                         let thread = OwnedHandle::from_raw_handle(raw);
-                        CancelSynchronousIo(thread.as_raw_handle());
+                        if CancelSynchronousIo(thread.as_raw_handle()) == 0
+                            && io::Error::last_os_error().raw_os_error() == Some(ERROR_NOT_FOUND)
+                        {
+                            retry = true;
+                        }
                     }
                 }
             }
+            retry
         }
     }
 
     impl Drop for Active<'_> {
         fn drop(&mut self) {
-            self.state.workers().remove(&self.id);
+            let mut workers = self.state.workers();
+            workers.remove(&self.id);
+            if workers.is_empty() && self.state.set.load(Ordering::Relaxed) {
+                // The last worker owns teardown. Release the registry first:
+                // a delayed helper may still need to observe the empty set.
+                let helper = self
+                    .state
+                    .helper
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
+                drop(workers);
+                if let Some(helper) = helper {
+                    helper.thread().unpark();
+                    let _ = helper.join();
+                }
+            }
         }
     }
 
@@ -402,21 +466,34 @@ pub fn read_next(file: &mut File, buf: &mut [u8], err: &mut i64) -> i64 {
 
 #[inline]
 fn read_chunk(file: &mut impl io::Read, buf: &mut [u8], err: &mut i64) -> i64 {
-    POLL.with_borrow(|slot| {
-        let count = if slot.is_some() {
-            buf.len().min(192 * 1024)
-        } else {
-            buf.len()
-        };
-        while let Some(result) = attempt(slot.as_deref(), || file.read(&mut buf[..count])) {
-            match result {
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                other => return output(other, err).unwrap_or(0) as i64,
+    // Select the slice and the polling policy once. Only the OS operation
+    // and its cancellation checks need to repeat after an interruption.
+    POLL.with_borrow(|slot| match slot.as_deref() {
+        None => read_retry(err, || Some(file.read(buf))),
+        Some(state) => {
+            let count = buf.len().min(192 * 1024);
+            let chunk = &mut buf[..count];
+            read_retry(err, || attempt(Some(state), || file.read(chunk)))
+        }
+    })
+}
+
+#[inline]
+fn read_retry(err: &mut i64, mut read: impl FnMut() -> Option<io::Result<usize>>) -> i64 {
+    loop {
+        match read() {
+            Some(Ok(n)) => {
+                *err = 0;
+                return n as i64;
+            }
+            Some(Err(e)) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Some(error) => return output(error, err).unwrap_or(0) as i64,
+            None => {
+                *err = CANCELLED;
+                return 0;
             }
         }
-        *err = CANCELLED;
-        0
-    })
+    }
 }
 
 // Only wrap the individual operation. Retire before releasing a returned
@@ -630,6 +707,8 @@ struct StopState {
     set: AtomicBool,
     #[cfg(windows)]
     active: std::sync::Mutex<std::collections::HashSet<u32>>,
+    #[cfg(windows)]
+    helper: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl Cancel {
@@ -638,7 +717,7 @@ impl Cancel {
         self.state.set.store(true, Ordering::Relaxed);
         #[cfg(windows)]
         if !self.state.set.swap(true, Ordering::Relaxed) {
-            self.state.wake();
+            self.state.request_wake();
         }
     }
 }
@@ -650,6 +729,8 @@ pub fn new_cancel(after: i64) -> Cancel {
             set: AtomicBool::new(after == 0),
             #[cfg(windows)]
             active: std::sync::Mutex::default(),
+            #[cfg(windows)]
+            helper: std::sync::Mutex::default(),
         }),
         remaining: (after > 0).then(|| AtomicI64::new(after)),
     }
@@ -862,6 +943,36 @@ mod tests {
             let n = read_chunk(&mut data.as_slice(), &mut buf[..size], &mut err);
             assert_eq!((n, err), (size.min(192 * 1024) as i64, 0));
             assert_eq!(buf[n as usize - 1], 42);
+        }
+    }
+
+    #[test]
+    fn retry_keeps_scope_and_resets_error() {
+        struct Reader(usize, usize);
+        impl io::Read for Reader {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                assert_eq!(buf.len(), self.0);
+                self.1 += 1;
+                match self.1 {
+                    1 => Err(io::ErrorKind::Interrupted.into()),
+                    2 => Err(io::ErrorKind::NotFound.into()),
+                    3 => Ok(0),
+                    _ => panic!("unexpected retry"),
+                }
+            }
+        }
+        let mut buf = vec![0; 256 * 1024];
+        for scoped in [false, true] {
+            let flag = new_cancel(1);
+            let _scope = scoped.then(|| enter_cancel(&flag));
+            let mut reader = Reader(if scoped { 192 * 1024 } else { buf.len() }, 0);
+            let mut err = -1;
+            assert_eq!(read_chunk(&mut reader, &mut buf, &mut err), 0);
+            assert_eq!((reader.1, err), (2, NOT_FOUND));
+            assert_eq!(read_chunk(&mut reader, &mut buf, &mut err), 0);
+            assert_eq!((reader.1, err), (3, 0));
+            assert!(!cancelled(&flag));
+            assert!(cancelled(&flag));
         }
     }
 
