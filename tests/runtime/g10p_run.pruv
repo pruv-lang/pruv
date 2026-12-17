@@ -23,6 +23,17 @@ pub fn run(file: str, a: str, b: str, c: str, cwd: str, ms: i64, cap: i64) -> i6
   }
 }
 
+pub fn capture(file: str, args: Vec<String>, cap: i64, expected: str) -> i64 ! proc, alloc {
+  let r: Result<String, i64> = proc_run(file, args, "", proc_args_new(), proc_args_new(), 3000, cap, false);
+  match r {
+    Ok(text) => {
+      if string_eq(text, expected) { return 0; }
+      return -1;
+    }
+    Err(code) => { return code; }
+  }
+}
+
 pub fn host_args(file: str, args: Vec<String>) -> i64 ! proc, alloc {
   let r: Result<String, i64> = proc_run(file, args, "", proc_args_new(), proc_args_new(), 3000, 4096, false);
   match r {

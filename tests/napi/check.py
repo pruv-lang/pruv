@@ -381,7 +381,53 @@ napi-build = "=2.7.0"
                    env={**os.environ, "UV_THREADPOOL_SIZE": "1"})
 
 
+def check_command_strings(work, compile_entry):
+    # Share the existing exec fixture and the columns addon's napi10 build.
+    src = work / "commands.pruv"
+    out = work / "src/commands.rs"
+    entry = (HERE / "multi/exec.pruv").read_text(encoding="utf-8")
+    src.write_text(entry + """
+pub struct Session { id: i64 }
+pub fn new_session() -> Session { return Session { id: 1 }; }
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+""" + entry.replace("exec_file(", "exec_sync(")
+        + entry.replace("exec_file(", "exec_serial(session: Session, ")
+        + entry.replace("exec_file(", "exec_cancel(flag: Stop, "), encoding="utf-8")
+    result = compile_entry(src, "--napi-external-string", "--napi-sync", "exec_sync",
+                           "--napi-state", "Session", "--rust-extern", "pruv_fs=adapter", dest=out)
+    assert result.returncode == 0, result
+    text = out.read_text(encoding="utf-8")
+    assert "fn submit<" not in text and "Box::new(run)" not in text
+    assert "<&str as ToNapiValue>::to_napi_value(" in text
+    assert "node_api_create_external_string_utf16(" in text
+    for name, marker in [("exec_file", "submit_job(env, queue"), ("exec_sync", "fn export_exec_sync(a0:"),
+                         ("exec_serial", "signal, a0, move"), ("exec_cancel", "signal, watch, move")]:
+        wrapper = text[text.index(f"fn export_{name}("):].split("\n    }", 1)[0]
+        assert marker in wrapper and "output.recycler(" in wrapper, wrapper
+        assert wrapper.index("let output =") < wrapper.index("checked("), wrapper
+
+    # Count successful takes, so output equality alone cannot hide a disabled recycler.
+    take = "if let Some((_, bytes)) = spare {"
+    assert text.count(take) == 1
+    out.write_text(text.replace(take, take + " TAKES.fetch_add(1, Relaxed);").replace(
+        "pub(crate) mod pruv_proc_output {", """pub(crate) mod pruv_proc_output {
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    static TAKES: AtomicU32 = AtomicU32::new(0);
+    #[napi_derive::napi]
+    pub fn spare_takes() -> u32 { TAKES.load(Relaxed) }
+"""), encoding="utf-8")
+    src.write_text(entry.replace("exec_file(", "exec_mixed(") + """
+pub fn ordinary(n: i64) -> i64 ! proc { return n; }
+""", encoding="utf-8")
+    mixed = out.with_name("mixed.rs")
+    result = compile_entry(src, "--napi-external-string", dest=mixed)
+    assert result.returncode == 0, result
+    text = mixed.read_text(encoding="utf-8")
+    assert "Box::new(run)" in text and "submit_job(env, queue, move" in text
+
+
 def check_columns(work, compile_entry):
+    check_command_strings(work, compile_entry)
     src = HERE / "columns.pruv"
     out = work / "src/columns.rs"
     flags = ("--napi-async", "queued", "--napi-async", "queued_count")
@@ -431,14 +477,14 @@ pub fn {label}_values(take v: Vec<f64>) -> Vec<f64> ! alloc {{ return move v; }}
         assert result.returncode == 0, result
     if "--node" not in sys.argv:
         return
-    (work / "src/lib.rs").write_text("mod columns; mod plain; mod owned; mod external;", encoding="utf-8")
+    (work / "src/lib.rs").write_text("mod columns; mod plain; mod owned; mod external; mod commands; mod mixed;", encoding="utf-8")
     manifest = work / "Cargo.toml"
     manifest.write_text(manifest.read_text(encoding="utf-8").replace('"napi8"', '"napi10"'), encoding="utf-8")
     target = Path(os.environ.get("CARGO_TARGET_DIR", work / "target")).resolve()
     subprocess.run(["cargo", "build", "--release", "--lib", "--target-dir", target], cwd=work, check=True)
     lib = {"win32": "pruv_async_check.dll", "darwin": "libpruv_async_check.dylib", "linux": "libpruv_async_check.so"}[sys.platform]
     shutil.copy(target / "release" / lib, work / "columns.node")
-    subprocess.run(["node", HERE / "columns.cjs", work / "columns.node"], check=True, timeout=30)
+    subprocess.run(["node", "--expose-gc", HERE / "columns.cjs", work / "columns.node"], check=True, timeout=30)
 
 
 def check(work):

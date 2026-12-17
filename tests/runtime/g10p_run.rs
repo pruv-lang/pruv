@@ -51,6 +51,23 @@ fn main() {
         assert_eq!(run("ascii", "65536", "65536", 3000, 65535), 8);
     }
     assert_eq!(run("ascii", "5", "0", 3000, 4), 8);
+    const CAP: i64 = 2 * 1024 * 1024;
+    let capture = |mode: &str, n: i64, cap, expected: &str| {
+        let args = vec![mode.to_owned(), "0".to_owned(), n.to_string()];
+        sol::capture(&file, &args, cap, expected)
+    };
+    for n in [131071, 131072, 131073, 524287, 524288, 524289, CAP] {
+        assert_eq!(capture("ascii", n, CAP, &"x".repeat(n as usize)), 0, "size {n}");
+    }
+    assert_eq!(capture("ascii", CAP + 1, CAP, ""), 8);
+    assert_eq!(capture("ascii", CAP + 1, CAP + 1, &"x".repeat(CAP as usize + 1)), 0);
+    // Only two bytes remain for the final three-byte replacement.
+    assert_eq!(capture("invalid", CAP / 3, CAP, &"�".repeat((CAP / 3) as usize)), 0);
+    assert_eq!(capture("invalid", CAP / 3 + 1, CAP, ""), 8);
+    // The child's args mode writes the argument and LF in a single block.
+    let split = "x".repeat(16383) + "😀";
+    let args = vec!["args".to_owned(), split.clone()];
+    assert_eq!(sol::capture(&file, &args, CAP, &(split + "\n")), 0);
     // execFile counts UTF-8 bytes after replacement, independently per pipe.
     assert_eq!(run("invalid", "800000", "0", 3000, 2097152), 8);
     assert_eq!(run("invalid", "699050", "1", 3000, 2097152), 0);
