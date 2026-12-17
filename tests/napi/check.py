@@ -381,6 +381,66 @@ napi-build = "=2.7.0"
                    env={**os.environ, "UV_THREADPOOL_SIZE": "1"})
 
 
+def check_columns(work, compile_entry):
+    src = HERE / "columns.pruv"
+    out = work / "src/columns.rs"
+    flags = ("--napi-async", "queued", "--napi-async", "queued_count")
+    result = compile_entry(src, *flags, dest=out)
+    assert result.returncode == 0, result
+    text = out.read_text(encoding="utf-8")
+    assert "fn export_echo(a0: String) -> napi::Result<String>" in text
+    assert "pub values: Vec<f64>" in text
+    assert "fn read_column(values: &[f64])" in text
+    assert "assert!(std::mem::size_of::<usize>() == 8)" in text
+    assert "fn choose(items: &super::pruv_node::Rows" in text
+    assert "fn export_queued_count(env: napi::Env, a0: Vec<PruvIn_Item>" in text
+    assert "fn export_keep_items(a0: Vec<PruvIn_Item>" in text
+    for extra in (("--no-verify",), ("--foreign-checks", "all")):
+        result = compile_entry(src, *flags, *extra, dest=out)
+        assert result.returncode == 0, result
+        assert "struct Rows<" not in out.read_text(encoding="utf-8")
+    result = compile_entry(src, *flags, "--napi-owned-output", "--napi-external-string", dest=out)
+    assert result.returncode == 0, result
+    text = out.read_text(encoding="utf-8")
+    assert "pub values: Float64Array" in text and "PruvExternalString" in text
+    for name in ("checked_count", "called_count", "forward_count", "whole_row"):
+        assert f"fn export_{name}(a0: Vec<PruvIn_Item>" in text
+    probe = work / "trusted.pruv"
+    probe.write_text(src.read_text(encoding="utf-8") + """
+trusted rust fn read(n: i64) -> i64 ! io ensures true = "::host::read";
+pub fn fetch(n: i64) -> i64 ! io { return read(n); }
+""", encoding="utf-8")
+    result = compile_entry(probe, "--rust-extern", "host=adapter", dest=out.with_name("trusted.rs"))
+    assert result.returncode == 0, result
+    assert "struct Rows<" not in out.with_name("trusted.rs").read_text(encoding="utf-8")
+    for flag in ("--napi-owned-output", "--napi-external-string"):
+        result = subprocess.run([sys.argv[1], str(src), "-o", str(out), flag], capture_output=True)
+        assert result.returncode == 2, result
+        result = compile_entry(src, flag, "--also-llvm", str(work / "a.ll"), str(work / "a.rs"), dest=out)
+        assert result.returncode == 2, result
+    for label, opts in [("plain", ()), ("owned", ("--napi-owned-output",)), ("external", ("--napi-external-string",))]:
+        probe = work / f"{label}.pruv"
+        probe.write_text(f"""
+pub fn {label}_text(s: str, keep: bool) -> Option<String> ! alloc {{
+  if keep {{ return Some::<String>(string_from(s)); }}
+  return None::<String>;
+}}
+pub fn {label}_values(take v: Vec<f64>) -> Vec<f64> ! alloc {{ return move v; }}
+""", encoding="utf-8")
+        result = compile_entry(probe, *opts, dest=out.with_name(f"{label}.rs"))
+        assert result.returncode == 0, result
+    if "--node" not in sys.argv:
+        return
+    (work / "src/lib.rs").write_text("mod columns; mod plain; mod owned; mod external;", encoding="utf-8")
+    manifest = work / "Cargo.toml"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace('"napi8"', '"napi10"'), encoding="utf-8")
+    target = Path(os.environ.get("CARGO_TARGET_DIR", work / "target")).resolve()
+    subprocess.run(["cargo", "build", "--release", "--lib", "--target-dir", target], cwd=work, check=True)
+    lib = {"win32": "pruv_async_check.dll", "darwin": "libpruv_async_check.dylib", "linux": "libpruv_async_check.so"}[sys.platform]
+    shutil.copy(target / "release" / lib, work / "columns.node")
+    subprocess.run(["node", HERE / "columns.cjs", work / "columns.node"], check=True, timeout=30)
+
+
 def check(work):
     out = work / "src/lib.rs"
     out.parent.mkdir()
@@ -564,6 +624,7 @@ def check(work):
     result = compile_entry(HERE / "usage.pruv", *flags, "--no-verify", dest=generated)
     assert result.returncode == 1 and json.loads(result.stdout)["code"] == "napi_glue", result
     check_async(work, compile_entry)
+    check_columns(work / "async", compile_entry)
     counter = out.with_name("counter.rs")
     result = compile_entry(HERE.parent / "runtime/p9b_rt_counter.pruv", dest=counter)
     assert result.returncode == 0, result

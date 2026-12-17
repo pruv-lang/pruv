@@ -454,6 +454,9 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
             Err(pruv_core::mono::MonoError::Internal(m)) => return Err(Fail::Internal(m)),
         }
     }
+    if a.kind == Kind::Napi && a.also_llvm.is_none() {
+        pruv_core::napi::input_slices(plan.as_mut().map_or(&mut prog, |plan| &mut plan.program));
+    }
     let gprog: &Program = plan.as_ref().map_or(&prog, |plan| &plan.program);
     // G2: even after verify, reject array types that do not yet have a code-generation layer.
     // A4, A5: [u8] and [bool] are allowed on every path (rust, llvm, ll, obj, exe, also_llvm).
@@ -504,6 +507,9 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
                     external_string: a.napi_external_string,
                     fs_reader: a.rust_extern.iter().any(|name| name == "pruv_fs"),
                 };
+                if a.verify && a.foreign_checks != "all" && a.also_llvm.is_none() {
+                    pruv_core::napi::specialize_rows(&mut rs_text, gprog, &napi_async);
+                }
                 let wrappers = pruv_core::napi::glue(&rs_text, gprog, &options).map_err(|e| Fail::Lang(vec![e]))?;
                 if let Some((_, bindings)) = &mut llvm_texts {
                     let glue = pruv_core::napi::llvm_glue(&rs_text, gprog, &options, a.verify).map_err(|e| Fail::Lang(vec![e]))?;

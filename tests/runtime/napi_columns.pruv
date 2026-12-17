@@ -1,0 +1,16 @@
+// An optional owned record transfers its floating-point column intact.
+pub struct ColumnBatch { values: Vec<f64> }
+fn batch(take values: Vec<f64>, keep: bool) -> Option<ColumnBatch> ! alloc {
+  if keep { return Some::<ColumnBatch>(ColumnBatch { values: move values }); }
+  return None::<ColumnBatch>;
+}
+pub fn probe(keep: bool, x: f64) -> f64 ! alloc {
+  let values: Vec<f64> = vec_push::<f64>(vec_new::<f64>(), x);
+  match batch(move values, keep) {
+    Some(b) => {
+      if len(b.values) > 0 { return vec_get::<f64>(b.values, 0); }
+    }
+    None => {}
+  }
+  return -1.0;
+}

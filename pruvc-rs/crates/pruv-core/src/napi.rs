@@ -102,24 +102,38 @@ const EXTERNAL_STRING: &str = r#"
 // Decode ordinary arrays in napi-derive's original argument order. A later
 // getter can still detach a typed array, so keep only its rooted JS handle.
 const NUMBERS: &str = r#"
-    pub struct Numbers<'a> {
-        arg: napi::bindgen_prelude::Unknown<'a>,
-        array: Option<Vec<f64>>,
+    fn attached(env: napi::sys::napi_env, buffer: napi::sys::napi_value) -> bool {
+        let mut detached = false;
+        unsafe { napi::sys::napi_is_detached_arraybuffer(env, buffer, &mut detached) == napi::sys::Status::napi_ok && !detached }
     }
 
-    impl<'a> napi::bindgen_prelude::FromNapiValue for Numbers<'a> {
+    pub struct Numbers<'a, T> {
+        arg: napi::bindgen_prelude::Unknown<'a>,
+        array: Option<Vec<T>>,
+    }
+
+    impl<'a, T: Column> napi::bindgen_prelude::FromNapiValue for Numbers<'a, T> {
         unsafe fn from_napi_value(env: napi::sys::napi_env, value: napi::sys::napi_value) -> napi::Result<Self> {
-            use napi::bindgen_prelude::{FromNapiValue, Unknown};
+            use napi::bindgen_prelude::{Array, FromNapiValue, Unknown};
             let mut is_array = false;
             napi::check_status!(unsafe { napi::sys::napi_is_array(env, value, &mut is_array) })?;
             let arg = unsafe { Unknown::from_napi_value(env, value)? };
             let array = if is_array {
-                Some(unsafe { Vec::<f64>::from_napi_value(env, value)? })
+                let a = unsafe { Array::from_napi_value(env, value)? };
+                let mut out = Vec::with_capacity((a.len() as usize).min(65536));
+                for i in 0..a.len() {
+                    out.push(T::number(a.get::<f64>(i)?.unwrap())?);
+                }
+                Some(out)
             } else {
                 None
             };
             Ok(Self { arg, array })
         }
+    }
+
+    trait Column: Copy {
+        fn number(n: f64) -> napi::Result<Self>;
     }
 "#;
 
@@ -141,15 +155,13 @@ const TYPED_VIEW: &str = r#"
         let mut base = std::ptr::null_mut();
         let mut capacity = 0;
         let mut ordinary = false;
-        let mut detached = false;
         let valid = unsafe {
             sys::napi_get_typedarray_info(a.env, a.value, &mut kind, &mut len, &mut data,
                 &mut buffer, &mut offset) == sys::Status::napi_ok
                 && kind == expected
                 && sys::napi_is_arraybuffer(a.env, buffer, &mut ordinary) == sys::Status::napi_ok
                 && ordinary
-                && sys::napi_is_detached_arraybuffer(a.env, buffer, &mut detached) == sys::Status::napi_ok
-                && !detached
+                && attached(a.env, buffer)
                 && sys::napi_get_arraybuffer_info(a.env, buffer, &mut base, &mut capacity) == sys::Status::napi_ok
         };
         let invalid = || napi::Error::new(napi::Status::InvalidArg, reason);
@@ -182,12 +194,51 @@ const VIEW_OVERLAP: &str = r#"
     }
 "#;
 
-fn slice_view(ty: &str) -> Option<(&'static str, &'static str, &'static str)> {
-    match ty {
-        "&[u8]" | "&mut [u8]" => Some(("u8", "Uint8Array", "uint8_array")),
-        "&[f64]" => Some(("f64", "Float64Array", "float64_array")),
-        "&[i64]" => Some(("i64", "BigInt64Array", "bigint64_array")),
-        _ => None,
+fn column(ty: &str) -> Option<(&str, &'static str, &'static str)> {
+    let inner = ty.strip_prefix('&').unwrap_or(ty);
+    let item = inner.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
+        .or_else(|| inner.strip_prefix("Vec<")?.strip_suffix('>'))?;
+    let (js, kind) = match item {
+        "f64" => ("Float64Array", "float64_array"),
+        "i64" | "isize" => ("BigInt64Array", "bigint64_array"),
+        "u64" | "usize" => ("BigUint64Array", "biguint64_array"),
+        "i32" => ("Int32Array", "int32_array"),
+        "u32" => ("Uint32Array", "uint32_array"),
+        "i16" => ("Int16Array", "int16_array"),
+        "u16" => ("Uint16Array", "uint16_array"),
+        "i8" => ("Int8Array", "int8_array"),
+        _ => return None,
+    };
+    Some((item, js, kind))
+}
+
+// A Vec read through len and vec_get has exactly the existing nominal slice
+// ABI. Other uses may need the Vec descriptor, so keep their owned adapter.
+pub fn input_slices(program: &mut Program) {
+    use crate::ast::Expr;
+    use crate::foreign_shim::{walk_expr, walk_stmts, Node};
+    let entries: Vec<_> = exported(program).into_iter().map(|(i, _)| i).collect();
+    for i in entries {
+        let f = &mut program.functions[i];
+        for p in &mut f.params {
+            if p.take || p.by_ref || p.mode_pos.is_some() || p.nominal_slice
+                || !matches!(p.ty.as_str(), "vec<f64>" | "vec<i64>" | "vec<u64>" | "vec<usize>" | "vec<i32>" | "vec<u32>") {
+                continue;
+            }
+            let root = |e: &Expr| matches!(e, Expr::Var(v) if v.name == p.name);
+            let mut other = 0i64;
+            let mut visit = |n: Node<'_>| match n {
+                Node::Expr(e) if root(e) => other += 1,
+                Node::Expr(Expr::Call(c)) if matches!(c.name.as_str(), "len" | "vec_get")
+                    && c.args.first().is_some_and(root) => other -= 1,
+                Node::Expr(Expr::Index(x)) if root(&x.array) => other -= 1,
+                Node::ForMap(w) if root(&w.place) => other -= 1,
+                _ => {}
+            };
+            for e in f.requires.iter().chain(&f.ensures).chain(&f.cost).chain(&f.decreases) { walk_expr(e, &mut visit); }
+            walk_stmts(&f.body, &mut visit);
+            p.nominal_slice = other == 0;
+        }
     }
 }
 
@@ -500,6 +551,47 @@ impl Emitter<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    // Delay view lookup until all JS getters have run. Workers and take
+    // parameters own their storage before acquiring state or scheduling work.
+    fn numbers(&mut self, ty: &str, n: &str, worker: bool, params: &mut Vec<String>,
+               bindings: &mut String, args: &mut Vec<String>) -> Result<bool, String> {
+        let Some((item, js, kind)) = column(ty) else { return Ok(false) };
+        if self.emitted.insert("#typed_view".into()) { self.records.push_str(TYPED_VIEW); }
+        if self.emitted.insert("#numbers".into()) { self.records.push_str(NUMBERS); }
+        if self.emitted.insert(format!("#column_{item}")) {
+            if matches!(item, "usize" | "isize") {
+                writeln!(self.records, "    const _: () = assert!(std::mem::size_of::<{item}>() == 8);").unwrap();
+            }
+            let expr = self.map(item, "n", Site::Input)?.expr;
+            writeln!(self.records, "    impl Column for {item} {{
+        fn number(n: f64) -> napi::Result<Self> {{ Ok({expr}) }}
+    }}").unwrap();
+        }
+        params.push(format!(r#"#[napi(ts_arg_type = "number[] | {js}")] {n}: Numbers<'_, {item}>"#));
+        let borrow = !worker && ty.starts_with("&[");
+        let (pattern, plain, typed) = if borrow {
+            ("ref ", "(values.as_ptr().cast_mut(), values.len())", "view")
+        } else {
+            ("", "values", "unsafe { std::slice::from_raw_parts(view.0, view.1) }.to_vec()")
+        };
+        writeln!(bindings, r#"        let {n} = if let Some({pattern}values) = {n}.array {{
+            {plain}
+        }} else {{
+            let view = typed_view::<{item}>({n}.arg, napi::sys::TypedarrayType::{kind}, "expected a non-shared {js}")?;"#).unwrap();
+        if let Some(w) = crate::intwidth::of(item).filter(|w| w.bits == 64) {
+            let range = if w.signed { "v.unsigned_abs() > 9007199254740991" } else { "*v > 9007199254740991" };
+            writeln!(bindings, r#"            if unsafe {{ std::slice::from_raw_parts(view.0, view.1) }}.iter().any(|v| {range}) {{
+                return Err(napi::Error::new(napi::Status::InvalidArg, "expected a safe integer in range"));
+            }}"#).unwrap();
+        }
+        writeln!(bindings, "            {typed}
+        }};").unwrap();
+        args.push(if borrow {
+            format!("unsafe {{ std::slice::from_raw_parts({n}.0, {n}.1) }}")
+        } else if ty.starts_with('&') { format!("&{n}") } else { n.into() });
+        Ok(true)
+    }
+
     fn wrapper(&mut self, h: &Header, js: &str, worker: bool, serial: bool, sync_fs: bool, proc_state: bool, leased: bool) -> Result<String, String> {
         let mut params = Vec::new();
         let mut args = Vec::new();
@@ -512,7 +604,7 @@ impl Emitter<'_> {
             return Err("inout [u8] (requires a synchronous Node call)".into());
         }
         // Keep the existing Uint8Array binding for entries with only read-only bytes.
-        let borrow = !worker && types.iter().any(|ty| ty != "&[u8]" && slice_view(ty).is_some());
+        let borrow = !worker && types.iter().any(|ty| ty == "&mut [u8]" || ty.starts_with("&[") && column(ty).is_some());
         let mut views = Vec::new();
         let mut pointers = String::new();
         if borrow && self.emitted.insert("#typed_view".into()) {
@@ -569,6 +661,32 @@ impl Emitter<'_> {
                 args.push("a0".to_string());
                 continue;
             }
+            if let Some(record) = ty.strip_prefix(ROWS).and_then(|s| s.strip_suffix("<'_>")) {
+                use convert_case::{Case, Casing};
+                let input = self.map(record, "row", Site::Input)?;
+                let ts_name = input.js.to_case(Case::Pascal);
+                if self.emitted.insert("#rows".into()) { self.records.push_str(LAZY_ROWS); }
+                let row = format!("Row_{record}");
+                if self.emitted.insert(row.clone()) {
+                    let Some(TypeDecl::Struct(r)) = self.program.types.iter().find(|d| d.name() == record) else { return Err(ty) };
+                    writeln!(self.records, "    pub type Rows_{record}<'a> = Rows<'a, {row}<'a>>;").unwrap();
+                    writeln!(self.records, "    pub struct {row}<'a> {{").unwrap();
+                    for f in &r.fields {
+                        let field = if f.ty == "string" { "Text<'a>" } else { "bool" };
+                        writeln!(self.records, "        pub {}: {field},", f.name).unwrap();
+                    }
+                    writeln!(self.records, "    }}\n    impl<'a> From<RowObject<'a>> for {row}<'a> {{\n        fn from(obj: RowObject<'a>) -> Self {{ Self {{").unwrap();
+                    for f in &r.fields {
+                        let k = js_name(&f.name);
+                        let init = if f.ty == "string" { format!("Text(obj, c{k:?}, OnceCell::new())") } else { format!("read_field(obj, c{k:?})") };
+                        writeln!(self.records, "            {}: {init},", f.name).unwrap();
+                    }
+                    self.records.push_str("        } }\n    }\n");
+                }
+                params.push(format!(r#"#[napi(ts_arg_type = "{ts_name}[]")] {n}: napi::bindgen_prelude::Array<'_>"#));
+                args.push(format!("&Rows {{ array: {n}, inline: Default::default(), rest: OnceCell::new() }}"));
+                continue;
+            }
             if ty == STRINGS {
                 if borrow {
                     return Err("streaming JS getters cannot run with borrowed typed arrays".into());
@@ -582,34 +700,14 @@ impl Emitter<'_> {
                 args.push(format!("&Strings({n})"));
                 continue;
             }
-            if let Some((item, js_type, kind)) = slice_view(&ty).filter(|_| borrow) {
+            if self.numbers(&ty, &n, worker, &mut params, &mut pointers, &mut args)? {
+                if !worker && ty.starts_with("&[") { views.push((i, false)); }
+                continue;
+            }
+            if borrow && matches!(ty.as_str(), "&[u8]" | "&mut [u8]") {
                 let write = ty == "&mut [u8]";
-                let check = format!("napi::sys::TypedarrayType::{kind}, \"expected a non-shared {js_type}\"");
-                if item == "u8" {
-                    params.push(format!("#[napi(ts_arg_type = \"{js_type}\")] {n}: napi::bindgen_prelude::Unknown<'_>"));
-                    writeln!(pointers, "        let {n} = typed_view::<u8>({n}, {check})?;").unwrap();
-                } else {
-                    if self.emitted.insert("#numbers".into()) {
-                        self.records.push_str(NUMBERS);
-                    }
-                    params.push(format!("#[napi(ts_arg_type = \"number[] | {js_type}\")] {n}: Numbers<'_>"));
-                    // Keep the converted Vec alive through the checked call.
-                    let owned = self.map(&format!("Option<Vec<{item}>>"), &format!("{n}.array"), Site::Input)?;
-                    writeln!(bindings, "        let {n}_owned = {};", owned.expr).unwrap();
-                    writeln!(pointers, "        let {n} = if let Some(values) = &{n}_owned {{
-            (values.as_ptr().cast_mut(), values.len())
-        }} else {{
-            let view = typed_view::<{item}>({n}.arg, {check})?;").unwrap();
-                    if item == "i64" {
-                        // Reuse the i64 -> JS safe range before a state can be consumed.
-                        let safe = self.map(item, "value", Site::Element)?;
-                        writeln!(pointers, "            for index in 0..view.1 {{
-                let value = unsafe {{ view.0.add(index).read() }};
-                {};
-            }}", safe.expr).unwrap();
-                    }
-                    pointers.push_str("            view\n        };\n");
-                }
+                params.push(format!(r#"#[napi(ts_arg_type = "Uint8Array")] {n}: napi::bindgen_prelude::Unknown<'_>"#));
+                writeln!(pointers, r#"        let {n} = typed_view::<u8>({n}, napi::sys::TypedarrayType::uint8_array, "expected a non-shared Uint8Array")?;"#).unwrap();
                 views.push((i, write));
                 let suffix = if write { "_mut" } else { "" };
                 args.push(format!("unsafe {{ std::slice::from_raw_parts{suffix}({n}.0, {n}.1) }}"));
@@ -799,6 +897,7 @@ impl Emitter<'_> {
                 _ if self.has_bytes(inner, &mut HashSet::new()) => return Err(format!("{inner} (nested byte input unsupported by --napi-async)")),
                 _ => {}
             }
+            if self.numbers(&ty, &n, true, &mut params, &mut bindings, &mut args)? { continue; }
             let m = self.map(inner, &n, Site::Input)?;
             params.push(format!("{n}: {}", m.js));
             if m.expr != n {
@@ -905,7 +1004,7 @@ pub fn select_entries(program: &mut Program, graph: Option<&mut crate::modules::
 pub struct Options<'a> {
     /// `--napi-owned-output` exposes Rust `Vec<f64>` results and result fields as
     /// `Float64Array`, and top-level owned `String` results as UTF-8 `Buffer`.
-    /// Both include `Option`. Inputs, borrowed strings and string fields keep
+    /// Includes optional records and `Option<String>`. Inputs and string fields keep
     /// their existing types. Set to false for the default Node ABI.
     pub owned_output: bool,
     /// `--napi-external-string` keeps top-level owned String and Option<String>
@@ -1077,6 +1176,11 @@ fn emit_glue(rs: &str, program: &Program, options: &Options<'_>, llvm: bool) -> 
         let proc_state = proc && f.effects.iter().all(|e| matches!(e.as_str(), "proc" | "alloc") || cancel && e == "fs");
         wrappers.push_str(&emitter.wrapper(header, &js, worker, proc, sync_fs, proc_state, leases.contains(name.as_str())).map_err(|ty| error(format!("unsupported type {ty}")))?);
     }
+    // Byte-only wrappers also build against napi4. Their legacy mapping
+    // treats a detached zero-length byte view like an empty Uint8Array.
+    if emitter.emitted.contains("#typed_view") && !emitter.emitted.contains("#numbers") {
+        emitter.records.push_str("    fn attached(_: napi::sys::napi_env, _: napi::sys::napi_value) -> bool { true }\n");
+    }
     if emitter.emitted.contains("#process") {
         use crate::foreign_shim::{walk_stmts, Node};
         let mut interactive = false;
@@ -1129,6 +1233,183 @@ fn emit_glue(rs: &str, program: &Program, options: &Options<'_>, llvm: bool) -> 
     }
     Ok(format!("{PRELUDE}{}{wrappers}}}\n", emitter.records))
 }
+
+// Only read projections may observe a lazy row. A whole-row use, a call from
+// another Pruv function, or an argument that could borrow JS memory keeps the
+// native Vec ABI. In particular a getter may reenter the addon.
+fn record_input<'a>(f: &crate::ast::Function, program: &'a Program) -> Option<&'a crate::ast::StructDecl> {
+    use crate::ast::Expr;
+    use crate::foreign_shim::{walk_stmts, Node};
+    let [p] = f.params.as_slice() else { return None };
+    let ty = p.ty.strip_prefix("vec<")?.strip_suffix('>')?;
+    if p.take || p.mode_pos.is_some() || p.nominal_slice || p.refine.is_some()
+        || f.borrow_from.is_some() || f.borrowed_result || f.cost.is_some()
+        || !f.requires.is_empty() || !f.ensures.is_empty() || f.effects.iter().any(|e| e != "alloc") {
+        return None;
+    }
+    let TypeDecl::Struct(r) = program.types.iter().find(|d| d.name() == ty)? else { return None };
+    if r.sealed || r.host.is_some() || !r.invariants.is_empty()
+        || !r.fields.iter().any(|field| field.ty == "string")
+        || r.fields.iter().any(|field| field.borrowed || !matches!(field.ty.as_str(), "string" | "bool")) {
+        return None;
+    }
+    let root = |e: &Expr| matches!(e, Expr::Var(v) if v.name == p.name);
+    let get = |e: &Expr| matches!(e, Expr::Call(c) if c.name == "vec_get" && c.args.first().is_some_and(root));
+    let mut aliases = HashSet::new();
+    walk_stmts(&f.body, &mut |node| {
+        if let Node::Let(l) = node {
+            if l.borrowed && !l.mutable && get(&l.value) { aliases.insert(l.name.clone()); }
+        }
+    });
+    let alias = |e: &Expr| matches!(e, Expr::Var(v) if aliases.contains(&v.name));
+    let mut other = 0i64;
+    walk_stmts(&f.body, &mut |node| match node {
+        Node::Expr(e) if root(e) || alias(e) => other += 1,
+        Node::Expr(Expr::Call(c)) if c.name == "len" && c.args.first().is_some_and(root) => other -= 1,
+        Node::Let(l) if aliases.contains(&l.name) && get(&l.value) => other -= 1,
+        Node::Expr(Expr::FieldAccess(x)) if get(&x.base) || alias(&x.base) => other -= 1,
+        _ => {}
+    });
+    (other == 0).then_some(r)
+}
+
+const ROWS: &str = "&super::pruv_node::Rows_";
+
+// Specialize only the concrete Rust ABI produced by the checked backend.
+// Match complete declarations and the exact per-field representation guard.
+// The outer length guard stays in the checked entry. Each string now checks
+// the same bound on first use. Unknown layouts keep the eager ABI intact.
+pub fn specialize_rows(rs: &mut String, program: &Program, asynchronous: &HashSet<String>) {
+    use crate::ast::Expr;
+    use crate::foreign_shim::{walk_expr, walk_stmts, Node};
+    // Match Gen::unchecked_collections: trusted functions also switch the
+    // backend to checked indexing, which requires the native Vec layout.
+    if crate::foreign::first_g6_use(program).is_none() || program.functions.iter().any(|f| f.trusted()) { return; }
+    let mut candidates = HashMap::new();
+    for (i, _) in exported(program) {
+        let f = &program.functions[i];
+        if !asynchronous.contains(&f.name) {
+            if let Some(r) = record_input(f, program) {
+                candidates.insert(f.name.as_str(), (&f.params[0].name, r));
+            }
+        }
+    }
+    if candidates.is_empty() { return; }
+    let mut remove = |node: Node<'_>| {
+        if let Node::Expr(Expr::Call(c)) = node { candidates.remove(c.name.as_str()); }
+    };
+    for f in &program.functions {
+        walk_stmts(&f.body, &mut remove);
+        for e in f.requires.iter().chain(&f.ensures) { walk_expr(e, &mut remove); }
+    }
+    let mut edits = Vec::new();
+    let mut functions = HashMap::new();
+    let mut offset = 0;
+    for line in rs.split_inclusive('\n') {
+        if let Some(head) = line.strip_prefix("fn ").or_else(|| line.strip_prefix("pub fn ")) {
+            if let Some((name, _)) = head.split_once('(') { functions.insert(name, offset); }
+        }
+        offset += line.len();
+    }
+    for (name, (p, r)) in candidates {
+        let ty = &r.name;
+        let param = format!("{p}: &::std::vec::Vec<{ty}>");
+        let view = format!("{p}: {ROWS}{ty}<'_>");
+        let body = format!("{name}__pruv_body");
+        let (Some(&start), Some(&entry)) = (functions.get(body.as_str()), functions.get(name)) else { continue };
+        let Some(end) = rs[entry..].find("\n}") else { continue };
+        let checked = &rs[entry..entry + end];
+        if !checked.starts_with(&format!("pub fn {name}({param})"))
+            || !rs[start..].starts_with(&format!("fn {body}({param})")) || start >= entry { continue; }
+        let mut guards = vec![];
+        for field in r.fields.iter().filter(|x| x.ty == "string") {
+            let k = &field.name;
+            guards.push(format!(r#"if (pruv_elem.{k}.len() as u64) > (1u64 << 40) {{ panic!("pruv: invalid representation: {{}} (str length)", pruv_elem.{k}.len()); }}"#));
+        }
+        let prefix = format!("    for pruv_elem in {p}.iter() {{ ");
+        let guard = checked.lines().find(|line| line.starts_with(&prefix));
+        if let Some(line) = guard {
+            let Some(mut rest) = line.strip_prefix(&prefix).and_then(|s| s.strip_suffix(" }")) else { continue };
+            // The entry touch analysis may have omitted unused fields.
+            for check in &guards {
+                if let Some(tail) = rest.strip_prefix(check) { rest = tail.trim_start(); }
+            }
+            if !rest.is_empty() { continue; }
+        }
+        let mut replacement = String::new();
+        let binding = format!("&{ty} = &(*unsafe {{ ({p}).get_unchecked(");
+        for (i, line) in rs[start..entry].split_inclusive('\n').enumerate() {
+            if i == 0 {
+                replacement.push_str(&line.replacen(&param, &view, 1));
+            } else if line.trim_start().starts_with("let ") && line.split_once(": ").is_some_and(|(lhs, rhs)| !lhs.contains('=') && rhs.starts_with(&binding)) {
+                replacement.push_str(&line.replacen(&binding, &binding.replacen(&format!("&{ty}"), "&_", 1), 1));
+            } else {
+                replacement.push_str(line);
+            }
+        }
+        let mut entry_text = checked.replacen(&param, &view, 1);
+        if let Some(line) = guard { entry_text = entry_text.replacen(&format!("{line}\n"), "", 1); }
+        replacement.push_str(&entry_text);
+        edits.push((start..entry + end, replacement));
+    }
+    edits.sort_by_key(|(range, _)| range.start);
+    for (range, new) in edits.into_iter().rev() { rs.replace_range(range, &new); }
+}
+
+const LAZY_ROWS: &str = r#"
+    use std::{cell::{OnceCell, RefCell}, rc::Rc};
+    use napi::bindgen_prelude::{JsObjectValue, Object as RowObject};
+
+    fn read_field<T: napi::bindgen_prelude::FromNapiValue>(row: RowObject<'_>, key: &std::ffi::CStr) -> T {
+        row.get_c_named_property_unchecked(key).unwrap_or_else(|_| std::panic::resume_unwind(
+            Box::new(format!("pruv: invalid representation: field {key:?}"))))
+    }
+
+    pub struct Text<'a>(RowObject<'a>, &'static std::ffi::CStr, OnceCell<String>);
+    impl std::ops::Deref for Text<'_> {
+        type Target = String;
+        fn deref(&self) -> &String {
+            self.2.get_or_init(|| {
+                let text: String = read_field(self.0, self.1);
+                assert!((text.len() as u64) <= (1u64 << 40), "pruv: invalid representation: str length");
+                text
+            })
+        }
+    }
+
+    pub struct Rows<'a, R> {
+        array: napi::bindgen_prelude::Array<'a>,
+        // A short scan can retain both the fallback and the selected row
+        // without allocating a map or initializing its random state.
+        inline: [OnceCell<(usize, R)>; 2],
+        rest: OnceCell<RefCell<std::collections::HashMap<usize, Rc<R>>>>,
+    }
+    pub enum RowRef<'a, R> { Inline(&'a R), Other(Rc<R>) }
+    impl<R> std::ops::Deref for RowRef<'_, R> {
+        type Target = R;
+        fn deref(&self) -> &R {
+            match self { Self::Inline(r) => r, Self::Other(r) => r }
+        }
+    }
+    impl<'a, R: From<RowObject<'a>>> Rows<'a, R> {
+        pub fn len(&self) -> usize { self.array.len() as usize }
+        // The backend emits a dereferenced get_unchecked. The array can change
+        // inside a getter, so still use a checked JS read at the snapshot index.
+        pub unsafe fn get_unchecked(&self, i: usize) -> RowRef<'_, R> {
+            let load = || {
+                let obj = self.array.get::<RowObject<'a>>(i as u32).ok().flatten().unwrap_or_else(||
+                    std::panic::resume_unwind(Box::new(format!("pruv: invalid representation: row {i}"))));
+                R::from(obj)
+            };
+            for slot in &self.inline {
+                let (index, row) = slot.get_or_init(|| (i, load()));
+                if *index == i { return RowRef::Inline(row); }
+            }
+            let rest = self.rest.get_or_init(Default::default);
+            RowRef::Other(rest.borrow_mut().entry(i).or_insert_with(|| Rc::new(load())).clone())
+        }
+    }
+"#;
 
 // Use the same checked entry and the same lazy element-length checks as Rust.
 // A JS getter can run arbitrary code. Only fetch each index once, and never
