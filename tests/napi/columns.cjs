@@ -3,7 +3,18 @@ const { once } = require('node:events')
 const { Worker, isMainThread, workerData } = require('node:worker_threads')
 const api = require(process.argv[2])
 
+async function checkSpawnFailure() {
+  const before = api.releasedDeferred()
+  const mode = isMainThread ? 'deferred' : 'worker'
+  const exec = () => api.execCapped(process.execPath, ['-e', 'process.stdout.write("ok")'], 512)
+  api.failNextSubmit()
+  assert.throws(exec, { code: 'GenericFailure', message: `injected ${mode} spawn failure` })
+  assert.equal(api.releasedDeferred(), before + Number(isMainThread))
+  assert.equal(await exec(), 'ok', 'failed submission must release the lane')
+}
+
 async function workerCommands() {
+  await checkSpawnFailure()
   await checkCommandCaps()
   const exec = code => api.execFile(process.execPath, ['-e', code])
   assert.equal(await exec('process.stdout.write("ok")'), 'ok')
@@ -299,6 +310,7 @@ async function check() {
     ['a한'.repeat(16384), 0, 'in-place'], ['한a'.repeat(16384) + 'x', 1, 'in-place'],
   ]) assert.equal(api.checkEncoding(s, spare, expected), s)
   await checkWorkerCommands()
+  await checkSpawnFailure()
   await checkCommandCaps()
   await checkCommandStrings()
   const storage = new Float64Array([2.5])

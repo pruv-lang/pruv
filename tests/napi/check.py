@@ -408,6 +408,17 @@ pub fn exec_capped_sync(file: str, args: Vec<String>, cap: i64) -> Result<String
     # One napi-rs worker specialization serves both main and worker threads.
     submission = text.split("fn submit_output<", 1)[1].split("\n    }", 1)[0]
     assert submission.count("env.spawn(") == 1 and "env.spawn(OutputJob" in submission
+    # Fail only the spawn expression so both production error branches run.
+    spawn = "env.spawn(OutputJob { job, result })"
+    release_deferred = "unsafe { napi::sys::napi_resolve_deferred(env.raw(), result, nil) };"
+    assert text.count(spawn) == text.count(release_deferred) == 1
+    text = text.replace(spawn, """(if FAIL_SUBMIT.replace(false) {
+                let mode = if result.is_null() { "worker" } else { "deferred" };
+                Err(napi::Error::from_reason(format!("injected {mode} spawn failure")))
+            } else { """ + spawn + " })")
+    text = text.replace(release_deferred, """
+                    let status = unsafe { napi::sys::napi_resolve_deferred(env.raw(), result, nil) };
+                    if status == napi::sys::Status::napi_ok { RELEASED_DEFERRED.set(RELEASED_DEFERRED.get() + 1); }""")
     assert "<&str as ToNapiValue>::to_napi_value(" in text
     assert "node_api_create_external_string_utf16(" in text
     assert text.count("mod output_alarm {") == 1
@@ -446,6 +457,14 @@ pub fn exec_capped_sync(file: str, args: Vec<String>, cap: i64) -> Result<String
     text = text.replace(release, release + " RELEASES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);")
     text = text.replace(start, "if super::FAIL_START.swap(false, std::sync::atomic::Ordering::Relaxed) || " + start[3:])
     text = text.replace("mod pruv_node {", """mod pruv_node {
+    thread_local! {
+        static FAIL_SUBMIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        static RELEASED_DEFERRED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+    #[napi]
+    pub fn fail_next_submit() { FAIL_SUBMIT.set(true); }
+    #[napi]
+    pub fn released_deferred() -> u32 { RELEASED_DEFERRED.get() }
     static FAIL_START: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     static EXPANDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     static RELEASES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
