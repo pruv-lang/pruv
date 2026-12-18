@@ -10,7 +10,6 @@ struct Candidate {
 pub(crate) fn llvm_inline(text: String) -> String {
     let lines: Vec<&str> = text.split('\n').collect();
     let mut fns = Vec::new();
-    let mut bodies = Vec::new();
     for (i, line) in lines.iter().enumerate() {
         if !line.starts_with("define internal ") || !line.ends_with(" {") || line.contains("alwaysinline") {
             continue;
@@ -22,23 +21,45 @@ pub(crate) fn llvm_inline(text: String) -> String {
         }
         let Some(size) = lines[i + 1..].iter().position(|line| *line == "}") else { continue };
         fns.push(Candidate { header: i, token: format!("@{name}("), size: size.max(1) as u64 });
-        bodies.push(&lines[i + 1..i + 1 + size]);
     }
     if fns.is_empty() {
         return text;
     }
 
-    let sites: Vec<u64> = fns.iter().map(|f| {
-        text.matches(&f.token).count() as u64 - lines[f.header].matches(&f.token).count() as u64
-    }).collect();
-    let mut edges: Vec<Vec<(usize, u64)>> = bodies.iter().map(|body| {
-        fns.iter().enumerate().filter_map(|(i, f)| {
-            let count = body.iter().map(|line| line.matches(&f.token).count() as u64).sum();
-            (count != 0).then_some((i, count))
-        }).collect()
-    }).collect();
-
     let nf = fns.len();
+    let mut index = std::collections::HashMap::<&str, Vec<usize>>::new();
+    for (v, f) in fns.iter().enumerate() {
+        index.entry(&f.token).or_default().push(v);
+    }
+    let mut sites = vec![0u64; nf];
+    let mut counts = vec![std::collections::BTreeMap::<usize, u64>::new(); nf];
+    let (mut first, mut next) = (0, 0);
+    for (i, line) in lines.iter().enumerate() {
+        if *line == "}" {
+            first = next;
+            continue;
+        }
+        // Count literal @name( occurrences anywhere, including wrappers and comments.
+        // Only definitions whose body contains this line contribute outgoing edges.
+        for part in line.split_inclusive('(') {
+            for (start, _) in part.match_indices('@') {
+                let Some(targets) = index.get(&part[start..]) else { continue };
+                for &w in targets {
+                    if i != fns[w].header {
+                        sites[w] += 1;
+                    }
+                    for row in &mut counts[first..next] {
+                        *row.entry(w).or_default() += 1;
+                    }
+                }
+            }
+        }
+        if next < nf && fns[next].header == i {
+            next += 1;
+        }
+    }
+    let mut edges: Vec<Vec<(usize, u64)>> = counts.into_iter()
+        .map(|row| row.into_iter().collect()).collect();
     let mut rec = vec![false; nf];
     for v in 0..nf {
         let mut seen = vec![false; nf];
