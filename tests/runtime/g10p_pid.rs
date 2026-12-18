@@ -15,6 +15,10 @@ fn main() {
     #[cfg(unix)]
     {
         assert_eq!(sol::raw(pid, false, 0), 1);
+        // A rejected group must not reuse the previous ESRCH.
+        assert_eq!(sol::raw(1, true, 0), 3);
+        assert_eq!(sol::raw(i64::from(std::process::id()), false, 0), 0);
+        assert_eq!(sol::raw(pid, false, 0), 1);
     }
     #[cfg(target_os = "macos")]
     {
@@ -27,7 +31,12 @@ fn main() {
             if code == 2 || std::time::Instant::now() >= until { break code; }
             std::thread::sleep(std::time::Duration::from_millis(10));
         };
+        let group = i64::from(zombie.id());
+        let denied = sol::raw(group, true, 0);
         zombie.wait().unwrap();
         assert_eq!(result, 2);
+        // The same group changes from EPERM to ESRCH on reap.
+        assert_eq!(denied, 2);
+        assert_eq!(sol::raw(group, true, 0), 1);
     }
 }

@@ -16,6 +16,7 @@ file, so it is error 2; no batch file ever runs, which marker files show).
 usage: tests/g10_proc/windows.py [--host USER@HOST] [--compiler rs|py] [--rustc PATH]
 exit 0 when every case passes; the output lists each case.
 """
+import json
 import os
 import subprocess
 import sys
@@ -31,6 +32,7 @@ DEFAULT_RUSTC = r"%USERPROFILE%\.rustup\toolchains\stable-x86_64-pc-windows-msvc
 # portable A2 drivers, run unchanged (the first entry of each case's flags matrix)
 PORTABLE = [
     ("g10p_run", []),
+    ("g10p_reuse", []),
     ("g10p_tree", []),
     ("g10p_pid", []),
     ("g10p_r01_args", []),
@@ -134,13 +136,16 @@ WINDOWS = [
 ]
 
 
-def compile_case(compiler, name, flags, out):
+def compile_case(compiler, name, flags, out, spec):
     src = os.path.join(RT, name + ".pruv")
     if compiler == "rs":
         argv = [os.path.join(ROOT, "pruvc-rs", "target", "release", "pruvc"), src, "-o", out] + flags
     else:
         argv = [os.path.join(ROOT, ".venv", "bin", "python"), os.path.join(ROOT, "pruvc", "pruvc.py"), src, "-o", out] + flags
-    c = subprocess.run(argv, capture_output=True, text=True, timeout=600)
+    env = os.environ.copy()
+    if spec.get("proc_hook"):
+        env["PRUV_PROC_TEST_HOOK"] = spec["proc_hook"]
+    c = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=600)
     return c.returncode == 0, c.stdout + c.stderr
 
 
@@ -181,13 +186,19 @@ def main(argv):
         built = []
         for name, flags, driver, key in cases:
             gen = os.path.join(work, key + "_gen.rs")
-            ok, out = compile_case(compiler, name, flags, gen)
+            with open(os.path.join(RT, name + ".json")) as fh:
+                spec = json.load(fh)
+            ok, out = compile_case(compiler, name, flags, gen, spec)
             if not ok:
                 failures.append((key, "pruvc: " + out[-400:]))
                 continue
             main_rs = os.path.join(work, key + "_main.rs")
             with open(main_rs, "w") as fh:
-                fh.write('#![allow(dead_code, unused_imports)]\n#[path = "%s_gen.rs"] mod sol;\n' % key)
+                fh.write('#![allow(dead_code, unused_imports)]\n')
+                if spec.get("gen_include"):
+                    driver = driver.replace("@GEN@", os.path.basename(gen))
+                else:
+                    fh.write('#[path = "%s_gen.rs"] mod sol;\n' % key)
                 fh.write(driver)
             files += [gen, main_rs]
             built.append(key)

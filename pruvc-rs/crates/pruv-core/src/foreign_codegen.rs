@@ -1021,8 +1021,8 @@ impl ForeignGen {
                 Ok(self.fn_text(name, "pid: i64", Some("::std::result::Result<::std::string::String, i64>"), &with(body, "pruv_r")))
             }
             "proc_run" => {
-                let mut body = vec!["let pruv_r = pruv_proc_run(program, args, cwd, names, values, timeout_ms, cap, keep_stdin_open);".into(),
-                    "pruv_proc_output::finish(cap, &pruv_r);".into()];
+                let mut body = vec!["let mut pruv_r = pruv_proc_run(program, args, cwd, names, values, timeout_ms, cap, keep_stdin_open);".into(),
+                    "pruv_proc_output::finish(cap, &mut pruv_r);".into()];
                 body.extend(self.ens_line("matches!(&pruv_r, Ok(s) if s.len() as u64 <= 1u64 << 40) || matches!(pruv_r, Err(1..=3 | 5..=9))",
                     "valid stdout or process failure"));
                 let wrapper = self.fn_text(&format!("{name}<'a>"),
@@ -1566,8 +1566,8 @@ fn with_lifetime(text: &str, name: &str, ty: &str) -> String {
 // Emit only for proc_run. The Rust backend and the LLVM shim share the same worker.
 const PROC_RUN: &str = r#"
 // External-string entries share at most one vacant allocation across workers.
-// Match the actual capacity to the last successful command's decoded cap.
-// No address or view of the allocation survives the move into the host.
+// Match the allocation and capacity of the last eligible command result.
+// Its address is only an identity check, never dereferenced or sent to JS.
 #[allow(dead_code)]
 pub(crate) mod pruv_proc_output {
     use ::std::{cell::Cell, string::String, sync::Mutex, time::{Duration, Instant}, vec::Vec};
@@ -1578,7 +1578,12 @@ pub(crate) mod pruv_proc_output {
     const TTL: Duration = Duration::from_secs(5);
     static SPARE: Mutex<Option<(Instant, Vec<u8>)>> = Mutex::new(None);
     //@hook reuse pub(crate) fn spare() -> ::std::sync::MutexGuard<'static, Option<(Instant, Vec<u8>)>> { SPARE.lock().unwrap() }
-    ::std::thread_local! { static OUTPUT: Cell<Option<usize>> = const { Cell::new(None) }; }
+    // A zero address cannot match a live String. During capture, distinguish
+    // an ordinary result from a checked-out spare until finish records it.
+    ::std::thread_local! { static OUTPUT: Cell<Option<(usize, usize)>> = const { Cell::new(None) }; }
+
+    #[cfg(windows)]
+    const FROM_SPARE: (usize, usize) = (0, MAX_RETAINED);
 
     // Hosts opt in on the JS thread before handing out the first
     // recyclable result. Unmanaged hosts retain lazy expiry on access.
@@ -1618,7 +1623,7 @@ pub(crate) mod pruv_proc_output {
         None
     }
 
-    pub(crate) struct Scope(Option<usize>);
+    pub(crate) struct Scope(Option<(usize, usize)>);
     impl Drop for Scope {
         fn drop(&mut self) {
             OUTPUT.set(self.0);
@@ -1628,14 +1633,61 @@ pub(crate) mod pruv_proc_output {
 
     pub(crate) fn enter() -> Scope {
         if let Ok(mut slot) = SPARE.try_lock() { expire(&mut slot); }
-        Scope(OUTPUT.replace(Some(0)))
+        Scope(OUTPUT.replace(Some((0, 0))))
     }
 
-    pub(super) fn finish(cap: i64, result: &Result<String, i64>) {
+    // Keep the encoding check and copy off the small and large result paths.
+    #[cfg(windows)]
+    #[inline(never)]
+    fn compact(text: &mut String) {
+        let len = text.len();
+        let bytes = text.as_bytes();
+        // The host keeps long ASCII prefixes and Latin-1 in byte form.
+        // Count UTF-16 units while checking the same bytes. Every lead
+        // contributes one unit and a four-byte scalar needs one more.
+        let (prefix, rest) = bytes.split_at((len / 5 * 4 + 1).min(len));
+        let mut widest = 0u8;
+        let mut units = 0usize;
+        for part in [prefix, rest] {
+            let (blocks, tail) = part.as_chunks::<64>();
+            for block in blocks {
+                // At most 128 units per block. Keep the reduction byte-wide.
+                let mut count = 0u8;
+                let mut high = 0u8;
+                for &b in block {
+                    high = high.max(b);
+                    count += u8::from(b & 0xc0 != 0x80) + u8::from(b >= 0xf0);
+                }
+                widest = widest.max(high);
+                units += usize::from(count);
+            }
+            for &b in tail {
+                widest = widest.max(b);
+                units += usize::from(b & 0xc0 != 0x80) + usize::from(b >= 0xf0);
+            }
+            if widest < 0x80 { break; }
+        }
+        let target = if widest < 0xc4 { len } else { len.max(units * 2) };
+        if OUTPUT.get() == Some(FROM_SPARE) {
+            let mut result = String::with_capacity(target);
+            result.push_str(text);
+            recycle(::std::mem::replace(text, result).into_bytes());
+        } else {
+            text.shrink_to(target);
+        }
+    }
+
+    pub(super) fn finish(cap: i64, result: &mut Result<String, i64>) {
         if OUTPUT.get().is_some() {
+            #[cfg(windows)]
+            if let Ok(text) = result {
+                if text.capacity() == MAX_RETAINED && text.len() <= MAX_RETAINED / 4 {
+                    compact(text);
+                }
+            }
             OUTPUT.set(Some(match result {
-                Ok(text) if text.capacity() as u64 == cap as u64 => text.capacity(),
-                _ => 0,
+                Ok(text) if text.capacity() as u64 == cap as u64 => (text.as_ptr().addr(), text.capacity()),
+                _ => (0, 0),
             }));
         }
     }
@@ -1658,7 +1710,8 @@ pub(crate) mod pruv_proc_output {
 
     impl Scope {
         pub(crate) fn recycler(&self, text: &String) -> Option<fn(Vec<u8>)> {
-            if text.len() > REUSE_AFTER && text.capacity() <= MAX_RETAINED && OUTPUT.get() == Some(text.capacity()) {
+            if text.len() > REUSE_AFTER && text.capacity() <= MAX_RETAINED
+                && OUTPUT.get() == Some((text.as_ptr().addr(), text.capacity())) {
                 Some(recycle)
             } else { None }
         }
@@ -1668,9 +1721,11 @@ pub(crate) mod pruv_proc_output {
         let limit = text.len() as u64 + remaining;
         let needed = text.len() + additional;
         let eligible = needed > REUSE_AFTER && limit <= MAX_RETAINED as u64 && OUTPUT.get().is_some();
-        // Preserve geometric growth for smaller caps. Only preallocate
-        // at the storage ceiling, where the last doubling is most costly.
-        let large = eligible && limit == MAX_RETAINED as u64 && needed > MAX_RETAINED / 4;
+        // On Windows the heap can retain the old 256 and 512 KiB buffers
+        // after relocation. Go straight to the ceiling at the first reuse
+        // probe, without charging small outputs for a full allocation.
+        let large = eligible && limit == MAX_RETAINED as u64
+            && (cfg!(windows) || needed > MAX_RETAINED / 4);
         // Probe once on crossing the reuse threshold, then only before a full allocation.
         let spare = if eligible && (text.capacity() <= REUSE_AFTER || large) {
             SPARE.try_lock().ok().and_then(|mut slot| {
@@ -1679,6 +1734,8 @@ pub(crate) mod pruv_proc_output {
             })
         } else { None };
         if let Some((_, bytes)) = spare {
+            #[cfg(windows)]
+            if bytes.capacity() == MAX_RETAINED { OUTPUT.set(Some(FROM_SPARE)); }
             // Recycled vectors have length zero, even after UTF-16 output.
             let mut next = String::from_utf8(bytes).unwrap();
             next.push_str(text);

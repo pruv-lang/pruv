@@ -18,10 +18,15 @@ mod pruv_tree {
 
     unsafe extern "C" {
         fn kill(pid: i32, sig: i32) -> i32;
+        #[cfg(target_os = "linux")]
+        fn __errno_location() -> *mut i32;
+        #[cfg(target_os = "macos")]
+        fn __error() -> *mut i32;
     }
 
     const ESRCH: i32 = 3;
     const EPERM: i32 = 1;
+    const EINVAL: i32 = 22;
 
     pub(super) struct Tree(pub(super) i32);
 
@@ -31,24 +36,34 @@ mod pruv_tree {
         Ok((child, tree))
     }
 
-    fn send(pid: i64, group: bool, sig: i32) -> io::Result<()> {
+    fn send(pid: i64, group: bool, sig: i32) -> Result<(), i32> {
         // Neither kill(0, ...) nor kill(-1, ...) denotes a particular child group.
         if !(1..=i32::MAX as i64).contains(&pid) || (group && pid == 1) {
-            return Err(io::ErrorKind::InvalidInput.into());
+            return Err(EINVAL);
         }
         let target = if group { -pid } else { pid };
-        if unsafe { kill(target as i32, sig) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+        if unsafe { kill(target as i32, sig) } == 0 { return Ok(()); }
+        // Read this thread's errno immediately. Raw probes only need the
+        // number, so keep io::Error construction on the Tree::kill path.
+        #[cfg(target_os = "linux")]
+        let code = unsafe { *__errno_location() };
+        #[cfg(target_os = "macos")]
+        let code = unsafe { *__error() };
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let code = io::Error::last_os_error().raw_os_error().unwrap_or(EINVAL);
+        Err(code)
     }
 
     impl Tree {
         pub(super) fn kill(&self, _child: &mut Child) -> io::Result<()> {
             match send(self.0 as i64, true, 9) {
-                Err(e) if e.raw_os_error() == Some(ESRCH) => Ok(()),
+                Err(ESRCH) => Ok(()),
                 // Darwin can skip an exiting leader even before try_wait
                 // reports it. Finish the direct kill before checking for
                 // remaining members. Never retry a group kill after reap.
                 #[cfg(target_os = "macos")]
-                Err(e) if e.raw_os_error() == Some(EPERM) => {
+                Err(EPERM) => {
+                    let e = io::Error::from_raw_os_error(EPERM);
                     let reaped = if _child.kill().is_ok() {
                         _child.wait().is_ok()
                     } else {
@@ -56,18 +71,18 @@ mod pruv_tree {
                     };
                     if !reaped { return Err(e); }
                     match send(self.0 as i64, true, 0) {
-                        Err(probe) if probe.raw_os_error() == Some(ESRCH) => Ok(()),
+                        Err(ESRCH) => Ok(()),
                         // A late writer can also be exiting. Its new parent
                         // needs a chance to reap it. Make one deferred probe
                         // only on this error path and still require ESRCH.
-                        Err(probe) if probe.raw_os_error() == Some(EPERM) => {
+                        Err(EPERM) => {
                             ::std::thread::sleep(::std::time::Duration::from_millis(20));
                             if gone(self.0 as i64) { Ok(()) } else { Err(e) }
                         }
                         _ => Err(e),
                     }
                 }
-                other => other,
+                other => other.map_err(io::Error::from_raw_os_error),
             }
         }
     }
@@ -76,11 +91,9 @@ mod pruv_tree {
         if !matches!(sig, 0 | 1 | 15 | 9) { return 3; }
         match send(pid, group, sig as i32) {
             Ok(()) => 0,
-            Err(e) => match e.raw_os_error() {
-                Some(ESRCH) => 1,
-                Some(EPERM) => 2,
-                _ => 3,
-            },
+            Err(ESRCH) => 1,
+            Err(EPERM) => 2,
+            Err(_) => 3,
         }
     }
 
