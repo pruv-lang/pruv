@@ -25,7 +25,7 @@ with the Windows SDK on Windows. Run the same commands on all three systems:
 
 ```sh
 cd pruvc-rs
-cargo build --release --locked --no-default-features -p pruvc --bin pruvc
+cargo build --release --locked --no-default-features -p pruvc --bin pruvc --bin pruv-order
 target/release/pruvc ../examples/sum.pruv --emit rs -o sum.rs
 cd ..
 ```
@@ -57,6 +57,50 @@ The test tools (`tests/run_all.py` etc.) use this binary by default (`--compiler
 `pruvc bench/l0/stamp.pruv --emit napi -o stamp.rs` emits the Rust implementation
 and a checked `#[napi]` export for Node and Electron. Compile it as a module in
 a napi-rs v3 cdylib. See the [type mapping, restrictions and Windows build](bridge/node/README.md#generated-node-api-entries).
+
+### Ordering a macOS cdylib with `pruv-order`
+
+The first link reveals the surviving functions and their build-specific Rust
+names after optimization. `pruv-order` reads a thin, unstripped arm64 or x86_64
+Mach-O image and writes those names with their Mach-O underscores. It never
+links. In the cdylib crate, with the tool on PATH, run the final link again
+with the same inputs and only the order file added. Cargo may rebuild the
+final crate. Keep the toolchain, features, profile and dependencies unchanged.
+
+```sh
+cargo build --release --locked
+lib=target/release/libprocesses_pruv.dylib
+pruv-order --strict "$lib" entries.txt -o hot.order
+cargo rustc --release --locked --lib -- -C "link-arg=-Wl,-order_file,$PWD/hot.order"
+pruv-order --verify "$lib" hot.order
+```
+
+Use one entry per line with `#` comments. Examples include
+`@export runCommand` (or `@export export_run_command`), `std::process::Child::kill`
+and legacy or v0 Rust symbols from a previous link. An export selects the
+callback and surviving Job/OutputJob compute and resolve methods. Matches
+follow line order, then address order within each line. The first occurrence
+wins. Unmatched entries go to stderr and `--strict` exits 2 before writing.
+Omit `-o` for stdout. Verification requires the exact ordered symbols to form
+a contiguous prefix of `__text`. It reports placed and missing counts and the
+page span up to the next distinct symbol or section end, including padding
+(16 KiB on arm64, 4 KiB on x86_64). A mismatch exits nonzero.
+
+For a `build.rs` integration, have the outer build save the first dylib to a
+separate path. Set `PRUV_FIRST_LINK` to that absolute path only for the second
+Cargo invocation and use this in the macOS branch instead of passing `-C`:
+
+```rust
+println!("cargo:rerun-if-env-changed=PRUV_FIRST_LINK");
+if let Some(first) = std::env::var_os("PRUV_FIRST_LINK") {
+    let order = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("hot.order");
+    println!("cargo:rerun-if-changed={}", std::path::Path::new(&first).display());
+    println!("cargo:rerun-if-changed=entries.txt");
+    assert!(std::process::Command::new("pruv-order").arg("--strict").arg(first)
+        .args(["entries.txt", "-o"]).arg(&order).status().unwrap().success());
+    println!("cargo:rustc-cdylib-link-arg=-Wl,-order_file,{}", order.display());
+}
+```
 
 ### Frozen Python implementation (no new features since bundle PF, 2026-11-25)
 A Python 3.9 + z3 prototype: parser → type and effect checking → z3 proof → Rust code generation → rustc.
