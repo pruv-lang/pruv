@@ -573,6 +573,15 @@ pub fn parse_dump_path(path: &std::path::Path) -> String {
     dumps_sorted(&top)
 }
 
+fn check_loaded(l: &mut crate::modules::Loaded, externs: &[String])
+    -> Result<crate::typeinfo::TypeTable, crate::diagnostic::PruvError>
+{
+    match l.g4.as_mut() {
+        Some(g4) => crate::check::check_explicit(&mut l.prog, g4, externs),
+        None => crate::check::check_with_externs(&mut l.prog, externs),
+    }
+}
+
 /// One root file -> one parse+check output line (G4: explicit mode resolves names first and adds the top-level "g4").
 pub fn check_dump_path(path: &std::path::Path, externs: &[String]) -> String {
     let err_top = |e: crate::diagnostic::PruvError| {
@@ -586,11 +595,7 @@ pub fn check_dump_path(path: &std::path::Path, externs: &[String]) -> String {
         Err(LoadError::Decode(_)) => return adapter_error("decode"),
         Err(LoadError::Lang(e)) => err_top(e),
         Ok(mut l) => {
-            let res = match l.g4.as_mut() {
-                Some(g4) => crate::check::check_explicit(&mut l.prog, g4, externs),
-                None => crate::check::check_with_externs(&mut l.prog, externs),
-            };
-            match res {
+            match check_loaded(&mut l, externs) {
                 Err(e) => err_top(e),
                 Ok(tt) => {
                     let mut kv = vec![
@@ -702,6 +707,143 @@ pub fn check_dump_line_with(src_bytes: &[u8], externs: &[String]) -> String {
         },
     };
     dumps_sorted(&top)
+}
+
+#[derive(Clone, Copy)]
+pub enum DumpBackend {
+    Rust,
+    Llvm,
+}
+
+struct Opts {
+    backend: DumpBackend,
+    target: crate::abi::AbiTarget,
+    verified: bool,
+    trust_callers: bool,
+    proven_entries: bool,
+    budget: u64,
+    manifest: Option<std::ffi::OsString>,
+    files: Vec<std::ffi::OsString>,
+}
+
+/// The outcome of loading the manifest graph once per call (G4b).
+enum Pkgs {
+    None,
+    Graph(crate::manifest::Graph),
+    /// the manifest diagnostic, as the JSON value printed for every FILE
+    Failed(Json),
+}
+
+fn obj1(k: &str, v: Json) -> String {
+    dumps_sorted(&Json::Obj(vec![(k.to_string(), v)]))
+}
+
+fn line_for(path: &std::ffi::OsStr, o: &Opts, pkgs: &Pkgs) -> String {
+    let p = std::path::Path::new(path);
+    let result = match pkgs {
+        Pkgs::Failed(e) => return obj1("error", e.clone()),
+        Pkgs::Graph(g) => crate::modules::load_program_with_manifest(p, g),
+        Pkgs::None => crate::modules::load_program(p),
+    };
+    let mut loaded = match result {
+        Ok(l) => l,
+        Err(crate::modules::LoadError::Io(_)) => return adapter_error("io"),
+        Err(crate::modules::LoadError::Decode(_)) => return adapter_error("decode"),
+        Err(crate::modules::LoadError::Lang(e)) => return obj1("error", e.to_json_value()),
+    };
+    if let Err(e) = check_loaded(&mut loaded, &[]) {
+        return obj1("error", e.to_json_value());
+    }
+    let crate::modules::Loaded { mut prog, mut g4 } = loaded;
+    crate::check::opaque_inline(&mut prog, g4.as_mut(), o.verified);
+    let generated = match o.backend {
+        DumpBackend::Rust => crate::codegen::gen_rust_ex_g4_with_entries(
+            &prog, g4.as_ref(), o.verified, o.trust_callers, o.budget, "requires", &[], o.proven_entries,
+        ).map(|(rs, _)| obj1("rs", Json::Str(rs))),
+        DumpBackend::Llvm => crate::llvmgen::gen_llvm_any_g4(&prog, g4.as_ref(), o.verified, o.trust_callers, o.budget, o.target)
+            .map(|(ir, bindings)| dumps_sorted(&Json::Obj(vec![
+                ("ir".to_string(), Json::Str(ir)),
+                ("bindings".to_string(), Json::Str(bindings)),
+            ]))),
+    };
+    match generated {
+        Ok(line) => line,
+        Err(crate::codegen::GenError::Diag(e)) => obj1("error", e.to_json_value()),
+        Err(crate::codegen::GenError::Msg(msg)) => obj1("internal", Json::Str(msg)),
+    }
+}
+
+fn work(o: Opts) -> bool {
+    use std::io::Write;
+    let stdout = std::io::stdout();
+    let mut lock = stdout.lock();
+    let pkgs = match &o.manifest {
+        None => Pkgs::None,
+        Some(m) => match crate::manifest::load_graph(std::path::Path::new(m)) {
+            Ok(g) => Pkgs::Graph(g),
+            Err(e) => Pkgs::Failed(e.into_pruv().to_json_value()),
+        },
+    };
+    for f in &o.files {
+        let line = line_for(f, &o, &pkgs);
+        if lock.write_all(line.as_bytes()).is_err() || lock.write_all(b"\n").is_err() || lock.flush().is_err() {
+            return false;
+        }
+    }
+    true
+}
+
+/// Run a code generation adapter, flushing one JSON line per input file.
+pub fn run_codegen(backend: DumpBackend) {
+    let (name, flags) = match backend {
+        DumpBackend::Rust => ("pruv-rust-dump", "[--proven-entries] [--budget N] [--manifest PATH]"),
+        DumpBackend::Llvm => ("pruv-llvm-dump", "[--budget N] [--target TRIPLE]"),
+    };
+    let usage = || -> ! {
+        eprintln!("usage: {name} [--no-verify] [--trust-callers] {flags} FILE...");
+        std::process::exit(2);
+    };
+    let mut o = Opts {
+        backend, target: crate::abi::AbiTarget::SysV, verified: true, trust_callers: false,
+        proven_entries: false, budget: 1 << 30, manifest: None, files: Vec::new(),
+    };
+    let mut it = std::env::args_os().skip(1);
+    while let Some(a) = it.next() {
+        match (backend, a.to_str()) {
+            (_, Some("--no-verify")) => o.verified = false,
+            (_, Some("--trust-callers")) => o.trust_callers = true,
+            (DumpBackend::Rust, Some("--proven-entries")) => o.proven_entries = true,
+            (_, Some("--budget")) => match it.next().and_then(|v| v.to_str().and_then(|s| s.parse::<u64>().ok())) {
+                Some(n) => o.budget = n,
+                None => usage(),
+            },
+            (DumpBackend::Rust, Some("--manifest")) => match it.next() {
+                Some(m) => o.manifest = Some(m),
+                None => usage(),
+            },
+            (DumpBackend::Llvm, Some("--target")) => match it.next().as_ref().and_then(|v| v.to_str()) {
+                Some("x86_64-pc-windows-msvc") => o.target = crate::abi::AbiTarget::WinX64,
+                Some("aarch64-apple-darwin") => o.target = crate::abi::AbiTarget::AppleArm64,
+                Some("x86_64-apple-darwin") | Some("x86_64-unknown-linux-gnu") => {
+                    o.target = crate::abi::AbiTarget::SysV
+                }
+                _ => usage(),
+            },
+            _ => o.files.push(a),
+        }
+    }
+    if o.files.is_empty() {
+        usage();
+    }
+    // Run on a large-stack thread for deeply nested input.
+    let handle = std::thread::Builder::new().stack_size(1 << 30).spawn(move || work(o));
+    match handle.map(|h| h.join()) {
+        Ok(Ok(true)) => {}
+        _ => {
+            eprintln!("{name}: internal failure");
+            std::process::exit(1);
+        }
+    }
 }
 
 #[cfg(test)]

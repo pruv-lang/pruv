@@ -4823,50 +4823,29 @@ impl Parser<'_> {
         Ok(l)
     }
 
-    fn or_(&mut self) -> R<Expr> {
-        let mut l = self.and_()?;
-        let mut chain = 0; // a binary chain that piles up to the left is counted as depth too
-        while self.at("||", 0) {
-            let t = self.next();
-            if let Err(e) = self.enter(1) {
-                self.leave(chain + 1);
-                return Err(e);
+    fn binary_chain(&mut self, operand: fn(&mut Self) -> R<Expr>, ops: &[&str]) -> R<Expr> {
+        let mut left = operand(self)?;
+        // Each left-associated node adds depth, including the one that trips the limit.
+        let mut chain = 0;
+        let result = (|| {
+            while ops.iter().any(|op| self.at(op, 0)) {
+                let t = self.next();
+                chain += 1;
+                self.enter(1)?;
+                left = Self::bin(&t, &t.val, left, operand(self)?);
             }
-            chain += 1;
-            let r = match self.and_() {
-                Ok(r) => r,
-                Err(e) => {
-                    self.leave(chain);
-                    return Err(e);
-                }
-            };
-            l = Self::bin(&t, "||", l, r);
-        }
+            Ok(left)
+        })();
         self.leave(chain);
-        Ok(l)
+        result
+    }
+
+    fn or_(&mut self) -> R<Expr> {
+        self.binary_chain(Self::and_, &["||"])
     }
 
     fn and_(&mut self) -> R<Expr> {
-        let mut l = self.cmp()?;
-        let mut chain = 0; // a binary chain that piles up to the left is counted as depth too
-        while self.at("&&", 0) {
-            let t = self.next();
-            if let Err(e) = self.enter(1) {
-                self.leave(chain + 1);
-                return Err(e);
-            }
-            chain += 1;
-            let r = match self.cmp() {
-                Ok(r) => r,
-                Err(e) => {
-                    self.leave(chain);
-                    return Err(e);
-                }
-            };
-            l = Self::bin(&t, "&&", l, r);
-        }
-        self.leave(chain);
-        Ok(l)
+        self.binary_chain(Self::cmp, &["&&"])
     }
 
     fn cmp(&mut self) -> R<Expr> {
@@ -4913,49 +4892,11 @@ impl Parser<'_> {
     }
 
     fn add(&mut self) -> R<Expr> {
-        let mut l = self.mul()?;
-        let mut chain = 0; // a binary chain that piles up to the left is counted as depth too
-        while self.at("+", 0) || self.at("-", 0) {
-            let t = self.next();
-            if let Err(e) = self.enter(1) {
-                self.leave(chain + 1);
-                return Err(e);
-            }
-            chain += 1;
-            let r = match self.mul() {
-                Ok(r) => r,
-                Err(e) => {
-                    self.leave(chain);
-                    return Err(e);
-                }
-            };
-            l = Self::bin(&t, &t.val, l, r);
-        }
-        self.leave(chain);
-        Ok(l)
+        self.binary_chain(Self::mul, &["+", "-"])
     }
 
     fn mul(&mut self) -> R<Expr> {
-        let mut l = self.unary()?;
-        let mut chain = 0; // a binary chain that piles up to the left is counted as depth too
-        while self.at("*", 0) || self.at("/", 0) || self.at("%", 0) {
-            let t = self.next();
-            if let Err(e) = self.enter(1) {
-                self.leave(chain + 1);
-                return Err(e);
-            }
-            chain += 1;
-            let r = match self.unary() {
-                Ok(r) => r,
-                Err(e) => {
-                    self.leave(chain);
-                    return Err(e);
-                }
-            };
-            l = Self::bin(&t, &t.val, l, r);
-        }
-        self.leave(chain);
-        Ok(l)
+        self.binary_chain(Self::unary, &["*", "/", "%"])
     }
 
     fn unary(&mut self) -> R<Expr> {
