@@ -280,12 +280,14 @@ fn resolve<'a>(image: &Image<'a>, lines: &str, strict: bool) -> Result<Vec<&'a s
 // (including alignment padding) by the next distinct start or the section end.
 fn verify(image: &Image<'_>, order: &str) -> Result<()> {
     let mut starts = Vec::new();
-    let mut positions = HashMap::new();
+    // One order-file name can move several local definitions, e.g.
+    // _OUTLINED_FUNCTION_0 in different object files.
+    let mut positions = HashMap::<_, Vec<usize>>::new();
     for &(addr, name) in &image.symbols {
         if starts.last() != Some(&addr) {
             starts.push(addr);
         }
-        positions.insert(name, starts.len() - 1);
+        positions.entry(name).or_default().push(starts.len() - 1);
     }
     let mut missing = 0;
     let mut placed = 0;
@@ -296,22 +298,26 @@ fn verify(image: &Image<'_>, order: &str) -> Result<()> {
     let mut max = 0;
     for name in order.lines().map(str::trim).filter(|line| !line.is_empty()) {
         total += 1;
-        let Some(&pos) = positions.get(name) else {
+        let Some(indices) = positions.get(name) else {
             eprintln!("missing: {name}");
             missing += 1;
             continue;
         };
-        if last != Some(pos) {
-            expected += 1;
+        let mut contiguous = starts[0] == image.start;
+        for &pos in indices {
+            if last != Some(pos) {
+                expected += 1;
+            }
+            contiguous &= pos + 1 == expected;
+            max = max.max(pos);
+            first = first.min(pos);
+            last = Some(pos);
         }
-        if starts[0] == image.start && pos + 1 == expected {
+        if contiguous {
             placed += 1;
         } else {
-            eprintln!("out of place: {name} at __text index {pos}");
+            eprintln!("out of place: {name} at __text indices {indices:?}");
         }
-        max = max.max(pos);
-        first = first.min(pos);
-        last = Some(pos);
     }
     let pages = if last.is_some() {
         let end = starts.get(max + 1).copied().unwrap_or(image.end);
@@ -458,6 +464,26 @@ mod tests {
         }
         assert!(resolve(&image, "@export run", true).is_err());
         assert!(verify(&image, &format!("{cb}\n{compute}")).is_err());
+    }
+
+    #[test]
+    fn local_definitions_move_as_a_group() {
+        let mut image = Image {
+            start: 0,
+            end: 20,
+            page: 16,
+            symbols: vec![
+                (0, "_a"),
+                (4, "_local"),
+                (8, "_local"),
+                (12, "_b"),
+                (12, "_alias"),
+            ],
+        };
+        let order = "_a\n_local\n_b\n_alias";
+        assert!(verify(&image, order).is_ok());
+        image.symbols.insert(2, (6, "_gap"));
+        assert!(verify(&image, order).is_err());
     }
 
     #[test]
