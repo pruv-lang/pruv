@@ -405,23 +405,9 @@ fn text_index(x: &ast::Index) -> bool {
     )
 }
 
-/// verify.py `_kids` (line 103).
-fn kids(e: &Expr) -> Vec<&Expr> {
-    match e {
-        Expr::Spent(_) => Vec::new(),
-        Expr::Unary(x) => vec![&*x.operand],
-        Expr::Binary(x) => vec![&*x.left, &*x.right],
-        Expr::Index(x) => vec![&*x.array, &*x.index],
-        Expr::Ctor(x) => x.arg.iter().map(|a| &**a).collect(),
-        Expr::Quant(x) => vec![&*x.lo, &*x.hi, &*x.body],
-        Expr::Call(x) => x.args.iter().collect(),
-        Expr::StructLit(x) => x.fields.iter().map(|f| &f.value).collect(),
-        Expr::EnumCtor(x) => x.args.iter().collect(),
-        Expr::FieldAccess(x) => vec![&*x.base],
-        Expr::IsVariant(x) => vec![&*x.value],
-        Expr::VariantField(x) => vec![&*x.value],
-        _ => Vec::new(),
-    }
+// Symbolic walks handle triggers and inout operands separately when needed.
+fn kids(e: &Expr) -> impl Iterator<Item = &Expr> {
+    e.children(ast::ChildMode::SkipInoutAndTriggers)
 }
 
 // LG26 (R-6b-3, G-LG25-1): keep UTF-8 quantified facts local to functions that use them.
@@ -435,7 +421,7 @@ fn uses_utf8(f: &ast::Function, funcs: &HashMap<String, &ast::Function>) -> bool
         match e {
             Expr::Quant(q) if q.triggers.iter().any(|t| contains(t, matches)) => true,
             Expr::InoutArg(a) => contains(&a.expr, matches),
-            _ => kids(e).into_iter().any(|child| contains(child, matches)),
+            _ => kids(e).any(|child| contains(child, matches)),
         }
     }
 
@@ -499,7 +485,7 @@ pub fn has_vf(e: &Expr, kind: PKind) -> bool {
     if partial_here(e, kind) {
         return true;
     }
-    kids(e).into_iter().any(|c| has_vf(c, kind))
+    kids(e).any(|c| has_vf(c, kind))
 }
 
 fn pos(e: &Expr) -> Pos {
@@ -636,19 +622,9 @@ fn expr_names(e: &Expr, out: &mut BTreeSet<(String, Vec<String>)>) {
                 expr_names(a, out);
             }
         }
-        Expr::Quant(q) => {
-            expr_names(&q.lo, out);
-            expr_names(&q.hi, out);
-            expr_names(&q.body, out);
-            for t in &q.triggers {
-                expr_names(t, out);
-            }
-        }
-        _ => {
-            for k in kids(e) {
-                expr_names(k, out);
-            }
-        }
+        _ => e
+            .children(ast::ChildMode::All)
+            .for_each(|child| expr_names(child, out)),
     }
 }
 
@@ -5397,7 +5373,7 @@ impl<'a> FnVerifier<'a> {
                         if self.qstack.is_empty() {
                             fn has_witness(e: &Expr) -> bool {
                                 matches!(e, Expr::Quant(q) if q.kind == "exists")
-                                    || kids(e).into_iter().any(has_witness)
+                                    || kids(e).any(has_witness)
                             }
                             if self.k != binder_id && has_witness(&x.body) {
                                 self.witnessed.insert(fact.id());

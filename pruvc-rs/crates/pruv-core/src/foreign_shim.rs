@@ -189,56 +189,7 @@ fn walk_stmt(s: &Stmt, f: &mut dyn FnMut(Node<'_>)) {
 }
 
 pub(crate) fn walk_expr(e: &Expr, f: &mut dyn FnMut(Node<'_>)) {
-    f(Node::Expr(e));
-    match e {
-        Expr::Move(_)
-        | Expr::Spent(_)
-        | Expr::IntLit(_)
-        | Expr::BoolLit(_)
-        | Expr::StrLit(_)
-        | Expr::Var(_) => {}
-        Expr::InoutArg(x) => walk_expr(&x.expr, f), // G5 A0
-        Expr::Unary(x) => walk_expr(&x.operand, f),
-        Expr::Binary(x) => {
-            walk_expr(&x.left, f);
-            walk_expr(&x.right, f);
-        }
-        Expr::Call(x) => {
-            for a in &x.args {
-                walk_expr(a, f);
-            }
-        }
-        Expr::Index(x) => {
-            walk_expr(&x.array, f);
-            walk_expr(&x.index, f);
-        }
-        Expr::Ctor(x) => {
-            if let Some(a) = &x.arg {
-                walk_expr(a, f);
-            }
-        }
-        Expr::Quant(x) => {
-            walk_expr(&x.lo, f);
-            walk_expr(&x.hi, f);
-            walk_expr(&x.body, f);
-            for t in &x.triggers {
-                walk_expr(t, f);
-            }
-        }
-        Expr::StructLit(x) => {
-            for fi in &x.fields {
-                walk_expr(&fi.value, f);
-            }
-        }
-        Expr::EnumCtor(x) => {
-            for a in &x.args {
-                walk_expr(a, f);
-            }
-        }
-        Expr::FieldAccess(x) => walk_expr(&x.base, f),
-        Expr::IsVariant(x) => walk_expr(&x.value, f),
-        Expr::VariantField(x) => walk_expr(&x.value, f),
-    }
+    e.walk(&mut |node| f(Node::Expr(node)));
 }
 
 type Cats = HashMap<String, (String, Vec<GType>)>;

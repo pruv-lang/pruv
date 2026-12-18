@@ -669,7 +669,65 @@ pub enum Expr {
     VariantField(VariantField),
 }
 
+/// Some analyses omit trigger annotations or treat inout operands as opaque.
+#[derive(Clone, Copy)]
+pub enum ChildMode {
+    All,
+    SkipTriggers,
+    SkipInout,
+    SkipInoutAndTriggers,
+}
+
 impl Expr {
+    /// Direct children in checker path order, without allocating a child list.
+    pub fn children(&self, mode: ChildMode) -> impl Iterator<Item = &Expr> {
+        let mut fixed: [Option<&Expr>; 3] = [None; 3];
+        let mut args: &[Expr] = &[];
+        let mut fields: &[FieldInit] = &[];
+        match self {
+            Expr::Move(_)
+            | Expr::Spent(_)
+            | Expr::IntLit(_)
+            | Expr::BoolLit(_)
+            | Expr::StrLit(_)
+            | Expr::Var(_) => {}
+            Expr::InoutArg(x) => {
+                if matches!(mode, ChildMode::All | ChildMode::SkipTriggers) {
+                    fixed[0] = Some(&x.expr);
+                }
+            }
+            Expr::Unary(x) => fixed[0] = Some(&x.operand),
+            Expr::Binary(x) => fixed = [Some(&x.left), Some(&x.right), None],
+            Expr::Index(x) => fixed = [Some(&x.array), Some(&x.index), None],
+            Expr::Ctor(x) => fixed[0] = x.arg.as_deref(),
+            Expr::Quant(x) => {
+                fixed = [Some(&x.lo), Some(&x.hi), Some(&x.body)];
+                if matches!(mode, ChildMode::All | ChildMode::SkipInout) {
+                    args = &x.triggers;
+                }
+            }
+            Expr::Call(x) => args = &x.args,
+            Expr::StructLit(x) => fields = &x.fields,
+            Expr::EnumCtor(x) => args = &x.args,
+            Expr::FieldAccess(x) => fixed[0] = Some(&x.base),
+            Expr::IsVariant(x) => fixed[0] = Some(&x.value),
+            Expr::VariantField(x) => fixed[0] = Some(&x.value),
+        }
+        fixed
+            .into_iter()
+            .flatten()
+            .chain(args)
+            .chain(fields.iter().map(|f| &f.value))
+    }
+
+    /// Visit this expression and its descendants in pre-order, retaining the AST borrow.
+    pub(crate) fn walk<'a>(&'a self, visit: &mut (impl FnMut(&'a Expr) + ?Sized)) {
+        visit(self);
+        for child in self.children(ChildMode::All) {
+            child.walk(visit);
+        }
+    }
+
     pub fn line(&self) -> i64 {
         match self {
             Expr::InoutArg(x) => x.line,

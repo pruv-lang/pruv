@@ -4139,9 +4139,8 @@ fn cost_ctors(e: &Expr, out: &mut Cands) {
 }
 
 fn g6_expr(e: &Expr, out: &mut Cands) {
-    match e {
+    e.walk(&mut |node| match node {
         Expr::Move(m) if !m.ty.as_deref().is_some_and(key_is_array) => out.push((m.line, m.col)),
-        Expr::Move(_) => {}
         Expr::Call(c) => {
             if let Some(t) = &c.ty {
                 // P17: str_parse_i64 returns a scalar Option, so its name marks the G6 use (like string_eq)
@@ -4164,57 +4163,16 @@ fn g6_expr(e: &Expr, out: &mut Cands) {
                     out.push((c.line, c.col));
                 }
             }
-            for a in &c.args {
-                g6_expr(a, out);
-            }
         }
-        Expr::Unary(x) => g6_expr(&x.operand, out),
-        Expr::Binary(x) => {
-            g6_expr(&x.left, out);
-            g6_expr(&x.right, out);
+        // LG12: Ok::<T, String>(..)
+        Expr::Ctor(x) if x.ty.as_deref().is_some_and(key_contains_collection) => {
+            out.push((x.line, x.col));
         }
-        Expr::Index(x) => {
-            g6_expr(&x.array, out);
-            g6_expr(&x.index, out);
+        Expr::InoutArg(x) if x.ty.as_deref().is_some_and(key_is_collection) => {
+            out.push((x.line, x.col));
         }
-        Expr::Ctor(x) => {
-            // LG12: Ok::<T, String>(..)
-            if x.ty.as_deref().is_some_and(key_contains_collection) {
-                out.push((x.line, x.col));
-            }
-            if let Some(a) = &x.arg {
-                g6_expr(a, out);
-            }
-        }
-        Expr::Quant(x) => {
-            g6_expr(&x.lo, out);
-            g6_expr(&x.hi, out);
-            g6_expr(&x.body, out);
-            for t in &x.triggers {
-                g6_expr(t, out);
-            }
-        }
-        Expr::StructLit(x) => {
-            for f in &x.fields {
-                g6_expr(&f.value, out);
-            }
-        }
-        Expr::EnumCtor(x) => {
-            for a in &x.args {
-                g6_expr(a, out);
-            }
-        }
-        Expr::FieldAccess(x) => g6_expr(&x.base, out),
-        Expr::IsVariant(x) => g6_expr(&x.value, out),
-        Expr::VariantField(x) => g6_expr(&x.value, out),
-        Expr::InoutArg(x) => {
-            if x.ty.as_deref().is_some_and(key_is_collection) {
-                out.push((x.line, x.col));
-            }
-            g6_expr(&x.expr, out);
-        }
-        Expr::Spent(_) | Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StrLit(_) | Expr::Var(_) => {}
-    }
+        _ => {}
+    });
 }
 
 fn g6_stmts(stmts: &[Stmt], out: &mut Cands) {
@@ -4356,58 +4314,13 @@ fn key_has_proc(key: &str) -> bool {
 }
 
 fn proc_expr(e: &Expr, out: &mut Cands) {
-    match e {
-        Expr::Call(c) => {
+    e.walk(&mut |node| {
+        if let Expr::Call(c) = node {
             if is_proc_op(&c.name) {
                 out.push((c.line, c.col));
             }
-            for a in &c.args {
-                proc_expr(a, out);
-            }
         }
-        Expr::Unary(x) => proc_expr(&x.operand, out),
-        Expr::Binary(x) => {
-            proc_expr(&x.left, out);
-            proc_expr(&x.right, out);
-        }
-        Expr::Index(x) => {
-            proc_expr(&x.array, out);
-            proc_expr(&x.index, out);
-        }
-        Expr::Ctor(x) => {
-            if let Some(a) = &x.arg {
-                proc_expr(a, out);
-            }
-        }
-        Expr::Quant(x) => {
-            proc_expr(&x.lo, out);
-            proc_expr(&x.hi, out);
-            proc_expr(&x.body, out);
-            for t in &x.triggers {
-                proc_expr(t, out);
-            }
-        }
-        Expr::StructLit(x) => {
-            for f in &x.fields {
-                proc_expr(&f.value, out);
-            }
-        }
-        Expr::EnumCtor(x) => {
-            for a in &x.args {
-                proc_expr(a, out);
-            }
-        }
-        Expr::FieldAccess(x) => proc_expr(&x.base, out),
-        Expr::IsVariant(x) => proc_expr(&x.value, out),
-        Expr::VariantField(x) => proc_expr(&x.value, out),
-        Expr::InoutArg(x) => proc_expr(&x.expr, out),
-        Expr::Move(_)
-        | Expr::Spent(_)
-        | Expr::IntLit(_)
-        | Expr::BoolLit(_)
-        | Expr::StrLit(_)
-        | Expr::Var(_) => {}
-    }
+    });
 }
 
 fn proc_stmts(stmts: &[Stmt], out: &mut Cands) {
@@ -4501,58 +4414,13 @@ fn key_has_net(key: &str) -> bool {
 }
 
 fn net_expr(e: &Expr, out: &mut Cands) {
-    match e {
-        Expr::Call(c) => {
+    e.walk(&mut |node| {
+        if let Expr::Call(c) = node {
             if is_net_op(&c.name) {
                 out.push((c.line, c.col));
             }
-            for a in &c.args {
-                net_expr(a, out);
-            }
         }
-        Expr::Unary(x) => net_expr(&x.operand, out),
-        Expr::Binary(x) => {
-            net_expr(&x.left, out);
-            net_expr(&x.right, out);
-        }
-        Expr::Index(x) => {
-            net_expr(&x.array, out);
-            net_expr(&x.index, out);
-        }
-        Expr::Ctor(x) => {
-            if let Some(a) = &x.arg {
-                net_expr(a, out);
-            }
-        }
-        Expr::Quant(x) => {
-            net_expr(&x.lo, out);
-            net_expr(&x.hi, out);
-            net_expr(&x.body, out);
-            for t in &x.triggers {
-                net_expr(t, out);
-            }
-        }
-        Expr::StructLit(x) => {
-            for f in &x.fields {
-                net_expr(&f.value, out);
-            }
-        }
-        Expr::EnumCtor(x) => {
-            for a in &x.args {
-                net_expr(a, out);
-            }
-        }
-        Expr::FieldAccess(x) => net_expr(&x.base, out),
-        Expr::IsVariant(x) => net_expr(&x.value, out),
-        Expr::VariantField(x) => net_expr(&x.value, out),
-        Expr::InoutArg(x) => net_expr(&x.expr, out),
-        Expr::Move(_)
-        | Expr::Spent(_)
-        | Expr::IntLit(_)
-        | Expr::BoolLit(_)
-        | Expr::StrLit(_)
-        | Expr::Var(_) => {}
-    }
+    });
 }
 
 fn net_stmts(stmts: &[Stmt], out: &mut Cands) {
@@ -4823,58 +4691,13 @@ fn key_has_async(key: &str) -> bool {
 }
 
 fn async_expr(e: &Expr, out: &mut Cands, names: &HashSet<&str>) {
-    match e {
-        Expr::Call(c) => {
+    e.walk(&mut |node| {
+        if let Expr::Call(c) = node {
             if is_async_op(&c.name) && !names.contains(c.name.as_str()) {
                 out.push((c.line, c.col));
             }
-            for a in &c.args {
-                async_expr(a, out, names);
-            }
         }
-        Expr::Unary(x) => async_expr(&x.operand, out, names),
-        Expr::Binary(x) => {
-            async_expr(&x.left, out, names);
-            async_expr(&x.right, out, names);
-        }
-        Expr::Index(x) => {
-            async_expr(&x.array, out, names);
-            async_expr(&x.index, out, names);
-        }
-        Expr::Ctor(x) => {
-            if let Some(a) = &x.arg {
-                async_expr(a, out, names);
-            }
-        }
-        Expr::Quant(x) => {
-            async_expr(&x.lo, out, names);
-            async_expr(&x.hi, out, names);
-            async_expr(&x.body, out, names);
-            for t in &x.triggers {
-                async_expr(t, out, names);
-            }
-        }
-        Expr::StructLit(x) => {
-            for f in &x.fields {
-                async_expr(&f.value, out, names);
-            }
-        }
-        Expr::EnumCtor(x) => {
-            for a in &x.args {
-                async_expr(a, out, names);
-            }
-        }
-        Expr::FieldAccess(x) => async_expr(&x.base, out, names),
-        Expr::IsVariant(x) => async_expr(&x.value, out, names),
-        Expr::VariantField(x) => async_expr(&x.value, out, names),
-        Expr::InoutArg(x) => async_expr(&x.expr, out, names),
-        Expr::Move(_)
-        | Expr::Spent(_)
-        | Expr::IntLit(_)
-        | Expr::BoolLit(_)
-        | Expr::StrLit(_)
-        | Expr::Var(_) => {}
-    }
+    });
 }
 
 fn async_stmts(stmts: &[Stmt], out: &mut Cands, names: &HashSet<&str>) {

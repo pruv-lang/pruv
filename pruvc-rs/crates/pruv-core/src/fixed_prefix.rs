@@ -7,20 +7,12 @@
 //! verified program without G10 runtime or par groups (the code generator checks that); `may_unwind` names the
 //! functions that reach a foreign function, a G6 catalog operation or print, which get no twin.
 use crate::ast::*;
+use crate::check::mentions;
 use crate::foreign::is_catalog;
-use crate::refine::kids;
+use crate::refine::{call_names, kids};
 use std::collections::{HashMap, HashSet};
 
 pub const MAX_K: i64 = 16;
-
-fn call_names(e: &Expr, acc: &mut HashSet<String>) {
-    if let Expr::Call(c) = e {
-        acc.insert(c.name.clone());
-    }
-    for k in kids(e) {
-        call_names(k, acc);
-    }
-}
 
 fn stmt_call_names(stmts: &[Stmt], acc: &mut HashSet<String>) {
     for s in stmts {
@@ -213,14 +205,6 @@ fn expr_ok(e: &Expr, o: &str, fmap: &Fmap, acc: &mut Acc) -> bool {
         _ => {}
     }
     kids(e).into_iter().all(|k| expr_ok(k, o, fmap, acc))
-}
-
-fn mentions(e: &Expr, o: &str) -> bool {
-    match e {
-        Expr::Var(v) => v.name == o,
-        Expr::Move(m) => m.name == o,
-        _ => kids(e).into_iter().any(|k| mentions(k, o)),
-    }
 }
 
 fn stmts_ok(stmts: &[Stmt], o: &str, fmap: &Fmap, acc: &mut Acc) -> bool {

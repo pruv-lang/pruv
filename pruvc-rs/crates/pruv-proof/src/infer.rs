@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use pruv_core::ast::{self as ast, Expr, Stmt};
 use pruv_core::gtype::GType;
 use pruv_core::pyjson::Json;
-use pruv_core::refine::pick_bound_name;
+use pruv_core::refine::{fn_names, pick_bound_name, MoveNames};
 
 use crate::model::{Model, Prelude, TypeDecl};
 use crate::obligation::Trace;
@@ -144,135 +144,6 @@ pub fn show(e: &Expr) -> Option<String> {
 // ---------------------------------------------------------------------------
 // AST helpers
 // ---------------------------------------------------------------------------
-/// refine.py `_kids`
-fn kids(e: &Expr) -> Vec<&Expr> {
-    match e {
-        Expr::Unary(x) => vec![&*x.operand],
-        Expr::Binary(x) => vec![&*x.left, &*x.right],
-        Expr::Index(x) => vec![&*x.array, &*x.index],
-        Expr::Ctor(x) => x.arg.iter().map(|a| &**a).collect(),
-        Expr::Quant(x) => {
-            let mut v = vec![&*x.lo, &*x.hi, &*x.body];
-            v.extend(x.triggers.iter());
-            v
-        }
-        Expr::Call(x) => x.args.iter().collect(),
-        Expr::StructLit(x) => x.fields.iter().map(|f| &f.value).collect(),
-        Expr::EnumCtor(x) => x.args.iter().collect(),
-        Expr::FieldAccess(x) => vec![&*x.base],
-        Expr::IsVariant(x) => vec![&*x.value],
-        Expr::VariantField(x) => vec![&*x.value],
-        Expr::InoutArg(x) => vec![&*x.expr], // G5 A0
-        Expr::Spent(_)
-        | Expr::IntLit(_)
-        | Expr::BoolLit(_)
-        | Expr::StrLit(_)
-        | Expr::Var(_)
-        | Expr::Move(_) => Vec::new(),
-    }
-}
-
-// refine.py `_expr_names` / `_stmt_names` / `_fn_names` (private in pruv_core::refine, so ported as is)
-fn expr_names(e: &Expr, out: &mut HashSet<String>) {
-    match e {
-        Expr::Spent(_) => {}
-        Expr::Var(x) => {
-            out.insert(x.name.clone());
-        }
-        Expr::Call(x) => {
-            out.insert(x.name.clone());
-        }
-        Expr::Quant(x) => {
-            out.insert(x.var.clone());
-        }
-        _ => {}
-    }
-    for c in kids(e) {
-        expr_names(c, out);
-    }
-}
-
-fn stmt_names(stmts: &[Stmt], out: &mut HashSet<String>) {
-    for st in stmts {
-        match st {
-            Stmt::Let(x) => {
-                out.insert(x.name.clone());
-                expr_names(&x.value, out);
-            }
-            Stmt::Assign(x) => {
-                out.insert(x.name.clone());
-                expr_names(&x.value, out);
-            }
-            Stmt::FieldAssign(x) => {
-                out.insert(x.name.clone());
-                expr_names(&x.value, out);
-            }
-            Stmt::IndexAssign(x) => {
-                out.insert(x.name.clone());
-                expr_names(&x.index, out);
-                expr_names(&x.value, out);
-            }
-            Stmt::If(x) => {
-                expr_names(&x.cond, out);
-                stmt_names(&x.then, out);
-                stmt_names(&x.els, out);
-            }
-            Stmt::While(x) => {
-                expr_names(&x.cond, out);
-                for i in &x.invariants {
-                    expr_names(i, out);
-                }
-                expr_names(&x.decreases, out);
-                stmt_names(&x.body, out);
-            }
-            Stmt::ForMap(x) => {
-                out.extend([x.key.clone(), x.val.clone()]);
-                expr_names(&x.place, out);
-                for i in &x.invariants {
-                    expr_names(i, out);
-                }
-                stmt_names(&x.body, out);
-            }
-            Stmt::Return(x) => {
-                if let Some(v) = &x.value {
-                    expr_names(v, out);
-                }
-            }
-            Stmt::Assert(x) => expr_names(&x.cond, out),
-            Stmt::Par(x) => {
-                for c in &x.calls {
-                    expr_names(c, out);
-                }
-            }
-            Stmt::ExprStmt(x) => expr_names(&x.expr, out),
-            Stmt::Match(x) => {
-                expr_names(&x.scrutinee, out);
-                for a in &x.arms {
-                    for b in &a.binders {
-                        out.insert(b.clone());
-                    }
-                    stmt_names(&a.body, out);
-                }
-            }
-            Stmt::Break(_) | Stmt::Continue(_) => {}
-        }
-    }
-}
-
-fn fn_names(f: &ast::Function) -> HashSet<String> {
-    let mut out: HashSet<String> = f.params.iter().map(|p| p.name.clone()).collect();
-    for e in f
-        .requires
-        .iter()
-        .chain(f.ensures.iter())
-        .chain(f.cost.iter())
-    {
-        expr_names(e, &mut out);
-    }
-    stmt_names(&f.body, &mut out);
-    out
-}
-
 /// Is the structure the same (excluding positions and checker types):infer.py `_shape(a) == _shape(b)`.
 fn shape_eq(a: &Expr, b: &Expr) -> bool {
     match (a, b) {
@@ -362,7 +233,7 @@ fn free(e: &Expr, bound: &mut Vec<String>, out: &mut HashSet<String>) {
             bound.pop();
         }
         _ => {
-            for c in kids(e) {
+            for c in e.children(ast::ChildMode::All) {
                 free(c, bound, out);
             }
         }
@@ -432,7 +303,7 @@ fn expr_inout(e: &Expr, out: &mut BTreeSet<String>) {
             }
         }
     }
-    for child in kids(e) {
+    for child in e.children(ast::ChildMode::All) {
         expr_inout(child, out);
     }
 }
@@ -689,43 +560,6 @@ fn loop_envs(f: &ast::Function, mut visit: impl FnMut(&ast::While, &[Stmt], usiz
 // LG31: automatic loop frame clause for a push-only local Vec
 // ---------------------------------------------------------------------------
 
-/// Every direct sub-expression of `e` (unlike `kids`: also an inout operand, a quantifier's triggers, a constructor argument).
-fn lg31_kids(e: &Expr) -> Vec<&Expr> {
-    match e {
-        Expr::Spent(_)
-        | Expr::IntLit(_)
-        | Expr::BoolLit(_)
-        | Expr::StrLit(_)
-        | Expr::Var(_)
-        | Expr::Move(_) => Vec::new(),
-        Expr::InoutArg(x) => vec![&*x.expr],
-        Expr::Unary(x) => vec![&*x.operand],
-        Expr::Binary(x) => vec![&*x.left, &*x.right],
-        Expr::Call(x) => x.args.iter().collect(),
-        Expr::Index(x) => vec![&*x.array, &*x.index],
-        Expr::Ctor(x) => x.arg.iter().map(|a| &**a).collect(),
-        Expr::Quant(x) => {
-            let mut v: Vec<&Expr> = vec![&*x.lo, &*x.hi, &*x.body];
-            v.extend(x.triggers.iter());
-            v
-        }
-        Expr::StructLit(x) => x.fields.iter().map(|f| &f.value).collect(),
-        Expr::EnumCtor(x) => x.args.iter().collect(),
-        Expr::FieldAccess(x) => vec![&*x.base],
-        Expr::IsVariant(x) => vec![&*x.value],
-        Expr::VariantField(x) => vec![&*x.value],
-    }
-}
-
-/// Does `e` mention the name `w` at all (a variable or a `move`)?
-fn lg31_mentions(e: &Expr, w: &str) -> bool {
-    match e {
-        Expr::Var(v) => v.name == w,
-        Expr::Move(m) => m.name == w,
-        _ => lg31_kids(e).into_iter().any(|c| lg31_mentions(c, w)),
-    }
-}
-
 /// The variable a place / operand is rooted at (through `inout`, field access, indexing and variant fields), if any.
 fn lg31_root(e: &Expr) -> Option<&str> {
     match e {
@@ -750,7 +584,7 @@ fn lg31_expr_ok(e: &Expr, w: &str) -> bool {
             }
             c.args.iter().all(|a| lg31_expr_ok(a, w))
         }
-        _ => lg31_kids(e).into_iter().all(|c| lg31_expr_ok(c, w)),
+        _ => e.children(ast::ChildMode::All).all(|c| lg31_expr_ok(c, w)),
     }
 }
 
@@ -766,7 +600,7 @@ fn lg31_is_push(a: &ast::Assign, w: &str) -> bool {
         return false;
     }
     matches!(&c.args[0], Expr::Move(m) if m.name == w && m.fields.is_empty())
-        && !lg31_mentions(&c.args[1], w)
+        && !pruv_core::check::mentions(&c.args[1], w)
 }
 
 fn lg31_stmts_ok(stmts: &[Stmt], w: &str, pushes: &mut usize) -> bool {
@@ -961,7 +795,8 @@ fn reads_bool_elem(e: &Expr, tab: &[(String, &'static str)]) -> bool {
             }
         }
     }
-    kids(e).into_iter().any(|c| reads_bool_elem(c, tab))
+    e.children(ast::ChildMode::All)
+        .any(|c| reads_bool_elem(c, tab))
 }
 
 /// The checker type of an expression node (None before checking and on freshly built nodes).
@@ -1014,8 +849,7 @@ fn abstract_or_narrow_expr(e: &Expr, tenv: &[(String, String)]) -> bool {
             }
         }
     }
-    kids(e)
-        .into_iter()
+    e.children(ast::ChildMode::All)
         .any(|c| abstract_or_narrow_expr(c, tenv))
 }
 
@@ -1030,7 +864,8 @@ fn mentions_collection(e: &Expr, tenv: &[(String, String)]) -> bool {
             GType::try_from_key(t).map_or(false, |g| g.contains_collection())
         });
     }
-    kids(e).into_iter().any(|c| mentions_collection(c, tenv))
+    e.children(ast::ChildMode::All)
+        .any(|c| mentions_collection(c, tenv))
 }
 
 /// `forall K in 0..len(x): A && B` in requires, {array name: (L, U)} (the first one per array). Preserves the requires order.
@@ -1436,7 +1271,7 @@ fn has_non_len_call(e: &Expr) -> bool {
             return true;
         }
     }
-    kids(e).into_iter().any(has_non_len_call)
+    e.children(ast::ChildMode::All).any(has_non_len_call)
 }
 
 fn push(out: &mut Vec<Cand>, kind: u32, e: Option<Expr>) {
@@ -2331,7 +2166,7 @@ pub(crate) fn infer_with(
     frame: &Extra,
 ) -> R<InferResult> {
     let f = input.f;
-    let kname = pick_bound_name(&fn_names(f));
+    let kname = pick_bound_name(&fn_names(f, MoveNames::Exclude));
     let ranges = elem_ranges(f);
     let mut loops: Vec<LoopInfo> = Vec::new();
     loop_envs(f, |w, block, idx, tenv| {

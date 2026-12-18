@@ -7,7 +7,7 @@
   "crates/pruv-core/src/borrowed.rs::build": 341,
   "crates/pruv-core/src/borrowed.rs::prepare": 581,
   "crates/pruv-core/src/borrowed.rs::statement": 395,
-  "crates/pruv-core/src/check.rs": 23573,
+  "crates/pruv-core/src/check.rs": 23538,
   "crates/pruv-core/src/check.rs::array_stmt_call": 336,
   "crates/pruv-core/src/check.rs::call": 2347,
   "crates/pruv-core/src/check.rs::check_entries": 478,
@@ -24,7 +24,7 @@
   "crates/pruv-core/src/codegen.rs::func": 527,
   "crates/pruv-core/src/codegen.rs::gen_rust_concrete_core": 406,
   "crates/pruv-core/src/codegen.rs::stmt": 912,
-  "crates/pruv-core/src/foreign.rs": 4973,
+  "crates/pruv-core/src/foreign.rs": 4796,
   "crates/pruv-core/src/foreign.rs::catalog_fn": 1375,
   "crates/pruv-core/src/foreign.rs::stmt": 541,
   "crates/pruv-core/src/foreign_codegen.rs::catalog_text": 704,
@@ -52,7 +52,7 @@
   "crates/pruv-core/src/parser.rs::stmt": 711,
   "crates/pruv-core/src/parser.rs::type_g": 333,
   "crates/pruv-proof/src/infer.rs::gen": 444,
-  "crates/pruv-proof/src/symbolic.rs": 14358,
+  "crates/pruv-proof/src/symbolic.rs": 14334,
   "crates/pruv-proof/src/symbolic.rs::async_call": 655,
   "crates/pruv-proof/src/symbolic.rs::call": 1784,
   "crates/pruv-proof/src/symbolic.rs::catalog_call": 1279,
@@ -62,5 +62,5 @@
   "crates/pruv-proof/src/symbolic.rs::loop_": 305,
   "crates/pruvc/src/cli.rs::parse": 316,
   "crates/pruvc/src/driver.rs::compile": 377,
-  "duplication_percent": 1.78
+  "duplication_percent": 1.71
 }

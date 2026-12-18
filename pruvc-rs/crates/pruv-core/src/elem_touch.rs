@@ -980,42 +980,7 @@ fn proof_names(e: &Expr, exempt: &HashSet<String>, out: &mut HashSet<String>) {
 
 /// Every expression of `e` in pre-order (as `foreign_shim::walk_expr`, keeping the borrow).
 fn ex<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
-    out.push(e);
-    match e {
-        Expr::Move(_)
-        | Expr::Spent(_)
-        | Expr::IntLit(_)
-        | Expr::BoolLit(_)
-        | Expr::StrLit(_)
-        | Expr::Var(_) => {}
-        Expr::InoutArg(x) => ex(&x.expr, out),
-        Expr::Unary(x) => ex(&x.operand, out),
-        Expr::Binary(x) => {
-            ex(&x.left, out);
-            ex(&x.right, out);
-        }
-        Expr::Call(x) => x.args.iter().for_each(|a| ex(a, out)),
-        Expr::Index(x) => {
-            ex(&x.array, out);
-            ex(&x.index, out);
-        }
-        Expr::Ctor(x) => {
-            if let Some(a) = &x.arg {
-                ex(a, out);
-            }
-        }
-        Expr::Quant(x) => {
-            ex(&x.lo, out);
-            ex(&x.hi, out);
-            ex(&x.body, out);
-            x.triggers.iter().for_each(|t| ex(t, out));
-        }
-        Expr::StructLit(x) => x.fields.iter().for_each(|fi| ex(&fi.value, out)),
-        Expr::EnumCtor(x) => x.args.iter().for_each(|a| ex(a, out)),
-        Expr::FieldAccess(x) => ex(&x.base, out),
-        Expr::IsVariant(x) => ex(&x.value, out),
-        Expr::VariantField(x) => ex(&x.value, out),
-    }
+    e.walk(&mut |node| out.push(node));
 }
 
 /// Every expression of `stmts` (as `foreign_shim::walk_stmts`, plus `else` blocks of unlowered matches).

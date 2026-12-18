@@ -138,80 +138,22 @@ fn g2_cand(best: &mut Option<(i64, i64, String)>, line: i64, col: i64, ty: &str)
     }
 }
 
-/// Takes every StrLit in an expression as a candidate (listing all variants, with no wildcard).
+/// String, spent and size scans historically skip quantifier triggers.
 fn g2_cand_expr(e: &Expr, lits: bool, best: &mut Option<(i64, i64, String)>) {
-    match e {
-        Expr::Spent(_) | Expr::IntLit(_) => {}
-        Expr::BoolLit(_) => {}
-        Expr::StrLit(x) => {
-            if lits && !x.empty {
-                // R-6g9-3: `[]` is an array view, no text support
-                g2_cand(best, x.line, x.col, "str");
-            }
+    if let Expr::StrLit(x) = e {
+        if lits && !x.empty {
+            // R-6g9-3: `[]` is an array view, no text support
+            g2_cand(best, x.line, x.col, "str");
         }
-        Expr::Var(_) => {}
-        Expr::Move(_) => {}                                     // G6 A0
-        Expr::InoutArg(x) => g2_cand_expr(&x.expr, lits, best), // G5 A0
-        Expr::Unary(x) => g2_cand_expr(&x.operand, lits, best),
-        Expr::Binary(x) => {
-            g2_cand_expr(&x.left, lits, best);
-            g2_cand_expr(&x.right, lits, best);
-        }
-        Expr::Call(x) => {
-            for a in &x.args {
-                g2_cand_expr(a, lits, best);
-            }
-        }
-        Expr::Index(x) => {
-            g2_cand_expr(&x.array, lits, best);
-            g2_cand_expr(&x.index, lits, best);
-        }
-        Expr::Ctor(x) => {
-            if let Some(a) = &x.arg {
-                g2_cand_expr(a, lits, best);
-            }
-        }
-        Expr::Quant(x) => {
-            g2_cand_expr(&x.lo, lits, best);
-            g2_cand_expr(&x.hi, lits, best);
-            g2_cand_expr(&x.body, lits, best);
-        }
-        Expr::StructLit(x) => {
-            for f in &x.fields {
-                g2_cand_expr(&f.value, lits, best);
-            }
-        }
-        Expr::EnumCtor(x) => {
-            for a in &x.args {
-                g2_cand_expr(a, lits, best);
-            }
-        }
-        Expr::FieldAccess(x) => g2_cand_expr(&x.base, lits, best),
-        Expr::IsVariant(x) => g2_cand_expr(&x.value, lits, best),
-        Expr::VariantField(x) => g2_cand_expr(&x.value, lits, best),
+    }
+    for child in e.children(ChildMode::SkipTriggers) {
+        g2_cand_expr(child, lits, best);
     }
 }
 
 /// Whether an expression contains `spent` (S5).
 fn has_spent(e: &Expr) -> bool {
-    match e {
-        Expr::Spent(_) => true,
-        Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StrLit(_) | Expr::Var(_) | Expr::Move(_) => {
-            false
-        }
-        Expr::InoutArg(x) => has_spent(&x.expr),
-        Expr::Unary(x) => has_spent(&x.operand),
-        Expr::Binary(x) => has_spent(&x.left) || has_spent(&x.right),
-        Expr::Call(x) => x.args.iter().any(has_spent),
-        Expr::Index(x) => has_spent(&x.array) || has_spent(&x.index),
-        Expr::Ctor(x) => x.arg.as_ref().is_some_and(|a| has_spent(a)),
-        Expr::Quant(x) => has_spent(&x.lo) || has_spent(&x.hi) || has_spent(&x.body),
-        Expr::StructLit(x) => x.fields.iter().any(|f| has_spent(&f.value)),
-        Expr::EnumCtor(x) => x.args.iter().any(has_spent),
-        Expr::FieldAccess(x) => has_spent(&x.base),
-        Expr::IsVariant(x) => has_spent(&x.value),
-        Expr::VariantField(x) => has_spent(&x.value),
-    }
+    matches!(e, Expr::Spent(_)) || e.children(ChildMode::SkipTriggers).any(has_spent)
 }
 
 /// Takes the Let types (pick) in a statement and the StrLit of every expression as candidates (listing all variants, with no wildcard).
@@ -408,59 +350,13 @@ fn g3_expr(e: &Expr, out: &mut G3Cands) {
             g3_push(out, line, col, "a type application".to_string());
         }
     };
-    match e {
-        Expr::Spent(_)
-        | Expr::IntLit(_)
-        | Expr::BoolLit(_)
-        | Expr::StrLit(_)
-        | Expr::Var(_)
-        | Expr::Move(_) => {}
-        Expr::InoutArg(x) => g3_expr(&x.expr, out), // G5 A0
-        Expr::Unary(x) => g3_expr(&x.operand, out),
-        Expr::Binary(x) => {
-            g3_expr(&x.left, out);
-            g3_expr(&x.right, out);
-        }
-        Expr::Call(x) => {
-            app(out, x.line, x.col, &x.targs);
-            for a in &x.args {
-                g3_expr(a, out);
-            }
-        }
-        Expr::Index(x) => {
-            g3_expr(&x.array, out);
-            g3_expr(&x.index, out);
-        }
-        Expr::Ctor(x) => {
-            app(out, x.line, x.col, &x.targs);
-            if let Some(a) = &x.arg {
-                g3_expr(a, out);
-            }
-        }
-        Expr::Quant(x) => {
-            g3_expr(&x.lo, out);
-            g3_expr(&x.hi, out);
-            g3_expr(&x.body, out);
-            for t in &x.triggers {
-                g3_expr(t, out);
-            }
-        }
-        Expr::StructLit(x) => {
-            app(out, x.line, x.col, &x.targs);
-            for f in &x.fields {
-                g3_expr(&f.value, out);
-            }
-        }
-        Expr::EnumCtor(x) => {
-            app(out, x.line, x.col, &x.targs);
-            for a in &x.args {
-                g3_expr(a, out);
-            }
-        }
-        Expr::FieldAccess(x) => g3_expr(&x.base, out),
-        Expr::IsVariant(x) => g3_expr(&x.value, out),
-        Expr::VariantField(x) => g3_expr(&x.value, out),
-    }
+    e.walk(&mut |node| match node {
+        Expr::Call(x) => app(out, x.line, x.col, &x.targs),
+        Expr::Ctor(x) => app(out, x.line, x.col, &x.targs),
+        Expr::StructLit(x) => app(out, x.line, x.col, &x.targs),
+        Expr::EnumCtor(x) => app(out, x.line, x.col, &x.targs),
+        _ => {}
+    });
 }
 
 fn g3_stmts(stmts: &[Stmt], out: &mut G3Cands) {
@@ -578,54 +474,13 @@ pub fn first_g3_use(prog: &Program) -> Option<(i64, i64, String)> {
 
 /// Collects (line, col) of every `size(..)` call under the expression (Python `_g9_size_calls`: a generic walk).
 fn g9_size_expr(e: &Expr, out: &mut Vec<(i64, i64)>) {
-    match e {
-        Expr::Spent(_)
-        | Expr::IntLit(_)
-        | Expr::BoolLit(_)
-        | Expr::StrLit(_)
-        | Expr::Var(_)
-        | Expr::Move(_) => {}
-        Expr::InoutArg(x) => g9_size_expr(&x.expr, out), // G5 A0
-        Expr::Unary(x) => g9_size_expr(&x.operand, out),
-        Expr::Binary(x) => {
-            g9_size_expr(&x.left, out);
-            g9_size_expr(&x.right, out);
+    if let Expr::Call(x) = e {
+        if x.name == "size" {
+            out.push((x.line, x.col));
         }
-        Expr::Call(x) => {
-            if x.name == "size" {
-                out.push((x.line, x.col));
-            }
-            for a in &x.args {
-                g9_size_expr(a, out);
-            }
-        }
-        Expr::Index(x) => {
-            g9_size_expr(&x.array, out);
-            g9_size_expr(&x.index, out);
-        }
-        Expr::Ctor(x) => {
-            if let Some(a) = &x.arg {
-                g9_size_expr(a, out);
-            }
-        }
-        Expr::Quant(x) => {
-            g9_size_expr(&x.lo, out);
-            g9_size_expr(&x.hi, out);
-            g9_size_expr(&x.body, out);
-        }
-        Expr::StructLit(x) => {
-            for f in &x.fields {
-                g9_size_expr(&f.value, out);
-            }
-        }
-        Expr::EnumCtor(x) => {
-            for a in &x.args {
-                g9_size_expr(a, out);
-            }
-        }
-        Expr::FieldAccess(x) => g9_size_expr(&x.base, out),
-        Expr::IsVariant(x) => g9_size_expr(&x.value, out),
-        Expr::VariantField(x) => g9_size_expr(&x.value, out),
+    }
+    for child in e.children(ChildMode::SkipTriggers) {
+        g9_size_expr(child, out);
     }
 }
 
@@ -770,10 +625,7 @@ pub fn g9_unimplemented_error(
 
 /// Calls `f` on every expression node under `e` (pre-order), operands included (Python generic dataclass walk).
 fn g5_walk_expr(e: &Expr, f: &mut dyn FnMut(&Expr)) {
-    f(e);
-    for k in crate::refine::kids(e) {
-        g5_walk_expr(k, f);
-    }
+    e.walk(f);
 }
 
 /// Calls `f` on every expression node of the statements (Python generic dataclass walk).

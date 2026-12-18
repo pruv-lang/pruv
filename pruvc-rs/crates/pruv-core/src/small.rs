@@ -3,6 +3,7 @@
 //! `__pruv_small` variant and which call sites are rewritten to use a caller-owned stack buffer. The plan is keyed by node
 //! address (like storage.rs / stack.rs): it only answers for the unmoved `Let` nodes of the program it was built from.
 use crate::ast::*;
+use crate::check::mentions;
 use crate::refine::kids;
 use crate::stack::StackPlan;
 use crate::storage::StoragePlan;
@@ -120,14 +121,6 @@ fn expr_ok(e: &Expr, name: &str, write_ok: bool, fmap: &Fmap) -> bool {
     }
 }
 
-fn mentions(e: &Expr, name: &str) -> bool {
-    match e {
-        Expr::Var(v) => v.name == name,
-        Expr::Move(m) => m.name == name,
-        _ => kids(e).into_iter().any(|k| mentions(k, name)),
-    }
-}
-
 fn stmts_ok(stmts: &[Stmt], name: &str, write_ok: bool, fmap: &Fmap) -> bool {
     for st in stmts {
         let ok = match st {
@@ -175,14 +168,7 @@ fn stmts_ok(stmts: &[Stmt], name: &str, write_ok: bool, fmap: &Fmap) -> bool {
 
 /// names called in executable positions (contracts are erased and do not count)
 fn code_calls(stmts: &[Stmt], out: &mut HashSet<String>) {
-    fn ex(e: &Expr, out: &mut HashSet<String>) {
-        if let Expr::Call(c) = e {
-            out.insert(c.name.clone());
-        }
-        for k in kids(e) {
-            ex(k, out);
-        }
-    }
+    use crate::refine::call_names as ex;
     for st in stmts {
         match st {
             Stmt::Let(x) => ex(&x.value, out),
