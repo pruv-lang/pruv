@@ -22,7 +22,7 @@ use pruv_core::refine::pick_bound_name;
 
 use crate::model::{Model, Prelude, TypeDecl};
 use crate::obligation::Trace;
-use crate::symbolic::{norm_int, walk_loops, Extra, ExtraInv, FnVerifier, Probe, ProbeAbort, QueryConfig, R};
+use crate::symbolic::{norm_int, walk_loops, Extra, ExtraInv, FnInput, FnVerifier, ProgramInput, Probe, ProbeAbort, QueryConfig, R};
 use crate::sys::Z3;
 
 /// INFER_CONFIG
@@ -610,95 +610,30 @@ fn tyenv_get<'t>(env: &'t [(String, String)], name: &str) -> Option<&'t str> {
     env.iter().find(|(n, _)| n == name).map(|(_, t)| t.as_str())
 }
 
-// G2 A5: per-loop-position table. The environment is updated in statement order (a `let` sets the name),
-// and the environment on reaching the target loop node (pointer identity) is that loop's table. Inner blocks are entered with a copied environment.
-fn find_loop_env(stmts: &[Stmt], env: &mut TyEnv, w: &ast::While) -> bool {
-    for st in stmts {
-        match st {
-            Stmt::Let(x) => tyenv_set(env, &x.name, Some(&x.ty)),
-            Stmt::If(x) => {
-                for blk in [&x.then, &x.els] {
-                    let mut e2 = env.clone();
-                    if find_loop_env(blk, &mut e2, w) {
-                        *env = e2;
-                        return true;
-                    }
-                }
-            }
-            Stmt::While(x) => {
-                if std::ptr::eq(x, w) {
-                    return true;
-                }
-                let mut e2 = env.clone();
-                if find_loop_env(&x.body, &mut e2, w) {
-                    *env = e2;
-                    return true;
-                }
-            }
-            Stmt::ForMap(x) => {
-                let mut e2 = env.clone();
-                if find_loop_env(&x.body, &mut e2, w) {
-                    *env = e2;
-                    return true;
-                }
-            }
-            Stmt::Match(m) => {
-                for a in &m.arms {
-                    let mut e2 = env.clone();
-                    for bn in &a.binders {
-                        tyenv_set(&mut e2, bn, None);
-                    }
-                    if find_loop_env(&a.body, &mut e2, w) {
-                        *env = e2;
-                        return true;
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    false
-}
-
-/// infer.py `_scope_types`: types of the parameters and locals visible at the head of loop `w`.
-fn scope_types(f: &ast::Function, w: &ast::While) -> TyEnv {
-    let mut env: TyEnv = Vec::new();
-    for p in &f.params {
-        tyenv_set(&mut env, &p.name, Some(&p.ty));
-    }
-    let mut e2 = env.clone();
-    if find_loop_env(&f.body, &mut e2, w) {
-        e2
-    } else {
-        env
-    }
-}
-
-/// LG37 (G-LG31-6): the head scope of every `while` loop of `f` (keyed by node address), built in one walk with the
-/// same rules as `find_loop_env` (a `let` sets its name; `if` / `while` / map `for` bodies and match arms, with their
-/// binders unknown, are entered with a copied environment), so `loop_envs(f)[w] == scope_types(f, w)` for each loop.
-fn loop_envs(f: &ast::Function) -> HashMap<*const ast::While, TyEnv> {
-    fn walk(stmts: &[Stmt], env: &mut TyEnv, out: &mut HashMap<*const ast::While, TyEnv>) {
-        for st in stmts {
+/// Visit loop heads in walk_loops order. Pass the current scope directly so
+/// sibling loops never retain each other's local type tables.
+fn loop_envs(f: &ast::Function, mut visit: impl FnMut(&ast::While, &[Stmt], usize, &TyEnv)) {
+    fn walk(stmts: &[Stmt], env: &mut TyEnv, visit: &mut impl FnMut(&ast::While, &[Stmt], usize, &TyEnv)) {
+        for (idx, st) in stmts.iter().enumerate() {
             match st {
                 Stmt::Let(x) => tyenv_set(env, &x.name, Some(&x.ty)),
                 Stmt::If(x) => {
                     for blk in [&x.then, &x.els] {
-                        walk(blk, &mut env.clone(), out);
+                        walk(blk, &mut env.clone(), visit);
                     }
                 }
                 Stmt::While(x) => {
-                    out.insert(x as *const ast::While, env.clone());
-                    walk(&x.body, &mut env.clone(), out);
+                    visit(x, stmts, idx, env);
+                    walk(&x.body, &mut env.clone(), visit);
                 }
-                Stmt::ForMap(x) => walk(&x.body, &mut env.clone(), out),
+                Stmt::ForMap(x) => walk(&x.body, &mut env.clone(), visit),
                 Stmt::Match(m) => {
                     for a in &m.arms {
                         let mut e2 = env.clone();
                         for bn in &a.binders {
                             tyenv_set(&mut e2, bn, None);
                         }
-                        walk(&a.body, &mut e2, out);
+                        walk(&a.body, &mut e2, visit);
                     }
                 }
                 _ => {}
@@ -709,9 +644,7 @@ fn loop_envs(f: &ast::Function) -> HashMap<*const ast::While, TyEnv> {
     for p in &f.params {
         tyenv_set(&mut env, &p.name, Some(&p.ty));
     }
-    let mut out = HashMap::new();
-    walk(&f.body, &mut env, &mut out);
-    out
+    walk(&f.body, &mut env, &mut visit);
 }
 
 // ---------------------------------------------------------------------------
@@ -870,26 +803,36 @@ pub fn push_only(body: &[Stmt], w: &str) -> bool {
 /// in-scope top-level `Vec<T>` names (sorted) that reach an invariant struct and that the loop body only pushes onto. Loops
 /// without a candidate are absent (an empty table = the old path).
 pub fn frame_candidates(prog: &ast::Program, f: &ast::Function) -> Extra {
+    frame_candidates_with(&ProgramInput::new(prog), f)
+}
+
+pub(crate) fn frame_candidates_with(
+    program: &ProgramInput<'_>, f: &ast::Function,
+) -> Extra {
     let mut out: Extra = HashMap::new();
     if f.foreign.is_some() {
         return out;
     }
-    let decls = crate::symbolic::inv_decl_table(prog);
     let theta = pruv_core::gtype::Mapping::new();
-    // LG37 (G-LG31-6): every loop head scope from one walk, built on the first pushing loop
-    let mut envs: Option<HashMap<*const ast::While, TyEnv>> = None;
+    // Avoid building any environments when there are no pushing loops.
+    let mut pushing = HashMap::new();
     for (n, (w, _, _)) in walk_loops(&f.body).into_iter().enumerate() {
         let mut pushed = Vec::new();
         lg31_pushed(&w.body, &mut pushed);
-        if pushed.is_empty() {
-            continue;
+        if !pushed.is_empty() {
+            pushing.insert(w as *const ast::While, (n, pushed));
         }
-        let env = envs.get_or_insert_with(|| loop_envs(f)).get(&(w as *const ast::While)).cloned();
-        let env = env.unwrap_or_else(|| scope_types(f, w));
-        let mut names: Vec<(String, String)> = env.into_iter().filter(|(nm, _)| pushed.contains(nm)).collect();
+    }
+    if pushing.is_empty() {
+        return out;
+    }
+    let decls = program.inv_decls();
+    loop_envs(f, |w, _, _, env| {
+        let Some((n, pushed)) = pushing.remove(&(w as *const ast::While)) else { return };
+        let mut names: Vec<_> = env.iter().filter(|(nm, _)| pushed.contains(nm)).collect();
         names.sort_by(|a, b| a.0.cmp(&b.0));
         let mut cands: Vec<ExtraInv> = Vec::new();
-        for (name, ty) in &names {
+        for (name, ty) in names {
             let Ok(g) = GType::try_from_key(ty) else { continue };
             if !(g.owner.is_none() && g.name == "vec" && g.args.len() == 1) {
                 continue;
@@ -912,7 +855,7 @@ pub fn frame_candidates(prog: &ast::Program, f: &ast::Function) -> Extra {
                 }
             }
             let mut clauses = Vec::new();
-            crate::symbolic::inv_type_clauses(&decls, &theta, ty, name, false, &mut clauses);
+            crate::symbolic::inv_type_clauses(decls, &theta, ty, name, false, &mut clauses);
             for ic in clauses {
                 let text = format!(
                     "invariant of {} (line {}) for {}",
@@ -926,19 +869,13 @@ pub fn frame_candidates(prog: &ast::Program, f: &ast::Function) -> Extra {
         if !cands.is_empty() {
             out.insert(n, std::rc::Rc::new(cands));
         }
-    }
+    });
     out
 }
 
 /// Table of array name → element kind visible at the head of loop `w` (starting from the parameters).
-fn elem_types(f: &ast::Function, w: &ast::While) -> Vec<(String, &'static str)> {
-    let mut out: Vec<(String, &'static str)> = Vec::new();
-    for (n, t) in scope_types(f, w) {
-        if let Some(k) = arr_elem_of(&t) {
-            out.push((n, k));
-        }
-    }
-    out
+fn elem_types(tenv: &TyEnv) -> Vec<(String, &'static str)> {
+    tenv.iter().filter_map(|(n, t)| arr_elem_of(t).map(|k| (n.clone(), k))).collect()
 }
 
 fn elem_type_of<'t>(tab: &'t [(String, &'static str)], name: &str) -> Option<&'t str> {
@@ -1461,14 +1398,11 @@ fn counter_info<'a>(
     idx: usize,
     v: &str,
 ) -> Option<(usize, i128, &'a Expr)> {
-    let mine: Vec<Asg<'a>> = asg.iter().filter(|s| s.name() == v).copied().collect();
-    if mine.len() != 1 {
+    let mut mine = asg.iter().copied().filter(|s| s.name() == v);
+    let Asg::A(st) = mine.next()? else { return None };
+    if mine.next().is_some() {
         return None;
     }
-    let st = match mine[0] {
-        Asg::A(a) => a,
-        _ => return None,
-    };
     let mut pos: Option<usize> = None;
     for (j, bs) in w.body.iter().enumerate() {
         if let Stmt::Assign(x) = bs {
@@ -1570,9 +1504,10 @@ fn gen(
     kname: &str,
     ranges: &[(String, Rng)],
     f: &ast::Function,
+    tenv: &TyEnv,
 ) -> Vec<Cand> {
     let b = Bld { line: w.line, col: w.col, k: kname.to_string() };
-    let etab = elem_types(f, w); // G2 A5: per-loop-position table
+    let etab = elem_types(tenv); // G2 A5: per-loop-position table
     let m = assigned(&w.body);
     let mut cw: BTreeSet<String> = BTreeSet::new(); // G5 A1: names written by inout calls (never counter/store/prefix templates)
     call_written(&w.body, &mut cw);
@@ -1590,43 +1525,16 @@ fn gen(
         names.contains(v) && !names.iter().any(|n| n != v && ns.contains(n))
     };
 
-    // ---- counters ----
+    // One name-sorted counter set for both the original and B+ templates.
+    let mut ctr = Vec::new();
     for v in &m {
-        let mine: Vec<Asg> = asg.iter().filter(|s| s.name() == v.as_str()).copied().collect();
-        if cw.contains(v) || mine.len() != 1 {
+        if cw.contains(v) {
             continue;
         }
-        let st = match mine[0] {
-            Asg::A(a) => a,
-            _ => continue,
-        };
-        let mut pos: Option<usize> = None;
-        for (j, bs) in w.body.iter().enumerate() {
-            if let Stmt::Assign(x) = bs {
-                if std::ptr::eq(x, st) {
-                    pos = Some(j);
-                }
-            }
-        }
-        let pos = match pos {
-            Some(p) => p,
-            None => continue,
-        };
-        let step_ok = match &st.value {
-            Expr::Binary(bv) => {
-                bv.op == "+"
-                    && is_var(&bv.left, v)
-                    && matches!(&*bv.right, Expr::IntLit(x) if lit_val(x).map_or(false, |n| n >= 1))
-            }
-            _ => false,
-        };
-        if !step_ok {
+        let Some((pos, c, lo)) = counter_info(w, &asg, &m, block, idx, v) else {
             continue;
-        }
-        let lo = match init(block, idx, v, false) {
-            Some(l) if invariant_expr(l, &m) => l,
-            _ => continue,
         };
+        ctr.push((v, pos, c, lo));
         let lov = lit(lo);
 
         // kind 1
@@ -1825,17 +1733,6 @@ fn gen(
     }
 
     // ---- B+ (spec 3.7, version 2): kinds 12, 13, 14 ----
-    // Counter set CTR (all 3.1 definitions, in name-sorted order)
-    let mut ctr: Vec<(&String, usize, i128, &Expr)> = Vec::new();
-    for v in &m {
-        if cw.contains(v) {
-            continue; // G5 A1
-        }
-        if let Some((pos, c, lo)) = counter_info(w, &asg, &m, block, idx, v) {
-            ctr.push((v, pos, c, lo));
-        }
-    }
-
     // kind 12: initial range of a scalar that is not a counter
     for v in &m {
         if ctr.iter().any(|(n, _, _, _)| *n == v) || cw.contains(v) {
@@ -1986,10 +1883,9 @@ fn gen(
         }
     }
     // Templates cannot read abstract values (G3 A2) or narrow integers: the numeric templates use i64.
-    let tenv = scope_types(f, w);
-    out.retain(|c| !abstract_or_narrow_expr(&c.expr, &tenv));
+    out.retain(|c| !abstract_or_narrow_expr(&c.expr, tenv));
     // G6 A1 (G6_SPEC 11.4): no candidate about a collection-typed variable (infer.py `_mentions_collection`).
-    out.retain(|c| !mentions_collection(&c.expr, &tenv));
+    out.retain(|c| !mentions_collection(&c.expr, tenv));
     // No candidates (kinds 5-14) that read or write an array whose element type is bool (G3: or abstract).
     out.retain(|c| !(c.kind >= 5 && reads_bool_elem(&c.expr, &etab)));
     out
@@ -2003,8 +1899,9 @@ fn candidates_for_loop(
     kname: &str,
     ranges: &[(String, Rng)],
     f: &ast::Function,
+    tenv: &TyEnv,
 ) -> (Vec<Cand>, usize, usize) {
-    let mut raw = gen(w, block, idx, kname, ranges, f);
+    let mut raw = gen(w, block, idx, kname, ranges, f, tenv);
     raw.sort_by(|a, b| (a.kind, &a.text).cmp(&(b.kind, &b.text)));
     let mut seen: HashSet<String> = HashSet::new();
     let mut uniq: Vec<Cand> = Vec::new();
@@ -2144,7 +2041,7 @@ impl InferResult {
 /// empties all candidates. Shared by the first search and the fallback search.
 fn houdini_rounds(
     prog: &ast::Program,
-    f: &ast::Function,
+    input: &FnInput<'_, '_>,
     decls: &[TypeDecl],
     seq: u32,
     rec: &mut Trace,
@@ -2164,7 +2061,7 @@ fn houdini_rounds(
             let z = Z3::new();
             let pre = Prelude::new(&z);
             let model = Model::for_program(&z, &pre, decls, prog, seq)?;
-            let mut fv = FnVerifier::for_function(&z, &pre, &model, &mut *rec, prog, f);
+            let mut fv = FnVerifier::for_input(&z, &pre, &model, &mut *rec, input);
             fv.qcfg = QueryConfig {
                 phase: "inference".to_string(),
                 round: Some(*r),
@@ -2225,11 +2122,21 @@ pub fn infer_function(
     rec: &mut Trace,
     frame: &Extra,
 ) -> R<InferResult> {
+    let program = ProgramInput::new(prog);
+    let input = FnInput::new(f, &program);
+    infer_with(prog, &input, decls, seq, rec, frame)
+}
+
+pub(crate) fn infer_with(
+    prog: &ast::Program, input: &FnInput<'_, '_>, decls: &[TypeDecl], seq: u32, rec: &mut Trace, frame: &Extra,
+) -> R<InferResult> {
+    let f = input.f;
     let kname = pick_bound_name(&fn_names(f));
     let ranges = elem_ranges(f);
     let mut loops: Vec<LoopInfo> = Vec::new();
-    for (n, (w, block, idx)) in walk_loops(&f.body).into_iter().enumerate() {
-        let (cands, generated, capped) = candidates_for_loop(w, block, idx, &kname, &ranges, f);
+    loop_envs(f, |w, block, idx, tenv| {
+        let n = loops.len();
+        let (cands, generated, capped) = candidates_for_loop(w, block, idx, &kname, &ranges, f, tenv);
         let initial: Vec<(u32, ExtraInv)> = cands
             .into_iter()
             .enumerate()
@@ -2237,7 +2144,7 @@ pub fn infer_function(
             .collect();
         let alive: Vec<ExtraInv> = initial.iter().map(|(_, e)| e.clone()).collect();
         loops.push(LoopInfo { n, line: w.line, col: w.col, generated, capped, alive, dropped: Vec::new(), initial });
-    }
+    });
     let mut res = InferResult {
         fname: f.name.clone(),
         loops,
@@ -2250,7 +2157,7 @@ pub fn infer_function(
     let deadline = Instant::now() + Duration::from_secs(MAX_SECONDS);
     let mut probe = Probe::new(MAX_QUERIES, deadline);
     let mut r: u32 = 0;
-    houdini_rounds(prog, f, decls, seq, rec, &mut res, &mut probe, &mut r, frame)?;
+    houdini_rounds(prog, input, decls, seq, rec, &mut res, &mut probe, &mut r, frame)?;
     let mut queries = probe.queries;
 
     // 4.1 version 1 fallback: if the budget was exhausted and the initial candidates included kind 12 or above, retry with kinds 1-11 only.
@@ -2263,7 +2170,7 @@ pub fn infer_function(
             l.dropped.clear();
         }
         let mut probe2 = Probe::new(MAX_QUERIES, deadline);
-        houdini_rounds(prog, f, decls, seq, rec, &mut res, &mut probe2, &mut r, frame)?;
+        houdini_rounds(prog, input, decls, seq, rec, &mut res, &mut probe2, &mut r, frame)?;
         queries += probe2.queries;
     }
     res.rounds = r;

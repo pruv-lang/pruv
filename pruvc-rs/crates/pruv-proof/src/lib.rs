@@ -105,19 +105,21 @@ pub fn verify_program_opts(
         Model::for_program(&z, &pre, &decls, prog, seq)?;
     }
     let mut errors: Vec<PruvError> = Vec::new();
+    let shared = symbolic::ProgramInput::new(prog);
     // One verification of a function (plain, or inference + final verification) with the given LG31 loop frame clause
     // candidates. Returns (errors, inference report records, failed frame candidates (id, (code, status))); nothing is
     // appended to the caller's lists. An empty `frame` is exactly the old code.
-    let attempt = |f: &pruv_core::ast::Function,
+    let attempt = |input: &symbolic::FnInput<'_, '_>,
                    frame: &symbolic::Extra,
                    trace: &mut Trace,
                    want_recs: bool|
      -> Result<(Vec<PruvError>, Vec<pruv_core::pyjson::Json>, Vec<(String, (String, String))>), String> {
+        let f = input.f;
         let mut errs: Vec<PruvError> = Vec::new();
         let mut recs: Vec<pruv_core::pyjson::Json> = Vec::new();
         let mut failed: Vec<(String, (String, String))> = Vec::new();
         if opts.infer {
-            let res = infer::infer_function(prog, f, &decls, seq, &mut *trace, frame)?;
+            let res = infer::infer_with(prog, input, &decls, seq, &mut *trace, frame)?;
             if res.status == infer::InferStatus::Timeout {
                 errs.push(PruvError {
                     stage: "verify".to_string(),
@@ -137,7 +139,7 @@ pub fn verify_program_opts(
                 let z = Z3::new();
                 let pre = Prelude::new(&z);
                 let model = Model::for_program(&z, &pre, &decls, prog, seq)?;
-                let mut fv = FnVerifier::for_function(&z, &pre, &model, &mut *trace, prog, f);
+                let mut fv = FnVerifier::for_input(&z, &pre, &model, &mut *trace, input);
                 fv.set_extra(res.extra());
                 if !frame.is_empty() {
                     fv.set_frame(frame.clone());
@@ -157,7 +159,7 @@ pub fn verify_program_opts(
         let z = Z3::new();
         let pre = Prelude::new(&z);
         let model = Model::for_program(&z, &pre, &decls, prog, seq)?;
-        let mut fv = FnVerifier::for_function(&z, &pre, &model, &mut *trace, prog, f);
+        let mut fv = FnVerifier::for_input(&z, &pre, &model, &mut *trace, input);
         if !frame.is_empty() {
             fv.set_frame(frame.clone());
         }
@@ -169,17 +171,19 @@ pub fn verify_program_opts(
     // LG31: the function is verified with its automatic loop frame clauses; a frame candidate whose entry/preservation
     // obligation fails reports nothing, is removed (the others keep their ids) and the function is verified again, until
     // no frame candidate fails. With no (more) candidates this is exactly the old path.
-    let one = |f: &pruv_core::ast::Function,
+    let one = |index: usize,
                    errors: &mut Vec<PruvError>,
                    trace: &mut Trace,
                    report: &mut Option<&mut Vec<pruv_core::pyjson::Json>>|
      -> Result<(), String> {
         // A round with frame clauses is kept only if it proves every clause and reports no error; otherwise its trace
         // entries are rewound, and with no failed clause (another error, an inference timeout) the old path decides.
-        let mut frame = infer::frame_candidates(prog, f);
+        let f = &prog.functions[index];
+        let input = symbolic::FnInput::new(f, &shared);
+        let mut frame = infer::frame_candidates_with(&shared, f);
         loop {
             if frame.is_empty() {
-                let (mut errs, recs, _) = attempt(f, &frame, &mut *trace, report.is_some())?;
+                let (mut errs, recs, _) = attempt(&input, &frame, &mut *trace, report.is_some())?;
                 errors.append(&mut errs);
                 if let Some(rep) = report.as_mut() {
                     rep.extend(recs);
@@ -187,7 +191,7 @@ pub fn verify_program_opts(
                 return Ok(());
             }
             let mark = trace.obligations.len();
-            let (errs, recs, failed) = attempt(f, &frame, &mut *trace, report.is_some())?;
+            let (errs, recs, failed) = attempt(&input, &frame, &mut *trace, report.is_some())?;
             if failed.is_empty() && errs.is_empty() {
                 if let Some(rep) = report.as_mut() {
                     rep.extend(recs);
@@ -213,14 +217,14 @@ pub fn verify_program_opts(
     };
     // a plan is used once (`ModulePlan.spent`, consumed above): it was built for one program
     let Some(plan) = plan.filter(|p| p.fn_module.len() == prog.functions.len()) else {
-        for f in &prog.functions {
-            one(f, &mut errors, &mut *trace, &mut report)?;
+        for i in 0..prog.functions.len() {
+            one(i, &mut errors, &mut *trace, &mut report)?;
         }
         return Ok(errors);
     };
     // per module: (key, record found, errors added by its functions); filled on the module's first function
     let mut state: Vec<Option<(Option<String>, bool, usize)>> = vec![None; plan.key_texts.len()];
-    for (i, f) in prog.functions.iter().enumerate() {
+    for i in 0..prog.functions.len() {
         let mi = plan.fn_module[i];
         let st = state[mi].get_or_insert_with(|| {
             let k = plan.recs.key(&plan.key_texts[mi]);
@@ -231,7 +235,7 @@ pub fn verify_program_opts(
             continue;
         }
         let before = errors.len();
-        one(f, &mut errors, &mut *trace, &mut report)?;
+        one(i, &mut errors, &mut *trace, &mut report)?;
         st.2 += errors.len() - before;
     }
     for (k, hit, nerr) in state.into_iter().flatten() {

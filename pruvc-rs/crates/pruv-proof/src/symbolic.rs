@@ -8,8 +8,9 @@
 //! In Rust, `ev` takes `env: &Env` (a snapshot cloned on entry) separately from `st: &mut State`. Since `ev` does not modify env,
 //! the semantics are the same. The counterexample (`cex`) reads `st.env`.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 use std::time::Instant;
 
 use pruv_core::intwidth::{self, IntWidth};
@@ -1263,8 +1264,80 @@ enum WriteBack {
     Variant(String, Ty, String, Vec<Ast>, Vec<(usize, String, Ty)>),
 }
 
+/// Immutable program facts. Solver declarations and path state stay local to each attempt.
+#[derive(Default)]
+struct ProgramAnalysis<'p> {
+    funcs: HashMap<String, &'p ast::Function>,
+    sort_keys: HashSet<String>,
+    resize_params: HashSet<(String, usize)>,
+    struct_len_changes: LenChanges,
+    inv_decls: Rc<HashMap<String, &'p ast::TypeDecl>>,
+    scc_id: HashMap<String, usize>,
+}
+
+/// Frame selection needs only the type table. Build the remaining facts at the
+/// first verifier construction, inside the inference deadline when applicable.
+pub(crate) struct ProgramInput<'p> {
+    prog: &'p ast::Program,
+    inv_decls: OnceCell<Rc<HashMap<String, &'p ast::TypeDecl>>>,
+    analysis: OnceCell<Rc<ProgramAnalysis<'p>>>,
+}
+
+impl<'p> ProgramInput<'p> {
+    pub(crate) fn new(prog: &'p ast::Program) -> Self {
+        Self { prog, inv_decls: OnceCell::new(), analysis: OnceCell::new() }
+    }
+
+    pub(crate) fn inv_decls(&self) -> &Rc<HashMap<String, &'p ast::TypeDecl>> {
+        self.inv_decls.get_or_init(|| Rc::new(inv_decl_table(self.prog)))
+    }
+
+    fn collect(&self) -> Rc<ProgramAnalysis<'p>> {
+        let prog = self.prog;
+        let mut v = ProgramAnalysis { inv_decls: self.inv_decls().clone(), ..Default::default() };
+        for g in &prog.functions {
+            v.funcs.insert(g.name.clone(), g);
+            use pruv_core::foreign_shim::{walk_stmts, Node};
+            walk_stmts(&g.body, &mut |node| {
+                if let Node::Expr(Expr::Call(c)) = node {
+                    if matches!(c.name.as_str(), "vec_sort_by_key" | "vec_sort_unstable_by_key") {
+                        if let Some(Expr::Var(key)) = c.args.get(1) {
+                            v.sort_keys.insert(key.name.clone());
+                        }
+                    }
+                }
+            });
+        }
+        v.resize_params = pruv_core::check::length_changing_params(prog);
+        v.struct_len_changes = struct_len_changes(prog, &v.resize_params);
+        // G9 A1: function SCCs (Program.g9)
+        if let Some(meta) = &prog.g9 {
+            for (i, names) in meta.fn_sccs.iter().enumerate() {
+                for n in names {
+                    v.scc_id.insert(n.clone(), i);
+                }
+            }
+        }
+        Rc::new(v)
+    }
+}
+
+/// Reused by inference, frame retries and final verification of the same function.
+pub(crate) struct FnInput<'a, 'p> {
+    pub(crate) f: &'p ast::Function,
+    program: &'a ProgramInput<'p>,
+    utf8_aware: OnceCell<bool>,
+}
+
+impl<'a, 'p> FnInput<'a, 'p> {
+    pub(crate) fn new(f: &'p ast::Function, program: &'a ProgramInput<'p>) -> Self {
+        Self { f, program, utf8_aware: OnceCell::new() }
+    }
+}
+
 /// verify.py `FnVerifier` (line 189). One per function; `k`/`seen`/`aggs`/`lemmas` are per function.
 pub struct FnVerifier<'a> {
+    program: Rc<ProgramAnalysis<'a>>,
     utf8_aware: bool,
     pub z: Z3,
     pub prelude: &'a Prelude,
@@ -1283,7 +1356,6 @@ pub struct FnVerifier<'a> {
     pub(crate) opq_fns: HashMap<String, FuncDecl>,
     /// R-6-2h (GAPFIX-14b S5): loop or recursive function name -> its ensures-symbol `ens!F`.
     ens_fns: HashMap<String, FuncDecl>,
-    sort_keys: HashSet<String>,
     sort_key_fns: HashMap<String, FuncDecl>,
     /// L-gaps 24 (R-6o-5): the opaque functions whose revealed body (an equation pushed by `opq_occ`) reads an
     /// aggregate; a goal applying one of them while it is revealed starts at the lemma stage, as an aggregate goal
@@ -1347,10 +1419,6 @@ pub struct FnVerifier<'a> {
     pub params: Env,
     /// `s.errors`(collected by verify_program in function order).
     pub errors: Vec<PruvError>,
-    /// `s.funcs`: name → function (the later one if names repeat).
-    resize_params: HashSet<(String, usize)>,
-    struct_len_changes: LenChanges,
-    pub(crate) funcs: HashMap<String, &'a ast::Function>,
     /// `s.f`: the function being proved (None on the prototype path).
     pub(crate) f: Option<&'a ast::Function>,
     /// Solver query configuration (default: verification, TIMEOUT_MS, RLIMIT, no seed).
@@ -1373,8 +1441,6 @@ pub struct FnVerifier<'a> {
     pub(crate) theta: Mapping,
     /// G3 A2 (4.7): per abstract sort, the model values seen so far in this counterexample (their order gives `opaque#N`).
     pub(crate) opq: RefCell<HashMap<String, Vec<String>>>,
-    /// G9 A1: function name -> recursive function SCC number (`Program.g9.fn_sccs`); empty without G9 metadata.
-    pub(crate) scc_id: HashMap<String, usize>,
     /// G9 A1: the frozen entry value of this function's decreases measure (`s.m0`).
     pub(crate) m0: Option<Ast>,
     /// Stage 5: frozen entry cost bound.
@@ -1399,9 +1465,6 @@ pub struct FnVerifier<'a> {
     /// G4b-3 (verify.py `s._kmemo`): AST id -> key piece of that assertion (digest, fresh names; obligation.rs
     /// `key_text`).
     pub(crate) kmemo: HashMap<u32, (String, Vec<String>)>,
-    /// LG16 (G-DB26-1): struct name -> (field names, annotated invariant clauses) of every struct with an invariant.
-    /// Plain struct declarations for effective invariant clauses and entry snapshots.
-    inv_decls: HashMap<String, &'a ast::TypeDecl>,
 }
 
 /// LG16: one synthesized struct-invariant clause of a function contract (verifier only).
@@ -1628,7 +1691,7 @@ pub(crate) fn inv_type_clauses(
     }
 }
 
-/// LG31: the plain declaration table of a program (struct/enum name -> declaration), as `for_function` fills `inv_decls`.
+/// LG31: the plain declaration table of a program (struct/enum name -> declaration), as `ProgramAnalysis` fills `inv_decls`.
 pub(crate) fn inv_decl_table(prog: &ast::Program) -> HashMap<String, &ast::TypeDecl> {
     prog.types.iter().map(|d| (d.name().to_string(), d)).collect()
 }
@@ -1872,7 +1935,15 @@ impl<'a> FnVerifier<'a> {
 
     /// Prototype (hand-builder) path: uses only the pieces, without a program or function.
     pub fn new(z: &Z3, prelude: &'a Prelude, model: &'a Model, trace: &'a mut Trace, fname: &str) -> Self {
+        Self::with_program(z, prelude, model, trace, fname, Rc::default())
+    }
+
+    fn with_program(
+        z: &Z3, prelude: &'a Prelude, model: &'a Model, trace: &'a mut Trace, fname: &str,
+        program: Rc<ProgramAnalysis<'a>>,
+    ) -> Self {
         FnVerifier {
+            program,
             utf8_aware: false,
             z: z.clone(),
             prelude,
@@ -1886,7 +1957,6 @@ impl<'a> FnVerifier<'a> {
             qstack: Vec::new(),
             opq_fns: HashMap::new(),
             ens_fns: HashMap::new(),
-            sort_keys: HashSet::new(),
             sort_key_fns: HashMap::new(),
             opq_agg: HashSet::new(),
             view_sums: HashMap::new(),
@@ -1914,9 +1984,6 @@ impl<'a> FnVerifier<'a> {
             lam_names: HashMap::new(),
             params: Env::default(),
             errors: Vec::new(),
-            funcs: HashMap::new(),
-            resize_params: HashSet::new(),
-            struct_len_changes: HashMap::new(),
             f: None,
             qcfg: QueryConfig::default(),
             extra: HashMap::new(),
@@ -1927,7 +1994,6 @@ impl<'a> FnVerifier<'a> {
             probe: None,
             theta: Mapping::new(),
             opq: RefCell::new(HashMap::new()),
-            scc_id: HashMap::new(),
             m0: None,
             cost0: None,
             fn_tag: 0,
@@ -1937,7 +2003,6 @@ impl<'a> FnVerifier<'a> {
             jumps: Vec::new(),
             jump_scopes: Vec::new(),
             kmemo: HashMap::new(),
-            inv_decls: HashMap::new(),
         }
     }
 
@@ -1959,7 +2024,7 @@ impl<'a> FnVerifier<'a> {
     fn inv_clauses_with(&self, f: &ast::Function, ensures: bool, theta: &Mapping) -> Vec<InvClause> {
         let mut out = Vec::new();
         let add = |ty: &str, who: &str, inout: bool, out: &mut Vec<InvClause>| {
-            inv_type_clauses(&self.inv_decls, theta, ty, who, inout, out);
+            inv_type_clauses(&self.program.inv_decls, theta, ty, who, inout, out);
         };
         for p in &f.params {
             if (ensures && p.mode_pos.is_none()) || (!theta.is_empty() && p.name == "result") {
@@ -2019,34 +2084,17 @@ impl<'a> FnVerifier<'a> {
         prog: &'a ast::Program,
         f: &'a ast::Function,
     ) -> Self {
-        let mut v = FnVerifier::new(z, prelude, model, trace, &f.name);
-        for g in &prog.functions {
-            v.funcs.insert(g.name.clone(), g);
-            use pruv_core::foreign_shim::{walk_stmts, Node};
-            walk_stmts(&g.body, &mut |node| {
-                if let Node::Expr(Expr::Call(c)) = node {
-                    if matches!(c.name.as_str(), "vec_sort_by_key" | "vec_sort_unstable_by_key") {
-                        if let Some(Expr::Var(key)) = c.args.get(1) {
-                            v.sort_keys.insert(key.name.clone());
-                        }
-                    }
-                }
-            });
-        }
-        v.resize_params = pruv_core::check::length_changing_params(prog);
-        v.struct_len_changes = struct_len_changes(prog, &v.resize_params);
-        for d in &prog.types {
-            v.inv_decls.insert(d.name().to_string(), d);
-        }
-        // G9 A1: function SCCs (Program.g9)
-        if let Some(meta) = &prog.g9 {
-            for (i, names) in meta.fn_sccs.iter().enumerate() {
-                for n in names {
-                    v.scc_id.insert(n.clone(), i);
-                }
-            }
-        }
-        v.utf8_aware = uses_utf8(f, &v.funcs);
+        Self::for_input(z, prelude, model, trace, &FnInput::new(f, &ProgramInput::new(prog)))
+    }
+
+    pub(crate) fn for_input<'p: 'a>(
+        z: &Z3, prelude: &'a Prelude, model: &'a Model, trace: &'a mut Trace, input: &FnInput<'_, 'p>,
+    ) -> Self {
+        let f = input.f;
+        let program = input.program;
+        let analysis = program.analysis.get_or_init(|| program.collect());
+        let mut v = Self::with_program(z, prelude, model, trace, &f.name, analysis.clone());
+        v.utf8_aware = *input.utf8_aware.get_or_init(|| uses_utf8(f, &analysis.funcs));
         v.f = Some(f);
         v.fn_tag = pruv_core::diagnostic::line_tag(f.line) as u32;
         v
@@ -4709,7 +4757,7 @@ impl<'a> FnVerifier<'a> {
                 _ => false,
             }
         }
-        let Some(&f) = self.funcs.get(&cb.name) else { return Ok(None) };
+        let Some(&f) = self.program.funcs.get(&cb.name) else { return Ok(None) };
         let [Stmt::Return(ret)] = f.body.as_slice() else { return Ok(None) };
         let Some(body) = ret.value.as_ref().filter(|e| total(e)) else { return Ok(None) };
         let Some((param, captures)) = f.params.split_last() else { return Ok(None) };
@@ -4746,7 +4794,7 @@ impl<'a> FnVerifier<'a> {
             let seq = self.ev(&x.args[0], st, g, code, env)?;
             let len = &seq.try_arr()?.n;
             let constant = match &x.args[1] {
-                Expr::Call(cb) => self.funcs.get(cb.name.as_str()).and_then(|f| match f.body.as_slice() {
+                Expr::Call(cb) => self.program.funcs.get(cb.name.as_str()).and_then(|f| match f.body.as_slice() {
                     [ast::Stmt::Return(r)] => match r.value.as_ref() {
                         Some(Expr::BoolLit(b)) => Some(b.value),
                         _ => None,
@@ -4953,7 +5001,7 @@ impl<'a> FnVerifier<'a> {
                 let m = arg(1)?.try_ast()?.clone();
                 let v = arg(2)?.try_ast()?.clone();
                 let scratch = self.scratch_resize == Some(pos(e))
-                    && self.funcs.get(self.fname.as_str()).is_some_and(|f| f.borrows_inout_buffer(&x.args[0]));
+                    && self.program.funcs.get(self.fname.as_str()).is_some_and(|f| f.borrows_inout_buffer(&x.args[0]));
                 let lower = if scratch { m.ge_i(0) } else { av.n.le(&m) };
                 let ob = self.z.and(&[lower, m.le_i(MAX_LEN)]);
                 let bound = if scratch { "0".to_string() } else { format!("len({})", av.name) };
@@ -5806,30 +5854,30 @@ impl<'a> FnVerifier<'a> {
                 return Ok(res_v);
             }
             // G6 A1 (G6_SPEC 11.3): the standard catalog (unless the program declares a function of that name)
-            _ if pruv_core::foreign::is_catalog(n) && !self.funcs.contains_key(n) => {
+            _ if pruv_core::foreign::is_catalog(n) && !self.program.funcs.contains_key(n) => {
                 return self.catalog_call(e, x, &args, st, g, code);
             }
             // 4.4k-VS (R-6g9-13): `vec_views_len::<ref T>(parts, k)` (contracts only)
-            "vec_views_len" if !self.funcs.contains_key(n) => {
+            "vec_views_len" if !self.program.funcs.contains_key(n) => {
                 let v = arg(0)?.try_arr()?.clone();
                 let k = arg(1)?.try_ast()?.clone();
                 let r = self.view_sum_at(&v, &k, st, g)?;
                 return Ok(Val::Int(r));
             }
             // LG6-VJ (R-6g9-16): `vec_join::<ref T>(parts, sep)` (the checker admits it only on a view list)
-            "vec_join" | "pruv_vec_join" if !self.funcs.contains_key(n) && matches!(x.args.first(), Some(Expr::Var(_))) => {
+            "vec_join" | "pruv_vec_join" if !self.program.funcs.contains_key(n) && matches!(x.args.first(), Some(Expr::Var(_))) => {
                 let v = arg(0)?.try_arr()?.clone();
                 let sep = arg(1)?.try_arr()?.clone();
                 let bytes = x.ty.as_deref() == Some("array_u8");
                 return self.view_join(e, &v, &sep, bytes, st, g, code);
             }
             // L3-VP: `vec_pop` exists only on a view list (the checker admits no other use)
-            "vec_pop" if !self.funcs.contains_key(n) && matches!(x.args.first(), Some(Expr::InoutArg(_))) => {
+            "vec_pop" if !self.program.funcs.contains_key(n) && matches!(x.args.first(), Some(Expr::InoutArg(_))) => {
                 return self.catalog_call(e, x, &args, st, g, code);
             }
             // R-6g9-12 (P10): `swap(inout P, inout Q)` / `replace(inout P, e)` write the places in order
             // (the checker rejects overlapping places), `replace` returns `old(P)`
-            "swap" | "replace" if !self.funcs.contains_key(n) && matches!(x.args.first(), Some(Expr::InoutArg(_))) => {
+            "swap" | "replace" if !self.program.funcs.contains_key(n) && matches!(x.args.first(), Some(Expr::InoutArg(_))) => {
                 let fresh = |v: &Val| match v {
                     Val::Arr(a) => Val::Arr(a.like(a.a.clone(), a.n.clone(), n)),
                     v => v.clone(),
@@ -5902,7 +5950,7 @@ impl<'a> FnVerifier<'a> {
             }
             _ => {}
         }
-        let f: &'a ast::Function = match self.funcs.get(n) {
+        let f: &'a ast::Function = match self.program.funcs.get(n) {
             Some(f) => f,
             None => return Err(format!("'{}'", n)),
         };
@@ -6112,7 +6160,7 @@ impl<'a> FnVerifier<'a> {
         let mut seen: HashSet<u32> = HashSet::new();
         for (fname, app, args, g, qs) in apps.iter() {
             if fname == name {
-                let f: &'a ast::Function = self.funcs[fname.as_str()];
+                let f: &'a ast::Function = self.program.funcs[fname.as_str()];
                 let first = !seen.contains(&app.id());
                 self.opq_occ(f, app, args, &mut st, g, qs, first)?;
                 seen.insert(app.id());
@@ -6239,7 +6287,7 @@ impl<'a> FnVerifier<'a> {
             // the termination obligations above (also when called from outside the SCC).
             // G4 A1 (G4_SPEC 5): in explicit visibility mode every ordinary unit call assumes its ensures too.
             // G5 A1: every inout call applies its ensures, in legacy single-file mode too
-            if !ios.is_empty() || f.foreign.is_some() || self.scc_id.contains_key(n) || self.explicit() {
+            if !ios.is_empty() || f.foreign.is_some() || self.program.scc_id.contains_key(n) || self.explicit() {
                 // (legacy ordinary unit functions keep the legacy behaviour)
                 for ic in self.call_inv_ensures(f) {
                     let v = self.ev_ast(&ic.expr, st, g, false, &cenv)?; // LG16
@@ -6260,7 +6308,7 @@ impl<'a> FnVerifier<'a> {
         } else {
             Ty::from_gtype(&gtype::substitute(&ret.to_gtype(), &self.theta))
         };
-        let res = if self.sort_keys.contains(n) {
+        let res = if self.program.sort_keys.contains(n) {
             Val::Int(self.sort_key_app(n, cenv.get(&f.params[0].name))?)
         } else {
             self.try_fresh(&format!("ret_{}", n), &rty)?
@@ -6344,7 +6392,7 @@ impl<'a> FnVerifier<'a> {
                 Expr::Call(c) => c,
                 _ => return Err("par: not a call".into()),
             };
-            let f: &'a ast::Function = self.funcs.get(&c.name).copied().ok_or_else(|| format!("'{}'", c.name))?;
+            let f: &'a ast::Function = self.program.funcs.get(&c.name).copied().ok_or_else(|| format!("'{}'", c.name))?;
             let mut args = Vec::new();
             for a in &c.args {
                 args.push(self.ev0(a, &mut st, &[], true)?);
@@ -6468,7 +6516,7 @@ impl<'a> FnVerifier<'a> {
             let ty = Ty::from_name(&f.params[i].ty);
             let ty = Ty::from_gtype(&gtype::substitute(&ty.to_gtype(), &self.theta));
             let nv = match pre {
-                Val::Arr(pre) if !self.resize_params.contains(&(f.name.clone(), i)) => {
+                Val::Arr(pre) if !self.program.resize_params.contains(&(f.name.clone(), i)) => {
                     let fresh_ty = if matches!(ty.coll(), Some(Coll::Vec(_))) { ty.clone() } else { pre.array_ty() };
                     let fv = self.try_fresh(name, &fresh_ty)?;
                     let fa = fv.try_arr()?;
@@ -6497,7 +6545,7 @@ impl<'a> FnVerifier<'a> {
                 }
             };
             if let (Val::Dt(before, _), Val::Dt(after, _)) = (pre, &nv) {
-                let changed = self.struct_len_changes.get(&(f.name.clone(), i));
+                let changed = self.program.struct_len_changes.get(&(f.name.clone(), i));
                 for frame in self.model.array_field_len_frame(&ty, before, after, changed)? {
                     self.assume(st, g, frame);
                 }
@@ -6583,8 +6631,8 @@ impl<'a> FnVerifier<'a> {
     /// `cenv`: the callee parameters bound to the actual argument values.
     fn termination(&mut self, e: &Expr, f: &'a ast::Function, st: &mut State, g: &[Ast], cenv: &Env) -> R<()> {
         let Some(sf) = self.f else { return Ok(()) };
-        let a = self.scc_id.get(&f.name).copied();
-        let b = self.scc_id.get(&sf.name).copied();
+        let a = self.program.scc_id.get(&f.name).copied();
+        let b = self.program.scc_id.get(&sf.name).copied();
         let (Some(fd), Some(m0)) = (&f.decreases, self.m0.clone()) else { return Ok(()) };
         if a.is_none() || a != b {
             return Ok(());
@@ -7426,7 +7474,7 @@ impl<'a> FnVerifier<'a> {
                 // permutation only, as for a comparator
                 if n.ends_with("_by_key") && matches!(&x.args[1], Expr::Var(_)) {
                     let Expr::Var(key) = &x.args[1] else { return Err("missing sort key name".into()); };
-                    let f = self.funcs[&key.name];
+                    let f = self.program.funcs[&key.name];
                     let elem = if matches!(f.params[0].ty.as_str(), "str" | "array_u8") {
                         v.elem_ty()
                     } else { Ty::from_name(&f.params[0].ty) };
@@ -8590,7 +8638,7 @@ impl<'a> FnVerifier<'a> {
                 if wo && x.opaque_c {
                     // R-6-2h (GAPFIX-14b S5, review B1): an ensures-symbol application needs its arguments in their
                     // parameter ranges and the function's requires, left to right
-                    if let Some(f) = self.funcs.get(x.name.as_str()).copied().filter(|f| !f.opaque) {
+                    if let Some(f) = self.program.funcs.get(x.name.as_str()).copied().filter(|f| !f.opaque) {
                         let mut args = Vec::new();
                         for a in &x.args {
                             args.push(self.ev(a, st, g, false, env)?);
@@ -9058,7 +9106,7 @@ impl<'a> FnVerifier<'a> {
         let model: &'a Model = self.model;
         let sv = match &x.args[0] {
             // P9a-8: a value arm cannot change the element, so the accessor is only read (no write-back)
-            Expr::Call(call) if matches!(call.name.as_str(), "map_get_mut" | "vec_at_mut") && !self.funcs.contains_key(&call.name) => {
+            Expr::Call(call) if matches!(call.name.as_str(), "map_get_mut" | "vec_at_mut") && !self.program.funcs.contains_key(&call.name) => {
                 self.mut_accessor(call, st, g, code, env)?.2
             }
             e => self.ev(e, st, g, code, env)?,
@@ -9323,7 +9371,6 @@ impl<'a> FnVerifier<'a> {
     /// not be disjoint or exhaustive (an arm may return, break or branch again).
     /// The same selector chooses all the live values, including array contents.
     fn join_buffers(&mut self, mut base: State, exits: &[State]) -> Option<State> {
-        use std::rc::Rc;
         let prefix = base.pc.len();
         if exits.len() < 2 || exits.iter().any(|s| {
             s.pc.len() < prefix || !base.pc.iter().zip(&s.pc).all(|(a, b)| a.same(b))
@@ -9574,7 +9621,7 @@ impl<'a> FnVerifier<'a> {
             }
             Stmt::Assign(s) => {
                 let scratch = matches!(&s.value, Expr::Call(c) if c.name == "resize"
-                    && self.funcs.get(self.fname.as_str()).is_some_and(|f| f.resize_scratch(&s.name, &c.args)));
+                    && self.program.funcs.get(self.fname.as_str()).is_some_and(|f| f.resize_scratch(&s.name, &c.args)));
                 self.scratch_resize = scratch.then(|| pos(&s.value));
                 let out = self.exec_bind(&s.name, &s.value, st);
                 self.scratch_resize = None;
@@ -9656,7 +9703,7 @@ impl<'a> FnVerifier<'a> {
             Stmt::Match(s) => {
                 let mut collection_update = None;
                 let sv = if let Expr::Call(call) = &s.scrutinee {
-                    if matches!(call.name.as_str(), "map_get_mut" | "vec_at_mut") && !self.funcs.contains_key(&call.name) {
+                    if matches!(call.name.as_str(), "map_get_mut" | "vec_at_mut") && !self.program.funcs.contains_key(&call.name) {
                         let Expr::InoutArg(arg) = &call.args[0] else { return Err("missing inout place".into()) };
                         let env = st.env.clone();
                         let (collection, key, value) = self.mut_accessor(call, &mut st, &[], true, &env)?;
@@ -10024,10 +10071,10 @@ impl<'a> FnVerifier<'a> {
             whole_assigned(body, &mut whole);
             call_writes(body, &mut whole, &|call, i| {
                 pruv_core::check::vec_resize_builtin(&call.name) && call.name != "vec_reverse"
-                    && !pruv_core::foreign::is_vec_sort(&call.name) && !self.funcs.contains_key(&call.name)
-                    || (matches!(call.name.as_str(), "swap" | "replace") && !self.funcs.contains_key(&call.name)
+                    && !pruv_core::foreign::is_vec_sort(&call.name) && !self.program.funcs.contains_key(&call.name)
+                    || (matches!(call.name.as_str(), "swap" | "replace") && !self.program.funcs.contains_key(&call.name)
                         && matches!(&call.args[i], Expr::InoutArg(a) if !matches!(&*a.expr, Expr::Index(_))))
-                    || matches!(call.name.as_str(), "arr_push" | "arr_append" | "arr_truncate") || self.resize_params.contains(&(call.name.clone(), i))
+                    || matches!(call.name.as_str(), "arr_push" | "arr_append" | "arr_truncate") || self.program.resize_params.contains(&(call.name.clone(), i))
             });
             let mut loses_length = BTreeSet::new();
             for name in whole {
@@ -10350,7 +10397,7 @@ impl<'a> FnVerifier<'a> {
                 let ty = GType::from_key(&p.ty);
                 p.mode_pos.is_some() && (ty.is_array() || ty.is_fixed() || ty.is_vector() || ty.name == "hashmap"
                     || intwidth::of(&p.ty).is_some() || p.ty == "bool" || p.ty == "string" // GAPFIX-25
-                    || matches!(self.inv_decls.get(&p.ty), Some(ast::TypeDecl::Struct(s)) if s.tparams.is_empty()))
+                    || matches!(self.program.inv_decls.get(&p.ty), Some(ast::TypeDecl::Struct(s)) if s.tparams.is_empty()))
             })
             .map(|p| (p.name.clone(), env.get(&p.name).clone()))
             .collect());
