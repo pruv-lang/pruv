@@ -464,6 +464,7 @@ const NUMBERS: &str = r#"
 // Read typed arrays only after all conversions. Node roots the arguments for
 // the synchronous callback. No Rust slices exist until all ranges are checked.
 const TYPED_VIEW: &str = r#"
+    #[inline(always)]
     fn typed_view<T>(
         arg: napi::bindgen_prelude::Unknown<'_>,
         expected: napi::sys::napi_typedarray_type,
