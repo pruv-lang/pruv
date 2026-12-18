@@ -12,7 +12,7 @@ const USAGE: &str = "usage: pruv-order [--strict] DYLIB ENTRIES [-o ORDER]
 type Result<T> = std::result::Result<T, String>;
 
 struct Image<'a> {
-    start: u64,
+    leading: &'a [u8],
     end: u64,
     page: u64,
     symbols: Vec<(u64, &'a str)>,
@@ -67,7 +67,7 @@ fn parse(data: &[u8]) -> Result<Image<'_>> {
                         let end = start
                             .checked_add(address(sections, 40)?)
                             .ok_or("bad __text size")?;
-                        text = Some((section, start, end));
+                        text = Some((section, start, end, word(sections, 48)?));
                     }
                     sections = &sections[80..];
                 }
@@ -85,7 +85,7 @@ fn parse(data: &[u8]) -> Result<Image<'_>> {
             _ => {}
         }
     }
-    let (index, start, end) = text.ok_or("missing __TEXT,__text")?;
+    let (index, start, end, offset) = text.ok_or("missing __TEXT,__text")?;
     let (entries, strings) = table.ok_or("missing LC_SYMTAB (use an unstripped dylib)")?;
     let mut symbols = Vec::new();
     for entry in entries.chunks_exact(16) {
@@ -113,8 +113,9 @@ fn parse(data: &[u8]) -> Result<Image<'_>> {
         return Err("no defined __text symbols (use an unstripped dylib)".into());
     }
     symbols.sort_unstable_by_key(|s| s.0);
+    let gap = usize::try_from(symbols[0].0 - start).map_err(|_| "invalid __text prefix")?;
     Ok(Image {
-        start,
+        leading: bytes(data, offset, gap)?,
         end,
         page,
         symbols,
@@ -146,12 +147,22 @@ enum Entry {
 }
 
 fn entry(line: &str) -> Result<Option<Entry>> {
-    let line = line.trim();
-    // Keep the # in demangled closure ordinals.
-    let line = line
-        .match_indices('#')
-        .find(|(i, _)| !line[..*i].ends_with("{closure"))
-        .map_or(line, |(i, _)| line[..i].trim());
+    let mut line = line.trim();
+    // v0 namespaces include {K#0}, {closure#0}, {shim:name#0}, etc.
+    let mut depth = 0usize;
+    let mut boundary = true;
+    for (i, ch) in line.char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            '#' if boundary && depth == 0 => {
+                line = line[..i].trim_end();
+                break;
+            }
+            _ => {}
+        }
+        boundary = ch.is_whitespace();
+    }
     if line.is_empty() {
         return Ok(None);
     }
@@ -279,6 +290,12 @@ fn resolve<'a>(image: &Image<'a>, lines: &str, strict: bool) -> Result<Vec<&'a s
 // nlist_64 has no sizes. Treat aliases as one position and bound each function
 // (including alignment padding) by the next distinct start or the section end.
 fn verify(image: &Image<'_>, order: &str) -> Result<()> {
+    // ld can leave zero fill between the section boundary and the first
+    // function. Still reject leading code omitted from the symbol table.
+    let prefix_ok = image.leading.iter().all(|&byte| byte == 0);
+    if !prefix_ok {
+        eprintln!("nonzero bytes before the first __text symbol");
+    }
     let mut starts = Vec::new();
     // One order-file name can move several local definitions, e.g.
     // _OUTLINED_FUNCTION_0 in different object files.
@@ -303,7 +320,7 @@ fn verify(image: &Image<'_>, order: &str) -> Result<()> {
             missing += 1;
             continue;
         };
-        let mut contiguous = starts[0] == image.start;
+        let mut contiguous = prefix_ok;
         for &pos in indices {
             if last != Some(pos) {
                 expected += 1;
@@ -425,13 +442,55 @@ mod tests {
     }
 
     #[test]
+    fn namespace_ordinals_are_not_comments() {
+        // rustc-demangle prints C and S as closure and shim, and preserves
+        // every other uppercase namespace letter, with an optional name.
+        for ns in 'A'..='Z' {
+            for suffix in ["0", "s_3bar"] {
+                let symbol = normalize(&format!("__RN{ns}C3foo{suffix}"));
+                assert!(symbol.contains('#'), "{symbol}");
+                assert_eq!(
+                    entry(&format!(" {symbol}\t# note")).unwrap(),
+                    Some(Entry::Path(symbol))
+                );
+            }
+        }
+        for path in [
+            "QUEUE::{K#0}::{closure#0}",
+            "a::{constant#0}::{impl#1}",
+            "a::{shim:some name #2}",
+            "a#tag",
+        ] {
+            assert_eq!(
+                entry(&format!("{path} # comment")).unwrap(),
+                Some(Entry::Path(path.into()))
+            );
+        }
+        assert_eq!(entry("  # comment").unwrap(), None);
+    }
+
+    #[test]
+    fn zero_filled_prefix_before_first_function() {
+        let mut image = Image {
+            leading: &[0; 0x38],
+            end: 0x1400,
+            page: 16384,
+            symbols: vec![(0x978, "_login"), (0x128c, "_next")],
+        };
+        assert!(verify(&image, "_login\n_next").is_ok());
+        assert!(verify(&image, "_next").is_err());
+        image.leading = &[1, 0, 0, 0];
+        assert!(verify(&image, "_login\n_next").is_err());
+    }
+
+    #[test]
     fn generic_instances() {
         assert_eq!(generic_base("foo::<u8>::{closure#0}"), None);
         assert_eq!(generic_base("foo::<Vec<u8>>"), Some("foo"));
         let a = "__RINvC3foo3barhE";
         let b = "__RINvC3foo3barjE";
         let image = Image {
-            start: 0,
+            leading: &[],
             end: 20,
             page: 16,
             symbols: vec![(0, b), (12, a)],
@@ -449,7 +508,7 @@ mod tests {
             .replace("3Job", "9OutputJob")
             .replace("7compute", "7resolve");
         let image = Image {
-            start: 0,
+            leading: &[],
             end: 20,
             page: 16384,
             symbols: vec![(0, cb), (4, "_other"), (8, compute), (12, &resolve_job)],
@@ -469,7 +528,7 @@ mod tests {
     #[test]
     fn local_definitions_move_as_a_group() {
         let mut image = Image {
-            start: 0,
+            leading: &[],
             end: 20,
             page: 16,
             symbols: vec![

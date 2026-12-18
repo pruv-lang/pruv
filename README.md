@@ -75,14 +75,17 @@ cargo rustc --release --locked --lib -- -C "link-arg=-Wl,-order_file,$PWD/hot.or
 pruv-order --verify "$lib" hot.order
 ```
 
-Use one entry per line with `#` comments. Examples include
+Use one entry per line. Outside braces, `#` starts a comment at the beginning
+of a line or after whitespace. Paths such as `QUEUE::{K#0}::{closure#0}` keep
+their ordinals. Examples include
 `@export runCommand` (or `@export export_run_command`), `std::process::Child::kill`
 and legacy or v0 Rust symbols from a previous link. An export selects the
 callback and surviving Job/OutputJob compute and resolve methods. Matches
 follow line order, then address order within each line. The first occurrence
 wins. Unmatched entries go to stderr and `--strict` exits 2 before writing.
 Omit `-o` for stdout. Verification requires the exact ordered symbols to form
-a contiguous prefix of `__text`. It reports placed and missing counts and the
+a contiguous prefix of `__text`, allowing zero padding before the first
+symbol. It reports placed and missing counts and the
 page span up to the next distinct symbol or section end, including padding
 (16 KiB on arm64, 4 KiB on x86_64). A mismatch exits nonzero.
 
