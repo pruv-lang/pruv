@@ -107,11 +107,18 @@ mod win {
         fs::{MetadataExt, OpenOptionsExt},
         io::AsRawHandle,
     };
+    use std::sync::{mpsc, OnceLock};
+    use std::time::{Duration, Instant};
     use windows_sys::Win32::Storage::FileSystem::*;
 
     // The bridge only enables the filesystem features of windows-sys.
     #[link(name = "kernel32")]
     unsafe extern "system" {
+        fn GetModuleHandleExW(
+            flags: u32,
+            address: *const u16,
+            module: *mut *mut std::ffi::c_void,
+        ) -> i32;
         fn GetCurrentThreadId() -> u32;
         fn OpenThread(access: u32, inherit: i32, id: u32) -> std::os::windows::io::RawHandle;
         fn CancelSynchronousIo(thread: std::os::windows::io::RawHandle) -> i32;
@@ -124,10 +131,71 @@ mod win {
         id: u32,
     }
 
-    #[derive(Default)]
-    pub(super) struct Helper {
-        scopes: usize,
-        running: Option<(std::sync::mpsc::SyncSender<()>, std::thread::JoinHandle<()>)>,
+    // Process lifetime. Initialize before taking the registry lock so a
+    // signalling thread never waits for thread startup, even on first use.
+    static WAKE: OnceLock<Option<mpsc::Sender<Arc<StopState>>>> = OnceLock::new();
+    #[cfg(test)]
+    static STARTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    fn start_helper() -> Option<mpsc::Sender<Arc<StopState>>> {
+        // A Node worker can unload its addon while the dispatcher is idle.
+        // Keep the containing image mapped for the lifetime of its thread.
+        const FROM_ADDRESS: u32 = 4;
+        const PIN: u32 = 1;
+        let mut module = std::ptr::null_mut();
+        // SAFETY: FROM_ADDRESS treats this code address as an address, not
+        // a string. The output slot is writable. A pin is process-lifetime.
+        if unsafe {
+            GetModuleHandleExW(
+                FROM_ADDRESS | PIN,
+                dispatch as *const () as *const u16,
+                &mut module,
+            )
+        } == 0
+        {
+            return None;
+        }
+        let (send, receive) = mpsc::channel();
+        std::thread::Builder::new()
+            .spawn(move || dispatch(receive))
+            .ok()?;
+        #[cfg(test)]
+        STARTS.fetch_add(1, Ordering::Relaxed);
+        Some(send)
+    }
+
+    fn dispatch(receive: mpsc::Receiver<Arc<StopState>>) {
+        // A worker may be descheduled indefinitely between its last stop
+        // check and the OS call. Never sleep through another flag's wake.
+        let mut retries: Vec<(Instant, u64, Arc<StopState>)> = Vec::new();
+        loop {
+            let message = match retries.iter().map(|r| r.0).min() {
+                None => receive
+                    .recv()
+                    .map_err(|_| mpsc::RecvTimeoutError::Disconnected),
+                Some(deadline) => {
+                    receive.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                }
+            };
+            match message {
+                Ok(state) => retries.push((Instant::now(), 0, state)),
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            // Service due retries even under a continuous stream of signals.
+            let now = Instant::now();
+            retries.retain_mut(|(due, delay, state)| {
+                if *due > now {
+                    return true;
+                }
+                let Some(next) = state.retry_delay(*delay) else {
+                    return false;
+                };
+                *delay = next;
+                *due = Instant::now() + Duration::from_millis(next);
+                true
+            });
+        }
     }
 
     impl StopState {
@@ -136,6 +204,7 @@ mod win {
         }
 
         pub(super) fn register(&self) -> Option<Active<'_>> {
+            WAKE.get_or_init(start_helper);
             let mut workers = self.workers();
             if self.set.load(Ordering::Relaxed) {
                 return None;
@@ -146,79 +215,25 @@ mod win {
             Some(Active { state: self, id })
         }
 
-        fn helper(&self) -> std::sync::MutexGuard<'_, Helper> {
-            self.helper.lock().unwrap_or_else(|e| e.into_inner())
-        }
-
-        pub(super) fn enter(self: &Arc<Self>) {
-            let mut helper = self.helper();
-            helper.scopes += 1;
-            if helper.scopes != 1 || self.set.load(Ordering::Relaxed) {
-                return;
-            }
-            // Reserve the first scope, but never hold either lock across
-            // spawn. Other scopes can already register during startup.
-            drop(helper);
-            let (signal, wait) = std::sync::mpsc::sync_channel(1);
-            let state = Arc::clone(self);
-            if let Ok(thread) = std::thread::Builder::new().spawn(move || {
-                if wait.recv().is_ok() {
-                    state.wake(true);
-                }
-            }) {
-                self.helper().running = Some((signal, thread));
-            }
-        }
-
-        pub(super) fn leave(&self) {
-            let mut helper = self.helper();
-            helper.scopes -= 1;
-            if helper.scopes == 0 {
-                let running = helper.running.take();
-                drop(helper);
-                if let Some((signal, thread)) = running {
-                    // Disconnect an idle receiver or end a retry backoff.
-                    drop(signal);
-                    thread.thread().unpark();
-                    let _ = thread.join();
-                }
-            }
-        }
-
-        pub(super) fn request_wake(&self) {
-            // Between calls the flag alone suffices. A later registration
-            // takes this same lock and observes the stop before starting I/O.
+        pub(super) fn request_wake(self: &Arc<Self>) {
+            // A later registration takes this same lock and sees the stop.
             if self.workers().is_empty() {
                 return;
             }
-            // The first cancel owns the single buffered notification, even
-            // if the receiver has not started. Never nest the two locks.
-            if let Some((signal, _)) = &self.helper().running {
-                if signal.try_send(()).is_ok() {
+            if let Some(Some(sender)) = WAKE.get() {
+                if sender.send(Arc::clone(self)).is_ok() {
                     return;
                 }
             }
-            // Startup in progress or failed.
-            self.wake(false);
-        }
-
-        fn wake(&self, helper: bool) {
-            // The last stop check may precede the OS call by an arbitrary
-            // scheduling delay. Retry a not-yet-pending request until the
-            // call is cancelled or its registration retires.
-            let mut delay = 1;
-            while self.interrupt_pending() {
-                let timeout = std::time::Duration::from_millis(delay);
-                if helper {
-                    std::thread::park_timeout(timeout);
-                } else {
-                    std::thread::sleep(timeout);
-                }
-                delay = (delay * 2).min(32);
+            // Thread creation failed or the receiver is gone.
+            let mut delay = 0;
+            while let Some(next) = self.retry_delay(delay) {
+                std::thread::sleep(Duration::from_millis(next));
+                delay = next;
             }
         }
 
-        fn interrupt_pending(&self) -> bool {
+        fn retry_delay(&self, previous: u64) -> Option<u64> {
             use std::os::windows::io::{FromRawHandle, OwnedHandle};
             const THREAD_TERMINATE: u32 = 1;
             const ERROR_NOT_FOUND: i32 = 1168;
@@ -248,7 +263,7 @@ mod win {
                     }
                 }
             }
-            retry
+            retry.then(|| (previous * 2).clamp(1, 32))
         }
     }
 
@@ -259,30 +274,15 @@ mod win {
     }
 
     #[test]
-    fn cancel_reuses_scope_helper() {
-        let flag = new_cancel(-1);
-        let state = &flag.state;
-        let helper_id = || {
-            state
-                .helper()
-                .running
-                .as_ref()
-                .map(|(_, thread)| thread.thread().id())
-        };
-        let scope = enter_cancel(&flag);
-        let id = helper_id().unwrap();
-        for _ in 0..8 {
-            let _nested = enter_cancel(&flag);
-            assert_eq!(attempt(Some(state), helper_id), Some(Some(id)));
-        }
-        let active = state.register().unwrap();
+    fn cancel_reuses_process_helper() {
         for _ in 0..64 {
+            let flag = new_cancel(-1);
+            let _scope = enter_cancel(&flag);
+            let _active = flag.state.register().unwrap();
             flag.cancel();
-            assert_eq!(helper_id(), Some(id));
+            flag.cancel();
         }
-        drop(active);
-        leave_cancel(scope);
-        assert!(helper_id().is_none());
+        assert_eq!(STARTS.load(Ordering::Relaxed), 1);
     }
 
     #[cfg(test)]
@@ -760,8 +760,6 @@ struct StopState {
     set: AtomicBool,
     #[cfg(windows)]
     active: std::sync::Mutex<std::collections::HashSet<u32>>,
-    #[cfg(windows)]
-    helper: std::sync::Mutex<win::Helper>,
 }
 
 impl Cancel {
@@ -782,8 +780,6 @@ pub fn new_cancel(after: i64) -> Cancel {
             set: AtomicBool::new(after == 0),
             #[cfg(windows)]
             active: std::sync::Mutex::default(),
-            #[cfg(windows)]
-            helper: std::sync::Mutex::default(),
         }),
         remaining: (after > 0).then(|| AtomicI64::new(after)),
     }
@@ -824,23 +820,16 @@ pub struct CancelScope {
 
 impl Drop for CancelScope {
     fn drop(&mut self) {
-        let _current = POLL.replace(self.previous.take());
-        #[cfg(windows)]
-        if let Some(state) = _current {
-            state.leave();
-        }
+        POLL.replace(self.previous.take());
     }
 }
 
 /// Enter and leave scopes in stack order on the calling thread.
 pub fn enter_cancel(flag: &Cancel) -> CancelScope {
-    let scope = CancelScope {
+    CancelScope {
         previous: POLL.replace(Some(flag.state.clone())),
         thread_bound: std::marker::PhantomData,
-    };
-    #[cfg(windows)]
-    flag.state.enter();
-    scope
+    }
 }
 
 pub fn leave_cancel(scope: CancelScope) {
@@ -1214,6 +1203,11 @@ mod tests {
             }
             old.cancel();
             assert!(matches!(done.try_recv(), Err(mpsc::TryRecvError::Empty)));
+            // Hold a registration before its OS call. Retrying this flag
+            // must not prevent the same helper from interrupting the pipes.
+            let gap = new_cancel(-1);
+            let _active = gap.state.register().unwrap();
+            gap.cancel();
             shared.cancel();
             for _ in 0..2 {
                 assert_eq!(
