@@ -129,7 +129,7 @@ def verified_rejection(error):
             d = json.loads(line)
         except ValueError:
             continue
-        if isinstance(d, dict) and d.get("stage") == "verify" and d.get("code") != "verify_unknown":
+        if isinstance(d, dict) and d.get("stage") == "verify" and d.get("code") not in ("verify_unknown", "verify_resource_limit", "verify_timeout"):
             return True
     return False
 

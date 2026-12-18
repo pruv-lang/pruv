@@ -311,7 +311,7 @@ def main():
                     how = "survived"
                     if errors:
                         codes = sorted({e.get("code") for e in errors})
-                        if any(code != "verify_unknown" for code in codes):
+                        if any(code not in ("verify_unknown", "verify_resource_limit", "verify_timeout") for code in codes):
                             how = f"verifier {codes}"
                         else:
                             # the solver gave up: that is no kill, so build it unverified and let the judge decide

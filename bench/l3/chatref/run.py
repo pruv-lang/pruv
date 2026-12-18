@@ -73,7 +73,7 @@ def build(compiler, backend, source, out, runtime, env):
             messages = [json.loads(line) for line in diagnostics.splitlines() if line]
         except json.JSONDecodeError:
             messages = []
-        if messages and all(m.get("stage") == "verify" and m.get("code") != "verify_unknown"
+        if messages and all(m.get("stage") == "verify" and m.get("code") not in ("verify_unknown", "verify_resource_limit", "verify_timeout")
                             for m in messages):
             return None, diagnostics
         raise RuntimeError(diagnostics)

@@ -221,7 +221,7 @@ def main():
                     root = variant(out, source.replace(old, new))
                     exe, error = build(g, backend, out, root)
                     if isinstance(error, list) and all(e.get('stage') == 'verify' for e in error):
-                        if any(e.get('code') != 'verify_unknown' for e in error):
+                        if any(e.get('code') not in ('verify_unknown', 'verify_resource_limit', 'verify_timeout') for e in error):
                             print(f'{name}: killed by verifier {error}', flush=True)
                             continue
                         # Inconclusive verification is not a kill. Judge this mutant at runtime.

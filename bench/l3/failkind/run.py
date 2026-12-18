@@ -523,7 +523,7 @@ def run_mutants(cases, expect):
         if err:
             code = err[0].get('code') if isinstance(err, list) and err and isinstance(err[0], dict) else None
             status = f'rejected ({code})' if code else f'BROKEN ({str(err)[:80]})'
-            if code == 'verify_unknown':
+            if code in ('verify_unknown', 'verify_resource_limit', 'verify_timeout'):
                 # an unknown is not a refutation: run the unverified build on the cases as well
                 exe2, err2 = build('rust', f'mut_{name}_nv', d / 'root.pruv', ['--no-verify'])
                 res, rerr = (None, err2) if err2 else compare(exe2, cases, expect, lanes=('pruv',))

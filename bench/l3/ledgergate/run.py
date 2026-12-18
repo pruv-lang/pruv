@@ -258,7 +258,7 @@ def run_mutants(compiler, work, fixture):
         if errors:
             if any(error.get('stage') not in ('verify', 'proof') for error in errors):
                 raise RuntimeError(f'{name}: unexpected compiler failure: {errors}')
-            if all(error.get('code') == 'verify_unknown' for error in errors):
+            if all(error.get('code') in ('verify_unknown', 'verify_resource_limit', 'verify_timeout') for error in errors):
                 raise RuntimeError(f'{name}: proof inconclusive')
             reasons = ', '.join(f'{error["stage"]}/{error["code"]}' for error in errors)
             print(f'{name}: rejected ({reasons})', flush=True)

@@ -202,7 +202,7 @@ def execute(args, work):
                 else:
                     errors = built["errors"]
                     dead = bool(errors) and all(err.get("stage") == "verify" for err in errors)
-                    if not dead or any(term in str(errors).lower() for term in ("timeout", "unknown")):
+                    if not dead or any(term in str(errors).lower() for term in ("timeout", "unknown", "resource_limit")):
                         raise RuntimeError(f"{label}: {errors or built['stderr']}")
                 print(f"{label}: {'killed' if dead else 'survived'}", flush=True)
                 killed += dead

@@ -159,7 +159,7 @@ def mutants(g, llvm_lto, work, packet_file, expected):
         exe, error = build(g, llvm_lto, root, "rust", folder / "rust")
         if error:
             codes = [e.get("code", "") for e in error["errors"] if isinstance(e, dict)]
-            if not codes or "verify_unknown" in codes:
+            if not codes or any(c in codes for c in ("verify_unknown", "verify_resource_limit", "verify_timeout")):
                 raise RuntimeError(f"{name}: inconclusive compiler failure: {error}")
             print(f"{name}: rejected ({', '.join(codes)})")
             continue

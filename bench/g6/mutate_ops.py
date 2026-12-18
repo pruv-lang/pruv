@@ -30,7 +30,7 @@ Accepted mutants run on every accepting compiler and both backends (rust, llvm);
 separately (`runs`) and the worst one decides (crash > wrong_but_verified > undetectable_trust >
 caught_at_runtime_all > equivalent).
 Anomalies: crash (compiler crash/timeout, a rustc failure on accepted code, or a test-run timeout), undecided
-(verify_unknown only). py_rs_diff is reported separately (the compilers disagree in verdict, or configurations
+(verify_unknown, verify_resource_limit, verify_timeout). py_rs_diff is reported separately (the compilers disagree in verdict, or configurations
 disagree in class).
 Exit code 1 if a pruv/ownership mutant is wrong_but_verified, a crash was seen, or fewer than 60 mutants exist.
 """
@@ -343,7 +343,7 @@ def classify_item(it, work, rlibs):
             out.update({"class": RC if st in CHECK_STAGES else RP,
                         "detail": "%s/%s" % (st, (vs["rs"] if vs["rs"]["verdict"] == "rejected" else vs["py"])["code"])})
         else:
-            out.update({"class": "undecided", "detail": "verify_unknown in both compilers"})
+            out.update({"class": "undecided", "detail": "solver undecided in both compilers"})
         return out
     # run every accepted compiler on both backends; the worst configuration decides the class
     runs = {}

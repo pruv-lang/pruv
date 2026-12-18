@@ -25,7 +25,7 @@ Per mutant and per configuration (py/rs x rust/llvm) the verifier verdict plus t
   rejected_checker   rejected in the parse/type/effect stages
   accepted_correct   accepted, tests pass
   wrong_but_proved   accepted and the grader result is wrong (a failure without a diagnostic counts here too)
-  unknown            verify_unknown / inference_timeout
+  unknown            verify_unknown / verify_resource_limit / verify_timeout / inference_timeout
   timeout            compiler timeout or test-run timeout
   crash              compiler crash / internal error / harness error
   unsupported        codegen / unsupported-feature rejection (not a semantic rejection)
@@ -67,7 +67,7 @@ except Exception:                                                               
 
 CONFIGS = [(c, b) for c in ("py", "rs") for b in ("rust", "llvm")]
 CHECK_STAGES = ("parse", "type", "effect")
-UNDECIDED_CODES = ("inference_timeout", "verify_unknown")
+UNDECIDED_CODES = ("inference_timeout", "verify_unknown", "verify_resource_limit", "verify_timeout")
 RJ_V, RJ_C, ACC, WBP, UNK, TMO, CRA, UNS, UNE = ("rejected_verify", "rejected_checker", "accepted_correct",
                                                  "wrong_but_proved", "unknown", "timeout", "crash", "unsupported",
                                                  "unexecuted")

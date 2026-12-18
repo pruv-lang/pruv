@@ -167,7 +167,7 @@ def proof_rejection(result):
         return False
     return bool(rows) and all(
         isinstance(row, dict) and row.get("stage") == "verify"
-        and not re.search(r"timeout|timed out|cancel|unknown", json.dumps(row), re.I) for row in rows
+        and not re.search(r"timeout|timed out|cancel|unknown|resource_limit", json.dumps(row), re.I) for row in rows
     )
 
 

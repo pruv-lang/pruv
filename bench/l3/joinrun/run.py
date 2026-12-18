@@ -162,7 +162,7 @@ def mutants(g2, backend, out, case_path, cases, expected):
         exe, error = build(g2, backend, mutant, root)
         if error:
             if not isinstance(error, list) or not all(
-                item.get('stage') == 'verify' and item.get('code') != 'verify_unknown' for item in error
+                item.get('stage') == 'verify' and item.get('code') not in ('verify_unknown', 'verify_resource_limit', 'verify_timeout') for item in error
             ):
                 raise RuntimeError(f'{name}: build failed: {error}')
             detail = 'verifier killed'

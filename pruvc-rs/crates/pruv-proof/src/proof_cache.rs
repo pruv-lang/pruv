@@ -149,11 +149,15 @@ fn hex(digest: &[u8]) -> String {
     s
 }
 
+fn cache_prefix(version: &str, identity: Option<&str>) -> Option<String> {
+    identity.map(|id| format!("rs {}\0{}\0{}\0", version, id, crate::sys::full_version()))
+}
+
 #[derive(Debug)]
 pub struct ProofCache {
     dir: PathBuf,
-    /// `rs <version>\0<solver>\0`
-    prefix: String,
+    /// None disables lookup and storage.
+    prefix: Option<String>,
     hits: Cell<u64>,
     misses: Cell<u64>,
     stores: Cell<u64>,
@@ -164,7 +168,11 @@ pub struct ProofCache {
 impl ProofCache {
     /// `version` is the compiler version (the `pruvc` crate version, "0.0.1").
     pub fn new(dir: PathBuf, version: &str) -> ProofCache {
-        let prefix = format!("rs {}\0{}\0", version, crate::sys::full_version());
+        Self::with_identity(dir, version, code_identity().as_deref())
+    }
+
+    fn with_identity(dir: PathBuf, version: &str, identity: Option<&str>) -> Self {
+        let prefix = cache_prefix(version, identity);
         ProofCache {
             dir,
             prefix,
@@ -176,16 +184,18 @@ impl ProofCache {
     }
 
     /// Lowercase hex SHA-256 of `prefix + text`.
-    pub fn key(&self, text: &str) -> String {
+    pub fn key(&self, text: &str) -> Option<String> {
         let mut h = Sha256::new();
-        h.update(self.prefix.as_bytes());
+        h.update(self.prefix.as_ref()?.as_bytes());
         h.update(text.as_bytes());
-        hex(&h.finalize())
+        Some(hex(&h.finalize()))
     }
 
     /// True only when the entry file's bytes are exactly the valid entry. Counts a hit.
     pub fn lookup(&self, text: &str) -> bool {
-        let key = self.key(text);
+        let Some(key) = self.key(text) else {
+            return false;
+        };
         let path = self.dir.join(&key[..2]).join(&key);
         match std::fs::read(path) {
             Ok(b) if b == ENTRY => {
@@ -198,7 +208,7 @@ impl ProofCache {
 
     /// Writes the entry (temporary file + rename). Any io error drops the store silently. Counts a store on success.
     pub fn store(&self, text: &str) {
-        let key = self.key(text);
+        let Some(key) = self.key(text) else { return };
         let sub = self.dir.join(&key[..2]);
         if std::fs::create_dir_all(&sub).is_err() {
             return;
@@ -246,11 +256,11 @@ pub fn note_start() {
     START.get_or_init(std::time::SystemTime::now);
 }
 
-/// Compiler code identity for module keys. Linux: SHA-256 of the running binary read through /proc/self/exe (it embeds
-/// the bundled std and every built-in catalog); None (module records off) when it cannot be read, when it was modified
+/// Compiler code identity for proof and module keys. Linux: SHA-256 of the running binary read through /proc/self/exe (it embeds
+/// the bundled std and every built-in catalog); None (caching off) when it cannot be read, when it was modified
 /// after `note_start`, or when it changed while being hashed. Other targets: the build-time hash of every compiler
 /// input (build.rs, PRUV_BUILD_ID), because re-opening the executable by path races with a replacement of that path.
-/// Call it early (`main` does when `--module-cache` is given).
+/// Call it early (`main` does for either cache).
 pub fn code_identity() -> Option<String> {
     #[cfg(not(target_os = "linux"))]
     {
@@ -301,8 +311,7 @@ pub struct ModuleRecords {
 
 impl ModuleRecords {
     pub fn new(dir: PathBuf, version: &str) -> ModuleRecords {
-        let prefix = code_identity()
-            .map(|c| format!("rs {}\0{}\0{}\0", version, c, crate::sys::full_version()));
+        let prefix = cache_prefix(version, code_identity().as_deref());
         ModuleRecords {
             dir,
             prefix,
@@ -506,7 +515,27 @@ pub fn module_plan(
 
 #[cfg(test)]
 mod tests {
-    use super::canonical;
+    use super::{canonical, ProofCache};
+
+    #[test]
+    fn proof_key_depends_on_compiler_identity() {
+        let key = |id| {
+            ProofCache::with_identity(Default::default(), "1", Some(id))
+                .key("query")
+                .unwrap()
+        };
+        assert_eq!(key("a"), key("a"));
+        assert_ne!(key("a"), key("b"));
+    }
+
+    #[test]
+    fn missing_identity_disables_proof_cache() {
+        let cache = ProofCache::with_identity(Default::default(), "1", None);
+        assert_eq!(cache.key("query"), None);
+        cache.store("query");
+        assert_eq!(cache.n.get(), 0);
+        assert!(!cache.lookup("query"));
+    }
 
     #[test]
     fn renumbers_let_and_fresh_names() {

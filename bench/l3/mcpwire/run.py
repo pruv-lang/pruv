@@ -124,7 +124,7 @@ def mutants(cases, scratch, env, only):
         root.write_text(source.replace(old, new), encoding="utf-8")
         exe, error = build(root, "rust", mutation / "rust", env)
         if exe is None:
-            if not any(d.get("stage") == "verify" and d.get("code") != "verify_unknown" for d in diagnostics(error)):
+            if not any(d.get("stage") == "verify" and d.get("code") not in ("verify_unknown", "verify_resource_limit", "verify_timeout") for d in diagnostics(error)):
                 raise RuntimeError(error)
             print(f"{name}: killed by verification", flush=True)
             continue

@@ -99,7 +99,7 @@ def proof_rejected(diagnostics):
             data = json.loads(line)
         except ValueError:
             continue
-        if isinstance(data, dict) and data.get("stage") == "verify" and data.get("code") != "verify_unknown":
+        if isinstance(data, dict) and data.get("stage") == "verify" and data.get("code") not in ("verify_unknown", "verify_resource_limit", "verify_timeout"):
             return True
     return False
 

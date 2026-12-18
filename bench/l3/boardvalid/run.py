@@ -151,7 +151,7 @@ def mutants(compiler, backend, source, cases, work, env):
         out = work / f"{backend}-{name}"
         exe, _, messages = build(compiler, backend, mutated, out, env)
         if exe is None:
-            if any(message.get("code") != "verify_unknown" for message in messages):
+            if any(message.get("code") not in ("verify_unknown", "verify_resource_limit", "verify_timeout") for message in messages):
                 killed += 1
                 print(f"rs/{backend} {name}: killed by proof", flush=True)
                 continue

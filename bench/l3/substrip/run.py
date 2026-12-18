@@ -388,15 +388,15 @@ def main():
                     (out / 'root.pruv').write_text(source.replace(old, new))
                     shutil.copyfile(HERE / 'pruv.json', out / 'pruv.json')
                     mutant, error = build(g, backend, out, out / 'root.pruv')
-                    unknown = isinstance(error, list) and all(e.get('code') == 'verify_unknown' for e in error)
+                    unknown = isinstance(error, list) and all(e.get('code') in ('verify_unknown', 'verify_resource_limit', 'verify_timeout') for e in error)
                     if unknown:
                         # the solver gave up: that is no kill, so build it unverified and let the judge decide
-                        print(f'{name}: verifier answered verify_unknown, running it against the judge', flush=True)
+                        print(f'{name}: verifier answered solver undecided, running it against the judge', flush=True)
                         mutant, error = build(g, backend, out, out / 'root.pruv', ['--no-verify'])
                     if error:
                         # only verifier diagnostics kill; at least one must be a definite one
                         killed = isinstance(error, list) and all(e.get('stage') == 'verify' for e in error) and any(
-                            e.get('code') != 'verify_unknown' for e in error)
+                            e.get('code') not in ('verify_unknown', 'verify_resource_limit', 'verify_timeout') for e in error)
                         codes = sorted({e.get('code') for e in error}) if isinstance(error, list) else error
                         print(f'{name}: {"killed by verifier" if killed else "build failed"} {codes}', flush=True)
                     else:

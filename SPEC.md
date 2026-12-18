@@ -613,7 +613,7 @@ match e {                                  // statement; every variant exactly o
   caller), and the LLVM backend runs a `Vec` of a plain struct or enum as a native vector (R-6e-22, including
   an element with a native `String` field). `main` with a collection parameter or result is `type/entry_main` in explicit mode and
   `type/foreign_export` in legacy mode.
-  A failure is `verify/struct_invariant` ("invariant of S (line L) for parameter P of F", "... for result",
+  A counterexample is `verify/struct_invariant` ("invariant of S (line L) for parameter P of F", "... for result",
   "... for inout P at exit"); a partial operation in a clause proved at a handoff (index, `/`, `some_val`, ...) is
   checked under the same code and message. R-6f-20 permits a read or take parameter of a sealed struct.
   A host entry may not take a parameter of an unsealed struct with an effective invariant
@@ -8606,7 +8606,7 @@ monomorphization a trait call is an ordinary method call.
   [signature](tests/spec/p14_reject_signature.pruv), [extra method](tests/spec/p14_reject_extra.pruv).
 - R-6z-3 **Contracts and laws.** An impl method may weaken the trait's `requires` and strengthen its `ensures`. For
   each method the compiler proves that under the trait's `requires` the impl's `requires` holds and the impl's
-  `ensures` implies the trait's `ensures`; a failure is `verify/trait_contract`. For each law it proves the law for
+  `ensures` implies the trait's `ensures`; a counterexample is `verify/trait_contract`. For each law it proves the law for
   all values of its parameters, with each method call known only by the impl's contract; a failure is
   `verify/trait_law`. These proofs emit no code.
   Tests: [weaker ensures](tests/spec/p14_reject_contract.pruv), [stronger requires](tests/spec/p14_reject_requires.pruv),
@@ -8671,7 +8671,7 @@ and R-6z1-7.
 - R-6z1-3 **Arithmetic.** `+ - * /` on two `f64` round to nearest even and carry no obligation (an overflow gives
   infinity, `0.0 / 0.0` gives NaN, also in a contract). `%` on `f64` is `type/type_mismatch`. Arithmetic with a constant operand proves
   as usual. A contract whose proof needs arithmetic of two non-constant `f64` operands may exhaust the solver budget
-  (rlimit 20M) unless the P18b facts of R-6z1-9 prove it; the failure is `verify/verify_unknown` with the hint that
+  (rlimit 20M) unless the P18b facts of R-6z1-9 prove it; a resource stop is `verify/verify_resource_limit` with the hint that
   such a contract was not proved by the P18b facts or the exact query (give operand ranges, a clamp or an `f64_is_finite` branch); it is never
   retried with a larger budget and never weakened to a real-number model.
   Tests: [constant coefficients](tests/spec/r6z1_coeff.pruv), [P18b boundary](tests/spec/r6z1_p18b.pruv),
@@ -10270,11 +10270,13 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `verify/refinement_init` | verify | a refined local's initial value not proved in its range |
 | `verify/shift_range` | verify | a shift count not proved in `0..64` |
 | `verify/string_slice_range` | verify | `substr` bounds not proved in `0 <= lo <= hi <= len(s)` |
-| `verify/struct_invariant` | verify | a struct invariant not proved for a call argument, a result or an `inout` value at exit |
+| `verify/struct_invariant` | verify | a struct invariant violated for a call argument, a result or an `inout` value at exit |
 | `verify/utf8_boundary` | verify | a `substr` cut not proved at a character boundary |
 | `verify/utf8_invalid` | verify | bytes passed to `str_from_utf8` not proved valid UTF-8 |
 | `verify/variant_domain` | verify | a `variant_field` lookup not guarded by its variant |
-| `verify/verify_unknown` | verify | the solver gave up on one obligation (see below) |
+| `verify/verify_resource_limit` | verify | the solver exhausted its deterministic resource budget |
+| `verify/verify_timeout` | verify | the wall-clock safety timeout fired |
+| `verify/verify_unknown` | verify | the solver could not decide for another reason |
 | `codegen/foreign_target` | codegen | a program with foreign or file operations sent to native emission without the Rust host build |
 | `codegen/tuple_host_unsupported` | codegen | a tuple with a component outside the value set (`char`, enum, `Option`, `Result`) in a host-facing signature sent to the LLVM backend (R-6p-7, R-6p-10) |
 | `codegen/small_int_unsupported` | codegen | an integer type other than `i64`, or `[u16]`, in a type-checked signature outside the host positions supported by LLVM or its Rust bindings under R-6p-9 and R-6p-14 through R-6p-17 (R-6p-6, later P12 bundle) |
@@ -10300,11 +10302,15 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 G3 added the error codes `generic_syntax`, `type_parameter`, `type_arity`, `type_argument`, `generic_operation`,
 `generic_bound`, `generic_main` and `specialization_limit` (section 6c).
 
-`verify_unknown` is not a counterexample: the solver gave up on that one obligation (the message usually ends in
-`max. resource limit exceeded`). Each attempt gets a fixed z3 resource budget (20M; the first try in the shared
-context gets 10M and, if it runs out, the query is retried alone with the full budget; a second attempt with aggregate
-lemmas when aggregates are used), so the verdict does not depend on machine load. A 60 s wall clock per check is only a
-safety net. The program may be correct; make the proof easier. What helps, in order:
+When a solver stops without a counterexample, including on a struct invariant, trait contract or trait law,
+the three solver diagnostics above take precedence over the corresponding violation code. A verification query gets a 10M-unit shared check,
+then an isolated check with 20M units on exhaustion. A resource stop at the final exact stage can trigger two more isolated checks
+with seeds 1 and 2 in that order, each with 20M units. The verifier stops at the first decision. A text
+retry returning sat can also require translated assertions to recover a model. The trace records the final
+seed in `seed` when the portfolio runs. A cached proof records a hit without replaying those checks.
+Inference and speculative abstractions retain their own limits. Each verification check has a 60 s wall-clock
+safety timeout. Identical inputs can consume different resource counts on different Z3 builds.
+The program may be correct; make the proof easier. What helps, in order:
 - Keep each loop invariant to one simple fact, and state a fact about one position without a quantifier when you can:
   "`last` is the last negative index before `i`" is `-1 <= last && last < i`, `last == -1 || a[last] < 0` and
   `forall k in last + 1..i: a[k] >= 0`, not `forall s in 0..i: (exists k in s..i: a[k] < 0) ==> s <= last`.
@@ -10354,7 +10360,7 @@ safety net. The program may be correct; make the proof easier. What helps, in or
   [reject](tests/spec/r8_3_let_trigger_reject.pruv), [reject: two lets](tests/spec/r8_3_two_lets_reject.pruv) (rejected with a counterexample on the first check,
   before any retry), [reject: two lets, retried](tests/spec/r8_3_two_lets_retry_reject.pruv) (SD-LANG-22: the first check
   of `j <= stop` gives up with no model, the retry names `v!let` (in the goal) but not `w!let` (it reaches only `found`)
-  and is not unsat, so `verify_unknown` stands), [reject: let through a loop havoc](tests/spec/r8_3_loop_havoc_let_reject.pruv)
+  and is not unsat, so the original resource diagnostic stands), [reject: let through a loop havoc](tests/spec/r8_3_loop_havoc_let_reject.pruv)
   (SD-LANG-28: `w` reaches the path only through an inner loop's invariant and is not named);
   `pruv-proof/tests/unrelated_decls.rs` checks which lets each retry names.
   Note: the reject tests [r8_3_let_trigger_reject](tests/spec/r8_3_let_trigger_reject.pruv) and r8_3_two_lets_reject are

@@ -204,7 +204,7 @@ def run(args, work):
                 exe, error = build(compiler, itoa, backend, root.parent / backend, root)
                 if error:
                     if not isinstance(error, list) or not all(
-                        e.get('stage') == 'verify' and e.get('code') != 'verify_unknown' for e in error
+                        e.get('stage') == 'verify' and e.get('code') not in ('verify_unknown', 'verify_resource_limit', 'verify_timeout') for e in error
                     ):
                         raise RuntimeError(f'{name}: unexpected compilation failure: {error}')
                     status = 'killed by proof (' + ', '.join(sorted({e['code'] for e in error})) + ')'

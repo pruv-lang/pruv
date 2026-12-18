@@ -305,7 +305,7 @@ def mutate(common, compiler, runner, work, fixture):
             exe, no_view = build(common, compiler, runner, "rust", root, directory)
         except RuntimeError as error:
             reason = str(error)
-            if "'stage': 'verify'" not in reason or any(x in reason.lower() for x in ("timeout", "verify_unknown")):
+            if "'stage': 'verify'" not in reason or any(x in reason.lower() for x in ("timeout", "verify_unknown", "verify_resource_limit", "verify_timeout")):
                 raise
             print(f"mutant {name}: killed by verifier\n{reason}")
             killed += 1

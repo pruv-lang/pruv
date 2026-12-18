@@ -153,7 +153,7 @@ def proof_kill(diagnostics):
             diagnostic = json.loads(line)
         except ValueError:
             continue
-        if diagnostic.get("stage") == "verify" and diagnostic.get("code") != "verify_unknown":
+        if diagnostic.get("stage") == "verify" and diagnostic.get("code") not in ("verify_unknown", "verify_resource_limit", "verify_timeout"):
             return True
     return False
 

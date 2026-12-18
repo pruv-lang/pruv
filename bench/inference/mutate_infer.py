@@ -5,7 +5,7 @@ and compare the verdicts without --infer and with --infer on both implementation
 Verdicts:
   accepted  = exit 0
   rejected  = exit 1, the stage of the first error JSON on stdout is not internal, and the code is not an undecided code
-  undecided = exit 1 and the code is inference_timeout or verify_unknown (verdicts that can change with load)
+  undecided = exit 1 and the code is inference_timeout, verify_unknown, verify_resource_limit or verify_timeout
   crash     = anything else (exit 2 usage error, exit 1 without JSON, exit 3 or signal, timeout, failure to run)
 New pass = not accepted without inference but accepted with it.
 Undecided results are re-run with --retry, one at a time. If still undecided they stay in the result as is (not counted as rejected).
@@ -26,7 +26,7 @@ COMPILERS = {
     "py": [PY, os.path.join(ROOT, "pruvc", "pruvc.py")],
     "rs": [RS_BIN],
 }
-UNDECIDED_CODES = ("inference_timeout", "verify_unknown")
+UNDECIDED_CODES = ("inference_timeout", "verify_unknown", "verify_resource_limit", "verify_timeout")
 RUNS = [(c, inf) for c in ("py", "rs") for inf in (False, True)]
 
 

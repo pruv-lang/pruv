@@ -11,7 +11,7 @@ import run as G
 
 CONFIGS = [(c, b) for c in ("py", "rs") for b in ("rust", "llvm")]
 CHECK_STAGES = ("parse", "type", "effect")
-UNDECIDED_CODES = ("inference_timeout", "verify_unknown", "solver_unknown", "solver_timeout")
+UNDECIDED_CODES = ("inference_timeout", "verify_unknown", "verify_resource_limit", "verify_timeout", "solver_unknown", "solver_timeout")
 RJ_V, RJ_C, ACC, WBP, UNK, TMO, CRA, UNS, UNE = ("rejected_verify", "rejected_checker", "accepted_correct",
                                              "wrong_but_proved", "unknown", "timeout", "crash", "unsupported", "unexecuted")
 SEVERITY = [WBP, CRA, TMO, UNS, UNK, UNE, ACC, RJ_C, RJ_V]

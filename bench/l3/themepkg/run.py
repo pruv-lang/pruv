@@ -132,7 +132,7 @@ def mutants(cases, packet, scratch, cache, env):
         else:
             diagnostics = [json.loads(line) for line in logs.splitlines() if line.startswith("{")]
             proven = next((d for d in diagnostics if d.get("stage") == "verify"
-                           and d.get("code") != "verify_unknown"), None)
+                           and d.get("code") not in ("verify_unknown", "verify_resource_limit", "verify_timeout")), None)
             status = f"killed by proof ({proven['code']})" if proven else "unresolved compiler rejection"
         killed += status.startswith("killed")
         print(f"mutant {name}: {status}", flush=True)

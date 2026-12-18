@@ -120,7 +120,7 @@ def mutants(rows, packets, scratch, env):
         if exe is None:
             codes = [entry.get("code") for line in error.splitlines() if line.startswith("{")
                      for entry in [json.loads(line)] if entry.get("stage") == "verify"]
-            proof_kill = any(code and code != "verify_unknown" for code in codes)
+            proof_kill = any(code and code not in ("verify_unknown", "verify_resource_limit", "verify_timeout") for code in codes)
             print(f"{name}: {'killed by proof ' + ','.join(codes) if proof_kill else error}")
             killed += proof_kill
         else:

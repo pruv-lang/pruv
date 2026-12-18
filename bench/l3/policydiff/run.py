@@ -160,7 +160,7 @@ def proof_rejected(error):
         except ValueError:
             continue
         if isinstance(diagnostic, dict) and diagnostic.get("stage") == "verify":
-            return diagnostic.get("code") not in {"verify_unknown", "timeout"}
+            return diagnostic.get("code") not in {"verify_unknown", "verify_resource_limit", "verify_timeout", "timeout"}
     return False
 
 

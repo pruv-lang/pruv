@@ -233,7 +233,7 @@ def rejection(log):
             continue
         if isinstance(entry, dict):
             diagnostics.append(entry)
-    return next((d["code"] for d in diagnostics if d.get("code") not in (None, "verify_unknown")
+    return next((d["code"] for d in diagnostics if d.get("code") not in (None, "verify_unknown", "verify_resource_limit", "verify_timeout")
                  and d.get("stage") in {"parse", "resolve", "type", "typecheck", "ownership", "verify"}), None)
 
 

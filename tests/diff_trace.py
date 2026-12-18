@@ -245,6 +245,7 @@ def rs_usable(case, expected):
 
 def golden_normalize(obj):
     """Copy of a Rust trace object without the parts that depend on the machine / run (not on the compiler):
+    - verification retries: the final fixed seed and its matching SMT option can vary across platforms.
     - attempts whose result is "unknown": reason_unknown and status (z3 words the stop by where its rlimit or wall
       clock ran out: "max. resource limit exceeded", "push canceled", "timeout", ...);
     - inference "dropped" candidates with status not_proved / resource_unknown / timeout: status (same cause).
@@ -256,7 +257,7 @@ def golden_normalize(obj):
     for ob in o.get("obligations", []):
         if isinstance(ob, dict) and ob.get("attempts"):
             ob = dict(ob)
-            ob["attempts"] = [_unknown_attempt(a) for a in ob["attempts"]]
+            ob["attempts"] = [_normalized_attempt(a, ob.get("phase")) for a in ob["attempts"]]
         obs.append(ob)
     o["obligations"] = obs
     if isinstance(o.get("inference"), list):
@@ -270,7 +271,13 @@ def golden_normalize(obj):
 UNKNOWN_STATUSES = ("resource_unknown", "timeout")   # query_status of an "unknown" z3 answer
 
 
-def _unknown_attempt(a):
+def _normalized_attempt(a, phase):
+    if phase == "verification" and isinstance(a, dict) and a.get("seed") in (1, 2):
+        option = "(set-option :random_seed %d)\n" % a["seed"]
+        text = a.get("smt2", "")
+        if text.startswith("(set-option :timeout ") and text.split("\n", 3)[2:3] == [option.rstrip()]:
+            a = dict(a, seed=None, smt2=text.replace(option, "", 1))
+
     if not (isinstance(a, dict) and a.get("result") == "unknown"):
         return a
     a = dict(a)
@@ -505,7 +512,7 @@ def has_unknown_or_error(obj):
     """Is an attempt result unknown/error, or does errors contain verify_unknown/inference_timeout?"""
     if any(r in ("unknown", "error") for r in results_of(obj)):
         return True
-    return any(c in ("verify_unknown", "inference_timeout") for c in error_codes(obj))
+    return any(c in ("verify_unknown", "verify_resource_limit", "verify_timeout", "inference_timeout") for c in error_codes(obj))
 
 
 def classify(case, expected):

@@ -68,7 +68,7 @@ except Exception:                                                               
 
 CONFIGS = [(c, b) for c in ("py", "rs") for b in ("rust", "llvm")]
 CHECK_STAGES = ("parse", "type", "effect")
-UNDECIDED_CODES = ("inference_timeout", "verify_unknown")
+UNDECIDED_CODES = ("inference_timeout", "verify_unknown", "verify_resource_limit", "verify_timeout")
 RJ_V, RJ_C, ACC, WBP, UNK, TMO, CRA, UNS, UNE = ("rejected_verify", "rejected_checker", "accepted_correct",
                                                  "wrong_but_proved", "unknown", "timeout", "crash", "unsupported",
                                                  "unexecuted")

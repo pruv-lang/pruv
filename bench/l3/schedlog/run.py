@@ -145,7 +145,7 @@ def mutants(work, base, inputs, rustc, backend=None, g=None):
             exe, error = build(g, backend, path, root, manifest)
             if error:
                 if isinstance(error, list) and all(e.get('stage') == 'verify'
-                                                    and e.get('code') != 'verify_unknown' for e in error):
+                                                    and e.get('code') not in ('verify_unknown', 'verify_resource_limit', 'verify_timeout') for e in error):
                     print(f'{name}: killed by verifier')
                     continue
                 raise RuntimeError(f'{name}: {error}')

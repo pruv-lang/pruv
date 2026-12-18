@@ -112,7 +112,7 @@ def mutants(cases, scratch, env):
                     diagnostics.append(json.loads(line))
                 except ValueError:
                     continue
-            if not any(d.get("stage") == "verify" and d.get("code") != "verify_unknown"
+            if not any(d.get("stage") == "verify" and d.get("code") not in ("verify_unknown", "verify_resource_limit", "verify_timeout")
                        for d in diagnostics if isinstance(d, dict)):
                 raise RuntimeError(error)
             print(f"{name}: killed by verification", flush=True)

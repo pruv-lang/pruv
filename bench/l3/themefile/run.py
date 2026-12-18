@@ -620,7 +620,7 @@ def mutants(work, g2, lib, judged, selected):
         exe, error = build(work, 'mutant_' + name, g2, lib, 'rust', root)
         if error:
             killed = not witness and isinstance(error, list) and all(
-                e.get('stage') in ('proof', 'verify') and e.get('code') not in ('timeout', 'verify_unknown') for e in error)
+                e.get('stage') in ('proof', 'verify') and e.get('code') not in ('timeout', 'verify_unknown', 'verify_resource_limit', 'verify_timeout') for e in error)
             print(f'{name}: {"killed by verifier" if killed else "build failed"} {error}', flush=True)
         else:
             killed = compare(exe, name, judged, witness[0] if witness else None)

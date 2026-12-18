@@ -262,7 +262,7 @@ def main():
                     shutil.copyfile(MANIFEST, source.with_name("pruv.json"))
                     mutant, errors = build(compiler, backend, source, source.parent, args.no_verify)
                     gave_up = ""
-                    if errors and any(e.get("code") == "verify_unknown" for e in errors):
+                    if errors and any(e.get("code") in ("verify_unknown", "verify_resource_limit", "verify_timeout") for e in errors):
                         # not a proof rejection: the cases have to catch it
                         gave_up = "solver gave up, "
                         mutant, errors = build(compiler, backend, source, source.parent, True)

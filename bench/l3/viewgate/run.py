@@ -140,7 +140,7 @@ def build(compiler, backend, source, out, env, no_verify=False):
                 pass
         proof_failed = bool(messages) and all(
             isinstance(message, dict) and message.get("stage") == "verify"
-            and message.get("code") != "verify_unknown" for message in messages
+            and message.get("code") not in ("verify_unknown", "verify_resource_limit", "verify_timeout") for message in messages
         )
         return None, diagnostic, proof_failed
     link = []
@@ -308,7 +308,7 @@ def main():
                     mutant, error, proof = build(compiler, backend, source.replace(old, new),
                                                  work / f"{backend}-{name}", env, args.no_verify)
                     gave_up = ""
-                    if not mutant and not proof and '"verify_unknown"' in error:
+                    if not mutant and not proof and any(f'"{c}"' in error for c in ('verify_unknown', 'verify_resource_limit', 'verify_timeout')):
                         # not a proof rejection: the cases have to catch it
                         gave_up = "solver gave up, "
                         mutant, error, proof = build(compiler, backend, source.replace(old, new),

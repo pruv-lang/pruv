@@ -454,7 +454,7 @@ def run_mutants(cases, rows):
             exe, err = build(backend, f'mut_{name}_{backend}', root)
             if err:
                 proof = isinstance(err, list) and all(
-                    isinstance(e, dict) and e.get('stage') == 'verify' and e.get('code') != 'verify_unknown'
+                    isinstance(e, dict) and e.get('stage') == 'verify' and e.get('code') not in ('verify_unknown', 'verify_resource_limit', 'verify_timeout')
                     for e in err
                 )
                 status = f'proof ({err[0]["code"]})' if proof else f'UNEXPECTED ({err})'

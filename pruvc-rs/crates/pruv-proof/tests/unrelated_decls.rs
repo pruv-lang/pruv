@@ -257,3 +257,18 @@ fn loop_havoc_let_is_not_named() {
         "a let reaching the goal only through a loop havoc is not named"
     );
 }
+
+#[test]
+fn packed_pixel_offset_with_an_unrelated_declaration() {
+    let src = "fn pixel(w: i64, h: i64, x: i64, y: i64) -> i64 {
+  if w < 1 || w > 104857600 || h < 1 || h > 104857600/w { return 0; }
+  let row: i64 = (w+7)/8;
+  if row < 1 || row > 1099511627776/h { return 0; }
+  if x < 0 || x >= w || y < 0 || y >= h { return 0; }
+  return y*row+x/8;
+}";
+    assert_eq!(
+        queries(src, "pixel"),
+        queries(&format!("{UNRELATED}\n{src}"), "pixel")
+    );
+}

@@ -137,7 +137,7 @@ def mutants(cases, work, env):
         exe, error = build(root, "rust", folder / "rust", env)
         if error:
             diagnostics = [json.loads(line) for line in error.splitlines() if line.startswith("{")]
-            proof_kill = any(d.get("stage") == "verify" and d.get("code") != "verify_unknown"
+            proof_kill = any(d.get("stage") == "verify" and d.get("code") not in ("verify_unknown", "verify_resource_limit", "verify_timeout")
                              for d in diagnostics)
             killed += proof_kill
             print(f"{name}: {'killed by proof' if proof_kill else error.strip()}")

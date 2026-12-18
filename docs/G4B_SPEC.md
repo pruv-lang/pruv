@@ -316,10 +316,10 @@ Implementation decisions fixed in G4b-2:
 "every compile re-proves" stays the default behavior.
 
 1. Key: SHA-256 over `<compiler id>\0<full solver version>\0<key text>`. The compiler id is the implementation
-   (`py` or `rs`) and its version string; the solver version is `z3.get_full_version()` / `Z3_get_full_version`. The
+   (`py` or `rs`) and its version string, plus the compiler code identity for Rust. The solver version is `z3.get_full_version()` / `Z3_get_full_version`. The
    key text starts with the `set-option` lines for timeout, rlimit and seed that the trace records for the attempt,
    followed by one digest per solver assertion (rule 9). The options are therefore part of the key, so an inference
-   attempt (500 ms, rlimit 100000, seed 0) and a verification attempt (8000 ms) of the same formula have different
+   attempt (500 ms, rlimit 100000, seed 0) and a verification attempt (60000 ms) of the same formula have different
    keys. Nothing else (file paths, package names, definition names) is in the key. The design first used the trace's
    SMT2 text (`sol.sexpr()`) as the key text; G4b-3 measured rendering it on every attempt at 3 to 13 times the
    cache-off compile time on the L3 pieces, so the key text became the per-assertion form of rule 9.
@@ -370,7 +370,9 @@ Implementation decisions fixed in G4b-2:
 
 Implementation decisions fixed in G4b-3:
 
-9. Compiler id: `<impl> <version>` with one space, `py 0.0.1` / `rs 0.0.1` (the `compiler` object of section 6).
+9. Compiler id: `py <version>` or `rs <version>\0<code identity>`. Rust uses the module cache identity
+   and disables lookup and storage when it is unavailable. The initial query options identify the complete
+   fixed retry policy for that compiler. Keys eligible for the portfolio append `; retries 1 2\n` after the assertion digests. A trace may report a later seed when a retry decides the query.
    The key is the lowercase hex SHA-256 of `<compiler id>\0<solver>\0<key text>` (UTF-8). The key text is the
    `set-option` head of the trace text, with one line each for timeout, then rlimit and random_seed when set.
 

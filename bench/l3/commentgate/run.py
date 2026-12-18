@@ -144,7 +144,7 @@ def verify_rejected(data):
             diag = json.loads(line)
         except ValueError:
             continue
-        if isinstance(diag, dict) and diag.get("stage") == "verify" and diag.get("code") != "verify_unknown":
+        if isinstance(diag, dict) and diag.get("stage") == "verify" and diag.get("code") not in ("verify_unknown", "verify_resource_limit", "verify_timeout"):
             return True
     return False
 

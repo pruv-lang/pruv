@@ -85,7 +85,7 @@ def classify(r):
         errors=r.get('errors',[])
         if r['rc']==-1: return 'timeout'
         if r['rc']!=1 or not errors or any(e.get('stage')=='internal' for e in errors): return 'compiler_crash'
-        if any(e.get('code') in ('solver_unknown','solver_timeout','inference_timeout','verify_unknown') for e in errors): return 'unknown'
+        if any(e.get('code') in ('solver_unknown','solver_timeout','inference_timeout','verify_unknown', 'verify_resource_limit', 'verify_timeout') for e in errors): return 'unknown'
         if any(e.get('stage')=='codegen' for e in errors): return 'unsupported'
         return 'rejected_verify' if all(e.get('stage')=='verify' for e in errors) else 'rejected_check'
     return 'unresolved_'+r['status']

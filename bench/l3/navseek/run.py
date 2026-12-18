@@ -192,7 +192,7 @@ def test_mutants(compiler, backend, expected):
         shutil.copyfile(HERE / 'pruv.json', out / 'pruv.json')
         exe, error = build(compiler, backend, out, root)
         if isinstance(error, list) and all(item.get('stage') == 'verify' for item in error):
-            definite = [item['code'] for item in error if item.get('code') != 'verify_unknown']
+            definite = [item['code'] for item in error if item.get('code') not in ('verify_unknown', 'verify_resource_limit', 'verify_timeout')]
             if definite:
                 print(f'{name}: killed by verifier ({", ".join(definite)})', flush=True)
                 continue

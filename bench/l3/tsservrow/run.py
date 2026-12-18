@@ -110,7 +110,7 @@ def mutate(rows, packets, scratch, env):
         if exe is None:
             codes = [entry.get("code") for line in error.splitlines() if line.startswith("{")
                      for entry in [json.loads(line)] if entry.get("stage") == "verify"]
-            dead = any(code and code != "verify_unknown" for code in codes)
+            dead = any(code and code not in ("verify_unknown", "verify_resource_limit", "verify_timeout") for code in codes)
             result = f"killed by proof ({', '.join(codes)})" if dead else f"BUILD ERROR {error}"
         else:
             differences = compare(exe, rows, packets, env)

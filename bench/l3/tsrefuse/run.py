@@ -198,7 +198,7 @@ def test_mutants(work, rustc, compiler, backend, data):
             diagnostics = [json.loads(line) for line in error.splitlines() if line.startswith('{')]
             if not diagnostics or any(row.get('stage') != 'verify' for row in diagnostics):
                 raise RuntimeError(f'{name}: {error}')
-            if any(row.get('code') != 'verify_unknown' for row in diagnostics):
+            if any(row.get('code') not in ('verify_unknown', 'verify_resource_limit', 'verify_timeout') for row in diagnostics):
                 print(f'{name}: killed by verifier', flush=True)
                 continue
             runner, error = build(dest, rustc, compiler, backend, mutation, verify=False)

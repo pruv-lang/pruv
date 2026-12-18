@@ -7,7 +7,7 @@
 //! 4. Otherwise, if `lemmas` is non-empty: if the first attempt was sat, extract the counterexample (relaxed), then `run(true)`
 //!    (pc → guard → lemmas → `Not(ob)`). If unsat, done (not added to seen).
 //! 5. Otherwise, add the key to `seen` and build the error: if sat (or relaxed is present), `cannot prove` + counterexample,
-//!    else `verify_unknown`.
+//!    else classify the solver stop.
 //!
 //! Each attempt's SMT-LIB is `(set-option :timeout T)\n` + (if rlimit is set, `(set-option :rlimit R)\n`) +
 //! (if seed is set, `(set-option :random_seed S)\n`) + `Solver::to_smt2()`, extracted **before check** (T defaults to symbolic::TIMEOUT_MS; the head also carries `(set-option :rlimit R)`).
@@ -22,22 +22,34 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 
 use crate::symbolic::{Env, FnVerifier, Pos, State, Val};
-use crate::sys::{Ast, Sat, Solver, ZModel};
+use crate::sys::{resource_exhausted, wall_timeout, Ast, Sat, Solver, ZModel};
 
 /// P18b (RUST_PARITY 18.1): the `run_attempt` stage of the abstract attempt over registered FP terms and its rlimit.
 const FP_ABSTRACT: u8 = 9;
 const FP_ABSTRACT_RLIMIT: u32 = 4_000_000;
 /// Limit the extra work before a content proof falls back to the exact query.
 const WITHOUT_COPIES: u8 = 10;
+/// A speculative stage-0 question whose failure never supplies the final diagnostic.
+const SPECULATIVE: u8 = 3;
 const WITHOUT_COPIES_RLIMIT: u32 = 1_000_000;
 
-/// verify.py `query_status`: verdict + `reason_unknown` → status for recording.
+fn unknown_diagnostic(reason: &str) -> (&'static str, &str) {
+    if wall_timeout(reason) {
+        ("verify_timeout", "wall-clock safety timeout")
+    } else if resource_exhausted(reason) {
+        ("verify_resource_limit", "solver resource limit exhausted")
+    } else {
+        ("verify_unknown", reason)
+    }
+}
+
+/// Verdict and stop reason for the trace.
 pub fn query_status(result: Sat, reason: Option<&str>) -> &'static str {
     match result {
         Sat::Unsat => "proved",
         Sat::Sat => "not_proved",
         Sat::Unknown => match reason {
-            Some("timeout") | Some("canceled") => "timeout",
+            Some(why) if wall_timeout(why) => "timeout",
             _ => "resource_unknown",
         },
     }
@@ -494,7 +506,7 @@ impl<'a> FnVerifier<'a> {
                 }
             }
             if r != Sat::Sat {
-                let (s0, r0) = self.run_attempt(&st.pc, g, ob, 0, idx);
+                let (s0, r0) = self.run_attempt(&st.pc, g, ob, SPECULATIVE, idx);
                 if r0 == Sat::Unsat {
                     return;
                 }
@@ -552,7 +564,7 @@ impl<'a> FnVerifier<'a> {
                 || pc2.iter().zip(&st.pc).any(|(a, b)| a.id() != b.id());
             if changed {
                 pc2.extend(named.iter().map(|(t, c)| c.eq(t)));
-                if self.run_attempt(&pc2, &g2, &ob2, 0, idx).1 == Sat::Unsat {
+                if self.run_attempt(&pc2, &g2, &ob2, SPECULATIVE, idx).1 == Sat::Unsat {
                     return;
                 }
             }
@@ -610,27 +622,20 @@ impl<'a> FnVerifier<'a> {
             }
             (code.to_string(), msg, Some(Json::Obj(cex)))
         } else {
+            let reason = sol.reason_unknown();
+            let (kind, detail) = unknown_diagnostic(&reason);
             let mut msg = format!(
-                "solver gave up proving {} in {} ({})",
-                what,
-                self.fname,
-                sol.reason_unknown()
+                "solver gave up proving {} in {} ({detail})",
+                what, self.fname
             );
             if self.fp_var_arith {
                 // P18a (RUST_PARITY §15.5) / P18b (18.7): never a reals model or a silent NaN exclusion
                 msg.push_str("; a contract over f64 arithmetic of two variables was not proved by the P18b facts or the exact query (RUST_PARITY 18): require f64_is_finite and ranges of the operands, clamp the result or branch on f64_is_finite");
             }
-            ("verify_unknown".to_string(), msg, None)
+            (kind.to_string(), msg, None)
         };
         // LG16: a broken struct invariant reports its own text (verify.py prove)
-        let (code2, msg, cex) = if code == "struct_invariant" {
-            let cex = if code2 == "verify_unknown" {
-                let mut m = Vec::new();
-                set_key(&mut m, "_note", Json::Str(sol.reason_unknown()));
-                Some(Json::Obj(m))
-            } else {
-                cex
-            };
+        let (code2, msg, cex) = if code == "struct_invariant" && cex.is_some() {
             (code.to_string(), what.to_string(), cex)
         } else {
             (code2, msg, cex)
@@ -640,7 +645,7 @@ impl<'a> FnVerifier<'a> {
             .iter()
             .find_map(|k| self.fname.find(k).map(|i| (k, i)));
         let (code2, msg) = match p14 {
-            Some((k, i)) if code2 != "verify_unknown" => {
+            Some((k, i)) if cex.is_some() => {
                 let ty = self.fname[..i].trim_end_matches(':').trim_end_matches('_');
                 let (c, kind) = if *k == "pruv_tc_" {
                     ("trait_contract", "method")
@@ -720,7 +725,7 @@ impl<'a> FnVerifier<'a> {
                 None
             };
             status = query_status(r, reason.as_deref()).to_string();
-            if reason.as_deref() == Some("timeout") {
+            if reason.as_deref().is_some_and(wall_timeout) {
                 if let Some(p) = self.probe.as_mut() {
                     p.abort = Some(crate::symbolic::ProbeAbort::Timeout);
                 }
@@ -847,6 +852,13 @@ impl<'a> FnVerifier<'a> {
             }
         }
         sol.add(&tr(&ob.not()));
+        let portfolio = q.phase == "verification"
+            && match stage {
+                0 => self.lemmas.is_empty(),
+                1 => self.split_lemmas.is_empty(),
+                2 => true,
+                _ => false,
+            };
         let cache = self.trace.cache.clone();
         let head = if self.trace.record || cache.is_some() {
             let mut head = format!("(set-option :timeout {})\n", q.timeout_ms);
@@ -868,7 +880,11 @@ impl<'a> FnVerifier<'a> {
             String::new()
         };
         let key_text = if cache.is_some() {
-            Self::key_text(&mut self.kmemo, &head, &sol)
+            let mut key = Self::key_text(&mut self.kmemo, &head, &sol);
+            if portfolio {
+                key.push_str("; retries 1 2\n");
+            }
+            key
         } else {
             String::new()
         };
@@ -890,7 +906,19 @@ impl<'a> FnVerifier<'a> {
             }
             c.count_miss();
         }
-        let result = sol.check();
+        let (result, seed) = if portfolio {
+            sol.check_with_retries()
+        } else {
+            (sol.check(), q.seed)
+        };
+        let smt2 = match seed {
+            Some(n) if self.trace.record && seed != q.seed => {
+                let mut text = smt2;
+                text.insert_str(head.len(), &format!("(set-option :random_seed {n})\n"));
+                text
+            }
+            _ => smt2,
+        };
         let reason = if result == Sat::Unknown {
             Some(sol.reason_unknown())
         } else {
@@ -909,7 +937,7 @@ impl<'a> FnVerifier<'a> {
             status,
             timeout_ms: q.timeout_ms,
             rlimit,
-            seed: q.seed,
+            seed,
             reason_unknown: reason,
             cached: false,
         };
@@ -1467,4 +1495,24 @@ pub fn adapter_obligations_json(trace: &Trace) -> Json {
         })
         .collect();
     Json::Arr(items)
+}
+
+#[cfg(test)]
+mod diagnostic_tests {
+    use super::{query_status, unknown_diagnostic, Sat};
+
+    #[test]
+    fn distinct_solver_stops() {
+        for why in [
+            "canceled",
+            "max. resource limit exceeded",
+            "Resource limits hit in push",
+        ] {
+            assert_eq!(unknown_diagnostic(why).0, "verify_resource_limit");
+            assert_eq!(query_status(Sat::Unknown, Some(why)), "resource_unknown");
+        }
+        assert_eq!(unknown_diagnostic("timeout").0, "verify_timeout");
+        assert_eq!(query_status(Sat::Unknown, Some("timeout")), "timeout");
+        assert_eq!(unknown_diagnostic("incomplete").0, "verify_unknown");
+    }
 }

@@ -75,7 +75,7 @@ def build(compiler, backend, source, out, runtime, env):
                 pass
         proof_failed = bool(messages) and all(
             isinstance(message, dict) and message.get("stage") == "verify"
-            and message.get("code") != "verify_unknown" for message in messages
+            and message.get("code") not in ("verify_unknown", "verify_resource_limit", "verify_timeout") for message in messages
         )
         return None, diagnostic, proof_failed
     link = []

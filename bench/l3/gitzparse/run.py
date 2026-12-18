@@ -67,7 +67,7 @@ def build(compiler, backend, source, out, runtime, env):
             except json.JSONDecodeError:
                 pass
         proof = bool(errors) and all(isinstance(e, dict) and e.get("stage") == "verify"
-                                    and e.get("code") != "verify_unknown" for e in errors)
+                                    and e.get("code") not in ("verify_unknown", "verify_resource_limit", "verify_timeout") for e in errors)
         return None, diagnostic, proof
     link = []
     if llvm:

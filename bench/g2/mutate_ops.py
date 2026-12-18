@@ -21,7 +21,7 @@ Mutation operators (contract lines matched by SKIP are left alone):
 Mutants with identical resulting text are merged and the list of op names is kept.
 
 Verification verdicts (same as mutate_infer.py classify):
-  accepted (exit 0) / rejected / undecided (only inference_timeout, verify_unknown) / crash
+  accepted (exit 0) / rejected / undecided (only inference_timeout, verify_unknown, verify_resource_limit, verify_timeout) / crash
   (exit outside 0/1, exit 1 without JSON, stage internal, 600 s timeout, failure to run). --retry re-runs undecided ones once more, serially.
 Ground-truth verdict: ok -> true_mutant, wrong/timeout -> false_mutant, Pruv --no-verify rejects -> not_compilable,
   compiler crash or rustc failure on the generated Rust (code generation defect candidate) -> crash.
@@ -49,7 +49,7 @@ COMPILERS = {
     "py": [PY, os.path.join(ROOT, "pruvc", "pruvc.py")],
     "rs": [RS_BIN],
 }
-UNDECIDED_CODES = ("inference_timeout", "verify_unknown")
+UNDECIDED_CODES = ("inference_timeout", "verify_unknown", "verify_resource_limit", "verify_timeout")
 RUNS = [(c, inf) for c in ("py", "rs") for inf in (False, True)]
 DEFAULT_SRC = os.path.join(HERE, "solutions", "ref_pruv")
 

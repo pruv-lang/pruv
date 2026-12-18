@@ -156,7 +156,7 @@ def mutants(g, backend, cases, expected):
         exe, error = build(g, backend, out, root)
         if error:
             rejected = isinstance(error, list) and all(
-                e.get('stage') == 'verify' and e.get('code') != 'verify_unknown' for e in error)
+                e.get('stage') == 'verify' and e.get('code') not in ('verify_unknown', 'verify_resource_limit', 'verify_timeout') for e in error)
             killed += rejected
             print(f'rs/{backend} {name}: ' +
                   ('verifier killed' if rejected else f'build failed: {error}'), flush=True)

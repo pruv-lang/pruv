@@ -63,7 +63,7 @@ def build(compiler, backend, source, out, runtime, env):
             except json.JSONDecodeError:
                 continue
         if messages and all(isinstance(m, dict) and m.get("stage") == "verify"
-                            and m.get("code") != "verify_unknown" for m in messages):
+                            and m.get("code") not in ("verify_unknown", "verify_resource_limit", "verify_timeout") for m in messages):
             return None, diagnostic
         raise RuntimeError(diagnostic)
 

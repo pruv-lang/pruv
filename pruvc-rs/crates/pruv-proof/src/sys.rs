@@ -1784,11 +1784,16 @@ impl Solver {
         // CI-1a: a stop at the first-check rlimit cap is retried like a timeout. z3 reports an rlimit stop as `canceled`
         // (the `canceled` test below) or as "max. resource limit exceeded" / "Resource limits hit in push", so match case-insensitively.
         let why = unsafe { take_string(z::Z3_solver_get_reason_unknown(self.z.raw(), self.raw)) };
-        let capped_stop = first_rl != rl && why.to_ascii_lowercase().contains("resource limit");
-        if !(why.contains("timeout") || why.contains("canceled") || capped_stop) {
+        let capped_stop = first_rl != rl && resource_exhausted(&why);
+        if !(wall_timeout(&why) || why.contains("canceled") || capped_stop) {
             return Sat::Unknown;
         }
-        let (t, r, sd) = self.opts;
+        self.check_isolated(self.opts.2)
+    }
+
+    fn check_isolated(&mut self, sd: Option<u32>) -> Sat {
+        self.drop_iso();
+        let (t, r, _) = self.opts;
         // SD-LANG-21 (SD25-G3): the retry checks the query's SMT-LIB text (the text the trace records) parsed into a
         // fresh context, so its verdict is that of the text alone, as `z3` on the trace text gives it: neither the
         // shared context's other terms nor the order a translated copy builds its terms in can change it. A sat
@@ -1818,14 +1823,37 @@ impl Solver {
             unsafe { z::Z3_solver_dec_ref(tz.raw(), ts) };
             drop(tz);
         }
+        self.check_translated(sd)
+    }
+
+    /// Only exact verification queries use the portfolio. Inference and speculative
+    /// stages keep their own caps. Each retry has a fresh, bounded context, even
+    /// when an SMT-LIB let alias would shadow an input declaration.
+    pub(crate) fn check_with_retries(&mut self) -> (Sat, Option<u32>) {
+        let mut result = self.check();
+        let mut seed = self.opts.2;
+        if self.opts.1.is_some() && seed.is_none() {
+            for next in [1, 2] {
+                if result != Sat::Unknown || !resource_exhausted(&self.reason_unknown()) {
+                    break;
+                }
+                seed = Some(next);
+                result = self.check_isolated(seed);
+            }
+        }
+        (result, seed)
+    }
+
+    fn check_translated(&mut self, seed: Option<u32>) -> Sat {
         let iz = Z3::new();
-        let is = mk_solver_raw(&iz, t, r, sd);
+        let is = mk_solver_raw(&iz, self.opts.0, self.opts.1, seed);
         let ic = iz.raw();
         for a in self.assertions() {
             // SAFETY: S1 S2 — a is an expression of this context; the copy belongs to `iz`, which outlives `is`.
             unsafe { z::Z3_solver_assert(ic, is, nn(z::Z3_translate(self.z.raw(), a.raw, ic))) }
         }
         self.iso = Some((iz, is));
+        // SAFETY: S1 S5 — the isolated pair remains live in self.iso.
         let r = unsafe { z::Z3_solver_check(ic, is) } as i32;
         match r {
             LBOOL_TRUE => Sat::Sat,
@@ -1834,6 +1862,15 @@ impl Solver {
         }
     }
 }
+pub(crate) fn wall_timeout(reason: &str) -> bool {
+    reason.contains("timeout")
+}
+
+/// The pinned solver reports a spent rlimit using either spelling.
+pub(crate) fn resource_exhausted(reason: &str) -> bool {
+    reason.contains("canceled") || reason.to_ascii_lowercase().contains("resource limit")
+}
+
 /// LG21 (G-LG20-1): the timeout of the first check in the shared context of a query without an rlimit (see `Solver::check`).
 const SHARED_FIRST_MS: u32 = 2000;
 /// CI-1a: the rlimit of the first check in the shared context of a query with an rlimit (see `Solver::check`). The
@@ -1958,5 +1995,28 @@ mod tests {
         assert!(!declares_printer_alias(
             "(declare-fun i!2 () Int)\n(assert (let ((a!1 (> i!2 0))) a!1))"
         ));
+    }
+}
+
+#[cfg(test)]
+mod portfolio_tests {
+    use super::{Sat, Solver, Z3};
+
+    #[test]
+    fn alternate_seed_proves_prime_factor_obligation() {
+        // 41 has no nontrivial factors. The default search exhausts this
+        // small budget, but a different fixed seed can finish the proof.
+        let z = Z3::new();
+        let x = z.int_const("x");
+        let y = z.int_const("y");
+        let mut s = Solver::with_options(&z, 600_000, Some(12_000), None);
+        s.add(&x.gt_i(1));
+        s.add(&y.gt_i(1));
+        s.add(&x.mul(&y).eq(&z.int(41)));
+        assert_eq!(s.check_isolated(Some(0)), Sat::Unknown);
+        assert!(super::resource_exhausted(&s.reason_unknown()));
+        let (result, seed) = s.check_with_retries();
+        assert_eq!(result, Sat::Unsat);
+        assert!(matches!(seed, Some(1 | 2)));
     }
 }

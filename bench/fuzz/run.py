@@ -1279,7 +1279,7 @@ def run_g8(args):
                         summary["oracle_gaps"] += 1
                         rec["failures"].append({"kind": "preparation_error", "detail": str(exc)})
                 else:
-                    if any("unknown" in c for c in rec["codes"]):
+                    if any("unknown" in c or c in ("verify_timeout", "verify_resource_limit") for c in rec["codes"]):
                         key = "programs_unknown"
                     elif status == "rejected":
                         key = "programs_rejected"

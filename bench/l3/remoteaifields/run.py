@@ -268,7 +268,7 @@ def main():
                 mutated = source.replace(old, new)
                 mutant, _, messages = build(compiler, backend, mutated, work / f'{backend}-{name}', env)
                 how = 'proof'
-                if mutant is None and all(m.get('code') == 'verify_unknown' for m in messages):
+                if mutant is None and all(m.get('code') in ('verify_unknown', 'verify_resource_limit', 'verify_timeout') for m in messages):
                     mutant, _, _ = build(compiler, backend, mutated, work / f'{backend}-{name}-nv', env, verify=False)
                     how = 'oracle'
                     killed_here = bool(any(diff[1] == 'pruv' for diff in compare(mutant, cases, env)))

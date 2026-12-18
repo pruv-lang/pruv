@@ -354,7 +354,7 @@ def main():
                     exe, error = build(g, backend, out, root)
                     if error:
                         killed = isinstance(error, list) and all(
-                            e.get('stage') == 'verify' and e.get('code') != 'verify_unknown' for e in error)
+                            e.get('stage') == 'verify' and e.get('code') not in ('verify_unknown', 'verify_resource_limit', 'verify_timeout') for e in error)
                         print(f'{name}: {"killed by verifier" if killed else "build failed"} {error}')
                     else:
                         diffs = check(exe, expected, pruv=True, mutant=True)

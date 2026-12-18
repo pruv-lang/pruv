@@ -258,7 +258,7 @@ def execute(args, work):
             try:
                 exe = build("rust",mutant,directory)
             except RuntimeError as err:
-                if "'stage': 'verify'" not in str(err) or "unknown" in str(err).lower() or "timeout" in str(err).lower():
+                if "'stage': 'verify'" not in str(err) or any(term in str(err).lower() for term in ("unknown", "resource_limit", "timeout")):
                     raise
                 killed += 1
                 print(f"{name}: 검증기가 변이 검출",flush=True)

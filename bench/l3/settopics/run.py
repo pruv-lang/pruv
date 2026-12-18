@@ -115,7 +115,7 @@ def mutants(tools, backend, work, cases):
             binary, error = build(tools, backend, source, directory / 'build')
             if error:
                 errors = error['errors']
-                if errors and all(e.get('stage') == 'verify' and e.get('code') != 'verify_unknown'
+                if errors and all(e.get('stage') == 'verify' and e.get('code') not in ('verify_unknown', 'verify_resource_limit', 'verify_timeout')
                                   for e in errors):
                     status = f"killed by proof ({errors[0]['code']})"
                     killed += 1

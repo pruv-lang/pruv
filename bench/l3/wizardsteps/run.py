@@ -159,7 +159,7 @@ def verification_failure(error):
             continue
         if isinstance(diagnostic, dict) and diagnostic.get("stage") == "verify":
             code = diagnostic.get("code")
-            if code != "verify_unknown":
+            if code not in ("verify_unknown", "verify_resource_limit", "verify_timeout"):
                 return code
     return None
 

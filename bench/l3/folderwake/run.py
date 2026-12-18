@@ -140,7 +140,7 @@ def mutants(tools, work, cases, baseline):
             if error:
                 diagnostics = error['errors']
                 definite = [item for item in diagnostics
-                            if item.get('stage') == 'verify' and item.get('code') != 'verify_unknown']
+                            if item.get('stage') == 'verify' and item.get('code') not in ('verify_unknown', 'verify_resource_limit', 'verify_timeout')]
                 if definite and all(item.get('stage') == 'verify' for item in diagnostics):
                     killed += 1
                     status = f"killed by the proof ({definite[0]['code']})"

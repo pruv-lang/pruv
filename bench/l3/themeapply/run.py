@@ -68,7 +68,7 @@ def build(compiler, backend, source, directory, runtime, env):
             except json.JSONDecodeError:
                 continue
         if reports and all(isinstance(item, dict) and item.get("stage") == "verify"
-                           and item.get("code") != "verify_unknown" for item in reports):
+                           and item.get("code") not in ("verify_unknown", "verify_resource_limit", "verify_timeout") for item in reports):
             return None, diagnostic
         raise RuntimeError(f"rs/{backend}: {compiler} exited {verified.returncode}\n{diagnostic}")
 

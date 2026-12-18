@@ -76,7 +76,7 @@ def rejection(compiler, name, wd, backend):
         try: diags.append(json.loads(line))
         except ValueError: pass
     r['passed'] = r['rc'] == 1 and any(all(d.get(k) == want[k] for k in ('stage','code')) for d in diags)
-    r['valid'] = r['rc'] in (0,1,3) and not any(d.get('stage') == 'internal' or d.get('code') == 'verify_unknown' for d in diags) and not r['stderr']
+    r['valid'] = r['rc'] in (0,1,3) and not any(d.get('stage') == 'internal' or d.get('code') in ('verify_unknown', 'verify_resource_limit', 'verify_timeout') for d in diags) and not r['stderr']
     return r
 
 def artifact(compiler, name, wd):

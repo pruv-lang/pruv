@@ -465,11 +465,11 @@ def run_mutants(cases, expect):
             # only a verifier diagnostic kills; a compiler that did not run or crashed is BROKEN, not a kill
             code = err[0].get('code') if isinstance(err, list) and err and isinstance(err[0], dict) else None
             status = f'rejected ({code})' if code in VERIFY_CODES else f'BROKEN ({str(err)[:160]})'
-            if code == 'verify_unknown':
+            if code in ('verify_unknown', 'verify_resource_limit', 'verify_timeout'):
                 # an unknown is not a refutation: run the unverified build on the judged cases as well
                 exe2, err2 = build('rust', f'mut_{name}_nv', d / 'root.pruv', ['--no-verify'])
                 res2, rerr = (None, err2) if err2 else compare(exe2, cases, expect, lanes=('pruv',))
-                status = ('verify_unknown; unverified build ' + ('BROKEN' if rerr else
+                status = ('solver undecided; unverified build ' + ('BROKEN' if rerr else
                           f'detected ({len(res2[0])} cases)' if res2[0] else 'SURVIVED'))
         else:
             res, rerr = compare(exe, cases, expect, lanes=('pruv',))

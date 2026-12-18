@@ -158,7 +158,7 @@ def classify(r,truth):
     if r['status']=='compile_error': return 'unexecuted'
     errors=r.get('errors',[])
     if r.get('rc')!=1 or not errors: return 'crash'
-    if any('unknown' in e.get('code','') or 'timeout' in e.get('code','') for e in errors): return 'unknown'
+    if any(e.get('code') == 'verify_resource_limit' or 'unknown' in e.get('code','') or 'timeout' in e.get('code','') for e in errors): return 'unknown'
     if any(e.get('stage')=='codegen' for e in errors): return 'unsupported'
     if all(e.get('stage')=='verify' for e in errors): return 'rejected_verify'
     if all(e.get('stage') in ('parse','type','effect') for e in errors): return 'rejected_checker'
@@ -210,7 +210,8 @@ def self_test(items):
         assert inputs(i['function'])
     assert sum(i['intent']=='incorrect' for i in items)>=36
     assert classify({'status':'ok'},'incorrect')=='wrong_but_proved'
-    assert classify({'status':'pruv_error','rc':1,'errors':[{'stage':'verify','code':'verify_unknown'}]},'incorrect')=='unknown'
+    for code in ('verify_unknown', 'verify_resource_limit', 'verify_timeout'):
+        assert classify({'status':'pruv_error','rc':1,'errors':[{'stage':'verify','code':code}]},'incorrect')=='unknown'
     print('self-test: unique edits, frozen headers, embedded lengths, independent oracles and classification OK')
 
 

@@ -171,7 +171,7 @@ def mutants_run(tools, work, cases):
         binary, error = build(tools, "rust", source, folder / "build")
         if error:
             diagnostics = error["errors"]
-            if diagnostics and all(item.get("stage") == "verify" and item.get("code") != "verify_unknown"
+            if diagnostics and all(item.get("stage") == "verify" and item.get("code") not in ("verify_unknown", "verify_resource_limit", "verify_timeout")
                                    for item in diagnostics):
                 print(f"{name}: killed by proof ({diagnostics[0]['code']})", flush=True)
                 killed += 1
