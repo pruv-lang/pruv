@@ -1572,9 +1572,9 @@ const PROC_RUN: &str = r#"
 pub(crate) mod pruv_proc_output {
     use ::std::{cell::Cell, string::String, sync::Mutex, time::{Duration, Instant}, vec::Vec};
 
-    pub(super) const REUSE_AFTER: usize = 128 * 1024;
+    const REUSE_AFTER: usize = 128 * 1024;
     // Bound total idle storage independently of the command's requested cap.
-    pub(super) const MAX_RETAINED: usize = 2 * 1024 * 1024;
+    const MAX_RETAINED: usize = 2 * 1024 * 1024;
     const TTL: Duration = Duration::from_secs(5);
     static SPARE: Mutex<Option<(Instant, Vec<u8>)>> = Mutex::new(None);
     //@hook reuse pub(crate) fn spare() -> ::std::sync::MutexGuard<'static, Option<(Instant, Vec<u8>)>> { SPARE.lock().unwrap() }
@@ -1717,17 +1717,6 @@ pub(crate) mod pruv_proc_output {
         }
     }
 
-    #[cfg(target_os = "macos")]
-    pub(super) fn active() -> bool { OUTPUT.get().is_some() }
-
-    pub(super) fn take(limit: usize) -> Option<String> {
-        let mut slot = SPARE.try_lock().ok()?;
-        expire(&mut slot);
-        let (_, bytes) = slot.take_if(|(_, bytes)| bytes.capacity() == limit)?;
-        // Recycled vectors have length zero, even after UTF-16 output.
-        Some(String::from_utf8(bytes).unwrap())
-    }
-
     pub(super) fn grow(text: &mut String, additional: usize, remaining: u64) {
         let limit = text.len() as u64 + remaining;
         let needed = text.len() + additional;
@@ -1739,11 +1728,16 @@ pub(crate) mod pruv_proc_output {
             && (cfg!(windows) || needed > MAX_RETAINED / 4);
         // Probe once on crossing the reuse threshold, then only before a full allocation.
         let spare = if eligible && (text.capacity() <= REUSE_AFTER || large) {
-            take(limit as usize)
+            SPARE.try_lock().ok().and_then(|mut slot| {
+                expire(&mut slot);
+                slot.take_if(|(_, bytes)| bytes.capacity() == limit as usize)
+            })
         } else { None };
-        if let Some(mut next) = spare {
+        if let Some((_, bytes)) = spare {
             #[cfg(windows)]
-            if next.capacity() == MAX_RETAINED { OUTPUT.set(Some(FROM_SPARE)); }
+            if bytes.capacity() == MAX_RETAINED { OUTPUT.set(Some(FROM_SPARE)); }
+            // Recycled vectors have length zero, even after UTF-16 output.
+            let mut next = String::from_utf8(bytes).unwrap();
             next.push_str(text);
             *text = next;
         } else if large {
@@ -1772,25 +1766,19 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
     }
 
     #[cfg(unix)]
-    fn read_raw(fd: i32, buf: &mut [::std::mem::MaybeUninit<u8>]) -> Result<Option<&[u8]>, i64> {
+    #[inline(never)]
+    fn read_pipe(fd: i32, i: usize, accept: &mut impl FnMut(usize, &[u8]) -> Result<(), i64>) -> Result<bool, i64> {
         unsafe extern "C" { fn read(fd: i32, buf: *mut ::std::ffi::c_void, count: usize) -> isize; }
+        let mut buf = [::std::mem::MaybeUninit::<u8>::uninit(); 16384];
         // POSIX read initializes just the returned prefix.
         let ptr = buf.as_mut_ptr().cast::<u8>();
         let n = unsafe { read(fd, ptr.cast(), buf.len()) };
         if n < 0 {
-            if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted { return Ok(None); }
+            if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted { return Ok(false); }
             return Err(3);
         }
-        Ok(Some(unsafe { ::std::slice::from_raw_parts(ptr, n as usize) }))
-    }
-
-    #[cfg(unix)]
-    #[inline(never)]
-    fn read_pipe(fd: i32, i: usize, accept: &mut impl FnMut(usize, &[u8]) -> Result<(), i64>) -> Result<bool, i64> {
-        let mut buf = [::std::mem::MaybeUninit::<u8>::uninit(); 16384];
-        let Some(bytes) = read_raw(fd, &mut buf)? else { return Ok(false); };
-        accept(i, bytes)?;
-        Ok(bytes.is_empty())
+        accept(i, unsafe { ::std::slice::from_raw_parts(ptr, n as usize) })?;
+        Ok(n == 0)
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -1846,75 +1834,8 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
         Ok(())
     }
 
-    // On Darwin two successive external strings can still be live when
-    // the next command starts. Read the first large chunk directly into
-    // the same allocation that will hold the result. Leave one read of
-    // headroom so a short read need not split the next one at the midpoint.
     #[cfg(target_os = "macos")]
-    const BATCH: usize = 64 * 1024;
-    #[cfg(target_os = "macos")]
-    const START: usize = pruv_proc_output::MAX_RETAINED / 2 - BATCH;
-
-    #[cfg(target_os = "macos")]
-    fn join_chunk(text: &mut String, staged: &mut Option<usize>) {
-        let Some(len) = *staged else { return; };
-        if len == 0 { return; }
-        // The prefix and every complete read in the upper chunk are
-        // validated UTF-8. Source and destination may overlap by one read.
-        unsafe {
-            let v = text.as_mut_vec();
-            let p = v.as_mut_ptr();
-            ::std::ptr::copy(p.add(START), p, len);
-            v.set_len(len);
-        }
-        // Keep track of this fresh allocation if a split read forced an
-        // early join and the final result still needs to shrink.
-        *staged = Some(0);
-    }
-
-    #[cfg(target_os = "macos")]
-    #[inline(never)]
-    fn read_chunk(fd: i32, text: &mut String, stream: &mut Stream, staged: &mut Option<usize>) -> Result<bool, i64> {
-        use pruv_proc_output::MAX_RETAINED;
-        if staged.is_none() {
-            if let Some(mut spare) = pruv_proc_output::take(MAX_RETAINED) {
-                spare.push_str(text);
-                *text = spare;
-                return read_pipe(fd, 0, &mut |_, bytes| stream.feed(bytes, text, true));
-            }
-            let mut next = String::with_capacity(MAX_RETAINED);
-            *staged = Some(text.len());
-            // Store the existing prefix above the gap without exposing
-            // uninitialized bytes in the length of the String.
-            unsafe { next.as_mut_vec() }.spare_capacity_mut()[START..START + text.len()]
-                .write_copy_of_slice(text.as_bytes());
-            *text = next;
-        }
-        // No incomplete scalar on entry. Only the spare capacity is written.
-        // A read starts below the midpoint plus START. Even a full
-        // batch fits inside MAX_RETAINED and the remaining output budget.
-        let len = staged.unwrap();
-        let start = START + len;
-        let dest = &mut unsafe { text.as_mut_vec() }.spare_capacity_mut()[start..start + BATCH];
-        let Some(bytes) = read_raw(fd, dest)? else { return Ok(false); };
-        if bytes.is_ascii() || ::std::str::from_utf8(bytes).is_ok() {
-            *staged = Some(len + bytes.len());
-            stream.left -= bytes.len() as u64;
-            let eof = bytes.is_empty();
-            if len + bytes.len() >= MAX_RETAINED / 2 { join_chunk(text, staged); }
-            Ok(eof)
-        } else {
-            // A split or malformed scalar needs the streaming decoder.
-            // Leave this path permanently before the decoder can grow text.
-            let raw = bytes.to_vec();
-            join_chunk(text, staged);
-            stream.feed(&raw, text, true)?;
-            Ok(false)
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    fn capture(child: &mut Child, deadline: Instant, exited: &mut bool, mut service: impl FnMut(usize, i32, i64) -> Result<bool, i64>)
+    fn capture(child: &mut Child, deadline: Instant, exited: &mut bool, mut accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
         -> Result<(), i64> {
         use ::std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
         #[repr(C)]
@@ -1961,7 +1882,7 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
             }
             count = 0;
             remaining(deadline)?;
-            let mut ready = [None; 2];
+            let mut ready = [false; 2];
             for event in &events[..n as usize] {
                 let error = event.flags & 0x4000 != 0; // EV_ERROR
                 if event.filter == -5 {
@@ -1971,14 +1892,14 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
                     drop(child.stdin.take());
                 } else {
                     if error { return Err(3); }
-                    ready[event.udata as usize] = Some(event.data);
+                    ready[event.udata as usize] = true;
                 }
             }
             // Observe exit before servicing either pipe. EV_EOF can accompany
             // data. Only a zero-byte read retires the filter by closing the fd.
             for (i, pipe) in pipes.iter_mut().enumerate() {
-                if let Some(bytes) = ready[i] {
-                    if service(i, pipe.as_ref().unwrap().as_raw_fd(), bytes)? { *pipe = None; }
+                if ready[i] && read_pipe(pipe.as_ref().unwrap().as_raw_fd(), i, &mut accept)? {
+                    *pipe = None;
                 }
             }
         }
@@ -2244,28 +2165,6 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
     let mut exited = false;
     //@hook bulk #[cfg(target_os = "macos")]
     //@hook bulk if timeout_ms == 1 << 40 { child.wait().unwrap(); }
-    #[cfg(target_os = "macos")]
-    let outcome = {
-        use pruv_proc_output::{MAX_RETAINED, REUSE_AFTER};
-        let direct = cfg!(target_arch = "aarch64") && cap == MAX_RETAINED as i64 && pruv_proc_output::active();
-        let mut staged = None;
-        let r = capture(&mut child, deadline, &mut exited, |i, fd, available| {
-            if i == 0 && direct && (staged.is_some_and(|n| n != 0) ||
-                (available >= 16384 && streams[0].used == 0 && stdout.capacity() < MAX_RETAINED
-                    && (REUSE_AFTER..MAX_RETAINED / 2).contains(&stdout.len()))) {
-                return read_chunk(fd, &mut stdout, &mut streams[0], &mut staged);
-            }
-            read_pipe(fd, i, &mut |_, bytes| streams[i].feed(bytes, &mut stdout, i == 0))
-        });
-        if staged.is_some() {
-            join_chunk(&mut stdout, &mut staged);
-            if stdout.len() <= MAX_RETAINED / 4 {
-                stdout.shrink_to(stdout.len().next_power_of_two());
-            }
-        }
-        r
-    };
-    #[cfg(not(target_os = "macos"))]
     let outcome = capture(&mut child, deadline, &mut exited, |i, bytes| {
         streams[i].feed(bytes, &mut stdout, i == 0)
     });
