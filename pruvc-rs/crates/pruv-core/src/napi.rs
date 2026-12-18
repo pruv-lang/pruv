@@ -43,6 +43,144 @@ mod pruv_node {
     }
 "#;
 
+// One alarm per generated cache. Only its claiming environment touches
+// the libuv handle. The cleanup hook stays registered through uv_close.
+const OUTPUT_ALARM: &str = r#"
+    mod output_alarm {
+        use super::super::pruv_impl::pruv_proc_output::Alarm;
+        use napi::sys;
+        use std::{ffi::{c_void, c_char, c_int}, mem::MaybeUninit, ptr, sync::OnceLock, time::Duration};
+
+        type Handle = *mut c_void;
+        type Callback = unsafe extern "C" fn(Handle);
+        struct Uv {
+            init: unsafe extern "C" fn(*mut sys::uv_loop_s, Handle) -> c_int,
+            update_time: unsafe extern "C" fn(*mut sys::uv_loop_s),
+            start: unsafe extern "C" fn(Handle, Callback, u64, u64) -> c_int,
+            unref: unsafe extern "C" fn(Handle),
+            close: unsafe extern "C" fn(Handle, Callback),
+        }
+
+        // Use the host's libuv only. Missing symbols disable caching without
+        // making the addon depend on a separate libuv or Windows import lib.
+        unsafe fn symbol(name: *const c_char) -> Handle {
+            #[cfg(windows)]
+            unsafe {
+                #[link(name = "kernel32")]
+                unsafe extern "system" {
+                    fn GetModuleHandleW(name: *const u16) -> Handle;
+                    fn GetProcAddress(module: Handle, name: *const c_char) -> Handle;
+                }
+                GetProcAddress(GetModuleHandleW(ptr::null()), name)
+            }
+            #[cfg(unix)]
+            unsafe {
+                unsafe extern "C" { fn dlsym(lib: Handle, name: *const c_char) -> Handle; }
+                let default = if cfg!(target_vendor = "apple") { (-2isize) as Handle } else { ptr::null_mut() };
+                dlsym(default, name)
+            }
+            #[cfg(not(any(unix, windows)))]
+            { ptr::null_mut() }
+        }
+
+        fn load() -> Option<Uv> {
+            macro_rules! resolve {
+                ($name:literal) => {{
+                    let p = unsafe { symbol($name.as_ptr()) };
+                    if p.is_null() { return None; }
+                    unsafe { std::mem::transmute::<Handle, _>(p) }
+                }};
+            }
+            let size: unsafe extern "C" fn(c_int) -> usize = resolve!(c"uv_handle_size");
+            const UV_TIMER: c_int = 13;
+            if unsafe { size(UV_TIMER) } > std::mem::size_of::<Storage>() { return None; }
+            Some(Uv { init: resolve!(c"uv_timer_init"), update_time: resolve!(c"uv_update_time"),
+                start: resolve!(c"uv_timer_start"),
+                unref: resolve!(c"uv_unref"), close: resolve!(c"uv_close") })
+        }
+
+        // Opaque aligned storage goes first so all callbacks recover the same
+        // allocation without reading libuv's private layout.
+        type Storage = [MaybeUninit<u128>; 32];
+        #[repr(C)]
+        struct Timer {
+            handle: Storage,
+            uv: &'static Uv,
+            hook: sys::napi_async_cleanup_hook_handle,
+            alarm: Option<Alarm>,
+        }
+
+        unsafe extern "C" fn closed(handle: Handle) {
+            unsafe {
+                let timer = Box::from_raw(handle.cast::<Timer>());
+                let hook = timer.hook;
+                drop(timer);
+                sys::napi_remove_async_cleanup_hook(hook);
+            }
+        }
+
+        unsafe fn close(handle: Handle) {
+            unsafe {
+                let timer = handle.cast::<Timer>();
+                // Teardown can start between an empty tick and its close callback.
+                if (*timer).alarm.take().is_some() {
+                    ((*timer).uv.close)(handle, closed);
+                }
+            }
+        }
+
+        unsafe extern "C" fn cleanup(_: sys::napi_async_cleanup_hook_handle, handle: Handle) {
+            unsafe { close(handle); }
+        }
+
+        unsafe fn arm(handle: Handle, delay: Duration) {
+            let ms = delay.as_nanos().div_ceil(1_000_000).max(1) as u64;
+            unsafe {
+                if ((*handle.cast::<Timer>()).uv.start)(handle, tick, ms, 0) != 0 {
+                    close(handle);
+                }
+            }
+        }
+
+        unsafe extern "C" fn tick(handle: Handle) {
+            unsafe {
+                match (*handle.cast::<Timer>()).alarm.as_ref().and_then(Alarm::remaining) {
+                    Some(delay) => arm(handle, delay),
+                    None => close(handle),
+                }
+            }
+        }
+
+        pub(super) fn schedule(env: sys::napi_env) {
+            let Some(alarm) = Alarm::claim() else { return; };
+            static UV: OnceLock<Option<Uv>> = OnceLock::new();
+            let Some(uv) = UV.get_or_init(load) else { return; };
+            let mut event_loop = ptr::null_mut();
+            unsafe {
+                if sys::napi_get_uv_event_loop(env, &mut event_loop) != sys::Status::napi_ok || event_loop.is_null() { return; }
+                let delay = alarm.remaining().unwrap_or(Alarm::delay());
+                let timer = Box::into_raw(Box::new(Timer {
+                    handle: [MaybeUninit::uninit(); 32], uv, hook: ptr::null_mut(), alarm: Some(alarm),
+                }));
+                let handle = timer.cast();
+                if sys::napi_add_async_cleanup_hook(env, Some(cleanup), handle, &raw mut (*timer).hook) != sys::Status::napi_ok {
+                    drop(Box::from_raw(timer));
+                    return;
+                }
+                if (uv.init)(event_loop, handle) != 0 {
+                    closed(handle);
+                    return;
+                }
+                (uv.unref)(handle);
+                // A synchronous command may have blocked the loop for longer
+                // than the TTL. Start the first wait from delivery time.
+                (uv.update_time)(event_loop);
+                arm(handle, delay);
+            }
+        }
+    }
+"#;
+
 // Prepare owned bytes on the worker. Only ToNapiValue calls Node on the JS thread.
 const EXTERNAL_STRING: &str = r#"
     // V8 String::kMaxLength counts code units, not UTF-8 bytes. Node can
@@ -96,8 +234,10 @@ const EXTERNAL_STRING: &str = r#"
                 let mut units = Vec::with_capacity(size / 2);
                 units.extend(bytes[..prefix].iter().map(|&b| u16::from(b)));
                 units.extend(text[prefix..].encode_utf16());
-                if let Some(recycle) = recycle { recycle(text.into_bytes()); }
-                return Self { bytes: Vec::new(), encoding: Encoding::Wide(units), recycle: None };
+                // A cancelled worker must not populate an unowned cache.
+                // Return the original allocation at delivery on the JS thread.
+                let bytes = if recycle.is_some() { text.into_bytes() } else { Vec::new() };
+                return Self { bytes, encoding: Encoding::Wide(units), recycle };
             }
 
             let mut bytes = text.into_bytes();
@@ -191,7 +331,9 @@ const EXTERNAL_STRING: &str = r#"
                 owner.finalized.store(true, Ordering::Release);
             }
 
-            if let Encoding::TooLong(units) = value.encoding {
+"#;
+
+const EXTERNAL_DELIVERY: &str = r#"            if let Encoding::TooLong(units) = value.encoding {
                 // Node rejects lengths above INT_MAX itself. An empty V8
                 // result for a smaller length is a generic failure.
                 let status = if units > i32::MAX as usize { napi::Status::InvalidArg } else { napi::Status::GenericFailure };
@@ -322,6 +464,7 @@ const NUMBERS: &str = r#"
 // Read typed arrays only after all conversions. Node roots the arguments for
 // the synchronous callback. No Rust slices exist until all ranges are checked.
 const TYPED_VIEW: &str = r#"
+    #[inline(always)]
     fn typed_view<T>(
         arg: napi::bindgen_prelude::Unknown<'_>,
         expected: napi::sys::napi_typedarray_type,
@@ -528,9 +671,7 @@ impl Emitter<'_> {
             "bool" | "f64" => return make(ty, value.into()),
             // Rust emission qualifies the standard string. A bare String can be a Pruv record.
             "::std::string::String" if self.external_string && site == Site::Return => {
-                if self.emitted.insert("#external_string".into()) {
-                    self.records.push_str(EXTERNAL_STRING);
-                }
+                self.emitted.insert("#external_string".into());
                 let recycle = if self.proc_output { format!("output.recycler(&{value})") } else { "None".into() };
                 return make("PruvExternalString", format!("PruvExternalString::new({recycle}, {value})"));
             }
@@ -985,6 +1126,7 @@ impl Emitter<'_> {
         };
         let proc_output = self.proc_output && m.is_external_string();
         let scope = if proc_output {
+            self.emitted.insert("#output_alarm".into());
             let indent = if worker { "            " } else { "        " };
             format!("let output = super::pruv_impl::pruv_proc_output::enter();\n{indent}")
         } else { String::new() };
@@ -1222,6 +1364,8 @@ pub struct Options<'a> {
     /// as JS strings, taking precedence over owned_output only for these results.
     /// Requires Node-API 10. Set to false for the default Node ABI.
     pub external_string: bool,
+    /// Whether the generated module uses proc_run, including through dependencies.
+    pub uses_proc_run: bool,
     /// --napi-sync public names.
     pub sync: &'a [String],
     /// Internal names of the entries selected by --napi-async (see select_async).
@@ -1350,7 +1494,6 @@ fn emit_glue(rs: &str, program: &Program, options: &Options<'_>, llvm: bool) -> 
         external_string: options.external_string,
         proc_output: false,
     };
-    let proc_run = options.external_string && rs.lines().any(|line| line == "pub(crate) mod pruv_proc_output {");
     if emitter.owned_output {
         emitter.records.push_str("    use napi::bindgen_prelude::Float64Array;\n");
     }
@@ -1379,7 +1522,7 @@ fn emit_glue(rs: &str, program: &Program, options: &Options<'_>, llvm: bool) -> 
             continue;
         }
         let proc = f.effects.iter().any(|e| e == "proc");
-        emitter.proc_output = proc_run && proc;
+        emitter.proc_output = options.external_string && options.uses_proc_run && proc;
         let inline = immediate.remove(public_name.as_ref());
         let sync_fs = inline && f.effects.iter().any(|e| e == "fs");
         if inline && (!(proc || sync_fs) || f.effects.iter().any(|e| !matches!(e.as_str(), "proc" | "fs" | "alloc"))) {
@@ -1429,6 +1572,23 @@ fn emit_glue(rs: &str, program: &Program, options: &Options<'_>, llvm: bool) -> 
     if let Some(name) = immediate.into_iter().min() {
         return Err(PruvError::new("codegen", 0, 0, "napi_glue",
             format!("--napi-sync: no exported entry named {name}"), "use the public Pruv function name"));
+    }
+    if emitter.emitted.contains("#external_string") {
+        let alarm = emitter.emitted.contains("#output_alarm");
+        if alarm { emitter.records.push_str(OUTPUT_ALARM); }
+        emitter.records.push_str(EXTERNAL_STRING);
+        if alarm {
+            emitter.records.push_str(r#"            let mut value = value;
+            if let Some(recycle) = value.recycle {
+                output_alarm::schedule(env);
+                if matches!(value.encoding, Encoding::Wide(_)) {
+                    value.recycle = None;
+                    recycle(std::mem::take(&mut value.bytes));
+                }
+            }
+"#);
+        }
+        emitter.records.push_str(EXTERNAL_DELIVERY);
     }
     if workers != 0 {
         emitter.records.push_str(TASK);

@@ -10224,8 +10224,10 @@ pub fn gen_rust_napi(
     asynchronous: &HashSet<String>,
 ) -> Result<(String, Option<String>), GenError> {
     gen_rust_napi_states(prog, verified, budget, foreign_checks, externs, asynchronous, &[])
+        .map(|(s, m, _)| (s, m))
 }
 
+/// Return the generated source, manifest and whether the emitted catalog uses proc_run.
 pub fn gen_rust_napi_states(
     prog: &Program,
     verified: bool,
@@ -10234,8 +10236,9 @@ pub fn gen_rust_napi_states(
     externs: &[(String, String)],
     asynchronous: &HashSet<String>,
     states: &[String],
-) -> Result<(String, Option<String>), GenError> {
-    gen_rust_concrete_core(prog, verified, false, budget, foreign_checks, externs, false, Some((asynchronous, states))).map(|(s, m, _)| (s, m))
+) -> Result<(String, Option<String>, bool), GenError> {
+    gen_rust_concrete_core(prog, verified, false, budget, foreign_checks, externs, false, Some((asynchronous, states)))
+        .map(|(s, m, trust)| (s, m, trust.uses_proc_run()))
 }
 
 fn gen_rust_concrete_core(
@@ -11446,6 +11449,30 @@ pub(crate) fn rust_char_lit(value: &str, byte: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn napi_command_scope_uses_catalog_not_module_spelling() {
+        let src = r#"
+            pub fn capture(file: str, args: Vec<String>) -> Result<String, i64> ! proc, alloc {
+                return proc_run(file, args, "", proc_args_new(), proc_args_new(), 1000, 200000, false);
+            }
+        "#;
+        let mut unit = crate::modules::load_source(std::path::Path::new("main.pruv"), src).unwrap_or_else(|_| panic!("load"));
+        crate::check::check_explicit(&mut unit.prog, unit.g4.as_mut().unwrap(), &[]).unwrap();
+        let p = crate::mono::specialize_g4(&unit.prog, unit.g4.as_ref()).unwrap().program;
+        let asynchronous = HashSet::new();
+        let (source, _, uses_proc_run) = gen_rust_napi_states(&p, true, 100, "requires", &[], &asynchronous, &[]).unwrap();
+        assert!(uses_proc_run);
+        let options = crate::napi::Options {
+            sync: &[], asynchronous: &asynchronous, states: &[], owned_output: false,
+            external_string: true, uses_proc_run, fs_reader: false,
+        };
+        let indented = source.replace("pub(crate) mod pruv_proc_output", "    pub(crate) mod pruv_proc_output");
+        let glue = crate::napi::glue(&indented, &p, &options).unwrap();
+        assert!(glue.contains("pruv_proc_output::enter()"));
+        assert!(glue.contains("output.recycler("));
+        assert!(glue.contains("submit_output(env, queue"));
+    }
 
     #[test]
     fn check_each_rejects_invalid_records_and_internal_paths() {

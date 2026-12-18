@@ -390,16 +390,25 @@ def check_command_strings(work, compile_entry):
 pub struct Session { id: i64 }
 pub fn new_session() -> Session { return Session { id: 1 }; }
 pub trusted rust type Stop = "::pruv_fs::Cancel";
+pub fn exec_capped(file: str, args: Vec<String>, cap: i64) -> Result<String, i64> ! proc, alloc {
+  return proc_run(file, args, "", proc_args_new(), proc_args_new(), 10000, cap, false);
+}
+pub fn exec_capped_sync(file: str, args: Vec<String>, cap: i64) -> Result<String, i64> ! proc, alloc {
+  return exec_capped(file, args, cap);
+}
 """ + entry.replace("exec_file(", "exec_sync(")
         + entry.replace("exec_file(", "exec_serial(session: Session, ")
         + entry.replace("exec_file(", "exec_cancel(flag: Stop, "), encoding="utf-8")
     result = compile_entry(src, "--napi-external-string", "--napi-sync", "exec_sync",
+                           "--napi-sync", "exec_capped_sync",
                            "--napi-state", "Session", "--rust-extern", "pruv_fs=adapter", dest=out)
     assert result.returncode == 0, result
     text = out.read_text(encoding="utf-8")
     assert "fn submit<" not in text and "Box::new(run)" not in text
     assert "<&str as ToNapiValue>::to_napi_value(" in text
     assert "node_api_create_external_string_utf16(" in text
+    assert text.count("mod output_alarm {") == 1
+    assert text.count("output_alarm::schedule(env)") == 1
     for name, marker in [("exec_file", "submit_output(env, queue"), ("exec_sync", "fn export_exec_sync(a0:"),
                          ("exec_serial", "signal, a0, move"), ("exec_cancel", "signal, watch, move")]:
         wrapper = text[text.index(f"fn export_{name}("):].split("\n    }", 1)[0]
@@ -413,6 +422,7 @@ pub trusted rust type Stop = "::pruv_fs::Cancel";
     conversion = "unsafe fn to_napi_value(env: napi::sys::napi_env, value: Self) -> napi::Result<napi::sys::napi_value> {"
     assert text.count(conversion) == 1
     text = text.replace(conversion, conversion + """
+            RECYCLABLE.store(value.recycle.is_some(), std::sync::atomic::Ordering::Relaxed);
             if value.bytes.as_slice() == b"fail-conversion" {
                 return Err(napi::Error::from_reason("injected command conversion failure"));
             }
@@ -425,8 +435,27 @@ pub trusted rust type Stop = "::pruv_fs::Cancel";
     marker = "napi::check_status!(status)?;\n            Ok(result)"
     assert text.count(marker) == 1
     text = text.replace(marker, "COPIED.store(copied, std::sync::atomic::Ordering::Relaxed);\n            " + marker)
+    release = "recycle(std::mem::take(&mut self.value.bytes));"
+    wide = "units.extend(text[prefix..].encode_utf16());"
+    start = "if ((*handle.cast::<Timer>()).uv.start)"
+    assert text.count(release) == text.count(wide) == text.count(start) == 1
+    text = text.replace(wide, wide + " EXPANDED.store(recycle.is_some(), std::sync::atomic::Ordering::Relaxed);")
+    text = text.replace(release, release + " RELEASES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);")
+    text = text.replace(start, "if super::FAIL_START.swap(false, std::sync::atomic::Ordering::Relaxed) || " + start[3:])
     text = text.replace("mod pruv_node {", """mod pruv_node {
+    static FAIL_START: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static EXPANDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static RELEASES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    #[napi]
+    pub fn expanded_output() -> bool { EXPANDED.load(std::sync::atomic::Ordering::Relaxed) }
+    #[napi]
+    pub fn fail_next_timer() { FAIL_START.store(true, std::sync::atomic::Ordering::Relaxed); }
+    #[napi]
+    pub fn spare_releases() -> u32 { RELEASES.load(std::sync::atomic::Ordering::Relaxed) }
     static COPIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static RECYCLABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    #[napi]
+    pub fn last_recyclable() -> bool { RECYCLABLE.load(std::sync::atomic::Ordering::Relaxed) }
     #[napi]
     pub fn last_copied() -> bool { COPIED.load(std::sync::atomic::Ordering::Relaxed) }
 """, 1)
@@ -436,7 +465,18 @@ pub trusted rust type Stop = "::pruv_fs::Cancel";
     static TAKES: AtomicU32 = AtomicU32::new(0);
     #[napi_derive::napi]
     pub fn spare_takes() -> u32 { TAKES.load(Relaxed) }
+    // Observe storage without entering a scope or triggering lazy expiry.
+    #[napi_derive::napi]
+    pub fn spare_present() -> bool { SPARE.lock().unwrap().is_some() }
+    #[napi_derive::napi]
+    pub fn spare_armed() -> bool { WATCH.load(Ordering::Acquire) == ARMED }
 """), encoding="utf-8")
+    src.write_text(entry, encoding="utf-8")
+    direct = out.with_name("direct.rs")
+    result = compile_entry(src, "--napi-external-string", "--napi-sync", "exec_file", dest=direct)
+    assert result.returncode == 0, result
+    text = direct.read_text(encoding="utf-8")
+    assert "output_alarm::schedule(env)" in text and "submit_output" not in text
     src.write_text(entry.replace("exec_file(", "exec_mixed(") + """
 pub fn ordinary(n: i64) -> i64 ! proc { return n; }
 """, encoding="utf-8")
@@ -445,6 +485,15 @@ pub fn ordinary(n: i64) -> i64 ! proc { return n; }
     assert result.returncode == 0, result
     text = mixed.read_text(encoding="utf-8")
     assert "Box::new(run)" in text and "submit_output(env, queue, move" in text
+    # A proc effect alone must not install command settlement or a recycler.
+    src.write_text("pub fn label(s: str) -> String ! proc, alloc { return string_from(s); }\n", encoding="utf-8")
+    probe = out.with_name("no_capture.rs")
+    result = compile_entry(src, "--napi-external-string", dest=probe)
+    assert result.returncode == 0, result
+    text = probe.read_text(encoding="utf-8")
+    assert "PruvExternalString::new(None," in text
+    assert "pruv_proc_output" not in text and "submit_output" not in text
+    assert "output_alarm" not in text and "uv_timer" not in text and "napi_add_async_cleanup_hook" not in text
 
 
 def check_columns(work, compile_entry):
@@ -558,6 +607,9 @@ pub fn {label}_values(take v: Vec<f64>) -> Vec<f64> ! alloc {{ return move v; }}
     subprocess.run(["cargo", "build", "--release", "--lib", "--target-dir", target], cwd=work, check=True)
     lib = {"win32": "pruv_async_check.dll", "darwin": "libpruv_async_check.dylib", "linux": "libpruv_async_check.so"}[sys.platform]
     shutil.copy(target / "release" / lib, work / "columns.node")
+    result = subprocess.run(["node", "--expose-gc", HERE / "idle.cjs", work / "columns.node"],
+                            check=True, timeout=45, stdout=subprocess.PIPE)
+    assert b"PASS idle" in result.stdout.splitlines(), result.stdout
     result = subprocess.run(["node", "--expose-gc", HERE / "columns.cjs", work / "columns.node"],
                             check=True, timeout=60, stdout=subprocess.PIPE)
     if b"PASS columns" not in result.stdout.splitlines():
@@ -590,6 +642,8 @@ def check(work):
     assert "fn export_write_now(a0: String, a1: Uint8Array) -> napi::Result<f64>" in text
     assert "fn export_write_bytes(env: napi::Env" in text
     capture = text.split("fn pruv_proc_run<", 1)[1].split("\n}", 1)[0]
+    assert "pruv_proc_output::enter()" not in text and "submit_output" not in text
+    assert "output_alarm" not in text and "uv_timer" not in text
     assert "thread::sleep" not in capture and "thread::spawn" not in capture
     # Only the legacy Unix exit waiter can start a thread, after both EOFs.
     for reader in capture.split("fn capture(")[1:]:
