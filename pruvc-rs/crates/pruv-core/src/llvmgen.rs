@@ -5,7 +5,7 @@
 
 use crate::abi::{abi_of, AbiTarget};
 use crate::ast::*;
-use crate::emit_common::UseFrame;
+use crate::emit_common::{HostAnalysis, UseFrame};
 use crate::storage::{alignment, elem_size, plan_storage, StoragePlan};
 use crate::typeinfo::{is_array_name, is_user_type, uses_array_type, TypeTable};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -24264,9 +24264,12 @@ fn gen_llvm_body(
             .map(|x| x.tdisp.clone())
             .unwrap_or_default(),
     );
-    // G9: SCC-condensed order and the extended / boxed metadata (identical to TypeTable::new otherwise)
-    let tt = new_tt(prog);
+    let analysis = HostAnalysis::new(prog, verified, None);
+    let tt = analysis.tt;
+    let hosts = analysis.hosts;
     let mut m = Mod::new();
+    m.host_views = analysis.host_views;
+    m.host_nested = analysis.host_nested;
     m.target = target;
     let vec_elems = recursive_vec_elements(prog);
     m.owned_collection_fields = prog.types.iter().any(|d| {
@@ -24296,20 +24299,9 @@ fn gen_llvm_body(
     let explicit = prog.explicit.is_some();
     m.explicit = explicit;
     let mut float_bindings = String::new();
-    // G4 A3: per function (parallel to prog.functions): host entry flag; the display identity map
-    let hosts: Vec<bool> = match &prog.explicit {
-        Some(x) => x.fns.iter().map(|mk| mk.host_entry).collect(),
-        None => Vec::new(),
-    };
     if verified {
-        let entries: HashSet<String> = prog
-            .functions
-            .iter()
-            .zip(&hosts)
-            .filter(|(_, h)| **h)
-            .map(|(f, _)| f.name.clone())
-            .collect();
-        (m.lazy_elems, m.lazy_roots, m.eq_elems) = lazy_elem_params(prog, &entries, trust_callers);
+        let entries = &analysis.entries;
+        (m.lazy_elems, m.lazy_roots, m.eq_elems) = lazy_elem_params(prog, entries, trust_callers);
         // LG7-8 (R-6f-12b): the row locals of a read `Vec<Vec<String>>` entry parameter check each cell they read
         // (the binding then checks only the outer and row lengths, bindings::nested_param)
         for f in prog.functions.iter().filter(|f| entries.contains(&f.name)) {
@@ -24324,8 +24316,6 @@ fn gen_llvm_body(
             }
         }
     }
-    m.host_views = host_view_params(prog, &tt, verified);
-    m.host_nested = host_view_nested(prog, &tt, &m.host_views);
     m.record_handoffs = prog
         .functions
         .iter()
@@ -25183,8 +25173,15 @@ pub extern "C" fn pruv_panic_cost() -> ! {
             ir.push_str(&format!("!{} = !{{{}}}\n", i, body));
         }
     }
+    let analysis = HostAnalysis {
+        tt,
+        hosts,
+        host_views: m.host_views,
+        host_nested: m.host_nested,
+        ..analysis
+    };
     let mut bindings =
-        crate::bindings::gen_host_bindings(prog, shim.as_deref(), verified, napi_tables)?;
+        crate::bindings::gen_host_bindings(prog, shim.as_deref(), analysis, napi_tables)?;
     bindings.push_str(&float_bindings);
     if m.unicode_ops
         .iter()

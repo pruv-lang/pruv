@@ -753,6 +753,51 @@ pub fn make_type_table(prog: &Program) -> TypeTable {
     tt
 }
 
+/// The LLVM module and its Rust bindings must agree on layouts, host entries and
+/// the ordered nested shim paths. Transfer the analysis with the generated module.
+pub(crate) struct HostAnalysis {
+    pub tt: TypeTable,
+    pub verified: bool,
+    pub hosts: Vec<bool>,
+    pub entries: HashSet<String>,
+    pub host_views: HashSet<(String, String)>,
+    pub host_nested: HashMap<(String, String), Vec<crate::llvmgen::HvNested>>,
+}
+
+impl HostAnalysis {
+    pub(crate) fn new(prog: &Program, verified: bool, checked_table: Option<TypeTable>) -> Self {
+        // Standalone bindings can reuse the layout table from their stricter signature check.
+        let tt = checked_table.unwrap_or_else(|| crate::llvmgen::new_tt(prog));
+        let hosts: Vec<_> = prog
+            .explicit
+            .iter()
+            .flat_map(|x| &x.fns)
+            .map(|m| m.host_entry)
+            .collect();
+        let entries = prog
+            .functions
+            .iter()
+            .zip(&hosts)
+            .filter(|(_, host)| verified && **host)
+            .map(|(f, _)| f.name.clone())
+            .collect();
+        let host_views = crate::llvmgen::host_view_params(prog, &tt, verified);
+        let host_nested = if host_views.is_empty() {
+            HashMap::new()
+        } else {
+            crate::llvmgen::host_view_nested(prog, &tt, &host_views)
+        };
+        Self {
+            tt,
+            verified,
+            hosts,
+            entries,
+            host_views,
+            host_nested,
+        }
+    }
+}
+
 /// P18a-2 (RUST_PARITY §16.3): names of the declarations that hold an `f64` in a field or payload, directly or through
 /// another declaration (a generic parameter is not counted: its derive bound drops `Eq` for an f64 argument).
 pub fn f64_types<'a>(
