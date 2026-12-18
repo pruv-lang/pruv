@@ -7,6 +7,17 @@ async function workerCommands() {
   await checkCommandCaps()
   const exec = code => api.execFile(process.execPath, ['-e', code])
   assert.equal(await exec('process.stdout.write("ok")'), 'ok')
+  assert.equal(await exec('process.exit(1)'), null)
+  // Worker results settle through the task's own promise. Failed
+  // conversions must not stall the commands queued behind them.
+  const settled = await Promise.allSettled([
+    exec('process.stdout.write("fail-conversion")'),
+    exec('process.stdout.write("throw-conversion")'),
+    exec('process.stdout.write("ok")'),
+  ])
+  assert.match(settled[0].reason.message, /injected command conversion failure/)
+  assert.match(settled[1].reason.message, /pending command exception/)
+  assert.equal(settled[2].value, 'ok')
   await assert.rejects(api.execFile('', []), { code: 'InvalidArg', message: /requires violated/ })
   try {
     await exec(`

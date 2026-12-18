@@ -405,6 +405,9 @@ pub fn exec_capped_sync(file: str, args: Vec<String>, cap: i64) -> Result<String
     assert result.returncode == 0, result
     text = out.read_text(encoding="utf-8")
     assert "fn submit<" not in text and "Box::new(run)" not in text
+    # One napi-rs worker specialization serves both main and worker threads.
+    submission = text.split("fn submit_output<", 1)[1].split("\n    }", 1)[0]
+    assert submission.count("env.spawn(") == 1 and "env.spawn(OutputJob" in submission
     assert "<&str as ToNapiValue>::to_napi_value(" in text
     assert "node_api_create_external_string_utf16(" in text
     assert text.count("mod output_alarm {") == 1
