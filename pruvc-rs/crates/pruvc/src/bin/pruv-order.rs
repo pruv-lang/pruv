@@ -1,5 +1,5 @@
 //! Resolve a profile against a Mach-O or ELF image, or check the exact names after relinking.
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::io::{self, Write};
@@ -12,9 +12,12 @@ const USAGE: &str = "usage: pruv-order [--strict] [--no-callees] DYLIB ENTRIES [
 type Result<T> = std::result::Result<T, String>;
 
 struct Image<'a> {
-    leading: &'a [u8],
-    arm_code: Option<&'a [u8]>,
-    end: u64,
+    start: u64,
+    code: &'a [u8],
+    arm: bool,
+    alignment: u64,
+    // Includes unnamed starts so adjacent symbols cannot hide a function.
+    functions: Vec<std::ops::Range<u64>>,
     page: u64,
     symbols: Vec<(u64, &'a str)>,
 }
@@ -97,6 +100,7 @@ fn elf(data: &[u8]) -> Result<Image<'_>> {
     let end = start
         .checked_add(code.len() as u64)
         .ok_or("bad .text size")?;
+    let mut sizes = BTreeMap::<u64, u64>::new();
     let mut symbols = Vec::new();
     for entry in entries.chunks_exact(24) {
         // STT_FUNC in .text only, excluding undefined imports, .init, .fini and PLT.
@@ -105,32 +109,96 @@ fn elf(data: &[u8]) -> Result<Image<'_>> {
         }
         let addr = address(entry, 8)?;
         let name = string(strings, word(entry, 0)?)?;
-        if (start..end).contains(&addr) && !name.is_empty() {
-            symbols.push((addr, name));
+        if (start..end).contains(&addr) {
+            let size = address(entry, 16)?;
+            let bound = sizes.entry(addr).or_default();
+            *bound = (*bound).max(size);
+            if !name.is_empty() {
+                symbols.push((addr, name));
+            }
         }
     }
-    image(symbols, start, code, 4096, arm)
+    image(
+        symbols,
+        sizes,
+        start,
+        code,
+        4096,
+        arm,
+        address(section, 48)?,
+    )
 }
 
 fn image<'a>(
     mut symbols: Vec<(u64, &'a str)>,
+    mut sizes: BTreeMap<u64, u64>,
     start: u64,
     code: &'a [u8],
     page: u64,
     arm: bool,
+    alignment: u64,
 ) -> Result<Image<'a>> {
     if symbols.is_empty() {
         return Err("no defined text symbols (use an unstripped image)".into());
     }
     symbols.sort_unstable();
-    let gap = (symbols[0].0 - start) as usize;
+    if sizes.is_empty() {
+        sizes.extend(symbols.iter().map(|&(addr, _)| (addr, 0)));
+    }
+    // st_size == 0 means unknown. Mach-O nlist has no size either.
+    // In both cases the next function start is the tightest known bound.
+    let mut next = start + code.len() as u64;
+    let mut functions = Vec::with_capacity(sizes.len());
+    for (addr, size) in sizes.into_iter().rev() {
+        let len = if size == 0 {
+            next - addr
+        } else {
+            size.min(next - addr)
+        };
+        functions.push(addr..addr + len);
+        next = addr;
+    }
+    functions.reverse();
     Ok(Image {
-        leading: &code[..gap],
-        arm_code: arm.then_some(&code[gap..]),
-        end: start + code.len() as u64,
+        start,
+        code,
+        arm,
+        alignment,
+        functions,
         page,
         symbols,
     })
+}
+
+// LC_FUNCTION_STARTS uses ULEB128 deltas relative to __TEXT.vmaddr.
+fn mach_starts(
+    mut data: &[u8],
+    mut addr: u64,
+    text: std::ops::Range<u64>,
+) -> Result<BTreeMap<u64, u64>> {
+    let mut starts = BTreeMap::new();
+    while !data.is_empty() {
+        let mut delta = 0;
+        for shift in (0..64).step_by(7) {
+            let (&byte, rest) = data.split_first().ok_or("truncated LC_FUNCTION_STARTS")?;
+            data = rest;
+            if shift == 63 && byte > 1 {
+                return Err("invalid function delta".into());
+            }
+            delta |= u64::from(byte & 127) << shift;
+            if byte < 128 {
+                break;
+            }
+        }
+        if delta == 0 {
+            break;
+        }
+        addr = addr.checked_add(delta).ok_or("invalid function start")?;
+        if text.contains(&addr) {
+            starts.insert(addr, 0);
+        }
+    }
+    Ok(starts)
 }
 
 fn parse(data: &[u8]) -> Result<Image<'_>> {
@@ -139,6 +207,9 @@ fn parse(data: &[u8]) -> Result<Image<'_>> {
     }
     if !data.starts_with(&0xfeedfacfu32.to_le_bytes()) {
         return Err("expected thin 64-bit little-endian Mach-O or ELF64 (PE and universal binaries are unsupported)".into());
+    }
+    if !matches!(word(data, 12)?, 2 | 6 | 8) {
+        return Err("expected a linked Mach-O executable, dylib or bundle".into());
     }
     let page = match word(data, 4)? {
         0x0100000c => 16384, // CPU_TYPE_ARM64
@@ -149,11 +220,13 @@ fn parse(data: &[u8]) -> Result<Image<'_>> {
     let mut table = None;
     let mut text = None;
     let mut section = 0;
+    let mut deltas = &[][..];
     for _ in 0..word(data, 16)? {
         let size = word(commands, 4)?;
         let cmd = bytes(commands, 0, size)?;
         commands = &commands[size..];
         match word(cmd, 0)? {
+            0x26 => deltas = bytes(data, word(cmd, 8)?, word(cmd, 12)?)?,
             0x19 => {
                 // LC_SEGMENT_64, followed by section_64 records
                 let mut sections = bytes(
@@ -169,7 +242,7 @@ fn parse(data: &[u8]) -> Result<Image<'_>> {
                         let end = start
                             .checked_add(address(sections, 40)?)
                             .ok_or("bad __text size")?;
-                        text = Some((section, start, end, word(sections, 48)?));
+                        text = Some((section, start, end, word(sections, 48)?, address(cmd, 24)?));
                     }
                     sections = &sections[80..];
                 }
@@ -187,7 +260,8 @@ fn parse(data: &[u8]) -> Result<Image<'_>> {
             _ => {}
         }
     }
-    let (index, start, end, offset) = text.ok_or("missing __TEXT,__text")?;
+    let (index, start, end, offset, base) = text.ok_or("missing __TEXT,__text")?;
+    let starts = mach_starts(deltas, base, start..end)?;
     let (entries, strings) = table.ok_or("missing LC_SYMTAB (use an unstripped dylib)")?;
     let mut symbols = Vec::new();
     for entry in entries.chunks_exact(16) {
@@ -200,36 +274,74 @@ fn parse(data: &[u8]) -> Result<Image<'_>> {
             continue;
         }
         let name = string(strings, word(entry, 0)?)?;
-        if !name.is_empty() {
+        // Skip temporary labels on images without function-start metadata.
+        let function = if starts.is_empty() {
+            !name.starts_with('L') && !name.starts_with("ltmp")
+        } else {
+            starts.contains_key(&addr)
+        };
+        if function && !name.is_empty() {
             symbols.push((addr, name));
         }
     }
     let len = usize::try_from(end - start).map_err(|_| "invalid __text length")?;
     image(
         symbols,
+        starts,
         start,
         bytes(data, offset, len)?,
         page,
         page == 16384,
+        1,
     )
 }
 
 fn normalize(name: &str) -> String {
-    // Alternate formatting omits legacy hashes and v0 crate disambiguators,
-    // including those nested inside type arguments and back-references.
-    match rustc_demangle::try_demangle(name) {
-        Ok(symbol) => {
-            let path = format!("{symbol:#}");
-            // v0 formats inherent methods as <crate::Type>::method.
-            if let Some((ty, method)) = path.strip_prefix('<').and_then(|p| p.split_once(">::")) {
-                if !ty.contains(" as ") {
-                    return format!("{ty}::{method}");
+    // Alternate formatting omits legacy hashes and v0 crate disambiguators.
+    let path = match rustc_demangle::try_demangle(name) {
+        Ok(symbol) => format!("{symbol:#}"),
+        Err(_) => name.to_owned(),
+    };
+    // Apply the same inherent-method spelling to profile paths and symbols.
+    if path.starts_with('<') {
+        if let Some(end) = closing_angle(&path) {
+            let ty = &path[1..end];
+            if !ty.contains(" as ") && path[end + 1..].starts_with("::") {
+                return format!("{ty}{}", &path[end + 1..]);
+            }
+        }
+    }
+    path
+}
+
+// Ignore arrows and character literals, but keep lifetime syntax intact.
+fn closing_angle(path: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut chars = path.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\'' => {
+                let mut look = chars.clone();
+                if let Some((_, ch)) = look.next() {
+                    if ch == '\\' {
+                        look.next();
+                    }
+                    if let Some((_, '\'')) = look.next() {
+                        chars = look;
+                    }
                 }
             }
-            path
+            '<' => depth += 1,
+            '>' if !path[..i].ends_with('-') => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
         }
-        Err(_) => name.to_owned(),
     }
+    None
 }
 
 #[derive(Debug, PartialEq)]
@@ -265,7 +377,7 @@ fn entry(line: &str) -> Result<Option<Entry>> {
             _ => Err(format!("expected @export NAME, got {line}")),
         };
     }
-    Ok(Some(Entry::Path(normalize(line))))
+    Ok(Some(Entry::Path(line.into())))
 }
 
 // Mirrors modules::encode_stem for public functions in explicit child modules.
@@ -321,22 +433,27 @@ fn wrapper(path: &str) -> Option<&str> {
 // Index a generic function by its base path too. A closure inside foo::<T>
 // has its own symbol and must not be selected by a request for foo.
 fn generic_base(path: &str) -> Option<&str> {
-    let mut depth = 0;
-    for (i, c) in path.strip_suffix('>')?.char_indices().rev() {
-        match c {
-            '>' if !path[..i].ends_with('-') => depth += 1,
-            '<' if depth == 0 => return path[..i].strip_suffix("::"),
-            '<' => depth -= 1,
-            _ => {}
+    if !path.ends_with('>') {
+        return None;
+    }
+    let mut offset = 0;
+    while let Some(i) = path[offset..].find("::<") {
+        let base = offset + i;
+        let start = base + 2;
+        offset = start + closing_angle(&path[start..])? + 1;
+        if offset == path.len() {
+            return Some(&path[..base]);
         }
     }
     None
 }
 
 fn resolve<'a>(image: &Image<'a>, lines: &str, strict: bool) -> Result<Vec<&'a str>> {
+    let mut exact = HashMap::new();
     let mut paths = HashMap::<String, Vec<&str>>::new();
     let mut exports = HashMap::<String, Vec<&str>>::new();
     for &(_, raw) in &image.symbols {
+        exact.insert(raw, raw);
         let path = normalize(raw);
         if let Some(name) = wrapper(&path) {
             exports.entry(js_name(name)).or_default().push(raw);
@@ -344,6 +461,12 @@ fn resolve<'a>(image: &Image<'a>, lines: &str, strict: bool) -> Result<Vec<&'a s
                 .entry(format!("export_{name}"))
                 .or_default()
                 .push(raw);
+            if let Some(leaf) = source_name(name) {
+                exports
+                    .entry(format!("export_{leaf}"))
+                    .or_default()
+                    .push(raw);
+            }
             if path.ends_with("_c_callback") {
                 let krate = path.split("::").next().unwrap();
                 paths
@@ -363,7 +486,15 @@ fn resolve<'a>(image: &Image<'a>, lines: &str, strict: bool) -> Result<Vec<&'a s
     for (i, line) in lines.lines().enumerate() {
         let matches = match entry(line)? {
             None => continue,
-            Some(Entry::Path(path)) => paths.get(&path),
+            Some(Entry::Path(path)) => {
+                if let Some(&raw) = exact.get(path.as_str()) {
+                    if seen.insert(raw) {
+                        order.push(raw);
+                    }
+                    continue;
+                }
+                paths.get(&normalize(&path))
+            }
             Some(Entry::Export(name)) => exports.get(&name),
         };
         if let Some(names) = matches {
@@ -376,6 +507,9 @@ fn resolve<'a>(image: &Image<'a>, lines: &str, strict: bool) -> Result<Vec<&'a s
     if strict && missing > 0 {
         return Err(format!("{missing} unmatched entries"));
     }
+    if order.is_empty() {
+        return Err("no entries matched any function".into());
+    }
     Ok(order)
 }
 
@@ -385,28 +519,23 @@ type Calls = HashMap<u64, Vec<u64>>;
 
 fn calls(image: &Image<'_>, binary: &Path) -> Result<Calls> {
     let mut graph = Calls::new();
-    let mut i = 0;
-    let mut edge = |pc, target| {
-        while image.symbols.get(i + 1).is_some_and(|s| s.0 <= pc) {
-            i += 1;
-        }
-        let from = image.symbols[i].0;
-        if from <= pc
-            && pc < image.end
-            && from != target
-            && image.symbols.binary_search_by_key(&target, |s| s.0).is_ok()
-        {
+    let mut edge = |from, target| {
+        if from != target && image.symbols.binary_search_by_key(&target, |s| s.0).is_ok() {
             graph.entry(from).or_default().push(target);
         }
     };
-    if let Some(code) = image.arm_code {
+    if image.arm {
         // AArch64 BL and unconditional B (tail call) use a signed imm26 scaled by 4.
-        for (j, insn) in code.chunks_exact(4).enumerate() {
-            let op = u32::from_le_bytes(insn.try_into().unwrap());
-            if op & 0x7c00_0000 == 0x1400_0000 {
-                let pc = image.symbols[0].0 + j as u64 * 4;
-                let offset = ((op << 6) as i32 >> 4) as i64;
-                edge(pc, pc.wrapping_add_signed(offset));
+        for f in &image.functions {
+            let code =
+                &image.code[(f.start - image.start) as usize..(f.end - image.start) as usize];
+            for (j, insn) in code.chunks_exact(4).enumerate() {
+                let op = u32::from_le_bytes(insn.try_into().unwrap());
+                if op & 0x7c00_0000 == 0x1400_0000 {
+                    let pc = f.start + j as u64 * 4;
+                    let offset = ((op << 6) as i32 >> 4) as i64;
+                    edge(f.start, pc.wrapping_add_signed(offset));
+                }
             }
         }
     } else {
@@ -423,6 +552,7 @@ fn calls(image: &Image<'_>, binary: &Path) -> Result<Calls> {
             match output {
                 Ok(out) if out.status.success() => {
                     let mut decoded = false;
+                    let mut funcs = image.functions.iter().peekable();
                     for line in String::from_utf8_lossy(&out.stdout).lines() {
                         let Some((addr, instruction)) = line.trim().split_once(':') else {
                             continue;
@@ -430,12 +560,15 @@ fn calls(image: &Image<'_>, binary: &Path) -> Result<Calls> {
                         let Ok(pc) = u64::from_str_radix(addr, 16) else {
                             continue;
                         };
-                        if !(image.symbols[0].0..image.end).contains(&pc) {
-                            continue;
+                        while funcs.peek().is_some_and(|f| pc >= f.end) {
+                            funcs.next();
                         }
+                        let Some(f) = funcs.peek().filter(|f| f.contains(&pc)) else {
+                            continue;
+                        };
                         decoded = true;
                         if let Some(target) = direct_target(instruction) {
-                            edge(pc, target);
+                            edge(f.start, target);
                         }
                     }
                     if decoded {
@@ -455,7 +588,10 @@ fn calls(image: &Image<'_>, binary: &Path) -> Result<Calls> {
 fn direct_target(instruction: &str) -> Option<u64> {
     let mut words = instruction.split_whitespace();
     let mut op = words.next()?;
-    if op == "addr32" {
+    while matches!(
+        op,
+        "addr32" | "bnd" | "data16" | "notrack" | "rep" | "repz" | "repnz" | "cs" | "ds"
+    ) {
         op = words.next()?;
     }
     if !matches!(op, "call" | "callq" | "jmp" | "jmpq") {
@@ -498,33 +634,70 @@ fn expand<'a>(image: &Image<'a>, roots: &[&'a str], graph: &Calls) -> Vec<&'a st
     result
 }
 
-// nlist_64 has no sizes. Treat aliases as one position and bound each function
-// (including alignment padding) by the next distinct start or the section end.
+// A linked ELF does not retain the alignment of each input section. Bound
+// fill by both the output section alignment and the next address's alignment.
+fn padding(mut gap: &[u8], next: u64, image: &Image<'_>) -> bool {
+    if gap.is_empty() {
+        return true;
+    }
+    let alignment = image.alignment.min(next & next.wrapping_neg());
+    if gap.len() as u64 >= alignment {
+        return false;
+    }
+    if gap.iter().all(|&b| b == 0) {
+        return true;
+    }
+    if image.arm {
+        return gap.len() % 4 == 0 && gap.chunks_exact(4).all(|op| op == [0x1f, 0x20, 0x03, 0xd5]);
+    }
+    // lld fills executable x86 sections with INT3. Also accept standard
+    // assembler NOP sequences, including operand-size and segment prefixes.
+    while !gap.is_empty() {
+        if gap[0] == 0xcc {
+            gap = &gap[1..];
+            continue;
+        }
+        while matches!(gap.first(), Some(0x66 | 0x2e)) {
+            gap = &gap[1..];
+        }
+        gap = match gap {
+            [0x90, rest @ ..]
+            | [0x0f, 0x1f, 0x00, rest @ ..]
+            | [0x0f, 0x1f, 0x40, 0, rest @ ..]
+            | [0x0f, 0x1f, 0x44, 0, 0, rest @ ..]
+            | [0x0f, 0x1f, 0x80, 0, 0, 0, 0, rest @ ..]
+            | [0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0, rest @ ..] => rest,
+            _ => return false,
+        };
+    }
+    true
+}
+
 fn verify(image: &Image<'_>, order: &str, graph: Option<&Calls>) -> Result<()> {
-    // ld can leave zero fill between the section boundary and the first
-    // function. Still reject leading code omitted from the symbol table.
-    let prefix_ok = image.leading.iter().all(|&byte| byte == 0);
+    let funcs = &image.functions;
+    // ld can leave leading zero fill before the first function.
+    let prefix_ok = image.code[..(funcs[0].start - image.start) as usize]
+        .iter()
+        .all(|&byte| byte == 0);
     if !prefix_ok {
         eprintln!("nonzero bytes before the first text symbol");
     }
-    let mut starts = Vec::new();
     // One order-file name can move several local definitions, e.g.
     // _OUTLINED_FUNCTION_0 in different object files.
     let mut positions = HashMap::<_, Vec<usize>>::new();
+    let mut pos = 0;
     for &(addr, name) in &image.symbols {
-        if starts.last() != Some(&addr) {
-            starts.push(addr);
+        while funcs[pos].start < addr {
+            pos += 1;
         }
-        positions.entry(name).or_default().push(starts.len() - 1);
+        positions.entry(name).or_default().push(pos);
     }
     let mut missing = 0;
     let mut placed = 0;
     let mut ordered = HashSet::new();
     let mut placed_addrs = HashSet::new();
-    let mut expected = 0;
     let mut total = 0;
     let mut first = usize::MAX;
-    let mut last = None;
     let mut max = 0;
     for name in order.lines().map(str::trim).filter(|line| !line.is_empty()) {
         total += 1;
@@ -535,18 +708,27 @@ fn verify(image: &Image<'_>, order: &str, graph: Option<&Calls>) -> Result<()> {
         };
         let mut contiguous = prefix_ok;
         for &pos in indices {
-            if last != Some(pos) {
-                expected += 1;
+            let addr = funcs[pos].start;
+            // Charge each address one slot, even if another name spans
+            // multiple definitions before we see an alias of this one.
+            if ordered.insert(addr) {
+                let mut valid = prefix_ok && pos + 1 == ordered.len();
+                if pos > 0 {
+                    let end = funcs[pos - 1].end;
+                    let gap =
+                        &image.code[(end - image.start) as usize..(addr - image.start) as usize];
+                    if !padding(gap, addr, image) {
+                        eprintln!("gap before {name}: {end:#x}..{addr:#x}");
+                        valid = false;
+                    }
+                }
+                if valid {
+                    placed_addrs.insert(addr);
+                }
             }
-            ordered.insert(starts[pos]);
-            if prefix_ok && pos + 1 == expected {
-                placed_addrs.insert(starts[pos]);
-            } else {
-                contiguous = false;
-            }
+            contiguous &= placed_addrs.contains(&addr);
             max = max.max(pos);
             first = first.min(pos);
-            last = Some(pos);
         }
         if contiguous {
             placed += 1;
@@ -554,9 +736,8 @@ fn verify(image: &Image<'_>, order: &str, graph: Option<&Calls>) -> Result<()> {
             eprintln!("out of place: {name} at text indices {indices:?}");
         }
     }
-    let pages = if last.is_some() {
-        let end = starts.get(max + 1).copied().unwrap_or(image.end);
-        (end - 1) / image.page - starts[first] / image.page + 1
+    let pages = if !ordered.is_empty() {
+        (funcs[max].end - 1) / image.page - funcs[first].start / image.page + 1
     } else {
         0
     };
@@ -622,7 +803,7 @@ fn run() -> Result<()> {
         return verify(&image, &lines, graph.as_ref());
     }
     let mut order = resolve(&image, &lines, strict)?;
-    if include_callees && !order.is_empty() {
+    if include_callees {
         order = expand(&image, &order, &calls(&image, binary)?);
     }
     let mut out: Box<dyn Write> = match output {
@@ -648,6 +829,173 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fixture(symbols: Vec<(u64, &str)>) -> Image<'_> {
+        image(symbols, BTreeMap::new(), 0, &[0; 20], 16, true, 4).unwrap()
+    }
+
+    #[test]
+    fn mach_function_starts_exclude_interior_labels() {
+        // Two functions. The first branches to an internal label, then to
+        // the second function. The label must not split the first function.
+        let mut data = [0u8; 340];
+        let put = |buf: &mut [u8], offset, value: u32| {
+            buf[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        };
+        for (offset, value) in [
+            (0, 0xfeedfacf),
+            (4, 0x0100000c),
+            (12, 6),
+            (16, 3),
+            (20, 192),
+            // LC_SEGMENT_64, __text at vmaddr 0x1100, file offset 224.
+            (32, 0x19),
+            (36, 152),
+            (56, 0x1000),
+            (96, 1),
+            (136, 0x1100),
+            (144, 12),
+            (152, 224),
+            // LC_SYMTAB and LC_FUNCTION_STARTS
+            (184, 2),
+            (188, 24),
+            (192, 240),
+            (196, 3),
+            (200, 288),
+            (204, 32),
+            (208, 0x26),
+            (212, 16),
+            (216, 320),
+            (220, 4),
+            (224, 0x14000001),
+            (228, 0x94000001),
+            (232, 0xd65f03c0),
+        ] {
+            put(&mut data, offset, value);
+        }
+        data[104..110].copy_from_slice(b"__text");
+        data[120..126].copy_from_slice(b"__TEXT");
+        for (i, name) in [1, 7, 13].into_iter().enumerate() {
+            let off = 240 + i * 16;
+            put(&mut data, off, name);
+            put(&mut data, off + 4, 0x10e);
+            put(&mut data, off + 8, 0x1100 + i as u32 * 4);
+        }
+        data[288..307].copy_from_slice(b"\0_root\0inner\0_leaf\0");
+        data[320..324].copy_from_slice(&[0x80, 2, 8, 0]);
+        let img = parse(&data).unwrap();
+        assert_eq!(img.symbols, [(0x1100, "_root"), (0x1108, "_leaf")]);
+        assert_eq!(calls(&img, Path::new("unused")).unwrap()[&0x1100], [0x1108]);
+        assert!(verify(&img, "_root\n_leaf", None).is_ok());
+        // With no starts command, the fallback still skips local labels.
+        put(&mut data, 16, 2);
+        for label in [b"Ltmp0", b"ltmp0"] {
+            data[295..300].copy_from_slice(label);
+            assert_eq!(parse(&data).unwrap().symbols.len(), 2);
+        }
+    }
+
+    #[test]
+    fn function_size_excludes_branch_shaped_data() {
+        let code: Vec<_> = [0xd65f03c0u32, 0x14000001, 0xd65f03c0]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        let img = image(
+            vec![(0, "root"), (8, "leaf")],
+            BTreeMap::from([(0, 4), (8, 4)]),
+            0,
+            &code,
+            4096,
+            true,
+            8,
+        )
+        .unwrap();
+        assert!(calls(&img, Path::new("unused")).unwrap().is_empty());
+        assert!(verify(&img, "root\nleaf", None).is_err());
+    }
+
+    #[test]
+    fn only_bounded_alignment_fill_between_functions() {
+        for (fill, align, ok) in [
+            (0u32, 8, true),
+            (0xd503201f, 8, true),
+            (0, 4, false),
+            (0x12345678, 8, false),
+        ] {
+            let mut code = [0; 12];
+            code[4..8].copy_from_slice(&fill.to_le_bytes());
+            let img = image(
+                vec![(0, "root"), (8, "leaf")],
+                BTreeMap::from([(0, 4), (8, 4)]),
+                0,
+                &code,
+                4096,
+                true,
+                align,
+            )
+            .unwrap();
+            assert_eq!(verify(&img, "root\nleaf", None).is_ok(), ok);
+        }
+    }
+
+    #[test]
+    fn aliases_share_slots_across_local_definitions() {
+        let img = fixture(vec![(0, "f"), (0, "g"), (4, "f"), (8, "h")]);
+        for roots in [["f", "g"], ["g", "f"]] {
+            let order = expand(&img, &roots, &Calls::new());
+            assert_eq!(order, roots);
+            assert!(verify(&img, &order.join("\n"), None).is_ok());
+        }
+        assert!(verify(&img, "g\nh\nf", None).is_err());
+    }
+
+    #[test]
+    fn method_spellings_and_exact_symbols() {
+        let kill = "_RNvMsT_NtCsdnanKjkF2cC_3std7processNtB5_5Child4kill";
+        let a = "_ZN3foo3bar17h0123456789abcdefE";
+        let b = "_ZN3foo3bar17hfedcba9876543210E";
+        let img = fixture(vec![(0, kill), (4, a), (8, b)]);
+        for name in ["<std::process::Child>::kill", "std::process::Child::kill"] {
+            assert_eq!(resolve(&img, name, true).unwrap(), [kill]);
+        }
+        assert_eq!(normalize("<Vec<u8>>::len"), "Vec<u8>::len");
+        assert_eq!(normalize("<T as Trait>::f"), "<T as Trait>::f");
+        assert_eq!(resolve(&img, b, true).unwrap(), [b]);
+        assert_eq!(
+            resolve(&img, "_ZN3foo3bar17h0000000000000000E", true).unwrap(),
+            [a, b]
+        );
+        assert_eq!(resolve(&img, "foo::bar", true).unwrap(), [a, b]);
+    }
+
+    #[test]
+    fn generic_characters_are_not_delimiters() {
+        for path in [
+            "foo::bar::<'>'>",
+            "foo::bar::<'<'>",
+            r"foo::bar::<'\'', '>'>",
+            "foo::bar::<&'a Vec<fn() -> u8>>",
+        ] {
+            assert_eq!(generic_base(path), Some("foo::bar"), "{path}");
+        }
+    }
+
+    #[test]
+    fn encoded_exports_have_source_aliases() {
+        let cb = "app::pruv_node::export_pruv_m_f_2_1_x_11_run_command_c_callback";
+        let img = fixture(vec![(0, cb)]);
+        for name in [
+            "export_run_command",
+            "runCommand",
+            "export_pruv_m_f_2_1_x_11_run_command",
+        ] {
+            assert_eq!(
+                resolve(&img, &format!("@export {name}"), true).unwrap(),
+                [cb]
+            );
+        }
+    }
 
     #[test]
     fn rust_names() {
@@ -710,16 +1058,25 @@ mod tests {
 
     #[test]
     fn zero_filled_prefix_before_first_function() {
-        let mut image = Image {
-            arm_code: None,
-            leading: &[0; 0x38],
-            end: 0x1400,
-            page: 16384,
-            symbols: vec![(0x978, "_login"), (0x128c, "_next")],
+        let code = [0; 0x1400 - 0x940];
+        let make = |bytes| {
+            image(
+                vec![(0x978, "_login"), (0x128c, "_next")],
+                BTreeMap::new(),
+                0x940,
+                bytes,
+                16384,
+                true,
+                4,
+            )
+            .unwrap()
         };
+        let image = make(&code);
         assert!(verify(&image, "_login\n_next", None).is_ok());
         assert!(verify(&image, "_next", None).is_err());
-        image.leading = &[1, 0, 0, 0];
+        let mut bad = code;
+        bad[0] = 1;
+        let image = make(&bad);
         assert!(verify(&image, "_login\n_next", None).is_err());
     }
 
@@ -729,13 +1086,7 @@ mod tests {
         assert_eq!(generic_base("foo::<Vec<u8>>"), Some("foo"));
         let a = "__RINvC3foo3barhE";
         let b = "__RINvC3foo3barjE";
-        let image = Image {
-            arm_code: None,
-            leading: &[],
-            end: 20,
-            page: 16,
-            symbols: vec![(0, b), (12, a)],
-        };
+        let image = fixture(vec![(0, b), (12, a)]);
         assert_eq!(resolve(&image, "foo::bar", true).unwrap(), [b, a]);
         assert_eq!(resolve(&image, "foo::bar::<u8>", true).unwrap(), [a]);
     }
@@ -748,13 +1099,12 @@ mod tests {
         let resolve_job = compute
             .replace("3Job", "9OutputJob")
             .replace("7compute", "7resolve");
-        let image = Image {
-            arm_code: None,
-            leading: &[],
-            end: 20,
-            page: 16384,
-            symbols: vec![(0, cb), (4, "_other"), (8, compute), (12, &resolve_job)],
-        };
+        let image = fixture(vec![
+            (0, cb),
+            (4, "_other"),
+            (8, compute),
+            (12, &resolve_job),
+        ]);
         for name in ["runCommand", "export_run_command"] {
             let list =
                 format!("_other\n@export {name}\nprocesses_pruv::export_run_command_c_callback");
@@ -769,22 +1119,18 @@ mod tests {
 
     #[test]
     fn local_definitions_move_as_a_group() {
-        let mut image = Image {
-            arm_code: None,
-            leading: &[],
-            end: 20,
-            page: 16,
-            symbols: vec![
-                (0, "_a"),
-                (4, "_local"),
-                (8, "_local"),
-                (12, "_b"),
-                (12, "_alias"),
-            ],
-        };
+        let image = fixture(vec![
+            (0, "_a"),
+            (4, "_local"),
+            (8, "_local"),
+            (12, "_b"),
+            (12, "_alias"),
+        ]);
         let order = "_a\n_local\n_b\n_alias";
         assert!(verify(&image, order, None).is_ok());
-        image.symbols.insert(2, (6, "_gap"));
+        let mut symbols = image.symbols;
+        symbols.push((6, "_gap"));
+        let image = fixture(symbols);
         assert!(verify(&image, order, None).is_err());
     }
 
@@ -803,10 +1149,12 @@ mod tests {
         .collect();
         let image = image(
             vec![(0, "root"), (8, "other"), (12, "middle"), (16, "leaf")],
+            BTreeMap::new(),
             0,
             &code,
             16384,
             true,
+            4,
         )
         .unwrap();
         let graph = calls(&image, Path::new("unused")).unwrap();
@@ -818,6 +1166,9 @@ mod tests {
         assert_eq!(direct_target("jmp 7e3b0 <grow_one>"), Some(0x7e3b0));
         assert_eq!(direct_target("callq *0x123(%rip)"), None);
         assert_eq!(direct_target("jne 0x99960"), None);
+        assert_eq!(direct_target("bnd jmp 7e3b0"), Some(0x7e3b0));
+        assert_eq!(direct_target("data16 addr32 callq 0x99960"), Some(0x99960));
+        assert_eq!(direct_target("notrack jmp *%rax"), None);
     }
 
     #[test]

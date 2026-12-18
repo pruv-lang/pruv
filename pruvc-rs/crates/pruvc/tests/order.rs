@@ -46,6 +46,9 @@ fn relink_same_object() {
     };
     success(link().args(["-o", "base.dylib"]));
     fs::write(dir.join("profile"), "_gamma\n_alpha\n_beta\n").unwrap();
+    let object = order().args(["lib.o", "profile"]).output().unwrap();
+    assert_eq!(object.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&object.stderr).contains("linked Mach-O"));
     success(order().args(["--strict", "base.dylib", "profile", "-o", "order"]));
     assert_eq!(
         fs::read_to_string(dir.join("order")).unwrap(),
@@ -55,6 +58,18 @@ fn relink_same_object() {
     let report = success(order().args(["--verify", "sorted.dylib", "order"]));
     assert!(report.contains("placed=3 missing=0 pages=1"), "{report}");
 
+    for empty in ["", "  # comment only", "_missing"] {
+        fs::write(dir.join("profile"), empty).unwrap();
+        let failed = order()
+            .args(["base.dylib", "profile", "-o", "order"])
+            .output()
+            .unwrap();
+        assert_eq!(failed.status.code(), Some(2));
+        assert_eq!(
+            fs::read_to_string(dir.join("order")).unwrap(),
+            "_gamma\n_alpha\n_beta\n"
+        );
+    }
     fs::write(dir.join("profile"), "_gamma\n_beta\n").unwrap();
     assert!(!order()
         .args(["--verify", "sorted.dylib", "profile"])
@@ -84,10 +99,18 @@ fn elf_direct_calls_and_relink() {
         .section .text.leaf,"ax",@progbits
         .type grow_one,@function
         grow_one: ret
+        .size grow_one, .-grow_one
+        # Bytes after the return are data, not a call from grow_one.
+        call decoy
+        .section .text.decoy,"ax",@progbits
+        .type decoy,@function
+        decoy: ret
+        .size decoy, .-decoy
         .section .text.mid,"ax",@progbits
         .type ps_rows,@function
         ps_rows: call grow_one
                  ret
+        .size ps_rows, .-ps_rows
         .section .text.root,"ax",@progbits
         .type _ZN3app4root17h1234567890abcdefE,@function
         _ZN3app4root17h1234567890abcdefE:
@@ -95,6 +118,7 @@ fn elf_direct_calls_and_relink() {
             call grow_one
             call external@PLT
             ret
+        .size _ZN3app4root17h1234567890abcdefE, .-_ZN3app4root17h1234567890abcdefE
         .section .text.data,"ax",@progbits
         .type value,@object
         value: .long 42
@@ -141,6 +165,13 @@ fn elf_direct_calls_and_relink() {
         report.contains("callees=2 callees_placed=2 callees_unordered=0"),
         "{report}"
     );
+    fs::write(dir.join("entries"), "grow_one\ndecoy\n").unwrap();
+    let gap = tool()
+        .args(["--verify", "base.so", "entries"])
+        .output()
+        .unwrap();
+    assert_eq!(gap.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&gap.stderr).contains("gap"));
     fs::write(dir.join("entries"), "value\nexternal\n").unwrap();
     let output = tool()
         .args(["--strict", "base.so", "entries"])

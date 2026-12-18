@@ -95,9 +95,11 @@ Use one entry per line. Outside braces, `#` starts a comment at the beginning
 of a line or after whitespace. Paths such as `QUEUE::{K#0}::{closure#0}` keep
 their ordinals. Examples include
 `@export runCommand` (or `@export export_run_command`), `std::process::Child::kill`
-and legacy or v0 Rust symbols from a previous link. An export selects the
-callback and surviving Job/OutputJob compute and resolve methods. Unmatched
-entries go to stderr and `--strict` exits 2 before writing. Omit `-o` for stdout.
+and legacy or v0 Rust symbols from a previous link. An exact linker name wins
+over a hashless match. An export selects the callback and surviving Job/OutputJob
+compute and resolve methods. Unmatched entries go to stderr and `--strict`
+exits 2 before writing. If no entry matches, the tool always exits 2 and
+leaves the output untouched. Omit `-o` for stdout.
 
 By default, visit roots in profile order (matches in address order) and
 recursively include direct callees at first encounter, depth first in call-site
@@ -107,10 +109,13 @@ B/BL instructions. x86-64 uses `llvm-objdump` or `objdump` on PATH to decode
 direct calls and tail jumps. Use `--no-callees` for just the listed entries,
 or with `--verify` to skip disassembly and callee reporting.
 
-Verification checks the exact file against the contiguous symbol prefix of
-`__text` or `.text`, allowing leading zero fill and inter-function padding.
-It counts placed and missing names and reports the span through the next
-distinct start or section end (16 KiB pages on macOS arm64, 4 KiB otherwise).
+Verification checks the exact file against the contiguous function prefix of
+`__text` or `.text`. Aliases share a position. Leading zero fill is allowed.
+For sized ELF functions, only alignment fill can separate adjacent functions.
+Mach-O uses `LC_FUNCTION_STARTS` when available. Where sizes are unknown, the
+next function start or section end bounds the walk and the reported span.
+Verification counts placed and missing names and reports the span in pages
+(16 KiB on macOS arm64, 4 KiB otherwise).
 A placement mismatch exits nonzero. Callee counts describe distinct reachable
 function addresses, including roots called by other functions. `callees_placed`
 counts correctly placed targets and `callees_unordered` counts targets absent
