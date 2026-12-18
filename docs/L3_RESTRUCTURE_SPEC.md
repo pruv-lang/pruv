@@ -1208,6 +1208,7 @@ Gaps found in R bundles, worked around and batched into one language bundle when
 | G-PKG-1 | Typed LLVM host entries accept a first `inout` state with nested native records, including owned fields. The binding writes back partial mutations on early and error returns. | Closed in `2468cbc6c` (R-6p-15). The engineimport 0.4.0 comparison at `dd7ce26bd` matches all 199 cases on hand Rust, generated Rust and LLVM. |
 | G-PKG-2 | LLVM `--rust-bindings` exposes only the encoded type names, while `--emit rs` also re-exports module public types by path under `pruv_paths` (PARSERPKG). | Emit the same `pruv_paths` re-exports in the LLVM Rust bindings. Open. |
 | G-PKG-3 | Advisory: the N-API host ignores the returned status when it removes the onabort listener, deletes a reference and runs the cleanup hook (PARSERPKG audit). | Check and report those statuses, or document why each is safe to ignore. Open. |
+| G-REFINE-1 | `inout_operands` (core/refine.rs:295) strips field access but not `Index`, so a loop that writes through `replace(inout v[i], x)` does not count `v` as changed and the automatic refined-element loop invariant is not added. The verifier still havocs `v`, so this is a false rejection (assert fails with an element outside the declared range), not unsoundness. Reproducer in the QUALITY2 report; the hand-written `forall` invariant is the workaround. | Strip `Index` (and nested field/index chains) to the base variable in the refinement write set, with the reproducer as a must-pass test. Open. |
 
 Queued with the debt list (not product perf):
 
