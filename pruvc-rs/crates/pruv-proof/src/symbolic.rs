@@ -9507,8 +9507,7 @@ impl<'a> FnVerifier<'a> {
     }
 
     /// Let / Assign (lines 711-717).
-    fn exec_bind(&mut self, name: &str, value: &Expr, st: State) -> R<Vec<State>> {
-        let mut st = st.fork(None);
+    fn exec_bind(&mut self, name: &str, value: &Expr, mut st: State) -> R<Vec<State>> {
         let v = self.ev0(value, &mut st, &[], true)?;
         let v = match v {
             Val::Arr(a) => Val::Arr(a.like(a.a.clone(), a.n.clone(), name)),
@@ -9519,7 +9518,7 @@ impl<'a> FnVerifier<'a> {
     }
 
     /// verify.py `exec` (line 710).
-    fn exec(&mut self, stmt: &Stmt, st: State) -> R<Vec<State>> {
+    fn exec(&mut self, stmt: &Stmt, mut st: State) -> R<Vec<State>> {
         if self.probe_aborted() {
             return Ok(Vec::new());
         }
@@ -9528,7 +9527,6 @@ impl<'a> FnVerifier<'a> {
         match stmt {
             Stmt::Let(s) if s.is_place() => {
                 let Expr::InoutArg(arg) = &s.value else { unreachable!() };
-                let mut st = st;
                 let place = self.place_bind(&arg.expr, &mut st, &[], s)?;
                 let value = match self.place_read(&place, &mut st)? {
                     Val::Arr(arr) => Val::Arr(arr.like(arr.a.clone(), arr.n.clone(), &s.name)),
@@ -9551,7 +9549,6 @@ impl<'a> FnVerifier<'a> {
                 // SD-LANG-21 (SD25-G2, R-8-3): the local stays the expanded term (every query is unchanged); an
                 // arithmetic value is also remembered with a named constant for the retry of a query the solver gives
                 // up on (`State.lets`). The name carries its place in that list, never a context-wide id (R-8-2).
-                let mut st = st;
                 st.record_binding_type(&s.name, &s.ty);
                 self.in_ghost = s.ghost;
                 let out = self.exec_bind(&s.name, &s.value, st);
@@ -9569,7 +9566,6 @@ impl<'a> FnVerifier<'a> {
                 Ok(out)
             }
             Stmt::Let(s) => {
-                let mut st = st;
                 st.record_binding_type(&s.name, &s.ty);
                 self.in_ghost = s.ghost;
                 let out = self.exec_bind(&s.name, &s.value, st);
@@ -9587,7 +9583,6 @@ impl<'a> FnVerifier<'a> {
             Stmt::IndexAssign(s) if !s.fields.is_empty() => {
                 // LG4: `p.a.b[i] = e`: the field array is read with the ordinary field read (an Arr from the Buf field);
                 // index, then value, in the state before the write; same obligations as `x[i] = v`
-                let mut st = st.fork(None);
                 let root = st.env.try_get(&s.name).ok_or_else(|| format!("'{}'", s.name))?.clone();
                 let Val::Dt(root_ast, root_ty) = root.clone() else {
                     return Err(format!("element store through '{}' which is not a struct value", s.name));
@@ -9625,7 +9620,6 @@ impl<'a> FnVerifier<'a> {
                 Ok(vec![st])
             }
             Stmt::IndexAssign(s) => {
-                let mut st = st.fork(None);
                 let arr = st.env.try_get(&s.name).ok_or_else(|| format!("'{}'", s.name))?.try_arr()?.clone();
                 let i = self.ev0_ast(&s.index, &mut st, &[], true)?;
                 let value = self.ev0(&s.value, &mut st, &[], true)?;
@@ -9654,14 +9648,12 @@ impl<'a> FnVerifier<'a> {
                 Ok(vec![st])
             }
             Stmt::If(s) => {
-                let mut st = st.fork(None);
                 let c = self.ev0_ast(&s.cond, &mut st, &[], true)?;
                 let mut out = self.exec_block(&s.then, st.fork(Some(c.clone())))?;
                 out.extend(self.exec_block(&s.els, st.fork(Some(c.not())))?);
                 Ok(out)
             }
             Stmt::Match(s) => {
-                let mut st = st.fork(None);
                 let mut collection_update = None;
                 let sv = if let Expr::Call(call) = &s.scrutinee {
                     if matches!(call.name.as_str(), "map_get_mut" | "vec_at_mut") && !self.funcs.contains_key(&call.name) {
@@ -9757,7 +9749,6 @@ impl<'a> FnVerifier<'a> {
                 Ok(out)
             }
             Stmt::FieldAssign(s) => {
-                let mut st = st.fork(None);
                 // right-hand side first, in the state before storing (G9 A1: an environment value, an Arr for a buffer field)
                 let v = self.ev0(&s.value, &mut st, &[], true)?;
                 let (root, ty) = match st.env.try_get(&s.name) {
@@ -9770,7 +9761,6 @@ impl<'a> FnVerifier<'a> {
                 Ok(vec![st])
             }
             Stmt::Return(s) => {
-                let mut st = st.fork(None);
                 let v = match &s.value {
                     Some(e) => Some(self.ev0(e, &mut st, &[], true)?),
                     None => None,
@@ -9792,18 +9782,15 @@ impl<'a> FnVerifier<'a> {
                 Ok(vec![self.unreveal(s.reveal_scope.unwrap(), &st)])
             }
             Stmt::Assert(s) => {
-                let mut st = st;
                 let ob = self.check_assert(s, &mut st)?;
                 Ok(vec![st.fork(Some(ob))])
             }
             Stmt::Par(p) => Ok(vec![self.par(p, &st)?]),
             Stmt::ExprStmt(s) => {
-                let mut st = st.fork(None);
                 self.ev0(&s.expr, &mut st, &[], true)?;
                 Ok(vec![st])
             }
             Stmt::While(w) => {
-                let mut st = st;
                 self.loop_(Loop::While(w), &mut st)
             }
             Stmt::Break(j) | Stmt::Continue(j) => {
@@ -9811,7 +9798,6 @@ impl<'a> FnVerifier<'a> {
                 let k = self.jumps.iter().rposition(|f| j.label.is_none() || f.0 == j.label)
                     .ok_or_else(|| "break/continue outside a loop".to_string())?;
                 // R-6o-8: the jump leaves every `reveal .. in { }` block opened inside the target loop's body
-                let mut st = st;
                 let open: BTreeSet<(i64, i64)> = st.rev_scoped.values().map(|(sc, _)| *sc).collect();
                 for sc in open.difference(&self.jump_scopes[k]) {
                     st = self.unreveal(*sc, &st);
@@ -9821,7 +9807,6 @@ impl<'a> FnVerifier<'a> {
                 Ok(Vec::new())
             }
             Stmt::ForMap(w) => {
-                let mut st = st;
                 // A consumed map has no live place to frame across sibling writes.
                 if matches!(w.place, Expr::Move(_)) { return self.loop_(Loop::Map(w), &mut st); }
                 self.iter_places.push(w.place.clone());
