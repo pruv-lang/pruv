@@ -10,10 +10,14 @@
 
 use crate::ast::*;
 use crate::codegen::{
-    contract_prelude_g6, shim_helpers, CONTRACT_PRELUDE_BOOL, CONTRACT_PRELUDE_STR, CONTRACT_PRELUDE_U8, FILE_PRELUDE, G6_PRELUDE,
+    contract_prelude_g6, shim_helpers, CONTRACT_PRELUDE_BOOL, CONTRACT_PRELUDE_STR,
+    CONTRACT_PRELUDE_U8, FILE_PRELUDE, G6_PRELUDE,
 };
 use crate::emit_common::{f64_map_record, rty_g};
-use crate::foreign::{is_catalog, is_catalog_contract_only, FILE_OBSERVERS, NET_OBSERVERS, PROC_OBSERVERS, ASYNC_OBSERVERS};
+use crate::foreign::{
+    is_catalog, is_catalog_contract_only, ASYNC_OBSERVERS, FILE_OBSERVERS, NET_OBSERVERS,
+    PROC_OBSERVERS,
+};
 use crate::gtype::{encode, GType};
 use crate::llvmgen::{expr_ty, is_collection, native_vec_call_elem};
 use crate::typeinfo::{uses_array_type, uses_str};
@@ -46,17 +50,27 @@ pub fn unbox_adapter_sym(name: &str) -> String {
 pub fn cname(t: &GType) -> R<String> {
     match t.name.as_str() {
         "vec" => {
-            let a = t.args.first().ok_or_else(|| "list index out of range".to_string())?;
+            let a = t
+                .args
+                .first()
+                .ok_or_else(|| "list index out of range".to_string())?;
             Ok(format!("vec__{}", encode(a)?))
         }
         "hashmap" => {
             if t.args.len() < 2 {
                 return Err("list index out of range".to_string());
             }
-            Ok(format!("hashmap__{}__{}", encode(&t.args[0])?, encode(&t.args[1])?))
+            Ok(format!(
+                "hashmap__{}__{}",
+                encode(&t.args[0])?,
+                encode(&t.args[1])?
+            ))
         }
         "hashset" => {
-            let a = t.args.first().ok_or_else(|| "list index out of range".to_string())?;
+            let a = t
+                .args
+                .first()
+                .ok_or_else(|| "list index out of range".to_string())?;
             Ok(format!("hashset__{}", encode(a)?))
         }
         "file" => Ok("File".to_string()),
@@ -177,7 +191,12 @@ fn walk_stmt(s: &Stmt, f: &mut dyn FnMut(Node<'_>)) {
 pub(crate) fn walk_expr(e: &Expr, f: &mut dyn FnMut(Node<'_>)) {
     f(Node::Expr(e));
     match e {
-        Expr::Move(_) | Expr::Spent(_) | Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StrLit(_) | Expr::Var(_) => {}
+        Expr::Move(_)
+        | Expr::Spent(_)
+        | Expr::IntLit(_)
+        | Expr::BoolLit(_)
+        | Expr::StrLit(_)
+        | Expr::Var(_) => {}
         Expr::InoutArg(x) => walk_expr(&x.expr, f), // G5 A0
         Expr::Unary(x) => walk_expr(&x.operand, f),
         Expr::Binary(x) => {
@@ -244,21 +263,43 @@ fn add_coll(colls: &mut Colls, key: &str, err: &mut Option<String>) {
 /// Native scalar vector operations need no Rust host for an object or executable.
 pub fn native_collection_only(prog: &Program, g4: Option<&crate::modules::G4>) -> bool {
     let tt = crate::emit_common::make_type_table(prog);
-    let record_entry = prog.functions.iter().enumerate().any(|(i, f)|
-        g4.and_then(|g| g.fn_meta.get(i)).is_some_and(|mark| mark.host_entry)
-            && std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty))
-                .any(|t| crate::llvmgen::host_vec_struct(&tt, t).is_some() || crate::llvmgen::host_enum(&tt,t).is_some() || crate::llvmgen::host_tuple(&tt,t).is_some()));
+    let record_entry = prog.functions.iter().enumerate().any(|(i, f)| {
+        g4.and_then(|g| g.fn_meta.get(i))
+            .is_some_and(|mark| mark.host_entry)
+            && std::iter::once(&f.ret)
+                .chain(f.params.iter().map(|p| &p.ty))
+                .any(|t| {
+                    crate::llvmgen::host_vec_struct(&tt, t).is_some()
+                        || crate::llvmgen::host_enum(&tt, t).is_some()
+                        || crate::llvmgen::host_tuple(&tt, t).is_some()
+                })
+    });
 
     !prog.functions.iter().any(|f| f.trusted())
-        && !prog.types.iter().any(|d| d.all_fields().iter().any(|field| is_collection(&field.ty)))
-        && (record_entry || crate::llvmgen::recursive_vec_elements(prog).iter().any(|e| matches!(e.as_str(), "i64" | "bool" | "u8" | "f64")))
-        && collect(prog).is_ok_and(|(ops, handles, trusted, _)| ops.is_empty() && handles.is_empty() && trusted.is_empty())
+        && !prog
+            .types
+            .iter()
+            .any(|d| d.all_fields().iter().any(|field| is_collection(&field.ty)))
+        && (record_entry
+            || crate::llvmgen::recursive_vec_elements(prog)
+                .iter()
+                .any(|e| matches!(e.as_str(), "i64" | "bool" | "u8" | "f64")))
+        && collect(prog).is_ok_and(|(ops, handles, trusted, _)| {
+            ops.is_empty() && handles.is_empty() && trusted.is_empty()
+        })
 }
 
 /// (cats, colls, trusted, observers): cats: helper name -> (op, low types); colls: <C> -> collection type (sorted by <C>);
 /// trusted: name -> Function of the trusted declarations called from a body;
 /// observers: File helpers in Python catalog insertion order (including implicit file_size).
-fn collect<'a>(prog: &'a Program) -> R<(Cats, Colls, HashMap<String, &'a Function>, Vec<(String, Vec<GType>, Vec<GType>)>)> {
+fn collect<'a>(
+    prog: &'a Program,
+) -> R<(
+    Cats,
+    Colls,
+    HashMap<String, &'a Function>,
+    Vec<(String, Vec<GType>, Vec<GType>)>,
+)> {
     let mut cats: Cats = HashMap::new();
     let mut observers = Vec::new();
     let mut colls: Colls = BTreeMap::new();
@@ -284,14 +325,21 @@ fn collect<'a>(prog: &'a Program) -> R<(Cats, Colls, HashMap<String, &'a Functio
         add_coll(&mut colls, &f.ret, &mut err);
         let mut visit = |n: Node<'_>| match n {
             Node::Let(l) => add_coll(&mut colls, &l.ty, &mut err),
-            Node::ForMap(_) => {},
+            Node::ForMap(_) => {}
             Node::Expr(e) => {
                 if let Some(t) = expr_ty(e) {
                     add_coll(&mut colls, t, &mut err);
                 }
                 if let Expr::Call(c) = e {
                     if is_catalog(&c.name) && !is_catalog_contract_only(&c.name) {
-                        if (native_vec_call_elem(c).is_some() || c.name.starts_with("string_") || matches!(c.name.as_str(), "str_parse_i64" | "str_into_string" | "str_cmp")) && !fmap.contains_key(c.name.as_str()) {
+                        if (native_vec_call_elem(c).is_some()
+                            || c.name.starts_with("string_")
+                            || matches!(
+                                c.name.as_str(),
+                                "str_parse_i64" | "str_into_string" | "str_cmp"
+                            ))
+                            && !fmap.contains_key(c.name.as_str())
+                        {
                             return;
                         }
                         let (low, src) = inst_types(c);
@@ -311,7 +359,8 @@ fn collect<'a>(prog: &'a Program) -> R<(Cats, Colls, HashMap<String, &'a Functio
                                 }
                                 cats.entry(h).or_insert((c.name.clone(), low));
                                 // helper edges (incl. G10 proc/net A3 bounds guards): pruvc/data/shim_edges.json
-                                for (caller, bound) in crate::shared_tables::shim_edges::SHIM_EDGES {
+                                for (caller, bound) in crate::shared_tables::shim_edges::SHIM_EDGES
+                                {
                                     if c.name == *caller {
                                         let bh = format!("pruv_g6_{}", bound);
                                         if !cats.contains_key(&bh) {
@@ -336,7 +385,12 @@ fn collect<'a>(prog: &'a Program) -> R<(Cats, Colls, HashMap<String, &'a Functio
             }
         };
         walk_stmts(&f.body, &mut visit);
-        for e in f.requires.iter().chain(f.ensures.iter()).chain(f.cost.iter()) {
+        for e in f
+            .requires
+            .iter()
+            .chain(f.ensures.iter())
+            .chain(f.cost.iter())
+        {
             walk_expr(e, &mut |n| {
                 if let Node::Expr(Expr::Call(c)) = &n {
                     if FILE_OBSERVERS.contains(&c.name.as_str())
@@ -479,11 +533,15 @@ fn fn_text(sym: &str, params: &str, ret: Option<&str>, body: &str) -> String {
         None => String::new(),
         Some(r) => format!(" -> {}", r),
     };
-    format!("#[unsafe(no_mangle)]\npub extern \"C\" fn {}({}){} {{\n    {}\n}}\n", sym, params, r, body)
+    format!(
+        "#[unsafe(no_mangle)]\npub extern \"C\" fn {}({}){} {{\n    {}\n}}\n",
+        sym, params, r, body
+    )
 }
 
 fn low_at(low: &[GType], i: usize) -> R<&GType> {
-    low.get(i).ok_or_else(|| "tuple index out of range".to_string())
+    low.get(i)
+        .ok_or_else(|| "tuple index out of range".to_string())
 }
 
 fn vec_clear_adapter(helper: &str, elem: &GType) -> String {
@@ -512,33 +570,57 @@ fn vec_reserve_adapter(helper: &str, elem: &GType, checked: bool) -> String {
 }
 
 fn capacity_adapter(sym: &str, table: &str) -> String {
-    fn_text(sym, "n: i64", Some("PruvH"),
-        &format!("pruv_g6_guard(|| pruv_g6_new::<{table}>(<{table}>::with_capacity(n as usize)))"))
+    fn_text(
+        sym,
+        "n: i64",
+        Some("PruvH"),
+        &format!("pruv_g6_guard(|| pruv_g6_new::<{table}>(<{table}>::with_capacity(n as usize)))"),
+    )
 }
 
 /// LG-SET-1: an i64 `HashSet` is the host's `std::collections::HashSet` (hand Rust's table); one adapter per op.
 fn set_adapter(helper: &str, op: &str, k: &GType, checked: bool) -> R<String> {
     if k.to_key() != "i64" {
-        return Err(format!("foreign_shim: no set adapter for key {}", k.to_key()));
+        return Err(format!(
+            "foreign_shim: no set adapter for key {}",
+            k.to_key()
+        ));
     }
     let set = rty_t(&GType::new("hashset", vec![k.clone()]));
     let sym = adapter_sym(helper);
     Ok(match op {
         "set_with_capacity" => capacity_adapter(&sym, &set),
-        "set_new" => fn_text(&sym, "", Some("PruvH"), &format!("pruv_g6_guard(|| pruv_g6_new::<{set}>(<{set}>::new()))")),
-        "set_contains" => fn_text(&sym, "s: PruvH, k: i64", Some("i64"),
-            &format!("pruv_g6_guard(|| pruv_g6_ref::<{set}>(s).contains(&k) as i64)")),
+        "set_new" => fn_text(
+            &sym,
+            "",
+            Some("PruvH"),
+            &format!("pruv_g6_guard(|| pruv_g6_new::<{set}>(<{set}>::new()))"),
+        ),
+        "set_contains" => fn_text(
+            &sym,
+            "s: PruvH, k: i64",
+            Some("i64"),
+            &format!("pruv_g6_guard(|| pruv_g6_ref::<{set}>(s).contains(&k) as i64)"),
+        ),
         "set_insert" | "set_remove" => {
             let check = if checked && op == "set_insert" {
                 "if !(o.len() < (1usize << 40) || o.contains(&k)) { return -1; } "
             } else {
                 ""
             };
-            let call = if op == "set_insert" { "o.insert(k)" } else { "o.remove(&k)" };
+            let call = if op == "set_insert" {
+                "o.insert(k)"
+            } else {
+                "o.remove(&k)"
+            };
             fn_text(&sym, "s: PruvH, k: i64", Some("i64"),
                 &format!("pruv_g6_guard(|| {{ if s.is_null() {{ pruv_g6_repr(\"null handle\") }} let o = unsafe {{ &mut *(s as *mut {set}) }}; {check}{call} as i64 }})"))
         }
-        _ => return Err(format!("foreign_shim: no adapter for catalog operation {op}")),
+        _ => {
+            return Err(format!(
+                "foreign_shim: no adapter for catalog operation {op}"
+            ))
+        }
     })
 }
 
@@ -546,23 +628,52 @@ fn set_adapter(helper: &str, op: &str, k: &GType, checked: bool) -> R<String> {
 fn map_contains_adapter(helper: &str, low: &[GType]) -> R<String> {
     let k = low_at(low, 0)?;
     if k.to_key() != "i64" {
-        return Err(format!("foreign_shim: no map_contains adapter for key {}", k.to_key()));
+        return Err(format!(
+            "foreign_shim: no map_contains adapter for key {}",
+            k.to_key()
+        ));
     }
-    let map = rty_t(&GType::new("hashmap", vec![k.clone(), low_at(low, 1)?.clone()]));
-    Ok(fn_text(&adapter_sym(helper), "m: PruvH, k: i64", Some("i64"),
-        &format!("pruv_g6_guard(|| pruv_g6_ref::<{map}>(m).contains_key(&k) as i64)")))
+    let map = rty_t(&GType::new(
+        "hashmap",
+        vec![k.clone(), low_at(low, 1)?.clone()],
+    ));
+    Ok(fn_text(
+        &adapter_sym(helper),
+        "m: PruvH, k: i64",
+        Some("i64"),
+        &format!("pruv_g6_guard(|| pruv_g6_ref::<{map}>(m).contains_key(&k) as i64)"),
+    ))
 }
 
-fn compound_map_adapter(sym: &str, helper: &str, op: &str, map: &str, k: &GType, v: &GType) -> String {
+fn compound_map_adapter(
+    sym: &str,
+    helper: &str,
+    op: &str,
+    map: &str,
+    k: &GType,
+    v: &GType,
+) -> String {
     let optional = v.to_key() == "option<f64>";
-    let wire = if optional { "pruv_g6_opt_f64".into() } else { rty_t(v) };
+    let wire = if optional {
+        "pruv_g6_opt_f64".into()
+    } else {
+        rty_t(v)
+    };
     let key = cin(k, "k");
     if op == "map_insert" {
-        let read = if optional { "raw.present.then_some(raw.value)" } else { "raw" };
+        let read = if optional {
+            "raw.present.then_some(raw.value)"
+        } else {
+            "raw"
+        };
         fn_text(sym, &format!("m: PruvH, k: i64, v: *const {wire}"), Some("PruvH"),
             &format!("pruv_g6_guard(|| {{ let raw = unsafe {{ *v }}; pruv_g6_upd::<{map}, _>(m, |o| {helper}(o, {key}, {read})) }})"))
     } else {
-        let write = if optional { "pruv_g6_opt_f64 { present: x.is_some(), value: x.unwrap_or(0.0) }" } else { "x" };
+        let write = if optional {
+            "pruv_g6_opt_f64 { present: x.is_some(), value: x.unwrap_or(0.0) }"
+        } else {
+            "x"
+        };
         fn_text(sym, &format!("m: PruvH, k: i64, tag: *mut i64, val: *mut {wire}"), None,
             &format!("pruv_g6_guard(|| {{ let value = {helper}(pruv_g6_ref::<{map}>(m), {key}); unsafe {{ *tag = value.is_some() as i64; if let ::std::option::Option::Some(x) = value {{ val.write({write}); }} }} }})"))
     }
@@ -576,7 +687,9 @@ fn cat_adapter(helper: &str, op: &str, low: &[GType]) -> R<String> {
     if op.starts_with("proc_") {
         return proc_adapter(&s, helper, op);
     }
-    if op.starts_with("ev_") { return async_adapter(&s, helper, op); }
+    if op.starts_with("ev_") {
+        return async_adapter(&s, helper, op);
+    }
     if op.starts_with("net_") {
         return net_adapter(&s, helper, op);
     }
@@ -598,7 +711,9 @@ fn cat_adapter(helper: &str, op: &str, low: &[GType]) -> R<String> {
         return Err(format!("foreign_shim: unsupported catalog operation {op}"));
     }
     if let (Some(k), Some(v)) = (k, v) {
-        if matches!(op, "map_insert" | "map_get") && !matches!(v.name.as_str(), "f64" | "bool" | "i64") {
+        if matches!(op, "map_insert" | "map_get")
+            && !matches!(v.name.as_str(), "f64" | "bool" | "i64")
+        {
             return Ok(compound_map_adapter(&s, helper, op, &c, k, v));
         }
     }
@@ -679,14 +794,24 @@ fn cat_adapter(helper: &str, op: &str, low: &[GType]) -> R<String> {
                 ),
             ))
         }
-        _ => Err(format!("foreign_shim: no adapter for catalog operation {}", op)),
+        _ => Err(format!(
+            "foreign_shim: no adapter for catalog operation {}",
+            op
+        )),
     }
 }
 
 fn file_adapter(sym: &str, helper: &str, op: &str) -> String {
     if matches!(op, "file_open_read" | "file_create") {
-        return fn_text(sym, "p: *const u8, n: i64", Some("PruvH"),
-            &format!("pruv_g6_guard(|| pruv_g6_new({}(pruv_g6_str(p, n))))", helper));
+        return fn_text(
+            sym,
+            "p: *const u8, n: i64",
+            Some("PruvH"),
+            &format!(
+                "pruv_g6_guard(|| pruv_g6_new({}(pruv_g6_str(p, n))))",
+                helper
+            ),
+        );
     }
     let mut params = "h: PruvH".to_string();
     let mut arg = "";
@@ -695,22 +820,41 @@ fn file_adapter(sym: &str, helper: &str, op: &str) -> String {
         arg = ", i";
     }
     if FILE_OBSERVERS.contains(&op) {
-        return fn_text(sym, &params, Some("i64"),
-            &format!("pruv_g6_guard(|| {}(pruv_g6_ref::<pruv_File>(h){}) as i64)", helper, arg));
+        return fn_text(
+            sym,
+            &params,
+            Some("i64"),
+            &format!(
+                "pruv_g6_guard(|| {}(pruv_g6_ref::<pruv_File>(h){}) as i64)",
+                helper, arg
+            ),
+        );
     }
     let mut body = String::new();
     if matches!(op, "file_write_str" | "file_write_bytes") {
         params.push_str(", p: *const u8, n: i64");
         arg = ", pruv_data";
-        let conv = if op == "file_write_str" { "pruv_g6_str(p, n)" } else { "pruv_g6_slice::<u8>(p, n)" };
+        let conv = if op == "file_write_str" {
+            "pruv_g6_str(p, n)"
+        } else {
+            "pruv_g6_slice::<u8>(p, n)"
+        };
         body.push_str(&format!("let pruv_data = {}; ", conv));
     }
     // Consume the box before the A2 helper; File has no Default placeholder.
     body.push_str(r#"if h.is_null() { pruv_g6_repr("null handle") } let f: pruv_File = unsafe { *::std::boxed::Box::from_raw(h as *mut pruv_File) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); "#);
     let call = format!("{}(f{})", helper, arg);
-    body.push_str(&if op == "file_close" { format!("{} as i64", call) } else { format!("pruv_g6_new({})", call) });
-    fn_text(sym, &params, Some(if op == "file_close" { "i64" } else { "PruvH" }),
-        &format!("pruv_g6_guard(|| {{ {} }})", body))
+    body.push_str(&if op == "file_close" {
+        format!("{} as i64", call)
+    } else {
+        format!("pruv_g6_new({})", call)
+    });
+    fn_text(
+        sym,
+        &params,
+        Some(if op == "file_close" { "i64" } else { "PruvH" }),
+        &format!("pruv_g6_guard(|| {{ {} }})", body),
+    )
 }
 
 /// G10 proc A3: take a Process / ProcessArgs box out of its handle (no Default placeholder; the handle is dead)
@@ -729,22 +873,42 @@ fn proc_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
     let (p_ty, a_ty) = ("pruv_Process", "pruv_ProcessArgs");
     match op {
         "proc_alive" | "proc_group_gone" => {
-            return Ok(fn_text(sym, "pid: i64", Some("i64"), &format!("pruv_g6_guard(|| {helper}(pid) as i64)")));
+            return Ok(fn_text(
+                sym,
+                "pid: i64",
+                Some("i64"),
+                &format!("pruv_g6_guard(|| {helper}(pid) as i64)"),
+            ));
         }
         "proc_pause" => {
-            return Ok(fn_text(sym, "ms: i64", None, &format!("pruv_g6_guard(|| {helper}(ms))")));
+            return Ok(fn_text(
+                sym,
+                "ms: i64",
+                None,
+                &format!("pruv_g6_guard(|| {helper}(ms))"),
+            ));
         }
         "proc_signal_raw" => {
-            return Ok(fn_text(sym, "pid: i64, group: i64, sig: i64", Some("i64"),
-                &format!("pruv_g6_guard(|| {helper}(pid, group != 0, sig))")));
+            return Ok(fn_text(
+                sym,
+                "pid: i64, group: i64, sig: i64",
+                Some("i64"),
+                &format!("pruv_g6_guard(|| {helper}(pid, group != 0, sig))"),
+            ));
         }
         "proc_signal" => {
-            return Ok(fn_text(sym, "pid: i64, group: i64, force: i64, tag: *mut i64, val: *mut i64", None,
-                &format!(r#"pruv_g6_guard(|| {{
+            return Ok(fn_text(
+                sym,
+                "pid: i64, group: i64, force: i64, tag: *mut i64, val: *mut i64",
+                None,
+                &format!(
+                    r#"pruv_g6_guard(|| {{
         let (tag, val) = (pruv_g6_out(tag), pruv_g6_out(val));
         let result = {helper}(pid, group != 0, force != 0);
         unsafe {{ *tag = result.is_some() as i64; *val = result.unwrap_or(false) as i64; }}
-    }})"#)));
+    }})"#
+                ),
+            ));
         }
         "proc_run" | "proc_start_id" | "proc_start_marker" => {
             // All Result<String> producers copy the output into runtime-owned storage.
@@ -774,7 +938,12 @@ fn proc_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
     })"#.replace("CALL", call).replace("HELPER", helper)));
         }
         "proc_args_new" => {
-            return Ok(fn_text(sym, "", Some("PruvH"), &format!("pruv_g6_guard(|| pruv_g6_new({}()))", helper)));
+            return Ok(fn_text(
+                sym,
+                "",
+                Some("PruvH"),
+                &format!("pruv_g6_guard(|| pruv_g6_new({}()))", helper),
+            ));
         }
         "proc_args_push" => {
             return Ok(fn_text(sym, "a: PruvH, p: *const u8, n: i64", Some("PruvH"), &format!(
@@ -782,8 +951,12 @@ fn proc_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
                 proc_consume("a", a_ty), helper)));
         }
         "proc_args_len" => {
-            return Ok(fn_text(sym, "a: PruvH", Some("i64"),
-                &format!("pruv_g6_guard(|| {}(pruv_g6_ref::<{}>(a)))", helper, a_ty)));
+            return Ok(fn_text(
+                sym,
+                "a: PruvH",
+                Some("i64"),
+                &format!("pruv_g6_guard(|| {}(pruv_g6_ref::<{}>(a)))", helper, a_ty),
+            ));
         }
         "proc_spawn" | "proc_spawn_quiet" | "proc_spawn_detached" | "proc_spawn_direct" => {
             return Ok(fn_text(sym, "p: *const u8, n: i64, a: PruvH, q: *const u8, m: i64", Some("PruvH"), &format!(
@@ -798,15 +971,23 @@ fn proc_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
             return Ok(fn_text(sym, "p: *const u8, n: i64, a: PruvH, q: *const u8, m: i64, en: PruvH, ev: PruvH, cols: i64, rows: i64", Some("PruvH"), &format!(
                 "pruv_g6_guard(|| pruv_g6_new({helper}(pruv_g6_str(p, n), pruv_g6_ref::<{a_ty}>(a), pruv_g6_str(q, m), pruv_g6_ref::<{a_ty}>(en), pruv_g6_ref::<{a_ty}>(ev), cols, rows)))")));
         }
-        "proc_spawn_direct_env" | "proc_spawn_stream" | "proc_spawn_env" | "proc_spawn_env_quiet" => {
+        "proc_spawn_direct_env"
+        | "proc_spawn_stream"
+        | "proc_spawn_env"
+        | "proc_spawn_env_quiet" => {
             return Ok(fn_text(sym, "p: *const u8, n: i64, a: PruvH, q: *const u8, m: i64, en: PruvH, ev: PruvH", Some("PruvH"), &format!(
                 "pruv_g6_guard(|| {{ let pruv_prog: &str = pruv_g6_str(p, n); let pruv_cwd: &str = pruv_g6_str(q, m); \
                  pruv_g6_new({}(pruv_prog, pruv_g6_ref::<{}>(a), pruv_cwd, pruv_g6_ref::<{}>(en), pruv_g6_ref::<{}>(ev))) }})",
                 helper, a_ty, a_ty, a_ty)));
         }
-        "proc_write_str" | "proc_write_bytes" | "proc_close_stdin" | "proc_read" | "proc_read_all" => {
+        "proc_write_str" | "proc_write_bytes" | "proc_close_stdin" | "proc_read"
+        | "proc_read_all" => {
             let (params, pre, arg) = match op {
-                "proc_write_str" => ("h: PruvH, p: *const u8, n: i64", "let pruv_d: &str = pruv_g6_str(p, n); ", ", pruv_d"),
+                "proc_write_str" => (
+                    "h: PruvH, p: *const u8, n: i64",
+                    "let pruv_d: &str = pruv_g6_str(p, n); ",
+                    ", pruv_d",
+                ),
                 "proc_write_bytes" => (
                     "h: PruvH, p: *const u8, n: i64",
                     "let pruv_d: &[u8] = pruv_g6_slice::<u8>(p, n); ",
@@ -815,8 +996,18 @@ fn proc_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
                 "proc_read" => ("h: PruvH, stream: i64, max: i64", "", ", stream, max"),
                 _ => ("h: PruvH", "", ""),
             };
-            return Ok(fn_text(sym, params, Some("PruvH"), &format!(
-                "pruv_g6_guard(|| {{ {}{}pruv_g6_new({}(pruv_o{})) }})", pre, proc_consume("h", p_ty), helper, arg)));
+            return Ok(fn_text(
+                sym,
+                params,
+                Some("PruvH"),
+                &format!(
+                    "pruv_g6_guard(|| {{ {}{}pruv_g6_new({}(pruv_o{})) }})",
+                    pre,
+                    proc_consume("h", p_ty),
+                    helper,
+                    arg
+                ),
+            ));
         }
         "proc_wait" | "proc_kill" => {
             return Ok(fn_text(sym, "h: PruvH, tag: *mut i64, val: *mut i64", None, &format!(
@@ -841,11 +1032,31 @@ fn proc_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
         "proc_byte" => ("h: PruvH, stream: i64, i: i64", ", stream, i"),
         _ => ("h: PruvH", ""),
     };
-    if matches!(op, "proc_resize" | "proc_pid" | "proc_ok" | "proc_error" | "proc_stdin_open" | "proc_eof" | "proc_size" | "proc_byte") {
-        return Ok(fn_text(sym, params, Some("i64"),
-            &format!("pruv_g6_guard(|| {}(pruv_g6_ref::<{}>(h){}) as i64)", helper, p_ty, arg)));
+    if matches!(
+        op,
+        "proc_resize"
+            | "proc_pid"
+            | "proc_ok"
+            | "proc_error"
+            | "proc_stdin_open"
+            | "proc_eof"
+            | "proc_size"
+            | "proc_byte"
+    ) {
+        return Ok(fn_text(
+            sym,
+            params,
+            Some("i64"),
+            &format!(
+                "pruv_g6_guard(|| {}(pruv_g6_ref::<{}>(h){}) as i64)",
+                helper, p_ty, arg
+            ),
+        ));
     }
-    Err(format!("foreign_shim: no adapter for catalog operation {}", op))
+    Err(format!(
+        "foreign_shim: no adapter for catalog operation {}",
+        op
+    ))
 }
 
 /// G10 net A3 (G10_NET_SPEC 6): adapters of the A2 helpers, parallel to proc_adapter (_net_adapter of foreign_shim.py).
@@ -861,12 +1072,24 @@ fn net_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
                 "pruv_g6_guard(|| {{ let pruv_h: &str = pruv_g6_str(p, n); pruv_g6_new({}(pruv_h, port)) }})", helper)));
         }
         "net_accept" => {
-            return Ok(fn_text(sym, "l: PruvH", Some("PruvH"), &format!(
-                "pruv_g6_guard(|| pruv_g6_new({}(pruv_g6_ref::<{}>(l))))", helper, l_ty)));
+            return Ok(fn_text(
+                sym,
+                "l: PruvH",
+                Some("PruvH"),
+                &format!(
+                    "pruv_g6_guard(|| pruv_g6_new({}(pruv_g6_ref::<{}>(l))))",
+                    helper, l_ty
+                ),
+            ));
         }
-        "net_write_str" | "net_write_bytes" | "net_shutdown_write" | "net_set_timeout" | "net_read" | "net_read_all" => {
+        "net_write_str" | "net_write_bytes" | "net_shutdown_write" | "net_set_timeout"
+        | "net_read" | "net_read_all" => {
             let (params, pre, arg) = match op {
-                "net_write_str" => ("h: PruvH, p: *const u8, n: i64", "let pruv_d: &str = pruv_g6_str(p, n); ", ", pruv_d"),
+                "net_write_str" => (
+                    "h: PruvH, p: *const u8, n: i64",
+                    "let pruv_d: &str = pruv_g6_str(p, n); ",
+                    ", pruv_d",
+                ),
                 "net_write_bytes" => (
                     "h: PruvH, p: *const u8, n: i64",
                     "let pruv_d: &[u8] = pruv_g6_slice::<u8>(p, n); ",
@@ -876,11 +1099,25 @@ fn net_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
                 "net_read" => ("h: PruvH, max: i64", "", ", max"),
                 _ => ("h: PruvH", "", ""),
             };
-            return Ok(fn_text(sym, params, Some("PruvH"), &format!(
-                "pruv_g6_guard(|| {{ {}{}pruv_g6_new({}(pruv_o{})) }})", pre, proc_consume("h", s_ty), helper, arg)));
+            return Ok(fn_text(
+                sym,
+                params,
+                Some("PruvH"),
+                &format!(
+                    "pruv_g6_guard(|| {{ {}{}pruv_g6_new({}(pruv_o{})) }})",
+                    pre,
+                    proc_consume("h", s_ty),
+                    helper,
+                    arg
+                ),
+            ));
         }
         "net_close" | "net_listener_close" => {
-            let t = if op == "net_listener_close" { l_ty } else { s_ty };
+            let t = if op == "net_listener_close" {
+                l_ty
+            } else {
+                s_ty
+            };
             return Ok(fn_text(sym, "h: PruvH, tag: *mut i64, val: *mut i64", None, &format!(
                 "pruv_g6_guard(|| {{ let pruv_t: *mut i64 = pruv_g6_out(tag); let pruv_v: *mut i64 = pruv_g6_out(val); \
                  {}let pruv_r: ::std::result::Result<i64, i64> = {}(pruv_o); \
@@ -902,15 +1139,38 @@ fn net_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
         "net_byte" => ("h: PruvH, i: i64", ", i"),
         _ => ("h: PruvH", ""),
     };
-    if matches!(op, "net_ok" | "net_error" | "net_write_open" | "net_eof" | "net_size" | "net_byte") {
-        return Ok(fn_text(sym, params, Some("i64"),
-            &format!("pruv_g6_guard(|| {}(pruv_g6_ref::<{}>(h){}) as i64)", helper, s_ty, arg)));
+    if matches!(
+        op,
+        "net_ok" | "net_error" | "net_write_open" | "net_eof" | "net_size" | "net_byte"
+    ) {
+        return Ok(fn_text(
+            sym,
+            params,
+            Some("i64"),
+            &format!(
+                "pruv_g6_guard(|| {}(pruv_g6_ref::<{}>(h){}) as i64)",
+                helper, s_ty, arg
+            ),
+        ));
     }
-    if matches!(op, "net_listener_ok" | "net_listener_error" | "net_listener_port") {
-        return Ok(fn_text(sym, params, Some("i64"),
-            &format!("pruv_g6_guard(|| {}(pruv_g6_ref::<{}>(h)) as i64)", helper, l_ty)));
+    if matches!(
+        op,
+        "net_listener_ok" | "net_listener_error" | "net_listener_port"
+    ) {
+        return Ok(fn_text(
+            sym,
+            params,
+            Some("i64"),
+            &format!(
+                "pruv_g6_guard(|| {}(pruv_g6_ref::<{}>(h)) as i64)",
+                helper, l_ty
+            ),
+        ));
     }
-    Err(format!("foreign_shim: no adapter for catalog operation {}", op))
+    Err(format!(
+        "foreign_shim: no adapter for catalog operation {}",
+        op
+    ))
 }
 
 fn trusted_params(f: &Function, tt: &crate::typeinfo::TypeTable) -> R<(Vec<String>, Vec<String>)> {
@@ -956,9 +1216,16 @@ fn trusted_params(f: &Function, tt: &crate::typeinfo::TypeTable) -> R<(Vec<Strin
                 let n = crate::llvmgen::words(tt, ty)?;
                 params.push(format!("a{i}: *const i64"));
                 let expr = crate::bindings::rs_de(tt, ty, "words", 0)?;
-                args.push(format!("{{ let words = pruv_g6_slice(a{i}, {n}); {expr} }}"));
+                args.push(format!(
+                    "{{ let words = pruv_g6_slice(a{i}, {n}); {expr} }}"
+                ));
             }
-            other => return Err(format!("foreign_shim: unsupported trusted parameter type {}", other)),
+            other => {
+                return Err(format!(
+                    "foreign_shim: unsupported trusted parameter type {}",
+                    other
+                ))
+            }
         }
     }
     Ok((params, args))
@@ -1007,7 +1274,11 @@ fn trusted_adapter(f: &Function, tt: &crate::typeinfo::TypeTable) -> R<String> {
              unsafe {{ *data = pruv_p; *len = pruv_v.len() as i64; }} }})")));
     }
     if crate::gtype::key_is_owned_descriptor(&f.ret) {
-        let into_vec = if f.ret == "string" { ".into_bytes()" } else { "" };
+        let into_vec = if f.ret == "string" {
+            ".into_bytes()"
+        } else {
+            ""
+        };
         let mut params = params;
         params.push("out: *mut super::pruv_owned::PruvOwnedRaw".into());
         return Ok(fn_text(&s, &params.join(", "), None, &format!(
@@ -1019,7 +1290,9 @@ fn trusted_adapter(f: &Function, tt: &crate::typeinfo::TypeTable) -> R<String> {
              unsafe {{ out.write(super::pruv_owned::PruvOwnedRaw {{ data, len: v.len() as i64, cap: v.capacity() as i64 }}); }} }})")));
     }
     // SD-LANG-37 R-6z1-7e: an Option / Result of scalars is written as words like a tuple
-    if crate::gtype::is_tuple_name(&f.ret) || crate::foreign::scalar_opt_result(&GType::from_key(&f.ret)) {
+    if crate::gtype::is_tuple_name(&f.ret)
+        || crate::foreign::scalar_opt_result(&GType::from_key(&f.ret))
+    {
         let mut params = params;
         params.push("out: *mut i64".into());
         let n = crate::llvmgen::words(tt, &f.ret)?;
@@ -1029,28 +1302,53 @@ fn trusted_adapter(f: &Function, tt: &crate::typeinfo::TypeTable) -> R<String> {
     }
     if is_collection(&f.ret) {
         // G6b: the helper checked the result; box it once, even when empty
-        return Ok(fn_text(&s, &ps, Some("PruvH"), &format!("pruv_g6_guard(|| pruv_g6_new({}))", call)));
+        return Ok(fn_text(
+            &s,
+            &ps,
+            Some("PruvH"),
+            &format!("pruv_g6_guard(|| pruv_g6_new({}))", call),
+        ));
     }
     if f.ret == "unit" {
-        return Ok(fn_text(&s, &ps, None, &format!("pruv_g6_guard(|| {{ {}; }})", call)));
+        return Ok(fn_text(
+            &s,
+            &ps,
+            None,
+            &format!("pruv_g6_guard(|| {{ {}; }})", call),
+        ));
     }
     if f.ret == "bool" {
         return Ok(fn_text(
             &s,
             &ps,
             Some("i64"),
-            &format!("pruv_g6_guard(|| {{ let pruv_r: bool = {}; pruv_r as i64 }})", call),
+            &format!(
+                "pruv_g6_guard(|| {{ let pruv_r: bool = {}; pruv_r as i64 }})",
+                call
+            ),
         ));
     }
-    Ok(fn_text(&s, &ps, Some(&f.ret), &format!("pruv_g6_guard(|| {})", call)))
+    Ok(fn_text(
+        &s,
+        &ps,
+        Some(&f.ret),
+        &format!("pruv_g6_guard(|| {})", call),
+    ))
 }
 
 fn coll_adapters(t: &GType) -> R<String> {
     let c = rty_t(t);
-    if matches!(t.name.as_str(), "file" | "process" | "process_args" | "socket" | "listener" | "loop") {
+    if matches!(
+        t.name.as_str(),
+        "file" | "process" | "process_args" | "socket" | "listener" | "loop"
+    ) {
         // G10: a handle has no len adapter
-        return Ok(fn_text(&format!("{}drop__{}", PREFIX, cname(t)?), "h: PruvH", None,
-            &format!("pruv_g6_guard(|| pruv_g6_free::<pruv_{}>(h))", cname(t)?)));
+        return Ok(fn_text(
+            &format!("{}drop__{}", PREFIX, cname(t)?),
+            "h: PruvH",
+            None,
+            &format!("pruv_g6_guard(|| pruv_g6_free::<pruv_{}>(h))", cname(t)?),
+        ));
     }
     let mut out = fn_text(
         &format!("{}len__{}", PREFIX, cname(t)?),
@@ -1108,15 +1406,26 @@ pub fn build_shim(
         out.push(FILE_PRELUDE.to_string());
     }
     if crate::foreign::first_async_use(prog).is_some() {
-        out.push(crate::codegen::async_proc_prelude(&std::env::var("PRUV_PROC_TEST_HOOK").unwrap_or_default(), &std::env::var("PRUV_ASYNC_TEST_HOOK").unwrap_or_default()));
+        out.push(crate::codegen::async_proc_prelude(
+            &std::env::var("PRUV_PROC_TEST_HOOK").unwrap_or_default(),
+            &std::env::var("PRUV_ASYNC_TEST_HOOK").unwrap_or_default(),
+        ));
     } else if crate::foreign::first_proc_use(prog).is_some() {
-        out.push(crate::codegen::proc_prelude(&std::env::var("PRUV_PROC_TEST_HOOK").unwrap_or_default()));
+        out.push(crate::codegen::proc_prelude(
+            &std::env::var("PRUV_PROC_TEST_HOOK").unwrap_or_default(),
+        ));
     }
-    if crate::foreign::first_net_use(prog).is_some() || crate::foreign::first_async_use(prog).is_some() {
-        out.push(crate::codegen::net_prelude(&std::env::var("PRUV_NET_TEST_HOOK").unwrap_or_default()));
+    if crate::foreign::first_net_use(prog).is_some()
+        || crate::foreign::first_async_use(prog).is_some()
+    {
+        out.push(crate::codegen::net_prelude(
+            &std::env::var("PRUV_NET_TEST_HOOK").unwrap_or_default(),
+        ));
     }
     if crate::foreign::first_async_use(prog).is_some() {
-        out.push(crate::codegen::async_prelude(&std::env::var("PRUV_ASYNC_TEST_HOOK").unwrap_or_default()));
+        out.push(crate::codegen::async_prelude(
+            &std::env::var("PRUV_ASYNC_TEST_HOOK").unwrap_or_default(),
+        ));
     }
     out.push(contract_prelude_g6());
     if uses_array_type(prog, "array_u8") || g10 {
@@ -1133,27 +1442,56 @@ pub fn build_shim(
     if pre.is_empty() {
         out.push(BRIDGE_RUNTIME.to_string());
     } else {
-        out.push(BRIDGE_RUNTIME.replace(&format!("pub static {}", BRIDGE_SYM), &format!("pub static {}{}", pre, BRIDGE_SYM)));
+        out.push(BRIDGE_RUNTIME.replace(
+            &format!("pub static {}", BRIDGE_SYM),
+            &format!("pub static {}{}", pre, BRIDGE_SYM),
+        ));
     }
-    if !unbox.is_empty() || trusted.values().any(|f| crate::gtype::key_is_owned_descriptor(&f.ret)) {
+    if !unbox.is_empty()
+        || trusted
+            .values()
+            .any(|f| crate::gtype::key_is_owned_descriptor(&f.ret))
+    {
         out.push(TAKE_RUNTIME.to_string());
     }
-    let map_values: std::collections::HashSet<_> = colls.values()
-        .filter(|t| t.name == "hashmap").filter_map(|t| t.args.get(1)).map(GType::to_key).collect();
+    let map_values: std::collections::HashSet<_> = colls
+        .values()
+        .filter(|t| t.name == "hashmap")
+        .filter_map(|t| t.args.get(1))
+        .map(GType::to_key)
+        .collect();
     if map_values.contains("option<f64>") {
         out.push("#[repr(C)] #[derive(Clone, Copy)] struct pruv_g6_opt_f64 { present: bool, value: f64 }".into());
     }
     let mut mirrors: Vec<&str> = Vec::new();
-    for d in prog.types.iter().filter(|d| map_values.contains(d.name()) && f64_map_record(d, &prog.types)) {
+    for d in prog
+        .types
+        .iter()
+        .filter(|d| map_values.contains(d.name()) && f64_map_record(d, &prog.types))
+    {
         crate::emit_common::flat_record_closure(d, &prog.types, &mut mirrors);
     }
-    for d in mirrors.iter().filter_map(|n| prog.types.iter().find(|d| d.name() == *n)) {
-        let fields: Vec<_> = d.all_fields().iter().map(|f| format!("{}: {}", f.name, f.ty)).collect();
-        out.push(format!("#[repr(C)] #[derive(Clone, Copy, PartialEq)] struct {} {{ {} }}", d.name(), fields.join(", ")));
+    for d in mirrors
+        .iter()
+        .filter_map(|n| prog.types.iter().find(|d| d.name() == *n))
+    {
+        let fields: Vec<_> = d
+            .all_fields()
+            .iter()
+            .map(|f| format!("{}: {}", f.name, f.ty))
+            .collect();
+        out.push(format!(
+            "#[repr(C)] #[derive(Clone, Copy, PartialEq)] struct {} {{ {} }}",
+            d.name(),
+            fields.join(", ")
+        ));
     }
     let tt = crate::emit_common::make_type_table(prog);
-    if trusted.values().any(|f| std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty))
-        .any(|ty| crate::gtype::is_tuple_name(ty))) {
+    if trusted.values().any(|f| {
+        std::iter::once(&f.ret)
+            .chain(f.params.iter().map(|p| &p.ty))
+            .any(|ty| crate::gtype::is_tuple_name(ty))
+    }) {
         for decl in &prog.types {
             if let TypeDecl::Struct(s) = decl {
                 if crate::gtype::is_tuple_name(&s.name) && crate::foreign::trusted_value(&s.name) {
@@ -1175,24 +1513,53 @@ pub fn build_shim(
         }
     }
     // The Rust backend emits reserve inline, so shim_helpers has no item for it.
-    let checked = !verified || foreign_checks == "all" || prog.functions.iter().any(|f| f.trusted());
-    for (name, (_, low)) in cats.iter().filter(|(_, (op, _))| op == "vec_reserve").collect::<BTreeMap<_, _>>() {
+    let checked =
+        !verified || foreign_checks == "all" || prog.functions.iter().any(|f| f.trusted());
+    for (name, (_, low)) in cats
+        .iter()
+        .filter(|(_, (op, _))| op == "vec_reserve")
+        .collect::<BTreeMap<_, _>>()
+    {
         adapters.push(vec_reserve_adapter(name, low_at(low, 0)?, checked));
     }
-    for (name, (_, low)) in cats.iter().filter(|(_, (op, _))| op == "vec_clear").collect::<BTreeMap<_, _>>() {
+    for (name, (_, low)) in cats
+        .iter()
+        .filter(|(_, (op, _))| op == "vec_clear")
+        .collect::<BTreeMap<_, _>>()
+    {
         adapters.push(vec_clear_adapter(name, low_at(low, 0)?));
     }
     // LG-SET-1: the Rust backend emits set operations inline, so the i64 set adapters are written here.
-    for (name, (op, low)) in cats.iter().filter(|(_, (op, _))| op.starts_with("set_")).collect::<BTreeMap<_, _>>() {
+    for (name, (op, low)) in cats
+        .iter()
+        .filter(|(_, (op, _))| op.starts_with("set_"))
+        .collect::<BTreeMap<_, _>>()
+    {
         // the LLVM call site checks the -1 status under the same flag (foreign_requires)
-        adapters.push(set_adapter(name, op, low_at(low, 0)?, foreign_checks != "off")?);
+        adapters.push(set_adapter(
+            name,
+            op,
+            low_at(low, 0)?,
+            foreign_checks != "off",
+        )?);
     }
-    for (name, (_, low)) in cats.iter().filter(|(_, (op, _))| op == "map_with_capacity").collect::<BTreeMap<_, _>>() {
-        let map = rty_t(&GType::new("hashmap", vec![low_at(low, 0)?.clone(), low_at(low, 1)?.clone()]));
+    for (name, (_, low)) in cats
+        .iter()
+        .filter(|(_, (op, _))| op == "map_with_capacity")
+        .collect::<BTreeMap<_, _>>()
+    {
+        let map = rty_t(&GType::new(
+            "hashmap",
+            vec![low_at(low, 0)?.clone(), low_at(low, 1)?.clone()],
+        ));
         adapters.push(capacity_adapter(&adapter_sym(name), &map));
     }
     // LG-MAP-L (LG16-L1): the Rust backend emits `m.contains_key(&k)` inline, so the i64-key adapter is written here.
-    for (name, (_, low)) in cats.iter().filter(|(_, (op, _))| op == "map_contains").collect::<BTreeMap<_, _>>() {
+    for (name, (_, low)) in cats
+        .iter()
+        .filter(|(_, (op, _))| op == "map_contains")
+        .collect::<BTreeMap<_, _>>()
+    {
         adapters.push(map_contains_adapter(name, low)?);
     }
     for name in unbox {
@@ -1201,18 +1568,34 @@ pub fn build_shim(
         }
     }
     for t in colls.values() {
-        if t.name == "hashmap" && prog.types.iter().flat_map(TypeDecl::all_fields).any(|f| f.ty == t.to_key()) {
+        if t.name == "hashmap"
+            && prog
+                .types
+                .iter()
+                .flat_map(TypeDecl::all_fields)
+                .any(|f| f.ty == t.to_key())
+        {
             let ty = rty_t(t);
-            adapters.push(fn_text(&clone_sym(&t.to_key())?, "h: PruvH", Some("PruvH"),
-                &format!("pruv_g6_guard(|| pruv_g6_new(pruv_g6_ref::<{ty}>(h).clone()))")));
+            adapters.push(fn_text(
+                &clone_sym(&t.to_key())?,
+                "h: PruvH",
+                Some("PruvH"),
+                &format!("pruv_g6_guard(|| pruv_g6_new(pruv_g6_ref::<{ty}>(h).clone()))"),
+            ));
         }
         adapters.push(coll_adapters(t)?);
     }
     out.extend(adapters.iter().map(|a| prefix_adapter(a, pre)));
     out.push("}".to_string());
-    if crate::foreign::first_async_use(prog).is_some() { out.push("pub use self::pruv_g6_shim::PRUV_ASYNC_THREADS;".to_string()); }
+    if crate::foreign::first_async_use(prog).is_some() {
+        out.push("pub use self::pruv_g6_shim::PRUV_ASYNC_THREADS;".to_string());
+    }
     // the test-only `queue_len` hook's counter is in the shim only under that hook (PRUV_ASYNC_TEST_HOOK, as the prelude)
-    if crate::foreign::first_async_use(prog).is_some() && std::env::var("PRUV_ASYNC_TEST_HOOK").map_or(false, |h| h == "queue_len") { out.push("pub use self::pruv_g6_shim::{PRUV_HOOK_QUEUED, PRUV_HOOK_SPLIT};".to_string()); }
+    if crate::foreign::first_async_use(prog).is_some()
+        && std::env::var("PRUV_ASYNC_TEST_HOOK").map_or(false, |h| h == "queue_len")
+    {
+        out.push("pub use self::pruv_g6_shim::{PRUV_HOOK_QUEUED, PRUV_HOOK_SPLIT};".to_string());
+    }
     let mut s = out.join("\n");
     s.push('\n');
     Ok(s)
@@ -1220,43 +1603,191 @@ pub fn build_shim(
 
 fn async_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
     let (params, ret, body) = match op {
-        "ev_new" => (r#"a0: i64"#, Some("PruvH"), r#"pruv_g6_guard(|| { pruv_g6_new({helper}(a0)) })"#),
-        "ev_close" => (r#"a0: PruvH, tag: *mut i64, val: *mut i64"#, None, r#"pruv_g6_guard(|| { let pruv_t = pruv_g6_out(tag); let pruv_v = pruv_g6_out(val); if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); let pruv_r = {helper}(pruv_o0); unsafe { match pruv_r { ::std::result::Result::Ok(x) => { *pruv_t = 1; *pruv_v = x; } ::std::result::Result::Err(e) => { *pruv_t = 0; *pruv_v = e; } } } })"#),
-        "ev_add_socket" => (r#"a0: PruvH, a1: PruvH"#, Some("PruvH"), r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); if a1.is_null() { pruv_g6_repr("null handle") } let pruv_o1: pruv_Socket = unsafe { *::std::boxed::Box::from_raw(a1 as *mut pruv_Socket) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, pruv_o1)) })"#),
-        "ev_add_listener" => (r#"a0: PruvH, a1: PruvH"#, Some("PruvH"), r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); if a1.is_null() { pruv_g6_repr("null handle") } let pruv_o1: pruv_Listener = unsafe { *::std::boxed::Box::from_raw(a1 as *mut pruv_Listener) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, pruv_o1)) })"#),
-        "ev_add_process" => (r#"a0: PruvH, a1: PruvH"#, Some("PruvH"), r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); if a1.is_null() { pruv_g6_repr("null handle") } let pruv_o1: pruv_Process = unsafe { *::std::boxed::Box::from_raw(a1 as *mut pruv_Process) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, pruv_o1)) })"#),
-        "ev_add_timer" => (r#"a0: PruvH, a1: i64"#, Some("PruvH"), r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1)) })"#),
-        "ev_wait" => (r#"a0: PruvH, a1: i64"#, Some("PruvH"), r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1)) })"#),
-        "ev_wait_until" => (r#"a0: PruvH, a1: i64"#, Some("PruvH"), r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1)) })"#),
-        "ev_refresh" => (r#"a0: PruvH"#, Some("PruvH"), r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0)) })"#),
-        "ev_read" => (r#"a0: PruvH, a1: i64, a2: i64"#, Some("PruvH"), r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1, a2)) })"#),
-        "ev_read_into" => (r#"a0: PruvH, a1: i64, data: *mut u8, len: i64, n: *mut i64"#, Some("PruvH"), r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); let len = pruv_g6_nlen(len); let dst = if len == 0 { &mut [] } else { if data.is_null() { pruv_g6_repr("NULL data") } unsafe { ::std::slice::from_raw_parts_mut(data, len) } }; pruv_g6_new({helper}(pruv_o0, a1, dst, unsafe { &mut *pruv_g6_out(n) })) })"#),
-        "ev_write" => (r#"a0: PruvH, a1: i64, a2: *const u8, n2: i64"#, Some("PruvH"), r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1, pruv_g6_slice::<u8>(a2, n2))) })"#),
-        "ev_shutdown_write" => (r#"a0: PruvH, a1: i64"#, Some("PruvH"), r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1)) })"#),
-        "ev_accept" => (r#"a0: PruvH, a1: i64"#, Some("PruvH"), r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1)) })"#),
-        "ev_proc_read" => (r#"a0: PruvH, a1: i64, a2: i64, a3: i64"#, Some("PruvH"), r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1, a2, a3)) })"#),
-        "ev_proc_read_into" => (r#"a0: PruvH, a1: i64, stream: i64, data: *mut u8, len: i64, n: *mut i64"#, Some("PruvH"), r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); let len = pruv_g6_nlen(len); let dst = if len == 0 { &mut [] } else { if data.is_null() { pruv_g6_repr("NULL data") } unsafe { ::std::slice::from_raw_parts_mut(data, len) } }; pruv_g6_new({helper}(pruv_o0, a1, stream, dst, unsafe { &mut *pruv_g6_out(n) })) })"#),
-        "ev_proc_write" => (r#"a0: PruvH, a1: i64, a2: *const u8, n2: i64"#, Some("PruvH"), r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1, pruv_g6_slice::<u8>(a2, n2))) })"#),
-        "ev_proc_close_stdin" => (r#"a0: PruvH, a1: i64"#, Some("PruvH"), r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1)) })"#),
-        "ev_proc_wait" => (r#"a0: PruvH, a1: i64"#, Some("PruvH"), r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1)) })"#),
-        "ev_proc_wait_for" => (r#"a0: PruvH, a1: i64, a2: i64"#, Some("PruvH"), r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1, a2)) })"#),
-        "ev_proc_write_for" => (r#"a0: PruvH, a1: i64, a2: *const u8, n2: i64, a3: i64"#, Some("PruvH"), r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1, pruv_g6_slice::<u8>(a2, n2), a3)) })"#),
-        "ev_remove" => (r#"a0: PruvH, a1: i64"#, Some("PruvH"), r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1)) })"#),
-        "ev_bytes" => (r#"a0: PruvH, data: *mut *const u8, len: *mut i64"#, None, r#"pruv_g6_guard(|| { if data.is_null() || len.is_null() { pruv_g6_repr("null output") } let pruv_l: &pruv_Loop = pruv_g6_ref::<pruv_Loop>(a0); unsafe { *data = pruv_l.buf.as_ptr(); *len = pruv_l.buf.len() as i64; } })"#),
-        "ev_ok" => (r#"a0: PruvH"#, Some("i64"), r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0)) as i64 })"#),
-        "ev_error" => (r#"a0: PruvH"#, Some("i64"), r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0)) as i64 })"#),
-        "ev_cap" => (r#"a0: PruvH"#, Some("i64"), r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0)) as i64 })"#),
-        "ev_count" => (r#"a0: PruvH"#, Some("i64"), r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0)) as i64 })"#),
-        "ev_last" => (r#"a0: PruvH"#, Some("i64"), r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0)) as i64 })"#),
-        "ev_kind" => (r#"a0: PruvH, a1: i64"#, Some("i64"), r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0), a1) as i64 })"#),
-        "ev_eof" => (r#"a0: PruvH, a1: i64"#, Some("i64"), r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0), a1) as i64 })"#),
-        "ev_write_open" => (r#"a0: PruvH, a1: i64"#, Some("i64"), r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0), a1) as i64 })"#),
-        "ev_event_slot" => (r#"a0: PruvH"#, Some("i64"), r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0)) as i64 })"#),
-        "ev_event_kind" => (r#"a0: PruvH"#, Some("i64"), r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0)) as i64 })"#),
-        "ev_size" => (r#"a0: PruvH"#, Some("i64"), r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0)) as i64 })"#),
-        "ev_byte" => (r#"a0: PruvH, a1: i64"#, Some("i64"), r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0), a1) as i64 })"#),
-        "ev_exit" => (r#"a0: PruvH"#, Some("i64"), r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0)) as i64 })"#),
-        "ev_now_ms" => (r#"a0: PruvH"#, Some("i64"), r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0)) as i64 })"#),
+        "ev_new" => (
+            r#"a0: i64"#,
+            Some("PruvH"),
+            r#"pruv_g6_guard(|| { pruv_g6_new({helper}(a0)) })"#,
+        ),
+        "ev_close" => (
+            r#"a0: PruvH, tag: *mut i64, val: *mut i64"#,
+            None,
+            r#"pruv_g6_guard(|| { let pruv_t = pruv_g6_out(tag); let pruv_v = pruv_g6_out(val); if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); let pruv_r = {helper}(pruv_o0); unsafe { match pruv_r { ::std::result::Result::Ok(x) => { *pruv_t = 1; *pruv_v = x; } ::std::result::Result::Err(e) => { *pruv_t = 0; *pruv_v = e; } } } })"#,
+        ),
+        "ev_add_socket" => (
+            r#"a0: PruvH, a1: PruvH"#,
+            Some("PruvH"),
+            r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); if a1.is_null() { pruv_g6_repr("null handle") } let pruv_o1: pruv_Socket = unsafe { *::std::boxed::Box::from_raw(a1 as *mut pruv_Socket) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, pruv_o1)) })"#,
+        ),
+        "ev_add_listener" => (
+            r#"a0: PruvH, a1: PruvH"#,
+            Some("PruvH"),
+            r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); if a1.is_null() { pruv_g6_repr("null handle") } let pruv_o1: pruv_Listener = unsafe { *::std::boxed::Box::from_raw(a1 as *mut pruv_Listener) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, pruv_o1)) })"#,
+        ),
+        "ev_add_process" => (
+            r#"a0: PruvH, a1: PruvH"#,
+            Some("PruvH"),
+            r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); if a1.is_null() { pruv_g6_repr("null handle") } let pruv_o1: pruv_Process = unsafe { *::std::boxed::Box::from_raw(a1 as *mut pruv_Process) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, pruv_o1)) })"#,
+        ),
+        "ev_add_timer" => (
+            r#"a0: PruvH, a1: i64"#,
+            Some("PruvH"),
+            r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1)) })"#,
+        ),
+        "ev_wait" => (
+            r#"a0: PruvH, a1: i64"#,
+            Some("PruvH"),
+            r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1)) })"#,
+        ),
+        "ev_wait_until" => (
+            r#"a0: PruvH, a1: i64"#,
+            Some("PruvH"),
+            r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1)) })"#,
+        ),
+        "ev_refresh" => (
+            r#"a0: PruvH"#,
+            Some("PruvH"),
+            r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0)) })"#,
+        ),
+        "ev_read" => (
+            r#"a0: PruvH, a1: i64, a2: i64"#,
+            Some("PruvH"),
+            r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1, a2)) })"#,
+        ),
+        "ev_read_into" => (
+            r#"a0: PruvH, a1: i64, data: *mut u8, len: i64, n: *mut i64"#,
+            Some("PruvH"),
+            r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); let len = pruv_g6_nlen(len); let dst = if len == 0 { &mut [] } else { if data.is_null() { pruv_g6_repr("NULL data") } unsafe { ::std::slice::from_raw_parts_mut(data, len) } }; pruv_g6_new({helper}(pruv_o0, a1, dst, unsafe { &mut *pruv_g6_out(n) })) })"#,
+        ),
+        "ev_write" => (
+            r#"a0: PruvH, a1: i64, a2: *const u8, n2: i64"#,
+            Some("PruvH"),
+            r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1, pruv_g6_slice::<u8>(a2, n2))) })"#,
+        ),
+        "ev_shutdown_write" => (
+            r#"a0: PruvH, a1: i64"#,
+            Some("PruvH"),
+            r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1)) })"#,
+        ),
+        "ev_accept" => (
+            r#"a0: PruvH, a1: i64"#,
+            Some("PruvH"),
+            r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1)) })"#,
+        ),
+        "ev_proc_read" => (
+            r#"a0: PruvH, a1: i64, a2: i64, a3: i64"#,
+            Some("PruvH"),
+            r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1, a2, a3)) })"#,
+        ),
+        "ev_proc_read_into" => (
+            r#"a0: PruvH, a1: i64, stream: i64, data: *mut u8, len: i64, n: *mut i64"#,
+            Some("PruvH"),
+            r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); let len = pruv_g6_nlen(len); let dst = if len == 0 { &mut [] } else { if data.is_null() { pruv_g6_repr("NULL data") } unsafe { ::std::slice::from_raw_parts_mut(data, len) } }; pruv_g6_new({helper}(pruv_o0, a1, stream, dst, unsafe { &mut *pruv_g6_out(n) })) })"#,
+        ),
+        "ev_proc_write" => (
+            r#"a0: PruvH, a1: i64, a2: *const u8, n2: i64"#,
+            Some("PruvH"),
+            r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1, pruv_g6_slice::<u8>(a2, n2))) })"#,
+        ),
+        "ev_proc_close_stdin" => (
+            r#"a0: PruvH, a1: i64"#,
+            Some("PruvH"),
+            r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1)) })"#,
+        ),
+        "ev_proc_wait" => (
+            r#"a0: PruvH, a1: i64"#,
+            Some("PruvH"),
+            r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1)) })"#,
+        ),
+        "ev_proc_wait_for" => (
+            r#"a0: PruvH, a1: i64, a2: i64"#,
+            Some("PruvH"),
+            r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1, a2)) })"#,
+        ),
+        "ev_proc_write_for" => (
+            r#"a0: PruvH, a1: i64, a2: *const u8, n2: i64, a3: i64"#,
+            Some("PruvH"),
+            r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1, pruv_g6_slice::<u8>(a2, n2), a3)) })"#,
+        ),
+        "ev_remove" => (
+            r#"a0: PruvH, a1: i64"#,
+            Some("PruvH"),
+            r#"pruv_g6_guard(|| { if a0.is_null() { pruv_g6_repr("null handle") } let pruv_o0: pruv_Loop = unsafe { *::std::boxed::Box::from_raw(a0 as *mut pruv_Loop) }; PRUV_G6_LIVE.fetch_sub(1, ::std::sync::atomic::Ordering::SeqCst); pruv_g6_new({helper}(pruv_o0, a1)) })"#,
+        ),
+        "ev_bytes" => (
+            r#"a0: PruvH, data: *mut *const u8, len: *mut i64"#,
+            None,
+            r#"pruv_g6_guard(|| { if data.is_null() || len.is_null() { pruv_g6_repr("null output") } let pruv_l: &pruv_Loop = pruv_g6_ref::<pruv_Loop>(a0); unsafe { *data = pruv_l.buf.as_ptr(); *len = pruv_l.buf.len() as i64; } })"#,
+        ),
+        "ev_ok" => (
+            r#"a0: PruvH"#,
+            Some("i64"),
+            r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0)) as i64 })"#,
+        ),
+        "ev_error" => (
+            r#"a0: PruvH"#,
+            Some("i64"),
+            r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0)) as i64 })"#,
+        ),
+        "ev_cap" => (
+            r#"a0: PruvH"#,
+            Some("i64"),
+            r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0)) as i64 })"#,
+        ),
+        "ev_count" => (
+            r#"a0: PruvH"#,
+            Some("i64"),
+            r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0)) as i64 })"#,
+        ),
+        "ev_last" => (
+            r#"a0: PruvH"#,
+            Some("i64"),
+            r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0)) as i64 })"#,
+        ),
+        "ev_kind" => (
+            r#"a0: PruvH, a1: i64"#,
+            Some("i64"),
+            r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0), a1) as i64 })"#,
+        ),
+        "ev_eof" => (
+            r#"a0: PruvH, a1: i64"#,
+            Some("i64"),
+            r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0), a1) as i64 })"#,
+        ),
+        "ev_write_open" => (
+            r#"a0: PruvH, a1: i64"#,
+            Some("i64"),
+            r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0), a1) as i64 })"#,
+        ),
+        "ev_event_slot" => (
+            r#"a0: PruvH"#,
+            Some("i64"),
+            r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0)) as i64 })"#,
+        ),
+        "ev_event_kind" => (
+            r#"a0: PruvH"#,
+            Some("i64"),
+            r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0)) as i64 })"#,
+        ),
+        "ev_size" => (
+            r#"a0: PruvH"#,
+            Some("i64"),
+            r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0)) as i64 })"#,
+        ),
+        "ev_byte" => (
+            r#"a0: PruvH, a1: i64"#,
+            Some("i64"),
+            r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0), a1) as i64 })"#,
+        ),
+        "ev_exit" => (
+            r#"a0: PruvH"#,
+            Some("i64"),
+            r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0)) as i64 })"#,
+        ),
+        "ev_now_ms" => (
+            r#"a0: PruvH"#,
+            Some("i64"),
+            r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0)) as i64 })"#,
+        ),
         _ => return Err(format!("unknown async adapter {}", op)),
     };
     Ok(fn_text(sym, params, ret, &body.replace("{helper}", helper)))

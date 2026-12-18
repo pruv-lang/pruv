@@ -25,14 +25,36 @@ type Res<T> = Result<T, PruvError>;
 
 /// vparser / check names that a function may not carry (check.py BUILTIN_FNS).
 const BUILTIN_FNS: &[&str] = &[
-    "len", "alloc", "copy", "print", "is_char_boundary", "substr", "truncate", "band", "bor", "bxor", "wrapping_shl",
-    "ushr", "wrapping_add", "wrapping_mul", "load_be", "store_be", "load_le", "store_le", "utf8_valid", "utf8_valid_span", "sha256", "str_from_utf8", "str_from_utf8_view",
-    "eq_range", // L3-10: eq_range
-    "find_byte", // LB6 MC
-    "trailing_zeros", // R-6p-20b
+    "len",
+    "alloc",
+    "copy",
+    "print",
+    "is_char_boundary",
+    "substr",
+    "truncate",
+    "band",
+    "bor",
+    "bxor",
+    "wrapping_shl",
+    "ushr",
+    "wrapping_add",
+    "wrapping_mul",
+    "load_be",
+    "store_be",
+    "load_le",
+    "store_le",
+    "utf8_valid",
+    "utf8_valid_span",
+    "sha256",
+    "str_from_utf8",
+    "str_from_utf8_view",
+    "eq_range",            // L3-10: eq_range
+    "find_byte",           // LB6 MC
+    "trailing_zeros",      // R-6p-20b
     "floor_char_boundary", // SD-LANG-20 (R-6b-5b)
-    "div_euclid", "rem_euclid", // R-6p-5c
-    "resize",   // P05G
+    "div_euclid",
+    "rem_euclid", // R-6p-5c
+    "resize",     // P05G
     "subview",
     "str_into_bytes",
     "str_bytes",
@@ -44,8 +66,24 @@ const BUILTIN_FNS: &[&str] = &[
     "arr_append",
     "arr_sort",          // P19
     "arr_binary_search", // P19
-    "f64", "f64_is_nan", "f64_is_finite", "f64_is_infinite", "f64_abs", "f64_fract",
-    "f64_floor", "f64_ceil", "f64_round", "f64_pow", "f64_ln", "f64_sqrt", "f64_min", "f64_max", "f64_clamp", "f64_from_bits", "f64_to_bits", "f64_sat",
+    "f64",
+    "f64_is_nan",
+    "f64_is_finite",
+    "f64_is_infinite",
+    "f64_abs",
+    "f64_fract",
+    "f64_floor",
+    "f64_ceil",
+    "f64_round",
+    "f64_pow",
+    "f64_ln",
+    "f64_sqrt",
+    "f64_min",
+    "f64_max",
+    "f64_clamp",
+    "f64_from_bits",
+    "f64_to_bits",
+    "f64_sat",
 ];
 
 /// Display form of a module path: crate, crate::a, crate::a::b.
@@ -105,7 +143,11 @@ pub fn encode_stem(kind: &str, components: &[String]) -> String {
 
 /// "crate::a::b::x" -> ["a", "b", "x"] (Python `identity_components`)
 pub fn identity_components(identity: &str) -> Vec<String> {
-    identity.split("::").skip(1).map(|s| s.to_string()).collect()
+    identity
+        .split("::")
+        .skip(1)
+        .map(|s| s.to_string())
+        .collect()
 }
 
 /// A type whose nominal names (identities) are replaced by their `encode_name` (Python `safe_type`), so that the G3 stem and
@@ -121,14 +163,22 @@ pub fn safe_type_cow(ty: &GType) -> std::borrow::Cow<'_, GType> {
         return Cow::Borrowed(ty);
     }
     let args: Vec<Cow<'_, GType>> = ty.args.iter().map(safe_type_cow).collect();
-    if crate::typeinfo::is_builtin_type_name(&ty.name) || !(ty.name.starts_with("crate::") || ty.name.starts_with('@')) {
+    if crate::typeinfo::is_builtin_type_name(&ty.name)
+        || !(ty.name.starts_with("crate::") || ty.name.starts_with('@'))
+    {
         if args.iter().all(|a| matches!(a, Cow::Borrowed(_))) {
             return Cow::Borrowed(ty);
         }
-        return Cow::Owned(GType::new(&ty.name, args.into_iter().map(Cow::into_owned).collect()));
+        return Cow::Owned(GType::new(
+            &ty.name,
+            args.into_iter().map(Cow::into_owned).collect(),
+        ));
     }
     // a dependency package's identity: "p" + encode_name(pkg, a, x) (G4b-1)
-    Cow::Owned(GType::new(&ident_key(&ty.name), args.into_iter().map(Cow::into_owned).collect()))
+    Cow::Owned(GType::new(
+        &ident_key(&ty.name),
+        args.into_iter().map(Cow::into_owned).collect(),
+    ))
 }
 
 #[derive(Debug, Clone)]
@@ -189,7 +239,10 @@ impl Module {
     }
 
     fn child(&self, name: &str) -> Option<usize> {
-        self.children.iter().find(|(n, _)| n == name).map(|(_, i)| *i)
+        self.children
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, i)| *i)
     }
 }
 
@@ -224,11 +277,16 @@ pub struct G4 {
     pub resolved: bool,
 }
 
-
 impl G4 {
     /// Written and inferred tuple types both use private, module-independent identities.
     pub(crate) fn register_tuple(&mut self, index: usize, name: String) {
-        self.ty_meta.push(ItemMeta { module: 0, src_name: name, is_pub: false, host_entry: false, pkg: None });
+        self.ty_meta.push(ItemMeta {
+            module: 0,
+            src_name: name,
+            is_pub: false,
+            host_entry: false,
+            pkg: None,
+        });
         self.items.push(Item::Ty(index));
     }
 
@@ -245,15 +303,18 @@ impl G4 {
             return;
         }
         let mut next = 0;
-        let indices: Vec<_> = functions.iter().map(|f| {
-            if gone(f) {
-                None
-            } else {
-                let index = next;
-                next += 1;
-                Some(index)
-            }
-        }).collect();
+        let indices: Vec<_> = functions
+            .iter()
+            .map(|f| {
+                if gone(f) {
+                    None
+                } else {
+                    let index = next;
+                    next += 1;
+                    Some(index)
+                }
+            })
+            .collect();
         let remap = |items: &mut Vec<Item>| {
             items.retain_mut(|item| match item {
                 Item::Ty(_) => true,
@@ -278,7 +339,11 @@ impl G4 {
                 }
             });
         }
-        let removed: HashSet<_> = functions.iter().filter(|f| gone(f)).map(|f| f.name.as_str()).collect();
+        let removed: HashSet<_> = functions
+            .iter()
+            .filter(|f| gone(f))
+            .map(|f| f.name.as_str())
+            .collect();
         self.entries.retain(|name| !removed.contains(name.as_str()));
         let mut functions = functions.iter();
         self.fn_meta.retain(|_| !gone(functions.next().unwrap()));
@@ -308,12 +373,16 @@ pub enum LoadError {
 #[cfg(unix)]
 fn file_id(a: &Path) -> Option<String> {
     use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(a).ok().map(|x| format!("{}:{}", x.dev(), x.ino()))
+    std::fs::metadata(a)
+        .ok()
+        .map(|x| format!("{}:{}", x.dev(), x.ino()))
 }
 
 #[cfg(not(unix))]
 fn file_id(a: &Path) -> Option<String> {
-    a.canonicalize().ok().map(|x| x.to_string_lossy().into_owned())
+    a.canonicalize()
+        .ok()
+        .map(|x| x.to_string_lossy().into_owned())
 }
 
 struct Loader<'g> {
@@ -337,7 +406,14 @@ impl<'g> Loader<'g> {
     /// A `pkg` diagnostic at line 1, col 1 reported for `display` (a manifest, not a loaded module file).
     fn pkg_err(&self, display: &str, code: &str, message: String, fix: String) -> PruvError {
         self.publish(Some(display));
-        PruvError::new("pkg", tagged_line(1, self.modules.len() + 1), 1, code, message, fix)
+        PruvError::new(
+            "pkg",
+            tagged_line(1, self.modules.len() + 1),
+            1,
+            code,
+            message,
+            fix,
+        )
     }
 
     /// Mounts dependency package `di` as child `md.name` of the package root `mi` (its root module is built once).
@@ -363,7 +439,10 @@ impl<'g> Loader<'g> {
                 Ok(s) => s,
                 Err(_) => {
                     return Err(PruvError::new(
-                        "parse", md.line, md.col, "module_file",
+                        "parse",
+                        md.line,
+                        md.col,
+                        "module_file",
                         format!("the file of module {} is not valid UTF-8", disp(&cpath)),
                         format!("save {} as UTF-8", rel),
                     ));
@@ -371,8 +450,15 @@ impl<'g> Loader<'g> {
             },
             Err(_) => {
                 return Err(PruvError::new(
-                    "parse", md.line, md.col, "module_file",
-                    format!("cannot read the file of module {} (expected {})", disp(&cpath), rel),
+                    "parse",
+                    md.line,
+                    md.col,
+                    "module_file",
+                    format!(
+                        "cannot read the file of module {} (expected {})",
+                        disp(&cpath),
+                        rel
+                    ),
                     format!("restore the root file of package {}", dpkg.name),
                 ));
             }
@@ -380,8 +466,16 @@ impl<'g> Loader<'g> {
         let fid = file_id(&fpath);
         if let Some(orel) = fid.as_ref().and_then(|k| self.loaded.get(k)) {
             return Err(PruvError::new(
-                "parse", md.line, md.col, "module_alias",
-                format!("the file {} of module {} was already loaded as {}", rel, disp(&cpath), orel),
+                "parse",
+                md.line,
+                md.col,
+                "module_alias",
+                format!(
+                    "the file {} of module {} was already loaded as {}",
+                    rel,
+                    disp(&cpath),
+                    orel
+                ),
                 "every module needs its own file; remove the alias",
             ));
         }
@@ -403,8 +497,16 @@ impl<'g> Loader<'g> {
         child.pkg = Some(dpkg.name.clone());
         child.pkginfo = Some(di);
         child.mods = parsed.mods.clone();
-        let base = if sub.is_empty() { dpkg.dir.clone() } else { crate::manifest::join_rel(&dpkg.dir, sub) };
-        let relpre = if sub.is_empty() { format!("@pkg/{}/", dpkg.name) } else { format!("@pkg/{}/{}/", dpkg.name, sub) };
+        let base = if sub.is_empty() {
+            dpkg.dir.clone()
+        } else {
+            crate::manifest::join_rel(&dpkg.dir, sub)
+        };
+        let relpre = if sub.is_empty() {
+            format!("@pkg/{}/", dpkg.name)
+        } else {
+            format!("@pkg/{}/{}/", dpkg.name, sub)
+        };
         self.pkg_mods.insert(dpkg.dir.clone(), ci);
         self.modules[mi].children.push((md.name.clone(), ci));
         self.modules.push(child);
@@ -436,8 +538,14 @@ impl<'g> Loader<'g> {
             let (base, prefix) = self.origin[mi].clone();
             let mut origin = (base.clone(), prefix.clone());
             // Module identities use escaped identifiers. Files use the source spelling.
-            let file = format!("{}.pruv", cpath.iter().map(|c| crate::lexer::source_ident(c))
-                .collect::<Vec<_>>().join("/"));
+            let file = format!(
+                "{}.pruv",
+                cpath
+                    .iter()
+                    .map(|c| crate::lexer::source_ident(c))
+                    .collect::<Vec<_>>()
+                    .join("/")
+            );
             let mut rel = format!("{prefix}{file}");
             let mut fpath = base.join(&file);
             // G4b-1: in a package root `mod NAME;` may mount a dependency package (the program root is the root of the
@@ -457,8 +565,14 @@ impl<'g> Loader<'g> {
                     let di = graph.by_dir[ddir];
                     if std::fs::symlink_metadata(&fpath).is_ok() {
                         return Err(PruvError::new(
-                            "pkg", md.line, md.col, "mount_conflict",
-                            format!("module {} is found in more than one place: {}, @pkg/{}", md.name, rel, graph.pkgs[di].name),
+                            "pkg",
+                            md.line,
+                            md.col,
+                            "mount_conflict",
+                            format!(
+                                "module {} is found in more than one place: {}, @pkg/{}",
+                                md.name, rel, graph.pkgs[di].name
+                            ),
                             "remove the local file or rename the dependency key",
                         ));
                     }
@@ -481,8 +595,15 @@ impl<'g> Loader<'g> {
                 if found.len() > 1 {
                     let places: Vec<&str> = found.iter().map(|f| f.1.as_str()).collect();
                     return Err(PruvError::new(
-                        "parse", md.line, md.col, "lib_module_conflict",
-                        format!("module {} is found in more than one place: {}", md.name, places.join(", ")),
+                        "parse",
+                        md.line,
+                        md.col,
+                        "lib_module_conflict",
+                        format!(
+                            "module {} is found in more than one place: {}",
+                            md.name,
+                            places.join(", ")
+                        ),
                         "remove the duplicate file or drop one --lib",
                     ));
                 }
@@ -495,7 +616,10 @@ impl<'g> Loader<'g> {
             let text = if md.name == "std" {
                 if !self.modules[mi].path.is_empty() {
                     return Err(PruvError::new(
-                        "parse", md.line, md.col, "std_import_location",
+                        "parse",
+                        md.line,
+                        md.col,
+                        "std_import_location",
                         "std may only be imported at the program root",
                         "move `mod std;` to the root and call `crate::std::name`",
                     ));
@@ -503,7 +627,10 @@ impl<'g> Loader<'g> {
                 // Like lexists: directories and dangling symlinks also conflict.
                 if std::fs::symlink_metadata(&fpath).is_ok() {
                     return Err(PruvError::new(
-                        "parse", md.line, md.col, "std_module_conflict",
+                        "parse",
+                        md.line,
+                        md.col,
+                        "std_module_conflict",
                         "local std.pruv conflicts with the bundled std module",
                         "rename the user module/file and its paths",
                     ));
@@ -511,11 +638,17 @@ impl<'g> Loader<'g> {
                 rel = "@std/std.pruv".to_string();
                 // Embed bytes so invalid UTF-8 retains the import-site diagnostic.
                 std::str::from_utf8(include_bytes!("../../../../stdlib/std.pruv"))
-                    .map_err(|_| PruvError::new(
-                        "parse", md.line, md.col, "std_source",
-                        "cannot read the bundled std module as UTF-8",
-                        "restore/reinstall the matching compiler resource",
-                    ))?.to_string()
+                    .map_err(|_| {
+                        PruvError::new(
+                            "parse",
+                            md.line,
+                            md.col,
+                            "std_source",
+                            "cannot read the bundled std module as UTF-8",
+                            "restore/reinstall the matching compiler resource",
+                        )
+                    })?
+                    .to_string()
             } else {
                 match std::fs::read(&fpath) {
                     Ok(bytes) => match String::from_utf8(bytes) {
@@ -547,20 +680,32 @@ impl<'g> Loader<'g> {
                             } else if mi == 0 {
                                 format!("create {} next to the root file, pass --lib DIR, or remove `mod {};`", rel, source)
                             } else {
-                                format!("create {} next to the root file, or remove `mod {};`", rel, source)
+                                format!(
+                                    "create {} next to the root file, or remove `mod {};`",
+                                    rel, source
+                                )
                             },
                         ));
                     }
                 }
             };
-            let fid = if md.name == "std" { None } else { file_id(&fpath) };
+            let fid = if md.name == "std" {
+                None
+            } else {
+                file_id(&fpath)
+            };
             if let Some(orel) = fid.as_ref().and_then(|k| self.loaded.get(k)) {
                 return Err(PruvError::new(
                     "parse",
                     md.line,
                     md.col,
                     "module_alias",
-                    format!("the file {} of module {} was already loaded as {}", rel, disp(&cpath), orel),
+                    format!(
+                        "the file {} of module {} was already loaded as {}",
+                        rel,
+                        disp(&cpath),
+                        orel
+                    ),
                     "every module needs its own file; remove the alias",
                 ));
             }
@@ -621,11 +766,18 @@ pub fn load_program_with_libs(path: &Path, libs: &[PathBuf]) -> Result<Loaded, L
 
 /// `load_program` of a program with a manifest (G4b-1): `mod KEY;` in a package root mounts the dependency package of
 /// that key. `graph` comes from `manifest::load_graph`; `path` is the program root (the root file of its manifest).
-pub fn load_program_with_manifest(path: &Path, graph: &crate::manifest::Graph) -> Result<Loaded, LoadError> {
+pub fn load_program_with_manifest(
+    path: &Path,
+    graph: &crate::manifest::Graph,
+) -> Result<Loaded, LoadError> {
     load_program_full(path, &[], Some(graph))
 }
 
-fn load_program_full(path: &Path, libs: &[PathBuf], graph: Option<&crate::manifest::Graph>) -> Result<Loaded, LoadError> {
+fn load_program_full(
+    path: &Path,
+    libs: &[PathBuf],
+    graph: Option<&crate::manifest::Graph>,
+) -> Result<Loaded, LoadError> {
     let bytes = std::fs::read(path).map_err(|e| LoadError::Io(io_error_message(path, &e)))?;
     let src = match std::str::from_utf8(&bytes) {
         Ok(s) => s.to_string(),
@@ -640,7 +792,11 @@ pub fn load_source(path: &Path, src: &str) -> Result<Loaded, LoadError> {
 }
 
 /// `load_source` with the ordered `--lib` directories.
-pub fn load_source_with_libs(path: &Path, src: &str, libs: &[PathBuf]) -> Result<Loaded, LoadError> {
+pub fn load_source_with_libs(
+    path: &Path,
+    src: &str,
+    libs: &[PathBuf],
+) -> Result<Loaded, LoadError> {
     load_source_full(path, src, libs, None)
 }
 
@@ -650,13 +806,19 @@ fn load_source_full(
     libs: &[PathBuf],
     graph: Option<&crate::manifest::Graph>,
 ) -> Result<Loaded, LoadError> {
-    let root_file = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let root_file = path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let first = match crate::parser::parse_with_shapes(src, 0, None, true) {
         // P12b: a deferred parse is a module file; a root with no `pub` and no `mod` is legacy and parses whole
         Ok(f) if f.deferred.is_some() && !crate::parser::sniff_explicit(src) => {
             match crate::parser::parse_with_shapes(src, 0, None, false) {
                 Ok(f) => f,
-                Err(e) => { set_files(Vec::new()); return Err(LoadError::Lang(e)); }
+                Err(e) => {
+                    set_files(Vec::new());
+                    return Err(LoadError::Lang(e));
+                }
             }
         }
         Ok(f) => f,
@@ -704,7 +866,9 @@ fn load_source_full(
     let abs = if path.is_absolute() {
         path.to_path_buf()
     } else {
-        std::env::current_dir().map(|d| d.join(path)).unwrap_or_else(|_| path.to_path_buf())
+        std::env::current_dir()
+            .map(|d| d.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
     };
     let root_dir = abs.parent().map(|p| p.to_path_buf()).unwrap_or_default();
     let mut root_mod = Module::new(Vec::new(), root_file.clone(), None);
@@ -717,7 +881,10 @@ fn load_source_full(
         loaded.insert(k, root_file);
     }
     // library paths are made absolute like the root (relative ones are relative to the working directory)
-    let libs: Vec<PathBuf> = libs.iter().map(|d| std::path::absolute(d).unwrap_or_else(|_| d.clone())).collect();
+    let libs: Vec<PathBuf> = libs
+        .iter()
+        .map(|d| std::path::absolute(d).unwrap_or_else(|_| d.clone()))
+        .collect();
     let mut ld = Loader {
         origin: vec![(root_dir, String::new())],
         modules: vec![root_mod],
@@ -731,67 +898,136 @@ fn load_source_full(
     ld.visit(0).map_err(LoadError::Lang)?;
 
     // the flat program: the items of all modules in module order
-    let Loader { mut modules, mut parsed, .. } = ld;
+    let Loader {
+        mut modules,
+        mut parsed,
+        ..
+    } = ld;
     if parsed.iter().any(|pf| pf.deferred.is_some()) {
-        for (m, pf) in modules.iter_mut().zip(&parsed) { m.aliases = pf.prog.aliases.clone(); }
-        let mut headers = G4 { modules, items: vec![], fn_meta: vec![], ty_meta: vec![],
-            entries: vec![], main: None, resolved: false };
+        for (m, pf) in modules.iter_mut().zip(&parsed) {
+            m.aliases = pf.prog.aliases.clone();
+        }
+        let mut headers = G4 {
+            modules,
+            items: vec![],
+            fn_meta: vec![],
+            ty_meta: vec![],
+            entries: vec![],
+            main: None,
+            resolved: false,
+        };
         for (mi, pf) in parsed.iter().enumerate() {
             let names = match &pf.deferred {
                 Some(file) => file.nominals.clone(),
-                None => pf.prog.types.iter().zip(&pf.ty_pub).map(|(d, vis)| (d.name().to_string(), *vis)).collect(),
+                None => pf
+                    .prog
+                    .types
+                    .iter()
+                    .zip(&pf.ty_pub)
+                    .map(|(d, vis)| (d.name().to_string(), *vis))
+                    .collect(),
             };
             for (name, is_pub) in names {
                 let index = headers.ty_meta.len();
                 headers.modules[mi].types.insert(name.clone(), index);
-                headers.ty_meta.push(ItemMeta { module: mi, is_pub, src_name: name,
-                    host_entry: false, pkg: headers.modules[mi].pkg.clone() });
+                headers.ty_meta.push(ItemMeta {
+                    module: mi,
+                    is_pub,
+                    src_name: name,
+                    host_entry: false,
+                    pkg: headers.modules[mi].pkg.clone(),
+                });
             }
         }
-        let roots = headers.modules.iter().enumerate().filter(|(_, m)| m.path.is_empty())
-            .map(|(i, m)| (m.pkg.clone(), i)).collect();
+        let roots = headers
+            .modules
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.path.is_empty())
+            .map(|(i, m)| (m.pkg.clone(), i))
+            .collect();
         let tuples = Default::default();
         for (mi, pf) in parsed.iter_mut().enumerate() {
             if let Some(file) = pf.deferred.take() {
-                let resolver = Rs { cur: mi, g4: &headers, roots: &roots, tuples: &tuples,
-                    old_owner: String::new(), new_owner: String::new() };
-                *pf = crate::parser::parse_with_shapes(&file.src, mi + 1, Some(&|g,l,c| resolver.rtype(g,l,c)), false)
-                    .map_err(LoadError::Lang)?;
+                let resolver = Rs {
+                    cur: mi,
+                    g4: &headers,
+                    roots: &roots,
+                    tuples: &tuples,
+                    old_owner: String::new(),
+                    new_owner: String::new(),
+                };
+                *pf = crate::parser::parse_with_shapes(
+                    &file.src,
+                    mi + 1,
+                    Some(&|g, l, c| resolver.rtype(g, l, c)),
+                    false,
+                )
+                .map_err(LoadError::Lang)?;
             }
         }
         modules = headers.modules;
-        for m in &mut modules { m.types.clear(); }
+        for m in &mut modules {
+            m.types.clear();
+        }
     }
     let mut prog = Program::default();
     let mut all_items: Vec<Item> = Vec::new();
     let mut fn_meta: Vec<ItemMeta> = Vec::new();
     let mut ty_meta: Vec<ItemMeta> = Vec::new();
     for (mi, pf) in parsed.into_iter().enumerate() {
-        let crate::parser::ParsedFile { prog: mut pp, mut items, mut fn_pub, ty_pub, .. } = pf;
+        let crate::parser::ParsedFile {
+            prog: mut pp,
+            mut items,
+            mut fn_pub,
+            ty_pub,
+            ..
+        } = pf;
         if !pp.traits.traits.is_empty() {
             // P14 (SPEC R-6z-1): one trait table per program; a single explicit-mode file carries its own
             if modules.len() != 1 {
-                return Err(LoadError::Lang(PruvError::new("parse", tagged_line(1, mi + 1), 1,
-                    "trait_syntax", "traits in module mode are P14-2", "use a single-file program")));
+                return Err(LoadError::Lang(PruvError::new(
+                    "parse",
+                    tagged_line(1, mi + 1),
+                    1,
+                    "trait_syntax",
+                    "traits in module mode are P14-2",
+                    "use a single-file program",
+                )));
             }
             prog.traits = std::mem::take(&mut pp.traits);
         }
         if pp.closures.present() {
             // GAPFIX-32: comparator sort literals (no closure-kind type) are lifted per module, so module mode takes them
             if modules.len() != 1 && !pp.closures.signatures.is_empty() {
-                return Err(LoadError::Lang(PruvError::new("type", tagged_line(1, mi + 1), 1,
-                    "closure_position", "closures in module mode are P13-2", "use a single-file program")));
+                return Err(LoadError::Lang(PruvError::new(
+                    "type",
+                    tagged_line(1, mi + 1),
+                    1,
+                    "closure_position",
+                    "closures in module mode are P13-2",
+                    "use a single-file program",
+                )));
             }
-            for (i,f) in pp.functions.iter().enumerate(){
-                if fn_pub[i] && f.params.iter().any(|p|pp.closures.signatures.contains_key(&p.ty)){
-                    return Err(LoadError::Lang(crate::closures::position(f.line,f.col)))
+            for (i, f) in pp.functions.iter().enumerate() {
+                if fn_pub[i]
+                    && f.params
+                        .iter()
+                        .any(|p| pp.closures.signatures.contains_key(&p.ty))
+                {
+                    return Err(LoadError::Lang(crate::closures::position(f.line, f.col)));
                 }
             }
-            let start=pp.functions.len();
+            let start = pp.functions.len();
             crate::methods::resolve(&mut pp).map_err(LoadError::Lang)?;
             crate::closures::lower(&mut pp).map_err(LoadError::Lang)?;
-            for i in start..pp.functions.len(){items.push(Item::Fn(i)); fn_pub.push(false);}
-            if modules.len() == 1 { prog.closures=pp.closures; }
+            for i in start..pp.functions.len() {
+                items.push(Item::Fn(i));
+                fn_pub.push(false);
+            }
+            if modules.len() == 1 {
+                prog.closures = pp.closures;
+            }
         }
         // P9b-2: impl blocks and their functions by identity (`crate::m::Owner`, `crate::m::Owner__name`)
         let (mpath, mpkg) = (modules[mi].path.clone(), modules[mi].pkg.clone());
@@ -810,7 +1046,8 @@ fn load_source_full(
             prog.methods.push(m);
         }
         for (owner, l, c, n) in pp.impls {
-            prog.impls.push((ident_in(&mpath, &owner, mpkg.as_deref()), l, c, n));
+            prog.impls
+                .push((ident_in(&mpath, &owner, mpkg.as_deref()), l, c, n));
         }
         let mut fns: Vec<Option<Function>> = pp.functions.into_iter().map(Some).collect();
         let mut tys: Vec<Option<TypeDecl>> = pp.types.into_iter().map(Some).collect();
@@ -833,7 +1070,9 @@ fn load_source_full(
                 }
                 Item::Ty(i) => {
                     if let Some(d) = tys[i].take() {
-                        if crate::gtype::is_tuple_name(d.name()) { continue; }
+                        if crate::gtype::is_tuple_name(d.name()) {
+                            continue;
+                        }
                         let gi = prog.types.len();
                         ty_meta.push(ItemMeta {
                             module: mi,
@@ -851,7 +1090,15 @@ fn load_source_full(
         modules[mi].items = mitems.clone();
         all_items.extend(mitems);
     }
-    let g4 = G4 { modules, items: all_items, fn_meta, ty_meta, entries: Vec::new(), main: None, resolved: false };
+    let g4 = G4 {
+        modules,
+        items: all_items,
+        fn_meta,
+        ty_meta,
+        entries: Vec::new(),
+        main: None,
+        resolved: false,
+    };
     prog.raw_entries = graph.and_then(|g| g.program().raw_entries.clone()); // P06: applied by codegen in P09
     prog.pkg_name = graph.map(|g| g.program().name.clone()); // P10H: prefix of every global C symbol
     Ok(Loaded { prog, g4: Some(g4) })
@@ -861,7 +1108,13 @@ fn load_source_full(
 // resolution
 // ---------------------------------------------------------------------------
 
-fn err(line: i64, col: i64, code: &str, msg: impl Into<String>, fix: impl Into<String>) -> PruvError {
+fn err(
+    line: i64,
+    col: i64,
+    code: &str,
+    msg: impl Into<String>,
+    fix: impl Into<String>,
+) -> PruvError {
     PruvError::new("type", line, col, code, msg, fix)
 }
 
@@ -893,13 +1146,37 @@ fn run(prog: &mut Program, g4: &mut G4) -> Res<()> {
                 if g4.modules[mi].funcs.contains_key(&f.name) {
                     // P9b-2: user names cannot contain `__`, so `T__f` is the impl function `f` of `T` (R-6x-1)
                     if let Some((owner, name)) = f.name.rsplit_once("__") {
-                        return Err(err(f.line, f.col, "dup_method",
-                            format!("{} has two impl functions named {}", crate::pyrepr::repr_str(owner), crate::pyrepr::repr_str(name)), "rename one of them"));
+                        return Err(err(
+                            f.line,
+                            f.col,
+                            "dup_method",
+                            format!(
+                                "{} has two impl functions named {}",
+                                crate::pyrepr::repr_str(owner),
+                                crate::pyrepr::repr_str(name)
+                            ),
+                            "rename one of them",
+                        ));
                     }
-                    return Err(err(f.line, f.col, "dup_fn", format!("function {} defined twice", ident_in(&path, &f.name, pk)), ""));
+                    return Err(err(
+                        f.line,
+                        f.col,
+                        "dup_fn",
+                        format!("function {} defined twice", ident_in(&path, &f.name, pk)),
+                        "",
+                    ));
                 }
-                if BUILTIN_FNS.contains(&f.name.as_str()) || crate::check::contract_only(&f.name).is_some() || is_catalog(&f.name) && !crate::foreign::shadowable_catalog(&f.name) {
-                    return Err(err(f.line, f.col, "reserved", format!("{} is a builtin name", f.name), "rename the function"));
+                if BUILTIN_FNS.contains(&f.name.as_str())
+                    || crate::check::contract_only(&f.name).is_some()
+                    || is_catalog(&f.name) && !crate::foreign::shadowable_catalog(&f.name)
+                {
+                    return Err(err(
+                        f.line,
+                        f.col,
+                        "reserved",
+                        format!("{} is a builtin name", f.name),
+                        "rename the function",
+                    ));
                 }
                 g4.modules[mi].funcs.insert(f.name.clone(), fi);
             }
@@ -918,17 +1195,32 @@ fn run(prog: &mut Program, g4: &mut G4) -> Res<()> {
                     ));
                 }
                 if name == "subview" || crate::check::RESERVED_TYPE_NAMES.contains(&name.as_str()) {
-                    return Err(err(line, col, "reserved", format!("{} is a builtin name", name), "rename the type"));
+                    return Err(err(
+                        line,
+                        col,
+                        "reserved",
+                        format!("{} is a builtin name", name),
+                        "rename the type",
+                    ));
                 }
                 if g4.modules[mi].types.contains_key(&name) {
-                    return Err(err(line, col, "dup_type", format!("type {} defined twice", ident_in(&path, &name, pk)), ""));
+                    return Err(err(
+                        line,
+                        col,
+                        "dup_type",
+                        format!("type {} defined twice", ident_in(&path, &name, pk)),
+                        "",
+                    ));
                 }
                 if g4.modules[mi].funcs.contains_key(&name) {
                     return Err(err(
                         line,
                         col,
                         "name_collision",
-                        format!("{} is both a type and a function", ident_in(&path, &name, pk)),
+                        format!(
+                            "{} is both a type and a function",
+                            ident_in(&path, &name, pk)
+                        ),
                         "rename the type or the function",
                     ));
                 }
@@ -943,7 +1235,11 @@ fn run(prog: &mut Program, g4: &mut G4) -> Res<()> {
                     md.line,
                     md.col,
                     "duplicate_module",
-                    format!("module {} is declared twice in {}", md.name, disp_pkg(&path, pk)),
+                    format!(
+                        "module {} is declared twice in {}",
+                        md.name,
+                        disp_pkg(&path, pk)
+                    ),
                     format!("remove the second `mod {};`", md.name),
                 ));
             }
@@ -953,7 +1249,11 @@ fn run(prog: &mut Program, g4: &mut G4) -> Res<()> {
                     md.line,
                     md.col,
                     "name_collision",
-                    format!("{} is both a module and a function in {}", md.name, disp_pkg(&path, pk)),
+                    format!(
+                        "{} is both a module and a function in {}",
+                        md.name,
+                        disp_pkg(&path, pk)
+                    ),
                     "rename the module or the function",
                 ));
             }
@@ -972,7 +1272,10 @@ fn run(prog: &mut Program, g4: &mut G4) -> Res<()> {
                     tp.line,
                     tp.col,
                     "type_parameter",
-                    format!("type parameter {} shadows a declared or built-in type", tp.name),
+                    format!(
+                        "type parameter {} shadows a declared or built-in type",
+                        tp.name
+                    ),
                     "choose a name that is not a type, e.g. T",
                 ));
             }
@@ -990,24 +1293,51 @@ fn run(prog: &mut Program, g4: &mut G4) -> Res<()> {
                 roots.entry(m.pkg.clone()).or_insert(i);
             }
         }
-        let mut rs = Rs { g4: g4r, cur: 0, old_owner: String::new(), new_owner: String::new(), roots: &roots, tuples: &tuples };
+        let mut rs = Rs {
+            g4: g4r,
+            cur: 0,
+            old_owner: String::new(),
+            new_owner: String::new(),
+            roots: &roots,
+            tuples: &tuples,
+        };
         for (mi, md) in g4r.modules.iter().enumerate() {
             rs.cur = mi;
             for pos in &md.alias_positions {
                 let (m, path) = rs.walk(&pos.ty.name);
-                if path.len() != 1 || !rs.module(m).aliases.iter().any(|a| a.name == path[0]) { continue; }
+                if path.len() != 1 || !rs.module(m).aliases.iter().any(|a| a.name == path[0]) {
+                    continue;
+                }
                 let shape = rs.rtype(&pos.ty, pos.line, pos.col)?;
                 if !pos.fixed_ok && shape.to_key().contains(crate::gtype::FIXED_PREFIX) {
-                    return Err(err(pos.line, pos.col, "fixed_array_position", "fixed array in an unsupported type position", ""));
+                    return Err(err(
+                        pos.line,
+                        pos.col,
+                        "fixed_array_position",
+                        "fixed array in an unsupported type position",
+                        "",
+                    ));
                 }
-                if pos.generic && dependencies(&shape).iter().any(|n| crate::gtype::is_tuple_name(n)) {
-                    return Err(PruvError::new("parse", pos.line, pos.col, "tuple_generic",
-                        "tuple types are not available inside a generic declaration", "use a named struct"));
+                if pos.generic
+                    && dependencies(&shape)
+                        .iter()
+                        .any(|n| crate::gtype::is_tuple_name(n))
+                {
+                    return Err(PruvError::new(
+                        "parse",
+                        pos.line,
+                        pos.col,
+                        "tuple_generic",
+                        "tuple types are not available inside a generic declaration",
+                        "use a named struct",
+                    ));
                 }
             }
             for a in &md.aliases {
                 let rhs = rs.rtype(&GType::from_key(&a.rhs), a.line, a.col)?;
-                if a.is_pub { public_aliases.push((a.clone(), rhs)); }
+                if a.is_pub {
+                    public_aliases.push((a.clone(), rhs));
+                }
             }
         }
         for it in &items {
@@ -1032,26 +1362,62 @@ fn run(prog: &mut Program, g4: &mut G4) -> Res<()> {
                 .into_iter()
                 .map(|fd| (fd.name.clone(), GType::from_key(&fd.ty)))
                 .collect();
-            type_by_id.insert(ident_in(&m.path, name, m.pkg.as_deref()), TyIface { is_pub: g4.ty_meta[*ti].is_pub, fields });
+            type_by_id.insert(
+                ident_in(&m.path, name, m.pkg.as_deref()),
+                TyIface {
+                    is_pub: g4.ty_meta[*ti].is_pub,
+                    fields,
+                },
+            );
         }
     }
     for (name, (components, line, col)) in tuples.into_inner() {
-        let fields: Vec<_> = components.iter().enumerate().map(|(i, ty)| FieldDecl {
-            borrowed: false, line, col, name: i.to_string(), ty: ty.to_key(),
-        }).collect();
-        type_by_id.insert(name.clone(), TyIface { is_pub: true,
-            fields: fields.iter().zip(components).map(|(f, t)| (f.name.clone(), t)).collect() });
+        let fields: Vec<_> = components
+            .iter()
+            .enumerate()
+            .map(|(i, ty)| FieldDecl {
+                borrowed: false,
+                line,
+                col,
+                name: i.to_string(),
+                ty: ty.to_key(),
+            })
+            .collect();
+        type_by_id.insert(
+            name.clone(),
+            TyIface {
+                is_pub: true,
+                fields: fields
+                    .iter()
+                    .zip(components)
+                    .map(|(f, t)| (f.name.clone(), t))
+                    .collect(),
+            },
+        );
         let i = prog.types.len();
-        prog.types.push(TypeDecl::Struct(StructDecl { sealed: false, line, col, name: name.clone(), fields,
-            invariants: vec![], invariant_lines: vec![], tparams: vec![], host: None }));
+        prog.types.push(TypeDecl::Struct(StructDecl {
+            sealed: false,
+            line,
+            col,
+            name: name.clone(),
+            fields,
+            invariants: vec![],
+            invariant_lines: vec![],
+            tparams: vec![],
+            host: None,
+        }));
         g4.register_tuple(i, name);
     }
     // one visited set for the whole program: the first leak aborts the check, so every public declaration visited by an
     // earlier item has a closure without private declarations and need not be walked again
     let mut iface_seen: HashSet<String> = HashSet::new();
     // P06: function identity -> `pub` (a public contract may expand only public functions)
-    let fn_pub: HashMap<String, bool> =
-        prog.functions.iter().enumerate().map(|(i, f)| (f.name.clone(), g4.fn_meta[i].is_pub)).collect();
+    let fn_pub: HashMap<String, bool> = prog
+        .functions
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (f.name.clone(), g4.fn_meta[i].is_pub))
+        .collect();
     for it in &items {
         match *it {
             Item::Fn(fi) => {
@@ -1067,7 +1433,16 @@ fn run(prog: &mut Program, g4: &mut G4) -> Res<()> {
         }
     }
     for (alias, rhs) in public_aliases {
-        iface_type(&type_by_id, &rhs, alias.line, alias.col, false, &alias.name, "alias definition", &mut iface_seen)?;
+        iface_type(
+            &type_by_id,
+            &rhs,
+            alias.line,
+            alias.col,
+            false,
+            &alias.name,
+            "alias definition",
+            &mut iface_seen,
+        )?;
     }
     // 4. root main and host entries
     entries(prog, g4)?;
@@ -1116,8 +1491,12 @@ fn module_edges(prog: &Program, g4: &mut G4) {
     fn component_modules(key: &str, owners: &HashMap<String, usize>, out: &mut HashSet<usize>) {
         for name in dependencies(&GType::from_key(key)) {
             if let Some(keys) = crate::gtype::tuple_components(&name) {
-                for key in keys { component_modules(&key, owners, out); }
-            } else if let Some(owner) = owners.get(&name) { out.insert(*owner); }
+                for key in keys {
+                    component_modules(&key, owners, out);
+                }
+            } else if let Some(owner) = owners.get(&name) {
+                out.insert(*owner);
+            }
         }
     }
     let mut tuple_modules = HashMap::new();
@@ -1134,8 +1513,12 @@ fn module_edges(prog: &Program, g4: &mut G4) {
         let mut text = String::new();
         for it in &g4.modules[mi].items {
             match *it {
-                Item::Fn(i) => text.push_str(&format!("F{:?}\n{:?}\n", prog.functions[i], g4.fn_meta[i])),
-                Item::Ty(i) => text.push_str(&format!("T{:?}\n{:?}\n", prog.types[i], g4.ty_meta[i])),
+                Item::Fn(i) => {
+                    text.push_str(&format!("F{:?}\n{:?}\n", prog.functions[i], g4.fn_meta[i]))
+                }
+                Item::Ty(i) => {
+                    text.push_str(&format!("T{:?}\n{:?}\n", prog.types[i], g4.ty_meta[i]))
+                }
             }
         }
         let mut deps: Vec<usize> = Vec::new();
@@ -1162,11 +1545,16 @@ fn module_edges(prog: &Program, g4: &mut G4) {
             }
             // identities nested in a type key string (`option<crate::types::Flag>`, tuple/fn keys joined by `\u{1}`):
             // split the escaped inner text on type-key separators and look each piece up as a raw identity
-            let inner = text[start + 1..end.saturating_sub(1).max(start + 1)].replace("\\u{1}", "<");
-            for tok in inner.split(|c: char| matches!(c, '<' | '>' | ',' | ' ' | '(' | ')' | '[' | ']' | ';' | '&')) {
+            let inner =
+                text[start + 1..end.saturating_sub(1).max(start + 1)].replace("\\u{1}", "<");
+            for tok in inner.split(|c: char| {
+                matches!(c, '<' | '>' | ',' | ' ' | '(' | ')' | '[' | ']' | ';' | '&')
+            }) {
                 if !tok.is_empty() {
                     if let Some(modules) = tuple_modules.get(tok) {
-                        for j in modules { hit(*j); }
+                        for j in modules {
+                            hit(*j);
+                        }
                     }
                     if let Some(&j) = raw_owner.get(tok) {
                         hit(j);
@@ -1229,21 +1617,43 @@ impl<'a> Rs<'a> {
                 line,
                 col,
                 "private_item",
-                format!("{} is private to module {}", path, disp_pkg(&md.path, md.pkg.as_deref())),
-                format!("mark it `pub` in {}, or call it through a public item of that module", md.file),
+                format!(
+                    "{} is private to module {}",
+                    path,
+                    disp_pkg(&md.path, md.pkg.as_deref())
+                ),
+                format!(
+                    "mark it `pub` in {}, or call it through a public item of that module",
+                    md.file
+                ),
             ));
         }
         Ok(())
     }
 
-    fn unknown_module(&self, m: usize, rem: &[String], line: i64, col: i64, path: &str) -> PruvError {
+    fn unknown_module(
+        &self,
+        m: usize,
+        rem: &[String],
+        line: i64,
+        col: i64,
+        path: &str,
+    ) -> PruvError {
         let md = self.module(m);
         err(
             line,
             col,
             "unknown_module",
-            format!("unknown module {} in {} (path {})", rem[0], disp_pkg(&md.path, md.pkg.as_deref()), path),
-            format!("declare it with `mod {};` in {}, or correct the path", rem[0], md.file),
+            format!(
+                "unknown module {} in {} (path {})",
+                rem[0],
+                disp_pkg(&md.path, md.pkg.as_deref()),
+                path
+            ),
+            format!(
+                "declare it with `mod {};` in {}, or correct the path",
+                rem[0], md.file
+            ),
         )
     }
 
@@ -1257,7 +1667,13 @@ impl<'a> Rs<'a> {
             Some(t) => *t,
             None => {
                 if md.child(&rem[0]).is_some() {
-                    return Err(err(line, col, "unknown_type", format!("{} is a module, not a type", path), "name a struct or enum of the module"));
+                    return Err(err(
+                        line,
+                        col,
+                        "unknown_type",
+                        format!("{} is a module, not a type", path),
+                        "name a struct or enum of the module",
+                    ));
                 }
                 return Err(err(
                     line,
@@ -1294,9 +1710,21 @@ impl<'a> Rs<'a> {
             Some(f) => *f,
             None => {
                 if md.child(&rem[0]).is_some() {
-                    return Err(err(line, col, "unknown_fn", format!("{} is a module, not a function", path), "name a function of the module"));
+                    return Err(err(
+                        line,
+                        col,
+                        "unknown_fn",
+                        format!("{} is a module, not a function", path),
+                        "name a function of the module",
+                    ));
                 }
-                return Err(err(line, col, "unknown_fn", format!("unknown function {}", path), format!("declare it in {}", md.file)));
+                return Err(err(
+                    line,
+                    col,
+                    "unknown_fn",
+                    format!("unknown function {}", path),
+                    format!("declare it in {}", md.file),
+                ));
             }
         };
         self.access(self.g4.fn_meta[fi].is_pub, m, line, col, path)?;
@@ -1308,19 +1736,46 @@ impl<'a> Rs<'a> {
         self.expand(ty, line, col, &mut Vec::new())
     }
 
-    fn expand(&self, ty: &GType, line: i64, col: i64, busy: &mut Vec<(usize, String)>) -> Res<GType> {
+    fn expand(
+        &self,
+        ty: &GType,
+        line: i64,
+        col: i64,
+        busy: &mut Vec<(usize, String)>,
+    ) -> Res<GType> {
         if let Some(keys) = crate::gtype::tuple_components(&ty.name) {
-            let comps: Vec<_> = keys.iter().map(|k| self.expand(&GType::from_key(k), line, col, busy)).collect::<Res<_>>()?;
-            if comps.iter().any(|c| c == &GType::unit() || c.name == "@ref" || c.view_payload().is_some()) {
-                return Err(PruvError::new("parse", line, col, "tuple_component", "a tuple component must be a value", ""));
+            let comps: Vec<_> = keys
+                .iter()
+                .map(|k| self.expand(&GType::from_key(k), line, col, busy))
+                .collect::<Res<_>>()?;
+            if comps
+                .iter()
+                .any(|c| c == &GType::unit() || c.name == "@ref" || c.view_payload().is_some())
+            {
+                return Err(PruvError::new(
+                    "parse",
+                    line,
+                    col,
+                    "tuple_component",
+                    "a tuple component must be a value",
+                    "",
+                ));
             }
             let name = crate::gtype::tuple_name(&comps);
-            self.tuples.borrow_mut().entry(name.clone()).or_insert((comps, line, col));
+            self.tuples
+                .borrow_mut()
+                .entry(name.clone())
+                .or_insert((comps, line, col));
             return Ok(GType::new(&name, vec![]));
         }
         if let Some(owner) = &ty.owner {
             if *owner == self.old_owner {
-                return Ok(GType { name: ty.name.clone(), args: ty.args.clone(), owner: Some(self.new_owner.clone()), index: ty.index });
+                return Ok(GType {
+                    name: ty.name.clone(),
+                    args: ty.args.clone(),
+                    owner: Some(self.new_owner.clone()),
+                    index: ty.index,
+                });
             }
             return Ok(ty.clone());
         }
@@ -1330,7 +1785,11 @@ impl<'a> Rs<'a> {
         let mut args: Vec<GType> = Vec::with_capacity(ty.args.len());
         for (i, a) in ty.args.iter().enumerate() {
             // R-6e-5b: the third HashMap argument `Fx` is the hasher marker, never a user type named Fx
-            if i == 2 && ty.args.len() == 3 && matches!(ty.name.as_str(), "HashMap" | "hashmap") && crate::gtype::is_fx_marker(a) {
+            if i == 2
+                && ty.args.len() == 3
+                && matches!(ty.name.as_str(), "HashMap" | "hashmap")
+                && crate::gtype::is_fx_marker(a)
+            {
                 args.push(a.clone());
                 continue;
             }
@@ -1343,16 +1802,37 @@ impl<'a> Rs<'a> {
                     self.access(a.is_pub, m, line, col, &ty.name)?;
                     let id = (m, name.clone());
                     if busy.contains(&id) {
-                        return Err(err(line, col, "alias_cycle", format!("cyclic alias {}", ty.name), "break the alias cycle"));
+                        return Err(err(
+                            line,
+                            col,
+                            "alias_cycle",
+                            format!("cyclic alias {}", ty.name),
+                            "break the alias cycle",
+                        ));
                     }
                     if a.params.len() != args.len() {
-                        return Err(err(line, col, "type_arity", format!("{} takes {} type arguments", ty.name, a.params.len()), ""));
+                        return Err(err(
+                            line,
+                            col,
+                            "type_arity",
+                            format!("{} takes {} type arguments", ty.name, a.params.len()),
+                            "",
+                        ));
                     }
                     busy.push(id);
-                    let decl = Rs { cur: m, old_owner: String::new(), new_owner: String::new(), ..*self };
+                    let decl = Rs {
+                        cur: m,
+                        old_owner: String::new(),
+                        new_owner: String::new(),
+                        ..*self
+                    };
                     let rhs = decl.expand(&GType::from_key(&a.rhs), a.line, a.col, busy)?;
                     busy.pop();
-                    let mapping = args.into_iter().enumerate().map(|(i,arg)| ((format!("@alias {}", name), i), arg)).collect();
+                    let mapping = args
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, arg)| ((format!("@alias {}", name), i), arg))
+                        .collect();
                     return Ok(crate::gtype::substitute(&rhs, &mapping));
                 }
             }
@@ -1363,18 +1843,48 @@ impl<'a> Rs<'a> {
             self.local_or_path_type(&ty.name, line, col)?
         };
         let resolved = GType::new(&name, args);
-        if ty.args.first().is_some_and(|a| a.name.starts_with("crate::")) {
+        if ty
+            .args
+            .first()
+            .is_some_and(|a| a.name.starts_with("crate::"))
+        {
             if let Some((elem, len)) = resolved.fixed_shape() {
-                if !(elem.int_width().is_some() || elem == &GType::bool() || elem == &GType::f64() || elem == &GType::str() || elem.is_scalar_tuple() || elem.is_user_type()) {
-                    return Err(err(line, col, "fixed_array_element", "a fixed array requires scalar elements", ""));
+                if !(elem.int_width().is_some()
+                    || elem == &GType::bool()
+                    || elem == &GType::f64()
+                    || elem == &GType::str()
+                    || elem.is_scalar_tuple()
+                    || elem.is_user_type())
+                {
+                    return Err(err(
+                        line,
+                        col,
+                        "fixed_array_element",
+                        "a fixed array requires scalar elements",
+                        "",
+                    ));
                 }
-                if let Some(n) = len.const_value() { crate::parser::fixed_size(line, col, elem, n)?; }
+                if let Some(n) = len.const_value() {
+                    crate::parser::fixed_size(line, col, elem, n)?;
+                }
             }
-            if resolved.name == "@ref" && !resolved.args[0].is_array() && resolved.args[0] != GType::str() {
-                return Err(PruvError::new("parse", line, col, "syntax", "`ref` takes an array or str type", ""));
+            if resolved.name == "@ref"
+                && !resolved.args[0].is_array()
+                && resolved.args[0] != GType::str()
+            {
+                return Err(PruvError::new(
+                    "parse",
+                    line,
+                    col,
+                    "syntax",
+                    "`ref` takes an array or str type",
+                    "",
+                ));
             }
         }
-        if resolved == *ty { return Ok(resolved); }
+        if resolved == *ty {
+            return Ok(resolved);
+        }
         Ok(crate::gtype::substitute(&resolved, &Default::default()))
     }
 
@@ -1455,7 +1965,9 @@ impl<'a> Rs<'a> {
         for e in f.ensures.iter_mut() {
             self.rexpr(e)?;
         }
-        if let Some(d) = f.cost.as_mut() { self.rexpr(d)?; }
+        if let Some(d) = f.cost.as_mut() {
+            self.rexpr(d)?;
+        }
         if let Some(d) = f.decreases.as_mut() {
             self.rexpr(d)?;
         }
@@ -1469,7 +1981,9 @@ impl<'a> Rs<'a> {
         for st in stmts.iter_mut() {
             match st {
                 Stmt::Let(l) => {
-                    if !l.ty.is_empty() { l.ty = self.rtype_key(&l.ty, l.line, l.col)?; }
+                    if !l.ty.is_empty() {
+                        l.ty = self.rtype_key(&l.ty, l.line, l.col)?;
+                    }
                     self.rrefine(&mut l.refine)?;
                     self.rexpr(&mut l.value)?;
                 }
@@ -1510,11 +2024,23 @@ impl<'a> Rs<'a> {
                     if let Some((n, l, c)) = a.reveal.take() {
                         // P13o: the revealed name resolves like a call
                         let mut ce = Expr::Call(Call {
-                            line: l, col: c, name: n.clone(), args: vec![], ty: None, targs: None, inst: None,
-                            old: None, opaque_c: false, ens_c: false,
+                            line: l,
+                            col: c,
+                            name: n.clone(),
+                            args: vec![],
+                            ty: None,
+                            targs: None,
+                            inst: None,
+                            old: None,
+                            opaque_c: false,
+                            ens_c: false,
                         });
                         self.rexpr(&mut ce)?;
-                        let n2 = if let Expr::Call(cc) = &ce { cc.name.clone() } else { n };
+                        let n2 = if let Expr::Call(cc) = &ce {
+                            cc.name.clone()
+                        } else {
+                            n
+                        };
                         a.reveal = Some((n2, l, c));
                     }
                 }
@@ -1532,7 +2058,9 @@ impl<'a> Rs<'a> {
                             a.enum_name = Some(n);
                         }
                         let (l, c) = (a.line, a.col);
-                        crate::ast::SubPat::map_slots(&mut a.binders, &mut |en| self.local_or_path_type(en, l, c))?;
+                        crate::ast::SubPat::map_slots(&mut a.binders, &mut |en| {
+                            self.local_or_path_type(en, l, c)
+                        })?;
                         self.rstmts(&mut a.body)?;
                     }
                     self.rstmts(&mut m.els)?; // P8: the else block of `if let` / `let ... else`
@@ -1547,7 +2075,9 @@ impl<'a> Rs<'a> {
         if let Expr::IntLit(lit) = e {
             if let LitKind::Const(name) = &mut lit.kind {
                 let base = name.split('[').next().unwrap();
-                if let Some(c) = self.module(self.cur).consts.get(base) { *name = format!("{}{}", c.name, &name[base.len()..]); }
+                if let Some(c) = self.module(self.cur).consts.get(base) {
+                    *name = format!("{}{}", c.name, &name[base.len()..]);
+                }
             }
         }
         if let Expr::Index(x) = e {
@@ -1555,12 +2085,23 @@ impl<'a> Rs<'a> {
                 let table = if v.name.starts_with("crate::") {
                     let (m, rest) = self.walk(&v.name);
                     if let [name] = rest.as_slice() {
-                        let item = self.module(m).consts.get(name).filter(|c| c.cells.is_some());
-                        if let Some(c) = item { self.access(c.is_pub, m, v.line, v.col, &v.name)?; }
+                        let item = self
+                            .module(m)
+                            .consts
+                            .get(name)
+                            .filter(|c| c.cells.is_some());
+                        if let Some(c) = item {
+                            self.access(c.is_pub, m, v.line, v.col, &v.name)?;
+                        }
                         item
-                    } else { None }
+                    } else {
+                        None
+                    }
                 } else {
-                    self.module(self.cur).consts.get(&v.name).filter(|c| c.cells.is_some())
+                    self.module(self.cur)
+                        .consts
+                        .get(&v.name)
+                        .filter(|c| c.cells.is_some())
                 };
                 if let Some(c) = table {
                     self.rexpr(&mut x.index)?;
@@ -1572,14 +2113,35 @@ impl<'a> Rs<'a> {
         if let Expr::Var(v) = e {
             if v.name.starts_with("crate::") {
                 let (m, rest) = self.walk(&v.name);
-                if rest.len() != 1 { return Err(self.unknown_module(m, &rest, v.line, v.col, &v.name)); }
-                let c = self.module(m).consts.get(&rest[0]).ok_or_else(|| err(v.line, v.col, "unknown_name",
-                    format!("unknown constant {}", v.name), "declare the constant in that module"))?;
+                if rest.len() != 1 {
+                    return Err(self.unknown_module(m, &rest, v.line, v.col, &v.name));
+                }
+                let c = self.module(m).consts.get(&rest[0]).ok_or_else(|| {
+                    err(
+                        v.line,
+                        v.col,
+                        "unknown_name",
+                        format!("unknown constant {}", v.name),
+                        "declare the constant in that module",
+                    )
+                })?;
                 self.access(c.is_pub, m, v.line, v.col, &v.name)?;
                 if c.cells.is_some() {
-                    return Err(err(v.line, v.col, "const_expr", "a constant table needs an index", "use a constant index"));
+                    return Err(err(
+                        v.line,
+                        v.col,
+                        "const_expr",
+                        "a constant table needs an index",
+                        "use a constant index",
+                    ));
                 }
-                *e = Expr::IntLit(IntLit { line: v.line, col: v.col, value: c.value.to_string(), ty: Some(c.ty.clone()), kind: LitKind::Const(c.name.clone()) });
+                *e = Expr::IntLit(IntLit {
+                    line: v.line,
+                    col: v.col,
+                    value: c.value.to_string(),
+                    ty: Some(c.ty.clone()),
+                    kind: LitKind::Const(c.name.clone()),
+                });
                 return Ok(());
             }
         }
@@ -1595,7 +2157,9 @@ impl<'a> Rs<'a> {
                         a.enum_name = Some(self.local_or_path_type(en, call.line, call.col)?);
                     }
                     let (l, c) = (call.line, call.col);
-                    crate::ast::SubPat::map_slots(&mut a.binders, &mut |en| self.local_or_path_type(en, l, c))?;
+                    crate::ast::SubPat::map_slots(&mut a.binders, &mut |en| {
+                        self.local_or_path_type(en, l, c)
+                    })?;
                 }
                 call.name = crate::ast::ValueMatch::rename(call, &arms);
                 return call.args.iter_mut().try_for_each(|arg| self.rexpr(arg));
@@ -1608,13 +2172,19 @@ impl<'a> Rs<'a> {
                 let (m, rem) = self.walk(&c.name);
                 let md = self.module(m);
                 let lowered = rem.get(1).map(|f| format!("{}__{}", rem[0], f));
-                if let (2, Some(&ti), Some(&fi)) =
-                    (rem.len(), md.types.get(&rem[0]), lowered.as_ref().and_then(|l| md.funcs.get(l)))
-                {
+                if let (2, Some(&ti), Some(&fi)) = (
+                    rem.len(),
+                    md.types.get(&rem[0]),
+                    lowered.as_ref().and_then(|l| md.funcs.get(l)),
+                ) {
                     let owner = format!("{}::{}", disp_pkg(&md.path, md.pkg.as_deref()), rem[0]);
                     self.access(self.g4.ty_meta[ti].is_pub, m, c.line, c.col, &owner)?;
                     self.access(self.g4.fn_meta[fi].is_pub, m, c.line, c.col, &c.name)?;
-                    c.name = ident_in(&md.path, lowered.as_deref().unwrap_or_default(), md.pkg.as_deref());
+                    c.name = ident_in(
+                        &md.path,
+                        lowered.as_deref().unwrap_or_default(),
+                        md.pkg.as_deref(),
+                    );
                     self.targs(&mut c.targs, c.line, c.col)?;
                     return c.args.iter_mut().try_for_each(|a| self.rexpr(a));
                 }
@@ -1690,7 +2260,11 @@ impl<'a> Rs<'a> {
                 let fx = c.name.starts_with("map_")
                     && matches!(c.targs.as_deref(), Some([_, _, h]) if crate::gtype::is_fx_marker(h));
                 self.targs(&mut c.targs, c.line, c.col)?;
-                if fx { if let Some(ts) = c.targs.as_mut() { ts[2] = GType::from_key("Fx"); } }
+                if fx {
+                    if let Some(ts) = c.targs.as_mut() {
+                        ts[2] = GType::from_key("Fx");
+                    }
+                }
                 for a in c.args.iter_mut() {
                     self.rexpr(a)?;
                 }
@@ -1742,7 +2316,12 @@ impl<'a> Rs<'a> {
             }
             Expr::FieldAccess(x) => self.rexpr(&mut x.base)?,
             Expr::InoutArg(x) => self.rexpr(&mut x.expr)?, // G5 A0
-            Expr::Spent(_) | Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StrLit(_) | Expr::Var(_) | Expr::Move(_) => {}
+            Expr::Spent(_)
+            | Expr::IntLit(_)
+            | Expr::BoolLit(_)
+            | Expr::StrLit(_)
+            | Expr::Var(_)
+            | Expr::Move(_) => {}
         }
         Ok(())
     }
@@ -1770,7 +2349,11 @@ fn decl_fields(d: &TypeDecl) -> Vec<&FieldDecl> {
 /// then, transitively, the field / payload types of every public declaration reached. `seen` is the visited set shared by
 /// the whole program (cycles terminate). Returns (private identity, via) where via is the chain "P.field -> Q.g" leading to
 /// it ("" for a direct mention).
-fn private_in(types: &HashMap<String, TyIface>, names: &[String], seen: &mut HashSet<String>) -> Option<(String, String)> {
+fn private_in(
+    types: &HashMap<String, TyIface>,
+    names: &[String],
+    seen: &mut HashSet<String>,
+) -> Option<(String, String)> {
     for n in names {
         let d = match types.get(n) {
             Some(d) => d,
@@ -1785,7 +2368,11 @@ fn private_in(types: &HashMap<String, TyIface>, names: &[String], seen: &mut Has
         seen.insert(n.clone());
         for (fname, fty) in &d.fields {
             if let Some((p, via)) = private_in(types, &dependencies(fty), seen) {
-                let chain = if via.is_empty() { format!("{}.{}", n, fname) } else { format!("{}.{} -> {}", n, fname, via) };
+                let chain = if via.is_empty() {
+                    format!("{}.{}", n, fname)
+                } else {
+                    format!("{}.{} -> {}", n, fname, via)
+                };
                 return Some((p, chain));
             }
         }
@@ -1793,7 +2380,14 @@ fn private_in(types: &HashMap<String, TyIface>, names: &[String], seen: &mut Has
     None
 }
 
-fn leak(line: i64, col: i64, is_fn: bool, item_name: &str, r: (String, String), what: &str) -> PruvError {
+fn leak(
+    line: i64,
+    col: i64,
+    is_fn: bool,
+    item_name: &str,
+    r: (String, String),
+    what: &str,
+) -> PruvError {
     let (n, via) = r;
     err(
         line,
@@ -1805,7 +2399,11 @@ fn leak(line: i64, col: i64, is_fn: bool, item_name: &str, r: (String, String), 
             item_name,
             n,
             what,
-            if via.is_empty() { String::new() } else { format!(" (through {})", via) }
+            if via.is_empty() {
+                String::new()
+            } else {
+                format!(" (through {})", via)
+            }
         ),
         format!("make {} `pub`, or keep {} private", n, item_name),
     )
@@ -1879,7 +2477,10 @@ fn iface_expr(
                 line,
                 col,
                 "public_interface",
-                format!("public function {} exposes the private function {} in its contract", item_name, x.name),
+                format!(
+                    "public function {} exposes the private function {} in its contract",
+                    item_name, x.name
+                ),
                 format!("make {} `pub`, or keep {} private", x.name, item_name),
             ));
         }
@@ -1902,12 +2503,41 @@ fn iface_expr(
     Ok(())
 }
 
-fn iface_fn(types: &HashMap<String, TyIface>, fns: &HashMap<String, bool>, f: &Function, seen: &mut HashSet<String>) -> Res<()> {
+fn iface_fn(
+    types: &HashMap<String, TyIface>,
+    fns: &HashMap<String, bool>,
+    f: &Function,
+    seen: &mut HashSet<String>,
+) -> Res<()> {
     for p in &f.params {
-        iface_type(types, &GType::from_key(&p.ty), f.line, f.col, true, &f.name, "signature", seen)?;
+        iface_type(
+            types,
+            &GType::from_key(&p.ty),
+            f.line,
+            f.col,
+            true,
+            &f.name,
+            "signature",
+            seen,
+        )?;
     }
-    iface_type(types, &GType::from_key(&f.ret), f.line, f.col, true, &f.name, "signature", seen)?;
-    for e in f.requires.iter().chain(f.ensures.iter()).chain(f.decreases.iter()).chain(f.cost.iter()) {
+    iface_type(
+        types,
+        &GType::from_key(&f.ret),
+        f.line,
+        f.col,
+        true,
+        &f.name,
+        "signature",
+        seen,
+    )?;
+    for e in f
+        .requires
+        .iter()
+        .chain(f.ensures.iter())
+        .chain(f.decreases.iter())
+        .chain(f.cost.iter())
+    {
         iface_expr(types, fns, e, &f.name, seen)?;
     }
     Ok(())
@@ -1916,7 +2546,12 @@ fn iface_fn(types: &HashMap<String, TyIface>, fns: &HashMap<String, bool>, f: &F
 /// P06 for dot calls (P9b-2): `c.m(..)` in a contract is still `@method|m` when `iface_fn` runs, so after
 /// `methods::resolve` a public function's contract must not call a method without `pub` (R-6x-5).
 pub fn contract_methods(prog: &Program, g4: &G4) -> Res<()> {
-    let private: HashSet<&str> = prog.methods.iter().filter(|m| !m.is_pub).map(|m| m.func.as_str()).collect();
+    let private: HashSet<&str> = prog
+        .methods
+        .iter()
+        .filter(|m| !m.is_pub)
+        .map(|m| m.func.as_str())
+        .collect();
     if private.is_empty() {
         return Ok(());
     }
@@ -1925,7 +2560,13 @@ pub fn contract_methods(prog: &Program, g4: &G4) -> Res<()> {
             continue;
         }
         let mut hit: Option<(i64, i64, String)> = None;
-        for e in f.requires.iter().chain(f.ensures.iter()).chain(f.decreases.iter()).chain(f.cost.iter()) {
+        for e in f
+            .requires
+            .iter()
+            .chain(f.ensures.iter())
+            .chain(f.decreases.iter())
+            .chain(f.cost.iter())
+        {
             crate::foreign_shim::walk_expr(e, &mut |n| {
                 if let crate::foreign_shim::Node::Expr(Expr::Call(x)) = n {
                     if hit.is_none() && private.contains(x.name.as_str()) {
@@ -1939,7 +2580,10 @@ pub fn contract_methods(prog: &Program, g4: &G4) -> Res<()> {
                 line,
                 col,
                 "public_interface",
-                format!("public function {} exposes the private function {} in its contract", f.name, name),
+                format!(
+                    "public function {} exposes the private function {} in its contract",
+                    f.name, name
+                ),
                 format!("make {} `pub`, or keep {} private", name, f.name),
             ));
         }
@@ -1949,7 +2593,16 @@ pub fn contract_methods(prog: &Program, g4: &G4) -> Res<()> {
 
 fn iface_ty(types: &HashMap<String, TyIface>, d: &TypeDecl, seen: &mut HashSet<String>) -> Res<()> {
     for fd in decl_fields(d) {
-        iface_type(types, &GType::from_key(&fd.ty), fd.line, fd.col, false, d.name(), &format!("field {}", fd.name), seen)?;
+        iface_type(
+            types,
+            &GType::from_key(&fd.ty),
+            fd.line,
+            fd.col,
+            false,
+            d.name(),
+            &format!("field {}", fd.name),
+            seen,
+        )?;
     }
     Ok(())
 }
@@ -1968,7 +2621,13 @@ fn entries(prog: &Program, g4: &mut G4) -> Res<()> {
         }
         if g4.fn_meta[i].src_name == "main" {
             if !g4.fn_meta[i].is_pub {
-                return Err(err(f.line, f.col, "entry_main", "the root main must be `pub fn main() -> ()`", "write `pub fn main() -> () { .. }`"));
+                return Err(err(
+                    f.line,
+                    f.col,
+                    "entry_main",
+                    "the root main must be `pub fn main() -> ()`",
+                    "write `pub fn main() -> () { .. }`",
+                ));
             }
             if !f.tparams.is_empty() {
                 return Err(err(
@@ -1980,15 +2639,30 @@ fn entries(prog: &Program, g4: &mut G4) -> Res<()> {
                 ));
             }
             if !f.params.is_empty() {
-                return Err(err(f.line, f.col, "entry_main", "the root main takes no parameters", "remove the parameters of main"));
+                return Err(err(
+                    f.line,
+                    f.col,
+                    "entry_main",
+                    "the root main takes no parameters",
+                    "remove the parameters of main",
+                ));
             }
             if f.ret != "unit" {
-                return Err(err(f.line, f.col, "entry_main", "the root main must return ()", "write `pub fn main() -> ()`"));
+                return Err(err(
+                    f.line,
+                    f.col,
+                    "entry_main",
+                    "the root main must return ()",
+                    "write `pub fn main() -> ()`",
+                ));
             }
             g4.main = Some(f.name.clone());
         }
         // R03L: a pred is never a host entry; P9b-2: nor is an impl function (`pub fn` in an impl block)
-        if g4.fn_meta[i].is_pub && f.tparams.is_empty() && f.foreign.is_none() && !f.pred
+        if g4.fn_meta[i].is_pub
+            && f.tparams.is_empty()
+            && f.foreign.is_none()
+            && !f.pred
             && !impl_fns.contains(f.name.as_str())
         {
             g4.fn_meta[i].host_entry = true;
@@ -2019,7 +2693,13 @@ mod lib_tests {
 
     fn files_of(r: Result<Loaded, LoadError>) -> Result<Vec<String>, PruvError> {
         match r {
-            Ok(l) => Ok(l.g4.unwrap().modules.iter().map(|m| m.file.clone()).collect()),
+            Ok(l) => Ok(l
+                .g4
+                .unwrap()
+                .modules
+                .iter()
+                .map(|m| m.file.clone())
+                .collect()),
             Err(LoadError::Lang(e)) => Err(e),
             Err(_) => panic!("unexpected io/decode error"),
         }
@@ -2034,7 +2714,9 @@ mod lib_tests {
         ]);
         let result = load_program(&dir.join("main.pruv"));
         let _ = std::fs::remove_dir_all(&dir);
-        let Ok(mut loaded) = result else { panic!("failed to load table module") };
+        let Ok(mut loaded) = result else {
+            panic!("failed to load table module")
+        };
         crate::check::check_explicit(&mut loaded.prog, loaded.g4.as_mut().unwrap(), &[]).unwrap();
         let mut cells = Vec::new();
         crate::foreign_shim::walk_stmts(&loaded.prog.functions[0].body, &mut |node| {
@@ -2047,13 +2729,19 @@ mod lib_tests {
 
     #[test]
     fn library_module_found() {
-        let d = project("found", &[("app/main.pruv", "mod json;\n"), ("lib/json.pruv", FN)]);
+        let d = project(
+            "found",
+            &[("app/main.pruv", "mod json;\n"), ("lib/json.pruv", FN)],
+        );
         let r = load_program_with_libs(&d.join("app/main.pruv"), &[d.join("lib")]);
         assert_eq!(files_of(r).unwrap(), vec!["main.pruv", "@lib/json.pruv"]);
         // without the library the file is missing and the root hint names --lib
         let e = files_of(load_program(&d.join("app/main.pruv"))).unwrap_err();
         assert_eq!(e.code, "module_file");
-        assert_eq!(e.fix, "create json.pruv next to the root file, pass --lib DIR, or remove `mod json;`");
+        assert_eq!(
+            e.fix,
+            "create json.pruv next to the root file, pass --lib DIR, or remove `mod json;`"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -2061,9 +2749,18 @@ mod lib_tests {
     fn local_and_library_conflict() {
         let d = project(
             "conflict",
-            &[("app/main.pruv", "mod json;\n"), ("app/json.pruv", FN), ("l1/json.pruv", FN), ("l2/json.pruv", FN)],
+            &[
+                ("app/main.pruv", "mod json;\n"),
+                ("app/json.pruv", FN),
+                ("l1/json.pruv", FN),
+                ("l2/json.pruv", FN),
+            ],
         );
-        let e = files_of(load_program_with_libs(&d.join("app/main.pruv"), &[d.join("l1"), d.join("l2")])).unwrap_err();
+        let e = files_of(load_program_with_libs(
+            &d.join("app/main.pruv"),
+            &[d.join("l1"), d.join("l2")],
+        ))
+        .unwrap_err();
         assert_eq!(e.code, "lib_module_conflict");
         assert_eq!(e.message, "module json is found in more than one place: json.pruv, @lib/json.pruv, @lib/json.pruv");
         assert_eq!(e.fix, "remove the duplicate file or drop one --lib");
@@ -2074,10 +2771,17 @@ mod lib_tests {
     fn library_module_child() {
         let d = project(
             "child",
-            &[("app/main.pruv", "mod json;\n"), ("lib/json.pruv", "mod x;\n"), ("lib/json/x.pruv", FN)],
+            &[
+                ("app/main.pruv", "mod json;\n"),
+                ("lib/json.pruv", "mod x;\n"),
+                ("lib/json/x.pruv", FN),
+            ],
         );
         let r = load_program_with_libs(&d.join("app/main.pruv"), &[d.join("lib")]);
-        assert_eq!(files_of(r).unwrap(), vec!["main.pruv", "@lib/json.pruv", "@lib/json/x.pruv"]);
+        assert_eq!(
+            files_of(r).unwrap(),
+            vec!["main.pruv", "@lib/json.pruv", "@lib/json/x.pruv"]
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 }

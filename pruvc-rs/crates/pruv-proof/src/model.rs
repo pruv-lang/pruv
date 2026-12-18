@@ -127,9 +127,13 @@ impl Ty {
             "boxed_str" => Ty::User("string".into()),
             "option" => Ty::Opt,
             "result" => Ty::Res,
-            other if pruv_core::intwidth::of(other).is_some() => Ty::Narrow(pruv_core::intwidth::of(other).unwrap()),
+            other if pruv_core::intwidth::of(other).is_some() => {
+                Ty::Narrow(pruv_core::intwidth::of(other).unwrap())
+            }
             other => {
-                if let Some(e) = pruv_core::typeinfo::array_elem_name(other).and_then(Elem::from_name) {
+                if let Some(e) =
+                    pruv_core::typeinfo::array_elem_name(other).and_then(Elem::from_name)
+                {
                     Ty::Array(e)
                 } else {
                     Ty::User(other.to_string())
@@ -215,10 +219,16 @@ impl Ty {
     pub fn coll(&self) -> Option<Coll> {
         match self {
             Ty::Inst(g) if g.is_vector() && g.args.len() == 1 => Some(Coll::Vec(g.args[0].clone())),
-            Ty::Inst(g) if g.owner.is_none() && g.name == "hashmap" && (g.args.len() == 2 || g.is_fx_map()) => {
+            Ty::Inst(g)
+                if g.owner.is_none()
+                    && g.name == "hashmap"
+                    && (g.args.len() == 2 || g.is_fx_map()) =>
+            {
                 Some(Coll::Map(g.args[0].clone(), g.args[1].clone()))
             }
-            Ty::Inst(g) if g.owner.is_none() && g.name == "hashset" && g.args.len() == 1 => Some(Coll::Map(g.args[0].clone(), GType::bool())),
+            Ty::Inst(g) if g.owner.is_none() && g.name == "hashset" && g.args.len() == 1 => {
+                Some(Coll::Map(g.args[0].clone(), GType::bool()))
+            }
             Ty::User(n) if n == "string" => Some(Coll::Str),
             _ => None,
         }
@@ -257,11 +267,21 @@ pub struct TypeDecl {
 }
 
 fn fields_of(fs: &[(&str, Ty)]) -> Vec<FieldDecl> {
-    fs.iter().map(|(n, t)| FieldDecl { name: (*n).to_string(), ty: t.clone() }).collect()
+    fs.iter()
+        .map(|(n, t)| FieldDecl {
+            name: (*n).to_string(),
+            ty: t.clone(),
+        })
+        .collect()
 }
 
 fn conv_fields(fs: &[past::FieldDecl]) -> Vec<FieldDecl> {
-    fs.iter().map(|f| FieldDecl { name: f.name.clone(), ty: Ty::from_name(&f.ty) }).collect()
+    fs.iter()
+        .map(|f| FieldDecl {
+            name: f.name.clone(),
+            ty: Ty::from_name(&f.ty),
+        })
+        .collect()
 }
 
 /// pruv-core's declarations → this crate's declarations (declaration order preserved).
@@ -279,7 +299,10 @@ pub fn decls_from_ast(types: &[past::TypeDecl]) -> Vec<TypeDecl> {
                 kind: TypeKind::Enum(
                     e.variants
                         .iter()
-                        .map(|v| VariantDecl { name: v.name.clone(), fields: conv_fields(&v.fields) })
+                        .map(|v| VariantDecl {
+                            name: v.name.clone(),
+                            fields: conv_fields(&v.fields),
+                        })
                         .collect(),
                 ),
                 tparams: e.tparams.len(),
@@ -290,7 +313,11 @@ pub fn decls_from_ast(types: &[past::TypeDecl]) -> Vec<TypeDecl> {
 
 impl TypeDecl {
     pub fn new_struct(name: &str, fields: &[(&str, Ty)]) -> TypeDecl {
-        TypeDecl { name: name.to_string(), kind: TypeKind::Struct(fields_of(fields)), tparams: 0 }
+        TypeDecl {
+            name: name.to_string(),
+            kind: TypeKind::Struct(fields_of(fields)),
+            tparams: 0,
+        }
     }
     pub fn new_enum(name: &str, variants: &[(&str, &[(&str, Ty)])]) -> TypeDecl {
         TypeDecl {
@@ -298,7 +325,10 @@ impl TypeDecl {
             kind: TypeKind::Enum(
                 variants
                     .iter()
-                    .map(|(vn, fs)| VariantDecl { name: (*vn).to_string(), fields: fields_of(fs) })
+                    .map(|(vn, fs)| VariantDecl {
+                        name: (*vn).to_string(),
+                        fields: fields_of(fs),
+                    })
                     .collect(),
             ),
             tparams: 0,
@@ -327,16 +357,25 @@ impl Prelude {
         let int = z.int_sort();
         let ctor = |name: &str, fields: Vec<(&str, Sort)>| DtCtorSpec {
             name: name.to_string(),
-            fields: fields.into_iter().map(|(n, s)| (n.to_string(), s)).collect(),
+            fields: fields
+                .into_iter()
+                .map(|(n, s)| (n.to_string(), s))
+                .collect(),
         };
         let specs = vec![
             DtSpec {
                 name: "Opt".to_string(),
-                ctors: vec![ctor("some", vec![("sval", int.clone())]), ctor("none", vec![])],
+                ctors: vec![
+                    ctor("some", vec![("sval", int.clone())]),
+                    ctor("none", vec![]),
+                ],
             },
             DtSpec {
                 name: "Res".to_string(),
-                ctors: vec![ctor("ok", vec![("oval", int.clone())]), ctor("err", vec![("eval", int)])],
+                ctors: vec![
+                    ctor("ok", vec![("oval", int.clone())]),
+                    ctor("err", vec![("eval", int)]),
+                ],
             },
         ];
         let mut v = z.create_datatypes(&specs);
@@ -604,14 +643,26 @@ impl Model {
     }
 
     /// `Model(prog)` of a checked program: `fns` = the function names in declaration order (abstract sorts are named by index).
-    pub fn for_program(z: &Z3, pre: &Prelude, decls: &[TypeDecl], prog: &past::Program, seq: u32) -> Result<Model, String> {
+    pub fn for_program(
+        z: &Z3,
+        pre: &Prelude,
+        decls: &[TypeDecl],
+        prog: &past::Program,
+        seq: u32,
+    ) -> Result<Model, String> {
         let fns: Vec<String> = prog.functions.iter().map(|f| f.name.clone()).collect();
         Model::with_seq_g9(z, pre, decls, &fns, prog.g9.as_ref(), seq)
     }
 
     /// `Model(prog)` with a caller-chosen sequence number. `decls` is the program declaration order (if a name repeats, only the first declaration is used).
     /// If a field type has no sort (Python `KeyError`), `Err("'name'")`.
-    pub fn with_seq_fns(z: &Z3, pre: &Prelude, decls: &[TypeDecl], fns: &[String], seq: u32) -> Result<Model, String> {
+    pub fn with_seq_fns(
+        z: &Z3,
+        pre: &Prelude,
+        decls: &[TypeDecl],
+        fns: &[String],
+        seq: u32,
+    ) -> Result<Model, String> {
         Model::with_seq_g9(z, pre, decls, fns, None, seq)
     }
 
@@ -668,7 +719,12 @@ impl Model {
             g: RefCell::new(GState::default()),
             wf_triv: RefCell::new(HashMap::new()),
             // P7-1 B: a `[T; N]` field is stored as a buffer field, which needs the G9 field paths even without G9 metadata
-            g9: meta.is_some() || uniq.iter().any(|d| d.all_fields().iter().any(|f| matches!(&f.ty, Ty::Inst(g) if g.is_fixed()))),
+            g9: meta.is_some()
+                || uniq.iter().any(|d| {
+                    d.all_fields()
+                        .iter()
+                        .any(|f| matches!(&f.ty, Ty::Inst(g) if g.is_fixed()))
+                }),
             scc_of: HashMap::new(),
             recrel: HashSet::new(),
             bufs: RefCell::new(HashMap::new()),
@@ -687,7 +743,10 @@ impl Model {
             for names in &meta.type_sccs {
                 let mut keyed: Vec<(usize, String)> = Vec::new();
                 for n in names {
-                    let i = uniq.iter().position(|u| u.name == *n).ok_or_else(|| nokey(n))?;
+                    let i = uniq
+                        .iter()
+                        .position(|u| u.name == *n)
+                        .ok_or_else(|| nokey(n))?;
                     keyed.push((i, n.clone()));
                 }
                 keyed.sort_by_key(|(i, _)| *i); // stable, like Python `sorted(key=pindex)`
@@ -711,7 +770,11 @@ impl Model {
                 }
             }
         }
-        let idx_of: HashMap<String, usize> = order.iter().enumerate().map(|(i, d)| (d.name.clone(), i)).collect();
+        let idx_of: HashMap<String, usize> = order
+            .iter()
+            .enumerate()
+            .map(|(i, d)| (d.name.clone(), i))
+            .collect();
         let mut done: HashSet<String> = HashSet::new();
         for d in &order {
             m.build(&d.name, &idx_of, &mut done)?;
@@ -721,7 +784,12 @@ impl Model {
 
     /// verify.py `Model._build`: create the datatype of `name` (its whole recursive SCC at once), dependencies first.
     /// For a program without recursive types this visits the declarations in `order` exactly like the old loop.
-    fn build(&mut self, name: &str, idx_of: &HashMap<String, usize>, done: &mut HashSet<String>) -> Result<(), String> {
+    fn build(
+        &mut self,
+        name: &str,
+        idx_of: &HashMap<String, usize>,
+        done: &mut HashSet<String>,
+    ) -> Result<(), String> {
         if done.contains(name) {
             return Ok(());
         }
@@ -752,7 +820,11 @@ impl Model {
 
     /// The sort of a field type while the datatypes of `gnames` are under construction: a member type is a datatype
     /// reference (`Some(index in the group)`; the returned sort is then an ignored placeholder), anything else its sort.
-    fn group_field_sort(&mut self, ft: &Ty, gnames: &[String]) -> Result<(Sort, Option<usize>), String> {
+    fn group_field_sort(
+        &mut self,
+        ft: &Ty,
+        gnames: &[String],
+    ) -> Result<(Sort, Option<usize>), String> {
         if let Ty::User(n) = ft {
             if let Some(i) = gnames.iter().position(|g| g == n) {
                 return Ok((self.int_sort.clone(), Some(i)));
@@ -764,7 +836,9 @@ impl Model {
             }
             if gnames.iter().any(|name| name == elem) {
                 // Z3 can resolve a direct reference to a group member, but not Array(Int, member).
-                let sort = self.z.declare_sort(&format!("{}VecH_{}", self.pre_tag, elem));
+                let sort = self
+                    .z
+                    .declare_sort(&format!("{}VecH_{}", self.pre_tag, elem));
                 self.vec_handles.insert(elem.to_string(), sort.clone());
                 return Ok((sort, None));
             }
@@ -780,7 +854,11 @@ impl Model {
 
     /// verify.py `Model._make_group`: one simultaneous `CreateDatatypes` for the members of an SCC (a single member for an
     /// ordinary type: the same call as the old per-type construction).
-    fn make_group(&mut self, members: &[TypeDecl], idx_of: &HashMap<String, usize>) -> Result<(), String> {
+    fn make_group(
+        &mut self,
+        members: &[TypeDecl],
+        idx_of: &HashMap<String, usize>,
+    ) -> Result<(), String> {
         let gnames: Vec<String> = members.iter().map(|d| d.name.clone()).collect();
         let handle_count = self.vec_handles.len();
         let mut specs: Vec<DtSpec> = Vec::new();
@@ -804,7 +882,10 @@ impl Model {
                         rf.push(r);
                     }
                     dtname = cn.clone();
-                    ctor_specs.push(DtCtorSpec { name: cn, fields: fs });
+                    ctor_specs.push(DtCtorSpec {
+                        name: cn,
+                        fields: fs,
+                    });
                     ctor_refs.push(rf);
                 }
                 TypeKind::Enum(variants) => {
@@ -818,12 +899,18 @@ impl Model {
                             fs.push((format!("{}.{}", cn, fd.name), s));
                             rf.push(r);
                         }
-                        ctor_specs.push(DtCtorSpec { name: cn, fields: fs });
+                        ctor_specs.push(DtCtorSpec {
+                            name: cn,
+                            fields: fs,
+                        });
                         ctor_refs.push(rf);
                     }
                 }
             }
-            specs.push(DtSpec { name: dtname, ctors: ctor_specs });
+            specs.push(DtSpec {
+                name: dtname,
+                ctors: ctor_specs,
+            });
             refs.push(ctor_refs);
         }
         let out = self.z.create_datatypes_refs(&specs, &refs);
@@ -835,18 +922,30 @@ impl Model {
                         return Err("datatype".to_string());
                     }
                     let DtCtor { ctor, accs, .. } = ctors.remove(0);
-                    self.structs.insert(d.name.clone(), StructFns { ctor, accs });
+                    self.structs
+                        .insert(d.name.clone(), StructFns { ctor, accs });
                 }
                 TypeKind::Enum(variants) => {
                     let fns: Vec<(String, VariantFns)> = variants
                         .iter()
                         .zip(ctors)
-                        .map(|(v, c)| (v.name.clone(), VariantFns { ctor: c.ctor, rec: c.rec, accs: c.accs }))
+                        .map(|(v, c)| {
+                            (
+                                v.name.clone(),
+                                VariantFns {
+                                    ctor: c.ctor,
+                                    rec: c.rec,
+                                    accs: c.accs,
+                                },
+                            )
+                        })
                         .collect();
                     self.enums.insert(d.name.clone(), fns);
                 }
             }
-            self.by_sort.borrow_mut().insert(sort.name(), Ty::User(d.name.clone()));
+            self.by_sort
+                .borrow_mut()
+                .insert(sort.name(), Ty::User(d.name.clone()));
             self.sorts.insert(d.name.clone(), sort);
         }
         if self.vec_handles.len() == handle_count {
@@ -893,7 +992,11 @@ impl Model {
                 let (elem, _) = g.fixed_shape().unwrap();
                 if *elem == GType::bool() {
                     Elem::Bool
-                } else if *elem == GType::str() || *elem == GType::f64() || elem.is_user_type() || elem.owner.is_some() {
+                } else if *elem == GType::str()
+                    || *elem == GType::f64()
+                    || elem.is_user_type()
+                    || elem.owner.is_some()
+                {
                     Elem::Abs
                 } else {
                     Elem::I64
@@ -911,7 +1014,10 @@ impl Model {
         let (key, esort) = match Self::buf_elem(ty) {
             Elem::Bool => ("bool".to_string(), self.bool_sort.clone()),
             Elem::Abs => {
-                let elem = match ty { Ty::GArray(e) => e, _ => &ty.args()[0] };
+                let elem = match ty {
+                    Ty::GArray(e) => e,
+                    _ => &ty.args()[0],
+                };
                 let tag = if elem.owner.is_none() && elem.args.is_empty() {
                     format!("Type(name='{}', args=(), owner=None, index=-1)", elem.name)
                 } else {
@@ -929,9 +1035,17 @@ impl Model {
         if let Some(sort) = Self::vec_element(ty).and_then(|elem| self.vec_handles.get(elem)) {
             let ent = BufFns {
                 sort: sort.clone(),
-                ctor: self.z.func_decl(&format!("{}.mk", tag), &[self.int_sort.clone(), arr_sort.clone()], sort),
-                len: self.z.func_decl(&format!("{}.len", tag), &[sort.clone()], &self.int_sort),
-                arr: self.z.func_decl(&format!("{}.arr", tag), &[sort.clone()], &arr_sort),
+                ctor: self.z.func_decl(
+                    &format!("{}.mk", tag),
+                    &[self.int_sort.clone(), arr_sort.clone()],
+                    sort,
+                ),
+                len: self
+                    .z
+                    .func_decl(&format!("{}.len", tag), &[sort.clone()], &self.int_sort),
+                arr: self
+                    .z
+                    .func_decl(&format!("{}.arr", tag), &[sort.clone()], &arr_sort),
             };
             self.bufs.borrow_mut().insert(key, ent.clone());
             self.buf_names.borrow_mut().insert(sort.name());
@@ -941,7 +1055,10 @@ impl Model {
             name: tag.clone(),
             ctors: vec![DtCtorSpec {
                 name: format!("{}.mk", tag),
-                fields: vec![(format!("{}.len", tag), self.int_sort.clone()), (format!("{}.arr", tag), arr_sort)],
+                fields: vec![
+                    (format!("{}.len", tag), self.int_sort.clone()),
+                    (format!("{}.arr", tag), arr_sort),
+                ],
             }],
         };
         let mut dt = self.z.create_datatypes(&[spec]);
@@ -953,7 +1070,12 @@ impl Model {
         if accs.len() < 2 {
             return Err("datatype".to_string());
         }
-        let ent = BufFns { sort: sort.clone(), ctor, len: accs[0].clone(), arr: accs[1].clone() };
+        let ent = BufFns {
+            sort: sort.clone(),
+            ctor,
+            len: accs[0].clone(),
+            arr: accs[1].clone(),
+        };
         self.bufs.borrow_mut().insert(key, ent.clone());
         self.buf_names.borrow_mut().insert(sort.name());
         Ok(ent)
@@ -991,21 +1113,33 @@ impl Model {
 
     fn vec_element(ty: &Ty) -> Option<&str> {
         let Ty::Inst(g) = ty else { return None };
-        let ("vec" | "vecdeque", [elem]) = (g.name.as_str(), g.args.as_slice()) else { return None };
-        (g.owner.is_none() && elem.owner.is_none() && elem.args.is_empty()).then_some(elem.name.as_str())
+        let ("vec" | "vecdeque", [elem]) = (g.name.as_str(), g.args.as_slice()) else {
+            return None;
+        };
+        (g.owner.is_none() && elem.owner.is_none() && elem.args.is_empty())
+            .then_some(elem.name.as_str())
     }
 
     pub fn vec_sum(&self, elem: &Ty, a: &Ast, n: &Ast) -> Option<Ast> {
         let Ty::User(name) = elem else { return None };
-        self.vec_sums.get(name).map(|sum| sum.apply(&[a.clone(), n.clone()]))
+        self.vec_sums
+            .get(name)
+            .map(|sum| sum.apply(&[a.clone(), n.clone()]))
     }
 
     pub fn has_vec_sums(&self) -> bool {
         !self.vec_sums.is_empty()
     }
 
-    pub fn vec_field_sum(&self, fty: &Ty, acc: &FuncDecl, t: &Ast) -> Result<Option<(Ast, Ast)>, String> {
-        let Some(sum) = Self::vec_element(fty).and_then(|elem| self.vec_sums.get(elem)) else { return Ok(None) };
+    pub fn vec_field_sum(
+        &self,
+        fty: &Ty,
+        acc: &FuncDecl,
+        t: &Ast,
+    ) -> Result<Option<(Ast, Ast)>, String> {
+        let Some(sum) = Self::vec_element(fty).and_then(|elem| self.vec_sums.get(elem)) else {
+            return Ok(None);
+        };
         let (a, n) = self.buf_parts(fty, &acc.apply1(t))?;
         Ok(Some((sum.apply(&[a, n.clone()]), n)))
     }
@@ -1043,16 +1177,25 @@ impl Model {
         };
         for n in &group {
             let s = self.sorts.get(n).cloned().ok_or_else(|| nokey(n))?;
-            let f = self.z.func_decl(&format!("{}size!{}", self.pre_tag, n), &[s], &self.int_sort);
+            let f = self
+                .z
+                .func_decl(&format!("{}size!{}", self.pre_tag, n), &[s], &self.int_sort);
             self.size_f.borrow_mut().insert(n.clone(), f);
         }
-        self.size_f.borrow().get(name).cloned().ok_or_else(|| nokey(name))
+        self.size_f
+            .borrow()
+            .get(name)
+            .cloned()
+            .ok_or_else(|| nokey(name))
     }
 
     /// verify.py `Model.weight`: size weight of a field value `t` of type `fty` (None = always 0): nominal values count their
     /// own size, constructors count their active payload, everything else is 0.
     pub fn weight(&self, fty: &Ty, t: &Ast) -> Result<Option<Ast>, String> {
-        let early = matches!(fty, Ty::Param(_) | Ty::I64 | Ty::Narrow(_) | Ty::Bool | Ty::Opt | Ty::Res);
+        let early = matches!(
+            fty,
+            Ty::Param(_) | Ty::I64 | Ty::Narrow(_) | Ty::Bool | Ty::Opt | Ty::Res
+        );
         if early || Model::is_buf(fty) || fty.coll().is_some() {
             return Ok(None);
         }
@@ -1112,7 +1255,10 @@ impl Model {
                     k = None;
                     break;
                 }
-                if matches!(fty, Ty::Param(_) | Ty::I64 | Ty::Narrow(_) | Ty::Bool) || Model::is_buf(&fty) || fty.coll().is_some() {
+                if matches!(fty, Ty::Param(_) | Ty::I64 | Ty::Narrow(_) | Ty::Bool)
+                    || Model::is_buf(&fty)
+                    || fty.coll().is_some()
+                {
                     continue;
                 }
                 let is_opt_res = matches!(&fty, Ty::Opt | Ty::Res)
@@ -1137,19 +1283,31 @@ impl Model {
     /// verify.py `Model.size_inst`: size of an admitted acyclic generic application D<X..> as an uninterpreted z3 function per
     /// instance sort (`<pre>size!<instance sort name>`, cached in `size_f` under the sort name).
     pub fn size_inst(&self, ty: &Ty) -> Result<FuncDecl, String> {
-        let Ty::Inst(g) = ty else { return Err(nokey(ty.name())) };
+        let Ty::Inst(g) = ty else {
+            return Err(nokey(ty.name()));
+        };
         let srt = self.instance(g)?;
         let sname = srt.name();
         if let Some(f) = self.size_f.borrow().get(&sname) {
             return Ok(f.clone());
         }
-        let f = self.z.func_decl(&format!("{}size!{}", self.pre_tag, sname), &[srt], &self.int_sort);
+        let f = self.z.func_decl(
+            &format!("{}size!{}", self.pre_tag, sname),
+            &[srt],
+            &self.int_sort,
+        );
         self.size_f.borrow_mut().insert(sname, f.clone());
         Ok(f)
     }
 
     /// verify.py `Model.size_sum`.
-    pub fn size_sum(&self, ty: &Ty, variant: Option<&str>, accs: &[FuncDecl], t: &Ast) -> Result<Ast, String> {
+    pub fn size_sum(
+        &self,
+        ty: &Ty,
+        variant: Option<&str>,
+        accs: &[FuncDecl],
+        t: &Ast,
+    ) -> Result<Ast, String> {
         let mut total = self.z.int(1);
         for ((_fd, fty), acc) in self.fields_of(ty, variant)?.iter().zip(accs.iter()) {
             let weight = if Model::is_buf(fty) {
@@ -1173,7 +1331,11 @@ impl Model {
         let infos = self.enum_info(ty)?;
         let mut body: Option<Ast> = None;
         for vn in self.variant_names(ty).iter().rev() {
-            let vf = infos.iter().find(|(n, _)| n == vn).map(|(_, f)| f.clone()).ok_or_else(|| nokey(vn))?;
+            let vf = infos
+                .iter()
+                .find(|(n, _)| n == vn)
+                .map(|(_, f)| f.clone())
+                .ok_or_else(|| nokey(vn))?;
             let val = self.size_sum(ty, Some(vn), &vf.accs, t)?;
             body = Some(match body {
                 None => val,
@@ -1191,10 +1353,16 @@ impl Model {
         let group: Vec<String> = self.scc_of.get(name).cloned().ok_or_else(|| nokey(name))?;
         for n in &group {
             let s = self.sorts.get(n).cloned().ok_or_else(|| nokey(n))?;
-            let f = self.z.func_decl(&format!("{}wf!{}", self.pre_tag, n), &[s], &self.bool_sort);
+            let f = self
+                .z
+                .func_decl(&format!("{}wf!{}", self.pre_tag, n), &[s], &self.bool_sort);
             self.wf_f.borrow_mut().insert(n.clone(), f);
         }
-        self.wf_f.borrow().get(name).cloned().ok_or_else(|| nokey(name))
+        self.wf_f
+            .borrow()
+            .get(name)
+            .cloned()
+            .ok_or_else(|| nokey(name))
     }
 
     // ---------- G3 A2: abstract sorts and generic datatype instances ----------
@@ -1230,7 +1398,11 @@ impl Model {
     }
 
     /// `[(FieldDecl, field type)]` with the type arguments of `ty` substituted into the declared field types.
-    pub fn fields_of(&self, ty: &Ty, variant: Option<&str>) -> Result<Vec<(FieldDecl, Ty)>, String> {
+    pub fn fields_of(
+        &self,
+        ty: &Ty,
+        variant: Option<&str>,
+    ) -> Result<Vec<(FieldDecl, Ty)>, String> {
         let name = ty.name();
         let d = self.decl_opt(name).ok_or_else(|| nokey(name))?;
         let flds: &[FieldDecl] = match &d.kind {
@@ -1246,8 +1418,17 @@ impl Model {
         if d.tparams == 0 {
             return Ok(flds.iter().map(|fd| (fd.clone(), fd.ty.clone())).collect());
         }
-        let m = gtype::bind_args(&gtype::decl_owner(name), d.tparams, ty.args()).map_err(|e| e.to_string())?;
-        Ok(flds.iter().map(|fd| (fd.clone(), Ty::from_gtype(&gtype::substitute(&fd.ty.to_gtype(), &m)))).collect())
+        let m = gtype::bind_args(&gtype::decl_owner(name), d.tparams, ty.args())
+            .map_err(|e| e.to_string())?;
+        Ok(flds
+            .iter()
+            .map(|fd| {
+                (
+                    fd.clone(),
+                    Ty::from_gtype(&gtype::substitute(&fd.ty.to_gtype(), &m)),
+                )
+            })
+            .collect())
     }
 
     /// datatype of Option<X> / Result<X> / D<X..>, built once per complete structural type
@@ -1268,8 +1449,14 @@ impl Model {
             let spec = DtSpec {
                 name: dtname,
                 ctors: vec![
-                    DtCtorSpec { name: format!("{}Some", tag), fields: vec![(format!("{}Some.val", tag), ps)] },
-                    DtCtorSpec { name: format!("{}None", tag), fields: Vec::new() },
+                    DtCtorSpec {
+                        name: format!("{}Some", tag),
+                        fields: vec![(format!("{}Some.val", tag), ps)],
+                    },
+                    DtCtorSpec {
+                        name: format!("{}None", tag),
+                        fields: Vec::new(),
+                    },
                 ],
             };
             let mut dt = self.z.create_datatypes(&[spec]);
@@ -1294,7 +1481,10 @@ impl Model {
             let ok_fields = if unit {
                 Vec::new()
             } else {
-                vec![(format!("{}Ok.val", tag), self.try_sort_of(&Ty::from_gtype(&g.args[0]))?)]
+                vec![(
+                    format!("{}Ok.val", tag),
+                    self.try_sort_of(&Ty::from_gtype(&g.args[0]))?,
+                )]
             };
             let es = match g.result_error() {
                 Some(e) => self.try_sort_of(&Ty::from_gtype(e))?,
@@ -1303,7 +1493,10 @@ impl Model {
             let spec = DtSpec {
                 name: dtname,
                 ctors: vec![
-                    DtCtorSpec { name: format!("{}Ok", tag), fields: ok_fields },
+                    DtCtorSpec {
+                        name: format!("{}Ok", tag),
+                        fields: ok_fields,
+                    },
                     DtCtorSpec {
                         name: format!("{}Err", tag),
                         fields: vec![(format!("{}Err.val", tag), es)],
@@ -1333,11 +1526,20 @@ impl Model {
                 TypeKind::Struct(_) => {
                     let mut fl: Vec<(String, Sort)> = Vec::new();
                     for (fd, ft) in self.fields_of(&ty, None)? {
-                        fl.push((format!("{}{}.{}", tag, d.name, fd.name), self.try_sort_of(&ft)?));
+                        fl.push((
+                            format!("{}{}.{}", tag, d.name, fd.name),
+                            self.try_sort_of(&ft)?,
+                        ));
                     }
                     let nf = fl.len();
                     let cn = format!("{}{}", tag, d.name);
-                    let spec = DtSpec { name: dtname, ctors: vec![DtCtorSpec { name: cn, fields: fl }] };
+                    let spec = DtSpec {
+                        name: dtname,
+                        ctors: vec![DtCtorSpec {
+                            name: cn,
+                            fields: fl,
+                        }],
+                    };
                     let mut dt = self.z.create_datatypes(&[spec]);
                     let DtSort { sort: s, mut ctors } = dt.pop().ok_or("datatype")?;
                     if ctors.is_empty() {
@@ -1346,7 +1548,10 @@ impl Model {
                     let DtCtor { ctor, accs, .. } = ctors.remove(0);
                     debug_assert_eq!(accs.len(), nf);
                     sort = s;
-                    self.g.borrow_mut().gstruct.insert(g.clone(), StructFns { ctor, accs });
+                    self.g
+                        .borrow_mut()
+                        .gstruct
+                        .insert(g.clone(), StructFns { ctor, accs });
                 }
                 TypeKind::Enum(variants) => {
                     let mut specs: Vec<DtCtorSpec> = Vec::new();
@@ -1356,15 +1561,30 @@ impl Model {
                         for (fd, ft) in self.fields_of(&ty, Some(&v.name))? {
                             fs.push((format!("{}.{}", cn, fd.name), self.try_sort_of(&ft)?));
                         }
-                        specs.push(DtCtorSpec { name: cn, fields: fs });
+                        specs.push(DtCtorSpec {
+                            name: cn,
+                            fields: fs,
+                        });
                     }
-                    let mut dt = self.z.create_datatypes(&[DtSpec { name: dtname, ctors: specs }]);
+                    let mut dt = self.z.create_datatypes(&[DtSpec {
+                        name: dtname,
+                        ctors: specs,
+                    }]);
                     let DtSort { sort: s, ctors } = dt.pop().ok_or("datatype")?;
                     sort = s;
                     let fns: Vec<(String, VariantFns)> = variants
                         .iter()
                         .zip(ctors)
-                        .map(|(v, c)| (v.name.clone(), VariantFns { ctor: c.ctor, rec: c.rec, accs: c.accs }))
+                        .map(|(v, c)| {
+                            (
+                                v.name.clone(),
+                                VariantFns {
+                                    ctor: c.ctor,
+                                    rec: c.rec,
+                                    accs: c.accs,
+                                },
+                            )
+                        })
                         .collect();
                     self.g.borrow_mut().genum.insert(g.clone(), fns);
                 }
@@ -1381,7 +1601,12 @@ impl Model {
             None | Some(Ty::Opt) => Ok(self.opt_ops.clone()),
             Some(Ty::Inst(g)) if g.name == "option" => {
                 self.instance(g)?;
-                self.g.borrow().gopt.get(g).cloned().ok_or_else(|| nokey("option"))
+                self.g
+                    .borrow()
+                    .gopt
+                    .get(g)
+                    .cloned()
+                    .ok_or_else(|| nokey("option"))
             }
             Some(t) => Err(nokey(t.name())),
         }
@@ -1393,7 +1618,12 @@ impl Model {
             None | Some(Ty::Res) => Ok(self.res_ops.clone()),
             Some(Ty::Inst(g)) if g.name == "result" => {
                 self.instance(g)?;
-                self.g.borrow().gres.get(g).cloned().ok_or_else(|| nokey("result"))
+                self.g
+                    .borrow()
+                    .gres
+                    .get(g)
+                    .cloned()
+                    .ok_or_else(|| nokey("result"))
             }
             Some(t) => Err(nokey(t.name())),
         }
@@ -1405,7 +1635,12 @@ impl Model {
             Ty::User(n) => self.structs.get(n).cloned().ok_or_else(|| nokey(n)),
             Ty::Inst(g) => {
                 self.instance(g)?;
-                self.g.borrow().gstruct.get(g).cloned().ok_or_else(|| nokey(&g.name))
+                self.g
+                    .borrow()
+                    .gstruct
+                    .get(g)
+                    .cloned()
+                    .ok_or_else(|| nokey(&g.name))
             }
             other => Err(nokey(other.name())),
         }
@@ -1417,7 +1652,12 @@ impl Model {
             Ty::User(n) => self.enums.get(n).cloned().ok_or_else(|| nokey(n)),
             Ty::Inst(g) => {
                 self.instance(g)?;
-                self.g.borrow().genum.get(g).cloned().ok_or_else(|| nokey(&g.name))
+                self.g
+                    .borrow()
+                    .genum
+                    .get(g)
+                    .cloned()
+                    .ok_or_else(|| nokey(&g.name))
             }
             other => Err(nokey(other.name())),
         }
@@ -1459,9 +1699,11 @@ impl Model {
             Ty::Param(_) => true,
             Ty::Inst(g) if g.view_payload().is_some() => false,
             Ty::Inst(g) if g.name == "result" => match g.result_error() {
-                Some(e) => !Self::is_buf(&Ty::from_gtype(e))
-                    && self.wf_trivial(&Ty::from_gtype(&g.args[0]))?
-                    && self.wf_trivial(&Ty::from_gtype(e))?,
+                Some(e) => {
+                    !Self::is_buf(&Ty::from_gtype(e))
+                        && self.wf_trivial(&Ty::from_gtype(&g.args[0]))?
+                        && self.wf_trivial(&Ty::from_gtype(e))?
+                }
                 None => false,
             },
             Ty::Inst(g) if g.name == "option" => {
@@ -1513,12 +1755,20 @@ impl Model {
 
     /// Frame only lengths of array fields reached through struct fields.
     pub fn array_field_len_frame(
-        &self, ty: &Ty, before: &Ast, after: &Ast,
+        &self,
+        ty: &Ty,
+        before: &Ast,
+        after: &Ast,
         changed: Option<&std::collections::BTreeSet<Vec<String>>>,
     ) -> Result<Vec<Ast>, String> {
         fn visit(
-            m: &Model, ty: &Ty, before: &Ast, after: &Ast, path: &mut Vec<String>,
-            changed: Option<&std::collections::BTreeSet<Vec<String>>>, out: &mut Vec<Ast>,
+            m: &Model,
+            ty: &Ty,
+            before: &Ast,
+            after: &Ast,
+            path: &mut Vec<String>,
+            changed: Option<&std::collections::BTreeSet<Vec<String>>>,
+            out: &mut Vec<Ast>,
         ) -> Result<(), String> {
             if changed.is_some_and(|paths| paths.contains(path)) {
                 return Ok(());
@@ -1533,7 +1783,15 @@ impl Model {
                         continue;
                     }
                     path.push(field.name);
-                    visit(m, &ft, &acc.apply1(before), &acc.apply1(after), path, changed, out)?;
+                    visit(
+                        m,
+                        &ft,
+                        &acc.apply1(before),
+                        &acc.apply1(after),
+                        path,
+                        changed,
+                        out,
+                    )?;
                     path.pop();
                 }
             }
@@ -1541,19 +1799,41 @@ impl Model {
         }
 
         let mut frame = Vec::new();
-        visit(self, ty, before, after, &mut Vec::new(), changed, &mut frame)?;
+        visit(
+            self,
+            ty,
+            before,
+            after,
+            &mut Vec::new(),
+            changed,
+            &mut frame,
+        )?;
         Ok(frame)
     }
 
     /// `TypeTable.field_index(ty, name, variant)`.
-    pub fn field_index_of(&self, ty: &Ty, field: &str, variant: Option<&str>) -> Result<usize, String> {
+    pub fn field_index_of(
+        &self,
+        ty: &Ty,
+        field: &str,
+        variant: Option<&str>,
+    ) -> Result<usize, String> {
         let fs = self.fields_of(ty, variant)?;
-        fs.iter().position(|(fd, _)| fd.name == field).ok_or_else(|| nokey(field))
+        fs.iter()
+            .position(|(fd, _)| fd.name == field)
+            .ok_or_else(|| nokey(field))
     }
 
     /// `Model.try_sort_of` (Python `sort_of` raises `KeyError(name)` when there is no sort).
     pub fn map_key_sort(&self, ty: &GType) -> Result<Sort, String> {
-        if matches!(ty.to_key().as_str(), "string" | "boxed_str" | "array_u8" | "array_u16") { Ok(self.int_sort.clone()) } else { self.try_sort_of(&Ty::from_gtype(ty)) }
+        if matches!(
+            ty.to_key().as_str(),
+            "string" | "boxed_str" | "array_u8" | "array_u16"
+        ) {
+            Ok(self.int_sort.clone())
+        } else {
+            self.try_sort_of(&Ty::from_gtype(ty))
+        }
     }
 
     pub fn utf8_valid(&self, len: &Ast, bytes: &Ast) -> Ast {
@@ -1565,7 +1845,12 @@ impl Model {
     // `lo` None: the window is `0..end` (`utf8_valid`). L-gaps 17 (4.4ze-UW): `Some(lo)` quantifies over absolute
     // indices `t in lo..end` and reads `byte(t)`, so a sub-window `q..e` of `lo..hi` matches the same `select(b, t)`
     // terms (with `select(b, lo + i)` the solver could not relate the two windows for a symbolic `lo`).
-    pub(crate) fn utf8_window(&self, lo: Option<&Ast>, len: &Ast, byte: impl Fn(&Ast) -> Ast) -> Ast {
+    pub(crate) fn utf8_window(
+        &self,
+        lo: Option<&Ast>,
+        len: &Ast,
+        byte: impl Fn(&Ast) -> Ast,
+    ) -> Ast {
         let z = &self.z;
         let i = z.int_const("utf8!i");
         let at = self.utf8_at(lo, len, &i, byte);
@@ -1573,7 +1858,13 @@ impl Model {
     }
 
     /// One instance of W, guarded by the index bounds even in a quantified contract.
-    pub(crate) fn utf8_at(&self, lo: Option<&Ast>, len: &Ast, i: &Ast, byte: impl Fn(&Ast) -> Ast) -> Ast {
+    pub(crate) fn utf8_at(
+        &self,
+        lo: Option<&Ast>,
+        len: &Ast,
+        i: &Ast,
+        byte: impl Fn(&Ast) -> Ast,
+    ) -> Ast {
         let z = &self.z;
         let after = |k: i64| match lo {
             None => i.ge_i(k),
@@ -1598,18 +1889,43 @@ impl Model {
             z.and(&[is(224), i2.lt(len), between(&b1, 160, 191), cont(&b2)]),
             z.and(&[
                 z.or(&[between(&c, 225, 236), is(238), is(239)]),
-                i2.lt(len), cont(&b1), cont(&b2),
+                i2.lt(len),
+                cont(&b1),
+                cont(&b2),
             ]),
             z.and(&[is(237), i2.lt(len), between(&b1, 128, 159), cont(&b2)]),
-            z.and(&[is(240), i3.lt(len), between(&b1, 144, 191), cont(&b2), cont(&b3)]),
-            z.and(&[between(&c, 241, 243), i3.lt(len), cont(&b1), cont(&b2), cont(&b3)]),
-            z.and(&[is(244), i3.lt(len), between(&b1, 128, 143), cont(&b2), cont(&b3)]),
+            z.and(&[
+                is(240),
+                i3.lt(len),
+                between(&b1, 144, 191),
+                cont(&b2),
+                cont(&b3),
+            ]),
+            z.and(&[
+                between(&c, 241, 243),
+                i3.lt(len),
+                cont(&b1),
+                cont(&b2),
+                cont(&b3),
+            ]),
+            z.and(&[
+                is(244),
+                i3.lt(len),
+                between(&b1, 128, 143),
+                cont(&b2),
+                cont(&b3),
+            ]),
             z.and(&[
                 cont(&c),
                 z.or(&[
                     z.and(&[after(1), between(&prev1, 194, 244)]),
                     z.and(&[after(2), between(&prev2, 224, 244), cont(&prev1)]),
-                    z.and(&[after(3), between(&prev3, 240, 244), cont(&prev2), cont(&prev1)]),
+                    z.and(&[
+                        after(3),
+                        between(&prev3, 240, 244),
+                        cont(&prev2),
+                        cont(&prev1),
+                    ]),
                 ]),
             ]),
         ]);
@@ -1621,8 +1937,10 @@ impl Model {
         let mut decl = self.strkey.borrow_mut();
         decl.get_or_insert_with(|| {
             let array = self.z.array_sort(&self.int_sort, &self.int_sort);
-            self.z.func_decl("strkey", &[self.int_sort.clone(), array], &self.int_sort)
-        }).apply(&[len.clone(), self.key_prefix(len, bytes)])
+            self.z
+                .func_decl("strkey", &[self.int_sort.clone(), array], &self.int_sort)
+        })
+        .apply(&[len.clone(), self.key_prefix(len, bytes)])
     }
 
     // A key observes only the visible range, including for a borrowed slice.
@@ -1640,7 +1958,8 @@ impl Model {
         let mut decl = self.u16key.borrow_mut();
         let f = decl.get_or_insert_with(|| {
             let array = self.z.array_sort(&self.int_sort, &self.int_sort);
-            self.z.func_decl("u16key", &[self.int_sort.clone(), array], &self.int_sort)
+            self.z
+                .func_decl("u16key", &[self.int_sort.clone(), array], &self.int_sort)
         });
         f.apply(&[len.clone(), self.key_prefix(len, units)])
     }
@@ -1652,7 +1971,9 @@ impl Model {
         }
         // SD-LANG-21 (SD25-G3): named by the map type, not by how many maps the program declared before it
         let tag = format!("{}map!{}", self.pre_tag, key.replace('\u{1}', "#"));
-        let Some(Coll::Map(k, v)) = ty.coll() else { return Err(nokey(ty.name())) };
+        let Some(Coll::Map(k, v)) = ty.coll() else {
+            return Err(nokey(ty.name()));
+        };
         let ks = self.map_key_sort(&k)?;
         let vs = self.try_sort_of(&Ty::from_gtype(&v))?;
         let spec = DtSpec {
@@ -1660,16 +1981,22 @@ impl Model {
             ctors: vec![DtCtorSpec {
                 name: format!("{}.mk", tag),
                 fields: vec![
-                    (format!("{}.d", tag), self.z.array_sort(&ks, &self.bool_sort)),
+                    (
+                        format!("{}.d", tag),
+                        self.z.array_sort(&ks, &self.bool_sort),
+                    ),
                     (format!("{}.a", tag), self.z.array_sort(&ks, &vs)),
                     (format!("{}.n", tag), self.int_sort.clone()),
                 ],
             }],
         };
-        let DtSort { sort, mut ctors } = self.z.create_datatypes(&[spec]).pop().ok_or("datatype")?;
+        let DtSort { sort, mut ctors } =
+            self.z.create_datatypes(&[spec]).pop().ok_or("datatype")?;
         let DtCtor { ctor, accs, .. } = ctors.pop().ok_or("datatype")?;
         let f = StructFns { ctor, accs };
-        self.maps.borrow_mut().insert(key, (sort.clone(), f.clone()));
+        self.maps
+            .borrow_mut()
+            .insert(key, (sort.clone(), f.clone()));
         Ok((sort, f))
     }
 
@@ -1719,7 +2046,10 @@ impl Model {
     }
 
     pub fn decl(&self, name: &str) -> &TypeDecl {
-        self.order.iter().find(|d| d.name == name).unwrap_or_else(|| panic!("unknown type {name}"))
+        self.order
+            .iter()
+            .find(|d| d.name == name)
+            .unwrap_or_else(|| panic!("unknown type {name}"))
     }
     pub fn decl_opt(&self, name: &str) -> Option<&TypeDecl> {
         self.order.iter().find(|d| d.name == name)
@@ -1749,13 +2079,23 @@ impl Model {
             .unwrap_or_else(|| panic!("no field {field}"))
     }
     pub fn field_index_opt(&self, struct_name: &str, field: &str) -> Option<usize> {
-        self.struct_fields_opt(struct_name)?.iter().position(|f| f.name == field)
+        self.struct_fields_opt(struct_name)?
+            .iter()
+            .position(|f| f.name == field)
     }
     pub fn variant(&self, enum_name: &str, variant: &str) -> &VariantFns {
-        &self.enums[enum_name].iter().find(|(n, _)| n == variant).unwrap_or_else(|| panic!("no variant {variant}")).1
+        &self.enums[enum_name]
+            .iter()
+            .find(|(n, _)| n == variant)
+            .unwrap_or_else(|| panic!("no variant {variant}"))
+            .1
     }
     pub fn variant_opt(&self, enum_name: &str, variant: &str) -> Option<&VariantFns> {
-        self.enums.get(enum_name)?.iter().find(|(n, _)| n == variant).map(|(_, f)| f)
+        self.enums
+            .get(enum_name)?
+            .iter()
+            .find(|(n, _)| n == variant)
+            .map(|(_, f)| f)
     }
     /// The variant functions of a non-generic enum (declaration order).
     pub fn enum_variants(&self, enum_name: &str) -> Option<&[(String, VariantFns)]> {
@@ -1769,8 +2109,16 @@ impl Model {
         }
     }
     /// Position of a field within an enum variant.
-    pub fn variant_field_index(&self, enum_name: &str, variant: &str, field: &str) -> Option<usize> {
-        self.variant_decl(enum_name, variant)?.fields.iter().position(|f| f.name == field)
+    pub fn variant_field_index(
+        &self,
+        enum_name: &str,
+        variant: &str,
+        field: &str,
+    ) -> Option<usize> {
+        self.variant_decl(enum_name, variant)?
+            .fields
+            .iter()
+            .position(|f| f.name == field)
     }
 }
 
@@ -1781,14 +2129,18 @@ mod tests {
     #[test]
     fn array_type_names_round_trip() {
         for e in [Elem::I64, Elem::U8, Elem::U16, Elem::Bool] {
-            let n = pruv_core::typeinfo::array_of_elem_name(e.name()).expect("array name for every Elem");
+            let n = pruv_core::typeinfo::array_of_elem_name(e.name())
+                .expect("array name for every Elem");
             let t = Ty::from_name(n);
             assert_eq!(t, Ty::Array(e));
             assert_eq!(t.name(), n);
             assert_eq!(Ty::from_gtype(&t.to_gtype()), t);
             assert!(t.is_array());
         }
-        for ty in [Ty::Narrow(&pruv_core::intwidth::U8), Ty::Narrow(&pruv_core::intwidth::U16)] {
+        for ty in [
+            Ty::Narrow(&pruv_core::intwidth::U8),
+            Ty::Narrow(&pruv_core::intwidth::U16),
+        ] {
             assert_eq!(Ty::from_name(ty.name()), ty);
             assert_eq!(Ty::from_gtype(&ty.to_gtype()), ty);
             assert!(!ty.is_array());
@@ -1805,13 +2157,19 @@ mod tests {
         assert_eq!(t.to_gtype(), g);
         assert_eq!(Ty::from_gtype(&GType::option()), Ty::Opt);
         let p = gtype::mk_param("fn:f", 0, "T");
-        assert_eq!(Ty::from_name(&gtype::mk_array(p.clone()).to_key()), Ty::GArray(p));
+        assert_eq!(
+            Ty::from_name(&gtype::mk_array(p.clone()).to_key()),
+            Ty::GArray(p)
+        );
     }
 
     #[test]
     fn dec_add_does_not_wrap_past_i64() {
         // G9 A2 audit fix: fixed sizes are unbounded (Python ints); 2^63 + 2^63 must not wrap
-        assert_eq!(dec_add("9223372036854775808", "9223372036854775808"), "18446744073709551616");
+        assert_eq!(
+            dec_add("9223372036854775808", "9223372036854775808"),
+            "18446744073709551616"
+        );
         assert_eq!(dec_add("0", "0"), "0");
         assert_eq!(dec_add("999", "1"), "1000");
     }

@@ -82,7 +82,9 @@ pub fn run(a: &Args) -> i32 {
                 let prog = g.program();
                 let root = pruv_core::manifest::join_rel(&prog.dir, &prog.root);
                 if !same_file(&root, Path::new(&a.input)) {
-                    return crate::cli::usage_error("--manifest root does not match the input file");
+                    return crate::cli::usage_error(
+                        "--manifest root does not match the input file",
+                    );
                 }
                 Some(g)
             }
@@ -139,13 +141,24 @@ fn same_file(a: &Path, b: &Path) -> bool {
 
 // The failure message matches the OSError of Python open(path, "w") (audit must-fix 1).
 fn write_text(path: &str, text: &str) -> Result<(), Fail> {
-    std::fs::write(path, text).map_err(|e| Fail::Internal(pruv_core::pyio::io_error_message(Path::new(path), &e)))
+    std::fs::write(path, text)
+        .map_err(|e| Fail::Internal(pruv_core::pyio::io_error_message(Path::new(path), &e)))
 }
 
-fn generate(a: &Args, prog: &Program, g4: Option<&pruv_core::modules::G4>, plan: Option<&pruv_core::mono::SpecPlan>) -> Result<(String, String), Fail> {
+fn generate(
+    a: &Args,
+    prog: &Program,
+    g4: Option<&pruv_core::modules::G4>,
+    plan: Option<&pruv_core::mono::SpecPlan>,
+) -> Result<(String, String), Fail> {
     // Both object and textual emitters need the selected target's aggregate return ABI.
     use pruv_core::abi::AbiTarget;
-    let abi = match a.target.as_ref().map(|t| t.public).or_else(pruvc::target::host_public) {
+    let abi = match a
+        .target
+        .as_ref()
+        .map(|t| t.public)
+        .or_else(pruvc::target::host_public)
+    {
         Some("x86_64-pc-windows-msvc") => AbiTarget::WinX64,
         Some("aarch64-apple-darwin") => AbiTarget::AppleArm64,
         _ => AbiTarget::SysV,
@@ -153,9 +166,26 @@ fn generate(a: &Args, prog: &Program, g4: Option<&pruv_core::modules::G4>, plan:
     // G6 A3: foreign_checks reaches the shim helpers; a G6 construct outside G6_SPEC 13.1 is a codegen/unsupported_type
     // diagnostic (nothing is written), like Python's PruvError from gen_llvm.
     let result = if let Some(plan) = plan {
-        pruv_core::llvmgen::gen_llvm_with_plan(prog, g4, plan, a.verify, a.trust_callers, a.budget, abi, &a.foreign_checks, a.kind == Kind::Napi)
+        pruv_core::llvmgen::gen_llvm_with_plan(
+            prog,
+            g4,
+            plan,
+            a.verify,
+            a.trust_callers,
+            a.budget,
+            abi,
+            &a.foreign_checks,
+            a.kind == Kind::Napi,
+        )
     } else {
-        pruv_core::llvmgen::gen_llvm_concrete_ex(prog, a.verify, a.trust_callers, a.budget, abi, &a.foreign_checks)
+        pruv_core::llvmgen::gen_llvm_concrete_ex(
+            prog,
+            a.verify,
+            a.trust_callers,
+            a.budget,
+            abi,
+            &a.foreign_checks,
+        )
     };
     result.map_err(|e| match e {
         pruv_core::codegen::GenError::Diag(p) => Fail::Lang(vec![p]),
@@ -170,22 +200,35 @@ fn foreign_target_error(prog: &Program, g4: Option<&pruv_core::modules::G4>) -> 
         pruv_core::foreign_shim::walk_stmts(&f.body, &mut |node| {
             if let pruv_core::foreign_shim::Node::Expr(pruv_core::ast::Expr::Call(call)) = node {
                 // Width queries lower to integer comparisons and need no Unicode host shim.
-                if matches!(call.name.as_str(), "string_lowercase" | "string_nfc") || call.name.starts_with("pruv_unicode_")
-                    && !matches!(call.name.as_str(), "pruv_unicode_len_utf8" | "pruv_unicode_len_utf16") {
+                if matches!(call.name.as_str(), "string_lowercase" | "string_nfc")
+                    || call.name.starts_with("pruv_unicode_")
+                        && !matches!(
+                            call.name.as_str(),
+                            "pruv_unicode_len_utf8" | "pruv_unicode_len_utf16"
+                        )
+                {
                     location.get_or_insert((call.line, call.col));
                 }
             }
         });
         if let Some((line, col)) = location {
-            return Some(PruvError::new("codegen", line, col, "foreign_target",
+            return Some(PruvError::new(
+                "codegen",
+                line,
+                col,
+                "foreign_target",
                 "Unicode methods on LLVM require the generated Rust bindings",
-                "use --backend llvm --rust-bindings PATH and compile the bindings with rustc"));
+                "use --backend llvm --rust-bindings PATH and compile the bindings with rustc",
+            ));
         }
     }
     if let Some(e) = pruv_core::bindings::owned_collection_abi_error(prog, g4) {
         return Some(e);
     }
-    if (pruv_core::foreign::first_g6_use(prog).is_none() || pruv_core::foreign_shim::native_collection_only(prog, g4)) && !pruv_core::foreign::uses_files(prog) {
+    if (pruv_core::foreign::first_g6_use(prog).is_none()
+        || pruv_core::foreign_shim::native_collection_only(prog, g4))
+        && !pruv_core::foreign::uses_files(prog)
+    {
         return None;
     }
     Some(PruvError::new(
@@ -200,7 +243,9 @@ fn foreign_target_error(prog: &Program, g4: Option<&pruv_core::modules::G4>) -> 
 
 #[cfg(feature = "llvm")]
 fn need_target(a: &Args) -> Result<&Target, Fail> {
-    a.target.as_ref().ok_or_else(|| Fail::Internal("target was not resolved".to_string()))
+    a.target
+        .as_ref()
+        .ok_or_else(|| Fail::Internal("target was not resolved".to_string()))
 }
 
 /// Errors of compile_ir_to_object: target and emission problems become a codegen diagnostic (exit 1), defects in the IR itself become an internal error.
@@ -218,18 +263,29 @@ fn codegen_fail(e: pruvc::Error) -> Fail {
 #[cfg(feature = "llvm")]
 fn link_fail(e: pruvc::Error) -> Fail {
     match e.code {
-        "io" | "no_main" | "invalid_argument" | "object_read" | "llvm_error" => Fail::Internal(e.to_string()),
-        "link_spawn" => Fail::Build(PruvError::new("link", 0, 0, "linker_missing", e.message, ""), None),
+        "io" | "no_main" | "invalid_argument" | "object_read" | "llvm_error" => {
+            Fail::Internal(e.to_string())
+        }
+        "link_spawn" => Fail::Build(
+            PruvError::new("link", 0, 0, "linker_missing", e.message, ""),
+            None,
+        ),
         "link_failed" => {
             // The diagnostic gets one cause line (the linker's error/ld: line, warnings excluded, the first line if none); the raw linker text goes to stderr (audit recommendation)
             let first = e
                 .message
                 .lines()
-                .find(|l| !l.contains("warning") && (l.contains("error") || l.trim_start().starts_with("ld:")))
+                .find(|l| {
+                    !l.contains("warning")
+                        && (l.contains("error") || l.trim_start().starts_with("ld:"))
+                })
                 .or_else(|| e.message.lines().next())
                 .unwrap_or("")
                 .to_string();
-            Fail::Build(PruvError::new("link", 0, 0, "link_failed", first, ""), Some(e.message))
+            Fail::Build(
+                PruvError::new("link", 0, 0, "link_failed", first, ""),
+                Some(e.message),
+            )
         }
         code => Fail::Build(PruvError::new("link", 0, 0, code, e.message, ""), None),
     }
@@ -267,11 +323,16 @@ fn check_runtime(target: &Target) -> Result<(), Fail> {
             runtime::EMBEDDED_TARGET
         ))
     } else {
-        runtime::object(target, Variant::Malloc, false).err().map(|e| e.message)
+        runtime::object(target, Variant::Malloc, false)
+            .err()
+            .map(|e| e.message)
     };
     match msg {
         None => Ok(()),
-        Some(m) => Err(Fail::Build(PruvError::new("link", 0, 0, "target_runtime_missing", m, ""), None)),
+        Some(m) => Err(Fail::Build(
+            PruvError::new("link", 0, 0, "target_runtime_missing", m, ""),
+            None,
+        )),
     }
 }
 
@@ -287,7 +348,8 @@ fn write_trust_report(
     cache: Option<&pruv_proof::proof_cache::ProofCache>,
     mcache: Option<&pruv_proof::proof_cache::ModuleRecords>,
 ) -> Result<(), Fail> {
-    let plan: Option<Program> = if pruv_core::typeinfo::first_g3_use(prog).is_some() || g4.is_some() {
+    let plan: Option<Program> = if pruv_core::typeinfo::first_g3_use(prog).is_some() || g4.is_some()
+    {
         match pruv_core::mono::specialize_g4(prog, g4) {
             Ok(p) => Some(p.program),
             Err(pruv_core::mono::MonoError::Limit(e)) => return Err(Fail::Lang(vec![e])),
@@ -297,7 +359,13 @@ fn write_trust_report(
         None
     };
     let cprog: &Program = plan.as_ref().unwrap_or(prog);
-    if let Some(e) = pruv_core::typeinfo::g2_unimplemented_error(cprog, "codegen", None, &["array_u8", "array_u16", "array_bool", "str"], None) {
+    if let Some(e) = pruv_core::typeinfo::g2_unimplemented_error(
+        cprog,
+        "codegen",
+        None,
+        &["array_u8", "array_u16", "array_bool", "str"],
+        None,
+    ) {
         return Err(Fail::Lang(vec![e]));
     }
     let data = pruv_core::codegen::gen_rust_trust_data(
@@ -312,7 +380,8 @@ fn write_trust_report(
         pruv_core::codegen::GenError::Diag(p) => Fail::Lang(vec![p]),
         pruv_core::codegen::GenError::Msg(m) => Fail::Internal(m),
     })?;
-    let text = crate::trust_report::build(a, g4, graph, &data, cache, mcache).map_err(Fail::Internal)?;
+    let text =
+        crate::trust_report::build(a, g4, graph, &data, cache, mcache).map_err(Fail::Internal)?;
     write_text(path, &text)
 }
 
@@ -340,7 +409,9 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
         None => pruv_core::modules::load_program_with_libs(Path::new(&a.input), &libs),
     };
     let loaded = loading.map_err(|e| match e {
-        pruv_core::modules::LoadError::Io(m) | pruv_core::modules::LoadError::Decode(m) => Fail::Internal(m),
+        pruv_core::modules::LoadError::Io(m) | pruv_core::modules::LoadError::Decode(m) => {
+            Fail::Internal(m)
+        }
         pruv_core::modules::LoadError::Lang(e) => {
             if e.stage == "internal" {
                 Fail::Internal(e.message)
@@ -356,7 +427,12 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
             .map_err(|e| Fail::Lang(vec![e]))?;
     }
     let checked = match g4.as_mut() {
-        Some(g) => pruv_core::check::check_explicit_target(&mut prog, g, &a.rust_extern, (a.kind == Kind::Napi).then_some(a.napi_state.as_slice())),
+        Some(g) => pruv_core::check::check_explicit_target(
+            &mut prog,
+            g,
+            &a.rust_extern,
+            (a.kind == Kind::Napi).then_some(a.napi_state.as_slice()),
+        ),
         None => pruv_core::check::check_with_externs(&mut prog, &a.rust_extern),
     };
     let tt = checked.map_err(|e| Fail::Lang(vec![e]))?;
@@ -371,33 +447,46 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
     // G10 proc A3: both back ends lower Process and ProcessArgs; the proc staging guard is gone from the driver.
     if a.verify {
         // G4b-3: the cache exists only when --proof-cache is given and verification runs (--no-verify never touches it).
-        let cache: Option<std::rc::Rc<pruv_proof::proof_cache::ProofCache>> = a.proof_cache.as_ref().map(|d| {
-            std::rc::Rc::new(pruv_proof::proof_cache::ProofCache::new(
-                std::path::PathBuf::from(d),
-                env!("CARGO_PKG_VERSION"),
-            ))
-        });
+        let cache: Option<std::rc::Rc<pruv_proof::proof_cache::ProofCache>> =
+            a.proof_cache.as_ref().map(|d| {
+                std::rc::Rc::new(pruv_proof::proof_cache::ProofCache::new(
+                    std::path::PathBuf::from(d),
+                    env!("CARGO_PKG_VERSION"),
+                ))
+            });
         // PR1: module records exist only when --module-cache is given and verification runs; only an explicit-module
         // program (G4, resolved) gets a plan, any other program verifies exactly as without the flag.
-        let mcache: Option<std::rc::Rc<pruv_proof::proof_cache::ModuleRecords>> = a.module_cache.as_ref().map(|d| {
-            std::rc::Rc::new(pruv_proof::proof_cache::ModuleRecords::new(
-                std::path::PathBuf::from(d),
-                env!("CARGO_PKG_VERSION"),
-            ))
-        });
+        let mcache: Option<std::rc::Rc<pruv_proof::proof_cache::ModuleRecords>> =
+            a.module_cache.as_ref().map(|d| {
+                std::rc::Rc::new(pruv_proof::proof_cache::ModuleRecords::new(
+                    std::path::PathBuf::from(d),
+                    env!("CARGO_PKG_VERSION"),
+                ))
+            });
         let modules = match (&mcache, g4.as_ref()) {
-            (Some(r), Some(g)) => pruv_proof::proof_cache::module_plan(&prog, g, r.clone(), a.infer).map(std::rc::Rc::new),
+            (Some(r), Some(g)) => {
+                pruv_proof::proof_cache::module_plan(&prog, g, r.clone(), a.infer)
+                    .map(std::rc::Rc::new)
+            }
             _ => None,
         };
         let errs = if a.infer {
-            let opts = pruv_proof::VerifyOptions { infer: true, proof_cache: cache.clone(), modules };
+            let opts = pruv_proof::VerifyOptions {
+                infer: true,
+                proof_cache: cache.clone(),
+                modules,
+            };
             let mut report: Vec<pruv_core::pyjson::Json> = Vec::new();
             let r = pruv_proof::verify_program_opts(
                 &prog,
                 &tt,
                 None,
                 &opts,
-                if a.show_inferred { Some(&mut report) } else { None },
+                if a.show_inferred {
+                    Some(&mut report)
+                } else {
+                    None
+                },
             );
             // On an internal error (Err), Python prints nothing because of the exception. The record is left only when Ok (even if there is a verification error).
             let errs = r.map_err(Fail::Internal)?;
@@ -406,13 +495,26 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
             }
             errs
         } else {
-            let opts = pruv_proof::VerifyOptions { infer: false, proof_cache: cache.clone(), modules };
-            pruv_proof::verify_program_opts(&prog, &tt, None, &opts, None).map_err(Fail::Internal)?
+            let opts = pruv_proof::VerifyOptions {
+                infer: false,
+                proof_cache: cache.clone(),
+                modules,
+            };
+            pruv_proof::verify_program_opts(&prog, &tt, None, &opts, None)
+                .map_err(Fail::Internal)?
         };
         pruv_core::check::opaque_inline(&mut prog, g4.as_mut(), true); // P13o: contract applications of opaque functions become bodies
-        // G4b-2: the trust report is written after verification, proved or not, before the proof errors are returned
+                                                                       // G4b-2: the trust report is written after verification, proved or not, before the proof errors are returned
         if let Some(p) = &a.trust_report {
-            write_trust_report(a, p, &prog, g4.as_ref(), graph, cache.as_deref(), mcache.as_deref())?;
+            write_trust_report(
+                a,
+                p,
+                &prog,
+                g4.as_ref(),
+                graph,
+                cache.as_deref(),
+                mcache.as_deref(),
+            )?;
         }
         if !errs.is_empty() {
             return Err(Fail::Lang(errs));
@@ -424,7 +526,10 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
             write_trust_report(a, p, &prog, g4.as_ref(), graph, None, None)?;
         }
         // Pre-G10 order for File-free native programs: with --no-verify, foreign_target fires before the notice.
-        if g6_native && pruv_core::foreign::g7_target_error(&prog).is_none() && !pruv_core::foreign::uses_files(&prog) {
+        if g6_native
+            && pruv_core::foreign::g7_target_error(&prog).is_none()
+            && !pruv_core::foreign::uses_files(&prog)
+        {
             if let Some(e) = foreign_target_error(&prog, g4.as_ref()) {
                 return Err(Fail::Lang(vec![e]));
             }
@@ -435,7 +540,9 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
     }
     // G7 A3: native targets cannot link the scoped-thread bridge.
     if g6_native {
-        if let Some(e) = pruv_core::foreign::g7_target_error(&prog) { return Err(Fail::Lang(vec![e])); }
+        if let Some(e) = pruv_core::foreign::g7_target_error(&prog) {
+            return Err(Fail::Lang(vec![e]));
+        }
     }
     if g6_native {
         if let Some(e) = foreign_target_error(&prog, g4.as_ref()) {
@@ -460,7 +567,13 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
     let gprog: &Program = plan.as_ref().map_or(&prog, |plan| &plan.program);
     // G2: even after verify, reject array types that do not yet have a code-generation layer.
     // A4, A5: [u8] and [bool] are allowed on every path (rust, llvm, ll, obj, exe, also_llvm).
-    let g2_err = pruv_core::typeinfo::g2_unimplemented_error(gprog, "codegen", None, &["array_u8", "array_u16", "array_bool", "str"], None); // G2 B2
+    let g2_err = pruv_core::typeinfo::g2_unimplemented_error(
+        gprog,
+        "codegen",
+        None,
+        &["array_u8", "array_u16", "array_bool", "str"],
+        None,
+    ); // G2 B2
     if let Some(e) = g2_err {
         return Err(Fail::Lang(vec![e]));
     }
@@ -470,12 +583,21 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
         Kind::Rs | Kind::Napi => {
             // Resolve --napi-async before generation: selected entries convert every argument eagerly.
             let napi_async = if a.kind == Kind::Napi {
-                pruv_core::napi::select_async(gprog, &a.napi_sync, &a.napi_async).map_err(|e| Fail::Lang(vec![e]))?
+                pruv_core::napi::select_async(gprog, &a.napi_sync, &a.napi_async)
+                    .map_err(|e| Fail::Lang(vec![e]))?
             } else {
                 Default::default()
             };
             let (rs_text, manifest, uses_proc_run) = if a.kind == Kind::Napi {
-                pruv_core::codegen::gen_rust_napi_states(gprog, a.verify, a.budget, &a.foreign_checks, &a.rust_extern_specs, &napi_async, &a.napi_state)
+                pruv_core::codegen::gen_rust_napi_states(
+                    gprog,
+                    a.verify,
+                    a.budget,
+                    &a.foreign_checks,
+                    &a.rust_extern_specs,
+                    &napi_async,
+                    &a.napi_state,
+                )
             } else {
                 pruv_core::codegen::gen_rust_concrete_with_entries(
                     gprog,
@@ -485,7 +607,8 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
                     &a.foreign_checks,
                     &a.rust_extern_specs,
                     a.proven_entries,
-                ).map(|(s, m)| (s, m, false))
+                )
+                .map(|(s, m)| (s, m, false))
             }
             .map_err(|e| match e {
                 // G9 A2: a runtime requires the Rust backend cannot lower yet is a diagnostic (Python PruvError)
@@ -511,9 +634,11 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
                 if a.verify && a.foreign_checks != "all" && a.also_llvm.is_none() {
                     pruv_core::napi::specialize_rows(&mut rs_text, gprog, &napi_async);
                 }
-                let wrappers = pruv_core::napi::glue(&rs_text, gprog, &options).map_err(|e| Fail::Lang(vec![e]))?;
+                let wrappers = pruv_core::napi::glue(&rs_text, gprog, &options)
+                    .map_err(|e| Fail::Lang(vec![e]))?;
                 if let Some((_, bindings)) = &mut llvm_texts {
-                    let glue = pruv_core::napi::llvm_glue(&rs_text, gprog, &options, a.verify).map_err(|e| Fail::Lang(vec![e]))?;
+                    let glue = pruv_core::napi::llvm_glue(&rs_text, gprog, &options, a.verify)
+                        .map_err(|e| Fail::Lang(vec![e]))?;
                     *bindings = format!("mod pruv_impl {{\n{bindings}\n}}\n{glue}");
                 }
                 rs_text.push_str(&wrappers);
@@ -521,17 +646,31 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
             let glue = match &a.wasm_glue {
                 Some(path) => {
                     let p = Path::new(path);
-                    let wasm_file = format!("{}.wasm", p.file_stem().and_then(|s| s.to_str()).unwrap_or("pruv"));
-                    let source = Path::new(&a.input).file_name().and_then(|s| s.to_str()).unwrap_or(&a.input).to_string();
-                    let (rs_more, js) = pruv_core::wasm::wasm_glue(&rs_text, gprog, &source, &wasm_file)
-                        .map_err(|m| Fail::Build(PruvError::new("codegen", 0, 0, "wasm_glue", m, ""), None))?;
+                    let wasm_file = format!(
+                        "{}.wasm",
+                        p.file_stem().and_then(|s| s.to_str()).unwrap_or("pruv")
+                    );
+                    let source = Path::new(&a.input)
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or(&a.input)
+                        .to_string();
+                    let (rs_more, js) = pruv_core::wasm::wasm_glue(
+                        &rs_text, gprog, &source, &wasm_file,
+                    )
+                    .map_err(|m| {
+                        Fail::Build(PruvError::new("codegen", 0, 0, "wasm_glue", m, ""), None)
+                    })?;
                     rs_text.push_str(&rs_more);
                     Some((path, js))
                 }
                 None => None,
             };
             // Module paths for the public types of modules (crate::a::T as a::T), after every generated part
-            rs_text.push_str(&pruv_core::emit_common::module_type_paths(gprog, &a.rust_extern));
+            rs_text.push_str(&pruv_core::emit_common::module_type_paths(
+                gprog,
+                &a.rust_extern,
+            ));
             write_text(&a.out, &rs_text)?;
             if let Some((path, js)) = &glue {
                 write_text(path, js)?;
@@ -553,8 +692,12 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
             // Same order as Python: IR first, then the bindings
             write_text(&a.out, &ir)?;
             remove_stale_manifest(&a.out)?;
-            if let Some(path) = &a.owned_header { write_text(path, &pruv_core::bindings::owned_header(gprog))?; }
-            if let Some(path) = &a.abi_manifest { write_text(path, &pruv_core::abi_manifest::abi_manifest(gprog, &ir))?; }
+            if let Some(path) = &a.owned_header {
+                write_text(path, &pruv_core::bindings::owned_header(gprog))?;
+            }
+            if let Some(path) = &a.abi_manifest {
+                write_text(path, &pruv_core::abi_manifest::abi_manifest(gprog, &ir))?;
+            }
             match &a.bindings {
                 Some(b) => write_text(b, &bindings),
                 None => Err(Fail::Internal("missing bindings path".to_string())),
@@ -571,11 +714,18 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
             // The object is built in a temporary folder and moved to -o only on success (an existing file is not touched on failure)
             let tmp = tempfile::tempdir().map_err(|e| Fail::Internal(format!("tempdir: {e}")))?;
             let obj = tmp.path().join("out.o");
-            pruvc::llvm::compile_ir_to_object(ir.as_bytes(), &a.input, target, &a.cpu, &obj).map_err(codegen_fail)?;
-            std::fs::copy(&obj, &a.out).map_err(|e| Fail::Internal(pruv_core::pyio::io_error_message(Path::new(&a.out), &e)))?;
+            pruvc::llvm::compile_ir_to_object(ir.as_bytes(), &a.input, target, &a.cpu, &obj)
+                .map_err(codegen_fail)?;
+            std::fs::copy(&obj, &a.out).map_err(|e| {
+                Fail::Internal(pruv_core::pyio::io_error_message(Path::new(&a.out), &e))
+            })?;
             remove_stale_manifest(&a.out)?;
-            if let Some(path) = &a.owned_header { write_text(path, &pruv_core::bindings::owned_header(gprog))?; }
-            if let Some(path) = &a.abi_manifest { write_text(path, &pruv_core::abi_manifest::abi_manifest(gprog, &ir))?; }
+            if let Some(path) = &a.owned_header {
+                write_text(path, &pruv_core::bindings::owned_header(gprog))?;
+            }
+            if let Some(path) = &a.abi_manifest {
+                write_text(path, &pruv_core::abi_manifest::abi_manifest(gprog, &ir))?;
+            }
             match &a.bindings {
                 Some(b) => write_text(b, &bindings),
                 None => Ok(()),
@@ -597,11 +747,17 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
                 ir.push('\n');
             }
             ir.push('\n');
-            ir.push_str(if g4.is_some() { MAIN_SHIM_G4 } else { MAIN_SHIM });
+            ir.push_str(if g4.is_some() {
+                MAIN_SHIM_G4
+            } else {
+                MAIN_SHIM
+            });
             let tmp = tempfile::tempdir().map_err(|e| Fail::Internal(format!("tempdir: {e}")))?;
             let obj = tmp.path().join("prog.o");
-            pruvc::llvm::compile_ir_to_object(ir.as_bytes(), &a.input, target, &a.cpu, &obj).map_err(codegen_fail)?;
-            link::link(&[obj], Path::new(&a.out), target, RuntimeChoice::Malloc).map_err(link_fail)?;
+            pruvc::llvm::compile_ir_to_object(ir.as_bytes(), &a.input, target, &a.cpu, &obj)
+                .map_err(codegen_fail)?;
+            link::link(&[obj], Path::new(&a.out), target, RuntimeChoice::Malloc)
+                .map_err(link_fail)?;
             remove_stale_manifest(&a.out)
         }
     }
@@ -617,7 +773,9 @@ fn remove_stale_manifest(out: &str) -> Result<(), Fail> {
         _ => false,
     };
     if !same_file && Path::new(&stale).is_file() {
-        std::fs::remove_file(&stale).map_err(|e| Fail::Internal(pruv_core::pyio::io_error_message(Path::new(&stale), &e)))?;
+        std::fs::remove_file(&stale).map_err(|e| {
+            Fail::Internal(pruv_core::pyio::io_error_message(Path::new(&stale), &e))
+        })?;
     }
     Ok(())
 }

@@ -82,19 +82,24 @@ fn cmd_obj(o: Opts) {
     if o.positional.len() != 1 {
         usage("obj takes exactly one input .ll");
     }
-    let out = o.output.clone().unwrap_or_else(|| usage("obj needs -o OUT.o"));
+    let out = o
+        .output
+        .clone()
+        .unwrap_or_else(|| usage("obj needs -o OUT.o"));
     let cpu = Cpu::parse(o.mcpu.as_deref().unwrap_or("generic"));
     let target = resolve_target(&o);
     let input = &o.positional[0];
-    let ir = std::fs::read(input).unwrap_or_else(|e| fail(Error::new("io", format!("{input}: {e}"))));
+    let ir =
+        std::fs::read(input).unwrap_or_else(|e| fail(Error::new("io", format!("{input}: {e}"))));
     // LGD5-S1: a native object is never an LTO input, so raw and `__typed` entries share one entry body (IR text
     // that is not UTF-8 goes to LLVM byte for byte, as before)
     let ir = match String::from_utf8(ir) {
         // GAPFIX-14c3 audit: a .ll saved with CRLF line ends (a Windows checkout) is shared the same way (`share` too)
-        Ok(text) => pruv_core::llvm_inline::one_entry_body(pruv_core::llvm_inline::lf_text(text)).into_bytes(),
+        Ok(text) => pruv_core::llvm_inline::one_entry_body(pruv_core::llvm_inline::lf_text(text))
+            .into_bytes(),
         Err(e) => e.into_bytes(),
     };
-    llvm::compile_ir_to_object(&ir, input, &target, &cpu, std::path::Path::new(&out), )
+    llvm::compile_ir_to_object(&ir, input, &target, &cpu, std::path::Path::new(&out))
         .unwrap_or_else(|e| fail(e));
 }
 
@@ -104,11 +109,16 @@ fn cmd_share(o: Opts) {
     if o.positional.len() != 1 {
         usage("share takes exactly one input .ll");
     }
-    let out = o.output.clone().unwrap_or_else(|| usage("share needs -o OUT.ll"));
+    let out = o
+        .output
+        .clone()
+        .unwrap_or_else(|| usage("share needs -o OUT.ll"));
     let input = &o.positional[0];
-    let ir = std::fs::read(input).unwrap_or_else(|e| fail(Error::new("io", format!("{input}: {e}"))));
+    let ir =
+        std::fs::read(input).unwrap_or_else(|e| fail(Error::new("io", format!("{input}: {e}"))));
     let ir = match String::from_utf8(ir) {
-        Ok(text) => pruv_core::llvm_inline::one_entry_body(pruv_core::llvm_inline::lf_text(text)).into_bytes(),
+        Ok(text) => pruv_core::llvm_inline::one_entry_body(pruv_core::llvm_inline::lf_text(text))
+            .into_bytes(),
         Err(e) => e.into_bytes(),
     };
     std::fs::write(&out, ir).unwrap_or_else(|e| fail(Error::new("io", format!("{out}: {e}"))));
@@ -118,7 +128,10 @@ fn cmd_runtime(o: Opts) {
     if !o.positional.is_empty() {
         usage("runtime takes no positional arguments");
     }
-    let out = o.output.clone().unwrap_or_else(|| usage("runtime needs -o OUT.o"));
+    let out = o
+        .output
+        .clone()
+        .unwrap_or_else(|| usage("runtime needs -o OUT.o"));
     let variant = match o.variant.as_deref() {
         None => Variant::Malloc,
         Some(s) => Variant::parse(s).unwrap_or_else(|| usage("--variant must be malloc or rust")),
@@ -132,7 +145,10 @@ fn cmd_link(o: Opts) {
     if o.positional.is_empty() {
         usage("link needs at least one object");
     }
-    let exe = o.output.clone().unwrap_or_else(|| usage("link needs -o EXE"));
+    let exe = o
+        .output
+        .clone()
+        .unwrap_or_else(|| usage("link needs -o EXE"));
     let rt = match o.runtime.as_deref() {
         None | Some("malloc") => RuntimeChoice::Malloc,
         Some("malloc-count") => RuntimeChoice::MallocCount,
@@ -147,12 +163,33 @@ fn cmd_link(o: Opts) {
 /// i128 compiler-rt helper names (without any platform underscore prefix).
 fn is_i128_helper(name: &str) -> bool {
     const NAMES: [&str; 22] = [
-        "__divti3", "__modti3", "__multi3", "__udivti3", "__umodti3", "__muloti4",
-        "__udivmodti4", "__ashlti3", "__ashrti3", "__lshrti3", "__negti2", "__popcountti2",
-        "__clzti2", "__ctzti2", "__fixdfti", "__fixsfti", "__fixunsdfti", "__fixunssfti",
-        "__floattidf", "__floattisf", "__floatuntidf", "__floatuntisf",
+        "__divti3",
+        "__modti3",
+        "__multi3",
+        "__udivti3",
+        "__umodti3",
+        "__muloti4",
+        "__udivmodti4",
+        "__ashlti3",
+        "__ashrti3",
+        "__lshrti3",
+        "__negti2",
+        "__popcountti2",
+        "__clzti2",
+        "__ctzti2",
+        "__fixdfti",
+        "__fixsfti",
+        "__fixunsdfti",
+        "__fixunssfti",
+        "__floattidf",
+        "__floattisf",
+        "__floatuntidf",
+        "__floatuntisf",
     ];
-    let n = name.strip_prefix('_').filter(|r| r.starts_with("__")).unwrap_or(name);
+    let n = name
+        .strip_prefix('_')
+        .filter(|r| r.starts_with("__"))
+        .unwrap_or(name);
     NAMES.contains(&n)
 }
 
@@ -162,7 +199,8 @@ fn cmd_undef(o: Opts) {
     }
     let mut seen: Vec<String> = Vec::new();
     for p in &o.positional {
-        let bytes = std::fs::read(p).unwrap_or_else(|e| fail(Error::new("io", format!("{p}: {e}"))));
+        let bytes =
+            std::fs::read(p).unwrap_or_else(|e| fail(Error::new("io", format!("{p}: {e}"))));
         for s in llvm::undefined_symbols(&bytes, p).unwrap_or_else(|e| fail(e)) {
             if is_i128_helper(&s) && !seen.contains(&s) {
                 seen.push(s);
@@ -176,10 +214,16 @@ fn cmd_undef(o: Opts) {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let Some(cmd) = args.first() else { usage("missing subcommand") };
+    let Some(cmd) = args.first() else {
+        usage("missing subcommand")
+    };
     match cmd.as_str() {
         "--version" | "-V" => {
-            println!("pruvc-ir-tool {} (LLVM {})", env!("CARGO_PKG_VERSION"), llvm::llvm_version());
+            println!(
+                "pruvc-ir-tool {} (LLVM {})",
+                env!("CARGO_PKG_VERSION"),
+                llvm::llvm_version()
+            );
         }
         "-h" | "--help" => println!("{USAGE}"),
         "obj" => cmd_obj(parse_opts(&args[1..])),

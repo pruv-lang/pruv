@@ -17,16 +17,23 @@ fn independent_pushes_have_one_continuation() {
     let mut body = String::new();
     for i in 0..64 {
         args.push(format!("b{i}: bool"));
-        body.push_str(&format!("if b{i} {{ s = string_push_str(move s, \"x\"); }}\n"));
+        body.push_str(&format!(
+            "if b{i} {{ s = string_push_str(move s, \"x\"); }}\n"
+        ));
     }
-    let trace = verify(&format!(
-        "fn build({}) -> String ! alloc
+    let trace = verify(
+        &format!(
+            "fn build({}) -> String ! alloc
            ensures len(result) <= 64
          {{
            let mut s: String = string_new();
            {body}
            return move s;
-         }}", args.join(", ")), true);
+         }}",
+            args.join(", ")
+        ),
+        true,
+    );
     assert_eq!(trace.obligations.len(), 65);
 
     let false_bound = format!(
@@ -36,29 +43,40 @@ fn independent_pushes_have_one_continuation() {
            let mut s: String = string_new();
            {body}
            return move s;
-         }}", args.join(", "));
+         }}",
+        args.join(", ")
+    );
     let mut prog = pruv_core::parse(&false_bound).unwrap();
     let tt = pruv_core::check::check(&mut prog).unwrap();
     let errors = verify_program(&prog, &tt, None).unwrap();
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].code, "ensures");
     use pruv_core::pyjson::Json;
-    let Some(Json::Obj(fields)) = &errors[0].counterexample else { panic!("{errors:?}") };
+    let Some(Json::Obj(fields)) = &errors[0].counterexample else {
+        panic!("{errors:?}")
+    };
     for i in 0..64 {
         assert!(fields.contains(&(format!("b{i}"), Json::Bool(true))));
     }
 
     // A Vec has the same optional literal growth without quantified byte
     // axioms, so a false bound must produce an actual counterexample.
-    let pushes = body.replace("string_push_str", "vec_push::<i64>").replace("\"x\"", "1");
-    verify(&format!(
-        "fn build({}) -> Vec<i64> ! alloc
+    let pushes = body
+        .replace("string_push_str", "vec_push::<i64>")
+        .replace("\"x\"", "1");
+    verify(
+        &format!(
+            "fn build({}) -> Vec<i64> ! alloc
            ensures len(result) <= 63
          {{
            let mut s: Vec<i64> = vec_new::<i64>();
            {pushes}
            return move s;
-         }}", args.join(", ")), false);
+         }}",
+            args.join(", ")
+        ),
+        false,
+    );
 }
 
 #[test]
@@ -70,7 +88,9 @@ fn byte_proof_can_still_use_the_full_prefix() {
            let mut s: String = string_new();
            {}
            return move s;
-         }}", "s = string_push_str(move s, \"x\");\n".repeat(16));
+         }}",
+        "s = string_push_str(move s, \"x\");\n".repeat(16)
+    );
     let trace = verify(&src, true);
     assert!(trace.obligations.iter().any(|o| o.attempts.len() > 1));
     verify(&src.replace("== 120", "== 121"), false);
@@ -99,7 +119,14 @@ fn build(x: Option<i64>, b: bool) -> String ! alloc
 }
 "#;
     let trace = verify(src, true);
-    assert_eq!(trace.obligations.iter().filter(|o| o.code == "call_requires").count(), 4);
+    assert_eq!(
+        trace
+            .obligations
+            .iter()
+            .filter(|o| o.code == "call_requires")
+            .count(),
+        4
+    );
     verify(&src.replace("== 100", "== 99"), false);
 }
 
@@ -162,7 +189,14 @@ fn run(a: bool, b: bool, c: bool, d: bool) -> i64 ! alloc {
 }
 "#;
     let trace = verify(src, true);
-    assert_eq!(trace.obligations.iter().filter(|o| o.code == "assert").count(), 3);
+    assert_eq!(
+        trace
+            .obligations
+            .iter()
+            .filter(|o| o.code == "assert")
+            .count(),
+        3
+    );
 }
 
 #[test]
@@ -183,7 +217,14 @@ fn run(m: HashMap<i64, bool>, a: bool, b: bool, c: bool, d: bool) -> i64 ! alloc
 }
 "#;
     let trace = verify(src, true);
-    assert_eq!(trace.obligations.iter().filter(|o| o.code == "ensures").count(), 1);
+    assert_eq!(
+        trace
+            .obligations
+            .iter()
+            .filter(|o| o.code == "ensures")
+            .count(),
+        1
+    );
     verify(&src.replace("result <= 4", "result <= 3"), false);
 }
 
@@ -224,14 +265,28 @@ fn run(f: File, a: bool, b: bool, c: bool, d: bool) -> i64 ! alloc
 }
 "#;
     let trace = verify(src, false);
-    assert_eq!(trace.obligations.iter().filter(|o| o.code == "ensures").count(), 1);
-    verify(&src.replace("positive(1) || !positive(1)", "positive(1) == (1 > 0)"), true);
-    verify(&src.replace("return len(s);", "reveal positive; return len(s);"), true);
+    assert_eq!(
+        trace
+            .obligations
+            .iter()
+            .filter(|o| o.code == "ensures")
+            .count(),
+        1
+    );
+    verify(
+        &src.replace("positive(1) || !positive(1)", "positive(1) == (1 > 0)"),
+        true,
+    );
+    verify(
+        &src.replace("return len(s);", "reveal positive; return len(s);"),
+        true,
+    );
 }
 
 #[test]
 fn reveal_replays_a_scoped_call_saved_in_a_local() {
-    verify(r#"
+    verify(
+        r#"
 opaque fn positive(x: i64) -> bool { return x > 0; }
 fn run(f: File, a: bool, b: bool, c: bool, d: bool) -> i64 ! alloc
 {
@@ -246,7 +301,9 @@ fn run(f: File, a: bool, b: bool, c: bool, d: bool) -> i64 ! alloc
   reveal positive; assert a ==> flag;
   return len(s);
 }
-"#, true);
+"#,
+        true,
+    );
 }
 
 #[test]
@@ -269,7 +326,14 @@ fn run(a: bool, b: bool, c: bool, d: bool) -> i64 ! alloc
 }
 "#;
     let trace = verify(src, true);
-    assert_eq!(trace.obligations.iter().filter(|o| o.code == "assert").count(), 1);
+    assert_eq!(
+        trace
+            .obligations
+            .iter()
+            .filter(|o| o.code == "assert")
+            .count(),
+        1
+    );
     verify(&src.replace("result == 1", "result == 2"), false);
 }
 
@@ -289,7 +353,14 @@ fn run(a: bool, b: bool, c: bool, d: bool) -> i64 ! alloc
 }
 "#;
     let trace = verify(src, true);
-    assert_eq!(trace.obligations.iter().filter(|o| o.code == "ensures").count(), 1);
+    assert_eq!(
+        trace
+            .obligations
+            .iter()
+            .filter(|o| o.code == "ensures")
+            .count(),
+        1
+    );
     verify(&src.replace("a ==>", "!a ==>"), false);
 }
 
@@ -355,6 +426,9 @@ fn remove(take before: HashMap<i64, i64>, key: i64, other: i64) -> bool
 }
 "#;
     verify(src, true);
-    verify(&src.replace("len(b.items) == 0", "len(b.items) == 1"), false);
+    verify(
+        &src.replace("len(b.items) == 0", "len(b.items) == 1"),
+        false,
+    );
     verify(&src.replace("len(before) == 1", "len(before) == 2"), false);
 }

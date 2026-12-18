@@ -11,7 +11,10 @@ fn work(files: Vec<std::ffi::OsString>, externs: Vec<String>) -> bool {
     for f in files {
         // G4: through the module loader (an explicit-mode root also reads its declared module files)
         let line = pruv_core::dump::check_dump_path(std::path::Path::new(&f), &externs);
-        if lock.write_all(line.as_bytes()).is_err() || lock.write_all(b"\n").is_err() || lock.flush().is_err() {
+        if lock.write_all(line.as_bytes()).is_err()
+            || lock.write_all(b"\n").is_err()
+            || lock.flush().is_err()
+        {
             return false;
         }
     }
@@ -25,7 +28,13 @@ fn main() {
     while let Some(a) = args.next() {
         if a == "--rust-extern" {
             match args.next() {
-                Some(v) => externs.push(v.to_string_lossy().split('=').next().unwrap_or("").to_string()),
+                Some(v) => externs.push(
+                    v.to_string_lossy()
+                        .split('=')
+                        .next()
+                        .unwrap_or("")
+                        .to_string(),
+                ),
                 None => {
                     eprintln!("usage: pruv-check-dump [--rust-extern NAME=PATH]... FILE...");
                     std::process::exit(2);
@@ -42,7 +51,9 @@ fn main() {
         std::process::exit(2);
     }
     // Run on a large-stack thread for deeply nested input (the checker is recursive too, so the caller provides the stack).
-    let handle = std::thread::Builder::new().stack_size(1 << 30).spawn(move || work(files, externs));
+    let handle = std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(move || work(files, externs));
     match handle.map(|h| h.join()) {
         Ok(Ok(true)) => {}
         _ => {

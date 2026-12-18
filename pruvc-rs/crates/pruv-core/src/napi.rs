@@ -521,7 +521,9 @@ const VIEW_OVERLAP: &str = r#"
 
 fn column(ty: &str) -> Option<(&str, &'static str, &'static str)> {
     let inner = ty.strip_prefix('&').unwrap_or(ty);
-    let item = inner.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
+    let item = inner
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
         .or_else(|| inner.strip_prefix("Vec<")?.strip_suffix('>'))?;
     let (js, kind) = match item {
         "f64" => ("Float64Array", "float64_array"),
@@ -546,21 +548,40 @@ pub fn input_slices(program: &mut Program) {
     for i in entries {
         let f = &mut program.functions[i];
         for p in &mut f.params {
-            if p.take || p.by_ref || p.mode_pos.is_some() || p.nominal_slice
-                || !matches!(p.ty.as_str(), "vec<f64>" | "vec<i64>" | "vec<u64>" | "vec<usize>" | "vec<i32>" | "vec<u32>") {
+            if p.take
+                || p.by_ref
+                || p.mode_pos.is_some()
+                || p.nominal_slice
+                || !matches!(
+                    p.ty.as_str(),
+                    "vec<f64>" | "vec<i64>" | "vec<u64>" | "vec<usize>" | "vec<i32>" | "vec<u32>"
+                )
+            {
                 continue;
             }
             let root = |e: &Expr| matches!(e, Expr::Var(v) if v.name == p.name);
             let mut other = 0i64;
             let mut visit = |n: Node<'_>| match n {
                 Node::Expr(e) if root(e) => other += 1,
-                Node::Expr(Expr::Call(c)) if matches!(c.name.as_str(), "len" | "vec_get")
-                    && c.args.first().is_some_and(root) => other -= 1,
+                Node::Expr(Expr::Call(c))
+                    if matches!(c.name.as_str(), "len" | "vec_get")
+                        && c.args.first().is_some_and(root) =>
+                {
+                    other -= 1
+                }
                 Node::Expr(Expr::Index(x)) if root(&x.array) => other -= 1,
                 Node::ForMap(w) if root(&w.place) => other -= 1,
                 _ => {}
             };
-            for e in f.requires.iter().chain(&f.ensures).chain(&f.cost).chain(&f.decreases) { walk_expr(e, &mut visit); }
+            for e in f
+                .requires
+                .iter()
+                .chain(&f.ensures)
+                .chain(&f.cost)
+                .chain(&f.decreases)
+            {
+                walk_expr(e, &mut visit);
+            }
             walk_stmts(&f.body, &mut visit);
             p.nominal_slice = other == 0;
         }
@@ -594,12 +615,18 @@ struct Mapping {
 
 impl Mapping {
     fn is_external_string(&self) -> bool {
-        matches!(self.js.as_str(), "PruvExternalString" | "Option<PruvExternalString>")
+        matches!(
+            self.js.as_str(),
+            "PruvExternalString" | "Option<PruvExternalString>"
+        )
     }
 
     fn promise_ts(&self) -> String {
         if self.is_external_string() {
-            format!(", ts_return_type = \"Promise<{}>\"", ts_return_type(&self.js, false))
+            format!(
+                ", ts_return_type = \"Promise<{}>\"",
+                ts_return_type(&self.js, false)
+            )
         } else {
             String::new()
         }
@@ -609,7 +636,12 @@ impl Mapping {
 // Option preserves its payload's position. A record field or vector element
 // must never inherit the top-level String conversion.
 #[derive(Clone, Copy, PartialEq)]
-enum Site { Input, Return, Field, Element }
+enum Site {
+    Input,
+    Return,
+    Field,
+    Element,
+}
 
 // napi-derive infers declarations from the Rust signature, not TypeName.
 // A settled writer passes an Unknown handle, so retain the mapped return
@@ -618,7 +650,11 @@ fn ts_return_type(js: &str, nested: bool) -> String {
     use convert_case::{Case, Casing};
     let inner = |prefix| js.strip_prefix(prefix).and_then(|s| s.strip_suffix('>'));
     if let Some(item) = inner("Option<") {
-        let suffix = if nested { " | undefined | null" } else { " | null" };
+        let suffix = if nested {
+            " | undefined | null"
+        } else {
+            " | null"
+        };
         return format!("{}{suffix}", ts_return_type(item, true));
     }
     if let Some(item) = inner("Vec<") {
@@ -651,7 +687,11 @@ struct Emitter<'a> {
 
 // How an entry receives a native state: take, a shared borrow or inout.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Access { Take, Read, Write }
+enum Access {
+    Take,
+    Read,
+    Write,
+}
 
 pub(crate) fn is_cancel(s: &crate::ast::StructDecl) -> bool {
     s.is_handle() && s.host.as_deref() == Some("::pruv_fs::Cancel")
@@ -664,7 +704,12 @@ impl Emitter<'_> {
 
     fn map(&mut self, ty: &str, value: &str, site: Site) -> Result<Mapping, String> {
         let input = site == Site::Input;
-        let make = |js: &str, expr: String| Ok(Mapping { js: js.into(), expr });
+        let make = |js: &str, expr: String| {
+            Ok(Mapping {
+                js: js.into(),
+                expr,
+            })
+        };
         let inner = |prefix| ty.strip_prefix(prefix).and_then(|s| s.strip_suffix('>'));
         match ty {
             "" | "()" if !input => return make("()", value.into()),
@@ -672,16 +717,28 @@ impl Emitter<'_> {
             // Rust emission qualifies the standard string. A bare String can be a Pruv record.
             "::std::string::String" if self.external_string && site == Site::Return => {
                 self.emitted.insert("#external_string".into());
-                let recycle = if self.proc_output { format!("output.recycler(&{value})") } else { "None".into() };
-                return make("PruvExternalString", format!("PruvExternalString::new({recycle}, {value})"));
+                let recycle = if self.proc_output {
+                    format!("output.recycler(&{value})")
+                } else {
+                    "None".into()
+                };
+                return make(
+                    "PruvExternalString",
+                    format!("PruvExternalString::new({recycle}, {value})"),
+                );
             }
-            "::std::string::String" if self.owned_output && site == Site::Return =>
-                return make("Buffer", format!("Buffer::from({value}.into_bytes())")),
+            "::std::string::String" if self.owned_output && site == Site::Return => {
+                return make("Buffer", format!("Buffer::from({value}.into_bytes())"))
+            }
             "::std::string::String" => return make("String", value.into()),
-            "Vec<f64>" if self.owned_output && matches!(site, Site::Return | Site::Field) =>
-                return make("Float64Array", format!("Float64Array::from({value})")),
-            "::std::collections::HashMap<::std::string::String, ::std::string::String>" if input =>
-                return make("std::collections::HashMap<String, String>", value.into()),
+            "Vec<f64>" if self.owned_output && matches!(site, Site::Return | Site::Field) => {
+                return make("Float64Array", format!("Float64Array::from({value})"))
+            }
+            "::std::collections::HashMap<::std::string::String, ::std::string::String>"
+                if input =>
+            {
+                return make("std::collections::HashMap<String, String>", value.into())
+            }
             "str" if input => return make("String", value.into()),
             "&str" if !input => return make("String", format!("{value}.to_owned()")),
             "Vec<u8>" if input => return make("Uint8Array", format!("{value}.to_vec()")),
@@ -707,21 +764,34 @@ impl Emitter<'_> {
                 return Err(ty.into());
             }
             let m = self.map(item, "v", site)?;
-            return make(&format!("Option<{}>", m.js),
-                format!("{value}.map(|v| -> napi::Result<_> {{ Ok({}) }}).transpose()?", m.expr));
+            return make(
+                &format!("Option<{}>", m.js),
+                format!(
+                    "{value}.map(|v| -> napi::Result<_> {{ Ok({}) }}).transpose()?",
+                    m.expr
+                ),
+            );
         }
-        let slice = ty.strip_prefix('[').and_then(|s| s.strip_suffix(']')).filter(|_| input);
+        let slice = ty
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .filter(|_| input);
         if let Some(item) = inner("Vec<").or(slice) {
             let m = self.map(item, "v", if input { Site::Input } else { Site::Element })?;
-            let expr = if m.expr == "v" { value.into() } else {
+            let expr = if m.expr == "v" {
+                value.into()
+            } else {
                 format!("{value}.into_iter().map(|v| -> napi::Result<_> {{ Ok({}) }}).collect::<napi::Result<Vec<_>>>()?", m.expr)
             };
             return make(&format!("Vec<{}>", m.js), expr);
         }
         if self.states.contains_key(ty) {
-            return Err(format!("{ty} (a native state must be a top-level parameter or the result)"));
+            return Err(format!(
+                "{ty} (a native state must be a top-level parameter or the result)"
+            ));
         }
-        let Some(TypeDecl::Struct(record)) = self.program.types.iter().find(|d| d.name() == ty) else {
+        let Some(TypeDecl::Struct(record)) = self.program.types.iter().find(|d| d.name() == ty)
+        else {
             return Err(ty.into());
         };
         if record.sealed || record.host.is_some() || record.fields.iter().any(|f| f.borrowed) {
@@ -740,12 +810,25 @@ impl Emitter<'_> {
                     return Err(format!("{ty}.{key} (ambiguous JS field)"));
                 }
                 let field_ty = normalize(&crate::emit_common::rty(&f.ty, false));
-                let m = self.map(&field_ty, &format!("v.{key}"), if input { Site::Input } else { Site::Field })?;
-                writeln!(fields, "        #[napi(js_name = {js:?})]\n        pub {key}: {},", m.js).unwrap();
+                let m = self.map(
+                    &field_ty,
+                    &format!("v.{key}"),
+                    if input { Site::Input } else { Site::Field },
+                )?;
+                writeln!(
+                    fields,
+                    "        #[napi(js_name = {js:?})]\n        pub {key}: {},",
+                    m.js
+                )
+                .unwrap();
                 writeln!(init, "            {key}: {},", m.expr).unwrap();
             }
             let native = format!("super::pruv_impl::{ty}");
-            let (from,to) = if input { (&name,&native) } else { (&native,&name) };
+            let (from, to) = if input {
+                (&name, &native)
+            } else {
+                (&native, &name)
+            };
             writeln!(self.records, "    #[napi(object)]\n    pub struct {name} {{\n{fields}    }}\n    fn convert_{name}(v: {from}) -> napi::Result<{to}> {{\n        Ok({to} {{\n{init}        }})\n    }}").unwrap();
         }
         make(&name, format!("convert_{name}({value})?"))
@@ -766,11 +849,15 @@ impl Emitter<'_> {
             if self.emitted.insert("#state".into()) {
                 self.records.push_str(STATE);
             }
-            writeln!(self.records, r#"
+            writeln!(
+                self.records,
+                r#"
     #[napi(js_name = {js:?})]
     pub struct {class} {{
         slot: pruv_state::Shared<super::pruv_impl::{inner}>,
-    }}"#).unwrap();
+    }}"#
+            )
+            .unwrap();
         }
         Some((class, access))
     }
@@ -788,16 +875,24 @@ impl Emitter<'_> {
     // The class owns the resource. Only an Arc travels across the worker boundary.
     // One JS-thread lane per type orders asynchronous reads and consumes.
     fn handle(&mut self, ty: &str) -> Option<String> {
-        let TypeDecl::Struct(s) = self.program.types.iter().find(|d| d.name() == ty)? else { return None };
-        if !s.is_handle() { return None; }
+        let TypeDecl::Struct(s) = self.program.types.iter().find(|d| d.name() == ty)? else {
+            return None;
+        };
+        if !s.is_handle() {
+            return None;
+        }
         let name = format!("PruvHandle_{ty}");
         if self.emitted.insert(name.clone()) {
             let path = s.host.as_deref()?;
-            writeln!(self.records, r#"
+            writeln!(
+                self.records,
+                r#"
     #[napi]
     pub struct {name} {{
         value: std::sync::Arc<std::sync::Mutex<Option<{path}>>>,
-    }}"#).unwrap();
+    }}"#
+            )
+            .unwrap();
         }
         Some(name)
     }
@@ -806,10 +901,24 @@ impl Emitter<'_> {
     // Only the JS thread creates handles, scoped in batches so temporary field
     // handles do not grow with the table. Dropping IntoIter frees any suffix.
     fn table(&mut self, ty: &str) -> Result<Option<Mapping>, String> {
-        let Some(item) = ty.strip_prefix("Option<Vec<").and_then(|v| v.strip_suffix(">>")) else { return Ok(None) };
-        let Some(TypeDecl::Struct(record)) = self.program.types.iter().find(|d| d.name() == item) else { return Ok(None) };
-        if self.states.contains_key(item) || record.sealed || record.host.is_some() || record.fields.iter().any(|f|
-            f.borrowed || !matches!(f.ty.as_str(), "i64" | "f64" | "string" | "bool")) {
+        let Some(item) = ty
+            .strip_prefix("Option<Vec<")
+            .and_then(|v| v.strip_suffix(">>"))
+        else {
+            return Ok(None);
+        };
+        let Some(TypeDecl::Struct(record)) = self.program.types.iter().find(|d| d.name() == item)
+        else {
+            return Ok(None);
+        };
+        if self.states.contains_key(item)
+            || record.sealed
+            || record.host.is_some()
+            || record
+                .fields
+                .iter()
+                .any(|f| f.borrowed || !matches!(f.ty.as_str(), "i64" | "f64" | "string" | "bool"))
+        {
             return Ok(None);
         }
         let name = format!("PruvRows_{item}");
@@ -824,20 +933,31 @@ impl Emitter<'_> {
                 if js.is_empty() || !keys.insert(js.clone()) {
                     return Err(format!("{item}.{key} (ambiguous JS field)"));
                 }
-                let mapped = self.map(&normalize(&crate::emit_common::rty(&field.ty, false)), &format!("v.{key}"), Site::Field)?;
+                let mapped = self.map(
+                    &normalize(&crate::emit_common::rty(&field.ty, false)),
+                    &format!("v.{key}"),
+                    Site::Field,
+                )?;
                 let value = if self.llvm && field.ty == "string" {
                     format!("v.{key}.into_string()")
                 } else {
                     mapped.expr
                 };
-                writeln!(fields, "        #[napi(js_name = {js:?})]\n        pub {key}: {},", mapped.js).unwrap();
+                writeln!(
+                    fields,
+                    "        #[napi(js_name = {js:?})]\n        pub {key}: {},",
+                    mapped.js
+                )
+                .unwrap();
                 writeln!(init, "                            {key}: {value},").unwrap();
             }
             let path = if self.llvm { "pruv_elements::" } else { "" };
             let send = if self.llvm {
                 // Only the private, exclusively owned result can cross threads.
                 "\n    // Rows own only scalar fields and PruvText buffers from the Rust allocator.\n    unsafe impl Send for ".to_owned() + &name + " {}"
-            } else { String::new() };
+            } else {
+                String::new()
+            };
             writeln!(self.records, r#"
     // Define all properties together, keeping only one converted row on the stack.
     #[napi(object)]
@@ -872,52 +992,103 @@ impl Emitter<'_> {
         }}
     }}"#).unwrap();
         }
-        Ok(Some(Mapping { js: format!("Option<{name}>"), expr: format!("answer.map({name})") }))
+        Ok(Some(Mapping {
+            js: format!("Option<{name}>"),
+            expr: format!("answer.map({name})"),
+        }))
     }
 
     #[allow(clippy::too_many_arguments)]
     // Delay view lookup until all JS getters have run. Workers and take
     // parameters own their storage before acquiring state or scheduling work.
-    fn numbers(&mut self, ty: &str, n: &str, worker: bool, params: &mut Vec<String>,
-               bindings: &mut String, args: &mut Vec<String>) -> Result<bool, String> {
-        let Some((item, js, kind)) = column(ty) else { return Ok(false) };
-        if self.emitted.insert("#typed_view".into()) { self.records.push_str(TYPED_VIEW); }
-        if self.emitted.insert("#numbers".into()) { self.records.push_str(NUMBERS); }
+    fn numbers(
+        &mut self,
+        ty: &str,
+        n: &str,
+        worker: bool,
+        params: &mut Vec<String>,
+        bindings: &mut String,
+        args: &mut Vec<String>,
+    ) -> Result<bool, String> {
+        let Some((item, js, kind)) = column(ty) else {
+            return Ok(false);
+        };
+        if self.emitted.insert("#typed_view".into()) {
+            self.records.push_str(TYPED_VIEW);
+        }
+        if self.emitted.insert("#numbers".into()) {
+            self.records.push_str(NUMBERS);
+        }
         if self.emitted.insert(format!("#column_{item}")) {
             if matches!(item, "usize" | "isize") {
-                writeln!(self.records, "    const _: () = assert!(std::mem::size_of::<{item}>() == 8);").unwrap();
+                writeln!(
+                    self.records,
+                    "    const _: () = assert!(std::mem::size_of::<{item}>() == 8);"
+                )
+                .unwrap();
             }
             let expr = self.map(item, "n", Site::Input)?.expr;
-            writeln!(self.records, "    impl Column for {item} {{
+            writeln!(
+                self.records,
+                "    impl Column for {item} {{
         fn number(n: f64) -> napi::Result<Self> {{ Ok({expr}) }}
-    }}").unwrap();
+    }}"
+            )
+            .unwrap();
         }
-        params.push(format!(r#"#[napi(ts_arg_type = "number[] | {js}")] {n}: Numbers<'_, {item}>"#));
+        params.push(format!(
+            r#"#[napi(ts_arg_type = "number[] | {js}")] {n}: Numbers<'_, {item}>"#
+        ));
         let borrow = !worker && ty.starts_with("&[");
         let (pattern, plain, typed) = if borrow {
             ("ref ", "(values.as_ptr().cast_mut(), values.len())", "view")
         } else {
-            ("", "values", "unsafe { std::slice::from_raw_parts(view.0, view.1) }.to_vec()")
+            (
+                "",
+                "values",
+                "unsafe { std::slice::from_raw_parts(view.0, view.1) }.to_vec()",
+            )
         };
         writeln!(bindings, r#"        let {n} = if let Some({pattern}values) = {n}.array {{
             {plain}
         }} else {{
             let view = typed_view::<{item}>({n}.arg, napi::sys::TypedarrayType::{kind}, "expected a non-shared {js}")?;"#).unwrap();
         if let Some(w) = crate::intwidth::of(item).filter(|w| w.bits == 64) {
-            let range = if w.signed { "v.unsigned_abs() > 9007199254740991" } else { "*v > 9007199254740991" };
+            let range = if w.signed {
+                "v.unsigned_abs() > 9007199254740991"
+            } else {
+                "*v > 9007199254740991"
+            };
             writeln!(bindings, r#"            if unsafe {{ std::slice::from_raw_parts(view.0, view.1) }}.iter().any(|v| {range}) {{
                 return Err(napi::Error::new(napi::Status::InvalidArg, "expected a safe integer in range"));
             }}"#).unwrap();
         }
-        writeln!(bindings, "            {typed}
-        }};").unwrap();
+        writeln!(
+            bindings,
+            "            {typed}
+        }};"
+        )
+        .unwrap();
         args.push(if borrow {
             format!("unsafe {{ std::slice::from_raw_parts({n}.0, {n}.1) }}")
-        } else if ty.starts_with('&') { format!("&{n}") } else { n.into() });
+        } else if ty.starts_with('&') {
+            format!("&{n}")
+        } else {
+            n.into()
+        });
         Ok(true)
     }
 
-    fn wrapper(&mut self, h: &Header, js: &str, worker: bool, serial: bool, sync_fs: bool, proc_state: bool, leased: bool) -> Result<String, String> {
+    fn wrapper(
+        &mut self,
+        h: &Header,
+        js: &str,
+        worker: bool,
+        serial: bool,
+        sync_fs: bool,
+        proc_state: bool,
+        leased: bool,
+    ) -> Result<String, String> {
         let mut params = Vec::new();
         let mut args = Vec::new();
         let mut bindings = String::new();
@@ -929,7 +1100,10 @@ impl Emitter<'_> {
             return Err("inout [u8] (requires a synchronous Node call)".into());
         }
         // Keep the existing Uint8Array binding for entries with only read-only bytes.
-        let borrow = !worker && types.iter().any(|ty| ty == "&mut [u8]" || ty.starts_with("&[") && column(ty).is_some());
+        let borrow = !worker
+            && types
+                .iter()
+                .any(|ty| ty == "&mut [u8]" || ty.starts_with("&[") && column(ty).is_some());
         let mut views = Vec::new();
         let mut pointers = String::new();
         if borrow && self.emitted.insert("#typed_view".into()) {
@@ -941,7 +1115,9 @@ impl Emitter<'_> {
             let n = format!("a{i}");
             if let Some((class, access, arg)) = self.state_param(&ty) {
                 if i != 0 || worker && !proc_state {
-                    return Err(format!("{ty} (a native state must be the first parameter of a pure or proc entry)"));
+                    return Err(format!(
+                        "{ty} (a native state must be the first parameter of a pure or proc entry)"
+                    ));
                 }
                 params.push(format!("a0: &{class}"));
                 args.push(arg.into());
@@ -950,17 +1126,26 @@ impl Emitter<'_> {
             }
             if self.cancel(ty.trim_start_matches('&')) {
                 if !worker || !ty.starts_with('&') || i != usize::from(lease.is_some()) {
-                    return Err("Cancel must be borrowed first (after native state) on an async entry".into());
+                    return Err(
+                        "Cancel must be borrowed first (after native state) on an async entry"
+                            .into(),
+                    );
                 }
                 cooperative = true;
                 self.emitted.insert("#cancel".into());
                 params.push(format!("#[napi(ts_arg_type = \"AbortSignal | PruvCancel\")] {n}: pruv_async::StopInput<'_>"));
-                writeln!(bindings, "        let watch = pruv_async::watch(&env, {n})?;").unwrap();
+                writeln!(
+                    bindings,
+                    "        let watch = pruv_async::watch(&env, {n})?;"
+                )
+                .unwrap();
                 args.push("&watch.flag".into());
                 continue;
             }
             if let Some(class) = self.handle(ty.trim_start_matches('&')) {
-                if !(worker || sync_fs) || i != 0 { return Err(ty); }
+                if !(worker || sync_fs) || i != 0 {
+                    return Err(ty);
+                }
                 params.push(format!("a0: &{class}"));
                 if worker {
                     bindings.push_str("        let resource = a0.value.clone();\n");
@@ -973,12 +1158,18 @@ impl Emitter<'_> {
                     // Only the JS owner can submit work. Every queued or running job
                     // owns a clone, so a sync take cannot overtake an earlier read.
                     bindings.push_str("        let resource = &a0.value;\n");
-                    acquire.push_str(r#"        if std::sync::Arc::strong_count(resource) != 1 {
+                    acquire.push_str(
+                        r#"        if std::sync::Arc::strong_count(resource) != 1 {
             return Err(napi::Error::from_reason("handle busy"));
         }
-"#);
+"#,
+                    );
                 }
-                let (mode, access) = if ty.starts_with('&') { ("", "as_ref") } else { ("mut ", "take") };
+                let (mode, access) = if ty.starts_with('&') {
+                    ("", "as_ref")
+                } else {
+                    ("mut ", "take")
+                };
                 let indent = if worker { "            " } else { "        " };
                 write!(acquire, r#"{indent}let {mode}guard = resource.lock().map_err(|_| napi::Error::from_reason("handle poisoned"))?;
 {indent}let a0 = guard.{access}().ok_or_else(|| napi::Error::from_reason("handle closed"))?;
@@ -987,7 +1178,9 @@ impl Emitter<'_> {
                 continue;
             }
             if !worker && !serial && !sync_fs && ty == "&str" {
-                if self.emitted.insert("#input_text".into()) { self.records.push_str(INPUT_TEXT); }
+                if self.emitted.insert("#input_text".into()) {
+                    self.records.push_str(INPUT_TEXT);
+                }
                 params.push(format!(r#"#[napi(ts_arg_type = "string")] {n}: InputText"#));
                 args.push(format!("{n}.as_str()"));
                 continue;
@@ -996,34 +1189,62 @@ impl Emitter<'_> {
                 use convert_case::{Case, Casing};
                 let input = self.map(record, "row", Site::Input)?;
                 let ts_name = input.js.to_case(Case::Pascal);
-                if self.emitted.insert("#input_text".into()) { self.records.push_str(INPUT_TEXT); }
-                if self.emitted.insert("#rows".into()) { self.records.push_str(LAZY_ROWS); }
+                if self.emitted.insert("#input_text".into()) {
+                    self.records.push_str(INPUT_TEXT);
+                }
+                if self.emitted.insert("#rows".into()) {
+                    self.records.push_str(LAZY_ROWS);
+                }
                 let row = format!("Row_{record}");
                 if self.emitted.insert(row.clone()) {
-                    let Some(TypeDecl::Struct(r)) = self.program.types.iter().find(|d| d.name() == record) else { return Err(ty) };
+                    let Some(TypeDecl::Struct(r)) =
+                        self.program.types.iter().find(|d| d.name() == record)
+                    else {
+                        return Err(ty);
+                    };
                     let strings = row_string_fields(self.program, r);
                     if !strings.is_empty() && self.emitted.insert("#row_string".into()) {
                         self.records.push_str(ROW_STRING);
                     }
-                    writeln!(self.records, "    pub type Rows_{record}<'a> = Rows<'a, {row}<'a>>;").unwrap();
+                    writeln!(
+                        self.records,
+                        "    pub type Rows_{record}<'a> = Rows<'a, {row}<'a>>;"
+                    )
+                    .unwrap();
                     writeln!(self.records, "    pub struct {row}<'a> {{").unwrap();
                     for f in &r.fields {
-                        let field = if f.ty == "bool" { "bool" } else if strings.contains(f.name.as_str()) { "RowString<'a>" } else { "Text<'a>" };
+                        let field = if f.ty == "bool" {
+                            "bool"
+                        } else if strings.contains(f.name.as_str()) {
+                            "RowString<'a>"
+                        } else {
+                            "Text<'a>"
+                        };
                         writeln!(self.records, "        pub {}: {field},", f.name).unwrap();
                     }
                     writeln!(self.records, "    }}\n    impl<'a> From<RowObject<'a>> for {row}<'a> {{\n        fn from(obj: RowObject<'a>) -> Self {{ Self {{").unwrap();
                     for f in &r.fields {
                         let k = js_name(&f.name);
                         let init = if f.ty == "string" {
-                            let ctor = if strings.contains(f.name.as_str()) { "RowString" } else { "Text" };
+                            let ctor = if strings.contains(f.name.as_str()) {
+                                "RowString"
+                            } else {
+                                "Text"
+                            };
                             format!("{ctor}(obj, c{k:?}, OnceCell::new())")
-                        } else { format!("read_field(obj, c{k:?})") };
+                        } else {
+                            format!("read_field(obj, c{k:?})")
+                        };
                         writeln!(self.records, "            {}: {init},", f.name).unwrap();
                     }
                     self.records.push_str("        } }\n    }\n");
                 }
-                params.push(format!(r#"#[napi(ts_arg_type = "{ts_name}[]")] {n}: napi::bindgen_prelude::Array<'_>"#));
-                args.push(format!("&Rows {{ array: {n}, inline: Default::default(), rest: OnceCell::new() }}"));
+                params.push(format!(
+                    r#"#[napi(ts_arg_type = "{ts_name}[]")] {n}: napi::bindgen_prelude::Array<'_>"#
+                ));
+                args.push(format!(
+                    "&Rows {{ array: {n}, inline: Default::default(), rest: OnceCell::new() }}"
+                ));
                 continue;
             }
             if ty == STRINGS {
@@ -1031,7 +1252,8 @@ impl Emitter<'_> {
                     return Err("streaming JS getters cannot run with borrowed typed arrays".into());
                 }
                 if self.emitted.insert(STRINGS.into()) {
-                    self.records.push_str("    use napi::bindgen_prelude::Array;\n");
+                    self.records
+                        .push_str("    use napi::bindgen_prelude::Array;\n");
                     self.records.push_str(STREAM);
                 }
                 ts.push_str(", ts_args_type = \"a0: string[]\"");
@@ -1040,16 +1262,22 @@ impl Emitter<'_> {
                 continue;
             }
             if self.numbers(&ty, &n, worker, &mut params, &mut pointers, &mut args)? {
-                if !worker && ty.starts_with("&[") { views.push((i, false)); }
+                if !worker && ty.starts_with("&[") {
+                    views.push((i, false));
+                }
                 continue;
             }
             if borrow && matches!(ty.as_str(), "&[u8]" | "&mut [u8]") {
                 let write = ty == "&mut [u8]";
-                params.push(format!(r#"#[napi(ts_arg_type = "Uint8Array")] {n}: napi::bindgen_prelude::Unknown<'_>"#));
+                params.push(format!(
+                    r#"#[napi(ts_arg_type = "Uint8Array")] {n}: napi::bindgen_prelude::Unknown<'_>"#
+                ));
                 writeln!(pointers, r#"        let {n} = typed_view::<u8>({n}, napi::sys::TypedarrayType::uint8_array, "expected a non-shared Uint8Array")?;"#).unwrap();
                 views.push((i, write));
                 let suffix = if write { "_mut" } else { "" };
-                args.push(format!("unsafe {{ std::slice::from_raw_parts{suffix}({n}.0, {n}.1) }}"));
+                args.push(format!(
+                    "unsafe {{ std::slice::from_raw_parts{suffix}({n}.0, {n}.1) }}"
+                ));
                 continue;
             }
             let m = self.map(ty.trim_start_matches('&'), &n, Site::Input)?;
@@ -1059,7 +1287,11 @@ impl Emitter<'_> {
             } else if m.expr != n {
                 writeln!(bindings, "        let {n} = {};", m.expr).unwrap();
             }
-            args.push(if ty.starts_with('&') { format!("&{n}") } else { n });
+            args.push(if ty.starts_with('&') {
+                format!("&{n}")
+            } else {
+                n
+            });
         }
         // No JS calls between acquiring the pointers and completing the entry.
         // Compare byte ranges, since Buffer subarrays can share a backing store.
@@ -1070,9 +1302,13 @@ impl Emitter<'_> {
                     if self.emitted.insert("#view_overlap".into()) {
                         self.records.push_str(VIEW_OVERLAP);
                     }
-                    writeln!(bindings, "        if overlaps(a{i}, a{j}) {{
+                    writeln!(
+                        bindings,
+                        "        if overlaps(a{i}, a{j}) {{
             return Err(napi::Error::new(napi::Status::InvalidArg, \"overlapping byte arguments\"));
-        }}").unwrap();
+        }}"
+                    )
+                    .unwrap();
                 }
             }
         }
@@ -1081,8 +1317,14 @@ impl Emitter<'_> {
             writeln!(bindings, "        let mut a0 = pruv_state::lease(&a0.slot, pruv_state::Access::{access:?})?;").unwrap();
         }
         let ret = normalize(&h.ret);
-        let (ty, unwrap) = match ret.strip_prefix("Result<").and_then(|s| s.strip_suffix('>')) {
-            Some(parts) => (split_params(parts)[0], r#".map_err(|e| napi::Error::new(napi::Status::GenericFailure, format!("Pruv Err: {:?}", e)))?"#),
+        let (ty, unwrap) = match ret
+            .strip_prefix("Result<")
+            .and_then(|s| s.strip_suffix('>'))
+        {
+            Some(parts) => (
+                split_params(parts)[0],
+                r#".map_err(|e| napi::Error::new(napi::Status::GenericFailure, format!("Pruv Err: {:?}", e)))?"#,
+            ),
             None => (ret.as_str(), ""),
         };
         let optional = ty.strip_prefix("Option<").and_then(|t| t.strip_suffix('>'));
@@ -1091,19 +1333,35 @@ impl Emitter<'_> {
         }
         let state = self.state(ty).filter(|(_, access)| *access == Access::Take);
         let m = if let Some((class, _)) = state {
-            Mapping { expr: format!("{class} {{ slot: pruv_state::new(answer) }}"), js: class }
-        } else if let Some(class) = optional.and_then(|t| self.handle(t)) {
-            if !(worker || sync_fs) || !unwrap.is_empty() { return Err(ty.into()); }
             Mapping {
-                expr: format!(r#"{class} {{ value: std::sync::Arc::new(std::sync::Mutex::new(Some(answer.ok_or_else(|| napi::Error::from_reason("handle creation failed"))?))) }}"#),
+                expr: format!("{class} {{ slot: pruv_state::new(answer) }}"),
+                js: class,
+            }
+        } else if let Some(class) = optional.and_then(|t| self.handle(t)) {
+            if !(worker || sync_fs) || !unwrap.is_empty() {
+                return Err(ty.into());
+            }
+            Mapping {
+                expr: format!(
+                    r#"{class} {{ value: std::sync::Arc::new(std::sync::Mutex::new(Some(answer.ok_or_else(|| napi::Error::from_reason("handle creation failed"))?))) }}"#
+                ),
                 js: class,
             }
         } else if let Some(class) = self.handle(ty) {
-            if !(worker || sync_fs) || !unwrap.is_empty() { return Err(ty.into()); }
-            Mapping { expr: format!("{class} {{ value: std::sync::Arc::new(std::sync::Mutex::new(Some(answer))) }}"), js: class }
+            if !(worker || sync_fs) || !unwrap.is_empty() {
+                return Err(ty.into());
+            }
+            Mapping {
+                expr: format!(
+                    "{class} {{ value: std::sync::Arc::new(std::sync::Mutex::new(Some(answer))) }}"
+                ),
+                js: class,
+            }
         } else if ty == "pruv_Process" && serial {
             // Even a handle returned synchronously has async wait and close.
-            if self.emitted.insert("#process".into()) { self.records.push_str(PROCESS); }
+            if self.emitted.insert("#process".into()) {
+                self.records.push_str(PROCESS);
+            }
             Mapping {
                 js: "ProcessHandle".into(),
                 expr: r#"ProcessHandle { child: Some(answer.node_transfer().map_err(|e| napi::Error::from_reason(format!("Process spawn error: {e}")))?) }"#.into(),
@@ -1120,7 +1378,10 @@ impl Emitter<'_> {
         let name = &h.name;
         let call = if leased && lease.is_some() {
             // SAFETY: a0 is the opaque Pruv-owned state, never a decoded JS record.
-            format!("unsafe {{ super::pruv_impl::pruv_napi_lease_{name}({}) }}", args.join(", "))
+            format!(
+                "unsafe {{ super::pruv_impl::pruv_napi_lease_{name}({}) }}",
+                args.join(", ")
+            )
         } else {
             format!("super::pruv_impl::{name}({})", args.join(", "))
         };
@@ -1129,7 +1390,9 @@ impl Emitter<'_> {
             self.emitted.insert("#output_alarm".into());
             let indent = if worker { "            " } else { "        " };
             format!("let output = super::pruv_impl::pruv_proc_output::enter();\n{indent}")
-        } else { String::new() };
+        } else {
+            String::new()
+        };
         if worker {
             let ts = m.promise_ts();
             params.insert(0, "env: napi::Env".into());
@@ -1137,25 +1400,37 @@ impl Emitter<'_> {
                 params.push("#[napi(ts_arg_type = \"AbortSignal\")] signal: Option<napi::bindgen_prelude::Object<'_>>".into());
                 let (submit, queue) = if serial {
                     self.emitted.insert("#proc_state".into());
-                    ("pruv_async::serial(env, &QUEUE, |env| advance(&QUEUE, env), ",
-                        "        thread_local! { static QUEUE: Queue = Default::default(); }\n")
+                    (
+                        "pruv_async::serial(env, &QUEUE, |env| advance(&QUEUE, env), ",
+                        "        thread_local! { static QUEUE: Queue = Default::default(); }\n",
+                    )
                 } else {
                     ("pruv_async::start(env, ", "")
                 };
-                let hold = if lease.is_some() { "(a0, watch)" } else { "watch" };
+                let hold = if lease.is_some() {
+                    "(a0, watch)"
+                } else {
+                    "watch"
+                };
                 let (deliver, result) = match lease {
-                    Some(Access::Write | Access::Read) =>
-                        ("|env, value, hold| pruv_state::settle(env, value, &mut hold.0)", "napi::bindgen_prelude::Unknown<'static>"),
+                    Some(Access::Write | Access::Read) => (
+                        "|env, value, hold| pruv_state::settle(env, value, &mut hold.0)",
+                        "napi::bindgen_prelude::Unknown<'static>",
+                    ),
                     _ => ("pruv_async::keep", m.js.as_str()),
                 };
-                return Ok(format!(r#"    #[napi(js_name = {js:?}{ts})]
+                return Ok(format!(
+                    r#"    #[napi(js_name = {js:?}{ts})]
     pub fn export_{name}({}) -> napi::Result<PromiseRaw<'static, {result}>> {{
 {bindings}{queue}        {submit}signal, {hold}, move |{hold}| {{
             {scope}let answer = checked(|| {call})?{unwrap};
             Ok({})
         }}, {deliver})
     }}
-"#, params.join(", "), m.expr));
+"#,
+                    params.join(", "),
+                    m.expr
+                ));
             }
             if let Some(access) = lease {
                 self.emitted.insert("#proc_state".into());
@@ -1163,9 +1438,13 @@ impl Emitter<'_> {
                 let (deliver, result) = if access == Access::Take {
                     ("pruv_async::keep", m.js.as_str())
                 } else {
-                    ("pruv_state::settle", "napi::bindgen_prelude::Unknown<'static>")
+                    (
+                        "pruv_state::settle",
+                        "napi::bindgen_prelude::Unknown<'static>",
+                    )
                 };
-                return Ok(format!(r#"    #[napi(js_name = {js:?}{ts})]
+                return Ok(format!(
+                    r#"    #[napi(js_name = {js:?}{ts})]
     pub fn export_{name}({}) -> napi::Result<PromiseRaw<'static, {}>> {{
 {bindings}        thread_local! {{ static QUEUE: Queue = Default::default(); }}
         pruv_async::serial(env, &QUEUE, |env| advance(&QUEUE, env), signal, a0, move |a0| {{
@@ -1173,7 +1452,11 @@ impl Emitter<'_> {
             Ok({})
         }}, {deliver})
     }}
-"#, params.join(", "), result, m.expr));
+"#,
+                    params.join(", "),
+                    result,
+                    m.expr
+                ));
             }
             let queue = if let Some(lane) = lane {
                 format!("        let queue = Some(&{lane});")
@@ -1190,7 +1473,8 @@ impl Emitter<'_> {
                 self.emitted.insert("#submit".into());
                 "submit"
             };
-            return Ok(format!(r#"    #[napi(js_name = {js:?}{ts})]
+            return Ok(format!(
+                r#"    #[napi(js_name = {js:?}{ts})]
     pub fn export_{name}({}) -> napi::Result<PromiseRaw<'static, {}>> {{
 {bindings}{queue}
         {submit}(env, queue, move || {{
@@ -1198,7 +1482,11 @@ impl Emitter<'_> {
             Ok({})
         }})
     }}
-"#, params.join(", "), m.js, m.expr));
+"#,
+                params.join(", "),
+                m.js,
+                m.expr
+            ));
         }
         if lease == Some(Access::Write) || m.is_external_string() {
             write!(ts, ", ts_return_type = {:?}", ts_return_type(&m.js, false)).unwrap();
@@ -1208,9 +1496,18 @@ impl Emitter<'_> {
         let (result, ok) = match lease {
             Some(Access::Write) => {
                 params.insert(0, "env: napi::Env".into());
-                ("napi::bindgen_prelude::Unknown<'static>", format!("pruv_state::settle(&env, {}, &mut a0)", m.expr))
+                (
+                    "napi::bindgen_prelude::Unknown<'static>",
+                    format!("pruv_state::settle(&env, {}, &mut a0)", m.expr),
+                )
             }
-            Some(Access::Read) => (m.js.as_str(), format!("let value = {};\n        a0.restore();\n        Ok(value)", m.expr)),
+            Some(Access::Read) => (
+                m.js.as_str(),
+                format!(
+                    "let value = {};\n        a0.restore();\n        Ok(value)",
+                    m.expr
+                ),
+            ),
             _ => (m.js.as_str(), format!("Ok({})", m.expr)),
         };
         Ok(format!("    #[napi(js_name = {js:?}{ts})]\n    pub fn export_{name}({}) -> napi::Result<{result}> {{\n{bindings}{acquire}        {scope}let answer = checked(|| {call})?{unwrap};\n        {ok}\n    }}\n", params.join(", ")))
@@ -1237,7 +1534,9 @@ impl Emitter<'_> {
             }
             if ty == "&[u8]" {
                 self.emitted.insert("#bytes".into());
-                params.push(format!("#[napi(ts_arg_type = \"PruvBytes\")] {n}: &pruv_async::PruvBytes"));
+                params.push(format!(
+                    "#[napi(ts_arg_type = \"PruvBytes\")] {n}: &pruv_async::PruvBytes"
+                ));
                 writeln!(bindings, "        let {n} = {n}.bytes.clone();").unwrap();
                 args.push(format!("{n}.as_slice()"));
                 continue;
@@ -1246,30 +1545,54 @@ impl Emitter<'_> {
             match inner {
                 "mut [u8]" => return Err("inout [u8] (unsupported by --napi-async)".into()),
                 "Vec<u8>" => return Err("take [u8] (unsupported by --napi-async)".into()),
-                _ if ty == STRINGS || self.handle(inner).is_some() => return Err(format!("{ty} (unsupported by --napi-async)")),
-                _ if self.has_bytes(inner, &mut HashSet::new()) => return Err(format!("{inner} (nested byte input unsupported by --napi-async)")),
+                _ if ty == STRINGS || self.handle(inner).is_some() => {
+                    return Err(format!("{ty} (unsupported by --napi-async)"))
+                }
+                _ if self.has_bytes(inner, &mut HashSet::new()) => {
+                    return Err(format!(
+                        "{inner} (nested byte input unsupported by --napi-async)"
+                    ))
+                }
                 _ => {}
             }
-            if self.numbers(&ty, &n, true, &mut params, &mut bindings, &mut args)? { continue; }
+            if self.numbers(&ty, &n, true, &mut params, &mut bindings, &mut args)? {
+                continue;
+            }
             let m = self.map(inner, &n, Site::Input)?;
             params.push(format!("{n}: {}", m.js));
             if m.expr != n {
                 writeln!(bindings, "        let {n} = {};", m.expr).unwrap();
             }
-            args.push(if ty.starts_with('&') { format!("&{n}") } else { n });
+            args.push(if ty.starts_with('&') {
+                format!("&{n}")
+            } else {
+                n
+            });
         }
         params.push("#[napi(ts_arg_type = \"AbortSignal\")] signal: Option<napi::bindgen_prelude::Object<'_>>".into());
         let ret = normalize(&h.ret);
-        let (ty, unwrap) = match ret.strip_prefix("Result<").and_then(|s| s.strip_suffix('>')) {
-            Some(parts) => (split_params(parts)[0], r#".map_err(|e| napi::Error::new(napi::Status::GenericFailure, format!("Pruv Err: {:?}", e)))?"#),
+        let (ty, unwrap) = match ret
+            .strip_prefix("Result<")
+            .and_then(|s| s.strip_suffix('>'))
+        {
+            Some(parts) => (
+                split_params(parts)[0],
+                r#".map_err(|e| napi::Error::new(napi::Status::GenericFailure, format!("Pruv Err: {:?}", e)))?"#,
+            ),
             None => (ret.as_str(), ""),
         };
-        let inner = ty.strip_prefix("Option<").and_then(|t| t.strip_suffix('>')).unwrap_or(ty);
+        let inner = ty
+            .strip_prefix("Option<")
+            .and_then(|t| t.strip_suffix('>'))
+            .unwrap_or(ty);
         if self.handle(inner).is_some() || ty == "pruv_Process" {
             return Err(ty.into());
         }
         let m = match self.state(ty).filter(|(_, access)| *access == Access::Take) {
-            Some((class, _)) => Mapping { expr: format!("{class} {{ slot: pruv_state::new(answer) }}"), js: class },
+            Some((class, _)) => Mapping {
+                expr: format!("{class} {{ slot: pruv_state::new(answer) }}"),
+                js: class,
+            },
             None => self.map(ty, "answer", Site::Return)?,
         };
         // The task holds the lease and drops it on the JS thread after settling. A
@@ -1278,8 +1601,15 @@ impl Emitter<'_> {
         let (hold, deliver, result) = match lease {
             Some(access) => {
                 writeln!(bindings, "        let a0 = pruv_state::lease(&a0.slot, pruv_state::Access::{access:?})?;").unwrap();
-                if access == Access::Take { ("a0", "pruv_async::keep", m.js.as_str()) }
-                else { ("a0", "pruv_state::settle", "napi::bindgen_prelude::Unknown<'static>") }
+                if access == Access::Take {
+                    ("a0", "pruv_async::keep", m.js.as_str())
+                } else {
+                    (
+                        "a0",
+                        "pruv_state::settle",
+                        "napi::bindgen_prelude::Unknown<'static>",
+                    )
+                }
             }
             None => ("()", "pruv_async::keep", m.js.as_str()),
         };
@@ -1287,14 +1617,21 @@ impl Emitter<'_> {
         // The pool owns the result before dropping inputs. JS handles are
         // created only after the JS thread checks cancellation.
         let ts = m.promise_ts();
-        Ok(format!(r#"    #[napi(js_name = {js:?}{ts})]
+        Ok(format!(
+            r#"    #[napi(js_name = {js:?}{ts})]
     pub fn export_{name}({}) -> napi::Result<napi::bindgen_prelude::PromiseRaw<'static, {}>> {{
 {bindings}        pruv_async::start(env, signal, {hold}, move |{}| {{
             let answer = checked(|| super::pruv_impl::{name}({}))?{unwrap};
             Ok({})
         }}, {deliver})
     }}
-"#, params.join(", "), result, if lease.is_some() { "a0" } else { "_" }, args.join(", "), m.expr))
+"#,
+            params.join(", "),
+            result,
+            if lease.is_some() { "a0" } else { "_" },
+            args.join(", "),
+            m.expr
+        ))
     }
 
     fn has_bytes(&self, ty: &str, seen: &mut HashSet<String>) -> bool {
@@ -1302,20 +1639,31 @@ impl Emitter<'_> {
         if matches!(ty, "Vec<u8>" | "[u8]" | "mut [u8]") {
             return true;
         }
-        let item = ["Option<", "Vec<"].iter().find_map(|p| ty.strip_prefix(p).and_then(|s| s.strip_suffix('>')))
+        let item = ["Option<", "Vec<"]
+            .iter()
+            .find_map(|p| ty.strip_prefix(p).and_then(|s| s.strip_suffix('>')))
             .or_else(|| ty.strip_prefix('[').and_then(|s| s.strip_suffix(']')));
         if let Some(item) = item {
             return self.has_bytes(item, seen);
         }
-        let Some(TypeDecl::Struct(record)) = self.program.types.iter().find(|d| d.name() == ty) else { return false };
-        seen.insert(ty.into()) && record.fields.iter().any(|f| self.has_bytes(&normalize(&crate::emit_common::rty(&f.ty, false)), seen))
+        let Some(TypeDecl::Struct(record)) = self.program.types.iter().find(|d| d.name() == ty)
+        else {
+            return false;
+        };
+        seen.insert(ty.into())
+            && record
+                .fields
+                .iter()
+                .any(|f| self.has_bytes(&normalize(&crate::emit_common::rty(&f.ty, false)), seen))
     }
 }
 
 fn normalize(ty: &str) -> String {
-    ty.replace("&'a ", "&").replace("&'static ", "&")
+    ty.replace("&'a ", "&")
+        .replace("&'static ", "&")
         .replace("::std::vec::", "")
-        .replace("::std::option::", "").replace("::std::result::", "")
+        .replace("::std::option::", "")
+        .replace("::std::result::", "")
 }
 
 // Pruv escapes the Rust keyword ref in every component, including module names.
@@ -1323,20 +1671,34 @@ pub(crate) fn source_path(identity: &str) -> std::borrow::Cow<'_, str> {
     if !identity.contains(crate::lexer::REF_IDENT) {
         return identity.into();
     }
-    identity.split("::").map(crate::lexer::source_ident)
-        .collect::<Vec<_>>().join("::").into()
+    identity
+        .split("::")
+        .map(crate::lexer::source_ident)
+        .collect::<Vec<_>>()
+        .join("::")
+        .into()
 }
 
 // Resolve before selecting, but select before any boundary checks or monomorphization.
 // Keep the encoded Rust stem for child entries, even if two JS names will collide.
-pub fn select_entries(program: &mut Program, graph: Option<&mut crate::modules::G4>, paths: &[String]) -> Result<(), PruvError> {
+pub fn select_entries(
+    program: &mut Program,
+    graph: Option<&mut crate::modules::G4>,
+    paths: &[String],
+) -> Result<(), PruvError> {
     let mut pending: HashSet<_> = paths.iter().map(String::as_str).collect();
     if let Some(g) = graph {
         crate::modules::resolve(program, g)?;
         let methods: HashSet<_> = program.methods.iter().map(|m| m.func.as_str()).collect();
         for (f, meta) in program.functions.iter().zip(&mut g.fn_meta) {
-            if meta.pkg.is_some() || g.modules[meta.module].path.is_empty() || !meta.is_pub
-                || !f.tparams.is_empty() || f.foreign.is_some() || f.pred || f.lemma || methods.contains(f.name.as_str())
+            if meta.pkg.is_some()
+                || g.modules[meta.module].path.is_empty()
+                || !meta.is_pub
+                || !f.tparams.is_empty()
+                || f.foreign.is_some()
+                || f.pred
+                || f.lemma
+                || methods.contains(f.name.as_str())
             {
                 continue;
             }
@@ -1347,9 +1709,14 @@ pub fn select_entries(program: &mut Program, graph: Option<&mut crate::modules::
         }
     }
     if let Some(path) = pending.into_iter().min() {
-        return Err(PruvError::new("codegen", 0, 0, "napi_glue",
+        return Err(PruvError::new(
+            "codegen",
+            0,
+            0,
+            "napi_glue",
             format!("--napi-entry: no eligible child entry named {path}"),
-            "use crate::module::name for a public non-generic free function"));
+            "use crate::module::name for a public non-generic free function",
+        ));
     }
     Ok(())
 }
@@ -1377,23 +1744,48 @@ pub struct Options<'a> {
 }
 
 // R-7-9d: map each --napi-state name to its Rust type and JS class name.
-pub(crate) fn select_states(program: &Program, names: &[String]) -> Result<HashMap<String, String>, PruvError> {
+pub(crate) fn select_states(
+    program: &Program,
+    names: &[String],
+) -> Result<HashMap<String, String>, PruvError> {
     let mut states = HashMap::new();
     for name in names {
-        let fail = |detail: &str| PruvError::new("codegen", 0, 0, "napi_glue",
-            format!("--napi-state {name}: {detail}"), "name a public plain struct, as crate::module::Type for a child module");
+        let fail = |detail: &str| {
+            PruvError::new(
+                "codegen",
+                0,
+                0,
+                "napi_glue",
+                format!("--napi-state {name}: {detail}"),
+                "name a public plain struct, as crate::module::Type for a child module",
+            )
+        };
         let found = program.types.iter().enumerate().find(|(_, d)| {
             let rust = d.name();
-            rust == name || program.explicit.as_ref().and_then(|x| x.tdisp.get(rust)).is_some_and(|disp| source_path(disp) == *name)
+            rust == name
+                || program
+                    .explicit
+                    .as_ref()
+                    .and_then(|x| x.tdisp.get(rust))
+                    .is_some_and(|disp| source_path(disp) == *name)
         });
-        let Some((i, TypeDecl::Struct(record))) = found else { return Err(fail("no struct with this name")) };
+        let Some((i, TypeDecl::Struct(record))) = found else {
+            return Err(fail("no struct with this name"));
+        };
         if program.explicit.as_ref().is_some_and(|x| !x.type_pub[i]) {
             return Err(fail("the struct is not public"));
         }
-        if record.sealed || record.host.is_some() || record.is_handle() || record.fields.iter().any(|f| f.borrowed) {
+        if record.sealed
+            || record.host.is_some()
+            || record.is_handle()
+            || record.fields.iter().any(|f| f.borrowed)
+        {
             return Err(fail("only a plain owned struct can be a native state"));
         }
-        states.insert(record.name.clone(), name.rsplit("::").next().unwrap().to_string());
+        states.insert(
+            record.name.clone(),
+            name.rsplit("::").next().unwrap().to_string(),
+        );
     }
     Ok(states)
 }
@@ -1409,13 +1801,22 @@ fn exported(program: &Program) -> Vec<(usize, std::borrow::Cow<'_, str>)> {
             if !x.fns[i].host_entry || !x.fns[i].is_pub {
                 continue;
             }
-        } else if f.pred || f.lemma || f.trusted() || crate::emit_common::is_spec_fn(name)
+        } else if f.pred
+            || f.lemma
+            || f.trusted()
+            || crate::emit_common::is_spec_fn(name)
             || methods.contains(name.as_str())
         {
             continue;
         }
-        let child = program.explicit.as_ref().map(|x| &x.fns[i].disp)
-            .filter(|path| path.strip_prefix("crate::").is_some_and(|rest| rest.contains("::")));
+        let child = program
+            .explicit
+            .as_ref()
+            .map(|x| &x.fns[i].disp)
+            .filter(|path| {
+                path.strip_prefix("crate::")
+                    .is_some_and(|rest| rest.contains("::"))
+            });
         out.push((i, source_path(child.unwrap_or(name))));
     }
     out
@@ -1423,25 +1824,48 @@ fn exported(program: &Program) -> Vec<(usize, std::borrow::Cow<'_, str>)> {
 
 // R-7-9a: resolve --napi-async names before Rust generation, which must not
 // stream a JS array into a pool task. Returns the selected internal names.
-pub fn select_async(program: &Program, sync: &[String], names: &[String]) -> Result<HashSet<String>, PruvError> {
+pub fn select_async(
+    program: &Program,
+    sync: &[String],
+    names: &[String],
+) -> Result<HashSet<String>, PruvError> {
     let entries = exported(program);
     let mut selected = HashSet::new();
-    let fail = |line, col, message: String, hint: &str| PruvError::new("codegen", line, col, "napi_glue", message, hint);
+    let fail = |line, col, message: String, hint: &str| {
+        PruvError::new("codegen", line, col, "napi_glue", message, hint)
+    };
     for name in names {
         let Some(&(i, _)) = entries.iter().find(|(_, public)| public == name) else {
-            let hint = if entries.iter().any(|(_, public)| js_name(public.rsplit("::").next().unwrap()) == *name && public != name) {
+            let hint = if entries.iter().any(|(_, public)| {
+                js_name(public.rsplit("::").next().unwrap()) == *name && public != name
+            }) {
                 "use the Pruv name, not the JS spelling"
             } else {
                 "use the public Pruv name of an exported entry"
             };
-            return Err(fail(0, 0, format!("--napi-async: no exported entry named {name}"), hint));
+            return Err(fail(
+                0,
+                0,
+                format!("--napi-async: no exported entry named {name}"),
+                hint,
+            ));
         };
         let f = &program.functions[i];
         if sync.contains(name) {
-            return Err(fail(f.line, f.col, format!("--napi-async {name} conflicts with --napi-sync {name}"), "select each entry for at most one Node calling mode"));
+            return Err(fail(
+                f.line,
+                f.col,
+                format!("--napi-async {name} conflicts with --napi-sync {name}"),
+                "select each entry for at most one Node calling mode",
+            ));
         }
         if let Some(effect) = f.effects.iter().find(|e| *e != "alloc") {
-            return Err(fail(f.line, f.col, format!("--napi-async {name}: effect {effect} is not allowed"), "select a pure or allocation-only checked entry"));
+            return Err(fail(
+                f.line,
+                f.col,
+                format!("--napi-async {name}: effect {effect} is not allowed"),
+                "select a pure or allocation-only checked entry",
+            ));
         }
         selected.insert(f.name.clone());
     }
@@ -1455,47 +1879,103 @@ pub fn glue(rs: &str, program: &Program, options: &Options<'_>) -> Result<String
 // The typed LLVM companion has the same argument mapping and uses owned ABI
 // elements directly. LLVM contract failures terminate a process, so only total,
 // verified entries with unrefined parameters can use this companion.
-pub fn llvm_glue(rs: &str, program: &Program, options: &Options<'_>, verified: bool) -> Result<String, PruvError> {
+pub fn llvm_glue(
+    rs: &str,
+    program: &Program,
+    options: &Options<'_>,
+    verified: bool,
+) -> Result<String, PruvError> {
     if options.external_string {
-        return Err(PruvError::new("codegen", 0, 0, "napi_glue",
+        return Err(PruvError::new(
+            "codegen",
+            0,
+            0,
+            "napi_glue",
             "--napi-external-string cannot be combined with --also-llvm",
-            "use --emit napi with the Rust backend alone"));
+            "use --emit napi with the Rust backend alone",
+        ));
     }
     if options.owned_output {
-        return Err(PruvError::new("codegen", 0, 0, "napi_glue",
+        return Err(PruvError::new(
+            "codegen",
+            0,
+            0,
+            "napi_glue",
             "--napi-owned-output cannot be combined with --also-llvm",
-            "use --emit napi with the Rust backend alone"));
+            "use --emit napi with the Rust backend alone",
+        ));
     }
     for (i, _) in exported(program) {
         let f = &program.functions[i];
-        if !verified || program.explicit.is_none() || program.raw_entries.is_some()
-            || !options.states.is_empty() || !options.sync.is_empty() || !options.asynchronous.is_empty()
-            || !f.requires.is_empty() || f.cost.is_some()
-            || !f.effects.iter().any(|e| e == "proc") || !f.effects.iter().all(|e| matches!(e.as_str(), "proc" | "alloc"))
+        if !verified
+            || program.explicit.is_none()
+            || program.raw_entries.is_some()
+            || !options.states.is_empty()
+            || !options.sync.is_empty()
+            || !options.asynchronous.is_empty()
+            || !f.requires.is_empty()
+            || f.cost.is_some()
+            || !f.effects.iter().any(|e| e == "proc")
+            || !f
+                .effects
+                .iter()
+                .all(|e| matches!(e.as_str(), "proc" | "alloc"))
             || crate::llvmgen::option_record_vec_element(&f.ret).is_none()
-            || f.params.iter().any(|p| p.refine.is_some() || p.by_ref || p.take
-                || !matches!(p.ty.as_str(), "i64" | "f64" | "bool" | "str" | "vec<string>")) {
-            return Err(PruvError::new("codegen", f.line, f.col, "napi_glue",
-                "LLVM Node output requires verified, total proc table entries", "use --emit napi alone for other signatures"));
+            || f.params.iter().any(|p| {
+                p.refine.is_some()
+                    || p.by_ref
+                    || p.take
+                    || !matches!(
+                        p.ty.as_str(),
+                        "i64" | "f64" | "bool" | "str" | "vec<string>"
+                    )
+            })
+        {
+            return Err(PruvError::new(
+                "codegen",
+                f.line,
+                f.col,
+                "napi_glue",
+                "LLVM Node output requires verified, total proc table entries",
+                "use --emit napi alone for other signatures",
+            ));
         }
     }
     emit_glue(rs, program, options, true)
 }
 
-fn emit_glue(rs: &str, program: &Program, options: &Options<'_>, llvm: bool) -> Result<String, PruvError> {
-    let headers: HashMap<_, _> = rs.lines().filter_map(parse_header).map(|h| (h.name.clone(), h)).collect();
+fn emit_glue(
+    rs: &str,
+    program: &Program,
+    options: &Options<'_>,
+    llvm: bool,
+) -> Result<String, PruvError> {
+    let headers: HashMap<_, _> = rs
+        .lines()
+        .filter_map(parse_header)
+        .map(|h| (h.name.clone(), h))
+        .collect();
     let states = select_states(program, options.states)?;
-    let leases: HashSet<_> = rs.lines()
+    let leases: HashSet<_> = rs
+        .lines()
         .filter_map(|line| line.strip_prefix("pub(super) unsafe fn pruv_napi_lease_"))
-        .filter_map(|rest| rest.split(['(', '<']).next()).collect();
+        .filter_map(|rest| rest.split(['(', '<']).next())
+        .collect();
     let mut emitter = Emitter {
-        program, records: String::new(), emitted: HashSet::new(), states, taking: false, llvm,
+        program,
+        records: String::new(),
+        emitted: HashSet::new(),
+        states,
+        taking: false,
+        llvm,
         owned_output: options.owned_output,
         external_string: options.external_string,
         proc_output: false,
     };
     if emitter.owned_output {
-        emitter.records.push_str("    use napi::bindgen_prelude::Float64Array;\n");
+        emitter
+            .records
+            .push_str("    use napi::bindgen_prelude::Float64Array;\n");
     }
     let mut names = HashSet::new();
     let mut wrappers = String::new();
@@ -1506,10 +1986,26 @@ fn emit_glue(rs: &str, program: &Program, options: &Options<'_>, llvm: bool) -> 
         let f = &program.functions[i];
         let name = &f.name;
         let js = js_name(public_name.rsplit("::").next().unwrap());
-        let error = |detail: String| PruvError::new("codegen", f.line, f.col, "napi_glue",
-            format!("cannot export {public_name} to Node-API: {detail}"), "use a supported checked Rust entry signature");
+        let error = |detail: String| {
+            PruvError::new(
+                "codegen",
+                f.line,
+                f.col,
+                "napi_glue",
+                format!("cannot export {public_name} to Node-API: {detail}"),
+                "use a supported checked Rust entry signature",
+            )
+        };
         let Some(header) = headers.get(name) else {
-            return Err(error(format!("no checked public Rust header for ({}) -> {}", f.params.iter().map(|p| p.ty.as_str()).collect::<Vec<_>>().join(", "), f.ret)));
+            return Err(error(format!(
+                "no checked public Rust header for ({}) -> {}",
+                f.params
+                    .iter()
+                    .map(|p| p.ty.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                f.ret
+            )));
         };
         if js.is_empty() || !names.insert(js.clone()) {
             return Err(error(format!("ambiguous JS name {js:?}")));
@@ -1518,26 +2014,54 @@ fn emit_glue(rs: &str, program: &Program, options: &Options<'_>, llvm: bool) -> 
         if options.asynchronous.contains(name) {
             emitter.proc_output = false;
             tasks += 1;
-            wrappers.push_str(&emitter.async_wrapper(header, &js).map_err(|ty| error(format!("unsupported type {ty}")))?);
+            wrappers.push_str(
+                &emitter
+                    .async_wrapper(header, &js)
+                    .map_err(|ty| error(format!("unsupported type {ty}")))?,
+            );
             continue;
         }
         let proc = f.effects.iter().any(|e| e == "proc");
         emitter.proc_output = options.external_string && options.uses_proc_run && proc;
         let inline = immediate.remove(public_name.as_ref());
         let sync_fs = inline && f.effects.iter().any(|e| e == "fs");
-        if inline && (!(proc || sync_fs) || f.effects.iter().any(|e| !matches!(e.as_str(), "proc" | "fs" | "alloc"))) {
-            return Err(error("--napi-sync requires proc or fs with no other effects except alloc".into()));
+        if inline
+            && (!(proc || sync_fs)
+                || f.effects
+                    .iter()
+                    .any(|e| !matches!(e.as_str(), "proc" | "fs" | "alloc")))
+        {
+            return Err(error(
+                "--napi-sync requires proc or fs with no other effects except alloc".into(),
+            ));
         }
         let worker = !inline && f.effects.iter().any(|e| e != "alloc");
         workers += usize::from(worker);
         let cancel = proc && f.params.get(1).is_some_and(|p| emitter.cancel(&p.ty));
-        let proc_state = proc && f.effects.iter().all(|e| matches!(e.as_str(), "proc" | "alloc") || cancel && e == "fs");
-        wrappers.push_str(&emitter.wrapper(header, &js, worker, proc, sync_fs, proc_state, leases.contains(name.as_str())).map_err(|ty| error(format!("unsupported type {ty}")))?);
+        let proc_state = proc
+            && f.effects
+                .iter()
+                .all(|e| matches!(e.as_str(), "proc" | "alloc") || cancel && e == "fs");
+        wrappers.push_str(
+            &emitter
+                .wrapper(
+                    header,
+                    &js,
+                    worker,
+                    proc,
+                    sync_fs,
+                    proc_state,
+                    leases.contains(name.as_str()),
+                )
+                .map_err(|ty| error(format!("unsupported type {ty}")))?,
+        );
     }
     // Byte-only wrappers also build against napi4. Their legacy mapping
     // treats a detached zero-length byte view like an empty Uint8Array.
     if emitter.emitted.contains("#typed_view") && !emitter.emitted.contains("#numbers") {
-        emitter.records.push_str("    fn attached(_: napi::sys::napi_env, _: napi::sys::napi_value) -> bool { true }\n");
+        emitter.records.push_str(
+            "    fn attached(_: napi::sys::napi_env, _: napi::sys::napi_value) -> bool { true }\n",
+        );
     }
     if emitter.emitted.contains("#process") {
         use crate::foreign_shim::{walk_stmts, Node};
@@ -1545,40 +2069,83 @@ fn emit_glue(rs: &str, program: &Program, options: &Options<'_>, llvm: bool) -> 
         for f in &program.functions {
             walk_stmts(&f.body, &mut |node| {
                 if let Node::Expr(crate::ast::Expr::Call(c)) = node {
-                    interactive |= matches!(c.name.as_str(), "proc_spawn_stream" | "proc_spawn_pty");
+                    interactive |=
+                        matches!(c.name.as_str(), "proc_spawn_stream" | "proc_spawn_pty");
                 }
             });
         }
-        if interactive { emitter.records.push_str(PROCESS_IO); }
+        if interactive {
+            emitter.records.push_str(PROCESS_IO);
+        }
     }
     let bytes = emitter.emitted.contains("#bytes");
     let reader = bytes && options.fs_reader;
-    let generated = [("PruvCancel", emitter.emitted.contains("#cancel")), ("ProcessHandle", emitter.emitted.contains("#process")), ("PruvBytes", bytes),
-        ("emptyPruvBytes", bytes), ("copyPruvBytes", bytes), ("readPruvBytes", reader)];
-    let classes: Vec<_> = emitter.states.iter().filter(|(ty, _)| emitter.emitted.contains(&format!("PruvState_{ty}")))
-        .map(|(_, js)| (js.as_str(), true)).collect();
-    if let Some((_, js)) = emitter.states.iter().find(|(ty, _)| !emitter.emitted.contains(&format!("PruvState_{ty}"))) {
-        return Err(PruvError::new("codegen", 0, 0, "napi_glue",
-            format!("--napi-state {js}: no exported entry creates or receives it"), "return the struct from an exported entry"));
+    let generated = [
+        ("PruvCancel", emitter.emitted.contains("#cancel")),
+        ("ProcessHandle", emitter.emitted.contains("#process")),
+        ("PruvBytes", bytes),
+        ("emptyPruvBytes", bytes),
+        ("copyPruvBytes", bytes),
+        ("readPruvBytes", reader),
+    ];
+    let classes: Vec<_> = emitter
+        .states
+        .iter()
+        .filter(|(ty, _)| emitter.emitted.contains(&format!("PruvState_{ty}")))
+        .map(|(_, js)| (js.as_str(), true))
+        .collect();
+    if let Some((_, js)) = emitter
+        .states
+        .iter()
+        .find(|(ty, _)| !emitter.emitted.contains(&format!("PruvState_{ty}")))
+    {
+        return Err(PruvError::new(
+            "codegen",
+            0,
+            0,
+            "napi_glue",
+            format!("--napi-state {js}: no exported entry creates or receives it"),
+            "return the struct from an exported entry",
+        ));
     }
-    let handles: Vec<_> = emitter.emitted.iter().filter(|name| name.starts_with("PruvHandle_")).map(|name| (name.as_str(), true)).collect();
+    let handles: Vec<_> = emitter
+        .emitted
+        .iter()
+        .filter(|name| name.starts_with("PruvHandle_"))
+        .map(|name| (name.as_str(), true))
+        .collect();
     // Generated exports, state and handle classes share the JS namespace with the entries.
     for (class, used) in generated.into_iter().chain(classes).chain(handles) {
         if used && !names.insert(class.to_string()) {
-            return Err(PruvError::new("codegen", 0, 0, "napi_glue",
-                format!("ambiguous JS name {class}"), "rename the entry or state type that conflicts with this export"));
+            return Err(PruvError::new(
+                "codegen",
+                0,
+                0,
+                "napi_glue",
+                format!("ambiguous JS name {class}"),
+                "rename the entry or state type that conflicts with this export",
+            ));
         }
     }
     if let Some(name) = immediate.into_iter().min() {
-        return Err(PruvError::new("codegen", 0, 0, "napi_glue",
-            format!("--napi-sync: no exported entry named {name}"), "use the public Pruv function name"));
+        return Err(PruvError::new(
+            "codegen",
+            0,
+            0,
+            "napi_glue",
+            format!("--napi-sync: no exported entry named {name}"),
+            "use the public Pruv function name",
+        ));
     }
     if emitter.emitted.contains("#external_string") {
         let alarm = emitter.emitted.contains("#output_alarm");
-        if alarm { emitter.records.push_str(OUTPUT_ALARM); }
+        if alarm {
+            emitter.records.push_str(OUTPUT_ALARM);
+        }
         emitter.records.push_str(EXTERNAL_STRING);
         if alarm {
-            emitter.records.push_str(r#"            let mut value = value;
+            emitter.records.push_str(
+                r#"            let mut value = value;
             if let Some(recycle) = value.recycle {
                 output_alarm::schedule(env);
                 if matches!(value.encoding, Encoding::Wide(_)) {
@@ -1586,7 +2153,8 @@ fn emit_glue(rs: &str, program: &Program, options: &Options<'_>, llvm: bool) -> 
                     recycle(std::mem::take(&mut value.bytes));
                 }
             }
-"#);
+"#,
+            );
         }
         emitter.records.push_str(EXTERNAL_DELIVERY);
     }
@@ -1601,17 +2169,29 @@ fn emit_glue(rs: &str, program: &Program, options: &Options<'_>, llvm: bool) -> 
         emitter.records.push_str(SCHEDULE);
         if emitter.emitted.contains("#submit") {
             // Share tasks by result type across ordinary exports.
-            emitter.records.push_str(if workers == 1 { "    use self::submit_job as submit;\n" } else { SHARED_SUBMIT });
+            emitter.records.push_str(if workers == 1 {
+                "    use self::submit_job as submit;\n"
+            } else {
+                SHARED_SUBMIT
+            });
         }
     }
     let proc_state = emitter.emitted.contains("#proc_state");
     let cooperative = emitter.emitted.contains("#cancel");
     if tasks != 0 || proc_state || cooperative {
         emitter.records.push_str(ASYNC);
-        if proc_state { emitter.records.push_str(SERIAL_STATE); }
-        if cooperative { emitter.records.push_str(COOPERATIVE); }
-        if bytes { emitter.records.push_str(BYTES); }
-        if reader { emitter.records.push_str(READER); }
+        if proc_state {
+            emitter.records.push_str(SERIAL_STATE);
+        }
+        if cooperative {
+            emitter.records.push_str(COOPERATIVE);
+        }
+        if bytes {
+            emitter.records.push_str(BYTES);
+        }
+        if reader {
+            emitter.records.push_str(READER);
+        }
         emitter.records.push_str("    }\n");
     }
     Ok(format!("{PRELUDE}{}{wrappers}}}\n", emitter.records))
@@ -1620,20 +2200,40 @@ fn emit_glue(rs: &str, program: &Program, options: &Options<'_>, llvm: bool) -> 
 // Only read projections may observe a lazy row. A whole-row use, a call from
 // another Pruv function, or an argument that could borrow JS memory keeps the
 // native Vec ABI. In particular a getter may reenter the addon.
-fn record_input<'a>(f: &crate::ast::Function, program: &'a Program) -> Option<&'a crate::ast::StructDecl> {
+fn record_input<'a>(
+    f: &crate::ast::Function,
+    program: &'a Program,
+) -> Option<&'a crate::ast::StructDecl> {
     use crate::ast::Expr;
     use crate::foreign_shim::{walk_stmts, Node};
-    let [p] = f.params.as_slice() else { return None };
+    let [p] = f.params.as_slice() else {
+        return None;
+    };
     let ty = p.ty.strip_prefix("vec<")?.strip_suffix('>')?;
-    if p.take || p.mode_pos.is_some() || p.nominal_slice || p.refine.is_some()
-        || f.borrow_from.is_some() || f.borrowed_result || f.cost.is_some()
-        || !f.requires.is_empty() || !f.ensures.is_empty() || f.effects.iter().any(|e| e != "alloc") {
+    if p.take
+        || p.mode_pos.is_some()
+        || p.nominal_slice
+        || p.refine.is_some()
+        || f.borrow_from.is_some()
+        || f.borrowed_result
+        || f.cost.is_some()
+        || !f.requires.is_empty()
+        || !f.ensures.is_empty()
+        || f.effects.iter().any(|e| e != "alloc")
+    {
         return None;
     }
-    let TypeDecl::Struct(r) = program.types.iter().find(|d| d.name() == ty)? else { return None };
-    if r.sealed || r.host.is_some() || !r.invariants.is_empty()
+    let TypeDecl::Struct(r) = program.types.iter().find(|d| d.name() == ty)? else {
+        return None;
+    };
+    if r.sealed
+        || r.host.is_some()
+        || !r.invariants.is_empty()
         || !r.fields.iter().any(|field| field.ty == "string")
-        || r.fields.iter().any(|field| field.borrowed || !matches!(field.ty.as_str(), "string" | "bool")) {
+        || r.fields
+            .iter()
+            .any(|field| field.borrowed || !matches!(field.ty.as_str(), "string" | "bool"))
+    {
         return None;
     }
     let root = |e: &Expr| matches!(e, Expr::Var(v) if v.name == p.name);
@@ -1641,14 +2241,18 @@ fn record_input<'a>(f: &crate::ast::Function, program: &'a Program) -> Option<&'
     let mut aliases = HashSet::new();
     walk_stmts(&f.body, &mut |node| {
         if let Node::Let(l) = node {
-            if l.borrowed && !l.mutable && get(&l.value) { aliases.insert(l.name.clone()); }
+            if l.borrowed && !l.mutable && get(&l.value) {
+                aliases.insert(l.name.clone());
+            }
         }
     });
     let alias = |e: &Expr| matches!(e, Expr::Var(v) if aliases.contains(&v.name));
     let mut other = 0i64;
     walk_stmts(&f.body, &mut |node| match node {
         Node::Expr(e) if root(e) || alias(e) => other += 1,
-        Node::Expr(Expr::Call(c)) if c.name == "len" && c.args.first().is_some_and(root) => other -= 1,
+        Node::Expr(Expr::Call(c)) if c.name == "len" && c.args.first().is_some_and(root) => {
+            other -= 1
+        }
         Node::Let(l) if aliases.contains(&l.name) && get(&l.value) => other -= 1,
         Node::Expr(Expr::FieldAccess(x)) if get(&x.base) || alias(&x.base) => other -= 1,
         _ => {}
@@ -1667,7 +2271,11 @@ pub fn specialize_rows(rs: &mut String, program: &Program, asynchronous: &HashSe
     use crate::foreign_shim::{walk_expr, walk_stmts, Node};
     // Match Gen::unchecked_collections: trusted functions also switch the
     // backend to checked indexing, which requires the native Vec layout.
-    if crate::foreign::first_g6_use(program).is_none() || program.functions.iter().any(|f| f.trusted()) { return; }
+    if crate::foreign::first_g6_use(program).is_none()
+        || program.functions.iter().any(|f| f.trusted())
+    {
+        return;
+    }
     let mut candidates = HashMap::new();
     for (i, _) in exported(program) {
         let f = &program.functions[i];
@@ -1677,20 +2285,31 @@ pub fn specialize_rows(rs: &mut String, program: &Program, asynchronous: &HashSe
             }
         }
     }
-    if candidates.is_empty() { return; }
+    if candidates.is_empty() {
+        return;
+    }
     let mut remove = |node: Node<'_>| {
-        if let Node::Expr(Expr::Call(c)) = node { candidates.remove(c.name.as_str()); }
+        if let Node::Expr(Expr::Call(c)) = node {
+            candidates.remove(c.name.as_str());
+        }
     };
     for f in &program.functions {
         walk_stmts(&f.body, &mut remove);
-        for e in f.requires.iter().chain(&f.ensures) { walk_expr(e, &mut remove); }
+        for e in f.requires.iter().chain(&f.ensures) {
+            walk_expr(e, &mut remove);
+        }
     }
     let mut edits = Vec::new();
     let mut functions = HashMap::new();
     let mut offset = 0;
     for line in rs.split_inclusive('\n') {
-        if let Some(head) = line.strip_prefix("fn ").or_else(|| line.strip_prefix("pub fn ")) {
-            if let Some((name, _)) = head.split_once('(') { functions.insert(name, offset); }
+        if let Some(head) = line
+            .strip_prefix("fn ")
+            .or_else(|| line.strip_prefix("pub fn "))
+        {
+            if let Some((name, _)) = head.split_once('(') {
+                functions.insert(name, offset);
+            }
         }
         offset += line.len();
     }
@@ -1699,11 +2318,20 @@ pub fn specialize_rows(rs: &mut String, program: &Program, asynchronous: &HashSe
         let param = format!("{p}: &::std::vec::Vec<{ty}>");
         let view = format!("{p}: {ROWS}{ty}<'_>");
         let body = format!("{name}__pruv_body");
-        let (Some(&start), Some(&entry)) = (functions.get(body.as_str()), functions.get(name)) else { continue };
-        let Some(end) = rs[entry..].find("\n}") else { continue };
+        let (Some(&start), Some(&entry)) = (functions.get(body.as_str()), functions.get(name))
+        else {
+            continue;
+        };
+        let Some(end) = rs[entry..].find("\n}") else {
+            continue;
+        };
         let checked = &rs[entry..entry + end];
         if !checked.starts_with(&format!("pub fn {name}({param})"))
-            || !rs[start..].starts_with(&format!("fn {body}({param})")) || start >= entry { continue; }
+            || !rs[start..].starts_with(&format!("fn {body}({param})"))
+            || start >= entry
+        {
+            continue;
+        }
         let mut guards = vec![];
         for field in r.fields.iter().filter(|x| x.ty == "string") {
             let k = &field.name;
@@ -1712,31 +2340,52 @@ pub fn specialize_rows(rs: &mut String, program: &Program, asynchronous: &HashSe
         let prefix = format!("    for pruv_elem in {p}.iter() {{ ");
         let guard = checked.lines().find(|line| line.starts_with(&prefix));
         if let Some(line) = guard {
-            let Some(mut rest) = line.strip_prefix(&prefix).and_then(|s| s.strip_suffix(" }")) else { continue };
+            let Some(mut rest) = line
+                .strip_prefix(&prefix)
+                .and_then(|s| s.strip_suffix(" }"))
+            else {
+                continue;
+            };
             // The entry touch analysis may have omitted unused fields.
             for check in &guards {
-                if let Some(tail) = rest.strip_prefix(check) { rest = tail.trim_start(); }
+                if let Some(tail) = rest.strip_prefix(check) {
+                    rest = tail.trim_start();
+                }
             }
-            if !rest.is_empty() { continue; }
+            if !rest.is_empty() {
+                continue;
+            }
         }
         let mut replacement = String::new();
         let binding = format!("&{ty} = &(*unsafe {{ ({p}).get_unchecked(");
         for (i, line) in rs[start..entry].split_inclusive('\n').enumerate() {
             if i == 0 {
                 replacement.push_str(&line.replacen(&param, &view, 1));
-            } else if line.trim_start().starts_with("let ") && line.split_once(": ").is_some_and(|(lhs, rhs)| !lhs.contains('=') && rhs.starts_with(&binding)) {
-                replacement.push_str(&line.replacen(&binding, &binding.replacen(&format!("&{ty}"), "&_", 1), 1));
+            } else if line.trim_start().starts_with("let ")
+                && line
+                    .split_once(": ")
+                    .is_some_and(|(lhs, rhs)| !lhs.contains('=') && rhs.starts_with(&binding))
+            {
+                replacement.push_str(&line.replacen(
+                    &binding,
+                    &binding.replacen(&format!("&{ty}"), "&_", 1),
+                    1,
+                ));
             } else {
                 replacement.push_str(line);
             }
         }
         let mut entry_text = checked.replacen(&param, &view, 1);
-        if let Some(line) = guard { entry_text = entry_text.replacen(&format!("{line}\n"), "", 1); }
+        if let Some(line) = guard {
+            entry_text = entry_text.replacen(&format!("{line}\n"), "", 1);
+        }
         replacement.push_str(&entry_text);
         edits.push((start..entry + end, replacement));
     }
     edits.sort_by_key(|(range, _)| range.start);
-    for (range, new) in edits.into_iter().rev() { rs.replace_range(range, &new); }
+    for (range, new) in edits.into_iter().rev() {
+        rs.replace_range(range, &new);
+    }
 }
 
 // All entries sharing a record share one row layout. Only inline fields
@@ -1746,25 +2395,37 @@ fn row_string_fields<'a>(program: &Program, r: &'a crate::ast::StructDecl) -> Ha
     use crate::ast::Expr;
     use crate::foreign_shim::{walk_stmts, Node};
     let ty = format!("vec<{}>", r.name);
-    let mut uses: HashMap<_, _> = r.fields.iter().filter(|f| f.ty == "string")
-        .map(|f| (f.name.as_str(), 0i64)).collect();
+    let mut uses: HashMap<_, _> = r
+        .fields
+        .iter()
+        .filter(|f| f.ty == "string")
+        .map(|f| (f.name.as_str(), 0i64))
+        .collect();
     let mut count = |e: &Expr, delta| {
         if let Expr::FieldAccess(x) = e {
-            if let Some(n) = uses.get_mut(x.field.as_str()) { *n += delta; }
+            if let Some(n) = uses.get_mut(x.field.as_str()) {
+                *n += delta;
+            }
         }
     };
     for f in &program.functions {
-        if !matches!(f.params.as_slice(), [p] if p.ty == ty) { continue; }
+        if !matches!(f.params.as_slice(), [p] if p.ty == ty) {
+            continue;
+        }
         walk_stmts(&f.body, &mut |node| match node {
             Node::Expr(Expr::Call(c)) if c.name == "string_eq" => {
-                for arg in &c.args { count(arg, -1); }
+                for arg in &c.args {
+                    count(arg, -1);
+                }
             }
             Node::Let(l) if l.borrowed && l.ty == "str" => count(&l.value, -1),
             Node::Expr(e) => count(e, 1),
             _ => {}
         });
     }
-    uses.into_iter().filter_map(|(k, n)| (n != 0).then_some(k)).collect()
+    uses.into_iter()
+        .filter_map(|(k, n)| (n != 0).then_some(k))
+        .collect()
 }
 
 const ROW_STRING: &str = r#"
@@ -1863,7 +2524,9 @@ pub(crate) fn streams(
             Stmt::Let(_) | Stmt::Assign(_) | Stmt::ExprStmt(_) => true,
             // Plain return values may encode a sentinel (e.g. an empty byte buffer).
             // For Result, require an explicit error rather than skipping checks on success.
-            Stmt::Return(r) => !result || matches!(&r.value, Some(Expr::Ctor(c)) if c.name == "Err"),
+            Stmt::Return(r) => {
+                !result || matches!(&r.value, Some(Expr::Ctor(c)) if c.name == "Err")
+            }
             Stmt::If(i) => scan_body(&i.then, result) && scan_body(&i.els, result),
             _ => false,
         })
@@ -1888,7 +2551,8 @@ pub(crate) fn streams(
         let mut visit = |n: Node<'_>| {
             if let Node::Expr(e) = n {
                 uses += usize::from(input(e));
-                if matches!(e, Expr::Call(c) if c.name == "len" && c.args.first().is_some_and(input)) {
+                if matches!(e, Expr::Call(c) if c.name == "len" && c.args.first().is_some_and(input))
+                {
                     lengths += 1;
                 }
             }
@@ -1902,20 +2566,42 @@ pub(crate) fn streams(
         }
         // Simple statements, then a complete ascending range. The read's
         // temporary lives through its consuming call, never beyond the let.
-        let Some(Stmt::If(i)) = f.body.iter().find(|s| !matches!(s, Stmt::Let(_) | Stmt::Assign(_) | Stmt::ExprStmt(_))) else { continue };
-        let Some(w) = crate::check::for_loop_of(i) else { continue };
+        let Some(Stmt::If(i)) = f
+            .body
+            .iter()
+            .find(|s| !matches!(s, Stmt::Let(_) | Stmt::Assign(_) | Stmt::ExprStmt(_)))
+        else {
+            continue;
+        };
+        let Some(w) = crate::check::for_loop_of(i) else {
+            continue;
+        };
         let Some(head) = &w.for_head else { continue };
-        let [Stmt::Let(lo), Stmt::Let(hi), Stmt::Let(_), Stmt::While(_)] = i.then.as_slice() else { continue };
-        if head.slice || head.rev || !matches!(&lo.value, Expr::IntLit(n) if n.value == "0")
+        let [Stmt::Let(lo), Stmt::Let(hi), Stmt::Let(_), Stmt::While(_)] = i.then.as_slice() else {
+            continue;
+        };
+        if head.slice
+            || head.rev
+            || !matches!(&lo.value, Expr::IntLit(n) if n.value == "0")
             || !matches!(&hi.value, Expr::Call(c) if c.name == "len" && c.args.first().is_some_and(input))
             || !scan_body(&w.body, f.ret == "result" || f.ret.starts_with("result<"))
         {
             continue;
         }
-        let Some(Stmt::Let(first)) = w.body.first() else { continue };
-        let Expr::Call(call) = &first.value else { continue };
-        if first.ghost || first.borrowed || crate::intwidth::of(&first.ty).is_none()
-            || (call.name != "len" && !program.functions.iter().any(|callee| callee.name == call.name))
+        let Some(Stmt::Let(first)) = w.body.first() else {
+            continue;
+        };
+        let Expr::Call(call) = &first.value else {
+            continue;
+        };
+        if first.ghost
+            || first.borrowed
+            || crate::intwidth::of(&first.ty).is_none()
+            || (call.name != "len"
+                && !program
+                    .functions
+                    .iter()
+                    .any(|callee| callee.name == call.name))
         {
             continue;
         }
@@ -2821,15 +3507,23 @@ const READER: &str = r#"
 // The Node finalizer must not block on Windows if termination failed.
 // Windows releases the child handle on drop. Unix still needs a reaper.
 pub(crate) fn process_runtime(mut runtime: String) -> String {
-    let wait = runtime.find("            let _ = c.wait();").expect("process Drop wait");
+    let wait = runtime
+        .find("            let _ = c.wait();")
+        .expect("process Drop wait");
     runtime.insert_str(wait, "            #[cfg(not(windows))]\n");
     runtime
 }
 
 // Keep the native child and the Job private to the generated implementation.
 pub(crate) fn process_access(has_loop: bool, direct: bool) -> String {
-    if direct { return [DIRECT_PROCESS, CLOSE_DIRECT].concat(); }
-    let start = if has_loop { "if !pruv_proc_start(q) { return Err(3); }" } else { "" };
+    if direct {
+        return [DIRECT_PROCESS, CLOSE_DIRECT].concat();
+    }
+    let start = if has_loop {
+        "if !pruv_proc_start(q) { return Err(3); }"
+    } else {
+        ""
+    };
     r#"
 #[allow(non_camel_case_types, dead_code)]
 pub(super) type pruv_NodeProcess = pruv_Process;

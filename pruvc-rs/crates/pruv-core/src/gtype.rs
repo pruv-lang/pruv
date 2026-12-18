@@ -9,7 +9,6 @@ use std::collections::HashMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
-
 /// A structured type, mirroring Python's `Type(name, args, owner, index)`.
 ///
 /// * legacy types: `name` only (`i64`, `bool`, `unit`, `array`, `option`, `result`, `array_u8`, `array_u16`, `array_bool`, `str`, `u8`, `u16`,
@@ -61,7 +60,12 @@ impl Hash for GType {
 impl GType {
     /// A raw type with no normalization (a legacy name, or an application built by hand).
     pub fn new(name: &str, args: Vec<GType>) -> GType {
-        GType { name: name.to_string(), args, owner: None, index: 0 }
+        GType {
+            name: name.to_string(),
+            args,
+            owner: None,
+            index: 0,
+        }
     }
     pub fn i64() -> GType {
         GType::new("i64", Vec::new())
@@ -100,16 +104,26 @@ impl GType {
     /// The underlying buffer type of a supported borrowed view.
     pub fn view_base(&self) -> Option<&GType> {
         match self.args.as_slice() {
-            [base] if self.owner.is_none() && self.name == "@ref"
-                && base.owner.is_none() && base.args.is_empty()
-                && crate::borrowed::is_view_base(&base.name) => Some(base),
+            [base]
+                if self.owner.is_none()
+                    && self.name == "@ref"
+                    && base.owner.is_none()
+                    && base.args.is_empty()
+                    && crate::borrowed::is_view_base(&base.name) =>
+            {
+                Some(base)
+            }
             _ => None,
         }
     }
 
     /// The buffer type carried directly by an Option or a Result with an i64 error.
     pub fn view_payload(&self) -> Option<&GType> {
-        match (self.owner.as_ref(), self.name.as_str(), self.args.as_slice()) {
+        match (
+            self.owner.as_ref(),
+            self.name.as_str(),
+            self.args.as_slice(),
+        ) {
             (None, "option" | "result", [view]) => view.view_base(),
             (None, "result", [view, err]) if *err == Self::i64() => view.view_base(),
             _ => None,
@@ -118,7 +132,11 @@ impl GType {
 
     /// The error payload when it differs from the implicit i64.
     pub fn result_error(&self) -> Option<&GType> {
-        match (self.owner.as_ref(), self.name.as_str(), self.args.as_slice()) {
+        match (
+            self.owner.as_ref(),
+            self.name.as_str(),
+            self.args.as_slice(),
+        ) {
             (None, "result", [_, e]) if *e != GType::i64() => Some(e),
             _ => None,
         }
@@ -143,15 +161,20 @@ impl GType {
     }
 
     pub(crate) fn is_text_option(&self) -> bool {
-        self.owner.is_none() && self.name == "option" && matches!(self.args.as_slice(), [a] if a.is_owned_text())
+        self.owner.is_none()
+            && self.name == "option"
+            && matches!(self.args.as_slice(), [a] if a.is_owned_text())
     }
 
     pub(crate) fn is_owned_text(&self) -> bool {
-        self.owner.is_none() && self.args.is_empty() && matches!(self.name.as_str(), "string" | "boxed_str")
+        self.owner.is_none()
+            && self.args.is_empty()
+            && matches!(self.name.as_str(), "string" | "boxed_str")
     }
 
     pub(crate) fn has_string_error(&self) -> bool {
-        self.result_error().is_some_and(|e| e.owner.is_none() && e.name == "string" && e.args.is_empty())
+        self.result_error()
+            .is_some_and(|e| e.owner.is_none() && e.name == "string" && e.args.is_empty())
     }
 
     /// R-6e-29 (SD-LANG-1): an Option or Result whose Some / Ok payload is an owned String, or (Result only) an
@@ -160,8 +183,12 @@ impl GType {
         let plain_string = |t: &GType| t.owner.is_none() && t.name == "string" && t.args.is_empty();
         match (self.owner.as_ref(), self.name.as_str(), self.args.first()) {
             (None, "option", Some(a)) => a.is_owned_text(),
-            (None, "result", Some(a)) => plain_string(a)
-                || (a.owner.is_none() && a.name == "option" && a.args.first().is_some_and(plain_string)),
+            (None, "result", Some(a)) => {
+                plain_string(a)
+                    || (a.owner.is_none()
+                        && a.name == "option"
+                        && a.args.first().is_some_and(plain_string))
+            }
             _ => false,
         }
     }
@@ -170,10 +197,14 @@ impl GType {
     /// or a `Vec<i64>` / `Vec<bool>` (the payload is moved in by the constructor and out by `match`, like R-6e-29).
     pub(crate) fn has_buffer_value(&self) -> bool {
         self.owner.is_none() && self.name == "option" && self.args.first().is_some_and(|a| {
-            a.owner.is_none() && (matches!(a.to_key().as_str(), "array" | "array_u8" | "array_u16" | "array<f64>"
+            a.owner.is_none()
+                && (matches!(
+                    a.to_key().as_str(),
+                    "array" | "array_u8" | "array_u16" | "array<f64>"
                 | "vec<f64>" | "vec<string>" | "vec<bool>" | "vec<i64>" // SD-LANG-8 R-6e-31f
-                | "vec<u64>" | "vec<usize>" | "vec<u32>" | "vec<i32>")
-                || a.name == "vec" && matches!(a.args.as_slice(), [s] if s.is_user_type() && s.args.is_empty()))
+                | "vec<u64>" | "vec<usize>" | "vec<u32>" | "vec<i32>"
+                ) || a.name == "vec"
+                    && matches!(a.args.as_slice(), [s] if s.is_user_type() && s.args.is_empty()))
         })
     }
 
@@ -194,7 +225,9 @@ impl GType {
     }
 
     pub(crate) fn is_entry_vec_result(&self) -> bool {
-        self.name == "result" && self.owner.is_none() && self.result_error().is_none()
+        self.name == "result"
+            && self.owner.is_none()
+            && self.result_error().is_none()
             && self.args.first().is_some_and(|a| a.to_key() == "vec<i64>")
     }
 
@@ -223,14 +256,22 @@ impl GType {
     }
 
     pub fn is_fx_map(&self) -> bool {
-        self.owner.is_none() && self.name == "hashmap"
+        self.owner.is_none()
+            && self.name == "hashmap"
             && matches!(self.args.as_slice(), [_, _, h] if is_fx_marker(h))
     }
 
     pub(crate) fn string_record_map_value(&self) -> Option<&GType> {
-        match (self.owner.as_ref(), self.name.as_str(), self.args.as_slice()) {
+        match (
+            self.owner.as_ref(),
+            self.name.as_str(),
+            self.args.as_slice(),
+        ) {
             (None, "hashmap", [k, v, ..])
-                if k.is_owned_text() && v.args.is_empty() && v.is_user_type() => Some(v),
+                if k.is_owned_text() && v.args.is_empty() && v.is_user_type() =>
+            {
+                Some(v)
+            }
             _ => None,
         }
     }
@@ -245,12 +286,17 @@ impl GType {
 
     /// Whether this names a user struct/enum (declared or not); not a built-in name and not a parameter.
     pub fn is_user_type(&self) -> bool {
-        self.owner.is_none() && self.int_width().is_none() && !crate::typeinfo::is_builtin_type_name(&self.name)
+        self.owner.is_none()
+            && self.int_width().is_none()
+            && !crate::typeinfo::is_builtin_type_name(&self.name)
     }
 
     /// Whether this is an array type (legacy or structured).
     pub fn is_array(&self) -> bool {
-        matches!(self.name.as_str(), "array" | "array_u8" | "array_u16" | "array_bool")
+        matches!(
+            self.name.as_str(),
+            "array" | "array_u8" | "array_u16" | "array_bool"
+        )
     }
 
     /// Element type of an array type; None when this is not an array type.
@@ -317,7 +363,8 @@ impl GType {
 
     /// `f64` anywhere in this type, the type itself included.
     pub fn mentions_f64(&self) -> bool {
-        (self.owner.is_none() && self.name == "f64" && self.args.is_empty()) || self.args.iter().any(Self::mentions_f64)
+        (self.owner.is_none() && self.name == "f64" && self.args.is_empty())
+            || self.args.iter().any(Self::mentions_f64)
     }
 
     pub fn contains_fixed_str(&self) -> bool {
@@ -325,8 +372,11 @@ impl GType {
     }
 
     pub fn is_scalar_tuple(&self) -> bool {
-        tuple_components(&self.name).is_some_and(|fields| fields.iter().all(|f|
-            matches!(f.as_str(), "bool" | "f64") || crate::intwidth::of(f).is_some()))
+        tuple_components(&self.name).is_some_and(|fields| {
+            fields
+                .iter()
+                .all(|f| matches!(f.as_str(), "bool" | "f64") || crate::intwidth::of(f).is_some())
+        })
     }
 
     pub fn fixed_elem_bytes(elem: &GType) -> u64 {
@@ -386,9 +436,9 @@ pub fn collection_arity(name: &str) -> Option<usize> {
         "vec" | "vecdeque" | "hashset" => Some(1),
         "hashmap" => Some(2),
         "string" | "boxed_str" => Some(0),
-        "file" => Some(0), // G10 A0
-        "process" | "process_args" => Some(0), // G10 proc A0
-        "socket" | "listener" | "loop" => Some(0),      // G10 net A0
+        "file" => Some(0),                         // G10 A0
+        "process" | "process_args" => Some(0),     // G10 proc A0
+        "socket" | "listener" | "loop" => Some(0), // G10 net A0
         _ => None,
     }
 }
@@ -402,7 +452,7 @@ pub fn collection_spelling(name: &str) -> Option<&'static str> {
         "hashmap" => Some("HashMap"),
         "string" => Some("String"),
         "boxed_str" => Some("Box<str>"),
-        "file" => Some("File"), // G10 A0
+        "file" => Some("File"),       // G10 A0
         "process" => Some("Process"), // G10 proc A0
         "process_args" => Some("ProcessArgs"),
         "socket" => Some("Socket"), // G10 net A0
@@ -435,36 +485,68 @@ pub(crate) fn key_is_field_vec(key: &str) -> bool {
 }
 
 pub(crate) fn key_is_scalar_vec(key: &str) -> bool {
-    matches!(key, "vec<i64>" | "vec<bool>" | "vec<u64>" | "vec<usize>" | "vec<u32>" | "vec<i32>")
+    matches!(
+        key,
+        "vec<i64>" | "vec<bool>" | "vec<u64>" | "vec<usize>" | "vec<u32>" | "vec<i32>"
+    )
 }
 
 /// P7-1 B: a fixed-length array `[T; N]` argument borrowed as the read-only legacy array `[T]` of the same element,
 /// for the duration of one internal call.
 pub(crate) fn key_is_fixed_borrow(actual: &str, expected: &str) -> bool {
     let (a, e) = (GType::from_key(actual), GType::from_key(expected));
-    e.is_array() && (e.args.is_empty() || e.array_elem() == Some(GType::f64())) && a.fixed_shape().is_some_and(|(el, _)| Some(el.clone()) == e.array_elem())
+    e.is_array()
+        && (e.args.is_empty() || e.array_elem() == Some(GType::f64()))
+        && a.fixed_shape()
+            .is_some_and(|(el, _)| Some(el.clone()) == e.array_elem())
 }
 
 pub(crate) fn key_is_vec_slice_arg(actual: &str, expected: &str) -> bool {
-    matches!((actual, expected), ("vec<i64>", "array") | ("vec<bool>", "array_bool"))
+    matches!(
+        (actual, expected),
+        ("vec<i64>", "array") | ("vec<bool>", "array_bool")
+    )
 }
 
 pub(crate) fn key_is_nested_collection_field(key: &str) -> bool {
     // LG7-5 (R-6e-22b): a `Vec<Vec<T>>` field holds nested owned rows like a `Vec<String>` field
-    if let Some(args) = key.strip_prefix("hashmap<").and_then(|s| s.strip_suffix('>')) {
+    if let Some(args) = key
+        .strip_prefix("hashmap<")
+        .and_then(|s| s.strip_suffix('>'))
+    {
         let args = args.strip_suffix(",Fx").unwrap_or(args);
-        return matches!(args.split_once(','), Some(("string" | "boxed_str" | "i64" | "bool" | "array_u16", "bool" | "i64"))
-            | Some(("string" | "boxed_str", "usize" | "u32")) | Some(("i64" | "bool", "f64")));
+        return matches!(
+            args.split_once(','),
+            Some((
+                "string" | "boxed_str" | "i64" | "bool" | "array_u16",
+                "bool" | "i64"
+            )) | Some(("string" | "boxed_str", "usize" | "u32"))
+                | Some(("i64" | "bool", "f64"))
+        );
     }
-    matches!(key, "vec<string>" | "vec<boxed_str>" | "vec<option<string>>" | "vec<option<boxed_str>>"
-        | "vec<vec<string>>" | "vec<vec<i64>>" | "vec<vec<bool>>")
+    matches!(
+        key,
+        "vec<string>"
+            | "vec<boxed_str>"
+            | "vec<option<string>>"
+            | "vec<option<boxed_str>>"
+            | "vec<vec<string>>"
+            | "vec<vec<i64>>"
+            | "vec<vec<bool>>"
+    )
 }
 
 /// Collection types permitted as owned fields of non-generic declarations.
 pub(crate) fn key_is_owned_field(key: &str, tt: &crate::typeinfo::TypeTable) -> bool {
     // R-6e-29: an `Option<String>` field owns its String like a String field
     // R-6e-31: an `Option<[i64]>` / `Option<Vec<i64>>` field owns its buffer the same way
-    key_is_field_vec(key) || crate::llvmgen::host_vec_enum(tt, key).is_some() || matches!(key, "string" | "boxed_str" | "option<string>" | "option<boxed_str>") || key_is_nested_collection_field(key)
+    key_is_field_vec(key)
+        || crate::llvmgen::host_vec_enum(tt, key).is_some()
+        || matches!(
+            key,
+            "string" | "boxed_str" | "option<string>" | "option<boxed_str>"
+        )
+        || key_is_nested_collection_field(key)
         || GType::try_from_key(key).is_ok_and(|t| t.has_buffer_value())
 }
 
@@ -565,7 +647,12 @@ impl GType {
         if self.args.is_empty() {
             return self.name.clone();
         }
-        let inner = self.args.iter().map(|a| a.to_key()).collect::<Vec<_>>().join(",");
+        let inner = self
+            .args
+            .iter()
+            .map(|a| a.to_key())
+            .collect::<Vec<_>>()
+            .join(",");
         format!("{}<{}>", self.name, inner)
     }
 
@@ -576,7 +663,10 @@ impl GType {
         let mut i = 0usize;
         let t = parse_key(b, &mut i, s)?;
         if i != b.len() {
-            return Err(format!("malformed type key {:?}: trailing input at byte {}", s, i));
+            return Err(format!(
+                "malformed type key {:?}: trailing input at byte {}",
+                s, i
+            ));
         }
         Ok(t)
     }
@@ -604,22 +694,37 @@ fn expect_sep(b: &[u8], i: &mut usize, whole: &str) -> Result<(), String> {
         *i += 1;
         Ok(())
     } else {
-        Err(format!("malformed type key {:?}: unterminated parameter at byte {}", whole, *i))
+        Err(format!(
+            "malformed type key {:?}: unterminated parameter at byte {}",
+            whole, *i
+        ))
     }
 }
 
 fn parse_key(b: &[u8], i: &mut usize, whole: &str) -> Result<GType, String> {
     // Closure signatures remain opaque until the first-order lowering pass.
-    if [b"Fn(".as_slice(), b"FnMut(", b"FnOnce("].iter().any(|p| b[*i..].starts_with(p)) {
+    if [b"Fn(".as_slice(), b"FnMut(", b"FnOnce("]
+        .iter()
+        .any(|p| b[*i..].starts_with(p))
+    {
         let start = *i;
         let mut depth = 0;
         while *i < b.len() {
             let ch = b[*i];
             *i += 1;
-            if ch == b'(' { depth += 1; }
-            if ch == b')' { depth -= 1; if depth == 0 { break; } }
+            if ch == b'(' {
+                depth += 1;
+            }
+            if ch == b')' {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
         }
-        if !b[*i..].starts_with(b"->") { return Err(format!("missing closure result in {whole}")); }
+        if !b[*i..].starts_with(b"->") {
+            return Err(format!("missing closure result in {whole}"));
+        }
         *i += 2;
         parse_key(b, i, whole)?;
         return Ok(GType::new(&whole[start..*i], vec![]));
@@ -631,11 +736,21 @@ fn parse_key(b: &[u8], i: &mut usize, whole: &str) -> Result<GType, String> {
         let index_text = take_until(b, i, &|c| c == 1);
         let index: usize = match index_text.parse() {
             Ok(n) => n,
-            Err(_) => return Err(format!("malformed type key {:?}: bad parameter index {:?}", whole, index_text)),
+            Err(_) => {
+                return Err(format!(
+                    "malformed type key {:?}: bad parameter index {:?}",
+                    whole, index_text
+                ))
+            }
         };
         expect_sep(b, i, whole)?;
         let name = take_until(b, i, &|c| c == b',' || c == b'>');
-        return Ok(GType { name, args: Vec::new(), owner: Some(owner), index });
+        return Ok(GType {
+            name,
+            args: Vec::new(),
+            owner: Some(owner),
+            index,
+        });
     }
     let name = take_until(b, i, &|c| c == b'<' || c == b',' || c == b'>');
     let mut args = Vec::new();
@@ -652,17 +767,30 @@ fn parse_key(b: &[u8], i: &mut usize, whole: &str) -> Result<GType, String> {
         if *i < b.len() && b[*i] == b'>' {
             *i += 1;
         } else {
-            return Err(format!("malformed type key {:?}: unterminated argument list at byte {}", whole, *i));
+            return Err(format!(
+                "malformed type key {:?}: unterminated argument list at byte {}",
+                whole, *i
+            ));
         }
     }
-    Ok(GType { name, args, owner: None, index: 0 })
+    Ok(GType {
+        name,
+        args,
+        owner: None,
+        index: 0,
+    })
 }
 
 // ---------- constructors ----------
 
 /// A bound type parameter: identity is (owner, index); the name is for printing.
 pub fn mk_param(owner: &str, index: usize, name: &str) -> GType {
-    GType { name: name.to_string(), args: Vec::new(), owner: Some(owner.to_string()), index }
+    GType {
+        name: name.to_string(),
+        args: Vec::new(),
+        owner: Some(owner.to_string()),
+        index,
+    }
 }
 
 pub fn mk_option(x: GType) -> GType {
@@ -756,7 +884,10 @@ pub fn format_type(ty: &GType) -> String {
     }
     if ty.args.is_empty() {
         if let Some(ks) = tuple_components(&ty.name) {
-            let parts: Vec<String> = ks.iter().map(|k| format_type(&GType::from_key(k))).collect();
+            let parts: Vec<String> = ks
+                .iter()
+                .map(|k| format_type(&GType::from_key(k)))
+                .collect();
             return format!("({})", parts.join(", "));
         }
         return crate::typeinfo::type_name(&ty.name);
@@ -764,7 +895,12 @@ pub fn format_type(ty: &GType) -> String {
     if let Some((e, n)) = ty.fixed_shape() {
         return format!("[{}; {}]", format_type(e), format_type(&n));
     }
-    let inner = ty.args.iter().map(format_type).collect::<Vec<_>>().join(", ");
+    let inner = ty
+        .args
+        .iter()
+        .map(format_type)
+        .collect::<Vec<_>>()
+        .join(", ");
     match ty.name.as_str() {
         "@ref" => format!("ref {}", inner),
         "array" => format!("[{}]", inner),
@@ -793,7 +929,11 @@ pub fn bind_args(owner: &str, nparams: usize, args: &[GType]) -> Result<Mapping,
             args.len()
         )));
     }
-    Ok(args.iter().enumerate().map(|(i, a)| ((owner.to_string(), i), a.clone())).collect())
+    Ok(args
+        .iter()
+        .enumerate()
+        .map(|(i, a)| ((owner.to_string(), i), a.clone()))
+        .collect())
 }
 
 /// Simultaneous substitution. Parameters carry declaration identity, so equal parameter names of different
@@ -833,10 +973,17 @@ pub fn check_arity(ty: &GType, decls: Decls) -> Result<(), TypeArityError> {
         && matches!(ty.name.as_str(), "option" | "array")
         && ty.args.len() != 1
     {
-        return Err(TypeArityError(format!("{} expects 1 type argument, got {}", ty.name, ty.args.len())));
+        return Err(TypeArityError(format!(
+            "{} expects 1 type argument, got {}",
+            ty.name,
+            ty.args.len()
+        )));
     }
     if ty.owner.is_none() && ty.name == "result" && ty.args.len() > 2 {
-        return Err(TypeArityError(format!("result expects 1 or 2 type arguments, got {}", ty.args.len())));
+        return Err(TypeArityError(format!(
+            "result expects 1 or 2 type arguments, got {}",
+            ty.args.len()
+        )));
     }
     // G6 A0: Vec<T>, HashMap<K, V>, String
     if ty.owner.is_none() {
@@ -887,13 +1034,20 @@ pub fn nominal_fields(ty: &GType, decls: Decls) -> Result<Vec<GType>, TypeArityE
 // substituted fields, and it is linear: Box<Box<i64>> passes, Grow<T> { g: Grow<Option<T>> } is a cycle.
 fn is_value_seen(ty: &GType, decls: Decls, seen: &[String]) -> bool {
     // P18a-2: f64 is a copied scalar value like i64 (RUST_PARITY §16.1)
-    if ty.int_width().is_some() || *ty == GType::bool() || ty.owner.is_some() || (ty.name == "f64" && ty.args.is_empty()) {
+    if ty.int_width().is_some()
+        || *ty == GType::bool()
+        || ty.owner.is_some()
+        || (ty.name == "f64" && ty.args.is_empty())
+    {
         return true;
     }
     if ty.view_payload().is_some() {
         return true;
     }
-    if ty.args.iter().any(|a| a.int_width().is_some_and(|w| crate::intwidth::is_narrow(w.name))) {
+    if ty.args.iter().any(|a| {
+        a.int_width()
+            .is_some_and(|w| crate::intwidth::is_narrow(w.name))
+    }) {
         return false;
     }
     if ty.name == "option" || ty.name == "result" {
@@ -958,7 +1112,9 @@ pub fn encode(ty: &GType) -> Result<String, String> {
     if let Some(n) = ty.const_value() {
         return Ok(format!("k{}", n));
     }
-    if ty.owner.is_none() && ty.name == "boxed_str" && ty.args.is_empty() { return Ok(ty.name.clone()); }
+    if ty.owner.is_none() && ty.name == "boxed_str" && ty.args.is_empty() {
+        return Ok(ty.name.clone());
+    }
     if *ty == GType::i64() {
         return Ok("i".to_string());
     }
@@ -987,7 +1143,11 @@ pub fn encode(ty: &GType) -> Result<String, String> {
     // LG7-5 (R-6e-22b): the row type of `Vec<Vec<T>>` as a catalog type argument (`vec_get::<Vec<String>>`)
     if ty.owner.is_none() && ty.name == "vec" && ty.args.len() == 1 {
         let e = &ty.args[0];
-        return Ok(if e.to_key() == "string" { "vstring".to_string() } else { format!("v{}", encode(e)?) });
+        return Ok(if e.to_key() == "string" {
+            "vstring".to_string()
+        } else {
+            format!("v{}", encode(e)?)
+        });
     }
     if is_nominal(ty) {
         let mut s = format!("n{}_{}_{}", ty.name.len(), ty.name, ty.args.len());
@@ -997,7 +1157,10 @@ pub fn encode(ty: &GType) -> Result<String, String> {
         }
         return Ok(s);
     }
-    Err(format!("type {} has no specialization encoding", format_type(ty)))
+    Err(format!(
+        "type {} has no specialization encoding",
+        format_type(ty)
+    ))
 }
 
 fn stem(kind: &str, name: &str, args: &[GType]) -> Result<String, String> {
@@ -1043,7 +1206,10 @@ mod tests {
             "Cyc" => Some((1, vec![mk_nominal("Cyc", vec![p("Cyc", 0, "T")])])),
             "Arr" => Some((1, vec![mk_array(p("Arr", 0, "T"))])),
             "Box" => Some((1, vec![p("Box", 0, "T")])),
-            "Grow" => Some((1, vec![mk_nominal("Grow", vec![mk_option(p("Grow", 0, "T"))])])),
+            "Grow" => Some((
+                1,
+                vec![mk_nominal("Grow", vec![mk_option(p("Grow", 0, "T"))])],
+            )),
             _ => None,
         }
     }
@@ -1077,7 +1243,10 @@ mod tests {
         assert_eq!(GType::i64().name, "i64");
         assert!(GType::i64().args.is_empty());
         assert_eq!(GType::new("array", vec![]), GType::array());
-        assert_eq!(hash_of(&GType::new("option", vec![])), hash_of(&GType::option()));
+        assert_eq!(
+            hash_of(&GType::new("option", vec![])),
+            hash_of(&GType::option())
+        );
         assert_eq!(point(), GType::new("Point", vec![]));
     }
 
@@ -1124,22 +1293,42 @@ mod tests {
         let got: Vec<String> = tys.iter().map(format_type).collect();
         assert_eq!(
             got,
-            ["i64", "bool", "()", "[i64]", "Option<i64>", "Result<i64>", "[u8]", "[bool]", "str", "Point"]
+            [
+                "i64",
+                "bool",
+                "()",
+                "[i64]",
+                "Option<i64>",
+                "Result<i64>",
+                "[u8]",
+                "[bool]",
+                "str",
+                "Point"
+            ]
         );
     }
 
     #[test]
     fn format_structured() {
-        assert_eq!(format_type(&nom("Pair", vec![GType::i64(), GType::bool()])), "Pair<i64, bool>");
+        assert_eq!(
+            format_type(&nom("Pair", vec![GType::i64(), GType::bool()])),
+            "Pair<i64, bool>"
+        );
         assert_eq!(format_type(&mk_array(ft())), "[T]");
         assert_eq!(format_type(&mk_option(GType::bool())), "Option<bool>");
         assert_eq!(format_type(&mk_result(p("Pair", 0, "T"))), "Result<T>");
-        assert_eq!(format_type(&nom("Choice", vec![mk_option(GType::bool())])), "Choice<Option<bool>>");
+        assert_eq!(
+            format_type(&nom("Choice", vec![mk_option(GType::bool())])),
+            "Choice<Option<bool>>"
+        );
     }
 
     #[test]
     fn substitute_param_case() {
-        assert_eq!(substitute(&ft(), &map1(&ft(), GType::bool())), GType::bool());
+        assert_eq!(
+            substitute(&ft(), &map1(&ft(), GType::bool())),
+            GType::bool()
+        );
     }
 
     #[test]
@@ -1153,9 +1342,18 @@ mod tests {
 
     #[test]
     fn substitute_normalizes_legacy() {
-        assert_eq!(substitute(&mk_option(ft()), &map1(&ft(), GType::i64())), GType::option());
-        assert_eq!(substitute(&mk_result(ft()), &map1(&ft(), GType::i64())), GType::result());
-        assert_eq!(substitute(&mk_array(ft()), &map1(&ft(), GType::u8())), GType::array_u8());
+        assert_eq!(
+            substitute(&mk_option(ft()), &map1(&ft(), GType::i64())),
+            GType::option()
+        );
+        assert_eq!(
+            substitute(&mk_result(ft()), &map1(&ft(), GType::i64())),
+            GType::result()
+        );
+        assert_eq!(
+            substitute(&mk_array(ft()), &map1(&ft(), GType::u8())),
+            GType::array_u8()
+        );
     }
 
     #[test]
@@ -1187,7 +1385,9 @@ mod tests {
     fn same_name_two_declarations_distinct() {
         assert_ne!(p("Pair", 0, "T"), p("Choice", 0, "T"));
         assert_ne!(p("Pair", 0, "T"), p("Pair", 1, "T"));
-        let set: HashSet<GType> = [p("Pair", 0, "T"), p("Choice", 0, "T"), p("Pair", 0, "T")].into_iter().collect();
+        let set: HashSet<GType> = [p("Pair", 0, "T"), p("Choice", 0, "T"), p("Pair", 0, "T")]
+            .into_iter()
+            .collect();
         assert_eq!(set.len(), 2);
     }
 
@@ -1196,7 +1396,10 @@ mod tests {
         let pt = p("Pair", 0, "T");
         let m = bind_args(&decl_owner("Pair"), 2, &[GType::bool(), GType::bool()]).unwrap();
         assert_eq!(
-            substitute(&nom("Pair", vec![pt.clone(), pt.clone()]), &map1(&pt, GType::i64())),
+            substitute(
+                &nom("Pair", vec![pt.clone(), pt.clone()]),
+                &map1(&pt, GType::i64())
+            ),
             nom("Pair", vec![GType::i64(), GType::i64()])
         );
         assert_eq!(
@@ -1211,7 +1414,10 @@ mod tests {
         let t = nom("Wrap", vec![mk_option(GType::bool())]);
         assert_eq!(
             nominal_fields(&t, &decls).unwrap(),
-            vec![nom("Pair", vec![mk_option(GType::bool()), mk_option(GType::bool())])]
+            vec![nom(
+                "Pair",
+                vec![mk_option(GType::bool()), mk_option(GType::bool())]
+            )]
         );
     }
 
@@ -1219,7 +1425,13 @@ mod tests {
     fn nested_substitution() {
         let t = nom("Choice", vec![nom("Pair", vec![ft(), mk_option(ft())])]);
         let out = substitute(&t, &map1(&ft(), GType::bool()));
-        assert_eq!(out, nom("Choice", vec![nom("Pair", vec![GType::bool(), mk_option(GType::bool())])]));
+        assert_eq!(
+            out,
+            nom(
+                "Choice",
+                vec![nom("Pair", vec![GType::bool(), mk_option(GType::bool())])]
+            )
+        );
     }
 
     #[test]
@@ -1228,10 +1440,16 @@ mod tests {
         assert!(check_arity(&nom("Pair", vec![GType::i64()]), &decls).is_err());
         assert!(check_arity(&nom("Point", vec![GType::i64()]), &decls).is_err());
         assert!(check_arity(&mk_option(nom("Choice", vec![])), &decls).is_err());
-        assert!(check_arity(&GType::new("option", vec![GType::i64(), GType::bool()]), &decls).is_err());
+        assert!(check_arity(
+            &GType::new("option", vec![GType::i64(), GType::bool()]),
+            &decls
+        )
+        .is_err());
         assert!(check_arity(&nom("Pair", vec![GType::i64(), GType::bool()]), &decls).is_ok());
         assert_eq!(
-            bind_args(&decl_owner("Pair"), 2, &[GType::i64()]).unwrap_err().to_string(),
+            bind_args(&decl_owner("Pair"), 2, &[GType::i64()])
+                .unwrap_err()
+                .to_string(),
             "type:Pair expects 2 type argument(s), got 1"
         );
     }
@@ -1266,7 +1484,10 @@ mod tests {
     #[test]
     fn admissible_nominal() {
         assert!(is_value(&point(), &decls));
-        assert!(is_value(&nom("Pair", vec![GType::i64(), mk_option(GType::bool())]), &decls));
+        assert!(is_value(
+            &nom("Pair", vec![GType::i64(), mk_option(GType::bool())]),
+            &decls
+        ));
         assert!(is_value(&nom("Wrap", vec![GType::bool()]), &decls));
         assert!(is_value(&ft(), &decls));
     }
@@ -1274,7 +1495,10 @@ mod tests {
     #[test]
     fn inadmissible_nominal() {
         assert!(!is_value(&nom("Bad", vec![]), &decls)); // field is an array
-        assert!(!is_value(&nom("Pair", vec![GType::i64(), GType::str()]), &decls)); // array-like argument
+        assert!(!is_value(
+            &nom("Pair", vec![GType::i64(), GType::str()]),
+            &decls
+        )); // array-like argument
         assert!(!is_value(&nom("Arr", vec![GType::i64()]), &decls)); // substituted field is [i64]
         assert!(!is_value(&nom("Pair", vec![GType::i64()]), &decls)); // wrong arity
         assert!(!is_value(&nom("Nope", vec![]), &decls)); // unknown declaration
@@ -1299,7 +1523,12 @@ mod tests {
             assert_eq!(back.to_key(), k);
             assert_eq!(GType::from_key(&k), *t);
         }
-        assert_eq!(GType::try_from_key(&p("Pair", 1, "U").to_key()).unwrap().name, "U");
+        assert_eq!(
+            GType::try_from_key(&p("Pair", 1, "U").to_key())
+                .unwrap()
+                .name,
+            "U"
+        );
         assert!(GType::try_from_key("Pair<i64>x").is_err()); // trailing input
         assert!(GType::try_from_key("i64,bool").is_err());
         assert!(GType::try_from_key("i64>").is_err());
@@ -1315,16 +1544,27 @@ mod tests {
         // struct Box<T> { value: T }; struct Grow<T> { g: Grow<Option<T>> }
         let b1 = nom("Box", vec![GType::i64()]);
         assert!(is_value(&nom("Box", vec![b1.clone()]), &decls));
-        assert!(is_value(&nom("Box", vec![nom("Box", vec![nom("Box", vec![GType::bool()])])]), &decls));
+        assert!(is_value(
+            &nom(
+                "Box",
+                vec![nom("Box", vec![nom("Box", vec![GType::bool()])])]
+            ),
+            &decls
+        ));
         assert!(!is_value(&nom("Grow", vec![GType::i64()]), &decls)); // grows forever: depth cap
     }
 
     #[test]
     fn admissible_with_closure_decls() {
-        let table: HashMap<String, (usize, Vec<GType>)> =
-            ["Pair"].iter().map(|n| (n.to_string(), decls(n).unwrap())).collect();
+        let table: HashMap<String, (usize, Vec<GType>)> = ["Pair"]
+            .iter()
+            .map(|n| (n.to_string(), decls(n).unwrap()))
+            .collect();
         let f = |n: &str| table.get(n).cloned();
-        assert!(is_value(&nom("Pair", vec![GType::i64(), GType::bool()]), &f));
+        assert!(is_value(
+            &nom("Pair", vec![GType::i64(), GType::bool()]),
+            &f
+        ));
     }
 
     #[test]
@@ -1345,12 +1585,18 @@ mod tests {
     fn dependencies_nested() {
         let t = nom(
             "Pair",
-            vec![mk_option(point()), nom("Choice", vec![nom("Pair", vec![GType::i64(), point()])])],
+            vec![
+                mk_option(point()),
+                nom("Choice", vec![nom("Pair", vec![GType::i64(), point()])]),
+            ],
         );
         assert_eq!(dependencies(&t), ["Pair", "Point", "Choice"]);
         assert!(dependencies(&mk_array(GType::i64())).is_empty());
         assert!(dependencies(&mk_array(ft())).is_empty());
-        assert_eq!(dependencies(&mk_result(nom("Wrap", vec![GType::bool()]))), ["Wrap"]);
+        assert_eq!(
+            dependencies(&mk_result(nom("Wrap", vec![GType::bool()]))),
+            ["Wrap"]
+        );
     }
 
     #[test]
@@ -1366,16 +1612,26 @@ mod tests {
     #[test]
     fn encode_nominal() {
         assert_eq!(encode(&point()).unwrap(), "n5_Point_0");
-        assert_eq!(encode(&nom("Pair", vec![GType::i64(), GType::bool()])).unwrap(), "n4_Pair_2_i_b");
         assert_eq!(
-            encode(&nom("Choice", vec![nom("Pair", vec![GType::bool(), mk_option(GType::i64())])])).unwrap(),
+            encode(&nom("Pair", vec![GType::i64(), GType::bool()])).unwrap(),
+            "n4_Pair_2_i_b"
+        );
+        assert_eq!(
+            encode(&nom(
+                "Choice",
+                vec![nom("Pair", vec![GType::bool(), mk_option(GType::i64())])]
+            ))
+            .unwrap(),
             "n6_Choice_1_n4_Pair_2_b_oi"
         );
     }
 
     #[test]
     fn encode_name_with_underscore_and_utf8() {
-        assert_eq!(encode(&nom("A_b", vec![GType::i64()])).unwrap(), "n3_A_b_1_i");
+        assert_eq!(
+            encode(&nom("A_b", vec![GType::i64()])).unwrap(),
+            "n3_A_b_1_i"
+        );
         assert_eq!(encode(&nom("é", vec![])).unwrap(), "n2_é_0");
     }
 
@@ -1388,8 +1644,14 @@ mod tests {
 
     #[test]
     fn stem_examples() {
-        assert_eq!(spec_fn_stem("identity", &[GType::i64()]).unwrap(), "pruv_g3_f_8_identity_1_i");
-        assert_eq!(spec_type_stem("Pair", &[GType::i64(), GType::bool()]).unwrap(), "pruv_g3_t_4_Pair_2_i_b");
+        assert_eq!(
+            spec_fn_stem("identity", &[GType::i64()]).unwrap(),
+            "pruv_g3_f_8_identity_1_i"
+        );
+        assert_eq!(
+            spec_type_stem("Pair", &[GType::i64(), GType::bool()]).unwrap(),
+            "pruv_g3_t_4_Pair_2_i_b"
+        );
         assert_eq!(spec_fn_stem("f", &[]).unwrap(), "pruv_g3_f_1_f_0");
     }
 

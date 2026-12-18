@@ -177,10 +177,13 @@ pub fn smt2_reads_back(smt: &str) -> bool {
 fn declares_printer_alias(smt: &str) -> bool {
     smt.lines().any(|l| {
         let l = l.trim_start();
-        let rest = l.strip_prefix("(declare-fun ").or_else(|| l.strip_prefix("(declare-const "));
+        let rest = l
+            .strip_prefix("(declare-fun ")
+            .or_else(|| l.strip_prefix("(declare-const "));
         rest.is_some_and(|r| {
             let r = r.strip_prefix('|').unwrap_or(r);
-            r.strip_prefix("a!").is_some_and(|d| d.chars().next().is_some_and(|c| c.is_ascii_digit()))
+            r.strip_prefix("a!")
+                .is_some_and(|d| d.chars().next().is_some_and(|c| c.is_ascii_digit()))
         })
     })
 }
@@ -213,7 +216,10 @@ pub struct FuncDecl {
 macro_rules! bin_ast {
     ($name:ident, $f:ident) => {
         pub fn $name(&self, o: &Ast) -> Ast {
-            debug_assert!(Rc::ptr_eq(&self.z.0, &o.z.0), "ASTs belong to different contexts");
+            debug_assert!(
+                Rc::ptr_eq(&self.z.0, &o.z.0),
+                "ASTs belong to different contexts"
+            );
             // SAFETY: S1 S2 — both ASTs were made in the same context (debug_assert above) and stay valid until the context is deleted.
             unsafe { self.z.wrap(nn(z::$f(self.z.raw(), self.raw, o.raw))) }
         }
@@ -275,7 +281,10 @@ impl Z3 {
         self.0.raw
     }
     fn wrap(&self, raw: RawAst) -> Ast {
-        Ast { z: self.clone(), raw }
+        Ast {
+            z: self.clone(),
+            raw,
+        }
     }
 
     fn sym(&self, name: &str) -> RawSymbol {
@@ -287,32 +296,50 @@ impl Z3 {
     // ---- sorts ----
     pub fn int_sort(&self) -> Sort {
         // SAFETY: S1 S2.
-        Sort { z: self.clone(), raw: unsafe { nn(z::Z3_mk_int_sort(self.raw())) } }
+        Sort {
+            z: self.clone(),
+            raw: unsafe { nn(z::Z3_mk_int_sort(self.raw())) },
+        }
     }
     pub fn bool_sort(&self) -> Sort {
         // SAFETY: S1 S2.
-        Sort { z: self.clone(), raw: unsafe { nn(z::Z3_mk_bool_sort(self.raw())) } }
+        Sort {
+            z: self.clone(),
+            raw: unsafe { nn(z::Z3_mk_bool_sort(self.raw())) },
+        }
     }
     /// z3py `z3.DeclareSort(name)`: an uninterpreted sort (the same name gives the same sort).
     pub fn declare_sort(&self, name: &str) -> Sort {
         let s = self.sym(name);
         // SAFETY: S1 S2 — the symbol was made in this context.
-        Sort { z: self.clone(), raw: unsafe { nn(z::Z3_mk_uninterpreted_sort(self.raw(), s)) } }
+        Sort {
+            z: self.clone(),
+            raw: unsafe { nn(z::Z3_mk_uninterpreted_sort(self.raw(), s)) },
+        }
     }
     /// L-gaps 18 (4.4zc-WL): z3py `BitVecSort(bits)`.
     pub fn bv_sort(&self, bits: u32) -> Sort {
         // SAFETY: S1 S2.
-        Sort { z: self.clone(), raw: unsafe { nn(z::Z3_mk_bv_sort(self.raw(), bits as c_uint)) } }
+        Sort {
+            z: self.clone(),
+            raw: unsafe { nn(z::Z3_mk_bv_sort(self.raw(), bits as c_uint)) },
+        }
     }
     pub fn array_sort(&self, dom: &Sort, range: &Sort) -> Sort {
         // SAFETY: S1 S2 — dom/range are sorts of the same context.
-        Sort { z: self.clone(), raw: unsafe { nn(z::Z3_mk_array_sort(self.raw(), dom.raw, range.raw)) } }
+        Sort {
+            z: self.clone(),
+            raw: unsafe { nn(z::Z3_mk_array_sort(self.raw(), dom.raw, range.raw)) },
+        }
     }
 
     /// P18a: z3py `Float64()`, IEEE binary64 (FloatingPoint 11 53).
     pub fn fp_sort(&self) -> Sort {
         // SAFETY: S1 S2.
-        Sort { z: self.clone(), raw: unsafe { nn(z::Z3_mk_fpa_sort_64(self.raw())) } }
+        Sort {
+            z: self.clone(),
+            raw: unsafe { nn(z::Z3_mk_fpa_sort_64(self.raw())) },
+        }
     }
     /// P18a: z3py `RNE()`, round to nearest, ties to even (the rounding of every f64 operation).
     pub fn fp_rne(&self) -> Ast {
@@ -361,7 +388,13 @@ impl Z3 {
         let prefix = CString::new(format!("~{}", prefix)).expect("fresh constant prefix");
         let sort = self.int_sort();
         // SAFETY: S1 S2 S4.
-        unsafe { self.wrap(nn(z::Z3_mk_fresh_const(self.raw(), prefix.as_ptr(), sort.raw))) }
+        unsafe {
+            self.wrap(nn(z::Z3_mk_fresh_const(
+                self.raw(),
+                prefix.as_ptr(),
+                sort.raw,
+            )))
+        }
     }
     pub fn int_const(&self, name: &str) -> Ast {
         self.constant(name, &self.int_sort())
@@ -442,13 +475,22 @@ impl Z3 {
         self.quantifier_groups(is_forall, bound, body, &groups)
     }
     /// each group of terms becomes one pattern (`Z3_mk_pattern(c, n, terms)`)
-    fn quantifier_groups(&self, is_forall: bool, bound: &[Ast], body: &Ast, groups: &[Vec<&Ast>]) -> Ast {
+    fn quantifier_groups(
+        &self,
+        is_forall: bool,
+        bound: &[Ast],
+        body: &Ast,
+        groups: &[Vec<&Ast>],
+    ) -> Ast {
         if bound.is_empty() {
             return body.clone();
         }
         // A pattern only steers instantiation, never meaning: drop a group z3 would refuse (e.g. native signed
         // division encoded with `ite` inside an index term). With no group left, z3 picks its own triggers.
-        let safe: Vec<&Vec<&Ast>> = groups.iter().filter(|g| g.iter().all(|t| t.pattern_safe())).collect();
+        let safe: Vec<&Vec<&Ast>> = groups
+            .iter()
+            .filter(|g| g.iter().all(|t| t.pattern_safe()))
+            .collect();
         let c = self.raw();
         // SAFETY: S1 S2 S3 — variables are constant ASTs (`Z3_to_app` is an app view of the same pointer); patterns/arrays are borrowed only for the call.
         unsafe {
@@ -486,7 +528,12 @@ impl Z3 {
         // pointer); the app array is borrowed only for the call.
         unsafe {
             let apps: Vec<RawApp> = bound.iter().map(|b| nn(z::Z3_to_app(c, b.raw))).collect();
-            self.wrap(nn(z::Z3_mk_lambda_const(c, apps.len() as c_uint, apps.as_ptr(), body.raw)))
+            self.wrap(nn(z::Z3_mk_lambda_const(
+                c,
+                apps.len() as c_uint,
+                apps.as_ptr(),
+                body.raw,
+            )))
         }
     }
 
@@ -500,7 +547,11 @@ impl Z3 {
     /// `refs[i][j][k] = Some(m)`: field k of constructor j of datatype i has the datatype number m of this very call as its
     /// sort (z3py: a field whose type is a `Datatype` object of the list gives `sorts[k] = None, refs[k] = list index`);
     /// the sort stored in `fields` is then ignored. A missing (or shorter) `refs` means "no references" everywhere.
-    pub fn create_datatypes_refs(&self, specs: &[DtSpec], refs_spec: &[Vec<Vec<Option<usize>>>]) -> Vec<DtSort> {
+    pub fn create_datatypes_refs(
+        &self,
+        specs: &[DtSpec],
+        refs_spec: &[Vec<Vec<Option<usize>>>],
+    ) -> Vec<DtSort> {
         let c = self.raw();
         let mut all_cons: Vec<RawConstructor> = Vec::new();
         let mut lists = Vec::new();
@@ -511,15 +562,28 @@ impl Z3 {
                 let rec = self.sym(&format!("is-{}", ct.name)); // z3py: declare(name) → recognizer "is-name"
                 let fnames: Vec<RawSymbol> = ct.fields.iter().map(|(n, _)| self.sym(n)).collect();
                 let field_ref = |k: usize| -> Option<usize> {
-                    refs_spec.get(si).and_then(|a| a.get(ci)).and_then(|b| b.get(k)).copied().flatten()
+                    refs_spec
+                        .get(si)
+                        .and_then(|a| a.get(ci))
+                        .and_then(|b| b.get(k))
+                        .copied()
+                        .flatten()
                 };
                 let sorts: Vec<Option<RawSort>> = ct
                     .fields
                     .iter()
                     .enumerate()
-                    .map(|(k, (_, s))| if field_ref(k).is_some() { None } else { Some(s.raw) })
+                    .map(|(k, (_, s))| {
+                        if field_ref(k).is_some() {
+                            None
+                        } else {
+                            Some(s.raw)
+                        }
+                    })
                     .collect();
-                let mut refs: Vec<c_uint> = (0..ct.fields.len()).map(|k| field_ref(k).unwrap_or(0) as c_uint).collect();
+                let mut refs: Vec<c_uint> = (0..ct.fields.len())
+                    .map(|k| field_ref(k).unwrap_or(0) as c_uint)
+                    .collect();
                 // SAFETY: S1 S2 S3 S5 — field sorts are already-created sorts (refs 0) or null with a datatype index
                 // of this call (z3 resolves it inside Z3_mk_datatypes); every constructor made is del'd below.
                 let con = unsafe {
@@ -536,14 +600,21 @@ impl Z3 {
                 cons.push(con);
             }
             // SAFETY: S1 S3 S5 — cons is valid for this call; the list is del'd below.
-            let list = unsafe { nn(z::Z3_mk_constructor_list(c, cons.len() as c_uint, cons.as_ptr())) };
+            let list = unsafe {
+                nn(z::Z3_mk_constructor_list(
+                    c,
+                    cons.len() as c_uint,
+                    cons.as_ptr(),
+                ))
+            };
             lists.push(list);
             all_cons.extend(cons);
         }
         let names: Vec<RawSymbol> = specs.iter().map(|s| self.sym(&s.name)).collect();
         // The output array is initialized to None (so uninitialized memory is never read), and each element is checked with nn() after the call.
         // The cast below is valid only if `Option<RawSort>` and `RawSort` have the same layout (NonNull-style niche).
-        const _: () = assert!(core::mem::size_of::<Option<RawSort>>() == core::mem::size_of::<RawSort>());
+        const _: () =
+            assert!(core::mem::size_of::<Option<RawSort>>() == core::mem::size_of::<RawSort>());
         let mut out: Vec<Option<RawSort>> = vec![None; specs.len()];
         // SAFETY: S1 S3 S5 — names/lists have specs.len() entries, and `Z3_mk_datatypes` fills the sorts output array of specs.len()
         // entries (on failure the z3 error handler aborts). del happens only after the call. Unfilled elements are caught by nn() as a panic.
@@ -562,7 +633,12 @@ impl Z3 {
             for con in all_cons {
                 z::Z3_del_constructor(c, con);
             }
-            out.iter().map(|m| Sort { z: self.clone(), raw: nn(*m) }).collect()
+            out.iter()
+                .map(|m| Sort {
+                    z: self.clone(),
+                    raw: nn(*m),
+                })
+                .collect()
         };
         // The same lookups z3py does after CreateDatatypes:constructor(j), recognizer(j), accessor(j, k).
         let mut result = Vec::new();
@@ -571,22 +647,43 @@ impl Z3 {
             for (j, ct) in spec.ctors.iter().enumerate() {
                 // SAFETY: S1 S2 — sort is the datatype sort just created; the index is within the spec range.
                 let (con, rec, accs) = unsafe {
-                    let con = nn(z::Z3_get_datatype_sort_constructor(c, sort.raw, j as c_uint));
+                    let con = nn(z::Z3_get_datatype_sort_constructor(
+                        c,
+                        sort.raw,
+                        j as c_uint,
+                    ));
                     let rec = nn(z::Z3_get_datatype_sort_recognizer(c, sort.raw, j as c_uint));
                     let accs: Vec<RawFuncDecl> = (0..ct.fields.len())
                         .map(|k| {
-                            nn(z::Z3_get_datatype_sort_constructor_accessor(c, sort.raw, j as c_uint, k as c_uint))
+                            nn(z::Z3_get_datatype_sort_constructor_accessor(
+                                c,
+                                sort.raw,
+                                j as c_uint,
+                                k as c_uint,
+                            ))
                         })
                         .collect();
                     (con, rec, accs)
                 };
                 ctors.push(DtCtor {
-                    ctor: FuncDecl { z: self.clone(), raw: con, name: ct.name.clone() },
-                    rec: FuncDecl { z: self.clone(), raw: rec, name: format!("is-{}", ct.name) },
+                    ctor: FuncDecl {
+                        z: self.clone(),
+                        raw: con,
+                        name: ct.name.clone(),
+                    },
+                    rec: FuncDecl {
+                        z: self.clone(),
+                        raw: rec,
+                        name: format!("is-{}", ct.name),
+                    },
                     accs: accs
                         .into_iter()
                         .zip(ct.fields.iter())
-                        .map(|(raw, (fname, _))| FuncDecl { z: self.clone(), raw, name: fname.clone() })
+                        .map(|(raw, (fname, _))| FuncDecl {
+                            z: self.clone(),
+                            raw,
+                            name: fname.clone(),
+                        })
                         .collect(),
                 });
             }
@@ -600,8 +697,20 @@ impl Z3 {
         let s = self.sym(name);
         let dom: Vec<RawSort> = domain.iter().map(|d| d.raw).collect();
         // SAFETY: S1 S2 S3.
-        let raw = unsafe { nn(z::Z3_mk_func_decl(self.raw(), s, dom.len() as c_uint, dom.as_ptr(), range.raw)) };
-        FuncDecl { z: self.clone(), raw, name: name.to_string() }
+        let raw = unsafe {
+            nn(z::Z3_mk_func_decl(
+                self.raw(),
+                s,
+                dom.len() as c_uint,
+                dom.as_ptr(),
+                range.raw,
+            ))
+        };
+        FuncDecl {
+            z: self.clone(),
+            raw,
+            name: name.to_string(),
+        }
     }
 }
 
@@ -649,7 +758,14 @@ impl FuncDecl {
     pub fn apply(&self, args: &[Ast]) -> Ast {
         let raw: Vec<RawAst> = args.iter().map(|a| a.raw).collect();
         // SAFETY: S1 S2 S3.
-        unsafe { self.z.wrap(nn(z::Z3_mk_app(self.z.raw(), self.raw, raw.len() as c_uint, raw.as_ptr()))) }
+        unsafe {
+            self.z.wrap(nn(z::Z3_mk_app(
+                self.z.raw(),
+                self.raw,
+                raw.len() as c_uint,
+                raw.as_ptr(),
+            )))
+        }
     }
     pub fn apply1(&self, a: &Ast) -> Ast {
         self.apply(std::slice::from_ref(a))
@@ -678,19 +794,39 @@ impl Ast {
         self.kind() == 3 // Z3_QUANTIFIER_AST
     }
     pub fn eq(&self, o: &Ast) -> Ast {
-        if self.reflect(o) { o.raw_eq(self) } else { self.raw_eq(o) }
+        if self.reflect(o) {
+            o.raw_eq(self)
+        } else {
+            self.raw_eq(o)
+        }
     }
     pub fn lt(&self, o: &Ast) -> Ast {
-        if self.reflect(o) { o.raw_gt(self) } else { self.raw_lt(o) }
+        if self.reflect(o) {
+            o.raw_gt(self)
+        } else {
+            self.raw_lt(o)
+        }
     }
     pub fn le(&self, o: &Ast) -> Ast {
-        if self.reflect(o) { o.raw_ge(self) } else { self.raw_le(o) }
+        if self.reflect(o) {
+            o.raw_ge(self)
+        } else {
+            self.raw_le(o)
+        }
     }
     pub fn gt(&self, o: &Ast) -> Ast {
-        if self.reflect(o) { o.raw_lt(self) } else { self.raw_gt(o) }
+        if self.reflect(o) {
+            o.raw_lt(self)
+        } else {
+            self.raw_gt(o)
+        }
     }
     pub fn ge(&self, o: &Ast) -> Ast {
-        if self.reflect(o) { o.raw_le(self) } else { self.raw_ge(o) }
+        if self.reflect(o) {
+            o.raw_le(self)
+        } else {
+            self.raw_ge(o)
+        }
     }
     pub fn is_numeral(&self) -> bool {
         self.kind() == 0 // Z3_NUMERAL_AST
@@ -749,58 +885,106 @@ impl Ast {
     }
     pub fn fp_is_infinite(&self) -> Ast {
         // SAFETY: S1 S2.
-        unsafe { self.z.wrap(nn(z::Z3_mk_fpa_is_infinite(self.z.raw(), self.raw))) }
+        unsafe {
+            self.z
+                .wrap(nn(z::Z3_mk_fpa_is_infinite(self.z.raw(), self.raw)))
+        }
     }
     pub fn fp_is_zero(&self) -> Ast {
         // SAFETY: S1 S2.
-        unsafe { self.z.wrap(nn(z::Z3_mk_fpa_is_zero(self.z.raw(), self.raw))) }
+        unsafe {
+            self.z
+                .wrap(nn(z::Z3_mk_fpa_is_zero(self.z.raw(), self.raw)))
+        }
     }
     pub fn fp_sqrt(&self, rm: &Ast) -> Ast {
         // SAFETY: S1 S2 — rm is a rounding mode and self is an FP value in this context.
-        unsafe { self.z.wrap(nn(z::Z3_mk_fpa_sqrt(self.z.raw(), rm.raw, self.raw))) }
+        unsafe {
+            self.z
+                .wrap(nn(z::Z3_mk_fpa_sqrt(self.z.raw(), rm.raw, self.raw)))
+        }
     }
     /// P18a: `fp.roundToIntegral rm self`.
     pub fn fp_round_integral(&self, rm: &Ast) -> Ast {
         // SAFETY: S1 S2 — rm is a rounding-mode AST of this context.
-        unsafe { self.z.wrap(nn(z::Z3_mk_fpa_round_to_integral(self.z.raw(), rm.raw, self.raw))) }
+        unsafe {
+            self.z.wrap(nn(z::Z3_mk_fpa_round_to_integral(
+                self.z.raw(),
+                rm.raw,
+                self.raw,
+            )))
+        }
     }
     /// P18a: `(_ to_fp 11 53) rm self` for a signed bit-vector `self` (Rust `i as f64`, RNE).
     pub fn fp_from_sbv(&self, rm: &Ast) -> Ast {
         let s = self.z.fp_sort();
         // SAFETY: S1 S2 — rm and the sort belong to this context; self is a bit-vector.
-        unsafe { self.z.wrap(nn(z::Z3_mk_fpa_to_fp_signed(self.z.raw(), rm.raw, self.raw, s.raw))) }
+        unsafe {
+            self.z.wrap(nn(z::Z3_mk_fpa_to_fp_signed(
+                self.z.raw(),
+                rm.raw,
+                self.raw,
+                s.raw,
+            )))
+        }
     }
     /// SD-LANG-3: `(_ to_fp 11 53) self` for a 64-bit vector `self` (Rust `f64::from_bits`).
     pub fn fp_from_bv(&self) -> Ast {
         let s = self.z.fp_sort();
         // SAFETY: S1 S2 — the sort belongs to this context; self is a 64-bit bit-vector.
-        unsafe { self.z.wrap(nn(z::Z3_mk_fpa_to_fp_bv(self.z.raw(), self.raw, s.raw))) }
+        unsafe {
+            self.z
+                .wrap(nn(z::Z3_mk_fpa_to_fp_bv(self.z.raw(), self.raw, s.raw)))
+        }
     }
     /// SD-LANG-4: `fp.to_ieee_bv self`, the 64-bit pattern of a Float64 term (unspecified for NaN; callers guard it).
     pub fn fp_to_ieee_bv(&self) -> Ast {
         // SAFETY: S1 S2 — self is a Float64 term of this context.
-        unsafe { self.z.wrap(nn(z::Z3_mk_fpa_to_ieee_bv(self.z.raw(), self.raw))) }
+        unsafe {
+            self.z
+                .wrap(nn(z::Z3_mk_fpa_to_ieee_bv(self.z.raw(), self.raw)))
+        }
     }
     /// P18a: `(_ fp.to_sbv bits) rm self` (defined only where the obligation holds: finite and in range).
     pub fn fp_to_sbv(&self, rm: &Ast, bits: u32) -> Ast {
         // SAFETY: S1 S2 — rm belongs to this context; self is a Float64 term.
-        unsafe { self.z.wrap(nn(z::Z3_mk_fpa_to_sbv(self.z.raw(), rm.raw, self.raw, bits as c_uint))) }
+        unsafe {
+            self.z.wrap(nn(z::Z3_mk_fpa_to_sbv(
+                self.z.raw(),
+                rm.raw,
+                self.raw,
+                bits as c_uint,
+            )))
+        }
     }
 
     /// z3py `Int2BV(self, bits)`: `Z3_mk_int2bv(ctx, bits, a)`.
     pub fn int2bv(&self, bits: u32) -> Ast {
         // SAFETY: S1 S2 — self is an Int expression of this context.
-        unsafe { self.z.wrap(nn(z::Z3_mk_int2bv(self.z.raw(), bits as c_uint, self.raw))) }
+        unsafe {
+            self.z
+                .wrap(nn(z::Z3_mk_int2bv(self.z.raw(), bits as c_uint, self.raw)))
+        }
     }
     /// P2 batch 4: z3py `Extract(high, low, self)`: `Z3_mk_extract(ctx, high, low, a)`.
     pub fn extract(&self, high: u32, low: u32) -> Ast {
         // SAFETY: S1 S2 — self is a bit-vector expression of this context.
-        unsafe { self.z.wrap(nn(z::Z3_mk_extract(self.z.raw(), high as c_uint, low as c_uint, self.raw))) }
+        unsafe {
+            self.z.wrap(nn(z::Z3_mk_extract(
+                self.z.raw(),
+                high as c_uint,
+                low as c_uint,
+                self.raw,
+            )))
+        }
     }
     /// z3py `BV2Int(self, is_signed)`: `Z3_mk_bv2int(ctx, a, is_signed)` (z3py default is unsigned).
     pub fn bv2int(&self, is_signed: bool) -> Ast {
         // SAFETY: S1 S2 — self is a bit-vector expression of this context.
-        unsafe { self.z.wrap(nn(z::Z3_mk_bv2int(self.z.raw(), self.raw, is_signed))) }
+        unsafe {
+            self.z
+                .wrap(nn(z::Z3_mk_bv2int(self.z.raw(), self.raw, is_signed)))
+        }
     }
 
     /// Python `a != b` → `Z3_mk_distinct(a, b)`.
@@ -821,7 +1005,10 @@ impl Ast {
     }
     pub fn neg(&self) -> Ast {
         // SAFETY: S1 S2.
-        unsafe { self.z.wrap(nn(z::Z3_mk_unary_minus(self.z.raw(), self.raw))) }
+        unsafe {
+            self.z
+                .wrap(nn(z::Z3_mk_unary_minus(self.z.raw(), self.raw)))
+        }
     }
     pub fn not(&self) -> Ast {
         // SAFETY: S1 S2.
@@ -829,7 +1016,10 @@ impl Ast {
     }
     pub fn store(&self, i: &Ast, v: &Ast) -> Ast {
         // SAFETY: S1 S2.
-        unsafe { self.z.wrap(nn(z::Z3_mk_store(self.z.raw(), self.raw, i.raw, v.raw))) }
+        unsafe {
+            self.z
+                .wrap(nn(z::Z3_mk_store(self.z.raw(), self.raw, i.raw, v.raw)))
+        }
     }
 
     // Cases like Python's `x + 1`, `x >= 0` where an integer literal is on the right (promoted to IntVal).
@@ -857,11 +1047,21 @@ impl Ast {
     }
 
     // Comparison with a source integer literal (IntVal in verify.py ev): follows the reflection rule.
-    pub fn eq_l(&self, v: i64) -> Ast { self.eq(&self.z.int(v)) }
-    pub fn lt_l(&self, v: i64) -> Ast { self.lt(&self.z.int(v)) }
-    pub fn le_l(&self, v: i64) -> Ast { self.le(&self.z.int(v)) }
-    pub fn gt_l(&self, v: i64) -> Ast { self.gt(&self.z.int(v)) }
-    pub fn ge_l(&self, v: i64) -> Ast { self.ge(&self.z.int(v)) }
+    pub fn eq_l(&self, v: i64) -> Ast {
+        self.eq(&self.z.int(v))
+    }
+    pub fn lt_l(&self, v: i64) -> Ast {
+        self.lt(&self.z.int(v))
+    }
+    pub fn le_l(&self, v: i64) -> Ast {
+        self.le(&self.z.int(v))
+    }
+    pub fn gt_l(&self, v: i64) -> Ast {
+        self.gt(&self.z.int(v))
+    }
+    pub fn ge_l(&self, v: i64) -> Ast {
+        self.ge(&self.z.int(v))
+    }
 
     /// z3py `ast.sexpr()` (`Z3_ast_to_string`).
     pub fn sexpr(&self) -> String {
@@ -914,7 +1114,10 @@ impl Ast {
     }
     pub fn sort(&self) -> Sort {
         // SAFETY: S1 S2.
-        Sort { z: self.z.clone(), raw: unsafe { nn(z::Z3_get_sort(self.z.raw(), self.raw)) } }
+        Sort {
+            z: self.z.clone(),
+            raw: unsafe { nn(z::Z3_get_sort(self.z.raw(), self.raw)) },
+        }
     }
     pub fn simplify(&self) -> Ast {
         // SAFETY: S1 S2.
@@ -941,7 +1144,8 @@ impl Ast {
         // SAFETY: S1 S2 — kind()==APP and i < num_args().
         unsafe {
             let app = nn(z::Z3_to_app(self.z.raw(), self.raw));
-            self.z.wrap(nn(z::Z3_get_app_arg(self.z.raw(), app, i as c_uint)))
+            self.z
+                .wrap(nn(z::Z3_get_app_arg(self.z.raw(), app, i as c_uint)))
         }
     }
     /// Structural equality modulo names of single integer binders.
@@ -949,21 +1153,30 @@ impl Ast {
     /// free constants and different nesting depths remain distinct.
     pub(crate) fn alpha_eq(&self, other: &Ast) -> bool {
         let c = self.z.raw();
-        if c != other.z.raw() { return false; }
+        if c != other.z.raw() {
+            return false;
+        }
         let mut seen = HashSet::new();
         let mut work = vec![(self.clone(), other.clone())];
         while let Some((a, b)) = work.pop() {
-            if a.same(&b) || !seen.insert((a.id(), b.id())) { continue; }
+            if a.same(&b) || !seen.insert((a.id(), b.id())) {
+                continue;
+            }
             if a.is_quantifier() && b.is_quantifier() {
                 // SAFETY: S1 S2. Inspect the sort only for a single binder.
                 let binder = |q: &Ast| unsafe {
                     if z::Z3_is_lambda(c, q.raw) || z::Z3_get_quantifier_num_bound(c, q.raw) != 1 {
                         return None;
                     }
-                    let sort = Sort { z: q.z.clone(), raw: nn(z::Z3_get_quantifier_bound_sort(c, q.raw, 0)) };
+                    let sort = Sort {
+                        z: q.z.clone(),
+                        raw: nn(z::Z3_get_quantifier_bound_sort(c, q.raw, 0)),
+                    };
                     sort.is_int().then(|| z::Z3_is_quantifier_forall(c, q.raw))
                 };
-                if !binder(&a).is_some_and(|kind| binder(&b) == Some(kind)) { return false; }
+                if !binder(&a).is_some_and(|kind| binder(&b) == Some(kind)) {
+                    return false;
+                }
                 work.push((a.body(), b.body()));
                 continue;
             }
@@ -972,7 +1185,9 @@ impl Ast {
             }
             // SAFETY: S1 S2. Both terms are applications in the same context.
             let decl = |q: &Ast| unsafe { nn(z::Z3_get_app_decl(c, nn(z::Z3_to_app(c, q.raw)))) };
-            if decl(&a) != decl(&b) { return false; }
+            if decl(&a) != decl(&b) {
+                return false;
+            }
             work.extend((0..a.num_args()).map(|i| (a.arg(i), b.arg(i))));
         }
         true
@@ -984,30 +1199,50 @@ impl Ast {
     }
     /// Instantiate guarded universals at one arbitrary index. Keep the
     /// guards intact, including at gaps between adjacent intervals.
-    pub(crate) fn range_instances<'a>(&self, pc: impl Iterator<Item = &'a Ast>, same_range: bool) -> Option<(Vec<Ast>, Ast)> {
+    pub(crate) fn range_instances<'a>(
+        &self,
+        pc: impl Iterator<Item = &'a Ast>,
+        same_range: bool,
+    ) -> Option<(Vec<Ast>, Ast)> {
         fn ranged(q: &Ast) -> Option<Ast> {
-            if !q.is_quantifier() { return None; }
+            if !q.is_quantifier() {
+                return None;
+            }
             let c = q.z.raw();
             // SAFETY: S1 S2. Check the binder count before reading its sort.
             let sort = unsafe {
-                if !z::Z3_is_quantifier_forall(c, q.raw) || z::Z3_get_quantifier_num_bound(c, q.raw) != 1 {
+                if !z::Z3_is_quantifier_forall(c, q.raw)
+                    || z::Z3_get_quantifier_num_bound(c, q.raw) != 1
+                {
                     return None;
                 }
-                Sort { z: q.z.clone(), raw: nn(z::Z3_get_quantifier_bound_sort(c, q.raw, 0)) }
+                Sort {
+                    z: q.z.clone(),
+                    raw: nn(z::Z3_get_quantifier_bound_sort(c, q.raw, 0)),
+                }
             };
-            if !sort.is_int() { return None; }
+            if !sort.is_int() {
+                return None;
+            }
             let body = q.body();
             (body.decl_name().as_deref() == Some("=>") && body.num_args() == 2).then_some(body)
         }
         let goal = ranged(self)?;
         let range = goal.arg(0);
-        let mut premises = pc.filter_map(ranged).filter(|p| !same_range || p.arg(0).same(&range));
+        let mut premises = pc
+            .filter_map(ranged)
+            .filter(|p| !same_range || p.arg(0).same(&range));
         let first = premises.next()?;
         let index = self.z.fresh_int_const("index");
         // SAFETY: S1 S2. Each body has at most one free de Bruijn
         // variable of sort Int. Z3 shifts it through nested binders.
         let at = |body: Ast| unsafe {
-            self.z.wrap(nn(z::Z3_substitute_vars(self.z.raw(), body.raw, 1, &index.raw)))
+            self.z.wrap(nn(z::Z3_substitute_vars(
+                self.z.raw(),
+                body.raw,
+                1,
+                &index.raw,
+            )))
         };
         let mut local = vec![at(first)];
         if !same_range {
@@ -1017,7 +1252,10 @@ impl Ast {
     }
     fn body(&self) -> Ast {
         // SAFETY: S1 S2 — kind()==QUANTIFIER.
-        unsafe { self.z.wrap(nn(z::Z3_get_quantifier_body(self.z.raw(), self.raw))) }
+        unsafe {
+            self.z
+                .wrap(nn(z::Z3_get_quantifier_body(self.z.raw(), self.raw)))
+        }
     }
     /// every term of every pattern of a quantifier (R-6-3 triggers)
     fn pattern_terms(&self) -> Vec<Ast> {
@@ -1046,7 +1284,9 @@ impl Ast {
                 continue;
             }
             // SAFETY: S1 S2 — kind()==APP.
-            let k = unsafe { z::Z3_get_decl_kind(c, nn(z::Z3_get_app_decl(c, nn(z::Z3_to_app(c, t.raw))))) } as u32;
+            let k = unsafe {
+                z::Z3_get_decl_kind(c, nn(z::Z3_get_app_decl(c, nn(z::Z3_to_app(c, t.raw)))))
+            } as u32;
             if (z::DeclKind::Eq as u32..=z::DeclKind::Oeq as u32).contains(&k) {
                 return false;
             }
@@ -1097,7 +1337,13 @@ impl Ast {
         let t: Vec<RawAst> = to.iter().map(|a| a.raw).collect();
         // SAFETY: S1 S2 S3.
         unsafe {
-            self.z.wrap(nn(z::Z3_substitute(self.z.raw(), self.raw, f.len() as c_uint, f.as_ptr(), t.as_ptr())))
+            self.z.wrap(nn(z::Z3_substitute(
+                self.z.raw(),
+                self.raw,
+                f.len() as c_uint,
+                f.as_ptr(),
+                t.as_ptr(),
+            )))
         }
     }
 
@@ -1148,7 +1394,10 @@ impl Ast {
             if out.len() + todo.len() > cap {
                 return None;
             }
-            if inner.kind() == K_APP && inner.decl_name().as_deref() == Some("if") && inner.num_args() == 3 {
+            if inner.kind() == K_APP
+                && inner.decl_name().as_deref() == Some("if")
+                && inner.num_args() == 3
+            {
                 conds.push(inner.arg(0));
                 todo.push(inner.arg(1));
                 todo.push(inner.arg(2));
@@ -1168,7 +1417,12 @@ impl Ast {
                                 continue;
                             }
                             for k in 0..inner.num_args() {
-                                let ak = nn(z::Z3_get_datatype_sort_constructor_accessor(c, sort, j, k as c_uint));
+                                let ak = nn(z::Z3_get_datatype_sort_constructor_accessor(
+                                    c,
+                                    sort,
+                                    j,
+                                    k as c_uint,
+                                ));
                                 if z::Z3_is_eq_func_decl(c, ak, acc) {
                                     hit = Some(inner.arg(k));
                                 }
@@ -1199,7 +1453,10 @@ impl Ast {
         // SAFETY: S1 S2 — kind()==APP checked above.
         unsafe {
             let d = nn(z::Z3_get_app_decl(c, nn(z::Z3_to_app(c, self.raw))));
-            matches!(z::Z3_get_decl_kind(c, d), z::DeclKind::DtConstructor | z::DeclKind::DtAccessor)
+            matches!(
+                z::Z3_get_decl_kind(c, d),
+                z::DeclKind::DtConstructor | z::DeclKind::DtAccessor
+            )
         }
     }
 
@@ -1215,7 +1472,10 @@ impl Ast {
             unsafe {
                 let d = nn(z::Z3_get_app_decl(c, nn(z::Z3_to_app(c, n.raw))));
                 // SD47-R27-4: a datatype accessor (struct field of a datatype-encoded struct) is a projection too
-                matches!(z::Z3_get_decl_kind(c, d), z::DeclKind::Uninterpreted | z::DeclKind::DtAccessor)
+                matches!(
+                    z::Z3_get_decl_kind(c, d),
+                    z::DeclKind::Uninterpreted | z::DeclKind::DtAccessor
+                )
             }
         };
         let chain = |n: &Ast| -> Option<Vec<u32>> {
@@ -1315,7 +1575,9 @@ impl Ast {
             match n.kind() {
                 K_APP => {
                     let na = n.num_args();
-                    if na as usize >= min_args && n.decl_name().map_or(false, |d| names.contains(d.as_str())) {
+                    if na as usize >= min_args
+                        && n.decl_name().map_or(false, |d| names.contains(d.as_str()))
+                    {
                         return true;
                     }
                     for i in 0..na {
@@ -1409,7 +1671,13 @@ impl Solver {
     /// z3py `s.set("timeout", t)`, (if present) `s.set("rlimit", r)`, (if present) `s.set("random_seed", s)`, in this order.
     pub fn with_options(z: &Z3, timeout_ms: u32, rlimit: Option<u32>, seed: Option<u32>) -> Solver {
         let raw = mk_solver_raw(z, timeout_ms, rlimit, seed);
-        Solver { z: z.clone(), raw, opts: (timeout_ms, rlimit, seed), iso: None, first_cap: SHARED_FIRST_RL }
+        Solver {
+            z: z.clone(),
+            raw,
+            opts: (timeout_ms, rlimit, seed),
+            iso: None,
+            first_cap: SHARED_FIRST_RL,
+        }
     }
     /// CI-1a: the rlimit cap of the shared-context first check (default `SHARED_FIRST_RL`). Tests only: the compiler
     /// keeps the default so its verdicts match the measured budget.
@@ -1434,7 +1702,9 @@ impl Solver {
             let v = nn(z::Z3_solver_get_assertions(c, self.raw));
             z::Z3_ast_vector_inc_ref(c, v);
             let n = z::Z3_ast_vector_size(c, v);
-            let out = (0..n).map(|i| self.z.wrap(nn(z::Z3_ast_vector_get(c, v, i)))).collect();
+            let out = (0..n)
+                .map(|i| self.z.wrap(nn(z::Z3_ast_vector_get(c, v, i))))
+                .collect();
             z::Z3_ast_vector_dec_ref(c, v);
             out
         }
@@ -1457,7 +1727,10 @@ impl Solver {
                 None => nn(z::Z3_solver_get_model(c, self.raw)),
             };
             z::Z3_model_inc_ref(c, m);
-            ZModel { z: self.z.clone(), raw: m }
+            ZModel {
+                z: self.z.clone(),
+                raw: m,
+            }
         }
     }
     /// z3py `Solver.reason_unknown()`.
@@ -1534,7 +1807,11 @@ impl Solver {
                 let tr = unsafe { z::Z3_solver_check(tz.raw(), ts) } as i32;
                 if tr != LBOOL_TRUE {
                     self.iso = Some((tz, ts));
-                    return if tr == LBOOL_FALSE { Sat::Unsat } else { Sat::Unknown };
+                    return if tr == LBOOL_FALSE {
+                        Sat::Unsat
+                    } else {
+                        Sat::Unknown
+                    };
                 }
             }
             // SAFETY: S1 S5 — pairs with the inc_ref in `mk_solver_raw`; `tz` is dropped after this.
@@ -1614,12 +1891,21 @@ impl ZModel {
         let mut out: Option<RawAst> = None;
         // SAFETY: S1 S2 — the model and expression belong to this context; the output slot is a local valid for this call and z3 fills it.
         let ok = unsafe {
-            z::Z3_model_eval(c, self.raw, a.raw, true, &mut out as *mut Option<RawAst> as *mut RawAst)
+            z::Z3_model_eval(
+                c,
+                self.raw,
+                a.raw,
+                true,
+                &mut out as *mut Option<RawAst> as *mut RawAst,
+            )
         };
         if !ok {
             return None;
         }
-        out.map(|raw| Ast { z: self.z.clone(), raw })
+        out.map(|raw| Ast {
+            z: self.z.clone(),
+            raw,
+        })
     }
 }
 impl Drop for ZModel {
@@ -1653,7 +1939,8 @@ mod raw_quant {
 }
 
 // Verify at compile time that the return type `Option<Z3_ast>` of the separate extern above is pointer-sized (niche).
-const _: () = assert!(core::mem::size_of::<Option<z3_sys::Z3_ast>>() == core::mem::size_of::<usize>());
+const _: () =
+    assert!(core::mem::size_of::<Option<z3_sys::Z3_ast>>() == core::mem::size_of::<usize>());
 
 #[cfg(test)]
 mod tests {
@@ -1661,9 +1948,15 @@ mod tests {
 
     #[test]
     fn printer_alias_names_are_detected_only_in_declarations() {
-        assert!(declares_printer_alias("(declare-fun a!1 () (Array Int Int))\n(assert true)"));
+        assert!(declares_printer_alias(
+            "(declare-fun a!1 () (Array Int Int))\n(assert true)"
+        ));
         assert!(declares_printer_alias("(declare-const |a!12| Int)"));
-        assert!(!declares_printer_alias("(declare-fun ab!1 () Int)\n(declare-fun a!x () Int)"));
-        assert!(!declares_printer_alias("(declare-fun i!2 () Int)\n(assert (let ((a!1 (> i!2 0))) a!1))"));
+        assert!(!declares_printer_alias(
+            "(declare-fun ab!1 () Int)\n(declare-fun a!x () Int)"
+        ));
+        assert!(!declares_printer_alias(
+            "(declare-fun i!2 () Int)\n(assert (let ((a!1 (> i!2 0))) a!1))"
+        ));
     }
 }

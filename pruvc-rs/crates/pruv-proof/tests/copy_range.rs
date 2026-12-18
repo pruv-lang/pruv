@@ -32,27 +32,42 @@ fn assert_single_failure(requires: &str, what: &str) {
 
 #[test]
 fn copy_range_i_negative_fails() {
-    assert_single_failure("j >= 0 && n >= 0 && i + n <= len(dst) && j + n <= len(src)", "0 <= i");
+    assert_single_failure(
+        "j >= 0 && n >= 0 && i + n <= len(dst) && j + n <= len(src)",
+        "0 <= i",
+    );
 }
 
 #[test]
 fn copy_range_j_negative_fails() {
-    assert_single_failure("i >= 0 && n >= 0 && i + n <= len(dst) && j + n <= len(src)", "0 <= j");
+    assert_single_failure(
+        "i >= 0 && n >= 0 && i + n <= len(dst) && j + n <= len(src)",
+        "0 <= j",
+    );
 }
 
 #[test]
 fn copy_range_n_negative_fails() {
-    assert_single_failure("i >= 0 && j >= 0 && i + n <= len(dst) && j + n <= len(src)", "0 <= n");
+    assert_single_failure(
+        "i >= 0 && j >= 0 && i + n <= len(dst) && j + n <= len(src)",
+        "0 <= n",
+    );
 }
 
 #[test]
 fn copy_range_dst_overrun_fails() {
-    assert_single_failure("i >= 0 && j >= 0 && n >= 0 && j + n <= len(src)", "i + n <= len(dst)");
+    assert_single_failure(
+        "i >= 0 && j >= 0 && n >= 0 && j + n <= len(src)",
+        "i + n <= len(dst)",
+    );
 }
 
 #[test]
 fn copy_range_src_overrun_fails() {
-    assert_single_failure("i >= 0 && j >= 0 && n >= 0 && i + n <= len(dst)", "j + n <= len(src)");
+    assert_single_failure(
+        "i >= 0 && j >= 0 && n >= 0 && i + n <= len(dst)",
+        "j + n <= len(src)",
+    );
 }
 
 #[test]

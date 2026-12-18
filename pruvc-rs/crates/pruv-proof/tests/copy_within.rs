@@ -31,27 +31,42 @@ fn assert_single_failure(requires: &str, what: &str) {
 
 #[test]
 fn copy_within_dst_negative_fails() {
-    assert_single_failure("src >= 0 && n >= 0 && dst + n <= len(a) && src + n <= len(a)", "0 <= dst");
+    assert_single_failure(
+        "src >= 0 && n >= 0 && dst + n <= len(a) && src + n <= len(a)",
+        "0 <= dst",
+    );
 }
 
 #[test]
 fn copy_within_src_negative_fails() {
-    assert_single_failure("dst >= 0 && n >= 0 && dst + n <= len(a) && src + n <= len(a)", "0 <= src");
+    assert_single_failure(
+        "dst >= 0 && n >= 0 && dst + n <= len(a) && src + n <= len(a)",
+        "0 <= src",
+    );
 }
 
 #[test]
 fn copy_within_n_negative_fails() {
-    assert_single_failure("dst >= 0 && src >= 0 && dst + n <= len(a) && src + n <= len(a)", "0 <= n");
+    assert_single_failure(
+        "dst >= 0 && src >= 0 && dst + n <= len(a) && src + n <= len(a)",
+        "0 <= n",
+    );
 }
 
 #[test]
 fn copy_within_dst_overrun_fails() {
-    assert_single_failure("dst >= 0 && src >= 0 && n >= 0 && src + n <= len(a)", "dst + n <= len(a)");
+    assert_single_failure(
+        "dst >= 0 && src >= 0 && n >= 0 && src + n <= len(a)",
+        "dst + n <= len(a)",
+    );
 }
 
 #[test]
 fn copy_within_src_overrun_fails() {
-    assert_single_failure("dst >= 0 && src >= 0 && n >= 0 && dst + n <= len(a)", "src + n <= len(a)");
+    assert_single_failure(
+        "dst >= 0 && src >= 0 && n >= 0 && dst + n <= len(a)",
+        "src + n <= len(a)",
+    );
 }
 
 #[test]

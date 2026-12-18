@@ -31,8 +31,14 @@ const IO_OP_PREFIXES: [&str; 4] = ["file_", "proc_", "ev_", "net_"];
 /// The hand list formerly missed 7 helpers: pruv_cband, pruv_cbor, pruv_cbxor, pruv_cwrapping_shl, pruv_cushr,
 /// pruv_cwrapping_add, pruv_cwrapping_mul (from (2)).
 const UD_ROOTS: [&str; 8] = [
-    "pruv_ud(", "pruv_g6_charge(", "pruv_g9_tick(",
-    "pruv_cproc_buf(", "pruv_cproc_eof(", "pruv_cproc_byte(", "pruv_cnet_byte(", "pruv_cev_slot(",
+    "pruv_ud(",
+    "pruv_g6_charge(",
+    "pruv_g9_tick(",
+    "pruv_cproc_buf(",
+    "pruv_cproc_eof(",
+    "pruv_cproc_byte(",
+    "pruv_cnet_byte(",
+    "pruv_cev_slot(",
 ];
 
 fn ud_calls() -> &'static Vec<String> {
@@ -136,7 +142,10 @@ impl crate::codegen::TrustData {
     /// Includes helpers called across package boundaries. ForeignGen::called
     /// tracks trusted functions only, not standard catalog operations.
     pub fn uses_proc_run(&self) -> bool {
-        self.catalog.values().flatten().any(|(op, _)| op == "proc_run")
+        self.catalog
+            .values()
+            .flatten()
+            .any(|(op, _)| op == "proc_run")
     }
 }
 
@@ -166,7 +175,10 @@ impl ForeignGen {
 
     fn record_pkg_catalog(&mut self, op: &str, targs: Vec<String>) {
         let key = self.cur_pkg.clone().unwrap_or_default();
-        self.pkg_catalog.entry(key).or_default().insert((op.to_string(), targs));
+        self.pkg_catalog
+            .entry(key)
+            .or_default()
+            .insert((op.to_string(), targs));
     }
 
     // ------------------------------------------------------------------ results
@@ -206,11 +218,23 @@ impl ForeignGen {
             trusted.push(J::O(vec![
                 ("name".to_string(), J::s(disp)),
                 ("path".to_string(), J::s(&info.path)),
-                ("line".to_string(), J::I(crate::diagnostic::plain_line(f.line))),
+                (
+                    "line".to_string(),
+                    J::I(crate::diagnostic::plain_line(f.line)),
+                ),
                 ("col".to_string(), J::I(f.col)),
-                ("effects".to_string(), J::A(f.effects.iter().map(|e| J::s(e)).collect())),
-                ("requires".to_string(), J::A(f.requires.iter().map(|r| J::Str(show(r))).collect())),
-                ("ensures".to_string(), J::A(f.ensures.iter().map(|x| J::Str(show(x))).collect())),
+                (
+                    "effects".to_string(),
+                    J::A(f.effects.iter().map(|e| J::s(e)).collect()),
+                ),
+                (
+                    "requires".to_string(),
+                    J::A(f.requires.iter().map(|r| J::Str(show(r))).collect()),
+                ),
+                (
+                    "ensures".to_string(),
+                    J::A(f.ensures.iter().map(|x| J::Str(show(x))).collect()),
+                ),
                 ("reachable".to_string(), J::B(self.called.contains(&f.name))),
             ]));
         }
@@ -220,13 +244,21 @@ impl ForeignGen {
             .map(|(op, targs)| {
                 J::O(vec![
                     ("op".to_string(), J::s(op)),
-                    ("type_args".to_string(), J::A(targs.iter().map(|t| J::s(t)).collect())),
+                    (
+                        "type_args".to_string(),
+                        J::A(targs.iter().map(|t| J::s(t)).collect()),
+                    ),
                 ])
             })
             .collect();
         let ext: Vec<J> = externs
             .iter()
-            .map(|(n, p)| J::O(vec![("name".to_string(), J::s(n)), ("path".to_string(), J::s(p))]))
+            .map(|(n, p)| {
+                J::O(vec![
+                    ("name".to_string(), J::s(n)),
+                    ("path".to_string(), J::s(p)),
+                ])
+            })
             .collect();
         let doc = J::O(vec![
             ("schema".to_string(), J::s("pruv-foreign-v1")),
@@ -258,7 +290,12 @@ impl ForeignGen {
         };
         l.push(format!("fn {}({}){} {{", name, params, arrow));
         // the ctx guard (two thread-local writes) only serves pruv_ud, so emit it only when pruv_ud is reachable (P10H)
-        if self.req && (self.ens || body.iter().any(|x| ud_calls().iter().any(|c| x.contains(c.as_str())))) {
+        if self.req
+            && (self.ens
+                || body
+                    .iter()
+                    .any(|x| ud_calls().iter().any(|c| x.contains(c.as_str()))))
+        {
             l.push(format!("    let pruv_g = pruv_ctx({});", rstr(&self.op)));
         }
         if self.ens {
@@ -273,7 +310,15 @@ impl ForeignGen {
 
     /// the helper of a trusted fn: the guard and the budget are shared by requires and ensures of one call
     /// `disp`: the name the boundary guard reports (G4 A2: the source identity; the helper itself keeps its stem `name`)
-    pub fn fn_trusted(&self, name: &str, params: &str, ret: Option<&str>, body: &[String], disp: &str, checks: bool) -> String {
+    pub fn fn_trusted(
+        &self,
+        name: &str,
+        params: &str,
+        ret: Option<&str>,
+        body: &[String],
+        disp: &str,
+        checks: bool,
+    ) -> String {
         let mut l: Vec<String> = Vec::new();
         l.push(ALLOW_G6.to_string());
         // inlined into its caller: one host call is one call, not a shim call plus the host call (P10H)
@@ -297,7 +342,12 @@ impl ForeignGen {
 
     fn req_line(&self, cond: &str, text: &str) -> Vec<String> {
         if self.req {
-            vec![format!("if !({}) {{ pruv_g6_req({}, {}); }}", cond, rstr(&self.op), rstr(text))]
+            vec![format!(
+                "if !({}) {{ pruv_g6_req({}, {}); }}",
+                cond,
+                rstr(&self.op),
+                rstr(text)
+            )]
         } else {
             Vec::new()
         }
@@ -305,12 +355,21 @@ impl ForeignGen {
 
     /// PERF-14 S1: a catalog precondition that is a proof fact (growth bound, char scalar); not emitted when `proved`
     fn proved_line(&self, cond: &str, text: &str) -> Vec<String> {
-        if self.proved { Vec::new() } else { self.req_line(cond, text) }
+        if self.proved {
+            Vec::new()
+        } else {
+            self.req_line(cond, text)
+        }
     }
 
     fn ens_line(&self, cond: &str, text: &str) -> Vec<String> {
         if self.ens {
-            vec![format!("if !({}) {{ pruv_g6_ens({}, {}); }}", cond, rstr(&self.op), rstr(text))]
+            vec![format!(
+                "if !({}) {{ pruv_g6_ens({}, {}); }}",
+                cond,
+                rstr(&self.op),
+                rstr(text)
+            )]
         } else {
             Vec::new()
         }
@@ -338,9 +397,24 @@ impl ForeignGen {
         }
     }
 
-    pub fn catalog_helper(&mut self, op: &str, low: &[GType], src: &[GType], owned_payload: bool, deque: bool) -> R<String> {
-        let src: &[GType] = if src.is_empty() && !low.is_empty() { low } else { src };
-        let mut name = if deque { format!("pruv_g6_deque_{op}") } else { format!("pruv_g6_{op}") };
+    pub fn catalog_helper(
+        &mut self,
+        op: &str,
+        low: &[GType],
+        src: &[GType],
+        owned_payload: bool,
+        deque: bool,
+    ) -> R<String> {
+        let src: &[GType] = if src.is_empty() && !low.is_empty() {
+            low
+        } else {
+            src
+        };
+        let mut name = if deque {
+            format!("pruv_g6_deque_{op}")
+        } else {
+            format!("pruv_g6_{op}")
+        };
         for t in src {
             name.push_str("__");
             if t.to_key() == "string" {
@@ -348,7 +422,11 @@ impl ForeignGen {
             } else if t.to_key() == "array_u16" {
                 // SD-LANG-31 R-6e-5a: a [u16] map key
                 name.push_str("u16s");
-            } else if t.owner.is_none() && t.name == "option" && t.args.len() == 1 && t.args[0].to_key() == "string" {
+            } else if t.owner.is_none()
+                && t.name == "option"
+                && t.args.len() == 1
+                && t.args[0].to_key() == "string"
+            {
                 // LGMAPL3-F2: an Option<String> map value (`o` + the String spelling; encode has no String)
                 name.push_str("ostring");
             } else {
@@ -360,8 +438,11 @@ impl ForeignGen {
             self.op = op.to_string();
             let mut text = self.catalog_text(op, &name, low, owned_payload, deque)?;
             // R-6g9-18: `Vec<B<'a>>` of a borrowing struct B: the helper is generic over the borrowed lifetime.
-            if !deque && matches!(op, "vec_new" | "vec_push" | "vec_get") && low.len() == 1
-                && low[0].args.is_empty() && self.borrowing.contains(&low[0].name)
+            if !deque
+                && matches!(op, "vec_new" | "vec_push" | "vec_get")
+                && low.len() == 1
+                && low[0].args.is_empty()
+                && self.borrowing.contains(&low[0].name)
             {
                 text = with_lifetime(&text, &name, &rty_g(&low[0], false));
             }
@@ -378,7 +459,7 @@ impl ForeignGen {
         Ok(name)
     }
 
-    fn async_text(&self, op:&str, name:&str)->R<String> {
+    fn async_text(&self, op: &str, name: &str) -> R<String> {
         let (args,ret,req,expr,ens)=match op {
             "ev_new"=>("cap: i64","pruv_Loop","cap >= 1 && cap <= 4096","pruv_ev_new(cap)","pruv_ev_wf(&pruv_r) && pruv_ev_count(&pruv_r)==0"),
             "ev_close"=>("l: pruv_Loop","::std::result::Result<i64, i64>","","pruv_ev_close(l)","match pruv_r {Ok(n)=>n>=0,Err(e)=>(1..=8).contains(&e)}"),
@@ -419,32 +500,61 @@ impl ForeignGen {
             "ev_byte"=>("l: &pruv_Loop, i: i64","i64","i >= 0 && i < l.buf.len() as i64","if i >= 0 && i < l.buf.len() as i64 { l.buf[i as usize] as i64 } else { pruv_ud(\"loop byte out of range\") }",""),
             _=>return Err(format!("unknown async operation {}",op)),
         };
-        let mut body=if req.is_empty(){Vec::new()}else{self.req_line(req,req)};
-        if self.ens && ret=="pruv_Loop" && op!="ev_new" {
-            body.push("pruv_g6_charge(&mut pruv_budget, l.public.len() + l.buf.len());".to_string());
+        let mut body = if req.is_empty() {
+            Vec::new()
+        } else {
+            self.req_line(req, req)
+        };
+        if self.ens && ret == "pruv_Loop" && op != "ev_new" {
+            body.push(
+                "pruv_g6_charge(&mut pruv_budget, l.public.len() + l.buf.len());".to_string(),
+            );
             body.push("let pruv_snap = pruv_ev_snapshot(&l);".to_string());
         }
-        body.push(format!("let pruv_r: {} = {};",ret,expr));
-        if ret=="pruv_Loop" || !ens.is_empty() {
-            body.extend(self.ens_line(if ens.is_empty() {"pruv_ev_wf(&pruv_r)"}else{ens},if ens.is_empty() {"well-formed loop"}else{ens}));
+        body.push(format!("let pruv_r: {} = {};", ret, expr));
+        if ret == "pruv_Loop" || !ens.is_empty() {
+            body.extend(self.ens_line(
+                if ens.is_empty() {
+                    "pruv_ev_wf(&pruv_r)"
+                } else {
+                    ens
+                },
+                if ens.is_empty() {
+                    "well-formed loop"
+                } else {
+                    ens
+                },
+            ));
         }
         body.push("pruv_r".to_string());
-        if self.ens && ret=="pruv_Loop" && op!="ev_new" {
-            let slot=if args.contains("slot:") {"slot"}else{"-1"};
+        if self.ens && ret == "pruv_Loop" && op != "ev_new" {
+            let slot = if args.contains("slot:") { "slot" } else { "-1" };
             body.pop();
-            body.extend(self.ens_line(&format!("pruv_ev_post(\"{}\", &pruv_snap, &pruv_r, {})",op,slot),"public state frame"));
+            body.extend(self.ens_line(
+                &format!("pruv_ev_post(\"{}\", &pruv_snap, &pruv_r, {})", op, slot),
+                "public state frame",
+            ));
             body.push("pruv_r".to_string());
         }
-        Ok(self.fn_text(name,args,Some(ret),&body))
+        Ok(self.fn_text(name, args, Some(ret), &body))
     }
-    fn catalog_text(&self, op: &str, name: &str, low: &[GType], owned_payload: bool, deque: bool) -> R<String> {
+    fn catalog_text(
+        &self,
+        op: &str,
+        name: &str,
+        low: &[GType],
+        owned_payload: bool,
+        deque: bool,
+    ) -> R<String> {
         if op.starts_with("file_") {
             return Ok(self.file_text(op, name));
         }
         if op.starts_with("proc_") {
             return self.proc_text(op, name);
         }
-        if op.starts_with("ev_") { return self.async_text(op, name); }
+        if op.starts_with("ev_") {
+            return self.async_text(op, name);
+        }
         if op.starts_with("net_") {
             return self.net_text(op, name);
         }
@@ -468,14 +578,19 @@ impl ForeignGen {
                 body.extend(self.ens_line("pruv_r.len() == pruv_len", "len(result) == len(d)"));
                 if self.ens && !owned_payload {
                     body.push("pruv_g6_charge(&mut pruv_budget, pruv_len);".to_string());
-                    body.extend(self.ens_line("pruv_r.iter().eq(pruv_snap.iter())", "result elements equal d in order"));
+                    body.extend(self.ens_line(
+                        "pruv_r.iter().eq(pruv_snap.iter())",
+                        "result elements equal d in order",
+                    ));
                 }
                 body.push("pruv_r".to_string());
                 Ok(self.fn_text(name, &format!("d: {d}"), Some(&v), &body))
             }
             "vec_new" => {
                 let v = rty_g(&GType::new(vector, vec![g(0)?.clone()]), false);
-                let init = if deque { format!("<{v}>::new()") } else {
+                let init = if deque {
+                    format!("<{v}>::new()")
+                } else {
                     format!("::std::vec::Vec::<{}>::new()", rty_g(g(0)?, false))
                 };
                 let mut body = vec![format!("let pruv_r: {v} = {init};")];
@@ -488,43 +603,77 @@ impl ForeignGen {
                 let v = rty_g(&GType::new(vector, vec![g(0)?.clone()]), false);
                 let mut body = self.proved_line("(v.len() as u64) < (1u64 << 40)", "len(v) < 2^40");
                 body.extend(self.snap(&v, "v"));
-                body.push(if deque { "v.push_back(x);" } else { "v.push(x);" }.to_string());
-                body.extend(self.ens_line("v.len() == pruv_snap.len() + 1", "len(result) == len(v) + 1"));
+                body.push(
+                    if deque {
+                        "v.push_back(x);"
+                    } else {
+                        "v.push(x);"
+                    }
+                    .to_string(),
+                );
+                body.extend(self.ens_line(
+                    "v.len() == pruv_snap.len() + 1",
+                    "len(result) == len(v) + 1",
+                ));
                 if self.ens {
                     body.push("pruv_g6_charge(&mut pruv_budget, pruv_snap.len());".to_string());
                 }
                 if !owned_payload && !deque {
-                    body.extend(self.ens_line("v[..pruv_snap.len()] == pruv_snap[..]", "result[..len(v)] == v"));
+                    body.extend(self.ens_line(
+                        "v[..pruv_snap.len()] == pruv_snap[..]",
+                        "result[..len(v)] == v",
+                    ));
                 }
                 if self.ens {
-                    body.push("pruv_g6_charge(&mut pruv_budget, 1);".to_string()); // one visited element (G6_SPEC 12.3)
+                    body.push("pruv_g6_charge(&mut pruv_budget, 1);".to_string());
+                    // one visited element (G6_SPEC 12.3)
                 }
                 // LG7-5 (R-6e-22b): a pushed row moved into the vector is not compared afterwards (it is no longer `x`)
-                if self.ens && (owned_payload || deque || g(0)?.is_owned_text() || g(0)?.is_text_option() || crate::check::nested_row(g(0)?)) {
-                    body.extend(self.ens_line("v.get(pruv_snap.len()).is_some()", "result contains the pushed value"));
+                if self.ens
+                    && (owned_payload
+                        || deque
+                        || g(0)?.is_owned_text()
+                        || g(0)?.is_text_option()
+                        || crate::check::nested_row(g(0)?))
+                {
+                    body.extend(self.ens_line(
+                        "v.get(pruv_snap.len()).is_some()",
+                        "result contains the pushed value",
+                    ));
                 } else {
                     body.extend(self.ens_line("v[pruv_snap.len()] == x", "result[len(v)] == x"));
                 }
                 body.push("v".to_string());
-                Ok(self.fn_text(name, &format!("mut v: {}, x: {}", v, t), Some(v.as_str()), &body))
+                Ok(self.fn_text(
+                    name,
+                    &format!("mut v: {}, x: {}", v, t),
+                    Some(v.as_str()),
+                    &body,
+                ))
             }
             "vec_get" => {
                 let t = rty_g(g(0)?, false);
                 let v = rty_g(&GType::new(vector, vec![g(0)?.clone()]), false);
-                let mut body = self.req_line("i >= 0 && (i as u64) < (v.len() as u64)", "0 <= i && i < len(v)");
+                let mut body = self.req_line(
+                    "i >= 0 && (i as u64) < (v.len() as u64)",
+                    "0 <= i && i < len(v)",
+                );
                 body.push(
                     "let pruv_k: usize = if i >= 0 && (i as u64) < (v.len() as u64) { i as usize } else { pruv_g6_repr(\"index\") };"
                         .to_string(),
                 );
                 body.push(format!("let pruv_r: {} = v[pruv_k];", t));
                 if self.ens {
-                    body.push("pruv_g6_charge(&mut pruv_budget, 1);".to_string()); // one visited element (G6_SPEC 12.3)
+                    body.push("pruv_g6_charge(&mut pruv_budget, 1);".to_string());
+                    // one visited element (G6_SPEC 12.3)
                 }
                 if owned_payload {
                     // R-6z1-6: an f64 payload (NaN != NaN) is checked for presence only.
                     body.extend(self.ens_line("v.get(pruv_k).is_some()", "result == v[i]"));
                 } else {
-                    body.extend(self.ens_line("v.get(pruv_k).copied() == Some(pruv_r)", "result == v[i]"));
+                    body.extend(
+                        self.ens_line("v.get(pruv_k).copied() == Some(pruv_r)", "result == v[i]"),
+                    );
                 }
                 body.push("pruv_r".to_string());
                 Ok(self.fn_text(name, &format!("v: &{}, i: i64", v), Some(t.as_str()), &body))
@@ -534,9 +683,14 @@ impl ForeignGen {
                 let t = rty_g(g(1)?, false);
                 let m = rty_g(&GType::new("hashmap", low.to_vec()), false);
                 let mut body = if low.len() == 3 {
-                    vec![format!("let pruv_r: {m} = ::std::default::Default::default();")]
+                    vec![format!(
+                        "let pruv_r: {m} = ::std::default::Default::default();"
+                    )]
                 } else {
-                    vec![format!("let pruv_r: {} = ::std::collections::HashMap::<{}, {}>::new();", m, k, t)]
+                    vec![format!(
+                        "let pruv_r: {} = ::std::collections::HashMap::<{}, {}>::new();",
+                        m, k, t
+                    )]
                 };
                 body.extend(self.ens_line("pruv_r.len() == 0", "len(result) == 0"));
                 body.push("pruv_r".to_string());
@@ -553,7 +707,8 @@ impl ForeignGen {
                 };
                 let mut body = vec![format!("let pruv_r: {} = m.get({key}).copied();", opt)];
                 if self.ens {
-                    body.push("pruv_g6_charge(&mut pruv_budget, 1);".to_string()); // one visited element (G6_SPEC 12.3)
+                    body.push("pruv_g6_charge(&mut pruv_budget, 1);".to_string());
+                    // one visited element (G6_SPEC 12.3)
                 }
                 body.extend(self.ens_line(
                     &if owned_payload {
@@ -564,23 +719,43 @@ impl ForeignGen {
                     "result == map_lookup(m, k)",
                 ));
                 body.push("pruv_r".to_string());
-                Ok(self.fn_text(name, &format!("m: &{}, k: {}", m, key_type), Some(opt.as_str()), &body))
+                Ok(self.fn_text(
+                    name,
+                    &format!("m: &{}, k: {}", m, key_type),
+                    Some(opt.as_str()),
+                    &body,
+                ))
             }
             "map_insert" => {
                 let k = rty_g(g(0)?, false);
                 let t = rty_g(g(1)?, false);
                 let m = rty_g(&GType::new("hashmap", low.to_vec()), false);
-                if matches!(g(0)?.to_key().as_str(), "string" | "boxed_str" | "array_u16") {
+                if matches!(
+                    g(0)?.to_key().as_str(),
+                    "string" | "boxed_str" | "array_u16"
+                ) {
                     // SD-LANG-31 R-6e-5a: an owned [u16] key moves in like a String key; checks borrow it as a slice
-                    let view = match g(0)?.name.as_str() { "string" => "as_str", "boxed_str" => "as_ref", _ => "as_slice" };
-                    let mut body = self.proved_line(&format!("(m.len() as u64) < (1u64 << 40) || m.contains_key(k.{view}())"), "k in m || len(m) < 2^40");
+                    let view = match g(0)?.name.as_str() {
+                        "string" => "as_str",
+                        "boxed_str" => "as_ref",
+                        _ => "as_slice",
+                    };
+                    let mut body = self.proved_line(
+                        &format!("(m.len() as u64) < (1u64 << 40) || m.contains_key(k.{view}())"),
+                        "k in m || len(m) < 2^40",
+                    );
                     if self.ens {
                         body.extend(self.snap(&m, "m"));
-                        body.extend([
-                            "let mut pruv_snap = pruv_snap;",
-                            "let pruv_len = pruv_snap.len();",
-                        ].map(str::to_string));
-                        body.push(format!("let pruv_present = pruv_snap.remove(k.{view}()).is_some();"));
+                        body.extend(
+                            [
+                                "let mut pruv_snap = pruv_snap;",
+                                "let pruv_len = pruv_snap.len();",
+                            ]
+                            .map(str::to_string),
+                        );
+                        body.push(format!(
+                            "let pruv_present = pruv_snap.remove(k.{view}()).is_some();"
+                        ));
                         if !owned_payload {
                             body.push("let pruv_expected = v;".into());
                         }
@@ -592,21 +767,42 @@ impl ForeignGen {
                             "pruv_g6_charge(&mut pruv_budget, 1);",
                         ].map(str::to_string));
                         if !owned_payload {
-                            body.extend(self.ens_line("*pruv_slot == pruv_expected", "result[k] == v"));
+                            body.extend(
+                                self.ens_line("*pruv_slot == pruv_expected", "result[k] == v"),
+                            );
                         }
-                        body.extend(self.ens_line("m.len() == pruv_len + (if pruv_present { 0 } else { 1 })", "len(result) == len(m) + (k absent ? 1 : 0)"));
+                        body.extend(self.ens_line(
+                            "m.len() == pruv_len + (if pruv_present { 0 } else { 1 })",
+                            "len(result) == len(m) + (k absent ? 1 : 0)",
+                        ));
                         body.push("for (key, value) in pruv_snap.iter() {".into());
                         body.push("    pruv_g6_charge(&mut pruv_budget, 1);".into());
-                        let condition = if owned_payload { format!("m.contains_key(key.{view}())") } else { format!("m.get(key.{view}()) == Some(value)") };
-                        body.extend(self.ens_line(&condition, "entries other than k are unchanged").into_iter().map(|line| format!("    {line}")));
+                        let condition = if owned_payload {
+                            format!("m.contains_key(key.{view}())")
+                        } else {
+                            format!("m.get(key.{view}()) == Some(value)")
+                        };
+                        body.extend(
+                            self.ens_line(&condition, "entries other than k are unchanged")
+                                .into_iter()
+                                .map(|line| format!("    {line}")),
+                        );
                         body.push("}".into());
                     } else {
                         body.push("let _ = m.insert(k, v);".into());
                     }
                     body.push("m".into());
-                    return Ok(self.fn_text(name, &format!("mut m: {}, k: {}, v: {}", m, k, t), Some(m.as_str()), &body));
+                    return Ok(self.fn_text(
+                        name,
+                        &format!("mut m: {}, k: {}, v: {}", m, k, t),
+                        Some(m.as_str()),
+                        &body,
+                    ));
                 }
-                let mut body = self.proved_line("m.contains_key(&k) || (m.len() as u64) < (1u64 << 40)", "k in m || len(m) < 2^40");
+                let mut body = self.proved_line(
+                    "m.contains_key(&k) || (m.len() as u64) < (1u64 << 40)",
+                    "k in m || len(m) < 2^40",
+                );
                 body.extend(self.snap(&m, "m"));
                 body.push("let _ = m.insert(k, v);".to_string());
                 body.extend(self.ens_line(
@@ -614,15 +810,22 @@ impl ForeignGen {
                     "len(result) == len(m) + (k absent ? 1 : 0)",
                 ));
                 if self.ens {
-                    body.push("pruv_g6_charge(&mut pruv_budget, 1);".to_string()); // one visited element (G6_SPEC 12.3)
+                    body.push("pruv_g6_charge(&mut pruv_budget, 1);".to_string());
+                    // one visited element (G6_SPEC 12.3)
                 }
                 if self.ens && owned_payload {
-                    body.extend(self.ens_line("m.contains_key(&k)", "result contains the inserted key"));
+                    body.extend(
+                        self.ens_line("m.contains_key(&k)", "result contains the inserted key"),
+                    );
                 } else {
                     body.extend(self.ens_line("m.get(&k) == Some(&v)", "result[k] == v"));
                 }
                 if self.ens {
-                    let bindings = if owned_payload { "_" } else { "(pruv_sk, pruv_sv)" };
+                    let bindings = if owned_payload {
+                        "_"
+                    } else {
+                        "(pruv_sk, pruv_sv)"
+                    };
                     body.push(format!("for {bindings} in pruv_snap.iter() {{"));
                     body.push("    pruv_g6_charge(&mut pruv_budget, 1);".to_string());
                     if !owned_payload {
@@ -634,31 +837,50 @@ impl ForeignGen {
                     body.push("}".to_string());
                 }
                 body.push("m".to_string());
-                Ok(self.fn_text(name, &format!("mut m: {}, k: {}, v: {}", m, k, t), Some(m.as_str()), &body))
+                Ok(self.fn_text(
+                    name,
+                    &format!("mut m: {}, k: {}, v: {}", m, k, t),
+                    Some(m.as_str()),
+                    &body,
+                ))
             }
             "string_new" => {
-                let mut body = vec![format!("let pruv_r: {} = ::std::string::String::new();", STRING)];
+                let mut body = vec![format!(
+                    "let pruv_r: {} = ::std::string::String::new();",
+                    STRING
+                )];
                 body.extend(self.ens_line("pruv_r.len() == 0", "len(result) == 0"));
                 body.push("pruv_r".to_string());
                 Ok(self.fn_text(name, "", Some(STRING), &body))
             }
             "string_from" => {
-                let mut body = self.proved_line("(text.len() as u64) <= (1u64 << 40)", "len(text) <= 2^40");
+                let mut body =
+                    self.proved_line("(text.len() as u64) <= (1u64 << 40)", "len(text) <= 2^40");
                 body.push(format!("let pruv_r: {} = text.to_string();", STRING));
-                body.extend(self.ens_line("pruv_r.len() == text.len()", "len(result) == len(text)"));
+                body.extend(
+                    self.ens_line("pruv_r.len() == text.len()", "len(result) == len(text)"),
+                );
                 if self.ens {
                     body.push("pruv_g6_charge(&mut pruv_budget, text.len());".to_string());
                 }
-                body.extend(self.ens_line("pruv_r.as_bytes() == text.as_bytes()", "bytes of result equal bytes of text"));
+                body.extend(self.ens_line(
+                    "pruv_r.as_bytes() == text.as_bytes()",
+                    "bytes of result equal bytes of text",
+                ));
                 body.push("pruv_r".to_string());
                 Ok(self.fn_text(name, "text: &str", Some(STRING), &body))
             }
             "string_push_str" => {
-                let mut body =
-                    self.proved_line("(s.len() as u64) + (text.len() as u64) <= (1u64 << 40)", "len(s) + len(text) <= 2^40");
+                let mut body = self.proved_line(
+                    "(s.len() as u64) + (text.len() as u64) <= (1u64 << 40)",
+                    "len(s) + len(text) <= 2^40",
+                );
                 body.extend(self.snap(STRING, "s"));
                 body.push("s.push_str(text);".to_string());
-                body.extend(self.ens_line("s.len() == pruv_snap.len() + text.len()", "len(result) == len(s) + len(text)"));
+                body.extend(self.ens_line(
+                    "s.len() == pruv_snap.len() + text.len()",
+                    "len(result) == len(s) + len(text)",
+                ));
                 if self.ens {
                     body.push("pruv_g6_charge(&mut pruv_budget, pruv_snap.len());".to_string());
                 }
@@ -669,9 +891,17 @@ impl ForeignGen {
                 if self.ens {
                     body.push("pruv_g6_charge(&mut pruv_budget, text.len());".to_string());
                 }
-                body.extend(self.ens_line("s.as_bytes()[pruv_snap.len()..] == text.as_bytes()[..]", "result[len(s)..] == text"));
+                body.extend(self.ens_line(
+                    "s.as_bytes()[pruv_snap.len()..] == text.as_bytes()[..]",
+                    "result[len(s)..] == text",
+                ));
                 body.push("s".to_string());
-                Ok(self.fn_text(name, &format!("mut s: {}, text: &str", STRING), Some(STRING), &body))
+                Ok(self.fn_text(
+                    name,
+                    &format!("mut s: {}, text: &str", STRING),
+                    Some(STRING),
+                    &body,
+                ))
             }
             "string_push_char" => {
                 // LB9 (R-6g8-2): `s.push(c)` as hand Rust writes it
@@ -679,10 +909,15 @@ impl ForeignGen {
                     "c >= 0 && c <= 0x10FFFF && !(c >= 0xD800 && c <= 0xDFFF)",
                     "c is a Unicode scalar value",
                 );
-                body.extend(self.proved_line("(s.len() as u64) + 4 <= (1u64 << 40)", "len(s) + 4 <= 2^40"));
+                body.extend(
+                    self.proved_line("(s.len() as u64) + 4 <= (1u64 << 40)", "len(s) + 4 <= 2^40"),
+                );
                 body.extend(self.snap(STRING, "s"));
                 if self.req {
-                    body.push("let pruv_c: char = unsafe { ::std::char::from_u32_unchecked(c as u32) };".to_string());
+                    body.push(
+                        "let pruv_c: char = unsafe { ::std::char::from_u32_unchecked(c as u32) };"
+                            .to_string(),
+                    );
                 } else {
                     body.push(
                         "let pruv_c: char = match u32::try_from(c).ok().and_then(::std::char::from_u32) \
@@ -692,7 +927,10 @@ impl ForeignGen {
                     );
                 }
                 body.push("s.push(pruv_c);".to_string());
-                body.extend(self.ens_line("s.len() == pruv_snap.len() + pruv_c.len_utf8()", "len(result) == len(s) + width(c)"));
+                body.extend(self.ens_line(
+                    "s.len() == pruv_snap.len() + pruv_c.len_utf8()",
+                    "len(result) == len(s) + width(c)",
+                ));
                 if self.ens {
                     body.push("pruv_g6_charge(&mut pruv_budget, pruv_snap.len());".to_string());
                 }
@@ -701,7 +939,12 @@ impl ForeignGen {
                     "result[..len(s)] == s",
                 ));
                 body.push("s".to_string());
-                Ok(self.fn_text(name, &format!("mut s: {}, c: i64", STRING), Some(STRING), &body))
+                Ok(self.fn_text(
+                    name,
+                    &format!("mut s: {}, c: i64", STRING),
+                    Some(STRING),
+                    &body,
+                ))
             }
             "string_push_int" | "string_push_int_pad" | "string_push_uint" => {
                 // P17 (R-6e-28): `write!(s, "{}", x)` / `write!(s, "{:0w$}", x)` as hand Rust writes it
@@ -710,7 +953,10 @@ impl ForeignGen {
                 if pad {
                     body.extend(self.req_line("x >= 0", "0 <= x"));
                 }
-                body.extend(self.proved_line("(s.len() as u64) + 20 <= (1u64 << 40)", "len(s) + 20 <= 2^40"));
+                body.extend(self.proved_line(
+                    "(s.len() as u64) + 20 <= (1u64 << 40)",
+                    "len(s) + 20 <= 2^40",
+                ));
                 body.extend(self.snap(STRING, "s"));
                 if pad {
                     body.push(
@@ -718,7 +964,10 @@ impl ForeignGen {
                             .to_string(),
                     );
                 } else {
-                    body.push("{ use ::std::fmt::Write as _; let _ = ::std::write!(s, \"{}\", x); }".to_string());
+                    body.push(
+                        "{ use ::std::fmt::Write as _; let _ = ::std::write!(s, \"{}\", x); }"
+                            .to_string(),
+                    );
                 }
                 if self.ens {
                     body.push("pruv_g6_charge(&mut pruv_budget, pruv_snap.len());".to_string());
@@ -727,50 +976,97 @@ impl ForeignGen {
                     "s.as_bytes()[..pruv_snap.len()] == pruv_snap.as_bytes()[..]",
                     "result[..len(s)] == s",
                 ));
-                let text = if pad { "::std::format!(\"{:0pruv_w$}\", x, pruv_w = w as usize)" } else { "x.to_string()" };
+                let text = if pad {
+                    "::std::format!(\"{:0pruv_w$}\", x, pruv_w = w as usize)"
+                } else {
+                    "x.to_string()"
+                };
                 body.extend(self.ens_line(
                     &format!("s.as_bytes()[pruv_snap.len()..] == {text}.as_bytes()[..]"),
                     "result[len(s)..] is the decimal text of x",
                 ));
                 body.push("s".to_string());
-                let xty = if op == "string_push_uint" { "usize" } else { "i64" };
-                let params = if pad { format!("mut s: {}, x: i64, w: i64", STRING) } else { format!("mut s: {}, x: {xty}", STRING) };
+                let xty = if op == "string_push_uint" {
+                    "usize"
+                } else {
+                    "i64"
+                };
+                let params = if pad {
+                    format!("mut s: {}, x: i64, w: i64", STRING)
+                } else {
+                    format!("mut s: {}, x: {xty}", STRING)
+                };
                 Ok(self.fn_text(name, &params, Some(STRING), &body))
             }
             "str_char_span" => {
                 let mut body = self.proved_line("0 <= start && start <= end", "0 <= start <= end");
                 // Clamp before narrowing, including on 32-bit hosts. nth consumes its hit.
                 body.push("let mut it = s.char_indices();".into());
-                body.push("let lo = it.nth(start.min(s.len() as i64) as usize).map_or(s.len(), |x| x.0);".into());
+                body.push(
+                    "let lo = it.nth(start.min(s.len() as i64) as usize).map_or(s.len(), |x| x.0);"
+                        .into(),
+                );
                 body.push("let hi = if start == end { lo } else { it.nth((end - start - 1).min(s.len() as i64) as usize).map_or(s.len(), |x| x.0) };".into());
-                body.extend(self.ens_line("lo <= hi && hi <= s.len() && s.is_char_boundary(lo) && s.is_char_boundary(hi)",
-                    "ordered UTF-8 boundaries within s"));
+                body.extend(self.ens_line(
+                    "lo <= hi && hi <= s.len() && s.is_char_boundary(lo) && s.is_char_boundary(hi)",
+                    "ordered UTF-8 boundaries within s",
+                ));
                 body.push("(lo as i64, hi as i64)".into());
-                Ok(self.fn_text(name, "s: &str, start: i64, end: i64", Some("(i64, i64)"), &body))
+                Ok(self.fn_text(
+                    name,
+                    "s: &str, start: i64, end: i64",
+                    Some("(i64, i64)"),
+                    &body,
+                ))
             }
             "str_rfind_byte" => {
-                let mut body = self.proved_line("0 <= lo && lo <= hi && hi <= s.len() as i64 && 0 <= byte && byte <= 255",
-                    "0 <= lo <= hi <= len(s) and 0 <= byte <= 255");
+                let mut body = self.proved_line(
+                    "0 <= lo && lo <= hi && hi <= s.len() as i64 && 0 <= byte && byte <= 255",
+                    "0 <= lo <= hi <= len(s) and 0 <= byte <= 255",
+                );
                 body.push("let bytes = &s.as_bytes()[lo as usize..hi as usize];".into());
                 body.push("let at = bytes.iter().rposition(|&c| c == byte as u8).map_or(hi, |i| lo + i as i64);".into());
-                body.extend(self.ens_line("lo <= at && at <= hi && (at == hi || s.as_bytes()[at as usize] == byte as u8)",
-                    "in-range match or hi"));
+                body.extend(self.ens_line(
+                    "lo <= at && at <= hi && (at == hi || s.as_bytes()[at as usize] == byte as u8)",
+                    "in-range match or hi",
+                ));
                 body.push("at".into());
-                Ok(self.fn_text(name, "s: &str, byte: i64, lo: i64, hi: i64", Some("i64"), &body))
+                Ok(self.fn_text(
+                    name,
+                    "s: &str, byte: i64, lo: i64, hi: i64",
+                    Some("i64"),
+                    &body,
+                ))
             }
             "str_parse_i64" => {
                 // P17 (R-6e-28): `t.parse::<i64>().ok()` as hand Rust writes it
-                Ok(self.fn_text(name, "t: &str", Some("::std::option::Option<i64>"), &["t.parse::<i64>().ok()".to_string()]))
+                Ok(self.fn_text(
+                    name,
+                    "t: &str",
+                    Some("::std::option::Option<i64>"),
+                    &["t.parse::<i64>().ok()".to_string()],
+                ))
             }
             "str_parse_f64" => {
                 // P18a-2 (RUST_PARITY §16.5): `t.parse::<f64>().ok()` as hand Rust writes it
-                Ok(self.fn_text(name, "t: &str", Some("::std::option::Option<f64>"), &["t.parse::<f64>().ok()".to_string()]))
+                Ok(self.fn_text(
+                    name,
+                    "t: &str",
+                    Some("::std::option::Option<f64>"),
+                    &["t.parse::<f64>().ok()".to_string()],
+                ))
             }
             "string_push_f64" => {
                 // P18a-2 (RUST_PARITY §16.5): `write!(s, "{}", x)`, Rust Display (shortest round trip, no exponent)
-                let mut body = self.proved_line("(s.len() as u64) + 400 <= (1u64 << 40)", "len(s) + 400 <= 2^40");
+                let mut body = self.proved_line(
+                    "(s.len() as u64) + 400 <= (1u64 << 40)",
+                    "len(s) + 400 <= 2^40",
+                );
                 body.extend(self.snap(STRING, "s"));
-                body.push("{ use ::std::fmt::Write as _; let _ = ::std::write!(s, \"{}\", x); }".to_string());
+                body.push(
+                    "{ use ::std::fmt::Write as _; let _ = ::std::write!(s, \"{}\", x); }"
+                        .to_string(),
+                );
                 if self.ens {
                     body.push("pruv_g6_charge(&mut pruv_budget, pruv_snap.len());".to_string());
                 }
@@ -783,7 +1079,12 @@ impl ForeignGen {
                     "len(s) + 1 <= len(result) <= len(s) + 400",
                 ));
                 body.push("s".to_string());
-                Ok(self.fn_text(name, &format!("mut s: {}, x: f64", STRING), Some(STRING), &body))
+                Ok(self.fn_text(
+                    name,
+                    &format!("mut s: {}, x: f64", STRING),
+                    Some(STRING),
+                    &body,
+                ))
             }
             "string_with_capacity" => {
                 let mut body = self.req_line("n >= 0 && n <= (1i64 << 40)", "0 <= n && n <= 2^40");
@@ -807,9 +1108,17 @@ impl ForeignGen {
                     body.push("pruv_g6_charge(&mut pruv_budget, s.len());".to_string());
                 }
                 body.extend(self.ens_line("s.len() == pruv_snap.len()", "len(result) == len(s)"));
-                body.extend(self.ens_line("s.as_bytes() == pruv_snap.as_bytes()", "bytes of result equal bytes of s"));
+                body.extend(self.ens_line(
+                    "s.as_bytes() == pruv_snap.as_bytes()",
+                    "bytes of result equal bytes of s",
+                ));
                 body.push("s".to_string());
-                Ok(self.fn_text(name, &format!("mut s: {}, n: i64", STRING), Some(STRING), &body))
+                Ok(self.fn_text(
+                    name,
+                    &format!("mut s: {}, n: i64", STRING),
+                    Some(STRING),
+                    &body,
+                ))
             }
             "string_truncate" => {
                 // SD-LANG-16 (R-6g8-2d): `s.truncate(m)` as hand Rust writes it
@@ -824,9 +1133,17 @@ impl ForeignGen {
                     body.push("pruv_g6_charge(&mut pruv_budget, s.len());".to_string());
                 }
                 body.extend(self.ens_line("(s.len() as i64) == m", "len(result) == m"));
-                body.extend(self.ens_line("s.as_bytes() == &pruv_snap.as_bytes()[..s.len()]", "bytes of result are a prefix of s"));
+                body.extend(self.ens_line(
+                    "s.as_bytes() == &pruv_snap.as_bytes()[..s.len()]",
+                    "bytes of result are a prefix of s",
+                ));
                 body.push("s".to_string());
-                Ok(self.fn_text(name, &format!("mut s: {}, m: i64", STRING), Some(STRING), &body))
+                Ok(self.fn_text(
+                    name,
+                    &format!("mut s: {}, m: i64", STRING),
+                    Some(STRING),
+                    &body,
+                ))
             }
             "string_prepend_char" => {
                 // `s.insert(0, c)` as hand Rust writes it
@@ -834,10 +1151,15 @@ impl ForeignGen {
                     "c >= 0 && c <= 0x10FFFF && !(c >= 0xD800 && c <= 0xDFFF)",
                     "c is a Unicode scalar value",
                 );
-                body.extend(self.proved_line("(s.len() as u64) + 4 <= (1u64 << 40)", "len(s) + 4 <= 2^40"));
+                body.extend(
+                    self.proved_line("(s.len() as u64) + 4 <= (1u64 << 40)", "len(s) + 4 <= 2^40"),
+                );
                 body.extend(self.snap(STRING, "s"));
                 if self.req {
-                    body.push("let pruv_c: char = unsafe { ::std::char::from_u32_unchecked(c as u32) };".to_string());
+                    body.push(
+                        "let pruv_c: char = unsafe { ::std::char::from_u32_unchecked(c as u32) };"
+                            .to_string(),
+                    );
                 } else {
                     body.push(
                         "let pruv_c: char = match u32::try_from(c).ok().and_then(::std::char::from_u32) \
@@ -847,7 +1169,10 @@ impl ForeignGen {
                     );
                 }
                 body.push("s.insert(0, pruv_c);".to_string());
-                body.extend(self.ens_line("s.len() == pruv_snap.len() + pruv_c.len_utf8()", "len(result) == len(s) + width(c)"));
+                body.extend(self.ens_line(
+                    "s.len() == pruv_snap.len() + pruv_c.len_utf8()",
+                    "len(result) == len(s) + width(c)",
+                ));
                 if self.ens {
                     body.push("pruv_g6_charge(&mut pruv_budget, pruv_snap.len());".to_string());
                 }
@@ -856,17 +1181,26 @@ impl ForeignGen {
                     "result[width(c)..] == s",
                 ));
                 body.push("s".to_string());
-                Ok(self.fn_text(name, &format!("mut s: {}, c: i64", STRING), Some(STRING), &body))
+                Ok(self.fn_text(
+                    name,
+                    &format!("mut s: {}, c: i64", STRING),
+                    Some(STRING),
+                    &body,
+                ))
             }
             "string_byte" => {
-                let mut body = self.req_line("i >= 0 && (i as u64) < (s.len() as u64)", "0 <= i && i < len(s)");
+                let mut body = self.req_line(
+                    "i >= 0 && (i as u64) < (s.len() as u64)",
+                    "0 <= i && i < len(s)",
+                );
                 body.push(
                     "let pruv_k: usize = if i >= 0 && (i as u64) < (s.len() as u64) { i as usize } else { pruv_g6_repr(\"index\") };"
                         .to_string(),
                 );
                 body.push("let pruv_r: i64 = s.as_bytes()[pruv_k] as i64;".to_string());
                 if self.ens {
-                    body.push("pruv_g6_charge(&mut pruv_budget, 1);".to_string()); // one visited element (G6_SPEC 12.3)
+                    body.push("pruv_g6_charge(&mut pruv_budget, 1);".to_string());
+                    // one visited element (G6_SPEC 12.3)
                 }
                 body.extend(self.ens_line(
                     "s.as_bytes().get(pruv_k).map(|pruv_b| *pruv_b as i64) == Some(pruv_r)",
@@ -877,12 +1211,18 @@ impl ForeignGen {
             }
             "string_into_str" => {
                 // L-gaps 3: both String and str are a Rust String, so the handover is the value itself
-                Ok(self.fn_text(name, &format!("s: {}", STRING), Some(STRING), &["s".to_string()]))
+                Ok(self.fn_text(
+                    name,
+                    &format!("s: {}", STRING),
+                    Some(STRING),
+                    &["s".to_string()],
+                ))
             }
             "str_into_string" => {
                 // R-6e-23b: the handover is the value itself; SD-LANG-17 (19.31): checked code checks the requires
                 // `len(v) <= 2^40` as LLVM does
-                let mut body = self.proved_line("(s.len() as u64) <= (1u64 << 40)", "len(v) <= 2^40");
+                let mut body =
+                    self.proved_line("(s.len() as u64) <= (1u64 << 40)", "len(v) <= 2^40");
                 body.push("s".to_string());
                 Ok(self.fn_text(name, &format!("s: {}", STRING), Some(STRING), &body))
             }
@@ -892,7 +1232,10 @@ impl ForeignGen {
                     body.push("pruv_g6_charge(&mut pruv_budget, s.len());".to_string());
                 }
                 body.push(format!("let pruv_r: {} = s.clone();", STRING));
-                body.extend(self.ens_line("pruv_r.as_bytes() == s.as_bytes()", "bytes of result equal bytes of s"));
+                body.extend(self.ens_line(
+                    "pruv_r.as_bytes() == s.as_bytes()",
+                    "bytes of result equal bytes of s",
+                ));
                 body.push("pruv_r".to_string());
                 Ok(self.fn_text(name, &format!("s: &{}", STRING), Some(STRING), &body))
             }
@@ -903,7 +1246,12 @@ impl ForeignGen {
     /// G10: I/O failures stay in the owned handle.
     fn file_text(&self, op: &str, name: &str) -> String {
         if matches!(op, "file_ok" | "file_readable" | "file_writable") {
-            return self.fn_text(name, "f: &pruv_File", Some("bool"), &[format!("f.{}", &op[5..])]);
+            return self.fn_text(
+                name,
+                "f: &pruv_File",
+                Some("bool"),
+                &[format!("f.{}", &op[5..])],
+            );
         }
         if op == "file_size" {
             let mut body = vec!["let pruv_r = f.buf.len() as i64;".to_string()];
@@ -914,9 +1262,15 @@ impl ForeignGen {
         if op == "file_byte" {
             let cond = "i >= 0 && (i as u64) < (f.buf.len() as u64)";
             let mut body = self.req_line(cond, "0 <= i && i < file_size(f)");
-            body.push(format!("let pruv_k = if {} {{ i as usize }} else {{ pruv_g6_repr(\"index\") }};", cond));
+            body.push(format!(
+                "let pruv_k = if {} {{ i as usize }} else {{ pruv_g6_repr(\"index\") }};",
+                cond
+            ));
             body.push("let pruv_r = f.buf[pruv_k] as i64;".to_string());
-            body.extend(self.ens_line("0 <= pruv_r && pruv_r <= 255", "0 <= result && result <= 255"));
+            body.extend(self.ens_line(
+                "0 <= pruv_r && pruv_r <= 255",
+                "0 <= result && result <= 255",
+            ));
             body.push("pruv_r".to_string());
             return self.fn_text(name, "f: &pruv_File, i: i64", Some("i64"), &body);
         }
@@ -936,7 +1290,8 @@ impl ForeignGen {
             body = vec![
                 "let pruv_ok = f.ok;".to_string(),
                 "let pruv_r = f.ok && match f.file.as_mut() {".to_string(),
-                "    Some(file) => ::std::io::Write::flush(file).is_ok(), None => false".to_string(),
+                "    Some(file) => ::std::io::Write::flush(file).is_ok(), None => false"
+                    .to_string(),
                 "};".to_string(),
             ];
             body.extend(self.ens_line("!pruv_r || pruv_ok", "result ==> file_ok(f)"));
@@ -952,24 +1307,44 @@ impl ForeignGen {
                 body.push("f.buf.clear();".to_string());
                 action = "::std::io::Read::read_to_end(file, &mut f.buf).is_ok()".to_string();
             } else {
-                ps.push_str(if op == "file_write_str" { ", text: &str" } else { ", data: &[u8]" });
-                let data = if op == "file_write_str" { "text.as_bytes()" } else { "data" };
+                ps.push_str(if op == "file_write_str" {
+                    ", text: &str"
+                } else {
+                    ", data: &[u8]"
+                });
+                let data = if op == "file_write_str" {
+                    "text.as_bytes()"
+                } else {
+                    "data"
+                };
                 action = format!("::std::io::Write::write_all(file, {}).is_ok()", data);
             }
             params = ps;
             body.extend([
-                format!("let pruv_ok = f.ok && f.{} && match f.file.as_mut() {{", field),
+                format!(
+                    "let pruv_ok = f.ok && f.{} && match f.file.as_mut() {{",
+                    field
+                ),
                 format!("    Some(file) => {}, None => false", action),
                 "};".to_string(),
                 "if !pruv_ok { f.ok = false; f.file = None; f.buf.clear(); }".to_string(),
-                format!("f.readable = {}; f.writable = {};", if read { "f.ok" } else { "false" }, if read { "false" } else { "f.ok" }),
+                format!(
+                    "f.readable = {}; f.writable = {};",
+                    if read { "f.ok" } else { "false" },
+                    if read { "false" } else { "f.ok" }
+                ),
             ]);
         }
         if read {
-            body.extend(self.ens_line("!f.writable && f.readable == f.ok", "!file_writable(result) && file_readable(result) == file_ok(result)"));
+            body.extend(self.ens_line(
+                "!f.writable && f.readable == f.ok",
+                "!file_writable(result) && file_readable(result) == file_ok(result)",
+            ));
             if op == "file_read_all" {
-                body.extend(self.ens_line("if f.ok { (f.buf.len() as i64) >= 0 } else { f.buf.is_empty() }",
-                    "file_ok(result) ? file_size(result) >= 0 : file_size(result) == 0"));
+                body.extend(self.ens_line(
+                    "if f.ok { (f.buf.len() as i64) >= 0 } else { f.buf.is_empty() }",
+                    "file_ok(result) ? file_size(result) >= 0 : file_size(result) == 0",
+                ));
             } else {
                 body.extend(self.ens_line("f.buf.is_empty()", "file_size(result) == 0"));
             }
@@ -1219,13 +1594,19 @@ impl ForeignGen {
         let snap_flags: Vec<String> = snap.iter().skip(2).cloned().collect();
         match op {
             "net_listen" => {
-                let mut body = self.req_line("port >= 0 && port <= 65535", "0 <= port && port <= 65535");
+                let mut body =
+                    self.req_line("port >= 0 && port <= 65535", "0 <= port && port <= 65535");
                 body.push(format!("let pruv_r: {} = pruv_net_listen(host, port);", L));
                 body.extend(self.ens_line(
                     "pruv_net_lwf(&pruv_r)",
                     "lok(result) && 1 <= port(result) && port(result) <= 65535 || !lok(result) && port(result) == 0",
                 ));
-                Ok(self.fn_text(name, "host: &str, port: i64", Some(L), &with(body, "pruv_r")))
+                Ok(self.fn_text(
+                    name,
+                    "host: &str, port: i64",
+                    Some(L),
+                    &with(body, "pruv_r"),
+                ))
             }
             "net_accept" => {
                 let mut body = self.req_line("l.error == 0", "lok(l)");
@@ -1245,13 +1626,19 @@ impl ForeignGen {
                 Ok(self.fn_text(name, &format!("l: {}", L), Some(RES), &with(body, "pruv_r")))
             }
             "net_connect" => {
-                let mut body = self.req_line("port >= 1 && port <= 65535", "1 <= port && port <= 65535");
+                let mut body =
+                    self.req_line("port >= 1 && port <= 65535", "1 <= port && port <= 65535");
                 body.push(format!("let pruv_r: {} = pruv_net_connect(host, port);", S));
                 body.extend(self.ens_line(
                     "(if pruv_r.error == 0 { pruv_r.write_open } else { pruv_r.error == 1 || pruv_r.error == 2 }) && pruv_net_wf(&pruv_r) && pruv_r.buf.is_empty() && !pruv_r.eof",
                     "ok(result) && open(result) || err(result) == 1 || err(result) == 2, empty buffer, EOF false",
                 ));
-                Ok(self.fn_text(name, "host: &str, port: i64", Some(S), &with(body, "pruv_r")))
+                Ok(self.fn_text(
+                    name,
+                    "host: &str, port: i64",
+                    Some(S),
+                    &with(body, "pruv_r"),
+                ))
             }
             "net_write_str" | "net_write_bytes" => {
                 let text = op == "net_write_str";
@@ -1267,12 +1654,19 @@ impl ForeignGen {
                     "ok(result) || err(result) == 4 || err(result) == 6",
                 ));
                 body.extend(self.ens_line(
-                    &format!("pruv_r.error != 0 || (pruv_r.write_open == pruv_sw && {})", keep),
+                    &format!(
+                        "pruv_r.error != 0 || (pruv_r.write_open == pruv_sw && {})",
+                        keep
+                    ),
                     "write-open, buffer and EOF preserved",
                 ));
                 Ok(self.fn_text(
                     name,
-                    &format!("s: {}, {}", S, if text { "text: &str" } else { "data: &[u8]" }),
+                    &format!(
+                        "s: {}, {}",
+                        S,
+                        if text { "text: &str" } else { "data: &[u8]" }
+                    ),
                     Some(S),
                     &with(body, "pruv_r"),
                 ))
@@ -1285,12 +1679,17 @@ impl ForeignGen {
                     "!pruv_r.write_open && (pruv_r.error == 0 || (pruv_r.error == 4 && pruv_net_wf(&pruv_r)))",
                     "!open(result) && (ok(result) || err(result) == 4)",
                 ));
-                body.extend(self.ens_line(&format!("pruv_r.error != 0 || ({})", keep), "buffer and EOF preserved"));
+                body.extend(self.ens_line(
+                    &format!("pruv_r.error != 0 || ({})", keep),
+                    "buffer and EOF preserved",
+                ));
                 Ok(self.fn_text(name, &format!("s: {}", S), Some(S), &with(body, "pruv_r")))
             }
             "net_set_timeout" => {
                 let mut body = self.req_line("s.error == 0", "ok(s)");
-                body.extend(self.req_line("ms >= 0 && ms <= 86400000", "0 <= ms && ms <= 86400000"));
+                body.extend(
+                    self.req_line("ms >= 0 && ms <= 86400000", "0 <= ms && ms <= 86400000"),
+                );
                 body.extend(snap.iter().cloned());
                 body.push(format!("let pruv_r: {} = pruv_net_set_timeout(s, ms);", S));
                 body.extend(self.ens_line(
@@ -1298,14 +1697,24 @@ impl ForeignGen {
                     "ok(result) || err(result) == 4",
                 ));
                 body.extend(self.ens_line(
-                    &format!("pruv_r.error != 0 || (pruv_r.write_open == pruv_sw && {})", keep),
+                    &format!(
+                        "pruv_r.error != 0 || (pruv_r.write_open == pruv_sw && {})",
+                        keep
+                    ),
                     "write-open, buffer and EOF preserved",
                 ));
-                Ok(self.fn_text(name, &format!("s: {}, ms: i64", S), Some(S), &with(body, "pruv_r")))
+                Ok(self.fn_text(
+                    name,
+                    &format!("s: {}, ms: i64", S),
+                    Some(S),
+                    &with(body, "pruv_r"),
+                ))
             }
             "net_read" => {
                 let mut body = self.req_line("s.error == 0", "ok(s)");
-                body.extend(self.req_line("0 < max && max <= (1i64 << 40)", "0 < max && max <= 2^40"));
+                body.extend(
+                    self.req_line("0 < max && max <= (1i64 << 40)", "0 < max && max <= 2^40"),
+                );
                 body.extend(snap_flags.iter().cloned());
                 body.push(format!("let pruv_r: {} = pruv_net_read(s, max);", S));
                 body.extend(self.ens_line(
@@ -1316,7 +1725,12 @@ impl ForeignGen {
                     "pruv_r.error != 0 || ((pruv_r.buf.len() as u64) <= (max as u64) && pruv_r.eof == pruv_r.buf.is_empty() && pruv_r.write_open == pruv_sw && (!pruv_se || pruv_r.buf.is_empty()))",
                     "size(result) <= max && eof(result) == (size(result) == 0), write-open preserved",
                 ));
-                Ok(self.fn_text(name, &format!("s: {}, max: i64", S), Some(S), &with(body, "pruv_r")))
+                Ok(self.fn_text(
+                    name,
+                    &format!("s: {}, max: i64", S),
+                    Some(S),
+                    &with(body, "pruv_r"),
+                ))
             }
             "net_read_all" => {
                 let mut body = self.req_line("s.error == 0", "ok(s)");
@@ -1330,8 +1744,15 @@ impl ForeignGen {
             }
             "net_bytes" => {
                 let mut body = vec![format!("let pruv_r: {} = s.buf.clone();", VEC)];
-                body.extend(self.ens_line("pruv_r[..] == s.buf[..]", "result is the public buffer"));
-                Ok(self.fn_text(name, &format!("s: &{}", S), Some(VEC), &with(body, "pruv_r")))
+                body.extend(
+                    self.ens_line("pruv_r[..] == s.buf[..]", "result is the public buffer"),
+                );
+                Ok(self.fn_text(
+                    name,
+                    &format!("s: &{}", S),
+                    Some(VEC),
+                    &with(body, "pruv_r"),
+                ))
             }
             "net_close" => {
                 let mut body = vec![format!("let pruv_r: {} = pruv_net_close(s);", RES)];
@@ -1341,32 +1762,82 @@ impl ForeignGen {
                 ));
                 Ok(self.fn_text(name, &format!("s: {}", S), Some(RES), &with(body, "pruv_r")))
             }
-            "net_ok" => Ok(self.fn_text(name, &format!("s: &{}", S), Some("bool"), &["s.error == 0".to_string()])),
-            "net_write_open" => Ok(self.fn_text(name, &format!("s: &{}", S), Some("bool"), &["s.write_open".to_string()])),
-            "net_eof" => Ok(self.fn_text(name, &format!("s: &{}", S), Some("bool"), &["s.eof".to_string()])),
+            "net_ok" => Ok(self.fn_text(
+                name,
+                &format!("s: &{}", S),
+                Some("bool"),
+                &["s.error == 0".to_string()],
+            )),
+            "net_write_open" => Ok(self.fn_text(
+                name,
+                &format!("s: &{}", S),
+                Some("bool"),
+                &["s.write_open".to_string()],
+            )),
+            "net_eof" => Ok(self.fn_text(
+                name,
+                &format!("s: &{}", S),
+                Some("bool"),
+                &["s.eof".to_string()],
+            )),
             "net_error" => {
                 let mut body = vec!["let pruv_r: i64 = s.error;".to_string()];
-                body.extend(self.ens_line("0 <= pruv_r && pruv_r <= 6", "0 <= result && result <= 6"));
-                Ok(self.fn_text(name, &format!("s: &{}", S), Some("i64"), &with(body, "pruv_r")))
+                body.extend(
+                    self.ens_line("0 <= pruv_r && pruv_r <= 6", "0 <= result && result <= 6"),
+                );
+                Ok(self.fn_text(
+                    name,
+                    &format!("s: &{}", S),
+                    Some("i64"),
+                    &with(body, "pruv_r"),
+                ))
             }
             "net_size" => {
                 let mut body = vec!["let pruv_r: i64 = s.buf.len() as i64;".to_string()];
-                body.extend(self.ens_line("0 <= pruv_r && (pruv_r as u64) <= (1u64 << 40)", "0 <= result && result <= 2^40"));
-                Ok(self.fn_text(name, &format!("s: &{}", S), Some("i64"), &with(body, "pruv_r")))
+                body.extend(self.ens_line(
+                    "0 <= pruv_r && (pruv_r as u64) <= (1u64 << 40)",
+                    "0 <= result && result <= 2^40",
+                ));
+                Ok(self.fn_text(
+                    name,
+                    &format!("s: &{}", S),
+                    Some("i64"),
+                    &with(body, "pruv_r"),
+                ))
             }
             "net_byte" => {
                 let cond = "i >= 0 && (i as u64) < (s.buf.len() as u64)";
                 let mut body = self.req_line(cond, "0 <= i && i < net_size(s)");
                 body.push(format!("let pruv_k: usize = if {} {{ i as usize }} else {{ pruv_g6_repr(\"index\") }};", cond));
                 body.push("let pruv_r: i64 = s.buf[pruv_k] as i64;".to_string());
-                body.extend(self.ens_line("0 <= pruv_r && pruv_r <= 255", "0 <= result && result <= 255"));
-                Ok(self.fn_text(name, &format!("s: &{}, i: i64", S), Some("i64"), &with(body, "pruv_r")))
+                body.extend(self.ens_line(
+                    "0 <= pruv_r && pruv_r <= 255",
+                    "0 <= result && result <= 255",
+                ));
+                Ok(self.fn_text(
+                    name,
+                    &format!("s: &{}, i: i64", S),
+                    Some("i64"),
+                    &with(body, "pruv_r"),
+                ))
             }
-            "net_listener_ok" => Ok(self.fn_text(name, &format!("l: &{}", L), Some("bool"), &["l.error == 0".to_string()])),
+            "net_listener_ok" => Ok(self.fn_text(
+                name,
+                &format!("l: &{}", L),
+                Some("bool"),
+                &["l.error == 0".to_string()],
+            )),
             "net_listener_error" => {
                 let mut body = vec!["let pruv_r: i64 = l.error;".to_string()];
-                body.extend(self.ens_line("0 <= pruv_r && pruv_r <= 2", "0 <= result && result <= 2"));
-                Ok(self.fn_text(name, &format!("l: &{}", L), Some("i64"), &with(body, "pruv_r")))
+                body.extend(
+                    self.ens_line("0 <= pruv_r && pruv_r <= 2", "0 <= result && result <= 2"),
+                );
+                Ok(self.fn_text(
+                    name,
+                    &format!("l: &{}", L),
+                    Some("i64"),
+                    &with(body, "pruv_r"),
+                ))
             }
             "net_listener_port" => {
                 let mut body = vec!["let pruv_r: i64 = l.port;".to_string()];
@@ -1374,7 +1845,12 @@ impl ForeignGen {
                     "(l.error == 0 && pruv_r >= 1 && pruv_r <= 65535) || (l.error != 0 && pruv_r == 0)",
                     "ok implies 1 <= result && result <= 65535; failed implies result == 0",
                 ));
-                Ok(self.fn_text(name, &format!("l: &{}", L), Some("i64"), &with(body, "pruv_r")))
+                Ok(self.fn_text(
+                    name,
+                    &format!("l: &{}", L),
+                    Some("i64"),
+                    &with(body, "pruv_r"),
+                ))
             }
             other => Err(format!("codegen: unknown catalog operation {}", other)),
         }
@@ -1393,9 +1869,22 @@ impl ForeignGen {
             return Ok(name);
         }
         self.op = "map_updated".to_string();
-        let m = rty_g(&GType::new("hashmap", [kt.clone(), vt.clone()].into_iter().chain(src.iter().skip(2).cloned()).collect()), false);
+        let m = rty_g(
+            &GType::new(
+                "hashmap",
+                [kt.clone(), vt.clone()]
+                    .into_iter()
+                    .chain(src.iter().skip(2).cloned())
+                    .collect(),
+            ),
+            false,
+        );
         let k = rty_g(kt, false);
-        let keyconv = if *kt == GType::i64() { "i64::try_from(pruv_kk).ok()" } else { "Some(pruv_kk)" };
+        let keyconv = if *kt == GType::i64() {
+            "i64::try_from(pruv_kk).ok()"
+        } else {
+            "Some(pruv_kk)"
+        };
         let l: Vec<String> = vec![
             ALLOW_G6.to_string(),
             "#[inline(always)]".to_string(),
@@ -1427,8 +1916,12 @@ impl ForeignGen {
             "    true".to_string(),
             "}".to_string(),
         ];
-        self.items.push((name.clone(), format!("{}\n", l.join("\n"))));
-        self.catalog.push(("map_updated".to_string(), src.iter().map(format_type).collect()));
+        self.items
+            .push((name.clone(), format!("{}\n", l.join("\n"))));
+        self.catalog.push((
+            "map_updated".to_string(),
+            src.iter().map(format_type).collect(),
+        ));
         Ok(name)
     }
 }
@@ -1536,11 +2029,17 @@ mod tests {
     fn json_layout() {
         let doc = J::O(vec![
             ("b".to_string(), J::A(vec![])),
-            ("a".to_string(), J::A(vec![J::s("x\"é"), J::B(true), J::I(3)])),
+            (
+                "a".to_string(),
+                J::A(vec![J::s("x\"é"), J::B(true), J::I(3)]),
+            ),
         ]);
         let mut out = String::new();
         dump_json(&doc, 0, &mut out);
-        assert_eq!(out, "{\n  \"a\": [\n    \"x\\\"é\",\n    true,\n    3\n  ],\n  \"b\": []\n}");
+        assert_eq!(
+            out,
+            "{\n  \"a\": [\n    \"x\\\"é\",\n    true,\n    3\n  ],\n  \"b\": []\n}"
+        );
     }
 }
 

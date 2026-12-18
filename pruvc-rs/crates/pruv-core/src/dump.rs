@@ -4,7 +4,7 @@
 use crate::ast::*;
 use crate::diagnostic::plain_line;
 use crate::gtype::{format_type, is_g3_key, GType};
-use crate::modules::{load_program, G4, LoadError};
+use crate::modules::{load_program, LoadError, G4};
 use crate::parser::parse_source;
 use crate::pyjson::{dumps_sorted, Json};
 
@@ -53,10 +53,13 @@ fn tparams_extra(f: &mut Fields, tps: &[TParam]) {
                 Some((t.line, t.col)),
                 vec![
                     ("name", js(&t.name)),
-                    ("bound", match &t.bound {
-                        Some(b) => js(b),
-                        None => Json::Null,
-                    }),
+                    (
+                        "bound",
+                        match &t.bound {
+                            Some(b) => js(b),
+                            None => Json::Null,
+                        },
+                    ),
                 ],
             )
         })
@@ -86,7 +89,10 @@ fn targs_extra(f: &mut Fields, targs: &Option<Vec<GType>>, inst: &Option<Inst>) 
         f.push((
             "inst",
             Json::Obj(vec![
-                ("args".to_string(), Json::Arr(inst.args.iter().map(gty).collect())),
+                (
+                    "args".to_string(),
+                    Json::Arr(inst.args.iter().map(gty).collect()),
+                ),
                 ("decl".to_string(), js(&inst.decl)),
                 ("subst".to_string(), Json::Arr(subst)),
             ]),
@@ -139,55 +145,121 @@ pub fn expr(e: &Expr) -> Json {
         Expr::Move(x) => {
             let mut fields = vec![("name", js(&x.name)), ("ty", ty(&x.ty))];
             if !x.fields.is_empty() {
-                fields.push(("fields", Json::Arr(x.fields.iter().map(|f| js(f)).collect())));
+                fields.push((
+                    "fields",
+                    Json::Arr(x.fields.iter().map(|f| js(f)).collect()),
+                ));
             }
             node("Move", Some((x.line, x.col)), fields)
         }
-        Expr::IntLit(x) => node("IntLit", Some((x.line, x.col)), vec![("value", js(&x.value)), ("ty", ty(&x.ty))]),
-        Expr::BoolLit(x) => node("BoolLit", Some((x.line, x.col)), vec![("value", Json::Bool(x.value)), ("ty", ty(&x.ty))]),
+        Expr::IntLit(x) => node(
+            "IntLit",
+            Some((x.line, x.col)),
+            vec![("value", js(&x.value)), ("ty", ty(&x.ty))],
+        ),
+        Expr::BoolLit(x) => node(
+            "BoolLit",
+            Some((x.line, x.col)),
+            vec![("value", Json::Bool(x.value)), ("ty", ty(&x.ty))],
+        ),
         Expr::StrLit(x) => {
             let hex: String = x.value.iter().map(|b| format!("{:02x}", b)).collect();
-            node("StrLit", Some((x.line, x.col)), vec![("value", Json::Str(hex)), ("ty", ty(&x.ty))])
+            node(
+                "StrLit",
+                Some((x.line, x.col)),
+                vec![("value", Json::Str(hex)), ("ty", ty(&x.ty))],
+            )
         }
-        Expr::Var(x) => node("Var", Some((x.line, x.col)), vec![("name", js(&x.name)), ("ty", ty(&x.ty))]),
+        Expr::Var(x) => node(
+            "Var",
+            Some((x.line, x.col)),
+            vec![("name", js(&x.name)), ("ty", ty(&x.ty))],
+        ),
         Expr::Unary(x) => node(
             "Unary",
             Some((x.line, x.col)),
-            vec![("op", js(&x.op)), ("operand", bx(&x.operand)), ("ty", ty(&x.ty))],
+            vec![
+                ("op", js(&x.op)),
+                ("operand", bx(&x.operand)),
+                ("ty", ty(&x.ty)),
+            ],
         ),
         Expr::Binary(x) => node(
             "Binary",
             Some((x.line, x.col)),
-            vec![("op", js(&x.op)), ("left", bx(&x.left)), ("right", bx(&x.right)), ("ty", ty(&x.ty))],
+            vec![
+                ("op", js(&x.op)),
+                ("left", bx(&x.left)),
+                ("right", bx(&x.right)),
+                ("ty", ty(&x.ty)),
+            ],
         ),
         Expr::Call(x) if PlaceIf::matches(x) => {
-            let [cond, then, els] = x.args.as_slice() else { unreachable!() };
-            node("PlaceIf", Some((x.line, x.col)), vec![
-                ("cond", bx(cond)), ("then", bx(then)), ("els", bx(els)), ("ty", ty(&x.ty)),
-            ])
+            let [cond, then, els] = x.args.as_slice() else {
+                unreachable!()
+            };
+            node(
+                "PlaceIf",
+                Some((x.line, x.col)),
+                vec![
+                    ("cond", bx(cond)),
+                    ("then", bx(then)),
+                    ("els", bx(els)),
+                    ("ty", ty(&x.ty)),
+                ],
+            )
         }
         Expr::Call(x) if crate::ast::ValueMatch::matches(x) => {
             let arms = crate::ast::ValueMatch::arms(x);
-            let arm_nodes: Vec<Json> = arms.iter().zip(x.args[1..].iter()).map(|(a, e)| {
-                Json::Obj(vec![
-                    ("enum".to_string(), a.enum_name.as_ref().map_or(Json::Null, |n| js(n))),
-                    ("ctor".to_string(), js(&a.ctor)),
-                    ("binders".to_string(), Json::Arr(a.binders.iter().map(|b| js(b)).collect())),
-                    ("value".to_string(), expr(e)),
-                ])
-            }).collect();
-            node("ValueMatch", Some((x.line, x.col)), vec![
-                ("scrutinee", bx(&x.args[0])), ("arms", Json::Arr(arm_nodes)), ("ty", ty(&x.ty)),
-            ])
+            let arm_nodes: Vec<Json> = arms
+                .iter()
+                .zip(x.args[1..].iter())
+                .map(|(a, e)| {
+                    Json::Obj(vec![
+                        (
+                            "enum".to_string(),
+                            a.enum_name.as_ref().map_or(Json::Null, |n| js(n)),
+                        ),
+                        ("ctor".to_string(), js(&a.ctor)),
+                        (
+                            "binders".to_string(),
+                            Json::Arr(a.binders.iter().map(|b| js(b)).collect()),
+                        ),
+                        ("value".to_string(), expr(e)),
+                    ])
+                })
+                .collect();
+            node(
+                "ValueMatch",
+                Some((x.line, x.col)),
+                vec![
+                    ("scrutinee", bx(&x.args[0])),
+                    ("arms", Json::Arr(arm_nodes)),
+                    ("ty", ty(&x.ty)),
+                ],
+            )
         }
         Expr::Call(x) if crate::ast::ValueIf::matches(x) => {
-            let [cond, then, els] = x.args.as_slice() else { unreachable!() };
-            node("ValueIf", Some((x.line, x.col)), vec![
-                ("cond", bx(cond)), ("then", bx(then)), ("els", bx(els)), ("ty", ty(&x.ty)),
-            ])
+            let [cond, then, els] = x.args.as_slice() else {
+                unreachable!()
+            };
+            node(
+                "ValueIf",
+                Some((x.line, x.col)),
+                vec![
+                    ("cond", bx(cond)),
+                    ("then", bx(then)),
+                    ("els", bx(els)),
+                    ("ty", ty(&x.ty)),
+                ],
+            )
         }
         Expr::Call(x) => {
-            let mut f: Fields = vec![("name", js(&x.name)), ("args", list(&x.args, expr)), ("ty", ty(&x.ty))];
+            let mut f: Fields = vec![
+                ("name", js(&x.name)),
+                ("args", list(&x.args, expr)),
+                ("ty", ty(&x.ty)),
+            ];
             targs_extra(&mut f, &x.targs, &x.inst);
             if let Some((pname, index)) = &x.old {
                 // G5 A0, written only when present (check dump): the resolved old(a) operand and its parameter position
@@ -201,19 +273,30 @@ pub fn expr(e: &Expr) -> Json {
             }
             node("Call", Some((x.line, x.col)), f)
         }
-        Expr::InoutArg(x) => node("InoutArg", Some((x.line, x.col)), vec![("expr", bx(&x.expr)), ("ty", ty(&x.ty))]),
+        Expr::InoutArg(x) => node(
+            "InoutArg",
+            Some((x.line, x.col)),
+            vec![("expr", bx(&x.expr)), ("ty", ty(&x.ty))],
+        ),
         Expr::Index(x) => node(
             "Index",
             Some((x.line, x.col)),
-            vec![("array", bx(&x.array)), ("index", bx(&x.index)), ("ty", ty(&x.ty))],
+            vec![
+                ("array", bx(&x.array)),
+                ("index", bx(&x.index)),
+                ("ty", ty(&x.ty)),
+            ],
         ),
         Expr::Ctor(x) => {
             let mut f: Fields = vec![
                 ("name", js(&x.name)),
-                ("arg", match &x.arg {
-                    Some(a) => bx(a),
-                    None => Json::Null,
-                }),
+                (
+                    "arg",
+                    match &x.arg {
+                        Some(a) => bx(a),
+                        None => Json::Null,
+                    },
+                ),
                 ("ty", ty(&x.ty)),
             ];
             targs_extra(&mut f, &x.targs, &x.inst);
@@ -235,8 +318,11 @@ pub fn expr(e: &Expr) -> Json {
             node("Quant", Some((x.line, x.col)), f)
         }
         Expr::StructLit(x) => {
-            let mut f: Fields =
-                vec![("name", js(&x.name)), ("fields", list(&x.fields, field_init)), ("ty", ty(&x.ty))];
+            let mut f: Fields = vec![
+                ("name", js(&x.name)),
+                ("fields", list(&x.fields, field_init)),
+                ("ty", ty(&x.ty)),
+            ];
             targs_extra(&mut f, &x.targs, &x.inst);
             node("StructLit", Some((x.line, x.col)), f)
         }
@@ -253,7 +339,11 @@ pub fn expr(e: &Expr) -> Json {
         Expr::FieldAccess(x) => node(
             "FieldAccess",
             Some((x.line, x.col)),
-            vec![("base", bx(&x.base)), ("field", js(&x.field)), ("ty", ty(&x.ty))],
+            vec![
+                ("base", bx(&x.base)),
+                ("field", js(&x.field)),
+                ("ty", ty(&x.ty)),
+            ],
         ),
         Expr::IsVariant(x) => {
             let mut f: Fields = vec![
@@ -280,26 +370,47 @@ pub fn expr(e: &Expr) -> Json {
 }
 
 fn field_init(f: &FieldInit) -> Json {
-    node("FieldInit", Some((f.line, f.col)), vec![("name", js(&f.name)), ("value", expr(&f.value))])
+    node(
+        "FieldInit",
+        Some((f.line, f.col)),
+        vec![("name", js(&f.name)), ("value", expr(&f.value))],
+    )
 }
 
 fn field_decl(f: &FieldDecl) -> Json {
-    node("FieldDecl", Some((f.line, f.col)), vec![("name", js(&f.name)), ("type", tys(&f.ty))])
+    node(
+        "FieldDecl",
+        Some((f.line, f.col)),
+        vec![("name", js(&f.name)), ("type", tys(&f.ty))],
+    )
 }
 
 fn variant_decl(v: &VariantDecl) -> Json {
-    node("VariantDecl", Some((v.line, v.col)), vec![("name", js(&v.name)), ("fields", list(&v.fields, field_decl))])
+    node(
+        "VariantDecl",
+        Some((v.line, v.col)),
+        vec![
+            ("name", js(&v.name)),
+            ("fields", list(&v.fields, field_decl)),
+        ],
+    )
 }
 
 fn type_decl(d: &TypeDecl) -> Json {
     match d {
         TypeDecl::Struct(s) => {
-            let mut f: Fields = vec![("name", js(&s.name)), ("fields", list(&s.fields, field_decl))];
+            let mut f: Fields = vec![
+                ("name", js(&s.name)),
+                ("fields", list(&s.fields, field_decl)),
+            ];
             tparams_extra(&mut f, &s.tparams);
             node("StructDecl", Some((s.line, s.col)), f)
         }
         TypeDecl::Enum(e) => {
-            let mut f: Fields = vec![("name", js(&e.name)), ("variants", list(&e.variants, variant_decl))];
+            let mut f: Fields = vec![
+                ("name", js(&e.name)),
+                ("variants", list(&e.variants, variant_decl)),
+            ];
             tparams_extra(&mut f, &e.tparams);
             node("EnumDecl", Some((e.line, e.col)), f)
         }
@@ -311,10 +422,13 @@ fn match_arm(a: &MatchArm) -> Json {
         "MatchArm",
         Some((a.line, a.col)),
         vec![
-            ("enum_name", match &a.enum_name {
-                Some(s) => js(s),
-                None => Json::Null,
-            }),
+            (
+                "enum_name",
+                match &a.enum_name {
+                    Some(s) => js(s),
+                    None => Json::Null,
+                },
+            ),
             ("ctor", js(&a.ctor)),
             ("binders", strs(&a.binders)),
             ("body", list(&a.body, stmt)),
@@ -325,7 +439,19 @@ fn match_arm(a: &MatchArm) -> Json {
 pub fn stmt(s: &Stmt) -> Json {
     match s {
         Stmt::Let(x) => {
-            let mut f = vec![("name", js(&x.name)), ("mutable", Json::Bool(x.mutable)), ("type", if x.ty.is_empty() { Json::Null } else { tys(&x.ty) }), ("value", expr(&x.value))];
+            let mut f = vec![
+                ("name", js(&x.name)),
+                ("mutable", Json::Bool(x.mutable)),
+                (
+                    "type",
+                    if x.ty.is_empty() {
+                        Json::Null
+                    } else {
+                        tys(&x.ty)
+                    },
+                ),
+                ("value", expr(&x.value)),
+            ];
             if let Some(r) = &x.refine {
                 f.push(("refine", refinement(r)));
             }
@@ -334,14 +460,26 @@ pub fn stmt(s: &Stmt) -> Json {
             }
             node("Let", Some((x.line, x.col)), f)
         }
-        Stmt::Assign(x) => node("Assign", Some((x.line, x.col)), vec![("name", js(&x.name)), ("value", expr(&x.value)), ("deref", Json::Bool(x.deref))]),
+        Stmt::Assign(x) => node(
+            "Assign",
+            Some((x.line, x.col)),
+            vec![
+                ("name", js(&x.name)),
+                ("value", expr(&x.value)),
+                ("deref", Json::Bool(x.deref)),
+            ],
+        ),
         Stmt::IndexAssign(x) => {
-            let mut f = vec![("name", js(&x.name)), ("index", expr(&x.index)), ("value", expr(&x.value))];
+            let mut f = vec![
+                ("name", js(&x.name)),
+                ("index", expr(&x.index)),
+                ("value", expr(&x.value)),
+            ];
             if let Some((lo, hi, what)) = &x.elem_refine {
                 f.push(("elem_refine", Json::Arr(vec![js(lo), js(hi), js(what)])));
             }
             if !x.fields.is_empty() {
-                f.push(("fields", strs(&x.fields)));   // LG4: written only for `p.a[i] = v` (as Move.fields)
+                f.push(("fields", strs(&x.fields))); // LG4: written only for `p.a[i] = v` (as Move.fields)
             }
             node("IndexAssign", Some((x.line, x.col)), f)
         }
@@ -370,17 +508,30 @@ pub fn stmt(s: &Stmt) -> Json {
             ],
         ),
         Stmt::Break(x) | Stmt::Continue(x) => node(
-            if matches!(s, Stmt::Break(_)) { "Break" } else { "Continue" },
+            if matches!(s, Stmt::Break(_)) {
+                "Break"
+            } else {
+                "Continue"
+            },
             Some((x.line, x.col)),
-            vec![("label", match &x.label { Some(l) => js(l), None => Json::Null })],
+            vec![(
+                "label",
+                match &x.label {
+                    Some(l) => js(l),
+                    None => Json::Null,
+                },
+            )],
         ),
         Stmt::Return(x) => node(
             "Return",
             Some((x.line, x.col)),
-            vec![("value", match &x.value {
-                Some(v) => expr(v),
-                None => Json::Null,
-            })],
+            vec![(
+                "value",
+                match &x.value {
+                    Some(v) => expr(v),
+                    None => Json::Null,
+                },
+            )],
         ),
         Stmt::Assert(x) => {
             let mut f = vec![("cond", expr(&x.cond))];
@@ -392,17 +543,32 @@ pub fn stmt(s: &Stmt) -> Json {
             }
             node("Assert", Some((x.line, x.col)), f)
         }
-        Stmt::Par(x) => node("Par", Some((x.line, x.col)), vec![("calls", list(&x.calls, expr))]),
-        Stmt::ExprStmt(x) => node("ExprStmt", Some((x.line, x.col)), vec![("expr", expr(&x.expr))]),
+        Stmt::Par(x) => node(
+            "Par",
+            Some((x.line, x.col)),
+            vec![("calls", list(&x.calls, expr))],
+        ),
+        Stmt::ExprStmt(x) => node(
+            "ExprStmt",
+            Some((x.line, x.col)),
+            vec![("expr", expr(&x.expr))],
+        ),
         Stmt::FieldAssign(x) => node(
             "FieldAssign",
             Some((x.line, x.col)),
-            vec![("name", js(&x.name)), ("fields", strs(&x.fields)), ("value", expr(&x.value))],
+            vec![
+                ("name", js(&x.name)),
+                ("fields", strs(&x.fields)),
+                ("value", expr(&x.value)),
+            ],
         ),
         Stmt::Match(x) => node(
             "Match",
             Some((x.line, x.col)),
-            vec![("scrutinee", expr(&x.scrutinee)), ("arms", list(&x.arms, match_arm))],
+            vec![
+                ("scrutinee", expr(&x.scrutinee)),
+                ("arms", list(&x.arms, match_arm)),
+            ],
         ),
     }
 }
@@ -411,7 +577,11 @@ fn if_node(x: &If) -> Json {
     node(
         "If",
         Some((x.line, x.col)),
-        vec![("cond", expr(&x.cond)), ("then", list(&x.then, stmt)), ("els", list(&x.els, stmt))],
+        vec![
+            ("cond", expr(&x.cond)),
+            ("then", list(&x.then, stmt)),
+            ("els", list(&x.els, stmt)),
+        ],
     )
 }
 
@@ -466,16 +636,23 @@ fn function(f: &Function) -> Json {
         fields.push(("ret_refine", refinement(r)));
     }
     tparams_extra(&mut fields, &f.tparams);
-    if let Some(fo) = f.foreign.as_ref().filter(|_|f.trusted()) {
+    if let Some(fo) = f.foreign.as_ref().filter(|_| f.trusted()) {
         let mut foreign = vec![
             ("path".to_string(), js(&fo.path)),
-            ("line".to_string(), Json::Str(plain_line(fo.line).to_string())),
+            (
+                "line".to_string(),
+                Json::Str(plain_line(fo.line).to_string()),
+            ),
             ("col".to_string(), Json::Str(fo.col.to_string())),
         ];
-        if fo.kind == ForeignKind::CheckEach { foreign.push(("check_each".to_string(), Json::Bool(true))); }
+        if fo.kind == ForeignKind::CheckEach {
+            foreign.push(("check_each".to_string(), Json::Bool(true)));
+        }
         fields.push(("foreign", Json::Obj(foreign)));
     }
-    if let Some(d) = &f.cost { fields.push(("cost", expr(d))); }
+    if let Some(d) = &f.cost {
+        fields.push(("cost", expr(d)));
+    }
     if let Some(d) = &f.decreases {
         fields.push(("decreases", expr(d))); // G9 A0, written only when present
     }
@@ -486,7 +663,10 @@ pub fn program(p: &Program) -> Json {
     node(
         "Program",
         None,
-        vec![("functions", list(&p.functions, function)), ("types", list(&p.types, type_decl))],
+        vec![
+            ("functions", list(&p.functions, function)),
+            ("types", list(&p.types, type_decl)),
+        ],
     )
 }
 
@@ -500,7 +680,11 @@ fn push_kv(j: &mut Json, k: &str, v: Json) {
 /// resolved name differs), host_entry (functions, only when true).
 fn g4_item_extras(j: &mut Json, g4: &G4, m: &crate::modules::ItemMeta, name: &str, is_fn: bool) {
     let module = &g4.modules[m.module];
-    push_kv(j, "module", Json::Arr(module.path.iter().map(|s| js(s)).collect()));
+    push_kv(
+        j,
+        "module",
+        Json::Arr(module.path.iter().map(|s| js(s)).collect()),
+    );
     push_kv(j, "file", js(&module.file));
     if m.is_pub {
         push_kv(j, "pub", Json::Bool(true));
@@ -531,7 +715,11 @@ pub fn program_g4(p: &Program, g4: Option<&G4>) -> Json {
         g4_item_extras(&mut j, g4, &g4.ty_meta[i], d.name(), false);
         tys.push(j);
     }
-    let mut top = node("Program", None, vec![("functions", Json::Arr(fns)), ("types", Json::Arr(tys))]);
+    let mut top = node(
+        "Program",
+        None,
+        vec![("functions", Json::Arr(fns)), ("types", Json::Arr(tys))],
+    );
     let mods: Vec<Json> = g4
         .modules
         .iter()
@@ -539,10 +727,19 @@ pub fn program_g4(p: &Program, g4: Option<&G4>) -> Json {
             let decls: Vec<Json> = m
                 .mods
                 .iter()
-                .map(|md| node("ModDecl", Some((md.line, md.col)), vec![("name", js(&md.name))]))
+                .map(|md| {
+                    node(
+                        "ModDecl",
+                        Some((md.line, md.col)),
+                        vec![("name", js(&md.name))],
+                    )
+                })
                 .collect();
             Json::Obj(vec![
-                ("path".to_string(), Json::Arr(m.path.iter().map(|s| js(s)).collect())),
+                (
+                    "path".to_string(),
+                    Json::Arr(m.path.iter().map(|s| js(s)).collect()),
+                ),
                 ("file".to_string(), js(&m.file)),
                 ("mods".to_string(), Json::Arr(decls)),
             ])
@@ -573,9 +770,10 @@ pub fn parse_dump_path(path: &std::path::Path) -> String {
     dumps_sorted(&top)
 }
 
-fn check_loaded(l: &mut crate::modules::Loaded, externs: &[String])
-    -> Result<crate::typeinfo::TypeTable, crate::diagnostic::PruvError>
-{
+fn check_loaded(
+    l: &mut crate::modules::Loaded,
+    externs: &[String],
+) -> Result<crate::typeinfo::TypeTable, crate::diagnostic::PruvError> {
     match l.g4.as_mut() {
         Some(g4) => crate::check::check_explicit(&mut l.prog, g4, externs),
         None => crate::check::check_with_externs(&mut l.prog, externs),
@@ -594,34 +792,32 @@ pub fn check_dump_path(path: &std::path::Path, externs: &[String]) -> String {
         Err(LoadError::Io(_)) => return adapter_error("io"),
         Err(LoadError::Decode(_)) => return adapter_error("decode"),
         Err(LoadError::Lang(e)) => err_top(e),
-        Ok(mut l) => {
-            match check_loaded(&mut l, externs) {
-                Err(e) => err_top(e),
-                Ok(tt) => {
-                    let mut kv = vec![
-                        ("schema".to_string(), js(crate::SCHEMA_AST)),
-                        ("program".to_string(), program_g4(&l.prog, l.g4.as_ref())),
-                        ("type_table".to_string(), type_table_json(&tt)),
-                    ];
-                    if let Some(g4) = &l.g4 {
-                        kv.push((
-                            "g4".to_string(),
-                            Json::Obj(vec![
-                                ("entries".to_string(), strs(&g4.entries)),
-                                (
-                                    "main".to_string(),
-                                    match &g4.main {
-                                        Some(m) => js(m),
-                                        None => Json::Null,
-                                    },
-                                ),
-                            ]),
-                        ));
-                    }
-                    Json::Obj(kv)
+        Ok(mut l) => match check_loaded(&mut l, externs) {
+            Err(e) => err_top(e),
+            Ok(tt) => {
+                let mut kv = vec![
+                    ("schema".to_string(), js(crate::SCHEMA_AST)),
+                    ("program".to_string(), program_g4(&l.prog, l.g4.as_ref())),
+                    ("type_table".to_string(), type_table_json(&tt)),
+                ];
+                if let Some(g4) = &l.g4 {
+                    kv.push((
+                        "g4".to_string(),
+                        Json::Obj(vec![
+                            ("entries".to_string(), strs(&g4.entries)),
+                            (
+                                "main".to_string(),
+                                match &g4.main {
+                                    Some(m) => js(m),
+                                    None => Json::Null,
+                                },
+                            ),
+                        ]),
+                    ));
                 }
+                Json::Obj(kv)
             }
-        }
+        },
     };
     dumps_sorted(&top)
 }
@@ -630,7 +826,12 @@ pub fn check_dump_path(path: &std::path::Path, externs: &[String]) -> String {
 pub fn parse_dump_line(src_bytes: &[u8]) -> String {
     let src = match std::str::from_utf8(src_bytes) {
         Ok(s) => s,
-        Err(_) => return dumps_sorted(&Json::Obj(vec![("adapter_error".to_string(), js("decode"))])),
+        Err(_) => {
+            return dumps_sorted(&Json::Obj(vec![(
+                "adapter_error".to_string(),
+                js("decode"),
+            )]))
+        }
     };
     let top = match parse_source(src) {
         Ok(p) => Json::Obj(vec![
@@ -661,7 +862,10 @@ fn type_table_json(tt: &crate::typeinfo::TypeTable) -> Json {
             ("deps".to_string(), strs(&tt.deps(d))),
         ]));
     }
-    let mut top = vec![("order".to_string(), Json::Arr(order)), ("entries".to_string(), Json::Arr(entries))];
+    let mut top = vec![
+        ("order".to_string(), Json::Arr(order)),
+        ("entries".to_string(), Json::Arr(entries)),
+    ];
     if let Some(g) = &tt.g9 {
         // G9 A0, only when the program has a G9 feature
         let lists = |v: &Vec<Vec<String>>| Json::Arr(v.iter().map(|x| strs(x)).collect());
@@ -687,7 +891,12 @@ pub fn check_dump_line(src_bytes: &[u8]) -> String {
 pub fn check_dump_line_with(src_bytes: &[u8], externs: &[String]) -> String {
     let src = match std::str::from_utf8(src_bytes) {
         Ok(s) => s,
-        Err(_) => return dumps_sorted(&Json::Obj(vec![("adapter_error".to_string(), js("decode"))])),
+        Err(_) => {
+            return dumps_sorted(&Json::Obj(vec![(
+                "adapter_error".to_string(),
+                js("decode"),
+            )]))
+        }
     };
     let err_top = |e: crate::diagnostic::PruvError| {
         Json::Obj(vec![
@@ -758,13 +967,30 @@ fn line_for(path: &std::ffi::OsStr, o: &Opts, pkgs: &Pkgs) -> String {
     crate::check::opaque_inline(&mut prog, g4.as_mut(), o.verified);
     let generated = match o.backend {
         DumpBackend::Rust => crate::codegen::gen_rust_ex_g4_with_entries(
-            &prog, g4.as_ref(), o.verified, o.trust_callers, o.budget, "requires", &[], o.proven_entries,
-        ).map(|(rs, _)| obj1("rs", Json::Str(rs))),
-        DumpBackend::Llvm => crate::llvmgen::gen_llvm_any_g4(&prog, g4.as_ref(), o.verified, o.trust_callers, o.budget, o.target)
-            .map(|(ir, bindings)| dumps_sorted(&Json::Obj(vec![
+            &prog,
+            g4.as_ref(),
+            o.verified,
+            o.trust_callers,
+            o.budget,
+            "requires",
+            &[],
+            o.proven_entries,
+        )
+        .map(|(rs, _)| obj1("rs", Json::Str(rs))),
+        DumpBackend::Llvm => crate::llvmgen::gen_llvm_any_g4(
+            &prog,
+            g4.as_ref(),
+            o.verified,
+            o.trust_callers,
+            o.budget,
+            o.target,
+        )
+        .map(|(ir, bindings)| {
+            dumps_sorted(&Json::Obj(vec![
                 ("ir".to_string(), Json::Str(ir)),
                 ("bindings".to_string(), Json::Str(bindings)),
-            ]))),
+            ]))
+        }),
     };
     match generated {
         Ok(line) => line,
@@ -786,7 +1012,10 @@ fn work(o: Opts) -> bool {
     };
     for f in &o.files {
         let line = line_for(f, &o, &pkgs);
-        if lock.write_all(line.as_bytes()).is_err() || lock.write_all(b"\n").is_err() || lock.flush().is_err() {
+        if lock.write_all(line.as_bytes()).is_err()
+            || lock.write_all(b"\n").is_err()
+            || lock.flush().is_err()
+        {
             return false;
         }
     }
@@ -796,7 +1025,10 @@ fn work(o: Opts) -> bool {
 /// Run a code generation adapter, flushing one JSON line per input file.
 pub fn run_codegen(backend: DumpBackend) {
     let (name, flags) = match backend {
-        DumpBackend::Rust => ("pruv-rust-dump", "[--proven-entries] [--budget N] [--manifest PATH]"),
+        DumpBackend::Rust => (
+            "pruv-rust-dump",
+            "[--proven-entries] [--budget N] [--manifest PATH]",
+        ),
         DumpBackend::Llvm => ("pruv-llvm-dump", "[--budget N] [--target TRIPLE]"),
     };
     let usage = || -> ! {
@@ -804,8 +1036,14 @@ pub fn run_codegen(backend: DumpBackend) {
         std::process::exit(2);
     };
     let mut o = Opts {
-        backend, target: crate::abi::AbiTarget::SysV, verified: true, trust_callers: false,
-        proven_entries: false, budget: 1 << 30, manifest: None, files: Vec::new(),
+        backend,
+        target: crate::abi::AbiTarget::SysV,
+        verified: true,
+        trust_callers: false,
+        proven_entries: false,
+        budget: 1 << 30,
+        manifest: None,
+        files: Vec::new(),
     };
     let mut it = std::env::args_os().skip(1);
     while let Some(a) = it.next() {
@@ -813,7 +1051,10 @@ pub fn run_codegen(backend: DumpBackend) {
             (_, Some("--no-verify")) => o.verified = false,
             (_, Some("--trust-callers")) => o.trust_callers = true,
             (DumpBackend::Rust, Some("--proven-entries")) => o.proven_entries = true,
-            (_, Some("--budget")) => match it.next().and_then(|v| v.to_str().and_then(|s| s.parse::<u64>().ok())) {
+            (_, Some("--budget")) => match it
+                .next()
+                .and_then(|v| v.to_str().and_then(|s| s.parse::<u64>().ok()))
+            {
                 Some(n) => o.budget = n,
                 None => usage(),
             },
@@ -821,14 +1062,16 @@ pub fn run_codegen(backend: DumpBackend) {
                 Some(m) => o.manifest = Some(m),
                 None => usage(),
             },
-            (DumpBackend::Llvm, Some("--target")) => match it.next().as_ref().and_then(|v| v.to_str()) {
-                Some("x86_64-pc-windows-msvc") => o.target = crate::abi::AbiTarget::WinX64,
-                Some("aarch64-apple-darwin") => o.target = crate::abi::AbiTarget::AppleArm64,
-                Some("x86_64-apple-darwin") | Some("x86_64-unknown-linux-gnu") => {
-                    o.target = crate::abi::AbiTarget::SysV
+            (DumpBackend::Llvm, Some("--target")) => {
+                match it.next().as_ref().and_then(|v| v.to_str()) {
+                    Some("x86_64-pc-windows-msvc") => o.target = crate::abi::AbiTarget::WinX64,
+                    Some("aarch64-apple-darwin") => o.target = crate::abi::AbiTarget::AppleArm64,
+                    Some("x86_64-apple-darwin") | Some("x86_64-unknown-linux-gnu") => {
+                        o.target = crate::abi::AbiTarget::SysV
+                    }
+                    _ => usage(),
                 }
-                _ => usage(),
-            },
+            }
             _ => o.files.push(a),
         }
     }
@@ -836,7 +1079,9 @@ pub fn run_codegen(backend: DumpBackend) {
         usage();
     }
     // Run on a large-stack thread for deeply nested input.
-    let handle = std::thread::Builder::new().stack_size(1 << 30).spawn(move || work(o));
+    let handle = std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(move || work(o));
     match handle.map(|h| h.join()) {
         Ok(Ok(true)) => {}
         _ => {
@@ -866,7 +1111,10 @@ mod tests {
 
     #[test]
     fn decode_error() {
-        assert_eq!(parse_dump_line(&[0xff, 0xfe]), r#"{"adapter_error": "decode"}"#);
+        assert_eq!(
+            parse_dump_line(&[0xff, 0xfe]),
+            r#"{"adapter_error": "decode"}"#
+        );
     }
 
     #[test]

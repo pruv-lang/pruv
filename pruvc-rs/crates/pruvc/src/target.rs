@@ -24,9 +24,17 @@ pub fn host_public() -> Option<&'static str> {
         Some("aarch64-apple-darwin")
     } else if cfg!(all(target_arch = "x86_64", target_os = "macos")) {
         Some("x86_64-apple-darwin")
-    } else if cfg!(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu")) {
+    } else if cfg!(all(
+        target_arch = "x86_64",
+        target_os = "linux",
+        target_env = "gnu"
+    )) {
         Some("x86_64-unknown-linux-gnu")
-    } else if cfg!(all(target_arch = "x86_64", target_os = "windows", target_env = "msvc")) {
+    } else if cfg!(all(
+        target_arch = "x86_64",
+        target_os = "windows",
+        target_env = "msvc"
+    )) {
         Some("x86_64-pc-windows-msvc")
     } else {
         None
@@ -38,7 +46,10 @@ impl Target {
     pub fn parse(name: &str) -> Result<Target> {
         for (public, llvm) in TABLE {
             if public == name {
-                return Ok(Target { public, llvm_triple: llvm.to_string() });
+                return Ok(Target {
+                    public,
+                    llvm_triple: llvm.to_string(),
+                });
             }
         }
         Err(Error::new(
@@ -54,8 +65,12 @@ impl Target {
     /// No --target: the host. Pick one of the four public targets from cfg!(target_arch/os/env)
     /// and use the TABLE's llvm_triple (not LLVMGetDefaultTargetTriple, which varies by LLVM build).
     pub fn host() -> Result<Target> {
-        let public = host_public()
-            .ok_or_else(|| Error::new("unsupported_target", "host is not one of the four public targets"))?;
+        let public = host_public().ok_or_else(|| {
+            Error::new(
+                "unsupported_target",
+                "host is not one of the four public targets",
+            )
+        })?;
         Target::parse(public)
     }
 
@@ -99,9 +114,23 @@ fn family(triple: &str) -> (String, String) {
 fn env_of(triple: &str) -> Option<String> {
     for p in triple.split('-').skip(2) {
         let base = p.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
-        if matches!(base, "gnu" | "musl" | "msvc" | "android" | "gnueabi" | "gnueabihf" | "musleabi"
-            | "musleabihf" | "gnux32" | "itanium" | "cygnus" | "macho" | "elf" | "coff")
-        {
+        if matches!(
+            base,
+            "gnu"
+                | "musl"
+                | "msvc"
+                | "android"
+                | "gnueabi"
+                | "gnueabihf"
+                | "musleabi"
+                | "musleabihf"
+                | "gnux32"
+                | "itanium"
+                | "cygnus"
+                | "macho"
+                | "elf"
+                | "coff"
+        ) {
             return Some(base.to_string());
         }
     }
@@ -145,9 +174,15 @@ impl Cpu {
             Cpu::Named(n) => Ok((n.clone(), String::new())),
             Cpu::Native => {
                 if !target.is_host() {
-                    return Err(Error::new("unsupported", "-mcpu=native is only valid for the host target"));
+                    return Err(Error::new(
+                        "unsupported",
+                        "-mcpu=native is only valid for the host target",
+                    ));
                 }
-                Ok((crate::llvm::host_cpu_name(), crate::llvm::host_cpu_features()))
+                Ok((
+                    crate::llvm::host_cpu_name(),
+                    crate::llvm::host_cpu_features(),
+                ))
             }
         }
     }

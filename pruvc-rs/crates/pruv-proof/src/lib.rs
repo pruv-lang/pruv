@@ -46,7 +46,11 @@ pub fn z3_full_version() -> String {
 /// - `tt` is unused: Python also builds a fresh `TypeTable(prog)` inside `Model(prog)` (the same table the checker built).
 /// - `rec`: adapter trace recording (`Trace::adapter()`). If None, nothing is recorded.
 /// - A Python exception (internal failure) becomes `Err(message)` — errors gathered so far are discarded (Python likewise returns no value on an exception).
-pub fn verify_program(prog: &Program, tt: &TypeTable, rec: Option<&mut Trace>) -> Result<Vec<PruvError>, String> {
+pub fn verify_program(
+    prog: &Program,
+    tt: &TypeTable,
+    rec: Option<&mut Trace>,
+) -> Result<Vec<PruvError>, String> {
     verify_program_opts(prog, tt, rec, &VerifyOptions::default(), None)
 }
 
@@ -57,7 +61,17 @@ pub fn verify_program_cached(
     rec: Option<&mut Trace>,
     cache: Option<std::rc::Rc<proof_cache::ProofCache>>,
 ) -> Result<Vec<PruvError>, String> {
-    verify_program_opts(prog, tt, rec, &VerifyOptions { infer: false, proof_cache: cache, ..Default::default() }, None)
+    verify_program_opts(
+        prog,
+        tt,
+        rec,
+        &VerifyOptions {
+            infer: false,
+            proof_cache: cache,
+            ..Default::default()
+        },
+        None,
+    )
 }
 
 /// STAGE1 B2 options.
@@ -84,11 +98,23 @@ pub fn verify_program_opts(
 ) -> Result<Vec<PruvError>, String> {
     // G3 A2: the verifier handles generics (no guard here); the code generators and the driver still reject them.
     // The structured `[T]` is never a G2 hit (the plain `[i64]` is not either), so "array" needs no skip entry.
-    if let Some(e) = pruv_core::typeinfo::g2_unimplemented_error(prog, "verify", None, &["array_u8", "array_u16", "array_bool", "str"], None) { return Ok(vec![e]); } // G2 B1
-    // PR1: module records apply only without a trace and without an inference report (as in Python).
-    // A plan is used once: consumed here even when trace/report turn records off, so a later call cannot reuse its keys.
+    if let Some(e) = pruv_core::typeinfo::g2_unimplemented_error(
+        prog,
+        "verify",
+        None,
+        &["array_u8", "array_u16", "array_bool", "str"],
+        None,
+    ) {
+        return Ok(vec![e]);
+    } // G2 B1
+      // PR1: module records apply only without a trace and without an inference report (as in Python).
+      // A plan is used once: consumed here even when trace/report turn records off, so a later call cannot reuse its keys.
     let plan = opts.modules.as_deref().filter(|p| !p.spent.replace(true));
-    let plan = if rec.is_none() && report.is_none() { plan } else { None };
+    let plan = if rec.is_none() && report.is_none() {
+        plan
+    } else {
+        None
+    };
     let mut local = Trace::off();
     let trace: &mut Trace = match rec {
         Some(t) => t,
@@ -113,7 +139,14 @@ pub fn verify_program_opts(
                    frame: &symbolic::Extra,
                    trace: &mut Trace,
                    want_recs: bool|
-     -> Result<(Vec<PruvError>, Vec<pruv_core::pyjson::Json>, Vec<(String, (String, String))>), String> {
+     -> Result<
+        (
+            Vec<PruvError>,
+            Vec<pruv_core::pyjson::Json>,
+            Vec<(String, (String, String))>,
+        ),
+        String,
+    > {
         let f = input.f;
         let mut errs: Vec<PruvError> = Vec::new();
         let mut recs: Vec<pruv_core::pyjson::Json> = Vec::new();
@@ -172,9 +205,9 @@ pub fn verify_program_opts(
     // obligation fails reports nothing, is removed (the others keep their ids) and the function is verified again, until
     // no frame candidate fails. With no (more) candidates this is exactly the old path.
     let one = |index: usize,
-                   errors: &mut Vec<PruvError>,
-                   trace: &mut Trace,
-                   report: &mut Option<&mut Vec<pruv_core::pyjson::Json>>|
+               errors: &mut Vec<PruvError>,
+               trace: &mut Trace,
+               report: &mut Option<&mut Vec<pruv_core::pyjson::Json>>|
      -> Result<(), String> {
         // A round with frame clauses is kept only if it proves every clause and reports no error; otherwise its trace
         // entries are rewound, and with no failed clause (another error, an inference timeout) the old path decides.
@@ -203,11 +236,15 @@ pub fn verify_program_opts(
                 frame = std::collections::HashMap::new();
                 continue;
             }
-            let dead: std::collections::HashSet<&str> = failed.iter().map(|(id, _)| id.as_str()).collect();
+            let dead: std::collections::HashSet<&str> =
+                failed.iter().map(|(id, _)| id.as_str()).collect();
             let mut next: symbolic::Extra = std::collections::HashMap::new();
             for (n, cands) in &frame {
-                let kept: Vec<symbolic::ExtraInv> =
-                    cands.iter().filter(|c| !dead.contains(c.0.as_str())).cloned().collect();
+                let kept: Vec<symbolic::ExtraInv> = cands
+                    .iter()
+                    .filter(|c| !dead.contains(c.0.as_str()))
+                    .cloned()
+                    .collect();
                 if !kept.is_empty() {
                     next.insert(*n, std::rc::Rc::new(kept));
                 }

@@ -7,8 +7,8 @@
 
 use crate::ast::{Function, Program};
 use crate::gtype::GType;
-use crate::typeinfo::TypeTable;
 use crate::pyjson::{dumps, Json};
+use crate::typeinfo::TypeTable;
 
 /// Decl-order record layout of today's raw C entries (SPEC R-6p). A layout change bumps it with the header define.
 pub const ABI_LAYOUT: i64 = 2;
@@ -25,7 +25,9 @@ fn abi_defines<'a>(ir: &'a str, pre: &str) -> Vec<(&'a str, String)> {
         let Some(open) = rest.find('(') else { continue };
         let sym = &rest[..open];
         let ret = line["define ".len()..at].trim();
-        let Some(proto) = balanced(ret, &rest[open..]) else { continue };
+        let Some(proto) = balanced(ret, &rest[open..]) else {
+            continue;
+        };
         out.push((sym, proto));
     }
     out
@@ -39,7 +41,9 @@ fn balanced(ret: &str, from_open: &str) -> Option<String> {
             '(' => depth += 1,
             ')' => {
                 depth -= 1;
-                if depth == 0 { return Some(format!("{ret} {}", &from_open[..=i])); }
+                if depth == 0 {
+                    return Some(format!("{ret} {}", &from_open[..=i]));
+                }
             }
             _ => {}
         }
@@ -49,12 +53,20 @@ fn balanced(ret: &str, from_open: &str) -> Option<String> {
 
 /// The type owns a heap buffer the host releases (String, Vec, array, map, or a record / sum holding one).
 fn owns_heap(tt: &TypeTable, ty: &str, seen: &mut Vec<String>) -> bool {
-    let Ok(t) = GType::try_from_key(ty) else { return false };
-    if matches!(t.name.as_str(), "string" | "str" | "vec" | "array" | "array_u8" | "array_u16" | "map" | "deque")
-        || t.name.starts_with("array") || t.name.starts_with("vec") {
+    let Ok(t) = GType::try_from_key(ty) else {
+        return false;
+    };
+    if matches!(
+        t.name.as_str(),
+        "string" | "str" | "vec" | "array" | "array_u8" | "array_u16" | "map" | "deque"
+    ) || t.name.starts_with("array")
+        || t.name.starts_with("vec")
+    {
         return true;
     }
-    if t.args.iter().any(|a| owns_heap(tt, &a.to_key(), seen)) { return true; }
+    if t.args.iter().any(|a| owns_heap(tt, &a.to_key(), seen)) {
+        return true;
+    }
     if t.is_user_type() && !seen.contains(&t.name) {
         seen.push(t.name.clone());
         if let Some(d) = tt.decl(&t.name) {
@@ -67,8 +79,9 @@ fn owns_heap(tt: &TypeTable, ty: &str, seen: &mut Vec<String>) -> bool {
 /// Source spelling of a type key (`Option<i64>`, `Result<String, i64>`: a one-argument Result key has the i64 error).
 fn spelled(ty: &str) -> String {
     match GType::try_from_key(ty) {
-        Ok(t) if t.name == "result" && t.owner.is_none() && t.args.len() == 1 =>
-            format!("Result<{}, i64>", crate::gtype::format_type(&t.args[0])),
+        Ok(t) if t.name == "result" && t.owner.is_none() && t.args.len() == 1 => {
+            format!("Result<{}, i64>", crate::gtype::format_type(&t.args[0]))
+        }
         Ok(t) => crate::gtype::format_type(&t),
         Err(_) => ty.to_string(),
     }
@@ -102,17 +115,35 @@ pub fn abi_manifest(prog: &Program, ir: &str) -> String {
             Some(d) => (Some(d), "__typed"),
             None => (defs.iter().find(|(n, _)| *n == hv), "__hostview"),
         };
-        if raw.is_none() && typed.is_none() { continue; }
+        if raw.is_none() && typed.is_none() {
+            continue;
+        }
         let sym = |d: Option<&(&str, String)>, suffix: &str| match d {
             Some(_) => Json::Str(format!("{pre}pruv_abi_{name}{suffix}")),
             None => Json::Null,
         };
-        let proto = |d: Option<&(&str, String)>| d.map_or(Json::Null, |(_, p)| Json::Str(p.clone()));
-        let params = f.params.iter().map(|p| Json::Obj(vec![
-            ("name".into(), Json::str(&p.name)),
-            ("kind".into(), Json::str(if p.take { "take" } else if p.mode_pos.is_some() { "inout" } else { "read" })),
-            ("type".into(), Json::Str(spelled(&p.ty))),
-        ])).collect();
+        let proto =
+            |d: Option<&(&str, String)>| d.map_or(Json::Null, |(_, p)| Json::Str(p.clone()));
+        let params = f
+            .params
+            .iter()
+            .map(|p| {
+                Json::Obj(vec![
+                    ("name".into(), Json::str(&p.name)),
+                    (
+                        "kind".into(),
+                        Json::str(if p.take {
+                            "take"
+                        } else if p.mode_pos.is_some() {
+                            "inout"
+                        } else {
+                            "read"
+                        }),
+                    ),
+                    ("type".into(), Json::Str(spelled(&p.ty))),
+                ])
+            })
+            .collect();
         let kind = result_kind(&tt, f);
         entries.push(Json::Obj(vec![
             ("name".into(), Json::str(&f.name)),
@@ -122,14 +153,40 @@ pub fn abi_manifest(prog: &Program, ir: &str) -> String {
             ("typed_prototype".into(), proto(typed)),
             // the raw symbol checks its arguments (any C caller); the `__typed` twin skips the checks the generated
             // Rust bindings guarantee, so only those bindings call it
-            ("typed_caller".into(), if typed.is_some() { Json::str("rust_bindings") } else { Json::Null }),
+            (
+                "typed_caller".into(),
+                if typed.is_some() {
+                    Json::str("rust_bindings")
+                } else {
+                    Json::Null
+                },
+            ),
             ("params".into(), Json::Arr(params)),
-            ("result".into(), Json::Obj(vec![
-                ("type".into(), Json::Str(spelled(&f.ret))),
-                ("kind".into(), Json::str(kind)),
-                ("from".into(), Json::Arr(f.borrow_from.iter().flatten().map(|s| Json::str(s)).collect())),
-                ("release".into(), if kind == "owned" { Json::str("pruv_owned_free_v1") } else { Json::Null }),
-            ])),
+            (
+                "result".into(),
+                Json::Obj(vec![
+                    ("type".into(), Json::Str(spelled(&f.ret))),
+                    ("kind".into(), Json::str(kind)),
+                    (
+                        "from".into(),
+                        Json::Arr(
+                            f.borrow_from
+                                .iter()
+                                .flatten()
+                                .map(|s| Json::str(s))
+                                .collect(),
+                        ),
+                    ),
+                    (
+                        "release".into(),
+                        if kind == "owned" {
+                            Json::str("pruv_owned_free_v1")
+                        } else {
+                            Json::Null
+                        },
+                    ),
+                ]),
+            ),
         ]));
     }
     let mut out = dumps(&Json::Obj(vec![
@@ -151,11 +208,20 @@ mod tests {
                   define void @pruv_abi_g__typed(ptr %out) alwaysinline {\n\
                   define internal i64 @f(i64 %a) {\n";
         let d = abi_defines(ir, "");
-        assert_eq!(d, vec![
-            ("f", "i64 (i64 %a)".to_string()),
-            ("g", "void (ptr sret({ i64, i64 }) align 8 %sret)".to_string()),
-            ("g__typed", "void (ptr %out)".to_string()),
-        ]);
-        assert_eq!(abi_defines("define i64 @p__pruv_abi_f() {\n", "p__"), vec![("f", "i64 ()".to_string())]);
+        assert_eq!(
+            d,
+            vec![
+                ("f", "i64 (i64 %a)".to_string()),
+                (
+                    "g",
+                    "void (ptr sret({ i64, i64 }) align 8 %sret)".to_string()
+                ),
+                ("g__typed", "void (ptr %out)".to_string()),
+            ]
+        );
+        assert_eq!(
+            abi_defines("define i64 @p__pruv_abi_f() {\n", "p__"),
+            vec![("f", "i64 ()".to_string())]
+        );
     }
 }

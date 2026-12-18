@@ -172,11 +172,15 @@ struct Raw {
 
 /// argparse's negative-number test (`^-\d+$|^-\d*\.\d+$`): treated as a value, not an option.
 fn is_neg_number(s: &str) -> bool {
-    let Some(r) = s.strip_prefix('-') else { return false };
+    let Some(r) = s.strip_prefix('-') else {
+        return false;
+    };
     match r.split_once('.') {
         None => !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit()),
         Some((a, b)) => {
-            a.bytes().all(|c| c.is_ascii_digit()) && !b.is_empty() && b.bytes().all(|c| c.is_ascii_digit())
+            a.bytes().all(|c| c.is_ascii_digit())
+                && !b.is_empty()
+                && b.bytes().all(|c| c.is_ascii_digit())
         }
     }
 }
@@ -209,7 +213,10 @@ fn resolve_option(a: &str) -> Result<Resolved, String> {
         return Ok(Some((o.0, eq)));
     }
     if a.starts_with("--") {
-        let m: Vec<&(&str, usize)> = OPTS.iter().filter(|o| o.0.starts_with("--") && o.0.starts_with(head)).collect();
+        let m: Vec<&(&str, usize)> = OPTS
+            .iter()
+            .filter(|o| o.0.starts_with("--") && o.0.starts_with(head))
+            .collect();
         return match m.len() {
             0 => Ok(None),
             1 => Ok(Some((m[0].0, eq))),
@@ -268,7 +275,11 @@ fn parse_py_int(s: &str) -> Option<i128> {
         Some(r) => (true, r),
         None => (false, t.strip_prefix('+').unwrap_or(t)),
     };
-    if digits.is_empty() || digits.starts_with('_') || digits.ends_with('_') || digits.contains("__") {
+    if digits.is_empty()
+        || digits.starts_with('_')
+        || digits.ends_with('_')
+        || digits.contains("__")
+    {
         return None;
     }
     let mut v: i128 = 0;
@@ -360,7 +371,11 @@ fn parse_raw(argv: &[String]) -> Result<Raw, String> {
                 r.backend = Some(match v.as_str() {
                     "rust" => "rust",
                     "llvm" => "llvm",
-                    _ => return Err(format!("argument --backend: invalid choice: '{v}' (choose from 'rust', 'llvm')")),
+                    _ => {
+                        return Err(format!(
+                        "argument --backend: invalid choice: '{v}' (choose from 'rust', 'llvm')"
+                    ))
+                    }
                 });
             }
             "--napi-entry" => r.napi_entry.extend(vals.pop()),
@@ -386,7 +401,11 @@ fn parse_raw(argv: &[String]) -> Result<Raw, String> {
                 let v = vals.pop().unwrap_or_default();
                 match parse_py_int(&v) {
                     Some(b) => r.budget = Some(b),
-                    None => return Err(format!("argument --contract-budget: invalid int value: '{v}'")),
+                    None => {
+                        return Err(format!(
+                            "argument --contract-budget: invalid int value: '{v}'"
+                        ))
+                    }
                 }
             }
             _ => {
@@ -407,10 +426,17 @@ fn resolve_kind(backend: Option<&str>, emit: Option<Kind>) -> Result<Kind, Strin
         (None, Some(k)) => Ok(k),
         (Some("rust"), None) | (Some("rust"), Some(Kind::Rs)) => Ok(Kind::Rs),
         (Some("rust"), Some(Kind::Napi)) => Ok(Kind::Napi),
-        (Some("llvm"), Some(Kind::Napi)) => Err("--backend llvm cannot be combined with --emit napi".into()),
-        (Some("rust"), Some(k)) => Err(format!("--backend rust cannot be combined with --emit {}", k.name())),
+        (Some("llvm"), Some(Kind::Napi)) => {
+            Err("--backend llvm cannot be combined with --emit napi".into())
+        }
+        (Some("rust"), Some(k)) => Err(format!(
+            "--backend rust cannot be combined with --emit {}",
+            k.name()
+        )),
         (Some("llvm"), None) => Ok(Kind::Ll),
-        (Some("llvm"), Some(Kind::Rs)) => Err("--backend llvm cannot be combined with --emit rs".to_string()),
+        (Some("llvm"), Some(Kind::Rs)) => {
+            Err("--backend llvm cannot be combined with --emit rs".to_string())
+        }
         (Some("llvm"), Some(k)) => Ok(k),
         (Some(b), _) => Err(format!("unknown backend {b}")),
     }
@@ -418,7 +444,9 @@ fn resolve_kind(backend: Option<&str>, emit: Option<Kind>) -> Result<Kind, Strin
 
 /// Python os.path.splitext(p)[0]: up to the last dot of the last component (leading dots are not extension separators).
 fn splitext_root(p: &str) -> String {
-    let sep = p.rfind(|c: char| c == '/' || (cfg!(windows) && c == '\\')).map_or(0, |i| i + 1);
+    let sep = p
+        .rfind(|c: char| c == '/' || (cfg!(windows) && c == '\\'))
+        .map_or(0, |i| i + 1);
     let base = &p[sep..];
     let stripped = base.trim_start_matches('.');
     let lead = base.len() - stripped.len();
@@ -519,7 +547,10 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
         missing.push("-o");
     }
     if !missing.is_empty() {
-        return Err(format!("the following arguments are required: {}", missing.join(", ")));
+        return Err(format!(
+            "the following arguments are required: {}",
+            missing.join(", ")
+        ));
     }
     if !r.extras.is_empty() {
         return Err(format!("unrecognized arguments: {}", r.extras.join(" ")));
@@ -549,7 +580,10 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
     if r.proven_entries && kind != Kind::Rs {
         return Err("--proven-entries requires --backend rust".to_string());
     }
-    let input = r.input.clone().ok_or_else(|| "the following arguments are required: input".to_string())?;
+    let input = r
+        .input
+        .clone()
+        .ok_or_else(|| "the following arguments are required: input".to_string())?;
 
     // The first check of pruvc.py main: --show-inferred requires --infer
     if r.show_inferred && !r.infer {
@@ -584,13 +618,17 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
         match kind {
             Kind::Ll | Kind::Obj => {}
             Kind::Exe => return Err("--rust-bindings cannot be used with --emit exe".to_string()),
-            Kind::Rs | Kind::Napi => return Err("--rust-bindings requires --backend llvm".to_string()),
+            Kind::Rs | Kind::Napi => {
+                return Err("--rust-bindings requires --backend llvm".to_string())
+            }
         }
     }
     // G6 (same order as pruvc.py main): --foreign-checks off needs verification, then the --rust-extern specs, then --rust-search
     let foreign_checks = r.foreign_checks.unwrap_or("requires");
     if foreign_checks == "off" && r.no_verify {
-        return Err("--foreign-checks off requires verification (not allowed with --no-verify)".to_string());
+        return Err(
+            "--foreign-checks off requires verification (not allowed with --no-verify)".to_string(),
+        );
     }
     let mut rust_extern: Vec<String> = Vec::new();
     let mut rust_extern_specs: Vec<(String, String)> = Vec::new();
@@ -603,11 +641,18 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
         let ident = {
             let mut cs = name.chars();
             match cs.next() {
-                Some(c) if c.is_ascii_alphabetic() || c == '_' => cs.all(|c| c.is_ascii_alphanumeric() || c == '_'),
+                Some(c) if c.is_ascii_alphabetic() || c == '_' => {
+                    cs.all(|c| c.is_ascii_alphanumeric() || c == '_')
+                }
                 _ => false,
             }
         };
-        if !has_sep || xpath.is_empty() || !ident || name == "std" || pruv_core::lexer::RUST_KEYWORDS.contains(&name) {
+        if !has_sep
+            || xpath.is_empty()
+            || !ident
+            || name == "std"
+            || pruv_core::lexer::RUST_KEYWORDS.contains(&name)
+        {
             return Err(format!(
                 "invalid --rust-extern {}: expected NAME=PATH with a Rust identifier NAME other than std",
                 pruv_core::pyrepr::repr_str(spec)
@@ -622,7 +667,10 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
     if r.rust_search.iter().any(|p| p.is_empty()) {
         return Err("--rust-search needs a non-empty PATH".to_string());
     }
-    if r.libs.iter().any(|d| d.is_empty() || !Path::new(d).is_dir()) {
+    if r.libs
+        .iter()
+        .any(|d| d.is_empty() || !Path::new(d).is_dir())
+    {
         return Err("--lib needs an existing directory".to_string());
     }
     // G4b-1: --manifest PATH names the program's own manifest (checked right after --lib, as in pruvc.py main)
@@ -637,7 +685,9 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
 
     // Target and CPU
     let target = match (&r.target, kind) {
-        (Some(t), _) => Some(Target::parse(t).map_err(|e| format!("argument --target: {}", e.message))?),
+        (Some(t), _) => {
+            Some(Target::parse(t).map_err(|e| format!("argument --target: {}", e.message))?)
+        }
         (None, Kind::Obj) | (None, Kind::Exe) => Some(Target::host().map_err(|e| e.message)?),
         (None, _) => None,
     };
@@ -668,7 +718,10 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
     let bindings = match kind {
         // an empty value means the default, as in Python's `rust_bindings or default_bindings_path(out)`
         Kind::Ll => Some(
-            r.rust_bindings.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| format!("{}.rs", splitext_root(&out))),
+            r.rust_bindings
+                .clone()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| format!("{}.rs", splitext_root(&out))),
         ),
         Kind::Obj => r.rust_bindings.clone(),
         _ => None,
@@ -688,20 +741,36 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
         outs.push(("--also-llvm RS", rs.as_str()));
     }
     if let Some(g) = &r.wasm_glue {
-        if kind != Kind::Rs { return Err("--wasm-glue requires Rust source output (--backend rust)".into()); }
-        if r.also_llvm.is_some() { return Err("--wasm-glue cannot be combined with --also-llvm".into()); }
-        if !g.ends_with(".mjs") || g.len() <= 4 { return Err("--wasm-glue path must end in .mjs".into()); }
-        if outs.iter().any(|(_, p)| same_path(g, p)) { return Err("--wasm-glue requires a distinct output path".into()); }
+        if kind != Kind::Rs {
+            return Err("--wasm-glue requires Rust source output (--backend rust)".into());
+        }
+        if r.also_llvm.is_some() {
+            return Err("--wasm-glue cannot be combined with --also-llvm".into());
+        }
+        if !g.ends_with(".mjs") || g.len() <= 4 {
+            return Err("--wasm-glue path must end in .mjs".into());
+        }
+        if outs.iter().any(|(_, p)| same_path(g, p)) {
+            return Err("--wasm-glue requires a distinct output path".into());
+        }
         outs.push(("--wasm-glue", g));
     }
     if let Some(h) = &r.owned_header {
-        if !matches!(kind, Kind::Ll | Kind::Obj) { return Err("--owned-header requires LLVM ll or obj output".into()); }
-        if outs.iter().any(|(_, p)| same_path(h, p)) { return Err("--owned-header requires a distinct output path".into()); }
+        if !matches!(kind, Kind::Ll | Kind::Obj) {
+            return Err("--owned-header requires LLVM ll or obj output".into());
+        }
+        if outs.iter().any(|(_, p)| same_path(h, p)) {
+            return Err("--owned-header requires a distinct output path".into());
+        }
         outs.push(("--owned-header", h));
     }
     if let Some(h) = &r.abi_manifest {
-        if !matches!(kind, Kind::Ll | Kind::Obj) { return Err("--abi-manifest requires LLVM ll or obj output".into()); }
-        if outs.iter().any(|(_, p)| same_path(h, p)) { return Err("--abi-manifest requires a distinct output path".into()); }
+        if !matches!(kind, Kind::Ll | Kind::Obj) {
+            return Err("--abi-manifest requires LLVM ll or obj output".into());
+        }
+        if outs.iter().any(|(_, p)| same_path(h, p)) {
+            return Err("--abi-manifest requires a distinct output path".into());
+        }
         outs.push(("--abi-manifest", h));
     }
     for (label, p) in &outs {
@@ -712,22 +781,38 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
     // HW2-3: <out>.foreign.json is written or removed by every build, so it cannot be the --manifest input
     if let Some(m) = &r.manifest {
         if same_path(m, &format!("{out}.foreign.json")) {
-            return Err("--manifest path must differ from the output manifest path <out>.foreign.json".to_string());
+            return Err(
+                "--manifest path must differ from the output manifest path <out>.foreign.json"
+                    .to_string(),
+            );
         }
     }
     // GAPFIX-14c G: the sidecar files must not overwrite the --manifest input or the <out>.foreign.json a later build
     // removes as stale
-    for (label, side) in [("--owned-header", &r.owned_header), ("--abi-manifest", &r.abi_manifest), ("--wasm-glue", &r.wasm_glue)] {
+    for (label, side) in [
+        ("--owned-header", &r.owned_header),
+        ("--abi-manifest", &r.abi_manifest),
+        ("--wasm-glue", &r.wasm_glue),
+    ] {
         let Some(side) = side else { continue };
-        if r.manifest.as_deref().is_some_and(|m| same_path(side, m)) || same_path(side, &format!("{out}.foreign.json")) {
-            return Err(format!("{label} path must differ from the --manifest path and <out>.foreign.json"));
+        if r.manifest.as_deref().is_some_and(|m| same_path(side, m))
+            || same_path(side, &format!("{out}.foreign.json"))
+        {
+            return Err(format!(
+                "{label} path must differ from the --manifest path and <out>.foreign.json"
+            ));
         }
     }
     // G4b-2: the report must not overwrite the input or be overwritten by an output written after it
     if let Some(t) = &r.trust_report {
         let manifest = format!("{out}.foreign.json");
-        if same_path(t, &input) || same_path(t, &manifest) || outs.iter().any(|(_, p)| same_path(t, p)) {
-            return Err("--trust-report path must differ from the input and output paths".to_string());
+        if same_path(t, &input)
+            || same_path(t, &manifest)
+            || outs.iter().any(|(_, p)| same_path(t, p))
+        {
+            return Err(
+                "--trust-report path must differ from the input and output paths".to_string(),
+            );
         }
     }
 
@@ -777,15 +862,29 @@ mod tests {
 
     #[test]
     fn required_and_extras() {
-        assert_eq!(p(&[]).unwrap_err(), "the following arguments are required: input, -o");
-        assert_eq!(p(&["a.pruv"]).unwrap_err(), "the following arguments are required: -o");
-        assert_eq!(p(&["a.pruv", "-o", "x.rs", "b"]).unwrap_err(), "unrecognized arguments: b");
+        assert_eq!(
+            p(&[]).unwrap_err(),
+            "the following arguments are required: input, -o"
+        );
+        assert_eq!(
+            p(&["a.pruv"]).unwrap_err(),
+            "the following arguments are required: -o"
+        );
+        assert_eq!(
+            p(&["a.pruv", "-o", "x.rs", "b"]).unwrap_err(),
+            "unrecognized arguments: b"
+        );
     }
 
     #[test]
     fn table() {
         assert_eq!(p(&["a.pruv", "-o", "x.rs"]).unwrap().kind, Kind::Rs);
-        assert_eq!(p(&["a.pruv", "-o", "x.ll", "--backend", "llvm"]).unwrap().kind, Kind::Ll);
+        assert_eq!(
+            p(&["a.pruv", "-o", "x.ll", "--backend", "llvm"])
+                .unwrap()
+                .kind,
+            Kind::Ll
+        );
         assert!(p(&["a.pruv", "-o", "x", "--backend", "rust", "--emit", "ll"]).is_err());
         assert!(p(&["a.pruv", "-o", "x", "--backend", "llvm", "--emit", "rs"]).is_err());
     }
@@ -794,24 +893,106 @@ mod tests {
     fn wasm_glue_rules() {
         let ok = p(&["a.pruv", "-o", "x.rs", "--wasm-glue", "g.mjs"]).unwrap();
         assert_eq!(ok.wasm_glue.as_deref(), Some("g.mjs"));
-        assert!(p(&["a.pruv", "-o", "x.ll", "--backend", "llvm", "--wasm-glue", "g.mjs"]).is_err());
+        assert!(p(&[
+            "a.pruv",
+            "-o",
+            "x.ll",
+            "--backend",
+            "llvm",
+            "--wasm-glue",
+            "g.mjs"
+        ])
+        .is_err());
         assert!(p(&["a.pruv", "-o", "x.rs", "--wasm-glue", "g.js"]).is_err());
         assert!(p(&["a.pruv", "-o", "x.mjs", "--wasm-glue", "x.mjs"]).is_err());
-        assert!(p(&["a.pruv", "-o", "x.rs", "--wasm-glue", "g.mjs", "--also-llvm", "y.ll", "y.rs"]).is_err());
-        assert!(p(&["a.pruv", "-o", "x.rs", "--manifest", "m.mjs", "--wasm-glue", "m.mjs"]).is_err());
+        assert!(p(&[
+            "a.pruv",
+            "-o",
+            "x.rs",
+            "--wasm-glue",
+            "g.mjs",
+            "--also-llvm",
+            "y.ll",
+            "y.rs"
+        ])
+        .is_err());
+        assert!(p(&[
+            "a.pruv",
+            "-o",
+            "x.rs",
+            "--manifest",
+            "m.mjs",
+            "--wasm-glue",
+            "m.mjs"
+        ])
+        .is_err());
     }
 
     #[test]
     fn abi_manifest_paths() {
-        let ok = p(&["a.pruv", "-o", "x.ll", "--backend", "llvm", "--abi-manifest", "m.json"]).unwrap();
+        let ok = p(&[
+            "a.pruv",
+            "-o",
+            "x.ll",
+            "--backend",
+            "llvm",
+            "--abi-manifest",
+            "m.json",
+        ])
+        .unwrap();
         assert_eq!(ok.abi_manifest.as_deref(), Some("m.json"));
         assert!(p(&["a.pruv", "-o", "x.rs", "--abi-manifest", "m.json"]).is_err());
-        assert!(p(&["a.pruv", "-o", "x.ll", "--backend", "llvm", "--abi-manifest", "x.rs"]).is_err());
-        assert_eq!(p(&["a.pruv", "-o", "x.o", "--backend", "llvm", "--emit", "obj", "--manifest", "Cargo.toml",
-            "--abi-manifest", "Cargo.toml"]).unwrap_err(),
-            "--abi-manifest path must differ from the --manifest path and <out>.foreign.json");
-        assert!(p(&["a.pruv", "-o", "x.o", "--backend", "llvm", "--emit", "obj", "--abi-manifest", "x.o.foreign.json"]).is_err());
-        assert!(p(&["a.pruv", "-o", "x.o", "--backend", "llvm", "--emit", "obj", "--owned-header", "x.o.foreign.json"]).is_err());
+        assert!(p(&[
+            "a.pruv",
+            "-o",
+            "x.ll",
+            "--backend",
+            "llvm",
+            "--abi-manifest",
+            "x.rs"
+        ])
+        .is_err());
+        assert_eq!(
+            p(&[
+                "a.pruv",
+                "-o",
+                "x.o",
+                "--backend",
+                "llvm",
+                "--emit",
+                "obj",
+                "--manifest",
+                "Cargo.toml",
+                "--abi-manifest",
+                "Cargo.toml"
+            ])
+            .unwrap_err(),
+            "--abi-manifest path must differ from the --manifest path and <out>.foreign.json"
+        );
+        assert!(p(&[
+            "a.pruv",
+            "-o",
+            "x.o",
+            "--backend",
+            "llvm",
+            "--emit",
+            "obj",
+            "--abi-manifest",
+            "x.o.foreign.json"
+        ])
+        .is_err());
+        assert!(p(&[
+            "a.pruv",
+            "-o",
+            "x.o",
+            "--backend",
+            "llvm",
+            "--emit",
+            "obj",
+            "--owned-header",
+            "x.o.foreign.json"
+        ])
+        .is_err());
     }
 
     #[test]
@@ -839,14 +1020,31 @@ mod tests {
             "-o, --also-llvm LL and RS paths must be pairwise distinct"
         );
         assert_eq!(
-            p(&["a.pruv", "-o", "x.ll", "--backend", "llvm", "--also-llvm", "b.ll", "b.rs"]).unwrap_err(),
+            p(&[
+                "a.pruv",
+                "-o",
+                "x.ll",
+                "--backend",
+                "llvm",
+                "--also-llvm",
+                "b.ll",
+                "b.rs"
+            ])
+            .unwrap_err(),
             "--also-llvm requires --backend rust"
         );
     }
 
     #[test]
     fn exe_default_out() {
-        let a = p(&["a.pruv", "--emit", "exe", "--target", "x86_64-unknown-linux-gnu"]).unwrap();
+        let a = p(&[
+            "a.pruv",
+            "--emit",
+            "exe",
+            "--target",
+            "x86_64-unknown-linux-gnu",
+        ])
+        .unwrap();
         assert_eq!(a.out, "a");
         assert_eq!(splitext_root("d/.x"), "d/.x");
         assert_eq!(splitext_root("d.e/x.y.z"), "d.e/x.y");

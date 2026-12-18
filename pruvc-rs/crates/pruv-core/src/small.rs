@@ -19,7 +19,12 @@ pub fn elem_of(ret: &str) -> Option<&'static str> {
 }
 
 fn elem_size(elem: &str) -> i64 {
-    i64::from(crate::intwidth::of(elem).expect("integer buffer element").bits / 8)
+    i64::from(
+        crate::intwidth::of(elem)
+            .expect("integer buffer element")
+            .bits
+            / 8,
+    )
 }
 
 #[derive(Debug, Default)]
@@ -109,7 +114,9 @@ fn expr_ok(e: &Expr, name: &str, write_ok: bool, fmap: &Fmap) -> bool {
             true
         }
         Expr::Index(ix) if is_var(&ix.array, name) => expr_ok(&ix.index, name, write_ok, fmap),
-        _ => kids(e).into_iter().all(|k| expr_ok(k, name, write_ok, fmap)),
+        _ => kids(e)
+            .into_iter()
+            .all(|k| expr_ok(k, name, write_ok, fmap)),
     }
 }
 
@@ -137,15 +144,25 @@ fn stmts_ok(stmts: &[Stmt], name: &str, write_ok: bool, fmap: &Fmap) -> bool {
                     && stmts_ok(&x.then, name, write_ok, fmap)
                     && stmts_ok(&x.els, name, write_ok, fmap)
             }
-            Stmt::While(x) => expr_ok(&x.cond, name, write_ok, fmap) && stmts_ok(&x.body, name, write_ok, fmap),
-            Stmt::ForMap(x) => expr_ok(&x.place, name, write_ok, fmap) && stmts_ok(&x.body, name, write_ok, fmap),
+            Stmt::While(x) => {
+                expr_ok(&x.cond, name, write_ok, fmap) && stmts_ok(&x.body, name, write_ok, fmap)
+            }
+            Stmt::ForMap(x) => {
+                expr_ok(&x.place, name, write_ok, fmap) && stmts_ok(&x.body, name, write_ok, fmap)
+            }
             Stmt::Break(_) | Stmt::Continue(_) => true,
-            Stmt::Return(x) => x.value.as_ref().map_or(true, |v| expr_ok(v, name, write_ok, fmap)),
+            Stmt::Return(x) => x
+                .value
+                .as_ref()
+                .map_or(true, |v| expr_ok(v, name, write_ok, fmap)),
             Stmt::ExprStmt(x) => expr_ok(&x.expr, name, write_ok, fmap),
             Stmt::Par(x) => !x.calls.iter().any(|c| mentions(c, name)),
             Stmt::Match(x) => {
                 expr_ok(&x.scrutinee, name, write_ok, fmap)
-                    && x.arms.iter().all(|a| !a.binders.iter().any(|b| b == name) && stmts_ok(&a.body, name, write_ok, fmap))
+                    && x.arms.iter().all(|a| {
+                        !a.binders.iter().any(|b| b == name)
+                            && stmts_ok(&a.body, name, write_ok, fmap)
+                    })
             }
             Stmt::Assert(_) => true,
         };
@@ -250,11 +267,16 @@ impl<'a, 'b> Sites<'a, 'b> {
                 if !x.mutable && !self.full && self.storage.layout_of(x) == "i64" {
                     if let Expr::Call(c) = &x.value {
                         if let Some((k, _, elem)) = self.fns.get(&c.name) {
-                            if elem_of(&x.ty) == Some(*elem) && stmts_ok(&stmts[i + 1..], &x.name, false, self.fmap) {
+                            if elem_of(&x.ty) == Some(*elem)
+                                && stmts_ok(&stmts[i + 1..], &x.name, false, self.fmap)
+                            {
                                 let bytes = elem_size(elem) * k;
                                 if self.used + bytes <= STACK_CAP {
                                     self.used += bytes;
-                                    self.sites.insert(x as *const Let as usize, (c.name.clone(), *k, *elem));
+                                    self.sites.insert(
+                                        x as *const Let as usize,
+                                        (c.name.clone(), *k, *elem),
+                                    );
                                 } else {
                                     self.full = true;
                                 }
@@ -277,7 +299,11 @@ pub(crate) fn cyclic(calls: &HashMap<String, HashSet<String>>) -> HashSet<String
     let mut on: HashSet<&str> = HashSet::new();
     let mut stack: Vec<&str> = Vec::new();
     let mut out: HashSet<String> = HashSet::new();
-    let succ = |v: &str| -> Vec<&str> { calls.get(v).map_or(Vec::new(), |s| s.iter().map(|x| x.as_str()).collect()) };
+    let succ = |v: &str| -> Vec<&str> {
+        calls
+            .get(v)
+            .map_or(Vec::new(), |s| s.iter().map(|x| x.as_str()).collect())
+    };
     for root in calls.keys() {
         let root = root.as_str();
         if index.contains_key(root) {
@@ -333,7 +359,11 @@ pub(crate) fn cyclic(calls: &HashMap<String, HashSet<String>>) -> HashSet<String
 }
 
 pub fn plan_small(
-    prog: &Program, fmap: &Fmap, storage: &StoragePlan, stack: &StackPlan, resizes: &HashSet<(String, usize)>,
+    prog: &Program,
+    fmap: &Fmap,
+    storage: &StoragePlan,
+    stack: &StackPlan,
+    resizes: &HashSet<(String, usize)>,
 ) -> SmallPlan {
     let mut calls: HashMap<String, HashSet<String>> = HashMap::new();
     for f in fmap.values() {
@@ -341,7 +371,10 @@ pub fn plan_small(
         if f.foreign.is_none() {
             code_calls(&f.body, &mut out);
         }
-        calls.insert(f.name.clone(), out.into_iter().filter(|n| fmap.contains_key(n)).collect());
+        calls.insert(
+            f.name.clone(),
+            out.into_iter().filter(|n| fmap.contains_key(n)).collect(),
+        );
     }
     let mut callers: HashMap<&str, Vec<&str>> = HashMap::new();
     for (n, cs) in &calls {
@@ -349,7 +382,11 @@ pub fn plan_small(
             callers.entry(m.as_str()).or_default().push(n.as_str());
         }
     }
-    let mut tainted: HashSet<String> = fmap.iter().filter(|(_, f)| f.foreign.is_some()).map(|(n, _)| n.clone()).collect();
+    let mut tainted: HashSet<String> = fmap
+        .iter()
+        .filter(|(_, f)| f.foreign.is_some())
+        .map(|(n, _)| n.clone())
+        .collect();
     let mut todo: Vec<String> = tainted.iter().cloned().collect();
     while let Some(n) = todo.pop() {
         for c in callers.get(n.as_str()).map_or(&[][..], |v| &v[..]) {
@@ -376,7 +413,10 @@ pub fn plan_small(
             _ => continue,
         };
         let o = match f.body.last() {
-            Some(Stmt::Return(Return { value: Some(Expr::Var(v)), .. })) => v.name.clone(),
+            Some(Stmt::Return(Return {
+                value: Some(Expr::Var(v)),
+                ..
+            })) => v.name.clone(),
             _ => continue,
         };
         let idx: Vec<usize> = f
@@ -393,7 +433,8 @@ pub fn plan_small(
             Stmt::Let(x) => x,
             _ => continue,
         };
-        let alloc_ok = matches!(&decl.value, Expr::Call(c) if c.name == "alloc" && c.args.len() == 2);
+        let alloc_ok =
+            matches!(&decl.value, Expr::Call(c) if c.name == "alloc" && c.args.len() == 2);
         let elem = elem_of(&f.ret).unwrap_or("i64");
         if !(decl.mutable && decl.ty == f.ret && alloc_ok) {
             continue;
@@ -401,7 +442,8 @@ pub fn plan_small(
         if count(&f.body, &|st| matches!(st, Stmt::Return(_))) != 1 {
             continue;
         }
-        if storage.layout_of(f) != "i64" || storage.layout_of(decl) != "i64" || stack.contains(decl) {
+        if storage.layout_of(f) != "i64" || storage.layout_of(decl) != "i64" || stack.contains(decl)
+        {
             continue;
         }
         if !stmts_ok(&f.body[idx[0] + 1..f.body.len() - 1], &o, true, fmap) {
@@ -413,17 +455,28 @@ pub fn plan_small(
     // The resizable-slot filter runs before the site walk so ineligible candidates take no budget.
     // The slice-backed result cannot be passed to a helper that needs a Vec slot.
     plan.fns.retain(|name, (_, buffer, _)| {
-        !crate::check::resize_slot_names_mem(fmap[name], resizes, &|n| !fmap.contains_key(n)).contains(buffer)
+        !crate::check::resize_slot_names_mem(fmap[name], resizes, &|n| !fmap.contains_key(n))
+            .contains(buffer)
     });
     if plan.fns.is_empty() {
         return plan;
     }
     let mut sites: HashMap<usize, (String, i64, &'static str)> = HashMap::new();
     for f in &prog.functions {
-        if f.foreign.is_some() || !fmap.get(&f.name).map_or(false, |g| std::ptr::eq(*g, f)) || in_cycle(&f.name) {
+        if f.foreign.is_some()
+            || !fmap.get(&f.name).map_or(false, |g| std::ptr::eq(*g, f))
+            || in_cycle(&f.name)
+        {
             continue;
         }
-        let mut w = Sites { fns: &plan.fns, fmap, storage, used: 0, full: false, sites: &mut sites };
+        let mut w = Sites {
+            fns: &plan.fns,
+            fmap,
+            storage,
+            used: 0,
+            full: false,
+            sites: &mut sites,
+        };
         w.walk(&f.body);
     }
     plan.sites = sites;

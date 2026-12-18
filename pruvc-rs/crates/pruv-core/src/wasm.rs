@@ -63,9 +63,14 @@ enum Ty {
     F64,
     Bool,
     /// `&str` (borrowed) or `String` (owned)
-    Str { owned: bool },
+    Str {
+        owned: bool,
+    },
     /// `&[T]` (borrowed) or `Vec<T>` (owned)
-    Arr { elem: Elem, owned: bool },
+    Arr {
+        elem: Elem,
+        owned: bool,
+    },
 }
 
 /// One Rust type of a generated header, lifetimes removed.
@@ -83,7 +88,9 @@ fn parse_ty(t: &str) -> Option<Ty> {
     if let Some(e) = t.strip_prefix("&[").and_then(|r| r.strip_suffix(']')) {
         return Elem::parse(e).map(|elem| Ty::Arr { elem, owned: false });
     }
-    let v = t.strip_prefix("::std::vec::Vec<").or_else(|| t.strip_prefix("Vec<"));
+    let v = t
+        .strip_prefix("::std::vec::Vec<")
+        .or_else(|| t.strip_prefix("Vec<"));
     if let Some(e) = v.and_then(|r| r.strip_suffix('>')) {
         return Elem::parse(e).map(|elem| Ty::Arr { elem, owned: true });
     }
@@ -162,7 +169,10 @@ const GLUE_NAMES: &[&str] = &["init", "initSync", "memoryBytes", "then"];
 
 /// An export name the glue can write (`export { pruv_NAME as NAME }` accepts reserved words; parameters are `a<i>`).
 fn js_ident_ok(n: &str) -> bool {
-    !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$') && !n.starts_with(|c: char| c.is_ascii_digit())
+    !n.is_empty()
+        && n.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+        && !n.starts_with(|c: char| c.is_ascii_digit())
 }
 
 const RUST_PRELUDE: &str = r##"
@@ -245,7 +255,12 @@ pub mod pruv_wasm {
 
 /// The Rust module appended to the generated source and the JS glue text. `wasm_file` is the file name the glue
 /// loads by default (next to the glue module); `source` is the input file name for the header comment.
-pub fn wasm_glue(rs_text: &str, prog: &Program, source: &str, wasm_file: &str) -> Result<(String, String), String> {
+pub fn wasm_glue(
+    rs_text: &str,
+    prog: &Program,
+    source: &str,
+    wasm_file: &str,
+) -> Result<(String, String), String> {
     // Host entries: explicit mode marks them; a legacy program's public functions are all at the root.
     let entry_names: std::collections::HashSet<&str> = match &prog.explicit {
         Some(x) => prog
@@ -255,7 +270,12 @@ pub fn wasm_glue(rs_text: &str, prog: &Program, source: &str, wasm_file: &str) -
             .filter(|(_, m)| m.is_pub && m.host_entry)
             .map(|(f, _)| f.name.as_str())
             .collect(),
-        None => prog.functions.iter().filter(|f| !f.pred && !f.lemma && !f.trusted()).map(|f| f.name.as_str()).collect(),
+        None => prog
+            .functions
+            .iter()
+            .filter(|f| !f.pred && !f.lemma && !f.trusted())
+            .map(|f| f.name.as_str())
+            .collect(),
     };
     let mut rs = String::from(RUST_PRELUDE);
     let mut js_fns = String::new();
@@ -263,14 +283,22 @@ pub fn wasm_glue(rs_text: &str, prog: &Program, source: &str, wasm_file: &str) -
     let mut exported: Vec<String> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for line in rs_text.lines() {
-        let Some(h) = parse_header(line) else { continue };
+        let Some(h) = parse_header(line) else {
+            continue;
+        };
         if !entry_names.contains(h.name.as_str()) || !seen.insert(h.name.clone()) {
             continue;
         }
         // the lexer renames the contextual identifier `ref`; the glue exports it under its Pruv name
-        let pname = if h.name == crate::lexer::REF_IDENT { "ref".to_string() } else { h.name.clone() };
+        let pname = if h.name == crate::lexer::REF_IDENT {
+            "ref".to_string()
+        } else {
+            h.name.clone()
+        };
         if GLUE_NAMES.contains(&pname.as_str()) || !js_ident_ok(&pname) {
-            return Err(format!("--wasm-glue: entry name '{pname}' cannot be exported by the JS glue"));
+            return Err(format!(
+                "--wasm-glue: entry name '{pname}' cannot be exported by the JS glue"
+            ));
         }
         let mut params = Vec::new();
         let mut bad = None;
@@ -305,10 +333,17 @@ pub fn wasm_glue(rs_text: &str, prog: &Program, source: &str, wasm_file: &str) -
     // an explicit host entry without a `pub fn` header (e.g. raw_entries "crate" emits `pub(crate) fn`) cannot be
     // wrapped: refuse instead of leaving it out of the glue
     if prog.explicit.is_some() {
-        let mut missing: Vec<&str> = entry_names.iter().copied().filter(|n| !seen.contains(*n)).collect();
+        let mut missing: Vec<&str> = entry_names
+            .iter()
+            .copied()
+            .filter(|n| !seen.contains(*n))
+            .collect();
         if !missing.is_empty() {
             missing.sort_unstable();
-            return Err(format!("--wasm-glue: host entries without a public Rust function: {}", missing.join(", ")));
+            return Err(format!(
+                "--wasm-glue: host entries without a public Rust function: {}",
+                missing.join(", ")
+            ));
         }
     }
     rs.push_str("}\n");
@@ -344,12 +379,16 @@ fn rust_wrapper(name: &str, rust_name: &str, params: &[(String, Ty)], ret: Optio
             Ty::Arr { elem, owned: false } => {
                 let e = elem.rust();
                 sig.push(format!("{a}: *const {e}, {a}_n: usize"));
-                pre.push(format!("let {a} = unsafe {{ ::core::slice::from_raw_parts({a}, {a}_n) }};"));
+                pre.push(format!(
+                    "let {a} = unsafe {{ ::core::slice::from_raw_parts({a}, {a}_n) }};"
+                ));
             }
             Ty::Arr { elem, owned: true } => {
                 let e = elem.rust();
                 sig.push(format!("{a}: *mut {e}, {a}_n: usize, {a}_c: usize"));
-                pre.push(format!("let {a} = unsafe {{ ::std::vec::Vec::from_raw_parts({a}, {a}_n, {a}_c) }};"));
+                pre.push(format!(
+                    "let {a} = unsafe {{ ::std::vec::Vec::from_raw_parts({a}, {a}_n, {a}_c) }};"
+                ));
             }
         }
         args.push(a);
@@ -364,11 +403,17 @@ fn rust_wrapper(name: &str, rust_name: &str, params: &[(String, Ty)], ret: Optio
     };
     let mut s = String::new();
     s.push_str("    #[unsafe(no_mangle)]\n");
-    s.push_str(&format!("    pub unsafe extern \"C\" fn pruv_w_{name}({}){rty} {{\n", sig.join(", ")));
+    s.push_str(&format!(
+        "    pub unsafe extern \"C\" fn pruv_w_{name}({}){rty} {{\n",
+        sig.join(", ")
+    ));
     for p in &pre {
         s.push_str(&format!("        {p}\n"));
     }
-    s.push_str(&format!("        let r = super::{rust_name}({});\n", args.join(", ")));
+    s.push_str(&format!(
+        "        let r = super::{rust_name}({});\n",
+        args.join(", ")
+    ));
     s.push_str(&format!("        {wrap}\n    }}\n"));
     s
 }
@@ -376,7 +421,10 @@ fn rust_wrapper(name: &str, rust_name: &str, params: &[(String, Ty)], ret: Optio
 fn js_wrapper(name: &str, params: &[(String, Ty)], ret: Option<Ty>) -> String {
     let mut s = String::new();
     let ps: Vec<String> = (0..params.len()).map(|i| format!("a{i}")).collect();
-    let doc: Vec<String> = params.iter().map(|(n, t)| format!("{n}: {}", js_doc(*t))).collect();
+    let doc: Vec<String> = params
+        .iter()
+        .map(|(n, t)| format!("{n}: {}", js_doc(*t)))
+        .collect();
     s.push_str(&format!(
         "/** {name}({}){} */\nfunction pruv_{name}({}) {{\n",
         doc.join(", "),
@@ -393,9 +441,15 @@ fn js_wrapper(name: &str, params: &[(String, Ty)], ret: Option<Ty>) -> String {
             Ty::Bool => format!("  {a} = toBool({a}, {n});"),
             Ty::Str { .. } => format!("  toStr({a}, {n});"),
             Ty::Arr { elem: Elem::U8, .. } => format!("  {a} = toU8({a}, {n});"),
-            Ty::Arr { elem: Elem::U16, .. } => format!("  {a} = toU16({a}, {n});"),
-            Ty::Arr { elem: Elem::I64, .. } => format!("  {a} = toI64s({a}, {n});"),
-            Ty::Arr { elem: Elem::F64, .. } => format!("  {a} = toF64s({a}, {n});"),
+            Ty::Arr {
+                elem: Elem::U16, ..
+            } => format!("  {a} = toU16({a}, {n});"),
+            Ty::Arr {
+                elem: Elem::I64, ..
+            } => format!("  {a} = toI64s({a}, {n});"),
+            Ty::Arr {
+                elem: Elem::F64, ..
+            } => format!("  {a} = toF64s({a}, {n});"),
         };
         s.push_str(&line);
         s.push('\n');
@@ -420,8 +474,16 @@ fn js_wrapper(name: &str, params: &[(String, Ty)], ret: Option<Ty>) -> String {
             }
             Ty::Arr { elem, owned } => {
                 let size = elem.size();
-                let put = if *elem == Elem::U16 { "putU16" } else { "putArr" };
-                let extra = if *elem == Elem::U16 { String::new() } else { format!(", {}, {size}", elem.js_array()) };
+                let put = if *elem == Elem::U16 {
+                    "putU16"
+                } else {
+                    "putArr"
+                };
+                let extra = if *elem == Elem::U16 {
+                    String::new()
+                } else {
+                    format!(", {}, {size}", elem.js_array())
+                };
                 s.push_str(&format!("    const {a}p = {put}(w, {a}{extra});\n"));
                 if *owned {
                     call.push(format!("{a}p, {a}.length, {a}.length"));
@@ -432,7 +494,10 @@ fn js_wrapper(name: &str, params: &[(String, Ty)], ret: Option<Ty>) -> String {
             }
         }
     }
-    s.push_str(&format!("    const r = w.pruv_w_{name}({});\n", call.join(", ")));
+    s.push_str(&format!(
+        "    const r = w.pruv_w_{name}({});\n",
+        call.join(", ")
+    ));
     for f in &frees {
         s.push_str(&format!("    {f}\n"));
     }
@@ -441,7 +506,11 @@ fn js_wrapper(name: &str, params: &[(String, Ty)], ret: Option<Ty>) -> String {
         Some(Ty::I64) | Some(Ty::F64) => "    return r;".to_string(),
         Some(Ty::Bool) => "    return r !== 0;".to_string(),
         Some(Ty::Str { .. }) => "    return takeStr(w, r);".to_string(),
-        Some(Ty::Arr { elem, .. }) => format!("    return takeArr(w, r, {}, {});", elem.js_array(), elem.size()),
+        Some(Ty::Arr { elem, .. }) => format!(
+            "    return takeArr(w, r, {}, {});",
+            elem.js_array(),
+            elem.size()
+        ),
     };
     s.push_str(&out);
     s.push_str("\n  } catch (e) {\n    throw failed(w, e);\n  }\n}\n\n");
@@ -455,16 +524,28 @@ fn js_doc(t: Ty) -> &'static str {
         Ty::Bool => "boolean",
         Ty::Str { .. } => "string",
         Ty::Arr { elem: Elem::U8, .. } => "Uint8Array",
-        Ty::Arr { elem: Elem::U16, .. } => "Uint16Array|string",
-        Ty::Arr { elem: Elem::I64, .. } => "BigInt64Array",
-        Ty::Arr { elem: Elem::F64, .. } => "Float64Array",
+        Ty::Arr {
+            elem: Elem::U16, ..
+        } => "Uint16Array|string",
+        Ty::Arr {
+            elem: Elem::I64, ..
+        } => "BigInt64Array",
+        Ty::Arr {
+            elem: Elem::F64, ..
+        } => "Float64Array",
     }
 }
 
 /// Text for a `//` comment: line terminators and other controls are written as escapes.
 fn comment_safe(s: &str) -> String {
     s.chars()
-        .map(|c| if c.is_control() || c == '\u{2028}' || c == '\u{2029}' { c.escape_unicode().to_string() } else { c.to_string() })
+        .map(|c| {
+            if c.is_control() || c == '\u{2028}' || c == '\u{2029}' {
+                c.escape_unicode().to_string()
+            } else {
+                c.to_string()
+            }
+        })
         .collect()
 }
 
@@ -672,19 +753,41 @@ function takeStr(w, p) {
 
 "##;
 
-fn js_module(source: &str, wasm_file: &str, exported: &[String], skipped: &[String], fns: &str) -> String {
+fn js_module(
+    source: &str,
+    wasm_file: &str,
+    exported: &[String],
+    skipped: &[String],
+    fns: &str,
+) -> String {
     let mut s = String::new();
-    s.push_str(&format!("// Generated by pruvc --wasm-glue from {}. Do not edit.\n", comment_safe(source)));
-    s.push_str(&format!("// Exports: {}\n", if exported.is_empty() { "(none)".to_string() } else { exported.join(", ") }));
+    s.push_str(&format!(
+        "// Generated by pruvc --wasm-glue from {}. Do not edit.\n",
+        comment_safe(source)
+    ));
+    s.push_str(&format!(
+        "// Exports: {}\n",
+        if exported.is_empty() {
+            "(none)".to_string()
+        } else {
+            exported.join(", ")
+        }
+    ));
     for k in skipped {
         s.push_str(&format!("// Not exported (no wasm mapping): {k}\n"));
     }
     // a relative URL: the file name as one percent-encoded path segment (`#`, `?`, `%` are not URL syntax here)
-    s.push_str(&format!("const WASM_FILE = {};\n", js_str(&url_segment(wasm_file))));
+    s.push_str(&format!(
+        "const WASM_FILE = {};\n",
+        js_str(&url_segment(wasm_file))
+    ));
     s.push_str(JS_RUNTIME);
     s.push_str(fns);
     // export by name through a local binding, so an entry may be named like a JS reserved word (`class`)
-    let list: Vec<String> = exported.iter().map(|n| format!("pruv_{n} as {n}")).collect();
+    let list: Vec<String> = exported
+        .iter()
+        .map(|n| format!("pruv_{n} as {n}"))
+        .collect();
     s.push_str(&format!("export {{ {} }};\n", list.join(", ")));
     s
 }
@@ -695,10 +798,20 @@ mod tests {
 
     #[test]
     fn headers() {
-        let h = parse_header("pub fn split_bounds(s: &[u16], max: i64) -> ::std::vec::Vec<i64> {").unwrap();
+        let h = parse_header("pub fn split_bounds(s: &[u16], max: i64) -> ::std::vec::Vec<i64> {")
+            .unwrap();
         assert_eq!(h.name, "split_bounds");
-        assert_eq!(h.params, vec![("s".into(), "&[u16]".into()), ("max".into(), "i64".into())]);
-        assert_eq!(parse_ty(&h.ret), Some(Ty::Arr { elem: Elem::I64, owned: true }));
+        assert_eq!(
+            h.params,
+            vec![("s".into(), "&[u16]".into()), ("max".into(), "i64".into())]
+        );
+        assert_eq!(
+            parse_ty(&h.ret),
+            Some(Ty::Arr {
+                elem: Elem::I64,
+                owned: true
+            })
+        );
         let h = parse_header("pub fn f<'a>(s: &'a str) -> &'a str {").unwrap();
         assert_eq!(parse_ty(&h.params[0].1), Some(Ty::Str { owned: false }));
         assert_eq!(parse_ty(&h.ret), Some(Ty::Str { owned: false }));

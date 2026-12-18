@@ -108,10 +108,22 @@ mod tests {
     fn sorted_and_empty() {
         let v = Json::Obj(vec![
             ("b".into(), Json::Arr(vec![])),
-            ("a".into(), Json::Obj(vec![("z".into(), Json::Null), ("y".into(), Json::Bool(true))])),
+            (
+                "a".into(),
+                Json::Obj(vec![
+                    ("z".into(), Json::Null),
+                    ("y".into(), Json::Bool(true)),
+                ]),
+            ),
             ("c".into(), Json::Obj(vec![])),
         ]);
-        assert_eq!(dumps(&v), r#"{"b": [], "a": {"z": null, "y": true}, "c": {}}"#);
-        assert_eq!(dumps_sorted(&v), r#"{"a": {"y": true, "z": null}, "b": [], "c": {}}"#);
+        assert_eq!(
+            dumps(&v),
+            r#"{"b": [], "a": {"z": null, "y": true}, "c": {}}"#
+        );
+        assert_eq!(
+            dumps_sorted(&v),
+            r#"{"a": {"y": true, "z": null}, "b": [], "c": {}}"#
+        );
     }
 }

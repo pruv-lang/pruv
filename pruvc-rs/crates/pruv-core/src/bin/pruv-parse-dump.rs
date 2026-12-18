@@ -10,7 +10,10 @@ fn work(files: Vec<std::ffi::OsString>) -> bool {
     for f in files {
         // G4: through the module loader (an explicit-mode root also reads its declared module files)
         let line = pruv_core::dump::parse_dump_path(std::path::Path::new(&f));
-        if lock.write_all(line.as_bytes()).is_err() || lock.write_all(b"\n").is_err() || lock.flush().is_err() {
+        if lock.write_all(line.as_bytes()).is_err()
+            || lock.write_all(b"\n").is_err()
+            || lock.flush().is_err()
+        {
             return false;
         }
     }
@@ -24,7 +27,9 @@ fn main() {
         std::process::exit(2);
     }
     // Run on a large-stack thread for deeply nested input (the public parse has no depth limit, so the caller provides the stack).
-    let handle = std::thread::Builder::new().stack_size(1 << 30).spawn(move || work(files));
+    let handle = std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(move || work(files));
     match handle.map(|h| h.join()) {
         Ok(Ok(true)) => {}
         _ => {

@@ -12,11 +12,17 @@ pub use crate::shared_tables::builtin_types::BUILTIN_TYPE_NAMES;
 /// Builtin internal type names that only the Rust compiler knows (the Python compiler is frozen,
 /// so they are not in the shared table): `array_u16` is `[u16]` (P2).
 /// `f64` is the P18a IEEE binary64 scalar.
-pub const RS_ONLY_TYPE_NAMES: &[(&str, &str)] = &[("array_u16", "[u16]"), ("f64", "f64"), ("boxed_str", "Box<str>")];
+pub const RS_ONLY_TYPE_NAMES: &[(&str, &str)] = &[
+    ("array_u16", "[u16]"),
+    ("f64", "f64"),
+    ("boxed_str", "Box<str>"),
+];
 
 /// Whether `ty` is a builtin internal type name (shared table or Rust-only).
 pub fn is_builtin_type_name(ty: &str) -> bool {
-    BUILTIN_TYPE_NAMES.contains(&ty) || (ty.starts_with(crate::gtype::FIXED_PREFIX) || ty.starts_with("@const:")) || RS_ONLY_TYPE_NAMES.iter().any(|(k, _)| *k == ty)
+    BUILTIN_TYPE_NAMES.contains(&ty)
+        || (ty.starts_with(crate::gtype::FIXED_PREFIX) || ty.starts_with("@const:"))
+        || RS_ONLY_TYPE_NAMES.iter().any(|(k, _)| *k == ty)
 }
 
 /// A name that is not built in is a user type (whether or not it is declared).
@@ -54,7 +60,11 @@ pub fn array_of_elem_name(e: &str) -> Option<&'static str> {
 
 /// Source-level spelling. A user type keeps its own name.
 pub fn type_name(ty: &str) -> String {
-    match crate::shared_tables::builtin_types::BUILTIN_PRINT.iter().chain(RS_ONLY_TYPE_NAMES.iter()).find(|(k, _)| *k == ty) {
+    match crate::shared_tables::builtin_types::BUILTIN_PRINT
+        .iter()
+        .chain(RS_ONLY_TYPE_NAMES.iter())
+        .find(|(k, _)| *k == ty)
+    {
         Some((_, v)) => v.to_string(),
         None => ty.to_string(),
     }
@@ -140,7 +150,7 @@ fn g2_cand_expr(e: &Expr, lits: bool, best: &mut Option<(i64, i64, String)>) {
             }
         }
         Expr::Var(_) => {}
-        Expr::Move(_) => {} // G6 A0
+        Expr::Move(_) => {}                                     // G6 A0
         Expr::InoutArg(x) => g2_cand_expr(&x.expr, lits, best), // G5 A0
         Expr::Unary(x) => g2_cand_expr(&x.operand, lits, best),
         Expr::Binary(x) => {
@@ -186,7 +196,9 @@ fn g2_cand_expr(e: &Expr, lits: bool, best: &mut Option<(i64, i64, String)>) {
 fn has_spent(e: &Expr) -> bool {
     match e {
         Expr::Spent(_) => true,
-        Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StrLit(_) | Expr::Var(_) | Expr::Move(_) => false,
+        Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StrLit(_) | Expr::Var(_) | Expr::Move(_) => {
+            false
+        }
         Expr::InoutArg(x) => has_spent(&x.expr),
         Expr::Unary(x) => has_spent(&x.operand),
         Expr::Binary(x) => has_spent(&x.left) || has_spent(&x.right),
@@ -204,7 +216,13 @@ fn has_spent(e: &Expr) -> bool {
 
 /// Takes the Let types (pick) in a statement and the StrLit of every expression as candidates (listing all variants, with no wildcard).
 /// `ghost` false skips asserts and loop invariants that mention `spent` (S5: erased in verified mode).
-fn g2_cand_stmts(stmts: &[Stmt], pick: &dyn Fn(&str) -> bool, lits: bool, ghost: bool, best: &mut Option<(i64, i64, String)>) {
+fn g2_cand_stmts(
+    stmts: &[Stmt],
+    pick: &dyn Fn(&str) -> bool,
+    lits: bool,
+    ghost: bool,
+    best: &mut Option<(i64, i64, String)>,
+) {
     for s in stmts {
         match s {
             Stmt::Let(l) => {
@@ -271,7 +289,9 @@ fn g2_cand_stmts(stmts: &[Stmt], pick: &dyn Fn(&str) -> bool, lits: bool, ghost:
 /// and, if `str` is not in skip, the StrLit of every expression in requires/ensures/body).
 /// Internal names contained in `skip` are skipped.
 pub fn first_g2_unimplemented(prog: &Program, skip: &[&str]) -> Option<(i64, i64, String)> {
-    let pick = |t: &str| matches!(t, "str" | "array_u8" | "array_u16" | "array_bool") && !skip.contains(&t);
+    let pick = |t: &str| {
+        matches!(t, "str" | "array_u8" | "array_u16" | "array_bool") && !skip.contains(&t)
+    };
     let lits = !skip.contains(&"str");
     for f in &prog.functions {
         for p in &f.params {
@@ -341,7 +361,10 @@ pub fn g2_unimplemented_error(
             line,
             col,
             "unsupported_type",
-            format!("str is not supported yet: the {} layer is not implemented", layer.unwrap_or(stage)),
+            format!(
+                "str is not supported yet: the {} layer is not implemented",
+                layer.unwrap_or(stage)
+            ),
             fix.unwrap_or("do not use str yet"),
         ));
     }
@@ -370,7 +393,12 @@ fn g3_push(out: &mut G3Cands, line: i64, col: i64, what: String) {
 
 fn g3_ty(out: &mut G3Cands, line: i64, col: i64, ty: &str) {
     if is_g3_key(ty) {
-        g3_push(out, line, col, format!("type {}", format_type(&GType::from_key(ty))));
+        g3_push(
+            out,
+            line,
+            col,
+            format!("type {}", format_type(&GType::from_key(ty))),
+        );
     }
 }
 
@@ -381,7 +409,12 @@ fn g3_expr(e: &Expr, out: &mut G3Cands) {
         }
     };
     match e {
-        Expr::Spent(_) | Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StrLit(_) | Expr::Var(_) | Expr::Move(_) => {}
+        Expr::Spent(_)
+        | Expr::IntLit(_)
+        | Expr::BoolLit(_)
+        | Expr::StrLit(_)
+        | Expr::Var(_)
+        | Expr::Move(_) => {}
         Expr::InoutArg(x) => g3_expr(&x.expr, out), // G5 A0
         Expr::Unary(x) => g3_expr(&x.operand, out),
         Expr::Binary(x) => {
@@ -493,7 +526,12 @@ pub fn first_g3_use(prog: &Program) -> Option<(i64, i64, String)> {
     let mut cands: G3Cands = Vec::new();
     for d in &prog.types {
         if !d.tparams().is_empty() {
-            g3_push(&mut cands, d.line(), d.col(), format!("generic type {}", d.name()));
+            g3_push(
+                &mut cands,
+                d.line(),
+                d.col(),
+                format!("generic type {}", d.name()),
+            );
         }
         for f in d.all_fields() {
             g3_ty(&mut cands, f.line, f.col, &f.ty);
@@ -501,7 +539,12 @@ pub fn first_g3_use(prog: &Program) -> Option<(i64, i64, String)> {
     }
     for f in &prog.functions {
         if !f.tparams.is_empty() {
-            g3_push(&mut cands, f.line, f.col, format!("generic function {}", f.name));
+            g3_push(
+                &mut cands,
+                f.line,
+                f.col,
+                format!("generic function {}", f.name),
+            );
         }
         for p in &f.params {
             g3_ty(&mut cands, f.line, f.col, &p.ty);
@@ -536,7 +579,12 @@ pub fn first_g3_use(prog: &Program) -> Option<(i64, i64, String)> {
 /// Collects (line, col) of every `size(..)` call under the expression (Python `_g9_size_calls`: a generic walk).
 fn g9_size_expr(e: &Expr, out: &mut Vec<(i64, i64)>) {
     match e {
-        Expr::Spent(_) | Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StrLit(_) | Expr::Var(_) | Expr::Move(_) => {}
+        Expr::Spent(_)
+        | Expr::IntLit(_)
+        | Expr::BoolLit(_)
+        | Expr::StrLit(_)
+        | Expr::Var(_)
+        | Expr::Move(_) => {}
         Expr::InoutArg(x) => g9_size_expr(&x.expr, out), // G5 A0
         Expr::Unary(x) => g9_size_expr(&x.operand, out),
         Expr::Binary(x) => {
@@ -696,14 +744,21 @@ pub fn first_g9_use(prog: &Program) -> Option<(i64, i64, String)> {
 }
 
 /// PruvError (unsupported_type) for the first G9 construct, or None. Run right after type checking.
-pub fn g9_unimplemented_error(prog: &Program, stage: &str, layer: &str) -> Option<crate::diagnostic::PruvError> {
+pub fn g9_unimplemented_error(
+    prog: &Program,
+    stage: &str,
+    layer: &str,
+) -> Option<crate::diagnostic::PruvError> {
     let (line, col, _what) = first_g9_use(prog)?;
     Some(crate::diagnostic::PruvError::new(
         stage,
         line,
         col,
         "unsupported_type",
-        format!("G9 recursive values and aggregate buffer fields are not implemented by the {} yet", layer),
+        format!(
+            "G9 recursive values and aggregate buffer fields are not implemented by the {} yet",
+            layer
+        ),
         "avoid recursion, decreases, size, recursive types and array/str fields for now",
     ))
 }
@@ -784,7 +839,9 @@ fn g5_walk_fn(fun: &Function, f: &mut dyn FnMut(&Expr)) {
         g5_walk_expr(e, f);
     }
     g5_walk_stmts(&fun.body, f);
-    if let Some(d) = &fun.cost { g5_walk_expr(d, f); }
+    if let Some(d) = &fun.cost {
+        g5_walk_expr(d, f);
+    }
     if let Some(d) = &fun.decreases {
         g5_walk_expr(d, f);
     }
@@ -793,7 +850,11 @@ fn g5_walk_fn(fun: &Function, f: &mut dyn FnMut(&Expr)) {
 /// True if some parameter has the inout mode or some call argument carries the inout marker.
 pub fn program_uses_inout(prog: &Program) -> bool {
     // signatures first: a cheap scan that settles most inout programs without walking any body
-    if prog.functions.iter().any(|f| f.params.iter().any(|p| p.mode_pos.is_some())) {
+    if prog
+        .functions
+        .iter()
+        .any(|f| f.params.iter().any(|p| p.mode_pos.is_some()))
+    {
         return true;
     }
     for fun in &prog.functions {
@@ -920,7 +981,9 @@ impl TypeTable {
                 None => continue,
             };
             seen.insert(n.clone());
-            if d.all_fields().iter().any(|f| is_array_name(&f.ty) || f.ty == "str" || crate::gtype::key_is_collection(&f.ty)) {
+            if d.all_fields().iter().any(|f| {
+                is_array_name(&f.ty) || f.ty == "str" || crate::gtype::key_is_collection(&f.ty)
+            }) {
                 return true;
             }
             todo.extend(self.deps(d));
@@ -992,7 +1055,9 @@ impl TypeTable {
     }
 
     pub fn field_index(&self, ty: &str, name: &str, variant: Option<&str>) -> Option<usize> {
-        self.fields(ty, variant)?.iter().position(|f| f.name == name)
+        self.fields(ty, variant)?
+            .iter()
+            .position(|f| f.name == name)
     }
 
     pub fn variant_index(&self, ty: &str, variant: &str) -> Option<usize> {

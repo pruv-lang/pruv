@@ -27,7 +27,10 @@ pub struct PkgError {
 
 impl PkgError {
     fn new(code: &str, message: String, fix: String, file: &str) -> PkgError {
-        PkgError { err: PruvError::new("pkg", 1, 1, code, message, fix), file: file.to_string() }
+        PkgError {
+            err: PruvError::new("pkg", 1, 1, code, message, fix),
+            file: file.to_string(),
+        }
     }
 
     /// The diagnostic with its `file`: the display is registered as the only file (tag 1) of the process.
@@ -247,7 +250,9 @@ impl<'a> JP<'a> {
                         b'u' => {
                             let mut cp = hex4(&self.s[self.i..])?;
                             self.i += 4;
-                            if (0xD800..=0xDBFF).contains(&cp) && self.s[self.i..].starts_with(b"\\u") {
+                            if (0xD800..=0xDBFF).contains(&cp)
+                                && self.s[self.i..].starts_with(b"\\u")
+                            {
                                 if let Some(lo) = hex4(&self.s[self.i + 2..]) {
                                     if (0xDC00..=0xDFFF).contains(&lo) {
                                         cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
@@ -274,7 +279,10 @@ impl<'a> JP<'a> {
         if self.depth > MAX_DEPTH {
             return None;
         }
-        let mut o = Obj { items: Vec::new(), dups: Vec::new() };
+        let mut o = Obj {
+            items: Vec::new(),
+            dups: Vec::new(),
+        };
         self.ws();
         if self.peek() == Some(b'}') {
             self.i += 1;
@@ -353,7 +361,11 @@ fn parse_json(bytes: &[u8]) -> Option<Jv> {
     if text.starts_with('\u{FEFF}') {
         return None;
     }
-    let mut p = JP { s: text.as_bytes(), i: 0, depth: 0 };
+    let mut p = JP {
+        s: text.as_bytes(),
+        i: 0,
+        depth: 0,
+    };
     p.ws();
     let v = p.value()?;
     p.ws();
@@ -472,7 +484,9 @@ fn abspath(p: &Path) -> PathBuf {
     let full = if s.starts_with('/') {
         s
     } else {
-        let cwd = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+        let cwd = std::env::current_dir()
+            .map(|d| d.to_string_lossy().into_owned())
+            .unwrap_or_default();
         format!("{}/{}", cwd, s)
     };
     PathBuf::from(normpath(&full))
@@ -526,7 +540,12 @@ fn is_file(p: &Path) -> bool {
 // ---------------------------------------------------------------------------
 
 fn bad<T>(display: &str, keypath: &str, reason: &str) -> Res<T> {
-    Err(PkgError::new("manifest_invalid", format!("invalid manifest key {}: {}", keypath, reason), FIX.to_string(), display))
+    Err(PkgError::new(
+        "manifest_invalid",
+        format!("invalid manifest key {}: {}", keypath, reason),
+        FIX.to_string(),
+        display,
+    ))
 }
 
 /// `[a-z][a-z0-9_]*` (upper = false) or `[a-z][A-Za-z0-9_]*` (upper = true, the module-name rule)
@@ -534,7 +553,12 @@ fn is_ident(s: &str, upper: bool) -> bool {
     let b = s.as_bytes();
     !b.is_empty()
         && b[0].is_ascii_lowercase()
-        && b[1..].iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_' || (upper && c.is_ascii_uppercase()))
+        && b[1..].iter().all(|c| {
+            c.is_ascii_lowercase()
+                || c.is_ascii_digit()
+                || *c == b'_'
+                || (upper && c.is_ascii_uppercase())
+        })
 }
 
 /// `0|[1-9][0-9]*`; values beyond u64 saturate (they are over the limit anyway)
@@ -581,7 +605,11 @@ fn plain_rel(p: &str, allow_dotdot: bool) -> bool {
 
 /// duplicate and unknown keys of one object (path = key path prefix, "" at the top)
 fn check_obj(obj: &Obj, path: &str, allowed: &[&str], display: &str) -> Res<()> {
-    let pre = if path.is_empty() { String::new() } else { format!("{}.", path) };
+    let pre = if path.is_empty() {
+        String::new()
+    } else {
+        format!("{}.", path)
+    };
     if let Some(d) = obj.dups.first() {
         return bad(display, &format!("{}{}", pre, d), "duplicate key");
     }
@@ -615,7 +643,12 @@ fn read(pkgdir: &Path, mfile: &Path, display: &str) -> Res<Pkg> {
             ))
         }
     };
-    check_obj(&data, "", &["name", "version", "root", "dependencies", "raw_entries"], display)?;
+    check_obj(
+        &data,
+        "",
+        &["name", "version", "root", "dependencies", "raw_entries"],
+        display,
+    )?;
     // presence and type of the three strings, in order (a missing or non-string `name` wins over a bad `version`)
     for k in ["name", "version", "root"] {
         str_of(&data, k, k, display)?;
@@ -634,7 +667,11 @@ fn read(pkgdir: &Path, mfile: &Path, display: &str) -> Res<Pkg> {
         return bad(display, "name", "bad package name");
     }
     // a dependency manifest is reported under the package's real name, not its mount key
-    let display: &str = &if display.starts_with("@pkg/") { format!("@pkg/{}/pruv.json", name) } else { display.to_string() };
+    let display: &str = &if display.starts_with("@pkg/") {
+        format!("@pkg/{}/pruv.json", name)
+    } else {
+        display.to_string()
+    };
     match parse_version(version) {
         Some(v) if v.iter().all(|x| *x <= MAX) => {}
         _ => return bad(display, "version", "bad version"),
@@ -649,7 +686,13 @@ fn read(pkgdir: &Path, mfile: &Path, display: &str) -> Res<Pkg> {
     // the root file (after resolving symlinks) must stay inside the canonical package directory, by path components
     match canonical(&rpath) {
         Some(r) if r.starts_with(pkgdir) => {}
-        _ => return bad(display, "root", "root file is outside the package directory"),
+        _ => {
+            return bad(
+                display,
+                "root",
+                "root file is outside the package directory",
+            )
+        }
     }
     let raw_entries: Option<String> = match data.get("raw_entries") {
         None => None,
@@ -658,7 +701,11 @@ fn read(pkgdir: &Path, mfile: &Path, display: &str) -> Res<Pkg> {
             // arbitrary buffers, so it is never a public safe Rust fn: pub(crate) behind a host adapter, or a
             // documented `pub unsafe fn`.  Only the program package has host entries, so only it may choose.
             if display.starts_with("@pkg/") {
-                return bad(display, "raw_entries", "only the program package chooses raw entry visibility");
+                return bad(
+                    display,
+                    "raw_entries",
+                    "only the program package chooses raw entry visibility",
+                );
             }
             let r = match v {
                 Jv::Str(r) => r.as_str(),
@@ -668,7 +715,11 @@ fn read(pkgdir: &Path, mfile: &Path, display: &str) -> Res<Pkg> {
                 return bad(display, "raw_entries", "a raw entry is never a public safe function (use \"crate\", \"unsafe\" or \"c\")");
             }
             if !matches!(r, "crate" | "unsafe" | "c") {
-                return bad(display, "raw_entries", "expected \"crate\", \"unsafe\" or \"c\"");
+                return bad(
+                    display,
+                    "raw_entries",
+                    "expected \"crate\", \"unsafe\" or \"c\"",
+                );
             }
             Some(r.to_string())
         }
@@ -708,11 +759,21 @@ fn read(pkgdir: &Path, mfile: &Path, display: &str) -> Res<Pkg> {
                 }
                 let ddir = realpath(&join_rel(pkgdir, p));
                 if !is_file(&ddir.join("pruv.json")) {
-                    return bad(display, &format!("{}.path", kp), "no pruv.json in the dependency directory");
+                    return bad(
+                        display,
+                        &format!("{}.path", kp),
+                        "no pruv.json in the dependency directory",
+                    );
                 }
                 match parse_req(req) {
                     Some(v) if v.iter().all(|x| *x <= MAX) => {}
-                    _ => return bad(display, &format!("{}.version", kp), "bad version requirement"),
+                    _ => {
+                        return bad(
+                            display,
+                            &format!("{}.version", kp),
+                            "bad version requirement",
+                        )
+                    }
                 }
                 deps.push((key.clone(), ddir, req.to_string()));
             }
@@ -755,7 +816,10 @@ fn visit(g: &mut Graph, stack: &mut Vec<usize>, pkg: usize) -> Res<()> {
     for (key, ddir, req) in deps {
         for (i, &s) in stack.iter().enumerate() {
             if g.pkgs[s].dir == ddir {
-                let mut names: Vec<&str> = stack[i..].iter().map(|x| g.pkgs[*x].name.as_str()).collect();
+                let mut names: Vec<&str> = stack[i..]
+                    .iter()
+                    .map(|x| g.pkgs[*x].name.as_str())
+                    .collect();
                 names.push(g.pkgs[s].name.as_str());
                 return Err(PkgError::new(
                     "dependency_cycle",
@@ -767,13 +831,22 @@ fn visit(g: &mut Graph, stack: &mut Vec<usize>, pkg: usize) -> Res<()> {
         }
         match g.by_dir.get(&ddir).copied() {
             None => {
-                let d = read(&ddir, &ddir.join("pruv.json"), &format!("@pkg/{}/pruv.json", key))?;
+                let d = read(
+                    &ddir,
+                    &ddir.join("pruv.json"),
+                    &format!("@pkg/{}/pruv.json", key),
+                )?;
                 for o in &g.pkgs {
                     if o.name == d.name {
                         let a = match &o.first {
-                            None => format!("the program package {} (version {})", o.name, o.version),
+                            None => {
+                                format!("the program package {} (version {})", o.name, o.version)
+                            }
                             Some((who, k)) => {
-                                format!("required by {} as {} (version {})", g.pkgs[*who].name, k, o.version)
+                                format!(
+                                    "required by {} as {} (version {})",
+                                    g.pkgs[*who].name, k, o.version
+                                )
                             }
                         };
                         return Err(PkgError::new(
@@ -807,12 +880,22 @@ fn visit(g: &mut Graph, stack: &mut Vec<usize>, pkg: usize) -> Res<()> {
 /// version requirements). `manifest_path` is the path given on the command line.
 pub fn load_graph(manifest_path: &Path) -> Res<Graph> {
     let mpath = abspath(manifest_path);
-    let dir = mpath.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("/"));
+    let dir = mpath
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("/"));
     let raw = manifest_path.to_string_lossy().into_owned();
     // os.path.basename: ntpath also splits at `\\` (and after a drive `D:`)
-    let display = raw.rsplit(|c: char| c == '/' || (cfg!(windows) && (c == '\\' || c == ':'))).next().unwrap_or("").to_string();
+    let display = raw
+        .rsplit(|c: char| c == '/' || (cfg!(windows) && (c == '\\' || c == ':')))
+        .next()
+        .unwrap_or("")
+        .to_string();
     let prog = read(&realpath(&dir), &mpath, &display)?;
-    let mut g = Graph { pkgs: Vec::new(), by_dir: HashMap::new() };
+    let mut g = Graph {
+        pkgs: Vec::new(),
+        by_dir: HashMap::new(),
+    };
     g.by_dir.insert(prog.dir.clone(), 0);
     g.pkgs.push(prog);
     let mut stack = vec![0usize];
@@ -824,10 +907,19 @@ pub fn load_graph(manifest_path: &Path) -> Res<Graph> {
             !(line(&found) == line(&want) && found >= want)
         });
         if let Some(b) = bad_first {
-            let listed: Vec<String> = p.reqs.iter().map(|r| format!("{} requires {}", g.pkgs[r.0].name, r.2)).collect();
+            let listed: Vec<String> = p
+                .reqs
+                .iter()
+                .map(|r| format!("{} requires {}", g.pkgs[r.0].name, r.2))
+                .collect();
             return Err(PkgError::new(
                 "version_unsatisfied",
-                format!("package {} version {} does not satisfy: {}", p.name, p.version, listed.join(", ")),
+                format!(
+                    "package {} version {} does not satisfy: {}",
+                    p.name,
+                    p.version,
+                    listed.join(", ")
+                ),
                 "change the requirement or the dependency's version".to_string(),
                 &g.pkgs[b.0].display,
             ));

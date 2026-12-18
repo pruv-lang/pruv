@@ -177,11 +177,15 @@ pub(crate) fn ranges(method: &str) -> Option<&'static str> {
 /// The Rust emitter's helper for a range predicate. ASCII scalars take a short inline test (LLVM folds the set
 /// below 0x80); wider scalars test the full set out of line, so a hot loop over mostly-ASCII text stays small.
 pub(crate) fn rust_helper(method: &str) -> String {
-    if method == "nfc" { return NFC_SOURCE.to_owned(); }
+    if method == "nfc" {
+        return NFC_SOURCE.to_owned();
+    }
     let ranges = ranges(method).unwrap();
-    format!("#[inline(always)] fn pruv_unicode_{method}(c: char) -> bool {{ let v = c as u32; \
+    format!(
+        "#[inline(always)] fn pruv_unicode_{method}(c: char) -> bool {{ let v = c as u32; \
 if v < 0x80 {{ matches!(v, {ranges}) }} else {{ pruv_unicode_{method}_wide(v) }} }}
-#[inline(never)] fn pruv_unicode_{method}_wide(v: u32) -> bool {{ matches!(v, {ranges}) }}")
+#[inline(never)] fn pruv_unicode_{method}_wide(v: u32) -> bool {{ matches!(v, {ranges}) }}"
+    )
 }
 
 // Keep the generated Rust and the LLVM Rust binding on the same normalization path.
@@ -212,7 +216,9 @@ pub unsafe extern "C" fn {sym}(p: *const u8, len: i64, out: *mut i64) -> *const 
         let convert = if method == "nfc" {
             bindings.push_str(NFC_SOURCE);
             NFC
-        } else { "pruv_text.to_lowercase()" };
+        } else {
+            "pruv_text.to_lowercase()"
+        };
         ir.push_str(&format!("declare void @{sym}(ptr, i64, ptr)\n"));
         // The runtime owns the output even for hosts that do not use Rust's allocator.
         bindings.push_str(&format!(r#"
@@ -239,18 +245,28 @@ pub unsafe extern "C" fn {sym}(p: *const u8, len: i64, out: *mut u8) {{
     }
     let (arg, ty, expr) = match method {
         "lower_count" => ("", "", "c.to_lowercase().count()".to_string()),
-        "lower_at" => (", i: i64", ", i64", "c.to_lowercase().nth(i as usize).unwrap()".to_string()),
-        _ => ("", "", match ranges(method) {
-            Some(set) => format!("matches!(c as u32, {set})"),
-            None => format!("c.{method}()"),
-        }),
+        "lower_at" => (
+            ", i: i64",
+            ", i64",
+            "c.to_lowercase().nth(i as usize).unwrap()".to_string(),
+        ),
+        _ => (
+            "",
+            "",
+            match ranges(method) {
+                Some(set) => format!("matches!(c as u32, {set})"),
+                None => format!("c.{method}()"),
+            },
+        ),
     };
     ir.push_str(&format!("declare i32 @{sym}(i32{ty})\n"));
-    bindings.push_str(&format!(r#"
+    bindings.push_str(&format!(
+        r#"
 #[unsafe(no_mangle)]
 pub extern "C" fn {sym}(scalar: u32{arg}) -> u32 {{
     let c = ::std::char::from_u32(scalar).unwrap();
     ({expr}) as u32
 }}
-"#));
+"#
+    ));
 }

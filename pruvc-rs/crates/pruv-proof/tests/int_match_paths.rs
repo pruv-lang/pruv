@@ -58,7 +58,11 @@ fn verify(src: &str) -> (usize, Duration) {
     let t0 = Instant::now();
     let errs = verify_program(&prog, &tt, Some(&mut trace)).expect("verify");
     let dt = t0.elapsed();
-    assert!(errs.is_empty(), "verification failed: {:?}", errs.iter().map(|e| e.to_string()).collect::<Vec<_>>());
+    assert!(
+        errs.is_empty(),
+        "verification failed: {:?}",
+        errs.iter().map(|e| e.to_string()).collect::<Vec<_>>()
+    );
     (trace.obligations.len(), dt)
 }
 
@@ -66,9 +70,15 @@ fn check_linear(value: bool) {
     let (small, _) = verify(&walk_src(8, value));
     let (big, dt) = verify(&walk_src(24, value));
     // 16 more arms add at most a fixed number of obligations per arm (an exponential path count would add thousands)
-    assert!(big <= small + 16 * 8, "obligations grow faster than the arms: 8 arms {small}, 24 arms {big}");
+    assert!(
+        big <= small + 16 * 8,
+        "obligations grow faster than the arms: 8 arms {small}, 24 arms {big}"
+    );
     // the 16-arm chain of `if`s took 147 s; one chain of 24 arms takes well under a second on a laptop
-    assert!(dt < Duration::from_secs(60), "24 literal arms took {dt:?} to verify");
+    assert!(
+        dt < Duration::from_secs(60),
+        "24 literal arms took {dt:?} to verify"
+    );
 }
 
 #[test]

@@ -60,13 +60,26 @@ fn output(
     dumps_sorted(&Json::Obj(kv))
 }
 
-fn run(path: &std::ffi::OsStr, infer: bool, no_verify: bool, cache_dir: Option<std::path::PathBuf>) -> String {
+fn run(
+    path: &std::ffi::OsStr,
+    infer: bool,
+    no_verify: bool,
+    cache_dir: Option<std::path::PathBuf>,
+) -> String {
     // Like the adapter's trace_result, read/decode failures are also reported as internal_error (Python exception sentence) (audit must-fix 1).
     // G4: through the module loader (an explicit-mode root also reads its declared module files)
     let loaded = match pruv_core::modules::load_program(std::path::Path::new(path)) {
         Ok(l) => Ok(l),
-        Err(pruv_core::modules::LoadError::Io(msg)) | Err(pruv_core::modules::LoadError::Decode(msg)) => {
-            return output(vec![internal_err(&msg)], &Trace::adapter(), None, infer, no_verify, Vec::new())
+        Err(pruv_core::modules::LoadError::Io(msg))
+        | Err(pruv_core::modules::LoadError::Decode(msg)) => {
+            return output(
+                vec![internal_err(&msg)],
+                &Trace::adapter(),
+                None,
+                infer,
+                no_verify,
+                Vec::new(),
+            )
         }
         Err(pruv_core::modules::LoadError::Lang(e)) => Err(e),
     };
@@ -84,34 +97,39 @@ fn run(path: &std::ffi::OsStr, infer: bool, no_verify: bool, cache_dir: Option<s
                 None => pruv_core::check::check(&mut prog),
             };
             match checked {
-            Err(e) => errors.push(e.to_json_value()),
-            Ok(tt) => {
-                // --no-verify: do not run verification (obligations [], no timeout_ms). G9 A2: the rust backend (the default
-                // code generator here) lowers G9 programs; no guard for legacy programs (as tests/diff_py_adapter.py).
-                let mut internal = false;
-                if !no_verify {
-                    timeout = Some(TIMEOUT_MS);
-                    // G4b-3: the compiler version is the pruvc crate's ("0.0.1").
-                    let proof_cache = cache_dir
-                        .map(|d| std::rc::Rc::new(pruv_proof::proof_cache::ProofCache::new(d, "0.0.1")));
-                    let opts = VerifyOptions { infer, proof_cache, ..Default::default() };
-                    let rep = if infer { Some(&mut report) } else { None };
-                    match verify_program_opts(&prog, &tt, Some(&mut trace), &opts, rep) {
-                        Ok(errs) => {
-                            errors.extend(errs.iter().map(|e| e.to_json_value()));
-                        }
-                        Err(msg) => {
-                            internal = true;
-                            errors.push(internal_err(&msg));
+                Err(e) => errors.push(e.to_json_value()),
+                Ok(tt) => {
+                    // --no-verify: do not run verification (obligations [], no timeout_ms). G9 A2: the rust backend (the default
+                    // code generator here) lowers G9 programs; no guard for legacy programs (as tests/diff_py_adapter.py).
+                    let mut internal = false;
+                    if !no_verify {
+                        timeout = Some(TIMEOUT_MS);
+                        // G4b-3: the compiler version is the pruvc crate's ("0.0.1").
+                        let proof_cache = cache_dir.map(|d| {
+                            std::rc::Rc::new(pruv_proof::proof_cache::ProofCache::new(d, "0.0.1"))
+                        });
+                        let opts = VerifyOptions {
+                            infer,
+                            proof_cache,
+                            ..Default::default()
+                        };
+                        let rep = if infer { Some(&mut report) } else { None };
+                        match verify_program_opts(&prog, &tt, Some(&mut trace), &opts, rep) {
+                            Ok(errs) => {
+                                errors.extend(errs.iter().map(|e| e.to_json_value()));
+                            }
+                            Err(msg) => {
+                                internal = true;
+                                errors.push(internal_err(&msg));
+                            }
                         }
                     }
+                    // G5 A2 / G4 A2 (as tests/diff_py_adapter.py): no guard here; pruvc.compile_file keeps its G5 and G4 staging
+                    // guards only for the LLVM backend (--backend llvm / --also-llvm)
+                    // G4 A2: no guard here (as tests/diff_py_adapter.py): the adapter's code generator is the Rust source backend,
+                    // which generates explicit visibility programs; pruvc.compile_file keeps its guard only for the LLVM paths
+                    let _ = internal;
                 }
-                // G5 A2 / G4 A2 (as tests/diff_py_adapter.py): no guard here; pruvc.compile_file keeps its G5 and G4 staging
-                // guards only for the LLVM backend (--backend llvm / --also-llvm)
-                // G4 A2: no guard here (as tests/diff_py_adapter.py): the adapter's code generator is the Rust source backend,
-                // which generates explicit visibility programs; pruvc.compile_file keeps its guard only for the LLVM paths
-                let _ = internal;
-            }
             }
         }
     }
@@ -165,7 +183,9 @@ fn main() {
     }
     let path = files.remove(0);
     // Run on a 1GB-stack thread for deeply nested input (parser, checker and symbolic execution are all recursive).
-    let handle = std::thread::Builder::new().stack_size(1 << 30).spawn(move || run(&path, infer, no_verify, cache_dir));
+    let handle = std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(move || run(&path, infer, no_verify, cache_dir));
     // A panic or thread-creation failure exits with a nonzero code so the differential tool counts it as rs_crash.
     let line = match handle.map(|h| h.join()) {
         Ok(Ok(s)) => s,
@@ -176,7 +196,10 @@ fn main() {
     };
     let stdout = std::io::stdout();
     let mut lock = stdout.lock();
-    if lock.write_all(line.as_bytes()).is_err() || lock.write_all(b"\n").is_err() || lock.flush().is_err() {
+    if lock.write_all(line.as_bytes()).is_err()
+        || lock.write_all(b"\n").is_err()
+        || lock.flush().is_err()
+    {
         std::process::exit(1);
     }
 }

@@ -30,8 +30,15 @@ fn inline_calls(text: &str, index: &HashMap<&str, usize>) -> BTreeMap<usize, u64
         while e < n && ident_byte(b[e]) {
             e += 1;
         }
-        if e < n && b[e] == b'(' && (i == 0 || b[i - 1] != b'.') && !(i >= 3 && &b[i - 3..i] == b"fn ") {
-            if let Some(&k) = std::str::from_utf8(&b[i..e]).ok().and_then(|w| index.get(w)) {
+        if e < n
+            && b[e] == b'('
+            && (i == 0 || b[i - 1] != b'.')
+            && !(i >= 3 && &b[i - 3..i] == b"fn ")
+        {
+            if let Some(&k) = std::str::from_utf8(&b[i..e])
+                .ok()
+                .and_then(|w| index.get(w))
+            {
                 *got.entry(k).or_insert(0) += 1;
             }
         }
@@ -86,7 +93,13 @@ pub(crate) fn inline_policy(text: String) -> String {
         if end == lines.len() {
             continue;
         }
-        fns.push((i, name, std::cmp::max(end - i - 2, 1) as u64, lines[i + 2..end].join("\n"), pinned));
+        fns.push((
+            i,
+            name,
+            std::cmp::max(end - i - 2, 1) as u64,
+            lines[i + 2..end].join("\n"),
+            pinned,
+        ));
     }
     if fns.is_empty() {
         return lines.join("\n");
@@ -96,7 +109,10 @@ pub(crate) fn inline_policy(text: String) -> String {
         index.entry(f.1).or_insert(k);
     }
     let sites = inline_calls(&text, &index);
-    let mut edges: Vec<Vec<(usize, u64)>> = fns.iter().map(|f| inline_calls(&f.3, &index).into_iter().collect()).collect();
+    let mut edges: Vec<Vec<(usize, u64)>> = fns
+        .iter()
+        .map(|f| inline_calls(&f.3, &index).into_iter().collect())
+        .collect();
     let nf = fns.len();
     // Recursive automatic candidates add nothing. Explicit always still contributes its finite size.
     let mut rec = vec![false; nf];
@@ -154,10 +170,19 @@ pub(crate) fn inline_policy(text: String) -> String {
                 // Only a generated triple (base, base__pruv_fp, base__pruv_fpb) counts, never a user name ending so.
                 let nm = fns[v].1;
                 let nm = match nm.strip_suffix("__pruv_fp") {
-                    Some(b) if index.contains_key(b) && index.contains_key(format!("{}b", nm).as_str()) => b,
+                    Some(b)
+                        if index.contains_key(b)
+                            && index.contains_key(format!("{}b", nm).as_str()) =>
+                    {
+                        b
+                    }
                     _ => nm,
                 };
-                let calls = index.get(nm).and_then(|k| sites.get(k)).copied().unwrap_or(0);
+                let calls = index
+                    .get(nm)
+                    .and_then(|k| sites.get(k))
+                    .copied()
+                    .unwrap_or(0);
                 always[v] = tot <= INLINE_SMALL || calls == 1;
             }
         }
@@ -177,9 +202,16 @@ mod tests {
     #[test]
     fn inline_policy_pub_crate_upgrade() {
         let a = inline_policy("#[inline]\npub fn f(x: i64) -> i64 {\n    x\n}\n".to_string());
-        let b = inline_policy("#[inline]\npub(crate) fn f(x: i64) -> i64 {\n    x\n}\n".to_string());
-        assert_eq!(a, "#[inline(always)]\npub fn f(x: i64) -> i64 {\n    x\n}\n");
-        assert_eq!(b, "#[inline(always)]\npub(crate) fn f(x: i64) -> i64 {\n    x\n}\n");
+        let b =
+            inline_policy("#[inline]\npub(crate) fn f(x: i64) -> i64 {\n    x\n}\n".to_string());
+        assert_eq!(
+            a,
+            "#[inline(always)]\npub fn f(x: i64) -> i64 {\n    x\n}\n"
+        );
+        assert_eq!(
+            b,
+            "#[inline(always)]\npub(crate) fn f(x: i64) -> i64 {\n    x\n}\n"
+        );
     }
 
     /// One `#[inline]` fn of `lines` body lines, called `sites` times from a plain fn; true when it gets always.
@@ -210,12 +242,23 @@ mod tests {
             t.push_str("    f(0);\n");
         }
         t.push_str("}\n");
-        let few = t.replace("    f(0);\n", "").replace("fn main() {\n", "fn main() {\n    f(0);\n");
-        assert!(inline_policy(t.clone()).contains("#[inline]\nfn f__pruv_fp("), "many base sites keep #[inline]");
-        assert!(inline_policy(few).contains("#[inline(always)]\nfn f__pruv_fp("), "one base site forces always");
+        let few = t
+            .replace("    f(0);\n", "")
+            .replace("fn main() {\n", "fn main() {\n    f(0);\n");
+        assert!(
+            inline_policy(t.clone()).contains("#[inline]\nfn f__pruv_fp("),
+            "many base sites keep #[inline]"
+        );
+        assert!(
+            inline_policy(few).contains("#[inline(always)]\nfn f__pruv_fp("),
+            "one base site forces always"
+        );
         // without the generated __pruv_fpb body the name is an ordinary function with its own single call site
         let lone = t.replace("fn f__pruv_fpb(", "fn g__other(");
-        assert!(inline_policy(lone).contains("#[inline(always)]\nfn f__pruv_fp("), "no triple, own sites");
+        assert!(
+            inline_policy(lone).contains("#[inline(always)]\nfn f__pruv_fp("),
+            "no triple, own sites"
+        );
     }
 
     /// Spec thresholds, not the JSON values, so a wrong pruvc/data/inline_policy.json is caught.
@@ -224,8 +267,14 @@ mod tests {
     fn inline_policy_thresholds() {
         assert!(inline_case(8, 300), "INLINE_SMALL 8 accepts");
         assert!(!inline_case(9, 300), "9 lines reject");
-        assert!(!inline_case(9, 2), "two sites, 9 lines keep #[inline] (no copy budget, 4.4zg-CS)");
-        assert!(!inline_case(1500, 2), "two sites, 1500 lines keep #[inline]");
+        assert!(
+            !inline_case(9, 2),
+            "two sites, 9 lines keep #[inline] (no copy budget, 4.4zg-CS)"
+        );
+        assert!(
+            !inline_case(1500, 2),
+            "two sites, 1500 lines keep #[inline]"
+        );
         assert!(inline_case(8, 0), "0 sites, 8 lines accepts (INLINE_SMALL)");
         assert!(!inline_case(9, 0), "0 sites, 9 lines rejects (host entry)");
         assert!(inline_case(9, 1), "1 site still accepts");

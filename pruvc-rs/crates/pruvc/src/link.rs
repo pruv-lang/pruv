@@ -19,7 +19,10 @@ pub enum RuntimeChoice {
 pub fn find_linker(target: &Target) -> Result<PathBuf> {
     // Windows is unimplemented regardless of PRUVC_LINKER: check it first.
     if target.is_windows() {
-        return Err(Error::new("unsupported", "linking for Windows is not implemented yet"));
+        return Err(Error::new(
+            "unsupported",
+            "linking for Windows is not implemented yet",
+        ));
     }
     if let Some(v) = std::env::var_os("PRUVC_LINKER") {
         if !v.is_empty() {
@@ -53,7 +56,10 @@ fn xcrun_cc() -> Option<&'static PathBuf> {
 fn xcrun_sdk() -> Option<&'static PathBuf> {
     static SDK: OnceLock<Option<PathBuf>> = OnceLock::new();
     SDK.get_or_init(|| {
-        let o = Command::new("xcrun").args(["--sdk", "macosx", "--show-sdk-path"]).output().ok()?;
+        let o = Command::new("xcrun")
+            .args(["--sdk", "macosx", "--show-sdk-path"])
+            .output()
+            .ok()?;
         let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
         if o.status.success() && !s.is_empty() {
             Some(PathBuf::from(s))
@@ -87,13 +93,17 @@ pub fn link(objs: &[PathBuf], exe: &Path, target: &Target, rt: RuntimeChoice) ->
     if !target.is_host() {
         return Err(Error::new(
             "unsupported",
-            format!("cannot link for non-host target {} (cross linking not implemented)", target.public),
+            format!(
+                "cannot link for non-host target {} (cross linking not implemented)",
+                target.public
+            ),
         ));
     }
 
     let mut has_main = false;
     for o in objs {
-        let bytes = std::fs::read(o).map_err(|e| Error::new("io", format!("{}: {e}", o.display())))?;
+        let bytes =
+            std::fs::read(o).map_err(|e| Error::new("io", format!("{}: {e}", o.display())))?;
         let syms = llvm::defined_symbols(&bytes, &o.to_string_lossy())?;
         if syms.iter().any(|s| s == "main" || s == "_main") {
             has_main = true;
@@ -112,7 +122,8 @@ pub fn link(objs: &[PathBuf], exe: &Path, target: &Target, rt: RuntimeChoice) ->
         RuntimeChoice::Malloc | RuntimeChoice::MallocCount => {
             let bytes = runtime::object(target, Variant::Malloc, rt == RuntimeChoice::MallocCount)?;
             let p = tmp.path().join("pruv_runtime.o");
-            std::fs::write(&p, bytes).map_err(|e| Error::new("io", format!("{}: {e}", p.display())))?;
+            std::fs::write(&p, bytes)
+                .map_err(|e| Error::new("io", format!("{}: {e}", p.display())))?;
             args.push(p.into_os_string());
         }
     }
@@ -141,7 +152,12 @@ pub fn link(objs: &[PathBuf], exe: &Path, target: &Target, rt: RuntimeChoice) ->
     if !out.status.success() {
         return Err(Error::new(
             "link_failed",
-            format!("{} exited with {}\n{}", linker.display(), out.status, String::from_utf8_lossy(&out.stderr)),
+            format!(
+                "{} exited with {}\n{}",
+                linker.display(),
+                out.status,
+                String::from_utf8_lossy(&out.stderr)
+            ),
         ));
     }
     Ok(())

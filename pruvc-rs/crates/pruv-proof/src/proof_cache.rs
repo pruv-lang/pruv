@@ -29,7 +29,10 @@ fn fresh_prefix(sym: &str) -> Option<&str> {
 
 fn is_let(sym: &str) -> bool {
     let b = sym.as_bytes();
-    b.len() > 2 && (b[0] == b'?' || b[0] == b'$') && b[1] == b'x' && b[2..].iter().all(|d| d.is_ascii_digit())
+    b.len() > 2
+        && (b[0] == b'?' || b[0] == b'$')
+        && b[1] == b'x'
+        && b[2..].iter().all(|d| d.is_ascii_digit())
 }
 
 /// docs/G4B_SPEC.md 7 rule 9 (proof_cache.py `canonical`): (canonical text, fresh names). Splits the text into SMT-LIB
@@ -52,7 +55,10 @@ pub fn canonical(text: &str) -> (String, Vec<String>) {
     while i < b.len() {
         let c = b[i];
         if is_ws(c) || c == b'(' || c == b')' {
-            let j = i + b[i..].iter().position(|&d| !(is_ws(d) || d == b'(' || d == b')')).unwrap_or(b.len() - i);
+            let j = i + b[i..]
+                .iter()
+                .position(|&d| !(is_ws(d) || d == b'(' || d == b')'))
+                .unwrap_or(b.len() - i);
             out.push_str(&text[i..j]);
             i = j;
             continue;
@@ -76,13 +82,17 @@ pub fn canonical(text: &str) -> (String, Vec<String>) {
         } else {
             let j = i + b[i..]
                 .iter()
-                .position(|&d| is_ws(d) || d == b'(' || d == b')' || d == b'|' || d == b'"' || d == b';')
+                .position(|&d| {
+                    is_ws(d) || d == b'(' || d == b')' || d == b'|' || d == b'"' || d == b';'
+                })
                 .unwrap_or(b.len() - i);
             (j, Some(&text[i..j]), false)
         };
         match sym {
             // the command: each command is printed at the start of a line, a declared symbol `assert` never is
-            Some("assert") if !quoted && i > 0 && b[i - 1] == b'(' && (i == 1 || b[i - 2] == b'\n') => {
+            Some("assert")
+                if !quoted && i > 0 && b[i - 1] == b'(' && (i == 1 || b[i - 2] == b'\n') =>
+            {
                 body = true;
                 out.push_str("assert");
             }
@@ -155,7 +165,14 @@ impl ProofCache {
     /// `version` is the compiler version (the `pruvc` crate version, "0.0.1").
     pub fn new(dir: PathBuf, version: &str) -> ProofCache {
         let prefix = format!("rs {}\0{}\0", version, crate::sys::full_version());
-        ProofCache { dir, prefix, hits: Cell::new(0), misses: Cell::new(0), stores: Cell::new(0), n: Cell::new(0) }
+        ProofCache {
+            dir,
+            prefix,
+            hits: Cell::new(0),
+            misses: Cell::new(0),
+            stores: Cell::new(0),
+            n: Cell::new(0),
+        }
     }
 
     /// Lowercase hex SHA-256 of `prefix + text`.
@@ -247,7 +264,11 @@ pub fn code_identity() -> Option<String> {
         ID.get_or_init(|| {
             let exe = PathBuf::from("/proc/self/exe");
             let stamp = |m: &std::fs::Metadata| -> Option<(std::time::SystemTime, u64, u64)> {
-                Some((m.modified().ok()?, m.len(), std::os::unix::fs::MetadataExt::ino(m)))
+                Some((
+                    m.modified().ok()?,
+                    m.len(),
+                    std::os::unix::fs::MetadataExt::ino(m),
+                ))
             };
             let before = stamp(&std::fs::metadata(&exe).ok()?)?;
             let start = *START.get_or_init(std::time::SystemTime::now);
@@ -280,8 +301,16 @@ pub struct ModuleRecords {
 
 impl ModuleRecords {
     pub fn new(dir: PathBuf, version: &str) -> ModuleRecords {
-        let prefix = code_identity().map(|c| format!("rs {}\0{}\0{}\0", version, c, crate::sys::full_version()));
-        ModuleRecords { dir, prefix, hits: Cell::new(0), misses: Cell::new(0), stores: Cell::new(0), n: Cell::new(0) }
+        let prefix = code_identity()
+            .map(|c| format!("rs {}\0{}\0{}\0", version, c, crate::sys::full_version()));
+        ModuleRecords {
+            dir,
+            prefix,
+            hits: Cell::new(0),
+            misses: Cell::new(0),
+            stores: Cell::new(0),
+            n: Cell::new(0),
+        }
     }
 
     pub fn key(&self, text: &str) -> Option<String> {
@@ -295,7 +324,9 @@ impl ModuleRecords {
     /// True only for a well-formed record. Counts a hit or a miss.
     pub fn lookup(&self, key: Option<&str>) -> bool {
         let ok = match key {
-            Some(k) => read_bounded(&self.dir.join(&k[..2]).join(k)).is_some_and(|b| b == MODULE_ENTRY),
+            Some(k) => {
+                read_bounded(&self.dir.join(&k[..2]).join(k)).is_some_and(|b| b == MODULE_ENTRY)
+            }
             None => false,
         };
         if ok {
@@ -317,7 +348,11 @@ impl ModuleRecords {
         self.n.set(n + 1);
         let tmp = sub.join(format!(".tmp.{}.{}", std::process::id(), n));
         // exclusive create: an existing file of that name (another writer) is never shared or truncated
-        let file = match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+        let file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+        {
             Ok(f) => f,
             Err(_) => return,
         };
@@ -348,7 +383,11 @@ impl ModuleRecords {
 fn read_bounded(p: &std::path::Path) -> Option<Vec<u8>> {
     use std::io::Read;
     let mut b = Vec::with_capacity(MODULE_ENTRY.len() + 1);
-    std::fs::File::open(p).ok()?.take(MODULE_ENTRY.len() as u64 + 1).read_to_end(&mut b).ok()?;
+    std::fs::File::open(p)
+        .ok()?
+        .take(MODULE_ENTRY.len() as u64 + 1)
+        .read_to_end(&mut b)
+        .ok()?;
     Some(b)
 }
 
@@ -379,8 +418,12 @@ pub fn module_plan(
         return None;
     }
     let mods = &g4.modules;
-    let known: std::collections::HashSet<&str> =
-        prog.functions.iter().map(|f| f.name.as_str()).chain(prog.types.iter().map(|d| d.name())).collect();
+    let known: std::collections::HashSet<&str> = prog
+        .functions
+        .iter()
+        .map(|f| f.name.as_str())
+        .chain(prog.types.iter().map(|d| d.name()))
+        .collect();
     let mut item_mod: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     for (i, f) in prog.functions.iter().enumerate() {
         item_mod.insert(f.name.as_str(), g4.fn_meta[i].module);
@@ -414,9 +457,14 @@ pub fn module_plan(
                     }
                     true // not an item identity: keep it (conservative)
                 };
-                let one = |v: &Vec<String>| -> Vec<String> { v.iter().filter(|x| mentions(x)).cloned().collect() };
+                let one = |v: &Vec<String>| -> Vec<String> {
+                    v.iter().filter(|x| mentions(x)).cloned().collect()
+                };
                 let many = |v: &Vec<Vec<String>>| -> Vec<Vec<String>> {
-                    v.iter().filter(|xs| xs.iter().any(|x| mentions(x))).cloned().collect()
+                    v.iter()
+                        .filter(|xs| xs.iter().any(|x| mentions(x)))
+                        .cloned()
+                        .collect()
                 };
                 format!(
                     "boxed={:?} extended={:?} fn_sccs={:?} type_sccs={:?}",
@@ -448,7 +496,12 @@ pub fn module_plan(
         }
         key_texts.push(t);
     }
-    Some(ModulePlan { recs, fn_module: g4.fn_meta.iter().map(|m| m.module).collect(), key_texts, spent: Cell::new(false) })
+    Some(ModulePlan {
+        recs,
+        fn_module: g4.fn_meta.iter().map(|m| m.module).collect(),
+        key_texts,
+        spent: Cell::new(false),
+    })
 }
 
 #[cfg(test)]
@@ -461,16 +514,31 @@ mod tests {
         let (c, names) = canonical(t);
         assert_eq!(c, "(let (($x1 (f ?x2 k!1 |a b!2| i!3 k!1)))\n (! (|q ?x5| ?x3 \"?x5 \"\" k!2\" ?x4 ; ?x5 k!9\n?x3 |a b!2| x! !3 a!b!4 a!0x ?x2)))");
         // no `assert` command: every name is a declaration
-        assert_eq!(names, vec!["$x143", "?x24", "k!14", "a b!3", "i!4", "?x5", "?x7", "a!b!7"]);
-        assert_eq!(canonical("a?x1 ?x1b ?x ?y1 $x2)").0, "a?x1 ?x1b ?x ?y1 $x1)");
+        assert_eq!(
+            names,
+            vec!["$x143", "?x24", "k!14", "a b!3", "i!4", "?x5", "?x7", "a!b!7"]
+        );
+        assert_eq!(
+            canonical("a?x1 ?x1b ?x ?y1 $x2)").0,
+            "a?x1 ?x1b ?x ?y1 $x1)"
+        );
         assert_eq!(canonical("?x3 |a ?x3").0, "?x1 |a ?x3");
         assert_eq!(canonical("|a|?x3 ?x3").0, "|a|?x1 ?x1");
         assert_eq!(canonical("\"ab").0, "\"ab");
-        let (c, names) = canonical("(forall ((j!q14 Int)) (= j!q14 j!dk3 m1buf!int !q2 a!Q2 a!q k!7))");
-        assert_eq!(c, "(forall ((j!q1 Int)) (= j!q1 j!dk2 m1buf!int !q2 a!Q2 a!q k!3))");
+        let (c, names) =
+            canonical("(forall ((j!q14 Int)) (= j!q14 j!dk3 m1buf!int !q2 a!Q2 a!q k!7))");
+        assert_eq!(
+            c,
+            "(forall ((j!q1 Int)) (= j!q1 j!dk2 m1buf!int !q2 a!Q2 a!q k!3))"
+        );
         assert_eq!(names, vec!["j!q14", "j!dk3", "k!7"]);
-        let (c, names) = canonical("(declare-fun k!7 () Int)\n(assert (forall ((j!q14 Int)) (= j!q14 k!7 i!2)))");
-        assert_eq!(c, "(declare-fun k!1 () Int)\n(assert (forall ((j!q2 Int)) (= j!q2 k!1 i!3)))");
+        let (c, names) = canonical(
+            "(declare-fun k!7 () Int)\n(assert (forall ((j!q14 Int)) (= j!q14 k!7 i!2)))",
+        );
+        assert_eq!(
+            c,
+            "(declare-fun k!1 () Int)\n(assert (forall ((j!q2 Int)) (= j!q2 k!1 i!3)))"
+        );
         assert_eq!(names, vec!["k!7"]);
         // a declared `?x7` is shared across the query; a declared `assert` does not end the declarations
         let (c, names) = canonical("(declare-fun ?x7 () Int)\n(declare-fun assert () Int)\n(declare-fun x!8 () Int)\n(assert (= ?x7 assert x!8))");

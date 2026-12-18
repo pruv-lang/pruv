@@ -60,7 +60,8 @@ unsafe fn take_message(p: *mut c_char) -> String {
 }
 
 fn cstring(s: &str, what: &str) -> Result<CString> {
-    CString::new(s).map_err(|_| Error::new("invalid_argument", format!("{what} contains a NUL byte")))
+    CString::new(s)
+        .map_err(|_| Error::new("invalid_argument", format!("{what} contains a NUL byte")))
 }
 
 /// Version of the linked LLVM as "major.minor.patch".
@@ -122,7 +123,13 @@ impl MemoryBuffer {
     pub fn copy_of(data: &[u8], name: &str) -> Result<MemoryBuffer> {
         let n = cstring(name, "buffer name")?;
         // SAFETY: the Copy variant duplicates [data, data+len); name is read during the call.
-        let p = unsafe { LLVMCreateMemoryBufferWithMemoryRangeCopy(data.as_ptr() as *const c_char, data.len(), n.as_ptr()) };
+        let p = unsafe {
+            LLVMCreateMemoryBufferWithMemoryRangeCopy(
+                data.as_ptr() as *const c_char,
+                data.len(),
+                n.as_ptr(),
+            )
+        };
         if p.is_null() {
             return Err(Error::new("llvm_error", "cannot create memory buffer"));
         }
@@ -165,17 +172,28 @@ impl<'c> Module<'c> {
             let msg = unsafe { take_message(err) };
             return Err(Error::new("ir_parse", msg.trim_end().to_string()));
         }
-        Ok(Module { raw: m, _ctx: PhantomData })
+        Ok(Module {
+            raw: m,
+            _ctx: PhantomData,
+        })
     }
 
     pub fn triple(&self) -> String {
         // SAFETY: returns a pointer into the module (not owned); copied at once.
-        unsafe { CStr::from_ptr(LLVMGetTarget(self.raw)).to_string_lossy().into_owned() }
+        unsafe {
+            CStr::from_ptr(LLVMGetTarget(self.raw))
+                .to_string_lossy()
+                .into_owned()
+        }
     }
 
     pub fn data_layout(&self) -> String {
         // SAFETY: as triple().
-        unsafe { CStr::from_ptr(LLVMGetDataLayoutStr(self.raw)).to_string_lossy().into_owned() }
+        unsafe {
+            CStr::from_ptr(LLVMGetDataLayoutStr(self.raw))
+                .to_string_lossy()
+                .into_owned()
+        }
     }
 
     pub fn set_triple(&self, t: &str) -> Result<()> {
@@ -196,12 +214,19 @@ impl<'c> Module<'c> {
         let mut err: *mut c_char = ptr::null_mut();
         // SAFETY: module is live; ReturnStatusAction never aborts; err freed by take_message.
         let bad = unsafe {
-            LLVMVerifyModule(self.raw, LLVMVerifierFailureAction::LLVMReturnStatusAction, &mut err)
+            LLVMVerifyModule(
+                self.raw,
+                LLVMVerifierFailureAction::LLVMReturnStatusAction,
+                &mut err,
+            )
         };
         // SAFETY: err is null or LLVM-allocated.
         let msg = unsafe { take_message(err) };
         if bad != 0 {
-            return Err(Error::new("ir_verify", format!("{stage}: {}", msg.trim_end())));
+            return Err(Error::new(
+                "ir_verify",
+                format!("{stage}: {}", msg.trim_end()),
+            ));
         }
         Ok(())
     }
@@ -274,7 +299,10 @@ impl TargetMachine {
         if bad != 0 {
             // SAFETY: err null or LLVM-allocated.
             let msg = unsafe { take_message(err) };
-            return Err(Error::new("llvm_target", format!("{llvm_triple}: {}", msg.trim_end())));
+            return Err(Error::new(
+                "llvm_target",
+                format!("{llvm_triple}: {}", msg.trim_end()),
+            ));
         }
         // SAFETY: all pointers valid; the machine is owned by the wrapper (disposed in Drop).
         let raw = unsafe {
@@ -289,7 +317,10 @@ impl TargetMachine {
             )
         };
         if raw.is_null() {
-            return Err(Error::new("llvm_target", format!("cannot create target machine for {llvm_triple}")));
+            return Err(Error::new(
+                "llvm_target",
+                format!("cannot create target machine for {llvm_triple}"),
+            ));
         }
         Ok(TargetMachine { raw })
     }
@@ -317,7 +348,13 @@ impl Drop for TargetMachine {
 // ------------------------------------------------------------ high level
 
 /// `obj` pipeline: parse → triple/datalayout → verify → default<O2> → verify → object file.
-pub fn compile_ir_to_object(ir: &[u8], name: &str, target: &Target, cpu: &Cpu, out: &Path) -> Result<()> {
+pub fn compile_ir_to_object(
+    ir: &[u8],
+    name: &str,
+    target: &Target,
+    cpu: &Cpu,
+    out: &Path,
+) -> Result<()> {
     let ctx = Context::new();
     let module = Module::parse(&ctx, name, ir)?;
     let (cpu_name, features) = cpu.resolve(target)?;
@@ -329,7 +366,10 @@ pub fn compile_ir_to_object(ir: &[u8], name: &str, target: &Target, cpu: &Cpu, o
     } else if !triples_compatible(&have, &target.llvm_triple) {
         return Err(Error::new(
             "target_mismatch",
-            format!("input triple '{have}' differs from target '{}'", target.public),
+            format!(
+                "input triple '{have}' differs from target '{}'",
+                target.public
+            ),
         ));
     } else {
         // Compatible (same arch/OS/env, version suffix may differ): normalise to the table's triple.
@@ -362,7 +402,10 @@ pub fn undefined_symbols(object: &[u8], name: &str) -> Result<Vec<String>> {
     unsafe {
         let obj = LLVMCreateObjectFile(buf.into_raw());
         if obj.is_null() {
-            return Err(Error::new("object_read", format!("{name}: not a readable object file")));
+            return Err(Error::new(
+                "object_read",
+                format!("{name}: not a readable object file"),
+            ));
         }
         let sym = LLVMGetSymbols(obj);
         let sect = LLVMGetSections(obj);
@@ -394,7 +437,10 @@ pub fn defined_symbols(object: &[u8], name: &str) -> Result<Vec<String>> {
     unsafe {
         let obj = LLVMCreateObjectFile(buf.into_raw());
         if obj.is_null() {
-            return Err(Error::new("object_read", format!("{name}: not a readable object file")));
+            return Err(Error::new(
+                "object_read",
+                format!("{name}: not a readable object file"),
+            ));
         }
         let sym = LLVMGetSymbols(obj);
         let sect = LLVMGetSections(obj);

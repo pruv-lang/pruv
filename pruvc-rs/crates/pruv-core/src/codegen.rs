@@ -8,12 +8,15 @@ use crate::ast::*;
 use crate::check::field_place;
 use crate::diagnostic::PruvError;
 use crate::emit_common::{
-    emit_public_types_with, fast_forall, fuse_map, is_spec_fn, is_user_key, key_name, make_type_table, match_sorted_requires, rstr, rty, rty_g,
-    show, src_name, try_conv, try_conv_g, try_cty, try_cty_g,
+    emit_public_types_with, fast_forall, fuse_map, is_spec_fn, is_user_key, key_name,
+    make_type_table, match_sorted_requires, rstr, rty, rty_g, show, src_name, try_conv, try_conv_g,
+    try_cty, try_cty_g,
 };
 use crate::foreign::{catalog_fn, is_catalog};
 use crate::foreign_codegen::ForeignGen;
-use crate::gtype::{is_g3_key, key_is_collection, key_is_collection_owner, key_is_vec_slice_arg, mk_option, GType};
+use crate::gtype::{
+    is_g3_key, key_is_collection, key_is_collection_owner, key_is_vec_slice_arg, mk_option, GType,
+};
 use crate::inline_policy::{inline_policy, PIN_ALWAYS, PIN_INLINE};
 use crate::pyrepr::repr_str;
 use crate::typeinfo::{array_elem_name, is_array_name, uses_array_type, uses_str, TypeTable};
@@ -28,7 +31,9 @@ pub(crate) fn match_moves_binder(x: &Match) -> bool {
 /// match_moves_binder, where a bare `Some(b)` of a binder `b` whose type `owns` (a record holding buffers) also moves
 /// it (SD-LANG-17, b18: Rust moves the binder out of a by-value match, as for `Some(move b)`)
 pub(crate) fn match_moves_binder_with(x: &Match, owns: &dyn Fn(&str) -> bool) -> bool {
-    if x.borrow { return false; }
+    if x.borrow {
+        return false;
+    }
     x.arms.iter().any(|a| {
         let mut found = false;
         if a.enum_name.is_some() && !a.binders.is_empty() {
@@ -42,7 +47,9 @@ pub(crate) fn match_moves_binder_with(x: &Match, owns: &dyn Fn(&str) -> bool) ->
                     }
                     crate::foreign_shim::Node::Expr(Expr::Ctor(c)) if c.name == "Some" => {
                         if let Some(Expr::Var(v)) = c.arg.as_deref() {
-                            if a.binders.iter().any(|b| *b == v.name) && v.ty.as_deref().is_some_and(|t| owns(t)) {
+                            if a.binders.iter().any(|b| *b == v.name)
+                                && v.ty.as_deref().is_some_and(|t| owns(t))
+                            {
                                 found = true;
                             }
                         }
@@ -639,7 +646,15 @@ fn pruv_proc_spawn_null(program: &str, args: &pruv_ProcessArgs, cwd: &str, detac
 /// dropped, so an empty or unknown hook leaves no fault path at all.
 pub fn proc_prelude(hook: &str) -> String {
     let mut out: Vec<String> = Vec::new();
-    for line in [PROC_PRELUDE, PROC_PLATFORM, PROC_STREAMS, proc_observers!("&::std::vec::Vec<u8>")].into_iter().flat_map(|s| s.split('\n')) {
+    for line in [
+        PROC_PRELUDE,
+        PROC_PLATFORM,
+        PROC_STREAMS,
+        proc_observers!("&::std::vec::Vec<u8>"),
+    ]
+    .into_iter()
+    .flat_map(|s| s.split('\n'))
+    {
         let t = line.trim_start();
         if let Some(rest) = t.strip_prefix("//@hook ") {
             let (name, code) = match rest.find(' ') {
@@ -935,9 +950,8 @@ pub fn net_prelude(hook: &str) -> String {
 fn uses_budget(s: &str) -> bool {
     let b = s.as_bytes();
     let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
-    s.match_indices("pruv_budget").any(|(i, m)| {
-        (i == 0 || !word(b[i - 1])) && b.get(i + m.len()).map_or(true, |&c| !word(c))
-    })
+    s.match_indices("pruv_budget")
+        .any(|(i, m)| (i == 0 || !word(b[i - 1])) && b.get(i + m.len()).map_or(true, |&c| !word(c)))
 }
 
 pub const G6_PRELUDE: &str = r##"#[allow(dead_code)]
@@ -1157,11 +1171,20 @@ pub(crate) fn static_str_fn(f: &Function) -> bool {
 
 /// A literal table stores static str views. Returning a selected cell copies the view.
 fn static_table_fn(f: &Function) -> bool {
-    if f.ret != "str" || f.foreign.is_some() || !f.tparams.is_empty() || f.borrowed_result || f.cost.is_some() || f.pred {
+    if f.ret != "str"
+        || f.foreign.is_some()
+        || !f.tparams.is_empty()
+        || f.borrowed_result
+        || f.cost.is_some()
+        || f.pred
+    {
         return false;
     }
-    let [Stmt::Let(table), Stmt::Return(ret)] = f.body.as_slice() else { return false };
-    !table.mutable && GType::from_key(&table.ty).is_fixed_str()
+    let [Stmt::Let(table), Stmt::Return(ret)] = f.body.as_slice() else {
+        return false;
+    };
+    !table.mutable
+        && GType::from_key(&table.ty).is_fixed_str()
         && matches!(&table.value, Expr::Call(c) if crate::ast::is_array_lit(&c.name))
         && matches!(&ret.value, Some(Expr::Index(i)) if matches!(i.array.as_ref(), Expr::Var(v) if v.name == table.name))
 }
@@ -1182,8 +1205,14 @@ fn literal_shape(f: &Function, allow_empty: bool) -> bool {
         })
     }
     let mut any = false;
-    f.ret == "str" && f.foreign.is_none() && f.tparams.is_empty() && !f.borrowed_result && f.cost.is_none()
-        && !f.pred && literal_returns(&f.body, &mut any, allow_empty) && any
+    f.ret == "str"
+        && f.foreign.is_none()
+        && f.tparams.is_empty()
+        && !f.borrowed_result
+        && f.cost.is_none()
+        && !f.pred
+        && literal_returns(&f.body, &mut any, allow_empty)
+        && any
 }
 
 /// R-6g9-19 (STR-LIT-1): an allocating literal text fn. A `! alloc` user fn of the R-6g9-19 shape (the empty literal
@@ -1192,43 +1221,70 @@ fn literal_shape(f: &Function, allow_empty: bool) -> bool {
 /// argument, `len`, a borrow-only `let x: str`) calls the twin, so it allocates nothing, as hand Rust's `&'static str`
 /// const fn; every other use keeps the owned call.
 pub(crate) fn lit_text_fn(f: &Function) -> bool {
-    f.effects.iter().any(|e| e == "alloc") && literal_shape(f, true)
-        && f.params.iter().all(|p| !p.take && p.mode_pos.is_none() && !p.by_ref && p.refine.is_none()
-            && (p.ty == "bool" || crate::intwidth::of(&p.ty).is_some()))
+    f.effects.iter().any(|e| e == "alloc")
+        && literal_shape(f, true)
+        && f.params.iter().all(|p| {
+            !p.take
+                && p.mode_pos.is_none()
+                && !p.by_ref
+                && p.refine.is_none()
+                && (p.ty == "bool" || crate::intwidth::of(&p.ty).is_some())
+        })
 }
 
 /// R-6g9-19: the first call of a static text fn that is not the whole value of one of `statics` (line, col, name).
 /// R-6g9-19: the first call of a static text fn inside `e`
-pub(crate) fn static_str_call(e: &Expr, fmap: &HashMap<String, &Function>) -> Option<(i64, i64, String)> {
+pub(crate) fn static_str_call(
+    e: &Expr,
+    fmap: &HashMap<String, &Function>,
+) -> Option<(i64, i64, String)> {
     if let Expr::Call(c) = e {
         if fmap.get(&c.name).is_some_and(|g| static_str_fn(g)) {
             return Some((c.line, c.col, c.name.clone()));
         }
     }
-    crate::refine::kids(e).into_iter().find_map(|k| static_str_call(k, fmap))
+    crate::refine::kids(e)
+        .into_iter()
+        .find_map(|k| static_str_call(k, fmap))
 }
 
-pub(crate) fn static_str_misuse(f: &Function, fmap: &HashMap<String, &Function>, statics: &HashSet<String>) -> Option<(i64, i64, String)> {
+pub(crate) fn static_str_misuse(
+    f: &Function,
+    fmap: &HashMap<String, &Function>,
+    statics: &HashSet<String>,
+) -> Option<(i64, i64, String)> {
     use static_str_call as ex;
     /// LG7-12: the value of a static text local: a static call may be a result arm of a value `if` / `match`; its
     /// arguments, conditions, scrutinees and guards keep the rule
     fn arm(e: &Expr, fmap: &HashMap<String, &Function>) -> Option<(i64, i64, String)> {
         match e {
-            Expr::Call(c) if crate::ast::ValueIf::matches(c) || crate::ast::ValueMatch::matches(c) =>
-                ex(&c.args[0], fmap).or_else(|| c.args[1..].iter().find_map(|a| arm(a, fmap))),
-            Expr::Call(c) if c.name == crate::ast::ARM_GUARD && c.args.len() == 2 =>
-                ex(&c.args[0], fmap).or_else(|| arm(&c.args[1], fmap)),
-            Expr::Call(c) if fmap.get(&c.name).is_some_and(|g| static_str_fn(g)) => c.args.iter().find_map(|a| ex(a, fmap)),
+            Expr::Call(c)
+                if crate::ast::ValueIf::matches(c) || crate::ast::ValueMatch::matches(c) =>
+            {
+                ex(&c.args[0], fmap).or_else(|| c.args[1..].iter().find_map(|a| arm(a, fmap)))
+            }
+            Expr::Call(c) if c.name == crate::ast::ARM_GUARD && c.args.len() == 2 => {
+                ex(&c.args[0], fmap).or_else(|| arm(&c.args[1], fmap))
+            }
+            Expr::Call(c) if fmap.get(&c.name).is_some_and(|g| static_str_fn(g)) => {
+                c.args.iter().find_map(|a| ex(a, fmap))
+            }
             v => ex(v, fmap),
         }
     }
-    fn block(stmts: &[Stmt], fmap: &HashMap<String, &Function>, statics: &HashSet<String>) -> Option<(i64, i64, String)> {
+    fn block(
+        stmts: &[Stmt],
+        fmap: &HashMap<String, &Function>,
+        statics: &HashSet<String>,
+    ) -> Option<(i64, i64, String)> {
         stmts.iter().find_map(|st| match st {
             Stmt::Let(x) if statics.contains(&x.name) => arm(&x.value, fmap),
             Stmt::Let(x) => ex(&x.value, fmap),
             Stmt::Assign(x) => ex(&x.value, fmap),
             Stmt::IndexAssign(x) => ex(&x.index, fmap).or_else(|| ex(&x.value, fmap)),
-            Stmt::If(x) => ex(&x.cond, fmap).or_else(|| block(&x.then, fmap, statics)).or_else(|| block(&x.els, fmap, statics)),
+            Stmt::If(x) => ex(&x.cond, fmap)
+                .or_else(|| block(&x.then, fmap, statics))
+                .or_else(|| block(&x.els, fmap, statics)),
             Stmt::While(x) => ex(&x.cond, fmap)
                 .or_else(|| x.invariants.iter().find_map(|i| ex(i, fmap)))
                 .or_else(|| ex(&x.decreases, fmap))
@@ -1242,26 +1298,43 @@ pub(crate) fn static_str_misuse(f: &Function, fmap: &HashMap<String, &Function>,
             Stmt::ExprStmt(x) => ex(&x.expr, fmap),
             Stmt::FieldAssign(x) => ex(&x.value, fmap),
             Stmt::Par(x) => x.calls.iter().find_map(|c| ex(c, fmap)),
-            Stmt::Match(x) => ex(&x.scrutinee, fmap).or_else(|| x.arms.iter().find_map(|a| block(&a.body, fmap, statics))),
+            Stmt::Match(x) => ex(&x.scrutinee, fmap)
+                .or_else(|| x.arms.iter().find_map(|a| block(&a.body, fmap, statics))),
         })
     }
-    f.requires.iter().chain(&f.ensures).chain(&f.decreases).chain(&f.cost).find_map(|e| ex(e, fmap))
+    f.requires
+        .iter()
+        .chain(&f.ensures)
+        .chain(&f.decreases)
+        .chain(&f.cost)
+        .find_map(|e| ex(e, fmap))
         .or_else(|| block(&f.body, fmap, statics))
 }
 
 /// R-6g8-3 (LG7-12): a static text initialiser: a string literal, a static text call (or, with `lit`, a STR-LIT-1
 /// twin call), or a value `if` / value `match` whose every result arm is one. Conditions, scrutinees and guards are
 /// not judged here (they keep their own rules).
-pub(crate) fn static_init(e: &Expr, fmap: &HashMap<String, &Function>, lit: &HashSet<String>) -> bool {
+pub(crate) fn static_init(
+    e: &Expr,
+    fmap: &HashMap<String, &Function>,
+    lit: &HashSet<String>,
+) -> bool {
     match e {
         Expr::StrLit(_) => true,
-        Expr::Call(c) if crate::ast::ValueIf::matches(c) => c.args[1..].iter().all(|a| static_init(a, fmap, lit)),
+        Expr::Call(c) if crate::ast::ValueIf::matches(c) => {
+            c.args[1..].iter().all(|a| static_init(a, fmap, lit))
+        }
         // a view match (R-6e-31h, a borrowed `Option<String>` scrutinee) only views its scrutinee; its arms are judged
-        Expr::Call(c) if crate::ast::ValueMatch::matches(c) => c.args.len() > 1
-            && c.args[1..].iter().all(|a| static_init(a, fmap, lit)),
+        Expr::Call(c) if crate::ast::ValueMatch::matches(c) => {
+            c.args.len() > 1 && c.args[1..].iter().all(|a| static_init(a, fmap, lit))
+        }
         // P9a-7: a guarded arm value before the checker lowers it
-        Expr::Call(c) if c.name == crate::ast::ARM_GUARD && c.args.len() == 2 => static_init(&c.args[1], fmap, lit),
-        Expr::Call(c) => lit.contains(&c.name) || fmap.get(&c.name).is_some_and(|g| static_str_fn(g)),
+        Expr::Call(c) if c.name == crate::ast::ARM_GUARD && c.args.len() == 2 => {
+            static_init(&c.args[1], fmap, lit)
+        }
+        Expr::Call(c) => {
+            lit.contains(&c.name) || fmap.get(&c.name).is_some_and(|g| static_str_fn(g))
+        }
         _ => false,
     }
 }
@@ -1271,14 +1344,23 @@ pub(crate) fn static_select(e: &Expr) -> bool {
     matches!(e, Expr::Call(c) if crate::ast::ValueIf::matches(c) || crate::ast::ValueMatch::matches(c))
 }
 
-pub(crate) fn static_str_locals(f: &Function, fmap: &HashMap<String, &Function>) -> HashSet<String> {
+pub(crate) fn static_str_locals(
+    f: &Function,
+    fmap: &HashMap<String, &Function>,
+) -> HashSet<String> {
     static_str_locals_with(f, fmap, &HashSet::new(), false, &HashSet::new()).0
 }
 
 /// static_str_locals, where a borrow-only `let x: str = g(..);` of a `lit` fn (STR-LIT-1 twin calls) also counts,
 /// and with `mut_lits` (STR-COPY-1, verified Rust only) a borrow-only `let mut x: str = "a";` whose every
 /// assignment is a string literal counts too (`let mut x: &'static str`)
-pub(crate) fn static_str_locals_with(f: &Function, fmap: &HashMap<String, &Function>, lit: &HashSet<String>, mut_lits: bool, direct: &HashSet<String>) -> (HashSet<String>, HashSet<String>) {
+pub(crate) fn static_str_locals_with(
+    f: &Function,
+    fmap: &HashMap<String, &Function>,
+    lit: &HashSet<String>,
+    mut_lits: bool,
+    direct: &HashSet<String>,
+) -> (HashSet<String>, HashSet<String>) {
     struct Scan<'m, 'f> {
         // LLVM permits allocating literal tables only as direct initializers, and
         // only at a unique binding. Compound initializers retain their old rules.
@@ -1328,11 +1410,18 @@ pub(crate) fn static_str_locals_with(f: &Function, fmap: &HashMap<String, &Funct
                     self.visit(&c.args[0], true);
                     for (a, v) in crate::ast::ValueMatch::arms(c).iter().zip(&c.args[1..]) {
                         let mut names = HashSet::new();
-                        a.binders.iter().for_each(|b| crate::check::pat_slot_names(b, &mut names));
-                        a.pats.iter().flatten().for_each(|p| crate::check::pat_tuple_names(p, &mut names));
+                        a.binders
+                            .iter()
+                            .for_each(|b| crate::check::pat_slot_names(b, &mut names));
+                        a.pats
+                            .iter()
+                            .flatten()
+                            .for_each(|p| crate::check::pat_tuple_names(p, &mut names));
                         // a slice arm's rest binder (`[_, t @ ..]`) is spelled in its ctor
                         if let Some(Some(r)) = crate::check::slice_arm_shape(&a.ctor) {
-                            if !r.is_empty() { names.insert(r.to_string()); }
+                            if !r.is_empty() {
+                                names.insert(r.to_string());
+                            }
                         }
                         let depth = self.hidden.len();
                         self.hidden.extend(names);
@@ -1346,15 +1435,30 @@ pub(crate) fn static_str_locals_with(f: &Function, fmap: &HashMap<String, &Funct
                 }
                 Expr::Call(c) => {
                     let n = c.name.as_str();
-                    let flags: Vec<bool> = if n == "pruv_find" { vec![true; 2] } else if (matches!(n, "len" | "str_bytes") && c.args.len() == 1) || (matches!(n, "subview" | "substr" | "pruv_rfind_char" | "pruv_matches_count") && !c.args.is_empty()) {
+                    let flags: Vec<bool> = if n == "pruv_find" {
+                        vec![true; 2]
+                    } else if (matches!(n, "len" | "str_bytes") && c.args.len() == 1)
+                        || (matches!(
+                            n,
+                            "subview" | "substr" | "pruv_rfind_char" | "pruv_matches_count"
+                        ) && !c.args.is_empty())
+                    {
                         (0..c.args.len()).map(|i| i == 0).collect()
                     } else if let Some(g) = self.fmap.get(n) {
                         (0..c.args.len())
-                            .map(|i| g.params.get(i).map_or(false, |p| p.ty == "str" && p.mode_pos.is_none() && !p.take))
+                            .map(|i| {
+                                g.params.get(i).map_or(false, |p| {
+                                    p.ty == "str" && p.mode_pos.is_none() && !p.take
+                                })
+                            })
                             .collect()
                     } else if let Some(cf) = catalog_fn(n) {
                         (0..c.args.len())
-                            .map(|i| cf.params.get(i).map_or(false, |p| p.ty == GType::str() && !p.inout && !p.take))
+                            .map(|i| {
+                                cf.params
+                                    .get(i)
+                                    .map_or(false, |p| p.ty == GType::str() && !p.inout && !p.take)
+                            })
                             .collect()
                     } else {
                         vec![false; c.args.len()]
@@ -1379,12 +1483,16 @@ pub(crate) fn static_str_locals_with(f: &Function, fmap: &HashMap<String, &Funct
                             // Complex argument evaluation stays in the original owned-call
                             // path, including its nested temporaries and cleanup on failure.
                             if matches!(&x.value, Expr::Call(c) if self.direct.contains(&c.name)
-                                && c.args.iter().all(|a| matches!(a, Expr::Var(_) | Expr::BoolLit(_) | Expr::IntLit(_)))) {
+                                && c.args.iter().all(|a| matches!(a, Expr::Var(_) | Expr::BoolLit(_) | Expr::IntLit(_))))
+                            {
                                 self.direct_lets.insert(x.name.clone());
                             } else if static_init(&x.value, self.fmap, self.lit) {
                                 self.lets.push(x.name.clone());
                             }
-                        } else if self.mut_lits && x.mutable && x.ty == "str" && x.refine.is_none()
+                        } else if self.mut_lits
+                            && x.mutable
+                            && x.ty == "str"
+                            && x.refine.is_none()
                             && matches!(&x.value, Expr::StrLit(l) if !l.empty)
                         {
                             self.lets.push(x.name.clone());
@@ -1451,9 +1559,27 @@ pub(crate) fn static_str_locals_with(f: &Function, fmap: &HashMap<String, &Funct
             }
         }
     }
-    let mut sc = Scan { direct, direct_lets: HashSet::new(), mut_lits, lit, fmap, lets: Vec::new(), binders: f.params.iter().map(|p| p.name.clone()).collect(), mutable: HashSet::new(), bad: HashSet::new(), hidden: Vec::new() };
+    let mut sc = Scan {
+        direct,
+        direct_lets: HashSet::new(),
+        mut_lits,
+        lit,
+        fmap,
+        lets: Vec::new(),
+        binders: f.params.iter().map(|p| p.name.clone()).collect(),
+        mutable: HashSet::new(),
+        bad: HashSet::new(),
+        hidden: Vec::new(),
+    };
     sc.block(&f.body);
-    let Scan { lets, mut direct_lets, binders, mutable, bad, .. } = sc;
+    let Scan {
+        lets,
+        mut direct_lets,
+        binders,
+        mutable,
+        bad,
+        ..
+    } = sc;
     if !direct_lets.is_empty() {
         direct_lets.retain(|n| !bad.contains(n));
         let mut seen = HashSet::new();
@@ -1463,10 +1589,13 @@ pub(crate) fn static_str_locals_with(f: &Function, fmap: &HashMap<String, &Funct
             }
         }
     }
-    let statics = lets.iter()
+    let statics = lets
+        .iter()
         .filter(|n| {
             let count = binders.iter().filter(|b| *b == *n).count();
-            !bad.contains(*n) && (count == 1 || !mutable.contains(*n) && lets.iter().filter(|b| *b == *n).count() == count)
+            !bad.contains(*n)
+                && (count == 1
+                    || !mutable.contains(*n) && lets.iter().filter(|b| *b == *n).count() == count)
         })
         .cloned()
         .collect();
@@ -1507,7 +1636,9 @@ fn fixed_key(t: &str) -> Option<GType> {
 
 /// Arrays whose slots are read and written directly at their declared Rust type.
 fn direct_elem(t: &str) -> Option<GType> {
-    if array_elem_name(t) == Some("f64") { return Some(GType::f64()); }
+    if array_elem_name(t) == Some("f64") {
+        return Some(GType::f64());
+    }
     fixed_key(t)?.fixed_parts().map(|(e, _)| e.clone())
 }
 
@@ -1528,25 +1659,49 @@ fn fast_view(q: &Quant) -> Quant {
         match e {
             Expr::Unary(u) if u.op == "-" => match &*u.operand {
                 Expr::IntLit(l) if !l.value.starts_with('-') && l.value.parse::<i128>().is_ok() => {
-                    Expr::IntLit(IntLit { value: format!("-{}", l.value), ..l.clone() })
+                    Expr::IntLit(IntLit {
+                        value: format!("-{}", l.value),
+                        ..l.clone()
+                    })
                 }
                 _ => e.clone(),
             },
-            Expr::Unary(u) => Expr::Unary(Unary { operand: Box::new(walk(&u.operand)), ..u.clone() }),
-            Expr::Binary(b) => {
-                Expr::Binary(Binary { left: Box::new(walk(&b.left)), right: Box::new(walk(&b.right)), ..b.clone() })
-            }
-            Expr::Index(ix) => Expr::Index(Index { array: Box::new(walk(&ix.array)), index: Box::new(walk(&ix.index)), ..ix.clone() }),
-            Expr::Call(c) if c.name == "len" => Expr::Call(Call { args: c.args.iter().map(walk).collect(), ..c.clone() }),
-            Expr::Var(v) if v.ty.as_deref() == Some("vec<i64>") => Expr::Var(Var { ty: Some("array".to_string()), ..v.clone() }),
+            Expr::Unary(u) => Expr::Unary(Unary {
+                operand: Box::new(walk(&u.operand)),
+                ..u.clone()
+            }),
+            Expr::Binary(b) => Expr::Binary(Binary {
+                left: Box::new(walk(&b.left)),
+                right: Box::new(walk(&b.right)),
+                ..b.clone()
+            }),
+            Expr::Index(ix) => Expr::Index(Index {
+                array: Box::new(walk(&ix.array)),
+                index: Box::new(walk(&ix.index)),
+                ..ix.clone()
+            }),
+            Expr::Call(c) if c.name == "len" => Expr::Call(Call {
+                args: c.args.iter().map(walk).collect(),
+                ..c.clone()
+            }),
+            Expr::Var(v) if v.ty.as_deref() == Some("vec<i64>") => Expr::Var(Var {
+                ty: Some("array".to_string()),
+                ..v.clone()
+            }),
             _ => e.clone(),
         }
     }
-    Quant { body: Box::new(walk(&q.body)), ..q.clone() }
+    Quant {
+        body: Box::new(walk(&q.body)),
+        ..q.clone()
+    }
 }
 
 fn elem_of(e: &Expr) -> &'static str {
-    expr_ty(e).as_deref().and_then(array_elem_name).unwrap_or("i64")
+    expr_ty(e)
+        .as_deref()
+        .and_then(array_elem_name)
+        .unwrap_or("i64")
 }
 
 /// Checked integer operation and its runtime failure message.
@@ -1638,7 +1793,10 @@ fn contract_op_name(op: &str) -> Option<&'static str> {
 /// LG7: Python contract_op_helper(op): i128 contract value of a bit operator, undefined outside i64
 fn contract_op_helper(op: &str) -> String {
     let check = if op == "<<" || op == ">>" {
-        format!("if b < 0 || b >= 64 {{ pruv_ud(\"shift count outside 0..64 in {}\") }}", op)
+        format!(
+            "if b < 0 || b >= 64 {{ pruv_ud(\"shift count outside 0..64 in {}\") }}",
+            op
+        )
     } else {
         format!("if b < (i64::MIN as i128) || b > (i64::MAX as i128) {{ pruv_ud(\"argument outside i64 in {}\") }}", op)
     };
@@ -1695,12 +1853,14 @@ fn f64_args(n: &str, args: &[Expr], mut emit: impl FnMut(&Expr) -> R<String>) ->
     let bounded = matches!((n, args),
         ("f64_max", [Expr::Call(r), Expr::IntLit(k)] | [Expr::IntLit(k), Expr::Call(r)])
             if r.name == "f64_round" && k.value.parse::<f64>().is_ok_and(|v| v > 0.0));
-    args.iter().map(|e| {
-        if let (true, Expr::Call(r)) = (bounded, e) {
-            return Ok(format!("({}).round()", emit(arg(&r.args, 0)?)?));
-        }
-        emit(e)
-    }).collect()
+    args.iter()
+        .map(|e| {
+            if let (true, Expr::Call(r)) = (bounded, e) {
+                return Ok(format!("({}).round()", emit(arg(&r.args, 0)?)?));
+            }
+            emit(e)
+        })
+        .collect()
 }
 
 /// P18a (R-6z1): the f64 builtins as Rust f64 methods; `None` when `n` is not one of them
@@ -1717,9 +1877,12 @@ fn f64_method(n: &str, a: &[String]) -> Option<String> {
         "pruv_round_away" => format!("({}).round()", at(0)),
         "f64_ceil" => format!("({}).ceil()", at(0)),
         "f64_floor" => format!("({}).floor()", at(0)),
-        "f64_round" => format!("{{ let pruv_rx: f64 = {}; let pruv_rr = pruv_rx.floor(); \
+        "f64_round" => format!(
+            "{{ let pruv_rx: f64 = {}; let pruv_rr = pruv_rx.floor(); \
 let pruv_rv = if pruv_rx - pruv_rr >= 0.5 {{ pruv_rr + 1.0 }} else {{ pruv_rr }}; \
-if pruv_rv == 0.0 {{ pruv_rv.copysign(pruv_rx) }} else {{ pruv_rv }} }}", at(0)),
+if pruv_rv == 0.0 {{ pruv_rv.copysign(pruv_rx) }} else {{ pruv_rv }} }}",
+            at(0)
+        ),
         "f64_pow" => format!("({}).powf({})", at(0), at(1)),
         "f64_ln" => format!("({}).ln()", at(0)),
         "f64_sqrt" => format!("({}).sqrt()", at(0)),
@@ -1756,7 +1919,9 @@ fn str_cmp_zero(b: &crate::ast::Binary) -> Option<(&Call, &str)> {
 }
 
 fn byte_comparison(call: &Call) -> bool {
-    call.args.iter().any(|e| expr_ty(e).as_deref() == Some("array_u8"))
+    call.args
+        .iter()
+        .any(|e| expr_ty(e).as_deref() == Some("array_u8"))
 }
 
 fn expr_ty(e: &Expr) -> &Option<String> {
@@ -1787,7 +1952,9 @@ fn expr_ty(e: &Expr) -> &Option<String> {
 fn large_size_literal(ty: &str, value: &str) -> bool {
     match ty {
         "usize" => value.parse::<u64>().is_ok_and(|v| v > u32::MAX as u64),
-        "isize" => value.parse::<i64>().is_ok_and(|v| i32::try_from(v).is_err()),
+        "isize" => value
+            .parse::<i64>()
+            .is_ok_and(|v| i32::try_from(v).is_err()),
         _ => false,
     }
 }
@@ -1798,7 +1965,11 @@ fn literal_only(e: &Expr) -> bool {
         Expr::IntLit(l) => l.kind != LitKind::Float,
         Expr::Unary(u) => u.op == "-" && literal_only(&u.operand),
         Expr::Call(c) if width_call(&c.name) => c.args.iter().all(literal_only),
-        Expr::Call(c) => matches!(c.name.as_str(), "usize" | "isize") && c.args.len() == 1 && literal_only(&c.args[0]),
+        Expr::Call(c) => {
+            matches!(c.name.as_str(), "usize" | "isize")
+                && c.args.len() == 1
+                && literal_only(&c.args[0])
+        }
         Expr::Binary(b) => literal_only(&b.left) && literal_only(&b.right),
         _ => false,
     }
@@ -1809,7 +1980,9 @@ fn literal_value(e: &Expr) -> Option<i128> {
     match e {
         Expr::IntLit(l) if l.kind != LitKind::Float => l.value.parse().ok(),
         Expr::Unary(u) if u.op == "-" => literal_value(&u.operand)?.checked_neg(),
-        Expr::Call(c) if matches!(c.name.as_str(), "usize" | "isize") && c.args.len() == 1 => literal_value(&c.args[0]),
+        Expr::Call(c) if matches!(c.name.as_str(), "usize" | "isize") && c.args.len() == 1 => {
+            literal_value(&c.args[0])
+        }
         Expr::Call(c) if width_call(&c.name) && c.args.len() == 2 => {
             let (l, r) = (literal_value(&c.args[0])?, literal_value(&c.args[1])?);
             match c.name.as_str() {
@@ -1845,7 +2018,9 @@ fn literal_value(e: &Expr) -> Option<i128> {
 fn literal_fits_32(e: &Expr) -> bool {
     let fits = match expr_ty(e).as_deref() {
         Some("usize") => literal_value(e).is_some_and(|v| (0..=u32::MAX as i128).contains(&v)),
-        Some("isize") => literal_value(e).is_some_and(|v| (i32::MIN as i128..=i32::MAX as i128).contains(&v)),
+        Some("isize") => {
+            literal_value(e).is_some_and(|v| (i32::MIN as i128..=i32::MAX as i128).contains(&v))
+        }
         _ => true,
     };
     fits && match e {
@@ -1864,8 +2039,19 @@ fn shift_count_below_32(count: &Expr) -> bool {
 /// A conversion to usize/isize whose result feeds another conversion: it converts at the wide width.
 fn size_conversion(e: &Expr) -> Option<&'static str> {
     match e {
-        Expr::Call(c) if c.args.len() == 1 && expr_ty(&c.args[0]).as_deref().and_then(crate::intwidth::of).is_some_and(|w| !w.is_char()) =>
-            match c.name.as_str() { "usize" => Some("u64"), "isize" => Some("i64"), _ => None },
+        Expr::Call(c)
+            if c.args.len() == 1
+                && expr_ty(&c.args[0])
+                    .as_deref()
+                    .and_then(crate::intwidth::of)
+                    .is_some_and(|w| !w.is_char()) =>
+        {
+            match c.name.as_str() {
+                "usize" => Some("u64"),
+                "isize" => Some("i64"),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }
@@ -1877,27 +2063,46 @@ fn width_call(name: &str) -> bool {
 
 fn wide_size(e: &Expr) -> Option<&'static str> {
     let ty = expr_ty(e).as_deref()?;
-    let wide = match ty { "usize" => "u64", "isize" => "i64", _ => return None };
+    let wide = match ty {
+        "usize" => "u64",
+        "isize" => "i64",
+        _ => return None,
+    };
     match e {
         Expr::IntLit(l) if large_size_literal(ty, &l.value) => Some(wide),
         // A literal or constant expression (with min, max, div_ceil and conversions) may leave the 32-bit range in
         // its result or in an intermediate although each literal fits.
-        Expr::Binary(_) | Expr::Unary(_) | Expr::Call(_) if literal_only(e) && !literal_fits_32(e) => Some(wide),
+        Expr::Binary(_) | Expr::Unary(_) | Expr::Call(_)
+            if literal_only(e) && !literal_fits_32(e) =>
+        {
+            Some(wide)
+        }
         // A shift by a count that may reach 32 shifts at 64 bits.
-        Expr::Binary(b) if matches!(b.op.as_str(), "<<" | ">>") && !shift_count_below_32(&b.right) => Some(wide),
+        Expr::Binary(b)
+            if matches!(b.op.as_str(), "<<" | ">>") && !shift_count_below_32(&b.right) =>
+        {
+            Some(wide)
+        }
         // Shift counts have their own type and form a separate expression.
         Expr::Binary(b) if matches!(b.op.as_str(), "<<" | ">>") => wide_size(&b.left),
         Expr::Binary(b) => wide_size(&b.left).or_else(|| wide_size(&b.right)),
         Expr::Unary(u) => wide_size(&u.operand),
-        Expr::Call(c) if crate::ast::ValueIf::matches(c) || ValueMatch::matches(c) =>
-            c.args[1..].iter().find_map(wide_size),
+        Expr::Call(c) if crate::ast::ValueIf::matches(c) || ValueMatch::matches(c) => {
+            c.args[1..].iter().find_map(wide_size)
+        }
         Expr::Call(c) if width_call(&c.name) => c.args.iter().find_map(wide_size),
         Expr::Call(c) if c.name == ty => match c.args.first()? {
             Expr::IntLit(l) if large_size_literal(ty, &l.value) => Some(wide),
             // A conversion of a pointer-sized conversion (`isize(usize(x))`) keeps the 64-bit value between them.
-            Expr::Call(inner) if matches!(inner.name.as_str(), "usize" | "isize") && inner.args.len() == 1 => Some(wide),
+            Expr::Call(inner)
+                if matches!(inner.name.as_str(), "usize" | "isize") && inner.args.len() == 1 =>
+            {
+                Some(wide)
+            }
             // A conversion between the two pointer-sized types keeps the wide source value.
-            src if matches!(expr_ty(src).as_deref(), Some("usize" | "isize")) => wide_size(src).map(|_| wide),
+            src if matches!(expr_ty(src).as_deref(), Some("usize" | "isize")) => {
+                wide_size(src).map(|_| wide)
+            }
             _ => None,
         },
         _ => None,
@@ -1906,7 +2111,9 @@ fn wide_size(e: &Expr) -> Option<&'static str> {
 
 /// G6: (K, V) of a `hashmap<K,V>` typed expression (Python `a.ty.args[0], a.ty.args[1]`)
 fn map_type_args(e: &Expr) -> R<(GType, GType)> {
-    let t = expr_ty(e).as_deref().ok_or_else(|| "'NoneType' object has no attribute 'args'".to_string())?;
+    let t = expr_ty(e)
+        .as_deref()
+        .ok_or_else(|| "'NoneType' object has no attribute 'args'".to_string())?;
     let g = GType::try_from_key(t)?;
     if g.args.len() < 2 {
         return Err("tuple index out of range".to_string());
@@ -1916,7 +2123,8 @@ fn map_type_args(e: &Expr) -> R<(GType, GType)> {
 
 /// The IndexError of Python `a[i]`
 fn arg(a: &[Expr], i: usize) -> R<&Expr> {
-    a.get(i).ok_or_else(|| "list index out of range".to_string())
+    a.get(i)
+        .ok_or_else(|| "list index out of range".to_string())
 }
 
 /// Python `format(n, "_")`: an underscore every three digits.
@@ -2021,7 +2229,9 @@ fn same_bound(a: &Expr, b: &Expr) -> bool {
 
 /// P5: the Rust label prefix of a labeled loop, `'name: `.
 fn loop_label(label: &Option<String>) -> String {
-    label.as_ref().map_or(String::new(), |l| format!("'{}: ", l))
+    label
+        .as_ref()
+        .map_or(String::new(), |l| format!("'{}: ", l))
 }
 
 /// Assignments `i = X` in tail position of a `while i < X && ...` body: nothing runs between them and the next
@@ -2031,7 +2241,9 @@ fn loop_label(label: &Option<String>) -> String {
 fn loop_exits(w: &While, out: &mut HashSet<usize>) {
     fn tail(stmts: &[Stmt], i: &str, bound: &Expr, out: &mut HashSet<usize>) {
         match stmts.last() {
-            Some(st @ Stmt::Assign(a)) if a.name == i && !a.deref && same_bound(&a.value, bound) => {
+            Some(st @ Stmt::Assign(a))
+                if a.name == i && !a.deref && same_bound(&a.value, bound) =>
+            {
                 out.insert(st as *const Stmt as usize);
             }
             Some(Stmt::If(x)) => {
@@ -2053,19 +2265,26 @@ pub(crate) fn float_entry_range(e: &Expr, next: &[Expr]) -> Option<(Option<Expr>
     fn literal(e: &Expr) -> bool {
         match e {
             Expr::Unary(u) if u.op == "-" => literal(&u.operand),
-            Expr::IntLit(x) if x.ty.as_deref() == Some("f64") =>
-                x.value.parse::<f64>().is_ok_and(f64::is_finite),
+            Expr::IntLit(x) if x.ty.as_deref() == Some("f64") => {
+                x.value.parse::<f64>().is_ok_and(f64::is_finite)
+            }
             _ => false,
         }
     }
-    fn collect<'a>(e: &'a Expr, bounds: &mut HashMap<&'a str, u8>, finite: &mut HashSet<&'a str>) -> Option<()> {
+    fn collect<'a>(
+        e: &'a Expr,
+        bounds: &mut HashMap<&'a str, u8>,
+        finite: &mut HashSet<&'a str>,
+    ) -> Option<()> {
         match e {
             Expr::Binary(b) if b.op == "&&" => {
                 collect(&b.left, bounds, finite)?;
                 collect(&b.right, bounds, finite)
             }
             Expr::Call(c) if c.name == "f64_is_finite" => {
-                let [Expr::Var(v)] = c.args.as_slice() else { return None };
+                let [Expr::Var(v)] = c.args.as_slice() else {
+                    return None;
+                };
                 finite.insert(&v.name);
                 Some(())
             }
@@ -2088,23 +2307,36 @@ pub(crate) fn float_entry_range(e: &Expr, next: &[Expr]) -> Option<(Option<Expr>
     }
     fn prune(e: &Expr, bounds: &HashMap<&str, u8>) -> Option<Expr> {
         match e {
-            Expr::Binary(b) if b.op == "&&" => match (prune(&b.left, bounds), prune(&b.right, bounds)) {
-                (Some(l), Some(r)) => Some(Expr::Binary(Binary {
-                    line: b.line, col: b.col, op: b.op.clone(), ty: b.ty.clone(), left: Box::new(l), right: Box::new(r),
-                })),
-                (l, r) => l.or(r),
-            },
-            Expr::Call(c) if matches!(&c.args[0], Expr::Var(v) if bounds.get(v.name.as_str()) == Some(&3)) => None,
+            Expr::Binary(b) if b.op == "&&" => {
+                match (prune(&b.left, bounds), prune(&b.right, bounds)) {
+                    (Some(l), Some(r)) => Some(Expr::Binary(Binary {
+                        line: b.line,
+                        col: b.col,
+                        op: b.op.clone(),
+                        ty: b.ty.clone(),
+                        left: Box::new(l),
+                        right: Box::new(r),
+                    })),
+                    (l, r) => l.or(r),
+                }
+            }
+            Expr::Call(c) if matches!(&c.args[0], Expr::Var(v) if bounds.get(v.name.as_str()) == Some(&3)) => {
+                None
+            }
             _ => Some(e.clone()),
         }
     }
-    if !matches!(e, Expr::Binary(b) if b.op == "&&") && !matches!(e, Expr::Call(c) if c.name == "f64_is_finite") {
+    if !matches!(e, Expr::Binary(b) if b.op == "&&")
+        && !matches!(e, Expr::Call(c) if c.name == "f64_is_finite")
+    {
         return None;
     }
     let mut bounds = HashMap::new();
     let mut finite = HashSet::new();
     collect(e, &mut bounds, &mut finite)?;
-    if finite.is_empty() { return None; }
+    if finite.is_empty() {
+        return None;
+    }
     let mut count = 0;
     if !finite.iter().any(|v| bounds.get(v) == Some(&3)) {
         // Never eagerly evaluate a tail of unrelated comparisons. Each clause
@@ -2112,15 +2344,23 @@ pub(crate) fn float_entry_range(e: &Expr, next: &[Expr]) -> Option<(Option<Expr>
         for r in next {
             let mut more = HashMap::new();
             let mut calls = HashSet::new();
-            if collect(r, &mut more, &mut calls).is_none() || !calls.is_empty() { break; }
-            if more.iter().any(|(v, side)| !finite.contains(v) || bounds.get(v).is_some_and(|old| old & side != 0)) {
+            if collect(r, &mut more, &mut calls).is_none() || !calls.is_empty() {
                 break;
             }
-            for (v, side) in more { *bounds.entry(v).or_default() |= side; }
+            if more.iter().any(|(v, side)| {
+                !finite.contains(v) || bounds.get(v).is_some_and(|old| old & side != 0)
+            }) {
+                break;
+            }
+            for (v, side) in more {
+                *bounds.entry(v).or_default() |= side;
+            }
             count += 1;
         }
     }
-    if !finite.iter().any(|v| bounds.get(v) == Some(&3)) { return None; }
+    if !finite.iter().any(|v| bounds.get(v) == Some(&3)) {
+        return None;
+    }
     Some((prune(e, &bounds), count))
 }
 
@@ -2153,7 +2393,9 @@ pub(crate) struct EntryCmp<'a> {
 
 fn entry_literal(e: &Expr) -> Option<i128> {
     match e {
-        Expr::IntLit(l) if l.kind != LitKind::Float && l.ty.as_deref() != Some("f64") => l.value.replace('_', "").parse().ok(),
+        Expr::IntLit(l) if l.kind != LitKind::Float && l.ty.as_deref() != Some("f64") => {
+            l.value.replace('_', "").parse().ok()
+        }
         Expr::Unary(u) if u.op == "-" => entry_literal(&u.operand)?.checked_neg(),
         _ => None,
     }
@@ -2161,29 +2403,65 @@ fn entry_literal(e: &Expr) -> Option<i128> {
 
 /// Compare a directly addressed signed field without constructing wide operands.
 /// Only literals that already fit the field have the same mathematical ordering.
-pub(crate) fn entry_field_cmp(x: &Binary) -> Option<(&str, &str, &'static crate::intwidth::IntWidth, i128, bool)> {
+pub(crate) fn entry_field_cmp(
+    x: &Binary,
+) -> Option<(&str, &str, &'static crate::intwidth::IntWidth, i128, bool)> {
     let (field, value, reverse) = match (&*x.left, &*x.right) {
         (Expr::FieldAccess(f), rhs) => (f, entry_literal(rhs)?, false),
         (lhs, Expr::FieldAccess(f)) => (f, entry_literal(lhs)?, true),
         _ => return None,
     };
-    let Expr::Var(v) = &*field.base else { return None };
+    let Expr::Var(v) = &*field.base else {
+        return None;
+    };
     let w = crate::intwidth::of(field.ty.as_deref()?)?;
-    (is_user_key(v.ty.as_deref()?) && w.signed && w.contains(value))
-        .then_some((&v.name, &field.field, w, value, reverse))
+    (is_user_key(v.ty.as_deref()?) && w.signed && w.contains(value)).then_some((
+        &v.name,
+        &field.field,
+        w,
+        value,
+        reverse,
+    ))
 }
 
 #[test]
 fn entry_field_cmp_keeps_signed_endpoints_only() {
     for w in crate::intwidth::SCALAR_INTS {
         for n in [w.min - 1, w.min, w.max, w.max + 1] {
-            let base = Expr::Var(Var { line: 1, col: 1, name: "r".into(), ty: Some("Row".into()) });
-            let field = Expr::FieldAccess(FieldAccess { line: 1, col: 1, field: "x".into(), base: Box::new(base), ty: Some(w.name.into()) });
-            let lit = Expr::IntLit(IntLit { line: 1, col: 1, value: n.to_string(), ty: None, kind: LitKind::Int });
-            let mut cmp = Binary { line: 1, col: 1, op: "<=".into(), left: Box::new(field), right: Box::new(lit), ty: Some("bool".into()) };
+            let base = Expr::Var(Var {
+                line: 1,
+                col: 1,
+                name: "r".into(),
+                ty: Some("Row".into()),
+            });
+            let field = Expr::FieldAccess(FieldAccess {
+                line: 1,
+                col: 1,
+                field: "x".into(),
+                base: Box::new(base),
+                ty: Some(w.name.into()),
+            });
+            let lit = Expr::IntLit(IntLit {
+                line: 1,
+                col: 1,
+                value: n.to_string(),
+                ty: None,
+                kind: LitKind::Int,
+            });
+            let mut cmp = Binary {
+                line: 1,
+                col: 1,
+                op: "<=".into(),
+                left: Box::new(field),
+                right: Box::new(lit),
+                ty: Some("bool".into()),
+            };
             for rev in [false, true] {
                 let expected = (w.signed && w.contains(n)).then_some((w, n, rev));
-                assert_eq!(entry_field_cmp(&cmp).map(|(_, _, ty, v, r)| (*ty, v, r)), expected);
+                assert_eq!(
+                    entry_field_cmp(&cmp).map(|(_, _, ty, v, r)| (*ty, v, r)),
+                    expected
+                );
                 std::mem::swap(&mut cmp.left, &mut cmp.right);
             }
         }
@@ -2198,9 +2476,13 @@ pub(crate) fn entry_cmp<'a>(x: &'a Binary, param: impl Fn(&str) -> bool) -> Opti
                 Some((EntryLeaf::Param(&v.name, w), w.min, w.max))
             }
             Expr::Call(c) if c.name == "len" && c.args.len() == 1 => {
-                let Expr::Var(v) = &c.args[0] else { return None };
+                let Expr::Var(v) = &c.args[0] else {
+                    return None;
+                };
                 let t = v.ty.as_deref()?;
-                if !param(&v.name) || !(is_array_name(t) || t == "str") { return None; }
+                if !param(&v.name) || !(is_array_name(t) || t == "str") {
+                    return None;
+                }
                 Some((EntryLeaf::Len(&v.name), 0, i64::MAX as i128))
             }
             _ => {
@@ -2215,7 +2497,9 @@ pub(crate) fn entry_cmp<'a>(x: &'a Binary, param: impl Fn(&str) -> bool) -> Opti
     let mut operand = |mut e: &'a Expr, left: bool| {
         let mut steps = Vec::new();
         while let Expr::Binary(b) = e {
-            if !matches!(b.op.as_str(), "+" | "-") { return None; }
+            if !matches!(b.op.as_str(), "+" | "-") {
+                return None;
+            }
             steps.push((b.op == "+", &*b.right));
             e = &b.left;
         }
@@ -2224,19 +2508,28 @@ pub(crate) fn entry_cmp<'a>(x: &'a Binary, param: impl Fn(&str) -> bool) -> Opti
         let nonnegative = |lo, hi| lo >= 0 && hi <= u64::MAX as i128;
         signed &= fits(lo, hi);
         unsigned &= nonnegative(lo, hi);
-        let mut result = EntryOperand { first, steps: Vec::new() };
+        let mut result = EntryOperand {
+            first,
+            steps: Vec::new(),
+        };
         let mut overflow = None;
         for (add, rhs) in steps.into_iter().rev() {
             let (term, a, b) = leaf(rhs, &param)?;
             signed &= fits(a, b);
             unsigned &= nonnegative(a, b);
-            (lo, hi) = if add { (lo.checked_add(a)?, hi.checked_add(b)?) } else { (lo.checked_sub(b)?, hi.checked_sub(a)?) };
+            (lo, hi) = if add {
+                (lo.checked_add(a)?, hi.checked_add(b)?)
+            } else {
+                (lo.checked_sub(b)?, hi.checked_sub(a)?)
+            };
             signed &= fits(lo, hi);
             // A carry (borrow) puts this side above (below) every u64.
             // Only further additions (subtractions) preserve that fact.
             unsigned &= overflow.is_none_or(|prev| prev == add);
             let check = unsigned && !nonnegative(lo, hi);
-            if check { overflow = Some(add); }
+            if check {
+                overflow = Some(add);
+            }
             result.steps.push((add, term, check));
         }
         if let Some(add) = overflow {
@@ -2254,12 +2547,21 @@ pub(crate) fn entry_cmp<'a>(x: &'a Binary, param: impl Fn(&str) -> bool) -> Opti
     };
     let mut left = operand(&x.left, true)?;
     let mut right = operand(&x.right, false)?;
-    if !signed && !unsigned { return None; }
+    if !signed && !unsigned {
+        return None;
+    }
     if signed && on_overflow.take().is_some() {
         // A difference of small unsigned values may be negative but still fit i64.
-        for (_, _, check) in left.steps.iter_mut().chain(&mut right.steps) { *check = false; }
+        for (_, _, check) in left.steps.iter_mut().chain(&mut right.steps) {
+            *check = false;
+        }
     }
-    Some(EntryCmp { left, right, signed, on_overflow })
+    Some(EntryCmp {
+        left,
+        right,
+        signed,
+        on_overflow,
+    })
 }
 
 struct ProductInput<'a> {
@@ -2462,16 +2764,26 @@ struct Gen<'a> {
 impl<'a> Gen<'a> {
     /// The Rust arguments of a call of `n` (a user function, a P13 closure call or a builtin taking the
     /// ordinary argument forms), one string per argument (GAPFIX-32: shared with the capturing comparator sort).
-    fn user_call_args(&mut self, n: &str, a: &[Expr], callee: Option<&'a Function>) -> R<Vec<String>> {
+    fn user_call_args(
+        &mut self,
+        n: &str,
+        a: &[Expr],
+        callee: Option<&'a Function>,
+    ) -> R<Vec<String>> {
         let mut args: Vec<String> = Vec::new();
         for (i, xa) in a.iter().enumerate() {
             let is_move = matches!(xa, Expr::Move(_));
-            let coll = expr_ty(xa).as_deref().map_or(false, key_is_collection_owner);
+            let coll = expr_ty(xa)
+                .as_deref()
+                .map_or(false, key_is_collection_owner);
             if let Expr::InoutArg(ia) = xa {
                 // Mutable borrow / reborrow in source order.
                 let (root, path) = field_place(&ia.expr);
                 let Expr::Var(v) = root else {
-                    return Err(format!("codegen: inout operand is not a place: {:?}", ia.expr));
+                    return Err(format!(
+                        "codegen: inout operand is not a place: {:?}",
+                        ia.expr
+                    ));
                 };
                 let ty = v.ty.as_deref().unwrap_or("");
                 args.push(if !path.is_empty() {
@@ -2483,29 +2795,47 @@ impl<'a> Gen<'a> {
                 } else {
                     self.mut_ref(&v.name)
                 });
-            } else if self.fmap.get(n).is_some_and(|f| f.foreign.is_none()
-                && f.params.get(i).is_some_and(|p| crate::borrowed::static_str_argument(xa, p))) {
-                let Expr::StrLit(lit) = xa else { unreachable!() };
+            } else if self.fmap.get(n).is_some_and(|f| {
+                f.foreign.is_none()
+                    && f.params
+                        .get(i)
+                        .is_some_and(|p| crate::borrowed::static_str_argument(xa, p))
+            }) {
+                let Expr::StrLit(lit) = xa else {
+                    unreachable!()
+                };
                 args.push(lit_str(&lit.value));
             } else if is_move && expr_ty(xa).as_deref().is_some_and(is_array_name) {
                 args.push(self.e(xa)?);
             } else if callee.is_some_and(|c| c.params.get(i).is_some_and(|p| p.ty == "str"))
-                && matches!(expr_ty(xa).as_deref(), Some("string" | "boxed_str")) {
+                && matches!(expr_ty(xa).as_deref(), Some("string" | "boxed_str"))
+            {
                 args.push(self.borrowed_map_key(xa)?);
-            } else if self.fmap.get(n).and_then(|c| c.params.get(i)).is_some_and(|p| {
-                expr_ty(xa).as_deref().is_some_and(|ty| crate::gtype::key_is_fixed_borrow(ty, &p.ty))
-            }) {
+            } else if self
+                .fmap
+                .get(n)
+                .and_then(|c| c.params.get(i))
+                .is_some_and(|p| {
+                    expr_ty(xa)
+                        .as_deref()
+                        .is_some_and(|ty| crate::gtype::key_is_fixed_borrow(ty, &p.ty))
+                })
+            {
                 // P7-1 B: a [T; N] borrowed as a read-only [T] for the call
                 args.push(format!("&({})[..]", self.e(xa)?));
             } else if callee.and_then(|c| c.params.get(i)).is_some_and(|p| {
-                expr_ty(xa).as_deref().is_some_and(|ty| key_is_vec_slice_arg(ty, &p.ty))
+                expr_ty(xa)
+                    .as_deref()
+                    .is_some_and(|ty| key_is_vec_slice_arg(ty, &p.ty))
             }) {
                 args.push(format!("{}.as_slice()", self.e(xa)?));
             } else if matches!(xa, Expr::Call(x) if x.name == "subview")
-                && callee.is_some_and(|f| f.params.get(i).is_some_and(|p| p.nominal_slice)) {
+                && callee.is_some_and(|f| f.params.get(i).is_some_and(|p| p.nominal_slice))
+            {
                 args.push(self.e(xa)?);
             } else if self.g6 && (is_move || coll) {
-                let take = is_move || callee.map_or(false, |c| c.params.get(i).map_or(false, |p| p.take));
+                let take =
+                    is_move || callee.map_or(false, |c| c.params.get(i).map_or(false, |p| p.take));
                 if take {
                     args.push(self.e(xa)?);
                 } else {
@@ -2513,15 +2843,24 @@ impl<'a> Gen<'a> {
                 }
             } else if callee.is_some_and(|f| f.params.get(i).is_some_and(|p| p.take)) {
                 args.push(self.own_e(xa)?);
-            } else if self.fmap.get(n).is_some_and(|f| f.params.get(i).is_some_and(|p| p.by_ref)) {
+            } else if self
+                .fmap
+                .get(n)
+                .is_some_and(|f| f.params.get(i).is_some_and(|p| p.by_ref))
+            {
                 args.push(self.view(xa)?); // SD-LANG-16 (R-6g9-21): a `ref S` parameter borrows the argument
             } else if !self.ext.is_empty() && self.is_ext(expr_ty(xa).as_deref()) {
                 args.push(self.view(xa)?); // G9: an extended argument is a read view; a fresh temporary lives through the call
-            } else if expr_ty(xa).as_deref().map_or(false, |t| is_array_name(t) || t == "str") {
+            } else if expr_ty(xa)
+                .as_deref()
+                .map_or(false, |t| is_array_name(t) || t == "str")
+            {
                 args.push(self.arr_ref(xa)?);
             } else if let Expr::IntLit(lit) = xa {
-                if self.fmap.get(n).copied().is_some_and(has_struct_inout) && !lit.value.starts_with('-')
-                    && lit.kind == crate::ast::LitKind::Int {
+                if self.fmap.get(n).copied().is_some_and(has_struct_inout)
+                    && !lit.value.starts_with('-')
+                    && lit.kind == crate::ast::LitKind::Int
+                {
                     args.push(lit.value.clone());
                 } else {
                     args.push(self.e(xa)?);
@@ -2533,23 +2872,42 @@ impl<'a> Gen<'a> {
         Ok(args)
     }
 
-    fn new(prog: &'a Program, verified: bool, trust_callers: bool, budget: u64, foreign_checks: &str) -> Gen<'a> {
+    fn new(
+        prog: &'a Program,
+        verified: bool,
+        trust_callers: bool,
+        budget: u64,
+        foreign_checks: &str,
+    ) -> Gen<'a> {
         fn collect_par(stmts: &[Stmt], names: &mut HashSet<String>) {
             for stmt in stmts {
                 match stmt {
-                    Stmt::Par(p) => for call in &p.calls {
-                        if let Expr::Call(c) = call { names.insert(c.name.clone()); }
-                    },
-                    Stmt::If(x) => { collect_par(&x.then, names); collect_par(&x.els, names); }
+                    Stmt::Par(p) => {
+                        for call in &p.calls {
+                            if let Expr::Call(c) = call {
+                                names.insert(c.name.clone());
+                            }
+                        }
+                    }
+                    Stmt::If(x) => {
+                        collect_par(&x.then, names);
+                        collect_par(&x.els, names);
+                    }
                     Stmt::While(x) => collect_par(&x.body, names),
                     Stmt::ForMap(x) => collect_par(&x.body, names),
-                    Stmt::Match(x) => for arm in &x.arms { collect_par(&arm.body, names); },
+                    Stmt::Match(x) => {
+                        for arm in &x.arms {
+                            collect_par(&arm.body, names);
+                        }
+                    }
                     _ => {}
                 }
             }
         }
         let mut par_callees = HashSet::new();
-        for f in &prog.functions { collect_par(&f.body, &mut par_callees); }
+        for f in &prog.functions {
+            collect_par(&f.body, &mut par_callees);
+        }
         let g6 = crate::foreign::first_g6_use(prog).is_some();
         let mut has_trusted = false;
         let mut fmap: HashMap<String, &'a Function> = HashMap::new();
@@ -2565,10 +2923,16 @@ impl<'a> Gen<'a> {
             }
         }
         let is_host = |f: &Function| fmarks.get(&f.name).map_or(false, |m| m.host_entry);
-        let entries: HashSet<String> = prog.functions.iter().filter(|f| is_host(*f)).map(|f| f.name.clone()).collect();
+        let entries: HashSet<String> = prog
+            .functions
+            .iter()
+            .filter(|f| is_host(*f))
+            .map(|f| f.name.clone())
+            .collect();
         let checks_needed = explicit
             && prog.functions.iter().any(|f| {
-                !f.requires.is_empty() && f.foreign.is_none()
+                !f.requires.is_empty()
+                    && f.foreign.is_none()
                     && (!verified || f.borrow_from.is_some() || (is_host(f) && !trust_callers))
             });
         let storage = crate::storage::plan_storage(prog, verified);
@@ -2601,7 +2965,11 @@ impl<'a> Gen<'a> {
             value_sole: false,
             prog,
             explicit,
-            raw: if explicit { prog.raw_entries.clone() } else { None },
+            raw: if explicit {
+                prog.raw_entries.clone()
+            } else {
+                None
+            },
             proven_entries: false,
             proven_items: Vec::new(),
             bound_entries: String::new(),
@@ -2642,7 +3010,9 @@ impl<'a> Gen<'a> {
             inout_req: prog.uses_inout != Some(false)
                 && !explicit
                 && prog.functions.iter().any(|f| {
-                    !f.requires.is_empty() && f.foreign.is_none() && f.params.iter().any(|p| p.mode_pos.is_some())
+                    !f.requires.is_empty()
+                        && f.foreign.is_none()
+                        && f.params.iter().any(|p| p.mode_pos.is_some())
                 }),
             vars: HashMap::new(),
             g6,
@@ -2658,20 +3028,43 @@ impl<'a> Gen<'a> {
             borrowed: HashSet::new(),
             fg: if g6 {
                 let mut fg = ForeignGen::new(foreign_checks, budget);
-                fg.borrowing = prog.types.iter().filter(|d| crate::borrowed::borrowing_struct(d)).map(|d| match d {
-                    TypeDecl::Struct(s) => s.name.clone(),
-                    TypeDecl::Enum(e) => e.name.clone(),
-                }).collect();
+                fg.borrowing = prog
+                    .types
+                    .iter()
+                    .filter(|d| crate::borrowed::borrowing_struct(d))
+                    .map(|d| match d {
+                        TypeDecl::Struct(s) => s.name.clone(),
+                        TypeDecl::Enum(e) => e.name.clone(),
+                    })
+                    .collect();
                 Some(fg)
-            } else { None },
+            } else {
+                None
+            },
             g9: prog.g9.is_some(),
-            ext: prog.g9.as_ref().map(|m| m.extended.iter().cloned().collect()).unwrap_or_default(),
-            boxed: prog.g9.as_ref().map(|m| m.boxed.iter().cloned().collect()).unwrap_or_default(),
+            ext: prog
+                .g9
+                .as_ref()
+                .map(|m| m.extended.iter().cloned().collect())
+                .unwrap_or_default(),
+            boxed: prog
+                .g9
+                .as_ref()
+                .map(|m| m.boxed.iter().cloned().collect())
+                .unwrap_or_default(),
             refs: HashSet::new(),
             struct_refs: HashSet::new(),
             reserved: HashSet::new(),
             static_strs: HashSet::new(),
-            lit_fns: if verified { prog.functions.iter().filter(|f| lit_text_fn(f)).map(|f| f.name.clone()).collect() } else { HashSet::new() },
+            lit_fns: if verified {
+                prog.functions
+                    .iter()
+                    .filter(|f| lit_text_fn(f))
+                    .map(|f| f.name.clone())
+                    .collect()
+            } else {
+                HashSet::new()
+            },
             lit_twin: false,
             owned_binders: HashSet::new(),
             map_views: HashSet::new(),
@@ -2706,17 +3099,31 @@ impl<'a> Gen<'a> {
             eq_elems: HashSet::new(),
             body_named: HashSet::new(),
         };
-        if verified || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "vec<option<string>>")) {
+        if verified
+            || prog
+                .functions
+                .iter()
+                .any(|f| f.params.iter().any(|p| p.ty == "vec<option<string>>"))
+        {
             (g.lazy_elems, g.eq_elems) = lazy_elem_params(prog, &g.entries, verified);
         }
         if verified {
             // LG7-8 (R-6f-12b): a read `Vec<Vec<String>>` entry parameter whose cells are read only through row
             // locals: those reads check the 2^40 bound and the entry walks only the outer and row lengths
-            for f in prog.functions.iter().filter(|f| g.entries.contains(&f.name)) {
-                for p in f.params.iter().filter(|p| crate::llvmgen::host_nested_vec_param(p) == Some("string")) {
+            for f in prog
+                .functions
+                .iter()
+                .filter(|f| g.entries.contains(&f.name))
+            {
+                for p in f
+                    .params
+                    .iter()
+                    .filter(|p| crate::llvmgen::host_nested_vec_param(p) == Some("string"))
+                {
                     if let Some(rows) = crate::llvmgen::nested_cell_reads(f, &p.name) {
                         g.lazy_elems.insert((f.name.clone(), p.name.clone()));
-                        g.lazy_elems.extend(rows.into_iter().map(|r| (f.name.clone(), r)));
+                        g.lazy_elems
+                            .extend(rows.into_iter().map(|r| (f.name.clone(), r)));
                     }
                 }
             }
@@ -2738,16 +3145,26 @@ impl<'a> Gen<'a> {
             .filter(|f| {
                 f.foreign.is_none()
                     && f.requires.is_empty()
-                    && (g.raw.as_deref() != Some("crate") && !len_params(f, g.entries.contains(&f.name)).is_empty()
+                    && (g.raw.as_deref() != Some("crate")
+                        && !len_params(f, g.entries.contains(&f.name)).is_empty()
                         || g.entries.contains(&f.name) && !owned_len_guards(f, &g).is_empty())
-                    && (if g.explicit { g.entries.contains(&f.name) } else { !g.legacy_private(f) })
+                    && (if g.explicit {
+                        g.entries.contains(&f.name)
+                    } else {
+                        !g.legacy_private(f)
+                    })
             })
             .map(|f| f.name.clone())
             .collect();
         g.body_named = g.has_req.union(&lg).cloned().collect();
         if verified && !explicit {
             for f in &prog.functions {
-                if has_struct_inout(f) && !f.params.iter().any(|p| p.mode_pos.is_some() && GType::from_key(&p.ty).is_array()) {
+                if has_struct_inout(f)
+                    && !f
+                        .params
+                        .iter()
+                        .any(|p| p.mode_pos.is_some() && GType::from_key(&p.ty).is_array())
+                {
                     g.body_named.remove(&f.name);
                 }
             }
@@ -2762,7 +3179,13 @@ impl<'a> Gen<'a> {
     /// function, a G6 catalog operation or print (fixed_prefix::may_unwind). Same rule as the Python generator's plan_fp.
     fn plan_fp(&mut self) {
         let prog = self.prog;
-        if !(self.verified && !self.g10 && !self.proc && !self.net && !self.ev && self.par_callees.is_empty()) {
+        if !(self.verified
+            && !self.g10
+            && !self.proc
+            && !self.net
+            && !self.ev
+            && self.par_callees.is_empty())
+        {
             return;
         }
         let plan = {
@@ -2775,13 +3198,19 @@ impl<'a> Gen<'a> {
                     || self.body_named.contains(&f.name)
                     || self.small.fns.contains_key(&f.name)
                     || f.params.is_empty()
-                    || !self.fmap.get(&f.name).map_or(false, |g| std::ptr::eq(*g, f))
+                    || !self
+                        .fmap
+                        .get(&f.name)
+                        .map_or(false, |g| std::ptr::eq(*g, f))
                     || (!self.verified && f.cost.is_some())
                 {
                     continue;
                 }
                 if let Some(p) = f.params.last() {
-                    if p.mode_pos.is_some() && p.ty == "array" && format!("&mut {}", &rty(&p.ty, true)[1..]) == "&mut [i64]" {
+                    if p.mode_pos.is_some()
+                        && p.ty == "array"
+                        && format!("&mut {}", &rty(&p.ty, true)[1..]) == "&mut [i64]"
+                    {
                         cands.push(f);
                     }
                 }
@@ -2793,12 +3222,27 @@ impl<'a> Gen<'a> {
     }
 
     /// P18d: the adapter `f` (pinned always) and the by-value twin `f__pruv_fp`; the body follows as `f__pruv_fpb`
-    fn fp_items(&mut self, f: &Function, ps: &str, ret: &str, param_types: &[String], k: i64, o: &str) {
+    fn fp_items(
+        &mut self,
+        f: &Function,
+        ps: &str,
+        ret: &str,
+        param_types: &[String],
+        k: i64,
+        o: &str,
+    ) {
         let n = f.params.len() - 1;
-        let others: Vec<String> =
-            f.params[..n].iter().zip(&param_types[..n]).map(|(p, ty)| format!("{}: {}", p.name, ty)).collect();
+        let others: Vec<String> = f.params[..n]
+            .iter()
+            .zip(&param_types[..n])
+            .map(|(p, ty)| format!("{}: {}", p.name, ty))
+            .collect();
         let args: Vec<String> = f.params[..n].iter().map(|p| p.name.clone()).collect();
-        let rt = if f.ret == "unit" { "()".to_string() } else { ret[4..].to_string() };
+        let rt = if f.ret == "unit" {
+            "()".to_string()
+        } else {
+            ret[4..].to_string()
+        };
         let allow = self.allow;
         // one word: (RT, i64) is a scalar pair, returned in registers; (RT, [i64; 1]) is returned through memory
         let one = k == 1;
@@ -2806,36 +3250,94 @@ impl<'a> Gen<'a> {
         adapter_args.push(if one { "pruv_fa[0]" } else { "pruv_fa" }.to_string());
         adapter_args.push("pruv_fn".to_string());
         let mut fp_params = others;
-        fp_params.push(if one { "pruv_f0: i64".to_string() } else { format!("mut pruv_fa: [i64; {}]", k) });
+        fp_params.push(if one {
+            "pruv_f0: i64".to_string()
+        } else {
+            format!("mut pruv_fa: [i64; {}]", k)
+        });
         fp_params.push("pruv_fn: usize".to_string());
         let mut fpb_args = args;
         fpb_args.push("&mut pruv_fa[..pruv_fn]".to_string());
         self.emit(0, allow);
         self.emit(0, PIN_ALWAYS);
         self.emit(0, &format!("fn {}({}){} {{", f.name, ps, ret));
-        self.emit(1, &format!("let pruv_fn: usize = if {o}.len() < {k} {{ {o}.len() }} else {{ {k} }};"));
+        self.emit(
+            1,
+            &format!("let pruv_fn: usize = if {o}.len() < {k} {{ {o}.len() }} else {{ {k} }};"),
+        );
         self.emit(1, &format!("let mut pruv_fa = [0i64; {k}];"));
-        self.emit(1, &format!("pruv_fa[..pruv_fn].copy_from_slice(&{o}[..pruv_fn]);"));
+        self.emit(
+            1,
+            &format!("pruv_fa[..pruv_fn].copy_from_slice(&{o}[..pruv_fn]);"),
+        );
         if one {
-            self.emit(1, &format!("let (pruv_fr, pruv_f0) = {}__pruv_fp({});", f.name, adapter_args.join(", ")));
+            self.emit(
+                1,
+                &format!(
+                    "let (pruv_fr, pruv_f0) = {}__pruv_fp({});",
+                    f.name,
+                    adapter_args.join(", ")
+                ),
+            );
             self.emit(1, "pruv_fa[0] = pruv_f0;");
         } else {
-            self.emit(1, &format!("let (pruv_fr, pruv_fa) = {}__pruv_fp({});", f.name, adapter_args.join(", ")));
+            self.emit(
+                1,
+                &format!(
+                    "let (pruv_fr, pruv_fa) = {}__pruv_fp({});",
+                    f.name,
+                    adapter_args.join(", ")
+                ),
+            );
         }
-        self.emit(1, &format!("{o}[..pruv_fn].copy_from_slice(&pruv_fa[..pruv_fn]);"));
+        self.emit(
+            1,
+            &format!("{o}[..pruv_fn].copy_from_slice(&pruv_fa[..pruv_fn]);"),
+        );
         self.emit(1, "pruv_fr");
         self.emit(0, "}");
         self.emit(0, "");
         self.emit(0, allow);
         self.emit_inline(f);
         if one {
-            self.emit(0, &format!("fn {}__pruv_fp({}) -> ({}, i64) {{", f.name, fp_params.join(", "), rt));
+            self.emit(
+                0,
+                &format!(
+                    "fn {}__pruv_fp({}) -> ({}, i64) {{",
+                    f.name,
+                    fp_params.join(", "),
+                    rt
+                ),
+            );
             self.emit(1, "let mut pruv_fa = [pruv_f0];");
         } else {
-            self.emit(0, &format!("fn {}__pruv_fp({}) -> ({}, [i64; {}]) {{", f.name, fp_params.join(", "), rt, k));
+            self.emit(
+                0,
+                &format!(
+                    "fn {}__pruv_fp({}) -> ({}, [i64; {}]) {{",
+                    f.name,
+                    fp_params.join(", "),
+                    rt,
+                    k
+                ),
+            );
         }
-        self.emit(1, &format!("let pruv_fr = {}__pruv_fpb({});", f.name, fpb_args.join(", ")));
-        self.emit(1, if one { "(pruv_fr, pruv_fa[0])" } else { "(pruv_fr, pruv_fa)" });
+        self.emit(
+            1,
+            &format!(
+                "let pruv_fr = {}__pruv_fpb({});",
+                f.name,
+                fpb_args.join(", ")
+            ),
+        );
+        self.emit(
+            1,
+            if one {
+                "(pruv_fr, pruv_fa[0])"
+            } else {
+                "(pruv_fr, pruv_fa)"
+            },
+        );
         self.emit(0, "}");
         self.emit(0, "");
     }
@@ -2851,20 +3353,31 @@ impl<'a> Gen<'a> {
         }
         seen.push(t.name.clone());
         self.prog.types.iter().any(|d| {
-            let name = match d { TypeDecl::Struct(s) => &s.name, TypeDecl::Enum(e) => &e.name };
-            name == &t.name && d.all_fields().iter().any(|f| self.holds_f64_payload(&GType::from_key(&f.ty), seen))
+            let name = match d {
+                TypeDecl::Struct(s) => &s.name,
+                TypeDecl::Enum(e) => &e.name,
+            };
+            name == &t.name
+                && d.all_fields()
+                    .iter()
+                    .any(|f| self.holds_f64_payload(&GType::from_key(&f.ty), seen))
         })
     }
 
     /// G9: some struct field / enum payload has the internal type `name` (array_u8, array_bool, str)
     fn field_uses(&self, name: &str) -> bool {
-        self.prog.types.iter().any(|d| d.all_fields().iter().any(|f| f.ty == name))
+        self.prog
+            .types
+            .iter()
+            .any(|d| d.all_fields().iter().any(|f| f.ty == name))
     }
 
     /// t is an extended user type (G9): recursive, or holding a buffer or an extended type
     fn is_recursive(&self, ty: &str) -> bool {
         self.prog.g9.as_ref().is_some_and(|g9| {
-            g9.type_sccs.iter().any(|scc| scc.iter().any(|name| name == ty))
+            g9.type_sccs
+                .iter()
+                .any(|scc| scc.iter().any(|name| name == ty))
         })
     }
 
@@ -2875,7 +3388,12 @@ impl<'a> Gen<'a> {
 
     /// SD-LANG-16 (R-6g9-21): a plain (Copy) user struct, the type a `ref S` local or parameter binds as `&S`
     fn plain_record(&self, t: &str) -> bool {
-        !self.is_ext(Some(t)) && self.table.is_struct(t) && !self.table.decl(t).is_some_and(crate::borrowed::borrowing_decl)
+        !self.is_ext(Some(t))
+            && self.table.is_struct(t)
+            && !self
+                .table
+                .decl(t)
+                .is_some_and(crate::borrowed::borrowing_decl)
     }
 
     fn is_ext(&self, t: Option<&str>) -> bool {
@@ -2899,13 +3417,19 @@ impl<'a> Gen<'a> {
     fn layout(&self, e: &Expr) -> &'static str {
         let width = self.storage.layout_of(e);
         if width == "i64" && !self.storage.contains_node(e) {
-            if let Expr::Var(v) = e { return self.storage.parameter(&self.function_name, &v.name); }
+            if let Expr::Var(v) = e {
+                return self.storage.parameter(&self.function_name, &v.name);
+            }
         }
         width
     }
     fn rt_width(&self, t: &str, param: bool, width: &str) -> String {
         if t == "array" && width != "i64" {
-            return if param { format!("&[{}]", width) } else { format!("::std::vec::Vec<{}>", width) };
+            return if param {
+                format!("&[{}]", width)
+            } else {
+                format!("::std::vec::Vec<{}>", width)
+            };
         }
         self.rt(t, param)
     }
@@ -2932,8 +3456,14 @@ impl<'a> Gen<'a> {
                 Some(c) if !is_g3_key(c) => c.clone(),
                 _ => return None,
             };
-            let TypeDecl::Struct(sd) = self.table.decl(&c)? else { return None };
-            cur = sd.fields.iter().find(|fd| fd.name == *fname).map(|fd| fd.ty.clone());
+            let TypeDecl::Struct(sd) = self.table.decl(&c)? else {
+                return None;
+            };
+            cur = sd
+                .fields
+                .iter()
+                .find(|fd| fd.name == *fname)
+                .map(|fd| fd.ty.clone());
         }
         cur
     }
@@ -2969,11 +3499,15 @@ impl<'a> Gen<'a> {
     /// the field `field` of the struct type base_ty is a Box edge
     fn field_boxed(&self, base_ty: &Option<String>, field: &str) -> bool {
         !self.boxed.is_empty()
-            && base_ty.as_deref().map_or(false, |t| self.boxed.contains(&format!("{}.{}", key_name(t), field)))
+            && base_ty.as_deref().map_or(false, |t| {
+                self.boxed.contains(&format!("{}.{}", key_name(t), field))
+            })
     }
 
     fn fg_mut(&mut self) -> R<&mut ForeignGen> {
-        self.fg.as_mut().ok_or_else(|| "codegen: foreign helper requested outside a G6 program".to_string())
+        self.fg
+            .as_mut()
+            .ok_or_else(|| "codegen: foreign helper requested outside a G6 program".to_string())
     }
 
     /// G3 specializations, G6 collection-bearing functions and (G9) functions with an extended type in their signature
@@ -2982,7 +3516,9 @@ impl<'a> Gen<'a> {
         is_spec_fn(&f.name)
             || crate::emit_common::has_u16_buffer_sig(f)
             || crate::emit_common::has_narrow_scalar_sig(f, &self.table)
-            || f.params.iter().any(|p| key_is_collection_owner(&p.ty) || crate::borrowed::is_option_str_view(&p.ty))
+            || f.params.iter().any(|p| {
+                key_is_collection_owner(&p.ty) || crate::borrowed::is_option_str_view(&p.ty)
+            })
             || key_is_collection_owner(&f.ret)
             || f.params.iter().any(|p| self.is_ext(Some(&p.ty)))
             || self.is_ext(Some(&f.ret))
@@ -3010,12 +3546,18 @@ impl<'a> Gen<'a> {
             self.out.push(FILE_PRELUDE.to_string());
         }
         if !defer_proc && (self.proc || self.ev) {
-            self.out.push(if self.ev {async_proc_prelude(&self.proc_hook,&self.async_hook)}else{proc_prelude(&self.proc_hook)});
+            self.out.push(if self.ev {
+                async_proc_prelude(&self.proc_hook, &self.async_hook)
+            } else {
+                proc_prelude(&self.proc_hook)
+            });
         }
         if self.net || self.ev {
             self.out.push(net_prelude(&self.net_hook));
         }
-        if self.ev {self.out.push(async_prelude(&self.async_hook));}
+        if self.ev {
+            self.out.push(async_prelude(&self.async_hook));
+        }
         let types = emit_public_types_with(self.prog, &self.table);
         if !types.is_empty() {
             self.out.push(types);
@@ -3027,17 +3569,24 @@ impl<'a> Gen<'a> {
             // G9: the G2 helpers are emitted by usage; uses_array_type / uses_str look at parameters, results and lets only
             u8_used = u8_used || self.field_uses("array_u8");
             bool_used = bool_used || self.field_uses("array_bool");
-            str_used = str_used || self.field_uses("str") || self.field_uses("string") || self.field_uses("boxed_str");
+            str_used = str_used
+                || self.field_uses("str")
+                || self.field_uses("string")
+                || self.field_uses("boxed_str");
         }
         if self.g6 && !str_used {
             // G6: a String parameter can be indexed in a runtime requires (pruv_cidx_str)
-            str_used = uses_array_type(self.prog, "string") || uses_array_type(self.prog, "boxed_str");
+            str_used =
+                uses_array_type(self.prog, "string") || uses_array_type(self.prog, "boxed_str");
         }
         if !str_used {
             // R-6f-15: a `Some(r)` arm over an `Option<String>` parameter binds a str (indexed with pruv_get_str);
             // uses_str sees parameter, result and let types only
-            str_used = self.prog.functions.iter()
-                .any(|f| f.params.iter().any(|p| GType::from_key(&p.ty).to_key() == "option<string>"));
+            str_used = self.prog.functions.iter().any(|f| {
+                f.params
+                    .iter()
+                    .any(|p| GType::from_key(&p.ty).to_key() == "option<string>")
+            });
         }
         if str_used {
             self.out.push(STR_PRELUDE.to_string());
@@ -3045,7 +3594,13 @@ impl<'a> Gen<'a> {
         if !self.verified {
             self.out.push(SAFE_PRELUDE.to_string());
             // A match binder or Some(alloc(...)) can be the only byte array.
-            if u8_used || self.prog.functions.iter().any(|f| f.ret == "option<array_u8>") {
+            if u8_used
+                || self
+                    .prog
+                    .functions
+                    .iter()
+                    .any(|f| f.ret == "option<array_u8>")
+            {
                 self.out.push(SAFE_PRELUDE_U8.to_string());
             }
             if uses_array_type(self.prog, "array_u16") || self.field_uses("array_u16") {
@@ -3061,7 +3616,10 @@ impl<'a> Gen<'a> {
         let checks = if self.explicit {
             self.checks_needed
         } else {
-            !self.has_req.is_empty() && (!self.trust || self.inout_req || (!self.par_callees.is_empty() && !self.verified))
+            !self.has_req.is_empty()
+                && (!self.trust
+                    || self.inout_req
+                    || (!self.par_callees.is_empty() && !self.verified))
         };
         if checks || self.g6 || self.cost_used {
             if self.g6 {
@@ -3110,7 +3668,14 @@ impl<'a> Gen<'a> {
             let cn = format!("pruv_contract__{}", d.name());
             out.push(attrs.to_string());
             // P18a-2 (RUST_PARITY §16.3): a mirror holding an f64 has no Eq
-            out.push(if fp.contains(d.name()) { "#[derive(Clone, Copy, PartialEq)]" } else { "#[derive(Clone, Copy, PartialEq, Eq)]" }.to_string());
+            out.push(
+                if fp.contains(d.name()) {
+                    "#[derive(Clone, Copy, PartialEq)]"
+                } else {
+                    "#[derive(Clone, Copy, PartialEq, Eq)]"
+                }
+                .to_string(),
+            );
             match d {
                 TypeDecl::Struct(s) => {
                     let mut fs: Vec<String> = Vec::new();
@@ -3122,7 +3687,11 @@ impl<'a> Gen<'a> {
                     out.push("#[inline]".to_string());
                     let mut inits: Vec<String> = Vec::new();
                     for f in &s.fields {
-                        inits.push(format!("{}: {}", f.name, try_conv(&f.ty, &format!("v.{}", f.name))?));
+                        inits.push(format!(
+                            "{}: {}",
+                            f.name,
+                            try_conv(&f.ty, &format!("v.{}", f.name))?
+                        ));
                     }
                     out.push(format!(
                         "fn pruv_to_c__{}(v: {}) -> {} {{ {} {{ {} }} }}",
@@ -3143,7 +3712,9 @@ impl<'a> Gen<'a> {
                                 tys.push(try_cty(&f.ty)?);
                             }
                             vs.push(format!("{}({})", v.name, tys.join(", ")));
-                            let names: Vec<String> = (0..v.fields.len()).map(|i| format!("pruv_a{}", i)).collect();
+                            let names: Vec<String> = (0..v.fields.len())
+                                .map(|i| format!("pruv_a{}", i))
+                                .collect();
                             let mut cargs: Vec<String> = Vec::new();
                             for (f, n) in v.fields.iter().zip(names.iter()) {
                                 cargs.push(try_conv(&f.ty, n)?);
@@ -3189,7 +3760,9 @@ impl<'a> Gen<'a> {
         self.view_wrappers = crate::borrowed::uses_view_wrappers(f);
         // G4b-2: the package of the function being emitted (identity `@NAME::...` = package NAME, else the program package)
         if let Some(fg) = self.fg.as_mut() {
-            fg.cur_pkg = self.fmarks.get(&f.name)
+            fg.cur_pkg = self
+                .fmarks
+                .get(&f.name)
                 .and_then(|m| m.disp.strip_prefix('@'))
                 .and_then(|r| r.split_once("::"))
                 .map(|(n, _)| n.to_string());
@@ -3198,95 +3771,182 @@ impl<'a> Gen<'a> {
             return Ok(()); // G6: a trusted rust fn has no body; its boundary helper is emitted on first use
         }
         self.params = f.params.iter().map(|p| p.name.clone()).collect();
-        self.take_arrays = f.params.iter().filter(|p| p.take && is_array_name(&p.ty)).map(|p| p.name.clone()).collect();
-        self.take_ext = f.params.iter().filter(|p| p.take && self.is_ext(Some(&p.ty))).map(|p| p.name.clone()).collect();
-        self.take_params = f.params.iter().filter(|p| p.take).map(|p| p.name.clone()).collect();
+        self.take_arrays = f
+            .params
+            .iter()
+            .filter(|p| p.take && is_array_name(&p.ty))
+            .map(|p| p.name.clone())
+            .collect();
+        self.take_ext = f
+            .params
+            .iter()
+            .filter(|p| p.take && self.is_ext(Some(&p.ty)))
+            .map(|p| p.name.clone())
+            .collect();
+        self.take_params = f
+            .params
+            .iter()
+            .filter(|p| p.take)
+            .map(|p| p.name.clone())
+            .collect();
         if self.g5 {
-            self.inouts = f.params.iter().filter(|p| p.mode_pos.is_some()).map(|p| p.name.clone()).collect();
+            self.inouts = f
+                .params
+                .iter()
+                .filter(|p| p.mode_pos.is_some())
+                .map(|p| p.name.clone())
+                .collect();
         }
-        self.vars = f.params.iter().map(|p| (p.name.clone(), p.ty.clone())).collect();
-        self.borrowed =
-            f.params.iter().filter(|p| key_is_collection_owner(&p.ty) && !p.take).map(|p| p.name.clone()).collect();
-        self.refs = f.params.iter().filter(|p| !p.take && self.is_ext(Some(&p.ty))).map(|p| p.name.clone()).collect();
+        self.vars = f
+            .params
+            .iter()
+            .map(|p| (p.name.clone(), p.ty.clone()))
+            .collect();
+        self.borrowed = f
+            .params
+            .iter()
+            .filter(|p| key_is_collection_owner(&p.ty) && !p.take)
+            .map(|p| p.name.clone())
+            .collect();
+        self.refs = f
+            .params
+            .iter()
+            .filter(|p| !p.take && self.is_ext(Some(&p.ty)))
+            .map(|p| p.name.clone())
+            .collect();
         self.reserved.clear();
-        self.struct_refs = f.params.iter().filter(|p| p.by_ref && !self.is_ext(Some(&p.ty))).map(|p| p.name.clone()).collect();
+        self.struct_refs = f
+            .params
+            .iter()
+            .filter(|p| p.by_ref && !self.is_ext(Some(&p.ty)))
+            .map(|p| p.name.clone())
+            .collect();
         self.refs.extend(self.struct_refs.iter().cloned());
-        self.resizable_inouts = f.params.iter().enumerate()
-            .filter(|(i, p)| is_array_name(&p.ty) && self.resize_params.contains(&(f.name.clone(), *i)))
-            .map(|(_, p)| p.name.clone()).collect();
+        self.resizable_inouts = f
+            .params
+            .iter()
+            .enumerate()
+            .filter(|(i, p)| {
+                is_array_name(&p.ty) && self.resize_params.contains(&(f.name.clone(), *i))
+            })
+            .map(|(_, p)| p.name.clone())
+            .collect();
         let fmap = &self.fmap;
-        self.resize_slots = crate::check::resize_slot_names_mem(f, &self.resize_params, &|n| !fmap.contains_key(n));
+        self.resize_slots =
+            crate::check::resize_slot_names_mem(f, &self.resize_params, &|n| !fmap.contains_key(n));
         self.pinned.clear();
         crate::foreign_shim::walk_stmts(&f.body, &mut |node| {
             if let crate::foreign_shim::Node::Let(s) = node {
-                if s.borrowed || self.table.decl(&s.ty).is_some_and(crate::borrowed::borrowing_decl) {
+                if s.borrowed
+                    || self
+                        .table
+                        .decl(&s.ty)
+                        .is_some_and(crate::borrowed::borrowing_decl)
+                {
                     // A later use of the view keeps its source alive even if the owner is not named again.
                     crate::refine::expr_names(&s.value, &mut self.pinned);
                 }
             } else if let crate::foreign_shim::Node::Expr(Expr::Call(c)) = node {
                 // A table retains each inserted key, including owners named only at insertion.
-                if matches!(c.name.as_str(), "map_insert" | "set_insert") && crate::borrowed::key_call(c) {
+                if matches!(c.name.as_str(), "map_insert" | "set_insert")
+                    && crate::borrowed::key_call(c)
+                {
                     crate::refine::expr_names(&c.args[1], &mut self.pinned);
                 }
             }
         });
         let source = f.params.iter().find_map(|p| p.view_source);
-        let param_types: Vec<String> = f.params.iter().enumerate().map(|(i, p)| {
-            if crate::borrowed::read_text_list(p) {
-                self.view_lists.insert(p.name.clone());
-                return "&[&str]".into();
-            }
-            if p.view_source.is_some() {
-                self.view_lists.insert(p.name.clone());
-                return "&mut ::std::vec::Vec<&'a str>".into();
-            }
-            if source == Some(i) { return "&'a str".into(); }
-            if self.napi_streams.get(&f.name) == Some(&p.name) {
-                return crate::napi::STRINGS.into();
-            }
-            if let Some(t)=self.closure_type(f,p){return t}
-            let ty = if p.nominal_slice || !self.slice_reads.is_empty() && self.slice_reads.contains(&(f.name.clone(), p.name.clone())) {
-                format!("&{}[{}]", if p.mode_pos.is_some() { "mut " } else { "" }, rty_g(&GType::from_key(&p.ty).args[0], false))
-            } else if p.borrowed_keys {
-                format!("&{}", Self::key_table_rty(&p.ty, "&"))
-            } else if crate::borrowed::lends_string_vec(f, &p.name) {
-                "&[::std::string::String]".into()
-            } else if p.mode_pos.is_some() {
-                // G5 A2: resizable arrays borrow the Vec; other arrays borrow its slice
-                if self.resizable_inouts.contains(&p.name) {
-                    format!("&mut {}", rty(&p.ty, false))
-                } else if self.table.decl(&p.ty).is_some_and(crate::borrowed::borrowing_decl) {
-                    // R-6g9-6: leave the lifetime of the borrowed fields free.
-                    format!("&mut {}<'_>", p.ty)
-                } else if GType::from_key(&p.ty).is_array() {
-                    format!("&mut {}", &rty(&p.ty, true)[1..])
-                } else {
-                    format!("&mut {}", rty(&p.ty, false))
+        let param_types: Vec<String> = f
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                if crate::borrowed::read_text_list(p) {
+                    self.view_lists.insert(p.name.clone());
+                    return "&[&str]".into();
                 }
-            } else if p.by_ref && p.ty.starts_with("option<") {
-                format!("::std::option::Option<&{}>", crate::llvmgen::host_option_payload(&p.ty).unwrap())
-            } else if p.by_ref && !self.is_ext(Some(&p.ty)) {
-                format!("&{}", rty(&p.ty, false)) // SD-LANG-16 (R-6g9-21): a read `ref S` of a plain struct
-            } else {
-                self.rt_width(&p.ty, !p.take, self.storage.layout_of(p))
-            };
-            if f.lent_fields(&p.name).next().is_some() {
-                if self.table.decl(&p.ty).is_some_and(crate::borrowed::borrowing_decl) {
-                    format!("&'a {}<'_>", p.ty)
-                } else {
-                    format!("&'a {}", p.ty)
+                if p.view_source.is_some() {
+                    self.view_lists.insert(p.name.clone());
+                    return "&mut ::std::vec::Vec<&'a str>".into();
                 }
-            } else if f.borrow_from.as_ref().is_some_and(|from| from.contains(&p.name)) {
-                if self.table.decl(&p.ty).is_some_and(crate::borrowed::borrowing_decl) {
-                    format!("&{}<'a>", p.ty)
-                } else {
-                    // LG7-4 (R-6g9-24): a Copy record is passed by value (no leading `&`)
-                    format!("&'a {}", ty.strip_prefix('&').unwrap_or(&ty))
+                if source == Some(i) {
+                    return "&'a str".into();
                 }
-            } else {
-                ty
-            }
-        }).collect();
+                if self.napi_streams.get(&f.name) == Some(&p.name) {
+                    return crate::napi::STRINGS.into();
+                }
+                if let Some(t) = self.closure_type(f, p) {
+                    return t;
+                }
+                let ty = if p.nominal_slice
+                    || !self.slice_reads.is_empty()
+                        && self.slice_reads.contains(&(f.name.clone(), p.name.clone()))
+                {
+                    format!(
+                        "&{}[{}]",
+                        if p.mode_pos.is_some() { "mut " } else { "" },
+                        rty_g(&GType::from_key(&p.ty).args[0], false)
+                    )
+                } else if p.borrowed_keys {
+                    format!("&{}", Self::key_table_rty(&p.ty, "&"))
+                } else if crate::borrowed::lends_string_vec(f, &p.name) {
+                    "&[::std::string::String]".into()
+                } else if p.mode_pos.is_some() {
+                    // G5 A2: resizable arrays borrow the Vec; other arrays borrow its slice
+                    if self.resizable_inouts.contains(&p.name) {
+                        format!("&mut {}", rty(&p.ty, false))
+                    } else if self
+                        .table
+                        .decl(&p.ty)
+                        .is_some_and(crate::borrowed::borrowing_decl)
+                    {
+                        // R-6g9-6: leave the lifetime of the borrowed fields free.
+                        format!("&mut {}<'_>", p.ty)
+                    } else if GType::from_key(&p.ty).is_array() {
+                        format!("&mut {}", &rty(&p.ty, true)[1..])
+                    } else {
+                        format!("&mut {}", rty(&p.ty, false))
+                    }
+                } else if p.by_ref && p.ty.starts_with("option<") {
+                    format!(
+                        "::std::option::Option<&{}>",
+                        crate::llvmgen::host_option_payload(&p.ty).unwrap()
+                    )
+                } else if p.by_ref && !self.is_ext(Some(&p.ty)) {
+                    format!("&{}", rty(&p.ty, false)) // SD-LANG-16 (R-6g9-21): a read `ref S` of a plain struct
+                } else {
+                    self.rt_width(&p.ty, !p.take, self.storage.layout_of(p))
+                };
+                if f.lent_fields(&p.name).next().is_some() {
+                    if self
+                        .table
+                        .decl(&p.ty)
+                        .is_some_and(crate::borrowed::borrowing_decl)
+                    {
+                        format!("&'a {}<'_>", p.ty)
+                    } else {
+                        format!("&'a {}", p.ty)
+                    }
+                } else if f
+                    .borrow_from
+                    .as_ref()
+                    .is_some_and(|from| from.contains(&p.name))
+                {
+                    if self
+                        .table
+                        .decl(&p.ty)
+                        .is_some_and(crate::borrowed::borrowing_decl)
+                    {
+                        format!("&{}<'a>", p.ty)
+                    } else {
+                        // LG7-4 (R-6g9-24): a Copy record is passed by value (no leading `&`)
+                        format!("&'a {}", ty.strip_prefix('&').unwrap_or(&ty))
+                    }
+                } else {
+                    ty
+                }
+            })
+            .collect();
         // LG9 (G-LG8-3): a take record parameter a consuming field move empties is a `mut` binding
         // L-gaps M (R-6g8-5): so is an immutable local one empties
         let mut moved: HashSet<String> = HashSet::new();
@@ -3298,20 +3958,35 @@ impl<'a> Gen<'a> {
             }
         });
         self.field_moved = moved.clone();
-        let ps = f.params.iter().zip(&param_types)
+        let ps = f
+            .params
+            .iter()
+            .zip(&param_types)
             .map(|(p, ty)| {
                 let m = if ty.starts_with("impl FnMut(")
                     || (p.take && crate::typeinfo::is_user_type(&p.ty) && moved.contains(&p.name))
-                { "mut " } else { "" };
+                {
+                    "mut "
+                } else {
+                    ""
+                };
                 format!("{m}{}: {ty}", p.name)
             })
-            .collect::<Vec<_>>().join(", ");
-        let lifetime = if f.borrow_from.is_some() || source.is_some() { "<'a>" } else { "" };
+            .collect::<Vec<_>>()
+            .join(", ");
+        let lifetime = if f.borrow_from.is_some() || source.is_some() {
+            "<'a>"
+        } else {
+            ""
+        };
         let result = GType::from_key(&f.ret);
         let ret = if let Some(record) = crate::borrowed::record_result(f) {
             format!(" -> ::std::option::Option<&'a {record}>")
         } else if let Some(base) = result.view_payload() {
-            format!(" -> {}", crate::emit_common::view_wrapper_rty(&result, base, "'a "))
+            format!(
+                " -> {}",
+                crate::emit_common::view_wrapper_rty(&result, base, "'a ")
+            )
         } else if let Some(record) = crate::borrowed::record_list_result(f) {
             format!(" -> ::std::vec::Vec<&'a {record}>")
         } else if crate::borrowed::text_list_result(f) {
@@ -3327,11 +4002,18 @@ impl<'a> Gen<'a> {
         } else if static_str_fn(f) {
             " -> &'static str".to_string() // R-6g9-19
         } else {
-            format!(" -> {}", self.rt_width(&f.ret, false, self.storage.layout_of(f)))
+            format!(
+                " -> {}",
+                self.rt_width(&f.ret, false, self.storage.layout_of(f))
+            )
         };
         let has = !f.requires.is_empty();
         let named = self.body_named.contains(&f.name);
-        let body_name = if named { format!("{}__pruv_body", f.name) } else { f.name.clone() };
+        let body_name = if named {
+            format!("{}__pruv_body", f.name)
+        } else {
+            f.name.clone()
+        };
         // G3: generic specializations (and G6 collection-bearing functions) are private items; G4 A2: only host entries
         // without a checked wrapper are `pub`
         let host = self.entries.contains(&f.name);
@@ -3376,7 +4058,14 @@ impl<'a> Gen<'a> {
         self.cost = !self.verified && f.cost.is_some();
         // R-6g9-3: also metered, the checker charges them no alloc; STR-LIT-1: a twin-call local is one too
         // STR-COPY-1: a mutable literal-only one, verified (unmetered) code only
-        self.static_strs = static_str_locals_with(f, &self.fmap, &self.lit_fns, !self.cost && self.verified, &HashSet::new()).0;
+        self.static_strs = static_str_locals_with(
+            f,
+            &self.fmap,
+            &self.lit_fns,
+            !self.cost && self.verified,
+            &HashSet::new(),
+        )
+        .0;
         if self.cost {
             let args = join_map(&f.params, ", ", |p| {
                 if self.take_arrays.contains(&p.name)
@@ -3391,17 +4080,28 @@ impl<'a> Gen<'a> {
                     p.name.clone()
                 }
             });
-            self.emit(1, &format!("let pruv_cost: i128 = {}__pruv_cost({});", f.name, args));
+            self.emit(
+                1,
+                &format!("let pruv_cost: i128 = {}__pruv_cost({});", f.name, args),
+            );
             self.emit(1, "let mut pruv_spent: u128 = 0;");
         }
         let body_start = self.out.len();
         self.block(&f.body, 1)?;
         // Keep the catalog uses recorded by normal emission, including vec_get.
-        if let Some((row, value)) = crate::emit_common::exact_bool_map(f, &self.table, |n| self.fmap.contains_key(n)) {
+        if let Some((row, value)) =
+            crate::emit_common::exact_bool_map(f, &self.table, |n| self.fmap.contains_key(n))
+        {
             if self.unchecked_collections() && !self.trust && self.prog.raw_entries.is_none() {
                 let expr = self.e(value)?;
                 self.out.truncate(body_start);
-                self.emit(1, &format!("return {}.iter().map(|{}| {expr}).collect();", f.params[0].name, row.name));
+                self.emit(
+                    1,
+                    &format!(
+                        "return {}.iter().map(|{}| {expr}).collect();",
+                        f.params[0].name, row.name
+                    ),
+                );
             }
         }
         if self.cost && f.ret == "unit" {
@@ -3413,7 +4113,10 @@ impl<'a> Gen<'a> {
             // R-6g9-19 (STR-LIT-1): the borrow-position twin; its literal returns are the `&'static str` itself
             self.emit(0, allow);
             self.emit(0, "#[inline]");
-            self.emit(0, &format!("fn pruv_lit_{}({ps}) -> &'static str {{", f.name));
+            self.emit(
+                0,
+                &format!("fn pruv_lit_{}({ps}) -> &'static str {{", f.name),
+            );
             self.lit_twin = true;
             let r = self.block(&f.body, 1);
             self.lit_twin = false;
@@ -3430,9 +4133,17 @@ impl<'a> Gen<'a> {
                 if p.view_source.is_some() || crate::borrowed::read_text_list(p) {
                     format!("{}: &[&str]", p.name)
                 } else if p.by_ref && p.ty.starts_with("option<") {
-                    format!("{}: ::std::option::Option<&{}>", p.name, crate::llvmgen::host_option_payload(&p.ty).unwrap())
+                    format!(
+                        "{}: ::std::option::Option<&{}>",
+                        p.name,
+                        crate::llvmgen::host_option_payload(&p.ty).unwrap()
+                    )
                 } else if p.nominal_slice {
-                    format!("{}: &[{}]", p.name, rty_g(&GType::from_key(&p.ty).args[0], false))
+                    format!(
+                        "{}: &[{}]",
+                        p.name,
+                        rty_g(&GType::from_key(&p.ty).args[0], false)
+                    )
                 } else if crate::borrowed::lends_string_vec(f, &p.name) {
                     format!("{}: &[::std::string::String]", p.name)
                 } else if p.mode_pos.is_some() && !GType::from_key(&p.ty).is_array() {
@@ -3444,15 +4155,29 @@ impl<'a> Gen<'a> {
             self.emit(0, allow);
             self.emit(0, &format!("fn {}__pruv_cost({}) -> i128 {{", f.name, cps));
             // The bound is evaluated only inside the callee's requires (spec 5: requires before contract_domain).
-            let (conversions, checks) =
-                if !f.requires.is_empty() && !self.trust { self.req_checks(f)? } else { (Vec::new(), Vec::new()) };
+            let (conversions, checks) = if !f.requires.is_empty() && !self.trust {
+                self.req_checks(f)?
+            } else {
+                (Vec::new(), Vec::new())
+            };
             for line in &conversions {
                 self.emit(1, line);
             }
             // GAPFIX14B-C3 (C5b): the budget only where a check spends it (a quantifier or aggregate)
             let code = self.c(f.cost.as_ref().unwrap())?;
-            if conversions.iter().chain(&checks).chain(std::iter::once(&code)).any(|l| l.contains("pruv_budget")) {
-                self.emit(1, &format!("let mut pruv_budget: i64 = {};", fmt_underscore(self.budget)));
+            if conversions
+                .iter()
+                .chain(&checks)
+                .chain(std::iter::once(&code))
+                .any(|l| l.contains("pruv_budget"))
+            {
+                self.emit(
+                    1,
+                    &format!(
+                        "let mut pruv_budget: i64 = {};",
+                        fmt_underscore(self.budget)
+                    ),
+                );
             }
             for line in &checks {
                 self.emit(1, line);
@@ -3465,38 +4190,104 @@ impl<'a> Gen<'a> {
         if has && named {
             if !self.explicit {
                 // G5: a wrapper of an inout function always checks (trust_callers does not waive it)
-                let chk = if self.inouts.is_empty() { None } else { Some(true) };
+                let chk = if self.inouts.is_empty() {
+                    None
+                } else {
+                    Some(true)
+                };
                 self.entry(f, &ps, &param_types, &ret, &body_name, None, None, chk)?;
-                if !self.verified && self.trust && self.inouts.is_empty() && self.par_callees.contains(&f.name) {
+                if !self.verified
+                    && self.trust
+                    && self.inouts.is_empty()
+                    && self.par_callees.contains(&f.name)
+                {
                     let name = format!("{}__pruv_par_chk", f.name);
-                    self.entry(f, &ps, &param_types, &ret, &body_name, Some(&name), Some(false), Some(true))?;
+                    self.entry(
+                        f,
+                        &ps,
+                        &param_types,
+                        &ret,
+                        &body_name,
+                        Some(&name),
+                        Some(false),
+                        Some(true),
+                    )?;
                 }
             } else if self.verified {
                 if host || f.borrow_from.is_some() {
                     let checked = !host || !self.trust;
-                    self.entry(f, &ps, &param_types, &ret, &body_name, Some(f.name.as_str()), Some(host), Some(checked))?;
+                    self.entry(
+                        f,
+                        &ps,
+                        &param_types,
+                        &ret,
+                        &body_name,
+                        Some(f.name.as_str()),
+                        Some(host),
+                        Some(checked),
+                    )?;
                 }
             } else if host {
                 let checked = !self.trust;
-                self.entry(f, &ps, &param_types, &ret, &body_name, Some(f.name.as_str()), Some(true), Some(checked))?;
+                self.entry(
+                    f,
+                    &ps,
+                    &param_types,
+                    &ret,
+                    &body_name,
+                    Some(f.name.as_str()),
+                    Some(true),
+                    Some(checked),
+                )?;
                 if self.trust {
                     // Pruv callers of the entry keep the safe-mode check
                     let chk = format!("{}__pruv_chk", f.name);
-                    self.entry(f, &ps, &param_types, &ret, &body_name, Some(chk.as_str()), Some(false), Some(true))?;
+                    self.entry(
+                        f,
+                        &ps,
+                        &param_types,
+                        &ret,
+                        &body_name,
+                        Some(chk.as_str()),
+                        Some(false),
+                        Some(true),
+                    )?;
                 }
             } else {
-                self.entry(f, &ps, &param_types, &ret, &body_name, Some(f.name.as_str()), Some(false), Some(true))?;
+                self.entry(
+                    f,
+                    &ps,
+                    &param_types,
+                    &ret,
+                    &body_name,
+                    Some(f.name.as_str()),
+                    Some(false),
+                    Some(true),
+                )?;
             }
         } else if self.lg.contains(&f.name) {
             // T0: only the length guard
-            self.entry(f, &ps, &param_types, &ret, &body_name, Some(f.name.as_str()), Some(true), Some(false))?;
+            self.entry(
+                f,
+                &ps,
+                &param_types,
+                &ret,
+                &body_name,
+                Some(f.name.as_str()),
+                Some(true),
+                Some(false),
+            )?;
         }
         Ok(())
     }
 
     /// P09: the visibility of a host entry's public item
     fn pub_vis(&self) -> &'static str {
-        if self.raw.is_some() { "pub(crate) " } else { "pub " }
+        if self.raw.is_some() {
+            "pub(crate) "
+        } else {
+            "pub "
+        }
     }
 
     /// KD-M6-3: the variant of a small function that writes its result into the caller's stack buffer
@@ -3504,7 +4295,13 @@ impl<'a> Gen<'a> {
         let allow = self.allow;
         self.emit(0, allow);
         let sep = if ps.is_empty() { "" } else { ", " };
-        self.emit(0, &format!("fn {}__pruv_small(pruv_sb: &mut [{}; {}]{}{}) -> usize {{", f.name, elem, k, sep, ps));
+        self.emit(
+            0,
+            &format!(
+                "fn {}__pruv_small(pruv_sb: &mut [{}; {}]{}{}) -> usize {{",
+                f.name, elem, k, sep, ps
+            ),
+        );
         self.small_elem = elem;
         let saved = self.inouts.clone();
         self.inouts.insert(o.to_string());
@@ -3527,17 +4324,24 @@ impl<'a> Gen<'a> {
     }
 
     fn cost_call(&self, name: &str, args: &[String]) -> String {
-        let args: Vec<_> = self.fmap[name].params.iter().zip(args).map(|(p, arg)| {
-            if p.take && (is_array_name(&p.ty) || key_is_collection_owner(&p.ty)
-                || self.is_ext(Some(&p.ty)))
-            {
-                format!("&{arg}")
-            } else if p.by_ref && p.mode_pos.is_none() && !self.is_ext(Some(&p.ty)) {
-                format!("({arg}).clone()") // GAPFIX14B-C3: as in the callee's own cost call
-            } else {
-                arg.clone()
-            }
-        }).collect();
+        let args: Vec<_> = self.fmap[name]
+            .params
+            .iter()
+            .zip(args)
+            .map(|(p, arg)| {
+                if p.take
+                    && (is_array_name(&p.ty)
+                        || key_is_collection_owner(&p.ty)
+                        || self.is_ext(Some(&p.ty)))
+                {
+                    format!("&{arg}")
+                } else if p.by_ref && p.mode_pos.is_none() && !self.is_ext(Some(&p.ty)) {
+                    format!("({arg}).clone()") // GAPFIX14B-C3: as in the callee's own cost call
+                } else {
+                    arg.clone()
+                }
+            })
+            .collect();
         format!("let pruv_units = {}__pruv_cost({}); if pruv_units < 0 {{ panic!(\"pruv: cost exceeded\"); }} {}",
             name, args.join(", "), Self::cost_add("(pruv_units as u128).checked_add(1).unwrap_or_else(|| panic!(\"pruv: cost exceeded\"))"))
     }
@@ -3567,7 +4371,11 @@ impl<'a> Gen<'a> {
     fn callee(&self, n: &str) -> String {
         if !self.has_req.contains(n) {
             // T0: past the entry's length guard
-            return if self.verified && self.body_named.contains(n) { format!("{}__pruv_body", n) } else { n.to_string() };
+            return if self.verified && self.body_named.contains(n) {
+                format!("{}__pruv_body", n)
+            } else {
+                n.to_string()
+            };
         }
         if self.verified {
             return format!("{}__pruv_body", n); // the caller proved requires
@@ -3597,9 +4405,13 @@ impl<'a> Gen<'a> {
                 continue;
             }
             let range = float_entry_range(r, &f.requires[i + 1..]);
-            let (pred, n) = range.as_ref().map_or((Some(r), 0), |(p, n)| (p.as_ref(), *n));
+            let (pred, n) = range
+                .as_ref()
+                .map_or((Some(r), 0), |(p, n)| (p.as_ref(), *n));
             let mut check = String::new();
-            if let Some(pred) = pred { check = guard(&self.c(pred)?, r); }
+            if let Some(pred) = pred {
+                check = guard(&self.c(pred)?, r);
+            }
             if n != 0 {
                 checked_until = i + 1 + n;
                 let mut flags = Vec::new();
@@ -3626,12 +4438,19 @@ impl<'a> Gen<'a> {
         let mut conversions = Vec::new();
         for p in &f.params {
             if let Some(ty) = used.get(&p.name) {
-                let operand = if (p.mode_pos.is_some() || p.by_ref && !self.is_ext(Some(&p.ty))) && !GType::from_key(&p.ty).is_array() {
+                let operand = if (p.mode_pos.is_some() || p.by_ref && !self.is_ext(Some(&p.ty)))
+                    && !GType::from_key(&p.ty).is_array()
+                {
                     format!("*{}", p.name)
                 } else {
                     p.name.clone()
                 };
-                conversions.push(format!("let pruv_cp_{}: {} = {};", p.name, try_cty(ty)?, try_conv(ty, &operand)?));
+                conversions.push(format!(
+                    "let pruv_cp_{}: {} = {};",
+                    p.name,
+                    try_cty(ty)?,
+                    try_conv(ty, &operand)?
+                ));
             }
         }
         Ok((conversions, checks))
@@ -3642,10 +4461,15 @@ impl<'a> Gen<'a> {
     /// holds on the whole range of its type, or `true`); the host entry does not re-check such a clause
     fn req_implied(&self, f: &Function, r: &Expr, guarded: &[&str]) -> bool {
         match r {
-            Expr::Binary(x) if x.op == "&&" => self.req_implied(f, &x.left, guarded) && self.req_implied(f, &x.right, guarded),
+            Expr::Binary(x) if x.op == "&&" => {
+                self.req_implied(f, &x.left, guarded) && self.req_implied(f, &x.right, guarded)
+            }
             Expr::BoolLit(x) => x.value,
             Expr::Binary(x) => {
-                let (Some((ll, lh)), Some((rl, rh))) = (self.typed_range(f, &x.left, guarded), self.typed_range(f, &x.right, guarded)) else {
+                let (Some((ll, lh)), Some((rl, rh))) = (
+                    self.typed_range(f, &x.left, guarded),
+                    self.typed_range(f, &x.right, guarded),
+                ) else {
                     return false;
                 };
                 match x.op.as_str() {
@@ -3665,9 +4489,15 @@ impl<'a> Gen<'a> {
     /// struct parameter, or `len` of a str / array parameter (at most 2^40 when the entry's length guard covers it)
     fn typed_range(&self, f: &Function, e: &Expr, guarded: &[&str]) -> Option<(i128, i128)> {
         let width = |t: &str| crate::intwidth::of(key_name(t)).map(|w| (w.min, w.max));
-        let param = |n: &str| !self.bound.iter().any(|b| b == n) && f.params.iter().any(|p| p.name == n);
+        let param =
+            |n: &str| !self.bound.iter().any(|b| b == n) && f.params.iter().any(|p| p.name == n);
         match e {
-            Expr::IntLit(x) if matches!(x.kind, crate::ast::LitKind::Int | crate::ast::LitKind::Const(_)) => {
+            Expr::IntLit(x)
+                if matches!(
+                    x.kind,
+                    crate::ast::LitKind::Int | crate::ast::LitKind::Const(_)
+                ) =>
+            {
                 let v: i128 = x.value.replace('_', "").parse().ok()?;
                 Some((v, v))
             }
@@ -3675,18 +4505,31 @@ impl<'a> Gen<'a> {
             Expr::FieldAccess(x) => {
                 let Expr::Var(b) = &*x.base else { return None };
                 let bty = b.ty.as_deref()?;
-                if !param(&b.name) || !is_user_key(bty) || self.is_ext(Some(bty)) || !self.table.is_struct(key_name(bty)) {
+                if !param(&b.name)
+                    || !is_user_key(bty)
+                    || self.is_ext(Some(bty))
+                    || !self.table.is_struct(key_name(bty))
+                {
                     return None;
                 }
                 width(x.ty.as_deref()?)
             }
             Expr::Call(x) if x.name == "len" && x.args.len() == 1 => {
-                let Expr::Var(v) = &x.args[0] else { return None };
+                let Expr::Var(v) = &x.args[0] else {
+                    return None;
+                };
                 let ty = f.params.iter().find(|p| p.name == v.name)?.ty.as_str();
                 if !param(&v.name) || !(is_array_name(ty) || matches!(ty, "str" | "string")) {
                     return None;
                 }
-                Some((0, if guarded.contains(&v.name.as_str()) { 1i128 << 40 } else { i64::MAX as i128 }))
+                Some((
+                    0,
+                    if guarded.contains(&v.name.as_str()) {
+                        1i128 << 40
+                    } else {
+                        i64::MAX as i128
+                    },
+                ))
             }
             _ => None,
         }
@@ -3712,10 +4555,23 @@ impl<'a> Gen<'a> {
         // The opaque Node state is created and mutated only by verified entries.
         // Keep the ordinary Rust boundary fully checked. The sibling adapter
         // alone can vouch for the first argument's representation on reentry.
-        let state = is_pub && self.explicit && f.params.first().is_some_and(|p| self.napi_states.contains(&p.ty));
+        let state = is_pub
+            && self.explicit
+            && f.params
+                .first()
+                .is_some_and(|p| self.napi_states.contains(&p.ty));
         if state && name == f.name {
             let alias = format!("pruv_napi_lease_{}", f.name);
-            self.entry(f, ps, param_types, ret, body_name, Some(&alias), Some(true), Some(checked))?;
+            self.entry(
+                f,
+                ps,
+                param_types,
+                ret,
+                body_name,
+                Some(&alias),
+                Some(true),
+                Some(checked),
+            )?;
         }
         let leased = state && name != f.name && name == format!("pruv_napi_lease_{}", f.name);
         if leased {
@@ -3725,8 +4581,19 @@ impl<'a> Gen<'a> {
         let allow = self.allow;
         self.emit(0, allow);
         self.emit_inline(f);
-        let vis = if leased { "pub(super) unsafe " } else if is_pub { self.pub_vis() } else { "" };
-        let lifetime = if f.borrow_from.is_some() || f.params.iter().any(|p| p.view_source.is_some()) { "<'a>" } else { "" };
+        let vis = if leased {
+            "pub(super) unsafe "
+        } else if is_pub {
+            self.pub_vis()
+        } else {
+            ""
+        };
+        let lifetime =
+            if f.borrow_from.is_some() || f.params.iter().any(|p| p.view_source.is_some()) {
+                "<'a>"
+            } else {
+                ""
+            };
         let header = format!("{vis}fn {name}{lifetime}({ps}){ret} {{");
         self.emit(0, &header);
         if is_pub && self.explicit && self.raw.is_some() {
@@ -3739,12 +4606,30 @@ impl<'a> Gen<'a> {
         }
         // T0 also applies under trust_callers. The same-crate adapter owns it in raw_entries = "crate".
         let host_entry = self.fmarks.get(&f.name).is_some_and(|m| m.host_entry);
-        let mut guard = if is_pub && self.raw.as_deref() != Some("crate") { len_guard(f, host_entry) } else { Vec::new() };
-        let mut owned = if is_pub && host_entry { owned_len_guards_from(f, self, usize::from(leased)) } else { Vec::new() };
-        let guarded: Vec<&str> = if guard.is_empty() { Vec::new() } else { len_params(f, host_entry).iter().map(|p| p.name.as_str()).collect() };
+        let mut guard = if is_pub && self.raw.as_deref() != Some("crate") {
+            len_guard(f, host_entry)
+        } else {
+            Vec::new()
+        };
+        let mut owned = if is_pub && host_entry {
+            owned_len_guards_from(f, self, usize::from(leased))
+        } else {
+            Vec::new()
+        };
+        let guarded: Vec<&str> = if guard.is_empty() {
+            Vec::new()
+        } else {
+            len_params(f, host_entry)
+                .iter()
+                .map(|p| p.name.as_str())
+                .collect()
+        };
         let fusion = if checked { self.fuse_plan(f) } else { None };
         self.req_skip = if checked && fusion.is_none() {
-            f.requires.iter().map(|r| self.req_implied(f, r, &guarded)).collect()
+            f.requires
+                .iter()
+                .map(|r| self.req_implied(f, r, &guarded))
+                .collect()
         } else {
             Vec::new()
         };
@@ -3753,9 +4638,15 @@ impl<'a> Gen<'a> {
         let mut twin_check = None;
         if self.req_skip.first() == Some(&false) && !guarded.is_empty() {
             if let Some((test, direct)) = self.length_equality(f, &guarded, &owned) {
-                let msg = rstr(&format!("pruv: requires violated: {}: {}", self.disp_of(&f.name), show(&f.requires[0])));
+                let msg = rstr(&format!(
+                    "pruv: requires violated: {}: {}",
+                    self.disp_of(&f.name),
+                    show(&f.requires[0])
+                ));
                 let checks = if direct { &mut guard } else { &mut owned };
-                for line in checks.iter_mut() { line.insert_str(0, "    "); }
+                for line in checks.iter_mut() {
+                    line.insert_str(0, "    ");
+                }
                 checks.insert(0, format!("if {test} {{"));
                 checks.push(format!("    panic!(\"{{}}\", {msg});"));
                 checks.push("}".into());
@@ -3783,7 +4674,10 @@ impl<'a> Gen<'a> {
             }
             // GAPFIX-14b S7: the budget only when a generated check reads it (quantifiers, structural ==, sizes)
             if checks.iter().any(|c| uses_budget(c)) || fusion.is_some() {
-                let line = format!("let mut pruv_budget: i64 = {};", fmt_underscore(self.budget));
+                let line = format!(
+                    "let mut pruv_budget: i64 = {};",
+                    fmt_underscore(self.budget)
+                );
                 self.emit(1, &line);
             }
             match fusion {
@@ -3815,35 +4709,65 @@ impl<'a> Gen<'a> {
         });
         // The closure captures the exact arguments whose representation and
         // preconditions were checked. No replaceable slice or mutable alias escapes.
-        if self.proven_entries && host_entry && is_pub && self.verified && !self.trust && self.raw.is_none()
-            && f.borrow_from.is_none() && !self.has_trusted
+        if self.proven_entries
+            && host_entry
+            && is_pub
+            && self.verified
+            && !self.trust
+            && self.raw.is_none()
+            && f.borrow_from.is_none()
+            && !self.has_trusted
             && param_types.iter().any(|t| t.starts_with('&'))
             && (!f.requires.is_empty() || f.params.iter().any(|p| p.ty.starts_with("vec<")))
-            && f.params.iter().zip(param_types).all(|(p, t)| !p.take && p.mode_pos.is_none() && !p.by_ref
-                && (t == "&str" || t.starts_with("&[") && !t[1..].contains('&')
-                    || matches!(t.as_str(), "i64" | "usize" | "bool" | "u8" | "u16" | "f64" | "char")))
+            && f.params.iter().zip(param_types).all(|(p, t)| {
+                !p.take
+                    && p.mode_pos.is_none()
+                    && !p.by_ref
+                    && (t == "&str"
+                        || t.starts_with("&[") && !t[1..].contains('&')
+                        || matches!(
+                            t.as_str(),
+                            "i64" | "usize" | "bool" | "u8" | "u16" | "f64" | "char"
+                        ))
+            })
         {
-            let inputs = f.params.iter().zip(param_types).map(|(p, t)| {
-                let ty = t.strip_prefix('&').map_or_else(|| t.clone(), |s| format!("&'a {s}"));
-                format!("{}: {ty}", p.name)
-            }).collect::<Vec<_>>().join(", ");
+            let inputs = f
+                .params
+                .iter()
+                .zip(param_types)
+                .map(|(p, t)| {
+                    let ty = t
+                        .strip_prefix('&')
+                        .map_or_else(|| t.clone(), |s| format!("&'a {s}"));
+                    format!("{}: {ty}", p.name)
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
             let result = ret.strip_prefix(" -> ").unwrap_or("()");
             self.bound_entries.push_str(&format!(
                 "\n{allow}\n#[inline]\npub fn pruv_bind_{name}<'a>({inputs}) -> impl ::std::ops::Fn() -> {result} + 'a {{\n"));
             // The fused branch computes and returns the result. Binding only
             // validates inputs, using the original ordered requires below it.
             for i in checks_start..self.out.len() {
-                if Some(i) == fused_line { continue; }
+                if Some(i) == fused_line {
+                    continue;
+                }
                 let check = &self.out[i];
                 self.bound_entries.push_str(check);
                 self.bound_entries.push('\n');
             }
-            self.bound_entries.push_str(&format!("    move || {body_name}({args})\n}}\n"));
+            self.bound_entries
+                .push_str(&format!("    move || {body_name}({args})\n}}\n"));
         }
         self.emit(1, &format!("{}({})", body_name, args));
         // P9b: impl functions are not host entries (even `pub` ones, R-6x-5), so they get no proven twin
-        if self.proven_entries && !guard.is_empty() && !self.prog.methods.iter().any(|m| m.func == f.name) {
-            if let Some(mut twin) = ProvenEntry::new(f, param_types, vis, name, ret, header, host_entry) {
+        if self.proven_entries
+            && !guard.is_empty()
+            && !self.prog.methods.iter().any(|m| m.func == f.name)
+        {
+            if let Some(mut twin) =
+                ProvenEntry::new(f, param_types, vis, name, ret, header, host_entry)
+            {
                 twin.body.extend(twin_check);
                 twin.body.extend_from_slice(&self.out[body_start..]);
                 self.proven_items.push(twin);
@@ -3856,16 +4780,29 @@ impl<'a> Gen<'a> {
 
     /// Return the mismatch test and whether it subsumes the direct guard.
     /// Only move a whole guard block if equality establishes every bound in it.
-    fn length_equality(&self, f: &Function, guarded: &[&str], owned: &[String]) -> Option<(String, bool)> {
+    fn length_equality(
+        &self,
+        f: &Function,
+        guarded: &[&str],
+        owned: &[String],
+    ) -> Option<(String, bool)> {
         fn len(e: &Expr) -> Option<&str> {
             let Expr::Call(c) = e else { return None };
-            let [Expr::Var(v)] = c.args.as_slice() else { return None };
+            let [Expr::Var(v)] = c.args.as_slice() else {
+                return None;
+            };
             (c.name == "len").then_some(&v.name)
         }
-        let Expr::Binary(b) = f.requires.first()? else { return None };
-        if b.op != "==" { return None; }
+        let Expr::Binary(b) = f.requires.first()? else {
+            return None;
+        };
+        if b.op != "==" {
+            return None;
+        }
         for (lhs, rhs) in [(&*b.left, &*b.right), (&*b.right, &*b.left)] {
-            let Some(a) = len(lhs).filter(|a| guarded.contains(a)) else { continue };
+            let Some(a) = len(lhs).filter(|a| guarded.contains(a)) else {
+                continue;
+            };
             if let Some(n) = entry_literal(rhs) {
                 if guarded.len() == 1 && owned.is_empty() && (0..=(1i128 << 40)).contains(&n) {
                     return Some((format!("({a}.len() as u64) != {n}u64"), true));
@@ -3873,8 +4810,11 @@ impl<'a> Gen<'a> {
             } else if let Some(v) = len(rhs) {
                 // A lazy vector has just its outer bound here. Never move a
                 // nested walk or another parameter's representation check.
-                if owned.len() == 1 && self.lazy_elems.contains(&(f.name.clone(), v.to_string()))
-                    && f.params.iter().any(|p| p.name == v && p.ty.starts_with("vec<"))
+                if owned.len() == 1
+                    && self.lazy_elems.contains(&(f.name.clone(), v.to_string()))
+                    && f.params
+                        .iter()
+                        .any(|p| p.name == v && p.ty.starts_with("vec<"))
                 {
                     return Some((format!("{a}.len() != {v}.len()"), false));
                 }
@@ -3899,7 +4839,11 @@ impl<'a> Gen<'a> {
         if self.layout_node(f) != "i64" || self.layout(&l.value) != "i64" {
             return None;
         }
-        if plan.arrs.iter().any(|x| self.storage.parameter(&f.name, x) != "i64") {
+        if plan
+            .arrs
+            .iter()
+            .any(|x| self.storage.parameter(&f.name, x) != "i64")
+        {
             return None;
         }
         Some(plan)
@@ -3920,7 +4864,12 @@ impl<'a> Gen<'a> {
                 if b.op == "==>" {
                     return Ok(format!("((!{}) | {})", l, r));
                 }
-                Ok(format!("({} {} {})", l, if b.op == "&&" { "&" } else { "|" }, r))
+                Ok(format!(
+                    "({} {} {})",
+                    l,
+                    if b.op == "&&" { "&" } else { "|" },
+                    r
+                ))
             }
             Expr::Binary(b) => {
                 let l = self.cfuse(&b.left, var, plan)?;
@@ -3945,7 +4894,11 @@ impl<'a> Gen<'a> {
     /// P3-F1: the map element expression with wrapping i64 arithmetic
     fn fuse_elem(&self, e: &Expr, plan: &crate::emit_common::FusePlan) -> R<String> {
         match e {
-            Expr::IntLit(l) => Ok(if l.value.starts_with('-') { format!("({}i64)", l.value) } else { format!("{}i64", l.value) }),
+            Expr::IntLit(l) => Ok(if l.value.starts_with('-') {
+                format!("({}i64)", l.value)
+            } else {
+                format!("{}i64", l.value)
+            }),
             Expr::Index(ix) => {
                 let name = match &*ix.array {
                     Expr::Var(v) => v.name.as_str(),
@@ -3963,7 +4916,12 @@ impl<'a> Gen<'a> {
                     "*" => "wrapping_mul",
                     other => return Err(format!("'{}'", other)),
                 };
-                Ok(format!("({}).{}({})", self.fuse_elem(&b.left, plan)?, name, self.fuse_elem(&b.right, plan)?))
+                Ok(format!(
+                    "({}).{}({})",
+                    self.fuse_elem(&b.left, plan)?,
+                    name,
+                    self.fuse_elem(&b.right, plan)?
+                ))
             }
             other => Err(format!("codegen: internal error: fuse element {:?}", other)),
         }
@@ -3978,12 +4936,22 @@ impl<'a> Gen<'a> {
                 _ => return Err("codegen: internal error: fuse requires".to_string()),
             }
         }
-        let mut guards: Vec<String> =
-            plan.arrs.iter().filter(|x| **x != plan.n_arr).map(|x| format!("{}.len() == pruv_fn", x)).collect();
-        guards.push(format!("({}i128 * (pruv_fn as i128)) <= (pruv_budget as i128)", plan.arrs.len()));
+        let mut guards: Vec<String> = plan
+            .arrs
+            .iter()
+            .filter(|x| **x != plan.n_arr)
+            .map(|x| format!("{}.len() == pruv_fn", x))
+            .collect();
+        guards.push(format!(
+            "({}i128 * (pruv_fn as i128)) <= (pruv_budget as i128)",
+            plan.arrs.len()
+        ));
         let mut loads = String::new();
         for (k, x) in plan.arrs.iter().enumerate() {
-            loads.push_str(&format!("let pruv_fx{}: i64 = unsafe {{ *{}.get_unchecked(pruv_fj) }}; ", k, x));
+            loads.push_str(&format!(
+                "let pruv_fx{}: i64 = unsafe {{ *{}.get_unchecked(pruv_fj) }}; ",
+                k, x
+            ));
         }
         let mut ors = String::new();
         for p in &preds {
@@ -4020,7 +4988,9 @@ impl<'a> Gen<'a> {
     fn carr(&mut self, e: &Expr) -> R<String> {
         if let Expr::Call(c) = e {
             if let Some((_, index)) = &c.old {
-                if self.vars.contains_key(&format!("pruv_old_{index}")) { return Ok(format!("(&pruv_old_{index})")); }
+                if self.vars.contains_key(&format!("pruv_old_{index}")) {
+                    return Ok(format!("(&pruv_old_{index})"));
+                }
             }
         }
         match e {
@@ -4030,20 +5000,37 @@ impl<'a> Gen<'a> {
             Expr::StrLit(x) if x.empty => Ok("&[]".to_string()), // R-6g9-3: the static empty view
             Expr::StrLit(x) => {
                 let literal = lit_str(&x.value);
-                Ok(if x.ty.as_deref() == Some("array_u8") { format!("({literal}).as_bytes()") } else { literal })
+                Ok(if x.ty.as_deref() == Some("array_u8") {
+                    format!("({literal}).as_bytes()")
+                } else {
+                    literal
+                })
             }
             Expr::Call(x) if x.name == "err_val" && x.ty.as_deref() == Some("string") => self.c(e),
-            Expr::Call(x) if x.name == "str_bytes" => Ok(format!("({}).as_bytes()", self.carr(arg(&x.args, 0)?)?)),
-            Expr::Call(x) if matches!(x.name.as_str(), "some_val" | "ok_val")
-                && x.args.first().and_then(|arg| expr_ty(arg).as_deref())
-                    .is_some_and(crate::borrowed::is_view_wrapper) => self.c(e),
+            Expr::Call(x) if x.name == "str_bytes" => {
+                Ok(format!("({}).as_bytes()", self.carr(arg(&x.args, 0)?)?))
+            }
+            Expr::Call(x)
+                if matches!(x.name.as_str(), "some_val" | "ok_val")
+                    && x.args
+                        .first()
+                        .and_then(|arg| expr_ty(arg).as_deref())
+                        .is_some_and(crate::borrowed::is_view_wrapper) =>
+            {
+                self.c(e)
+            }
             Expr::Call(x) if x.name == "some_val" && x.ty.as_deref() == Some("boxed_str") => {
                 let o = self.c_borrowed(arg(&x.args, 0)?)?;
-                Ok(format!("({o}).as_deref().unwrap_or_else(|| pruv_ud(\"some_val of None\"))"))
+                Ok(format!(
+                    "({o}).as_deref().unwrap_or_else(|| pruv_ud(\"some_val of None\"))"
+                ))
             }
             // SD-LANG-2 R-6e-29c: the String payload of an owned `Option<String>` / `Result<String, E>` is borrowed
             // (the contract must not move the parameter)
-            Expr::Call(x) if matches!(x.name.as_str(), "some_val" | "ok_val") && x.ty.as_deref() == Some("string") => {
+            Expr::Call(x)
+                if matches!(x.name.as_str(), "some_val" | "ok_val")
+                    && x.ty.as_deref() == Some("string") =>
+            {
                 let o = self.c_borrowed(arg(&x.args, 0)?)?;
                 Ok(if x.name == "some_val" {
                     format!("({o}).as_ref().map(|pruv_sv| pruv_sv.as_str()).unwrap_or_else(|| pruv_ud(\"some_val of None\"))")
@@ -4053,30 +5040,62 @@ impl<'a> Gen<'a> {
             }
             // R-6e-31 (SD-LANG-7): the array / Vec payload of an owned `Option<[T]>` / `Option<Vec<T>>` is borrowed; the
             // contract mirror of the option is already `Option<&[T]>` / `Option<&Vec<T>>`
-            Expr::Call(x) if x.name == "some_val"
-                && x.args.first().and_then(|arg| expr_ty(arg).as_deref())
-                    .is_some_and(|t| GType::try_from_key(t).is_ok_and(|g| g.has_buffer_value())) => {
+            Expr::Call(x)
+                if x.name == "some_val"
+                    && x.args
+                        .first()
+                        .and_then(|arg| expr_ty(arg).as_deref())
+                        .is_some_and(|t| {
+                            GType::try_from_key(t).is_ok_and(|g| g.has_buffer_value())
+                        }) =>
+            {
                 let o = self.c(arg(&x.args, 0)?)?;
-                Ok(format!("({o}).unwrap_or_else(|| pruv_ud(\"some_val of None\"))"))
+                Ok(format!(
+                    "({o}).unwrap_or_else(|| pruv_ud(\"some_val of None\"))"
+                ))
             }
             // GAPFIX-29: the Vec payload of an owned `Result<Vec<T>, E>` is borrowed from the active Ok
-            Expr::Call(x) if x.name == "ok_val"
-                && x.args.first().and_then(|arg| expr_ty(arg).as_deref())
-                    .is_some_and(|t| GType::try_from_key(t).is_ok_and(|g| g.has_vec_ok_value())) => {
+            Expr::Call(x)
+                if x.name == "ok_val"
+                    && x.args
+                        .first()
+                        .and_then(|arg| expr_ty(arg).as_deref())
+                        .is_some_and(|t| {
+                            GType::try_from_key(t).is_ok_and(|g| g.has_vec_ok_value())
+                        }) =>
+            {
                 let o = self.c_borrowed(arg(&x.args, 0)?)?;
-                Ok(format!("({o}).as_ref().ok().unwrap_or_else(|| pruv_ud(\"ok_val of Err\"))"))
+                Ok(format!(
+                    "({o}).as_ref().ok().unwrap_or_else(|| pruv_ud(\"ok_val of Err\"))"
+                ))
             }
             // R-6t-4: the payload of an `Option<[T; N]>` is a fixed-array value
-            Expr::Call(x) if x.name == "some_val" && x.ty.as_deref().is_some_and(|t| fixed_key(t).is_some()) => self.c(e),
+            Expr::Call(x)
+                if x.name == "some_val"
+                    && x.ty.as_deref().is_some_and(|t| fixed_key(t).is_some()) =>
+            {
+                self.c(e)
+            }
             // G9: a buffer field of a real (extended) value
             Expr::FieldAccess(_) | Expr::VariantField(_) if self.g9 => self.cx(e),
             // P7-1 B: a fixed-array field of a contract mirror struct is already `[i128; N]`
-            Expr::FieldAccess(x) if x.ty.as_deref().is_some_and(|t| fixed_key(t).is_some()) => self.c(e),
-            Expr::VariantField(x) if x.ty.as_deref().is_some_and(|t| fixed_key(t).is_some()) => self.c(e),
+            Expr::FieldAccess(x) if x.ty.as_deref().is_some_and(|t| fixed_key(t).is_some()) => {
+                self.c(e)
+            }
+            Expr::VariantField(x) if x.ty.as_deref().is_some_and(|t| fixed_key(t).is_some()) => {
+                self.c(e)
+            }
             Expr::Index(x) if matches!(x.ty.as_deref(), Some("str" | "boxed_str")) => self.c(e),
             // LG7-5 (R-6e-22b): a row of `Vec<Vec<T>>` in a contract is borrowed in place (`&rows[i]`)
-            Expr::Index(x) if x.ty.as_deref().and_then(|t| GType::try_from_key(t).ok()).is_some_and(|t| crate::check::nested_row(&t))
-                && expr_ty(&x.array).as_deref().is_some_and(|t| key_name(t) == "vec") => {
+            Expr::Index(x)
+                if x.ty
+                    .as_deref()
+                    .and_then(|t| GType::try_from_key(t).ok())
+                    .is_some_and(|t| crate::check::nested_row(&t))
+                    && expr_ty(&x.array)
+                        .as_deref()
+                        .is_some_and(|t| key_name(t) == "vec") =>
+            {
                 let vector = self.carr(&x.array)?;
                 let index = self.c(&x.index)?;
                 Ok(format!("(&({vector})[<usize as ::std::convert::TryFrom<i128>>::try_from({index}).ok().filter(|pruv_i| *pruv_i < ({vector}).len()).unwrap_or_else(|| pruv_ud(\"vector index out of range\"))])"))
@@ -4089,11 +5108,16 @@ impl<'a> Gen<'a> {
                 }
                 Ok(format!("[{}]", parts.join(", ")))
             }
-            Expr::Call(x) if crate::ast::array_repeat_len(&x.name).is_some() && x.args.len() == 1 => {
+            Expr::Call(x)
+                if crate::ast::array_repeat_len(&x.name).is_some() && x.args.len() == 1 =>
+            {
                 let n = crate::ast::array_repeat_len(&x.name).unwrap_or(0);
                 Ok(format!("[{}; {}]", self.c(&x.args[0])?, n))
             }
-            other => Err(format!("codegen: unsupported array expression in contract: {:?}", other)),
+            other => Err(format!(
+                "codegen: unsupported array expression in contract: {:?}",
+                other
+            )),
         }
     }
 
@@ -4183,16 +5207,32 @@ impl<'a> Gen<'a> {
         match e {
             Expr::EnumCtor(_) | Expr::StructLit(_) => self.g9_real(e, None),
             Expr::FieldAccess(x) => {
-                let deref = if self.field_boxed(expr_ty(&x.base), &x.field) { "*" } else { "" };
+                let deref = if self.field_boxed(expr_ty(&x.base), &x.field) {
+                    "*"
+                } else {
+                    ""
+                };
                 let base = self.g9_owned_expr(&x.base)?;
                 Ok(format!("({}({}).{})", deref, base, x.field))
             }
             Expr::VariantField(x) => {
-                let nfields = k_variant(&self.table, &x.enum_name, &x.variant)?.fields.len();
+                let nfields = k_variant(&self.table, &x.enum_name, &x.variant)?
+                    .fields
+                    .len();
                 let idx = k_field_index(&self.table, &x.enum_name, &x.field, Some(&x.variant))?;
-                let pats = (0..nfields).map(|i| if i == idx { "pruv_f" } else { "_" }).collect::<Vec<_>>().join(", ");
-                let boxed = self.boxed.contains(&format!("{}::{}.{}", x.enum_name, x.variant, x.field));
-                let msg = format!("variant_field expected {}::{}.{}", src_name(&x.enum_name), x.variant, x.field);
+                let pats = (0..nfields)
+                    .map(|i| if i == idx { "pruv_f" } else { "_" })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let boxed = self
+                    .boxed
+                    .contains(&format!("{}::{}.{}", x.enum_name, x.variant, x.field));
+                let msg = format!(
+                    "variant_field expected {}::{}.{}",
+                    src_name(&x.enum_name),
+                    x.variant,
+                    x.field
+                );
                 let val = self.g9_owned_expr(&x.value)?;
                 Ok(format!(
                     "(match {} {{ {}::{}({}) => {}, _ => pruv_ud({}) }})",
@@ -4211,7 +5251,11 @@ impl<'a> Gen<'a> {
     /// a constructor field of declared type `ty`: the real value, boxed on a recursive edge (Python `g9_field_real`)
     fn g9_field_real(&mut self, x: &Expr, ty: &str, label: &str) -> R<String> {
         let v = self.g9_real(x, Some(ty))?;
-        Ok(if self.boxed.contains(label) { format!("::std::boxed::Box::new({})", v) } else { v })
+        Ok(if self.boxed.contains(label) {
+            format!("::std::boxed::Box::new({})", v)
+        } else {
+            v
+        })
     }
 
     /// Rust expression of the REAL (executed representation) OWNED value of the contract expression `e` (declared type
@@ -4231,7 +5275,11 @@ impl<'a> Gen<'a> {
                 for f in &fs {
                     let v = init_value(&vals, &f.name)?;
                     // R-6g9-2: a `ref` field borrows the contract buffer (Rust `&x`): no charge, no copy
-                    let fv = if f.borrowed { self.carr(v)? } else { self.g9_field_real(v, &f.ty, &format!("{}.{}", x.name, f.name))? };
+                    let fv = if f.borrowed {
+                        self.carr(v)?
+                    } else {
+                        self.g9_field_real(v, &f.ty, &format!("{}.{}", x.name, f.name))?
+                    };
                     parts.push(format!("{}: {}", f.name, fv));
                 }
                 if let Some(t) = tuple_lit(&x.name, &fs, &parts) {
@@ -4244,10 +5292,16 @@ impl<'a> Gen<'a> {
                 if x.args.is_empty() {
                     return Ok(ctor);
                 }
-                let vf: Vec<FieldDecl> = k_variant(&self.table, &x.enum_name, &x.variant)?.fields.to_vec();
+                let vf: Vec<FieldDecl> = k_variant(&self.table, &x.enum_name, &x.variant)?
+                    .fields
+                    .to_vec();
                 let mut parts: Vec<String> = Vec::new();
                 for (a, fd) in x.args.iter().zip(vf.iter()) {
-                    parts.push(self.g9_field_real(a, &fd.ty, &format!("{}::{}.{}", x.enum_name, x.variant, fd.name))?);
+                    parts.push(self.g9_field_real(
+                        a,
+                        &fd.ty,
+                        &format!("{}::{}.{}", x.enum_name, x.variant, fd.name),
+                    )?);
                 }
                 return Ok(format!("{}({})", ctor, parts.join(", ")));
             }
@@ -4259,7 +5313,9 @@ impl<'a> Gen<'a> {
         };
         if let Expr::Ctor(x) = e {
             let g = ctor_type(&t);
-            let px = g.as_ref().map_or_else(|| "i64".to_string(), |g| g.args[0].to_key());
+            let px = g
+                .as_ref()
+                .map_or_else(|| "i64".to_string(), |g| g.args[0].to_key());
             let rx = rty(&px, false);
             if x.name == "None" {
                 return Ok(format!("None::<{}>", rx));
@@ -4267,7 +5323,9 @@ impl<'a> Gen<'a> {
             let a = match &x.arg {
                 Some(a) => a,
                 None if x.name == "Ok" => {
-                    let re = g.as_ref().map_or_else(|| "i64".to_string(), crate::emit_common::result_error_rty);
+                    let re = g
+                        .as_ref()
+                        .map_or_else(|| "i64".to_string(), crate::emit_common::result_error_rty);
                     return Ok(format!("Ok::<(), {}>(())", re));
                 }
                 None => return Err("codegen: unsupported expression in requires: None".to_string()),
@@ -4275,10 +5333,21 @@ impl<'a> Gen<'a> {
             if x.name == "Some" {
                 return Ok(format!("Some::<{}>({})", rx, self.g9_real(a, Some(&px))?));
             }
-            let pe = g.as_ref().and_then(GType::result_error).map_or_else(|| "i64".to_string(), GType::to_key);
-            let re = g.as_ref().map_or_else(|| "i64".to_string(), crate::emit_common::result_error_rty);
+            let pe = g
+                .as_ref()
+                .and_then(GType::result_error)
+                .map_or_else(|| "i64".to_string(), GType::to_key);
+            let re = g
+                .as_ref()
+                .map_or_else(|| "i64".to_string(), crate::emit_common::result_error_rty);
             let at = if x.name == "Ok" { &px } else { &pe };
-            return Ok(format!("{}::<{}, {}>({})", x.name, rx, re, self.g9_real(a, Some(at))?));
+            return Ok(format!(
+                "{}::<{}, {}>({})",
+                x.name,
+                rx,
+                re,
+                self.g9_real(a, Some(at))?
+            ));
         }
         let tk: Option<&str> = t.as_deref();
         if let Some(width) = crate::intwidth::of(tk.unwrap_or("i64")) {
@@ -4292,8 +5361,10 @@ impl<'a> Gen<'a> {
         if matches!(tk, "bool" | "string" | "f64") {
             return self.c(e);
         }
-        if matches!(e, Expr::Var(_) | Expr::FieldAccess(_) | Expr::VariantField(_))
-            && (is_user_key(tk) || key_name(tk) == "option" || key_name(tk) == "result")
+        if matches!(
+            e,
+            Expr::Var(_) | Expr::FieldAccess(_) | Expr::VariantField(_)
+        ) && (is_user_key(tk) || key_name(tk) == "option" || key_name(tk) == "result")
         {
             if is_user_key(tk) && self.table.holds_buffer(tk) {
                 return Err(self.g9_unsupported(e, "a copy of a value holding an array or str"));
@@ -4319,29 +5390,51 @@ impl<'a> Gen<'a> {
         if fixed_key(tk).is_some() {
             return match e {
                 Expr::Var(_) => self.c(e),
-                Expr::FieldAccess(_) | Expr::VariantField(_) => Ok(format!("::std::clone::Clone::clone({})", self.cx(e)?)),
-                _ => Err(self.g9_unsupported(e, "this expression as a constructor field of an aggregate operand")),
+                Expr::FieldAccess(_) | Expr::VariantField(_) => {
+                    Ok(format!("::std::clone::Clone::clone({})", self.cx(e)?))
+                }
+                _ => Err(self.g9_unsupported(
+                    e,
+                    "this expression as a constructor field of an aggregate operand",
+                )),
             };
         }
         if is_array_name(tk) {
             let a = self.carr(e)?;
             // the buffer expression is evaluated once: bound, charged by its length, then copied
-            return Ok(format!("({{ let pruv_b: &[_] = {}; {} pruv_b.to_vec() }})", a, g9_charge("pruv_b.len()")));
+            return Ok(format!(
+                "({{ let pruv_b: &[_] = {}; {} pruv_b.to_vec() }})",
+                a,
+                g9_charge("pruv_b.len()")
+            ));
         }
         if tk == "str" {
             let a = self.carr(e)?;
-            return Ok(format!("({{ let pruv_b: &str = {}; {} pruv_b.to_owned() }})", a, g9_charge("pruv_b.len()")));
+            return Ok(format!(
+                "({{ let pruv_b: &str = {}; {} pruv_b.to_owned() }})",
+                a,
+                g9_charge("pruv_b.len()")
+            ));
         }
-        Err(self.g9_unsupported(e, "this expression as a constructor field of an aggregate operand"))
+        Err(self.g9_unsupported(
+            e,
+            "this expression as a constructor field of an aggregate operand",
+        ))
     }
 
     /// `e` reads a part of a REAL (extended) value through references (cx): a variant_field of an extended value, or a
     /// field path below one (Python `g9_real_path`)
     fn g9_real_path(&self, e: &Expr) -> bool {
         match e {
-            Expr::VariantField(x) => self.is_ext(expr_ty(&x.value).as_deref()) || self.g9_real_path(&x.value),
-            Expr::FieldAccess(x) => self.is_ext(expr_ty(&x.base).as_deref()) || self.g9_real_path(&x.base),
-            Expr::Index(x) => expr_ty(&x.array).as_deref().is_some_and(|t| t.starts_with("vecdeque<")),
+            Expr::VariantField(x) => {
+                self.is_ext(expr_ty(&x.value).as_deref()) || self.g9_real_path(&x.value)
+            }
+            Expr::FieldAccess(x) => {
+                self.is_ext(expr_ty(&x.base).as_deref()) || self.g9_real_path(&x.base)
+            }
+            Expr::Index(x) => expr_ty(&x.array)
+                .as_deref()
+                .is_some_and(|t| t.starts_with("vecdeque<")),
             _ => false,
         }
     }
@@ -4375,7 +5468,11 @@ impl<'a> Gen<'a> {
             Expr::Call(c) => c.old.as_ref().map(|(name, _)| name),
             _ => None,
         };
-        if name.is_some_and(|n| self.view_lists.contains(n)) { "" } else { ".as_str()" }
+        if name.is_some_and(|n| self.view_lists.contains(n)) {
+            ""
+        } else {
+            ".as_str()"
+        }
     }
 
     fn ctext_operand(&mut self, e: &Expr, bytes: bool) -> R<String> {
@@ -4401,10 +5498,13 @@ impl<'a> Gen<'a> {
         Ok(match expr_ty(e).as_deref() {
             Some("array_u8") => format!("&({value})[..]"),
             _ if bytes => format!("({value}).as_bytes()"),
-            Some("string" | "boxed_str") => format!("::core::convert::AsRef::<str>::as_ref(&({value}))"),
+            Some("string" | "boxed_str") => {
+                format!("::core::convert::AsRef::<str>::as_ref(&({value}))")
+            }
             // a `take s: str` parameter is an owned String in Rust
-            Some("str") if matches!(e, Expr::Var(v) if self.take_params.contains(&v.name)) =>
-                format!("::core::convert::AsRef::<str>::as_ref(&({value}))"),
+            Some("str") if matches!(e, Expr::Var(v) if self.take_params.contains(&v.name)) => {
+                format!("::core::convert::AsRef::<str>::as_ref(&({value}))")
+            }
             _ => value,
         })
     }
@@ -4416,12 +5516,14 @@ impl<'a> Gen<'a> {
             Expr::Index(i) => matches!(&*i.array, Expr::Var(v)
                 if v.ty.as_deref().is_some_and(|t| t.starts_with("vec<"))
                 && self.params.contains(&v.name) && !self.bound.contains(&v.name)),
-            Expr::Call(c) if c.name == "some_val" && self.is_ext_decl(c.ty.as_deref()) =>
-                match c.args.as_slice() {
-                    [Expr::FieldAccess(f)] => self.contract_record_base(&f.base),
-                    [Expr::Var(v)] => self.params.contains(&v.name) && !self.bound.contains(&v.name),
-                    _ => false,
-                },
+            Expr::Call(c) if c.name == "some_val" && self.is_ext_decl(c.ty.as_deref()) => match c
+                .args
+                .as_slice()
+            {
+                [Expr::FieldAccess(f)] => self.contract_record_base(&f.base),
+                [Expr::Var(v)] => self.params.contains(&v.name) && !self.bound.contains(&v.name),
+                _ => false,
+            },
             _ => false,
         }
     }
@@ -4433,13 +5535,18 @@ impl<'a> Gen<'a> {
         // Borrow only for tag and text reads. Keep mirrors and metered conversions
         // for other payloads, and evaluate non-parameter expressions as before.
         if let Expr::FieldAccess(x) = e {
-            if self.contract_record_base(&x.base) && x.ty.as_deref()
-                .and_then(crate::llvmgen::host_option_payload)
-                .is_some_and(|t| t == "string" || self.is_ext_decl(Some(t))) {
+            if self.contract_record_base(&x.base)
+                && x.ty
+                    .as_deref()
+                    .and_then(crate::llvmgen::host_option_payload)
+                    .is_some_and(|t| t == "string" || self.is_ext_decl(Some(t)))
+            {
                 return self.cx(e);
             }
-            if matches!(x.ty.as_deref(), Some("option<string>" | "option<boxed_str>"))
-                && matches!(&*x.base, Expr::Var(v) if self.is_ext(v.ty.as_deref())
+            if matches!(
+                x.ty.as_deref(),
+                Some("option<string>" | "option<boxed_str>")
+            ) && matches!(&*x.base, Expr::Var(v) if self.is_ext(v.ty.as_deref())
                     && self.params.contains(&v.name) && !self.bound.contains(&v.name))
             {
                 return self.cx(e);
@@ -4448,9 +5555,15 @@ impl<'a> Gen<'a> {
         if let Expr::Var(v) = e {
             let tn = v.ty.as_deref().map(key_name).unwrap_or("");
             // audit C4: the tag and the String payload read the parameter itself, whatever its error type
-            if matches!(tn, "option" | "result") && self.params.contains(&v.name) && !self.bound.iter().any(|b| b == &v.name)
+            if matches!(tn, "option" | "result")
+                && self.params.contains(&v.name)
+                && !self.bound.iter().any(|b| b == &v.name)
             {
-                return Ok(if self.inouts.contains(&v.name) { format!("(*{})", v.name) } else { v.name.clone() });
+                return Ok(if self.inouts.contains(&v.name) {
+                    format!("(*{})", v.name)
+                } else {
+                    v.name.clone()
+                });
             }
         }
         self.c(e)
@@ -4461,13 +5574,20 @@ impl<'a> Gen<'a> {
         if let Some((base, field, w, n, reverse)) = entry_field_cmp(x).filter(|p| param(p.0)) {
             // A pointer-sized field compared with a literal beyond 32 bits compares at 64 bits (wasm32).
             let (value, ty) = match w.name {
-                "usize" if large_size_literal("usize", &n.to_string()) => (format!("({base}.{field} as u64)"), "u64"),
-                "isize" if large_size_literal("isize", &n.to_string()) => (format!("({base}.{field} as i64)"), "i64"),
+                "usize" if large_size_literal("usize", &n.to_string()) => {
+                    (format!("({base}.{field} as u64)"), "u64")
+                }
+                "isize" if large_size_literal("isize", &n.to_string()) => {
+                    (format!("({base}.{field} as i64)"), "i64")
+                }
                 t => (format!("{base}.{field}"), t),
             };
             let lit = format!("({n}{ty})");
-            return Some(if reverse { format!("({lit} {} {value})", x.op) }
-                        else { format!("({value} {} {lit})", x.op) });
+            return Some(if reverse {
+                format!("({lit} {} {value})", x.op)
+            } else {
+                format!("({value} {} {lit})", x.op)
+            });
         }
         let plan = entry_cmp(x, param)?;
         let ty = if plan.signed { "i64" } else { "u64" };
@@ -4476,8 +5596,16 @@ impl<'a> Gen<'a> {
             EntryLeaf::Lit(n) => format!("{n}{ty}"),
             EntryLeaf::Len(n) => format!("({n}.len() as {ty})"),
             EntryLeaf::Param(n, w) => {
-                let name = if self.inouts.contains(n) { format!("(*{n})") } else { n.to_string() };
-                if w.name == ty { name } else { format!("({name} as {ty})") }
+                let name = if self.inouts.contains(n) {
+                    format!("(*{n})")
+                } else {
+                    n.to_string()
+                };
+                if w.name == ty {
+                    name
+                } else {
+                    format!("({name} as {ty})")
+                }
             }
         };
         let mut prefix = String::new();
@@ -4487,9 +5615,15 @@ impl<'a> Gen<'a> {
             for (add, rhs, check) in v.steps {
                 let rhs = leaf(rhs);
                 if check {
-                    let op = if add { "overflowing_add" } else { "overflowing_sub" };
+                    let op = if add {
+                        "overflowing_add"
+                    } else {
+                        "overflowing_sub"
+                    };
                     let i = flags.len();
-                    prefix.push_str(&format!("let (pruv_v{i}, pruv_o{i}) = {value}.{op}({rhs}); "));
+                    prefix.push_str(&format!(
+                        "let (pruv_v{i}, pruv_o{i}) = {value}.{op}({rhs}); "
+                    ));
                     flags.push(format!("pruv_o{i}"));
                     value = format!("pruv_v{i}");
                 } else {
@@ -4508,14 +5642,23 @@ impl<'a> Gen<'a> {
 
     fn c(&mut self, e: &Expr) -> R<String> {
         match e {
-            Expr::Call(c) if c.old.as_ref().is_some_and(|(_, i)| self.vars.contains_key(&format!("pruv_old_{i}"))) => {
+            Expr::Call(c)
+                if c.old
+                    .as_ref()
+                    .is_some_and(|(_, i)| self.vars.contains_key(&format!("pruv_old_{i}"))) =>
+            {
                 let (_, i) = c.old.as_ref().unwrap();
                 try_conv(c.ty.as_deref().unwrap_or("i64"), &format!("pruv_old_{i}"))
             }
-            Expr::Spent(_) => Err("cost_unavailable: Stage 5 cost verification is not implemented yet".into()),
+            Expr::Spent(_) => {
+                Err("cost_unavailable: Stage 5 cost verification is not implemented yet".into())
+            }
             Expr::IntLit(x) if x.ty.as_deref() == Some("f64") => {
-                if let crate::ast::LitKind::Const(name) = &x.kind { Ok(name.clone()) }
-                else { Ok(format!("({}_f64)", x.value)) }
+                if let crate::ast::LitKind::Const(name) = &x.kind {
+                    Ok(name.clone())
+                } else {
+                    Ok(format!("({}_f64)", x.value))
+                }
             }
             Expr::IntLit(x) => Ok(if x.value.starts_with('-') {
                 format!("({}i128)", x.value)
@@ -4526,7 +5669,11 @@ impl<'a> Gen<'a> {
             Expr::StrLit(x) if x.empty => Ok("&[]".to_string()), // R-6g9-3: the static empty view
             Expr::StrLit(x) => {
                 let literal = lit_str(&x.value);
-                Ok(if x.ty.as_deref() == Some("array_u8") { format!("({literal}).as_bytes()") } else { literal })
+                Ok(if x.ty.as_deref() == Some("array_u8") {
+                    format!("({literal}).as_bytes()")
+                } else {
+                    literal
+                })
             }
             Expr::Var(x) => {
                 if self.bound.iter().any(|b| b == &x.name) {
@@ -4534,7 +5681,10 @@ impl<'a> Gen<'a> {
                 }
                 if self.is_ext(x.ty.as_deref()) {
                     // G9: an extended value is only an operand of size / == / is_variant / field access
-                    return Err(self.g9_unsupported(e, &format!("the extended value {} as a plain operand", x.name)));
+                    return Err(self.g9_unsupported(
+                        e,
+                        &format!("the extended value {} as a plain operand", x.name),
+                    ));
                 }
                 if let Some(ty) = &x.ty {
                     if self.cp.is_some() && is_user_key(ty) && self.params.contains(&x.name) {
@@ -4546,12 +5696,18 @@ impl<'a> Gen<'a> {
                 }
                 let t = x.ty.as_deref().unwrap_or("i64");
                 let tn = key_name(t);
-                let name = if self.inouts.contains(&x.name) && (crate::intwidth::of(tn).is_some() || tn == "bool" || self.plain_record(t)) {
+                let name = if self.inouts.contains(&x.name)
+                    && (crate::intwidth::of(tn).is_some() || tn == "bool" || self.plain_record(t))
+                {
                     format!("(*{})", x.name)
                 } else {
                     x.name.clone()
                 };
-                if crate::intwidth::of(tn).is_some() || tn == "option" || tn == "result" || is_user_key(t) {
+                if crate::intwidth::of(tn).is_some()
+                    || tn == "option"
+                    || tn == "result"
+                    || is_user_key(t)
+                {
                     return try_conv(t, &name);
                 }
                 Ok(name)
@@ -4581,7 +5737,11 @@ impl<'a> Gen<'a> {
                     let l = self.cx(&x.left)?;
                     let r = self.cx(&x.right)?;
                     let code = format!("pruv_ceq__{}({}, {}, &mut pruv_budget)", tn, l, r);
-                    return Ok(if op == "==" { code } else { format!("(!{})", code) });
+                    return Ok(if op == "==" {
+                        code
+                    } else {
+                        format!("(!{})", code)
+                    });
                 }
                 if matches!(op, "<" | "<=" | ">" | ">=" | "==" | "!=") && self.cp.is_some() {
                     if let Some(cmp) = self.entry_cmp(x) {
@@ -4599,10 +5759,18 @@ impl<'a> Gen<'a> {
                     // P18a: IEEE f64 operators, no i128 widening and no overflow
                     return Ok(format!("({} {} {})", l, op, r));
                 }
-                if let Some(w) = x.ty.as_deref().and_then(crate::intwidth::native_bit_width).filter(|_| contract_op_name(op).is_some()) {
+                if let Some(w) =
+                    x.ty.as_deref()
+                        .and_then(crate::intwidth::native_bit_width)
+                        .filter(|_| contract_op_name(op).is_some())
+                {
                     let ty = w.name;
                     // usize and isize operate at 64 bits on every target (LLVM does too), never at 32 bits.
-                    let rty = match ty { "usize" => "u64", "isize" => "i64", t => t };
+                    let rty = match ty {
+                        "usize" => "u64",
+                        "isize" => "i64",
+                        t => t,
+                    };
                     let (min, max, bits) = (w.min, w.max, w.bits);
                     let right = if matches!(op, "<<" | ">>") {
                         format!("if b < 0 || b >= {bits} {{ pruv_ud(\"shift count outside 0..{bits} in {op}\") }}")
@@ -4623,7 +5791,11 @@ impl<'a> Gen<'a> {
                     return Ok(format!("pruv_c{}_op({}, {})", name, l, r));
                 }
                 if matches!(op, "@div" | "@rem") {
-                    let method = if op == "@div" { "checked_div" } else { "checked_rem" };
+                    let method = if op == "@div" {
+                        "checked_div"
+                    } else {
+                        "checked_rem"
+                    };
                     let ty = x.ty.as_deref().ok_or("missing signed division type")?;
                     return Ok(format!("{{ let (pruv_l, pruv_r): (i128, i128) = ({l}, {r}); {ty}::try_from(pruv_l).ok().and_then(|a| {ty}::try_from(pruv_r).ok().and_then(|b| a.{method}(b))).unwrap_or_else(|| pruv_ud(\"division outside domain\")) as i128 }}"));
                 }
@@ -4635,7 +5807,9 @@ impl<'a> Gen<'a> {
             Expr::Index(x) => {
                 let aty = expr_ty(&x.array).as_deref();
                 if aty.is_some_and(|t| t.starts_with("vecdeque<")) {
-                    let ty = x.ty.as_deref().ok_or_else(|| "codegen: deque index without a type".to_string())?;
+                    let ty =
+                        x.ty.as_deref()
+                            .ok_or_else(|| "codegen: deque index without a type".to_string())?;
                     let ptr = self.cx(e)?;
                     return self.g9_metered(ty, &ptr);
                 }
@@ -4643,7 +5817,9 @@ impl<'a> Gen<'a> {
                 let i = self.c(&x.index)?;
                 if aty.map_or(false, |t| key_name(t) == "vec") {
                     // G6: checked read of a vector element
-                    let et = x.ty.as_deref().ok_or_else(|| "codegen: vector index without a type".to_string())?;
+                    let et =
+                        x.ty.as_deref()
+                            .ok_or_else(|| "codegen: vector index without a type".to_string())?;
                     if et == "boxed_str" {
                         return Ok(format!(
                             "({{ let pruv_i: i128 = {i}; if pruv_i >= 0 && pruv_i < ({a}.len() as i128) {{ &*({a})[pruv_i as usize] }} else {{ pruv_ud(\"vector index out of range\") }} }})"
@@ -4669,11 +5845,19 @@ impl<'a> Gen<'a> {
                 if let Some(et) = aty.and_then(direct_elem) {
                     // P7-1 B: a fixed-length array read in a runtime contract, through a shared borrow
                     if let Some(fields) = crate::gtype::tuple_components(&et.name) {
-                        let values = fields.iter().enumerate().map(|(k, ty)|
-                            try_conv(ty, &format!("pruv_row.{k}"))).collect::<R<Vec<_>>>()?.join(", ");
+                        let values = fields
+                            .iter()
+                            .enumerate()
+                            .map(|(k, ty)| try_conv(ty, &format!("pruv_row.{k}")))
+                            .collect::<R<Vec<_>>>()?
+                            .join(", ");
                         return Ok(format!("{{ let pruv_a = &({a}); let pruv_i: i128 = {i}; if pruv_i >= 0 && pruv_i < pruv_a.len() as i128 {{ let pruv_row = pruv_a[pruv_i as usize]; ({values}) }} else {{ pruv_ud(\"array index out of range\") }} }}"));
                     }
-                    let conv = if matches!(et.name.as_str(), "bool" | "str" | "f64") { "" } else { " as i128" };
+                    let conv = if matches!(et.name.as_str(), "bool" | "str" | "f64") {
+                        ""
+                    } else {
+                        " as i128"
+                    };
                     return Ok(format!("{{ let pruv_a = &({}); let pruv_i: i128 = {}; if pruv_i >= 0 && pruv_i < pruv_a.len() as i128 {{ pruv_a[pruv_i as usize]{} }} else {{ pruv_ud(\"array index out of range\") }} }}", a, i, conv));
                 }
                 if matches!(aty, Some("string" | "boxed_str")) {
@@ -4703,16 +5887,30 @@ impl<'a> Gen<'a> {
                     // option mirror (`Option<&[T]>` / `Option<&Vec<T>>`); a typed `let` coerces `&X` through derefs
                     let oty = try_cty_g(&g)?;
                     if x.name == "None" {
-                        return Ok(format!("{{ let pruv_n: {oty} = ::std::option::Option::None; pruv_n }}"));
+                        return Ok(format!(
+                            "{{ let pruv_n: {oty} = ::std::option::Option::None; pruv_n }}"
+                        ));
                     }
-                    let a = self.c(x.arg.as_deref().ok_or_else(|| "codegen: Some without payload".to_string())?)?;
-                    let inner = oty.strip_prefix("::std::option::Option<").and_then(|t| t.strip_suffix('>'))
-                        .ok_or_else(|| "codegen: owned buffer option mirror".to_string())?.to_string();
-                    return Ok(format!("{{ let pruv_p: {inner} = &{a}; ::std::option::Option::Some(pruv_p) }}"));
+                    let a = self
+                        .c(x.arg
+                            .as_deref()
+                            .ok_or_else(|| "codegen: Some without payload".to_string())?)?;
+                    let inner = oty
+                        .strip_prefix("::std::option::Option<")
+                        .and_then(|t| t.strip_suffix('>'))
+                        .ok_or_else(|| "codegen: owned buffer option mirror".to_string())?
+                        .to_string();
+                    return Ok(format!(
+                        "{{ let pruv_p: {inner} = &{a}; ::std::option::Option::Some(pruv_p) }}"
+                    ));
                 }
                 if let Some(g) = ctor_type(&x.ty) {
                     // LB8: the Ok payload of Result<(), E> mirrors to ()
-                    let cx = if g.args[0].name == "unit" && g.args[0].owner.is_none() { "()".to_string() } else { try_cty_g(&g.args[0])? };
+                    let cx = if g.args[0].name == "unit" && g.args[0].owner.is_none() {
+                        "()".to_string()
+                    } else {
+                        try_cty_g(&g.args[0])?
+                    };
                     if x.name == "None" {
                         return Ok(format!("None::<{}>", cx));
                     }
@@ -4721,12 +5919,20 @@ impl<'a> Gen<'a> {
                         Some(a) if x.name != "Err" && g.view_payload().is_some() => self.carr(a)?,
                         Some(a) => self.c(a)?,
                         None if x.name == "Ok" => "()".to_string(),
-                        None => return Err("codegen: unsupported expression in requires: None".to_string()),
+                        None => {
+                            return Err(
+                                "codegen: unsupported expression in requires: None".to_string()
+                            )
+                        }
                     };
                     if x.name == "Some" {
                         return Ok(format!("Some::<{}>({})", cx, a));
                     }
-                    let ce = g.result_error().map(try_cty_g).transpose()?.unwrap_or_else(|| "i128".to_string());
+                    let ce = g
+                        .result_error()
+                        .map(try_cty_g)
+                        .transpose()?
+                        .unwrap_or_else(|| "i128".to_string());
                     return Ok(format!("{}::<{}, {}>({})", x.name, cx, ce, a));
                 }
                 if x.name == "None" {
@@ -4779,10 +5985,19 @@ impl<'a> Gen<'a> {
                     // G9: a field of a real value (extended struct, or a part of one) is read from the original
                     // reference; only the field itself is converted (a nominal field is converted whole and charged)
                     let fty = expr_ty(e);
-                    if self.is_ext(fty.as_deref()) || fty.as_deref().map_or(false, |t| is_array_name(t) || t == "str") {
-                        return Err(self.g9_unsupported(e, &format!("the aggregate field {} as a plain operand", x.field)));
+                    if self.is_ext(fty.as_deref())
+                        || fty
+                            .as_deref()
+                            .map_or(false, |t| is_array_name(t) || t == "str")
+                    {
+                        return Err(self.g9_unsupported(
+                            e,
+                            &format!("the aggregate field {} as a plain operand", x.field),
+                        ));
                     }
-                    let t = fty.as_deref().ok_or_else(|| "'NoneType' object has no attribute 'owner'".to_string())?;
+                    let t = fty
+                        .as_deref()
+                        .ok_or_else(|| "'NoneType' object has no attribute 'owner'".to_string())?;
                     if !nominals_in(&GType::from_key(t)).is_empty() {
                         let r = self.cx(e)?;
                         return self.g9_metered(t, &r);
@@ -4808,39 +6023,79 @@ impl<'a> Gen<'a> {
             Expr::IsVariant(x) => {
                 if self.is_ext(expr_ty(&x.value).as_deref()) || self.g9_real_path(&x.value) {
                     let v = self.cx(&x.value)?;
-                    return Ok(format!("matches!({}, {}::{} {{ .. }})", v, x.enum_name, x.variant));
+                    return Ok(format!(
+                        "matches!({}, {}::{} {{ .. }})",
+                        v, x.enum_name, x.variant
+                    ));
                 }
-                Ok(format!("matches!({}, pruv_contract__{}::{} {{ .. }})", self.c(&x.value)?, x.enum_name, x.variant))
+                Ok(format!(
+                    "matches!({}, pruv_contract__{}::{} {{ .. }})",
+                    self.c(&x.value)?,
+                    x.enum_name,
+                    x.variant
+                ))
             }
             // G6 A0: `move` is checked but never lowered (the driver's A0 guard stops the program earlier)
             Expr::Move(_) => Err("G6 move reached the Rust generator".to_string()),
             // G5 A0: an inout marker is checked but never lowered (the driver's A0 guard stops the program earlier)
             Expr::InoutArg(_) => Err("G5 inout argument reached the Rust generator".to_string()),
             // P9a-3: Rust's own value `if`; only the chosen block runs
-            Expr::Call(c) if crate::ast::ValueIf::matches(c) => Ok(format!("(if {} {{ {} }} else {{ {} }})",
-                self.c(&c.args[0])?, self.c(&c.args[1])?, self.c(&c.args[2])?)),
+            Expr::Call(c) if crate::ast::ValueIf::matches(c) => Ok(format!(
+                "(if {} {{ {} }} else {{ {} }})",
+                self.c(&c.args[0])?,
+                self.c(&c.args[1])?,
+                self.c(&c.args[2])?
+            )),
             Expr::Call(c) if crate::ast::ValueMatch::matches(c) => {
                 // P9a-5: Rust's own value `match`; only the chosen arm runs
                 let mut out = format!("(match {} {{", self.c(&c.args[0])?);
-                for (a, v) in crate::ast::ValueMatch::arms(c).iter().zip(c.args[1..].iter()) {
-                    out.push_str(&format!(" {} => {{ {} }},", value_arm_pattern(a), self.c(v)?));
+                for (a, v) in crate::ast::ValueMatch::arms(c)
+                    .iter()
+                    .zip(c.args[1..].iter())
+                {
+                    out.push_str(&format!(
+                        " {} => {{ {} }},",
+                        value_arm_pattern(a),
+                        self.c(v)?
+                    ));
                 }
                 out.push_str(" })");
                 Ok(out)
             }
-            Expr::VariantField(x) if self.is_ext(expr_ty(&x.value).as_deref()) || self.g9_real_path(&x.value) => {
+            Expr::VariantField(x)
+                if self.is_ext(expr_ty(&x.value).as_deref()) || self.g9_real_path(&x.value) =>
+            {
                 let fty = expr_ty(e);
-                if self.is_ext(fty.as_deref()) || fty.as_deref().map_or(false, |t| is_array_name(t) || t == "str") {
-                    return Err(self.g9_unsupported(e, &format!("the aggregate field {} as a plain operand", x.field)));
+                if self.is_ext(fty.as_deref())
+                    || fty
+                        .as_deref()
+                        .map_or(false, |t| is_array_name(t) || t == "str")
+                {
+                    return Err(self.g9_unsupported(
+                        e,
+                        &format!("the aggregate field {} as a plain operand", x.field),
+                    ));
                 }
                 self.tmp += 1;
                 let tmp = format!("pruv_e{}", self.tmp);
-                let nfields = k_variant(&self.table, &x.enum_name, &x.variant)?.fields.len();
+                let nfields = k_variant(&self.table, &x.enum_name, &x.variant)?
+                    .fields
+                    .len();
                 let idx = k_field_index(&self.table, &x.enum_name, &x.field, Some(&x.variant))?;
-                let pats = (0..nfields).map(|i| if i == idx { "pruv_f" } else { "_" }).collect::<Vec<_>>().join(", ");
-                let msg = format!("variant_field expected {}::{}.{}", src_name(&x.enum_name), x.variant, x.field);
+                let pats = (0..nfields)
+                    .map(|i| if i == idx { "pruv_f" } else { "_" })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let msg = format!(
+                    "variant_field expected {}::{}.{}",
+                    src_name(&x.enum_name),
+                    x.variant,
+                    x.field
+                );
                 let val = self.cx(&x.value)?;
-                let t = fty.as_deref().ok_or_else(|| "'NoneType' object has no attribute 'owner'".to_string())?;
+                let t = fty
+                    .as_deref()
+                    .ok_or_else(|| "'NoneType' object has no attribute 'owner'".to_string())?;
                 let cv = self.g9_metered(t, "pruv_f")?;
                 Ok(format!(
                     "({{ let {tmp}: &{en} = {val}; match {tmp} {{ {en}::{v}({pats}) => {cv}, _ => pruv_ud({m}) }} }})",
@@ -4857,11 +6112,20 @@ impl<'a> Gen<'a> {
                 self.tmp += 1;
                 let tmp = format!("pruv_e{}", self.tmp);
                 let cn = format!("pruv_contract__{}", x.enum_name);
-                let nfields = k_variant(&self.table, &x.enum_name, &x.variant)?.fields.len();
+                let nfields = k_variant(&self.table, &x.enum_name, &x.variant)?
+                    .fields
+                    .len();
                 let idx = k_field_index(&self.table, &x.enum_name, &x.field, Some(&x.variant))?;
-                let pats = (0..nfields).map(|i| if i == idx { "pruv_f" } else { "_" }).collect::<Vec<_>>().join(", ");
+                let pats = (0..nfields)
+                    .map(|i| if i == idx { "pruv_f" } else { "_" })
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 // G4: source-qualified in explicit mode
-                let en = if self.explicit { src_name(&x.enum_name) } else { x.enum_name.clone() };
+                let en = if self.explicit {
+                    src_name(&x.enum_name)
+                } else {
+                    x.enum_name.clone()
+                };
                 let msg = format!("variant_field expected {}::{}.{}", en, x.variant, x.field);
                 let val = self.c(&x.value)?;
                 Ok(format!(
@@ -4885,14 +6149,23 @@ impl<'a> Gen<'a> {
                         xs.push(match p.ty.as_str() {
                             "bool" => self.c(v)?,
                             "str" => self.ctext_operand(v, false)?,
-                            t if crate::intwidth::of(t).is_some() => format!("(({}) as {})", self.c(v)?, t),
+                            t if crate::intwidth::of(t).is_some() => {
+                                format!("(({}) as {})", self.c(v)?, t)
+                            }
                             t if crate::llvmgen::fieldless_enum(&self.table, t) => {
                                 let value = self.c(v)?;
-                                let Some(TypeDecl::Enum(en)) = self.table.decl(t) else { unreachable!() };
-                                let arms = en.variants.iter().map(|variant| {
-                                    let name = &variant.name;
-                                    format!("pruv_contract__{t}::{name} => {t}::{name}")
-                                }).collect::<Vec<_>>().join(", ");
+                                let Some(TypeDecl::Enum(en)) = self.table.decl(t) else {
+                                    unreachable!()
+                                };
+                                let arms = en
+                                    .variants
+                                    .iter()
+                                    .map(|variant| {
+                                        let name = &variant.name;
+                                        format!("pruv_contract__{t}::{name} => {t}::{name}")
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join(", ");
                                 format!("match {value} {{ {arms} }}")
                             }
                             "vec<string>" => format!("&({})", self.carr(v)?),
@@ -4900,8 +6173,12 @@ impl<'a> Gen<'a> {
                         });
                     }
                     // GAPFIX-14b3 audit: `self::` so a parameter named like F does not shadow the fn item
-            let call = format!("self::{}({})", self.callee(n), xs.join(", "));
-                    return Ok(if f.ret == "bool" { call } else { format!("(({}) as i128)", call) });
+                    let call = format!("self::{}({})", self.callee(n), xs.join(", "));
+                    return Ok(if f.ret == "bool" {
+                        call
+                    } else {
+                        format!("(({}) as i128)", call)
+                    });
                 }
                 if n == "f64_sat" {
                     let t = x.ty.as_deref().ok_or("missing f64_sat result type")?;
@@ -4910,17 +6187,26 @@ impl<'a> Gen<'a> {
                 if f64_method(n, &[]).is_some() {
                     let xs = f64_args(n, a, |s| self.c(s))?;
                     if n == "f64" {
-                        let w = expr_ty(arg(a, 0)?).as_deref().and_then(crate::intwidth::of).unwrap_or(&crate::intwidth::I64);
+                        let w = expr_ty(arg(a, 0)?)
+                            .as_deref()
+                            .and_then(crate::intwidth::of)
+                            .unwrap_or(&crate::intwidth::I64);
                         return Ok(format!("({{ let pruv_cv: i128 = {}; if pruv_cv < ({}i128) || pruv_cv > ({}i128) {{ pruv_ud({}) }} pruv_cv as f64 }})",
                             xs[0], w.min, w.max, rstr("f64 cast operand outside its integer range")));
                     }
                     if n == "f64_to_bits" {
                         // SD-LANG-4: the u64 pattern as a contract integer
-                        return Ok(format!("(({}).to_bits() as i128)", xs.first().cloned().unwrap_or_default()));
+                        return Ok(format!(
+                            "(({}).to_bits() as i128)",
+                            xs.first().cloned().unwrap_or_default()
+                        ));
                     }
                     if n == "f64_from_bits" {
                         // SD-LANG-3 audit: contract integers are i128; the low 64 bits, as the proof's int2bv(64)
-                        return Ok(format!("f64::from_bits(({}) as u64)", xs.first().cloned().unwrap_or_default()));
+                        return Ok(format!(
+                            "f64::from_bits(({}) as u64)",
+                            xs.first().cloned().unwrap_or_default()
+                        ));
                     }
                     return Ok(f64_method(n, &xs).unwrap_or_default());
                 }
@@ -4928,7 +6214,10 @@ impl<'a> Gen<'a> {
                     // Widening casts preserve the mathematical integer used in contracts.
                     let a0 = arg(a, 0)?;
                     let v = self.c(a0)?;
-                    let source = expr_ty(a0).as_deref().and_then(crate::intwidth::of).unwrap_or(&crate::intwidth::I64);
+                    let source = expr_ty(a0)
+                        .as_deref()
+                        .and_then(crate::intwidth::of)
+                        .unwrap_or(&crate::intwidth::I64);
                     if !source.fits_in(target) && !(source.bits == 64 && target.bits == 64) {
                         // R-6p-5f (GAPFIX-14b S1f): a narrowing cast keeps the value and is undefined outside the target
                         return Ok(format!("({{ let pruv_cv: i128 = {v}; if pruv_cv < ({lo}i128) || pruv_cv > ({hi}i128) {{ pruv_ud({m}) }} pruv_cv }})",
@@ -4938,29 +6227,44 @@ impl<'a> Gen<'a> {
                 }
                 if n == "div_euclid" || n == "rem_euclid" {
                     // R-6-2e (GAPFIX-14b S1c): contract `/` and `%` are already the Euclidean operations
-                    let f = if n == "div_euclid" { "pruv_cdiv" } else { "pruv_crem" };
-                    return Ok(format!("{}({}, {})", f, self.c(arg(a, 0)?)?, self.c(arg(a, 1)?)?));
+                    let f = if n == "div_euclid" {
+                        "pruv_cdiv"
+                    } else {
+                        "pruv_crem"
+                    };
+                    return Ok(format!(
+                        "{}({}, {})",
+                        f,
+                        self.c(arg(a, 0)?)?,
+                        self.c(arg(a, 1)?)?
+                    ));
                 }
                 if n == "len" {
                     if let Expr::Call(old) = arg(a, 0)? {
                         if let Some((_, i)) = &old.old {
                             let length = format!("pruv_old_len_{i}");
-                            if self.vars.contains_key(&length) { return Ok(format!("({length} as i128)")); }
+                            if self.vars.contains_key(&length) {
+                                return Ok(format!("({length} as i128)"));
+                            }
                         }
                     }
                     return Ok(format!("({}.len() as i128)", self.carr(arg(a, 0)?)?));
                 }
                 if n == "sorted" {
                     // P19 (R-6z2-1): a[i] <= a[j] for i <= j, checked on adjacent pairs
-                    return Ok(format!("({}.windows(2).all(|pruv_w| pruv_w[0] <= pruv_w[1]))", self.carr(arg(a, 0)?)?));
+                    return Ok(format!(
+                        "({}.windows(2).all(|pruv_w| pruv_w[0] <= pruv_w[1]))",
+                        self.carr(arg(a, 0)?)?
+                    ));
                 }
                 if n == "size" {
                     // G9: structural size on the real value, checked i128 additions, one budget unit per node visited
                     let a0 = arg(a, 0)?;
-                    let tn = key_name(
-                        expr_ty(a0).as_deref().ok_or_else(|| "'NoneType' object has no attribute 'name'".to_string())?,
-                    )
-                    .to_string();
+                    let tn =
+                        key_name(expr_ty(a0).as_deref().ok_or_else(|| {
+                            "'NoneType' object has no attribute 'name'".to_string()
+                        })?)
+                        .to_string();
                     self.need_size.insert(tn.clone());
                     let v = self.cx(a0)?;
                     return Ok(format!("pruv_csize__{}({}, &mut pruv_budget)", tn, v));
@@ -4972,23 +6276,83 @@ impl<'a> Gen<'a> {
                     return Ok(format!("(({}).buf.len() as i128)", self.c(arg(a, 0)?)?));
                 }
                 if n == "file_byte" {
-                    return Ok(format!("pruv_cidx_u8(&({}).buf, {})", self.c(arg(a, 0)?)?, self.c(arg(a, 1)?)?));
+                    return Ok(format!(
+                        "pruv_cidx_u8(&({}).buf, {})",
+                        self.c(arg(a, 0)?)?,
+                        self.c(arg(a, 1)?)?
+                    ));
                 }
                 // G10 proc A2: observers over the public state of the handle (never the OS or the queues)
-                if n == "ev_ok" { return Ok(format!("(({}).error == 0)", self.c(arg(a,0)?)?)); }
-                if n == "ev_error" { return Ok(format!("((({}).error) as i128)", self.c(arg(a,0)?)?)); }
-                if n == "ev_cap" { return Ok(format!("((({}).public.len() as i64) as i128)", self.c(arg(a,0)?)?)); }
-                if n == "ev_count" { return Ok(format!("((({}).public.iter().filter(|p|p.kind!=0).count() as i64) as i128)", self.c(arg(a,0)?)?)); }
-                if n == "ev_last" { return Ok(format!("((({}).last) as i128)", self.c(arg(a,0)?)?)); }
-                if n == "ev_event_slot" { return Ok(format!("((({}).event_slot) as i128)", self.c(arg(a,0)?)?)); }
-                if n == "ev_event_kind" { return Ok(format!("((({}).event_kind) as i128)", self.c(arg(a,0)?)?)); }
-                if n == "ev_size" { return Ok(format!("((({}).buf.len() as i64) as i128)", self.c(arg(a,0)?)?)); }
-                if n == "ev_exit" { return Ok(format!("((({}).exit) as i128)", self.c(arg(a,0)?)?)); }
-                if n == "ev_now_ms" { return Ok(format!("((({}).now) as i128)", self.c(arg(a,0)?)?)); }
-                if n == "ev_kind" { return Ok(format!("(({}).public[pruv_cev_slot(&({}), {})].kind as i128)", self.c(arg(a,0)?)?,self.c(arg(a,0)?)?,self.c(arg(a,1)?)?)); }
-                if n == "ev_eof" { return Ok(format!("({}).public[pruv_cev_slot(&({}), {})].eof", self.c(arg(a,0)?)?,self.c(arg(a,0)?)?,self.c(arg(a,1)?)?)); }
-                if n == "ev_write_open" { return Ok(format!("({}).public[pruv_cev_slot(&({}), {})].open", self.c(arg(a,0)?)?,self.c(arg(a,0)?)?,self.c(arg(a,1)?)?)); }
-                if n == "ev_byte" { return Ok(format!("(pruv_cidx_u8(&({}).buf, {}) as i128)", self.c(arg(a,0)?)?,self.c(arg(a,1)?)?)); }
+                if n == "ev_ok" {
+                    return Ok(format!("(({}).error == 0)", self.c(arg(a, 0)?)?));
+                }
+                if n == "ev_error" {
+                    return Ok(format!("((({}).error) as i128)", self.c(arg(a, 0)?)?));
+                }
+                if n == "ev_cap" {
+                    return Ok(format!(
+                        "((({}).public.len() as i64) as i128)",
+                        self.c(arg(a, 0)?)?
+                    ));
+                }
+                if n == "ev_count" {
+                    return Ok(format!(
+                        "((({}).public.iter().filter(|p|p.kind!=0).count() as i64) as i128)",
+                        self.c(arg(a, 0)?)?
+                    ));
+                }
+                if n == "ev_last" {
+                    return Ok(format!("((({}).last) as i128)", self.c(arg(a, 0)?)?));
+                }
+                if n == "ev_event_slot" {
+                    return Ok(format!("((({}).event_slot) as i128)", self.c(arg(a, 0)?)?));
+                }
+                if n == "ev_event_kind" {
+                    return Ok(format!("((({}).event_kind) as i128)", self.c(arg(a, 0)?)?));
+                }
+                if n == "ev_size" {
+                    return Ok(format!(
+                        "((({}).buf.len() as i64) as i128)",
+                        self.c(arg(a, 0)?)?
+                    ));
+                }
+                if n == "ev_exit" {
+                    return Ok(format!("((({}).exit) as i128)", self.c(arg(a, 0)?)?));
+                }
+                if n == "ev_now_ms" {
+                    return Ok(format!("((({}).now) as i128)", self.c(arg(a, 0)?)?));
+                }
+                if n == "ev_kind" {
+                    return Ok(format!(
+                        "(({}).public[pruv_cev_slot(&({}), {})].kind as i128)",
+                        self.c(arg(a, 0)?)?,
+                        self.c(arg(a, 0)?)?,
+                        self.c(arg(a, 1)?)?
+                    ));
+                }
+                if n == "ev_eof" {
+                    return Ok(format!(
+                        "({}).public[pruv_cev_slot(&({}), {})].eof",
+                        self.c(arg(a, 0)?)?,
+                        self.c(arg(a, 0)?)?,
+                        self.c(arg(a, 1)?)?
+                    ));
+                }
+                if n == "ev_write_open" {
+                    return Ok(format!(
+                        "({}).public[pruv_cev_slot(&({}), {})].open",
+                        self.c(arg(a, 0)?)?,
+                        self.c(arg(a, 0)?)?,
+                        self.c(arg(a, 1)?)?
+                    ));
+                }
+                if n == "ev_byte" {
+                    return Ok(format!(
+                        "(pruv_cidx_u8(&({}).buf, {}) as i128)",
+                        self.c(arg(a, 0)?)?,
+                        self.c(arg(a, 1)?)?
+                    ));
+                }
                 if n == "proc_ok" {
                     return Ok(format!("(({}).error == 0)", self.c(arg(a, 0)?)?));
                 }
@@ -5002,10 +6366,18 @@ impl<'a> Gen<'a> {
                     return Ok(format!("(({}).args.len() as i128)", self.c(arg(a, 0)?)?));
                 }
                 if n == "proc_eof" {
-                    return Ok(format!("pruv_cproc_eof(&({}), {})", self.c(arg(a, 0)?)?, self.c(arg(a, 1)?)?));
+                    return Ok(format!(
+                        "pruv_cproc_eof(&({}), {})",
+                        self.c(arg(a, 0)?)?,
+                        self.c(arg(a, 1)?)?
+                    ));
                 }
                 if n == "proc_size" {
-                    return Ok(format!("(pruv_cproc_buf(&({}), {}).len() as i128)", self.c(arg(a, 0)?)?, self.c(arg(a, 1)?)?));
+                    return Ok(format!(
+                        "(pruv_cproc_buf(&({}), {}).len() as i128)",
+                        self.c(arg(a, 0)?)?,
+                        self.c(arg(a, 1)?)?
+                    ));
                 }
                 if n == "proc_byte" {
                     return Ok(format!(
@@ -5032,7 +6404,11 @@ impl<'a> Gen<'a> {
                     return Ok(format!("(({}).buf.len() as i128)", self.c(arg(a, 0)?)?));
                 }
                 if n == "net_byte" {
-                    return Ok(format!("pruv_cnet_byte(&({}), {})", self.c(arg(a, 0)?)?, self.c(arg(a, 1)?)?));
+                    return Ok(format!(
+                        "pruv_cnet_byte(&({}), {})",
+                        self.c(arg(a, 0)?)?,
+                        self.c(arg(a, 1)?)?
+                    ));
                 }
                 if n == "net_listener_port" {
                     return Ok(format!("(({}).port as i128)", self.c(arg(a, 0)?)?));
@@ -5041,15 +6417,25 @@ impl<'a> Gen<'a> {
                     let s = self.carr(arg(a, 0)?)?;
                     let k = arg(a, 1)?;
                     if crate::foreign_shim::inst_types(x).0[0] == GType::i64() {
-                        return Ok(format!("i64::try_from({}).ok().is_some_and(|pruv_k| ({s}).contains(&pruv_k))", self.c(k)?));
+                        return Ok(format!(
+                            "i64::try_from({}).ok().is_some_and(|pruv_k| ({s}).contains(&pruv_k))",
+                            self.c(k)?
+                        ));
                     }
                     if expr_ty(k).as_deref() == Some("array_u8") {
                         return Ok(format!("({s}).contains(&({})[..])", self.carr(k)?));
                     }
                     // contract text: the key renders with the contract printer, borrowed like map_lookup
                     let key = self.carr(k)?;
-                    let borrowed = if expr_ty(k).as_deref() == Some("boxed_str") { format!("({key}).as_ref()") } else if expr_ty(k).as_deref() == Some("string")
-                        || matches!(k, Expr::FieldAccess(_) | Expr::VariantField(_)) { format!("{key}.as_str()") } else { key };
+                    let borrowed = if expr_ty(k).as_deref() == Some("boxed_str") {
+                        format!("({key}).as_ref()")
+                    } else if expr_ty(k).as_deref() == Some("string")
+                        || matches!(k, Expr::FieldAccess(_) | Expr::VariantField(_))
+                    {
+                        format!("{key}.as_str()")
+                    } else {
+                        key
+                    };
                     return Ok(format!("({s}).contains({borrowed})"));
                 }
                 if n == "map_contains" {
@@ -5065,11 +6451,16 @@ impl<'a> Gen<'a> {
                     }
                     if kt.is_owned_text() {
                         let key = self.carr(k)?;
-                        let borrowed = if expr_ty(k).as_deref() == Some("boxed_str") { format!("({key}).as_ref()") } else if expr_ty(k).as_deref() == Some("string")
-                            || matches!(k, Expr::FieldAccess(_) | Expr::VariantField(_)) {
+                        let borrowed = if expr_ty(k).as_deref() == Some("boxed_str") {
+                            format!("({key}).as_ref()")
+                        } else if expr_ty(k).as_deref() == Some("string")
+                            || matches!(k, Expr::FieldAccess(_) | Expr::VariantField(_))
+                        {
                             // a field may be an owned String or a borrowed `ref str` (&str): coerce both to &str
                             format!("::core::convert::AsRef::<str>::as_ref(&({key}))")
-                        } else { key };
+                        } else {
+                            key
+                        };
                         return Ok(format!("({m0}).contains_key({borrowed})"));
                     }
                     return Ok(format!("({m0}).contains_key(&({}))", self.c(k)?));
@@ -5079,24 +6470,41 @@ impl<'a> Gen<'a> {
                     let (kt, vt) = map_type_args(arg(a, 0)?)?;
                     let key_arg = arg(a, 1)?;
                     let text_key = kt.is_owned_text();
-                    let key = if text_key || kt == GType::array_u8() { self.carr(key_arg)? } else { self.c(key_arg)? };
+                    let key = if text_key || kt == GType::array_u8() {
+                        self.carr(key_arg)?
+                    } else {
+                        self.c(key_arg)?
+                    };
                     let m0 = self.carr(arg(a, 0)?)?;
                     let look = if kt == GType::i64() {
-                        format!("i64::try_from({}).ok().and_then(|pruv_k| {}.get(&pruv_k).copied())", key, m0)
+                        format!(
+                            "i64::try_from({}).ok().and_then(|pruv_k| {}.get(&pruv_k).copied())",
+                            key, m0
+                        )
                     } else if kt == GType::array_u8() {
                         format!("{m0}.get(&({key})[..]).copied()")
                     } else if text_key {
-                        let borrowed = if expr_ty(key_arg).as_deref() == Some("boxed_str") { format!("({key}).as_ref()") } else if expr_ty(key_arg).as_deref() == Some("string")
-                            || matches!(key_arg, Expr::FieldAccess(_) | Expr::VariantField(_)) {
+                        let borrowed = if expr_ty(key_arg).as_deref() == Some("boxed_str") {
+                            format!("({key}).as_ref()")
+                        } else if expr_ty(key_arg).as_deref() == Some("string")
+                            || matches!(key_arg, Expr::FieldAccess(_) | Expr::VariantField(_))
+                        {
                             format!("{key}.as_str()")
-                        } else { key };
+                        } else {
+                            key
+                        };
                         let lookup = format!("{m0}.get({borrowed})");
-                        if self.is_ext(Some(&vt.to_key())) { return Ok(lookup); }
+                        if self.is_ext(Some(&vt.to_key())) {
+                            return Ok(lookup);
+                        }
                         format!("{lookup}.copied()")
                     } else {
                         format!("{}.get(&{}).copied()", m0, key)
                     };
-                    return Ok(format!("({})", try_conv_g(&mk_option(vt), &format!("({})", look))?));
+                    return Ok(format!(
+                        "({})",
+                        try_conv_g(&mk_option(vt), &format!("({})", look))?
+                    ));
                 }
                 if n == "map_updated" {
                     // G6: generated scan helper; shares the entry's iteration budget
@@ -5110,7 +6518,10 @@ impl<'a> Gen<'a> {
                     let a1 = self.carr(arg(a, 1)?)?;
                     let a2 = self.c(arg(a, 2)?)?;
                     let a3 = self.c(arg(a, 3)?)?;
-                    return Ok(format!("{}(&{}, &{}, {}, {}, &mut pruv_budget)", helper, a0, a1, a2, a3));
+                    return Ok(format!(
+                        "{}(&{}, &{}, {}, {}, &mut pruv_budget)",
+                        helper, a0, a1, a2, a3
+                    ));
                 }
                 if n == "is_char_boundary" {
                     // G2 B2
@@ -5130,12 +6541,21 @@ impl<'a> Gen<'a> {
                     let a1 = self.c(arg(a, 1)?)?;
                     let a0 = if expr_ty(arg(a, 0)?).as_deref().and_then(fixed_key).is_some() {
                         format!("&{a0}[..]")
-                    } else { a0 };
+                    } else {
+                        a0
+                    };
                     let value = format!("pruv_c{n}({a0}, {a1}, {nb})");
-                    return Ok(if x.ty.as_deref() == Some("u64") { format!("({value} as u64 as i128)") } else { value });
+                    return Ok(if x.ty.as_deref() == Some("u64") {
+                        format!("({value} as u64 as i128)")
+                    } else {
+                        value
+                    });
                 }
                 if n == "utf8_valid" {
-                    return Ok(format!("::core::str::from_utf8({}).is_ok()", self.carr(arg(a, 0)?)?));
+                    return Ok(format!(
+                        "::core::str::from_utf8({}).is_ok()",
+                        self.carr(arg(a, 0)?)?
+                    ));
                 }
                 if n == "utf8_valid_span" {
                     // LG26 (R-6b-3): the --no-verify requires check; false outside the range
@@ -5152,20 +6572,34 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 if n == "eq_range" {
                     // R-6-2f (GAPFIX-14b S3): a[i..i+n] == b[j..j+n] in a run-time requires; outside the operands it is
                     // undefined, as the contract domain says
-                    let bytes = |e: &Expr| matches!(expr_ty(e).as_deref(), Some("array_u8" | "str" | "string" | "boxed_str")) || matches!(e, Expr::StrLit(_));
+                    let bytes = |e: &Expr| {
+                        matches!(
+                            expr_ty(e).as_deref(),
+                            Some("array_u8" | "str" | "string" | "boxed_str")
+                        ) || matches!(e, Expr::StrLit(_))
+                    };
                     // GAPFIX-14b audit B-02: a string literal operand is compared by its UTF-8 bytes
                     let mut bop = |g: &mut Self, e: &Expr| -> R<String> {
                         match e {
-                            Expr::StrLit(x) if !x.empty => Ok(format!("({}).as_bytes()", lit_str(&x.value))),
+                            Expr::StrLit(x) if !x.empty => {
+                                Ok(format!("({}).as_bytes()", lit_str(&x.value)))
+                            }
                             _ => g.ctext_operand(e, true),
                         }
                     };
                     let (l, r) = if bytes(arg(a, 0)?) || bytes(arg(a, 2)?) {
                         (bop(self, arg(a, 0)?)?, bop(self, arg(a, 2)?)?)
                     } else {
-                        (format!("&({})[..]", self.carr(arg(a, 0)?)?), format!("&({})[..]", self.carr(arg(a, 2)?)?))
+                        (
+                            format!("&({})[..]", self.carr(arg(a, 0)?)?),
+                            format!("&({})[..]", self.carr(arg(a, 2)?)?),
+                        )
                     };
-                    let (i, j, m) = (self.c(arg(a, 1)?)?, self.c(arg(a, 3)?)?, self.c(arg(a, 4)?)?);
+                    let (i, j, m) = (
+                        self.c(arg(a, 1)?)?,
+                        self.c(arg(a, 3)?)?,
+                        self.c(arg(a, 4)?)?,
+                    );
                     return Ok(format!(
                         "match ({l}, {i}, {r}, {j}, {m}) {{ (pruv_a, pruv_i, pruv_b, pruv_j, pruv_n) => {{ \
 if pruv_i < 0 || pruv_j < 0 || pruv_n < 0 || pruv_i > (pruv_a.len() as i128) - pruv_n || pruv_j > (pruv_b.len() as i128) - pruv_n \
@@ -5202,15 +6636,27 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     return Ok(format!("{}.is_ok()", self.c_borrowed(arg(a, 0)?)?));
                 }
                 if n == "some_val" {
-                    return Ok(format!("{}.unwrap_or_else(|| pruv_ud(\"some_val of None\"))", self.c(arg(a, 0)?)?));
+                    return Ok(format!(
+                        "{}.unwrap_or_else(|| pruv_ud(\"some_val of None\"))",
+                        self.c(arg(a, 0)?)?
+                    ));
                 }
                 if n == "ok_val" {
-                    return Ok(format!("{}.ok().unwrap_or_else(|| pruv_ud(\"ok_val of Err\"))", self.c(arg(a, 0)?)?));
+                    return Ok(format!(
+                        "{}.ok().unwrap_or_else(|| pruv_ud(\"ok_val of Err\"))",
+                        self.c(arg(a, 0)?)?
+                    ));
                 }
                 if n == "err_val" {
-                    return Ok(format!("{}.err().unwrap_or_else(|| pruv_ud(\"err_val of Ok\"))", self.c(arg(a, 0)?)?));
+                    return Ok(format!(
+                        "{}.err().unwrap_or_else(|| pruv_ud(\"err_val of Ok\"))",
+                        self.c(arg(a, 0)?)?
+                    ));
                 }
-                Err(format!("codegen: unsupported expression in requires: {:?}", e))
+                Err(format!(
+                    "codegen: unsupported expression in requires: {:?}",
+                    e
+                ))
             }
         }
     }
@@ -5226,7 +6672,12 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 if b.op == "==>" {
                     return Ok(format!("((!{}) | {})", l, r));
                 }
-                Ok(format!("({} {} {})", l, if b.op == "&&" { "&" } else { "|" }, r))
+                Ok(format!(
+                    "({} {} {})",
+                    l,
+                    if b.op == "&&" { "&" } else { "|" },
+                    r
+                ))
             }
             Expr::Binary(b) => {
                 let l = self.cfast(&b.left, var, j)?;
@@ -5236,7 +6687,12 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             Expr::Index(ix) => {
                 let i = match &*ix.index {
                     Expr::Binary(b) => match &*b.right {
-                        Expr::IntLit(l) => format!("({} {} {}) as usize", j, b.op, l.value.parse::<i128>().map_err(|x| x.to_string())?),
+                        Expr::IntLit(l) => format!(
+                            "({} {} {}) as usize",
+                            j,
+                            b.op,
+                            l.value.parse::<i128>().map_err(|x| x.to_string())?
+                        ),
                         _ => return Err("codegen: internal error: fast_forall index".to_string()),
                     },
                     _ => format!("{} as usize", j),
@@ -5245,7 +6701,10 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     Expr::Var(v) => v.name.clone(),
                     _ => return Err("codegen: internal error: fast_forall array".to_string()),
                 };
-                Ok(format!("((unsafe {{ *{}.get_unchecked({}) }}) as i128)", name, i))
+                Ok(format!(
+                    "((unsafe {{ *{}.get_unchecked({}) }}) as i128)",
+                    name, i
+                ))
             }
             _ => self.c(e),
         }
@@ -5254,7 +6713,12 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
     fn cquant(&mut self, e: &Expr) -> R<String> {
         let q0 = match e {
             Expr::Quant(q) => q,
-            other => return Err(format!("codegen: unsupported expression in requires: {:?}", other)),
+            other => {
+                return Err(format!(
+                    "codegen: unsupported expression in requires: {:?}",
+                    other
+                ))
+            }
         };
         // A sorted requires is rewritten into its O(n) equivalent form (pruv-internal/notes/docs/M0_CONTRACTS.md C):
         // forall pruv_sk in 1..len(a): a[pruv_sk-1] <= a[pruv_sk]
@@ -5267,20 +6731,44 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         // G2 B2: the sorted fast path is not used for str arrays (general path)
         // Float elements also take the general path: `a[i] <= a[i]` is false for NaN, so the adjacent form (which never
         // compares a one-element array) would let a NaN host input through (LLVM has the same exclusion)
-        let float_elements = arr_ty0.as_deref().is_some_and(|k| crate::gtype::GType::from_key(k).mentions_f64());
-        let sorted = if arr_ty0.as_deref() == Some("str") || float_elements { None } else { match_sorted_requires(e) };
+        let float_elements = arr_ty0
+            .as_deref()
+            .is_some_and(|k| crate::gtype::GType::from_key(k).mentions_f64());
+        let sorted = if arr_ty0.as_deref() == Some("str") || float_elements {
+            None
+        } else {
+            match_sorted_requires(e)
+        };
         let q: &Quant = match sorted {
             Some(arr) => {
                 let (line, col) = (e.line(), e.col());
                 let arr_ty: Option<String> = arr_ty0.clone();
-                let var = |n: &str| Expr::Var(Var { line, col, name: n.to_string(), ty: None });
-                let one = Expr::IntLit(IntLit { line, col, value: "1".to_string(), ty: None, kind: Default::default() });
+                let var = |n: &str| {
+                    Expr::Var(Var {
+                        line,
+                        col,
+                        name: n.to_string(),
+                        ty: None,
+                    })
+                };
+                let one = Expr::IntLit(IntLit {
+                    line,
+                    col,
+                    value: "1".to_string(),
+                    ty: None,
+                    kind: Default::default(),
+                });
                 let kv = var("pruv_sk");
                 let idx = |ix: Expr| {
                     Expr::Index(Index {
                         line,
                         col,
-                        array: Box::new(Expr::Var(Var { line, col, name: arr.clone(), ty: arr_ty.clone() })),
+                        array: Box::new(Expr::Var(Var {
+                            line,
+                            col,
+                            name: arr.clone(),
+                            ty: arr_ty.clone(),
+                        })),
                         index: Box::new(ix),
                         ty: Some("i64".to_string()),
                     })
@@ -5343,7 +6831,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         let tail = format!("{} += 1; }} ", k);
         let kind = q.kind.as_str();
         // R-6f-14: the prefilter also takes `Vec<i64>` reads and negated literals (`-LIMIT` after constant inlining)
-        let view = if self.verified { Some(fast_view(q)) } else { None };
+        let view = if self.verified {
+            Some(fast_view(q))
+        } else {
+            None
+        };
         let reads = match &view {
             Some(v) => {
                 let me = &*self;
@@ -5361,7 +6853,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             let lo_ = format!("pruv_lo{}", n);
             let hi_ = h.clone();
             let off = |x: &str, c: i128| {
-                if c == 0 { x.to_string() } else { format!("{} {} {}i128", x, if c > 0 { "+" } else { "-" }, c.abs()) }
+                if c == 0 {
+                    x.to_string()
+                } else {
+                    format!("{} {} {}i128", x, if c > 0 { "+" } else { "-" }, c.abs())
+                }
             };
             let mut guards = vec![
                 format!("{} >= -9223372036854775808i128", lo_),
@@ -5435,7 +6931,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         }
         if is_optres(t) {
             let inner = self.g9_weight(&t.args[0], "pruv_w", bud);
-            let error = t.result_error().map_or_else(|| "0i128".to_string(), |e| self.g9_weight(e, "pruv_w", bud));
+            let error = t
+                .result_error()
+                .map_or_else(|| "0i128".to_string(), |e| self.g9_weight(e, "pruv_w", bud));
             if inner == "0i128" && error == "0i128" {
                 return "0i128".to_string();
             }
@@ -5491,16 +6989,26 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
     }
 
     fn vec_size_element<'t>(&self, ty: &'t GType) -> Option<&'t GType> {
-        let ("vec", [elem]) = (ty.name.as_str(), ty.args.as_slice()) else { return None };
+        let ("vec", [elem]) = (ty.name.as_str(), ty.args.as_slice()) else {
+            return None;
+        };
         if ty.owner.is_some() || elem.owner.is_some() || !elem.args.is_empty() {
             return None;
         }
         // An element qualifies if a vector field inside its SCC refers to it.
-        let group = self.prog.g9.as_ref()?.type_sccs.iter().find(|scc| scc.contains(&elem.name))?;
+        let group = self
+            .prog
+            .g9
+            .as_ref()?
+            .type_sccs
+            .iter()
+            .find(|scc| scc.contains(&elem.name))?;
         let key = ty.to_key();
-        group.iter().filter_map(|name| self.table.decl(name)).any(|d| {
-            d.all_fields().iter().any(|f| f.ty == key)
-        }).then_some(elem)
+        group
+            .iter()
+            .filter_map(|name| self.table.decl(name))
+            .any(|d| d.all_fields().iter().any(|f| f.ty == key))
+            .then_some(elem)
     }
 
     /// pruv_csize__Name: 1 + sum of the weights of the ACTIVE fields, one budget unit per call (= per node)
@@ -5508,14 +7016,22 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         let n = d.name();
         let mut lines: Vec<String> = vec![
             G9_HELPER_ALLOW.to_string(),
-            format!("fn pruv_csize__{}(v: &{}, pruv_budget: &mut i64) -> i128 {{", n, rty(n, false)),
+            format!(
+                "fn pruv_csize__{}(v: &{}, pruv_budget: &mut i64) -> i128 {{",
+                n,
+                rty(n, false)
+            ),
             "    pruv_g9_tick(pruv_budget);".to_string(),
         ];
         let unit = |fields: &[FieldDecl]| -> (Vec<String>, Vec<String>) {
             let mut binds: Vec<String> = Vec::new();
             let mut ws: Vec<String> = Vec::new();
             for (i, f) in fields.iter().enumerate() {
-                let w = self.g9_weight(&GType::from_key(&f.ty), &format!("pruv_a{}", i), "pruv_budget");
+                let w = self.g9_weight(
+                    &GType::from_key(&f.ty),
+                    &format!("pruv_a{}", i),
+                    "pruv_budget",
+                );
                 if w == "0i128" {
                     binds.push("_".to_string());
                 } else {
@@ -5544,10 +7060,15 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             TypeDecl::Struct(s) => {
                 let (binds, ws) = unit(&s.fields);
                 if !s.fields.is_empty() {
-                    let parts: Vec<String> =
-                        s.fields.iter().zip(binds.iter()).map(|(f, b)| format!("{}: {}", f.name, b)).collect();
+                    let parts: Vec<String> = s
+                        .fields
+                        .iter()
+                        .zip(binds.iter())
+                        .map(|(f, b)| format!("{}: {}", f.name, b))
+                        .collect();
                     if crate::gtype::is_tuple_name(n) {
-                        lines.push(format!("    let ({}) = v;", binds.join(", "))); // P6: a native tuple
+                        lines.push(format!("    let ({}) = v;", binds.join(", ")));
+                    // P6: a native tuple
                     } else {
                         lines.push(format!("    let {} {{ {} }} = v;", n, parts.join(", ")));
                     }
@@ -5569,7 +7090,13 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         continue;
                     }
                     let (binds, ws) = unit(&v.fields);
-                    lines.push(format!("        {}::{}({}) => {},", n, v.name, binds.join(", "), fold(&ws)));
+                    lines.push(format!(
+                        "        {}::{}({}) => {},",
+                        n,
+                        v.name,
+                        binds.join(", "),
+                        fold(&ws)
+                    ));
                 }
                 lines.push("    }".to_string());
             }
@@ -5583,7 +7110,12 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         let n = d.name();
         let mut lines: Vec<String> = vec![
             G9_HELPER_ALLOW.to_string(),
-            format!("fn pruv_ceq__{}(a: &{}, b: &{}, pruv_budget: &mut i64) -> bool {{", n, rty(n, false), rty(n, false)),
+            format!(
+                "fn pruv_ceq__{}(a: &{}, b: &{}, pruv_budget: &mut i64) -> bool {{",
+                n,
+                rty(n, false),
+                rty(n, false)
+            ),
             "    pruv_g9_tick(pruv_budget);".to_string(),
         ];
         let conj = |fields: &[FieldDecl]| -> String {
@@ -5593,7 +7125,13 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             fields
                 .iter()
                 .enumerate()
-                .map(|(i, f)| self.g9_eq(&GType::from_key(&f.ty), &format!("pruv_a{}", i), &format!("pruv_b{}", i)))
+                .map(|(i, f)| {
+                    self.g9_eq(
+                        &GType::from_key(&f.ty),
+                        &format!("pruv_a{}", i),
+                        &format!("pruv_b{}", i),
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join(" && ")
         };
@@ -5601,13 +7139,25 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             TypeDecl::Struct(s) => {
                 if !s.fields.is_empty() {
                     for (side, var) in [("a", "pruv_a"), ("b", "pruv_b")] {
-                        let parts: Vec<String> =
-                            s.fields.iter().enumerate().map(|(i, f)| format!("{}: {}{}", f.name, var, i)).collect();
+                        let parts: Vec<String> = s
+                            .fields
+                            .iter()
+                            .enumerate()
+                            .map(|(i, f)| format!("{}: {}{}", f.name, var, i))
+                            .collect();
                         if crate::gtype::is_tuple_name(n) {
-                            let vs: Vec<String> = (0..s.fields.len()).map(|i| format!("{}{}", var, i)).collect();
-                            lines.push(format!("    let ({}) = {};", vs.join(", "), side)); // P6: a native tuple
+                            let vs: Vec<String> = (0..s.fields.len())
+                                .map(|i| format!("{}{}", var, i))
+                                .collect();
+                            lines.push(format!("    let ({}) = {};", vs.join(", "), side));
+                        // P6: a native tuple
                         } else {
-                            lines.push(format!("    let {} {{ {} }} = {};", n, parts.join(", "), side));
+                            lines.push(format!(
+                                "    let {} {{ {} }} = {};",
+                                n,
+                                parts.join(", "),
+                                side
+                            ));
                         }
                     }
                 }
@@ -5617,11 +7167,20 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 lines.push("    match (a, b) {".to_string());
                 for v in &en.variants {
                     if v.fields.is_empty() {
-                        lines.push(format!("        ({}::{}, {}::{}) => true,", n, v.name, n, v.name));
+                        lines.push(format!(
+                            "        ({}::{}, {}::{}) => true,",
+                            n, v.name, n, v.name
+                        ));
                         continue;
                     }
-                    let pa = (0..v.fields.len()).map(|i| format!("pruv_a{}", i)).collect::<Vec<_>>().join(", ");
-                    let pb = (0..v.fields.len()).map(|i| format!("pruv_b{}", i)).collect::<Vec<_>>().join(", ");
+                    let pa = (0..v.fields.len())
+                        .map(|i| format!("pruv_a{}", i))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let pb = (0..v.fields.len())
+                        .map(|i| format!("pruv_b{}", i))
+                        .collect::<Vec<_>>()
+                        .join(", ");
                     lines.push(format!(
                         "        ({}::{}({}), {}::{}({})) => {},",
                         n,
@@ -5691,10 +7250,20 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
     fn view(&mut self, e: &Expr) -> R<String> {
         match e {
             // A metered call saves the read in a local, just as in cref.
-            Expr::Var(x) if self.cost && self.inouts.contains(&x.name) => Ok(format!("&*{}", x.name)),
-            Expr::Var(x) => Ok(if self.refs.contains(&x.name) { x.name.clone() } else { format!("&{}", x.name) }),
+            Expr::Var(x) if self.cost && self.inouts.contains(&x.name) => {
+                Ok(format!("&*{}", x.name))
+            }
+            Expr::Var(x) => Ok(if self.refs.contains(&x.name) {
+                x.name.clone()
+            } else {
+                format!("&{}", x.name)
+            }),
             Expr::FieldAccess(x) => {
-                let deref = if self.field_boxed(expr_ty(&x.base), &x.field) { "*" } else { "" };
+                let deref = if self.field_boxed(expr_ty(&x.base), &x.field) {
+                    "*"
+                } else {
+                    ""
+                };
                 Ok(format!("&{}{}", deref, self.e(e)?))
             }
             _ => Ok(format!("&({})", self.e(e)?)),
@@ -5704,11 +7273,15 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
     /// an expression in an OWNING position (let, assignment, constructor field, return). A named value or a field path is
     /// cloned explicitly; a fresh temporary (constructor, literal, call) moves. Other types: plain self.e.
     fn own_e(&mut self, e: &Expr) -> R<String> {
-        if matches!(e, Expr::FieldAccess(f) if f.ty.as_deref().and_then(crate::llvmgen::option_record_vec_element).is_some()) {
+        if matches!(e, Expr::FieldAccess(f) if f.ty.as_deref().and_then(crate::llvmgen::option_record_vec_element).is_some())
+        {
             return Ok(format!("::std::clone::Clone::clone(&{})", self.e(e)?));
         }
         if let Expr::Var(v) = e {
-            if !self.ext.is_empty() && self.is_ext(expr_ty(e).as_deref()) && self.moving.contains(&v.name) {
+            if !self.ext.is_empty()
+                && self.is_ext(expr_ty(e).as_deref())
+                && self.moving.contains(&v.name)
+            {
                 return self.e(e);
             }
         }
@@ -5770,7 +7343,12 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         let mut counts = HashMap::new();
         walk(e, &mut counts);
         for (n, c) in counts {
-            if c == 1 && !self.inouts.contains(&n) && !self.refs.contains(&n) && !self.params.contains(&n) && !self.pinned.contains(&n) {
+            if c == 1
+                && !self.inouts.contains(&n)
+                && !self.refs.contains(&n)
+                && !self.params.contains(&n)
+                && !self.pinned.contains(&n)
+            {
                 out.insert(n);
             }
         }
@@ -5780,7 +7358,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
     /// the value stored into the field `label` of a constructor / literal: owned, boxed on a recursive edge
     fn field_value(&mut self, x: &Expr, label: &str) -> R<String> {
         let v = self.own_e(x)?;
-        Ok(if self.boxed.contains(label) { format!("::std::boxed::Box::new({})", v) } else { v })
+        Ok(if self.boxed.contains(label) {
+            format!("::std::boxed::Box::new({})", v)
+        } else {
+            v
+        })
     }
 
     // ---------- statements / code expressions ----------
@@ -5797,49 +7379,105 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         let head = w.for_head.as_ref().expect("for head");
         let saved_vars = self.vars.clone();
         let (header, inner, binder_cast) = if head.kind == ForKind::Split {
-            let Stmt::Let(hi) = &w.body[0] else { unreachable!("split offset") };
-            let Expr::Call(call) = &hi.value else { unreachable!("split scan") };
+            let Stmt::Let(hi) = &w.body[0] else {
+                unreachable!("split offset")
+            };
+            let Expr::Call(call) = &hi.value else {
+                unreachable!("split scan")
+            };
             let text = self.e(&call.args[0])?;
             let mut members = Vec::new();
-            let captures = if call.name.ends_with("_ref") { 0 } else { call.args.len() - 2 };
+            let captures = if call.name.ends_with("_ref") {
+                0
+            } else {
+                call.args.len() - 2
+            };
             for stmt in &x.then[..captures] {
-                let Stmt::Let(p) = stmt else { unreachable!("split pattern binding") };
-                members.push(if p.ty == "str" { self.borrowed_value(&p.value)? } else { self.e(&p.value)? });
+                let Stmt::Let(p) = stmt else {
+                    unreachable!("split pattern binding")
+                };
+                members.push(if p.ty == "str" {
+                    self.borrowed_value(&p.value)?
+                } else {
+                    self.e(&p.value)?
+                });
             }
             let bytes = call.name.ends_with("_byte");
             let iter = if bytes {
-                let Stmt::Let(p) = &x.then[0] else { unreachable!("byte delimiter") };
+                let Stmt::Let(p) = &x.then[0] else {
+                    unreachable!("byte delimiter")
+                };
                 self.emit(ind, &format!("let {}: u8 = {};", p.name, members[0]));
                 format!("split(|&b| b == {})", p.name)
-            } else if call.name.ends_with("_lines") { "lines()".into() } else {
-                let pattern = if call.name.ends_with("_ref") { format!("&{}", self.e(&call.args[2])?) }
-                else if call.name.ends_with("_set") { format!("[{}]", members.join(", ")) }
-                else { members.remove(0) };
+            } else if call.name.ends_with("_lines") {
+                "lines()".into()
+            } else {
+                let pattern = if call.name.ends_with("_ref") {
+                    format!("&{}", self.e(&call.args[2])?)
+                } else if call.name.ends_with("_set") {
+                    format!("[{}]", members.join(", "))
+                } else {
+                    members.remove(0)
+                };
                 format!("split({pattern})")
             };
-            self.vars.insert(head.var.clone(), if bytes { "array_u8" } else { "str" }.into());
+            self.vars.insert(
+                head.var.clone(),
+                if bytes { "array_u8" } else { "str" }.into(),
+            );
             self.refs.insert(head.var.clone());
-            (format!("for {} in ({text}).{iter} {{", head.var), &w.body[3..w.body.len()-1], None)
+            (
+                format!("for {} in ({text}).{iter} {{", head.var),
+                &w.body[3..w.body.len() - 1],
+                None,
+            )
         } else if head.kind == ForKind::Lowercase {
-            let Stmt::Let(copy) = &x.then[0] else { unreachable!("copied scalar") };
+            let Stmt::Let(copy) = &x.then[0] else {
+                unreachable!("copied scalar")
+            };
             let scalar = self.e(&copy.value)?;
             self.vars.insert(head.var.clone(), "char".into());
-            (format!("for {} in ({scalar}).to_lowercase() {{", head.var), &w.body[1..w.body.len()-1], None)
-        } else if matches!(head.kind, ForKind::Chars | ForKind::CharIndices | ForKind::Utf16) {
+            (
+                format!("for {} in ({scalar}).to_lowercase() {{", head.var),
+                &w.body[1..w.body.len() - 1],
+                None,
+            )
+        } else if matches!(
+            head.kind,
+            ForKind::Chars | ForKind::CharIndices | ForKind::Utf16
+        ) {
             // R-6q-6: `for c in P.chars()` (R-6q-6c: `for u in P.encode_utf16()`); the hidden offset lets and step
             // only feed the proof
             let (place, _) = crate::check::for_element_read_at(&w.body, 0);
-            let Stmt::Let(binder) = &w.body[0] else { unreachable!("lowered for element binder") };
+            let Stmt::Let(binder) = &w.body[0] else {
+                unreachable!("lowered for element binder")
+            };
             let p = self.e(place)?;
             self.vars.insert(binder.name.clone(), binder.ty.clone());
             if head.kind == ForKind::CharIndices {
-                let Stmt::Let(i) = &w.body[1] else { unreachable!("lowered byte offset") };
+                let Stmt::Let(i) = &w.body[1] else {
+                    unreachable!("lowered byte offset")
+                };
                 self.vars.insert(i.name.clone(), i.ty.clone());
-                (format!("for ({}, {}) in {}.char_indices() {{", i.name, binder.name, p),
-                 &w.body[2..w.body.len() - 1], Some(format!("let {} = {} as i64;", i.name, i.name)))
+                (
+                    format!(
+                        "for ({}, {}) in {}.char_indices() {{",
+                        i.name, binder.name, p
+                    ),
+                    &w.body[2..w.body.len() - 1],
+                    Some(format!("let {} = {} as i64;", i.name, i.name)),
+                )
             } else {
-                let method = if head.kind == ForKind::Utf16 { "encode_utf16" } else { "chars" };
-                (format!("for {} in {}.{}() {{", binder.name, p, method), &w.body[1..w.body.len() - 1], None)
+                let method = if head.kind == ForKind::Utf16 {
+                    "encode_utf16"
+                } else {
+                    "chars"
+                };
+                (
+                    format!("for {} in {}.{}() {{", binder.name, p, method),
+                    &w.body[1..w.body.len() - 1],
+                    None,
+                )
             }
         } else if head.slice {
             // P15: one iterated place per element let (`zip` has two); the header is the iterator chain hand Rust
@@ -5848,25 +7486,33 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             let mut casts = Vec::new();
             for k in 0..head.kind.element_lets() {
                 let (place, _) = crate::check::for_element_read_at(&w.body, k);
-                let Stmt::Let(binder) = &w.body[k] else { unreachable!("lowered for element binder") };
+                let Stmt::Let(binder) = &w.body[k] else {
+                    unreachable!("lowered for element binder")
+                };
                 let place_ty = GType::from_key(expr_ty(place).as_deref().unwrap_or(""));
                 let base = place_ty.view_base().cloned().unwrap_or(place_ty);
-                let stored = if base.name == "vec" || (base.name == "array" && !base.args.is_empty()) {
-                    base.args[0].to_key()
-                } else if self.layout(place) != "i64" {
-                    // a narrow storage layout (`[i64 | 0..=9]` kept as u8) yields its stored width, like the index read
-                    self.layout(place).to_string()
-                } else if let Some((elem, _)) = base.fixed_parts() {
-                    // a fixed array `[T; N]` stores its elements at T
-                    elem.to_key()
-                } else {
-                    array_elem_name(&base.name).unwrap_or("i64").to_string()
-                };
+                let stored =
+                    if base.name == "vec" || (base.name == "array" && !base.args.is_empty()) {
+                        base.args[0].to_key()
+                    } else if self.layout(place) != "i64" {
+                        // a narrow storage layout (`[i64 | 0..=9]` kept as u8) yields its stored width, like the index read
+                        self.layout(place).to_string()
+                    } else if let Some((elem, _)) = base.fixed_parts() {
+                        // a fixed array `[T; N]` stores its elements at T
+                        elem.to_key()
+                    } else {
+                        array_elem_name(&base.name).unwrap_or("i64").to_string()
+                    };
                 let p = self.e(place)?;
                 self.vars.insert(binder.name.clone(), binder.ty.clone());
                 if k == 0 && head.mutable {
                     // P16: the slot binder `x: &mut T`; the body's rewritten `P[K]` reads and stores go through it
-                    self.mut_slots.push((place_key(place), binder.name.clone(), stored.clone(), binder.ty.clone()));
+                    self.mut_slots.push((
+                        place_key(place),
+                        binder.name.clone(),
+                        stored.clone(),
+                        binder.ty.clone(),
+                    ));
                     iters.push((binder.name.clone(), format!("{}.iter_mut()", p)));
                     continue;
                 }
@@ -5876,34 +7522,65 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     continue;
                 }
                 if stored != binder.ty {
-                    casts.push(format!("let {} = {} as {};", binder.name, binder.name, binder.ty));
+                    casts.push(format!(
+                        "let {} = {} as {};",
+                        binder.name, binder.name, binder.ty
+                    ));
                 }
                 iters.push((format!("&{}", binder.name), format!("{}.iter()", p)));
             }
             let header = match head.kind {
-                ForKind::Plain | ForKind::Shared => format!("for {} in {} {{", iters[0].0, iters[0].1),
+                ForKind::Plain | ForKind::Shared => {
+                    format!("for {} in {} {{", iters[0].0, iters[0].1)
+                }
                 ForKind::Rev => format!("for {} in {}.rev() {{", iters[0].0, iters[0].1),
                 ForKind::Enumerate => {
-                    let Stmt::Let(i) = &w.body[1] else { unreachable!("lowered enumerate index") };
+                    let Stmt::Let(i) = &w.body[1] else {
+                        unreachable!("lowered enumerate index")
+                    };
                     self.vars.insert(i.name.clone(), i.ty.clone());
                     casts.insert(0, format!("let {} = {} as i64;", i.name, i.name));
-                    format!("for ({}, {}) in {}.enumerate() {{", i.name, iters[0].0, iters[0].1)
+                    format!(
+                        "for ({}, {}) in {}.enumerate() {{",
+                        i.name, iters[0].0, iters[0].1
+                    )
                 }
-                ForKind::Zip => format!("for ({}, {}) in {}.zip({}) {{", iters[0].0, iters[1].0, iters[0].1, iters[1].1),
-                ForKind::Chars | ForKind::CharIndices | ForKind::Utf16 | ForKind::Split | ForKind::Lowercase => unreachable!("text loop handled above"),
+                ForKind::Zip => format!(
+                    "for ({}, {}) in {}.zip({}) {{",
+                    iters[0].0, iters[1].0, iters[0].1, iters[1].1
+                ),
+                ForKind::Chars
+                | ForKind::CharIndices
+                | ForKind::Utf16
+                | ForKind::Split
+                | ForKind::Lowercase => unreachable!("text loop handled above"),
             };
             let cast = (!casts.is_empty()).then(|| casts.join(" "));
-            (header, &w.body[head.kind.binder_lets()..w.body.len() - 1], cast)
+            (
+                header,
+                &w.body[head.kind.binder_lets()..w.body.len() - 1],
+                cast,
+            )
         } else {
-            let (Stmt::Let(start), Stmt::Let(end)) = (&x.then[0], &x.then[1]) else { unreachable!("lowered for range") };
+            let (Stmt::Let(start), Stmt::Let(end)) = (&x.then[0], &x.then[1]) else {
+                unreachable!("lowered for range")
+            };
             let a = self.e(&start.value)?;
             let b = self.e(&end.value)?;
             self.vars.insert(head.var.clone(), start.ty.clone());
             if head.rev {
                 // L-gaps 14 (4.4t-RV): the body binder `i = K - 1` and the step only feed the proof
-                (format!("for {} in ({}..{}).rev() {{", head.var, a, b), &w.body[1..w.body.len() - 1], None)
+                (
+                    format!("for {} in ({}..{}).rev() {{", head.var, a, b),
+                    &w.body[1..w.body.len() - 1],
+                    None,
+                )
             } else {
-                (format!("for {} in {}..{} {{", head.var, a, b), &w.body[..w.body.len() - 1], None)
+                (
+                    format!("for {} in {}..{} {{", head.var, a, b),
+                    &w.body[..w.body.len() - 1],
+                    None,
+                )
             }
         };
         self.emit(ind, &format!("{}{}", loop_label(&w.label), header));
@@ -5914,7 +7591,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             self.emit(ind + 1, &c);
         }
         let r = self.block_in(inner, ind + 1, &[], true);
-        if head.kind == ForKind::Split || head.kind == ForKind::Shared && matches!(&w.body[0], Stmt::Let(l) if l.borrowed) {
+        if head.kind == ForKind::Split
+            || head.kind == ForKind::Shared && matches!(&w.body[0], Stmt::Let(l) if l.borrowed)
+        {
             self.refs.remove(&head.var);
         }
         self.vars = saved_vars;
@@ -5928,22 +7607,43 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
 
     /// P16: the live `iter_mut` slot of a place key (innermost first).
     fn mut_slot(&self, key: &str) -> Option<(String, String, String)> {
-        self.mut_slots.iter().rev().find(|s| s.0 == key).map(|s| (s.1.clone(), s.2.clone(), s.3.clone()))
+        self.mut_slots
+            .iter()
+            .rev()
+            .find(|s| s.0 == key)
+            .map(|s| (s.1.clone(), s.2.clone(), s.3.clone()))
     }
 
     fn product_shape(&self, first: &str) -> Option<&'a ProductShape> {
-        if !first.starts_with("pruv_pat") { return None; }
-        self.fmap.get(&self.function_name)?.products.iter().find(|p| p.first == first)
+        if !first.starts_with("pruv_pat") {
+            return None;
+        }
+        self.fmap
+            .get(&self.function_name)?
+            .products
+            .iter()
+            .find(|p| p.first == first)
     }
 
-    fn product_scrutinee(&mut self, shape: &ProductShape, inputs: &[ProductInput<'_>]) -> R<String> {
+    fn product_scrutinee(
+        &mut self,
+        shape: &ProductShape,
+        inputs: &[ProductInput<'_>],
+    ) -> R<String> {
         if shape.whole {
             self.e(inputs[0].value)
         } else if shape.literal || inputs.iter().any(|i| i.as_str_view) {
-            let values = inputs.iter().map(|i| {
-                let v = self.e(i.value)?;
-                Ok(if i.as_str_view { format!("{v}.as_deref()") } else { v })
-            }).collect::<R<Vec<_>>>()?;
+            let values = inputs
+                .iter()
+                .map(|i| {
+                    let v = self.e(i.value)?;
+                    Ok(if i.as_str_view {
+                        format!("{v}.as_deref()")
+                    } else {
+                        v
+                    })
+                })
+                .collect::<R<Vec<_>>>()?;
             Ok(format!("({})", values.join(", ")))
         } else if let Expr::FieldAccess(f) = inputs[0].value {
             self.e(&f.base)
@@ -5952,10 +7652,18 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         }
     }
 
-    fn product_pattern(&mut self, pat: &SubPat, ty: &GType, borrowed: bool, copies: &mut Vec<String>, guards: &mut Vec<String>) -> R<String> {
+    fn product_pattern(
+        &mut self,
+        pat: &SubPat,
+        ty: &GType,
+        borrowed: bool,
+        copies: &mut Vec<String>,
+        guards: &mut Vec<String>,
+    ) -> R<String> {
         if borrowed {
             if let SubPat::Bind(name) | SubPat::At(name, _) = pat {
-                let value = if ty.int_width().is_some() || *ty == GType::bool() || ty.name == "f64" {
+                let value = if ty.int_width().is_some() || *ty == GType::bool() || ty.name == "f64"
+                {
                     format!("*{name}")
                 } else {
                     format!("(*{name}).clone()")
@@ -5974,10 +7682,14 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 guards.push(format!("({bind}.clone() as {wide}) == ({n}{wide})"));
                 bind
             }
-            SubPat::Range(lo, hi) if large_size_literal(&ty.name, lo) || large_size_literal(&ty.name, hi) => {
+            SubPat::Range(lo, hi)
+                if large_size_literal(&ty.name, lo) || large_size_literal(&ty.name, hi) =>
+            {
                 let wide = if ty.name == "usize" { "u64" } else { "i64" };
                 let bind = format!("pruv_wide{}", guards.len());
-                guards.push(format!("({lo}{wide}..=({hi}{wide})).contains(&({bind}.clone() as {wide}))"));
+                guards.push(format!(
+                    "({lo}{wide}..=({hi}{wide})).contains(&({bind}.clone() as {wide}))"
+                ));
                 bind
             }
             SubPat::Int(n) => n.clone(),
@@ -5994,35 +7706,70 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
             SubPat::At(n, sub) => {
                 self.vars.insert(n.clone(), ty.to_key());
-                format!("{} @ {}", n, self.product_pattern(sub, ty, borrowed, copies, guards)?)
+                format!(
+                    "{} @ {}",
+                    n,
+                    self.product_pattern(sub, ty, borrowed, copies, guards)?
+                )
             }
             SubPat::Variant(en, ctor, subs) => {
                 // The constructor's type comes from the specialized scrutinee.
-                let name = if en.is_some() { format!("{}::{}", ty.name, ctor) } else { ctor.clone() };
+                let name = if en.is_some() {
+                    format!("{}::{}", ty.name, ctor)
+                } else {
+                    ctor.clone()
+                };
                 if subs.is_empty() {
-                    return Ok(if en.is_none() && ctor == "Ok" { "Ok(())".into() } else { name });
+                    return Ok(if en.is_none() && ctor == "Ok" {
+                        "Ok(())".into()
+                    } else {
+                        name
+                    });
                 }
                 let fields = if en.is_some() {
-                    k_fields(&self.table, &ty.name, Some(ctor))?.iter().map(|f| GType::from_key(&f.ty)).collect()
+                    k_fields(&self.table, &ty.name, Some(ctor))?
+                        .iter()
+                        .map(|f| GType::from_key(&f.ty))
+                        .collect()
                 } else if ctor == "Err" {
-                    vec![ty.result_error().cloned().unwrap_or_else(|| GType::from_key("i64"))]
+                    vec![ty
+                        .result_error()
+                        .cloned()
+                        .unwrap_or_else(|| GType::from_key("i64"))]
                 } else {
                     vec![ty.args.first().cloned().unwrap_or_else(GType::i64)]
                 };
-                let pats = subs.iter().zip(&fields).map(|(p, t)| self.product_pattern(p, t, borrowed, copies, guards)).collect::<R<Vec<_>>>()?;
+                let pats = subs
+                    .iter()
+                    .zip(&fields)
+                    .map(|(p, t)| self.product_pattern(p, t, borrowed, copies, guards))
+                    .collect::<R<Vec<_>>>()?;
                 format!("{}({})", name, pats.join(", "))
             }
         })
     }
 
-    fn product_arm_pattern(&mut self, shape: &ProductShape, copies: &mut Vec<String>, arm: &ProductArm, inputs: &[ProductInput<'_>]) -> R<String> {
+    fn product_arm_pattern(
+        &mut self,
+        shape: &ProductShape,
+        copies: &mut Vec<String>,
+        arm: &ProductArm,
+        inputs: &[ProductInput<'_>],
+    ) -> R<String> {
         let mut parts = Vec::new();
         let mut guards = Vec::new();
         let constructed = shape.literal || inputs.iter().any(|i| i.as_str_view);
         for (p, input) in arm.patterns.iter().zip(inputs) {
-            let viewed = constructed && self.is_ext(Some(input.ty))
+            let viewed = constructed
+                && self.is_ext(Some(input.ty))
                 && matches!(input.value, Expr::Var(v) if self.refs.contains(&v.name));
-            parts.push(self.product_pattern(p, &GType::from_key(input.ty), viewed, copies, &mut guards)?);
+            parts.push(self.product_pattern(
+                p,
+                &GType::from_key(input.ty),
+                viewed,
+                copies,
+                &mut guards,
+            )?);
         }
         if guards.is_empty() {
             Ok(format!("({})", parts.join(", ")))
@@ -6035,8 +7782,14 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         let n = shape.columns + usize::from(shape.whole);
         let mut inputs = Vec::new();
         for st in &stmts[..n] {
-            let Stmt::Let(l) = st else { return Err("expected product input".into()) };
-            inputs.push(ProductInput { value: &l.value, ty: &l.ty, as_str_view: crate::borrowed::option_str_place_view(l) });
+            let Stmt::Let(l) = st else {
+                return Err("expected product input".into());
+            };
+            inputs.push(ProductInput {
+                value: &l.value,
+                ty: &l.ty,
+                as_str_view: crate::borrowed::option_str_place_view(l),
+            });
         }
         let scrutinee = self.product_scrutinee(shape, &inputs)?;
         self.emit(ind, &format!("match {scrutinee} {{"));
@@ -6044,13 +7797,26 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         let refs = self.refs.clone();
         for arm in &shape.arms {
             let mut copies = Vec::new();
-            let pat = self.product_arm_pattern(shape, &mut copies, arm, &inputs[usize::from(shape.whole)..])?;
+            let pat = self.product_arm_pattern(
+                shape,
+                &mut copies,
+                arm,
+                &inputs[usize::from(shape.whole)..],
+            )?;
             self.emit(ind + 1, &format!("{pat} => {{"));
-            for binding in copies { self.emit(ind + 2, &binding); }
+            for binding in copies {
+                self.emit(ind + 2, &binding);
+            }
             let mut body = &stmts[n..n + 1];
             for &side in &arm.path {
                 body = match &body[0] {
-                    Stmt::If(s) => if side == 0 { &s.then } else { &s.els },
+                    Stmt::If(s) => {
+                        if side == 0 {
+                            &s.then
+                        } else {
+                            &s.els
+                        }
+                    }
                     Stmt::Match(m) => &m.arms[side].body,
                     _ => return Err("expected a product decision".into()),
                 };
@@ -6070,13 +7836,24 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         Ok(())
     }
 
-    fn product_value(&mut self, shape: &ProductShape, root: &Expr, wide: Option<&'static str>) -> R<String> {
+    fn product_value(
+        &mut self,
+        shape: &ProductShape,
+        root: &Expr,
+        wide: Option<&'static str>,
+    ) -> R<String> {
         let mut tree = root;
         let mut inputs = Vec::new();
         for _ in 0..shape.columns + usize::from(shape.whole) {
-            let Expr::Call(c) = tree else { return Err("expected a product binding".into()) };
+            let Expr::Call(c) = tree else {
+                return Err("expected a product binding".into());
+            };
             let v = &c.args[0];
-            inputs.push(ProductInput { value: v, ty: expr_ty(v).as_deref().ok_or("untyped product input")?, as_str_view: false });
+            inputs.push(ProductInput {
+                value: v,
+                ty: expr_ty(v).as_deref().ok_or("untyped product input")?,
+                as_str_view: false,
+            });
             tree = &c.args[1];
         }
         let static_arm = std::mem::take(&mut self.static_arm);
@@ -6086,24 +7863,44 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         let refs = self.refs.clone();
         for arm in &shape.arms {
             let mut copies = Vec::new();
-            let pat = self.product_arm_pattern(shape, &mut copies, arm, &inputs[usize::from(shape.whole)..])?;
+            let pat = self.product_arm_pattern(
+                shape,
+                &mut copies,
+                arm,
+                &inputs[usize::from(shape.whole)..],
+            )?;
             let mut value = tree;
             for &side in &arm.path {
-                let Expr::Call(c) = value else { return Err("expected a product value decision".into()) };
+                let Expr::Call(c) = value else {
+                    return Err("expected a product value decision".into());
+                };
                 value = &c.args[side + 1];
             }
             let mut wrapper;
             if !arm.renames.is_empty() {
-                wrapper = [Stmt::Return(Return { line: value.line(), col: value.col(), value: Some(value.clone()) })];
+                wrapper = [Stmt::Return(Return {
+                    line: value.line(),
+                    col: value.col(),
+                    value: Some(value.clone()),
+                })];
                 crate::check::rename_stmts_all(&mut wrapper, &arm.renames);
-                let Stmt::Return(r) = &wrapper[0] else { unreachable!() };
+                let Stmt::Return(r) = &wrapper[0] else {
+                    unreachable!()
+                };
                 value = r.value.as_ref().unwrap();
             }
-            let v = if static_arm { self.static_arm_e(value)? }
-                else if wide.is_some() { self.e_inner(value, wide)? }
-                else { self.e(value)? };
+            let v = if static_arm {
+                self.static_arm_e(value)?
+            } else if wide.is_some() {
+                self.e_inner(value, wide)?
+            } else {
+                self.e(value)?
+            };
             out.push_str(&format!(" {pat} => {{ "));
-            for binding in copies { out.push_str(&binding); out.push(' '); }
+            for binding in copies {
+                out.push_str(&binding);
+                out.push(' ');
+            }
             out.push_str(&format!("{v} }},"));
             self.vars.clone_from(&saved);
             self.refs.clone_from(&refs);
@@ -6125,13 +7922,16 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             crate::refine::stmt_names(std::slice::from_ref(&stmts[i]), &mut n);
             later[i] = n;
         }
-        self.frames.push((decls.iter().cloned().collect(), HashSet::new(), lp, false));
+        self.frames
+            .push((decls.iter().cloned().collect(), HashSet::new(), lp, false));
         // P6: a destructuring group (the temp let and its field lets), folded into one `let (a, b) = e;`
         let mut group: Option<(usize, usize, usize)> = None; // (first and last statement index, first output line)
         let mut prev_start: Option<usize> = None; // first output line of the previous statement
         let mut next = 0;
         for (i, st) in stmts.iter().enumerate() {
-            if i < next { continue; }
+            if i < next {
+                continue;
+            }
             let top = self.frames.len() - 1;
             if let Stmt::Let(l) = st {
                 if let Some(shape) = self.product_shape(&l.name) {
@@ -6159,7 +7959,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             // the fold needs exactly the let's one line followed by the reserve's one line (a statement may rewrite
             // or drop earlier output, so the saved start is only trusted when the counts line up)
             let pair = start.checked_sub(1) == prev_start && self.out.len() == start + 1;
-            if let (true, Some(ps), Some(prev)) = (pair, prev_start, i.checked_sub(1).map(|k| &stmts[k])) {
+            if let (true, Some(ps), Some(prev)) =
+                (pair, prev_start, i.checked_sub(1).map(|k| &stmts[k]))
+            {
                 if let Some(line) = fold_with_capacity(prev, st, &self.out[ps..]) {
                     self.out.truncate(ps);
                     self.out.push(line);
@@ -6195,7 +7997,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
     /// the statement being emitted is the last use of local `name`: no later statement of any enclosing block up to
     /// the one declaring it names it, and no loop body lies between (a parameter or binder view is never dead here).
     fn dead_after(&self, name: &str) -> bool {
-        if self.refs.contains(name) || self.inouts.contains(name) || self.params.contains(name) || self.pinned.contains(name) {
+        if self.refs.contains(name)
+            || self.inouts.contains(name)
+            || self.params.contains(name)
+            || self.pinned.contains(name)
+        {
             return false;
         }
         for (decls, later, lp, _) in self.frames.iter().rev() {
@@ -6214,8 +8020,14 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
 
     // A following return can end the lifetime even inside a loop body.
     fn return_next(&self, name: &str) -> bool {
-        !self.refs.contains(name) && !self.inouts.contains(name) && !self.params.contains(name) && !self.pinned.contains(name)
-            && self.frames.last().is_some_and(|(_, later, _, returns)| *returns && !later.contains(name))
+        !self.refs.contains(name)
+            && !self.inouts.contains(name)
+            && !self.params.contains(name)
+            && !self.pinned.contains(name)
+            && self
+                .frames
+                .last()
+                .is_some_and(|(_, later, _, returns)| *returns && !later.contains(name))
     }
 
     /// a let / assignment whose value is copy(v) of an owned local v at its last use moves v (see dead_after)
@@ -6228,8 +8040,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         // the length argument naming the array again (e.g. len(truncate(a, 1))) keeps it borrowed: no move
                         let mut m_names = HashSet::new();
                         crate::refine::expr_names(&c.args[1], &mut m_names);
-                        if self.vars.contains_key(&v.name) && v.name != target
-                            && (self.dead_after(&v.name) || self.return_next(&v.name)) && !m_names.contains(&v.name) {
+                        if self.vars.contains_key(&v.name)
+                            && v.name != target
+                            && (self.dead_after(&v.name) || self.return_next(&v.name))
+                            && !m_names.contains(&v.name)
+                        {
                             out.insert(v.name.clone());
                         }
                     }
@@ -6237,8 +8052,10 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 // LG33 (G-DB54-2): str_from_utf8 of a dead owned local [u8] moves the vector into the String (no second copy)
                 if c.name == "str_from_utf8" && c.args.len() == 1 {
                     if let Expr::Var(v) = &c.args[0] {
-                        if self.vars.contains_key(&v.name) && v.name != target
-                            && (self.dead_after(&v.name) || self.return_next(&v.name)) {
+                        if self.vars.contains_key(&v.name)
+                            && v.name != target
+                            && (self.dead_after(&v.name) || self.return_next(&v.name))
+                        {
                             out.insert(v.name.clone());
                         }
                     }
@@ -6252,7 +8069,10 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     // copy(v.f) of an unboxed field of an owned local v at its last use moves the field out of v
                     if let Expr::FieldAccess(x) = &c.args[0] {
                         if let Expr::Var(v) = &*x.base {
-                            if v.name != target && !self.field_boxed(&v.ty, &x.field) && self.dead_after(&v.name) {
+                            if v.name != target
+                                && !self.field_boxed(&v.ty, &x.field)
+                                && self.dead_after(&v.name)
+                            {
                                 out.insert(v.name.clone());
                             }
                         }
@@ -6270,7 +8090,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
     fn value_match_stmt(&self, s: &Expr) -> bool {
         if let Expr::Call(call) = s {
             if !self.fmap.contains_key(&call.name)
-                && matches!(call.name.as_str(), "map_get" | "map_get_mut" | "map_take" | "vec_at_mut" | "vec_get") {
+                && matches!(
+                    call.name.as_str(),
+                    "map_get" | "map_get_mut" | "map_take" | "vec_at_mut" | "vec_get"
+                )
+            {
                 return true;
             }
         }
@@ -6280,22 +8104,35 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         }
         let t = GType::from_key(&ty);
         matches!(t.name.as_str(), "option" | "result")
-            && t.args.iter().any(|a| a.int_width().is_none() && a.name != "bool" && a.name != "unit")
+            && t.args
+                .iter()
+                .any(|a| a.int_width().is_none() && a.name != "bool" && a.name != "unit")
     }
 
     fn map_match_call<'b>(&self, stmt: &'b Match) -> Option<&'b Call> {
-        let Expr::Call(call) = &stmt.scrutinee else { return None };
+        let Expr::Call(call) = &stmt.scrutinee else {
+            return None;
+        };
         if self.fmap.contains_key(&call.name) {
             return None;
         }
         let (types, _) = crate::foreign_shim::inst_types(call);
-        (matches!(call.name.as_str(), "map_get_mut" | "map_take" | "vec_pop_front" | "vec_at_mut") || (call.name == "map_get"
-            && (types.get(1).is_some_and(|t| self.is_ext(Some(&t.to_key())) || crate::check::text_value(t))
-                || self.nested_record_map_read(&call.args[0])))).then_some(call)
+        (matches!(
+            call.name.as_str(),
+            "map_get_mut" | "map_take" | "vec_pop_front" | "vec_at_mut"
+        ) || (call.name == "map_get"
+            && (types
+                .get(1)
+                .is_some_and(|t| self.is_ext(Some(&t.to_key())) || crate::check::text_value(t))
+                || self.nested_record_map_read(&call.args[0]))))
+        .then_some(call)
     }
 
     fn nested_record_map_read(&self, place: &Expr) -> bool {
-        if !expr_ty(place).as_deref().is_some_and(|t| GType::from_key(t).string_record_map_value().is_some()) {
+        if !expr_ty(place)
+            .as_deref()
+            .is_some_and(|t| GType::from_key(t).string_record_map_value().is_some())
+        {
             return false;
         }
         let mut root = place;
@@ -6319,15 +8156,31 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         let receiver = self.e(place)?;
         let (types, src) = crate::foreign_shim::inst_types(call);
         // SD-LANG-31 R-6e-5a: a [u16] key is borrowed as a `&[u16]` view like a String key as `&str`
-        let text_key = !vector && matches!(types[0].to_key().as_str(), "string" | "boxed_str" | "array_u16");
-        let mut key = if pop { String::new() } else if text_key { self.borrowed_map_key(&call.args[1])? } else { self.e(&call.args[1])? };
+        let text_key = !vector
+            && matches!(
+                types[0].to_key().as_str(),
+                "string" | "boxed_str" | "array_u16"
+            );
+        let mut key = if pop {
+            String::new()
+        } else if text_key {
+            self.borrowed_map_key(&call.args[1])?
+        } else {
+            self.e(&call.args[1])?
+        };
         self.fg_mut()?.record_inline_catalog(&call.name, &src);
         let simple = if pop {
             true
         } else if text_key {
-            matches!(&call.args[1], Expr::Var(_) | Expr::FieldAccess(_) | Expr::StrLit(_))
+            matches!(
+                &call.args[1],
+                Expr::Var(_) | Expr::FieldAccess(_) | Expr::StrLit(_)
+            )
         } else {
-            matches!(&call.args[1], Expr::Var(_) | Expr::IntLit(_) | Expr::BoolLit(_))
+            matches!(
+                &call.args[1],
+                Expr::Var(_) | Expr::IntLit(_) | Expr::BoolLit(_)
+            )
         };
         let scoped = mutable && !simple;
         if scoped {
@@ -6336,14 +8189,47 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             key = "pruv_key".to_string();
         }
         let depth = ind + usize::from(scoped);
-        let method = if pop { "pop_front" } else if take { "remove" } else if mutable { "get_mut" } else { "get" };
-        let receiver = if matches!(place, Expr::Var(_) | Expr::FieldAccess(_)) { receiver } else { format!("({})", receiver) };
-        let key = if pop { key } else if vector { format!("<usize as ::std::convert::TryFrom<i64>>::try_from({key}).unwrap_or(usize::MAX)") } else if text_key { key } else { format!("&{key}") };
+        let method = if pop {
+            "pop_front"
+        } else if take {
+            "remove"
+        } else if mutable {
+            "get_mut"
+        } else {
+            "get"
+        };
+        let receiver = if matches!(place, Expr::Var(_) | Expr::FieldAccess(_)) {
+            receiver
+        } else {
+            format!("({})", receiver)
+        };
+        let key = if pop {
+            key
+        } else if vector {
+            format!(
+                "<usize as ::std::convert::TryFrom<i64>>::try_from({key}).unwrap_or(usize::MAX)"
+            )
+        } else if text_key {
+            key
+        } else {
+            format!("&{key}")
+        };
         // LG16-F2: a String map value read is viewed as `&str` (no copy)
         let str_view = !take && !mutable && !vector && types[1].to_key() == "string";
-        let view = if str_view { ".map(::std::string::String::as_str)" } else { "" };
-        self.emit(depth, &format!("match {}.{}({}){} {{", receiver, method, key, view));
-        let ty = if str_view { "str".to_string() } else { types[usize::from(!vector)].to_key() };
+        let view = if str_view {
+            ".map(::std::string::String::as_str)"
+        } else {
+            ""
+        };
+        self.emit(
+            depth,
+            &format!("match {}.{}({}){} {{", receiver, method, key, view),
+        );
+        let ty = if str_view {
+            "str".to_string()
+        } else {
+            types[usize::from(!vector)].to_key()
+        };
         for arm in &stmt.arms {
             let pattern = if let Some(name) = arm.binders.first() {
                 self.vars.insert(name.clone(), ty.clone());
@@ -6390,10 +8276,17 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             return false;
         }
         let (ok, fail) = (&x.arms[0], &x.arms[1]);
-        if ok.enum_name.is_some() || fail.enum_name.is_some() || ok.ctor != "Ok" || fail.ctor != "Err" {
+        if ok.enum_name.is_some()
+            || fail.enum_name.is_some()
+            || ok.ctor != "Ok"
+            || fail.ctor != "Err"
+        {
             return false;
         }
-        if fail.binders.len() != 1 || !fail.binders[0].starts_with("__pruv_try_e") || fail.body.len() != 1 {
+        if fail.binders.len() != 1
+            || !fail.binders[0].starts_with("__pruv_try_e")
+            || fail.body.len() != 1
+        {
             return false;
         }
         let returns_err = matches!(&fail.body[0], Stmt::Return(Return { value: Some(Expr::Ctor(c)), .. })
@@ -6401,15 +8294,22 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         if !returns_err {
             return false;
         }
-        let Some(binder) = ok.binders.first() else { return true };
-        let view_payload = expr_ty(&x.scrutinee).as_deref().is_some_and(crate::borrowed::is_view_wrapper);
+        let Some(binder) = ok.binders.first() else {
+            return true;
+        };
+        let view_payload = expr_ty(&x.scrutinee)
+            .as_deref()
+            .is_some_and(crate::borrowed::is_view_wrapper);
         let value = match ok.body.first() {
-            Some(Stmt::Let(l)) if (l.borrowed && !view_payload) || self.stack.contains(l) => return false,
+            Some(Stmt::Let(l)) if (l.borrowed && !view_payload) || self.stack.contains(l) => {
+                return false
+            }
             Some(Stmt::Let(l)) => &l.value,
             Some(Stmt::Assign(a)) => &a.value,
             _ => return false,
         };
-        matches!(value, Expr::Var(v) if &v.name == binder) && !self.is_ext(expr_ty(value).as_deref())
+        matches!(value, Expr::Var(v) if &v.name == binder)
+            && !self.is_ext(expr_ty(value).as_deref())
     }
 
     /// `e?` as the hand-written Rust `?` (`From` is the identity: try_arms requires the same error type). The Ok
@@ -6431,11 +8331,18 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         let sty = key_name(expr_ty(&x.scrutinee).as_deref().unwrap_or("")).to_string();
         // Consuming match: a match on an owned local that no arm and no later statement names again (dead_after) is
         // that local's last use, so it is matched by value and payloads bind as owned values a return or copy moves.
-        let mut consume = !x.borrow && match &x.scrutinee {
-            // G-DB16-1: an arm that moves an array binder consumes the scrutinee, also under cost metering
-            Expr::Var(v) => match_moves_binder_with(x, &|t| self.is_ext(Some(t))) || (!self.cost && !self.view_wrappers && !self.value_view && self.dead_after(&v.name)),
-            _ => false,
-        };
+        let mut consume = !x.borrow
+            && match &x.scrutinee {
+                // G-DB16-1: an arm that moves an array binder consumes the scrutinee, also under cost metering
+                Expr::Var(v) => {
+                    match_moves_binder_with(x, &|t| self.is_ext(Some(t)))
+                        || (!self.cost
+                            && !self.view_wrappers
+                            && !self.value_view
+                            && self.dead_after(&v.name))
+                }
+                _ => false,
+            };
         if consume {
             let mut named = HashSet::new();
             for a in &x.arms {
@@ -6446,14 +8353,24 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 consume = consume && !named.contains(&v.name);
             }
         }
-        let sv = if consume { self.e(&x.scrutinee)? } else { self.view(&x.scrutinee)? };
+        let sv = if consume {
+            self.e(&x.scrutinee)?
+        } else {
+            self.view(&x.scrutinee)?
+        };
         self.emit(ind, &format!("match {} {{", sv));
         for a in &x.arms {
             let name = match &a.enum_name {
                 None => a.ctor.clone(),
                 Some(en) => format!("{}::{}", en, a.ctor),
             };
-            let pat = if a.binders.is_empty() && a.enum_name.is_none() && a.ctor == "Ok" { "Ok(())".to_string() } else if a.binders.is_empty() { name } else { format!("{}({})", name, a.binders.join(", ")) };
+            let pat = if a.binders.is_empty() && a.enum_name.is_none() && a.ctor == "Ok" {
+                "Ok(())".to_string()
+            } else if a.binders.is_empty() {
+                name
+            } else {
+                format!("{}({})", name, a.binders.join(", "))
+            };
             self.emit(ind + 1, &format!("{} => {{", pat));
             let saved_vars = self.vars.clone();
             let saved_refs = self.refs.clone();
@@ -6466,8 +8383,14 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
             let root = match root {
                 Expr::Var(v) => Some(v.name.as_str()),
-                Expr::Call(call) if call.name == "vec_get" && !self.fmap.contains_key(&call.name)
-                    && call.ty.as_deref().is_some_and(|ty| self.is_recursive(ty) || self.is_ext(Some(ty))) => {
+                Expr::Call(call)
+                    if call.name == "vec_get"
+                        && !self.fmap.contains_key(&call.name)
+                        && call
+                            .ty
+                            .as_deref()
+                            .is_some_and(|ty| self.is_recursive(ty) || self.is_ext(Some(ty))) =>
+                {
                     crate::check::place_root(&call.args[0])
                 }
                 _ => None,
@@ -6482,15 +8405,28 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     self.refs.insert(b.clone());
                     self.inouts.insert(b.clone());
                 } else if self.is_ext(Some(ft)) && consume {
-                    let boxed = self.boxed.contains(&format!("{}::{}.{}", sty, a.ctor, fd.name));
+                    let boxed = self
+                        .boxed
+                        .contains(&format!("{}::{}.{}", sty, a.ctor, fd.name));
                     // P8a: a tuple key spells as a native Rust tuple, a user type as its name (rty covers both)
-                    self.emit(ind + 2, &format!("let {}: {} = {}{};", b, rty(ft, false), if boxed { "*" } else { "" }, b));
+                    self.emit(
+                        ind + 2,
+                        &format!(
+                            "let {}: {} = {}{};",
+                            b,
+                            rty(ft, false),
+                            if boxed { "*" } else { "" },
+                            b
+                        ),
+                    );
                     self.refs.remove(b);
                     self.owned_binders.insert(b.clone()); // LB9 (R-6g8-4)
                 } else if self.is_ext(Some(ft)) {
                     self.emit(ind + 2, &format!("let {}: &{} = {};", b, rty(ft, false), b));
                     self.refs.insert(b.clone());
-                } else if !consume && (is_array_name(ft) || ft == "str" || key_is_collection_owner(ft)) {
+                } else if !consume
+                    && (is_array_name(ft) || ft == "str" || key_is_collection_owner(ft))
+                {
                     self.emit(ind + 2, &format!("let {}: {} = {};", b, rty(ft, true), b));
                     self.refs.insert(b.clone());
                 } else if consume {
@@ -6503,7 +8439,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 self.vars.insert(b.clone(), fd.ty.clone());
             }
             self.block_in(&a.body, ind + 2, &a.binders, false)?;
-            if x.borrow { for b in &a.binders { self.inouts.remove(b); } }
+            if x.borrow {
+                for b in &a.binders {
+                    self.inouts.remove(b);
+                }
+            }
             self.vars = saved_vars;
             self.refs = saved_refs;
             self.pinned = saved_pinned;
@@ -6535,7 +8475,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         let v = match &x.value {
             Expr::Call(c) if c.name == "sha256" => {
                 let bytes = self.arr_ref(&c.args[0])?;
-                return Ok(format!("<::sha2::Sha256 as ::sha2::Digest>::digest({bytes}).into()"));
+                return Ok(format!(
+                    "<::sha2::Sha256 as ::sha2::Digest>::digest({bytes}).into()"
+                ));
             }
             Expr::Call(c) => self.e(&c.args[1])?,
             _ => return Err("stack array without alloc".to_string()),
@@ -6543,31 +8485,59 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         if elem == "bool" {
             return Ok(format!("{{ let pruv_v: bool = {}; [pruv_v; {}] }}", v, n));
         }
-        let chk = if self.verified || x.ty == "array" { String::new() } else { buffer_elem_check(&elem, "pruv_v") };
-        let cast = if elem == "i64" { String::new() } else { format!(" as {}", elem) };
-        Ok(format!("{{ let pruv_v: i64 = {}; {}[pruv_v{}; {}] }}", v, chk, cast, n))
+        let chk = if self.verified || x.ty == "array" {
+            String::new()
+        } else {
+            buffer_elem_check(&elem, "pruv_v")
+        };
+        let cast = if elem == "i64" {
+            String::new()
+        } else {
+            format!(" as {}", elem)
+        };
+        Ok(format!(
+            "{{ let pruv_v: i64 = {}; {}[pruv_v{}; {}] }}",
+            v, chk, cast, n
+        ))
     }
 
     fn place_path(&self, place: &Expr) -> R<String> {
         let (root, path) = crate::check::field_place(place);
-        let Expr::Var(root) = root else { return Err("invalid place root".into()) };
+        let Expr::Var(root) = root else {
+            return Err("invalid place root".into());
+        };
         if path.is_empty() && self.inouts.contains(&root.name) {
             return Ok(format!("(*{})", root.name));
         }
-        Ok(std::iter::once(root.name.as_str()).chain(path.iter().map(String::as_str)).collect::<Vec<_>>().join("."))
+        Ok(std::iter::once(root.name.as_str())
+            .chain(path.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join("."))
     }
 
     fn place_ref(&mut self, place: &Expr) -> R<String> {
         match place {
-            Expr::Call(c) if crate::ast::PlaceIf::matches(c) => Ok(format!("if {} {{ {} }} else {{ {} }}",
-                self.e(&c.args[0])?, self.place_ref(&c.args[1])?, self.place_ref(&c.args[2])?)),
+            Expr::Call(c) if crate::ast::PlaceIf::matches(c) => Ok(format!(
+                "if {} {{ {} }} else {{ {} }}",
+                self.e(&c.args[0])?,
+                self.place_ref(&c.args[1])?,
+                self.place_ref(&c.args[2])?
+            )),
             Expr::Index(i) => {
                 let arr = self.place_path(&i.array)?;
-                let idx = if self.verified { self.idx_usize(&i.index)? } else { self.idx_i64(&i.index)? };
-                if self.verified {
-                    Ok(format!("{{ let pruv_pi = {idx}; unsafe {{ {arr}.get_unchecked_mut(pruv_pi) }} }}"))
+                let idx = if self.verified {
+                    self.idx_usize(&i.index)?
                 } else {
-                    Ok(format!("{{ let pruv_pi = pruv_idx({idx}, {arr}.len()); &mut {arr}[pruv_pi] }}"))
+                    self.idx_i64(&i.index)?
+                };
+                if self.verified {
+                    Ok(format!(
+                        "{{ let pruv_pi = {idx}; unsafe {{ {arr}.get_unchecked_mut(pruv_pi) }} }}"
+                    ))
+                } else {
+                    Ok(format!(
+                        "{{ let pruv_pi = pruv_idx({idx}, {arr}.len()); &mut {arr}[pruv_pi] }}"
+                    ))
                 }
             }
             Expr::Var(v) if self.inouts.contains(&v.name) => Ok(format!("&mut *{}", v.name)),
@@ -6576,10 +8546,15 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
     }
 
     fn stmt(&mut self, st: &Stmt, ind: usize) -> R<()> {
-        if matches!(st,Stmt::ExprStmt(s) if matches!(&s.expr,Expr::Call(c) if self.prog.closures.havocs.contains(&c.name))) {return Ok(())}
+        if matches!(st,Stmt::ExprStmt(s) if matches!(&s.expr,Expr::Call(c) if self.prog.closures.havocs.contains(&c.name)))
+        {
+            return Ok(());
+        }
         match st {
             Stmt::Let(x) if x.is_place() => {
-                let Expr::InoutArg(arg) = &x.value else { unreachable!() };
+                let Expr::InoutArg(arg) = &x.value else {
+                    unreachable!()
+                };
                 let place = self.place_ref(&arg.expr)?;
                 let mutable = if x.mutable { "mut " } else { "" };
                 self.emit(ind, &format!("let {mutable}{} = {place};", x.name));
@@ -6589,7 +8564,13 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
             Stmt::Let(x) if self.stack.contains(x) && !self.resize_slots.contains(&x.name) => {
                 let init = self.stack_init(x)?;
-                let line = format!("let {}{}: {} = {};", if x.mutable { "mut " } else { "" }, x.name, self.stack_type(x), init);
+                let line = format!(
+                    "let {}{}: {} = {};",
+                    if x.mutable { "mut " } else { "" },
+                    x.name,
+                    self.stack_type(x),
+                    init
+                );
                 self.emit(ind, &line);
                 self.vars.insert(x.name.clone(), x.ty.clone());
                 self.refs.remove(&x.name);
@@ -6604,7 +8585,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     _ => return Err("codegen: internal error: small alloc".to_string()),
                 };
                 let el = self.small_elem;
-                let cast = if el == "i64" { String::new() } else { format!(" as {}", el) };
+                let cast = if el == "i64" {
+                    String::new()
+                } else {
+                    format!(" as {}", el)
+                };
                 self.emit(
                     ind,
                     &format!(
@@ -6624,9 +8609,21 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 let call = self.e(&x.value);
                 self.small_call = 0;
                 let call = call?;
-                self.emit(ind, &format!("let mut pruv_sb_{}: [{}; {}] = [0{}; {}];", x.name, el, k, el, k));
+                self.emit(
+                    ind,
+                    &format!(
+                        "let mut pruv_sb_{}: [{}; {}] = [0{}; {}];",
+                        x.name, el, k, el, k
+                    ),
+                );
                 self.emit(ind, &format!("let pruv_sl_{}: usize = {};", x.name, call));
-                self.emit(ind, &format!("let {}: &[{}] = &pruv_sb_{}[..pruv_sl_{}];", x.name, el, x.name, x.name));
+                self.emit(
+                    ind,
+                    &format!(
+                        "let {}: &[{}] = &pruv_sb_{}[..pruv_sl_{}];",
+                        x.name, el, x.name, x.name
+                    ),
+                );
                 self.vars.insert(x.name.clone(), x.ty.clone());
                 self.refs.remove(&x.name);
             }
@@ -6634,13 +8631,20 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 // LB9 SL (R-6g8-3): `let x = "lit";`
                 if let Expr::StrLit(v) = &x.value {
                     let m = if x.mutable { "mut " } else { "" }; // STR-COPY-1
-                    self.emit(ind, &format!("let {m}{}: &'static str = {};", x.name, lit_str(&v.value)));
+                    self.emit(
+                        ind,
+                        &format!("let {m}{}: &'static str = {};", x.name, lit_str(&v.value)),
+                    );
                 } else if let Some(v) = self.lit_call(&x.value)? {
-                    self.emit(ind, &format!("let {}: &'static str = {};", x.name, v)); // STR-LIT-1
+                    self.emit(ind, &format!("let {}: &'static str = {};", x.name, v));
+                // STR-LIT-1
                 } else if static_select(&x.value) {
                     // LG7-12: a value `if` / `match` choosing static text, hand `let x: &'static str = if c { "a" } else { "b" };`
                     let v = self.static_arm_e(&x.value)?;
-                    let v = v.strip_prefix('(').and_then(|v| v.strip_suffix(')')).map_or(v.clone(), str::to_string);
+                    let v = v
+                        .strip_prefix('(')
+                        .and_then(|v| v.strip_suffix(')'))
+                        .map_or(v.clone(), str::to_string);
                     self.emit(ind, &format!("let {}: &'static str = {};", x.name, v));
                 } else {
                     // R-6g9-19: the call of a static text fn
@@ -6652,20 +8656,35 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
             Stmt::Let(x) if crate::borrowed::key_table(x) => {
                 let ty = Self::key_table_rty(&x.ty, "&");
-                let value = if matches!(&x.value, Expr::Call(c) if crate::borrowed::key_call(c) && matches!(c.name.as_str(), "map_new" | "set_new")) {
+                let value = if matches!(&x.value, Expr::Call(c) if crate::borrowed::key_call(c) && matches!(c.name.as_str(), "map_new" | "set_new"))
+                {
                     "::std::default::Default::default()".into()
-                } else { self.e(&x.value)? };
+                } else {
+                    self.e(&x.value)?
+                };
                 let mutable = if x.mutable { "mut " } else { "" };
                 self.emit(ind, &format!("let {mutable}{}: {ty} = {value};", x.name));
                 self.vars.insert(x.name.clone(), x.ty.clone());
                 self.refs.remove(&x.name);
             }
-            Stmt::Let(x) if crate::borrowed::is_view_list(x) || crate::borrowed::is_record_view_list(x) => {
+            Stmt::Let(x)
+                if crate::borrowed::is_view_list(x) || crate::borrowed::is_record_view_list(x) =>
+            {
                 // R-6g9-10 (4.4b-NV): a local list of borrowed str views is the hand `Vec<&str>`
                 let elem = if crate::borrowed::is_record_view_list(x) {
                     self.rt(&GType::from_key(&x.ty).args[0].to_key(), false)
-                } else if crate::borrowed::is_byte_view_list(x) { "[u8]".into() } else { "str".into() };
-                self.emit(ind, &format!("let mut {}: ::std::vec::Vec<&{elem}> = ::std::vec::Vec::new();", x.name));
+                } else if crate::borrowed::is_byte_view_list(x) {
+                    "[u8]".into()
+                } else {
+                    "str".into()
+                };
+                self.emit(
+                    ind,
+                    &format!(
+                        "let mut {}: ::std::vec::Vec<&{elem}> = ::std::vec::Vec::new();",
+                        x.name
+                    ),
+                );
                 self.vars.insert(x.name.clone(), x.ty.clone());
                 self.refs.remove(&x.name);
                 self.view_lists.insert(x.name.clone());
@@ -6680,7 +8699,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 } else if crate::borrowed::option_str_place_view(x) {
                     // SD-LANG-30 (R-6e-31l): the view of an `Option<String>` place
                     self.e(&x.value).map(|p| format!("{p}.as_deref()"))
-                } else { self.own_e(&x.value) };
+                } else {
+                    self.own_e(&x.value)
+                };
                 self.moving.clear();
                 let v = v?;
                 let mutable = x.mutable || self.field_moved.contains(&x.name);
@@ -6690,7 +8711,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     if x.borrowed && self.plain_record(&x.ty) {
                         binding.push_str(&format!("&{}", rty(&x.ty, false))); // R-6g9-21: a `ref S` local of a plain struct
                     } else {
-                        binding.push_str(&self.rt_width(&x.ty, x.borrowed, self.storage.layout_of(x)));
+                        binding.push_str(&self.rt_width(
+                            &x.ty,
+                            x.borrowed,
+                            self.storage.layout_of(x),
+                        ));
                     }
                 }
                 self.emit(ind, &format!("let {binding} = {v};"));
@@ -6708,15 +8733,21 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
             Stmt::Assign(x) if self.static_strs.contains(&x.name) => {
                 // STR-COPY-1: a mutable static text local takes the literal's &'static str
-                let Expr::StrLit(v) = &x.value else { return Err(format!("internal: static text assign {}", x.name).into()) };
+                let Expr::StrLit(v) = &x.value else {
+                    return Err(format!("internal: static text assign {}", x.name).into());
+                };
                 self.emit(ind, &format!("{} = {};", x.name, lit_str(&v.value)));
             }
             Stmt::Assign(x) => {
                 self.moving = self.last_copy(&x.name, &x.value);
                 if let Expr::Call(call) = &x.value {
-                    if !self.cost && self.moving.is_empty() && matches!(call.name.as_str(), "resize" | "truncate")
-                        && !self.fmap.contains_key(&call.name) && !self.refs.contains(&x.name)
-                        && (!self.params.contains(&x.name) || self.take_arrays.contains(&x.name)
+                    if !self.cost
+                        && self.moving.is_empty()
+                        && matches!(call.name.as_str(), "resize" | "truncate")
+                        && !self.fmap.contains_key(&call.name)
+                        && !self.refs.contains(&x.name)
+                        && (!self.params.contains(&x.name)
+                            || self.take_arrays.contains(&x.name)
                             || self.resizable_inouts.contains(&x.name))
                     {
                         let source = arg(&call.args, 0)?;
@@ -6757,7 +8788,12 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 // write must still update the binding visible after the join.
                 let target = if self.inouts.contains(&x.name) {
                     format!("*{}", x.name)
-                } else if self.frames.len() == 1 && self.vars.get(&x.name).is_some_and(|ty| crate::borrowed::is_option_str_view(ty)) {
+                } else if self.frames.len() == 1
+                    && self
+                        .vars
+                        .get(&x.name)
+                        .is_some_and(|ty| crate::borrowed::is_option_str_view(ty))
+                {
                     format!("let mut {}", x.name)
                 } else {
                     x.name.clone()
@@ -6766,9 +8802,16 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
             Stmt::FieldAssign(x) => {
                 // R-6g9-6: store a slice or str view directly, without an owned temporary.
-                if x.ref_store && expr_ty(&x.value).as_deref().is_some_and(crate::borrowed::is_view_base) {
+                if x.ref_store
+                    && expr_ty(&x.value)
+                        .as_deref()
+                        .is_some_and(crate::borrowed::is_view_base)
+                {
                     let value = self.borrowed_value(&x.value)?;
-                    self.emit(ind, &format!("{}.{} = {};", x.name, x.fields.join("."), value));
+                    self.emit(
+                        ind,
+                        &format!("{}.{} = {};", x.name, x.fields.join("."), value),
+                    );
                     return Ok(());
                 }
                 if let Expr::Call(call) = &x.value {
@@ -6782,7 +8825,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     if self.vec_push_in_place(ind, &x.name, &x.fields, call)? {
                         return Ok(());
                     }
-                    if !self.cost && matches!(call.name.as_str(), "resize" | "truncate") && !self.fmap.contains_key(&call.name)
+                    if !self.cost
+                        && matches!(call.name.as_str(), "resize" | "truncate")
+                        && !self.fmap.contains_key(&call.name)
                         && expr_ty(&x.value).as_deref().is_some_and(is_array_name)
                         && same_field_path(arg(&call.args, 0)?, &x.name, &x.fields)
                         && !(!self.boxed.is_empty() && self.path_boxed(&x.name, &x.fields))
@@ -6811,22 +8856,52 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     stored = "::std::boxed::Box::new(pruv_v)".to_string(); // the assigned field is a recursive (Box) edge
                 }
                 let v = self.own_e(&x.value)?;
-                self.emit(ind, &format!("{{ {}{}; {}.{} = {}; }}", decl, v, x.name, x.fields.join("."), stored));
+                self.emit(
+                    ind,
+                    &format!(
+                        "{{ {}{}; {}.{} = {}; }}",
+                        decl,
+                        v,
+                        x.name,
+                        x.fields.join("."),
+                        stored
+                    ),
+                );
             }
-            Stmt::IndexAssign(x) if !self.mut_slots.is_empty()
-                && self.mut_slot(&std::iter::once(x.name.as_str()).chain(x.fields.iter().map(|f| f.as_str()))
-                    .collect::<Vec<_>>().join(".")).is_some() => {
+            Stmt::IndexAssign(x)
+                if !self.mut_slots.is_empty()
+                    && self
+                        .mut_slot(
+                            &std::iter::once(x.name.as_str())
+                                .chain(x.fields.iter().map(|f| f.as_str()))
+                                .collect::<Vec<_>>()
+                                .join("."),
+                        )
+                        .is_some() =>
+            {
                 // P16: the rewritten `*x = e` of an iter_mut body
-                let key = std::iter::once(x.name.as_str()).chain(x.fields.iter().map(|f| f.as_str())).collect::<Vec<_>>().join(".");
+                let key = std::iter::once(x.name.as_str())
+                    .chain(x.fields.iter().map(|f| f.as_str()))
+                    .collect::<Vec<_>>()
+                    .join(".");
                 let (binder, stored, ty) = self.mut_slot(&key).unwrap();
                 let v = self.e(&x.value)?;
                 if stored != ty {
                     // safe mode checks the element range like `pruv_set_u8` / `pruv_set_u16` of the index store
-                    let chk = if self.verified { String::new() } else { buffer_elem_check(&stored, "pruv_v") };
+                    let chk = if self.verified {
+                        String::new()
+                    } else {
+                        buffer_elem_check(&stored, "pruv_v")
+                    };
                     if chk.is_empty() {
                         self.emit(ind, &format!("*{binder} = ({v}) as {stored};"));
                     } else {
-                        self.emit(ind, &format!("{{ let pruv_v: i64 = {v}; {chk}*{binder} = pruv_v as {stored}; }}"));
+                        self.emit(
+                            ind,
+                            &format!(
+                                "{{ let pruv_v: i64 = {v}; {chk}*{binder} = pruv_v as {stored}; }}"
+                            ),
+                        );
                     }
                 } else {
                     self.emit(ind, &format!("*{binder} = {v};"));
@@ -6869,7 +8944,13 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 };
                 self.emit(ind, &text);
             }
-            Stmt::IndexAssign(x) if self.vars.get(&x.name).and_then(|t| direct_store_elem(t)).is_some() => {
+            Stmt::IndexAssign(x)
+                if self
+                    .vars
+                    .get(&x.name)
+                    .and_then(|t| direct_store_elem(t))
+                    .is_some() =>
+            {
                 // P7-1: index and value first, then the store (the value may read the array)
                 let elem = rty_g(&direct_store_elem(&self.vars[&x.name]).unwrap(), false);
                 let v = |s: &mut Self| s.own_e(&x.value);
@@ -6884,11 +8965,25 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 }
             }
             Stmt::IndexAssign(x) => {
-                let elem = self.vars.get(&x.name).and_then(|t| array_elem_name(t)).unwrap_or("i64");
-                if self.verified && expr_ty(&x.index).as_deref() == Some("usize") && matches!(elem, "u8" | "u16") {
+                let elem = self
+                    .vars
+                    .get(&x.name)
+                    .and_then(|t| array_elem_name(t))
+                    .unwrap_or("i64");
+                if self.verified
+                    && expr_ty(&x.index).as_deref() == Some("usize")
+                    && matches!(elem, "u8" | "u16")
+                {
                     let index = self.e(&x.index)?;
                     let value = match &x.value {
-                        Expr::IntLit(lit) if lit.value.parse::<u64>().is_ok_and(|v| v <= if elem == "u8" { 255 } else { 65535 }) => format!("{}{elem}", lit.value),
+                        Expr::IntLit(lit)
+                            if lit
+                                .value
+                                .parse::<u64>()
+                                .is_ok_and(|v| v <= if elem == "u8" { 255 } else { 65535 }) =>
+                        {
+                            format!("{}{elem}", lit.value)
+                        }
                         other => format!("({}) as {elem}", self.e(other)?),
                     };
                     self.emit(ind, &format!("{{ let pruv_i = {index}; let pruv_v = {value}; unsafe {{ *{}.get_unchecked_mut(pruv_i) = pruv_v; }} }}", x.name));
@@ -6961,7 +9056,10 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 self.utf8_ok = prev;
                 if x.capacity_guard {
                     self.emit(ind, "} else {");
-                    self.emit(ind + 1, r#"panic!("pruv: arithmetic error: push length exceeds 2^40");"#);
+                    self.emit(
+                        ind + 1,
+                        r#"panic!("pruv: arithmetic error: push length exceeds 2^40");"#,
+                    );
                 } else if !x.els.is_empty() {
                     self.emit(ind, "} else {");
                     self.block(&x.els, ind + 1)?;
@@ -6969,15 +9067,25 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 self.emit(ind, "}");
             }
             Stmt::Break(j) | Stmt::Continue(j) => {
-                let kw = if matches!(st, Stmt::Break(_)) { "break" } else { "continue" };
+                let kw = if matches!(st, Stmt::Break(_)) {
+                    "break"
+                } else {
+                    "continue"
+                };
                 match &j.label {
                     Some(l) => self.emit(ind, &format!("{} '{};", kw, l)),
                     None => self.emit(ind, &format!("{};", kw)),
                 }
             }
-            Stmt::While(x) if x.let_head().is_some_and(|m| !self.cost && m.arms.len() >= 2
-                && self.map_match_call(m).is_none() && !self.is_ext(expr_ty(&m.scrutinee).as_deref())
-                && !self.try_match(m)) => {
+            Stmt::While(x)
+                if x.let_head().is_some_and(|m| {
+                    !self.cost
+                        && m.arms.len() >= 2
+                        && self.map_match_call(m).is_none()
+                        && !self.is_ext(expr_ty(&m.scrutinee).as_deref())
+                        && !self.try_match(m)
+                }) =>
+            {
                 // P8b: `'l: while let P = e { B }`; the head match prints the loop line (Stmt::Match, WhileLet)
                 let mut exits = HashSet::new();
                 loop_exits(x, &mut exits);
@@ -7026,12 +9134,20 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 let consuming = matches!(x.place, Expr::Move(_));
                 let pattern = if scalar && !consuming { "&" } else { "" };
                 let iter = if consuming { "" } else { ".iter()" };
-                self.emit(ind, &format!("for ({}, {}{}) in {}{} {{", x.key, pattern, x.val, place, iter));
+                self.emit(
+                    ind,
+                    &format!(
+                        "for ({}, {}{}) in {}{} {{",
+                        x.key, pattern, x.val, place, iter
+                    ),
+                );
                 let saved_vars = self.vars.clone();
                 let saved_refs = self.refs.clone();
                 self.vars.insert(x.key.clone(), place_ty.args[0].to_key());
                 self.vars.insert(x.val.clone(), val_ty.clone());
-                if !consuming { self.refs.insert(x.key.clone()); }
+                if !consuming {
+                    self.refs.insert(x.key.clone());
+                }
                 if !scalar && !consuming {
                     self.refs.insert(x.val.clone());
                     if !self.is_ext(Some(&val_ty)) {
@@ -7055,29 +9171,60 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             Stmt::Return(x) if self.cost => {
                 self.moving = self.return_movable(x.value.as_ref());
                 if let Some(v) = &x.value {
-                    let t = if self.returns_view() { self.borrowed_value(v)? } else { self.own_e(v)? };
+                    let t = if self.returns_view() {
+                        self.borrowed_value(v)?
+                    } else {
+                        self.own_e(v)?
+                    };
                     self.emit(ind, &format!("let pruv_return = {};", t));
                 }
                 self.moving.clear();
                 self.emit(ind, Self::cost_check());
-                self.emit(ind, if x.value.is_some() { "return pruv_return;" } else { "return;" });
+                self.emit(
+                    ind,
+                    if x.value.is_some() {
+                        "return pruv_return;"
+                    } else {
+                        "return;"
+                    },
+                );
             }
-            Stmt::Return(Return { value: Some(Expr::StrLit(v)), .. })
-                if self.lit_twin || self.fmap.get(&self.function_name).is_some_and(|f| static_str_fn(f)) =>
+            Stmt::Return(Return {
+                value: Some(Expr::StrLit(v)),
+                ..
+            }) if self.lit_twin
+                || self
+                    .fmap
+                    .get(&self.function_name)
+                    .is_some_and(|f| static_str_fn(f)) =>
             {
                 self.emit(ind, &format!("return {};", lit_str(&v.value))); // R-6g9-19
             }
-            Stmt::Return(Return { value: Some(v @ Expr::Index(_)), .. })
-                if self.fmap.get(&self.function_name).is_some_and(|f| static_table_fn(f)) =>
+            Stmt::Return(Return {
+                value: Some(v @ Expr::Index(_)),
+                ..
+            }) if self
+                .fmap
+                .get(&self.function_name)
+                .is_some_and(|f| static_table_fn(f)) =>
             {
                 let text = self.borrowed_value(v)?;
                 self.emit(ind, &format!("return {text};"));
             }
-            Stmt::Return(Return { value: Some(Expr::Ctor(c)), .. })
-                if self.fmap.get(&self.function_name).is_some_and(|f| crate::borrowed::record_result(f).is_some()) => {
+            Stmt::Return(Return {
+                value: Some(Expr::Ctor(c)),
+                ..
+            }) if self
+                .fmap
+                .get(&self.function_name)
+                .is_some_and(|f| crate::borrowed::record_result(f).is_some()) =>
+            {
                 if let Some(a) = &c.arg {
                     let place = self.e(a)?;
-                    self.emit(ind, &format!("return ::std::option::Option::Some(&({place}));"));
+                    self.emit(
+                        ind,
+                        &format!("return ::std::option::Option::Some(&({place}));"),
+                    );
                 } else {
                     self.emit(ind, "return ::std::option::Option::None;");
                 }
@@ -7086,8 +9233,13 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 None => self.emit(ind, "return;"),
                 Some(v) => {
                     self.moving = self.return_movable(Some(v));
-                    self.value_sole = !self.returns_view() && matches!(v, Expr::Call(c) if crate::ast::ValueMatch::matches(c));
-                    let t = if self.returns_view() { self.borrowed_value(v) } else { self.own_e(v) };
+                    self.value_sole = !self.returns_view()
+                        && matches!(v, Expr::Call(c) if crate::ast::ValueMatch::matches(c));
+                    let t = if self.returns_view() {
+                        self.borrowed_value(v)
+                    } else {
+                        self.own_e(v)
+                    };
                     self.value_sole = false;
                     let t = t?;
                     self.moving.clear();
@@ -7096,13 +9248,22 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             },
             Stmt::Assert(_) => {}
             Stmt::Par(p) => self.parallel(p, ind)?,
-            Stmt::ExprStmt(ExprStmt { expr: Expr::Call(c), .. }) if crate::ast::ValueMatch::is_yield(c) => {
+            Stmt::ExprStmt(ExprStmt {
+                expr: Expr::Call(c),
+                ..
+            }) if crate::ast::ValueMatch::is_yield(c) => {
                 // P9a-6 remaining: the arm value of a value `match` printed through the statement form (tail expression)
                 let view = std::mem::take(&mut self.view_yield);
                 let st = std::mem::take(&mut self.static_yield); // LG7-12
-                let t = if view { self.borrowed_value(&c.args[0]) } else if st { self.static_arm_e(&c.args[0]) }
-                    else if self.wide_yield.is_some() { self.e_inner(&c.args[0], self.wide_yield) }
-                    else { self.e(&c.args[0]) };
+                let t = if view {
+                    self.borrowed_value(&c.args[0])
+                } else if st {
+                    self.static_arm_e(&c.args[0])
+                } else if self.wide_yield.is_some() {
+                    self.e_inner(&c.args[0], self.wide_yield)
+                } else {
+                    self.e(&c.args[0])
+                };
                 self.static_yield = st;
                 self.view_yield = view;
                 let t = t?;
@@ -7123,20 +9284,40 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
             Stmt::Match(x) => {
                 let scrutinee_ty = expr_ty(&x.scrutinee).as_deref().map(GType::from_key);
-                let owned_result = !x.borrow && scrutinee_ty.as_ref().is_some_and(GType::owns_string);
+                let owned_result =
+                    !x.borrow && scrutinee_ty.as_ref().is_some_and(GType::owns_string);
                 let s = self.e(&x.scrutinee)?;
                 // R-6e-31h (SD-LANG-12): a borrowed read views the payload (`&str` / `&[T]`) and moves nothing
                 // (SD-LANG-14: an `Option<Vec<T>>` payload is viewed as `&Vec<T>`, `as_ref()`)
-                let vec_view = scrutinee_ty.as_ref().and_then(|t| t.args.first()).is_some_and(|a| a.owner.is_none() && a.name == "vec"
+                let vec_view = scrutinee_ty
+                    .as_ref()
+                    .and_then(|t| t.args.first())
+                    .is_some_and(|a| {
+                        a.owner.is_none() && a.name == "vec"
                     // GAPFIX-18 (LMAPVZ-G1): an `Option<R>` / `Option<E>` field payload is viewed as `&R` / `&E`
-                    || !a.is_array() && !a.is_owned_text() && !a.has_string_value());
-                let s = if x.mutable_option { format!("({s}).as_mut()") } else if x.borrow { format!("{}.{}()", s, if vec_view { "as_ref" } else { "as_deref" }) } else { s };
+                    || !a.is_array() && !a.is_owned_text() && !a.has_string_value()
+                    });
+                let s = if x.mutable_option {
+                    format!("({s}).as_mut()")
+                } else if x.borrow {
+                    format!("{}.{}()", s, if vec_view { "as_ref" } else { "as_deref" })
+                } else {
+                    s
+                };
                 // P8: `if let` / `let ... else` print as written; arm 0 is the pattern, the other arms all carry a copy
                 // of the else block (check::expand_match_forms)
-                let form = if x.arms.len() >= 2 { x.form } else { MatchForm::Match };
+                let form = if x.arms.len() >= 2 {
+                    x.form
+                } else {
+                    MatchForm::Match
+                };
                 // P8b: a `while let` head prints as the loop line only when its loop asked for it (else full match)
                 let while_let = self.while_let.take();
-                let form = if form == MatchForm::WhileLet && while_let.is_none() { MatchForm::Match } else { form };
+                let form = if form == MatchForm::WhileLet && while_let.is_none() {
+                    MatchForm::Match
+                } else {
+                    form
+                };
                 if form == MatchForm::Match {
                     self.emit(ind, &format!("match {} {{", s));
                 }
@@ -7148,8 +9329,15 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         None => a.ctor.clone(),
                         Some(en) => format!("{}::{}", en, a.ctor),
                     };
-                    let string_error_arm = owned_result && scrutinee_ty.as_ref().is_some_and(|t| t.ctor_owns_string(&a.ctor));
-                    let view_arm = matches!(a.ctor.as_str(), "Some" | "Ok") && scrutinee_ty.as_ref().and_then(GType::view_payload).is_some();
+                    let string_error_arm = owned_result
+                        && scrutinee_ty
+                            .as_ref()
+                            .is_some_and(|t| t.ctor_owns_string(&a.ctor));
+                    let view_arm = matches!(a.ctor.as_str(), "Some" | "Ok")
+                        && scrutinee_ty
+                            .as_ref()
+                            .and_then(GType::view_payload)
+                            .is_some();
                     // P8: a tuple pattern of scalar components prints as written in place of its lowered lets
                     let fold = a.pat_lets > 0 && !string_error_arm && !view_arm;
                     let binders: Vec<String> = a.binders.iter().enumerate().map(|(i, b)| match a.pats.get(i) {
@@ -7159,10 +9347,18 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                             => format!("mut {b}"),
                         _ => b.clone(),
                     }).collect();
-                    let pat = if a.binders.is_empty() && a.enum_name.is_none() && a.ctor == "Ok" { "Ok(())".to_string() } else if a.binders.is_empty() { name } else { format!("{}({})", name, binders.join(", ")) };
+                    let pat = if a.binders.is_empty() && a.enum_name.is_none() && a.ctor == "Ok" {
+                        "Ok(())".to_string()
+                    } else if a.binders.is_empty() {
+                        name
+                    } else {
+                        format!("{}({})", name, binders.join(", "))
+                    };
                     match (form, k) {
                         (MatchForm::Match, _) => self.emit(ind + 1, &format!("{} => {{", pat)),
-                        (MatchForm::IfLet, 0) => self.emit(ind, &format!("if let {} = {} {{", pat, s)),
+                        (MatchForm::IfLet, 0) => {
+                            self.emit(ind, &format!("if let {} = {} {{", pat, s))
+                        }
                         (MatchForm::LetElse, 0) => {
                             // the pattern arm's body is the rest of the block: print the else block first
                             self.emit(ind, &format!("let {} = {} else {{", pat, s));
@@ -7176,8 +9372,15 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                             self.emit(ind, "} else {");
                         }
                         (MatchForm::LetElse, _) => break,
-                        (MatchForm::WhileLet, 0) => self.emit(ind,
-                            &format!("{}while let {} = {} {{", while_let.as_deref().unwrap_or(""), pat, s)),
+                        (MatchForm::WhileLet, 0) => self.emit(
+                            ind,
+                            &format!(
+                                "{}while let {} = {} {{",
+                                while_let.as_deref().unwrap_or(""),
+                                pat,
+                                s
+                            ),
+                        ),
                         (MatchForm::WhileLet, _) => break,
                     }
                     let saved_vars = fold.then(|| self.vars.clone());
@@ -7195,10 +9398,18 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     if let Some(binder) = string_error {
                         self.string_error_binders.insert(binder.clone());
                     }
-                    let view_binder = a.binders.first().filter(|_| matches!(a.ctor.as_str(), "Some" | "Ok")
-                        && (x.borrow || scrutinee_ty.as_ref().and_then(GType::view_payload).is_some()));
+                    let view_binder = a.binders.first().filter(|_| {
+                        matches!(a.ctor.as_str(), "Some" | "Ok")
+                            && (x.borrow
+                                || scrutinee_ty
+                                    .as_ref()
+                                    .and_then(GType::view_payload)
+                                    .is_some())
+                    });
                     if let Some(binder) = view_binder {
-                        if x.mutable_option { self.inouts.insert(binder.clone()); }
+                        if x.mutable_option {
+                            self.inouts.insert(binder.clone());
+                        }
                         self.refs.insert(binder.clone());
                     }
                     // An owned Some([u8]) introduces a fresh Vec in this arm. Track its
@@ -7208,11 +9419,18 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         MatchForm::IfLet | MatchForm::WhileLet => ind + 1,
                         MatchForm::LetElse => ind,
                     };
-                    if let Some(b) = a.binders.first().filter(|_| !x.borrow && a.ctor == "Some"
-                        && expr_ty(&x.scrutinee).as_deref() == Some("option<array_u8>")) {
+                    if let Some(b) = a.binders.first().filter(|_| {
+                        !x.borrow
+                            && a.ctor == "Some"
+                            && expr_ty(&x.scrutinee).as_deref() == Some("option<array_u8>")
+                    }) {
                         let old = self.vars.insert(b.clone(), "array_u8".into());
                         self.block_in(body, depth, &a.binders, false)?;
-                        if let Some(ty) = old { self.vars.insert(b.clone(), ty); } else { self.vars.remove(b); }
+                        if let Some(ty) = old {
+                            self.vars.insert(b.clone(), ty);
+                        } else {
+                            self.vars.remove(b);
+                        }
                     } else {
                         self.block(body, depth)?;
                     }
@@ -7220,7 +9438,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         self.vars = v;
                     }
                     if let Some(binder) = view_binder {
-                        if x.mutable_option { self.inouts.remove(binder); }
+                        if x.mutable_option {
+                            self.inouts.remove(binder);
+                        }
                         self.refs.remove(binder);
                     }
                     if let Some(binder) = string_error {
@@ -7266,11 +9486,21 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     let array = is_array_name(actual);
                     let resize = array && self.resize_params.contains(&(call.name.clone(), j));
                     let rust_ty = rty(actual, array && !resize);
-                    let pointee = if array && !resize { &rust_ty[1..] } else { &rust_ty };
-                    let value = if array { self.array_mut_arg(name, resize) } else { self.mut_ref(name) };
+                    let pointee = if array && !resize {
+                        &rust_ty[1..]
+                    } else {
+                        &rust_ty
+                    };
+                    let value = if array {
+                        self.array_mut_arg(name, resize)
+                    } else {
+                        self.mut_ref(name)
+                    };
                     (format!("&mut {}", pointee), value)
                 } else {
-                    let ty = expr_ty(x).as_deref().ok_or("codegen: par argument has no type")?;
+                    let ty = expr_ty(x)
+                        .as_deref()
+                        .ok_or("codegen: par argument has no type")?;
                     if is_array_name(&ty) {
                         (self.rt_width(ty, true, self.layout(x)), self.arr_ref(x)?)
                     } else {
@@ -7280,11 +9510,18 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 self.emit(d, &format!("let {}: {} = {};", n, ty, val));
                 args.push(n);
             }
-            let mut n = if self.explicit { self.callee(&call.name) } else { call.name.clone() };
+            let mut n = if self.explicit {
+                self.callee(&call.name)
+            } else {
+                call.name.clone()
+            };
             if !self.explicit && self.body_named.contains(&call.name) {
                 if self.verified {
                     n.push_str("__pruv_body");
-                } else if self.has_req.contains(&call.name) && self.trust && !call.args.iter().any(|x| matches!(x, Expr::InoutArg(_))) {
+                } else if self.has_req.contains(&call.name)
+                    && self.trust
+                    && !call.args.iter().any(|x| matches!(x, Expr::InoutArg(_)))
+                {
                     n.push_str("__pruv_par_chk");
                 }
             }
@@ -7300,7 +9537,10 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             if self.par_hook == "spawn" && i == 1 {
                 self.emit(d + 1, "pruv_spawn_failed = true;");
             } else {
-                self.emit(d + 1, "match ::std::thread::Builder::new().spawn_scoped(pruv_scope, move || {");
+                self.emit(
+                    d + 1,
+                    "match ::std::thread::Builder::new().spawn_scoped(pruv_scope, move || {",
+                );
                 if hook {
                     self.emit(d + 2, "let mut gate = pruv_gate.0.lock().unwrap();");
                     self.emit(d + 2, "gate.1 += 1; pruv_gate.1.notify_all();");
@@ -7312,8 +9552,14 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 }
                 self.emit(d + 2, call);
                 self.emit(d + 1, "}) {");
-                self.emit(d + 2, "::std::result::Result::Ok(h) => pruv_handles.push(h),");
-                self.emit(d + 2, "::std::result::Result::Err(_) => pruv_spawn_failed = true,");
+                self.emit(
+                    d + 2,
+                    "::std::result::Result::Ok(h) => pruv_handles.push(h),",
+                );
+                self.emit(
+                    d + 2,
+                    "::std::result::Result::Err(_) => pruv_spawn_failed = true,",
+                );
                 self.emit(d + 1, "}");
             }
             self.emit(d, "}");
@@ -7324,7 +9570,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         self.emit(d, "let mut pruv_panicked = false;");
         self.emit(d, "for h in pruv_handles {");
         self.emit(d + 1, "if h.join().is_err() { pruv_panicked = true; }");
-        if hook { self.emit(d + 1, "eprintln!(\"pruv test joined\");"); }
+        if hook {
+            self.emit(d + 1, "eprintln!(\"pruv test joined\");");
+        }
         self.emit(d, "}");
         self.emit(d, "if pruv_spawn_failed { eprintln!(\"pruv: parallel spawn failed\"); ::std::process::exit(101); }");
         self.emit(d, "if pruv_panicked { ::std::process::exit(101); }");
@@ -7342,9 +9590,16 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
         }
         let place = |this: &mut Self, e: &Expr| -> R<String> {
-            let Expr::InoutArg(ia) = e else { return Err(format!("codegen: {n} expects an inout place")) };
+            let Expr::InoutArg(ia) = e else {
+                return Err(format!("codegen: {n} expects an inout place"));
+            };
             let (root, path) = field_place(&ia.expr);
-            let Expr::Var(v) = root else { return Err(format!("codegen: inout operand is not a place: {:?}", ia.expr)) };
+            let Expr::Var(v) = root else {
+                return Err(format!(
+                    "codegen: inout operand is not a place: {:?}",
+                    ia.expr
+                ));
+            };
             let ty = v.ty.as_deref().unwrap_or("");
             Ok(if !path.is_empty() {
                 format!("&mut {}.{}", v.name, path.join("."))
@@ -7372,16 +9627,25 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         let elem = elem_of(&p.array);
         let arr = self.e(&p.array)?;
         if n == "swap" {
-            let Some(Expr::InoutArg(qa)) = a.get(1) else { return Err("codegen: swap expects two element places".into()) };
-            let Expr::Index(q) = qa.expr.as_ref() else { return Err("codegen: swap expects two element places".into()) };
+            let Some(Expr::InoutArg(qa)) = a.get(1) else {
+                return Err("codegen: swap expects two element places".into());
+            };
+            let Expr::Index(q) = qa.expr.as_ref() else {
+                return Err("codegen: swap expects two element places".into());
+            };
             if self.verified {
                 let (i, j) = (self.idx_usize(&p.index)?, self.idx_usize(&q.index)?);
                 return Ok(format!("{arr}.swap({i}, {j})"));
             }
             let (i, j) = (self.idx_i64(&p.index)?, self.idx_i64(&q.index)?);
-            let distinct = if expr_ty(&p.array).as_deref().is_some_and(|ty| ty.starts_with("vec<")) {
+            let distinct = if expr_ty(&p.array)
+                .as_deref()
+                .is_some_and(|ty| ty.starts_with("vec<"))
+            {
                 r#" if pruv_a == pruv_b { panic!("pruv: foreign requires violated: swap: i != j"); }"#
-            } else { "" };
+            } else {
+                ""
+            };
             return Ok(format!(
                 "{{ let pruv_i: i64 = {i}; let pruv_j: i64 = {j}; let pruv_n = {arr}.len(); let pruv_a = pruv_idx(pruv_i, pruv_n); let pruv_b = pruv_idx(pruv_j, pruv_n);{distinct} {arr}.swap(pruv_a, pruv_b); }}"
             ));
@@ -7390,22 +9654,36 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         let narrow = matches!(elem, "u8" | "u16");
         if self.verified {
             let i = self.idx_usize(&p.index)?;
-            let x = if narrow { format!("({x}) as {elem}") } else { x };
+            let x = if narrow {
+                format!("({x}) as {elem}")
+            } else {
+                x
+            };
             let r = format!("{{ let pruv_i = {i}; let pruv_x = {x}; ::std::mem::replace(unsafe {{ {arr}.get_unchecked_mut(pruv_i) }}, pruv_x) }}");
             return Ok(if narrow { format!("({r} as i64)") } else { r });
         }
         let i = self.idx_i64(&p.index)?;
-        if expr_ty(&p.array).as_deref().is_some_and(|ty| ty.starts_with("vec<")) {
+        if expr_ty(&p.array)
+            .as_deref()
+            .is_some_and(|ty| ty.starts_with("vec<"))
+        {
             return Ok(format!(
                 "{{ let pruv_i: i64 = {i}; let pruv_x = {x}; let pruv_k = pruv_idx(pruv_i, {arr}.len()); ::std::mem::replace(&mut {arr}[pruv_k], pruv_x) }}"
             ));
         }
         let (xt, get, set) = match elem {
-            "bool" => ("bool", "pruv_get_bool".to_string(), "pruv_set_bool".to_string()),
+            "bool" => (
+                "bool",
+                "pruv_get_bool".to_string(),
+                "pruv_set_bool".to_string(),
+            ),
             "i64" => ("i64", "pruv_get".to_string(), "pruv_set".to_string()),
             e => ("i64", format!("pruv_get_{e}"), format!("pruv_set_{e}")),
         };
-        let name = match p.array.as_ref() { Expr::Var(v) => v.name.clone(), _ => return Err("codegen: element place root".into()) };
+        let name = match p.array.as_ref() {
+            Expr::Var(v) => v.name.clone(),
+            _ => return Err("codegen: element place root".into()),
+        };
         let r = self.arr_ref(&p.array)?;
         Ok(format!(
             "{{ let pruv_i: i64 = {i}; let pruv_x: {xt} = {x}; let pruv_o = {get}({r}, pruv_i); {set}({}, pruv_i, pruv_x); pruv_o }}",
@@ -7414,7 +9692,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
     }
 
     fn mut_ref(&self, name: &str) -> String {
-        if self.inouts.contains(name) { format!("&mut *{}", name) } else { format!("&mut {}", name) }
+        if self.inouts.contains(name) {
+            format!("&mut *{}", name)
+        } else {
+            format!("&mut {}", name)
+        }
     }
 
     fn array_mut_arg(&self, name: &str, resize: bool) -> String {
@@ -7461,14 +9743,23 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
         }
         if let Expr::Call(c) = e {
-            if c.name == "vec_get" && self.view_list_arg(c).is_some() { return self.e(e); }
+            if c.name == "vec_get" && self.view_list_arg(c).is_some() {
+                return self.e(e);
+            }
             if crate::ast::ValueIf::matches(c) {
                 // GAPFIX-14a S3 (R-6w-9): every arm is a view, hand `if c { err } else if d { &r.name } else { "" }`
                 let els = match &c.args[2] {
-                    Expr::Call(x) if crate::ast::ValueIf::matches(x) => self.borrowed_value(&c.args[2])?,
+                    Expr::Call(x) if crate::ast::ValueIf::matches(x) => {
+                        self.borrowed_value(&c.args[2])?
+                    }
                     x => format!("{{ {} }}", self.borrowed_value(x)?),
                 };
-                return Ok(format!("if {} {{ {} }} else {}", self.e(&c.args[0])?, self.borrowed_value(&c.args[1])?, els));
+                return Ok(format!(
+                    "if {} {{ {} }} else {}",
+                    self.e(&c.args[0])?,
+                    self.borrowed_value(&c.args[1])?,
+                    els
+                ));
             }
             if crate::ast::ValueMatch::is_view(c) {
                 // LG7-4 (R-6g9-24): the statement `match` over the viewed place whose arms end in their views
@@ -7480,21 +9771,39 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 self.value_view = view;
                 let body = std::mem::replace(&mut self.out, saved);
                 r?;
-                return Ok(format!("({})", body.iter().map(|l| l.trim_start()).collect::<Vec<_>>().join(" ")));
+                return Ok(format!(
+                    "({})",
+                    body.iter()
+                        .map(|l| l.trim_start())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                ));
             }
         }
         self.arr_ref(e)
     }
 
     fn returns_view(&self) -> bool {
-        self.fmap.get(&self.function_name).is_some_and(|f| f.borrowed_result && (f.ret == "array_u16" || crate::borrowed::is_view_base(&f.ret)))
+        self.fmap.get(&self.function_name).is_some_and(|f| {
+            f.borrowed_result && (f.ret == "array_u16" || crate::borrowed::is_view_base(&f.ret))
+        })
     }
 
     fn is_ref_value(&self, e: &Expr) -> bool {
         match e {
-            Expr::Call(x) => x.name == "str_bytes" || self.fmap.get(&x.name).is_some_and(|f| f.borrowed_result && (f.ret == "array_u16" || crate::borrowed::is_view_base(&f.ret))),
-            Expr::Index(x) => expr_ty(&x.array).as_deref().and_then(fixed_key).is_some_and(|ty| ty.is_fixed_str()),
-            Expr::FieldAccess(x) => expr_ty(&x.base).as_deref()
+            Expr::Call(x) => {
+                x.name == "str_bytes"
+                    || self.fmap.get(&x.name).is_some_and(|f| {
+                        f.borrowed_result
+                            && (f.ret == "array_u16" || crate::borrowed::is_view_base(&f.ret))
+                    })
+            }
+            Expr::Index(x) => expr_ty(&x.array)
+                .as_deref()
+                .and_then(fixed_key)
+                .is_some_and(|ty| ty.is_fixed_str()),
+            Expr::FieldAccess(x) => expr_ty(&x.base)
+                .as_deref()
                 .and_then(|name| self.table.fields(name, None))
                 .is_some_and(|fields| fields.iter().any(|f| f.name == x.field && f.borrowed)),
             _ => false,
@@ -7507,17 +9816,24 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
     fn byte_bind(&mut self, name: &str, e: &Expr) -> R<String> {
         // a read-only compare borrows the source of a `copy(x)` operand (hand Rust compares `x`, no clone)
         if let Expr::Call(c) = e {
-            if c.name == "copy" && c.args.len() == 1 && matches!(c.args[0], Expr::Var(_) | Expr::FieldAccess(_)) {
+            if c.name == "copy"
+                && c.args.len() == 1
+                && matches!(c.args[0], Expr::Var(_) | Expr::FieldAccess(_))
+            {
                 return self.byte_bind(name, &c.args[0]);
             }
         }
         let r = self.arr_ref(e)?;
         if !matches!(e, Expr::StrLit(_)) && crate::check::expr_ty(e).as_deref() == Some("str") {
             // a plain path borrows in place (hand `a.as_bytes()`); a temporary is bound first so it lives
-            if r.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '&') {
+            if r.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '&')
+            {
                 return Ok(format!("let {name} = {r}.as_bytes(); "));
             }
-            return Ok(format!("let {name} = {r}; let {name} = {name}.as_bytes(); "));
+            return Ok(format!(
+                "let {name} = {r}; let {name} = {name}.as_bytes(); "
+            ));
         }
         Ok(format!("let {name} = {r}; "))
     }
@@ -7553,7 +9869,12 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         // Verified code only; `--foreign-checks all` keeps the helper, which charges the contract budget.
         let borrow_ok = self.verified && self.fg.as_ref().is_some_and(|fg| fg.mode != "all");
         if let Expr::Call(c) = e {
-            if borrow_ok && c.name == "string_to_str" && !self.cost && !self.fmap.contains_key(&c.name) && c.args.len() == 1 {
+            if borrow_ok
+                && c.name == "string_to_str"
+                && !self.cost
+                && !self.fmap.contains_key(&c.name)
+                && c.args.len() == 1
+            {
                 if let Some(a @ Expr::Var(_)) = c.args.first() {
                     let (_, src) = crate::foreign_shim::inst_types(c);
                     self.fg_mut()?.record_inline_catalog(&c.name, &src);
@@ -7581,17 +9902,24 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
             // A checked subview binds its input before evaluating the range.
             // Borrow owned take parameters so the range can still read them.
-            if !self.params.contains(&x.name) || self.take_arrays.contains(&x.name)
-                || self.take_params.contains(&x.name) && self.vars.get(&x.name).is_some_and(|t| matches!(t.as_str(), "string" | "boxed_str") || t.starts_with("vec<"))
+            if !self.params.contains(&x.name)
+                || self.take_arrays.contains(&x.name)
+                || self.take_params.contains(&x.name)
+                    && self.vars.get(&x.name).is_some_and(|t| {
+                        matches!(t.as_str(), "string" | "boxed_str") || t.starts_with("vec<")
+                    })
             {
                 return Ok(format!("&{}", x.name));
             }
             return Ok(x.name.clone());
         }
-        if self.is_ref_value(e) || matches!(e, Expr::Call(x) if matches!(x.name.as_str(), "subview" | "string_trim_char" | "string_trim")) {
+        if self.is_ref_value(e)
+            || matches!(e, Expr::Call(x) if matches!(x.name.as_str(), "subview" | "string_trim_char" | "string_trim"))
+        {
             return self.e(e);
         }
-        if matches!(e, Expr::Call(x) if x.name == "vec_get" && x.ty.as_deref() == Some("str") && !self.fmap.contains_key(&x.name)) {
+        if matches!(e, Expr::Call(x) if x.name == "vec_get" && x.ty.as_deref() == Some("str") && !self.fmap.contains_key(&x.name))
+        {
             return self.e(e);
         }
         Ok(format!("&{}", self.e(e)?))
@@ -7605,55 +9933,93 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             if self.cost && self.inouts.contains(&v.name) {
                 return Ok(format!("&*{}", v.name));
             }
-            return Ok(if self.borrowed.contains(&v.name) || self.refs.contains(&v.name) {
-                v.name.clone()
-            } else {
-                format!("&{}", v.name)
-            });
+            return Ok(
+                if self.borrowed.contains(&v.name) || self.refs.contains(&v.name) {
+                    v.name.clone()
+                } else {
+                    format!("&{}", v.name)
+                },
+            );
         }
         Ok(format!("&({})", self.e(x)?))
     }
 
     fn unchecked_collections(&self) -> bool {
-        self.verified && self.fg.as_ref().is_some_and(|fg| fg.mode != "all")
-            && !self.has_trusted
+        self.verified && self.fg.as_ref().is_some_and(|fg| fg.mode != "all") && !self.has_trusted
     }
 
     fn key_table_rty(ty: &str, borrow: &str) -> String {
         let t = GType::from_key(ty);
-        let base = if t.args[0] == GType::array_u8() { "[u8]" } else { "str" };
+        let base = if t.args[0] == GType::array_u8() {
+            "[u8]"
+        } else {
+            "str"
+        };
         let key = format!("{borrow}{base}");
         if t.name == "hashmap" {
-            let suffix = if t.is_fx_map() { ", ::std::hash::BuildHasherDefault<pruv_FxHasher>" } else { "" };
-            format!("::std::collections::HashMap<{key}, {}{suffix}>", rty_g(&t.args[1], false))
-        } else { format!("::std::collections::HashSet<{key}>") }
+            let suffix = if t.is_fx_map() {
+                ", ::std::hash::BuildHasherDefault<pruv_FxHasher>"
+            } else {
+                ""
+            };
+            format!(
+                "::std::collections::HashMap<{key}, {}{suffix}>",
+                rty_g(&t.args[1], false)
+            )
+        } else {
+            format!("::std::collections::HashSet<{key}>")
+        }
     }
 
     /// LG1 MI (R-6e-26): `P = map_insert::<K, V>(move P, k, v)` on one place emits `P.insert(k, v)` on the place
     /// instead of moving the map through the by-value catalog helper. Without the R-6d-2 condition the
     /// `k in m || len(m) < 2^40` requires is checked inline (length first, as the helper does). Mode `all`
     /// keeps the helper (it snapshots the map for the postconditions).
-    fn map_insert_in_place(&mut self, ind: usize, name: &str, fields: &[String], call: &Call) -> R<bool> {
+    fn map_insert_in_place(
+        &mut self,
+        ind: usize,
+        name: &str,
+        fields: &[String],
+        call: &Call,
+    ) -> R<bool> {
         let borrowed = crate::borrowed::key_call(call);
-        if (self.cost && !borrowed) || call.name != "map_insert" || call.args.len() != 3 || self.fmap.contains_key(&call.name)
+        if (self.cost && !borrowed)
+            || call.name != "map_insert"
+            || call.args.len() != 3
+            || self.fmap.contains_key(&call.name)
             || !matches!(call.args.first(), Some(Expr::Move(m)) if m.name == name && m.fields == fields)
             || (!borrowed && !self.fg.as_ref().is_some_and(|fg| fg.mode != "all"))
-            || (!self.boxed.is_empty() && (1..=fields.len()).any(|i| self.path_boxed(name, &fields[..i])))
+            || (!self.boxed.is_empty()
+                && (1..=fields.len()).any(|i| self.path_boxed(name, &fields[..i])))
         {
             return Ok(false);
         }
         let (_, src) = crate::foreign_shim::inst_types(call);
         let string_key = src.first().is_some_and(|k| k.to_key() == "string");
         self.fg_mut()?.record_inline_catalog(&call.name, &src);
-        let place = if fields.is_empty() { name.to_string() } else { format!("{}.{}", name, fields.join(".")) };
-        let key = if borrowed { self.borrowed_map_key(&call.args[1])? } else { self.e(&call.args[1])? };
+        let place = if fields.is_empty() {
+            name.to_string()
+        } else {
+            format!("{}.{}", name, fields.join("."))
+        };
+        let key = if borrowed {
+            self.borrowed_map_key(&call.args[1])?
+        } else {
+            self.e(&call.args[1])?
+        };
         let value = self.e(&call.args[2])?;
         let checked = !self.unchecked_collections() && self.fg.as_ref().is_some_and(|fg| fg.req);
         if !checked {
             self.emit(ind, &format!("let _ = {place}.insert({key}, {value});"));
             return Ok(true);
         }
-        let kref = if borrowed { "pruv_k" } else if string_key { "pruv_k.as_str()" } else { "&pruv_k" };
+        let kref = if borrowed {
+            "pruv_k"
+        } else if string_key {
+            "pruv_k.as_str()"
+        } else {
+            "&pruv_k"
+        };
         self.emit(ind, &format!(
             "{{ let pruv_k = {key}; let pruv_v = {value}; if !(({place}.len() as u64) < (1u64 << 40) || {place}.contains_key({kref})) {{ pruv_g6_req(\"map_insert\", \"k in m || len(m) < 2^40\"); }} let _ = {place}.insert(pruv_k, pruv_v); }}"
         ));
@@ -7672,10 +10038,14 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         } else if expr_ty(key).as_deref() == Some("string") {
             Ok(format!("{}.as_str()", self.e(key)?))
         } else if matches!(key, Expr::Var(v) if v.ty.as_deref() == Some("str") && !self.params.contains(&v.name)
-                && !self.refs.contains(&v.name) && !self.try_values.contains_key(&v.name)) {
+                && !self.refs.contains(&v.name) && !self.try_values.contains_key(&v.name))
+        {
             // A str local is either an owned String or a borrowed &str (e.g. a map_get Some binder).
             // Generic lookups need &str; AsRef covers both (str::as_str is unstable).
-            Ok(format!("::core::convert::AsRef::<str>::as_ref(&{})", self.e(key)?))
+            Ok(format!(
+                "::core::convert::AsRef::<str>::as_ref(&{})",
+                self.e(key)?
+            ))
         } else {
             self.arr_ref(key)
         }
@@ -7688,10 +10058,18 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         let mut operand = |e: &Expr| -> R<String> {
             if let Expr::StrLit(lit) = e {
                 let value = lit_str(&lit.value);
-                return Ok(if bytes { format!("{value}.as_bytes()") } else { value });
+                return Ok(if bytes {
+                    format!("{value}.as_bytes()")
+                } else {
+                    value
+                });
             }
             if let Some(value) = self.lit_call(e)? {
-                return Ok(if bytes { format!("({value}).as_bytes()") } else { value });
+                return Ok(if bytes {
+                    format!("({value}).as_bytes()")
+                } else {
+                    value
+                });
             }
             let value = self.e(e)?;
             Ok(if expr_ty(e).as_deref() == Some("array_u8") {
@@ -7700,7 +10078,8 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 format!("({value}).as_bytes()")
             } else if matches!(e, Expr::Var(v) if expr_ty(e).as_deref() == Some("str")
                 && (self.refs.contains(&v.name) || self.params.contains(&v.name)
-                    && !self.take_params.contains(&v.name) && !self.inouts.contains(&v.name))) {
+                    && !self.take_params.contains(&v.name) && !self.inouts.contains(&v.name)))
+            {
                 value
             } else {
                 format!("::core::convert::AsRef::<str>::as_ref(&({value}))")
@@ -7752,97 +10131,187 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 if self.verified {
                     return Ok(format!("{{ {list}.pop(); }}"));
                 }
-                return Ok(format!(r#"{{ if {list}.pop().is_none() {{ pruv_g6_req("vec_pop", "len(v) >= 1"); }} }}"#));
+                return Ok(format!(
+                    r#"{{ if {list}.pop().is_none() {{ pruv_g6_req("vec_pop", "len(v) >= 1"); }} }}"#
+                ));
             }
         }
         let cat = catalog_fn(&x.name).ok_or_else(|| repr_str(&x.name))?;
         let (low, src) = crate::foreign_shim::inst_types(x);
-        if matches!(x.name.as_str(), "string_into_boxed_str" | "boxed_str_into_string") {
+        if matches!(
+            x.name.as_str(),
+            "string_into_boxed_str" | "boxed_str_into_string"
+        ) {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
-            let method = if x.name == "string_into_boxed_str" { "into_boxed_str" } else { "into_string" };
+            let method = if x.name == "string_into_boxed_str" {
+                "into_boxed_str"
+            } else {
+                "into_string"
+            };
             return Ok(format!("({}).{method}()", self.e(&x.args[0])?));
         }
         // SD-LANG-17 (R-6e-32b, gap 57): hand the deque to Vec::from unless the checked wrapper is needed.
         if x.name == "vec_from_deque" && !self.cost && !self.fg_mut()?.ens {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
-            return Ok(format!("::std::vec::Vec::from({})", self.e(arg(&x.args, 0)?)?));
+            return Ok(format!(
+                "::std::vec::Vec::from({})",
+                self.e(arg(&x.args, 0)?)?
+            ));
         }
         if x.name == "map_get" && crate::borrowed::key_call(x) {
             let map = self.e(&x.args[0])?;
             let key = self.borrowed_map_key(&x.args[1])?;
             return Ok(format!("({map}).get({key}).copied()"));
         }
-        if matches!(x.name.as_str(), "vec_with_capacity" | "map_with_capacity" | "set_with_capacity") || x.name == "string_with_capacity" && expr_ty(&x.args[0]).as_deref() == Some("usize") {
+        if matches!(
+            x.name.as_str(),
+            "vec_with_capacity" | "map_with_capacity" | "set_with_capacity"
+        ) || x.name == "string_with_capacity" && expr_ty(&x.args[0]).as_deref() == Some("usize")
+        {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let n = self.e(&x.args[0])?;
             if x.name == "map_with_capacity" && low.len() == 3 {
                 let map = GType::new("hashmap", low);
                 let ty = if crate::borrowed::key_call(x) {
                     Self::key_table_rty(&map.to_key(), "&")
-                } else { rty_g(&map, false) };
+                } else {
+                    rty_g(&map, false)
+                };
                 let ctor = format!("<{ty}>::with_capacity_and_hasher");
-                if self.verified { return Ok(format!("{ctor}({n}, Default::default())")); }
-                return Ok(format!(r#"{{ let n = {n}; if n as u64 > (1u64 << 40) {{ pruv_g6_req("map_with_capacity", "0 <= n && n <= 2^40"); }} {ctor}(n, Default::default()) }}"#));
+                if self.verified {
+                    return Ok(format!("{ctor}({n}, Default::default())"));
+                }
+                return Ok(format!(
+                    r#"{{ let n = {n}; if n as u64 > (1u64 << 40) {{ pruv_g6_req("map_with_capacity", "0 <= n && n <= 2^40"); }} {ctor}(n, Default::default()) }}"#
+                ));
             }
             let constructor = match x.name.as_str() {
-                "vec_with_capacity" => format!("::std::vec::Vec::<{}>::with_capacity", rty_g(&low[0], false)),
-                "map_with_capacity" | "set_with_capacity" if crate::borrowed::key_call(x) =>
-                    if x.name == "map_with_capacity" { "::std::collections::HashMap::with_capacity".into() } else { "::std::collections::HashSet::with_capacity".into() },
-                "map_with_capacity" => format!("::std::collections::HashMap::<{}, {}>::with_capacity", rty_g(&low[0], false), rty_g(&low[1], false)),
-                "set_with_capacity" => format!("::std::collections::HashSet::<{}>::with_capacity", rty_g(&low[0], false)),
+                "vec_with_capacity" => format!(
+                    "::std::vec::Vec::<{}>::with_capacity",
+                    rty_g(&low[0], false)
+                ),
+                "map_with_capacity" | "set_with_capacity" if crate::borrowed::key_call(x) => {
+                    if x.name == "map_with_capacity" {
+                        "::std::collections::HashMap::with_capacity".into()
+                    } else {
+                        "::std::collections::HashSet::with_capacity".into()
+                    }
+                }
+                "map_with_capacity" => format!(
+                    "::std::collections::HashMap::<{}, {}>::with_capacity",
+                    rty_g(&low[0], false),
+                    rty_g(&low[1], false)
+                ),
+                "set_with_capacity" => format!(
+                    "::std::collections::HashSet::<{}>::with_capacity",
+                    rty_g(&low[0], false)
+                ),
                 _ => "::std::string::String::with_capacity".into(),
             };
-            if self.verified { return Ok(format!("{constructor}({n})")); }
-            return Ok(format!(r#"{{ let n = {n}; if n as u64 > (1u64 << 40) {{ pruv_g6_req("{}", "0 <= n && n <= 2^40"); }} {constructor}(n) }}"#, x.name));
+            if self.verified {
+                return Ok(format!("{constructor}({n})"));
+            }
+            return Ok(format!(
+                r#"{{ let n = {n}; if n as u64 > (1u64 << 40) {{ pruv_g6_req("{}", "0 <= n && n <= 2^40"); }} {constructor}(n) }}"#,
+                x.name
+            ));
         }
         if x.name == "set_new" {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
-            return Ok(format!("::std::collections::HashSet::<{}>::new()", rty_g(&low[0], false)));
+            return Ok(format!(
+                "::std::collections::HashSet::<{}>::new()",
+                rty_g(&low[0], false)
+            ));
         }
         if x.name == "set_contains" {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let s = self.e(&x.args[0])?;
-            let k = if crate::borrowed::key_call(x) || low[0].to_key() == "string" { self.borrowed_map_key(&x.args[1])? } else { format!("&({})", self.e(&x.args[1])?) };
+            let k = if crate::borrowed::key_call(x) || low[0].to_key() == "string" {
+                self.borrowed_map_key(&x.args[1])?
+            } else {
+                format!("&({})", self.e(&x.args[1])?)
+            };
             return Ok(format!("({s}).contains({k})"));
         }
         if x.name == "map_contains" {
             // LGSET1-F1: Rust `m.contains_key(k)`, the key borrowed as for map_get
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let m = self.e(&x.args[0])?;
-            let k = if crate::borrowed::key_call(x) || matches!(low[0].to_key().as_str(), "string" | "boxed_str" | "array_u16") { self.borrowed_map_key(&x.args[1])? } else { format!("&({})", self.e(&x.args[1])?) };
+            let k = if crate::borrowed::key_call(x)
+                || matches!(
+                    low[0].to_key().as_str(),
+                    "string" | "boxed_str" | "array_u16"
+                ) {
+                self.borrowed_map_key(&x.args[1])?
+            } else {
+                format!("&({})", self.e(&x.args[1])?)
+            };
             return Ok(format!("({m}).contains_key({k})"));
         }
         if x.name == "set_insert" {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
-            let Expr::InoutArg(place) = &x.args[0] else { return Err("missing inout place".into()) };
+            let Expr::InoutArg(place) = &x.args[0] else {
+                return Err("missing inout place".into());
+            };
             let s = self.e(&place.expr)?;
             let text = low[0].to_key() == "string";
             let borrowed = crate::borrowed::key_call(x);
-            let k = if borrowed { self.borrowed_map_key(&x.args[1])? } else if text && !matches!(&x.args[1], Expr::Move(_) | Expr::Call(_)) {
+            let k = if borrowed {
+                self.borrowed_map_key(&x.args[1])?
+            } else if text && !matches!(&x.args[1], Expr::Move(_) | Expr::Call(_)) {
                 format!("({}).to_owned()", self.borrowed_map_key(&x.args[1])?)
-            } else { self.e(&x.args[1])? };
-            let checked = !self.unchecked_collections() && self.fg.as_ref().is_some_and(|fg| fg.req);
-            if !checked { return Ok(format!("{s}.insert({k})")); }
-            let kr = if borrowed { "pruv_k" } else if text { "pruv_k.as_str()" } else { "&pruv_k" };
-            return Ok(format!(r#"{{ let pruv_k = {k}; if !(({s}.len() as u64) < (1u64 << 40) || {s}.contains({kr})) {{ pruv_g6_req("set_insert", "k in s || len(s) < 2^40"); }} {s}.insert(pruv_k) }}"#));
+            } else {
+                self.e(&x.args[1])?
+            };
+            let checked =
+                !self.unchecked_collections() && self.fg.as_ref().is_some_and(|fg| fg.req);
+            if !checked {
+                return Ok(format!("{s}.insert({k})"));
+            }
+            let kr = if borrowed {
+                "pruv_k"
+            } else if text {
+                "pruv_k.as_str()"
+            } else {
+                "&pruv_k"
+            };
+            return Ok(format!(
+                r#"{{ let pruv_k = {k}; if !(({s}.len() as u64) < (1u64 << 40) || {s}.contains({kr})) {{ pruv_g6_req("set_insert", "k in s || len(s) < 2^40"); }} {s}.insert(pruv_k) }}"#
+            ));
         }
         if matches!(x.name.as_str(), "map_remove" | "set_remove") {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             if let Expr::InoutArg(place) = &x.args[0] {
-                let key = if matches!(low[0].to_key().as_str(), "string" | "boxed_str" | "array_u16") {
+                let key = if matches!(
+                    low[0].to_key().as_str(),
+                    "string" | "boxed_str" | "array_u16"
+                ) {
                     self.borrowed_map_key(&x.args[1])?
                 } else {
                     format!("&{}", self.e(&x.args[1])?)
                 };
-                let suffix = if x.name == "set_remove" { "" } else { ".is_some()" };
+                let suffix = if x.name == "set_remove" {
+                    ""
+                } else {
+                    ".is_some()"
+                };
                 return Ok(format!("{}.remove({}){suffix}", self.e(&place.expr)?, key));
             }
         }
         if let Some(list) = self.view_list_arg(x) {
             // R-6g9-10 (4.4b-NV): push a view, read a view back (`Vec<&str>`, no String)
-            let record = self.vars.get(&list).filter(|t| *t != "vec<string>")
+            let record = self
+                .vars
+                .get(&list)
+                .filter(|t| *t != "vec<string>")
                 .map(|t| self.rt(&GType::from_key(t).args[0].to_key(), false));
-            let elem = record.as_deref().unwrap_or(if self.byte_view_lists.contains(&list) { "[u8]" } else { "str" });
+            let elem = record
+                .as_deref()
+                .unwrap_or(if self.byte_view_lists.contains(&list) {
+                    "[u8]"
+                } else {
+                    "str"
+                });
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             if x.name == "vec_push" {
                 let v = match arg(&x.args, 1)? {
@@ -7851,7 +10320,10 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         let (_, types) = crate::foreign_shim::inst_types(get);
                         self.fg_mut()?.record_inline_catalog(&get.name, &types);
                         let source = self.e(&get.args[0])?;
-                        if expr_ty(&get.args[0]).as_deref().is_some_and(|t| t.starts_with("vecdeque<")) {
+                        if expr_ty(&get.args[0])
+                            .as_deref()
+                            .is_some_and(|t| t.starts_with("vecdeque<"))
+                        {
                             let i = self.checked_vec_index(&get.args[1])?;
                             format!("&({source})[{i}]")
                         } else if self.unchecked_collections() {
@@ -7859,15 +10331,25 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                             format!("unsafe {{ ({source}).get_unchecked({i}) }}")
                         } else {
                             let i = self.checked_vec_index(&get.args[1])?;
-                            format!(r#"({source}).get({i}).unwrap_or_else(|| pruv_g6_req("vec_get", "0 <= i && i < len(v)"))"#)
+                            format!(
+                                r#"({source}).get({i}).unwrap_or_else(|| pruv_g6_req("vec_get", "0 <= i && i < len(v)"))"#
+                            )
                         }
                     }
                     Expr::StrLit(l) if l.empty => "&[]".to_string(),
                     Expr::StrLit(l) => lit_str(&l.value),
                     // a `str` parameter or a view local is already `&str` (an `inout` `str` is rejected earlier)
                     // GAPFIX-14a: a `take` String parameter is owned, so it is borrowed like a local (`l.push(&t)`)
-                    Expr::Var(v) if self.refs.contains(&v.name) || (self.params.contains(&v.name)
-                        && !(self.take_params.contains(&v.name) && self.vars.get(&v.name).is_some_and(|t| matches!(t.as_str(), "string" | "boxed_str")))) => v.name.clone(),
+                    Expr::Var(v)
+                        if self.refs.contains(&v.name)
+                            || (self.params.contains(&v.name)
+                                && !(self.take_params.contains(&v.name)
+                                    && self.vars.get(&v.name).is_some_and(|t| {
+                                        matches!(t.as_str(), "string" | "boxed_str")
+                                    }))) =>
+                    {
+                        v.name.clone()
+                    }
                     // an owned `String` local or field is borrowed, as hand `parts.push(&head)`
                     a @ Expr::Var(_) => format!("&{}", self.e(a)?),
                     a @ Expr::FieldAccess(_) if !self.is_ref_value(a) => format!("&{}", self.e(a)?),
@@ -7892,7 +10374,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 if self.verified {
                     return Ok(format!("{list}[{index}]"));
                 }
-                return Ok(format!(r#"(*{list}.get({index}).unwrap_or_else(|| pruv_g6_req("vec_get", "0 <= i && i < len(v)")))"#));
+                return Ok(format!(
+                    r#"(*{list}.get({index}).unwrap_or_else(|| pruv_g6_req("vec_get", "0 <= i && i < len(v)")))"#
+                ));
             }
         }
         if crate::foreign::is_vec_sort(&x.name) {
@@ -7914,13 +10398,20 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             // the captures pass as the call's own read arguments would; they are the callback's first parameters
             // and the elements follow them
             let caps = captures.len();
-            let extra: String = self.user_call_args(callback, captures, self.g6.then_some(f))?.iter()
-                .map(|a| format!("{a}, ")).collect();
+            let extra: String = self
+                .user_call_args(callback, captures, self.g6.then_some(f))?
+                .iter()
+                .map(|a| format!("{a}, "))
+                .collect();
             let p = self.e(&place.expr)?;
             // the closure binders are reserved names (`pruv_` prefix), so they never shadow a capture
             let operand = |i: usize, binding: &str| {
                 let p = &f.params[caps + i];
-                if p.by_ref || self.rt_width(&p.ty, true, self.storage.layout_of(p)).starts_with('&') {
+                if p.by_ref
+                    || self
+                        .rt_width(&p.ty, true, self.storage.layout_of(p))
+                        .starts_with('&')
+                {
                     binding.to_string()
                 } else if self.view_list_arg(x).is_some() {
                     format!("**{binding}")
@@ -7930,10 +10421,16 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             };
             let method = x.name.trim_start_matches("vec_");
             if method.ends_with("_by_key") {
-                return Ok(format!("({p}).{method}(|pruv_e| self::{name}({extra}{}))", operand(0, "pruv_e")));
+                return Ok(format!(
+                    "({p}).{method}(|pruv_e| self::{name}({extra}{}))",
+                    operand(0, "pruv_e")
+                ));
             }
-            return Ok(format!("({p}).{method}(|pruv_a, pruv_b| self::{name}({extra}{}, {}).cmp(&0))",
-                operand(0, "pruv_a"), operand(1, "pruv_b")));
+            return Ok(format!(
+                "({p}).{method}(|pruv_a, pruv_b| self::{name}({extra}{}, {}).cmp(&0))",
+                operand(0, "pruv_a"),
+                operand(1, "pruv_b")
+            ));
         }
         if matches!(x.name.as_str(), "vec_truncate" | "vec_reverse") {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
@@ -7946,7 +10443,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 if self.unchecked_collections() {
                     return Ok(format!("({p}).truncate(({count}) as usize)"));
                 }
-                return Ok(format!(r#"{{ let pruv_n: i64 = {count}; if pruv_n < 0 {{ pruv_g6_req("vec_truncate", "n >= 0"); }} ({p}).truncate(pruv_n as usize) }}"#));
+                return Ok(format!(
+                    r#"{{ let pruv_n: i64 = {count}; if pruv_n < 0 {{ pruv_g6_req("vec_truncate", "n >= 0"); }} ({p}).truncate(pruv_n as usize) }}"#
+                ));
             }
         }
         if x.name == "vec_clear" {
@@ -7955,9 +10454,14 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 return Ok(format!("{}.clear()", self.e(&place.expr)?));
             }
         }
-        if matches!(x.name.as_str(), "vec_remove" | "vec_insert" | "vec_pop_owned") {
+        if matches!(
+            x.name.as_str(),
+            "vec_remove" | "vec_insert" | "vec_pop_owned"
+        ) {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
-            let Expr::InoutArg(place) = &x.args[0] else { return Err("expected a vector place".into()) };
+            let Expr::InoutArg(place) = &x.args[0] else {
+                return Err("expected a vector place".into());
+            };
             let p = self.e(&place.expr)?;
             if x.name == "vec_pop_owned" {
                 return Ok(format!("({p}).pop()"));
@@ -7971,22 +10475,38 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
             if !self.unchecked_collections() {
                 let (test, requirement) = if insert {
-                    (format!("pruv_i > pruv_n || pruv_n >= {}", (1i64 << 40)),
-                        "0 <= i && i <= len(v) && len(v) < MAX_LEN")
-                } else { ("pruv_i >= pruv_n".into(), "0 <= i && i < len(v)") };
+                    (
+                        format!("pruv_i > pruv_n || pruv_n >= {}", (1i64 << 40)),
+                        "0 <= i && i <= len(v) && len(v) < MAX_LEN",
+                    )
+                } else {
+                    ("pruv_i >= pruv_n".into(), "0 <= i && i < len(v)")
+                };
                 prep.push_str(&format!(r#" let pruv_n = ({p}).len() as i64; if pruv_i < 0 || {test} {{ pruv_g6_req("{}", "{requirement}"); }}"#, x.name));
             }
-            let call = if insert { "insert(pruv_i as usize, pruv_x)" } else { "remove(pruv_i as usize)" };
+            let call = if insert {
+                "insert(pruv_i as usize, pruv_x)"
+            } else {
+                "remove(pruv_i as usize)"
+            };
             return Ok(format!("{{ {prep} ({p}).{call} }}"));
         }
         if x.name == "vec_drain" {
             // SD-LANG-13 (qwen gap 32): hand `v.drain(a..b);`, `..b` for a literal 0 start
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             if let Expr::InoutArg(place) = &x.args[0] {
-                let (p, a, b) = (self.e(&place.expr)?, self.e(&x.args[1])?, self.e(&x.args[2])?);
+                let (p, a, b) = (
+                    self.e(&place.expr)?,
+                    self.e(&x.args[1])?,
+                    self.e(&x.args[2])?,
+                );
                 let zero = matches!(&x.args[1], Expr::IntLit(l) if l.value == "0");
                 if self.unchecked_collections() {
-                    let start = if zero { String::new() } else { format!("({a}) as usize") };
+                    let start = if zero {
+                        String::new()
+                    } else {
+                        format!("({a}) as usize")
+                    };
                     return Ok(format!("{p}.drain({start}..({b}) as usize)"));
                 }
                 return Ok(format!(
@@ -7999,7 +10519,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             if let Expr::InoutArg(place) = &x.args[0] {
                 let (p, count) = (self.e(&place.expr)?, self.e(&x.args[1])?);
                 // LG12-RS (L-gaps 13): a view list's reserve bound keys on `verified` only, like LG7-B4
-                let unchecked = if self.view_list_arg(x).is_some() { self.verified } else { self.unchecked_collections() };
+                let unchecked = if self.view_list_arg(x).is_some() {
+                    self.verified
+                } else {
+                    self.unchecked_collections()
+                };
                 if unchecked {
                     return Ok(format!("{}.reserve(({}) as usize)", p, count));
                 }
@@ -8013,9 +10537,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             if let Expr::InoutArg(place) = &x.args[0] {
                 let p = self.e(&place.expr)?;
-                let slice = if expr_ty(&x.args[1]).as_deref().is_some_and(|t|
-                    t.strip_prefix("vec<").and_then(|v| v.strip_suffix('>')).is_some_and(|v| self.table.is_struct(v)))
-                {
+                let slice = if expr_ty(&x.args[1]).as_deref().is_some_and(|t| {
+                    t.strip_prefix("vec<")
+                        .and_then(|v| v.strip_suffix('>'))
+                        .is_some_and(|v| self.table.is_struct(v))
+                }) {
                     self.cref(&x.args[1])?
                 } else {
                     format!("&({})[..]", self.e(&x.args[1])?)
@@ -8029,20 +10555,36 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 ));
             }
         }
-        if matches!(x.name.as_str(), "string_from_utf8_lossy" | "string_lowercase" | "string_nfc" | "string_replace" | "string_contains_char" | "string_contains_text" | "string_trim_char" | "string_trim") {
+        if matches!(
+            x.name.as_str(),
+            "string_from_utf8_lossy"
+                | "string_lowercase"
+                | "string_nfc"
+                | "string_replace"
+                | "string_contains_char"
+                | "string_contains_text"
+                | "string_trim_char"
+                | "string_trim"
+        ) {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let text = self.arr_ref(&x.args[0])?;
             let method = match x.name.as_str() {
                 "string_from_utf8_lossy" => {
-                    return Ok(format!(r#"{{ let pruv_bytes: &[u8] = {text}; let pruv_out = ::std::string::String::from_utf8_lossy(pruv_bytes); if pruv_out.len() as u64 > (1u64 << 40) {{ panic!("pruv: invalid representation: string length exceeds 2^40") }} pruv_out.into_owned() }}"#));
+                    return Ok(format!(
+                        r#"{{ let pruv_bytes: &[u8] = {text}; let pruv_out = ::std::string::String::from_utf8_lossy(pruv_bytes); if pruv_out.len() as u64 > (1u64 << 40) {{ panic!("pruv: invalid representation: string length exceeds 2^40") }} pruv_out.into_owned() }}"#
+                    ));
                 }
                 "string_nfc" => {
                     self.unicode_tables.insert("nfc".into());
                     let normalize = crate::unicode::NFC;
-                    return Ok(format!(r#"{{ let pruv_text: &str = {text}; let pruv_out = {normalize}; if pruv_out.len() as u64 > (1u64 << 40) {{ panic!("pruv: invalid representation: string length exceeds 2^40") }} pruv_out }}"#));
+                    return Ok(format!(
+                        r#"{{ let pruv_text: &str = {text}; let pruv_out = {normalize}; if pruv_out.len() as u64 > (1u64 << 40) {{ panic!("pruv: invalid representation: string length exceeds 2^40") }} pruv_out }}"#
+                    ));
                 }
                 "string_lowercase" => {
-                    return Ok(format!(r#"{{ let pruv_out = ({text}).to_lowercase(); if pruv_out.len() as u64 > (1u64 << 40) {{ panic!("pruv: invalid representation: string length exceeds 2^40") }} pruv_out }}"#));
+                    return Ok(format!(
+                        r#"{{ let pruv_out = ({text}).to_lowercase(); if pruv_out.len() as u64 > (1u64 << 40) {{ panic!("pruv: invalid representation: string length exceeds 2^40") }} pruv_out }}"#
+                    ));
                 }
                 "string_replace" => {
                     let is_char = expr_ty(&x.args[1]).as_deref() == Some("char");
@@ -8053,10 +10595,14 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     };
                     let to = self.arr_ref(&x.args[2])?;
                     if self.verified {
-                        if is_char { return Ok(format!("({text}).replace({pat}, {to})")); }
+                        if is_char {
+                            return Ok(format!("({text}).replace({pat}, {to})"));
+                        }
                         return Ok(format!("({text}).replace(&({pat})[..], {to})"));
                     }
-                    return Ok(format!(r#"{{ let pruv_t: &str = {text}; let pruv_p: {ty} = {pat}; let pruv_r: &str = {to}; if pruv_r.len() > {width} {{ let count = pruv_t.matches(pruv_p).count() as u64; if (pruv_t.len() as u64).saturating_add(count.saturating_mul((pruv_r.len() - {width}) as u64)) > (1u64 << 40) {{ pruv_g6_req("string_replace", "total length <= 2^40"); }} }} pruv_t.replace(pruv_p, pruv_r) }}"#));
+                    return Ok(format!(
+                        r#"{{ let pruv_t: &str = {text}; let pruv_p: {ty} = {pat}; let pruv_r: &str = {to}; if pruv_r.len() > {width} {{ let count = pruv_t.matches(pruv_p).count() as u64; if (pruv_t.len() as u64).saturating_add(count.saturating_mul((pruv_r.len() - {width}) as u64)) > (1u64 << 40) {{ pruv_g6_req("string_replace", "total length <= 2^40"); }} }} pruv_t.replace(pruv_p, pruv_r) }}"#
+                    ));
                 }
                 "string_contains_text" => format!("contains(&({})[..])", self.arr_ref(&x.args[1])?),
                 "string_contains_char" => format!("contains({})", self.e(&x.args[1])?),
@@ -8076,19 +10622,28 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         // PERFRM4-E2: verified code proved `len(s) + len(text) <= 2^40` at the call (symbolic.rs call_requires), so
         // `string_push_str(move s, t)` is hand `{ let mut s = s; s.push_str(t); s }` without the wrapper's re-check.
         // Other code (unverified, `--foreign-checks all`, a trusted function, cost mode) keeps the wrapper.
-        if x.name == "string_push_str" && x.args.len() == 2 && !self.cost && !self.fmap.contains_key(&x.name)
+        if x.name == "string_push_str"
+            && x.args.len() == 2
+            && !self.cost
+            && !self.fmap.contains_key(&x.name)
             && self.unchecked_collections()
         {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let s = self.e(&x.args[0])?;
             let t = self.arr_ref(&x.args[1])?;
-            return Ok(format!("{{ let mut pruv_s: ::std::string::String = {s}; pruv_s.push_str({t}); pruv_s }}"));
+            return Ok(format!(
+                "{{ let mut pruv_s: ::std::string::String = {s}; pruv_s.push_str({t}); pruv_s }}"
+            ));
         }
         if x.name == "vec_get" && x.ty.as_deref() == Some("str") {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let v = self.e(&x.args[0])?;
             let pos = &x.args[1];
-            let view = if low[0].name == "boxed_str" { "as_ref" } else { "as_str" };
+            let view = if low[0].name == "boxed_str" {
+                "as_ref"
+            } else {
+                "as_str"
+            };
             if self.napi_streams.get(&self.function_name) == Some(&v) {
                 return Ok(format!("({v}.read({} as u32).as_str())", self.e(pos)?));
             }
@@ -8100,9 +10655,15 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             if self.verified {
                 return Ok(format!("(({v})[{index}].{view}())"));
             }
-            return Ok(format!(r#"(({v}).get({index}).unwrap_or_else(|| pruv_g6_req("vec_get", "0 <= i && i < len(v)")).{view}())"#));
+            return Ok(format!(
+                r#"(({v}).get({index}).unwrap_or_else(|| pruv_g6_req("vec_get", "0 <= i && i < len(v)")).{view}())"#
+            ));
         }
-        if x.name == "vec_get" && low.first().is_some_and(|elem| elem.is_text_option() || self.is_recursive(&elem.to_key())) {
+        if x.name == "vec_get"
+            && low
+                .first()
+                .is_some_and(|elem| elem.is_text_option() || self.is_recursive(&elem.to_key()))
+        {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let v = self.e(arg(&x.args, 0)?)?;
             let pos = arg(&x.args, 1)?;
@@ -8120,7 +10681,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         }
         // A bound proof can depend on an unchecked user foreign postcondition.
         let deque = x.ty.as_deref().is_some_and(|t| t.starts_with("vecdeque<"))
-            || x.args.first().is_some_and(|a| expr_ty(a).as_deref().is_some_and(|t| t.starts_with("vecdeque<")));
+            || x.args.first().is_some_and(|a| {
+                expr_ty(a)
+                    .as_deref()
+                    .is_some_and(|t| t.starts_with("vecdeque<"))
+            });
         if x.name == "vec_get" && deque {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let v = self.e(arg(&x.args, 0)?)?;
@@ -8134,27 +10699,39 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             let pos = arg(&x.args, 1)?;
             let i = self.idx_usize(pos)?;
             // LG7-5 (R-6e-22b): a row of `Vec<Vec<T>>` is a place too (hand `&rows[i]`)
-            if low.first().is_some_and(|t| self.is_ext(Some(&t.to_key())) || crate::check::nested_row(t)) {
+            if low
+                .first()
+                .is_some_and(|t| self.is_ext(Some(&t.to_key())) || crate::check::nested_row(t))
+            {
                 // L-gaps 13 (R-6e-3): an owned aggregate element is a place, borrowed by `&` at a read-only argument
                 return Ok(format!("(*unsafe {{ ({v}).get_unchecked({i}) }})"));
             }
             return Ok(format!("(unsafe {{ *({v}).get_unchecked({i}) }})"));
         }
-        if x.name == "vec_get" && matches!(x.args.first(), Some(Expr::Var(v))
-            if self.fmap.get(&self.function_name).is_some_and(|f| f.params.iter().any(|p| p.nominal_slice && p.name == v.name))) {
+        if x.name == "vec_get"
+            && matches!(x.args.first(), Some(Expr::Var(v))
+            if self.fmap.get(&self.function_name).is_some_and(|f| f.params.iter().any(|p| p.nominal_slice && p.name == v.name)))
+        {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let v = self.e(arg(&x.args, 0)?)?;
             let index = self.checked_vec_index(arg(&x.args, 1)?)?;
-            return Ok(format!(r#"(*({v}).get({index}).unwrap_or_else(|| pruv_g6_req("vec_get", "0 <= i && i < len(v)")))"#));
+            return Ok(format!(
+                r#"(*({v}).get({index}).unwrap_or_else(|| pruv_g6_req("vec_get", "0 <= i && i < len(v)")))"#
+            ));
         }
-        if x.name == "vec_get" && low.first().is_some_and(|t| self.is_ext(Some(&t.to_key())) || crate::check::nested_row(t)) {
+        if x.name == "vec_get"
+            && low
+                .first()
+                .is_some_and(|t| self.is_ext(Some(&t.to_key())) || crate::check::nested_row(t))
+        {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let v = self.e(arg(&x.args, 0)?)?;
             let pos = arg(&x.args, 1)?;
             let index = self.checked_vec_index(pos)?;
             return Ok(format!("({v})[{index}]"));
         }
-        if x.name == "vec_push" && !deque
+        if x.name == "vec_push"
+            && !deque
             && matches!(x.args.first(), Some(Expr::Call(call)) if call.name == "vec_new")
             && self.unchecked_collections()
         {
@@ -8162,11 +10739,20 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             return Ok(format!("::std::vec![{}]", self.e(arg(&x.args, 1)?)?));
         }
-        let owned_payload = low.get(usize::from(x.name.starts_with("map_"))).is_some_and(|t| self.is_ext(Some(&t.to_key()) ) || self.holds_f64_payload(t, &mut Vec::new()));
-        let name = self.fg_mut()?.catalog_helper(&x.name, &low, &src, owned_payload, deque)?;
+        let owned_payload = low
+            .get(usize::from(x.name.starts_with("map_")))
+            .is_some_and(|t| {
+                self.is_ext(Some(&t.to_key())) || self.holds_f64_payload(t, &mut Vec::new())
+            });
+        let name = self
+            .fg_mut()?
+            .catalog_helper(&x.name, &low, &src, owned_payload, deque)?;
         // string_to_str of an owned local that the enclosing return moves: the String itself is the copy.
         // STRCOPY-F1: `--foreign-checks all` keeps the helper, which charges the contract budget.
-        if x.name == "string_to_str" && !self.cost && self.fg.as_ref().is_none_or(|fg| fg.mode != "all") {
+        if x.name == "string_to_str"
+            && !self.cost
+            && self.fg.as_ref().is_none_or(|fg| fg.mode != "all")
+        {
             if let Some(a @ Expr::Var(v)) = x.args.first() {
                 if self.moving.contains(&v.name) || self.string_error_binders.contains(&v.name) {
                     return self.e(a);
@@ -8185,16 +10771,23 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         for (p, xa) in cat.params.iter().zip(x.args.iter()) {
             if let Expr::InoutArg(arg) = xa {
                 if let Expr::Var(v) = arg.expr.as_ref() {
-                    let borrow = if self.inouts.contains(&v.name) && p.ty == GType::i64() && !self.cost {
-                        v.name.clone()
-                    } else {
-                        self.array_mut_arg(&v.name, false)
-                    };
+                    let borrow =
+                        if self.inouts.contains(&v.name) && p.ty == GType::i64() && !self.cost {
+                            v.name.clone()
+                        } else {
+                            self.array_mut_arg(&v.name, false)
+                        };
                     args.push(borrow);
                     continue;
                 }
             }
-            if x.name == "map_get" && p.name == "k" && matches!(low[0].to_key().as_str(), "string" | "boxed_str" | "array_u16") {
+            if x.name == "map_get"
+                && p.name == "k"
+                && matches!(
+                    low[0].to_key().as_str(),
+                    "string" | "boxed_str" | "array_u16"
+                )
+            {
                 args.push(self.borrowed_map_key(xa)?);
             } else if x.name == "proc_run" && p.name == "args" {
                 args.push(format!("({}).iter().map(|s| s.as_str())", self.cref(xa)?));
@@ -8206,12 +10799,21 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 }
             } else if p.ty == GType::str() && p.take {
                 args.push(self.e(xa)?); // R-6e-23b: an owned str moved into the call
-            } else if p.ty == GType::str() || ((x.name == "file_write_bytes" || x.name == "proc_write_bytes" || x.name == "net_write_bytes" || x.name == "ev_write" || x.name == "ev_proc_write" || x.name == "ev_proc_write_for") && p.ty == GType::new("array_u8", vec![])) {
+            } else if p.ty == GType::str()
+                || ((x.name == "file_write_bytes"
+                    || x.name == "proc_write_bytes"
+                    || x.name == "net_write_bytes"
+                    || x.name == "ev_write"
+                    || x.name == "ev_proc_write"
+                    || x.name == "ev_proc_write_for")
+                    && p.ty == GType::new("array_u8", vec![]))
+            {
                 args.push(self.arr_ref(xa)?);
             } else if x.name == "vec_get" && p.ty == GType::i64() {
                 args.push(self.idx_i64(xa)?);
             } else if matches!(x.name.as_str(), "string_push_char" | "string_prepend_char")
-                && p.name == "c" && expr_ty(xa).as_deref() == Some("u8")
+                && p.name == "c"
+                && expr_ty(xa).as_deref() == Some("u8")
             {
                 let byte = self.e(xa)?;
                 let op = &x.name;
@@ -8220,7 +10822,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 } else {
                     r#"pruv_g6_repr("char")"#.into()
                 };
-                args.push(format!("{{ let pruv_b = {byte}; if pruv_b >= 128 {{ {fail}; }} pruv_b as i64 }}"));
+                args.push(format!(
+                    "{{ let pruv_b = {byte}; if pruv_b >= 128 {{ {fail}; }} pruv_b as i64 }}"
+                ));
             } else if p.name == "c" && is_char_key(expr_ty(xa).as_deref()) {
                 args.push(format!("(({}) as i64)", self.e(xa)?)); // R-6g8-2b: a char code point for the i64 shim
             } else {
@@ -8242,36 +10846,65 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
     /// requires): a literal is a char literal (`P.push('[')`), other values `from_u32_unchecked(c as u32)`.
     /// VEC-PUSH-1: emit `P.push(x);` for a builtin self-assigned push. An inout Vec uses its caller's
     /// storage in every mode. In checked modes it retains the catalog checks and budget charges.
-    fn vec_push_in_place(&mut self, ind: usize, name: &str, fields: &[String], call: &Call) -> R<bool> {
+    fn vec_push_in_place(
+        &mut self,
+        ind: usize,
+        name: &str,
+        fields: &[String],
+        call: &Call,
+    ) -> R<bool> {
         let inout = fields.is_empty() && self.inouts.contains(name);
-        if call.name != "vec_push" || call.args.len() != 2 || self.fmap.contains_key(&call.name)
+        if call.name != "vec_push"
+            || call.args.len() != 2
+            || self.fmap.contains_key(&call.name)
             || !matches!(call.args.first(), Some(Expr::Move(m)) if m.name == name && m.fields == fields)
             || (!inout && !self.unchecked_collections())
-            || (fields.is_empty() && ((!inout && self.refs.contains(name)) || self.view_lists.contains(name)))
+            || (fields.is_empty()
+                && ((!inout && self.refs.contains(name)) || self.view_lists.contains(name)))
         {
             return Ok(false);
         }
         let (low, src) = crate::foreign_shim::inst_types(call);
         self.fg_mut()?.record_inline_catalog(&call.name, &src);
         let value = self.own_e(&call.args[1])?;
-        let method = if call.ty.as_deref().is_some_and(|t| t.starts_with("vecdeque<")) { "push_back" } else { "push" };
-        let place = if fields.is_empty() { name.to_string() } else { format!("{}.{}", name, fields.join(".")) };
+        let method = if call
+            .ty
+            .as_deref()
+            .is_some_and(|t| t.starts_with("vecdeque<"))
+        {
+            "push_back"
+        } else {
+            "push"
+        };
+        let place = if fields.is_empty() {
+            name.to_string()
+        } else {
+            format!("{}.{}", name, fields.join("."))
+        };
         if self.unchecked_collections() {
             self.emit(ind, &format!("{place}.{method}({value});"));
         } else {
             let all = self.fg.as_ref().is_some_and(|fg| fg.ens);
             let requires = self.fg.as_ref().is_some_and(|fg| fg.req);
-            let compare = all && low.first().is_some_and(|t|
-                !self.is_ext(Some(&t.to_key())) && !self.holds_f64_payload(t, &mut Vec::new()));
+            let compare = all
+                && low.first().is_some_and(|t| {
+                    !self.is_ext(Some(&t.to_key())) && !self.holds_f64_payload(t, &mut Vec::new())
+                });
             // LG7-5 (R-6e-22b): a moved row is not compared after the push (pruv_x is gone)
-            let compare_last = compare && low.first().is_some_and(|t| !t.is_owned_text() && !t.is_text_option() && !crate::check::nested_row(t));
+            let compare_last = compare
+                && low.first().is_some_and(|t| {
+                    !t.is_owned_text() && !t.is_text_option() && !crate::check::nested_row(t)
+                });
             let mut code = format!("{{ let pruv_x = {value}; let pruv_n = {place}.len();");
             if requires {
                 code.push_str(r#" if (pruv_n as u64) >= (1u64 << 40) { pruv_g6_req("vec_push", "len(v) < 2^40"); }"#);
             }
             if all {
-                code.push_str(&format!(r#" let _pruv_ctx = pruv_ctx("vec_push"); let mut pruv_budget: i64 = {};
-                    pruv_g6_charge(&mut pruv_budget, pruv_n);"#, self.budget));
+                code.push_str(&format!(
+                    r#" let _pruv_ctx = pruv_ctx("vec_push"); let mut pruv_budget: i64 = {};
+                    pruv_g6_charge(&mut pruv_budget, pruv_n);"#,
+                    self.budget
+                ));
             }
             if compare {
                 code.push_str(&format!(" let pruv_snap = {place}.clone();"));
@@ -8281,8 +10914,10 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 code.push_str(&format!(r#" if {place}.len() != pruv_n + 1 {{ pruv_g6_ens("vec_push", "len(result) == len(v) + 1"); }}
                     pruv_g6_charge(&mut pruv_budget, pruv_n);"#));
                 if compare {
-                    code.push_str(&format!(r#" if {place}[..pruv_n] != pruv_snap[..] {{
-                        pruv_g6_ens("vec_push", "result[..len(v)] == v"); }}"#));
+                    code.push_str(&format!(
+                        r#" if {place}[..pruv_n] != pruv_snap[..] {{
+                        pruv_g6_ens("vec_push", "result[..len(v)] == v"); }}"#
+                    ));
                 }
                 code.push_str(" pruv_g6_charge(&mut pruv_budget, 1);");
                 if compare_last {
@@ -8297,7 +10932,13 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         Ok(true)
     }
 
-    fn push_char_in_place(&mut self, ind: usize, name: &str, fields: &[String], call: &Call) -> R<bool> {
+    fn push_char_in_place(
+        &mut self,
+        ind: usize,
+        name: &str,
+        fields: &[String],
+        call: &Call,
+    ) -> R<bool> {
         let method = match call.name.as_str() {
             "string_push_char" => "push",
             "string_push_str" => "push_str",
@@ -8309,9 +10950,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         // With a trusted crate, keep representation checks even in off mode.
         // Appending text or an integer needs no temporary owner of the buffer.
         let unchecked = self.unchecked_collections();
-        let checked_append = self.verified && self.fg.as_ref().is_some_and(|fg| fg.mode == "off")
+        let checked_append = self.verified
+            && self.fg.as_ref().is_some_and(|fg| fg.mode == "off")
             && (matches!(method, "push_str" | "push") || call.name == "string_push_int");
-        if self.fmap.contains_key(&call.name) || self.cost
+        if self.fmap.contains_key(&call.name)
+            || self.cost
             || !(unchecked || checked_append)
             || !matches!(call.args.first(), Some(Expr::Move(m)) if m.name == name && m.fields == fields)
             || !call.args.get(1).is_some_and(|c| {
@@ -8320,13 +10963,18 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     || matches!(expr_ty(c).as_deref(), Some("i64" | "u8"))
                     || call.name == "string_push_uint"
             })
-            || (!self.boxed.is_empty() && (1..=fields.len()).any(|i| self.path_boxed(name, &fields[..i])))
+            || (!self.boxed.is_empty()
+                && (1..=fields.len()).any(|i| self.path_boxed(name, &fields[..i])))
         {
             return Ok(false);
         }
         let (_, src) = crate::foreign_shim::inst_types(call);
         self.fg_mut()?.record_inline_catalog(&call.name, &src);
-        let place = if fields.is_empty() { name.to_string() } else { format!("{}.{}", name, fields.join(".")) };
+        let place = if fields.is_empty() {
+            name.to_string()
+        } else {
+            format!("{}.{}", name, fields.join("."))
+        };
         if method == "int" {
             // LMAPFN-P1: the decimal (zero-padded) text of `x` written in place from a stack digit buffer; verified code
             // proved `len(s) + 20 <= 2^40` and, for the pad form, `0 <= x` (the width is a literal 1..=19, P17)
@@ -8339,7 +10987,14 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
             let tail = match call.args.get(2) {
                 Some(Expr::IntLit(w)) => {
-                    let Some(w) = w.value.parse::<usize>().ok().filter(|w| (1..=19).contains(w)) else { return Ok(false) };
+                    let Some(w) = w
+                        .value
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|w| (1..=19).contains(w))
+                    else {
+                        return Ok(false);
+                    };
                     format!("if pruv_k > {} {{ pruv_k = {}; }}", 20 - w, 20 - w)
                 }
                 Some(_) => return Ok(false),
@@ -8347,7 +11002,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 None => format!("if pruv_x < 0 {{ {place}.push('-'); }}"),
             };
             // GAPFIX-18 (LMAPWD-G2): string_push_uint takes the usize as its own magnitude (no sign)
-            let (xty, mag) = if call.name == "string_push_uint" { ("usize", "pruv_x as u64") } else { ("i64", "pruv_x.unsigned_abs()") };
+            let (xty, mag) = if call.name == "string_push_uint" {
+                ("usize", "pruv_x as u64")
+            } else {
+                ("i64", "pruv_x.unsigned_abs()")
+            };
             self.emit(ind, &format!(
                 "{{ let pruv_x: {xty} = {x}; let mut pruv_v: u64 = {mag}; let mut pruv_b: [u8; 20] = [b'0'; 20]; \
                  let mut pruv_k: usize = 20; loop {{ pruv_k -= 1; pruv_b[pruv_k] = b'0' + (pruv_v % 10) as u8; pruv_v /= 10; \
@@ -8358,25 +11017,43 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         }
         let c = if method == "push_str" {
             self.arr_ref(&call.args[1])?
-        } else if matches!(method, "push" | "insert") && expr_ty(&call.args[1]).as_deref() == Some("u8") {
+        } else if matches!(method, "push" | "insert")
+            && expr_ty(&call.args[1]).as_deref() == Some("u8")
+        {
             let byte = self.e(&call.args[1])?;
             if unchecked {
                 format!("{byte} as char")
             } else {
-                format!(r#"{{ let pruv_b = {byte}; if pruv_b >= 128 {{ pruv_g6_repr("char"); }} pruv_b as char }}"#)
+                format!(
+                    r#"{{ let pruv_b = {byte}; if pruv_b >= 128 {{ pruv_g6_repr("char"); }} pruv_b as char }}"#
+                )
             }
         } else if method != "truncate" && expr_ty(&call.args[1]).as_deref() == Some("i64") {
             // PERF-RS-1: an `i64` scalar; verified code proved it is a Unicode scalar value (R-6g8-2 requires)
             match &call.args[1] {
-                Expr::IntLit(l) if l.value.parse::<u32>().ok().and_then(char::from_u32).is_some() => {
-                    let ch = l.value.parse::<u32>().ok().and_then(char::from_u32).unwrap_or('\0');
+                Expr::IntLit(l)
+                    if l.value
+                        .parse::<u32>()
+                        .ok()
+                        .and_then(char::from_u32)
+                        .is_some() =>
+                {
+                    let ch = l
+                        .value
+                        .parse::<u32>()
+                        .ok()
+                        .and_then(char::from_u32)
+                        .unwrap_or('\0');
                     format!("'{}'", ch.escape_default())
                 }
                 e if !unchecked => format!(
                     r#"u32::try_from({}).ok().and_then(::std::char::from_u32).unwrap_or_else(|| pruv_g6_repr("char"))"#,
                     self.e(e)?
                 ),
-                e => format!("unsafe {{ ::std::char::from_u32_unchecked(({}) as u32) }}", self.e(e)?),
+                e => format!(
+                    "unsafe {{ ::std::char::from_u32_unchecked(({}) as u32) }}",
+                    self.e(e)?
+                ),
             }
         } else {
             self.e(&call.args[1])?
@@ -8400,7 +11077,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         self.fg_mut()?.set_op(&f.name);
         let mut new_params: HashSet<String> = f.params.iter().map(|p| p.name.clone()).collect();
         new_params.insert("result".to_string());
-        let new_vars: HashMap<String, String> = f.params.iter().map(|p| (p.name.clone(), p.ty.clone())).collect();
+        let new_vars: HashMap<String, String> = f
+            .params
+            .iter()
+            .map(|p| (p.name.clone(), p.ty.clone()))
+            .collect();
         let saved_params = std::mem::replace(&mut self.params, new_params);
         let saved_vars = std::mem::replace(&mut self.vars, new_vars);
         let saved_cp = self.cp.take();
@@ -8408,7 +11089,12 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         let saved_tmp = std::mem::replace(&mut self.tmp, 0);
         let saved_borrowed = std::mem::take(&mut self.borrowed);
         // not the caller's inout names (R-6g-4 deref)
-        let new_inouts: HashSet<String> = f.params.iter().filter(|p| p.mode_pos.is_some()).map(|p| p.name.clone()).collect();
+        let new_inouts: HashSet<String> = f
+            .params
+            .iter()
+            .filter(|p| p.mode_pos.is_some())
+            .map(|p| p.name.clone())
+            .collect();
         let saved_inouts = std::mem::replace(&mut self.inouts, new_inouts);
         let res = self.trusted_text(f);
         self.inouts = saved_inouts;
@@ -8423,18 +11109,38 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         Ok(())
     }
 
-    fn closure_arg_type(&self,p:&Param)->String {
+    fn closure_arg_type(&self, p: &Param) -> String {
         if p.mode_pos.is_some() {
-            if is_array_name(&p.ty) { return format!("&mut {}", rty(&p.ty,false)); }
-            let t=self.rt(&p.ty,true);
-            format!("&mut {}",t.strip_prefix('&').unwrap_or(&t))
-        } else {self.rt(&p.ty,true)}
+            if is_array_name(&p.ty) {
+                return format!("&mut {}", rty(&p.ty, false));
+            }
+            let t = self.rt(&p.ty, true);
+            format!("&mut {}", t.strip_prefix('&').unwrap_or(&t))
+        } else {
+            self.rt(&p.ty, true)
+        }
     }
-    fn closure_type(&self,f:&Function,p:&Param)->Option<String>{
-        let s=self.prog.closures.parameters.get(&(f.name.clone(),p.name.clone()))?;
-        let prefix=if f.trusted(){"&mut dyn"}else{"impl"};
-        let ret=if s.ret=="unit"{String::new()}else{format!(" -> {}",self.rt(&s.ret,false))};
-        Some(format!("{prefix} {}({}){ret}",s.kind,s.params.iter().map(|p|self.closure_arg_type(p)).collect::<Vec<_>>().join(", ")))
+    fn closure_type(&self, f: &Function, p: &Param) -> Option<String> {
+        let s = self
+            .prog
+            .closures
+            .parameters
+            .get(&(f.name.clone(), p.name.clone()))?;
+        let prefix = if f.trusted() { "&mut dyn" } else { "impl" };
+        let ret = if s.ret == "unit" {
+            String::new()
+        } else {
+            format!(" -> {}", self.rt(&s.ret, false))
+        };
+        Some(format!(
+            "{prefix} {}({}){ret}",
+            s.kind,
+            s.params
+                .iter()
+                .map(|p| self.closure_arg_type(p))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
     }
     fn trusted_text(&mut self, f: &Function) -> R<String> {
         let (req, ens) = {
@@ -8451,7 +11157,12 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             for r in &f.requires {
                 let range = float_entry_range(r, &[]).and_then(|(e, _)| e);
                 let code = self.c(range.as_ref().unwrap_or(r))?;
-                body.push(format!("if !({}) {{ pruv_g6_req({}, {}); }}", code, rstr(&disp), rstr(&show(r))));
+                body.push(format!(
+                    "if !({}) {{ pruv_g6_req({}, {}); }}",
+                    code,
+                    rstr(&disp),
+                    rstr(&show(r))
+                ));
                 checks += 1;
             }
         }
@@ -8461,10 +11172,14 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             for e in &f.ensures {
                 crate::foreign_shim::walk_expr(e, &mut |node| {
                     if let crate::foreign_shim::Node::Expr(Expr::Call(call)) = node {
-                        if let Some((_, index)) = &call.old { uses.entry(*index).or_default().0 += 1; }
+                        if let Some((_, index)) = &call.old {
+                            uses.entry(*index).or_default().0 += 1;
+                        }
                         if call.name == "len" {
                             if let [Expr::Call(arg)] = call.args.as_slice() {
-                                if let Some((_, index)) = &arg.old { uses.entry(*index).or_default().1 += 1; }
+                                if let Some((_, index)) = &arg.old {
+                                    uses.entry(*index).or_default().1 += 1;
+                                }
                             }
                         }
                     }
@@ -8473,7 +11188,8 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             for (i, (total, lengths)) in uses {
                 let p = &f.params[i];
                 if total == lengths && (p.ty == "array_u8" || GType::from_key(&p.ty).is_vector()) {
-                    self.vars.insert(format!("pruv_old_len_{i}"), "usize".into());
+                    self.vars
+                        .insert(format!("pruv_old_len_{i}"), "usize".into());
                     body.push(format!("let pruv_old_len_{i} = {}.len();", p.name));
                 } else {
                     self.vars.insert(format!("pruv_old_{i}"), p.ty.clone());
@@ -8486,13 +11202,24 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
         }
         let args = join_map(&f.params, ", ", |p| p.name.clone());
-        let source = f.borrow_from.as_deref().and_then(|names| names.first()).filter(|_| !crate::foreign::host_view(f));
-        let rt = if crate::foreign::host_view(f) { "&'static str".to_string() }
-            else if let Some(handle) = f.scoped_option() { format!("::std::option::Option<{handle}<'a>>") }
-            else if source.is_some() && crate::borrowed::is_option_str_view(&f.ret) { "::std::option::Option<&'a str>".to_string() }
-            else if source.is_some() && f.borrowed_result { "&'a str".to_string() }
-            else if source.is_some() { format!("{}<'a>", f.ret) }
-            else { rty(&f.ret, false) };
+        let source = f
+            .borrow_from
+            .as_deref()
+            .and_then(|names| names.first())
+            .filter(|_| !crate::foreign::host_view(f));
+        let rt = if crate::foreign::host_view(f) {
+            "&'static str".to_string()
+        } else if let Some(handle) = f.scoped_option() {
+            format!("::std::option::Option<{handle}<'a>>")
+        } else if source.is_some() && crate::borrowed::is_option_str_view(&f.ret) {
+            "::std::option::Option<&'a str>".to_string()
+        } else if source.is_some() && f.borrowed_result {
+            "&'a str".to_string()
+        } else if source.is_some() {
+            format!("{}<'a>", f.ret)
+        } else {
+            rty(&f.ret, false)
+        };
         let (path, check_each) = match &f.foreign {
             Some(i) => (i.path.as_str(), i.kind == ForeignKind::CheckEach),
             None => return Err("'NoneType' object is not subscriptable".to_string()),
@@ -8531,16 +11258,25 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         }
         for p in &f.params {
             if p.mode_pos.is_some() && GType::from_key(&p.ty).is_vector() {
-                body.push(format!("if ({}.len() as u128) > (1u128 << 40) {{ pruv_g6_repr({}); }}",
-                    p.name, rstr(&format!("{}: {} length", disp, p.name))));
+                body.push(format!(
+                    "if ({}.len() as u128) > (1u128 << 40) {{ pruv_g6_repr({}); }}",
+                    p.name,
+                    rstr(&format!("{}: {} length", disp, p.name))
+                ));
             }
         }
         let result_ty = GType::from_key(&f.ret);
         if let ("option" | "vec", [elem]) = (result_ty.name.as_str(), result_ty.args.as_slice()) {
             if let Some(TypeDecl::Struct(s)) = self.table.decl(&elem.name) {
                 if s.host.is_some() {
-                    let checks: Vec<String> = s.fields.iter().filter(|field| key_is_collection(&field.ty))
-                        .map(|field| format!("(pruv_value.{}.len() as u128) > (1u128 << 40)", field.name)).collect();
+                    let checks: Vec<String> = s
+                        .fields
+                        .iter()
+                        .filter(|field| key_is_collection(&field.ty))
+                        .map(|field| {
+                            format!("(pruv_value.{}.len() as u128) > (1u128 << 40)", field.name)
+                        })
+                        .collect();
                     if !checks.is_empty() {
                         let condition = checks.join(" || ");
                         let message = rstr(&format!("{}: result field length", disp));
@@ -8565,24 +11301,52 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         if ens {
             for x in &f.ensures {
                 let code = self.c(x)?;
-                body.push(format!("if !({}) {{ pruv_g6_ens({}, {}); }}", code, rstr(&disp), rstr(&show(x))));
+                body.push(format!(
+                    "if !({}) {{ pruv_g6_ens({}, {}); }}",
+                    code,
+                    rstr(&disp),
+                    rstr(&show(x))
+                ));
                 checks += 1;
             }
         }
         body.push("result".to_string());
         // R-6d-4: a host record is lent as `&T` (the caller passes `&r`) or moved with `take`
-        let host = |ty: &str| matches!(self.table.decl(ty), Some(TypeDecl::Struct(StructDecl { host: Some(_), .. })));
+        let host = |ty: &str| {
+            matches!(
+                self.table.decl(ty),
+                Some(TypeDecl::Struct(StructDecl { host: Some(_), .. }))
+            )
+        };
         let ps = join_map(&f.params, ", ", |p| {
             if source == Some(&p.name) {
                 let mode = if p.mode_pos.is_some() { "mut " } else { "" };
                 format!("{}: &'a {mode}{}", p.name, p.ty)
             } else if p.mode_pos.is_some() && p.ty == "array_u8" {
                 format!("{}: &mut [u8]", p.name)
-            } else if let Some(t)=self.closure_type(f,p){format!("{}: {t}",p.name)} else if p.mode_pos.is_some(){format!("{}: &mut {}",p.name,rty(&p.ty,false))} else if host(&p.ty) && !p.take { format!("{}: &{}", p.name, rty(&p.ty, true)) } else { format!("{}: {}", p.name, rty(&p.ty, true)) }
+            } else if let Some(t) = self.closure_type(f, p) {
+                format!("{}: {t}", p.name)
+            } else if p.mode_pos.is_some() {
+                format!("{}: &mut {}", p.name, rty(&p.ty, false))
+            } else if host(&p.ty) && !p.take {
+                format!("{}: &{}", p.name, rty(&p.ty, true))
+            } else {
+                format!("{}: {}", p.name, rty(&p.ty, true))
+            }
         });
-        let ret: Option<&str> = if f.ret == "unit" { None } else { Some(rt.as_str()) };
-        let helper = if source.is_some() { format!("{name}<'a>") } else { name.to_string() };
-        Ok(self.fg_mut()?.fn_trusted(&helper, &ps, ret, &body, &disp, checks > 0))
+        let ret: Option<&str> = if f.ret == "unit" {
+            None
+        } else {
+            Some(rt.as_str())
+        };
+        let helper = if source.is_some() {
+            format!("{name}<'a>")
+        } else {
+            name.to_string()
+        };
+        Ok(self
+            .fg_mut()?
+            .fn_trusted(&helper, &ps, ret, &body, &disp, checks > 0))
     }
 
     fn array_resize_expr(&mut self, e: &Expr, call: &Call, place: &str) -> R<String> {
@@ -8590,10 +11354,14 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             return self.resize_expr(e, &call.args, Some(place));
         }
         let m = self.e(arg(&call.args, 1)?)?;
-        let check = if self.verified { String::new() } else {
+        let check = if self.verified {
+            String::new()
+        } else {
             format!("if pruv_m < 0 || (pruv_m as u64) > ({place}.len() as u64) {{ pruv_oob(pruv_m, {place}.len()) }} ")
         };
-        Ok(format!("{{ let pruv_m: i64 = {m}; {check}{place}.truncate(pruv_m as usize); }}"))
+        Ok(format!(
+            "{{ let pruv_m: i64 = {m}; {check}{place}.truncate(pruv_m as usize); }}"
+        ))
     }
 
     fn resize_expr(&mut self, e: &Expr, args: &[Expr], place: Option<&str>) -> R<String> {
@@ -8623,7 +11391,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             let chk = chk.replace("pruv_a.len()", &format!("{place}.len()"));
             // SD-LANG-16 (R-6g4-4a, gap 60): a place this function already reserved resizes into that capacity
             // (hand `p.reserve_exact(..)` once, then `p.resize(..)`), with no second exact reserve
-            let exact = if self.reserved.contains(place) { String::new() } else {
+            let exact = if self.reserved.contains(place) {
+                String::new()
+            } else {
                 format!("{place}.reserve_exact((pruv_n as usize).saturating_sub({place}.len())); ")
             };
             return Ok(format!(
@@ -8648,7 +11418,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             return self.e(e);
         }
         let i = self.idx_i64(e)?;
-        Ok(format!("<usize as ::std::convert::TryFrom<i64>>::try_from({i}).unwrap_or(usize::MAX)"))
+        Ok(format!(
+            "<usize as ::std::convert::TryFrom<i64>>::try_from({i}).unwrap_or(usize::MAX)"
+        ))
     }
 
     fn idx_i64(&mut self, e: &Expr) -> R<String> {
@@ -8694,29 +11466,60 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         // Only the numeric operands inherit this width. Calls, indices and
         // conditions inside a leaf start independent expressions.
         let operand = |g: &mut Self, v: &Expr| {
-            if matches!(expr_ty(v).as_deref(), Some("usize" | "isize")) { g.e_inner(v, wide) } else { g.e(v) }
+            if matches!(expr_ty(v).as_deref(), Some("usize" | "isize")) {
+                g.e_inner(v, wide)
+            } else {
+                g.e(v)
+            }
         };
         if let Some(ty) = wide {
             match e {
                 Expr::Binary(_) | Expr::Unary(_) => {}
-                Expr::Call(c) if crate::ast::ValueIf::matches(c) || ValueMatch::matches(c) || width_call(&c.name) => {}
-                Expr::Call(c) if matches!(c.name.as_str(), "usize" | "isize")
-                    && expr_ty(&c.args[0]).as_deref() == Some(c.name.as_str()) =>
-                    return self.e_inner(&c.args[0], wide),
+                Expr::Call(c)
+                    if crate::ast::ValueIf::matches(c)
+                        || ValueMatch::matches(c)
+                        || width_call(&c.name) => {}
+                Expr::Call(c)
+                    if matches!(c.name.as_str(), "usize" | "isize")
+                        && expr_ty(&c.args[0]).as_deref() == Some(c.name.as_str()) =>
+                {
+                    return self.e_inner(&c.args[0], wide)
+                }
                 // A large literal (also a typed constant) is written at the wide width, never stored in usize/isize.
-                Expr::Call(c) if matches!(c.name.as_str(), "usize" | "isize")
-                    && matches!(&c.args[0], Expr::IntLit(l) if large_size_literal(&c.name, &l.value)) => {
-                    let Expr::IntLit(l) = &c.args[0] else { unreachable!() };
+                Expr::Call(c)
+                    if matches!(c.name.as_str(), "usize" | "isize")
+                        && matches!(&c.args[0], Expr::IntLit(l) if large_size_literal(&c.name, &l.value)) =>
+                {
+                    let Expr::IntLit(l) = &c.args[0] else {
+                        unreachable!()
+                    };
                     let own = if c.name == "usize" { "u64" } else { "i64" };
-                    let lit = if l.value.starts_with('-') { format!("({}{own})", l.value) } else { format!("{}{own}", l.value) };
-                    return Ok(if own == ty { lit } else { format!("({lit} as {ty})") });
+                    let lit = if l.value.starts_with('-') {
+                        format!("({}{own})", l.value)
+                    } else {
+                        format!("{}{own}", l.value)
+                    };
+                    return Ok(if own == ty {
+                        lit
+                    } else {
+                        format!("({lit} as {ty})")
+                    });
                 }
                 // Any other integer conversion to a pointer-sized type converts straight to the wide type, with
                 // the 64-bit range check, instead of passing through a 32-bit usize/isize.
-                Expr::Call(c) if matches!(c.name.as_str(), "usize" | "isize") && c.args.len() == 1
-                    && expr_ty(&c.args[0]).as_deref().and_then(crate::intwidth::of).is_some_and(|w| !w.is_char()) => {
+                Expr::Call(c)
+                    if matches!(c.name.as_str(), "usize" | "isize")
+                        && c.args.len() == 1
+                        && expr_ty(&c.args[0])
+                            .as_deref()
+                            .and_then(crate::intwidth::of)
+                            .is_some_and(|w| !w.is_char()) =>
+                {
                     let src = &c.args[0];
-                    let source = expr_ty(src).as_deref().and_then(crate::intwidth::of).unwrap();
+                    let source = expr_ty(src)
+                        .as_deref()
+                        .and_then(crate::intwidth::of)
+                        .unwrap();
                     let value = match source.name {
                         "usize" => self.e_inner(src, Some("u64"))?,
                         "isize" => self.e_inner(src, Some("i64"))?,
@@ -8725,35 +11528,66 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     let target = crate::intwidth::of(&c.name).unwrap();
                     return Ok(if !self.verified && !source.fits_in(target) {
                         format!("{ty}::try_from({value}).unwrap_or_else(|_| pruv_ovf(\"cast out of range\"))")
-                    } else { format!("({value} as {ty})") });
+                    } else {
+                        format!("({value} as {ty})")
+                    });
                 }
-                Expr::IntLit(l) => return Ok(if l.value.starts_with('-') {
-                    format!("({}{ty})", l.value)
-                } else { format!("{}{ty}", l.value) }),
+                Expr::IntLit(l) => {
+                    return Ok(if l.value.starts_with('-') {
+                        format!("({}{ty})", l.value)
+                    } else {
+                        format!("{}{ty}", l.value)
+                    })
+                }
                 _ => return Ok(format!("({} as {ty})", self.e_inner(e, None)?)),
             }
         }
         match e {
-            Expr::Spent(_) => Err("cost_unavailable: Stage 5 cost verification is not implemented yet".into()),
-            Expr::Var(x) if self.try_values.contains_key(&x.name) => Ok(self.try_values.remove(&x.name).unwrap_or_default()),
+            Expr::Spent(_) => {
+                Err("cost_unavailable: Stage 5 cost verification is not implemented yet".into())
+            }
+            Expr::Var(x) if self.try_values.contains_key(&x.name) => {
+                Ok(self.try_values.remove(&x.name).unwrap_or_default())
+            }
             // GAPFIX-25: an inout String hands its buffer over in `*s = f(move s, ..)` (the result is stored back)
-            Expr::Move(x) if x.fields.is_empty() && (self.resizable_inouts.contains(&x.name)
-                || self.inouts.contains(&x.name) && x.ty.as_deref().is_some_and(|t| t == "string" || t.starts_with("hashmap<"))) =>
-                Ok(format!("::std::mem::take({})", x.name)),
+            Expr::Move(x)
+                if x.fields.is_empty()
+                    && (self.resizable_inouts.contains(&x.name)
+                        || self.inouts.contains(&x.name)
+                            && x.ty
+                                .as_deref()
+                                .is_some_and(|t| t == "string" || t.starts_with("hashmap<"))) =>
+            {
+                Ok(format!("::std::mem::take({})", x.name))
+            }
             Expr::Move(x) if x.fields.is_empty() => Ok(x.name.clone()),
             // LB9 (R-6g8-4): a consuming match binder owns its payload
-            Expr::Move(x) if self.owned_binders.contains(&x.name) => Ok(format!("{}.{}", x.name, x.fields.join("."))),
+            Expr::Move(x) if self.owned_binders.contains(&x.name) => {
+                Ok(format!("{}.{}", x.name, x.fields.join(".")))
+            }
             // P6: a destructuring temp, or a tuple-typed component of an owned local, moves out by a partial move
             // (`mem::take` would need `Default`, which a tuple holding a struct or an enum lacks)
-            Expr::Move(x) if x.name.starts_with("pruv_tup_d")
-                || (x.ty.as_deref().is_some_and(crate::gtype::is_tuple_name) && !self.inouts.contains(&x.name)) =>
-                Ok(format!("{}.{}", x.name, x.fields.join("."))),
+            Expr::Move(x)
+                if x.name.starts_with("pruv_tup_d")
+                    || (x.ty.as_deref().is_some_and(crate::gtype::is_tuple_name)
+                        && !self.inouts.contains(&x.name)) =>
+            {
+                Ok(format!("{}.{}", x.name, x.fields.join(".")))
+            }
             // P10 (G-B2-L1): a field of an owned root (a take parameter or a local, not a place or a view) moves out
             // by a partial move, as hand Rust writes it; Rust allows the restore that reassigns it
-            Expr::Move(x) if !self.inouts.contains(&x.name) && !self.refs.contains(&x.name)
-                && (self.take_params.contains(&x.name) || !self.params.contains(&x.name)) =>
-                Ok(format!("{}.{}", x.name, x.fields.join("."))),
-            Expr::Move(x) => Ok(format!("::std::mem::take(&mut {}.{})", x.name, x.fields.join("."))),
+            Expr::Move(x)
+                if !self.inouts.contains(&x.name)
+                    && !self.refs.contains(&x.name)
+                    && (self.take_params.contains(&x.name) || !self.params.contains(&x.name)) =>
+            {
+                Ok(format!("{}.{}", x.name, x.fields.join(".")))
+            }
+            Expr::Move(x) => Ok(format!(
+                "::std::mem::take(&mut {}.{})",
+                x.name,
+                x.fields.join(".")
+            )),
             // G5 A0: never reaches the generator (the driver's A0 guard stops the program earlier)
             Expr::InoutArg(_) => Err("G5 inout argument reached the Rust generator".to_string()),
             Expr::Call(c) if crate::ast::ValueIf::matches(c) && self.static_arm => {
@@ -8765,20 +11599,36 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 let then = self.static_arm_e(&c.args[1])?;
                 let els = self.static_arm_e(&c.args[2])?;
                 // a nested arm `if` or `match` prints without parentheses, an `else if` chain as hand Rust writes it
-                let bare = |v: &str| v.strip_prefix('(').and_then(|v| v.strip_suffix(')')).map(str::to_string);
-                let then = if static_select(&c.args[1]) { bare(&then).unwrap_or(then) } else { then };
+                let bare = |v: &str| {
+                    v.strip_prefix('(')
+                        .and_then(|v| v.strip_suffix(')'))
+                        .map(str::to_string)
+                };
+                let then = if static_select(&c.args[1]) {
+                    bare(&then).unwrap_or(then)
+                } else {
+                    then
+                };
                 let els = match bare(&els) {
-                    Some(v) if matches!(&c.args[2], Expr::Call(x) if crate::ast::ValueIf::matches(x)) => v,
+                    Some(v) if matches!(&c.args[2], Expr::Call(x) if crate::ast::ValueIf::matches(x)) => {
+                        v
+                    }
                     Some(v) if static_select(&c.args[2]) => format!("{{ {v} }}"),
                     _ => format!("{{ {els} }}"),
                 };
                 Ok(format!("(if {} {{ {} }} else {})", cond?, then, els))
             }
-            Expr::Call(c) if crate::ast::ValueIf::matches(c) => Ok(format!("(if {} {{ {} }} else {{ {} }})",
-                self.e(&c.args[0])?, operand(self, &c.args[1])?, operand(self, &c.args[2])?)),
+            Expr::Call(c) if crate::ast::ValueIf::matches(c) => Ok(format!(
+                "(if {} {{ {} }} else {{ {} }})",
+                self.e(&c.args[0])?,
+                operand(self, &c.args[1])?,
+                operand(self, &c.args[2])?
+            )),
             Expr::Call(c) if ValueMatch::product_binding(c).is_some() => {
                 let name = ValueMatch::product_binding(c).unwrap();
-                let shape = self.product_shape(name).ok_or("missing product match shape")?;
+                let shape = self
+                    .product_shape(name)
+                    .ok_or("missing product match shape")?;
                 self.product_value(shape, e, wide)
             }
             Expr::Call(c) if crate::ast::ValueMatch::matches(c) => {
@@ -8795,7 +11645,8 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     let saved = std::mem::take(&mut self.out);
                     // the whole value of a `return`: a dead owned local is consumed as by the statement form (no other
                     // operand of the statement reads it); elsewhere the scrutinee is viewed
-                    let sole = sole_flag && matches!(&c.args[0], Expr::Var(v)
+                    let sole = sole_flag
+                        && matches!(&c.args[0], Expr::Var(v)
                         if c.args[1..].iter().all(|a| { let mut n = HashSet::new(); crate::refine::expr_names(a, &mut n); !n.contains(&v.name) }));
                     let view = std::mem::replace(&mut self.value_view, !sole);
                     let outer = std::mem::replace(&mut self.wide_yield, wide);
@@ -8805,15 +11656,30 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     self.static_yield = yields;
                     let body = std::mem::replace(&mut self.out, saved);
                     r?;
-                    return Ok(format!("({})", body.iter().map(|l| l.trim_start()).collect::<Vec<_>>().join(" ")));
+                    return Ok(format!(
+                        "({})",
+                        body.iter()
+                            .map(|l| l.trim_start())
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    ));
                 }
                 self.static_yield = yields;
                 let mut out = format!("(match {} {{", self.e(&c.args[0])?);
-                for (a, v) in crate::ast::ValueMatch::arms(c).iter().zip(c.args[1..].iter()) {
+                for (a, v) in crate::ast::ValueMatch::arms(c)
+                    .iter()
+                    .zip(c.args[1..].iter())
+                {
                     let v = if st && static_select(v) {
                         let t = self.static_arm_e(v)?;
-                        t.strip_prefix('(').and_then(|v| v.strip_suffix(')')).map_or(t.clone(), str::to_string)
-                    } else if st { self.static_arm_e(v)? } else { operand(self, v)? };
+                        t.strip_prefix('(')
+                            .and_then(|v| v.strip_suffix(')'))
+                            .map_or(t.clone(), str::to_string)
+                    } else if st {
+                        self.static_arm_e(v)?
+                    } else {
+                        operand(self, v)?
+                    };
                     out.push_str(&format!(" {} => {{ {} }},", value_arm_pattern(a), v));
                 }
                 out.push_str(" })");
@@ -8826,7 +11692,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     crate::ast::LitKind::Byte => return Ok(rust_char_lit(&x.value, true)),
                     crate::ast::LitKind::Const(name) => {
                         // Large cells were handled above. A small cell of a widened table still fits.
-                        if !self.wide_tables.is_empty() && name.split_once('[').is_some_and(|(id, _)| self.wide_tables.contains(id)) {
+                        if !self.wide_tables.is_empty()
+                            && name
+                                .split_once('[')
+                                .is_some_and(|(id, _)| self.wide_tables.contains(id))
+                        {
                             return Ok(format!("({name} as {})", x.ty.as_deref().unwrap()));
                         }
                         return Ok(name.clone());
@@ -8834,19 +11704,34 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     crate::ast::LitKind::Float => return Ok(format!("{}_f64", x.value)),
                     crate::ast::LitKind::Int => {}
                 }
-                let width = x.ty.as_deref().and_then(crate::intwidth::of).unwrap_or(&crate::intwidth::I64);
+                let width =
+                    x.ty.as_deref()
+                        .and_then(crate::intwidth::of)
+                        .unwrap_or(&crate::intwidth::I64);
                 let ty = width.name;
                 if width.signed && x.value.starts_with('-') && x.value == width.min.to_string() {
                     return Ok(format!("{ty}::MIN"));
                 }
-                Ok(if x.value.starts_with('-') { format!("({}{ty})", x.value) } else { format!("{}{}", x.value, ty) })
+                Ok(if x.value.starts_with('-') {
+                    format!("({}{ty})", x.value)
+                } else {
+                    format!("{}{}", x.value, ty)
+                })
             }
             Expr::BoolLit(x) => Ok((if x.value { "true" } else { "false" }).to_string()),
             Expr::StrLit(x) if std::mem::take(&mut self.static_arm) => Ok(lit_str(&x.value)), // LG7-12
-            Expr::StrLit(x) => Ok(format!("::std::string::String::from({})", lit_str(&x.value))), // G2 B2
-            Expr::Var(x) if self.map_views.contains(&x.name)
-                || (self.inouts.contains(&x.name) && x.ty.as_deref().is_some_and(|t|
-                    !GType::from_key(t).is_array() && !key_is_collection(t) && !self.is_ext(Some(t)))) =>
+            Expr::StrLit(x) => Ok(format!(
+                "::std::string::String::from({})",
+                lit_str(&x.value)
+            )), // G2 B2
+            Expr::Var(x)
+                if self.map_views.contains(&x.name)
+                    || (self.inouts.contains(&x.name)
+                        && x.ty.as_deref().is_some_and(|t| {
+                            !GType::from_key(t).is_array()
+                                && !key_is_collection(t)
+                                && !self.is_ext(Some(t))
+                        })) =>
             {
                 Ok(format!("(*{})", x.name))
             }
@@ -8856,12 +11741,26 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 if !self.verified && x.op == "-" && expr_ty(&x.operand).as_deref() != Some("f64") {
                     return Ok(format!("pruv_neg({})", operand(self, &x.operand)?));
                 }
-                Ok(format!("({}{})", if x.op == "~" { "!" } else { &x.op }, operand(self, &x.operand)?))
+                Ok(format!(
+                    "({}{})",
+                    if x.op == "~" { "!" } else { &x.op },
+                    operand(self, &x.operand)?
+                ))
             }
-            Expr::Binary(x) if x.ty.as_deref().and_then(crate::intwidth::native_bit_width).is_some() && contract_op_name(&x.op).is_some() => {
+            Expr::Binary(x)
+                if x.ty
+                    .as_deref()
+                    .and_then(crate::intwidth::native_bit_width)
+                    .is_some()
+                    && contract_op_name(&x.op).is_some() =>
+            {
                 let l = operand(self, &x.left)?;
                 let op = &x.op;
-                let r = if matches!(op.as_str(), "<<" | ">>") { self.e(&x.right)? } else { operand(self, &x.right)? };
+                let r = if matches!(op.as_str(), "<<" | ">>") {
+                    self.e(&x.right)?
+                } else {
+                    operand(self, &x.right)?
+                };
                 if self.verified || !matches!(op.as_str(), "<<" | ">>") {
                     return Ok(format!("({l} {op} {r})"));
                 }
@@ -8869,7 +11768,10 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 let (ty, bits) = (wide.unwrap_or(width.name), width.bits);
                 Ok(format!("{{ let (a, k): ({ty}, _) = ({l}, {r}); if (k as u128) >= {bits} {{ pruv_ovf(\"shift count outside 0..{bits}\") }} a.wrapping_{}(k as u32) }}", if op == "<<" { "shl" } else { "shr" }))
             }
-            Expr::Binary(x) if x.ty.as_deref() == Some("u64") && matches!(x.op.as_str(), "&" | "|" | "^" | "<<" | ">>") => {
+            Expr::Binary(x)
+                if x.ty.as_deref() == Some("u64")
+                    && matches!(x.op.as_str(), "&" | "|" | "^" | "<<" | ">>") =>
+            {
                 // SD-LANG-4 (R-6p-20): u64 bit operations are Rust's; without verification a shift checks its count and
                 // `<<` checks that no bit is lost (the proof obligations)
                 let l = self.e(&x.left)?;
@@ -8877,7 +11779,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 if self.verified || !matches!(x.op.as_str(), "<<" | ">>") {
                     return Ok(format!("({} {} {})", l, x.op, r));
                 }
-                let lost = if x.op == "<<" { " if (pruv_r >> pruv_k) != pruv_a { pruv_ovf(\"overflow in <<\") }" } else { "" };
+                let lost = if x.op == "<<" {
+                    " if (pruv_r >> pruv_k) != pruv_a { pruv_ovf(\"overflow in <<\") }"
+                } else {
+                    ""
+                };
                 Ok(format!("{{ let (pruv_a, pruv_k): (u64, i64) = ({l}, ({r}) as i64); if pruv_k < 0 || pruv_k >= 64 {{ pruv_ovf(\"shift count outside 0..64\") }} let pruv_r: u64 = pruv_a {} pruv_k;{lost} pruv_r }}", x.op))
             }
             Expr::Binary(x) => {
@@ -8891,14 +11797,20 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         let r = self.e(&x.right)?;
                         let r = if expr_ty(&x.right).as_deref().is_some_and(|t| t != "i64") {
                             format!("({r} as i64)")
-                        } else { r };
+                        } else {
+                            r
+                        };
                         self.need_shift.insert(x.op.clone());
                         return Ok(format!("{}({}, {})", f, l, r));
                     }
                     if let Some((method, message)) = safe_arith(&x.op) {
                         let l = operand(self, &x.left)?;
                         let r = operand(self, &x.right)?;
-                        if let Some(width) = wide.or(x.ty.as_deref()).and_then(crate::intwidth::of).filter(|width| width.name != "i64") {
+                        if let Some(width) = wide
+                            .or(x.ty.as_deref())
+                            .and_then(crate::intwidth::of)
+                            .filter(|width| width.name != "i64")
+                        {
                             self.small_int_helpers.insert((method, width.name, message));
                             return Ok(format!("pruv_{method}_{}({l}, {r})", width.name));
                         }
@@ -8909,7 +11821,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 let r = operand(self, &x.right)?;
                 Ok(format!("({} {} {})", l, x.op, r))
             }
-            Expr::Index(x) if !self.mut_slots.is_empty() && self.mut_slot(&place_key(&x.array)).is_some() => {
+            Expr::Index(x)
+                if !self.mut_slots.is_empty() && self.mut_slot(&place_key(&x.array)).is_some() =>
+            {
                 // P16: the rewritten `*x` of an iter_mut body
                 let (binder, stored, ty) = self.mut_slot(&place_key(&x.array)).unwrap();
                 // R-6p-5e: a byte compare retypes the read to its stored u8, so no widening then
@@ -8918,25 +11832,40 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 }
                 Ok(format!("(*{binder})"))
             }
-            Expr::Index(x) if matches!(expr_ty(&x.array).as_deref(), Some("str" | "string" | "boxed_str")) => {
+            Expr::Index(x)
+                if matches!(
+                    expr_ty(&x.array).as_deref(),
+                    Some("str" | "string" | "boxed_str")
+                ) =>
+            {
                 let byte = x.ty.as_deref() == Some("u8");
                 if !self.verified {
                     let a = self.arr_ref(&x.array)?;
                     let i = self.idx_i64(&x.index)?;
                     let value = format!("pruv_get_str({a}, {i})");
-                    return Ok(if byte { format!("({value} as u8)") } else { value });
+                    return Ok(if byte {
+                        format!("({value} as u8)")
+                    } else {
+                        value
+                    });
                 }
                 let a = self.e(&x.array)?;
                 let i = self.idx_usize(&x.index)?;
                 let value = format!("(unsafe {{ *{a}.as_bytes().get_unchecked({i}) }})");
-                Ok(if byte { value } else { format!("({value} as i64)") })
+                Ok(if byte {
+                    value
+                } else {
+                    format!("({value} as i64)")
+                })
             }
             Expr::Index(x) if expr_ty(&x.array).as_deref().and_then(direct_elem).is_some() => {
                 // A fixed array or f64 element is read at its own type (no widening)
                 let a = self.e(&x.array)?;
                 if !self.verified {
                     let i = self.idx_i64(&x.index)?;
-                    return Ok(format!("{{ let pruv_fa = &{a}; pruv_fa[pruv_idx({i}, pruv_fa.len())] }}"));
+                    return Ok(format!(
+                        "{{ let pruv_fa = &{a}; pruv_fa[pruv_idx({i}, pruv_fa.len())] }}"
+                    ));
                 }
                 let i = self.idx_usize(&x.index)?;
                 Ok(format!("(unsafe {{ *{a}.get_unchecked({i}) }})"))
@@ -8948,14 +11877,23 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     let i = self.idx_i64(&x.index)?;
                     if elem != "i64" {
                         let value = format!("pruv_get_{elem}({a}, {i})");
-                        return Ok(if x.ty.as_deref() == Some("u8") { format!("({value} as u8)") } else { value });
+                        return Ok(if x.ty.as_deref() == Some("u8") {
+                            format!("({value} as u8)")
+                        } else {
+                            value
+                        });
                     }
                     return Ok(format!("pruv_get({}, {})", a, i));
                 }
                 let a = self.e(&x.array)?;
                 let i = self.idx_usize(&x.index)?;
-                if x.ty.as_deref() != Some("u8") && (matches!(elem, "u8" | "u16") || self.layout(&x.array) != "i64") {
-                    return Ok(format!("((unsafe {{ *{}.get_unchecked({}) }}) as i64)", a, i));
+                if x.ty.as_deref() != Some("u8")
+                    && (matches!(elem, "u8" | "u16") || self.layout(&x.array) != "i64")
+                {
+                    return Ok(format!(
+                        "((unsafe {{ *{}.get_unchecked({}) }}) as i64)",
+                        a, i
+                    ));
                 }
                 Ok(format!("(unsafe {{ *{}.get_unchecked({}) }})", a, i))
             }
@@ -8967,11 +11905,17 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         return Ok(format!("None::<{}>", rx));
                     }
                     let a = match &x.arg {
-                        Some(a) if x.name != "Err" && g.view_payload().is_some() => self.borrowed_value(a)?,
+                        Some(a) if x.name != "Err" && g.view_payload().is_some() => {
+                            self.borrowed_value(a)?
+                        }
                         Some(a) => self.e(a)?,
                         // R-6g7-1: Ok(()) of a Result<(), E>
                         None if x.name == "Ok" => "()".to_string(),
-                        None => return Err("codegen: contract-only expression in code: None".to_string()),
+                        None => {
+                            return Err(
+                                "codegen: contract-only expression in code: None".to_string()
+                            )
+                        }
                     };
                     if x.name == "Some" {
                         return Ok(format!("Some::<{}>({})", rx, a));
@@ -9030,9 +11974,14 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 let mut parts: Vec<String> = Vec::new();
                 if !self.ext.is_empty() {
                     // G9
-                    let vf: Vec<FieldDecl> = k_variant(&self.table, &x.enum_name, &x.variant)?.fields.clone();
+                    let vf: Vec<FieldDecl> = k_variant(&self.table, &x.enum_name, &x.variant)?
+                        .fields
+                        .clone();
                     for (a, fd) in x.args.iter().zip(vf.iter()) {
-                        parts.push(self.field_value(a, &format!("{}::{}.{}", x.enum_name, x.variant, fd.name))?);
+                        parts.push(self.field_value(
+                            a,
+                            &format!("{}::{}.{}", x.enum_name, x.variant, fd.name),
+                        )?);
                     }
                 } else {
                     for a in &x.args {
@@ -9050,25 +11999,48 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     base = inner.base.as_ref();
                 }
                 if let Expr::Call(call) = base {
-                    if call.name == "vec_get" && !self.fmap.contains_key(&call.name)
-                        && self.is_ext(expr_ty(base).as_deref()) && self.unchecked_collections()
-                        && !expr_ty(&call.args[0]).as_deref().is_some_and(|ty| ty.starts_with("vecdeque<"))
-                        && !expr_ty(base).as_deref().is_some_and(|ty| self.is_recursive(ty))
+                    if call.name == "vec_get"
+                        && !self.fmap.contains_key(&call.name)
+                        && self.is_ext(expr_ty(base).as_deref())
+                        && self.unchecked_collections()
+                        && !expr_ty(&call.args[0])
+                            .as_deref()
+                            .is_some_and(|ty| ty.starts_with("vecdeque<"))
+                        && !expr_ty(base)
+                            .as_deref()
+                            .is_some_and(|ty| self.is_recursive(ty))
                     {
                         let (_, types) = crate::foreign_shim::inst_types(call);
                         self.fg_mut()?.record_inline_catalog(&call.name, &types);
                         let v = self.e(&call.args[0])?;
                         let i = self.e(&call.args[1])?;
-                        let field = format!("(*({}).get_unchecked(({}) as usize)).{}", v, i, path.join("."));
-                        return Ok(if self.is_ext(expr_ty(e).as_deref()) || expr_ty(e).as_deref().is_some_and(|ty| {
-                            let t = GType::from_key(ty);
-                            key_is_collection(ty) || t.is_array() || t.owns_string() || t.has_buffer_value()
-                        }) {
-                            // an extended or collection field (R-6e-31h: or an owned Option<String> / Option<[T]>) stays a place so a read view borrows it once, in place (no move out of the Vec; LMAPST-G2: a `&(unsafe { &x })` argument was E0308)
-                            format!("(*unsafe {{ ({}).get_unchecked(({}) as usize) }}).{}", v, i, path.join("."))
-                        } else {
-                            format!("(unsafe {{ {} }})", field)
-                        });
+                        let field = format!(
+                            "(*({}).get_unchecked(({}) as usize)).{}",
+                            v,
+                            i,
+                            path.join(".")
+                        );
+                        return Ok(
+                            if self.is_ext(expr_ty(e).as_deref())
+                                || expr_ty(e).as_deref().is_some_and(|ty| {
+                                    let t = GType::from_key(ty);
+                                    key_is_collection(ty)
+                                        || t.is_array()
+                                        || t.owns_string()
+                                        || t.has_buffer_value()
+                                })
+                            {
+                                // an extended or collection field (R-6e-31h: or an owned Option<String> / Option<[T]>) stays a place so a read view borrows it once, in place (no move out of the Vec; LMAPST-G2: a `&(unsafe { &x })` argument was E0308)
+                                format!(
+                                    "(*unsafe {{ ({}).get_unchecked(({}) as usize) }}).{}",
+                                    v,
+                                    i,
+                                    path.join(".")
+                                )
+                            } else {
+                                format!("(unsafe {{ {} }})", field)
+                            },
+                        );
                     }
                 }
                 if let Expr::Var(v) = x.base.as_ref() {
@@ -9077,11 +12049,20 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     }
                 }
                 Ok(format!("{}.{}", self.e(&x.base)?, x.field))
-            },
+            }
             Expr::Call(x) if crate::check::is_array_lit(&x.name) => {
                 // P7-1: `[a, b]` / `[x; N]` literals (the let annotation spells the element type)
-                let static_str = x.ty.as_deref().and_then(fixed_key).is_some_and(|ty| ty.is_fixed_str());
-                let mut element = |a: &Expr| if static_str { self.borrowed_value(a) } else { self.e(a) };
+                let static_str =
+                    x.ty.as_deref()
+                        .and_then(fixed_key)
+                        .is_some_and(|ty| ty.is_fixed_str());
+                let mut element = |a: &Expr| {
+                    if static_str {
+                        self.borrowed_value(a)
+                    } else {
+                        self.e(a)
+                    }
+                };
                 if let Some(n) = crate::ast::array_repeat_len(&x.name) {
                     let v = element(arg(&x.args, 0)?)?;
                     return Ok(format!("[{v}; {n}]"));
@@ -9105,8 +12086,14 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         closure.name.clone()
                     };
                     let place = self.e(receiver)?;
-                    let mut args = self.user_call_args(&closure.name, &closure.args, Some(callback))?;
-                    let ty = callback.params.last().ok_or("missing iterator element")?.ty.as_str();
+                    let mut args =
+                        self.user_call_args(&closure.name, &closure.args, Some(callback))?;
+                    let ty = callback
+                        .params
+                        .last()
+                        .ok_or("missing iterator element")?
+                        .ty
+                        .as_str();
                     let item = match ty {
                         "str" => "pruv_e.as_str()".to_string(),
                         "i64" => "(*pruv_e as i64)".to_string(),
@@ -9114,9 +12101,15 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     };
                     args.push(item);
                     let method = n.trim_start_matches("pruv_iter_");
-                    return Ok(format!("({place}).iter().{method}(|pruv_e| self::{name}({}))", args.join(", ")));
+                    return Ok(format!(
+                        "({place}).iter().{method}(|pruv_e| self::{name}({}))",
+                        args.join(", ")
+                    ));
                 }
-                if let Some(target) = crate::intwidth::of(n).filter(|_| a.first().is_some_and(|src| expr_ty(src).as_deref() == Some("f64"))) {
+                if let Some(target) = crate::intwidth::of(n).filter(|_| {
+                    a.first()
+                        .is_some_and(|src| expr_ty(src).as_deref() == Some("f64"))
+                }) {
                     // P18a: Rust `as` saturates and maps NaN to 0; the proof rules both out, --no-verify panics instead
                     let value = self.e(arg(a, 0)?)?;
                     return Ok(if self.verified {
@@ -9128,7 +12121,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 }
                 if n == "f64_clamp" && !self.verified {
                     // P18a: Rust clamp panics on lo > hi or a NaN bound; keep the pruv overflow exit instead
-                    let (v, lo, hi) = (self.e(arg(a, 0)?)?, self.e(arg(a, 1)?)?, self.e(arg(a, 2)?)?);
+                    let (v, lo, hi) = (
+                        self.e(arg(a, 0)?)?,
+                        self.e(arg(a, 1)?)?,
+                        self.e(arg(a, 2)?)?,
+                    );
                     // operands in source order, each once, then the bound check
                     return Ok(format!("{{ let (pruv_x, pruv_lo, pruv_hi): (f64, f64, f64) = ({v}, {lo}, {hi}); if !(pruv_lo <= pruv_hi) {{ pruv_ovf(\"f64_clamp bounds\") }} pruv_x.clamp(pruv_lo, pruv_hi) }}"));
                 }
@@ -9137,7 +12134,13 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     return Ok(format!("({} as {t})", self.e(arg(a, 0)?)?));
                 }
                 if f64_method(n, &[]).is_some() {
-                    let xs = f64_args(n, a, |s| if n == "f64" { self.cast_operand(s) } else { self.e(s) })?;
+                    let xs = f64_args(n, a, |s| {
+                        if n == "f64" {
+                            self.cast_operand(s)
+                        } else {
+                            self.e(s)
+                        }
+                    })?;
                     return Ok(f64_method(n, &xs).unwrap_or_default());
                 }
                 if let Some(target) = crate::intwidth::of(n) {
@@ -9145,8 +12148,12 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     if self.verified {
                         if let Some(ix) = stored_index(src, n) {
                             if !self.mut_slots.is_empty() {
-                                if let Some((binder, stored, _)) = self.mut_slot(&place_key(&ix.array)) {
-                                    if stored == n { return Ok(format!("(*{binder})")); }
+                                if let Some((binder, stored, _)) =
+                                    self.mut_slot(&place_key(&ix.array))
+                                {
+                                    if stored == n {
+                                        return Ok(format!("(*{binder})"));
+                                    }
                                 }
                             }
                             let a = self.e(&ix.array)?;
@@ -9154,15 +12161,22 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                             return Ok(format!("(unsafe {{ *{a}.get_unchecked({i}) }})"));
                         }
                     }
-                    let source = expr_ty(src).as_deref().and_then(crate::intwidth::of).unwrap_or(&crate::intwidth::I64);
+                    let source = expr_ty(src)
+                        .as_deref()
+                        .and_then(crate::intwidth::of)
+                        .unwrap_or(&crate::intwidth::I64);
                     let value = self.cast_operand(src)?;
-                    return if target.name == "usize" && matches!(src, Expr::Call(c) if c.name == "len" && source == target) {
+                    return if target.name == "usize"
+                        && matches!(src, Expr::Call(c) if c.name == "len" && source == target)
+                    {
                         Ok(value)
                     } else if !self.verified && !source.fits_in(target) {
                         Ok(format!("{}::try_from({value}).unwrap_or_else(|_| pruv_ovf(\"cast out of range\"))", target.name))
                     } else if target.is_char() && !source.fits_in(target) {
                         // P7: a proven u32 -> char (R-6t-2); Rust `as char` only takes u8
-                        Ok(format!("(unsafe {{ ::std::char::from_u32_unchecked({value}) }})"))
+                        Ok(format!(
+                            "(unsafe {{ ::std::char::from_u32_unchecked({value}) }})"
+                        ))
                     } else {
                         Ok(format!("({value} as {})", target.name))
                     };
@@ -9171,7 +12185,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     if let Expr::StrLit(lit) = arg(a, 0)? {
                         // GAPFIX15-1 (LMAPVO-G4): the byte length of a literal is a constant (no String)
                         let k = lit.value.len();
-                        return Ok(if x.ty.as_deref() == Some("usize") { format!("{k}usize") } else { format!("{k}i64") });
+                        return Ok(if x.ty.as_deref() == Some("usize") {
+                            format!("{k}usize")
+                        } else {
+                            format!("{k}i64")
+                        });
                     }
                     let value = match self.lit_call(arg(a, 0)?)? {
                         Some(s) => s,
@@ -9195,7 +12213,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                                 n0, v0
                             )));
                         }
-                        let f = if elem == "i64" { "pruv_alloc".to_string() } else { format!("pruv_alloc_{elem}") };
+                        let f = if elem == "i64" {
+                            "pruv_alloc".to_string()
+                        } else {
+                            format!("pruv_alloc_{elem}")
+                        };
                         return Ok(self.cost_buffer(format!("{}({}, {})", f, n0, v0)));
                     }
                     // Source order: n first, v later (vec![v; n] evaluates v first)
@@ -9204,13 +12226,21 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     if expr_ty(&a[0]).as_deref() == Some("usize") {
                         let layout = if elem == "i64" { self.layout(e) } else { elem };
                         let fill = match &a[1] {
-                            Expr::IntLit(lit) if crate::intwidth::of(layout).is_some_and(|w| {
-                                lit.value.parse::<i128>().is_ok_and(|v| w.min <= v && v <= w.max)
-                            }) => format!("{}{layout}", lit.value),
+                            Expr::IntLit(lit)
+                                if crate::intwidth::of(layout).is_some_and(|w| {
+                                    lit.value
+                                        .parse::<i128>()
+                                        .is_ok_and(|v| w.min <= v && v <= w.max)
+                                }) =>
+                            {
+                                format!("{}{layout}", lit.value)
+                            }
                             _ if matches!(layout, "bool" | "f64" | "i64") => v0,
                             _ => format!("({v0}) as {layout}"),
                         };
-                        return Ok(format!("{{ let pruv_n: usize = {n0}; vec![{fill}; pruv_n] }}"));
+                        return Ok(format!(
+                            "{{ let pruv_n: usize = {n0}; vec![{fill}; pruv_n] }}"
+                        ));
                     }
                     if matches!(elem, "bool" | "f64") {
                         return Ok(format!(
@@ -9234,15 +12264,20 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         if let a0 @ Expr::Var(v) = arg(a, 0)? {
                             // a borrowed binder (a viewing match arm) is not the copy (P9a-6 remaining); a fixed array
                             // `[T; N]` is a plain value, its copy is a new `Vec` (R-6t-4e, gap 11b)
-                            if self.moving.contains(&v.name) && !self.refs.contains(&v.name)
-                                && !v.ty.as_deref().is_some_and(|t| fixed_key(t).is_some()) {
+                            if self.moving.contains(&v.name)
+                                && !self.refs.contains(&v.name)
+                                && !v.ty.as_deref().is_some_and(|t| fixed_key(t).is_some())
+                            {
                                 return self.e(a0);
                             }
                         }
                         if let a0 @ Expr::FieldAccess(x) = arg(a, 0)? {
                             if let Expr::Var(v) = &*x.base {
-                                if self.moving.contains(&v.name) && !self.field_boxed(&v.ty, &x.field) && !self.is_ref_value(a0)
-                                    && !x.ty.as_deref().is_some_and(|t| fixed_key(t).is_some()) {
+                                if self.moving.contains(&v.name)
+                                    && !self.field_boxed(&v.ty, &x.field)
+                                    && !self.is_ref_value(a0)
+                                    && !x.ty.as_deref().is_some_and(|t| fixed_key(t).is_some())
+                                {
                                     return self.e(a0);
                                 }
                             }
@@ -9299,19 +12334,33 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     // layout of a narrowed [i64] cannot be an element: it is the insertion point 0 or len(a).
                     let a0 = self.arr_ref(arg(a, 0)?)?;
                     let x0 = self.e(arg(a, 1)?)?;
-                    let declared = expr_ty(arg(a, 0)?).as_deref().and_then(array_elem_name).unwrap_or("i64").to_string();
-                    let layout = if declared == "i64" { self.layout(arg(a, 0)?) } else { declared.as_str() }.to_string();
+                    let declared = expr_ty(arg(a, 0)?)
+                        .as_deref()
+                        .and_then(array_elem_name)
+                        .unwrap_or("i64")
+                        .to_string();
+                    let layout = if declared == "i64" {
+                        self.layout(arg(a, 0)?)
+                    } else {
+                        declared.as_str()
+                    }
+                    .to_string();
                     let mut head = format!("{{ let pruv_a = {a0}; let pruv_x: i64 = {x0}; ");
                     if !self.verified {
                         head.push_str(&buffer_elem_check(&declared, "pruv_x"));
                         head.push_str("if !pruv_a.windows(2).all(|pruv_w| pruv_w[0] <= pruv_w[1]) { panic!(\"pruv: arr_binary_search needs a sorted array\") } ");
                     }
-                    let search = |x: &str| format!("pruv_a.binary_search(&{x}).map(|pruv_i| pruv_i as i64).map_err(|pruv_i| pruv_i as i64)");
+                    let search = |x: &str| {
+                        format!("pruv_a.binary_search(&{x}).map(|pruv_i| pruv_i as i64).map_err(|pruv_i| pruv_i as i64)")
+                    };
                     if layout == "i64" {
                         return Ok(format!("{head}{} }}", search("pruv_x")));
                     }
                     if declared != "i64" {
-                        return Ok(format!("{head}{} }}", search(&format!("(pruv_x as {layout})"))));
+                        return Ok(format!(
+                            "{head}{} }}",
+                            search(&format!("(pruv_x as {layout})"))
+                        ));
                     }
                     return Ok(format!(
                         "{head}if pruv_x < ({layout}::MIN as i64) {{ Err(0) }} else if pruv_x > ({layout}::MAX as i64) {{ Err(pruv_a.len() as i64) }} else {{ {} }} }}",
@@ -9367,10 +12416,14 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     ));
                 }
                 if crate::check::array_grow_builtin(n) {
-                    let Expr::InoutArg(dest) = arg(a, 0)? else { return Err("missing inout place".into()); };
+                    let Expr::InoutArg(dest) = arg(a, 0)? else {
+                        return Err("missing inout place".into());
+                    };
                     if n == "arr_append" {
                         let place = self.e(&dest.expr)?;
-                        let fixed_src = crate::check::expr_ty(arg(a, 1)?).as_deref().is_some_and(|t| crate::gtype::GType::from_key(t).is_fixed());
+                        let fixed_src = crate::check::expr_ty(arg(a, 1)?)
+                            .as_deref()
+                            .is_some_and(|t| crate::gtype::GType::from_key(t).is_fixed());
                         let src = if fixed_src {
                             // a fixed `[T; N]` source is borrowed in place, not copied
                             format!("let pruv_src = &{}; ", self.e(arg(a, 1)?)?)
@@ -9379,7 +12432,8 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         };
                         let start = self.e(arg(a, 2)?)?;
                         let cnt = self.e(arg(a, 3)?)?;
-                        let mut head = format!("{{ {src}let pruv_s: i64 = {start}; let pruv_n: i64 = {cnt}; ");
+                        let mut head =
+                            format!("{{ {src}let pruv_s: i64 = {start}; let pruv_n: i64 = {cnt}; ");
                         if !self.verified {
                             head.push_str(&format!(concat!(
                                 "if pruv_s < 0 || pruv_n < 0 || pruv_s > (pruv_src.len() as i64) - pruv_n ",
@@ -9397,15 +12451,26 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         // SD-LANG-16 (R-6g4-6a, gap 61): a fixed `[T; N]` source copies like the `[T]` buffer of T
                         let src_ty = src_ty.clone().map(|t| {
                             let g = crate::gtype::GType::from_key(&t);
-                            g.fixed_shape().and_then(|(el, _)| crate::gtype::GType::array_of(el)).map_or(t, |b| b.to_key())
+                            g.fixed_shape()
+                                .and_then(|(el, _)| crate::gtype::GType::array_of(el))
+                                .map_or(t, |b| b.to_key())
                         });
-                        if dest.ty.as_deref() == src_ty.as_deref() || src_ty.as_deref() == Some("str") {   // LB6 SB
+                        if dest.ty.as_deref() == src_ty.as_deref()
+                            || src_ty.as_deref() == Some("str")
+                        {
+                            // LB6 SB
                             return Ok(format!("{head}{place}.extend_from_slice({tail}) }}"));
                         }
-                        return Ok(format!("{head}{place}.extend(({tail}).iter().map(|&x| x as i64)) }}"));
+                        return Ok(format!(
+                            "{head}{place}.extend(({tail}).iter().map(|&x| x as i64)) }}"
+                        ));
                     }
-                    let place = &self.e(&dest.expr)?;     // LB6 IF (R-6g5-2): a field place grows in place
-                    let value = if a.len() == 2 { self.e(arg(a, 1)?)? } else { String::new() };
+                    let place = &self.e(&dest.expr)?; // LB6 IF (R-6g5-2): a field place grows in place
+                    let value = if a.len() == 2 {
+                        self.e(arg(a, 1)?)?
+                    } else {
+                        String::new()
+                    };
                     if n == "arr_truncate" {
                         // SD-LANG-37 (R-6g4-7): hand `Vec::truncate` through the place; unverified code stops on n < 0
                         // with the same message as `vec_truncate` (no G6 prelude needed in an array-only program)
@@ -9417,32 +12482,60 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         ));
                     }
                     if n == "arr_reserve" {
-                        let check = if self.verified { "" } else {
+                        let check = if self.verified {
+                            ""
+                        } else {
                             "if pruv_n < 0 || pruv_n > (1i64 << 40) { pruv_ovf(\"arr_reserve length outside 0..2^40\") } "
                         };
                         self.reserved.insert(place.clone());
                         return Ok(format!("{{ let pruv_n: i64 = {value}; {check}{place}.reserve_exact((pruv_n) as usize) }}"));
                     }
-                    let declared = dest.ty.as_deref().and_then(array_elem_name).unwrap_or("i64");
+                    let declared = dest
+                        .ty
+                        .as_deref()
+                        .and_then(array_elem_name)
+                        .unwrap_or("i64");
                     let vty = if declared == "bool" { "bool" } else { "i64" };
-                    let layout = if declared == "i64" { self.layout(arg(a, 0)?) } else { declared };
-                    let elem = if layout == "i64" || vty == "bool" { "pruv_v".into() } else { format!("pruv_v as {layout}") };
-                    if a.len() > 2 {   // LB6 SX (R-6g5-5): k values in one step, from a stack array as hand Rust does
+                    let layout = if declared == "i64" {
+                        self.layout(arg(a, 0)?)
+                    } else {
+                        declared
+                    };
+                    let elem = if layout == "i64" || vty == "bool" {
+                        "pruv_v".into()
+                    } else {
+                        format!("pruv_v as {layout}")
+                    };
+                    if a.len() > 2 {
+                        // LB6 SX (R-6g5-5): k values in one step, from a stack array as hand Rust does
                         if self.verified {
                             // WASMOUT: compared in u64, so the stop is 2^40 on a 32-bit usize target (wasm32) too
-                    // R-6g4-2a: the 2^40 length stop stays in verified code (hand capacity overflow stop);
+                            // R-6g4-2a: the 2^40 length stop stays in verified code (hand capacity overflow stop);
                             // values that may call are evaluated first (arguments before the call, as unverified
                             // code and LLVM); call-free values stay inline as in hand Rust `extend_from_slice(&[..])`
-                            let srcs = a[1..].iter().map(|v| self.e(v)).collect::<Result<Vec<_>, _>>()?;
+                            let srcs = a[1..]
+                                .iter()
+                                .map(|v| self.e(v))
+                                .collect::<Result<Vec<_>, _>>()?;
                             let k = a.len() - 1;
                             let mut head = String::new();
                             let vals: Vec<String> = if srcs.iter().all(|s| !s.contains('(')) {
-                                srcs.iter().map(|s| if elem == "pruv_v" { s.clone() } else { format!("({s}) as {layout}") }).collect()
+                                srcs.iter()
+                                    .map(|s| {
+                                        if elem == "pruv_v" {
+                                            s.clone()
+                                        } else {
+                                            format!("({s}) as {layout}")
+                                        }
+                                    })
+                                    .collect()
                             } else {
                                 for (i, s) in srcs.iter().enumerate() {
                                     head.push_str(&format!("let pruv_v{i}: {vty} = {s}; "));
                                 }
-                                (0..k).map(|i| elem.replace("pruv_v", &format!("pruv_v{i}"))).collect()
+                                (0..k)
+                                    .map(|i| elem.replace("pruv_v", &format!("pruv_v{i}")))
+                                    .collect()
                             };
                             return Ok(format!("{{ {head}if ({place}.len() as u64) > (1u64 << 40) - {k} {{ panic!(\"pruv: arithmetic error: arr_push length exceeds 2^40\") }} {place}.extend_from_slice(&[{}]) }}", vals.join(", ")));
                         }
@@ -9455,8 +12548,13 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         for i in 0..k {
                             check.push_str(&buffer_elem_check(declared, &format!("pruv_v{i}")));
                         }
-                        let vals: Vec<String> = (0..k).map(|i| elem.replace("pruv_v", &format!("pruv_v{i}"))).collect();
-                        return Ok(format!("{{ {head}{check}{place}.extend_from_slice(&[{}]) }}", vals.join(", ")));
+                        let vals: Vec<String> = (0..k)
+                            .map(|i| elem.replace("pruv_v", &format!("pruv_v{i}")))
+                            .collect();
+                        return Ok(format!(
+                            "{{ {head}{check}{place}.extend_from_slice(&[{}]) }}",
+                            vals.join(", ")
+                        ));
                     }
                     // WASMOUT: compared in u64, so the stop is 2^40 on a 32-bit usize target (wasm32) too
                     // R-6g4-2a: the 2^40 length stop is emitted in verified code too (hand capacity overflow stop)
@@ -9465,7 +12563,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     if !self.verified {
                         check.push_str(&buffer_elem_check(declared, "pruv_v"));
                     }
-                    return Ok(format!("{{ let pruv_v: {vty} = {value}; {check}{place}.push({elem}) }}"));
+                    return Ok(format!(
+                        "{{ let pruv_v: {vty} = {value}; {check}{place}.push({elem}) }}"
+                    ));
                 }
                 if let Some(method) = n.strip_prefix("pruv_unicode_") {
                     let c = self.e(&a[0])?;
@@ -9477,7 +12577,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 }
                 if n == "sha256" {
                     let bytes = self.arr_ref(arg(a, 0)?)?;
-                    return Ok(self.cost_buffer(format!("<::sha2::Sha256 as ::sha2::Digest>::digest({bytes}).to_vec()")));
+                    return Ok(self.cost_buffer(format!(
+                        "<::sha2::Sha256 as ::sha2::Digest>::digest({bytes}).to_vec()"
+                    )));
                 }
                 if n == "pruv_chars_count" {
                     let text = self.borrowed_value(arg(a, 0)?)?;
@@ -9497,26 +12599,42 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     });
                 }
                 if n == "pruv_int_max" {
-                    return Ok(format!("::core::cmp::max({}, {})", self.e(&a[0])?, self.e(&a[1])?));
+                    return Ok(format!(
+                        "::core::cmp::max({}, {})",
+                        self.e(&a[0])?,
+                        self.e(&a[1])?
+                    ));
                 }
                 if n == "pruv_int_min" {
-                    return Ok(format!("::core::cmp::min({}, {})", self.e(&a[0])?, self.e(&a[1])?));
+                    return Ok(format!(
+                        "::core::cmp::min({}, {})",
+                        self.e(&a[0])?,
+                        self.e(&a[1])?
+                    ));
                 }
                 if n == "pruv_div_ceil" {
                     let ty = x.ty.as_deref().ok_or("missing div_ceil type")?;
                     let (lhs, rhs) = (self.e(&a[0])?, self.e(&a[1])?);
-                    return Ok(if self.verified { format!("({lhs}).div_ceil({rhs})") } else {
+                    return Ok(if self.verified {
+                        format!("({lhs}).div_ceil({rhs})")
+                    } else {
                         format!("{{ let (pruv_a, pruv_b): ({ty}, {ty}) = ({lhs}, {rhs}); if pruv_b == 0 {{ pruv_ovf(\"division outside domain\") }} pruv_a.div_ceil(pruv_b) }}")
                     });
                 }
                 if matches!(n, "pruv_slice_sum" | "pruv_slice_count") {
                     let place = self.e(&a[0])?;
-                    if n == "pruv_slice_count" { return Ok(format!("({place}).iter().count()")); }
+                    if n == "pruv_slice_count" {
+                        return Ok(format!("({place}).iter().count()"));
+                    }
                     if !self.verified {
-                        return Ok(format!("({place}).iter().fold(0i64, |acc, &item| pruv_add(acc, item as i64))"));
+                        return Ok(format!(
+                            "({place}).iter().fold(0i64, |acc, &item| pruv_add(acc, item as i64))"
+                        ));
                     }
                     if self.layout(&a[0]) != "i64" {
-                        return Ok(format!("({place}).iter().map(|&item| item as i64).sum::<i64>()"));
+                        return Ok(format!(
+                            "({place}).iter().map(|&item| item as i64).sum::<i64>()"
+                        ));
                     }
                     return Ok(format!("({place}).iter().sum::<i64>()"));
                 }
@@ -9529,25 +12647,46 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 if matches!(n, "pruv_matches_count" | "pruv_rfind_char") {
                     let text = self.borrowed_value(&a[0])?;
                     let pattern = self.e(&a[1])?;
-                    return Ok(if n == "pruv_matches_count" { format!("({text}).matches({pattern}).count()") }
-                        else { format!("({text}).rfind({pattern})") });
+                    return Ok(if n == "pruv_matches_count" {
+                        format!("({text}).matches({pattern}).count()")
+                    } else {
+                        format!("({text}).rfind({pattern})")
+                    });
                 }
                 if n == "pruv_utf16_count" {
-                    return Ok(format!("({}).encode_utf16().count()", self.borrowed_value(&a[0])?));
+                    return Ok(format!(
+                        "({}).encode_utf16().count()",
+                        self.borrowed_value(&a[0])?
+                    ));
                 }
                 if n == "pruv_lines_count" {
-                    return Ok(format!("({}).lines().count()", self.borrowed_value(arg(a, 0)?)?));
+                    return Ok(format!(
+                        "({}).lines().count()",
+                        self.borrowed_value(arg(a, 0)?)?
+                    ));
                 }
                 if n == "pruv_slice_fill" {
-                    let Expr::InoutArg(dst) = arg(a, 0)? else { return Err("expected fill destination".into()); };
+                    let Expr::InoutArg(dst) = arg(a, 0)? else {
+                        return Err("expected fill destination".into());
+                    };
                     let place = self.e(&dst.expr)?;
                     let value = self.e(arg(a, 1)?)?;
                     let elem = dst.ty.as_deref().and_then(array_elem_name).unwrap_or("f64");
-                    let layout = if elem == "i64" { self.layout(&dst.expr) } else { elem };
-                    if matches!(layout, "i64" | "f64" | "bool") { return Ok(format!("{place}.fill({value})")); }
-                    if self.verified { return Ok(format!("{place}.fill(({value}) as {layout})")); }
+                    let layout = if elem == "i64" {
+                        self.layout(&dst.expr)
+                    } else {
+                        elem
+                    };
+                    if matches!(layout, "i64" | "f64" | "bool") {
+                        return Ok(format!("{place}.fill({value})"));
+                    }
+                    if self.verified {
+                        return Ok(format!("{place}.fill(({value}) as {layout})"));
+                    }
                     let guard = buffer_elem_check(elem, "pruv_v");
-                    return Ok(format!("{{ let pruv_v: i64 = {value}; {guard}{place}.fill(pruv_v as {layout}) }}"));
+                    return Ok(format!(
+                        "{{ let pruv_v: i64 = {value}; {guard}{place}.fill(pruv_v as {layout}) }}"
+                    ));
                 }
                 if n == "arr_sort" {
                     // P19 (R-6z2-3): std sort_unstable in place
@@ -9558,12 +12697,16 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     return Ok(format!("{name}.sort_unstable()"));
                 }
                 if n == "pruv_copy_slices" {
-                    let Expr::InoutArg(dst) = &a[0] else { return Err("expected copy destination".into()); };
+                    let Expr::InoutArg(dst) = &a[0] else {
+                        return Err("expected copy destination".into());
+                    };
                     let target = self.e(&dst.expr)?;
                     let src = self.e(&a[3])?;
                     let (lo, hi) = (self.e(&a[1])?, self.e(&a[2])?);
                     let (start, end) = (self.e(&a[4])?, self.e(&a[5])?);
-                    return Ok(format!("({target})[{lo}..{hi}].copy_from_slice(&({src})[{start}..{end}])"));
+                    return Ok(format!(
+                        "({target})[{lo}..{hi}].copy_from_slice(&({src})[{start}..{end}])"
+                    ));
                 }
                 if matches!(n, "copy_range" | "copy_within") {
                     // L-copy-range: dst[i..i+n].copy_from_slice(&src[j..j+n]); i, src, j, n bound once in source order
@@ -9636,13 +12779,25 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         format!("&pruv_a[{}]", rng)
                     };
                     let tail = if order == "le" && matches!(nb, 1 | 2 | 4 | 8) {
-                        let ty = if nb == 8 && x.ty.as_deref() != Some("u64") { "i64".into() } else { format!("u{}", 8 * nb) };
+                        let ty = if nb == 8 && x.ty.as_deref() != Some("u64") {
+                            "i64".into()
+                        } else {
+                            format!("u{}", 8 * nb)
+                        };
                         let word = format!("{ty}::from_le_bytes(<[u8; {nb}] as ::std::convert::TryFrom<&[u8]>>::try_from({sl}).unwrap())");
-                        if x.ty.as_deref() == Some("i64") && nb < 8 { format!("{word} as i64") } else { word }
+                        if x.ty.as_deref() == Some("i64") && nb < 8 {
+                            format!("{word} as i64")
+                        } else {
+                            word
+                        }
                     } else if nb == 8 {
                         format!("i64::from_{}_bytes(<[u8; 8] as ::std::convert::TryFrom<&[u8]>>::try_from({}).unwrap())", order, sl)
                     } else {
-                        let byte_range = if order == "le" { format!("..{}", nb) } else { format!("{}..", 8 - nb) };
+                        let byte_range = if order == "le" {
+                            format!("..{}", nb)
+                        } else {
+                            format!("{}..", 8 - nb)
+                        };
                         format!(
                             "let mut pruv_w = [0u8; 8]; pruv_w[{}].copy_from_slice({}); u64::from_{}_bytes(pruv_w) as i64",
                             byte_range, sl, order
@@ -9650,11 +12805,19 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     };
                     let buf = arg(a, 0)?;
                     let a0 = if let Expr::Var(v) = buf {
-                        if expr_ty(buf).as_deref().and_then(fixed_key).is_some() { format!("&{}[..]", v.name) }
-                        else { self.arr_ref(buf)? }
-                    } else { self.arr_ref(buf)? };
+                        if expr_ty(buf).as_deref().and_then(fixed_key).is_some() {
+                            format!("&{}[..]", v.name)
+                        } else {
+                            self.arr_ref(buf)?
+                        }
+                    } else {
+                        self.arr_ref(buf)?
+                    };
                     let a1 = self.e(arg(a, 1)?)?;
-                    return Ok(format!("{{ let pruv_a: &[u8] = {}; let pruv_i: i64 = {}; {}{} }}", a0, a1, chk, tail));
+                    return Ok(format!(
+                        "{{ let pruv_a: &[u8] = {}; let pruv_i: i64 = {}; {}{} }}",
+                        a0, a1, chk, tail
+                    ));
                 }
                 if matches!(n, "store_be" | "store_le") {
                     let order = &n[n.len() - 2..];
@@ -9664,7 +12827,12 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                             Expr::Var(v) => v.name.clone(),
                             place => self.e(place)?,
                         },
-                        other => return Err(format!("codegen: inout operand is not a variable: {:?}", other)),
+                        other => {
+                            return Err(format!(
+                                "codegen: inout operand is not a variable: {:?}",
+                                other
+                            ))
+                        }
                     };
                     let chk = if self.verified {
                         String::new()
@@ -9685,7 +12853,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     if order == "le" && matches!(nb, 1 | 2 | 4 | 8) {
                         return Ok(format!("{{ let pruv_i: i64 = {a1}; let pruv_w: i64 = {a2}; {chk}{dst}.copy_from_slice(&(pruv_w as u{}).to_le_bytes()); }}", nb * 8));
                     }
-                    let byte_range = if order == "le" { format!("..{}", nb) } else { format!("{}..", 8 - nb) };
+                    let byte_range = if order == "le" {
+                        format!("..{}", nb)
+                    } else {
+                        format!("{}..", 8 - nb)
+                    };
                     return Ok(format!(
                         "{{ let pruv_i: i64 = {}; let pruv_w: i64 = {}; {}{}.copy_from_slice(&(pruv_w as u64).to_{}_bytes()[{}]); }}",
                         a1, a2, chk, dst, order, byte_range
@@ -9696,8 +12868,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     let input = arg(a, 0)?;
                     let mut value = self.e(input)?;
                     // P3: u64/usize values above i64::MAX print as themselves, so only widths inside i64 are widened
-                    if expr_ty(input).as_deref().and_then(crate::intwidth::of)
-                        .is_some_and(|w| w.name != "i64" && w.fits_in(&crate::intwidth::I64)) {
+                    if expr_ty(input)
+                        .as_deref()
+                        .and_then(crate::intwidth::of)
+                        .is_some_and(|w| w.name != "i64" && w.fits_in(&crate::intwidth::I64))
+                    {
                         value = format!("({value} as {})", crate::intwidth::I64.name);
                     }
                     return Ok(format!("println!(\"{{}}\", {value})"));
@@ -9716,7 +12891,8 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 }
                 if n == "trailing_zeros" {
                     let input = arg(a, 0)?;
-                    let ty = crate::check::expr_ty(input).as_deref()
+                    let ty = crate::check::expr_ty(input)
+                        .as_deref()
                         .ok_or_else(|| "missing trailing_zeros argument type".to_string())?;
                     // usize and isize count 64 bits (R-6p-20b) on every target, without a 32-bit temporary.
                     let (value, ty) = match ty {
@@ -9735,7 +12911,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         self.arr_ref(arg(a, 0)?)?
                     };
                     let i0 = self.e(arg(a, 1)?)?;
-                    if expr_ty(&a[1]).as_deref() == Some("usize") { return Ok(format!("({s0}).is_char_boundary({i0})")); }
+                    if expr_ty(&a[1]).as_deref() == Some("usize") {
+                        return Ok(format!("({s0}).is_char_boundary({i0})"));
+                    }
                     return Ok(format!("pruv_str_boundary({}, {})", s0, i0));
                 }
                 if n == "floor_char_boundary" {
@@ -9746,7 +12924,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         self.arr_ref(arg(a, 0)?)?
                     };
                     let i0 = self.e(arg(a, 1)?)?;
-                    let chk = if self.verified { "" } else { "if pruv_fi < 0 { pruv_oob(pruv_fi, pruv_fs.len()) } " };
+                    let chk = if self.verified {
+                        ""
+                    } else {
+                        "if pruv_fi < 0 { pruv_oob(pruv_fi, pruv_fs.len()) } "
+                    };
                     return Ok(format!(
                         // match scrutinee: a temporary String argument lives to the end of the match (no E0716)
                         "(match ({}, ({}) as i64) {{ (pruv_fs, pruv_fi) => {{ let pruv_fs: &str = pruv_fs; {}pruv_fs.floor_char_boundary(pruv_fi as usize) as i64 }} }})",
@@ -9761,7 +12943,10 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         self.need_shift.insert(n.to_string());
                         return Ok(format!("{}({}, {})", helper, a0, a1));
                     }
-                    return Ok(format!("(((({}) as u64) {} (({}) as u32)) as i64)", a0, op, a1));
+                    return Ok(format!(
+                        "(((({}) as u64) {} (({}) as u32)) as i64)",
+                        a0, op, a1
+                    ));
                 }
                 if is_wrap_rust(n) {
                     // P2 batch 3: wraps by definition, same text with and without --no-verify
@@ -9776,13 +12961,20 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     return Ok(format!("({} {} {})", a0, op, a1));
                 }
                 if n == "str_from_utf8_view" {
-                    return Ok(format!("::core::str::from_utf8({}).ok()", self.arr_ref(arg(a, 0)?)?));
+                    return Ok(format!(
+                        "::core::str::from_utf8({}).ok()",
+                        self.arr_ref(arg(a, 0)?)?
+                    ));
                 }
                 if n == "utf8_valid" {
-                    return Ok(format!("::core::str::from_utf8({}).is_ok()", self.arr_ref(arg(a, 0)?)?));
+                    return Ok(format!(
+                        "::core::str::from_utf8({}).is_ok()",
+                        self.arr_ref(arg(a, 0)?)?
+                    ));
                 }
                 if n == "str_from_utf8" {
-                    let checked = self.verified || matches!(e, Expr::Call(c) if c as *const Call as usize == self.utf8_ok);
+                    let checked = self.verified
+                        || matches!(e, Expr::Call(c) if c as *const Call as usize == self.utf8_ok);
                     // LG33 (G-DB54-2): the owned local at its last use (last_copy) becomes the String's buffer
                     if !self.cost {
                         if let a0 @ Expr::Var(v) = arg(a, 0)? {
@@ -9803,11 +12995,14 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     if checked {
                         return Ok(format!("{{ let pruv_b: &[u8] = {}; unsafe {{ ::std::string::String::from_utf8_unchecked(pruv_b.to_vec()) }} }}", b));
                     }
-                    return Ok(format!(concat!(
+                    return Ok(format!(
+                        concat!(
                         "{{ let pruv_b: &[u8] = {}; match ::core::str::from_utf8(pruv_b) {{ ",
                         "Ok(pruv_s) => ::std::string::String::from(pruv_s), ",
                         "Err(_) => panic!(\"pruv: invalid UTF-8 (len {{}})\", pruv_b.len()), }} }}"
-                    ), b));
+                    ),
+                        b
+                    ));
                 }
                 if n == "str_into_bytes" {
                     return Ok(format!("({}).into_bytes()", self.e(arg(a, 0)?)?));
@@ -9821,7 +13016,10 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     let lo = self.idx_i64(arg(a, 1)?)?;
                     let hi = self.idx_i64(arg(a, 2)?)?;
                     if x.ty.as_deref() == Some("str") {
-                        let string_source = matches!(expr_ty(source).as_deref(), Some("str" | "string" | "boxed_str"));
+                        let string_source = matches!(
+                            expr_ty(source).as_deref(),
+                            Some("str" | "string" | "boxed_str")
+                        );
                         if self.verified && !string_source {
                             return Ok(format!("unsafe {{ ::core::str::from_utf8_unchecked(({}).get_unchecked((({}) as usize)..(({}) as usize))) }}", b, lo, hi));
                         }
@@ -9856,7 +13054,10 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                             "&pruv_a[(pruv_lo as usize)..(pruv_hi as usize)] }} }}"
                         ), b, lo, hi));
                     }
-                    return Ok(format!("unsafe {{ ({}).get_unchecked((({}) as usize)..(({}) as usize)) }}", b, lo, hi));
+                    return Ok(format!(
+                        "unsafe {{ ({}).get_unchecked((({}) as usize)..(({}) as usize)) }}",
+                        b, lo, hi
+                    ));
                 }
                 if n == "substr" {
                     // G2 B2: argument evaluation order s -> lo -> hi
@@ -9879,7 +13080,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 }
                 if matches!(n, "pruv_vec_join" | "vec_join") && !self.fmap.contains_key(n) {
                     if let Some(list) = self.view_list_arg(x).or_else(|| match x.args.first() {
-                        Some(Expr::Var(v)) if v.ty.as_deref() == Some("vec<string>") => Some(v.name.clone()),
+                        Some(Expr::Var(v)) if v.ty.as_deref() == Some("vec<string>") => {
+                            Some(v.name.clone())
+                        }
                         _ => None,
                     }) {
                         // LG6-VJ (R-6g9-16): hand `parts.join(sep)` (a String for str views, a Vec<u8> for [u8]);
@@ -9894,28 +13097,54 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         ));
                     }
                 }
-                if matches!(n, "swap" | "replace") && !self.fmap.contains_key(n)
-                    && matches!(a.first(), Some(Expr::InoutArg(_))) {
+                if matches!(n, "swap" | "replace")
+                    && !self.fmap.contains_key(n)
+                    && matches!(a.first(), Some(Expr::InoutArg(_)))
+                {
                     return self.mem_call(n, a); // R-6g9-12: std::mem::swap / std::mem::replace
                 }
-                if let Some(adapter)=self.prog.closures.values.get(n) {
-                    let prefix=if adapter.trusted{"&mut "}else{""};
-                    let mut args=Vec::new();
-                    let mut params=Vec::new();
-                    for (i,p) in adapter.params.iter().enumerate(){
-                        let arg=format!("pruv_arg_{i}");
-                        params.push(format!("{arg}: {}",self.closure_arg_type(p)));
+                if let Some(adapter) = self.prog.closures.values.get(n) {
+                    let prefix = if adapter.trusted { "&mut " } else { "" };
+                    let mut args = Vec::new();
+                    let mut params = Vec::new();
+                    for (i, p) in adapter.params.iter().enumerate() {
+                        let arg = format!("pruv_arg_{i}");
+                        params.push(format!("{arg}: {}", self.closure_arg_type(p)));
                         args.push(arg);
                     }
                     for p in &adapter.captures {
-                        let e=Expr::Var(Var{line:x.line,col:x.col,name:p.name.clone(),ty:Some(p.ty.clone())});
-                        args.push(if p.mode_pos.is_some(){self.mut_ref(&p.name)}else if p.take{p.name.clone()}
-                            else if key_is_collection_owner(&p.ty){self.cref(&e)?}else if self.is_ext(Some(&p.ty)){self.view(&e)?}
-                            else if is_array_name(&p.ty)||p.ty=="str"{self.arr_ref(&e)?}else{self.e(&e)?});
+                        let e = Expr::Var(Var {
+                            line: x.line,
+                            col: x.col,
+                            name: p.name.clone(),
+                            ty: Some(p.ty.clone()),
+                        });
+                        args.push(if p.mode_pos.is_some() {
+                            self.mut_ref(&p.name)
+                        } else if p.take {
+                            p.name.clone()
+                        } else if key_is_collection_owner(&p.ty) {
+                            self.cref(&e)?
+                        } else if self.is_ext(Some(&p.ty)) {
+                            self.view(&e)?
+                        } else if is_array_name(&p.ty) || p.ty == "str" {
+                            self.arr_ref(&e)?
+                        } else {
+                            self.e(&e)?
+                        });
                     }
-                    return Ok(format!("{prefix}|{}| {}({})",params.join(", "),adapter.target,args.join(", ")));
+                    return Ok(format!(
+                        "{prefix}|{}| {}({})",
+                        params.join(", "),
+                        adapter.target,
+                        args.join(", ")
+                    ));
                 }
-                let callee: Option<&'a Function> = if self.g6 { self.fmap.get(n).copied() } else { None };
+                let callee: Option<&'a Function> = if self.g6 {
+                    self.fmap.get(n).copied()
+                } else {
+                    None
+                };
                 if let Some(cf) = callee {
                     if cf.trusted() {
                         if let Some(fg) = self.fg.as_mut() {
@@ -9925,18 +13154,25 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     }
                 }
                 let mut args: Vec<String> = self.user_call_args(n, a, callee)?;
-                if let Some(p)=self.prog.closures.calls.get(n){return Ok(format!("{p}({})",args.join(", ")));}
+                if let Some(p) = self.prog.closures.calls.get(n) {
+                    return Ok(format!("{p}({})", args.join(", ")));
+                }
                 let mut captured = Vec::new();
                 if self.cost && self.fmap.contains_key(n) {
                     for (i, arg) in args.iter().enumerate() {
                         captured.push(format!("let pruv_cost_arg_{} = {};", i, arg));
                     }
-                    args = (0..args.len()).map(|i| format!("pruv_cost_arg_{}", i)).collect();
+                    args = (0..args.len())
+                        .map(|i| format!("pruv_cost_arg_{}", i))
+                        .collect();
                     captured.push(self.cost_call(n, &args));
                 }
                 if self.small_call == x as *const Call as usize {
                     let extra: String = args.iter().map(|a| format!(", {}", a)).collect();
-                    return Ok(format!("{}__pruv_small(&mut pruv_sb_{}{})", n, self.small_buf, extra));
+                    return Ok(format!(
+                        "{}__pruv_small(&mut pruv_sb_{}{})",
+                        n, self.small_buf, extra
+                    ));
                 }
                 let mut name = n.to_string();
                 if self.explicit {
@@ -9945,14 +13181,23 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     name.push_str("__pruv_body"); // the caller proved the requires (T0: or passes the length guard)
                 }
                 let base = name.split("::<").next().unwrap_or("").to_string();
-                if !base.contains("::") && (self.vars.contains_key(&base) || self.bound.contains(&base)) {
+                if !base.contains("::")
+                    && (self.vars.contains_key(&base) || self.bound.contains(&base))
+                {
                     // HC-3: a parameter or local named like the callee shadows the fn item in Rust
                     name.insert_str(0, "self::");
                 }
                 let call = format!("{}({})", name, args.join(", "));
-                Ok(if captured.is_empty() { call } else { format!("{{ {} {} }}", captured.join(" "), call) })
+                Ok(if captured.is_empty() {
+                    call
+                } else {
+                    format!("{{ {} {} }}", captured.join(" "), call)
+                })
             }
-            other => Err(format!("codegen: contract-only expression in code: {:?}", other)),
+            other => Err(format!(
+                "codegen: contract-only expression in code: {:?}",
+                other
+            )),
         }
     }
 }
@@ -9962,8 +13207,13 @@ pub(crate) fn tuple_contract_converter(s: &StructDecl) -> R<String> {
     for f in &s.fields {
         fields.push(try_conv(&f.ty, &format!("v.{}", f.name))?);
     }
-    Ok(format!("#[inline]\nfn pruv_to_c__{}(v: {}) -> {} {{ ({}) }}",
-        s.name, rty(&s.name, false), try_cty(&s.name)?, fields.join(", ")))
+    Ok(format!(
+        "#[inline]\nfn pruv_to_c__{}(v: {}) -> {} {{ ({}) }}",
+        s.name,
+        rty(&s.name, false),
+        try_cty(&s.name)?,
+        fields.join(", ")
+    ))
 }
 
 /// G6 A3 (foreign_shim.py build_shim): the A2 boundary helpers of a concrete G6 program, discovered by generating every
@@ -10007,7 +13257,11 @@ pub fn same_field_path(x: &Expr, name: &str, fields: &[String]) -> bool {
         Expr::Var(v) => {
             v.name == name
                 && path.len() == fields.len()
-                && path.iter().rev().zip(fields.iter()).all(|(a, b)| *a == b.as_str())
+                && path
+                    .iter()
+                    .rev()
+                    .zip(fields.iter())
+                    .all(|(a, b)| *a == b.as_str())
         }
         _ => false,
     }
@@ -10053,15 +13307,25 @@ pub(crate) fn utf8_checked(st: &If) -> usize {
                 todo.push(&b.left);
                 todo.push(&b.right);
             }
-            Expr::Call(u) if u.name == "utf8_valid" && u.args.len() == 1
-                && matches!(&u.args[0], Expr::Var(y) if &y.name == x) => return c as *const Call as usize,
+            Expr::Call(u)
+                if u.name == "utf8_valid"
+                    && u.args.len() == 1
+                    && matches!(&u.args[0], Expr::Var(y) if &y.name == x) =>
+            {
+                return c as *const Call as usize
+            }
             _ => {}
         }
     }
     0
 }
 
-pub fn gen_rust_any(prog: &Program, verified: bool, trust_callers: bool, budget: u64) -> Result<String, GenError> {
+pub fn gen_rust_any(
+    prog: &Program,
+    verified: bool,
+    trust_callers: bool,
+    budget: u64,
+) -> Result<String, GenError> {
     gen_rust_ex(prog, verified, trust_callers, budget, "requires", &[]).map(|(text, _)| text)
 }
 
@@ -10086,7 +13350,15 @@ pub fn gen_rust_ex(
     foreign_checks: &str,
     externs: &[(String, String)],
 ) -> Result<(String, Option<String>), GenError> {
-    gen_rust_ex_g4(prog, None, verified, trust_callers, budget, foreign_checks, externs)
+    gen_rust_ex_g4(
+        prog,
+        None,
+        verified,
+        trust_callers,
+        budget,
+        foreign_checks,
+        externs,
+    )
 }
 
 /// `gen_rust_ex` for a program of explicit visibility mode (G4 A2): it always goes through the specialization plan, which
@@ -10100,7 +13372,16 @@ pub fn gen_rust_ex_g4(
     foreign_checks: &str,
     externs: &[(String, String)],
 ) -> Result<(String, Option<String>), GenError> {
-    gen_rust_ex_g4_with_entries(prog, g4, verified, trust_callers, budget, foreign_checks, externs, false)
+    gen_rust_ex_g4_with_entries(
+        prog,
+        g4,
+        verified,
+        trust_callers,
+        budget,
+        foreign_checks,
+        externs,
+        false,
+    )
 }
 
 pub fn gen_rust_ex_g4_with_entries(
@@ -10114,7 +13395,9 @@ pub fn gen_rust_ex_g4_with_entries(
     proven_entries: bool,
 ) -> Result<(String, Option<String>), GenError> {
     if !matches!(foreign_checks, "requires" | "all" | "off") {
-        return Err(GenError::Msg("foreign_checks must be requires, all or off".to_string()));
+        return Err(GenError::Msg(
+            "foreign_checks must be requires, all or off".to_string(),
+        ));
     }
     if crate::typeinfo::first_g3_use(prog).is_some() || g4.is_some() {
         // GAPFIX-12 R-6f-9b: mono drops `decreases` from specialised copies, so proof reads are marked first (OR-only;
@@ -10132,14 +13415,35 @@ pub fn gen_rust_ex_g4_with_entries(
             crate::mono::MonoError::Limit(p) => GenError::Diag(p),
             crate::mono::MonoError::Internal(m) => GenError::Msg(m),
         })?;
-        return gen_rust_concrete_with_entries(&plan.program, verified, trust_callers, budget, foreign_checks, externs, proven_entries);
+        return gen_rust_concrete_with_entries(
+            &plan.program,
+            verified,
+            trust_callers,
+            budget,
+            foreign_checks,
+            externs,
+            proven_entries,
+        );
     }
-    gen_rust_concrete_with_entries(prog, verified, trust_callers, budget, foreign_checks, externs, proven_entries)
+    gen_rust_concrete_with_entries(
+        prog,
+        verified,
+        trust_callers,
+        budget,
+        foreign_checks,
+        externs,
+        proven_entries,
+    )
 }
 
 /// Pruv -> Rust source. Err is the str(e) at the place where Python raises an Exception. A generic program is
 /// specialized first; a specialization limit is reported as "specialization_limit: <message>".
-pub fn gen_rust(prog: &Program, verified: bool, trust_callers: bool, budget: u64) -> Result<String, String> {
+pub fn gen_rust(
+    prog: &Program,
+    verified: bool,
+    trust_callers: bool,
+    budget: u64,
+) -> Result<String, String> {
     gen_rust_any(prog, verified, trust_callers, budget).map_err(|e| match e {
         GenError::Msg(m) => m,
         GenError::Diag(p) => format!("{}: {}", p.code, p.message),
@@ -10147,11 +13451,18 @@ pub fn gen_rust(prog: &Program, verified: bool, trust_callers: bool, budget: u64
 }
 
 /// The generator proper, for a CONCRETE program (no type parameters; a plan.program of mono.rs, or a program without G3).
-pub fn gen_rust_concrete(prog: &Program, verified: bool, trust_callers: bool, budget: u64) -> Result<String, String> {
-    gen_rust_concrete_ex(prog, verified, trust_callers, budget, "requires", &[]).map(|(text, _)| text).map_err(|e| match e {
-        GenError::Msg(m) => m,
-        GenError::Diag(p) => format!("{}: {}", p.code, p.message),
-    })
+pub fn gen_rust_concrete(
+    prog: &Program,
+    verified: bool,
+    trust_callers: bool,
+    budget: u64,
+) -> Result<String, String> {
+    gen_rust_concrete_ex(prog, verified, trust_callers, budget, "requires", &[])
+        .map(|(text, _)| text)
+        .map_err(|e| match e {
+            GenError::Msg(m) => m,
+            GenError::Diag(p) => format!("{}: {}", p.code, p.message),
+        })
 }
 
 /// `gen_rust_concrete` with the G6 boundary check mode and the --rust-extern specs; also returns the manifest text
@@ -10164,7 +13475,15 @@ pub fn gen_rust_concrete_ex(
     foreign_checks: &str,
     externs: &[(String, String)],
 ) -> Result<(String, Option<String>), GenError> {
-    gen_rust_concrete_with_entries(prog, verified, trust_callers, budget, foreign_checks, externs, false)
+    gen_rust_concrete_with_entries(
+        prog,
+        verified,
+        trust_callers,
+        budget,
+        foreign_checks,
+        externs,
+        false,
+    )
 }
 
 pub fn gen_rust_concrete_with_entries(
@@ -10176,7 +13495,17 @@ pub fn gen_rust_concrete_with_entries(
     externs: &[(String, String)],
     proven_entries: bool,
 ) -> Result<(String, Option<String>), GenError> {
-    gen_rust_concrete_core(prog, verified, trust_callers, budget, foreign_checks, externs, proven_entries, None).map(|(s, m, _)| (s, m))
+    gen_rust_concrete_core(
+        prog,
+        verified,
+        trust_callers,
+        budget,
+        foreign_checks,
+        externs,
+        proven_entries,
+        None,
+    )
+    .map(|(s, m, _)| (s, m))
 }
 
 /// G4b-2: one `trusted rust fn` of the concrete program, as the trust report lists it.
@@ -10199,7 +13528,8 @@ pub struct TrustedFnInfo {
 pub struct TrustData {
     pub trusted: Vec<TrustedFnInfo>,
     /// package name ("" = program package) -> sorted, deduplicated (op, type_args)
-    pub catalog: std::collections::BTreeMap<String, std::collections::BTreeSet<(String, Vec<String>)>>,
+    pub catalog:
+        std::collections::BTreeMap<String, std::collections::BTreeSet<(String, Vec<String>)>>,
 }
 
 /// G4b-2: runs the Rust-source generator in memory for a CONCRETE program and keeps only its trust data.
@@ -10211,8 +13541,17 @@ pub fn gen_rust_trust_data(
     foreign_checks: &str,
     externs: &[(String, String)],
 ) -> Result<TrustData, GenError> {
-    gen_rust_concrete_core(prog, verified, trust_callers, budget, foreign_checks, externs, false, None)
-        .map(|(_, _, t)| t)
+    gen_rust_concrete_core(
+        prog,
+        verified,
+        trust_callers,
+        budget,
+        foreign_checks,
+        externs,
+        false,
+        None,
+    )
+    .map(|(_, _, t)| t)
 }
 
 pub fn gen_rust_napi(
@@ -10223,8 +13562,16 @@ pub fn gen_rust_napi(
     externs: &[(String, String)],
     asynchronous: &HashSet<String>,
 ) -> Result<(String, Option<String>), GenError> {
-    gen_rust_napi_states(prog, verified, budget, foreign_checks, externs, asynchronous, &[])
-        .map(|(s, m, _)| (s, m))
+    gen_rust_napi_states(
+        prog,
+        verified,
+        budget,
+        foreign_checks,
+        externs,
+        asynchronous,
+        &[],
+    )
+    .map(|(s, m, _)| (s, m))
 }
 
 /// Return the generated source, manifest and whether the emitted catalog uses proc_run.
@@ -10237,8 +13584,17 @@ pub fn gen_rust_napi_states(
     asynchronous: &HashSet<String>,
     states: &[String],
 ) -> Result<(String, Option<String>, bool), GenError> {
-    gen_rust_concrete_core(prog, verified, false, budget, foreign_checks, externs, false, Some((asynchronous, states)))
-        .map(|(s, m, trust)| (s, m, trust.uses_proc_run()))
+    gen_rust_concrete_core(
+        prog,
+        verified,
+        false,
+        budget,
+        foreign_checks,
+        externs,
+        false,
+        Some((asynchronous, states)),
+    )
+    .map(|(s, m, trust)| (s, m, trust.uses_proc_run()))
 }
 
 fn gen_rust_concrete_core(
@@ -10253,9 +13609,18 @@ fn gen_rust_concrete_core(
     napi: Option<(&HashSet<String>, &[String])>,
 ) -> Result<(String, Option<String>, TrustData), GenError> {
     if !matches!(foreign_checks, "requires" | "all" | "off") {
-        return Err(GenError::Msg("foreign_checks must be requires, all or off".to_string()));
+        return Err(GenError::Msg(
+            "foreign_checks must be requires, all or off".to_string(),
+        ));
     }
-    if let Some(e) = crate::typeinfo::g2_unimplemented_error(prog, "codegen", None, &["array_u8", "array_u16", "array_bool", "str"], None) { // G2 B2
+    if let Some(e) = crate::typeinfo::g2_unimplemented_error(
+        prog,
+        "codegen",
+        None,
+        &["array_u8", "array_u16", "array_bool", "str"],
+        None,
+    ) {
+        // G2 B2
         return Err(GenError::Msg(format!("unsupported_type: {}", e.message)));
     }
     if prog.raw_entries.as_deref() == Some("c") {
@@ -10264,11 +13629,23 @@ fn gen_rust_concrete_core(
         }
         if let Some(explicit) = &prog.explicit {
             let tt = crate::emit_common::make_type_table(prog);
-            for (f, mark) in prog.functions.iter().zip(&explicit.fns).filter(|(_, m)| m.host_entry) {
-                if f.borrowed_result || static_str_fn(f) { // R-6f-7: a borrowed view result (or a static text result) has no C ABI
+            for (f, mark) in prog
+                .functions
+                .iter()
+                .zip(&explicit.fns)
+                .filter(|(_, m)| m.host_entry)
+            {
+                if f.borrowed_result || static_str_fn(f) {
+                    // R-6f-7: a borrowed view result (or a static text result) has no C ABI
                     return Err(GenError::Diag(PruvError::new(
-                        "codegen", f.line, f.col, "unsupported_type",
-                        format!("host entry {} returns a borrowed view, which has no C ABI", mark.disp),
+                        "codegen",
+                        f.line,
+                        f.col,
+                        "unsupported_type",
+                        format!(
+                            "host entry {} returns a borrowed view, which has no C ABI",
+                            mark.disp
+                        ),
                         "use Rust raw_entries crate or unsafe",
                     )));
                 }
@@ -10280,10 +13657,17 @@ fn gen_rust_concrete_core(
                     || crate::llvmgen::host_tuple(&tt,&f.ret).is_some() || f.params.iter().any(|p| crate::llvmgen::host_tuple(&tt,&p.ty).is_some()) || crate::llvmgen::host_enum(&tt, &f.ret).is_some() || key_is_collection(&f.ret)
                     // R-6f-8: a `Result<String, E>` result owns a String, so it has no raw C ABI either
                     || crate::llvmgen::host_string_sum(&tt, &f.ret).is_some() || f.params.iter().any(|p| key_is_collection(&p.ty)
-                    || prog.g9.as_ref().is_some_and(|g| g.extended.contains(&p.ty))) {
+                    || prog.g9.as_ref().is_some_and(|g| g.extended.contains(&p.ty)))
+                {
                     return Err(GenError::Diag(PruvError::new(
-                        "codegen", f.line, f.col, "unsupported_type",
-                        format!("host entry {} has a collection-bearing signature, which has no C ABI", mark.disp),
+                        "codegen",
+                        f.line,
+                        f.col,
+                        "unsupported_type",
+                        format!(
+                            "host entry {} has a collection-bearing signature, which has no C ABI",
+                            mark.disp
+                        ),
                         "use Rust raw_entries crate or unsafe",
                     )));
                 }
@@ -10291,11 +13675,18 @@ fn gen_rust_concrete_core(
         }
     }
     if proven_entries {
-        let names = prog.types.iter().map(|d| d.name()).chain(prog.functions.iter().map(|f| f.name.as_str()));
+        let names = prog
+            .types
+            .iter()
+            .map(|d| d.name())
+            .chain(prog.functions.iter().map(|f| f.name.as_str()));
         for name in names {
             if PROVEN_NAMES.contains(&name) {
                 return Err(GenError::Diag(PruvError::new(
-                    "codegen", 0, 0, "proven_name_clash",
+                    "codegen",
+                    0,
+                    0,
+                    "proven_name_clash",
                     format!("--proven-entries conflicts with Rust name {name}"),
                     "rename the item or omit --proven-entries",
                 )));
@@ -10310,11 +13701,21 @@ fn gen_rust_concrete_core(
         }
     }
     let _disp_guard = DispGuard;
-    crate::emit_common::set_type_disp(prog.explicit.as_ref().map(|x| x.tdisp.clone()).unwrap_or_default());
+    crate::emit_common::set_type_disp(
+        prog.explicit
+            .as_ref()
+            .map(|x| x.tdisp.clone())
+            .unwrap_or_default(),
+    );
     let mut g = Gen::new(prog, verified, trust_callers, budget, foreign_checks);
     g.proven_entries = proven_entries;
-    if let Some((asynchronous, states)) = napi.filter(|_| g.unchecked_collections() && prog.raw_entries.is_none()) {
-        g.napi_states = crate::napi::select_states(prog, states).map_err(GenError::Diag)?.into_keys().collect();
+    if let Some((asynchronous, states)) =
+        napi.filter(|_| g.unchecked_collections() && prog.raw_entries.is_none())
+    {
+        g.napi_states = crate::napi::select_states(prog, states)
+            .map_err(GenError::Diag)?
+            .into_keys()
+            .collect();
         g.napi_streams = crate::napi::streams(prog, &g.lazy_elems);
         // R-7-9a: a pool task cannot read a JS array, so selected entries convert eagerly.
         g.napi_streams.retain(|f, _| !asynchronous.contains(f));
@@ -10346,14 +13747,34 @@ fn gen_rust_concrete_core(
                 let ty = GType::from_key(&c.ty);
                 let (elem, len) = ty.fixed_parts().unwrap();
                 let (item, values) = if *elem == GType::str() {
-                    ("&str", cells.iter().map(|s| lit_str(s.as_bytes())).collect::<Vec<_>>().join(", "))
+                    (
+                        "&str",
+                        cells
+                            .iter()
+                            .map(|s| lit_str(s.as_bytes()))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    )
                 } else if matches!(elem.name.as_str(), "usize" | "isize")
-                    && cells.iter().any(|v| large_size_literal(&elem.name, v)) {
+                    && cells.iter().any(|v| large_size_literal(&elem.name, v))
+                {
                     g.wide_tables.insert(c.name.as_str());
-                    (if elem.name == "usize" { "u64" } else { "i64" }, cells.join(", "))
-                } else { (elem.name.as_str(), cells.join(", ")) };
-                let values = if cells.len() == 1 && len != 1 { format!("{values}; {len}") } else { values };
-                g.out.push(format!("#[allow(dead_code)]\nconst {}: [{item}; {len}] = [{values}];", c.name));
+                    (
+                        if elem.name == "usize" { "u64" } else { "i64" },
+                        cells.join(", "),
+                    )
+                } else {
+                    (elem.name.as_str(), cells.join(", "))
+                };
+                let values = if cells.len() == 1 && len != 1 {
+                    format!("{values}; {len}")
+                } else {
+                    values
+                };
+                g.out.push(format!(
+                    "#[allow(dead_code)]\nconst {}: [{item}; {len}] = [{values}];",
+                    c.name
+                ));
                 continue;
             }
             let v = match (c.ty.as_str(), c.value.as_str()) {
@@ -10369,12 +13790,22 @@ fn gen_rust_concrete_core(
                 "isize" if large_size_literal("isize", &v) => "i64",
                 ty => ty,
             };
-            g.out.push(format!("#[allow(dead_code)]\nconst {}: {} = {};", c.name, ty, v));
+            g.out.push(format!(
+                "#[allow(dead_code)]\nconst {}: {} = {};",
+                c.name, ty, v
+            ));
         }
         // P9: the used non-generic aliases of scalar, fixed-array and tuple types (uses print expanded, row P9a-2)
         for a in &prog.aliases {
-            if a.params.is_empty() && alias_name_free(&a.name) && alias_printable(&GType::from_key(&a.rhs)) {
-                g.out.push(format!("#[allow(dead_code)]\ntype {} = {};", a.name, rty(&a.rhs, false)));
+            if a.params.is_empty()
+                && alias_name_free(&a.name)
+                && alias_printable(&GType::from_key(&a.rhs))
+            {
+                g.out.push(format!(
+                    "#[allow(dead_code)]\ntype {} = {};",
+                    a.name,
+                    rty(&a.rhs, false)
+                ));
             }
         }
         for f in &prog.functions {
@@ -10392,16 +13823,43 @@ fn gen_rust_concrete_core(
     if node_process {
         // Decide after emitting every body, including helpers in other packages.
         // Only pure direct launches can transfer just the child to the host.
-        let direct = !g.ev && g.proc_hook.is_empty() && g.fg.as_ref().is_some_and(|fg| {
-            let mut ops = fg.pkg_catalog().values().flatten().map(|(op, _)| op.as_str());
-            fg.called.is_empty() && ops.clone().any(|op| op == "proc_spawn_direct")
-                && ops.all(|op| !op.starts_with("proc_") || matches!(op,
-                    "proc_spawn_direct" | "proc_args_new" | "proc_args_push" | "proc_args_len"
-                    | "proc_start_marker" | "proc_start_id" | "proc_signal_raw" | "proc_signal"
-                    | "proc_alive" | "proc_group_gone" | "proc_pause" | "proc_pid"))
-        });
+        let direct = !g.ev
+            && g.proc_hook.is_empty()
+            && g.fg.as_ref().is_some_and(|fg| {
+                let mut ops = fg
+                    .pkg_catalog()
+                    .values()
+                    .flatten()
+                    .map(|(op, _)| op.as_str());
+                fg.called.is_empty()
+                    && ops.clone().any(|op| op == "proc_spawn_direct")
+                    && ops.all(|op| {
+                        !op.starts_with("proc_")
+                            || matches!(
+                                op,
+                                "proc_spawn_direct"
+                                    | "proc_args_new"
+                                    | "proc_args_push"
+                                    | "proc_args_len"
+                                    | "proc_start_marker"
+                                    | "proc_start_id"
+                                    | "proc_signal_raw"
+                                    | "proc_signal"
+                                    | "proc_alive"
+                                    | "proc_group_gone"
+                                    | "proc_pause"
+                                    | "proc_pid"
+                            )
+                    })
+            });
         let runtime = if direct {
-            [PROC_PLATFORM, proc_observers!("&[u8]"), PROC_COMMAND, include_str!("proc_tree.rs")].join("\n")
+            [
+                PROC_PLATFORM,
+                proc_observers!("&[u8]"),
+                PROC_COMMAND,
+                include_str!("proc_tree.rs"),
+            ]
+            .join("\n")
         } else if g.ev {
             crate::napi::process_runtime(async_proc_prelude(&g.proc_hook, &g.async_hook))
         } else {
@@ -10409,7 +13867,8 @@ fn gen_rust_concrete_core(
         };
         g.out.insert(mark, runtime);
         mark += 1;
-        g.out.insert(mark, crate::napi::process_access(g.ev, direct));
+        g.out
+            .insert(mark, crate::napi::process_access(g.ev, direct));
         mark += 1;
     }
     // G9: size / equality helpers discovered while the requires checks were generated go in front of the functions
@@ -10455,20 +13914,32 @@ fn gen_rust_concrete_core(
         .map(|k| contract_op_helper(k))
         .collect();
     drop(g.out.splice(mark..mark, op_bit_texts));
-    if !g.unicode_tables.is_empty() { g.out.insert(mark, crate::unicode::NOTICE.to_string()); }
+    if !g.unicode_tables.is_empty() {
+        g.out.insert(mark, crate::unicode::NOTICE.to_string());
+    }
     for method in &g.unicode_tables {
         g.out.insert(mark, crate::unicode::rust_helper(method));
     }
-    drop(g.out.splice(mark..mark, std::mem::take(&mut g.small_int_helpers).into_iter()
-        .map(|(method, ty, message)| safe_small_int_helper(ty, method, message))));
+    drop(
+        g.out.splice(
+            mark..mark,
+            std::mem::take(&mut g.small_int_helpers)
+                .into_iter()
+                .map(|(method, ty, message)| safe_small_int_helper(ty, method, message)),
+        ),
+    );
     // P2 batch 4: the load_be contract helper, when a runtime contract used it
     if g.need_load_le {
-        let helper = CONTRACT_LOAD_HELPER.replace("pruv_cload_be", "pruv_cload_le")
+        let helper = CONTRACT_LOAD_HELPER
+            .replace("pruv_cload_be", "pruv_cload_le")
             .replace("for k in 0..n", "for k in (0..n).rev()");
         drop(g.out.splice(mark..mark, vec![helper]));
     }
     if g.need_load_be {
-        drop(g.out.splice(mark..mark, vec![CONTRACT_LOAD_HELPER.to_string()]));
+        drop(
+            g.out
+                .splice(mark..mark, vec![CONTRACT_LOAD_HELPER.to_string()]),
+        );
     }
     let mut manifest: Option<String> = None;
     let mut trust = TrustData::default();
@@ -10486,7 +13957,10 @@ fn gen_rust_concrete_core(
                 let (item, pkg): (String, Option<String>) = match &prog.explicit {
                     Some(x) => {
                         let d = x.fns[fi].disp.clone();
-                        let p = d.strip_prefix('@').and_then(|r| r.split_once("::")).map(|(n, _)| n.to_string());
+                        let p = d
+                            .strip_prefix('@')
+                            .and_then(|r| r.split_once("::"))
+                            .map(|(n, _)| n.to_string());
                         (d, p)
                     }
                     None => (f.name.clone(), None),
@@ -10512,7 +13986,12 @@ fn gen_rust_concrete_core(
     let mut text = inline_policy(s);
     if let Some(raw) = &g.raw {
         // P09: after inline_policy, so the module never changes an inlining decision
-        text.push_str(&raw_module_with(raw, &g.raw_items, raw_unwind_free(&g), raw == "crate"));
+        text.push_str(&raw_module_with(
+            raw,
+            &g.raw_items,
+            raw_unwind_free(&g),
+            raw == "crate",
+        ));
         text.push('\n');
     }
     if !g.proven_items.is_empty() {
@@ -10531,8 +14010,14 @@ fn gen_rust_concrete_core(
 // Forward through the extern prelude: core:: for macros core has (no_std hosts keep compiling); no leading ::
 // because in edition 2015 that names the crate root.
 const HIDE_MACROS: &[(&str, &str)] = &[
-    ("assert", "core"), ("eprintln", "std"), ("format_args", "core"), ("matches", "core"),
-    ("panic", "core"), ("println", "std"), ("unreachable", "core"), ("vec", "std"),
+    ("assert", "core"),
+    ("eprintln", "std"),
+    ("format_args", "core"),
+    ("matches", "core"),
+    ("panic", "core"),
+    ("println", "std"),
+    ("unreachable", "core"),
+    ("vec", "std"),
 ];
 
 fn hide_bodies(text: String) -> String {
@@ -10547,10 +14032,18 @@ fn hide_bodies(text: String) -> String {
 }
 
 fn has_struct_inout(f: &Function) -> bool {
-    f.params.iter().any(|p| p.mode_pos.is_some() && !GType::from_key(&p.ty).is_array())
+    f.params
+        .iter()
+        .any(|p| p.mode_pos.is_some() && !GType::from_key(&p.ty).is_array())
 }
 
-const PROVEN_NAMES: &[&str] = &["PruvArr", "PruvStr", "pruv_arr_slow", "pruv_str_slow", "pruv_proven"];
+const PROVEN_NAMES: &[&str] = &[
+    "PruvArr",
+    "PruvStr",
+    "pruv_arr_slow",
+    "pruv_str_slow",
+    "pruv_proven",
+];
 
 // The child module keeps the fields private even when the generated file is included at the host's crate root.
 const PROVEN_ARR: &str = r#"mod pruv_proven_types {
@@ -10599,7 +14092,15 @@ struct ProvenEntry {
 }
 
 impl ProvenEntry {
-    fn new(f: &Function, param_types: &[String], vis: &str, name: &str, ret: &str, header: String, host_entry: bool) -> Option<Self> {
+    fn new(
+        f: &Function,
+        param_types: &[String],
+        vis: &str,
+        name: &str,
+        ret: &str,
+        header: String,
+        host_entry: bool,
+    ) -> Option<Self> {
         let checked = len_params(f, host_entry);
         let mut params = Vec::new();
         let mut body = Vec::new();
@@ -10607,11 +14108,16 @@ impl ProvenEntry {
         for (p, ty) in f.params.iter().zip(param_types) {
             let mapped = if checked.iter().any(|q| q.name == p.name) {
                 // R-6f-7: a `from` parameter of a borrowed view result keeps its `'a` (`&'a PruvStr::get` is `&'a str`)
-                let (lt, ty) = match ty.strip_prefix("&'a ") { Some(rest) => ("'a ", format!("&{rest}")), None => ("", ty.clone()) };
+                let (lt, ty) = match ty.strip_prefix("&'a ") {
+                    Some(rest) => ("'a ", format!("&{rest}")),
+                    None => ("", ty.clone()),
+                };
                 let (mapped, accessor) = if ty == "&str" {
                     has_str = true;
                     (format!("&{lt}PruvStr"), "get")
-                } else if let Some(elem) = ty.strip_prefix("&mut [").and_then(|t| t.strip_suffix(']')) {
+                } else if let Some(elem) =
+                    ty.strip_prefix("&mut [").and_then(|t| t.strip_suffix(']'))
+                {
                     (format!("&mut PruvArr<{elem}>"), "get_mut")
                 } else if let Some(elem) = ty.strip_prefix("&[").and_then(|t| t.strip_suffix(']')) {
                     (format!("&{lt}PruvArr<{elem}>"), "get")
@@ -10619,7 +14125,11 @@ impl ProvenEntry {
                     // Owned length-checked parameters need ownership transfer, so skip this entry.
                     return None;
                 };
-                body.push(format!("    let {n}: {ty} = {n}.{accessor}();", n = p.name, ty = param_types[params.len()]));
+                body.push(format!(
+                    "    let {n}: {ty} = {n}.{accessor}();",
+                    n = p.name,
+                    ty = param_types[params.len()]
+                ));
                 mapped
             } else {
                 ty.clone()
@@ -10627,16 +14137,27 @@ impl ProvenEntry {
             params.push(format!("{}: {mapped}", p.name));
         }
         let lifetime = if f.borrow_from.is_some() { "'a" } else { "" };
-        let signature = format!("{vis}fn {name}{}({}){ret} {{", if lifetime.is_empty() { String::new() } else { format!("<{lifetime}>") }, params.join(", "));
+        let signature = format!(
+            "{vis}fn {name}{}({}){ret} {{",
+            if lifetime.is_empty() {
+                String::new()
+            } else {
+                format!("<{lifetime}>")
+            },
+            params.join(", ")
+        );
         let val = if f.params.last().is_some_and(|p| p.mode_pos.is_some())
             && param_types.last().is_some_and(|ty| ty == "&mut [i64]")
         {
             let last = params.len() - 1;
             let inputs = params[..last].join(", ");
             let rt = ret.strip_prefix(" -> ").unwrap_or("()");
-            let args = f.params[..last].iter().map(|p| p.name.as_str())
+            let args = f.params[..last]
+                .iter()
+                .map(|p| p.name.as_str())
                 .chain(std::iter::once("PruvArr::new_mut(&mut pruv_res)"))
-                .collect::<Vec<_>>().join(", ");
+                .collect::<Vec<_>>()
+                .join(", ");
             Some(format!(concat!(
                 "        #[inline(always)]\n",
                 "        {vis}fn {name}<{lt}const PRUV__K: usize>({inputs}) -> ({rt}, [i64; PRUV__K]) {{\n",
@@ -10649,21 +14170,31 @@ impl ProvenEntry {
         } else {
             None
         };
-        Some(Self { header, signature, body, has_str, val })
+        Some(Self {
+            header,
+            signature,
+            body,
+            has_str,
+            val,
+        })
     }
 }
 
 fn proven_module(text: &str, items: &[ProvenEntry], allow: &str) -> String {
     let lines: Vec<&str> = text.split('\n').collect();
     // The policy pass has already normalized explicit inline directives.
-    let mut attrs: HashMap<&str, Vec<&str>> = lines.windows(2)
+    let mut attrs: HashMap<&str, Vec<&str>> = lines
+        .windows(2)
         .filter(|w| matches!(w[0], "#[inline]" | "#[inline(always)]"))
         .map(|w| (w[1], vec![w[0]]))
         .collect();
     // R-7-3: a `#[cold]` fn is emitted as `#[cold]` then `#[inline(never)]`; its proven entry keeps both.
-    attrs.extend(lines.windows(3)
-        .filter(|w| w[0] == "#[cold]" && w[1] == "#[inline(never)]")
-        .map(|w| (w[2], vec![w[0], w[1]])));
+    attrs.extend(
+        lines
+            .windows(3)
+            .filter(|w| w[0] == "#[cold]" && w[1] == "#[inline(never)]")
+            .map(|w| (w[2], vec![w[0], w[1]])),
+    );
     let has_str = items.iter().any(|item| item.has_str);
     let mut module = String::from("\n");
     module.push_str(PROVEN_ARR);
@@ -10677,7 +14208,10 @@ fn proven_module(text: &str, items: &[ProvenEntry], allow: &str) -> String {
     module.push_str("\n/// P18b (--proven-entries): entries with lengths checked once by their parameter constructors.\npub mod pruv_proven {\n    use super::*;\n");
     for item in items {
         let attr = &attrs[item.header.as_str()];
-        for line in std::iter::once(allow).chain(attr.iter().copied()).chain(std::iter::once(item.signature.as_str())) {
+        for line in std::iter::once(allow)
+            .chain(attr.iter().copied())
+            .chain(std::iter::once(item.signature.as_str()))
+        {
             module.push_str("    ");
             module.push_str(line);
             module.push('\n');
@@ -10779,7 +14313,14 @@ const RAW_STORE_FREE: &str = "    /// Never produced for this program: its entri
 /// checks, trusted Rust), print (println! panics when stdout fails), the G10 file / process / socket / event runtimes
 /// and par groups (threads, locks) keep the poisoning store. Same rule as the Python generator's raw_unwind_free.
 fn raw_unwind_free(g: &Gen) -> bool {
-    g.verified && !g.printed && !g.g6 && !g.g10 && !g.proc && !g.net && !g.ev && g.par_callees.is_empty()
+    g.verified
+        && !g.printed
+        && !g.g6
+        && !g.g10
+        && !g.proc
+        && !g.net
+        && !g.ev
+        && g.par_callees.is_empty()
 }
 
 /// `RAW_FORWARD` of the Python generator with its `%s` slots: name, name, params, return, name, argument names.
@@ -10815,8 +14356,17 @@ pub fn raw_module(mode: &str, items: &[(String, String, String, Vec<String>)]) -
 /// `raw_module` with the P13a.10 choice: unwind_free (raw_unwind_free) emits the store without a poison flag.
 /// adapter_len (T0): the Rust backend under manifest "crate" (not "c"): the entries have no length check and the header
 /// states the adapter's length obligation.
-pub fn raw_module_with(mode: &str, items: &[(String, String, String, Vec<String>)], unwind_free: bool, adapter_len: bool) -> String {
-    let store = if unwind_free { RAW_STORE_FREE } else { RAW_STORE };
+pub fn raw_module_with(
+    mode: &str,
+    items: &[(String, String, String, Vec<String>)],
+    unwind_free: bool,
+    adapter_len: bool,
+) -> String {
+    let store = if unwind_free {
+        RAW_STORE_FREE
+    } else {
+        RAW_STORE
+    };
     let mut parts: Vec<String> = Vec::new();
     if mode == "crate" || mode == "c" {
         // P10: "c" is "crate" on the Rust backend (the pruv_c adapter exists only in the LLVM bindings)
@@ -10872,7 +14422,13 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
 fn owned_len_guards_from(f: &Function, g: &Gen, start: usize) -> Vec<String> {
     use crate::elem_touch::Touch;
     // GAPFIX-12 item 6a: `touch` = the parts some code reads (R-6f-9b); an unread field or payload is not walked
-    fn visit(ty: &GType, path: &str, g: &Gen, helpers: &mut std::collections::BTreeMap<String, String>, touch: &Touch) -> Vec<String> {
+    fn visit(
+        ty: &GType,
+        path: &str,
+        g: &Gen,
+        helpers: &mut std::collections::BTreeMap<String, String>,
+        touch: &Touch,
+    ) -> Vec<String> {
         let mut lines = Vec::new();
         let kind = match ty.name.as_str() {
             "string" | "boxed_str" | "str" => Some("str"),
@@ -10887,14 +14443,20 @@ fn owned_len_guards_from(f: &Function, g: &Gen, start: usize) -> Vec<String> {
             ("vec" | "vecdeque" | "hashset", [elem]) => {
                 let inner = visit(elem, "pruv_elem", g, helpers, touch);
                 if !inner.is_empty() {
-                    lines.push(format!("for pruv_elem in {path}.iter() {{ {} }}", inner.join(" ")));
+                    lines.push(format!(
+                        "for pruv_elem in {path}.iter() {{ {} }}",
+                        inner.join(" ")
+                    ));
                 }
             }
             ("hashmap", [key, value]) => {
                 let mut inner = visit(key, "pruv_key", g, helpers, &Touch::All);
                 inner.extend(visit(value, "pruv_value", g, helpers, &Touch::All));
                 if !inner.is_empty() {
-                    lines.push(format!("for (pruv_key, pruv_value) in {path}.iter() {{ {} }}", inner.join(" ")));
+                    lines.push(format!(
+                        "for (pruv_key, pruv_value) in {path}.iter() {{ {} }}",
+                        inner.join(" ")
+                    ));
                 }
             }
             // GAPFIX-21: a payload read only through a match binder's projections walks just those parts
@@ -10902,7 +14464,10 @@ fn owned_len_guards_from(f: &Function, g: &Gen, start: usize) -> Vec<String> {
                 if let Some(t) = touch.field(crate::elem_touch::SOME) {
                     let inner = visit(elem, "pruv_part", g, helpers, t);
                     if !inner.is_empty() {
-                        lines.push(format!("if let Some(pruv_part) = {path}.as_ref() {{ {} }}", inner.join(" ")));
+                        lines.push(format!(
+                            "if let Some(pruv_part) = {path}.as_ref() {{ {} }}",
+                            inner.join(" ")
+                        ));
                     }
                 }
             }
@@ -10913,19 +14478,28 @@ fn owned_len_guards_from(f: &Function, g: &Gen, start: usize) -> Vec<String> {
                     if let Some(elem) = elem {
                         let inner = visit(elem, "pruv_part", g, helpers, &Touch::All);
                         if !inner.is_empty() {
-                            lines.push(format!("if let {tag}(pruv_part) = {path}.as_ref() {{ {} }}", inner.join(" ")));
+                            lines.push(format!(
+                                "if let {tag}(pruv_part) = {path}.as_ref() {{ {} }}",
+                                inner.join(" ")
+                            ));
                         }
                     }
                 }
             }
             _ => {
-                let Some(decl) = g.table.decl(&ty.name) else { return lines };
+                let Some(decl) = g.table.decl(&ty.name) else {
+                    return lines;
+                };
                 let recursive = g.is_recursive(&ty.name);
                 let helper = format!("pruv_check_len__{}", ty.name);
                 let base = if recursive {
-                    if !g.table.holds_buffer(&ty.name) { return lines; }
+                    if !g.table.holds_buffer(&ty.name) {
+                        return lines;
+                    }
                     lines.push(format!("{helper}(&{path});"));
-                    if helpers.contains_key(&helper) { return lines; }
+                    if helpers.contains_key(&helper) {
+                        return lines;
+                    }
                     helpers.insert(helper.clone(), String::new());
                     "pruv_node"
                 } else {
@@ -10935,8 +14509,20 @@ fn owned_len_guards_from(f: &Function, g: &Gen, start: usize) -> Vec<String> {
                 match decl {
                     TypeDecl::Struct(s) => {
                         for field in &s.fields {
-                            let Some(t) = (if recursive { Some(&Touch::All) } else { touch.field(&field.name) }) else { continue };
-                            fields.extend(visit(&GType::from_key(&field.ty), &format!("{base}.{}", field.name), g, helpers, t));
+                            let Some(t) = (if recursive {
+                                Some(&Touch::All)
+                            } else {
+                                touch.field(&field.name)
+                            }) else {
+                                continue;
+                            };
+                            fields.extend(visit(
+                                &GType::from_key(&field.ty),
+                                &format!("{base}.{}", field.name),
+                                g,
+                                helpers,
+                                t,
+                            ));
                         }
                     }
                     TypeDecl::Enum(_) if !recursive && !touch.is_all() => {}
@@ -10946,18 +14532,36 @@ fn owned_len_guards_from(f: &Function, g: &Gen, start: usize) -> Vec<String> {
                             let mut names = Vec::new();
                             for (i, field) in v.fields.iter().enumerate() {
                                 let name = format!("pruv_field_{i}");
-                                inner.extend(visit(&GType::from_key(&field.ty), &name, g, helpers, &Touch::All));
+                                inner.extend(visit(
+                                    &GType::from_key(&field.ty),
+                                    &name,
+                                    g,
+                                    helpers,
+                                    &Touch::All,
+                                ));
                                 names.push(name);
                             }
                             if !inner.is_empty() {
-                                fields.push(format!("if let {}::{}({}) = &{base} {{ {} }}",
-                                    e.name, v.name, names.join(", "), inner.join(" ")));
+                                fields.push(format!(
+                                    "if let {}::{}({}) = &{base} {{ {} }}",
+                                    e.name,
+                                    v.name,
+                                    names.join(", "),
+                                    inner.join(" ")
+                                ));
                             }
                         }
                     }
                 }
                 if recursive {
-                    helpers.insert(helper.clone(), format!("fn {helper}(pruv_node: &{}) {{ {} }}", ty.name, fields.join(" ")));
+                    helpers.insert(
+                        helper.clone(),
+                        format!(
+                            "fn {helper}(pruv_node: &{}) {{ {} }}",
+                            ty.name,
+                            fields.join(" ")
+                        ),
+                    );
                 } else {
                     lines.extend(fields);
                 }
@@ -10966,15 +14570,33 @@ fn owned_len_guards_from(f: &Function, g: &Gen, start: usize) -> Vec<String> {
         lines
     }
     // R-6f-17: a `HashMap<String, V>` parameter checks its length and every key and value
-    let owned_boundary = |key: &str| key == "string" || key.starts_with("vec<") || key.starts_with("hashmap<string,");
+    let owned_boundary = |key: &str| {
+        key == "string" || key.starts_with("vec<") || key.starts_with("hashmap<string,")
+    };
     // R-6f-11: a read `Option<[u16]>` entry parameter checks the `Some` array length too;
     // R-6f-15 (LMAPAS-G1): a read `Option<String>` one the `Some` string length.
-    let read_option = |key: &str| crate::borrowed::is_option_str_view(key) || GType::from_key(key) == GType::new("option", vec![GType::array_u16()])
-        || key == "option<string>" || crate::llvmgen::host_opt_vec_ret(key) || crate::llvmgen::owning_record_option(&g.table, key);
+    let read_option = |key: &str| {
+        crate::borrowed::is_option_str_view(key)
+            || GType::from_key(key) == GType::new("option", vec![GType::array_u16()])
+            || key == "option<string>"
+            || crate::llvmgen::host_opt_vec_ret(key)
+            || crate::llvmgen::owning_record_option(&g.table, key)
+    };
     // GAPFIX-24 (LMAPWXWY-C1): a record / enum passed directly checks its (touched) buffers too (any it reaches,
     // `Option<String>` fields included)
-    if !owned_boundary(&f.ret) && !f.params.iter().any(|p| owned_boundary(&p.ty) || read_option(&p.ty)
-        || g.table.decl(&p.ty).is_some() && (p.mode_pos.is_some() || crate::elem_touch::reaches_buffer(&g.table, &p.ty, &mut Default::default()))) {
+    if !owned_boundary(&f.ret)
+        && !f.params.iter().any(|p| {
+            owned_boundary(&p.ty)
+                || read_option(&p.ty)
+                || g.table.decl(&p.ty).is_some()
+                    && (p.mode_pos.is_some()
+                        || crate::elem_touch::reaches_buffer(
+                            &g.table,
+                            &p.ty,
+                            &mut Default::default(),
+                        ))
+        })
+    {
         return Vec::new();
     }
     let mut helpers = std::collections::BTreeMap::new();
@@ -11006,19 +14628,25 @@ fn owned_len_guards_from(f: &Function, g: &Gen, start: usize) -> Vec<String> {
 /// R-6f-9a: classify direct equality operands by AST identity, so the same
 /// expression written in two different contexts is classified independently.
 pub(crate) fn eq_elem_reads(
-    f: &Function, q: &str, fns: &HashMap<&str, &Function>,
+    f: &Function,
+    q: &str,
+    fns: &HashMap<&str, &Function>,
 ) -> (HashSet<*const Expr>, bool) {
     use crate::foreign_shim::{walk_expr, walk_stmts, Node};
 
-    let vec_get = |e: &Expr| matches!(e, Expr::Call(c) if c.name == "vec_get"
+    let vec_get = |e: &Expr| {
+        matches!(e, Expr::Call(c) if c.name == "vec_get"
         && c.ty.as_deref() == Some("str") && !fns.contains_key(c.name.as_str())
         && match c.args.first() {
             Some(Expr::Var(v)) => v.name == q,
             Some(Expr::Move(v)) => v.name == q,
             _ => false,
-        });
-    let index = |e: &Expr| matches!(e, Expr::Index(x)
-        if matches!(&*x.array, Expr::Var(v) if v.name == q));
+        })
+    };
+    let index = |e: &Expr| {
+        matches!(e, Expr::Index(x)
+        if matches!(&*x.array, Expr::Var(v) if v.name == q))
+    };
     let mut reads = 0;
     let mut eq_reads = 0;
     let mut eq_indices = HashSet::new();
@@ -11104,19 +14732,40 @@ pub(crate) fn eq_elem_reads(
 /// is enough to check each element where it is read. A parameter qualifies when every mention of it (requires, ensures,
 /// body) is `len(p)`, `vec_get(p, i)` (a str read), an equality index, or the whole `p` passed to a user function
 /// parameter that qualifies in turn. Every function in the closure checks its `vec_get` reads unless R-6f-9a applies.
-fn lazy_elem_params(prog: &Program, entries: &HashSet<String>, verified: bool) -> (HashSet<(String, String)>, HashSet<(String, String)>) {
+fn lazy_elem_params(
+    prog: &Program,
+    entries: &HashSet<String>,
+    verified: bool,
+) -> (HashSet<(String, String)>, HashSet<(String, String)>) {
     use crate::foreign_shim::{walk_expr, walk_stmts, Node};
-    let fns: HashMap<&str, &Function> = prog.functions.iter().map(|f| (f.name.as_str(), f)).collect();
+    let fns: HashMap<&str, &Function> = prog
+        .functions
+        .iter()
+        .map(|f| (f.name.as_str(), f))
+        .collect();
     let plain = |f: &Function, q: &str| -> bool {
-        f.foreign.is_none() && !f.trusted()
-            && f.params.iter().any(|p| p.name == q && (p.ty == "vec<option<string>>" || verified && p.ty == "vec<string>") && !p.take && !p.by_ref
-                && (p.mode_pos.is_none() || p.view_source.is_some() && !p.proof_read))
+        f.foreign.is_none()
+            && !f.trusted()
+            && f.params.iter().any(|p| {
+                p.name == q
+                    && (p.ty == "vec<option<string>>" || verified && p.ty == "vec<string>")
+                    && !p.take
+                    && !p.by_ref
+                    && (p.mode_pos.is_none() || p.view_source.is_some() && !p.proof_read)
+            })
     };
     // the callee parameters `q` is passed to whole, or None when some mention does not qualify
     let local = |f: &Function, q: &str| -> Option<(Vec<(String, String)>, bool)> {
         // A view output may skip the walk only when no existing text is read, including in proofs.
-        let output = f.params.iter().any(|p| p.name == q && p.view_source.is_some());
-        let (eq_indices, eq_only) = if output { (HashSet::new(), false) } else { eq_elem_reads(f, q, &fns) };
+        let output = f
+            .params
+            .iter()
+            .any(|p| p.name == q && p.view_source.is_some());
+        let (eq_indices, eq_only) = if output {
+            (HashSet::new(), false)
+        } else {
+            eq_elem_reads(f, q, &fns)
+        };
         let (mut total, mut ok, mut bad) = (0usize, 0usize, false);
         let mut edges = Vec::new();
         let mut visit = |n: Node<'_>| match n {
@@ -11127,11 +14776,21 @@ fn lazy_elem_params(prog: &Program, entries: &HashSet<String>, verified: bool) -
                 Expr::Move(v) if v.name == q => total += 1,
                 Expr::Index(_) if eq_indices.contains(&(e as *const Expr)) => ok += 1,
                 Expr::Call(c) => {
-                    let whole = |a: &Expr| matches!(a, Expr::Var(v) if v.name == q) || matches!(a, Expr::Move(v) if v.name == q)
-                        || output && matches!(a, Expr::InoutArg(x) if matches!(&*x.expr, Expr::Var(v) if v.name == q));
-                    if (c.name == "len" && c.args.len() == 1 || !output && c.name == "vec_get" && c.ty.as_deref() == Some("str")
-                        || output && matches!(c.name.as_str(), "vec_push" | "vec_clear" | "vec_reserve" | "vec_pop"))
-                        && c.args.first().is_some_and(whole) && !fns.contains_key(c.name.as_str())
+                    let whole = |a: &Expr| {
+                        matches!(a, Expr::Var(v) if v.name == q)
+                            || matches!(a, Expr::Move(v) if v.name == q)
+                            || output
+                                && matches!(a, Expr::InoutArg(x) if matches!(&*x.expr, Expr::Var(v) if v.name == q))
+                    };
+                    if (c.name == "len" && c.args.len() == 1
+                        || !output && c.name == "vec_get" && c.ty.as_deref() == Some("str")
+                        || output
+                            && matches!(
+                                c.name.as_str(),
+                                "vec_push" | "vec_clear" | "vec_reserve" | "vec_pop"
+                            ))
+                        && c.args.first().is_some_and(whole)
+                        && !fns.contains_key(c.name.as_str())
                     {
                         ok += 1;
                         return;
@@ -11173,7 +14832,11 @@ fn lazy_elem_params(prog: &Program, entries: &HashSet<String>, verified: bool) -
             while i < closure.len() {
                 let (fname, q) = closure[i].clone();
                 i += 1;
-                match fns.get(fname.as_str()).filter(|g| plain(g, &q)).and_then(|g| local(g, &q)) {
+                match fns
+                    .get(fname.as_str())
+                    .filter(|g| plain(g, &q))
+                    .and_then(|g| local(g, &q))
+                {
                     Some((edges, eq_only)) => {
                         if eq_only {
                             eq.push((fname, q));
@@ -11207,8 +14870,14 @@ fn slice_reads(prog: &Program, fns: &HashMap<String, &Function>) -> HashSet<(Str
     let mut reads = HashSet::new();
     let mut edges = Vec::new();
     for f in prog.functions.iter().filter(|f| f.foreign.is_none()) {
-        for p in f.params.iter().filter(|p| p.ty.starts_with("vec<") && !p.take && !p.by_ref
-            && p.mode_pos.is_none() && !p.nominal_slice && !crate::borrowed::read_text_list(p)) {
+        for p in f.params.iter().filter(|p| {
+            p.ty.starts_with("vec<")
+                && !p.take
+                && !p.by_ref
+                && p.mode_pos.is_none()
+                && !p.nominal_slice
+                && !crate::borrowed::read_text_list(p)
+        }) {
             let key = (f.name.clone(), p.name.clone());
             let whole = |e: &Expr| matches!(e, Expr::Var(v) if v.name == p.name);
             let (mut uses, mut allowed) = (0, 0);
@@ -11224,29 +14893,42 @@ fn slice_reads(prog: &Program, fns: &HashMap<String, &Function>) -> HashSet<(Str
                                 edges.push((key.clone(), (h.name.clone(), dest.name.clone())));
                             }
                         }
-                    } else if matches!(c.name.as_str(), "len" | "vec_get") && c.args.first().is_some_and(whole) {
+                    } else if matches!(c.name.as_str(), "len" | "vec_get")
+                        && c.args.first().is_some_and(whole)
+                    {
                         allowed += 1;
                     }
                 }
                 _ => {}
             };
-            for r in &f.requires { walk_expr(r, &mut visit); }
+            for r in &f.requires {
+                walk_expr(r, &mut visit);
+            }
             walk_stmts(&f.body, &mut visit);
-            if uses == allowed { reads.insert(key); }
+            if uses == allowed {
+                reads.insert(key);
+            }
         }
     }
     loop {
         let count = reads.len();
         for (src, dst) in &edges {
-            if !reads.contains(dst) { reads.remove(src); }
+            if !reads.contains(dst) {
+                reads.remove(src);
+            }
         }
-        if count == reads.len() { return reads; }
+        if count == reads.len() {
+            return reads;
+        }
     }
 }
 
 /// T0: the parameters whose length the public entry checks against 2^40 (arrays, including inout arrays, and str)
 fn len_params(f: &Function, host_entry: bool) -> Vec<&Param> {
-    f.params.iter().filter(|p| is_array_name(&p.ty) || p.ty == "str" || host_entry && p.ty == "string").collect()
+    f.params
+        .iter()
+        .filter(|p| is_array_name(&p.ty) || p.ty == "str" || host_entry && p.ty == "string")
+        .collect()
 }
 
 /// T0: the length guard lines of a public entry (SPEC section 7 item 6). The fast path is one branch on the
@@ -11270,7 +14952,11 @@ fn len_guard(f: &Function, host_entry: bool) -> Vec<String> {
     let mut checks = Vec::new();
     for (i, p) in ps.iter().enumerate() {
         let n = &p.name;
-        let kind = if matches!(p.ty.as_str(), "str" | "string") { "str" } else { "array" };
+        let kind = if matches!(p.ty.as_str(), "str" | "string") {
+            "str"
+        } else {
+            "array"
+        };
         let flag = format!("pruv_big_{i}");
         lines.push(format!("let {flag} = ({n}.len() as u64) > (1u64 << 40);"));
         decl.push(format!("{n}: usize"));
@@ -11285,8 +14971,16 @@ fn len_guard(f: &Function, host_entry: bool) -> Vec<String> {
         }
         flags.push(flag);
     }
-    lines.push(format!("#[cold] #[inline(never)] fn pruv_len_slow({}) -> ! {{ {} }}", decl.join(", "), checks.join(" ")));
-    lines.push(format!("if {} {{ pruv_len_slow({}) }}", flags.join(" | "), args.join(", ")));
+    lines.push(format!(
+        "#[cold] #[inline(never)] fn pruv_len_slow({}) -> ! {{ {} }}",
+        decl.join(", "),
+        checks.join(" ")
+    ));
+    lines.push(format!(
+        "if {} {{ pruv_len_slow({}) }}",
+        flags.join(" | "),
+        args.join(", ")
+    ));
     lines
 }
 
@@ -11308,8 +15002,6 @@ fn g9_charge(n: &str) -> String {
     )
 }
 
-
-
 /// P6: the number of statements of the destructuring group that starts `stmts` (the parser's `pruv_tup_d<N>` temp
 /// let followed by the field lets that read it, nested temps included), or None.
 /// P8: the Rust text of a match-arm tuple pattern.
@@ -11317,19 +15009,26 @@ fn tuple_pat_text(p: &TuplePat) -> String {
     match p {
         TuplePat::Wild => "_".to_string(),
         TuplePat::Bind(_, _, n, m) => format!("{}{}", if *m { "mut " } else { "" }, n),
-        TuplePat::Tuple(_, _, ps) => format!("({})", ps.iter().map(tuple_pat_text).collect::<Vec<_>>().join(", ")),
+        TuplePat::Tuple(_, _, ps) => format!(
+            "({})",
+            ps.iter().map(tuple_pat_text).collect::<Vec<_>>().join(", ")
+        ),
     }
 }
 
 fn destructure_group(stmts: &[Stmt]) -> Option<usize> {
-    let Some(Stmt::Let(t)) = stmts.first() else { return None };
+    let Some(Stmt::Let(t)) = stmts.first() else {
+        return None;
+    };
     if !t.name.starts_with("pruv_tup_d") || !crate::gtype::is_tuple_name(&t.ty) {
         return None;
     }
     let mut temps = vec![t.name.clone()];
     let mut n = 1;
     while let Some(Stmt::Let(l)) = stmts.get(n) {
-        let Some((base, _)) = tuple_read(&l.value) else { break };
+        let Some((base, _)) = tuple_read(&l.value) else {
+            break;
+        };
         if !temps.iter().any(|t| t == base) {
             break;
         }
@@ -11347,25 +15046,39 @@ fn destructure_group(stmts: &[Stmt]) -> Option<usize> {
 /// `lines` holds exactly the let line and the reserve line, or nothing is folded.
 fn fold_with_capacity(prev: &Stmt, st: &Stmt, lines: &[String]) -> Option<String> {
     let Stmt::Let(l) = prev else { return None };
-    if !l.mutable || l.ghost || !matches!(&l.value, Expr::Call(c) if c.name == "vec_new" && c.args.is_empty()) {
+    if !l.mutable
+        || l.ghost
+        || !matches!(&l.value, Expr::Call(c) if c.name == "vec_new" && c.args.is_empty())
+    {
         return None;
     }
     let Stmt::ExprStmt(x) = st else { return None };
     let Expr::Call(r) = &x.expr else { return None };
-    if r.name != "vec_reserve" || r.args.len() != 2
+    if r.name != "vec_reserve"
+        || r.args.len() != 2
         || !matches!(&r.args[0], Expr::InoutArg(a) if matches!(&*a.expr, Expr::Var(v) if v.name == l.name))
     {
         return None;
     }
-    let [let_line, reserve_line] = lines else { return None };
+    let [let_line, reserve_line] = lines else {
+        return None;
+    };
     let ind = &let_line[..let_line.len() - let_line.trim_start().len()];
-    let head = let_line.trim_start().strip_prefix(&format!("let mut {}: ", l.name))?;
+    let head = let_line
+        .trim_start()
+        .strip_prefix(&format!("let mut {}: ", l.name))?;
     let (ty, _) = head.split_once(" = ")?;
     if !ty.starts_with("::std::vec::Vec<") {
         return None;
     }
-    let count = reserve_line.strip_prefix(ind)?.strip_prefix(&format!("{}.reserve(", l.name))?.strip_suffix(");")?;
-    Some(format!("{ind}let mut {}: {ty} = ::std::vec::Vec::with_capacity({count});", l.name))
+    let count = reserve_line
+        .strip_prefix(ind)?
+        .strip_prefix(&format!("{}.reserve(", l.name))?
+        .strip_suffix(");")?;
+    Some(format!(
+        "{ind}let mut {}: {ty} = ::std::vec::Vec::with_capacity({count});",
+        l.name
+    ))
 }
 
 /// Folds the emitted lines of a destructuring group into `let PAT: T = e;` when every field let was emitted as the
@@ -11376,13 +15089,15 @@ fn fold_destructure(group: &[Stmt], lines: &[String]) -> Option<String> {
     }
     let Stmt::Let(t) = &group[0] else { return None };
     let first = lines[0].trim_start();
-    let head = first.strip_prefix(&format!("let {}: ", t.name))
+    let head = first
+        .strip_prefix(&format!("let {}: ", t.name))
         .or_else(|| first.strip_prefix(&format!("let mut {}: ", t.name)))?;
     for (st, line) in group[1..].iter().zip(&lines[1..]) {
         let Stmt::Let(l) = st else { return None };
         let (base, field) = tuple_read(&l.value)?;
         let line = line.trim_start();
-        let rest = line.strip_prefix(&format!("let mut {}", l.name))
+        let rest = line
+            .strip_prefix(&format!("let mut {}", l.name))
             .or_else(|| line.strip_prefix(&format!("let {}", l.name)))?;
         // a plain read `: T = tmp.i;`, or the component move `= tmp.i;` (a partial move of the temp)
         let read = rest.starts_with(": ") && rest.ends_with(&format!(" = {}.{};", base, field));
@@ -11429,7 +15144,11 @@ fn tuple_lit(name: &str, fs: &[FieldDecl], parts: &[String]) -> Option<String> {
     if !crate::gtype::is_tuple_name(name) {
         return None;
     }
-    let vs: Vec<&str> = fs.iter().zip(parts).map(|(f, p)| &p[f.name.len() + 2..]).collect();
+    let vs: Vec<&str> = fs
+        .iter()
+        .zip(parts)
+        .map(|(f, p)| &p[f.name.len() + 2..])
+        .collect();
     Some(format!("({})", vs.join(", ")))
 }
 
@@ -11437,12 +15156,18 @@ fn tuple_lit(name: &str, fs: &[FieldDecl], parts: &[String]) -> Option<String> {
 pub(crate) fn rust_char_lit(value: &str, byte: bool) -> String {
     let v: u32 = value.parse().unwrap_or(0);
     if byte {
-        let esc: String = std::ascii::escape_default(v as u8).map(char::from).collect();
+        let esc: String = std::ascii::escape_default(v as u8)
+            .map(char::from)
+            .collect();
         let esc = if esc == "\\\"" { "\"".to_string() } else { esc };
         return format!("b'{}'", esc);
     }
     let c = char::from_u32(v).unwrap_or('\0');
-    let esc: String = if c == '"' { "\"".to_string() } else { c.escape_debug().collect() };
+    let esc: String = if c == '"' {
+        "\"".to_string()
+    } else {
+        c.escape_debug().collect()
+    };
     format!("'{}'", esc)
 }
 
@@ -11457,17 +15182,29 @@ mod tests {
                 return proc_run(file, args, "", proc_args_new(), proc_args_new(), 1000, 200000, false);
             }
         "#;
-        let mut unit = crate::modules::load_source(std::path::Path::new("main.pruv"), src).unwrap_or_else(|_| panic!("load"));
+        let mut unit = crate::modules::load_source(std::path::Path::new("main.pruv"), src)
+            .unwrap_or_else(|_| panic!("load"));
         crate::check::check_explicit(&mut unit.prog, unit.g4.as_mut().unwrap(), &[]).unwrap();
-        let p = crate::mono::specialize_g4(&unit.prog, unit.g4.as_ref()).unwrap().program;
+        let p = crate::mono::specialize_g4(&unit.prog, unit.g4.as_ref())
+            .unwrap()
+            .program;
         let asynchronous = HashSet::new();
-        let (source, _, uses_proc_run) = gen_rust_napi_states(&p, true, 100, "requires", &[], &asynchronous, &[]).unwrap();
+        let (source, _, uses_proc_run) =
+            gen_rust_napi_states(&p, true, 100, "requires", &[], &asynchronous, &[]).unwrap();
         assert!(uses_proc_run);
         let options = crate::napi::Options {
-            sync: &[], asynchronous: &asynchronous, states: &[], owned_output: false,
-            external_string: true, uses_proc_run, fs_reader: false,
+            sync: &[],
+            asynchronous: &asynchronous,
+            states: &[],
+            owned_output: false,
+            external_string: true,
+            uses_proc_run,
+            fs_reader: false,
         };
-        let indented = source.replace("pub(crate) mod pruv_proc_output", "    pub(crate) mod pruv_proc_output");
+        let indented = source.replace(
+            "pub(crate) mod pruv_proc_output",
+            "    pub(crate) mod pruv_proc_output",
+        );
         let glue = crate::napi::glue(&indented, &p, &options).unwrap();
         assert!(glue.contains("pruv_proc_output::enter()"));
         assert!(glue.contains("output.recycler("));
@@ -11477,18 +15214,41 @@ mod tests {
     #[test]
     fn check_each_rejects_invalid_records_and_internal_paths() {
         for (field, result, path, marker, code) in [
-            ("i64", "Vec<Row>", "::host::rows", "check_each", "foreign_signature"),
-            ("String", "Option<Row>", "::host::rows", "check_each", "foreign_signature"),
-            ("String", "Vec<Row>", "@closure", "check_each", "foreign_path"),
+            (
+                "i64",
+                "Vec<Row>",
+                "::host::rows",
+                "check_each",
+                "foreign_signature",
+            ),
+            (
+                "String",
+                "Option<Row>",
+                "::host::rows",
+                "check_each",
+                "foreign_signature",
+            ),
+            (
+                "String",
+                "Vec<Row>",
+                "@closure",
+                "check_each",
+                "foreign_path",
+            ),
             ("String", "Vec<Row>", "@trait", "check_each", "foreign_path"),
             ("String", "Vec<Row>", "@closure", "", "foreign_path"),
             ("String", "Vec<Row>", "@trait", "", "foreign_path"),
         ] {
-            let mut p = crate::parse(&format!(r#"
+            let mut p = crate::parse(&format!(
+                r#"
                 trusted rust struct Row {{ label: {field} }} = "::host::Row";
                 trusted rust fn rows() -> {result} ! alloc ensures true = "{path}" {marker};
-            "#)).unwrap();
-            let error = crate::check::check_with_externs(&mut p, &["host".into()]).err().unwrap();
+            "#
+            ))
+            .unwrap();
+            let error = crate::check::check_with_externs(&mut p, &["host".into()])
+                .err()
+                .unwrap();
             assert_eq!(error.code, code, "{result} {path} {marker}");
         }
     }
@@ -11511,20 +15271,33 @@ mod tests {
         let mut p = crate::parse(src).unwrap();
         crate::check::check_with_externs(&mut p, &["host".into()]).unwrap();
         let (rust, manifest) = gen_rust_ex(&p, true, false, 1 << 30, "off", &[]).unwrap();
-        assert_eq!(manifest.unwrap().matches(r#""path": "::host::rows""#).count(), 2);
+        assert_eq!(
+            manifest
+                .unwrap()
+                .matches(r#""path": "::host::rows""#)
+                .count(),
+            2
+        );
         let guard = "(pruv_value.label.len() as u128) > (1u128 << 40) || (pruv_value.ids.len() as u128) > (1u128 << 40)";
         assert!(rust.contains(&format!("::host::rows_checked(|pruv_value| {{ if {guard}")));
         assert!(rust.contains("::host::rows();"));
-        assert_eq!(rust.matches(&format!("result.iter().any(|pruv_value| {guard})")).count(), 1);
+        assert_eq!(
+            rust.matches(&format!("result.iter().any(|pruv_value| {guard})"))
+                .count(),
+            1
+        );
         for name in ["rows", "plain"] {
-            let bound = format!(r#"if (result.len() as u128) > (1u128 << 40) {{ pruv_g6_repr("{name}: result length"); }}"#);
+            let bound = format!(
+                r#"if (result.len() as u128) > (1u128 << 40) {{ pruv_g6_repr("{name}: result length"); }}"#
+            );
             assert_eq!(rust.matches(&bound).count(), 1, "{name}");
         }
     }
 
     #[test]
     fn unmarked_readdir_cancel_scans_after_the_call() {
-        let mut p = crate::parse(r#"
+        let mut p = crate::parse(
+            r#"
             trusted rust struct Entry { name: String } = "::pruv_fs::Entry";
             trusted rust fn readdir_cancel(path: str) -> Vec<Entry> ! fs, alloc
                 ensures true = "::pruv_fs::readdir_cancel";
@@ -11532,7 +15305,9 @@ mod tests {
                 let entries: Vec<Entry> = readdir_cancel(path);
                 return len(entries);
             }
-        "#).unwrap();
+        "#,
+        )
+        .unwrap();
         crate::check::check_with_externs(&mut p, &["pruv_fs".into()]).unwrap();
         let (rust, _) = gen_rust_ex(&p, true, false, 1 << 30, "off", &[]).unwrap();
         assert!(!rust.contains("::pruv_fs::readdir_cancel_checked"));
@@ -11551,15 +15326,27 @@ mod tests {
                 return len(v);
             }
         "#;
-        let mut unit = crate::modules::load_source(std::path::Path::new("main.pruv"), src).unwrap_or_else(|_| panic!("load"));
-        crate::check::check_explicit(&mut unit.prog, unit.g4.as_mut().unwrap(), &["host".into()]).unwrap();
-        let (rust, _) = gen_rust_ex_g4(&unit.prog, unit.g4.as_ref(), true, false, 1 << 30, "off", &[]).unwrap();
+        let mut unit = crate::modules::load_source(std::path::Path::new("main.pruv"), src)
+            .unwrap_or_else(|_| panic!("load"));
+        crate::check::check_explicit(&mut unit.prog, unit.g4.as_mut().unwrap(), &["host".into()])
+            .unwrap();
+        let (rust, _) = gen_rust_ex_g4(
+            &unit.prog,
+            unit.g4.as_ref(),
+            true,
+            false,
+            1 << 30,
+            "off",
+            &[],
+        )
+        .unwrap();
         assert!(rust.contains("::host::rows_checked(|pruv_value|"));
     }
 
     #[test]
     fn owned_byte_payload_last_use() {
-        let mut p = crate::parse(r#"
+        let mut p = crate::parse(
+            r#"
             fn load(b: [u8]) -> Option<[u8]> ! alloc { return Some(copy(b)); }
             fn decode(b: [u8]) -> str ! alloc {
                 let Some(bytes) = load(b) else { return ""; };
@@ -11583,31 +15370,41 @@ mod tests {
                 let text: str = str_from_utf8(live);
                 return len(live) - len(text);
             }
-        "#).unwrap();
+        "#,
+        )
+        .unwrap();
         crate::check::check(&mut p).unwrap();
         for verified in [true, false] {
             let rust = gen_rust(&p, verified, false, 1 << 30).unwrap();
             assert!(rust.contains("let pruv_v: ::std::vec::Vec<u8> = bytes;"));
             assert!(rust.contains("let pruv_b: &[u8] = &live;"));
             assert!(rust.contains("let pruv_b: &[u8] = view;"));
-            assert_eq!(rust.contains("String::from_utf8_unchecked(pruv_v)"), verified);
+            assert_eq!(
+                rust.contains("String::from_utf8_unchecked(pruv_v)"),
+                verified
+            );
         }
     }
 
     #[test]
     fn local_digest_storage_respects_ownership() {
-        let mut p = crate::parse("fn first(b: [u8]) -> i64 ! alloc {
+        let mut p = crate::parse(
+            "fn first(b: [u8]) -> i64 ! alloc {
             let d: [u8] = sha256(b);
             return d[0];
         }
         fn owned(b: [u8]) -> [u8] ! alloc {
             let d: [u8] = sha256(b);
             return d;
-        }").unwrap();
+        }",
+        )
+        .unwrap();
         crate::check::check(&mut p).unwrap();
         for verified in [true, false] {
             let rust = gen_rust(&p, verified, false, 1 << 30).unwrap();
-            assert!(rust.contains("let d: [u8; 32] = <::sha2::Sha256 as ::sha2::Digest>::digest(b).into()"));
+            assert!(rust.contains(
+                "let d: [u8; 32] = <::sha2::Sha256 as ::sha2::Digest>::digest(b).into()"
+            ));
             assert_eq!(rust.matches("digest(b).to_vec()").count(), 1);
         }
     }
@@ -11622,9 +15419,16 @@ mod tests {
 
     #[test]
     fn raw_module_unsafe_text() {
-        let items = vec![("put".to_string(), "st: &mut [i64], i: i64".to_string(), " -> i64".to_string(), vec!["st".to_string(), "i".to_string()])];
+        let items = vec![(
+            "put".to_string(),
+            "st: &mut [i64], i: i64".to_string(),
+            " -> i64".to_string(),
+            vec!["st".to_string(), "i".to_string()],
+        )];
         let t = raw_module("unsafe", &items);
-        assert!(t.contains("#[allow(dead_code)]\npub mod pruv_raw {\n    /// The store was poisoned"));
+        assert!(
+            t.contains("#[allow(dead_code)]\npub mod pruv_raw {\n    /// The store was poisoned")
+        );
         assert!(t.contains("    }\n    #[allow(unused_imports)]\n    pub use self::entries::*;\n    mod entries {\n        #[allow(unused_imports)]\n        use super::super::*;\n        /// Raw entry `put`"));
         assert!(t.contains("        /// Raw entry `put` (manifest raw_entries = \"unsafe\").\n        ///\n        /// # Safety\n"));
         assert!(t.contains("        #[inline(always)]\n        pub unsafe fn put(st: &mut [i64], i: i64) -> i64 {\n            super::super::put(st, i)\n        }\n    }\n}"));
@@ -11643,46 +15447,116 @@ mod tests {
     }
 
     fn var(n: &str, ty: &str) -> Expr {
-        Expr::Var(Var { line: 1, col: 1, name: n.into(), ty: Some(ty.into()) })
+        Expr::Var(Var {
+            line: 1,
+            col: 1,
+            name: n.into(),
+            ty: Some(ty.into()),
+        })
     }
     fn int(v: &str) -> Expr {
-        Expr::IntLit(IntLit { line: 1, col: 1, value: v.into(), ty: Some("i64".into()), kind: Default::default() })
+        Expr::IntLit(IntLit {
+            line: 1,
+            col: 1,
+            value: v.into(),
+            ty: Some("i64".into()),
+            kind: Default::default(),
+        })
     }
     fn bin(op: &str, l: Expr, r: Expr) -> Expr {
-        Expr::Binary(Binary { line: 1, col: 1, op: op.into(), left: Box::new(l), right: Box::new(r), ty: Some("i64".into()) })
+        Expr::Binary(Binary {
+            line: 1,
+            col: 1,
+            op: op.into(),
+            left: Box::new(l),
+            right: Box::new(r),
+            ty: Some("i64".into()),
+        })
     }
     fn prog(requires: Vec<Expr>) -> Program {
-        let f = Function { products: Vec::new(), borrow_from: None, borrowed_result: false,
+        let f = Function {
+            products: Vec::new(),
+            borrow_from: None,
+            borrowed_result: false,
             line: 1,
             col: 1,
             name: "f".into(),
-            params: vec![Param { nominal_slice: false, proof_read: false, borrowed_keys: false, view_source: None, by_ref: false, name: "x".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None }],
+            params: vec![Param {
+                nominal_slice: false,
+                proof_read: false,
+                borrowed_keys: false,
+                view_source: None,
+                by_ref: false,
+                name: "x".into(),
+                ty: "i64".into(),
+                refine: None,
+                take: false,
+                mode_pos: None,
+            }],
             ret: "i64".into(),
             effects: vec![],
             requires,
             ensures: vec![],
-            body: vec![Stmt::Return(Return { line: 1, col: 1, value: Some(bin("+", var("x", "i64"), int("1"))) })],
+            body: vec![Stmt::Return(Return {
+                line: 1,
+                col: 1,
+                value: Some(bin("+", var("x", "i64"), int("1"))),
+            })],
             ret_refine: None,
             tparams: vec![],
             foreign: None,
-            cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, ens_sym: false, attribute: None,
+            cost: None,
+            decreases: None,
+            small_bound: None,
+            x_auto: None,
+            opaque: false,
+            pred: false,
+            lemma: false,
+            ens_sym: false,
+            attribute: None,
         };
-        Program { traits: Default::default(), functions: vec![f], types: vec![], refined: false, g9: None, explicit: None, uses_inout: None, contract_vec_slice: None, raw_entries: None, pkg_name: None, consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(), closures: Default::default() }
+        Program {
+            traits: Default::default(),
+            functions: vec![f],
+            types: vec![],
+            refined: false,
+            g9: None,
+            explicit: None,
+            uses_inout: None,
+            contract_vec_slice: None,
+            raw_entries: None,
+            pkg_name: None,
+            consts: Vec::new(),
+            aliases: Vec::new(),
+            methods: Vec::new(),
+            impls: Vec::new(),
+            closures: Default::default(),
+        }
     }
 
     #[test]
     fn verified_plain() {
         let s = gen_rust(&prog(vec![]), true, false, 1 << 30).unwrap();
-        assert_eq!(s, hide_bodies(format!("{}\n#[inline(always)]\npub fn f(x: i64) -> i64 {{\n    return (x + 1i64);\n}}\n\n", ALLOW)));
+        assert_eq!(
+            s,
+            hide_bodies(format!(
+                "{}\n#[inline(always)]\npub fn f(x: i64) -> i64 {{\n    return (x + 1i64);\n}}\n\n",
+                ALLOW
+            ))
+        );
     }
 
     #[test]
     fn safe_mode_and_requires() {
         let p = prog(vec![bin(">", var("x", "i64"), int("0"))]);
         // the prelude helpers keep `#[inline]` in the constant; inline_policy may raise them to always
-        let s = gen_rust(&p, false, false, 1 << 30).unwrap().replace("#[inline(always)]", "#[inline]");
+        let s = gen_rust(&p, false, false, 1 << 30)
+            .unwrap()
+            .replace("#[inline(always)]", "#[inline]");
         let head = hide_bodies(String::new());
-        let head = head.strip_suffix("}\n#[allow(unused_imports)]\npub use self::pruv_impl::*;\n").unwrap();
+        let head = head
+            .strip_suffix("}\n#[allow(unused_imports)]\npub use self::pruv_impl::*;\n")
+            .unwrap();
         assert!(s.starts_with(&format!("{head}{SAFE_PRELUDE}")));
         assert!(s.contains(CONTRACT_PRELUDE));
         assert!(s.contains("fn f__pruv_body(x: i64) -> i64 {\n    return pruv_add(x, 1i64);\n}\n"));
@@ -11704,43 +15578,100 @@ mod tests {
             index: Box::new(int("0")),
             ty: Some("i64".into()),
         });
-        let f = Function { products: Vec::new(), borrow_from: None, borrowed_result: false,
+        let f = Function {
+            products: Vec::new(),
+            borrow_from: None,
+            borrowed_result: false,
             line: 1,
             col: 1,
             name: "g".into(),
-            params: vec![Param { nominal_slice: false, proof_read: false, borrowed_keys: false, view_source: None, by_ref: false, name: "a".into(), ty: aty.into(), refine: None, take: false, mode_pos: None }],
+            params: vec![Param {
+                nominal_slice: false,
+                proof_read: false,
+                borrowed_keys: false,
+                view_source: None,
+                by_ref: false,
+                name: "a".into(),
+                ty: aty.into(),
+                refine: None,
+                take: false,
+                mode_pos: None,
+            }],
             ret: "i64".into(),
             effects: vec![],
             requires: vec![],
             ensures: vec![],
-            body: vec![Stmt::Return(Return { line: 1, col: 1, value: Some(idx) })],
+            body: vec![Stmt::Return(Return {
+                line: 1,
+                col: 1,
+                value: Some(idx),
+            })],
             ret_refine: None,
             tparams: vec![],
             foreign: None,
-            cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, ens_sym: false, attribute: None,
+            cost: None,
+            decreases: None,
+            small_bound: None,
+            x_auto: None,
+            opaque: false,
+            pred: false,
+            lemma: false,
+            ens_sym: false,
+            attribute: None,
         };
-        Program { traits: Default::default(), functions: vec![f], types: vec![], refined: false, g9: None, explicit: None, uses_inout: None, contract_vec_slice: None, raw_entries: None, pkg_name: None, consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(), closures: Default::default() }
+        Program {
+            traits: Default::default(),
+            functions: vec![f],
+            types: vec![],
+            refined: false,
+            g9: None,
+            explicit: None,
+            uses_inout: None,
+            contract_vec_slice: None,
+            raw_entries: None,
+            pkg_name: None,
+            consts: Vec::new(),
+            aliases: Vec::new(),
+            methods: Vec::new(),
+            impls: Vec::new(),
+            closures: Default::default(),
+        }
     }
 
     #[test]
     fn optional_text_field_contract_borrows_without_cloning() {
-        let mut p = crate::parser::parse_source("
+        let mut p = crate::parser::parse_source(
+            "
             pub struct Facts { note: Option<String> }
             pub fn valid(f: Facts) -> bool
               requires !is_some(f.note) || len(some_val(f.note)) <= 256
             { return true; }
-        ").unwrap();
+        ",
+        )
+        .unwrap();
         crate::check::check(&mut p).unwrap();
         p.explicit = Some(Explicit {
-            fns: vec![FnMark { is_pub: true, host_entry: true, disp: "valid".into() }],
+            fns: vec![FnMark {
+                is_pub: true,
+                host_entry: true,
+                disp: "valid".into(),
+            }],
             type_pub: vec![true],
             ..Explicit::default()
         });
         let rust = gen_rust_concrete(&p, true, false, 100).unwrap();
-        let wrapper = rust.lines().find(|line| line.contains(".note") && line.contains(".is_some()"))
+        let wrapper = rust
+            .lines()
+            .find(|line| line.contains(".note") && line.contains(".is_some()"))
             .unwrap_or_else(|| panic!("missing optional field guard: {rust}"));
-        assert!(wrapper.contains(".is_some()") && wrapper.contains("some_val of None"), "{wrapper}");
-        assert!(wrapper.contains("256") && !wrapper.contains("clone"), "{wrapper}");
+        assert!(
+            wrapper.contains(".is_some()") && wrapper.contains("some_val of None"),
+            "{wrapper}"
+        );
+        assert!(
+            wrapper.contains("256") && !wrapper.contains("clone"),
+            "{wrapper}"
+        );
     }
 
     #[test]
@@ -11756,17 +15687,27 @@ mod tests {
         ] {
             let mut p = crate::parse(&format!(
                 "pub fn test(x: f64) -> f64 requires {expr} >= 0.0 {{ return {expr}; }}"
-            )).unwrap();
+            ))
+            .unwrap();
             crate::check::check(&mut p).unwrap();
             let rust = gen_rust(&p, true, false, 100).unwrap();
-            assert_eq!(rust.matches(".round()").count(), if native { 2 } else { 0 }, "{expr}");
-            assert_eq!(rust.matches(".copysign(").count(), if native { 0 } else { 2 }, "{expr}");
+            assert_eq!(
+                rust.matches(".round()").count(),
+                if native { 2 } else { 0 },
+                "{expr}"
+            );
+            assert_eq!(
+                rust.matches(".copysign(").count(),
+                if native { 0 } else { 2 },
+                "{expr}"
+            );
         }
     }
 
     #[test]
     fn bounded_float_and_stored_element_emission() {
-        let mut p = crate::parse("
+        let mut p = crate::parse(
+            "
             pub fn bounded(x: f64) -> f64
               requires f64_is_finite(x) && 0.0 <= x && x <= 1000.0 { return x; }
             pub fn lower(x: f64) -> f64
@@ -11780,33 +15721,72 @@ mod tests {
             pub fn extremes(x: f64, y: f64) -> f64 { return f64_min(x, f64_max(x, y)); }
             pub fn byte(a: [u8]) -> u8 requires len(a) > 0 { let b: u8 = a[0]; return b; }
             pub fn unit(a: [u16]) -> u16 requires len(a) > 0 { return u16(a[0]); }
-        ").unwrap();
+        ",
+        )
+        .unwrap();
         crate::check::check(&mut p).unwrap();
         p.explicit = Some(Explicit {
-            fns: p.functions.iter().map(|f| FnMark { is_pub: true, host_entry: true, disp: f.name.clone() }).collect(),
+            fns: p
+                .functions
+                .iter()
+                .map(|f| FnMark {
+                    is_pub: true,
+                    host_entry: true,
+                    disp: f.name.clone(),
+                })
+                .collect(),
             ..Explicit::default()
         });
         let rust = gen_rust(&p, true, false, 100).unwrap();
         let ir = crate::llvmgen::gen_llvm(&p, true, false, 100).unwrap().0;
-        let body = |name: &str| ir.split_once(&format!("@{name}(")).unwrap().1.split_once("\n}").unwrap().0;
+        let body = |name: &str| {
+            ir.split_once(&format!("@{name}("))
+                .unwrap()
+                .1
+                .split_once("\n}")
+                .unwrap()
+                .0
+        };
         let apart = body("apart__pruv_entry");
         let hot = apart.split_once("label %ranges_failed").unwrap().0;
         assert_eq!(hot.matches("fcmp ").count(), 2, "{hot}");
         assert!(!hot.contains("@llvm.fabs.f64"));
-        let wrapper = rust.split_once("pub fn apart(").unwrap().1.split_once("\n}").unwrap().0;
+        let wrapper = rust
+            .split_once("pub fn apart(")
+            .unwrap()
+            .1
+            .split_once("\n}")
+            .unwrap()
+            .0;
         assert_eq!(wrapper.matches("let pruv_range_").count(), 2, "{wrapper}");
         assert_eq!(rust.matches(".is_finite()").count(), 2);
         let bounded = body("bounded__pruv_entry");
         assert_eq!(bounded.matches("fcmp ").count(), 2, "{bounded}");
         assert!(body("lower__pruv_entry").contains("@llvm.fabs.f64"));
         let extrema = body("extremes__pruv_body");
-        assert!(extrema.contains("@llvm.minimumnum.f64") && extrema.contains("@llvm.maximumnum.f64"));
+        assert!(
+            extrema.contains("@llvm.minimumnum.f64") && extrema.contains("@llvm.maximumnum.f64")
+        );
         assert!(!extrema.contains("fcmp uno"));
         for (name, ty) in [("byte", "i8"), ("unit", "i16")] {
             let code = body(&format!("{name}__pruv_body"));
-            assert!(code.contains(&format!("load {ty},")) && !code.contains("zext") && !code.contains("trunc"), "{code}");
-            let code = rust.split_once(&format!("fn {name}__pruv_body(")).unwrap().1.split_once("\n}").unwrap().0;
-            assert!(code.contains("get_unchecked") && !code.contains("as i64"), "{code}");
+            assert!(
+                code.contains(&format!("load {ty},"))
+                    && !code.contains("zext")
+                    && !code.contains("trunc"),
+                "{code}"
+            );
+            let code = rust
+                .split_once(&format!("fn {name}__pruv_body("))
+                .unwrap()
+                .1
+                .split_once("\n}")
+                .unwrap()
+                .0;
+            assert!(
+                code.contains("get_unchecked") && !code.contains("as i64"),
+                "{code}"
+            );
         }
     }
 
@@ -11820,17 +15800,30 @@ mod tests {
             ("len(s) <= 7", false),
             ("len(s) % 4 == 0", false),
         ] {
-            let mut p = crate::parse(&format!("pub fn check_text(s: str) -> i64 requires {pred} {{ return 0; }}")).unwrap();
+            let mut p = crate::parse(&format!(
+                "pub fn check_text(s: str) -> i64 requires {pred} {{ return 0; }}"
+            ))
+            .unwrap();
             crate::check::check(&mut p).unwrap();
             for (verified, trust) in [(true, false), (false, false), (true, true)] {
-                let code = gen_rust_concrete_with_entries(&p, verified, trust, 100, "requires", &[], true).unwrap().0;
+                let code =
+                    gen_rust_concrete_with_entries(&p, verified, trust, 100, "requires", &[], true)
+                        .unwrap()
+                        .0;
                 let (entry, twins) = code.split_once("pub mod pruv_proven {").unwrap();
-                assert_eq!(entry.contains("if (s.len() as u64) !="), fold && !trust, "{pred}");
+                assert_eq!(
+                    entry.contains("if (s.len() as u64) !="),
+                    fold && !trust,
+                    "{pred}"
+                );
                 assert!(entry.contains("fn pruv_len_slow("));
                 assert!(!twins.contains("pruv_len_slow"));
                 assert_eq!(twins.contains("pruv: requires violated:"), !trust);
                 if !trust {
-                    assert!(entry.find("fn pruv_len_slow(").unwrap() < entry.find("pruv: requires violated:").unwrap());
+                    assert!(
+                        entry.find("fn pruv_len_slow(").unwrap()
+                            < entry.find("pruv: requires violated:").unwrap()
+                    );
                 }
             }
         }
@@ -11838,20 +15831,43 @@ mod tests {
 
     #[test]
     fn matched_lengths_only_subsume_a_lazy_outer_bound() {
-        let mut p = crate::parse("
+        let mut p = crate::parse(
+            "
             pub fn paired(s: [u8], v: Vec<String>) -> i64
               requires len(v) == len(s) { return 0; }
             pub fn more(s: [u8], v: Vec<String>, w: Vec<i64>) -> i64
               requires len(s) == len(v) { return 0; }
-        ").unwrap();
+        ",
+        )
+        .unwrap();
         crate::check::check(&mut p).unwrap();
         p.explicit = Some(Explicit {
-            fns: p.functions.iter().map(|f| FnMark { is_pub: true, host_entry: true, disp: f.name.clone() }).collect(),
+            fns: p
+                .functions
+                .iter()
+                .map(|f| FnMark {
+                    is_pub: true,
+                    host_entry: true,
+                    disp: f.name.clone(),
+                })
+                .collect(),
             ..Explicit::default()
         });
         let rust = gen_rust_concrete(&p, true, false, 100).unwrap();
-        let paired = rust.split_once("pub fn paired(").unwrap().1.split_once("\n}").unwrap().0;
-        let more = rust.split_once("pub fn more(").unwrap().1.split_once("\n}").unwrap().0;
+        let paired = rust
+            .split_once("pub fn paired(")
+            .unwrap()
+            .1
+            .split_once("\n}")
+            .unwrap()
+            .0;
+        let more = rust
+            .split_once("pub fn more(")
+            .unwrap()
+            .1
+            .split_once("\n}")
+            .unwrap()
+            .0;
         let (direct, mismatch) = paired.split_once("if s.len() != v.len() {").unwrap();
         assert!(direct.contains("pruv_len_slow"));
         assert!(mismatch.contains("if (v.len() as u64) > (1u64 << 40)"));
@@ -11861,7 +15877,8 @@ mod tests {
 
     #[test]
     fn native_entry_comparisons_and_single_length_guards() {
-        let mut p = crate::parse("
+        let mut p = crate::parse(
+            "
             pub fn diff(n: usize, b: usize) -> usize requires n >= b { return n - b; }
             pub fn relay(n: usize, b: usize) -> usize requires n >= b { return diff(n, b); }
             pub fn count(a: [u16], b: [u16], n: usize) -> usize
@@ -11870,17 +15887,40 @@ mod tests {
             pub fn wide(x: i64, y: i64) -> i64 requires x + y > 0 { return x; }
             pub fn small(x: i8, y: u32) -> i8 requires x < 0 && y >= 2147483648 { return x; }
             pub fn mixed(x: usize, y: i64) -> usize requires x > y { return x; }
-        ").unwrap();
+        ",
+        )
+        .unwrap();
         crate::check::check(&mut p).unwrap();
         p.explicit = Some(Explicit {
-            fns: p.functions.iter().map(|f| FnMark { is_pub: true, host_entry: true, disp: f.name.clone() }).collect(),
+            fns: p
+                .functions
+                .iter()
+                .map(|f| FnMark {
+                    is_pub: true,
+                    host_entry: true,
+                    disp: f.name.clone(),
+                })
+                .collect(),
             ..Explicit::default()
         });
         let rust = gen_rust(&p, true, false, 100).unwrap();
         let ir = crate::llvmgen::gen_llvm(&p, true, false, 100).unwrap().0;
-        let body = |name: &str| ir.split_once(&format!("@{name}(")).unwrap_or_else(|| panic!("missing {name}")).1.split_once("\n}").unwrap().0;
+        let body = |name: &str| {
+            ir.split_once(&format!("@{name}("))
+                .unwrap_or_else(|| panic!("missing {name}"))
+                .1
+                .split_once("\n}")
+                .unwrap()
+                .0
+        };
         for name in ["diff", "relay", "count", "signed", "small"] {
-            let wrapper = rust.split_once(&format!("pub fn {name}(")).unwrap().1.split_once("\n}").unwrap().0;
+            let wrapper = rust
+                .split_once(&format!("pub fn {name}("))
+                .unwrap()
+                .1
+                .split_once("\n}")
+                .unwrap()
+                .0;
             assert!(!wrapper.contains("i128"), "{wrapper}");
             let entry = body(&format!("{name}__pruv_entry"));
             assert!(!entry.contains("i128"), "{entry}");
@@ -11903,7 +15943,13 @@ mod tests {
         let safe_rust = gen_rust(&p, false, false, 100).unwrap();
         let safe_ir = crate::llvmgen::gen_llvm(&p, false, false, 100).unwrap().0;
         assert!(safe_rust.contains("return diff(n, b);"));
-        let relay = safe_ir.split_once("@relay__pruv_body(").unwrap().1.split_once("\n}").unwrap().0;
+        let relay = safe_ir
+            .split_once("@relay__pruv_body(")
+            .unwrap()
+            .1
+            .split_once("\n}")
+            .unwrap()
+            .0;
         assert!(relay.contains("@diff__pruv_entry("));
     }
 
@@ -11963,7 +16009,9 @@ mod tests {
     #[test]
     fn u8_prelude_only_when_used() {
         // the prelude helpers keep `#[inline]` in the constant; inline_policy may raise them to always
-        let u = gen_rust(&arr_prog("array_u8"), false, false, 1 << 30).unwrap().replace("#[inline(always)]", "#[inline]");
+        let u = gen_rust(&arr_prog("array_u8"), false, false, 1 << 30)
+            .unwrap()
+            .replace("#[inline(always)]", "#[inline]");
         assert!(u.contains(SAFE_PRELUDE_U8));
         assert!(u.contains(&format!("{}\n{}", SAFE_PRELUDE, SAFE_PRELUDE_U8)));
         assert!(u.contains("pruv_get_u8(a, 0i64)"));
@@ -11975,11 +16023,11 @@ mod tests {
         assert!(i.contains("pruv_get(a, 0i64)"));
     }
 
-
     #[test]
     fn u16_buffers_in_both_backends() {
         // Type-check the byte-buffer equivalent and retag it at the backend boundary.
-        let mut p = crate::parse(r#"
+        let mut p = crate::parse(
+            r#"
             fn sum(a: [u8]) -> i64
               requires forall k in 0..len(a): a[k] <= 65535
             {
@@ -12024,11 +16072,15 @@ mod tests {
               let a: [u8] = alloc(3, 253);
               return sample(a, 3);
             }
-        "#).unwrap();
+        "#,
+        )
+        .unwrap();
         crate::check::check(&mut p).unwrap();
 
         fn ty(t: &mut String) {
-            if t == "array_u8" { *t = "array_u16".into(); }
+            if t == "array_u8" {
+                *t = "array_u16".into();
+            }
         }
 
         fn expr(e: &mut Expr) {
@@ -12043,14 +16095,35 @@ mod tests {
                     &mut l.ty
                 }
                 Expr::Var(v) => &mut v.ty,
-                Expr::InoutArg(a) => { expr(&mut a.expr); &mut a.ty }
-                Expr::Index(i) => { expr(&mut i.array); expr(&mut i.index); &mut i.ty }
-                Expr::Binary(b) => { expr(&mut b.left); expr(&mut b.right); &mut b.ty }
-                Expr::Call(c) => { c.args.iter_mut().for_each(expr); &mut c.ty }
-                Expr::Quant(q) => { expr(&mut q.lo); expr(&mut q.hi); expr(&mut q.body); &mut q.ty }
+                Expr::InoutArg(a) => {
+                    expr(&mut a.expr);
+                    &mut a.ty
+                }
+                Expr::Index(i) => {
+                    expr(&mut i.array);
+                    expr(&mut i.index);
+                    &mut i.ty
+                }
+                Expr::Binary(b) => {
+                    expr(&mut b.left);
+                    expr(&mut b.right);
+                    &mut b.ty
+                }
+                Expr::Call(c) => {
+                    c.args.iter_mut().for_each(expr);
+                    &mut c.ty
+                }
+                Expr::Quant(q) => {
+                    expr(&mut q.lo);
+                    expr(&mut q.hi);
+                    expr(&mut q.body);
+                    &mut q.ty
+                }
                 _ => panic!("unexpected test expression: {e:?}"),
             };
-            if let Some(t) = t { ty(t); }
+            if let Some(t) = t {
+                ty(t);
+            }
         }
 
         fn block(stmts: &mut [Stmt]) {
@@ -12059,18 +16132,30 @@ mod tests {
                     Stmt::Let(l) => {
                         ty(&mut l.ty);
                         if l.name == "view" {
-                            let Expr::Call(copy) = &mut l.value else { unreachable!() };
+                            let Expr::Call(copy) = &mut l.value else {
+                                unreachable!()
+                            };
                             l.value = copy.args.remove(0);
                             l.borrowed = true;
                         }
                         expr(&mut l.value);
                     }
                     Stmt::Assign(a) => expr(&mut a.value),
-                    Stmt::IndexAssign(a) => { expr(&mut a.index); expr(&mut a.value); }
+                    Stmt::IndexAssign(a) => {
+                        expr(&mut a.index);
+                        expr(&mut a.value);
+                    }
                     Stmt::ExprStmt(s) => expr(&mut s.expr),
                     Stmt::Return(r) => expr(r.value.as_mut().unwrap()),
-                    Stmt::If(i) => { expr(&mut i.cond); block(&mut i.then); block(&mut i.els); }
-                    Stmt::While(w) => { expr(&mut w.cond); block(&mut w.body); }
+                    Stmt::If(i) => {
+                        expr(&mut i.cond);
+                        block(&mut i.then);
+                        block(&mut i.els);
+                    }
+                    Stmt::While(w) => {
+                        expr(&mut w.cond);
+                        block(&mut w.body);
+                    }
                     _ => panic!("unexpected test statement: {s:?}"),
                 }
             }
@@ -12113,21 +16198,47 @@ mod tests {
                 assert!(ir.contains(expected), "missing {expected}");
             }
             assert!(ir.contains("mul nuw nsw i64 1, 2"));
-            assert!(bindings.contains("fn pruv_abi_sample__typed(p0: *const u16, p1: i64, p2: i64) -> i64"));
+            assert!(bindings
+                .contains("fn pruv_abi_sample__typed(p0: *const u16, p1: i64, p2: i64) -> i64"));
             assert!(!ir.contains("call ptr @pruv_alloc_u8("));
         }
     }
 
     fn call(name: &str, args: Vec<Expr>, ty: &str) -> Expr {
-        Expr::Call(Call { line: 1, col: 1, name: name.into(), args, ty: Some(ty.into()), targs: None, inst: None, old: None, opaque_c: false, ens_c: false })
-    }
-
-    fn small_func(name: &str, ret: &str, ensures: Vec<Expr>, body: Vec<Stmt>) -> Function {
-        Function { products: Vec::new(), borrow_from: None, borrowed_result: false,
+        Expr::Call(Call {
             line: 1,
             col: 1,
             name: name.into(),
-            params: vec![Param { nominal_slice: false, proof_read: false, borrowed_keys: false, view_source: None, by_ref: false, name: "n".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None }],
+            args,
+            ty: Some(ty.into()),
+            targs: None,
+            inst: None,
+            old: None,
+            opaque_c: false,
+            ens_c: false,
+        })
+    }
+
+    fn small_func(name: &str, ret: &str, ensures: Vec<Expr>, body: Vec<Stmt>) -> Function {
+        Function {
+            products: Vec::new(),
+            borrow_from: None,
+            borrowed_result: false,
+            line: 1,
+            col: 1,
+            name: name.into(),
+            params: vec![Param {
+                nominal_slice: false,
+                proof_read: false,
+                borrowed_keys: false,
+                view_source: None,
+                by_ref: false,
+                name: "n".into(),
+                ty: "i64".into(),
+                refine: None,
+                take: false,
+                mode_pos: None,
+            }],
             ret: ret.into(),
             effects: vec![],
             requires: vec![],
@@ -12138,55 +16249,147 @@ mod tests {
             foreign: None,
             cost: None,
             decreases: None,
-            small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, ens_sym: false, attribute: None,
+            small_bound: None,
+            x_auto: None,
+            opaque: false,
+            pred: false,
+            lemma: false,
+            ens_sym: false,
+            attribute: None,
         }
     }
 
     // Model the checker's P1 output while exercising both concrete generators.
     fn narrow_scalars_program() -> Program {
-        let literal = |value: &str, ty: &str| Expr::IntLit(IntLit {
-            line: 1, col: 1, value: value.into(), ty: Some(ty.into()), kind: Default::default(),
-        });
-        let binary = |op: &str, left, right, ty: &str| Expr::Binary(Binary {
-            line: 1, col: 1, op: op.into(), left: Box::new(left), right: Box::new(right), ty: Some(ty.into()),
-        });
+        let literal = |value: &str, ty: &str| {
+            Expr::IntLit(IntLit {
+                line: 1,
+                col: 1,
+                value: value.into(),
+                ty: Some(ty.into()),
+                kind: Default::default(),
+            })
+        };
+        let binary = |op: &str, left, right, ty: &str| {
+            Expr::Binary(Binary {
+                line: 1,
+                col: 1,
+                op: op.into(),
+                left: Box::new(left),
+                right: Box::new(right),
+                ty: Some(ty.into()),
+            })
+        };
         let cast = |ty: &str, input| call(ty, vec![input], ty);
-        let field = || Expr::FieldAccess(FieldAccess {
-            line: 1, col: 1, base: Box::new(var("pair", "Pair")), field: "byte".into(), ty: Some("u8".into()),
-        });
-        let make_field = |name: &str, value| FieldInit { line: 1, col: 1, name: name.into(), value };
+        let field = || {
+            Expr::FieldAccess(FieldAccess {
+                line: 1,
+                col: 1,
+                base: Box::new(var("pair", "Pair")),
+                field: "byte".into(),
+                ty: Some("u8".into()),
+            })
+        };
+        let make_field = |name: &str, value| FieldInit {
+            line: 1,
+            col: 1,
+            name: name.into(),
+            value,
+        };
         let pair = Expr::StructLit(StructLit {
-            line: 1, col: 1, name: "Pair".into(), ty: Some("Pair".into()), targs: None, inst: None,
-            fields: vec![make_field("byte", cast("u8", var("word", "u16"))), make_field("word", var("word", "u16"))],
+            line: 1,
+            col: 1,
+            name: "Pair".into(),
+            ty: Some("Pair".into()),
+            targs: None,
+            inst: None,
+            fields: vec![
+                make_field("byte", cast("u8", var("word", "u16"))),
+                make_field("word", var("word", "u16")),
+            ],
         });
-        let binding = |name: &str, ty: &str, value| Stmt::Let(Let {
-            ghost: false,
-            line: 1, col: 1, borrowed: false, name: name.into(), mutable: true, ty: ty.into(), value, refine: None,
-        });
-        let ret = |value| Stmt::Return(Return { line: 1, col: 1, value: Some(value) });
-        let mut narrow = small_func("narrow", "u8", vec![], vec![
-            binding("word", "u16", var("n", "u16")),
-            binding("pair", "Pair", pair),
-            Stmt::ExprStmt(ExprStmt { line: 1, col: 1, expr: call("print", vec![field()], "unit") }),
-            ret(binary("+", field(), literal("1", "u8"), "u8")),
-        ]);
+        let binding = |name: &str, ty: &str, value| {
+            Stmt::Let(Let {
+                ghost: false,
+                line: 1,
+                col: 1,
+                borrowed: false,
+                name: name.into(),
+                mutable: true,
+                ty: ty.into(),
+                value,
+                refine: None,
+            })
+        };
+        let ret = |value| {
+            Stmt::Return(Return {
+                line: 1,
+                col: 1,
+                value: Some(value),
+            })
+        };
+        let mut narrow = small_func(
+            "narrow",
+            "u8",
+            vec![],
+            vec![
+                binding("word", "u16", var("n", "u16")),
+                binding("pair", "Pair", pair),
+                Stmt::ExprStmt(ExprStmt {
+                    line: 1,
+                    col: 1,
+                    expr: call("print", vec![field()], "unit"),
+                }),
+                ret(binary("+", field(), literal("1", "u8"), "u8")),
+            ],
+        );
         narrow.params[0].ty = "u16".into();
-        narrow.requires.push(binary(">", cast("i64", var("n", "u16")), int("0"), "bool"));
-        let run = small_func("run", "i64", vec![], vec![
-            ret(cast("i64", call("narrow", vec![cast("u16", var("n", "i64"))], "u8"))),
-        ]);
+        narrow
+            .requires
+            .push(binary(">", cast("i64", var("n", "u16")), int("0"), "bool"));
+        let run = small_func(
+            "run",
+            "i64",
+            vec![],
+            vec![ret(cast(
+                "i64",
+                call("narrow", vec![cast("u16", var("n", "i64"))], "u8"),
+            ))],
+        );
         Program {
             functions: vec![narrow, run],
-            types: vec![TypeDecl::Struct(StructDecl { sealed: false,
-                line: 1, col: 1, name: "Pair".into(), tparams: vec![], invariants: vec![], invariant_lines: vec![], host: None,
-                fields: [("byte", "u8"), ("word", "u16")].into_iter()
-                    .map(|(name, ty)| FieldDecl { line: 1, col: 1, borrowed: false, name: name.into(), ty: ty.into() })
+            types: vec![TypeDecl::Struct(StructDecl {
+                sealed: false,
+                line: 1,
+                col: 1,
+                name: "Pair".into(),
+                tparams: vec![],
+                invariants: vec![],
+                invariant_lines: vec![],
+                host: None,
+                fields: [("byte", "u8"), ("word", "u16")]
+                    .into_iter()
+                    .map(|(name, ty)| FieldDecl {
+                        line: 1,
+                        col: 1,
+                        borrowed: false,
+                        name: name.into(),
+                        ty: ty.into(),
+                    })
                     .collect(),
             })],
             explicit: Some(Explicit {
                 fns: vec![
-                    FnMark { is_pub: false, host_entry: false, disp: "narrow".into() },
-                    FnMark { is_pub: true, host_entry: true, disp: "run".into() },
+                    FnMark {
+                        is_pub: false,
+                        host_entry: false,
+                        disp: "narrow".into(),
+                    },
+                    FnMark {
+                        is_pub: true,
+                        host_entry: true,
+                        disp: "run".into(),
+                    },
                 ],
                 type_pub: vec![false],
                 ..Explicit::default()
@@ -12198,18 +16401,23 @@ mod tests {
     #[test]
     fn narrow_scalars_in_both_backends() {
         use crate::abi::AbiTarget;
-        use crate::intwidth::{U8, U16};
+        use crate::intwidth::{U16, U8};
 
         let p = narrow_scalars_program();
         let narrow = U8.llvm();
         let wide = U16.llvm();
         let rust = |verified| gen_rust_concrete(&p, verified, false, 100).unwrap();
-        let llvm = |verified| crate::llvmgen::gen_llvm_concrete(&p, verified, false, 100, AbiTarget::SysV).unwrap().0;
+        let llvm = |verified| {
+            crate::llvmgen::gen_llvm_concrete(&p, verified, false, 100, AbiTarget::SysV)
+                .unwrap()
+                .0
+        };
 
         let checked = rust(false);
         assert!(checked.contains("struct Pair { byte: u8, word: u16 }"));
         assert!(checked.contains("let mut word: u16 = n;"));
-        assert!(checked.contains("u8::try_from(word).unwrap_or_else(|_| pruv_ovf(\"cast out of range\"))"));
+        assert!(checked
+            .contains("u8::try_from(word).unwrap_or_else(|_| pruv_ovf(\"cast out of range\"))"));
         assert!(checked.contains("println!(\"{}\", (pair.byte as i64))"));
         assert!(checked.contains("((n as i128) > 0i128)"));
         assert!(checked.contains("pruv_add_u8(pair.byte, 1u8)"));
@@ -12220,7 +16428,9 @@ mod tests {
         assert!(checked.contains(&format!("icmp ule {wide}")));
         assert!(checked.contains(&format!("trunc {wide}")));
         assert!(checked.contains(&format!("zext {narrow}")));
-        assert!(checked.contains(&format!("declare {{ {narrow}, i1 }} @llvm.uadd.with.overflow.{narrow}")));
+        assert!(checked.contains(&format!(
+            "declare {{ {narrow}, i1 }} @llvm.uadd.with.overflow.{narrow}"
+        )));
         assert!(checked.contains("cast out of range"));
 
         let verified = rust(true);
@@ -12234,20 +16444,36 @@ mod tests {
 
         let mut invalid = p;
         invalid.explicit.as_mut().unwrap().fns[0].host_entry = true;
-        assert!(gen_rust_concrete(&invalid, false, false, 100).unwrap().contains("pub fn narrow("));
-        assert!(crate::llvmgen::gen_llvm_concrete(&invalid, false, false, 100, AbiTarget::SysV).unwrap().0.contains("define zeroext i8 @pruv_abi_narrow(i16 zeroext"));
-        assert_eq!(crate::bindings::gen_bindings(&invalid).unwrap_err(), crate::emit_common::SMALL_INT_HOST_ERROR);
+        assert!(gen_rust_concrete(&invalid, false, false, 100)
+            .unwrap()
+            .contains("pub fn narrow("));
+        assert!(
+            crate::llvmgen::gen_llvm_concrete(&invalid, false, false, 100, AbiTarget::SysV)
+                .unwrap()
+                .0
+                .contains("define zeroext i8 @pruv_abi_narrow(i16 zeroext")
+        );
+        assert_eq!(
+            crate::bindings::gen_bindings(&invalid).unwrap_err(),
+            crate::emit_common::SMALL_INT_HOST_ERROR
+        );
     }
 
     /// `mk(n) -> [i64] ensures len(result) <= k` building `o` with alloc, and `g(n) -> i64` binding `let r = mk(n)`
     fn small_prog(k: &str) -> Program {
-        let bound = bin("<=", call("len", vec![var("result", "array")], "i64"), int(k));
+        let bound = bin(
+            "<=",
+            call("len", vec![var("result", "array")], "i64"),
+            int(k),
+        );
         let mk = small_func(
             "mk",
             "array",
             vec![bound],
             vec![
-                Stmt::Let(Let { ghost: false, borrowed: false,
+                Stmt::Let(Let {
+                    ghost: false,
+                    borrowed: false,
                     line: 1,
                     col: 1,
                     name: "o".into(),
@@ -12256,7 +16482,11 @@ mod tests {
                     value: call("alloc", vec![var("n", "i64"), int("0")], "array"),
                     refine: None,
                 }),
-                Stmt::Return(Return { line: 1, col: 1, value: Some(var("o", "array")) }),
+                Stmt::Return(Return {
+                    line: 1,
+                    col: 1,
+                    value: Some(var("o", "array")),
+                }),
             ],
         );
         let g = small_func(
@@ -12264,7 +16494,9 @@ mod tests {
             "i64",
             vec![],
             vec![
-                Stmt::Let(Let { ghost: false, borrowed: false,
+                Stmt::Let(Let {
+                    ghost: false,
+                    borrowed: false,
                     line: 1,
                     col: 1,
                     name: "r".into(),
@@ -12273,10 +16505,30 @@ mod tests {
                     value: call("mk", vec![var("n", "i64")], "array"),
                     refine: None,
                 }),
-                Stmt::Return(Return { line: 1, col: 1, value: Some(call("len", vec![var("r", "array")], "i64")) }),
+                Stmt::Return(Return {
+                    line: 1,
+                    col: 1,
+                    value: Some(call("len", vec![var("r", "array")], "i64")),
+                }),
             ],
         );
-        Program { traits: Default::default(), functions: vec![mk, g], types: vec![], refined: false, g9: None, explicit: None, uses_inout: None, contract_vec_slice: None, raw_entries: None, pkg_name: None, consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(), closures: Default::default() }
+        Program {
+            traits: Default::default(),
+            functions: vec![mk, g],
+            types: vec![],
+            refined: false,
+            g9: None,
+            explicit: None,
+            uses_inout: None,
+            contract_vec_slice: None,
+            raw_entries: None,
+            pkg_name: None,
+            consts: Vec::new(),
+            aliases: Vec::new(),
+            methods: Vec::new(),
+            impls: Vec::new(),
+            closures: Default::default(),
+        }
     }
 
     #[test]
@@ -12299,7 +16551,12 @@ mod tests {
     fn small_result_off_outside_verified_mode_and_above_the_limit() {
         for (verified, trust) in [(false, false), (true, true), (false, true)] {
             let s = gen_rust(&small_prog("8"), verified, trust, 1 << 30).unwrap();
-            assert!(!s.contains("__pruv_small") && !s.contains("pruv_sb"), "verified={} trust={}", verified, trust);
+            assert!(
+                !s.contains("__pruv_small") && !s.contains("pruv_sb"),
+                "verified={} trust={}",
+                verified,
+                trust
+            );
         }
         let s = gen_rust(&small_prog("65"), true, false, 1 << 30).unwrap();
         assert!(!s.contains("__pruv_small") && !s.contains("pruv_sb"));
@@ -12313,7 +16570,13 @@ mod tests {
         assert_eq!(crate::small::declared_bound(&p.functions[0]), Some(17));
         assert_eq!(crate::small::declared_bound(&p.functions[1]), None);
         let mut generic = p.functions[0].clone();
-        generic.tparams.push(TParam { line: 1, col: 1, name: "T".into(), bound: None, const_limit: None });
+        generic.tparams.push(TParam {
+            line: 1,
+            col: 1,
+            name: "T".into(),
+            bound: None,
+            const_limit: None,
+        });
         assert_eq!(crate::small::declared_bound(&generic), None);
     }
 
@@ -12330,35 +16593,71 @@ mod tests {
     // the fallback (0 = not claimed), so exactly one constant exists on every target, and the values are the libc ones
     #[test]
     fn async_prelude_nonblock_targets() {
-        let lines: Vec<&str> = ASYNC_PRELUDE.lines().filter(|l| l.contains("pub const O_NONBLOCK: i32")).collect();
+        let lines: Vec<&str> = ASYNC_PRELUDE
+            .lines()
+            .filter(|l| l.contains("pub const O_NONBLOCK: i32"))
+            .collect();
         assert_eq!(lines.len(), 6);
         let oses = |l: &str| -> std::collections::BTreeSet<String> {
-            l.split("target_os=\"").skip(1).map(|s| s.split('"').next().unwrap().to_string()).collect()
+            l.split("target_os=\"")
+                .skip(1)
+                .map(|s| s.split('"').next().unwrap().to_string())
+                .collect()
         };
-        let fallback = lines.iter().find(|l| l.contains("O_NONBLOCK: i32 = 0;")).expect("fallback");
+        let fallback = lines
+            .iter()
+            .find(|l| l.contains("O_NONBLOCK: i32 = 0;"))
+            .expect("fallback");
         assert!(fallback.contains("#[cfg(not(any("));
         let mut claimed = std::collections::BTreeSet::new();
-        for l in lines.iter().filter(|l| !l.contains("O_NONBLOCK: i32 = 0;")) { claimed.extend(oses(l)); }
+        for l in lines.iter().filter(|l| !l.contains("O_NONBLOCK: i32 = 0;")) {
+            claimed.extend(oses(l));
+        }
         assert_eq!(claimed, oses(fallback));
-        let has = |os: &str, v: &str| lines.iter().any(|l| l.contains(&format!("target_os=\"{}\"", os)) && l.ends_with(&format!("O_NONBLOCK: i32 = {};", v)));
+        let has = |os: &str, v: &str| {
+            lines.iter().any(|l| {
+                l.contains(&format!("target_os=\"{}\"", os))
+                    && l.ends_with(&format!("O_NONBLOCK: i32 = {};", v))
+            })
+        };
         assert!(has("linux", "0o4000") && has("linux", "0o200") && has("linux", "0x4000"));
-        assert!(has("macos", "4") && has("freebsd", "4") && has("openbsd", "4") && has("netbsd", "4"));
+        assert!(
+            has("macos", "4") && has("freebsd", "4") && has("openbsd", "4") && has("netbsd", "4")
+        );
         assert!(has("solaris", "0x80") && has("illumos", "0x80"));
         // the MIPS / SPARC values apply only to those architectures; the generic Linux line excludes both
         let generic = lines.iter().find(|l| l.ends_with("0o4000;")).unwrap();
-        assert!(generic.contains("not(any(target_arch=\"mips\"") && generic.contains("target_arch=\"sparc64\""));
+        assert!(
+            generic.contains("not(any(target_arch=\"mips\"")
+                && generic.contains("target_arch=\"sparc64\"")
+        );
         // the MIPS line names only MIPS architectures and the SPARC line only SPARC ones (SD-LANG-25, 19.49 (6))
         let mips = lines.iter().find(|l| l.ends_with("0o200;")).unwrap();
-        assert!(mips.contains("any(target_arch=\"mips\"") && mips.contains("target_arch=\"mips64r6\"") && !mips.contains("sparc") && !mips.contains("not(any(target_arch"));
+        assert!(
+            mips.contains("any(target_arch=\"mips\"")
+                && mips.contains("target_arch=\"mips64r6\"")
+                && !mips.contains("sparc")
+                && !mips.contains("not(any(target_arch")
+        );
         let sparc = lines.iter().find(|l| l.ends_with("0x4000;")).unwrap();
-        assert!(sparc.contains("any(target_arch=\"sparc\",target_arch=\"sparc64\")") && !sparc.contains("mips") && !sparc.contains("not(any(target_arch"));
+        assert!(
+            sparc.contains("any(target_arch=\"sparc\",target_arch=\"sparc64\")")
+                && !sparc.contains("mips")
+                && !sparc.contains("not(any(target_arch")
+        );
         // nfds_t: unsigned long on Linux / Android / Solaris / illumos, unsigned int elsewhere (19.49 (7))
-        let nf: Vec<&str> = ASYNC_PRELUDE.lines().filter(|l| l.contains("pub type Nfds")).collect();
+        let nf: Vec<&str> = ASYNC_PRELUDE
+            .lines()
+            .filter(|l| l.contains("pub type Nfds"))
+            .collect();
         assert_eq!(nf.len(), 2);
         let ul = nf.iter().find(|l| l.ends_with("c_ulong;")).unwrap();
         let ui = nf.iter().find(|l| l.ends_with("c_uint;")).unwrap();
         assert!(!ul.contains("not(any(") && ui.contains("not(any("));
-        let want: std::collections::BTreeSet<String> = ["linux", "android", "solaris", "illumos"].iter().map(|s| s.to_string()).collect();
+        let want: std::collections::BTreeSet<String> = ["linux", "android", "solaris", "illumos"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         assert_eq!(oses(ul), want);
         assert_eq!(oses(ui), want);
     }
@@ -13713,17 +18012,38 @@ fn pruv_cproc_byte(p: &pruv_Process, stream: i128, i: i128) -> i128 {
     if i >= 0 && i < (b.len() as i128) { b[i as usize] as i128 } else { pruv_ud("process byte index out of range") }
 }
 "###;
-pub fn async_filter(src:&str, hook:&str, prefix:&str)->String {
-    src.split('\n').filter_map(|line| {
-        let stripped=line.trim_start();
-        if let Some(rest)=stripped.strip_prefix(&format!("{} ",prefix)) {
-            let (name,code)=rest.split_once(' ')?;
-            if name==hook {Some(format!("{}{}",&line[..line.len()-stripped.len()],code))}else{None}
-        } else {Some(line.to_string())}
-    }).collect::<Vec<_>>().join("\n")
+pub fn async_filter(src: &str, hook: &str, prefix: &str) -> String {
+    src.split('\n')
+        .filter_map(|line| {
+            let stripped = line.trim_start();
+            if let Some(rest) = stripped.strip_prefix(&format!("{} ", prefix)) {
+                let (name, code) = rest.split_once(' ')?;
+                if name == hook {
+                    Some(format!("{}{}", &line[..line.len() - stripped.len()], code))
+                } else {
+                    None
+                }
+            } else {
+                Some(line.to_string())
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
-pub fn async_prelude(hook:&str)->String {async_filter(ASYNC_PRELUDE,hook,"//@hook")}
-pub fn async_proc_prelude(proc_hook:&str, hook:&str)->String {async_filter(&async_filter(ASYNC_PROC_PRELUDE,proc_hook,"//@hook"),hook,"//@async_hook") + "\n" + PROC_COMMAND + PROC_LAUNCH + include_str!("proc_tree.rs") + include_str!("proc_interactive.rs")}
+pub fn async_prelude(hook: &str) -> String {
+    async_filter(ASYNC_PRELUDE, hook, "//@hook")
+}
+pub fn async_proc_prelude(proc_hook: &str, hook: &str) -> String {
+    async_filter(
+        &async_filter(ASYNC_PROC_PRELUDE, proc_hook, "//@hook"),
+        hook,
+        "//@async_hook",
+    ) + "\n"
+        + PROC_COMMAND
+        + PROC_LAUNCH
+        + include_str!("proc_tree.rs")
+        + include_str!("proc_interactive.rs")
+}
 
 /// P9: a type alias right side the Rust module can name as written: no user type with type arguments or parameters.
 fn alias_printable(g: &GType) -> bool {
@@ -13735,7 +18055,9 @@ fn alias_printable(g: &GType) -> bool {
     if let Some(cs) = crate::gtype::tuple_components(&g.name) {
         return cs.iter().all(|c| alias_printable(&GType::from_key(c)));
     }
-    g.owner.is_none() && g.args.is_empty() && (g.name == "bool" || crate::intwidth::of(&g.name).is_some())
+    g.owner.is_none()
+        && g.args.is_empty()
+        && (g.name == "bool" || crate::intwidth::of(&g.name).is_some())
 }
 
 /// P9: an alias item lives in `mod pruv_impl` next to the runtime prelude, which spells std prelude names unqualified
@@ -13744,12 +18066,50 @@ fn alias_printable(g: &GType) -> bool {
 fn alias_name_free(name: &str) -> bool {
     const STD_NAMES: &[&str] = &[
         // the Rust 2021 prelude (types and traits)
-        "Copy", "Send", "Sized", "Sync", "Unpin", "Drop", "Fn", "FnMut", "FnOnce", "Box", "ToOwned", "Clone",
-        "PartialEq", "PartialOrd", "Eq", "Ord", "AsRef", "AsMut", "Into", "From", "Default", "Iterator", "Extend",
-        "IntoIterator", "DoubleEndedIterator", "ExactSizeIterator", "Option", "Result", "String", "ToString", "Vec",
-        "TryFrom", "TryInto", "FromIterator",
+        "Copy",
+        "Send",
+        "Sized",
+        "Sync",
+        "Unpin",
+        "Drop",
+        "Fn",
+        "FnMut",
+        "FnOnce",
+        "Box",
+        "ToOwned",
+        "Clone",
+        "PartialEq",
+        "PartialOrd",
+        "Eq",
+        "Ord",
+        "AsRef",
+        "AsMut",
+        "Into",
+        "From",
+        "Default",
+        "Iterator",
+        "Extend",
+        "IntoIterator",
+        "DoubleEndedIterator",
+        "ExactSizeIterator",
+        "Option",
+        "Result",
+        "String",
+        "ToString",
+        "Vec",
+        "TryFrom",
+        "TryInto",
+        "FromIterator",
         // std names the generated code may spell, and `Self`
-        "HashMap", "HashSet", "BTreeMap", "Rc", "Arc", "Cell", "RefCell", "Ordering", "Self",
+        "HashMap",
+        "HashSet",
+        "BTreeMap",
+        "Rc",
+        "Arc",
+        "Cell",
+        "RefCell",
+        "Ordering",
+        "Self",
     ];
     !name.starts_with("Pruv") && !STD_NAMES.contains(&name)
 }
@@ -13775,7 +18135,11 @@ fn place_key(e: &Expr) -> String {
         Expr::Var(v) => v.name.clone(),
         Expr::FieldAccess(f) => {
             let b = place_key(&f.base);
-            if b.is_empty() { b } else { format!("{b}.{}", f.field) }
+            if b.is_empty() {
+                b
+            } else {
+                format!("{b}.{}", f.field)
+            }
         }
         _ => String::new(),
     }

@@ -44,28 +44,49 @@ fn calls_stmts(stmts: &[Stmt], out: &mut HashSet<String>) {
         match st {
             Stmt::Let(x) => calls_expr(&x.value, out),
             Stmt::Assign(x) => calls_expr(&x.value, out),
-            Stmt::IndexAssign(x) => { calls_expr(&x.index, out); calls_expr(&x.value, out); }
+            Stmt::IndexAssign(x) => {
+                calls_expr(&x.index, out);
+                calls_expr(&x.value, out);
+            }
             Stmt::FieldAssign(x) => calls_expr(&x.value, out),
             Stmt::Break(_) | Stmt::Continue(_) => {}
-            Stmt::Return(x) => { if let Some(v) = &x.value { calls_expr(v, out); } }
-            Stmt::If(x) => { calls_expr(&x.cond, out); calls_stmts(&x.then, out); calls_stmts(&x.els, out); }
+            Stmt::Return(x) => {
+                if let Some(v) = &x.value {
+                    calls_expr(v, out);
+                }
+            }
+            Stmt::If(x) => {
+                calls_expr(&x.cond, out);
+                calls_stmts(&x.then, out);
+                calls_stmts(&x.els, out);
+            }
             Stmt::While(x) => {
                 calls_expr(&x.cond, out);
-                for inv in &x.invariants { calls_expr(inv, out); }
+                for inv in &x.invariants {
+                    calls_expr(inv, out);
+                }
                 calls_expr(&x.decreases, out);
                 calls_stmts(&x.body, out);
             }
             Stmt::ForMap(x) => {
                 calls_expr(&x.place, out);
-                for inv in &x.invariants { calls_expr(inv, out); }
+                for inv in &x.invariants {
+                    calls_expr(inv, out);
+                }
                 calls_stmts(&x.body, out);
             }
             Stmt::Assert(x) => calls_expr(&x.cond, out),
             Stmt::ExprStmt(x) => calls_expr(&x.expr, out),
-            Stmt::Par(x) => { for c in &x.calls { calls_expr(c, out); } }
+            Stmt::Par(x) => {
+                for c in &x.calls {
+                    calls_expr(c, out);
+                }
+            }
             Stmt::Match(x) => {
                 calls_expr(&x.scrutinee, out);
-                for arm in &x.arms { calls_stmts(&arm.body, out); }
+                for arm in &x.arms {
+                    calls_stmts(&arm.body, out);
+                }
             }
         }
     }
@@ -78,11 +99,22 @@ pub fn recursive_functions(prog: &Program) -> HashSet<String> {
     for f in &prog.functions {
         let mut names = HashSet::new();
         calls_stmts(&f.body, &mut names);
-        for e in &f.requires { calls_expr(e, &mut names); }
-        for e in &f.ensures { calls_expr(e, &mut names); }
-        if let Some(e) = &f.cost { calls_expr(e, &mut names); }
-        if let Some(e) = &f.decreases { calls_expr(e, &mut names); }
-        let mut v: Vec<String> = names.into_iter().filter(|n| fmap.contains(n.as_str())).collect();
+        for e in &f.requires {
+            calls_expr(e, &mut names);
+        }
+        for e in &f.ensures {
+            calls_expr(e, &mut names);
+        }
+        if let Some(e) = &f.cost {
+            calls_expr(e, &mut names);
+        }
+        if let Some(e) = &f.decreases {
+            calls_expr(e, &mut names);
+        }
+        let mut v: Vec<String> = names
+            .into_iter()
+            .filter(|n| fmap.contains(n.as_str()))
+            .collect();
         v.sort();
         edges.insert(f.name.clone(), v);
     }
@@ -91,10 +123,14 @@ pub fn recursive_functions(prog: &Program) -> HashSet<String> {
         let mut seen: HashSet<String> = HashSet::new();
         let mut todo: Vec<String> = edges[&f.name].clone();
         while let Some(n) = todo.pop() {
-            if !seen.insert(n.clone()) { continue; }
+            if !seen.insert(n.clone()) {
+                continue;
+            }
             todo.extend(edges[&n].iter().cloned());
         }
-        if seen.contains(&f.name) { rec.insert(f.name.clone()); }
+        if seen.contains(&f.name) {
+            rec.insert(f.name.clone());
+        }
     }
     rec
 }
@@ -115,8 +151,15 @@ fn eligible_decl(x: &Let, storage: &StoragePlan) -> Option<(usize, usize)> {
     let c = match &x.value {
         // The Rust digest already owns its bytes. Apply the same escape, recursion
         // and frame-size limits as for a fixed allocation. LLVM rejects sha256.
-        Expr::Call(c) if c.name == "sha256" && c.args.len() == 1 && x.ty == "array_u8"
-            && !x.mutable && !x.borrowed => return Some((32, 1)),
+        Expr::Call(c)
+            if c.name == "sha256"
+                && c.args.len() == 1
+                && x.ty == "array_u8"
+                && !x.mutable
+                && !x.borrowed =>
+        {
+            return Some((32, 1))
+        }
         Expr::Call(c) if c.name == "alloc" && c.args.len() == 2 => c,
         _ => return None,
     };
@@ -127,7 +170,9 @@ fn eligible_decl(x: &Let, storage: &StoragePlan) -> Option<(usize, usize)> {
     let eb = elem_bytes(x, storage)?;
     // a value that does not fit a usize is far over the cap
     let len: usize = n.value.parse().ok()?;
-    if len.checked_mul(eb)? > MAX_ARRAY_BYTES { return None; }
+    if len.checked_mul(eb)? > MAX_ARRAY_BYTES {
+        return None;
+    }
     Some((len, eb))
 }
 
@@ -157,7 +202,9 @@ impl<'a> Uses<'a> {
     }
 
     fn kill(&mut self, scope: &Scope, name: &str) {
-        if let Some(Some(d)) = scope.get(name) { self.bad.insert(*d); }
+        if let Some(Some(d)) = scope.get(name) {
+            self.bad.insert(*d);
+        }
     }
 
     fn expr(&mut self, e: &'a Expr, scope: &Scope, deny: bool) {
@@ -185,31 +232,45 @@ impl<'a> Uses<'a> {
             }
             Expr::Call(x) => self.call(x, scope, deny),
             _ => {
-                for k in crate::refine::kids(e) { self.expr(k, scope, deny); }
+                for k in crate::refine::kids(e) {
+                    self.expr(k, scope, deny);
+                }
             }
         }
     }
 
     fn call(&mut self, e: &'a Call, scope: &Scope, deny: bool) {
-        if e.name == "len" && e.args.len() == 1 && matches!(e.args[0], Expr::Var(_)) && !deny { return; }
+        if e.name == "len" && e.args.len() == 1 && matches!(e.args[0], Expr::Var(_)) && !deny {
+            return;
+        }
         let callee = self.fmap.get(e.name.as_str()).copied();
         for (j, a) in e.args.iter().enumerate() {
             let mut ok = false;
             if !deny {
                 if let Some(c) = callee {
-                    if c.foreign.is_none() && j < c.params.len()
-                        && !matches!(e.name.as_str(), "len" | "alloc" | "copy" | "truncate" | "resize" | "print") {
+                    if c.foreign.is_none()
+                        && j < c.params.len()
+                        && !matches!(
+                            e.name.as_str(),
+                            "len" | "alloc" | "copy" | "truncate" | "resize" | "print"
+                        )
+                    {
                         let p = &c.params[j];
                         let array = crate::borrowed::is_view_base(&p.ty);
                         if array && !p.take {
                             match a {
                                 Expr::Var(_) if p.mode_pos.is_none() => ok = true,
-                                Expr::InoutArg(ia) if matches!(&*ia.expr, Expr::Var(_)) && p.mode_pos.is_some() => {
+                                Expr::InoutArg(ia)
+                                    if matches!(&*ia.expr, Expr::Var(_))
+                                        && p.mode_pos.is_some() =>
+                                {
                                     ok = true;
                                     // a literal candidate must not be mutated through inout
                                     if let Expr::Var(v) = &*ia.expr {
                                         if let Some(Some(d)) = scope.get(&v.name) {
-                                            if self.is_lit(*d) { self.bad.insert(*d); }
+                                            if self.is_lit(*d) {
+                                                self.bad.insert(*d);
+                                            }
                                         }
                                     }
                                 }
@@ -219,14 +280,18 @@ impl<'a> Uses<'a> {
                     }
                 }
             }
-            if ok { continue; }
+            if ok {
+                continue;
+            }
             self.expr(a, scope, deny);
         }
     }
 
     fn block(&mut self, stmts: &'a [Stmt], outer: &Scope) {
         let mut scope = outer.clone();
-        for st in stmts { self.stmt(st, &mut scope); }
+        for st in stmts {
+            self.stmt(st, &mut scope);
+        }
     }
 
     fn stmt(&mut self, st: &'a Stmt, scope: &mut Scope) {
@@ -257,7 +322,9 @@ impl<'a> Uses<'a> {
             }
             Stmt::IndexAssign(x) => {
                 if let Some(Some(d)) = scope.get(&x.name) {
-                    if self.is_lit(*d) { self.bad.insert(*d); }
+                    if self.is_lit(*d) {
+                        self.bad.insert(*d);
+                    }
                 }
                 self.expr(&x.index, scope, false);
                 self.expr(&x.value, scope, false);
@@ -267,7 +334,11 @@ impl<'a> Uses<'a> {
                 self.expr(&x.value, scope, false);
             }
             Stmt::Break(_) | Stmt::Continue(_) => {}
-            Stmt::Return(x) => { if let Some(v) = &x.value { self.expr(v, scope, false); } }
+            Stmt::Return(x) => {
+                if let Some(v) = &x.value {
+                    self.expr(v, scope, false);
+                }
+            }
             Stmt::If(x) => {
                 self.expr(&x.cond, scope, false);
                 self.block(&x.then, scope);
@@ -275,23 +346,33 @@ impl<'a> Uses<'a> {
             }
             Stmt::While(x) => {
                 self.expr(&x.cond, scope, false);
-                for inv in &x.invariants { self.expr(inv, scope, false); }
+                for inv in &x.invariants {
+                    self.expr(inv, scope, false);
+                }
                 self.expr(&x.decreases, scope, false);
                 self.block(&x.body, scope);
             }
             Stmt::ForMap(x) => {
                 self.expr(&x.place, scope, false);
-                for inv in &x.invariants { self.expr(inv, scope, false); }
+                for inv in &x.invariants {
+                    self.expr(inv, scope, false);
+                }
                 self.block(&x.body, scope);
             }
             Stmt::Assert(x) => self.expr(&x.cond, scope, false),
             Stmt::ExprStmt(x) => self.expr(&x.expr, scope, false),
-            Stmt::Par(x) => { for c in &x.calls { self.expr(c, scope, true); } }
+            Stmt::Par(x) => {
+                for c in &x.calls {
+                    self.expr(c, scope, true);
+                }
+            }
             Stmt::Match(x) => {
                 self.expr(&x.scrutinee, scope, false);
                 for arm in &x.arms {
                     let mut inner = scope.clone();
-                    for name in &arm.binders { inner.insert(name.clone(), None); }
+                    for name in &arm.binders {
+                        inner.insert(name.clone(), None);
+                    }
                     self.block(&arm.body, &inner);
                 }
             }
@@ -303,25 +384,46 @@ pub fn plan_stack(prog: &Program, storage: &StoragePlan, verified: bool) -> Stac
     let mut out = StackPlan::default();
     // Python: dict comprehension, the last declaration of a name wins
     let mut fmap: HashMap<&str, &Function> = HashMap::new();
-    for f in &prog.functions { fmap.insert(f.name.as_str(), f); }
+    for f in &prog.functions {
+        fmap.insert(f.name.as_str(), f);
+    }
     let rec = recursive_functions(prog);
     for f in &prog.functions {
-        if f.foreign.is_some() || (!verified && f.cost.is_some()) { continue; }
-        let mut w = Uses { fmap: fmap.clone(), storage, bad: HashSet::new(), ordinal: 0, decls: Vec::new(), digests: Vec::new(), lits: HashSet::new() };
+        if f.foreign.is_some() || (!verified && f.cost.is_some()) {
+            continue;
+        }
+        let mut w = Uses {
+            fmap: fmap.clone(),
+            storage,
+            bad: HashSet::new(),
+            ordinal: 0,
+            decls: Vec::new(),
+            digests: Vec::new(),
+            lits: HashSet::new(),
+        };
         let scope: Scope = f.params.iter().map(|p| (p.name.clone(), None)).collect();
         w.block(&f.body, &scope);
         for &id in &w.lits {
-            if !w.bad.contains(&id) { out.lits.insert(id); }
+            if !w.bad.contains(&id) {
+                out.lits.insert(id);
+            }
         }
-        if rec.contains(&f.name) { continue; } // only literals are planned in recursive functions
+        if rec.contains(&f.name) {
+            continue;
+        } // only literals are planned in recursive functions
         let mut total = 0usize;
         for &(number, st, length, eb) in w.decls.iter().chain(&w.digests) {
-            if w.bad.contains(&(st as *const Let as usize)) { continue; }
+            if w.bad.contains(&(st as *const Let as usize)) {
+                continue;
+            }
             let size = length * eb;
-            if total + size > MAX_TOTAL_BYTES { continue; }
+            if total + size > MAX_TOTAL_BYTES {
+                continue;
+            }
             total += size;
             out.ids.insert(st as *const Let as usize, length);
-            out.entries.push((f.name.clone(), number, st.name.clone(), length, eb));
+            out.entries
+                .push((f.name.clone(), number, st.name.clone(), length, eb));
         }
     }
     out
@@ -342,10 +444,17 @@ mod tests {
                 let d: [u8] = alloc(16384, 0);
                 return hash[0] + a[0] + b[0] + c[0] + d[0];
             }",
-        ).unwrap();
+        )
+        .unwrap();
         crate::check::check(&mut prog).unwrap();
         let plan = plan_stack(&prog, &StoragePlan::default(), true);
-        assert_eq!(plan.entries.iter().map(|e| e.2.as_str()).collect::<Vec<_>>(), ["a", "b", "c", "d"]);
+        assert_eq!(
+            plan.entries
+                .iter()
+                .map(|e| e.2.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "b", "c", "d"]
+        );
     }
 
     #[test]
@@ -356,7 +465,8 @@ mod tests {
                 let too_large: [u16] = alloc(8193, 65535);
                 return fits[0] + too_large[0];
             }",
-        ).unwrap();
+        )
+        .unwrap();
         crate::check::check(&mut prog).unwrap();
         let plan = plan_stack(&prog, &StoragePlan::default(), true);
         assert_eq!(plan.entries.len(), 1);

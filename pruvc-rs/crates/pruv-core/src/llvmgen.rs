@@ -3,9 +3,9 @@
 //! Rule: mutable state (temp numbers, label numbers, scopes, temp-free lists, contract environment) is changed in the same order as in Python.
 //! Python's None is imitated by the string "None" (the default of V's a/b).
 
-use crate::storage::{plan_storage, StoragePlan, elem_size, alignment};
 use crate::abi::{abi_of, AbiTarget};
 use crate::ast::*;
+use crate::storage::{alignment, elem_size, plan_storage, StoragePlan};
 use crate::typeinfo::{is_array_name, is_user_type, uses_array_type, TypeTable};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -13,8 +13,10 @@ pub type R<T> = Result<T, String>;
 
 // ---------- G6 A3 (docs/G6_SPEC.md section 13): collections and trusted calls through the shim ----------
 
-pub const G6_UNSUPPORTED_MSG: &str = "G6 foreign calls and collections are not implemented by the llvm codegen layer yet";
-pub const G6_UNSUPPORTED_FIX: &str = "avoid trusted rust fn, Vec, HashMap, String, take and move for now";
+pub const G6_UNSUPPORTED_MSG: &str =
+    "G6 foreign calls and collections are not implemented by the llvm codegen layer yet";
+pub const G6_UNSUPPORTED_FIX: &str =
+    "avoid trusted rust fn, Vec, HashMap, String, take and move for now";
 pub const G6_BRIDGE_DECL: &str = "@pruv_g6_bridge_v1 = external global i8\n";
 
 /// P10H: the prefix of every program-specific non-internal global symbol of the LLVM build (`pruv_abi_*`,
@@ -36,7 +38,13 @@ fn prefix_abi_defs(text: &str, pre: &str) -> String {
     }
     let to = format!(" @{}pruv_abi_", pre);
     text.split('\n')
-        .map(|l| if l.starts_with("define ") { l.replacen(" @pruv_abi_", &to, 1) } else { l.to_string() })
+        .map(|l| {
+            if l.starts_with("define ") {
+                l.replacen(" @pruv_abi_", &to, 1)
+            } else {
+                l.to_string()
+            }
+        })
         .collect::<Vec<String>>()
         .join("\n")
 }
@@ -75,23 +83,41 @@ pub(crate) fn is_owned_result(t: &str) -> bool {
 
 /// Supported inline owners in the Some / Ok slot.
 fn owns_positive(t: &str) -> bool {
-    if !is_gopt(t) { return false; }
+    if !is_gopt(t) {
+        return false;
+    }
     let (value, error) = g_args(t);
     if t.starts_with("result<") {
         // GAPFIX-29: an owned `Vec<T>` Ok payload (scalar or user element) next to a value error
-        return t == "result<vec<i64>>" || value_error_key(error) && (matches!(value, "string" | "option<string>")
-            || crate::gtype::key_is_scalar_vec(value)
-            || value.strip_prefix("vec<").and_then(|e| e.strip_suffix('>')).is_some_and(|e| crate::emit_common::is_user_key(e) && !e.contains('<')));
+        return t == "result<vec<i64>>"
+            || value_error_key(error)
+                && (matches!(value, "string" | "option<string>")
+                    || crate::gtype::key_is_scalar_vec(value)
+                    || value
+                        .strip_prefix("vec<")
+                        .and_then(|e| e.strip_suffix('>'))
+                        .is_some_and(|e| crate::emit_common::is_user_key(e) && !e.contains('<')));
     }
-    matches!(value, ARRAY_F64 | "vec<f64>" | "boxed_str" | "string" | "vec<string>" | "array" | "array_u8" | "array_u16")
-        || crate::gtype::key_is_scalar_vec(value) || option_record_vec_element(t).is_some()
+    matches!(
+        value,
+        ARRAY_F64
+            | "vec<f64>"
+            | "boxed_str"
+            | "string"
+            | "vec<string>"
+            | "array"
+            | "array_u8"
+            | "array_u16"
+    ) || crate::gtype::key_is_scalar_vec(value)
+        || option_record_vec_element(t).is_some()
 }
 
 /// textout G3 (LG-LLVM-5): the error of an owned-Ok Result may be any integer, bool, or a plain (non-generic) user enum
 /// or struct; it is stored by value next to the Ok slot and has no drop. `typed_result_llvm_error` refuses a user type
 /// that owns a buffer (not `gtype::is_value`).
 pub(crate) fn value_error_key(error: &str) -> bool {
-    error == "bool" || crate::intwidth::of(error).is_some_and(|w| !w.is_char())
+    error == "bool"
+        || crate::intwidth::of(error).is_some_and(|w| !w.is_char())
         || crate::emit_common::is_user_key(error) && !error.contains('<')
 }
 
@@ -114,13 +140,32 @@ fn text_slot(elem: &str) -> bool {
 
 /// Pruv's checked recursive vectors use an inline LLVM vector header.
 pub(crate) fn native_vec_elem(t: &str) -> Option<&str> {
-    if t == "vec<f64>" { return Some("f64"); }
-    if t == "string" { return Some("u8"); }
-    if t == "vec<string>" { return Some("string"); }
-    if let Some(e) = t.strip_prefix("vec<").and_then(|s| s.strip_suffix('>')).filter(|s| text_slot(s)) { return Some(e); }
-    let elem = t.strip_prefix("vec<").or_else(|| t.strip_prefix("vecdeque<"))?.strip_suffix('>')?;
-    ((crate::emit_common::is_user_key(elem) && !elem.contains('<')) || matches!(elem, VIEW_ELEM | RECORD_REF) || crate::gtype::key_is_scalar_vec(t)
-        || scalar_option_elem(elem) || t.starts_with("vec<") && nested_row_elem(elem).is_some()).then_some(elem)
+    if t == "vec<f64>" {
+        return Some("f64");
+    }
+    if t == "string" {
+        return Some("u8");
+    }
+    if t == "vec<string>" {
+        return Some("string");
+    }
+    if let Some(e) = t
+        .strip_prefix("vec<")
+        .and_then(|s| s.strip_suffix('>'))
+        .filter(|s| text_slot(s))
+    {
+        return Some(e);
+    }
+    let elem = t
+        .strip_prefix("vec<")
+        .or_else(|| t.strip_prefix("vecdeque<"))?
+        .strip_suffix('>')?;
+    ((crate::emit_common::is_user_key(elem) && !elem.contains('<'))
+        || matches!(elem, VIEW_ELEM | RECORD_REF)
+        || crate::gtype::key_is_scalar_vec(t)
+        || scalar_option_elem(elem)
+        || t.starts_with("vec<") && nested_row_elem(elem).is_some())
+    .then_some(elem)
 }
 
 /// LG7-6 (R-6e-22b): the row element of an outer `Vec<Vec<T>>` (`T` a native scalar or String): the row header is
@@ -134,7 +179,9 @@ pub(crate) fn nested_row_elem(elem: &str) -> Option<&str> {
 /// GAPFIX-18 (LMAPWC-G1): a `Vec<Option<s>>` element of a scalar `s` (i64, bool or a wide integer) has the native
 /// Option layout `{ i1, s }` and no drop (hand Rust `Vec<Option<usize>>`).
 pub(crate) fn scalar_option_elem(elem: &str) -> bool {
-    host_option_payload(elem).is_some_and(|t| elem != "option" && (matches!(t, "i64" | "bool") || crate::intwidth::is_wide_arg(t)))
+    host_option_payload(elem).is_some_and(|t| {
+        elem != "option" && (matches!(t, "i64" | "bool") || crate::intwidth::is_wide_arg(t))
+    })
 }
 
 pub(crate) fn host_vec_struct<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
@@ -153,10 +200,18 @@ pub(crate) fn host_vec_struct_any<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a
 }
 
 pub(crate) fn value_enum<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a EnumDecl> {
-    let TypeDecl::Enum(e) = tt.decl(ty)? else { return None };
-    (!e.borrowing && !ty.starts_with(G3_TYPE_PREFIX) && e.tparams.is_empty()
-        && e.variants.iter().flat_map(|v| &v.fields).all(|f| !f.borrowed
-            && (matches!(f.ty.as_str(), "i64" | "bool" | "u64" | "usize" | "u32") || fieldless_enum(tt, &f.ty)))).then_some(e)
+    let TypeDecl::Enum(e) = tt.decl(ty)? else {
+        return None;
+    };
+    (!e.borrowing
+        && !ty.starts_with(G3_TYPE_PREFIX)
+        && e.tparams.is_empty()
+        && e.variants.iter().flat_map(|v| &v.fields).all(|f| {
+            !f.borrowed
+                && (matches!(f.ty.as_str(), "i64" | "bool" | "u64" | "usize" | "u32")
+                    || fieldless_enum(tt, &f.ty))
+        }))
+    .then_some(e)
 }
 
 /// GAPFIX-16 (LMAPPLAN111-G1): a fieldless enum is a one-word value payload (`Has(role: Role)`), its tag word as
@@ -174,60 +229,97 @@ pub(crate) fn host_vec_enum<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a EnumD
 /// LANG-49: native vector elements with a String payload, directly or in a
 /// flat record. Do not recurse into vectors while classifying record fields.
 pub(crate) fn text_enum<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a EnumDecl> {
-    let TypeDecl::Enum(e) = tt.decl(ty)? else { return None };
-    if e.borrowing || ty.starts_with(G3_TYPE_PREFIX) || !e.tparams.is_empty() { return None; }
+    let TypeDecl::Enum(e) = tt.decl(ty)? else {
+        return None;
+    };
+    if e.borrowing || ty.starts_with(G3_TYPE_PREFIX) || !e.tparams.is_empty() {
+        return None;
+    }
     let mut text = false;
     let valid = e.variants.iter().flat_map(|v| &v.fields).all(|f| {
-        if f.borrowed { return false; }
+        if f.borrowed {
+            return false;
+        }
         match f.ty.as_str() {
             "i64" | "bool" | "u64" | "usize" => true,
             "f64" | "array_u8" if !tt.raw_c => true,
-            "string" => { text = true; true }
+            "string" => {
+                text = true;
+                true
+            }
             t => matches!(tt.decl(t), Some(TypeDecl::Struct(s)) if !s.sealed && s.host.is_none()
-                && s.tparams.is_empty() && s.invariants.is_empty() && !crate::gtype::is_tuple_name(t)
-                && s.fields.iter().any(|fd| matches!(fd.ty.as_str(), "string" | "option<string>"))
-                && s.fields.iter().all(|fd| !fd.borrowed && match fd.ty.as_str() {
-                    "string" | "option<string>" => { text = true; true }
-                    "i64" | "bool" => true,
-                    _ => false,
-                })),
+            && s.tparams.is_empty() && s.invariants.is_empty() && !crate::gtype::is_tuple_name(t)
+            && s.fields.iter().any(|fd| matches!(fd.ty.as_str(), "string" | "option<string>"))
+            && s.fields.iter().all(|fd| !fd.borrowed && match fd.ty.as_str() {
+                "string" | "option<string>" => { text = true; true }
+                "i64" | "bool" => true,
+                _ => false,
+            })),
         }
     });
     (valid && text).then_some(e)
 }
 
 pub(crate) fn host_descriptor_any(tt: &TypeTable, ty: &str) -> bool {
-    crate::gtype::key_is_owned_descriptor(ty) || host_vec_enum(tt, ty).is_some() || host_vec_struct_any(tt, ty).is_some()
+    crate::gtype::key_is_owned_descriptor(ty)
+        || host_vec_enum(tt, ty).is_some()
+        || host_vec_struct_any(tt, ty).is_some()
 }
 
 fn flat_record_field(t: &str) -> bool {
-    matches!(t, "bool" | "array_u8" | "string") || crate::intwidth::of(t).is_some_and(|w| !w.is_char())
+    matches!(t, "bool" | "array_u8" | "string")
+        || crate::intwidth::of(t).is_some_and(|w| !w.is_char())
 }
 
 pub(crate) fn host_state<'a>(tt: &'a TypeTable, p: &Param) -> Option<&'a StructDecl> {
     // GAPFIX-34 (LMAPPLAN196-G1): a scalar `Option` field (`Option<usize>`, native tag + slot) is written back in place
     // like the other fields; the typed root scan checks its tag on entry
     p.mode_pos?;
-    if let Some(s) = record_on_path(tt, &p.ty, &mut HashSet::new(), FieldForms::Declaration).filter(|s| s.fields.iter().all(|f| flat_record_field(&f.ty)
-        || host_option_payload(&f.ty).is_some_and(|t| t == "i64" || t == "bool" || t == "u8" || crate::intwidth::is_wide_arg(t)))) {
+    if let Some(s) =
+        record_on_path(tt, &p.ty, &mut HashSet::new(), FieldForms::Declaration).filter(|s| {
+            s.fields.iter().all(|f| {
+                flat_record_field(&f.ty)
+                    || host_option_payload(&f.ty).is_some_and(|t| {
+                        t == "i64" || t == "bool" || t == "u8" || crate::intwidth::is_wide_arg(t)
+                    })
+            })
+        })
+    {
         return Some(s);
     }
     // Entry layout validation already walks the entire acyclic field graph.
     // A direct child record opts into typed transfer, even for a value-only
     // child. Keep the existing restriction for vector-only state.
-    if tt.raw_c { return None; }
-    host_record_any(tt, &p.ty).filter(|s| s.fields.iter().any(|f| matches!(tt.decl(&f.ty), Some(TypeDecl::Struct(_))))
-        || s.fields.iter().all(|f| flat_record_field(&f.ty) || f.ty.starts_with("vec<") || host_option_payload(&f.ty).is_some())
-            && s.fields.iter().any(|f| host_vec_struct_any(tt, &f.ty).is_some_and(|e| field_owns_storage(tt, &e.name))))
+    if tt.raw_c {
+        return None;
+    }
+    host_record_any(tt, &p.ty).filter(|s| {
+        s.fields
+            .iter()
+            .any(|f| matches!(tt.decl(&f.ty), Some(TypeDecl::Struct(_))))
+            || s.fields.iter().all(|f| {
+                flat_record_field(&f.ty)
+                    || f.ty.starts_with("vec<")
+                    || host_option_payload(&f.ty).is_some()
+            }) && s.fields.iter().any(|f| {
+                host_vec_struct_any(tt, &f.ty).is_some_and(|e| field_owns_storage(tt, &e.name))
+            })
+    })
 }
 
 /// On an admitted state, only flat fields and scalar options use the old ABI.
 pub(crate) fn nested_state(s: &StructDecl) -> bool {
-    s.fields.iter().any(|f| !flat_record_field(&f.ty) && host_option_payload(&f.ty).is_none())
+    s.fields
+        .iter()
+        .any(|f| !flat_record_field(&f.ty) && host_option_payload(&f.ty).is_none())
 }
 
 pub(crate) fn host_option_payload(ty: &str) -> Option<&str> {
-    if ty == "option" { Some("i64") } else { ty.strip_prefix("option<")?.strip_suffix('>') }
+    if ty == "option" {
+        Some("i64")
+    } else {
+        ty.strip_prefix("option<")?.strip_suffix('>')
+    }
 }
 
 pub(crate) fn owning_record_option(tt: &TypeTable, ty: &str) -> bool {
@@ -243,13 +335,17 @@ pub(crate) fn owning_record_option(tt: &TypeTable, ty: &str) -> bool {
 /// The typed binding can move the entire Option into a native slot and back.
 /// Only owning records qualify, never a scalar, enum or vector payload.
 pub(crate) fn option_state(tt: &TypeTable, p: &Param) -> bool {
-    p.mode_pos.is_some() && !tt.raw_c && host_option_payload(&p.ty)
-        .is_some_and(|t| matches!(tt.decl(t), Some(TypeDecl::Struct(_))) && owning_record_option(tt, &p.ty))
+    p.mode_pos.is_some()
+        && !tt.raw_c
+        && host_option_payload(&p.ty).is_some_and(|t| {
+            matches!(tt.decl(t), Some(TypeDecl::Struct(_))) && owning_record_option(tt, &p.ty)
+        })
 }
 
 /// GAPFIX-30: the element key of an `Option<Vec<T>>` whose vector is a native element-record or value-enum vector
 pub(crate) fn opt_vec_elem_option<'a>(tt: &TypeTable, ty: &'a str) -> Option<&'a str> {
-    host_option_payload(ty).filter(|t| host_vec_struct_any(tt, t).is_some() || host_vec_enum(tt, t).is_some())
+    host_option_payload(ty)
+        .filter(|t| host_vec_struct_any(tt, t).is_some() || host_vec_enum(tt, t).is_some())
         .and_then(native_vec_elem)
 }
 
@@ -271,74 +367,140 @@ pub(crate) fn native_option_result(tt: &TypeTable, ty: &str) -> bool {
 }
 
 fn enum_tag_type(tt: &TypeTable, ty: &str, contract: bool) -> &'static str {
-    if !contract && tt.byte_enums.contains(ty) { "i8" } else { "i64" }
+    if !contract && tt.byte_enums.contains(ty) {
+        "i8"
+    } else {
+        "i64"
+    }
 }
 
 /// A pointer to the C-layout copy replaces the typed word serializer. Only
 /// optional enum fields need an explicit Rust mirror (Option has no C ABI).
 pub(crate) fn typed_record<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
     let s = host_record_any(tt, ty)?;
-    (s.fields.iter().all(|f| f.ty == "bool" || crate::intwidth::of(&f.ty).is_some_and(|w| !w.is_char())
-        || tt.byte_enums.contains(host_option_payload(&f.ty).unwrap_or(&f.ty)))
-        && (s.fields.iter().all(|f| f.ty == "bool")
-            || s.fields.len() <= 4 && s.fields.iter().all(|f| matches!(f.ty.as_str(), "i32" | "u32"))
-            || s.fields.iter().any(|f|
-            tt.byte_enums.contains(host_option_payload(&f.ty).unwrap_or(&f.ty))))).then_some(s)
+    (s.fields.iter().all(|f| {
+        f.ty == "bool"
+            || crate::intwidth::of(&f.ty).is_some_and(|w| !w.is_char())
+            || tt
+                .byte_enums
+                .contains(host_option_payload(&f.ty).unwrap_or(&f.ty))
+    }) && (s.fields.iter().all(|f| f.ty == "bool")
+        || s.fields.len() <= 4
+            && s.fields
+                .iter()
+                .all(|f| matches!(f.ty.as_str(), "i32" | "u32"))
+        || s.fields.iter().any(|f| {
+            tt.byte_enums
+                .contains(host_option_payload(&f.ty).unwrap_or(&f.ty))
+        })))
+    .then_some(s)
 }
 
 /// C aggregate returns larger than two words are indirect on all three ABIs.
 pub(crate) fn typed_large_result(tt: &TypeTable, f: &Function) -> bool {
-    if f.params.iter().any(|p| p.take || p.mode_pos.is_some() || host_map_params(f)(p).is_some())
-        || is_ext_t(tt, &f.ret) { return false; }
+    if f.params
+        .iter()
+        .any(|p| p.take || p.mode_pos.is_some() || host_map_params(f)(p).is_some())
+        || is_ext_t(tt, &f.ret)
+    {
+        return false;
+    }
     if let Some(s) = typed_record(tt, &f.ret) {
         return entry_record_result(tt, f).is_none() && crate::abi::record_layout(tt, s).0 > 16;
     }
-    value_enum(tt, &f.ret).is_some_and(|e| e.variants.len() <= 256
-        && e.variants.iter().any(|v| v.fields.len() >= 2)
-        && e.variants.iter().flat_map(|v| &v.fields).all(|f| matches!(f.ty.as_str(), "i64" | "u64" | "usize")))
+    value_enum(tt, &f.ret).is_some_and(|e| {
+        e.variants.len() <= 256
+            && e.variants.iter().any(|v| v.fields.len() >= 2)
+            && e.variants
+                .iter()
+                .flat_map(|v| &v.fields)
+                .all(|f| matches!(f.ty.as_str(), "i64" | "u64" | "usize"))
+    })
 }
 
 /// Private binding ABI for copy-only returns. Raw callers keep the original out pointer.
 /// Restrict inputs to the ordinary read path without ownership, overlap or record walks.
 pub(crate) fn direct_typed_words(tt: &TypeTable, f: &Function) -> Option<usize> {
-    let n = if f.ret == "option<usize>" || f.borrowed_result && matches!(f.ret.as_str(), "str" | "array_u8") {
+    let n = if f.ret == "option<usize>"
+        || f.borrowed_result && matches!(f.ret.as_str(), "str" | "array_u8")
+    {
         2
     } else {
-        let TypeDecl::Struct(s) = tt.decl(&f.ret)? else { return None };
-        if s.sealed || s.host.is_some() || crate::gtype::is_tuple_name(&s.name)
+        let TypeDecl::Struct(s) = tt.decl(&f.ret)? else {
+            return None;
+        };
+        if s.sealed
+            || s.host.is_some()
+            || crate::gtype::is_tuple_name(&s.name)
             || !(2..=4).contains(&s.fields.len())
-            || !s.fields.iter().all(|field| !field.borrowed && matches!(field.ty.as_str(), "i64" | "usize" | "u64" | "isize")) {
+            || !s.fields.iter().all(|field| {
+                !field.borrowed && matches!(field.ty.as_str(), "i64" | "usize" | "u64" | "isize")
+            })
+        {
             return None;
         }
         s.fields.len()
     };
-    f.params.iter().all(|p| !p.take && p.mode_pos.is_none() &&
-        (matches!(p.ty.as_str(), "bool" | "str" | "option<usize>") || is_array_name(&p.ty)
-            || crate::intwidth::of(&p.ty).is_some() || fieldless_enum(tt, &p.ty)
-            || typed_record(tt, &p.ty).is_some_and(|r| r.fields.iter().all(|x| matches!(x.ty.as_str(), "i32" | "u32"))))).then_some(n)
+    f.params
+        .iter()
+        .all(|p| {
+            !p.take
+                && p.mode_pos.is_none()
+                && (matches!(p.ty.as_str(), "bool" | "str" | "option<usize>")
+                    || is_array_name(&p.ty)
+                    || crate::intwidth::of(&p.ty).is_some()
+                    || fieldless_enum(tt, &p.ty)
+                    || typed_record(tt, &p.ty).is_some_and(|r| {
+                        r.fields
+                            .iter()
+                            .all(|x| matches!(x.ty.as_str(), "i32" | "u32"))
+                    }))
+        })
+        .then_some(n)
 }
 
 /// Read-only scalar options cross the private twin as a tag and an initialized
 /// value. Compound entries keep the record walk and the raw descriptor ABI.
 pub(crate) fn split_option_inputs(f: &Function) -> bool {
     matches!(f.ret.as_str(), "bool" | "f64" | "i64" | "usize")
-        && f.params.iter().any(|p| matches!(p.ty.as_str(), "option<usize>" | "option<f64>"))
-        && f.params.iter().all(|p| !p.take && p.mode_pos.is_none()
-            && matches!(p.ty.as_str(), "bool" | "i64" | "usize" | "f64" | ARRAY_F64 | "option<usize>" | "option<f64>"))
+        && f.params
+            .iter()
+            .any(|p| matches!(p.ty.as_str(), "option<usize>" | "option<f64>"))
+        && f.params.iter().all(|p| {
+            !p.take
+                && p.mode_pos.is_none()
+                && matches!(
+                    p.ty.as_str(),
+                    "bool" | "i64" | "usize" | "f64" | ARRAY_F64 | "option<usize>" | "option<f64>"
+                )
+        })
 }
 
 /// Finish the typed twin after the common checks. The C ABI returns two words
 /// in registers on SysV, and uses a hidden first result pointer for larger
 /// records and on Win64. Never expose an inactive Option payload to Rust.
 pub(crate) fn direct_typed_return(
-    f: &Function, n: usize, target: AbiTarget, entry: &str, args: &str,
-    mut ext: Vec<String>, mut body: Vec<String>,
+    f: &Function,
+    n: usize,
+    target: AbiTarget,
+    entry: &str,
+    args: &str,
+    mut ext: Vec<String>,
+    mut body: Vec<String>,
 ) -> (&'static str, Vec<String>, Vec<String>) {
     ext.pop(); // raw output
-    let ty = if view_ret(f) { VIEW.to_string() } else { lty(&f.ret) };
+    let ty = if view_ret(f) {
+        VIEW.to_string()
+    } else {
+        lty(&f.ret)
+    };
     body.push(format!("  %direct = call {ty} {entry}({args})"));
     // Match rustc's aggregate coercion exactly so LTO can inline the typed twin.
-    let pair = if target == AbiTarget::AppleArm64 { "[2 x i64]" } else { "{ i64, i64 }" };
+    let pair = if target == AbiTarget::AppleArm64 {
+        "[2 x i64]"
+    } else {
+        "{ i64, i64 }"
+    };
     let indirect = n > 2 || target == AbiTarget::WinX64;
     let (result_ty, value) = if f.ret == "option<usize>" {
         body.push(format!("  %present = extractvalue {ty} %direct, 0"));
@@ -346,14 +508,18 @@ pub(crate) fn direct_typed_return(
         body.push(format!("  %payload = extractvalue {ty} %direct, 1"));
         body.push("  %value = select i1 %present, i64 %payload, i64 0".into());
         body.push(format!("  %first = insertvalue {pair} poison, i64 %tag, 0"));
-        body.push(format!("  %pair = insertvalue {pair} %first, i64 %value, 1"));
+        body.push(format!(
+            "  %pair = insertvalue {pair} %first, i64 %value, 1"
+        ));
         (pair, "%pair")
     } else if view_ret(f) && !indirect {
         // rustc coerces a two-word repr(C) descriptor to integer registers.
         body.push(format!("  %data = extractvalue {ty} %direct, 0"));
         body.push("  %addr = ptrtoint ptr %data to i64".into());
         body.push(format!("  %len = extractvalue {ty} %direct, 1"));
-        body.push(format!("  %first = insertvalue {pair} poison, i64 %addr, 0"));
+        body.push(format!(
+            "  %first = insertvalue {pair} poison, i64 %addr, 0"
+        ));
         body.push(format!("  %pair = insertvalue {pair} %first, i64 %len, 1"));
         (pair, "%pair")
     } else if indirect {
@@ -379,13 +545,15 @@ pub(crate) fn direct_typed_return(
 pub(crate) fn wide_option(ty: &str) -> bool {
     // GAPFIX-16 (LMAPPLAN103-G1): `Option<f64>` takes the same native tag + slot form (`PruvOption<f64>`)
     // LG7-11 R-6p-5g: `Option<u8>` too (`PruvOption<u8>`: tag byte at 0, payload byte at 1, size 2, align 1)
-    host_option_payload(ty).is_some_and(|t| crate::intwidth::is_wide_arg(t) || t == "f64" || t == "u8")
+    host_option_payload(ty)
+        .is_some_and(|t| crate::intwidth::is_wide_arg(t) || t == "f64" || t == "u8")
 }
 
 // Shared by declaration legality, vector elements and inout state. Entry-only field forms
 // are considered separately, after declaration checking, for top-level record parameters and results.
 pub(crate) fn host_record<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
-    record_on_path(tt, ty, &mut HashSet::new(), FieldForms::Declaration).filter(|s| !scalar_option_record(s))
+    record_on_path(tt, ty, &mut HashSet::new(), FieldForms::Declaration)
+        .filter(|s| !scalar_option_record(s))
 }
 
 /// A record reached as a field or element of an entry record: the legacy-ABI exception above applies only to a
@@ -399,7 +567,9 @@ pub(crate) fn host_record_any<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a Str
 fn scalar_option_record(s: &StructDecl) -> bool {
     let opt = |t: &str| t == "option" || matches!(t, "option<i64>" | "option<bool>");
     s.fields.iter().any(|f| opt(&f.ty))
-        && s.fields.iter().all(|f| opt(&f.ty) || f.ty == "bool" || crate::intwidth::of(&f.ty).is_some_and(|w| !w.is_char()))
+        && s.fields.iter().all(|f| {
+            opt(&f.ty) || f.ty == "bool" || crate::intwidth::of(&f.ty).is_some_and(|w| !w.is_char())
+        })
 }
 
 /// Which field forms `record_on_path` admits beyond the shared R-6p-21 set: declarations (legality, inout state, the
@@ -407,27 +577,55 @@ fn scalar_option_record(s: &StructDecl) -> bool {
 /// take params, results, their Option payloads) also admit direct record fields (GAPFIX-7b), nested to any depth
 /// along an acyclic path (GAPFIX-16, GAPFIX15-T1).
 #[derive(Clone, Copy, PartialEq)]
-enum FieldForms { Declaration, EnumPayload, Elements, Entry }
+enum FieldForms {
+    Declaration,
+    EnumPayload,
+    Elements,
+    Entry,
+}
 
-fn record_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>, forms: FieldForms) -> Option<&'a StructDecl> {
+fn record_on_path<'a>(
+    tt: &'a TypeTable,
+    ty: &str,
+    path: &mut HashSet<String>,
+    forms: FieldForms,
+) -> Option<&'a StructDecl> {
     let entry_fields = forms == FieldForms::Entry;
     // An enum payload adds optional scalar vectors only at the first level.
     let enum_payload = forms == FieldForms::EnumPayload;
-    let forms = if enum_payload { FieldForms::Declaration } else { forms };
+    let forms = if enum_payload {
+        FieldForms::Declaration
+    } else {
+        forms
+    };
     let enum_options = forms != FieldForms::Declaration;
-    let TypeDecl::Struct(s) = tt.decl(ty)? else { return None };
-    if s.sealed || s.host.is_some() || crate::gtype::is_tuple_name(ty) || ty.starts_with(G3_TYPE_PREFIX)
-        || !s.tparams.is_empty() || s.fields.is_empty() || !s.invariants.is_empty() || !path.insert(ty.into()) {
+    let TypeDecl::Struct(s) = tt.decl(ty)? else {
+        return None;
+    };
+    if s.sealed
+        || s.host.is_some()
+        || crate::gtype::is_tuple_name(ty)
+        || ty.starts_with(G3_TYPE_PREFIX)
+        || !s.tparams.is_empty()
+        || s.fields.is_empty()
+        || !s.invariants.is_empty()
+        || !path.insert(ty.into())
+    {
         return None;
     }
     // a direct record field (GAPFIX-7b) takes the native layout; a top-level record whose record fields are all
     // value-only keeps its old word result ABI through `legacy_value_child_record` (GAPFIX-17, LMAPPLAN114-G1)
-    let direct = |f: &crate::ast::FieldDecl, path: &mut HashSet<String>| (entry_fields || forms == FieldForms::Elements)
-        && matches!(tt.decl(&f.ty), Some(TypeDecl::Struct(_)))
-        && record_on_path(tt, &f.ty, path, FieldForms::Entry).is_some();
+    let direct = |f: &crate::ast::FieldDecl, path: &mut HashSet<String>| {
+        (entry_fields || forms == FieldForms::Elements)
+            && matches!(tt.decl(&f.ty), Some(TypeDecl::Struct(_)))
+            && record_on_path(tt, &f.ty, path, FieldForms::Entry).is_some()
+    };
     // GAPFIX-16 (LMAPPLAN103-G1): an f64 field takes the native layout (8 bytes, alignment 8, as hand Rust
     // `#[repr(C)]`); a declaration-form record of plain scalars and f64 keeps its flat P18a word ABI
-    let f64_ok = forms != FieldForms::Declaration || s.fields.iter().any(|f| f.ty != "f64" && !flat_record_field(&f.ty));
+    let f64_ok = forms != FieldForms::Declaration
+        || s.fields
+            .iter()
+            .any(|f| f.ty != "f64" && !flat_record_field(&f.ty));
     let valid = s.fields.iter().all(|f| !f.borrowed && (flat_record_field(&f.ty) || f.ty == "f64" && f64_ok
         || host_vec_enum(tt, &f.ty).is_some() || record_vector_field(tt, &f.ty, path, forms)
         || host_option_payload(&f.ty).is_some_and(|t|
@@ -468,16 +666,32 @@ fn word_value_enum_record(tt: &TypeTable, s: &StructDecl) -> bool {
                 && (field_owns_storage(tt, &f.ty) || holds_f64(tt, &f.ty, &mut HashSet::new())))
 }
 
-fn record_vector_field(tt: &TypeTable, ty: &str, path: &mut HashSet<String>, forms: FieldForms) -> bool {
-    let forms = if forms == FieldForms::Declaration { forms } else { FieldForms::Elements };
-    crate::gtype::key_is_scalar_vec(ty) || ty == "vec<string>"
-        || ty.strip_prefix("vec<").and_then(|t| t.strip_suffix('>'))
+fn record_vector_field(
+    tt: &TypeTable,
+    ty: &str,
+    path: &mut HashSet<String>,
+    forms: FieldForms,
+) -> bool {
+    let forms = if forms == FieldForms::Declaration {
+        forms
+    } else {
+        FieldForms::Elements
+    };
+    crate::gtype::key_is_scalar_vec(ty)
+        || ty == "vec<string>"
+        || ty
+            .strip_prefix("vec<")
+            .and_then(|t| t.strip_suffix('>'))
             .is_some_and(|t| record_on_path(tt, t, path, forms).is_some())
 }
 
 pub(crate) fn host_record_param<'a>(tt: &'a TypeTable, p: &Param) -> Option<&'a StructDecl> {
-    if p.mode_pos.is_some() { return None; }
-    host_record_any(tt, &p.ty).filter(|s| native_record_result(tt, s) || flat_owned_param_record(s) || owned_option_word_record(tt, s))
+    if p.mode_pos.is_some() {
+        return None;
+    }
+    host_record_any(tt, &p.ty).filter(|s| {
+        native_record_result(tt, s) || flat_owned_param_record(s) || owned_option_word_record(tt, s)
+    })
 }
 
 /// GAPFIX-19 (LMAPPLAN116-G1): a word-ABI value-enum record (`word_value_enum_record`) keeps that ABI as a result,
@@ -485,34 +699,49 @@ pub(crate) fn host_record_param<'a>(tt: &'a TypeTable, p: &Param) -> Option<&'a 
 /// record takes the native layout as a parameter (as `flat_owned_param_record` does).
 fn owned_option_word_record(tt: &TypeTable, s: &StructDecl) -> bool {
     word_value_enum_record(tt, s)
-        && s.fields.iter().any(|f| host_option_payload(&f.ty).is_some_and(|t| f.ty != "option" && field_owns_storage(tt, t)))
+        && s.fields.iter().any(|f| {
+            host_option_payload(&f.ty)
+                .is_some_and(|t| f.ty != "option" && field_owns_storage(tt, t))
+        })
 }
 
 // Flat text and byte records use native parameter storage and retain word results.
 fn flat_owned_param_record(s: &StructDecl) -> bool {
-    !expanded_host_record(s) && s.fields.iter().any(|f| matches!(f.ty.as_str(), "string" | "array_u8"))
+    !expanded_host_record(s)
+        && s.fields
+            .iter()
+            .any(|f| matches!(f.ty.as_str(), "string" | "array_u8"))
 }
 
 // Called only after record_on_path established that the layout is acyclic.
 fn field_owns_storage(tt: &TypeTable, ty: &str) -> bool {
-    matches!(ty, "string" | "array_u8") || ty.starts_with("vec<")
+    matches!(ty, "string" | "array_u8")
+        || ty.starts_with("vec<")
         || host_option_payload(ty).is_some_and(|t| field_owns_storage(tt, t))
-        || tt.decl(ty).is_some_and(|d| d.all_fields().iter().any(|f| field_owns_storage(tt, &f.ty)))
+        || tt
+            .decl(ty)
+            .is_some_and(|d| d.all_fields().iter().any(|f| field_owns_storage(tt, &f.ty)))
 }
 
 pub(crate) fn host_record_result<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
     host_record_any(tt, ty).filter(|s| {
         // Existing word callers can share native storage when every scalar occupies a full word.
         // A subword field must keep the original word serializer, including its extension bits.
-        if !expanded_host_record(s) && s.fields.iter().any(|f| f.ty == "string")
+        if !expanded_host_record(s)
+            && s.fields.iter().any(|f| f.ty == "string")
             && s.fields.iter().any(|f| crate::intwidth::is_narrow(&f.ty))
-            && s.fields.iter().all(|f| matches!(f.ty.as_str(), "string" | "array_u8")
-                || crate::intwidth::of(&f.ty).is_some_and(|width| width.bits == 64)) {
+            && s.fields.iter().all(|f| {
+                matches!(f.ty.as_str(), "string" | "array_u8")
+                    || crate::intwidth::of(&f.ty).is_some_and(|width| width.bits == 64)
+            })
+        {
             return true;
         }
         // A vector of non-plain records never had a word-result ABI, even beside a value enum.
-        s.fields.iter().any(|f| host_vec_struct_any(tt, &f.ty).is_some_and(|element| !plain_vector_element(element)))
-            || native_record_result(tt, s) && (!legacy_value_child_record(tt, s)
+        s.fields.iter().any(|f| {
+            host_vec_struct_any(tt, &f.ty).is_some_and(|element| !plain_vector_element(element))
+        }) || native_record_result(tt, s)
+            && (!legacy_value_child_record(tt, s)
                 || s.fields.iter().any(|f| host_vec_enum(tt, &f.ty).is_some()))
     })
 }
@@ -521,13 +750,20 @@ pub(crate) fn host_record_result<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a 
 /// parameter can select the older word entry for the very same output record.
 pub(crate) fn entry_record_result<'a>(tt: &'a TypeTable, f: &Function) -> Option<&'a StructDecl> {
     host_record_result(tt, &f.ret).or_else(|| {
-        if tt.raw_c || f.params.is_empty() || !f.params.iter().all(|p|
-            !p.take && p.mode_pos.is_none() && matches!(p.ty.as_str(), "str" | "u32")) {
+        if tt.raw_c
+            || f.params.is_empty()
+            || !f
+                .params
+                .iter()
+                .all(|p| !p.take && p.mode_pos.is_none() && matches!(p.ty.as_str(), "str" | "u32"))
+        {
             return None;
         }
-        host_record_any(tt, &f.ret).filter(|s| s.fields.len() == 2
-            && s.fields.iter().any(|field| field.ty == "string")
-            && s.fields.iter().any(|field| field.ty == "u32"))
+        host_record_any(tt, &f.ret).filter(|s| {
+            s.fields.len() == 2
+                && s.fields.iter().any(|field| field.ty == "string")
+                && s.fields.iter().any(|field| field.ty == "u32")
+        })
     })
 }
 
@@ -536,28 +772,46 @@ pub(crate) fn entry_record_result<'a>(tt: &'a TypeTable, f: &Function) -> Option
 /// a vector element or a nested field it had none and takes the native layout.
 fn legacy_value_child_record(tt: &TypeTable, s: &StructDecl) -> bool {
     let child = |f: &crate::ast::FieldDecl| matches!(tt.decl(&f.ty), Some(TypeDecl::Struct(_)));
-    s.fields.iter().any(child) && !holds_f64(tt, &s.name, &mut HashSet::new())
-        && !s.fields.iter().any(|f| child(f) && field_owns_storage(tt, &f.ty))
+    s.fields.iter().any(child)
+        && !holds_f64(tt, &s.name, &mut HashSet::new())
+        && !s
+            .fields
+            .iter()
+            .any(|f| child(f) && field_owns_storage(tt, &f.ty))
 }
 
 /// an `f64` at any depth (through `Option`) of record and enum payload fields
 fn holds_f64(tt: &TypeTable, ty: &str, seen: &mut HashSet<String>) -> bool {
-    ty == "f64" || host_option_payload(ty).is_some_and(|t| holds_f64(tt, t, seen))
-        || seen.insert(ty.to_string()) && tt.decl(ty).is_some_and(|d| d.all_fields().iter().any(|f| holds_f64(tt, &f.ty, seen)))
+    ty == "f64"
+        || host_option_payload(ty).is_some_and(|t| holds_f64(tt, t, seen))
+        || seen.insert(ty.to_string())
+            && tt
+                .decl(ty)
+                .is_some_and(|d| d.all_fields().iter().any(|f| holds_f64(tt, &f.ty, seen)))
 }
 
 fn native_record_result(tt: &TypeTable, s: &StructDecl) -> bool {
-    expanded_host_record(s) && !scalar_option_record(s) && !word_value_enum_record(tt, s)
-        && (s.fields.iter().any(|f| field_owns_storage(tt, &f.ty)) || host_record(tt, &s.name).is_some()
-            || !tt.raw_c && s.fields.iter().any(|f| host_option_payload(&f.ty).and_then(|t| tt.decl(t))
-                .is_some_and(|d| crate::emit_common::f64_map_record(d, &tt.decls))))
+    expanded_host_record(s)
+        && !scalar_option_record(s)
+        && !word_value_enum_record(tt, s)
+        && (s.fields.iter().any(|f| field_owns_storage(tt, &f.ty))
+            || host_record(tt, &s.name).is_some()
+            || !tt.raw_c
+                && s.fields.iter().any(|f| {
+                    host_option_payload(&f.ty)
+                        .and_then(|t| tt.decl(t))
+                        .is_some_and(|d| crate::emit_common::f64_map_record(d, &tt.decls))
+                }))
 }
 
 /// GAPFIX-7b stage C: a record with a direct record field that owns storage. Such a record is native only as a
 /// direct entry param or result, not as an `Option` / `Result` payload.
 pub(crate) fn nested_owning_record(tt: &TypeTable, ty: &str) -> bool {
-    host_record_any(tt, ty).is_some_and(|s| s.fields.iter().any(|f|
-        matches!(tt.decl(&f.ty), Some(TypeDecl::Struct(_))) && field_owns_storage(tt, &f.ty)))
+    host_record_any(tt, ty).is_some_and(|s| {
+        s.fields.iter().any(|f| {
+            matches!(tt.decl(&f.ty), Some(TypeDecl::Struct(_))) && field_owns_storage(tt, &f.ty)
+        })
+    })
 }
 
 pub(crate) fn expanded_host_record(s: &StructDecl) -> bool {
@@ -569,7 +823,12 @@ pub(crate) fn expanded_host_record(s: &StructDecl) -> bool {
 /// tail call that spills the arguments again. LG4b: a tagged-pair (`Option` / `Result` of a scalar) `__typed` twin
 /// returns through a trailing `ptr %out`, so its type is the one rustc declares on every target (aarch64 included).
 fn typed_entry_inline(entry: &mut String) {
-    let Some(head) = entry.lines().next().filter(|l| l.starts_with("define internal ") && l.contains("__pruv_entry(") && l.ends_with(" {") && !l.contains("alwaysinline")) else {
+    let Some(head) = entry.lines().next().filter(|l| {
+        l.starts_with("define internal ")
+            && l.contains("__pruv_entry(")
+            && l.ends_with(" {")
+            && !l.contains("alwaysinline")
+    }) else {
         return;
     };
     let n = head.len() - 2;
@@ -577,33 +836,52 @@ fn typed_entry_inline(entry: &mut String) {
 }
 
 pub(crate) fn host_descriptor(tt: &TypeTable, ty: &str) -> bool {
-    crate::gtype::key_is_owned_descriptor(ty) || host_vec_enum(tt, ty).is_some() || host_vec_struct(tt, ty).is_some()
+    crate::gtype::key_is_owned_descriptor(ty)
+        || host_vec_enum(tt, ty).is_some()
+        || host_vec_struct(tt, ty).is_some()
 }
 
 pub(crate) fn tuple_descriptor(tt: &TypeTable, ty: &str) -> bool {
-    matches!(ty, "array_u8" | "array" | "array_u16") || crate::gtype::key_is_owned_descriptor(ty)
+    matches!(ty, "array_u8" | "array" | "array_u16")
+        || crate::gtype::key_is_owned_descriptor(ty)
         || host_vec_struct(tt, ty).is_some_and(|s| !crate::gtype::is_tuple_name(&s.name))
 }
 
 pub(crate) fn host_tuple<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
-    if !crate::gtype::is_tuple_name(ty) { return None; }
-    let TypeDecl::Struct(s) = tt.decl(ty)? else { return None };
+    if !crate::gtype::is_tuple_name(ty) {
+        return None;
+    }
+    let TypeDecl::Struct(s) = tt.decl(ty)? else {
+        return None;
+    };
     fn value_field(tt: &TypeTable, ty: &str, seen: &mut HashSet<String>) -> bool {
-        if ty == "bool" || crate::intwidth::of(ty).is_some_and(|w| !w.is_char()) { return true; }
-        let Some(TypeDecl::Struct(s)) = tt.decl(ty) else { return false };
-        if !seen.insert(ty.to_string()) { return false; }
-        let valid = s.invariants.is_empty() && s.fields.iter().all(|f| !f.borrowed && value_field(tt,&f.ty,seen));
+        if ty == "bool" || crate::intwidth::of(ty).is_some_and(|w| !w.is_char()) {
+            return true;
+        }
+        let Some(TypeDecl::Struct(s)) = tt.decl(ty) else {
+            return false;
+        };
+        if !seen.insert(ty.to_string()) {
+            return false;
+        }
+        let valid = s.invariants.is_empty()
+            && s.fields
+                .iter()
+                .all(|f| !f.borrowed && value_field(tt, &f.ty, seen));
         seen.remove(ty);
         valid
     }
-    (s.fields.iter().any(|f| tuple_descriptor(tt, &f.ty)) && s.fields.iter().all(|f|
-        tuple_descriptor(tt, &f.ty) || value_field(tt,&f.ty,&mut HashSet::new())))
-        .then_some(s)
+    (s.fields.iter().any(|f| tuple_descriptor(tt, &f.ty))
+        && s.fields
+            .iter()
+            .all(|f| tuple_descriptor(tt, &f.ty) || value_field(tt, &f.ty, &mut HashSet::new())))
+    .then_some(s)
 }
 
 /// Value-only enums retain their P11 word ABI.
 pub(crate) fn host_enum<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a EnumDecl> {
-    enum_on_path(tt, ty, &mut HashSet::new()).filter(|e| e.variants.iter().any(|v| !v.fields.is_empty()))
+    enum_on_path(tt, ty, &mut HashSet::new())
+        .filter(|e| e.variants.iter().any(|v| !v.fields.is_empty()))
 }
 
 pub(crate) fn enum_with_expanded_records(tt: &TypeTable, ty: &str) -> bool {
@@ -618,9 +896,19 @@ pub(crate) fn host_field_enum<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a Enu
     value_enum(tt, ty).or_else(|| enum_on_path(tt, ty, &mut HashSet::new()))
 }
 
-fn enum_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>) -> Option<&'a EnumDecl> {
-    let TypeDecl::Enum(e) = tt.decl(ty)? else { return None };
-    if e.borrowing || ty.starts_with(G3_TYPE_PREFIX) || !e.tparams.is_empty() || !path.insert(ty.into()) {
+fn enum_on_path<'a>(
+    tt: &'a TypeTable,
+    ty: &str,
+    path: &mut HashSet<String>,
+) -> Option<&'a EnumDecl> {
+    let TypeDecl::Enum(e) = tt.decl(ty)? else {
+        return None;
+    };
+    if e.borrowing
+        || ty.starts_with(G3_TYPE_PREFIX)
+        || !e.tparams.is_empty()
+        || !path.insert(ty.into())
+    {
         return None;
     }
     let mut owned = false;
@@ -659,11 +947,19 @@ fn native_deque(t: &str) -> bool {
 }
 
 fn native_vec_header(deque: bool) -> &'static str {
-    if deque { "{ ptr, i64, i64, i64 }" } else { ARR }
+    if deque {
+        "{ ptr, i64, i64, i64 }"
+    } else {
+        ARR
+    }
 }
 
 fn native_vec_tag(deque: bool) -> &'static str {
-    if deque { "deque" } else { "v" }
+    if deque {
+        "deque"
+    } else {
+        "v"
+    }
 }
 
 /// R-6g9-10 on LLVM: the element key of a list of borrowed `str` views. The checker types a view list
@@ -682,17 +978,27 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
         let mut found = false;
         crate::foreign_shim::walk_stmts(stmts, &mut |n| {
             if let crate::foreign_shim::Node::Let(l) = n {
-                found |= crate::borrowed::is_view_list(l) || crate::borrowed::is_record_view_list(l);
+                found |=
+                    crate::borrowed::is_view_list(l) || crate::borrowed::is_record_view_list(l);
             }
         });
         found
     }
-    if !shim && !prog.functions.iter().any(|f| f.params.iter().any(|p| p.view_source.is_some() || crate::borrowed::read_text_list(p)) || has(&f.body)) {
+    if !shim
+        && !prog.functions.iter().any(|f| {
+            f.params
+                .iter()
+                .any(|p| p.view_source.is_some() || crate::borrowed::read_text_list(p))
+                || has(&f.body)
+        })
+    {
         return None;
     }
     fn is_view(e: &Expr, names: &BTreeSet<String>) -> bool {
         match e {
-            Expr::Var(v) => names.contains(&v.name) && v.ty.as_deref().is_some_and(|t| t.starts_with("vec<")),
+            Expr::Var(v) => {
+                names.contains(&v.name) && v.ty.as_deref().is_some_and(|t| t.starts_with("vec<"))
+            }
             Expr::InoutArg(a) => is_view(&a.expr, names),
             _ => false,
         }
@@ -720,7 +1026,9 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
     fn expr(e: &mut Expr, names: &BTreeSet<String>, shim: bool) {
         match e {
             Expr::Var(v) => {
-                if shim { shim_expr_ty(&mut v.ty); }
+                if shim {
+                    shim_expr_ty(&mut v.ty);
+                }
                 if names.contains(&v.name) {
                     retype(&mut v.ty);
                 }
@@ -728,7 +1036,9 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
             Expr::InoutArg(a) => {
                 let view = is_view(&a.expr, names);
                 expr(&mut a.expr, names, shim);
-                if shim { shim_expr_ty(&mut a.ty); }
+                if shim {
+                    shim_expr_ty(&mut a.ty);
+                }
                 if view {
                     retype(&mut a.ty);
                 }
@@ -743,7 +1053,11 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
                     if matches!(c.name.as_str(), "str_parse_f64" | "string_push_f64") {
                         c.name = format!("pruv_native_{}", c.name);
                     } else if native_map_call(c).is_some() {
-                        c.name = format!("pruv_native_{}_{}", native_map_unit(native_map_call_ty(c).unwrap_or("")), c.name);
+                        c.name = format!(
+                            "pruv_native_{}_{}",
+                            native_map_unit(native_map_call_ty(c).unwrap_or("")),
+                            c.name
+                        );
                     }
                     shim_expr_ty(&mut c.ty);
                 }
@@ -767,18 +1081,29 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
                 expr(&mut q.lo, names, shim);
                 expr(&mut q.hi, names, shim);
                 expr(&mut q.body, names, shim);
-                if shim { q.triggers.iter_mut().for_each(|t| expr(t, names, shim)); }
+                if shim {
+                    q.triggers.iter_mut().for_each(|t| expr(t, names, shim));
+                }
             }
-            Expr::StructLit(x) => x.fields.iter_mut().for_each(|f| expr(&mut f.value, names, shim)),
+            Expr::StructLit(x) => x
+                .fields
+                .iter_mut()
+                .for_each(|f| expr(&mut f.value, names, shim)),
             Expr::EnumCtor(x) => x.args.iter_mut().for_each(|a| expr(a, names, shim)),
             Expr::FieldAccess(x) => {
                 // The adapter scan visits the projection itself, even under an inout argument.
-                if shim { shim_expr_ty(&mut x.ty); }
+                if shim {
+                    shim_expr_ty(&mut x.ty);
+                }
                 expr(&mut x.base, names, shim);
             }
             Expr::IsVariant(x) => expr(&mut x.value, names, shim),
             Expr::VariantField(x) => expr(&mut x.value, names, shim),
-            Expr::Move(m) => { if shim { shim_expr_ty(&mut m.ty); } }
+            Expr::Move(m) => {
+                if shim {
+                    shim_expr_ty(&mut m.ty);
+                }
+            }
             Expr::Spent(_) | Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StrLit(_) => {}
         }
     }
@@ -787,10 +1112,19 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
             match s {
                 Stmt::Par(p) => p.calls.iter_mut().for_each(|c| expr(c, names, shim)),
                 Stmt::Let(l) => {
-                    if shim { shim_map_ty(&mut l.ty); }
-                    if !shim && (crate::borrowed::is_view_list(l) || crate::borrowed::is_record_view_list(l)) {
+                    if shim {
+                        shim_map_ty(&mut l.ty);
+                    }
+                    if !shim
+                        && (crate::borrowed::is_view_list(l)
+                            || crate::borrowed::is_record_view_list(l))
+                    {
                         names.insert(l.name.clone());
-                        l.ty = if crate::borrowed::is_record_view_list(l) { RECORD_LIST.into() } else { VIEW_LIST.into() };
+                        l.ty = if crate::borrowed::is_record_view_list(l) {
+                            RECORD_LIST.into()
+                        } else {
+                            VIEW_LIST.into()
+                        };
                         if let Expr::Call(c) = &mut l.value {
                             if c.name == "vec_new" {
                                 retype(&mut c.ty);
@@ -838,7 +1172,9 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
                 Stmt::FieldAssign(a) => expr(&mut a.value, names, shim),
                 Stmt::Match(m) => {
                     expr(&mut m.scrutinee, names, shim);
-                    m.arms.iter_mut().for_each(|arm| block(&mut arm.body, names, shim));
+                    m.arms
+                        .iter_mut()
+                        .for_each(|arm| block(&mut arm.body, names, shim));
                     block(&mut m.els, names, shim);
                 }
                 Stmt::Break(_) | Stmt::Continue(_) => {}
@@ -850,12 +1186,26 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
     fn mask_membership(e: &mut Expr) {
         if let Expr::Call(c) = e {
             if c.name.starts_with("pruv_native_") && c.name.ends_with("_map_lookup") {
-                *e = Expr::Ctor(Ctor { line: c.line, col: c.col, name: "None".into(),
-                    arg: None, ty: c.ty.clone(), targs: None, inst: None });
+                *e = Expr::Ctor(Ctor {
+                    line: c.line,
+                    col: c.col,
+                    name: "None".into(),
+                    arg: None,
+                    ty: c.ty.clone(),
+                    targs: None,
+                    inst: None,
+                });
                 return;
             }
-            if c.name.starts_with("pruv_native_") && (c.name.ends_with("_map_contains") || c.name.ends_with("_set_contains")) {
-                *e = Expr::BoolLit(BoolLit { line: c.line, col: c.col, value: true, ty: Some("bool".into()) });
+            if c.name.starts_with("pruv_native_")
+                && (c.name.ends_with("_map_contains") || c.name.ends_with("_set_contains"))
+            {
+                *e = Expr::BoolLit(BoolLit {
+                    line: c.line,
+                    col: c.col,
+                    value: true,
+                    ty: Some("bool".into()),
+                });
                 return;
             }
         }
@@ -878,7 +1228,10 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
                 mask_membership(&mut x.index);
             }
             Expr::Ctor(x) => x.arg.iter_mut().for_each(|a| mask_membership(a)),
-            Expr::StructLit(x) => x.fields.iter_mut().for_each(|f| mask_membership(&mut f.value)),
+            Expr::StructLit(x) => x
+                .fields
+                .iter_mut()
+                .for_each(|f| mask_membership(&mut f.value)),
             Expr::EnumCtor(x) => x.args.iter_mut().for_each(mask_membership),
             Expr::FieldAccess(x) => mask_membership(&mut x.base),
             Expr::IsVariant(x) => mask_membership(&mut x.value),
@@ -892,16 +1245,27 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
             shim_map_ty(&mut f.ret);
             for p in &mut f.params {
                 shim_map_ty(&mut p.ty);
-                if p.ty == "unit" { p.borrowed_keys = false; }
+                if p.ty == "unit" {
+                    p.borrowed_keys = false;
+                }
             }
-            for e in f.requires.iter_mut().chain(&mut f.ensures).chain(&mut f.cost) {
+            for e in f
+                .requires
+                .iter_mut()
+                .chain(&mut f.ensures)
+                .chain(&mut f.cost)
+            {
                 expr(e, &BTreeSet::new(), true);
                 mask_membership(e);
             }
         }
         let mut names = BTreeSet::new();
         if !shim {
-            for p in f.params.iter_mut().filter(|p| p.view_source.is_some() || crate::borrowed::read_text_list(p)) {
+            for p in f
+                .params
+                .iter_mut()
+                .filter(|p| p.view_source.is_some() || crate::borrowed::read_text_list(p))
+            {
                 names.insert(p.name.clone());
                 p.ty = VIEW_LIST.into();
             }
@@ -917,7 +1281,11 @@ pub(crate) fn recursive_vec_elements(prog: &Program) -> BTreeSet<String> {
     let mut elems = BTreeSet::new();
     if let Some(meta) = &prog.g9 {
         for group in &meta.type_sccs {
-            for decl in prog.types.iter().filter(|d| group.iter().any(|n| n == d.name())) {
+            for decl in prog
+                .types
+                .iter()
+                .filter(|d| group.iter().any(|n| n == d.name()))
+            {
                 for field in decl.all_fields() {
                     if let Some(elem) = native_vec_elem(&field.ty) {
                         if group.iter().any(|n| n == elem) {
@@ -932,15 +1300,23 @@ pub(crate) fn recursive_vec_elements(prog: &Program) -> BTreeSet<String> {
     // occurs: a type field, a signature, a let, or a vec_* call. The element keeps its own drop (owned fields).
     let declared: BTreeSet<&str> = prog.types.iter().map(|d| d.name()).collect();
     let add = |t: &str, elems: &mut BTreeSet<String>| {
-        if is_owned_result(t) || owns_positive(t) && matches!(g_arg(t), "string" | "option<string>") {
+        if is_owned_result(t) || owns_positive(t) && matches!(g_arg(t), "string" | "option<string>")
+        {
             elems.insert("u8".into());
         }
         if owns_positive(t) {
-            if let Some(elem) = native_vec_elem(g_arg(t)) { elems.insert(elem.into()); }
+            if let Some(elem) = native_vec_elem(g_arg(t)) {
+                elems.insert(elem.into());
+            }
         }
         if let Some(elem) = native_vec_elem(t) {
-            if text_slot(elem) || matches!(elem, "u8" | "string") || declared.contains(elem) || vec_scalar(elem) || scalar_option_elem(elem)
-                || nested_row_elem(elem).is_some() {
+            if text_slot(elem)
+                || matches!(elem, "u8" | "string")
+                || declared.contains(elem)
+                || vec_scalar(elem)
+                || scalar_option_elem(elem)
+                || nested_row_elem(elem).is_some()
+            {
                 elems.insert(elem.to_string());
             }
         }
@@ -962,7 +1338,9 @@ pub(crate) fn recursive_vec_elements(prog: &Program) -> BTreeSet<String> {
                     add(t, &mut elems);
                 }
                 if let Expr::Call(c) = e {
-                    if matches!(c.name.as_str(), "string_eq" | "str_cmp") && !prog.functions.iter().any(|f| f.name == c.name) {
+                    if matches!(c.name.as_str(), "string_eq" | "str_cmp")
+                        && !prog.functions.iter().any(|f| f.name == c.name)
+                    {
                         elems.insert("u8".into());
                     }
                     if let Some(elem) = native_vec_call_elem(c) {
@@ -975,9 +1353,13 @@ pub(crate) fn recursive_vec_elements(prog: &Program) -> BTreeSet<String> {
     }
     // LG7-6: an outer `Vec<Vec<T>>` drops / clones its rows through the row's own helpers
     for row in elems.clone() {
-        if let Some(inner) = nested_row_elem(&row) { elems.insert(inner.to_string()); }
+        if let Some(inner) = nested_row_elem(&row) {
+            elems.insert(inner.to_string());
+        }
     }
-    if elems.contains("string") || elems.contains("option<string>") { elems.insert("u8".into()); }
+    if elems.contains("string") || elems.contains("option<string>") {
+        elems.insert("u8".into());
+    }
     elems
 }
 
@@ -986,7 +1368,19 @@ pub fn is_collection(t: &str) -> bool {
     if t.starts_with('\u{1}') || native_vec_elem(t).is_some() {
         return false;
     }
-    matches!(crate::emit_common::key_name(t), "vec" | "hashmap" | "hashset" | "string" | "file" | "process" | "process_args" | "socket" | "listener" | "loop")
+    matches!(
+        crate::emit_common::key_name(t),
+        "vec"
+            | "hashmap"
+            | "hashset"
+            | "string"
+            | "file"
+            | "process"
+            | "process_args"
+            | "socket"
+            | "listener"
+            | "loop"
+    )
 }
 
 /// G6: a collection type or one anywhere inside its type arguments.
@@ -1244,7 +1638,8 @@ pub const DECLS_TAIL_U8: &str = concat!(
     "  ret ptr %q\n",
     "}\n",
 );
-pub const DECLS_MINMAX: &str = "declare i64 @llvm.smax.i64(i64, i64)\ndeclare i64 @llvm.smin.i64(i64, i64)\n";
+pub const DECLS_MINMAX: &str =
+    "declare i64 @llvm.smax.i64(i64, i64)\ndeclare i64 @llvm.smin.i64(i64, i64)\n";
 /// P05G: only emitted when resize is lowered.  resize(a, n, v) with m = len(a) <= n: one uninitialized block of n
 /// elements, one memcpy of the m-element prefix, then the n - m tail is set to v (a memset when v is 0 or the
 /// elements are bytes).  Every element is written before the block is returned.  n <= 0 gives NULL like pruv_alloc.
@@ -1508,7 +1903,8 @@ pub const DECLS_RESIZE_NARROW: &str = concat!(
 );
 
 /// G2 A5: declarations appended after DECLS_U8 only for programs that use `[bool]`.
-pub const DECLS_BOOL: &str = "declare void @pruv_check_bool(ptr nocapture readonly, i64) nounwind\n";
+pub const DECLS_BOOL: &str =
+    "declare void @pruv_check_bool(ptr nocapture readonly, i64) nounwind\n";
 
 /// G2 B2: declarations appended only for programs that use `str` (after DECLS_U8 and after DECLS_BOOL).
 /// SD-LANG-5 (R-6e-28b): `str_parse_i64` on LLVM, the same text rule as Rust `str::parse::<i64>`: an optional
@@ -1649,7 +2045,9 @@ pub fn g_arg(t: &str) -> &str {
 }
 
 fn view_base(t: &str) -> Option<&str> {
-    t.strip_prefix("@ref<")?.strip_suffix('>').filter(|base| *base == ARRAY_U16 || crate::borrowed::is_view_base(base))
+    t.strip_prefix("@ref<")?
+        .strip_suffix('>')
+        .filter(|base| *base == ARRAY_U16 || crate::borrowed::is_view_base(base))
 }
 
 pub fn g_error(t: &str) -> &str {
@@ -1674,7 +2072,10 @@ fn g_args(t: &str) -> (&str, &str) {
 
 /// A user struct/enum (including generated generic instances) or a new Option/Result application.
 pub fn is_agg(t: &str) -> bool {
-    t == "boxed_str" || native_vec_elem(t).is_some() || is_gopt(t) || crate::emit_common::is_user_key(t)
+    t == "boxed_str"
+        || native_vec_elem(t).is_some()
+        || is_gopt(t)
+        || crate::emit_common::is_user_key(t)
 }
 
 /// Types whose external word form follows the G3 rules (tag normalization, inactive words zero, enum check).
@@ -1721,7 +2122,11 @@ fn elem_ty(t: &str) -> Option<String> {
 
 /// The layout of declared u16 buffers is fixed independently of storage inference.
 fn buffer_layout(v: &V) -> &'static str {
-    if v.ty.as_deref() == Some(ARRAY_U16) { "u16" } else { v.layout }
+    if v.ty.as_deref() == Some(ARRAY_U16) {
+        "u16"
+    } else {
+        v.layout
+    }
 }
 
 fn declared_buffer_size(ty: &Option<String>) -> Option<usize> {
@@ -1751,7 +2156,12 @@ fn elem_ir(v: &V) -> &'static str {
     } else if is_bytes_ty(&v.ty) {
         "i8"
     } else {
-        match buffer_layout(v) { "u8" | "i8" => "i8", "u16" | "i16" => "i16", "u32" | "i32" => "i32", _ => "i64" }
+        match buffer_layout(v) {
+            "u8" | "i8" => "i8",
+            "u16" | "i16" => "i16",
+            "u32" | "i32" => "i32",
+            _ => "i64",
+        }
     }
 }
 
@@ -1777,7 +2187,9 @@ fn fixed_key(t: &str) -> Option<crate::gtype::GType> {
     if !crate::gtype::is_g3_key(t) {
         return None;
     }
-    crate::gtype::GType::try_from_key(t).ok().filter(crate::gtype::GType::is_fixed)
+    crate::gtype::GType::try_from_key(t)
+        .ok()
+        .filter(crate::gtype::GType::is_fixed)
 }
 
 /// P7-1: the byte size of a fixed-array element in memory.
@@ -1796,8 +2208,12 @@ fn fixed_elem_ir(e: &crate::gtype::GType) -> String {
 
 /// The internal SSA type of a Pruv type
 pub fn lty(t: &str) -> String {
-    if t == "boxed_str" { return VIEW.into(); }
-    if t == RECORD_REF { return "ptr".into(); }
+    if t == "boxed_str" {
+        return VIEW.into();
+    }
+    if t == RECORD_REF {
+        return "ptr".into();
+    }
     if let Some(f) = fixed_key(t) {
         // P7-1: `[T; N]` is `[N x E]` in memory (bool is i8, char i32)
         let (e, n) = f.fixed_parts().unwrap();
@@ -1884,7 +2300,11 @@ pub fn vkind(t: &str) -> Kind {
         return Kind::Agg;
     }
     if let Some(width) = crate::intwidth::of(t) {
-        return if width == &crate::intwidth::I64 { Kind::I64 } else { Kind::Narrow(width) };
+        return if width == &crate::intwidth::I64 {
+            Kind::I64
+        } else {
+            Kind::Narrow(width)
+        };
     }
     match t {
         "f64" => Kind::F64,
@@ -1899,14 +2319,20 @@ pub fn vkind(t: &str) -> Kind {
 /// R-6g9-2: storage type of the field declaration f: a `ref` buffer field is the VIEW pair { ptr, i64 } inline
 /// (Rust `&'a [u8]`), every other field is st(f.ty)
 pub fn fst(f: &FieldDecl, c: bool) -> String {
-    if f.borrowed { VIEW.to_string() } else { st(&f.ty, c) }
+    if f.borrowed {
+        VIEW.to_string()
+    } else {
+        st(&f.ty, c)
+    }
 }
 
 /// R-6g9-2: the { data, len } pair of the buffer field at gp. A `ref` field is the pair itself and an owned field
 /// starts with it ({ data, len, cap }), so every reader that needs only data and len goes through here
 fn g9_pair(g: &mut FnGen, gp: &str) -> R<(String, String)> {
     let d = g.op(format!("load ptr, ptr {gp}"))?;
-    let lp = g.op(format!("getelementptr inbounds {VIEW}, ptr {gp}, i32 0, i32 1"))?;
+    let lp = g.op(format!(
+        "getelementptr inbounds {VIEW}, ptr {gp}, i32 0, i32 1"
+    ))?;
     let n = g.op(format!("load i64, ptr {lp}"))?;
     Ok((d, n))
 }
@@ -1918,7 +2344,9 @@ pub(crate) fn sum_tag_ty(ty: &str, contract: bool) -> &'static str {
 }
 
 pub fn st(t: &str, c: bool) -> String {
-    if t == "boxed_str" { return VIEW.into(); }
+    if t == "boxed_str" {
+        return VIEW.into();
+    }
     if fixed_key(t).is_some() {
         // P7-1 B: an inline `[T; N]` field is its `[N x E]` memory in both forms (contracts read it in place)
         return lty(t);
@@ -1981,19 +2409,24 @@ pub fn new_tt(prog: &Program) -> TypeTable {
     // Only the explicit Rust entry ABI opts into byte storage.
     if prog.explicit.is_some() && !tt.raw_c && prog.functions.iter().all(|f| f.foreign.is_none()) {
         for name in &reachable {
-            if fieldless_enum(&tt, name) && matches!(tt.decl(name), Some(TypeDecl::Enum(e)) if e.variants.len() <= 256) {
+            if fieldless_enum(&tt, name)
+                && matches!(tt.decl(name), Some(TypeDecl::Enum(e)) if e.variants.len() <= 256)
+            {
                 tt.byte_enums.insert(name.clone());
             }
         }
         for d in &tt.decls {
             if let TypeDecl::Enum(e) = d {
                 for field in e.variants.iter().flat_map(|v| &v.fields) {
-                    tt.byte_enums.remove(host_option_payload(&field.ty).unwrap_or(&field.ty));
+                    tt.byte_enums
+                        .remove(host_option_payload(&field.ty).unwrap_or(&field.ty));
                 }
             }
         }
         for f in &prog.functions {
-            if f.ret.starts_with("result<") { tt.byte_enums.remove(g_error(&f.ret)); }
+            if f.ret.starts_with("result<") {
+                tt.byte_enums.remove(g_error(&f.ret));
+            }
             // Existing raw slice and read-vector callers supply an array of i64 tags.
             for elem in f.params.iter().filter_map(|p| native_vec_elem(&p.ty)) {
                 tt.byte_enums.remove(elem);
@@ -2002,13 +2435,21 @@ pub fn new_tt(prog: &Program) -> TypeTable {
     }
     tt.union_words = enum_union_words(&tt, &reachable);
     let mut native_values = HashSet::new();
-    for (f, mark) in prog.functions.iter().zip(prog.explicit.iter().flat_map(|m| &m.fns)) {
-        if !mark.host_entry { continue; }
+    for (f, mark) in prog
+        .functions
+        .iter()
+        .zip(prog.explicit.iter().flat_map(|m| &m.fns))
+    {
+        if !mark.host_entry {
+            continue;
+        }
         for ty in std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)) {
             // GAPFIX-30: also the element enum of an `Option<Vec<E>>` entry param or result and of the Ok vector of
             // a `Result<Vec<E>, F>` entry result
-            if let Some(e) = host_vec_enum(&tt, ty).or_else(|| host_option_payload(ty).and_then(|t| host_vec_enum(&tt, t)))
-                .or_else(|| result_vec_ok_elem(&tt, ty).and_then(|_| host_vec_enum(&tt, g_arg(ty)))) {
+            if let Some(e) = host_vec_enum(&tt, ty)
+                .or_else(|| host_option_payload(ty).and_then(|t| host_vec_enum(&tt, t)))
+                .or_else(|| result_vec_ok_elem(&tt, ty).and_then(|_| host_vec_enum(&tt, g_arg(ty))))
+            {
                 native_values.insert(e.name.clone());
             }
             if let Some(e) = host_enum(&tt, ty) {
@@ -2022,10 +2463,15 @@ pub fn new_tt(prog: &Program) -> TypeTable {
             for f in &s.fields {
                 // An optional value enum beside a vector also uses repr(C)'s
                 // union, not a separate slot for every variant.
-                if let Some(e) = value_enum(&tt, &f.ty).or_else(|| host_vec_enum(&tt, &f.ty))
+                if let Some(e) = value_enum(&tt, &f.ty)
+                    .or_else(|| host_vec_enum(&tt, &f.ty))
                     .or_else(|| host_option_payload(&f.ty).and_then(|t| host_vec_enum(&tt, t)))
-                    .or_else(|| host_option_payload(&f.ty).filter(|_| s.fields.iter().any(|f| f.ty.starts_with("vec<")))
-                        .and_then(|t| value_enum(&tt, t))) {
+                    .or_else(|| {
+                        host_option_payload(&f.ty)
+                            .filter(|_| s.fields.iter().any(|f| f.ty.starts_with("vec<")))
+                            .and_then(|t| value_enum(&tt, t))
+                    })
+                {
                     native_values.insert(e.name.clone());
                 }
             }
@@ -2034,12 +2480,14 @@ pub fn new_tt(prog: &Program) -> TypeTable {
     for ty in native_values {
         let e = host_field_enum(&tt, &ty).unwrap();
         if e.variants.iter().any(|v| !v.fields.is_empty()) {
-            tt.union_words.insert(ty, crate::abi::enum_size(&tt, e) / 8 - 1);
+            tt.union_words
+                .insert(ty, crate::abi::enum_size(&tt, e) / 8 - 1);
         }
     }
     for ty in reachable {
         if let Some(e) = host_enum(&tt, &ty) {
-            tt.union_words.insert(ty, crate::abi::enum_size(&tt, e) / 8 - 1);
+            tt.union_words
+                .insert(ty, crate::abi::enum_size(&tt, e) / 8 - 1);
         }
     }
     tt
@@ -2051,9 +2499,16 @@ fn abi_layout_types(prog: &Program, tt: &TypeTable) -> HashSet<String> {
     let explicit = prog.explicit.as_ref();
     let mut work = Vec::new();
     for (i, f) in prog.functions.iter().enumerate() {
-        let host = explicit.and_then(|x| x.fns.get(i)).is_some_and(|mk| mk.host_entry);
+        let host = explicit
+            .and_then(|x| x.fns.get(i))
+            .is_some_and(|mk| mk.host_entry);
         if f.foreign.is_some() || host || is_host_abi_fn(f, tt, explicit.is_some(), host) {
-            for ty in f.params.iter().map(|p| &p.ty).chain(std::iter::once(&f.ret)) {
+            for ty in f
+                .params
+                .iter()
+                .map(|p| &p.ty)
+                .chain(std::iter::once(&f.ret))
+            {
                 work.extend(dependencies(&GType::from_key(ty)));
             }
         }
@@ -2111,7 +2566,9 @@ fn enum_union_words(tt: &TypeTable, abi_types: &HashSet<String>) -> HashMap<Stri
             "f64" => return Some((1, 8)),
             "bool" => return Some((1, 1)),
             "option" | "result" => return Some((2, 2)),
-            ARRAY_F64 | "array" | "array_u8" | "array_u16" | "array_bool" | "str" => return Some((3, 24)),
+            ARRAY_F64 | "array" | "array_u8" | "array_u16" | "array_bool" | "str" => {
+                return Some((3, 24))
+            }
             _ => {}
         }
         if let Some(&words) = bounds.get(ty) {
@@ -2184,19 +2641,28 @@ pub fn has_take_array(f: &Function) -> bool {
 /// LMAPAL-G3: a host entry whose take arrays are all `[u8]` (no inout, no tuple parameter) takes each one as an owned
 /// `{ ptr, len, cap }` descriptor (the Rust binding's `Vec<u8>`) handed to the body's (a, n, c) parameter
 pub(crate) fn host_take_bytes(f: &Function) -> bool {
-    has_take_array(f) && !has_inout(f)
-        && f.params.iter().all(|p| !(p.take && is_array_name(&p.ty)) || p.ty == "array_u8")
+    has_take_array(f)
+        && !has_inout(f)
+        && f.params
+            .iter()
+            .all(|p| !(p.take && is_array_name(&p.ty)) || p.ty == "array_u8")
         && !f.params.iter().any(|p| crate::gtype::is_tuple_name(&p.ty))
 }
 
 fn has_option_str_view_param(f: &Function) -> bool {
-    f.params.iter().any(|p| crate::borrowed::is_option_str_view(&p.ty))
+    f.params
+        .iter()
+        .any(|p| crate::borrowed::is_option_str_view(&p.ty))
 }
 
 /// Legacy functions with extended, inout, take-array or unsupported integer signatures use only internal entry points.
 /// R-6g9-1: a borrowed result (a { ptr, i64 } view the host would read as an owned array) is internal too
 pub fn is_internal_fn(f: &Function, tt: &TypeTable) -> bool {
-    has_ext_sig(f, tt) || has_inout(f) || has_take_array(f) || f.borrowed_result || has_option_str_view_param(f)
+    has_ext_sig(f, tt)
+        || has_inout(f)
+        || has_take_array(f)
+        || f.borrowed_result
+        || has_option_str_view_param(f)
         || crate::emit_common::has_llvm_unsupported_int_sig(f, tt)
 }
 
@@ -2209,8 +2675,12 @@ pub fn has_ext_sig(f: &Function, tt: &TypeTable) -> bool {
 /// descriptor; the value is the C size in bytes (tag words, the R-6p-13 String descriptor, the i64 error word).
 pub(crate) fn host_string_sum(tt: &TypeTable, t: &str) -> Option<usize> {
     // R-6f-23 (GAPFIX-11): an `Option<Vec<T>>` result uses the same 32-byte tagged descriptor (tag word, descriptor)
-    if t == "option<string>" || host_opt_vec_ret(t) || option_record_vec_element(t).is_some() { return Some(32); }
-    if !t.starts_with("result<") { return None; }
+    if t == "option<string>" || host_opt_vec_ret(t) || option_record_vec_element(t).is_some() {
+        return Some(32);
+    }
+    if !t.starts_with("result<") {
+        return None;
+    }
     match (g_arg(t), sum_error_word(tt, g_error(t))) {
         ("string", Some(_)) => Some(40),
         // GAPFIX-30 (LMAPPLAN181-G1): `Result<Vec<R|E>, F>` (GAPFIX-29 inline owner layout) takes the same 40 bytes
@@ -2233,14 +2703,28 @@ pub(crate) enum ErrWord {
 /// GAPFIX-14c D (LMAPQS-G4, LMAPUL-G1): the error type of a 40-byte `Result<String, E>` entry result is i64, a unit
 /// struct or a fieldless enum; anything else (payload enums, records with fields) has no error word.
 pub(crate) fn sum_error_word(tt: &TypeTable, e: &str) -> Option<ErrWord> {
-    if e == "i64" { return Some(ErrWord::I64); }
+    if e == "i64" {
+        return Some(ErrWord::I64);
+    }
     match tt.decl(e)? {
         // a generic instance (G3 name) is refused like a generic enum, so `--emit ll` (after specialization) and
         // `--emit obj` (before) agree
-        TypeDecl::Struct(s) if s.fields.is_empty() && s.tparams.is_empty() && s.host.is_none()
-            && !e.starts_with(G3_TYPE_PREFIX) => Some(ErrWord::Unit),
-        TypeDecl::Enum(en) if !en.borrowing && en.tparams.is_empty() && !e.starts_with(G3_TYPE_PREFIX)
-            && en.variants.iter().all(|v| v.fields.is_empty()) => Some(ErrWord::Tag),
+        TypeDecl::Struct(s)
+            if s.fields.is_empty()
+                && s.tparams.is_empty()
+                && s.host.is_none()
+                && !e.starts_with(G3_TYPE_PREFIX) =>
+        {
+            Some(ErrWord::Unit)
+        }
+        TypeDecl::Enum(en)
+            if !en.borrowing
+                && en.tparams.is_empty()
+                && !e.starts_with(G3_TYPE_PREFIX)
+                && en.variants.iter().all(|v| v.fields.is_empty()) =>
+        {
+            Some(ErrWord::Tag)
+        }
         _ => None,
     }
 }
@@ -2248,7 +2732,9 @@ pub(crate) fn sum_error_word(tt: &TypeTable, e: &str) -> Option<ErrWord> {
 /// GAPFIX-30: the element key of a `Result<Vec<T>, F>` entry result whose Ok vector is a native element-record or
 /// value-enum vector and whose error has an error word (`sum_error_word`).
 pub(crate) fn result_vec_ok_elem<'a>(tt: &TypeTable, t: &'a str) -> Option<&'a str> {
-    if !t.starts_with("result<") { return None; }
+    if !t.starts_with("result<") {
+        return None;
+    }
     let v = g_arg(t);
     (host_vec_enum(tt, v).is_some() || host_vec_struct(tt, v).is_some()).then_some(())?;
     sum_error_word(tt, g_error(t))?;
@@ -2263,7 +2749,9 @@ pub(crate) fn option_record_vec_element(t: &str) -> Option<&str> {
 
 /// R-6f-23 (GAPFIX-11): an `Option<Vec<T>>` entry result, T = String, i64, bool or a wide integer (R-6p-23).
 pub(crate) fn host_opt_vec_ret(t: &str) -> bool {
-    host_option_payload(t).is_some_and(|v| t != "option" && (v == "vec<string>" || crate::gtype::key_is_scalar_vec(v)))
+    host_option_payload(t).is_some_and(|v| {
+        t != "option" && (v == "vec<string>" || crate::gtype::key_is_scalar_vec(v))
+    })
 }
 
 /// L-LG11: the result is `Result<Option<String>, i64>` (the Some flag word sits before the descriptor).
@@ -2288,16 +2776,24 @@ pub(crate) fn lg13_param(f: &Function, p: &Param) -> bool {
 
 /// LG-13 is a signature ABI. A read and a take may qualify differently in isolation.
 pub(crate) fn host_vec_string(f: &Function, p: &Param) -> bool {
-    lg13_param(f, p) && f.params.iter().filter(|o| o.ty == "vec<string>" && o.name != p.name)
-        .all(|o| lg13_param(f, o))
+    lg13_param(f, p)
+        && f.params
+            .iter()
+            .filter(|o| o.ty == "vec<string>" && o.name != p.name)
+            .all(|o| lg13_param(f, o))
 }
 
 /// Use native String descriptors only where the existing LG-13 ABI has no parameter form.
 pub(crate) fn mixed_vec_string(tt: &TypeTable, f: &Function, p: &Param) -> bool {
-    p.ty == "vec<string>" && p.mode_pos.is_none() && !host_vec_string(f, p)
-        && f.params.iter().any(|other| host_descriptor(tt, &other.ty)
-            || host_record_param(tt, other).is_some() || host_state(tt, other).is_some()
-            || other.take && other.ty == "array_u8")
+    p.ty == "vec<string>"
+        && p.mode_pos.is_none()
+        && !host_vec_string(f, p)
+        && f.params.iter().any(|other| {
+            host_descriptor(tt, &other.ty)
+                || host_record_param(tt, other).is_some()
+                || host_state(tt, other).is_some()
+                || other.take && other.ty == "array_u8"
+        })
 }
 
 /// GAPFIX-1b: the pre-LGC2-P1 rule. The raw `pruv_abi_<f>` C symbol has no cross-argument check of string element
@@ -2306,9 +2802,14 @@ pub(crate) fn mixed_vec_string(tt: &TypeTable, f: &Function, p: &Param) -> bool 
 /// `__typed` entry, whose only caller is the safe Rust binding (a tagged-pair result comes back through its
 /// `ptr %out`, LG4b).
 pub(crate) fn host_vec_string_c(f: &Function, p: &Param) -> bool {
-    p.ty == "vec<string>" && p.mode_pos.is_none() && f.params.iter().all(|o| o.name == p.name
-        || o.mode_pos.is_none() && (o.ty == "bool" || crate::intwidth::of(&o.ty).is_some_and(|w| !w.is_char()))
-        || !p.take && o.mode_pos.is_none() && !o.take)
+    p.ty == "vec<string>"
+        && p.mode_pos.is_none()
+        && f.params.iter().all(|o| {
+            o.name == p.name
+                || o.mode_pos.is_none()
+                    && (o.ty == "bool" || crate::intwidth::of(&o.ty).is_some_and(|w| !w.is_char()))
+                || !p.take && o.mode_pos.is_none() && !o.take
+        })
 }
 
 /// GAPFIX-1b: a Vec<String> parameter accepted only by the relaxed rule, so the entry has no raw C symbol.
@@ -2340,14 +2841,21 @@ pub(crate) fn host_vec_string_ret(f: &Function) -> bool {
 
 /// LG7-7 (R-6f-12a): the row element key (`i64` / `bool` / `string`) of a bare `Vec<Vec<T>>` entry result.
 pub(crate) fn host_nested_vec_ret(f: &Function) -> Option<&str> {
-    f.ret.strip_prefix("vec<vec<")?.strip_suffix(">>").filter(|e| matches!(*e, "i64" | "bool" | "string"))
+    f.ret
+        .strip_prefix("vec<vec<")?
+        .strip_suffix(">>")
+        .filter(|e| matches!(*e, "i64" | "bool" | "string"))
 }
 
 /// LG7-8 (R-6f-12b): the row element key (`i64` / `bool` / `string`) of a bare read `Vec<Vec<T>>` entry parameter
 /// (not `take`, `inout` or by reference).
 pub(crate) fn host_nested_vec_param(p: &Param) -> Option<&str> {
-    if p.take || p.mode_pos.is_some() || p.by_ref { return None; }
-    p.ty.strip_prefix("vec<vec<")?.strip_suffix(">>").filter(|e| matches!(*e, "i64" | "bool" | "string"))
+    if p.take || p.mode_pos.is_some() || p.by_ref {
+        return None;
+    }
+    p.ty.strip_prefix("vec<vec<")?
+        .strip_suffix(">>")
+        .filter(|e| matches!(*e, "i64" | "bool" | "string"))
 }
 
 /// LG7-8 (R-6f-12b): the LLVM form of a read `Vec<Vec<T>>` entry parameter: an outer descriptor `{data,len,len}` of
@@ -2370,7 +2878,9 @@ pub(crate) fn host_nested_param(f: &Function, p: &Param) -> bool {
 pub(crate) fn nested_cell_reads(f: &Function, q: &str) -> Option<Vec<String>> {
     use crate::foreign_shim::{walk_expr, walk_stmts, Node};
     // proof code that `check::opaque_inline` erased read `q` some other way (elem_touch::mark_proof_reads)
-    if f.params.iter().any(|p| p.name == q && p.proof_read) { return None; }
+    if f.params.iter().any(|p| p.name == q && p.proof_read) {
+        return None;
+    }
     let var = |e: &Expr, n: &str| matches!(e, Expr::Var(v) if v.name == n);
     let row_of_q = |e: &Expr| matches!(e, Expr::Call(c) if c.name == "vec_get" && c.args.len() == 2 && var(&c.args[0], q));
     let (mut total, mut ok, mut bad) = (0usize, 0usize, false);
@@ -2379,32 +2889,64 @@ pub(crate) fn nested_cell_reads(f: &Function, q: &str) -> Option<Vec<String>> {
     let mut visit_q = |n: Node<'_>, contract: bool| match n {
         Node::Let(l) => {
             *binds.entry(l.name.clone()).or_default() += 1;
-            if l.name == q { bad = true; }
+            if l.name == q {
+                bad = true;
+            }
             if !contract && row_of_q(&l.value) {
-                if l.mutable || l.ghost { bad = true; } else { ok += 1; rows.push(l.name.clone()); }
+                if l.mutable || l.ghost {
+                    bad = true;
+                } else {
+                    ok += 1;
+                    rows.push(l.name.clone());
+                }
             }
         }
         Node::Expr(Expr::Var(v)) if v.name == q => total += 1,
         Node::Expr(Expr::Move(v)) if v.name == q => bad = true,
-        Node::Expr(Expr::Call(c)) if c.name == "len" && c.args.len() == 1 && (var(&c.args[0], q) || !contract && row_of_q(&c.args[0])) => ok += 1,
+        Node::Expr(Expr::Call(c))
+            if c.name == "len"
+                && c.args.len() == 1
+                && (var(&c.args[0], q) || !contract && row_of_q(&c.args[0])) =>
+        {
+            ok += 1
+        }
         _ => {}
     };
     for e in f.requires.iter().chain(f.ensures.iter()) {
         walk_expr(e, &mut |n| visit_q(n, true));
     }
     walk_stmts(&f.body, &mut |n| visit_q(n, false));
-    if bad || ok != total || rows.iter().any(|r| binds.get(r) != Some(&1) || r == q) { return None; }
+    if bad || ok != total || rows.iter().any(|r| binds.get(r) != Some(&1) || r == q) {
+        return None;
+    }
     let mut read = Vec::new();
     for r in &rows {
         let (mut total, mut ok, mut cells, mut bad) = (0usize, 0usize, 0usize, false);
-        let mentions = |e: &Expr| { let mut m = false; walk_expr(e, &mut |n| if matches!(n, Node::Expr(Expr::Var(v)) if v.name == *r) { m = true; }); m };
+        let mentions = |e: &Expr| {
+            let mut m = false;
+            walk_expr(e, &mut |n| {
+                if matches!(n, Node::Expr(Expr::Var(v)) if v.name == *r) {
+                    m = true;
+                }
+            });
+            m
+        };
         let mut visit = |n: Node<'_>| match n {
             // a ghost let is erased after verification, and its cell read with it (no read check would remain)
             Node::Let(l) if l.ghost && mentions(&l.value) => bad = true,
             Node::Expr(Expr::Var(v)) if v.name == *r => total += 1,
             Node::Expr(Expr::Move(v)) if v.name == *r => bad = true,
-            Node::Expr(Expr::Call(c)) if c.args.len() == 1 && c.name == "len" && var(&c.args[0], r) => ok += 1,
-            Node::Expr(Expr::Call(c)) if c.args.len() == 2 && c.name == "vec_get" && var(&c.args[0], r) && c.ty.as_deref() == Some("str") => {
+            Node::Expr(Expr::Call(c))
+                if c.args.len() == 1 && c.name == "len" && var(&c.args[0], r) =>
+            {
+                ok += 1
+            }
+            Node::Expr(Expr::Call(c))
+                if c.args.len() == 2
+                    && c.name == "vec_get"
+                    && var(&c.args[0], r)
+                    && c.ty.as_deref() == Some("str") =>
+            {
                 ok += 1;
                 cells += 1;
             }
@@ -2414,16 +2956,26 @@ pub(crate) fn nested_cell_reads(f: &Function, q: &str) -> Option<Vec<String>> {
             walk_expr(e, &mut visit);
         }
         walk_stmts(&f.body, &mut visit);
-        if bad || ok != total { return None; }
-        if cells > 0 { read.push(r.clone()); }
+        if bad || ok != total {
+            return None;
+        }
+        if cells > 0 {
+            read.push(r.clone());
+        }
     }
     Some(read)
 }
 
 /// L-LG10: a read `Option<[u16]>` entry parameter (present flag + pointer + length), next to plain bool/int params only.
 pub(crate) fn host_opt_u16(f: &Function, p: &Param) -> bool {
-    p.ty == "option<array_u16>" && !p.take && p.mode_pos.is_none() && f.params.iter().all(|o| o.name == p.name
-        || o.mode_pos.is_none() && (o.ty == "bool" || crate::intwidth::of(&o.ty).is_some_and(|w| !w.is_char())))
+    p.ty == "option<array_u16>"
+        && !p.take
+        && p.mode_pos.is_none()
+        && f.params.iter().all(|o| {
+            o.name == p.name
+                || o.mode_pos.is_none()
+                    && (o.ty == "bool" || crate::intwidth::of(&o.ty).is_some_and(|w| !w.is_char()))
+        })
 }
 
 /// LGOPTSTR-L1: a read `Option<String>` entry parameter (R-6f-15) crosses as (present flag, ptr, len), the bytes of
@@ -2432,7 +2984,10 @@ pub(crate) fn host_opt_u16(f: &Function, p: &Param) -> bool {
 /// (LMAPPLAN102-G1): `take` neighbours are allowed too, but then the entry is typed-only (`opt_string_typed_only`):
 /// safe Rust cannot pass a view into a buffer it also moves, a raw C caller could.
 pub(crate) fn host_opt_string(f: &Function, p: &Param) -> bool {
-    (p.ty == "option<string>" || crate::borrowed::is_option_str_view(&p.ty)) && !p.take && p.mode_pos.is_none() && f.params.iter().all(|o| o.mode_pos.is_none())
+    (p.ty == "option<string>" || crate::borrowed::is_option_str_view(&p.ty))
+        && !p.take
+        && p.mode_pos.is_none()
+        && f.params.iter().all(|o| o.mode_pos.is_none())
 }
 
 /// A borrowed vector option has a presence word and a pointer to its view descriptor.
@@ -2443,7 +2998,8 @@ pub(crate) fn host_opt_vec_param(p: &Param) -> bool {
 /// GAPFIX-12 item 1: a read `Option<String>` next to a `take` parameter has no raw C symbol.
 pub(crate) fn opt_string_typed_only(f: &Function) -> bool {
     f.params.iter().any(|p| host_opt_string(f, p)) && f.params.iter().any(|o| o.take)
-        || f.params.iter().any(host_opt_vec_param) && f.params.iter().any(|p| p.take || p.mode_pos.is_some())
+        || f.params.iter().any(host_opt_vec_param)
+            && f.params.iter().any(|p| p.take || p.mode_pos.is_some())
 }
 
 /// LG-MAP-L3 (LG16-L2): a read `HashMap<String, V>` entry parameter (V = i64 / bool / String) crosses as an R-6p-13
@@ -2452,15 +3008,17 @@ pub(crate) fn opt_string_typed_only(f: &Function) -> bool {
 /// the call. Like a read Vec<String> (LG-LLVM-4) it may sit next to read parameters only. Returns the value kind.
 pub(crate) fn host_map_params(f: &Function) -> impl Fn(&Param) -> Option<&'static str> {
     let read_only = f.params.iter().all(|p| p.mode_pos.is_none() && !p.take);
-    move |p| if read_only {
-        match p.ty.as_str() {
-            "hashmap<string,i64>" => Some("i64"),
-            "hashmap<string,bool>" => Some("bool"),
-            "hashmap<string,string>" => Some("string"),
-            _ => None,
+    move |p| {
+        if read_only {
+            match p.ty.as_str() {
+                "hashmap<string,i64>" => Some("i64"),
+                "hashmap<string,bool>" => Some("bool"),
+                "hashmap<string,string>" => Some("string"),
+                _ => None,
+            }
+        } else {
+            None
         }
-    } else {
-        None
     }
 }
 
@@ -2477,11 +3035,19 @@ pub(crate) fn host_map_ret(f: &Function) -> Option<&'static str> {
     if g.name != "hashmap" || g.args.len() != 2 || g.args[0].to_key() != "string" {
         return None;
     }
-    match g.args[1].to_key().as_str() { "i64" => Some("i64"), "bool" => Some("bool"), "string" => Some("string"), _ => None }
+    match g.args[1].to_key().as_str() {
+        "i64" => Some("i64"),
+        "bool" => Some("bool"),
+        "string" => Some("string"),
+        _ => None,
+    }
 }
 
 fn plain_vector_element(s: &StructDecl) -> bool {
-    s.host.is_none() && s.fields.iter().all(|f| flat_record_field(&f.ty) && !matches!(f.ty.as_str(), "string" | "array_u8"))
+    s.host.is_none()
+        && s.fields
+            .iter()
+            .all(|f| flat_record_field(&f.ty) && !matches!(f.ty.as_str(), "string" | "array_u8"))
 }
 
 /// A native vector whose elements also have the public Rust record layout.
@@ -2497,8 +3063,13 @@ pub(crate) fn sealed_record<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a Struc
 }
 
 pub(crate) fn sealed_signature(f: &Function, tt: &TypeTable) -> bool {
-    let result = f.ret.strip_prefix("option<").and_then(|s| s.strip_suffix('>')).unwrap_or(&f.ret);
-    sealed_record(tt, result).is_some() || f.params.iter().any(|p| sealed_record(tt, &p.ty).is_some())
+    let result = f
+        .ret
+        .strip_prefix("option<")
+        .and_then(|s| s.strip_suffix('>'))
+        .unwrap_or(&f.ret);
+    sealed_record(tt, result).is_some()
+        || f.params.iter().any(|p| sealed_record(tt, &p.ty).is_some())
 }
 
 /// The native success storage is followed by the declaration-order enum tag.
@@ -2508,40 +3079,104 @@ pub(crate) fn enum_error_record<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a S
     }
     // Buffer-only records were already eligible for word serialization. Only a
     // collection field makes this a previously unsupported result shape.
-    host_record_any(tt, g_arg(ty)).filter(|r| !r.sealed && host_owned_result_record(tt, &r.name)
-        && r.fields.iter().any(|f| contains_collection(&f.ty)))
+    host_record_any(tt, g_arg(ty)).filter(|r| {
+        !r.sealed
+            && host_owned_result_record(tt, &r.name)
+            && r.fields.iter().any(|f| contains_collection(&f.ty))
+    })
 }
 
 pub(crate) fn host_owned_result_record(tt: &TypeTable, ty: &str) -> bool {
-    if ty.starts_with("result<") && g_error(ty) != "i64" { return enum_error_record(tt, ty).is_some(); }
-    let ty = if is_gopt(ty) && (ty.starts_with("option<") || g_error(ty) == "i64") { g_arg(ty) } else { ty };
-    let Some(TypeDecl::Struct(s)) = tt.decl(ty) else { return false };
-    if s.sealed { return true; }
-    let owned = |t: &str| matches!(t, "array_u8" | "string" | "option<string>" | "vec<i64>" | "vec<bool>" | "vec<string>")
-        || host_plain_record_vector(tt, t).is_some();
+    if ty.starts_with("result<") && g_error(ty) != "i64" {
+        return enum_error_record(tt, ty).is_some();
+    }
+    let ty = if is_gopt(ty) && (ty.starts_with("option<") || g_error(ty) == "i64") {
+        g_arg(ty)
+    } else {
+        ty
+    };
+    let Some(TypeDecl::Struct(s)) = tt.decl(ty) else {
+        return false;
+    };
+    if s.sealed {
+        return true;
+    }
+    let owned = |t: &str| {
+        matches!(
+            t,
+            "array_u8" | "string" | "option<string>" | "vec<i64>" | "vec<bool>" | "vec<string>"
+        ) || host_plain_record_vector(tt, t).is_some()
+    };
     // GAPFIX-17 (GAPFIX16-S5): an `Option<R>` field whose record owns storage (`sw: Option<Sw { text: Option<String> }>`)
     // also makes the record owning, as it does beside an `Option<String>` field
     // (GAPFIX-17 audit: only a flat payload record, whose fields the word bindings rebuild one by one)
-    let flat = |t: &str| !is_collection(t) && tt.decl(t).is_none() && host_option_payload(t).is_none_or(|p| tt.decl(p).is_none());
-    let owning_option = |t: &str| host_option_payload(t).and_then(|r| host_record_any(tt, r))
-        .is_some_and(|r| r.fields.iter().any(|f| owned(&f.ty)) && r.fields.iter().all(|f| owned(&f.ty) || flat(&f.ty)));
-    !crate::gtype::is_tuple_name(ty) && s.tparams.is_empty()
-        && s.fields.iter().any(|f| owned(&f.ty) || owning_option(&f.ty))
-        && s.fields.iter().all(|f| !f.borrowed && (owned(&f.ty) || !is_ext_t(tt, &f.ty)
-            && !is_collection(&f.ty) && !is_array_name(&f.ty) && f.ty != "str"))
+    let flat = |t: &str| {
+        !is_collection(t)
+            && tt.decl(t).is_none()
+            && host_option_payload(t).is_none_or(|p| tt.decl(p).is_none())
+    };
+    let owning_option = |t: &str| {
+        host_option_payload(t)
+            .and_then(|r| host_record_any(tt, r))
+            .is_some_and(|r| {
+                r.fields.iter().any(|f| owned(&f.ty))
+                    && r.fields.iter().all(|f| owned(&f.ty) || flat(&f.ty))
+            })
+    };
+    !crate::gtype::is_tuple_name(ty)
+        && s.tparams.is_empty()
+        && s.fields
+            .iter()
+            .any(|f| owned(&f.ty) || owning_option(&f.ty))
+        && s.fields.iter().all(|f| {
+            !f.borrowed
+                && (owned(&f.ty)
+                    || !is_ext_t(tt, &f.ty)
+                        && !is_collection(&f.ty)
+                        && !is_array_name(&f.ty)
+                        && f.ty != "str")
+        })
 }
 
 pub fn host_unsupported_ext(f: &Function, tt: &TypeTable) -> bool {
     let map_kind = host_map_params(f);
-    (is_ext_t(tt, &f.ret) && f.ret != "result<vec<i64>>" && host_record_result(tt, &f.ret).is_none() && !host_owned_result_record(tt, &f.ret) && !host_descriptor(tt, &f.ret) && !host_vec_string_ret(f) && host_enum(tt, &f.ret).is_none() && host_tuple(tt, &f.ret).is_none() && host_string_sum(tt, &f.ret).is_none()) || f.params.iter().any(|p|
-        (p.mode_pos.is_some() && host_record(tt, &p.ty).is_some() && host_state(tt, p).is_none()) ||
-        is_ext_t(tt, &p.ty) && sealed_record(tt, &p.ty).is_none() && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_record_param(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none() && !host_vec_string(f, p) && !mixed_vec_string(tt, f, p) && !host_opt_u16(f, p) && !host_opt_string(f, p) && !host_opt_vec_param(p) && map_kind(p).is_none() && !host_nested_param(f, p)
-            && !option_state(tt, p) && !(p.mode_pos.is_none() && !p.take && owning_record_option(tt, &p.ty)))
+    (is_ext_t(tt, &f.ret)
+        && f.ret != "result<vec<i64>>"
+        && host_record_result(tt, &f.ret).is_none()
+        && !host_owned_result_record(tt, &f.ret)
+        && !host_descriptor(tt, &f.ret)
+        && !host_vec_string_ret(f)
+        && host_enum(tt, &f.ret).is_none()
+        && host_tuple(tt, &f.ret).is_none()
+        && host_string_sum(tt, &f.ret).is_none())
+        || f.params.iter().any(|p| {
+            (p.mode_pos.is_some()
+                && host_record(tt, &p.ty).is_some()
+                && host_state(tt, p).is_none())
+                || is_ext_t(tt, &p.ty)
+                    && sealed_record(tt, &p.ty).is_none()
+                    && !host_descriptor(tt, &p.ty)
+                    && host_state(tt, p).is_none()
+                    && host_record_param(tt, p).is_none()
+                    && host_enum(tt, &p.ty).is_none()
+                    && host_tuple(tt, &p.ty).is_none()
+                    && !host_vec_string(f, p)
+                    && !mixed_vec_string(tt, f, p)
+                    && !host_opt_u16(f, p)
+                    && !host_opt_string(f, p)
+                    && !host_opt_vec_param(p)
+                    && map_kind(p).is_none()
+                    && !host_nested_param(f, p)
+                    && !option_state(tt, p)
+                    && !(p.mode_pos.is_none() && !p.take && owning_record_option(tt, &p.ty))
+        })
 }
 
 /// internal LLVM result type: an extended (G9) aggregate result goes through explicit output storage
 pub fn ir_ret(tt: &TypeTable, f: &Function) -> String {
-    if crate::borrowed::record_result(f).is_some() { return "ptr".into(); }
+    if crate::borrowed::record_result(f).is_some() {
+        return "ptr".into();
+    }
     if is_ext_t(tt, &f.ret) || fixed_key(&f.ret).is_some() {
         "void".to_string()
     } else if view_ret(f) {
@@ -2553,7 +3188,9 @@ pub fn ir_ret(tt: &TypeTable, f: &Function) -> String {
 
 /// G9: some struct field / enum payload has the internal type `name` (array_u8, array_bool, str)
 pub fn type_has_field(prog: &Program, name: &str) -> bool {
-    prog.types.iter().any(|d| d.all_fields().iter().any(|f| f.ty == name))
+    prog.types
+        .iter()
+        .any(|d| d.all_fields().iter().any(|f| f.ty == name))
 }
 
 fn t_decl<'t>(tt: &'t TypeTable, ty: &str) -> R<&'t TypeDecl> {
@@ -2561,15 +3198,18 @@ fn t_decl<'t>(tt: &'t TypeTable, ty: &str) -> R<&'t TypeDecl> {
 }
 
 fn t_fields<'t>(tt: &'t TypeTable, ty: &str, variant: Option<&str>) -> R<&'t [FieldDecl]> {
-    tt.fields(ty, variant).ok_or_else(|| format!("'{}'", variant.unwrap_or(ty)))
+    tt.fields(ty, variant)
+        .ok_or_else(|| format!("'{}'", variant.unwrap_or(ty)))
 }
 
 fn t_field_index(tt: &TypeTable, ty: &str, name: &str, variant: Option<&str>) -> R<usize> {
-    tt.field_index(ty, name, variant).ok_or_else(|| format!("'{}' is not in list", name))
+    tt.field_index(ty, name, variant)
+        .ok_or_else(|| format!("'{}' is not in list", name))
 }
 
 fn t_variant_index(tt: &TypeTable, ty: &str, variant: &str) -> R<usize> {
-    tt.variant_index(ty, variant).ok_or_else(|| format!("'{}' is not in list", variant))
+    tt.variant_index(ty, variant)
+        .ok_or_else(|| format!("'{}' is not in list", variant))
 }
 
 /// Storage index of the i-th field of `variant` in a flattened code or contract enum.
@@ -2619,7 +3259,9 @@ fn field_index(tt: &TypeTable, ty: &str, variant: Option<&str>, i: usize, c: boo
 /// W(T): number of i64 words in the external (pruv_abi_*) form.  Memoized per type table (a nested generic value
 /// would otherwise recompute every subtree: quadratic).
 pub fn words(tt: &TypeTable, ty: &str) -> R<usize> {
-    if tuple_descriptor(tt, ty) || matches!(ty, "vec<string>" | "array_bool") { return Ok(3); }
+    if tuple_descriptor(tt, ty) || matches!(ty, "vec<string>" | "array_bool") {
+        return Ok(3);
+    }
     if crate::intwidth::is_narrow(ty) {
         return Ok(1);
     }
@@ -2629,7 +3271,12 @@ pub fn words(tt: &TypeTable, ty: &str) -> R<usize> {
     let r = if is_gopt(ty) {
         // G3: 1 + W(X) (+ W(E) for Result)
         let x = words(tt, g_arg(ty))?;
-        1 + x + if ty.starts_with("result<") { words(tt, g_error(ty))? } else { 0 }
+        1 + x
+            + if ty.starts_with("result<") {
+                words(tt, g_error(ty))?
+            } else {
+                0
+            }
     } else {
         match ty {
             "i64" | "bool" | "f64" => 1,
@@ -2672,7 +3319,9 @@ pub fn type_defs(tt: &TypeTable) -> String {
                 fields
                     .iter()
                     .map(|f| {
-                        if !tt.g9_boxed.is_empty() && tt.g9_boxed.contains(&fld_label(d.name(), vname, &f.name)) {
+                        if !tt.g9_boxed.is_empty()
+                            && tt.g9_boxed.contains(&fld_label(d.name(), vname, &f.name))
+                        {
                             "ptr".to_string()
                         } else {
                             fst(f, c)
@@ -2700,8 +3349,17 @@ pub fn type_defs(tt: &TypeTable) -> String {
                     v
                 }
             };
-            let body = if fs.is_empty() { "{}".to_string() } else { format!("{{ {} }}", fs.join(", ")) };
-            out.push(format!("%pruv_{}_{} = type {}", if c { "c" } else { "t" }, d.name(), body));
+            let body = if fs.is_empty() {
+                "{}".to_string()
+            } else {
+                format!("{{ {} }}", fs.join(", "))
+            };
+            out.push(format!(
+                "%pruv_{}_{} = type {}",
+                if c { "c" } else { "t" },
+                d.name(),
+                body
+            ));
         }
     }
     let mut s = out.join("\n");
@@ -2742,17 +3400,57 @@ pub fn capof(v: &V) -> String {
 
 impl V {
     pub fn new(k: Kind, a: impl Into<String>) -> V {
-        V { layout: "i64", rng: None, k, a: a.into(), b: "None".to_string(), ty: None, p: None, mv: None, c: None }
+        V {
+            layout: "i64",
+            rng: None,
+            k,
+            a: a.into(),
+            b: "None".to_string(),
+            ty: None,
+            p: None,
+            mv: None,
+            c: None,
+        }
     }
     pub fn with_b(k: Kind, a: impl Into<String>, b: impl Into<String>) -> V {
-        V { layout: "i64", rng: None, k, a: a.into(), b: b.into(), ty: None, p: None, mv: None, c: None }
+        V {
+            layout: "i64",
+            rng: None,
+            k,
+            a: a.into(),
+            b: b.into(),
+            ty: None,
+            p: None,
+            mv: None,
+            c: None,
+        }
     }
     pub fn agg(a: impl Into<String>, ty: &str) -> V {
-        V { layout: "i64", rng: None, k: Kind::Agg, a: a.into(), b: "None".to_string(), ty: Some(ty.to_string()), p: None, mv: None, c: None }
+        V {
+            layout: "i64",
+            rng: None,
+            k: Kind::Agg,
+            a: a.into(),
+            b: "None".to_string(),
+            ty: Some(ty.to_string()),
+            p: None,
+            mv: None,
+            c: None,
+        }
     }
     /// an aggregate value with a known storage address
     pub fn agg_p(a: impl Into<String>, ty: &str, p: impl Into<String>) -> V {
-        V { layout: "i64", rng: None, k: Kind::Agg, a: a.into(), b: "None".to_string(), ty: Some(ty.to_string()), p: Some(p.into()), mv: None, c: None }
+        V {
+            layout: "i64",
+            rng: None,
+            k: Kind::Agg,
+            a: a.into(),
+            b: "None".to_string(),
+            ty: Some(ty.to_string()),
+            p: Some(p.into()),
+            mv: None,
+            c: None,
+        }
     }
     pub fn unit() -> V {
         V::new(Kind::Unit, "None")
@@ -2904,7 +3602,14 @@ pub struct Mod {
     /// GAPFIX-31: the nested vectors of each host-view root that cross as host buffers (host_view_nested)
     pub(crate) host_nested: HashMap<(String, String), Vec<HvNested>>,
     /// GAPFIX-23: host-view clones called so far: clone symbol -> (function, parameter -> root)
-    hv_clones: std::collections::BTreeMap<String, (String, HashMap<String, (String, String)>, HashMap<String, String>)>,
+    hv_clones: std::collections::BTreeMap<
+        String,
+        (
+            String,
+            HashMap<String, (String, String)>,
+            HashMap<String, String>,
+        ),
+    >,
 }
 
 impl Mod {
@@ -3032,7 +3737,12 @@ impl Mod {
                     body.push_str(&format!("\\{:02X}", c));
                 }
             }
-            out.push(format!("{} = private unnamed_addr constant [{} x i8] c\"{}\\00\"", self.strs[text], b.len() + 1, body));
+            out.push(format!(
+                "{} = private unnamed_addr constant [{} x i8] c\"{}\\00\"",
+                self.strs[text],
+                b.len() + 1,
+                body
+            ));
         }
         for (body, n) in &self.const_arrays {
             out.push(format!("{n} = private unnamed_addr constant {body}"));
@@ -3053,22 +3763,35 @@ impl Default for Mod {
 
 /// These inout parameters borrow the mutable slot itself.
 fn inout_slot_param(param: &Param, resize: bool) -> bool {
-    param.mode_pos.is_some() && (crate::intwidth::of(&param.ty).is_some() || matches!(param.ty.as_str(), "bool" | "f64")
-        || is_agg(&param.ty) || param.ty.starts_with("hashmap<") || (is_array_name(&param.ty) && resize))
+    param.mode_pos.is_some()
+        && (crate::intwidth::of(&param.ty).is_some()
+            || matches!(param.ty.as_str(), "bool" | "f64")
+            || is_agg(&param.ty)
+            || param.ty.starts_with("hashmap<")
+            || (is_array_name(&param.ty) && resize))
 }
 
 /// Internal parameter list [(type, name)]
 /// G9: an extended result is the leading `ptr %out` (output storage); an extended parameter is `ptr %p.NAME` to valid
 /// caller-owned storage (see sig_text for its attributes).
-pub fn ir_params(f: &Function, tt: &TypeTable, resizes: &HashSet<(String, usize)>) -> Vec<(String, String)> {
+pub fn ir_params(
+    f: &Function,
+    tt: &TypeTable,
+    resizes: &HashSet<(String, usize)>,
+) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    if crate::borrowed::record_result(f).is_none() && (is_ext_t(tt, &f.ret) || fixed_key(&f.ret).is_some()) {
+    if crate::borrowed::record_result(f).is_none()
+        && (is_ext_t(tt, &f.ret) || fixed_key(&f.ret).is_some())
+    {
         // P7-1: a fixed-array result is written into caller storage too
         out.push(("ptr".to_string(), "%out".to_string()));
     }
     for (i, p) in f.params.iter().enumerate() {
         // P7-1: a fixed-array parameter is a pointer to a copy (by value) or to the caller's array (inout)
-        if is_ext_t(tt, &p.ty) || fixed_key(&p.ty).is_some() || inout_slot_param(p, resizes.contains(&(f.name.clone(), i))) {
+        if is_ext_t(tt, &p.ty)
+            || fixed_key(&p.ty).is_some()
+            || inout_slot_param(p, resizes.contains(&(f.name.clone(), i)))
+        {
             out.push(("ptr".to_string(), format!("%p.{}", mangle(&p.name))));
             continue;
         }
@@ -3105,30 +3828,44 @@ pub fn sig_text(params: &[(String, String)], f: Option<&Function>) -> String {
 
 /// sig_text plus GAPLLVM1-A1 `nonnull dereferenceable(n)` on the pointer parameters in `deref` (always-present
 /// storage of a known size; see body_deref).
-pub fn sig_text_deref(params: &[(String, String)], f: Option<&Function>, deref: &HashMap<String, u64>, bool_defined: bool) -> String {
-    let mut_names: Vec<_> = f.into_iter().flat_map(|f| &f.params)
+pub fn sig_text_deref(
+    params: &[(String, String)],
+    f: Option<&Function>,
+    deref: &HashMap<String, u64>,
+    bool_defined: bool,
+) -> String {
+    let mut_names: Vec<_> = f
+        .into_iter()
+        .flat_map(|f| &f.params)
         .filter(|p| p.mode_pos.is_some())
         .flat_map(|p| {
             let base = format!("%p.{}", mangle(&p.name));
             [format!("{base}.a"), base]
         })
         .collect();
-    let take_slots: Vec<_> = f.into_iter().flat_map(|f| &f.params)
+    let take_slots: Vec<_> = f
+        .into_iter()
+        .flat_map(|f| &f.params)
         .filter(|p| p.take && is_agg(&p.ty))
         .map(|p| format!("%p.{}", mangle(&p.name)))
         .collect();
-    let taken_buffers: Vec<_> = f.into_iter().flat_map(|f| &f.params)
+    let taken_buffers: Vec<_> = f
+        .into_iter()
+        .flat_map(|f| &f.params)
         .filter(|p| p.take && is_array_name(&p.ty))
         .map(|p| format!("%p.{}.a", mangle(&p.name)))
         .collect();
-    let read_vec_names: Vec<_> = f.into_iter().flat_map(|f| &f.params)
+    let read_vec_names: Vec<_> = f
+        .into_iter()
+        .flat_map(|f| &f.params)
         .filter(|p| native_vec_elem(&p.ty).is_some())
         .map(|p| format!("%p.{}", mangle(&p.name)))
         .collect();
     // R-6g9-1/R-6g9-2: the data pointer of a read `from` source escapes through the borrowed result (a view, or a
     // borrowing struct's `ref` field written through %out), so it is not nocapture. A field path lends a data
     // pointer loaded from the struct, so the struct pointer itself stays nocapture.
-    let escapes: Vec<_> = f.into_iter()
+    let escapes: Vec<_> = f
+        .into_iter()
         .flat_map(|f| f.borrow_from.iter().flatten())
         .filter(|n| !n.contains('.'))
         .map(|n| format!("%p.{}.a", mangle(n)))
@@ -3139,28 +3876,44 @@ pub fn sig_text_deref(params: &[(String, String)], f: Option<&Function>, deref: 
     // (`bool_defined`) gets `i1 noundef`: every bool reaching it is a checked byte (raw C entries), a Rust bool
     // (typed twins) or a Pruv i1 (bool element places read the byte as i8, never as i1). No `zeroext`: Pruv call
     // sites do not carry it, and a parameter-only `zeroext` would let the callee assume an extension the caller skips.
-    let scalar = |t: &str| t == "ptr" || t == "double" || (t.starts_with('i') && t != "i1" && t[1..].chars().all(|c| c.is_ascii_digit()));
+    let scalar = |t: &str| {
+        t == "ptr"
+            || t == "double"
+            || (t.starts_with('i') && t != "i1" && t[1..].chars().all(|c| c.is_ascii_digit()))
+    };
     params
         .iter()
         .map(|(t, n)| {
             let attrs = if t == "ptr" && take_slots.contains(n) {
-                    // Moves provide distinct storage; raw ABI wrappers copy each taken slot before calling.
-                    "ptr noalias"
-                } else if t == "ptr" && n != "%out" && !n.ends_with(".h") && !taken_buffers.contains(n) {
-                    let esc = escapes.contains(n) || f.is_some_and(|f| (crate::borrowed::record_result(f).is_some() || crate::borrowed::record_list_result(f).is_some())
-                        && f.borrow_from.iter().flatten().any(|p| *n == format!("%p.{}", mangle(p))));
-                    if mut_names.contains(n) {
-                        if esc { "ptr noalias" } else { "ptr noalias nocapture" }
-                    } else if read_vec_names.contains(n) && !esc {
-                        "ptr nocapture readonly"
-                    } else if esc {
-                        "ptr noalias readonly"
+                // Moves provide distinct storage; raw ABI wrappers copy each taken slot before calling.
+                "ptr noalias"
+            } else if t == "ptr" && n != "%out" && !n.ends_with(".h") && !taken_buffers.contains(n)
+            {
+                let esc = escapes.contains(n)
+                    || f.is_some_and(|f| {
+                        (crate::borrowed::record_result(f).is_some()
+                            || crate::borrowed::record_list_result(f).is_some())
+                            && f.borrow_from
+                                .iter()
+                                .flatten()
+                                .any(|p| *n == format!("%p.{}", mangle(p)))
+                    });
+                if mut_names.contains(n) {
+                    if esc {
+                        "ptr noalias"
                     } else {
-                        "ptr noalias nocapture readonly"
+                        "ptr noalias nocapture"
                     }
+                } else if read_vec_names.contains(n) && !esc {
+                    "ptr nocapture readonly"
+                } else if esc {
+                    "ptr noalias readonly"
                 } else {
-                    t.as_str()
-                };
+                    "ptr noalias nocapture readonly"
+                }
+            } else {
+                t.as_str()
+            };
             let mut out = attrs.to_string();
             if scalar(t) || (bool_defined && t == "i1") {
                 out.insert_str(t.len(), " noundef");
@@ -3196,7 +3949,11 @@ fn ir_min_size(ty: &str, defs: &HashMap<String, String>, depth: usize) -> Option
     }
     if let Some(inner) = ty.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
         let (n, e) = inner.split_once(" x ")?;
-        return n.trim().parse::<u64>().ok()?.checked_mul(ir_min_size(e, defs, depth + 1)?);
+        return n
+            .trim()
+            .parse::<u64>()
+            .ok()?
+            .checked_mul(ir_min_size(e, defs, depth + 1)?);
     }
     let inner = ty.strip_prefix('{')?.strip_suffix('}')?.trim();
     if inner.is_empty() {
@@ -3217,7 +3974,9 @@ fn ir_min_size(ty: &str, defs: &HashMap<String, String>, depth: usize) -> Option
         }
     }
     parts.push(&inner[start..]);
-    parts.iter().try_fold(0u64, |sum, part| sum.checked_add(ir_min_size(part, defs, depth + 1)?))
+    parts.iter().try_fold(0u64, |sum, part| {
+        sum.checked_add(ir_min_size(part, defs, depth + 1)?)
+    })
 }
 
 /// GAPFIX-14c3: whether a bool place is an array element (byte storage) on every branch: Some(true) for `a[i]`,
@@ -3225,11 +3984,15 @@ fn ir_min_size(ty: &str, defs: &HashMap<String, String>, depth: usize) -> Option
 /// GAPLLVM1-A1: the `__pruv_body` pointer parameters that always point to live storage of a known size: `%out` of a
 /// record or fixed-array result, a by-pointer struct record, a fixed array, and an inout scalar or struct slot.
 /// Option, enum, vector and string descriptors are left out (an `Option<Vec<T>>` None passes a null pointer).
-fn body_deref(f: &Function, tt: &TypeTable, params: &[(String, String)], defs: &HashMap<String, String>) -> HashMap<String, u64> {
+fn body_deref(
+    f: &Function,
+    tt: &TypeTable,
+    params: &[(String, String)],
+    defs: &HashMap<String, String>,
+) -> HashMap<String, u64> {
     let mut out = HashMap::new();
     let structural = |t: &str| -> bool {
-        fixed_key(t).is_some()
-            || matches!(tt.decl(t), Some(TypeDecl::Struct(_)))
+        fixed_key(t).is_some() || matches!(tt.decl(t), Some(TypeDecl::Struct(_)))
     };
     let mut add = |name: String, t: &str| {
         if let Some(size) = ir_min_size(&lty(t), defs, 0).filter(|s| *s > 0) {
@@ -3265,7 +4028,9 @@ fn fail_args(f: &Fail) -> Vec<(&'static str, String)> {
     match f {
         Fail::Oob(i, n) => vec![("i64", i.clone()), ("i64", n.clone())],
         Fail::Utf8(n) => vec![("i64", n.clone())],
-        Fail::Slice(_, n, lo, hi) => vec![("i64", n.clone()), ("i64", lo.clone()), ("i64", hi.clone())],
+        Fail::Slice(_, n, lo, hi) => {
+            vec![("i64", n.clone()), ("i64", lo.clone()), ("i64", hi.clone())]
+        }
         Fail::Requires(a, b) => vec![("ptr", a.clone()), ("ptr", b.clone())],
         Fail::Elem(v, _) | Fail::Repr(v, _) => vec![("i64", v.clone())],
         _ => vec![],
@@ -3285,9 +4050,17 @@ fn fail_with(f: &Fail, a: &[String]) -> Fail {
         Fail::Panic1(func, m) => Fail::Panic1(func, m.clone()),
         Fail::VecGet => Fail::VecGet,
         Fail::ForeignString(m) => Fail::ForeignString(m.clone()),
-        Fail::VecPush { elem, deque, drop_element, panic } => {
-            Fail::VecPush { elem: elem.clone(), deque: *deque, drop_element: *drop_element, panic }
-        }
+        Fail::VecPush {
+            elem,
+            deque,
+            drop_element,
+            panic,
+        } => Fail::VecPush {
+            elem: elem.clone(),
+            deque: *deque,
+            drop_element: *drop_element,
+            panic,
+        },
     }
 }
 
@@ -3308,7 +4081,12 @@ pub enum Fail {
     Repr(String, &'static str),
     VecGet,
     ForeignString(String),
-    VecPush { elem: String, deque: bool, drop_element: bool, panic: &'static str },
+    VecPush {
+        elem: String,
+        deque: bool,
+        drop_element: bool,
+        panic: &'static str,
+    },
 }
 
 pub(crate) fn expr_ty(e: &Expr) -> &Option<String> {
@@ -3449,10 +4227,16 @@ impl<'a> FnGen<'a> {
         f: &'a Function,
         verified: bool,
     ) -> FnGen<'a> {
-        let resize_slots = crate::check::resize_slot_names_mem(f, &m.resize_params, &|n| !funcs.contains_key(n));
+        let resize_slots =
+            crate::check::resize_slot_names_mem(f, &m.resize_params, &|n| !funcs.contains_key(n));
         let empty = HashSet::new();
-        let tables = if verified && f.cost.is_none() { &m.literal_tables } else { &empty };
-        let (static_strs, literal_table_lets) = crate::codegen::static_str_locals_with(f, funcs, &empty, false, tables);
+        let tables = if verified && f.cost.is_none() {
+            &m.literal_tables
+        } else {
+            &empty
+        };
+        let (static_strs, literal_table_lets) =
+            crate::codegen::static_str_locals_with(f, funcs, &empty, false, tables);
         FnGen {
             m,
             tt,
@@ -3514,7 +4298,10 @@ impl<'a> FnGen<'a> {
     // ---------- emission ----------
     pub fn ins(&mut self, text: String) -> R<()> {
         if self.dead {
-            return Err(format!("llvmgen: internal error: instruction after terminator: {}", text));
+            return Err(format!(
+                "llvmgen: internal error: instruction after terminator: {}",
+                text
+            ));
         }
         self.lines.push(format!("  {}", text));
         Ok(())
@@ -3532,7 +4319,10 @@ impl<'a> FnGen<'a> {
 
     fn cost_add(&mut self, units: &str) -> R<()> {
         let old = self.op("load i128, ptr %cost.spent".into())?;
-        let pair = self.op(format!("call {{ i128, i1 }} @llvm.uadd.with.overflow.i128(i128 {}, i128 {})", old, units))?;
+        let pair = self.op(format!(
+            "call {{ i128, i1 }} @llvm.uadd.with.overflow.i128(i128 {}, i128 {})",
+            old, units
+        ))?;
         let value = self.op(format!("extractvalue {{ i128, i1 }} {}, 0", pair))?;
         let overflow = self.op(format!("extractvalue {{ i128, i1 }} {}, 1", pair))?;
         self.guard(&overflow, Fail::Cost, true)?;
@@ -3540,7 +4330,11 @@ impl<'a> FnGen<'a> {
     }
 
     fn cost_call(&mut self, name: &str, args: &[String]) -> R<()> {
-        let bound = self.op(format!("call i128 @{}__pruv_cost({})", mangle(name), args.join(", ")))?;
+        let bound = self.op(format!(
+            "call i128 @{}__pruv_cost({})",
+            mangle(name),
+            args.join(", ")
+        ))?;
         let negative = self.op(format!("icmp slt i128 {}, 0", bound))?;
         self.guard(&negative, Fail::Cost, true)?;
         // Nonnegative i128 bound plus one always fits u128.
@@ -3556,7 +4350,13 @@ impl<'a> FnGen<'a> {
         // Check before releasing the scopes. The result is still ours on failure.
         self.begin_temps();
         if !view_ret(self.f) && self.owned_field(&self.f.ret) {
-            self.temp_arr(V { p: None, ..result.clone() }, false)?;
+            self.temp_arr(
+                V {
+                    p: None,
+                    ..result.clone()
+                },
+                false,
+            )?;
         }
         self.guard(&bad, Fail::Cost, true)?;
         self.temps.pop();
@@ -3569,20 +4369,29 @@ impl<'a> FnGen<'a> {
         let jt = format!("[{} x %pruv_g7_job]", st.calls.len());
         self.allocas.push(format!("{} = alloca {}", jobs, jt));
         for (i, call) in st.calls.iter().enumerate() {
-            let Expr::Call(call) = call else { return Err("invalid par call".into()); };
+            let Expr::Call(call) = call else {
+                return Err("invalid par call".into());
+            };
             let f = self.funcs[&call.name];
             let mut fields = Vec::new();
             let mut cost_args = Vec::new();
             for (j, x) in call.args.iter().enumerate() {
                 let x = if let Expr::InoutArg(x) = x {
-                    if inout_slot_param(&f.params[j], self.m.resize_params.contains(&(f.name.clone(), j))) {
+                    if inout_slot_param(
+                        &f.params[j],
+                        self.m.resize_params.contains(&(f.name.clone(), j)),
+                    ) {
                         let ptr = self.inout_place_ptr(&x.expr)?;
-                        if self.cost { cost_args.push(format!("ptr {ptr}")); }
+                        if self.cost {
+                            cost_args.push(format!("ptr {ptr}"));
+                        }
                         fields.push(("ptr", ptr));
                         continue;
                     }
                     &*x.expr
-                } else { x };
+                } else {
+                    x
+                };
                 let v = self.ev(x, false)?;
                 if self.cost {
                     if v.k == Kind::Arr {
@@ -3600,19 +4409,38 @@ impl<'a> FnGen<'a> {
                     fields.push((v.k.name(), v.a));
                 }
             }
-            if self.cost { self.cost_call(&call.name, &cost_args)?; }
+            if self.cost {
+                self.cost_call(&call.name, &cost_args)?;
+            }
             let n = self.m.par_types.len();
             let ct = format!("%pruv_g7_ctx_{}", n);
             let cb = format!("@pruv_g7_cb_{}", n);
-            self.m.par_types.push(format!("{} = type {{ {} }}", ct, fields.iter().map(|(t, _)| *t).collect::<Vec<_>>().join(", ")));
+            self.m.par_types.push(format!(
+                "{} = type {{ {} }}",
+                ct,
+                fields
+                    .iter()
+                    .map(|(t, _)| *t)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
             let ctx = self.tmp();
             self.allocas.push(format!("{} = alloca {}", ctx, ct));
-            let mut tr = vec![format!("define private void {}(ptr %ctx) {{", cb), "entry:".into()];
+            let mut tr = vec![
+                format!("define private void {}(ptr %ctx) {{", cb),
+                "entry:".into(),
+            ];
             let mut args = Vec::new();
             for (j, (ty, value)) in fields.iter().enumerate() {
-                let ptr = self.op(format!("getelementptr inbounds {}, ptr {}, i32 0, i32 {}", ct, ctx, j))?;
+                let ptr = self.op(format!(
+                    "getelementptr inbounds {}, ptr {}, i32 0, i32 {}",
+                    ct, ctx, j
+                ))?;
                 self.ins(format!("store {} {}, ptr {}", ty, value, ptr))?;
-                tr.push(format!("  %p{} = getelementptr inbounds {}, ptr %ctx, i32 0, i32 {}", j, ct, j));
+                tr.push(format!(
+                    "  %p{} = getelementptr inbounds {}, ptr %ctx, i32 0, i32 {}",
+                    j, ct, j
+                ));
                 tr.push(format!("  %v{} = load {}, ptr %p{}", j, ty, j));
                 if *ty == "i8" {
                     tr.push(format!("  %b{} = icmp ne i8 %v{}, 0", j, j));
@@ -3621,17 +4449,33 @@ impl<'a> FnGen<'a> {
                     args.push(format!("{} %v{}", ty, j));
                 }
             }
-            let target = if !self.verified && !f.requires.is_empty() { "par_chk" } else { "body" };
-            tr.push(format!("  call void @{}__pruv_{}({})", mangle(&f.name), target, args.join(", ")));
+            let target = if !self.verified && !f.requires.is_empty() {
+                "par_chk"
+            } else {
+                "body"
+            };
+            tr.push(format!(
+                "  call void @{}__pruv_{}({})",
+                mangle(&f.name),
+                target,
+                args.join(", ")
+            ));
             tr.push("  ret void".into());
             tr.push("}".into());
             self.m.par_trampolines.push(tr.join("\n") + "\n");
             for (j, value) in [&cb, &ctx].iter().enumerate() {
-                let ptr = self.op(format!("getelementptr inbounds {}, ptr {}, i32 0, i64 {}, i32 {}", jt, jobs, i, j))?;
+                let ptr = self.op(format!(
+                    "getelementptr inbounds {}, ptr {}, i32 0, i64 {}, i32 {}",
+                    jt, jobs, i, j
+                ))?;
                 self.ins(format!("store ptr {}, ptr {}", value, ptr))?;
             }
         }
-        self.ins(format!("call void @pruv_g7_v1_run(ptr {}, i64 {})", jobs, st.calls.len()))
+        self.ins(format!(
+            "call void @pruv_g7_v1_run(ptr {}, i64 {})",
+            jobs,
+            st.calls.len()
+        ))
     }
 
     pub fn tmp(&mut self) -> String {
@@ -3668,7 +4512,9 @@ impl<'a> FnGen<'a> {
     /// per check, so they are released at the check site, before the shared pad.
     fn fail_temps(&mut self) -> R<()> {
         for region in self.temps.clone().iter().rev() {
-            for value in region.iter().rev() { self.free_val(value)?; }
+            for value in region.iter().rev() {
+                self.free_val(value)?;
+            }
         }
         Ok(())
     }
@@ -3677,10 +4523,20 @@ impl<'a> FnGen<'a> {
     /// from their entry slots).
     fn fail_cleanup(&mut self) -> R<()> {
         let params = &self.f.params;
-        let takes: Vec<_> = params.iter().filter(|p| p.take && (crate::gtype::key_is_owned_descriptor(&p.ty)
-            || self.record_option(&p.ty)
-            || (host_record_param(self.tt, p).is_some() || enum_with_expanded_records(self.tt, &p.ty)) && self.is_ext(&p.ty)
-            || native_vec_elem(&p.ty).is_some_and(|e| self.m.record_handoffs.contains(e) || nested_row_elem(e).is_some()))).collect();
+        let takes: Vec<_> = params
+            .iter()
+            .filter(|p| {
+                p.take
+                    && (crate::gtype::key_is_owned_descriptor(&p.ty)
+                        || self.record_option(&p.ty)
+                        || (host_record_param(self.tt, p).is_some()
+                            || enum_with_expanded_records(self.tt, &p.ty))
+                            && self.is_ext(&p.ty)
+                        || native_vec_elem(&p.ty).is_some_and(|e| {
+                            self.m.record_handoffs.contains(e) || nested_row_elem(e).is_some()
+                        }))
+            })
+            .collect();
         for p in &takes {
             if self.cparams.contains(&p.name) {
                 let param = format!("%p.{}", mangle(&p.name));
@@ -3704,9 +4560,18 @@ impl<'a> FnGen<'a> {
 
     /// The stop of a failing check after its cleanup.
     fn fail_tail(&mut self, f: &Fail) -> R<()> {
-        if let Fail::VecPush { elem, deque, drop_element, .. } = f {
+        if let Fail::VecPush {
+            elem,
+            deque,
+            drop_element,
+            ..
+        } = f
+        {
             let tag = native_vec_tag(*deque);
-            self.ins(format!("call void @pruv_{tag}drop__{esym}(ptr %v)", esym = mangle(elem)))?;
+            self.ins(format!(
+                "call void @pruv_{tag}drop__{esym}(ptr %v)",
+                esym = mangle(elem)
+            ))?;
             if *drop_element {
                 self.drop_agg_slot(elem, "%x")?;
             }
@@ -3721,7 +4586,10 @@ impl<'a> FnGen<'a> {
             Fail::ForeignString(message) => {
                 self.m.string_failure = true;
                 let ptr = self.m.string(message);
-                self.ins(format!("call void @pruv_string_stop(ptr {ptr}, i32 {})", message.len()))
+                self.ins(format!(
+                    "call void @pruv_string_stop(ptr {ptr}, i32 {})",
+                    message.len()
+                ))
             }
             Fail::VecGet => {
                 let requires = if self.m.foreign_requires { "1" } else { "0" };
@@ -3735,16 +4603,24 @@ impl<'a> FnGen<'a> {
             Fail::Utf8(n) => self.ins(format!("call void @pruv_panic_utf8(i64 {})", n)),
             Fail::Slice(reason, n, lo, hi) => {
                 let message = self.m.string(reason);
-                self.ins(format!("call void @pruv_panic_slice(ptr {message}, i64 {lo}, i64 {hi}, i64 {n})"))
+                self.ins(format!(
+                    "call void @pruv_panic_slice(ptr {message}, i64 {lo}, i64 {hi}, i64 {n})"
+                ))
             }
             Fail::Oob(i, n) => self.ins(format!("call void @pruv_panic_oob(i64 {}, i64 {})", i, n)),
-            Fail::Requires(a, b) => self.ins(format!("call void @pruv_panic_requires(ptr {}, ptr {})", a, b)),
+            Fail::Requires(a, b) => self.ins(format!(
+                "call void @pruv_panic_requires(ptr {}, ptr {})",
+                a, b
+            )),
             Fail::RequiresFreed(name, rule) => {
                 // SD-LANG-35: the same text as the Rust back end `pruv_g6_req` for the native `Vec` ops
                 let message = format!("pruv: foreign requires violated: {name}: {rule}\n");
                 self.m.string_failure = true;
                 let ptr = self.m.string(&message);
-                self.ins(format!("call void @pruv_string_stop(ptr {ptr}, i32 {})", message.len()))
+                self.ins(format!(
+                    "call void @pruv_string_stop(ptr {ptr}, i32 {})",
+                    message.len()
+                ))
             }
             Fail::Elem(v, range) => {
                 let s = self.m.string(range);
@@ -3792,7 +4668,8 @@ impl<'a> FnGen<'a> {
         let key = self.lines[ll..].join("\n");
         self.lines.truncate(ll);
         self.allocas.truncate(la);
-        (self.nt, self.nl, self.nslot, self.nq, self.cur, self.dead) = (nt, nl, nslot, nq, cur, false);
+        (self.nt, self.nl, self.nslot, self.nq, self.cur, self.dead) =
+            (nt, nl, nslot, nq, cur, false);
         self.fail_temps()?;
         if !shared {
             // nothing to share: the stop stays inline
@@ -3841,7 +4718,10 @@ impl<'a> FnGen<'a> {
             if let Some(first) = self.lines.first() {
                 out.push(first.clone());
             }
-            out.push(format!("  %g6.bridge = load volatile i8, ptr @{}pruv_g6_bridge_v1", self.m.sym_pre));
+            out.push(format!(
+                "  %g6.bridge = load volatile i8, ptr @{}pruv_g6_bridge_v1",
+                self.m.sym_pre
+            ));
             out.extend(self.lines.iter().skip(1).cloned());
             self.m.g6_bridge = true;
         } else {
@@ -3879,7 +4759,11 @@ impl<'a> FnGen<'a> {
 
     pub fn new_slot(&mut self, name: &str, ty: &str) -> R<Slot> {
         let kind = vkind(ty);
-        if self.tt.decl(ty).is_some_and(crate::borrowed::borrowing_decl) {
+        if self
+            .tt
+            .decl(ty)
+            .is_some_and(crate::borrowed::borrowing_decl)
+        {
             self.views = true; // R-6g9-2: a borrowing struct local reads its source array like a `ref` local
         }
         let base = format!("%l{}.{}", self.nslot, mangle(name));
@@ -3895,7 +4779,17 @@ impl<'a> FnGen<'a> {
                 // G6 A3: owner slot, null-initialized
                 self.allocas.push(format!("{} = alloca ptr", a));
                 self.allocas.push(format!("store ptr null, ptr {}", a));
-                V { layout: "i64", rng: None, k: Kind::Coll, a, b: "None".to_string(), ty: Some(ty.to_string()), p: None, mv: None, c: None }
+                V {
+                    layout: "i64",
+                    rng: None,
+                    k: Kind::Coll,
+                    a,
+                    b: "None".to_string(),
+                    ty: Some(ty.to_string()),
+                    p: None,
+                    mv: None,
+                    c: None,
+                }
             }
             Kind::Arr if self.resize_slots.contains(name) => {
                 self.allocas.push(format!("{a} = alloca {ARR}"));
@@ -3929,7 +4823,11 @@ impl<'a> FnGen<'a> {
             Kind::I1 if sl.layout == "i8" => Ok(V::new(Kind::I1, self.bool_byte_load(&sl.a)?)),
             Kind::I1 if sl.layout == "dyn" => {
                 // GAPFIX14C3-L1: a byte or an i1, as the place `if` chose
-                let (byte, bit, end) = (self.label("dynbyte"), self.label("dynbit"), self.label("dynend"));
+                let (byte, bit, end) = (
+                    self.label("dynbyte"),
+                    self.label("dynbit"),
+                    self.label("dynend"),
+                );
                 self.condbr(&sl.b, &byte, &bit)?;
                 self.place(&byte);
                 let x = self.bool_byte_load(&sl.a)?;
@@ -3940,7 +4838,10 @@ impl<'a> FnGen<'a> {
                 let pb = self.cur.clone();
                 self.br(&end)?;
                 self.place(&end);
-                Ok(V::new(Kind::I1, self.op(format!("phi i1 [ {x}, %{pa} ], [ {y}, %{pb} ]"))?))
+                Ok(V::new(
+                    Kind::I1,
+                    self.op(format!("phi i1 [ {x}, %{pa} ], [ {y}, %{pb} ]"))?,
+                ))
             }
             Kind::F64 | Kind::I64 | Kind::Narrow(_) | Kind::I1 => {
                 let r = self.op(format!("load {}, ptr {}", sl.k.name(), sl.a))?;
@@ -3953,7 +4854,17 @@ impl<'a> FnGen<'a> {
             }
             Kind::Coll => {
                 let r = self.op(format!("load ptr, ptr {}", sl.a))?;
-                Ok(V { layout: "i64", rng: None, k: Kind::Coll, a: r, b: "None".to_string(), ty: sl.ty.clone(), p: None, mv: None, c: None })
+                Ok(V {
+                    layout: "i64",
+                    rng: None,
+                    k: Kind::Coll,
+                    a: r,
+                    b: "None".to_string(),
+                    ty: sl.ty.clone(),
+                    p: None,
+                    mv: None,
+                    c: None,
+                })
             }
             Kind::Arr => {
                 let p = self.op(format!("load ptr, ptr {}", sl.a))?;
@@ -3984,7 +4895,11 @@ impl<'a> FnGen<'a> {
             }
             Kind::I1 if sl.layout == "dyn" => {
                 // GAPFIX14C3-L1: a byte or an i1, as the place `if` chose
-                let (byte, bit, end) = (self.label("dynbyte"), self.label("dynbit"), self.label("dynend"));
+                let (byte, bit, end) = (
+                    self.label("dynbyte"),
+                    self.label("dynbit"),
+                    self.label("dynend"),
+                );
                 self.condbr(&sl.b, &byte, &bit)?;
                 self.place(&byte);
                 let z = self.op(format!("zext i1 {} to i8", v.a))?;
@@ -3996,7 +4911,9 @@ impl<'a> FnGen<'a> {
                 self.place(&end);
                 Ok(())
             }
-            Kind::F64 | Kind::I64 | Kind::Narrow(_) | Kind::I1 => self.ins(format!("store {} {}, ptr {}", sl.k.name(), v.a, sl.a)),
+            Kind::F64 | Kind::I64 | Kind::Narrow(_) | Kind::I1 => {
+                self.ins(format!("store {} {}, ptr {}", sl.k.name(), v.a, sl.a))
+            }
             Kind::Agg => {
                 let ty = need_ty(&sl.ty)?.to_string();
                 self.ins(format!("store {} {}, ptr {}", lty(&ty), v.a, sl.a))
@@ -4042,15 +4959,28 @@ impl<'a> FnGen<'a> {
             // G9 A3: an extended temporary
             return self.drop_agg(v);
         }
-        if self.m.track_handoffs && v.ty.as_deref() == Some(STR) || self.m.enum_handoffs && v.ty.as_deref() == Some(ARRAY_U8)
-            || self.m.tuple_handoffs && (v.ty.is_none() || v.ty.as_deref() == Some(ARRAY_U16)) {
-            self.ins(format!("call void @pruv_handoff_update(ptr {}, ptr null, i64 0)", v.a))?;
+        if self.m.track_handoffs && v.ty.as_deref() == Some(STR)
+            || self.m.enum_handoffs && v.ty.as_deref() == Some(ARRAY_U8)
+            || self.m.tuple_handoffs && (v.ty.is_none() || v.ty.as_deref() == Some(ARRAY_U16))
+        {
+            self.ins(format!(
+                "call void @pruv_handoff_update(ptr {}, ptr null, i64 0)",
+                v.a
+            ))?;
         }
         let size = buffer_size(v);
         if size != 8 {
-            return self.ins(format!("call void @pruv_free_v2_nn(ptr {}, i64 {}, i64 {size}, i64 {size})", v.a, capof(v)));
+            return self.ins(format!(
+                "call void @pruv_free_v2_nn(ptr {}, i64 {}, i64 {size}, i64 {size})",
+                v.a,
+                capof(v)
+            ));
         }
-        self.ins(format!("call void @pruv_free_nn(ptr {}, i64 {})", v.a, capof(v))) // P3: the size is the cap, not the len
+        self.ins(format!(
+            "call void @pruv_free_nn(ptr {}, i64 {})",
+            v.a,
+            capof(v)
+        )) // P3: the size is the cap, not the len
     }
 
     fn free_scope(&mut self, arrays: &[Slot]) -> R<()> {
@@ -4094,7 +5024,10 @@ impl<'a> FnGen<'a> {
                 let v = self.unpack(&x, ft, false)?;
                 self.free_val(&v)?;
             } else if is_collection(ft) {
-                self.drop_slot(&V { ty: Some(ft.to_string()), ..V::new(Kind::Coll, gp) })?;
+                self.drop_slot(&V {
+                    ty: Some(ft.to_string()),
+                    ..V::new(Kind::Coll, gp)
+                })?;
             } else {
                 self.drop_agg_slot(ft, &gp)?;
             }
@@ -4103,23 +5036,31 @@ impl<'a> FnGen<'a> {
     }
 
     fn owned_slot(&self, sl: &Slot) -> bool {
-        self.scopes.iter().any(|sc| sc.arrays.iter().any(|x| x.a == sl.a))
+        self.scopes
+            .iter()
+            .any(|sc| sc.arrays.iter().any(|x| x.a == sl.a))
     }
 
     /// P3 M3: `name` is an owned local String (not a parameter, not borrowed): string_to_str of it may take the buffer
     fn takeable(&self, name: &str) -> bool {
-        let Ok(Bind::Slot(x)) = self.lookup(name) else { return false };
+        let Ok(Bind::Slot(x)) = self.lookup(name) else {
+            return false;
+        };
         if !self.owned_slot(&x) {
             return false;
         }
-        let is_string = x.k == Kind::Agg && matches!(&x.ty, Some(t) if crate::emit_common::key_name(t) == "string");
+        let is_string = x.k == Kind::Agg
+            && matches!(&x.ty, Some(t) if crate::emit_common::key_name(t) == "string");
         // P3 M5: an unboxed String local is an owned str array slot
         let is_str = x.k == Kind::Arr && x.ty.as_deref() == Some(STR);
         if !(is_string || is_str) {
             return false;
         }
         // scope 0 holds the owned (take) parameters
-        !self.scopes.first().is_some_and(|sc| sc.arrays.iter().any(|y| y.a == x.a))
+        !self
+            .scopes
+            .first()
+            .is_some_and(|sc| sc.arrays.iter().any(|y| y.a == x.a))
     }
 
     /// P3 M3: the String locals whose `string_to_str(x)` is in a result position of the returned expression (the
@@ -4213,7 +5154,9 @@ impl<'a> FnGen<'a> {
             }
             _ => {}
         }
-        crate::refine::kids(e).into_iter().all(|k| Self::unbox_uses(name, k, contract))
+        crate::refine::kids(e)
+            .into_iter()
+            .all(|k| Self::unbox_uses(name, k, contract))
     }
 
     /// P3 M5: no statement of the block (nested blocks included) binds, assigns or uses `name` other than through
@@ -4225,10 +5168,14 @@ impl<'a> FnGen<'a> {
                 Stmt::Assign(x) => x.name != name && Self::unbox_uses(name, &x.value, false),
                 Stmt::FieldAssign(x) => x.name != name && Self::unbox_uses(name, &x.value, false),
                 Stmt::IndexAssign(x) => {
-                    x.name != name && Self::unbox_uses(name, &x.index, false) && Self::unbox_uses(name, &x.value, false)
+                    x.name != name
+                        && Self::unbox_uses(name, &x.index, false)
+                        && Self::unbox_uses(name, &x.value, false)
                 }
                 Stmt::If(x) => {
-                    Self::unbox_uses(name, &x.cond, false) && Self::unbox_block(name, &x.then) && Self::unbox_block(name, &x.els)
+                    Self::unbox_uses(name, &x.cond, false)
+                        && Self::unbox_block(name, &x.then)
+                        && Self::unbox_block(name, &x.els)
                 }
                 Stmt::While(x) => {
                     Self::unbox_uses(name, &x.cond, false)
@@ -4238,13 +5185,18 @@ impl<'a> FnGen<'a> {
                 }
                 Stmt::ForMap(_) => false,
                 Stmt::Break(_) | Stmt::Continue(_) => true,
-                Stmt::Return(x) => x.value.as_ref().map_or(true, |v| Self::unbox_uses(name, v, false)),
+                Stmt::Return(x) => x
+                    .value
+                    .as_ref()
+                    .map_or(true, |v| Self::unbox_uses(name, v, false)),
                 Stmt::Assert(x) => Self::unbox_uses(name, &x.cond, true),
                 Stmt::ExprStmt(x) => Self::unbox_uses(name, &x.expr, false),
                 Stmt::Par(x) => x.calls.iter().all(|c| Self::unbox_uses(name, c, false)),
                 Stmt::Match(x) => {
                     Self::unbox_uses(name, &x.scrutinee, false)
-                        && x.arms.iter().all(|a| !a.binders.iter().any(|b| b == name) && Self::unbox_block(name, &a.body))
+                        && x.arms.iter().all(|a| {
+                            !a.binders.iter().any(|b| b == name) && Self::unbox_block(name, &a.body)
+                        })
                 }
             };
             if !ok {
@@ -4269,7 +5221,11 @@ impl<'a> FnGen<'a> {
             return None;
         }
         let Expr::Call(c) = &x.value else { return None };
-        if c.name != "alloc" || self.funcs.contains_key(&c.name) || c.args.len() != 2 || !is0(&c.args[1], 0) {
+        if c.name != "alloc"
+            || self.funcs.contains_key(&c.name)
+            || c.args.len() != 2
+            || !is0(&c.args[1], 0)
+        {
             return None;
         }
         // P3: statements x[0] = e0; x[1] = e1; ... (constant indices in order, each e call-free and not naming x)
@@ -4277,12 +5233,20 @@ impl<'a> FnGen<'a> {
         let mut j = 0usize;
         while j < nxt.len() {
             match &nxt[j] {
-                Stmt::IndexAssign(sa) if sa.name == x.name && is0(&sa.index, j as i128) && tail_pure(&sa.value, &x.name) => j += 1,
+                Stmt::IndexAssign(sa)
+                    if sa.name == x.name
+                        && is0(&sa.index, j as i128)
+                        && tail_pure(&sa.value, &x.name) =>
+                {
+                    j += 1
+                }
                 _ => break,
             }
         }
         if j > 0 {
-            let Expr::IntLit(z) = &c.args[1] else { return None };
+            let Expr::IntLit(z) = &c.args[1] else {
+                return None;
+            };
             let mut kl = z.clone();
             kl.value = j.to_string();
             return Some((c as *const Call as usize, Expr::IntLit(kl)));
@@ -4291,12 +5255,15 @@ impl<'a> FnGen<'a> {
             return None;
         }
         let Stmt::Let(li) = &nxt[0] else { return None };
-        if crate::emit_common::key_name(&li.ty) != "i64" || !is0(&li.value, 0) || li.name == x.name {
+        if crate::emit_common::key_name(&li.ty) != "i64" || !is0(&li.value, 0) || li.name == x.name
+        {
             return None;
         }
         let (xn, i) = (x.name.as_str(), li.name.as_str());
         let Stmt::While(w) = &nxt[1] else { return None };
-        let Expr::Binary(cb) = &w.cond else { return None };
+        let Expr::Binary(cb) = &w.cond else {
+            return None;
+        };
         let k = match &*cb.right {
             Expr::Var(v) if v.name != xn && v.name != i && v.name != "result" => &*cb.right,
             _ => return None,
@@ -4304,12 +5271,18 @@ impl<'a> FnGen<'a> {
         if cb.op != "<" || !is_var(&cb.left, i) || w.body.len() != 2 {
             return None;
         }
-        let Stmt::IndexAssign(sa) = &w.body[0] else { return None };
+        let Stmt::IndexAssign(sa) = &w.body[0] else {
+            return None;
+        };
         if sa.name != xn || !is_var(&sa.index, i) || !tail_pure(&sa.value, xn) {
             return None;
         }
-        let Stmt::Assign(inc) = &w.body[1] else { return None };
-        let Expr::Binary(ib) = &inc.value else { return None };
+        let Stmt::Assign(inc) = &w.body[1] else {
+            return None;
+        };
+        let Expr::Binary(ib) = &inc.value else {
+            return None;
+        };
         if inc.name != i || ib.op != "+" || !is_var(&ib.left, i) || !is0(&ib.right, 1) {
             return None;
         }
@@ -4323,12 +5296,13 @@ impl<'a> FnGen<'a> {
         if self.cost || crate::emit_common::key_name(&x.ty) != "string" {
             return false;
         }
-        let Expr::Call(c) = &x.value else { return false };
-        let Some(f) = self.funcs.get(&c.name) else { return false };
-        if f.foreign.is_none()
-            || crate::foreign::is_catalog(&c.name)
-            || f.ret != "string"
-        {
+        let Expr::Call(c) = &x.value else {
+            return false;
+        };
+        let Some(f) = self.funcs.get(&c.name) else {
+            return false;
+        };
+        if f.foreign.is_none() || crate::foreign::is_catalog(&c.name) || f.ret != "string" {
             return false;
         }
         Self::unbox_block(&x.name, rest)
@@ -4396,14 +5370,17 @@ impl<'a> FnGen<'a> {
         place(e, &mut res);
         // root owner address -> [(name, candidate, the owner itself)]
         let mut roots: Vec<(String, Vec<(String, bool, bool)>)> = Vec::new();
-        let mut add = |a: &str, n: &str, c: bool, whole: bool| match roots.iter_mut().find(|(r, _)| r == a) {
-            Some(r) => r.1.push((n.to_string(), c, whole)),
-            None => roots.push((a.to_string(), vec![(n.to_string(), c, whole)])),
-        };
+        let mut add =
+            |a: &str, n: &str, c: bool, whole: bool| match roots.iter_mut().find(|(r, _)| r == a) {
+                Some(r) => r.1.push((n.to_string(), c, whole)),
+                None => roots.push((a.to_string(), vec![(n.to_string(), c, whole)])),
+            };
         for (n, _) in &counts {
             match self.lookup(n) {
                 Ok(Bind::Slot(x)) => {
-                    if (x.k == Kind::Agg && self.is_ext_opt(&x.ty) || x.k == Kind::Arr) && self.owned_slot(&x) {
+                    if (x.k == Kind::Agg && self.is_ext_opt(&x.ty) || x.k == Kind::Arr)
+                        && self.owned_slot(&x)
+                    {
                         add(&x.a, n, true, true);
                     } else if matches!(x.k, Kind::Agg | Kind::Coll | Kind::Arr) {
                         add(&x.a, n, false, true);
@@ -4449,7 +5426,10 @@ impl<'a> FnGen<'a> {
             return false;
         }
         match self.tt.decl(ty) {
-            Some(d) => self.tt.g9_boxed.contains(&fld_label(d.name(), variant, fname)),
+            Some(d) => self
+                .tt
+                .g9_boxed
+                .contains(&fld_label(d.name(), variant, fname)),
             None => false,
         }
     }
@@ -4478,7 +5458,10 @@ impl<'a> FnGen<'a> {
     /// A fresh extended value: owned by the destination, or a temporary dropped at the end of the statement.
     fn fresh(&mut self, v: V, owned: bool) -> R<V> {
         if !owned {
-            self.temps.last_mut().ok_or_else(|| IDX_ERR.to_string())?.push(v.clone());
+            self.temps
+                .last_mut()
+                .ok_or_else(|| IDX_ERR.to_string())?
+                .push(v.clone());
         }
         Ok(v)
     }
@@ -4488,7 +5471,9 @@ impl<'a> FnGen<'a> {
         if v.ty.as_deref() == Some("boxed_str") {
             self.m.g6_v2 = true;
             let (data, len) = self.string_bytes(v.clone())?;
-            let copy = self.op(format!("call ptr @pruv_copy_v2(ptr {data}, i64 {len}, i64 1, i64 1)"))?;
+            let copy = self.op(format!(
+                "call ptr @pruv_copy_v2(ptr {data}, i64 {len}, i64 1, i64 1)"
+            ))?;
             return self.boxed_text(&copy, &len);
         }
         let src = self.spill(v)?;
@@ -4508,8 +5493,15 @@ impl<'a> FnGen<'a> {
             let owned = if is_arr_name(payload) {
                 self.m.g6_v2 = true;
                 let size = buffer_size(&value);
-                let data = self.op(format!("call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 {size}, i64 {size})", value.a, value.b))?;
-                V { a: data, c: Some(value.b.clone()), ..value }
+                let data = self.op(format!(
+                    "call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 {size}, i64 {size})",
+                    value.a, value.b
+                ))?;
+                V {
+                    a: data,
+                    c: Some(value.b.clone()),
+                    ..value
+                }
             } else {
                 self.clone_val(&value)?
             };
@@ -4523,7 +5515,11 @@ impl<'a> FnGen<'a> {
         let sym = if let Some(elem) = native_vec_elem(&ty) {
             let deque = native_deque(&ty);
             self.m.vec_elems.insert((elem.to_string(), deque));
-            format!("pruv_{}clone__{esym}", native_vec_tag(deque), esym = mangle(elem))
+            format!(
+                "pruv_{}clone__{esym}",
+                native_vec_tag(deque),
+                esym = mangle(elem)
+            )
         } else {
             format!("pruv_clone__{ty}")
         };
@@ -4540,12 +5536,16 @@ impl<'a> FnGen<'a> {
 
     /// SD-LANG-17 (19.31): `Option<P>` over an extended record P (R-6e-31g), an owner released by its scope
     fn ext_option(&self, t: &str) -> bool {
-        is_gopt(t) && (t.starts_with("option<") || host_owned_result_record(self.tt, t)) && self.is_ext(g_arg(t))
+        is_gopt(t)
+            && (t.starts_with("option<") || host_owned_result_record(self.tt, t))
+            && self.is_ext(g_arg(t))
     }
 
     fn record_option(&self, ty: &str) -> bool {
-        self.ext_option(ty) && (matches!(self.tt.decl(g_arg(ty)), Some(TypeDecl::Struct(_)))
-            || ty.starts_with("option<") && matches!(self.tt.decl(g_arg(ty)), Some(TypeDecl::Enum(_))))
+        self.ext_option(ty)
+            && (matches!(self.tt.decl(g_arg(ty)), Some(TypeDecl::Struct(_)))
+                || ty.starts_with("option<")
+                    && matches!(self.tt.decl(g_arg(ty)), Some(TypeDecl::Enum(_))))
     }
 
     fn owned_field(&self, ty: &str) -> bool {
@@ -4556,7 +5556,9 @@ impl<'a> FnGen<'a> {
         if ty == "boxed_str" {
             self.m.g6_v2 = true;
             let (data, len) = g9_pair(self, p)?;
-            return self.ins(format!("call void @pruv_free_v2(ptr {data}, i64 {len}, i64 1, i64 1)"));
+            return self.ins(format!(
+                "call void @pruv_free_v2(ptr {data}, i64 {len}, i64 1, i64 1)"
+            ));
         }
         if owns_positive(ty) || self.ext_option(ty) {
             let active = self.load_sum_tag(ty, p)?;
@@ -4567,7 +5569,9 @@ impl<'a> FnGen<'a> {
             let slot = g9_gep(self, &lty(ty), p, 1)?;
             let payload = g_arg(ty);
             if is_arr_name(payload) {
-                if payload != "array" { self.m.g6_v2 = true; }
+                if payload != "array" {
+                    self.m.g6_v2 = true;
+                }
                 let header = self.op(format!("load {ARR}, ptr {slot}"))?;
                 let v = self.unpack(&header, payload, false)?;
                 self.free_val(&v)?;
@@ -4585,7 +5589,11 @@ impl<'a> FnGen<'a> {
         if let Some(elem) = native_vec_elem(ty) {
             let deque = native_deque(ty);
             self.m.vec_elems.insert((elem.to_string(), deque));
-            return self.ins(format!("call void @pruv_{}drop__{esym}(ptr {p})", native_vec_tag(deque), esym = mangle(elem)));
+            return self.ins(format!(
+                "call void @pruv_{}drop__{esym}(ptr {p})",
+                native_vec_tag(deque),
+                esym = mangle(elem)
+            ));
         }
         self.ins(format!("call void @pruv_drop__{ty}(ptr {p})"))
     }
@@ -4595,7 +5603,10 @@ impl<'a> FnGen<'a> {
         let layout = st(ty, false);
         if e.name == "Ok" && e.arg.is_none() {
             // LB8 R-6g7-1: Ok(()) of Result<(), String> sets only the tag
-            return Ok(V::agg(self.insert_sum_tag(ty, false, "zeroinitializer", "true")?, ty));
+            return Ok(V::agg(
+                self.insert_sum_tag(ty, false, "zeroinitializer", "true")?,
+                ty,
+            ));
         }
         let arg = e.arg.as_deref().ok_or_else(|| IDX_ERR.to_string())?;
         if e.name == "Ok" {
@@ -4606,8 +5617,16 @@ impl<'a> FnGen<'a> {
         let slot = if let Expr::Var(var) = arg {
             match self.lookup(&var.name)? {
                 Bind::Slot(slot) => Some(slot),
-                Bind::Ssa(_) => return Err(e2_diag(e.line, e.col, &format!(
-                    "Err of the borrowed String {} needs the Rust backend", var.name))),
+                Bind::Ssa(_) => {
+                    return Err(e2_diag(
+                        e.line,
+                        e.col,
+                        &format!(
+                            "Err of the borrowed String {} needs the Rust backend",
+                            var.name
+                        ),
+                    ))
+                }
             }
         } else {
             None
@@ -4616,7 +5635,13 @@ impl<'a> FnGen<'a> {
         if let Some(slot) = slot {
             self.ins(format!("store {ARR} zeroinitializer, ptr {}", slot.a))?;
         }
-        Ok(V::agg(self.op(format!("insertvalue {layout} zeroinitializer, {ARR} {}, 2", value.a))?, ty))
+        Ok(V::agg(
+            self.op(format!(
+                "insertvalue {layout} zeroinitializer, {ARR} {}, 2",
+                value.a
+            ))?,
+            ty,
+        ))
     }
 
     fn owned_match(&mut self, m: &Match) -> R<()> {
@@ -4639,8 +5664,13 @@ impl<'a> FnGen<'a> {
         let value = if m.borrow {
             self.ev(scrutinee, false)?
         } else if matches!(scrutinee, Expr::Var(_) | Expr::FieldAccess(_)) {
-            let slot = self.inout_place_ptr(scrutinee).map_err(|_| e2_diag(m.line, m.col,
-                &format!("a match on the borrowed {ty} needs the Rust backend")))?;
+            let slot = self.inout_place_ptr(scrutinee).map_err(|_| {
+                e2_diag(
+                    m.line,
+                    m.col,
+                    &format!("a match on the borrowed {ty} needs the Rust backend"),
+                )
+            })?;
             let v = self.op(format!("load {}, ptr {slot}", lty(ty)))?;
             self.ins(format!("store {} zeroinitializer, ptr {slot}", lty(ty)))?;
             V::agg(v, ty)
@@ -4657,22 +5687,33 @@ impl<'a> FnGen<'a> {
         for arm in &m.arms {
             let positive = matches!(arm.ctor.as_str(), "Some" | "Ok");
             self.place(if positive { &yes } else { &no });
-            let (idx, payload) = if positive { (1, g_arg(ty)) } else { (2, g_error(ty)) };
+            let (idx, payload) = if positive {
+                (1, g_arg(ty))
+            } else {
+                (2, g_error(ty))
+            };
             let mut bind = Vec::new();
             let mut own = None;
-            let owns = !borrow && if positive { owns_positive(ty) } else { is_owned_result(ty) };
+            let owns = !borrow
+                && if positive {
+                    owns_positive(ty)
+                } else {
+                    is_owned_result(ty)
+                };
             if arm.ctor != "None" && payload != "unit" && (owns || !arm.binders.is_empty()) {
                 // R-6e-31h: the checker types a borrowed String payload binder `str`; read the { data, len, cap }
                 // payload as that view so str operations find its data and length
                 let v = if borrow && payload == "boxed_str" {
-                    let x = self.op(format!("extractvalue {} {}, {idx}", st(ty, false), value.a))?;
+                    let x =
+                        self.op(format!("extractvalue {} {}, {idx}", st(ty, false), value.a))?;
                     let (data, len) = self.string_bytes(V::agg(x, payload))?;
                     let mut view = V::with_b(Kind::Arr, data, len);
                     view.ty = Some(STR.into());
                     view.layout = "i8";
                     view
                 } else if borrow && payload == "string" {
-                    let x = self.op(format!("extractvalue {} {}, {idx}", st(ty, false), value.a))?;
+                    let x =
+                        self.op(format!("extractvalue {} {}, {idx}", st(ty, false), value.a))?;
                     self.unpack(&x, STR, false)?
                 } else {
                     self.get(&value, ty, idx, payload, false)?
@@ -4722,8 +5763,12 @@ impl<'a> FnGen<'a> {
             args.push(format!("ptr {}", vp));
             return Ok(());
         }
-        if let Some(n) = expr_ty(x).as_deref().filter(|t| crate::gtype::key_is_fixed_borrow(t, &prm.ty)).and_then(fixed_key)
-            .and_then(|f| f.fixed_parts().map(|(_, n)| n)) {
+        if let Some(n) = expr_ty(x)
+            .as_deref()
+            .filter(|t| crate::gtype::key_is_fixed_borrow(t, &prm.ty))
+            .and_then(fixed_key)
+            .and_then(|f| f.fixed_parts().map(|(_, n)| n))
+        {
             // P7-1 B: a [T; N] borrowed as a read-only [T] for the call: its address and the constant length
             let p = self.fixed_ptr(x)?;
             args.push(format!("ptr {}", p));
@@ -4741,7 +5786,11 @@ impl<'a> FnGen<'a> {
         let v = self.ev(x, false)?;
         // LG-28 (R-6e-17): a borrowed `Vec<i64>` / `Vec<bool>` passed to a `[i64]` / `[bool]` parameter lends its
         // data pointer and length (the `{ data, len, cap }` header's first two fields), the slice parameter's pair
-        if v.k == Kind::Agg && v.ty.as_deref().is_some_and(|t| crate::gtype::key_is_vec_slice_arg(t, &prm.ty)) {
+        if v.k == Kind::Agg
+            && v.ty
+                .as_deref()
+                .is_some_and(|t| crate::gtype::key_is_vec_slice_arg(t, &prm.ty))
+        {
             let data = self.op(format!("extractvalue {} {}, 0", ARR, v.a))?;
             let len = self.op(format!("extractvalue {} {}, 1", ARR, v.a))?;
             args.push(format!("ptr {}", data));
@@ -4809,20 +5858,41 @@ impl<'a> FnGen<'a> {
     /// L-gaps 14 (P10-M1): element places of one `Vec<i64>` / `Vec<bool>` shim handle: indexes, then the replace
     /// value, then (unverified) the bounds guards of the Rust `pruv_idx` order, then the shim's `swap` / `replace`.
     fn scalar_vec_view(&mut self, value: V) -> R<V> {
-        if !value.ty.as_deref().is_some_and(|t| t == "vec<f64>" || crate::gtype::key_is_scalar_vec(t)) { return Ok(value); }
+        if !value
+            .ty
+            .as_deref()
+            .is_some_and(|t| t == "vec<f64>" || crate::gtype::key_is_scalar_vec(t))
+        {
+            return Ok(value);
+        }
         let vec = NativeVec::unpack(self, &value.a, false)?;
         let mut view = V::with_b(Kind::Arr, vec.data, vec.len);
-        if value.ty.as_deref() == Some("vec<f64>") { view.ty = Some(ARRAY_F64.into()); }
-        if value.ty.as_deref() == Some("vec<bool>") { view.ty = Some(ARRAY_BOOL.into()); }
+        if value.ty.as_deref() == Some("vec<f64>") {
+            view.ty = Some(ARRAY_F64.into());
+        }
+        if value.ty.as_deref() == Some("vec<bool>") {
+            view.ty = Some(ARRAY_BOOL.into());
+        }
         Ok(view)
     }
 
     fn bounded_capacity(&mut self, capacity: &str) -> R<String> {
         let exceeds = self.op(format!("icmp ugt i64 {capacity}, {}", 1u64 << 40))?;
-        self.op(format!("select i1 {exceeds}, i64 {}, i64 {capacity}", 1u64 << 40))
+        self.op(format!(
+            "select i1 {exceeds}, i64 {}, i64 {capacity}",
+            1u64 << 40
+        ))
     }
 
-    fn vec_grow(&mut self, vec: &NativeVec, ptr: &str, elem: &str, lt: &str, failure: Fail, deque: bool) -> R<NativeVec> {
+    fn vec_grow(
+        &mut self,
+        vec: &NativeVec,
+        ptr: &str,
+        elem: &str,
+        lt: &str,
+        failure: Fail,
+        deque: bool,
+    ) -> R<NativeVec> {
         let header = native_vec_header(deque);
         let (data, len, cap) = (&vec.data, &vec.len, &vec.cap);
         let ready = self.cur.clone();
@@ -4836,29 +5906,41 @@ impl<'a> FnGen<'a> {
         let double = self.bounded_capacity(&double)?;
         let ncap = self.op(format!("select i1 {empty}, i64 4, i64 {double}"))?;
         let (size, align) = g9_node_layout(self, lt)?;
-        let prod = self.op(format!("call {{ i64, i1 }} @llvm.umul.with.overflow.i64(i64 {ncap}, i64 {size})"))?;
+        let prod = self.op(format!(
+            "call {{ i64, i1 }} @llvm.umul.with.overflow.i64(i64 {ncap}, i64 {size})"
+        ))?;
         let bytes = self.op(format!("extractvalue {{ i64, i1 }} {prod}, 0"))?;
         let overflow = self.op(format!("extractvalue {{ i64, i1 }} {prod}, 1"))?;
         self.guard(&overflow, failure, true)?;
         let old = self.op(format!("mul i64 {cap}, {size}"))?;
         let dst = if deque {
-            let dst = self.op(format!("call ptr @pruv_node_realloc_v1(ptr null, i64 0, i64 {bytes}, i64 {align})"))?;
+            let dst = self.op(format!(
+                "call ptr @pruv_node_realloc_v1(ptr null, i64 0, i64 {bytes}, i64 {align})"
+            ))?;
             vec.move_into(self, lt, &dst)?;
             let free = self.label("vfreeold");
             let done = self.label("vready");
             self.condbr(&empty, &done, &free)?;
             self.place(&free);
-            self.ins(format!("call void @pruv_node_free_v1(ptr {data}, i64 {old}, i64 {align})"))?;
+            self.ins(format!(
+                "call void @pruv_node_free_v1(ptr {data}, i64 {old}, i64 {align})"
+            ))?;
             self.br(&done)?;
             self.place(&done);
             let hp = g9_gep(self, header, ptr, 3)?;
             self.ins(format!("store i64 0, ptr {hp}"))?;
             dst
         } else {
-            self.op(format!("call ptr @pruv_node_realloc_v1(ptr {data}, i64 {old}, i64 {bytes}, i64 {align})"))?
+            self.op(format!(
+                "call ptr @pruv_node_realloc_v1(ptr {data}, i64 {old}, i64 {bytes}, i64 {align})"
+            ))?
         };
-        if self.m.track_handoffs && (vec_scalar(elem) || elem == "u8" || self.m.record_handoffs.contains(elem)) {
-            self.ins(format!("call void @pruv_handoff_update(ptr {data}, ptr {dst}, i64 {bytes})"))?;
+        if self.m.track_handoffs
+            && (vec_scalar(elem) || elem == "u8" || self.m.record_handoffs.contains(elem))
+        {
+            self.ins(format!(
+                "call void @pruv_handoff_update(ptr {data}, ptr {dst}, i64 {bytes})"
+            ))?;
         }
         let grown = self.cur.clone();
         self.ins(format!("store ptr {dst}, ptr {ptr}"))?;
@@ -4871,13 +5953,24 @@ impl<'a> FnGen<'a> {
             let head = self.op(format!("phi i64 [ {head}, %{ready} ], [ 0, %{grown} ]"))?;
             let cap = self.op(format!("phi i64 [ {cap}, %{ready} ], [ {ncap}, %{grown} ]"))?;
             (Some(head), cap)
-        } else { (None, cap.clone()) };
-        Ok(NativeVec { data, cap, len: len.clone(), head })
+        } else {
+            (None, cap.clone())
+        };
+        Ok(NativeVec {
+            data,
+            cap,
+            len: len.clone(),
+            head,
+        })
     }
 
     fn vec_slot_owner(&self, value: &V) -> bool {
         matches!(value.k, Kind::Coll | Kind::Arr)
-            || value.k == Kind::Agg && value.ty.as_deref().is_some_and(|ty| self.owned_field(ty) || self.ext_option(ty))
+            || value.k == Kind::Agg
+                && value
+                    .ty
+                    .as_deref()
+                    .is_some_and(|ty| self.owned_field(ty) || self.ext_option(ty))
     }
 
     fn vec_slot_result(&mut self, value: V, owned: bool) -> R<V> {
@@ -4914,7 +6007,9 @@ impl<'a> FnGen<'a> {
         let lp = g9_gep(self, ARR, ptr, 1)?;
         self.ins(format!("store i64 {len}, ptr {lp}"))?;
         if self.m.record_handoffs.contains(elem) {
-            self.ins(format!("call void @pruv_record_length(ptr {data}, i64 {len})"))?;
+            self.ins(format!(
+                "call void @pruv_record_length(ptr {data}, i64 {len})"
+            ))?;
         }
         Ok(())
     }
@@ -4922,7 +6017,9 @@ impl<'a> FnGen<'a> {
     fn vec_shift(&mut self, lt: &str, dst: &str, src: &str, slots: &str) -> R<()> {
         let (size, _) = g9_node_layout(self, lt)?;
         let bytes = self.op(format!("mul i64 {slots}, {size}"))?;
-        self.ins(format!("call void @llvm.memmove.p0.p0.i64(ptr {dst}, ptr {src}, i64 {bytes}, i1 false)"))
+        self.ins(format!(
+            "call void @llvm.memmove.p0.p0.i64(ptr {dst}, ptr {src}, i64 {bytes}, i1 false)"
+        ))
     }
 
     /// A consuming iterator predicate borrows the backing storage and stops at the first
@@ -4931,18 +6028,42 @@ impl<'a> FnGen<'a> {
         let [receiver, Expr::Call(closure)] = e.args.as_slice() else {
             return Err("invalid iterator predicate".into());
         };
-        let callback = *self.funcs.get(closure.name.as_str()).ok_or("missing iterator predicate")?;
-        let elem = callback.params.last().ok_or("missing iterator element")?.ty.as_str();
-        let shape = expr_ty(receiver).as_deref().ok_or("missing receiver type")?;
+        let callback = *self
+            .funcs
+            .get(closure.name.as_str())
+            .ok_or("missing iterator predicate")?;
+        let elem = callback
+            .params
+            .last()
+            .ok_or("missing iterator element")?
+            .ty
+            .as_str();
+        let shape = expr_ty(receiver)
+            .as_deref()
+            .ok_or("missing receiver type")?;
         let (data, len, lt, signed) = if let Some(f) = fixed_key(shape) {
             let (item, len) = f.fixed_parts().ok_or("invalid fixed array")?;
-            (self.fixed_ptr(receiver)?, len.to_string(), fixed_elem_ir(item), crate::intwidth::of(&item.name).is_some_and(|w| w.signed))
+            (
+                self.fixed_ptr(receiver)?,
+                len.to_string(),
+                fixed_elem_ir(item),
+                crate::intwidth::of(&item.name).is_some_and(|w| w.signed),
+            )
         } else {
             let value = self.ev(receiver, false)?;
             if let Some(item) = native_vec_elem(shape) {
                 let vec = NativeVec::unpack(self, &value.a, false)?;
-                let lt = if item == "bool" { "i8".into() } else { lty(item) };
-                (vec.data, vec.len, lt, crate::intwidth::of(item).is_some_and(|w| w.signed))
+                let lt = if item == "bool" {
+                    "i8".into()
+                } else {
+                    lty(item)
+                };
+                (
+                    vec.data,
+                    vec.len,
+                    lt,
+                    crate::intwidth::of(item).is_some_and(|w| w.signed),
+                )
             } else {
                 let lt = elem_ir(&value).to_string();
                 let signed = shape == "array" && buffer_layout(&value).starts_with('i');
@@ -4978,17 +6099,28 @@ impl<'a> FnGen<'a> {
         } else {
             let raw = self.op(format!("load {lt}, ptr {ptr}"))?;
             let target = lty(elem);
-            let value = if lt == target { raw } else {
-                self.op(format!("{} {lt} {raw} to {target}", if signed { "sext" } else { "zext" }))?
+            let value = if lt == target {
+                raw
+            } else {
+                self.op(format!(
+                    "{} {lt} {raw} to {target}",
+                    if signed { "sext" } else { "zext" }
+                ))?
             };
             args.push(format!("{target} {value}"));
         }
-        if self.cost { self.cost_call(&callback.name, &args)?; }
+        if self.cost {
+            self.cost_call(&callback.name, &args)?;
+        }
         let callee = self.call_target(callback, &closure.args, &mut args);
         let matched = self.op(format!("call i1 {callee}({})", args.join(", ")))?;
         let tested = self.cur.clone();
         let all = e.name == "pruv_iter_all";
-        if all { self.condbr(&matched, &advance, &done)?; } else { self.condbr(&matched, &done, &advance)?; }
+        if all {
+            self.condbr(&matched, &advance, &done)?;
+        } else {
+            self.condbr(&matched, &done, &advance)?;
+        }
         self.place(&advance);
         self.ins(format!("{next} = add i64 {i}, 1"))?;
         self.br(&check)?;
@@ -5000,7 +6132,11 @@ impl<'a> FnGen<'a> {
             let value = self.put(&tag, ty, 1, &V::new(vkind("usize"), i), "usize", false)?;
             return Ok(V::agg(value, ty));
         }
-        let result = if all { self.op(format!("xor i1 {hit}, true"))? } else { hit };
+        let result = if all {
+            self.op(format!("xor i1 {hit}, true"))?
+        } else {
+            hit
+        };
         Ok(V::new(Kind::I1, result))
     }
 
@@ -5022,14 +6158,20 @@ impl<'a> FnGen<'a> {
             _ => return Err("invalid comparator sort arguments".into()),
         };
         let funcs = self.funcs;
-        let f = *funcs.get(callback.as_str()).ok_or_else(|| format!("llvmgen: unknown sort callback {callback}"))?;
+        let f = *funcs
+            .get(callback.as_str())
+            .ok_or_else(|| format!("llvmgen: unknown sort callback {callback}"))?;
         // the captures are lowered once, as read arguments of the callback (its first parameters), and passed
         // in front of the elements to every compare
         let mut extra = Vec::new();
         for (prm, x) in f.params.iter().zip(captures) {
             self.read_call_arg(prm, x, &mut extra)?;
         }
-        let lt = if elem == "bool" { "i8".to_string() } else { lty(elem) };
+        let lt = if elem == "bool" {
+            "i8".to_string()
+        } else {
+            lty(elem)
+        };
         let ptr = self.inout_place_ptr(&place.expr)?;
         let header = self.op(format!("load {ARR}, ptr {ptr}"))?;
         let vec = NativeVec::unpack(self, &header, false)?;
@@ -5038,7 +6180,16 @@ impl<'a> FnGen<'a> {
         let hold = self.g6_out(&lt);
         // the heap scratch is released through pruv_free_v2, declared in DECLS_U8
         self.m.g6_v2 = true;
-        let s = SortCb { f, keyed: e.name.ends_with("_by_key"), elem: elem.to_string(), lt, size: size.clone(), hold, extra, captures };
+        let s = SortCb {
+            f,
+            keyed: e.name.ends_with("_by_key"),
+            elem: elem.to_string(),
+            lt,
+            size: size.clone(),
+            hold,
+            extra,
+            captures,
+        };
         let small = self.op(format!("icmp ule i64 {n}, 20"))?;
         let short = self.label("sortshort");
         let long = self.label("sortlong");
@@ -5073,16 +6224,21 @@ impl<'a> FnGen<'a> {
         let bytes = self.op(format!("mul i64 {n}, {size}"))?;
         let heap = self.op(format!("icmp ugt i64 {bytes}, 4096"))?;
         let stack = self.tmp();
-        self.allocas.push(format!("{stack} = alloca [4096 x i8], align 16"));
+        self.allocas
+            .push(format!("{stack} = alloca [4096 x i8], align 16"));
         let on_heap = self.label("sortheap");
         let scratch = self.label("sortscratch");
         let from = self.cur.clone();
         self.condbr(&heap, &on_heap, &scratch)?;
         self.place(&on_heap);
-        let block = self.op(format!("call ptr @pruv_raw_alloc_v3(i64 {n}, i64 {size}, i64 {align})"))?;
+        let block = self.op(format!(
+            "call ptr @pruv_raw_alloc_v3(i64 {n}, i64 {size}, i64 {align})"
+        ))?;
         self.br(&scratch)?;
         self.place(&scratch);
-        let buf = self.op(format!("phi ptr [ {block}, %{on_heap} ], [ {stack}, %{from} ]"))?;
+        let buf = self.op(format!(
+            "phi ptr [ {block}, %{on_heap} ], [ {stack}, %{from} ]"
+        ))?;
         // 16-element runs
         let runs = self.op(format!("add i64 {n}, 15"))?;
         let runs = self.op(format!("lshr i64 {runs}, 4"))?;
@@ -5141,7 +6297,9 @@ impl<'a> FnGen<'a> {
         let release = self.label("sortfree");
         self.condbr(&heap, &release, &done)?;
         self.place(&release);
-        self.ins(format!("call void @pruv_free_v2(ptr {buf}, i64 {n}, i64 {size}, i64 {align})"))?;
+        self.ins(format!(
+            "call void @pruv_free_v2(ptr {buf}, i64 {n}, i64 {size}, i64 {align})"
+        ))?;
         self.br(&done)?;
         self.place(&done);
         Ok(V::unit())
@@ -5153,27 +6311,68 @@ impl<'a> FnGen<'a> {
         let mut callee = if self.m.explicit {
             // G4 A3 (docs/G4_SPEC.md 4): verified calls go to the body (requires proved); safe-mode calls go through the
             // checked wrapper only when the callee has a requires (no wrapper exists otherwise)
-            format!("@{}__pruv_{}", mangle(&f.name), if !self.verified && !f.requires.is_empty() { "entry" } else { "body" })
+            format!(
+                "@{}__pruv_{}",
+                mangle(&f.name),
+                if !self.verified && !f.requires.is_empty() {
+                    "entry"
+                } else {
+                    "body"
+                }
+            )
         } else {
-            format!("@{}__pruv_{}", mangle(&f.name), if self.verified { "body" } else { "entry" })
+            format!(
+                "@{}__pruv_{}",
+                mangle(&f.name),
+                if self.verified { "body" } else { "entry" }
+            )
         };
         // GAPFIX-23: host views passed whole go to the callee's host-view clone (host_view_params checked that each such
         // callee parameter qualifies), keyed by position and root
-        let roots: Vec<(usize, (String, String))> = actuals.iter().enumerate().filter_map(|(k, a)| match a {
-            Expr::Var(v) => self.hv.get(&v.name).map(|r| (k, r.clone())),
-            _ => None,
-        }).collect();
-        let nested: Vec<_> = actuals.iter().enumerate().filter_map(|(k, a)| match a {
-            Expr::Var(v) => self.hv_nested.get(&v.name).map(|shim| (k, shim.clone())),
-            _ => None,
-        }).collect();
+        let roots: Vec<(usize, (String, String))> = actuals
+            .iter()
+            .enumerate()
+            .filter_map(|(k, a)| match a {
+                Expr::Var(v) => self.hv.get(&v.name).map(|r| (k, r.clone())),
+                _ => None,
+            })
+            .collect();
+        let nested: Vec<_> = actuals
+            .iter()
+            .enumerate()
+            .filter_map(|(k, a)| match a {
+                Expr::Var(v) => self.hv_nested.get(&v.name).map(|shim| (k, shim.clone())),
+                _ => None,
+            })
+            .collect();
         if !roots.is_empty() || !nested.is_empty() {
             // length-prefixed parts, so distinct (position, root) lists never spell the same name (GAPFIX-23 audit)
-            let key: String = roots.iter().map(|(k, (rf, rp))| { let (rf, rp) = (mangle(rf), mangle(rp)); format!("_{k}_{}{rf}_{}{rp}", rf.len(), rp.len()) }).collect();
-            let nested_key: String = nested.iter().map(|(k, shim)| format!("_n{k}_{}{shim}", shim.len())).collect();
+            let key: String = roots
+                .iter()
+                .map(|(k, (rf, rp))| {
+                    let (rf, rp) = (mangle(rf), mangle(rp));
+                    format!("_{k}_{}{rf}_{}{rp}", rf.len(), rp.len())
+                })
+                .collect();
+            let nested_key: String = nested
+                .iter()
+                .map(|(k, shim)| format!("_n{k}_{}{shim}", shim.len()))
+                .collect();
             let name = format!("{}__hv{key}{nested_key}__pruv_body", mangle(&f.name));
-            let map = roots.into_iter().map(|(k, r)| (f.params[k].name.clone(), r)).collect();
-            self.m.hv_clones.entry(name.clone()).or_insert_with(|| (f.name.clone(), map, nested.into_iter().map(|(k, shim)| (f.params[k].name.clone(), shim)).collect()));
+            let map = roots
+                .into_iter()
+                .map(|(k, r)| (f.params[k].name.clone(), r))
+                .collect();
+            self.m.hv_clones.entry(name.clone()).or_insert_with(|| {
+                (
+                    f.name.clone(),
+                    map,
+                    nested
+                        .into_iter()
+                        .map(|(k, shim)| (f.params[k].name.clone(), shim))
+                        .collect(),
+                )
+            });
             callee = format!("@{name}");
             args.push("ptr %hv.t".to_string());
             args.push("ptr %hv.k".to_string());
@@ -5188,8 +6387,14 @@ impl<'a> FnGen<'a> {
         for (p, slot) in s.f.params[s.captures.len()..].iter().zip(slots) {
             if s.elem == VIEW_ELEM {
                 let view = self.op(format!("load {ARR}, ptr {slot}"))?;
-                args.push(format!("ptr {}", self.op(format!("extractvalue {ARR} {view}, 0"))?));
-                args.push(format!("i64 {}", self.op(format!("extractvalue {ARR} {view}, 1"))?));
+                args.push(format!(
+                    "ptr {}",
+                    self.op(format!("extractvalue {ARR} {view}, 0"))?
+                ));
+                args.push(format!(
+                    "i64 {}",
+                    self.op(format!("extractvalue {ARR} {view}, 1"))?
+                ));
                 continue;
             }
             if s.elem == RECORD_REF {
@@ -5198,7 +6403,10 @@ impl<'a> FnGen<'a> {
                     args.push(format!("ptr {ptr}"));
                 } else {
                     let lt = lty(&p.ty);
-                    args.push(format!("{lt} {}", self.op(format!("load {lt}, ptr {ptr}"))?));
+                    args.push(format!(
+                        "{lt} {}",
+                        self.op(format!("load {lt}, ptr {ptr}"))?
+                    ));
                 }
                 continue;
             }
@@ -5210,13 +6418,18 @@ impl<'a> FnGen<'a> {
             if s.elem == "bool" {
                 let b = self.op(format!("icmp ne i8 {raw}, 0"))?;
                 args.push(format!("i1 {b}"));
-            } else if g6_scalar(&s.elem) || s.elem == "f64" || crate::intwidth::of(&s.elem).is_some() {
+            } else if g6_scalar(&s.elem)
+                || s.elem == "f64"
+                || crate::intwidth::of(&s.elem).is_some()
+            {
                 args.push(format!("{} {raw}", vkind(&s.elem).name()));
             } else {
                 args.push(format!("{} {raw}", s.lt));
             }
         }
-        if self.cost { self.cost_call(&s.f.name, &args)?; }
+        if self.cost {
+            self.cost_call(&s.f.name, &args)?;
+        }
         let callee = self.call_target(s.f, s.captures, &mut args);
         self.op(format!("call i64 {callee}({})", args.join(", ")))
     }
@@ -5233,7 +6446,10 @@ impl<'a> FnGen<'a> {
     }
 
     fn sort_at(&mut self, s: &SortCb, base: &str, i: &str) -> R<String> {
-        self.op(format!("getelementptr inbounds {}, ptr {base}, i64 {i}", s.lt))
+        self.op(format!(
+            "getelementptr inbounds {}, ptr {base}, i64 {i}",
+            s.lt
+        ))
     }
 
     fn sort_move(&mut self, s: &SortCb, dst: &str, src: &str) -> R<()> {
@@ -5243,7 +6459,9 @@ impl<'a> FnGen<'a> {
 
     fn sort_copy(&mut self, s: &SortCb, dst: &str, src: &str, count: &str) -> R<()> {
         let bytes = self.op(format!("mul i64 {count}, {}", s.size))?;
-        self.ins(format!("call void @llvm.memcpy.p0.p0.i64(ptr {dst}, ptr {src}, i64 {bytes}, i1 false)"))
+        self.ins(format!(
+            "call void @llvm.memcpy.p0.p0.i64(ptr {dst}, ptr {src}, i64 {bytes}, i1 false)"
+        ))
     }
 
     /// Fill the hole at root with the held element, promoting the larger
@@ -5277,7 +6495,9 @@ impl<'a> FnGen<'a> {
         let from = self.cur.clone();
         self.br(&compare)?;
         self.place(&compare);
-        self.ins(format!("{next} = phi i64 [{left}, %{children}], [{larger}, %{from}]"))?;
+        self.ins(format!(
+            "{next} = phi i64 [{left}, %{children}], [{larger}, %{from}]"
+        ))?;
         let child = self.sort_at(s, data, &next)?;
         let less = self.sort_less(s, &s.hold, &child)?;
         self.condbr(&less, &promote, &finish)?;
@@ -5339,7 +6559,15 @@ impl<'a> FnGen<'a> {
     /// tie, the back the right one. Equal lengths keep every read inside `src[lo..hi]` even when the callback is not a
     /// consistent order; if the two ends then do not meet exactly, the forward merge redoes the pair from `src`, so the
     /// result is always a permutation (Rust panics there instead, GAPFIX5-T1). Other pairs use the forward merge.
-    fn sort_merge(&mut self, s: &SortCb, src: &str, dst: &str, lo: &str, mid: &str, hi: &str) -> R<()> {
+    fn sort_merge(
+        &mut self,
+        s: &SortCb,
+        src: &str,
+        dst: &str,
+        lo: &str,
+        mid: &str,
+        hi: &str,
+    ) -> R<()> {
         let copy = self.label("mcopy");
         let test = self.label("mtest");
         let work = self.label("mwork");
@@ -5367,7 +6595,12 @@ impl<'a> FnGen<'a> {
         self.condbr(&even, &both, &forward)?;
         // both ends: ll steps, each writes dst[df] (front) and dst[db] (back)
         self.place(&both);
-        let (lf, rf, lb, rb) = (self.g6_out("i64"), self.g6_out("i64"), self.g6_out("i64"), self.g6_out("i64"));
+        let (lf, rf, lb, rb) = (
+            self.g6_out("i64"),
+            self.g6_out("i64"),
+            self.g6_out("i64"),
+            self.g6_out("i64"),
+        );
         self.ins(format!("store i64 {lo}, ptr {lf}"))?;
         self.ins(format!("store i64 {mid}, ptr {rf}"))?;
         self.ins(format!("store i64 {before}, ptr {lb}"))?;
@@ -5485,21 +6718,35 @@ impl<'a> FnGen<'a> {
             // L-gaps 8 (P10-M1): element places of one array (the checker keeps the indexes pure and free of the
             // array). Indexes first, then the replace value, then the bounds guards (the Rust order of
             // `pruv_idx` / `pruv_get_*` / `pruv_set_*`), then the raw element moves.
-            if let Some(elem) = expr_ty(&px.array).as_deref().and_then(native_vec_elem).map(str::to_owned) {
-                let lt = if elem == "bool" { "i8".into() } else { lty(&elem) };
+            if let Some(elem) = expr_ty(&px.array)
+                .as_deref()
+                .and_then(native_vec_elem)
+                .map(str::to_owned)
+            {
+                let lt = if elem == "bool" {
+                    "i8".into()
+                } else {
+                    lty(&elem)
+                };
                 let i = self.ev(&px.index, false)?;
                 let i = self.index_word(i)?.a;
                 let a = self.mem_read(&px.array)?;
                 let vec = NativeVec::unpack(self, &a.a, false)?;
                 if e.name == "swap" {
-                    let Expr::Index(qx) = place(1)? else { return Err("expected a second element place".into()) };
+                    let Expr::Index(qx) = place(1)? else {
+                        return Err("expected a second element place".into());
+                    };
                     let j = self.ev(&qx.index, false)?;
                     let j = self.index_word(j)?.a;
                     self.vec_slot_guard(&vec, &i)?;
                     self.vec_slot_guard(&vec, &j)?;
                     if !self.verified {
                         let distinct = self.op(format!("icmp ne i64 {i}, {j}"))?;
-                        self.guard(&distinct, Fail::RequiresFreed("swap".into(), "i != j".into()), false)?;
+                        self.guard(
+                            &distinct,
+                            Fail::RequiresFreed("swap".into(), "i != j".into()),
+                            false,
+                        )?;
                     }
                     let gi = vec.slot(self, &lt, &i)?;
                     let gj = vec.slot(self, &lt, &j)?;
@@ -5526,7 +6773,9 @@ impl<'a> FnGen<'a> {
             let i = self.ev(&px.index, false)?;
             let a = self.scalar_vec_view(a)?;
             if e.name == "swap" {
-                let Expr::Index(qx) = place(1)? else { return Err("llvmgen: swap expects two element places".into()) };
+                let Expr::Index(qx) = place(1)? else {
+                    return Err("llvmgen: swap expects two element places".into());
+                };
                 let j = self.ev(&qx.index, false)?;
                 let gi = self.index_ptr(&a, &i)?;
                 let gj = self.index_ptr(&a, &j)?;
@@ -5643,10 +6892,22 @@ impl<'a> FnGen<'a> {
             let (sl, vn, k, _dead) = (**mv).clone();
             g9_field_gep(self, need_ty(&sl.ty)?, &sl.a, Some(&vn), k)?
         } else {
-            return Err(e2_diag(x.line, x.col, &format!(
-                "moving a field of the match binder {} needs the Rust backend", x.name)));
+            return Err(e2_diag(
+                x.line,
+                x.col,
+                &format!(
+                    "moving a field of the match binder {} needs the Rust backend",
+                    x.name
+                ),
+            ));
         };
-        Ok(V { k: Kind::Agg, a: base, p: None, mv: None, ..v })
+        Ok(V {
+            k: Kind::Agg,
+            a: base,
+            p: None,
+            mv: None,
+            ..v
+        })
     }
 
     /// LG4: (address of the field reached by `path` from the extended root slot `sl`, its declared type); a boxed
@@ -5661,7 +6922,11 @@ impl<'a> FnGen<'a> {
             let boxed = self.fb(&cty, None, fname);
             let fds = t_fields(tt, &cty, None)?;
             let next = fds.get(i).ok_or_else(|| IDX_ERR.to_string())?.ty.clone();
-            cur = if boxed { self.op(format!("load ptr, ptr {}", g))? } else { g };
+            cur = if boxed {
+                self.op(format!("load ptr, ptr {}", g))?
+            } else {
+                g
+            };
             cty = next;
         }
         Ok((cur, cty))
@@ -5669,7 +6934,15 @@ impl<'a> FnGen<'a> {
 
     /// Field value of the aggregate `base` (type ty); a boxed field is a VIEW of the child node
     /// (a shallow load, never dropped through this value).
-    fn getf(&mut self, base: &V, ty: &str, i: usize, fd: &FieldDecl, variant: Option<&str>, c: bool) -> R<V> {
+    fn getf(
+        &mut self,
+        base: &V,
+        ty: &str,
+        i: usize,
+        fd: &FieldDecl,
+        variant: Option<&str>,
+        c: bool,
+    ) -> R<V> {
         let boxed = !c && self.fb(ty, variant, &fd.name);
         if !c && variant.is_some() && self.tt.union_words.contains_key(ty) {
             let p = self.spill(base)?;
@@ -5677,7 +6950,11 @@ impl<'a> FnGen<'a> {
             if native_vec_elem(&fd.ty).is_some() {
                 return self.load(&V::agg(field, &fd.ty));
             }
-            let ft = if boxed { "ptr".to_string() } else { fst(fd, false) };
+            let ft = if boxed {
+                "ptr".to_string()
+            } else {
+                fst(fd, false)
+            };
             let x = self.op(format!("load {}, ptr {}", ft, field))?;
             if boxed {
                 let r = self.op(format!("load {}, ptr {}", lty(&fd.ty), x))?;
@@ -5708,15 +6985,40 @@ impl<'a> FnGen<'a> {
     }
 
     /// insertvalue of the owned field value v; a boxed field first moves into a new node.
-    fn putf(&mut self, acc: &str, ty: &str, i: usize, v: &V, fd: &FieldDecl, variant: Option<&str>, c: bool) -> R<String> {
+    fn putf(
+        &mut self,
+        acc: &str,
+        ty: &str,
+        i: usize,
+        v: &V,
+        fd: &FieldDecl,
+        variant: Option<&str>,
+        c: bool,
+    ) -> R<String> {
         let t = variant_type(self.tt, ty, variant, c);
         let idx = field_index(self.tt, ty, variant, i, c)?;
         if !c && self.fb(ty, variant, &fd.name) {
-            let nd = self.op(format!("call ptr @pruv_box__{}({} {})", fd.ty, lty(&fd.ty), v.a))?;
+            let nd = self.op(format!(
+                "call ptr @pruv_box__{}({} {})",
+                fd.ty,
+                lty(&fd.ty),
+                v.a
+            ))?;
             return self.op(format!("insertvalue {} {}, ptr {}, {}", t, acc, nd, idx));
         }
-        let x = if fd.borrowed { self.pack_view(v)? } else { self.pack(v, &fd.ty, c)? };
-        self.op(format!("insertvalue {} {}, {} {}, {}", t, acc, fst(fd, c), x, idx))
+        let x = if fd.borrowed {
+            self.pack_view(v)?
+        } else {
+            self.pack(v, &fd.ty, c)?
+        };
+        self.op(format!(
+            "insertvalue {} {}, {} {}, {}",
+            t,
+            acc,
+            fst(fd, c),
+            x,
+            idx
+        ))
     }
 
     fn finish_enum(&mut self, mut acc: String, ty: &str, variant: Option<&str>, c: bool) -> R<V> {
@@ -5742,10 +7044,19 @@ impl<'a> FnGen<'a> {
             let i = t_field_index(tt, &cty, fname, None)?;
             let fds = t_fields(tt, &cty, None)?;
             let fd = fds.get(i).ok_or_else(|| IDX_ERR.to_string())?;
-            let g = self.op(format!("getelementptr inbounds {}, ptr {}, i32 0, i32 {}", lty(&cty), cur, i))?;
+            let g = self.op(format!(
+                "getelementptr inbounds {}, ptr {}, i32 0, i32 {}",
+                lty(&cty),
+                cur,
+                i
+            ))?;
             let boxed = self.fb(&cty, None, fname);
             if k + 1 < path.len() {
-                cur = if boxed { self.op(format!("load ptr, ptr {}", g))? } else { g };
+                cur = if boxed {
+                    self.op(format!("load ptr, ptr {}", g))?
+                } else {
+                    g
+                };
                 cty = fd.ty.clone();
                 continue;
             }
@@ -5762,7 +7073,10 @@ impl<'a> FnGen<'a> {
                 let a = self.agg(v)?;
                 self.ins(format!("store {} {}, ptr {}", ARR, a, g))?;
             } else if is_collection(ft) {
-                self.drop_slot(&V { ty: Some(ft.to_string()), ..V::new(Kind::Coll, g.clone()) })?;
+                self.drop_slot(&V {
+                    ty: Some(ft.to_string()),
+                    ..V::new(Kind::Coll, g.clone())
+                })?;
                 self.ins(format!("store ptr {}, ptr {}", v.a, g))?;
             } else if self.is_ext(ft) || self.record_option(ft) {
                 self.drop_agg_slot(ft, &g)?;
@@ -5791,7 +7105,10 @@ impl<'a> FnGen<'a> {
 
     // ---------- G6 A3: shim calls, owner slots ----------
     fn g6_decl(&mut self, sym: &str, ret: &str, argtys: &[&str]) {
-        self.m.g6_decls.insert(sym.to_string(), format!("declare {} @{}({}) nounwind", ret, sym, argtys.join(", ")));
+        self.m.g6_decls.insert(
+            sym.to_string(),
+            format!("declare {} @{}({}) nounwind", ret, sym, argtys.join(", ")),
+        );
         self.bridge = true;
     }
 
@@ -5830,7 +7147,17 @@ impl<'a> FnGen<'a> {
         let el = self.label("gdone");
         self.condbr(&nn, &dl, &el)?;
         self.place(&dl);
-        let v = V { layout: "i64", rng: None, k: Kind::Coll, a: p, b: "None".to_string(), ty: sl.ty.clone(), p: None, mv: None, c: None };
+        let v = V {
+            layout: "i64",
+            rng: None,
+            k: Kind::Coll,
+            a: p,
+            b: "None".to_string(),
+            ty: sl.ty.clone(),
+            p: None,
+            mv: None,
+            c: None,
+        };
         self.g6_drop(&v)?;
         self.br(&el)?;
         self.place(&el);
@@ -5838,7 +7165,10 @@ impl<'a> FnGen<'a> {
     }
 
     pub fn pop_scope(&mut self) -> R<()> {
-        let sc = self.scopes.pop().ok_or_else(|| "pop from empty list".to_string())?;
+        let sc = self
+            .scopes
+            .pop()
+            .ok_or_else(|| "pop from empty list".to_string())?;
         if !self.dead {
             self.free_scope(&sc.arrays)?;
         }
@@ -5850,7 +7180,10 @@ impl<'a> FnGen<'a> {
     }
 
     pub fn end_temps(&mut self) -> R<()> {
-        let ts = self.temps.pop().ok_or_else(|| "pop from empty list".to_string())?;
+        let ts = self
+            .temps
+            .pop()
+            .ok_or_else(|| "pop from empty list".to_string())?;
         if !self.dead {
             for v in ts.iter().rev() {
                 self.free_val(v)?;
@@ -5902,7 +7235,10 @@ impl<'a> FnGen<'a> {
             return self.unpack_view(x, base);
         }
         if is_collection(ty) {
-            return Ok(V { ty: Some(ty.to_string()), ..V::new(Kind::Coll, x) });
+            return Ok(V {
+                ty: Some(ty.to_string()),
+                ..V::new(Kind::Coll, x)
+            });
         }
         if fixed_key(ty).is_some() {
             // P7-1 B: spill the inline `[N x E]` field into fresh storage
@@ -5922,7 +7258,9 @@ impl<'a> FnGen<'a> {
             return Ok(v);
         }
         match ty {
-            _ if crate::intwidth::of(ty).is_some() => Ok(V::new(if c { Kind::I128 } else { vkind(ty) }, x)),
+            _ if crate::intwidth::of(ty).is_some() => {
+                Ok(V::new(if c { Kind::I128 } else { vkind(ty) }, x))
+            }
             "f64" => Ok(V::new(Kind::F64, x)),
             "bool" => Ok(V::new(Kind::I1, x)),
             "option" | "result" => {
@@ -5935,9 +7273,24 @@ impl<'a> FnGen<'a> {
         }
     }
 
-    pub fn put(&mut self, base: &str, ty: &str, idx: usize, v: &V, fty: &str, c: bool) -> R<String> {
+    pub fn put(
+        &mut self,
+        base: &str,
+        ty: &str,
+        idx: usize,
+        v: &V,
+        fty: &str,
+        c: bool,
+    ) -> R<String> {
         let x = self.pack(v, fty, c)?;
-        self.op(format!("insertvalue {} {}, {} {}, {}", st(ty, c), base, st(fty, c), x, idx))
+        self.op(format!(
+            "insertvalue {} {}, {} {}, {}",
+            st(ty, c),
+            base,
+            st(fty, c),
+            x,
+            idx
+        ))
     }
 
     pub fn get(&mut self, base: &V, ty: &str, idx: usize, fty: &str, c: bool) -> R<V> {
@@ -5947,26 +7300,47 @@ impl<'a> FnGen<'a> {
 
     fn insert_sum_tag(&mut self, ty: &str, c: bool, base: &str, tag: &str) -> R<String> {
         let width = sum_tag_ty(ty, c);
-        let tag = if width == "i64" { self.op(format!("zext i1 {tag} to i64"))? } else { tag.into() };
-        self.op(format!("insertvalue {} {base}, {width} {tag}, 0", st(ty, c)))
+        let tag = if width == "i64" {
+            self.op(format!("zext i1 {tag} to i64"))?
+        } else {
+            tag.into()
+        };
+        self.op(format!(
+            "insertvalue {} {base}, {width} {tag}, 0",
+            st(ty, c)
+        ))
     }
 
     fn unpack_sum_tag(&mut self, ty: &str, c: bool, value: &str) -> R<String> {
         let tag = self.op(format!("extractvalue {} {value}, 0", st(ty, c)))?;
-        if sum_tag_ty(ty, c) == "i64" { self.op(format!("icmp ne i64 {tag}, 0")) } else { Ok(tag) }
+        if sum_tag_ty(ty, c) == "i64" {
+            self.op(format!("icmp ne i64 {tag}, 0"))
+        } else {
+            Ok(tag)
+        }
     }
 
     fn load_sum_tag(&mut self, ty: &str, ptr: &str) -> R<String> {
         let width = sum_tag_ty(ty, false);
         let tag = self.op(format!("load {width}, ptr {ptr}"))?;
-        if width == "i64" { self.op(format!("icmp ne i64 {tag}, 0")) } else { Ok(tag) }
+        if width == "i64" {
+            self.op(format!("icmp ne i64 {tag}, 0"))
+        } else {
+            Ok(tag)
+        }
     }
 
     pub fn tag_of(&mut self, v: &V, c: bool) -> R<String> {
         let ty = need_ty(&v.ty)?.to_string();
-        if is_gopt(&ty) || ty == "option" { return self.unpack_sum_tag(&ty, c, &v.a); }
+        if is_gopt(&ty) || ty == "option" {
+            return self.unpack_sum_tag(&ty, c, &v.a);
+        }
         let tag = self.op(format!("extractvalue {} {}, 0", st(&ty, c), v.a))?;
-        if !c && self.tt.byte_enums.contains(&ty) { self.op(format!("zext i8 {tag} to i64")) } else { Ok(tag) }
+        if !c && self.tt.byte_enums.contains(&ty) {
+            self.op(format!("zext i8 {tag} to i64"))
+        } else {
+            Ok(tag)
+        }
     }
 
     /// `own`: G9 A3, the operand is evaluated in an owning position (code form only).
@@ -5985,14 +7359,25 @@ impl<'a> FnGen<'a> {
         // Look up by name like a Python dict (audit: a linear Vec search is quadratic in the field count). For the same name, the later value wins.
         let mut vals: std::collections::HashMap<&str, V> = std::collections::HashMap::new();
         let fds = t_fields(tt, ty, None)?;
-        let refs: HashSet<&str> = fds.iter().filter(|fd| fd.borrowed).map(|fd| fd.name.as_str()).collect();
+        let refs: HashSet<&str> = fds
+            .iter()
+            .filter(|fd| fd.borrowed)
+            .map(|fd| fd.name.as_str())
+            .collect();
         for fi in &e.fields {
             // Evaluate in source order. R-6g9-2: ownership by type: a `ref` field borrows its value (a place, subview
             // or `from` result), never owns or copies it
             let by_ref = !c && refs.contains(fi.name.as_str());
-            if let Some(t) = expr_ty(&fi.value).as_deref().filter(|t| fixed_key(t).is_some()) {
+            if let Some(t) = expr_ty(&fi.value)
+                .as_deref()
+                .filter(|t| fixed_key(t).is_some())
+            {
                 // P7-1 B: a fixed-array field copies from the value's storage
-                let p = if c { self.cfixed_ptr(&fi.value)? } else { self.fixed_ptr(&fi.value)? };
+                let p = if c {
+                    self.cfixed_ptr(&fi.value)?
+                } else {
+                    self.fixed_ptr(&fi.value)?
+                };
                 vals.insert(fi.name.as_str(), V::agg(p, t));
                 continue;
             }
@@ -6018,7 +7403,11 @@ impl<'a> FnGen<'a> {
         for x in &e.args {
             if let Some(t) = expr_ty(x).as_deref().filter(|t| fixed_key(t).is_some()) {
                 // P7-1 B: a fixed-array variant field copies from the value's storage (like a struct field)
-                let p = if c { self.cfixed_ptr(x)? } else { self.fixed_ptr(x)? };
+                let p = if c {
+                    self.cfixed_ptr(x)?
+                } else {
+                    self.fixed_ptr(x)?
+                };
                 vals.push(V::agg(p, t));
                 continue;
             }
@@ -6027,7 +7416,12 @@ impl<'a> FnGen<'a> {
         let tag = t_variant_index(tt, ty, &e.variant)?;
         let variant = (!e.args.is_empty()).then_some(e.variant.as_str());
         let t = variant_type(tt, ty, variant, c);
-        let mut acc = self.op(format!("insertvalue {} zeroinitializer, {} {}, 0", t, enum_tag_type(tt, ty, c), tag))?;
+        let mut acc = self.op(format!(
+            "insertvalue {} zeroinitializer, {} {}, 0",
+            t,
+            enum_tag_type(tt, ty, c),
+            tag
+        ))?;
         for (i, fd) in t_fields(tt, ty, Some(&e.variant))?.iter().enumerate() {
             let v = vals.get(i).ok_or_else(|| IDX_ERR.to_string())?;
             acc = self.putf(&acc, ty, i, v, fd, Some(&e.variant), c)?;
@@ -6047,15 +7441,30 @@ impl<'a> FnGen<'a> {
             let r = self.insert_sum_tag(&ty, c, "zeroinitializer", "true")?;
             return Ok(V::agg(r, &ty));
         }
-        let a = e.arg.as_ref().ok_or_else(|| "llvmgen: constructor without argument".to_string())?;
+        let a = e
+            .arg
+            .as_ref()
+            .ok_or_else(|| "llvmgen: constructor without argument".to_string())?;
         let x = match expr_ty(a).as_deref().filter(|t| fixed_key(t).is_some()) {
             // L-gaps 20: an `Option<[T; N]>` payload copies from the array's storage (as a fixed variant field)
-            Some(t) => V::agg(if c { self.cfixed_ptr(a)? } else { self.fixed_ptr(a)? }, t),
+            Some(t) => V::agg(
+                if c {
+                    self.cfixed_ptr(a)?
+                } else {
+                    self.fixed_ptr(a)?
+                },
+                t,
+            ),
             None if !c && owns_positive(&ty) && e.name != "Err" => {
                 // consume_payload also treats a bare local as a move in this position.
                 if let Expr::Var(v) = a.as_ref() {
-                    let moved = Expr::Move(Move { line: v.line, col: v.col, name: v.name.clone(),
-                        fields: Vec::new(), ty: v.ty.clone() });
+                    let moved = Expr::Move(Move {
+                        line: v.line,
+                        col: v.col,
+                        name: v.name.clone(),
+                        fields: Vec::new(),
+                        ty: v.ty.clone(),
+                    });
                     self.ev(&moved, true)?
                 } else {
                     self.ev(a, true)?
@@ -6063,14 +7472,25 @@ impl<'a> FnGen<'a> {
             }
             // SD-LANG-14 R-6e-31j: `Some(p)` of an owned extended-record local or `take` param moves it (the slot
             // becomes zero, so its drop frees nothing); any other named extended value is cloned (G9 A3)
-            None if !c && matches!(e.name.as_str(), "Some" | "Ok") && matches!(a.as_ref(), Expr::Var(_)) && self.is_ext(g_arg(&ty)) => {
-                let Expr::Var(v) = a.as_ref() else { unreachable!() };
+            None if !c
+                && matches!(e.name.as_str(), "Some" | "Ok")
+                && matches!(a.as_ref(), Expr::Var(_))
+                && self.is_ext(g_arg(&ty)) =>
+            {
+                let Expr::Var(v) = a.as_ref() else {
+                    unreachable!()
+                };
                 // SD-LANG-17 (b18): a binder of a match on a dead owned local is moved out (its field of the owner is
                 // zeroed), as for `Some(move q)`; Rust moves it out of the by-value match
                 let dead_binder = matches!(self.lookup(&v.name)?, Bind::Ssa(b) if b.k == Kind::Agg && b.mv.as_ref().is_some_and(|m| m.3));
                 if dead_binder || matches!(self.lookup(&v.name)?, Bind::Slot(_)) {
-                    let moved = Expr::Move(Move { line: v.line, col: v.col, name: v.name.clone(),
-                        fields: Vec::new(), ty: v.ty.clone() });
+                    let moved = Expr::Move(Move {
+                        line: v.line,
+                        col: v.col,
+                        name: v.name.clone(),
+                        fields: Vec::new(),
+                        ty: v.ty.clone(),
+                    });
                     self.ev(&moved, true)?
                 } else {
                     self.ev(a, true)?
@@ -6078,7 +7498,9 @@ impl<'a> FnGen<'a> {
             }
             // SD-LANG-15: an extended-record payload built in place (`Some(P { .. })`, a call) is an owning position;
             // a borrowed evaluation would drop the temporary right after the Option took its buffers
-            None if !c && (e.name == "Some" || e.name == "Ok") && self.is_ext(g_arg(&ty)) => self.ev(a, true)?,
+            None if !c && (e.name == "Some" || e.name == "Ok") && self.is_ext(g_arg(&ty)) => {
+                self.ev(a, true)?
+            }
             None => self.evf(a, c, false)?,
         };
         if e.name == "Some" || e.name == "Ok" {
@@ -6097,11 +7519,21 @@ impl<'a> FnGen<'a> {
         if !self.is_ext(x) {
             return Ok(None);
         }
-        let Expr::Var(scv) = &st_.scrutinee else { return Ok(None) };
-        let Bind::Slot(sl) = self.lookup(&scv.name)? else { return Ok(None) };
+        let Expr::Var(scv) = &st_.scrutinee else {
+            return Ok(None);
+        };
+        let Bind::Slot(sl) = self.lookup(&scv.name)? else {
+            return Ok(None);
+        };
         // an `Option<P>` local is not in the scope drop list (only g9_ext types are), so its slot is a plain local
         // whose payload a move may empty; an owned (dropped) slot is fine too
-        let local = self.owned_slot(&sl) || (!self.is_ext_opt(&sl.ty) && self.scopes.iter().skip(1).any(|sc| sc.names.get(&scv.name).is_some()));
+        let local = self.owned_slot(&sl)
+            || (!self.is_ext_opt(&sl.ty)
+                && self
+                    .scopes
+                    .iter()
+                    .skip(1)
+                    .any(|sc| sc.names.get(&scv.name).is_some()));
         if sl.k != Kind::Agg || !local || self.pinned.contains(&scv.name) {
             return Ok(None);
         }
@@ -6143,22 +7575,38 @@ impl<'a> FnGen<'a> {
             if let Some(b0) = arm.binders.first() {
                 if arm.ctor == "Some" || arm.ctor == "Ok" {
                     if st_.mutable_option {
-                        let Expr::Var(v) = &st_.scrutinee else { return Err("missing option place".into()) };
-                        let Bind::Slot(slot) = self.lookup(&v.name)? else { return Err("missing option slot".into()) };
-                        let gp = self.op(format!("getelementptr inbounds {}, ptr {}, i32 0, i32 1", st(&ty, false), slot.a))?;
+                        let Expr::Var(v) = &st_.scrutinee else {
+                            return Err("missing option place".into());
+                        };
+                        let Bind::Slot(slot) = self.lookup(&v.name)? else {
+                            return Err("missing option slot".into());
+                        };
+                        let gp = self.op(format!(
+                            "getelementptr inbounds {}, ptr {}, i32 0, i32 1",
+                            st(&ty, false),
+                            slot.a
+                        ))?;
                         bind.push((b0.clone(), Bind::Slot(V::agg(gp, &x))));
                     } else if let Some(slot) = temporary.clone().or(self.gmatch_owner(st_, &x)?) {
                         // SD-LANG-15: the `Some(q)` binder of an owned `Option<P>` local (P an extended record) that no
                         // arm names again is the payload storage of that local, so `move q` takes the value and zeroes
                         // the payload (the local's drop then frees nothing twice)
-                        let gp = self.op(format!("getelementptr inbounds {}, ptr {}, i32 0, i32 1", st(&ty, false), slot.a))?;
+                        let gp = self.op(format!(
+                            "getelementptr inbounds {}, ptr {}, i32 0, i32 1",
+                            st(&ty, false),
+                            slot.a
+                        ))?;
                         self.payload_slots.insert(gp.clone());
                         bind.push((b0.clone(), Bind::Slot(V::agg(gp, &x))));
                     } else if let Some(slot) = self.gmatch_reassigned(st_, &ty, &arm.body)? {
                         // SD-LANG-17 end audit (B): the arm reassigns the owned `Option<P>` scrutinee, whose
                         // assignment drops the old payload; as in Rust the payload moves into the binder first (the
                         // scrutinee keeps its tag with an empty payload) and the binder is dropped with its arm
-                        let gp = self.op(format!("getelementptr inbounds {}, ptr {}, i32 0, i32 1", st(&ty, false), slot.a))?;
+                        let gp = self.op(format!(
+                            "getelementptr inbounds {}, ptr {}, i32 0, i32 1",
+                            st(&ty, false),
+                            slot.a
+                        ))?;
                         let payload = self.op(format!("load {}, ptr {gp}", lty(&x)))?;
                         self.ins(format!("store {} zeroinitializer, ptr {gp}", lty(&x)))?;
                         let dst = self.new_out(&x);
@@ -6171,20 +7619,37 @@ impl<'a> FnGen<'a> {
                         // `move q` takes the payload out of that field and zeroes it, so the
                         // drop of `o` frees nothing twice (before, q was a bare SSA aggregate and a move loaded it
                         // as if it were a pointer)
-                        let gp = self.op(format!("getelementptr inbounds {}, ptr {}, i32 0, i32 1", st(&ty, false), slot.a))?;
+                        let gp = self.op(format!(
+                            "getelementptr inbounds {}, ptr {}, i32 0, i32 1",
+                            st(&ty, false),
+                            slot.a
+                        ))?;
                         self.payload_slots.insert(gp.clone());
                         bind.push((b0.clone(), Bind::Slot(V::agg(gp, &x))));
                     } else {
-                    let v = self.get(sv, &ty, 1, &x, false)?;
-                    // L-gaps 20: an `Option<[T; N]>` payload is unpacked into fresh storage the binder owns
-                    bind.push((b0.clone(), if fixed_key(&x).is_some() { Bind::Slot(v) } else { Bind::Ssa(v) }));
+                        let v = self.get(sv, &ty, 1, &x, false)?;
+                        // L-gaps 20: an `Option<[T; N]>` payload is unpacked into fresh storage the binder owns
+                        bind.push((
+                            b0.clone(),
+                            if fixed_key(&x).is_some() {
+                                Bind::Slot(v)
+                            } else {
+                                Bind::Ssa(v)
+                            },
+                        ));
                     }
                 } else {
                     let v = self.get(sv, &ty, 2, g_error(&ty), false)?;
                     bind.push((b0.clone(), Bind::Ssa(v)));
                 }
             }
-            let slots: Vec<String> = bind.iter().filter_map(|(_, b)| match b { Bind::Slot(v) => Some(v.a.clone()), _ => None }).collect();
+            let slots: Vec<String> = bind
+                .iter()
+                .filter_map(|(_, b)| match b {
+                    Bind::Slot(v) => Some(v.a.clone()),
+                    _ => None,
+                })
+                .collect();
             let reached = self.run_block_with_owner(&arm.body, bind, false, owner)?;
             // a binder owns its payload slot only inside its own arm
             for a in &slots {
@@ -6216,7 +7681,9 @@ impl<'a> FnGen<'a> {
         if path.is_empty() {
             return Ok(None);
         }
-        let Bind::Slot(rs) = self.lookup(&rv.name)? else { return Ok(None) };
+        let Bind::Slot(rs) = self.lookup(&rv.name)? else {
+            return Ok(None);
+        };
         // LG7-3 (audit F1): the root may be an owning `Some(b)` binder (its payload slot), not only an owned local
         if rs.k != Kind::Agg || !(self.owned_slot(&rs) || self.payload_slots.contains(&rs.a)) {
             return Ok(None);
@@ -6245,8 +7712,13 @@ impl<'a> FnGen<'a> {
             return Ok(None);
         }
         if let Expr::Var(scv) = &st_.scrutinee {
-            let Bind::Slot(sl) = self.lookup(&scv.name)? else { return Ok(None) };
-            if sl.k != Kind::Agg || !self.owned_slot(&sl) || !crate::refine::assigned_names(body).contains(&scv.name) {
+            let Bind::Slot(sl) = self.lookup(&scv.name)? else {
+                return Ok(None);
+            };
+            if sl.k != Kind::Agg
+                || !self.owned_slot(&sl)
+                || !crate::refine::assigned_names(body).contains(&scv.name)
+            {
                 return Ok(None);
             }
             return Ok(Some(sl));
@@ -6258,7 +7730,9 @@ impl<'a> FnGen<'a> {
         if path.is_empty() {
             return Ok(None);
         }
-        let Bind::Slot(rs) = self.lookup(&rv.name)? else { return Ok(None) };
+        let Bind::Slot(rs) = self.lookup(&rv.name)? else {
+            return Ok(None);
+        };
         if rs.k != Kind::Agg || !self.owned_slot(&rs) {
             return Ok(None);
         }
@@ -6324,7 +7798,11 @@ impl<'a> FnGen<'a> {
             // G3: widen the payload (and the Result error); the unused payload stays zero
             let xt = g_arg(ty).to_string();
             let t = self.unpack_sum_tag(ty, false, &x.a)?;
-            let mut acc = self.op(format!("insertvalue {} zeroinitializer, i1 {}, 0", st(ty, true), t))?;
+            let mut acc = self.op(format!(
+                "insertvalue {} zeroinitializer, i1 {}, 0",
+                st(ty, true),
+                t
+            ))?;
             if xt != "unit" {
                 // LB8: the Ok slot of Result<(), E> is zero-sized
                 let px = self.get(x, ty, 1, &xt, false)?;
@@ -6352,8 +7830,16 @@ impl<'a> FnGen<'a> {
             }
             TypeDecl::Enum(ed) => {
                 let tag = self.tag_of(x, false)?;
-                let base = self.op(format!("insertvalue {} zeroinitializer, i64 {}, 0", st(ty, true), tag))?;
-                let vs: Vec<&VariantDecl> = ed.variants.iter().filter(|v| !v.fields.is_empty()).collect();
+                let base = self.op(format!(
+                    "insertvalue {} zeroinitializer, i64 {}, 0",
+                    st(ty, true),
+                    tag
+                ))?;
+                let vs: Vec<&VariantDecl> = ed
+                    .variants
+                    .iter()
+                    .filter(|v| !v.fields.is_empty())
+                    .collect();
                 if vs.is_empty() {
                     return Ok(V::agg(base, ty));
                 }
@@ -6365,9 +7851,18 @@ impl<'a> FnGen<'a> {
                 }
                 let mut cases: Vec<String> = Vec::new();
                 for (v, l) in vs.iter().zip(&lbls) {
-                    cases.push(format!("i64 {}, label %{}", t_variant_index(tt, ty, &v.name)?, l));
+                    cases.push(format!(
+                        "i64 {}, label %{}",
+                        t_variant_index(tt, ty, &v.name)?,
+                        l
+                    ));
                 }
-                self.term(format!("switch i64 {}, label %{} [ {} ]", tag, join, cases.join(" ")))?;
+                self.term(format!(
+                    "switch i64 {}, label %{} [ {} ]",
+                    tag,
+                    join,
+                    cases.join(" ")
+                ))?;
                 let mut entries: Vec<(String, String)> = vec![(base.clone(), lcur)];
                 for (v, l) in vs.iter().zip(&lbls) {
                     self.place(l);
@@ -6386,14 +7881,25 @@ impl<'a> FnGen<'a> {
                     self.br(&join)?;
                 }
                 self.place(&join);
-                let ents: Vec<String> = entries.iter().map(|(a, b)| format!("[ {}, %{} ]", a, b)).collect();
+                let ents: Vec<String> = entries
+                    .iter()
+                    .map(|(a, b)| format!("[ {}, %{} ]", a, b))
+                    .collect();
                 let r = self.op(format!("phi {} {}", st(ty, true), ents.join(", ")))?;
                 Ok(V::agg(r, ty))
             }
         }
     }
 
-    fn fields_eq(&mut self, l: &V, r: &V, ty: &str, fds: &[FieldDecl], variant: Option<&str>, c: bool) -> R<String> {
+    fn fields_eq(
+        &mut self,
+        l: &V,
+        r: &V,
+        ty: &str,
+        fds: &[FieldDecl],
+        variant: Option<&str>,
+        c: bool,
+    ) -> R<String> {
         let tt = self.tt;
         let mut acc = "true".to_string();
         for (i, f) in fds.iter().enumerate() {
@@ -6405,10 +7911,17 @@ impl<'a> FnGen<'a> {
                 (self.get(l, ty, j, &f.ty, c)?, self.get(r, ty, j, &f.ty, c)?)
             } else {
                 // SD-LANG-3 R-6e-30: code values may use the union layout; read the field as `match` does
-                (self.getf(l, ty, i, f, variant, false)?, self.getf(r, ty, i, f, variant, false)?)
+                (
+                    self.getf(l, ty, i, f, variant, false)?,
+                    self.getf(r, ty, i, f, variant, false)?,
+                )
             };
             let e = self.ceq_at(&lx, &rx, &f.ty, c)?;
-            acc = if acc == "true" { e } else { self.op(format!("and i1 {}, {}", acc, e))? };
+            acc = if acc == "true" {
+                e
+            } else {
+                self.op(format!("and i1 {}, {}", acc, e))?
+            };
         }
         Ok(acc)
     }
@@ -6429,7 +7942,9 @@ impl<'a> FnGen<'a> {
             }
         }
         match ty {
-            _ if crate::intwidth::of(ty).is_some() => return self.op(format!("icmp eq i128 {}, {}", l.a, r.a)),
+            _ if crate::intwidth::of(ty).is_some() => {
+                return self.op(format!("icmp eq i128 {}, {}", l.a, r.a))
+            }
             "bool" => return self.op(format!("icmp eq i1 {}, {}", l.a, r.a)),
             "option" | "result" => {
                 let te = self.op(format!("icmp eq i1 {}, {}", l.a, r.a))?;
@@ -6480,7 +7995,11 @@ impl<'a> FnGen<'a> {
                 let tl = self.tag_of(l, c)?;
                 let tr = self.tag_of(r, c)?;
                 let teq = self.op(format!("icmp eq i64 {}, {}", tl, tr))?;
-                let vs: Vec<&VariantDecl> = ed.variants.iter().filter(|v| !v.fields.is_empty()).collect();
+                let vs: Vec<&VariantDecl> = ed
+                    .variants
+                    .iter()
+                    .filter(|v| !v.fields.is_empty())
+                    .collect();
                 if vs.is_empty() {
                     return Ok(teq);
                 }
@@ -6497,9 +8016,18 @@ impl<'a> FnGen<'a> {
                 self.place(&same);
                 let mut cases: Vec<String> = Vec::new();
                 for (v, lb) in vs.iter().zip(&lbls) {
-                    cases.push(format!("i64 {}, label %{}", t_variant_index(tt, ty, &v.name)?, lb));
+                    cases.push(format!(
+                        "i64 {}, label %{}",
+                        t_variant_index(tt, ty, &v.name)?,
+                        lb
+                    ));
                 }
-                self.term(format!("switch i64 {}, label %{} [ {} ]", tl, dflt, cases.join(" ")))?;
+                self.term(format!(
+                    "switch i64 {}, label %{} [ {} ]",
+                    tl,
+                    dflt,
+                    cases.join(" ")
+                ))?;
                 self.place(&dflt); // same tag, variant with no fields
                 entries.push(("true".to_string(), dflt.clone()));
                 self.br(&end)?;
@@ -6510,7 +8038,10 @@ impl<'a> FnGen<'a> {
                     self.br(&end)?;
                 }
                 self.place(&end);
-                let ents: Vec<String> = entries.iter().map(|(a, b)| format!("[ {}, %{} ]", a, b)).collect();
+                let ents: Vec<String> = entries
+                    .iter()
+                    .map(|(a, b)| format!("[ {}, %{} ]", a, b))
+                    .collect();
                 self.op(format!("phi i1 {}", ents.join(", ")))
             }
         }
@@ -6540,10 +8071,15 @@ impl<'a> FnGen<'a> {
             if fixed_key(&p.ty).is_some() {
                 // P7-1: the callee's own copy (by value) or the caller's array (inout)
                 names.insert(p.name.clone(), Bind::Slot(V::agg(format!("%p.{n}"), &p.ty)));
-            } else if p.mode_pos.is_some() && is_array_name(&p.ty) && self.m.resize_params.contains(&(f.name.clone(), i)) {
+            } else if p.mode_pos.is_some()
+                && is_array_name(&p.ty)
+                && self.m.resize_params.contains(&(f.name.clone(), i))
+            {
                 let slot = self.array_slot(format!("%p.{n}"), &p.ty)?;
                 names.insert(p.name.clone(), Bind::Slot(slot));
-            } else if p.mode_pos.is_some() && (matches!(p.ty.as_str(), "bool" | "f64") || crate::intwidth::of(&p.ty).is_some()) {
+            } else if p.mode_pos.is_some()
+                && (matches!(p.ty.as_str(), "bool" | "f64") || crate::intwidth::of(&p.ty).is_some())
+            {
                 let slot = V::new(vkind(&p.ty), format!("%p.{n}"));
                 names.insert(p.name.clone(), Bind::Slot(slot));
             } else if is_arr_name(&p.ty) {
@@ -6563,15 +8099,24 @@ impl<'a> FnGen<'a> {
                     names.insert(p.name.clone(), Bind::Ssa(av));
                 }
             } else if p.ty == "bool" {
-                names.insert(p.name.clone(), Bind::Ssa(V::new(Kind::I1, format!("%p.{}", n))));
+                names.insert(
+                    p.name.clone(),
+                    Bind::Ssa(V::new(Kind::I1, format!("%p.{}", n))),
+                );
             } else if p.ty == "f64" || crate::intwidth::of(&p.ty).is_some() {
-                names.insert(p.name.clone(), Bind::Ssa(V::new(vkind(&p.ty), format!("%p.{}", n))));
+                names.insert(
+                    p.name.clone(),
+                    Bind::Ssa(V::new(vkind(&p.ty), format!("%p.{}", n))),
+                );
             } else if is_collection(&p.ty) {
                 // G6 A3
                 self.bridge |= native_map_value(&p.ty).is_none();
                 if p.mode_pos.is_some() && p.ty.starts_with("hashmap<") {
                     // map_insert takes and restores the handle in the caller's slot.
-                    let sl = V { ty: Some(p.ty.clone()), ..V::new(Kind::Coll, format!("%p.{n}")) };
+                    let sl = V {
+                        ty: Some(p.ty.clone()),
+                        ..V::new(Kind::Coll, format!("%p.{n}"))
+                    };
                     names.insert(p.name.clone(), Bind::Slot(sl));
                 } else if p.take {
                     // consuming parameter: an owner slot (the callee drops it unless it is moved out)
@@ -6597,7 +8142,10 @@ impl<'a> FnGen<'a> {
                     );
                 }
             } else if p.mode_pos.is_some() && is_agg(&p.ty) {
-                names.insert(p.name.clone(), Bind::Slot(V::agg(format!("%p.{}", n), &p.ty)));
+                names.insert(
+                    p.name.clone(),
+                    Bind::Slot(V::agg(format!("%p.{}", n), &p.ty)),
+                );
             } else if p.take && self.record_option(&p.ty) {
                 // The ABI passes this Option by value. Give the callee a movable owner slot.
                 let sl = self.new_slot(&p.name, &p.ty)?;
@@ -6612,16 +8160,25 @@ impl<'a> FnGen<'a> {
             } else if self.is_ext(&p.ty) {
                 // G9 A3: a read view of caller-owned storage; never dropped here
                 let pv = self.op(format!("load {}, ptr %p.{}", lty(&p.ty), n))?;
-                names.insert(p.name.clone(), Bind::Ssa(V::agg_p(pv, &p.ty, format!("%p.{}", n))));
+                names.insert(
+                    p.name.clone(),
+                    Bind::Ssa(V::agg_p(pv, &p.ty, format!("%p.{}", n))),
+                );
             } else if is_agg(&p.ty) {
-                names.insert(p.name.clone(), Bind::Ssa(V::agg(format!("%p.{}", n), &p.ty)));
+                names.insert(
+                    p.name.clone(),
+                    Bind::Ssa(V::agg(format!("%p.{}", n), &p.ty)),
+                );
             } else {
                 let t = self.op(format!("extractvalue {} %p.{}, 0", OPT, n))?;
                 let v = self.op(format!("extractvalue {} %p.{}, 1", OPT, n))?;
                 names.insert(p.name.clone(), Bind::Ssa(V::with_b(Kind::Opt, t, v)));
             }
         }
-        self.scopes.push(Scope { names, arrays: owned });
+        self.scopes.push(Scope {
+            names,
+            arrays: owned,
+        });
         Ok(())
     }
 
@@ -6641,7 +8198,10 @@ impl<'a> FnGen<'a> {
             self.term("ret void".to_string())
         } else if rt == "unit" {
             self.term("ret void".to_string())
-        } else if crate::intwidth::of(rt).is_some() || matches!(rt, "bool" | "f64") || is_collection(rt) {
+        } else if crate::intwidth::of(rt).is_some()
+            || matches!(rt, "bool" | "f64")
+            || is_collection(rt)
+        {
             self.term(format!("ret {} {}", lty(rt), v.a))
         } else {
             let g = self.agg(v)?;
@@ -6659,7 +8219,13 @@ impl<'a> FnGen<'a> {
         self.run_block_with_owner(stmts, bind, lp, None)
     }
 
-    fn run_block_with_owner(&mut self, stmts: &[Stmt], bind: Vec<(String, Bind)>, lp: bool, own: Option<Slot>) -> R<bool> {
+    fn run_block_with_owner(
+        &mut self,
+        stmts: &[Stmt],
+        bind: Vec<(String, Bind)>,
+        lp: bool,
+        own: Option<Slot>,
+    ) -> R<bool> {
         self.push_scope();
         let decls: HashSet<String> = bind.iter().map(|(k, _)| k.clone()).collect();
         if !bind.is_empty() || own.is_some() {
@@ -6694,7 +8260,13 @@ impl<'a> FnGen<'a> {
                 Stmt::Return(r) => r.value.as_ref(),
                 _ => None,
             }
-            .and_then(|e| if let Expr::Var(x) = e { Some(x.name.clone()) } else { None });
+            .and_then(|e| {
+                if let Expr::Var(x) = e {
+                    Some(x.name.clone())
+                } else {
+                    None
+                }
+            });
             if self.frames.len() == 1 {
                 self.overwritten_payload(s, stmts.get(i + 1))?;
             }
@@ -6719,8 +8291,12 @@ impl<'a> FnGen<'a> {
     /// final, whole-value use on each path; the ordinary move lowering empties the payload slot.
     fn overwritten_payload(&mut self, stmt: &Stmt, next: Option<&Stmt>) -> R<()> {
         self.payload_moves.clear();
-        let (Stmt::Match(m), Some(Stmt::Assign(a))) = (stmt, next) else { return Ok(()) };
-        let Expr::Var(o) = &m.scrutinee else { return Ok(()) };
+        let (Stmt::Match(m), Some(Stmt::Assign(a))) = (stmt, next) else {
+            return Ok(());
+        };
+        let Expr::Var(o) = &m.scrutinee else {
+            return Ok(());
+        };
         if !self.may_take() || a.deref || a.name != o.name {
             return Ok(());
         }
@@ -6730,20 +8306,32 @@ impl<'a> FnGen<'a> {
         let mut viewing = false;
         crate::foreign_shim::walk_stmts(&self.f.body, &mut |node| {
             if let crate::foreign_shim::Node::Let(l) = node {
-                viewing |= l.borrowed || self.tt.decl(&l.ty).is_some_and(crate::borrowed::borrowing_decl);
+                viewing |= l.borrowed
+                    || self
+                        .tt
+                        .decl(&l.ty)
+                        .is_some_and(crate::borrowed::borrowing_decl);
             }
         });
         if viewing {
             return Ok(());
         }
         let ty = need_ty(&o.ty)?;
-        if !self.record_option(ty) || !self.gmatch_owner(m, g_arg(ty))?.is_some_and(|sl| self.owned_slot(&sl)) {
+        if !self.record_option(ty)
+            || !self
+                .gmatch_owner(m, g_arg(ty))?
+                .is_some_and(|sl| self.owned_slot(&sl))
+        {
             return Ok(());
         }
         let mut names = HashSet::new();
         crate::refine::expr_names(&a.value, &mut names);
-        if names.contains(&o.name) { return Ok(()); }
-        let Some(arm) = m.arms.iter().find(|a| a.ctor == "Some") else { return Ok(()) };
+        if names.contains(&o.name) {
+            return Ok(());
+        }
+        let Some(arm) = m.arms.iter().find(|a| a.ctor == "Some") else {
+            return Ok(());
+        };
         if let Some(q) = arm.binders.first() {
             self.mark_payload_moves(&arm.body, q);
         }
@@ -6754,8 +8342,15 @@ impl<'a> FnGen<'a> {
         let mut names = HashSet::new();
         for (i, s) in body.iter().enumerate().rev() {
             crate::refine::stmt_names(std::slice::from_ref(s), &mut names);
-            if !names.contains(q) { continue; }
-            if body[..i].iter().any(|st| matches!(st, Stmt::Let(l) if l.name == q)) { return; }
+            if !names.contains(q) {
+                continue;
+            }
+            if body[..i]
+                .iter()
+                .any(|st| matches!(st, Stmt::Let(l) if l.name == q))
+            {
+                return;
+            }
             let value = match s {
                 Stmt::Let(l) if !l.borrowed && l.name != q => &l.value,
                 Stmt::Assign(a) if !a.deref && a.name != q => &a.value,
@@ -6795,16 +8390,25 @@ impl<'a> FnGen<'a> {
     /// same block that does not name local `name`, so `name` is dead even inside a loop body (control leaves the
     /// function before any later iteration); an owned (take) parameter in scope 0 is never dead here
     pub fn return_next(&self, name: &str) -> bool {
-        let Some(fr) = self.frames.last() else { return false };
+        let Some(fr) = self.frames.last() else {
+            return false;
+        };
         if !fr.3 || fr.1.contains(name) {
             return false;
         }
-        let Ok(Bind::Slot(v)) = self.lookup(name) else { return false };
-        !self.scopes.first().is_some_and(|sc| sc.arrays.iter().any(|y| y.a == v.a))
+        let Ok(Bind::Slot(v)) = self.lookup(name) else {
+            return false;
+        };
+        !self
+            .scopes
+            .first()
+            .is_some_and(|sc| sc.arrays.iter().any(|y| y.a == v.a))
     }
 
     fn guard_buffer_elem(&mut self, ty: Option<&str>, value: &str) -> R<()> {
-        if self.verified { return Ok(()); }
+        if self.verified {
+            return Ok(());
+        }
         let (max, range) = match ty {
             Some(ARRAY_U8) => (255, "u8 0..=255"),
             Some(ARRAY_U16) => (65535, "u16 0..=65535"),
@@ -6818,10 +8422,21 @@ impl<'a> FnGen<'a> {
     /// an inout view source, which may shrink), plus the element range for u8 and u16.
     fn resize_guards(&mut self, src: &V, cnt: &V, v: &V, scratch: bool) -> R<()> {
         if !self.verified {
-            let lo = self.op(format!("icmp sle i64 {}, {}", if scratch { "0" } else { src.b.as_str() }, cnt.a))?;
+            let lo = self.op(format!(
+                "icmp sle i64 {}, {}",
+                if scratch { "0" } else { src.b.as_str() },
+                cnt.a
+            ))?;
             let hi = self.op(format!("icmp ule i64 {}, 1099511627776", cnt.a))?;
             let ok = self.op(format!("and i1 {}, {}", lo, hi))?;
-            self.guard(&ok, Fail::Panic1("pruv_panic_arith", "resize length outside len..2^40".to_string()), false)?;
+            self.guard(
+                &ok,
+                Fail::Panic1(
+                    "pruv_panic_arith",
+                    "resize length outside len..2^40".to_string(),
+                ),
+                false,
+            )?;
             self.guard_buffer_elem(src.ty.as_deref(), &v.a)?;
         }
         Ok(())
@@ -6829,11 +8444,19 @@ impl<'a> FnGen<'a> {
 
     /// Apply a self-assigned resize or truncate to an owned local or inout array slot.
     fn regrow_assign(&mut self, name: &str, value: &Expr, sl: &Slot) -> R<bool> {
-        let Expr::Call(c) = value else { return Ok(false) };
-        if self.cost || sl.k != Kind::Arr || !matches!(c.name.as_str(), "resize" | "truncate") || self.funcs.contains_key(&c.name) {
+        let Expr::Call(c) = value else {
+            return Ok(false);
+        };
+        if self.cost
+            || sl.k != Kind::Arr
+            || !matches!(c.name.as_str(), "resize" | "truncate")
+            || self.funcs.contains_key(&c.name)
+        {
             return Ok(false);
         }
-        let Expr::Var(x) = &c.args[0] else { return Ok(false) };
+        let Expr::Var(x) = &c.args[0] else {
+            return Ok(false);
+        };
         if x.name != name {
             return Ok(false);
         }
@@ -6855,11 +8478,18 @@ impl<'a> FnGen<'a> {
 
     /// Apply a self-assigned resize or truncate to an owned buffer field.
     fn regrow_field(&mut self, st: &FieldAssign, sl: &Slot) -> R<bool> {
-        let Expr::Call(c) = &st.value else { return Ok(false) };
-        if self.cost || !matches!(c.name.as_str(), "resize" | "truncate") || self.funcs.contains_key(&c.name) {
+        let Expr::Call(c) = &st.value else {
+            return Ok(false);
+        };
+        if self.cost
+            || !matches!(c.name.as_str(), "resize" | "truncate")
+            || self.funcs.contains_key(&c.name)
+        {
             return Ok(false);
         }
-        let Some(sty) = sl.ty.clone() else { return Ok(false) };
+        let Some(sty) = sl.ty.clone() else {
+            return Ok(false);
+        };
         if !self.is_ext(&sty) || !matches!(self.tt.decl(&sty), Some(TypeDecl::Struct(_))) {
             return Ok(false);
         }
@@ -6884,7 +8514,10 @@ impl<'a> FnGen<'a> {
             return Ok(false);
         }
         if c.name == "truncate" {
-            let length = self.op(format!("getelementptr inbounds {}, ptr {}, i32 0, i32 1", ARR, gp))?;
+            let length = self.op(format!(
+                "getelementptr inbounds {}, ptr {}, i32 0, i32 1",
+                ARR, gp
+            ))?;
             self.truncate_len(c, &length)?;
             return Ok(true);
         }
@@ -6925,10 +8558,16 @@ impl<'a> FnGen<'a> {
         let q = if src.ty.as_deref() == Some(ARRAY_BOOL) {
             let z = self.op(format!("zext i1 {} to i64", v.a))?;
             self.m.regrow_u8 = true;
-            self.op(format!("call ptr @pruv_regrow_u8(ptr {}, i64 {}, i64 {}, i64 {}, i64 {})", src.a, cap, src.b, cnt.a, z))?
+            self.op(format!(
+                "call ptr @pruv_regrow_u8(ptr {}, i64 {}, i64 {}, i64 {}, i64 {})",
+                src.a, cap, src.b, cnt.a, z
+            ))?
         } else if src.ty.as_deref() == Some(ARRAY_U8) {
             self.m.regrow_u8 = true;
-            self.op(format!("call ptr @pruv_regrow_u8(ptr {}, i64 {}, i64 {}, i64 {}, i64 {})", src.a, cap, src.b, cnt.a, v.a))?
+            self.op(format!(
+                "call ptr @pruv_regrow_u8(ptr {}, i64 {}, i64 {}, i64 {}, i64 {})",
+                src.a, cap, src.b, cnt.a, v.a
+            ))?
         } else if buffer_layout(src) != "i64" {
             let size = buffer_size(src);
             self.m.regrow_narrow = true;
@@ -6939,7 +8578,10 @@ impl<'a> FnGen<'a> {
         } else {
             self.m.regrow_i64 = true;
             let fill = self.fill_word(v)?;
-            self.op(format!("call ptr @pruv_regrow(ptr {}, i64 {}, i64 {}, i64 {}, i64 {fill})", src.a, cap, src.b, cnt.a))?
+            self.op(format!(
+                "call ptr @pruv_regrow(ptr {}, i64 {}, i64 {}, i64 {}, i64 {fill})",
+                src.a, cap, src.b, cnt.a
+            ))?
         };
         let gt = self.op(format!("icmp sgt i64 {}, {}", cnt.a, cap))?;
         let nc = self.op(format!("select i1 {}, i64 {}, i64 {}", gt, cnt.a, cap))?;
@@ -6950,15 +8592,26 @@ impl<'a> FnGen<'a> {
     fn update_array_handoff(&mut self, src: &V, data: &str, cap: &str) -> R<()> {
         if self.m.tuple_handoffs || self.m.enum_handoffs && src.ty.as_deref() == Some(ARRAY_U8) {
             let size = buffer_size(src);
-            let bytes = if size == 1 { cap.to_owned() } else { self.op(format!("mul i64 {cap}, {size}"))? };
-            self.ins(format!("call void @pruv_handoff_update(ptr {}, ptr {data}, i64 {bytes})", src.a))?;
+            let bytes = if size == 1 {
+                cap.to_owned()
+            } else {
+                self.op(format!("mul i64 {cap}, {size}"))?
+            };
+            self.ins(format!(
+                "call void @pruv_handoff_update(ptr {}, ptr {data}, i64 {bytes})",
+                src.a
+            ))?;
         }
         Ok(())
     }
 
     fn truncate_guard(&mut self, old_len: &str, new_len: &str) -> R<()> {
         let ok = self.op(format!("icmp ule i64 {new_len}, {old_len}"))?;
-        self.guard(&ok, Fail::Panic1("pruv_panic_arith", "truncate length outside 0..len".into()), false)
+        self.guard(
+            &ok,
+            Fail::Panic1("pruv_panic_arith", "truncate length outside 0..len".into()),
+            false,
+        )
     }
 
     fn truncate_len(&mut self, c: &Call, length: &str) -> R<()> {
@@ -6971,9 +8624,13 @@ impl<'a> FnGen<'a> {
     }
 
     fn array_grow_stmt(&mut self, c: &Call) -> R<V> {
-        let Expr::InoutArg(dest) = &c.args[0] else { return Err("missing inout place".into()); };
+        let Expr::InoutArg(dest) = &c.args[0] else {
+            return Err("missing inout place".into());
+        };
         let slot = if let Expr::Var(var) = dest.expr.as_ref() {
-            let Bind::Slot(slot) = self.lookup(&var.name)? else { return Err("array needs owned storage".into()); };
+            let Bind::Slot(slot) = self.lookup(&var.name)? else {
+                return Err("array needs owned storage".into());
+            };
             slot
         } else {
             let ptr = self.inout_place_ptr(&dest.expr)?;
@@ -6986,7 +8643,11 @@ impl<'a> FnGen<'a> {
             let cnt = self.ev(&c.args[1], false)?;
             if !self.verified {
                 let ok = self.op(format!("icmp sge i64 {}, 0", cnt.a))?;
-                self.guard(&ok, Fail::RequiresFreed("arr_truncate".into(), "n >= 0".into()), false)?;
+                self.guard(
+                    &ok,
+                    Fail::RequiresFreed("arr_truncate".into(), "n >= 0".into()),
+                    false,
+                )?;
             }
             let less = self.op(format!("icmp slt i64 {}, {}", cnt.a, src.b))?;
             let len = self.op(format!("select i1 {less}, i64 {}, i64 {}", cnt.a, src.b))?;
@@ -6996,7 +8657,10 @@ impl<'a> FnGen<'a> {
         let fixed_src = if c.name == "arr_append" {
             expr_ty(&c.args[1]).as_ref().and_then(|t| {
                 let t = crate::gtype::GType::from_key(t);
-                t.fixed_parts().and_then(|(el, n)| crate::gtype::GType::array_of(el).map(|b| (b.to_key(), n, *el == crate::gtype::GType::i64())))
+                t.fixed_parts().and_then(|(el, n)| {
+                    crate::gtype::GType::array_of(el)
+                        .map(|b| (b.to_key(), n, *el == crate::gtype::GType::i64()))
+                })
             })
         } else {
             None
@@ -7043,8 +8707,16 @@ impl<'a> FnGen<'a> {
         };
         if push {
             // R-6g4-2a: the 2^40 length stop is emitted in verified code too (hand capacity overflow stop)
-            let ok = self.op(format!("icmp ule i64 {}, {}", src.b, 1099511627776i64 - values.len() as i64))?;
-            self.guard(&ok, Fail::Panic1("pruv_panic_arith", "arr_push length exceeds 2^40".into()), false)?;
+            let ok = self.op(format!(
+                "icmp ule i64 {}, {}",
+                src.b,
+                1099511627776i64 - values.len() as i64
+            ))?;
+            self.guard(
+                &ok,
+                Fail::Panic1("pruv_panic_arith", "arr_push length exceeds 2^40".into()),
+                false,
+            )?;
         }
         if !self.verified {
             if let Some((start, count)) = &append {
@@ -7057,22 +8729,43 @@ impl<'a> FnGen<'a> {
                 self.guard(&ok, Fail::Oob(start.clone(), value.b.clone()), false)?;
                 let remaining = self.op(format!("sub i64 1099511627776, {}", src.b))?;
                 let ok = self.op(format!("icmp sle i64 {count}, {remaining}"))?;
-                self.guard(&ok, Fail::Panic1("pruv_panic_arith", "arr_append length exceeds 2^40".into()), false)?;
+                self.guard(
+                    &ok,
+                    Fail::Panic1("pruv_panic_arith", "arr_append length exceeds 2^40".into()),
+                    false,
+                )?;
             } else if push {
                 for v in &values {
                     self.guard_buffer_elem(src.ty.as_deref(), v)?;
                 }
             } else {
                 let ok = self.op(format!("icmp ule i64 {}, 1099511627776", value.a))?;
-                self.guard(&ok, Fail::Panic1("pruv_panic_arith", "arr_reserve length outside 0..2^40".into()), false)?;
+                self.guard(
+                    &ok,
+                    Fail::Panic1(
+                        "pruv_panic_arith",
+                        "arr_reserve length outside 0..2^40".into(),
+                    ),
+                    false,
+                )?;
             }
         }
         let pushed = values.len().to_string();
-        let added = if push { &pushed } else if let Some((_, count)) = &append { count } else { &value.a };
+        let added = if push {
+            &pushed
+        } else if let Some((_, count)) = &append {
+            count
+        } else {
+            &value.a
+        };
         let need = self.op(format!("add i64 {}, {added}", src.b))?;
         // Reserve permits len + n > 2^40. Reserving through the limit still leaves
         // room for every length reachable by a subsequent push or append.
-        let need = if push || append.is_some() { need } else { self.bounded_capacity(&need)? };
+        let need = if push || append.is_some() {
+            need
+        } else {
+            self.bounded_capacity(&need)?
+        };
         let cap = capof(&src);
         let grow = self.op(format!("icmp ult i64 {cap}, {need}"))?;
         let before = self.cur.clone();
@@ -7093,20 +8786,36 @@ impl<'a> FnGen<'a> {
         let ty = elem_ir(&src);
         let size = buffer_size(&src);
         self.m.raw_regrow = true;
-        let newptr = self.op(format!("call ptr @pruv_regrow_v2(ptr {}, i64 {cap}, i64 {newcap}, i64 {size}, i64 {size})", src.a))?;
+        let newptr = self.op(format!(
+            "call ptr @pruv_regrow_v2(ptr {}, i64 {cap}, i64 {newcap}, i64 {size}, i64 {size})",
+            src.a
+        ))?;
         self.update_array_handoff(&src, &newptr, &newcap)?;
         self.ins(format!("store ptr {newptr}, ptr {}", slot.a))?;
         self.ins(format!("store i64 {newcap}, ptr {}", need_c(&slot.c)?))?;
         self.br(&done)?;
         self.place(&done);
         if push || append.is_some() {
-            let ptr = self.op(format!("phi ptr [ {}, %{before} ], [ {newptr}, %{regrow} ]", src.a))?;
-            let dst = self.op(format!("getelementptr inbounds {ty}, ptr {ptr}, i64 {}", src.b))?;
+            let ptr = self.op(format!(
+                "phi ptr [ {}, %{before} ], [ {newptr}, %{regrow} ]",
+                src.a
+            ))?;
+            let dst = self.op(format!(
+                "getelementptr inbounds {ty}, ptr {ptr}, i64 {}",
+                src.b
+            ))?;
             if let Some((start, count)) = append {
                 let src_ty = elem_ir(&value);
-                let inp = self.op(format!("getelementptr inbounds {src_ty}, ptr {}, i64 {start}", value.a))?;
+                let inp = self.op(format!(
+                    "getelementptr inbounds {src_ty}, ptr {}, i64 {start}",
+                    value.a
+                ))?;
                 if ty == src_ty {
-                    let size_bytes = if size == 1 { count } else { self.op(format!("mul nuw nsw i64 {count}, {size}"))? };
+                    let size_bytes = if size == 1 {
+                        count
+                    } else {
+                        self.op(format!("mul nuw nsw i64 {count}, {size}"))?
+                    };
                     self.ins(format!("call void @llvm.memcpy.p0.p0.i64(ptr {dst}, ptr {inp}, i64 {size_bytes}, i1 false)"))?;
                 } else {
                     self.append_widen(&dst, &inp, &count)?;
@@ -7120,7 +8829,11 @@ impl<'a> FnGen<'a> {
                     } else {
                         v
                     };
-                    let at = if i == 0 { dst.clone() } else { self.op(format!("getelementptr inbounds {ty}, ptr {dst}, i64 {i}"))? };
+                    let at = if i == 0 {
+                        dst.clone()
+                    } else {
+                        self.op(format!("getelementptr inbounds {ty}, ptr {dst}, i64 {i}"))?
+                    };
                     self.ins(format!("store {ty} {elem}, ptr {at}"))?;
                 }
             }
@@ -7173,8 +8886,11 @@ impl<'a> FnGen<'a> {
             match x {
                 Expr::Var(v) => *counts.entry(v.name.clone()).or_insert(0) += 1,
                 Expr::Move(v) => *counts.entry(v.name.clone()).or_insert(0) += 1,
-                Expr::Call(c) if matches!(c.args.first(), Some(Expr::Var(_)))
-                    && ((c.name == "str_from_utf8" && c.args.len() == 1) || (c.name == "resize" && c.args.len() == 3)) => {
+                Expr::Call(c)
+                    if matches!(c.args.first(), Some(Expr::Var(_)))
+                        && ((c.name == "str_from_utf8" && c.args.len() == 1)
+                            || (c.name == "resize" && c.args.len() == 3)) =>
+                {
                     calls.push(c)
                 }
                 _ => {}
@@ -7189,22 +8905,33 @@ impl<'a> FnGen<'a> {
             walk(e, &mut counts, &mut calls);
         }
         for c in calls {
-            let Some(Expr::Var(x)) = c.args.first() else { continue };
+            let Some(Expr::Var(x)) = c.args.first() else {
+                continue;
+            };
             let n = &x.name;
             if Some(n.as_str()) == target || counts.get(n) != Some(&1) {
                 continue;
             }
             match self.lookup(n) {
                 Ok(Bind::Ssa(v)) => {
-                    if c.name == "str_from_utf8" && v.k == Kind::Arr && v.mv.as_ref().is_some_and(|m| m.3) {
-                        let nxt = self.frames.last().is_some_and(|fr| fr.3 && !fr.1.contains(n));
+                    if c.name == "str_from_utf8"
+                        && v.k == Kind::Arr
+                        && v.mv.as_ref().is_some_and(|m| m.3)
+                    {
+                        let nxt = self
+                            .frames
+                            .last()
+                            .is_some_and(|fr| fr.3 && !fr.1.contains(n));
                         if ret || nxt || self.dead_after(n) {
                             out.insert(n.clone());
                         }
                     }
                 }
                 Ok(Bind::Slot(v)) => {
-                    if (ret || self.dead_after(n) || self.return_next(n)) && v.k == Kind::Arr && self.owned_slot(&v) {
+                    if (ret || self.dead_after(n) || self.return_next(n))
+                        && v.k == Kind::Arr
+                        && self.owned_slot(&v)
+                    {
                         out.insert(n.clone());
                     }
                 }
@@ -7230,7 +8957,9 @@ impl<'a> FnGen<'a> {
             return out;
         }
         let Expr::Call(c) = e else { return out };
-        if (c.name == "truncate" && c.args.len() == 2) || (c.name == "str_from_utf8" && c.args.len() == 1) {
+        if (c.name == "truncate" && c.args.len() == 2)
+            || (c.name == "str_from_utf8" && c.args.len() == 1)
+        {
             // LG33: truncate(x, m) / str_from_utf8(x) of an owned local array at its last use moves x
             let Expr::Var(x) = &c.args[0] else { return out };
             let mut m_names: HashSet<String> = HashSet::new();
@@ -7247,7 +8976,10 @@ impl<'a> FnGen<'a> {
                 // dead after the match (own_dead: the Rust backend then matches by value, `match p`), and the binder
                 // dead after the statement or the next statement a return that does not name it (its last_copy)
                 if v.k == Kind::Arr && v.mv.as_ref().is_some_and(|m| m.3) {
-                    let nxt = self.frames.last().is_some_and(|fr| fr.3 && !fr.1.contains(&x.name));
+                    let nxt = self
+                        .frames
+                        .last()
+                        .is_some_and(|fr| fr.3 && !fr.1.contains(&x.name));
                     if nxt || self.dead_after(&x.name) {
                         out.insert(x.name.clone());
                     }
@@ -7275,8 +9007,12 @@ impl<'a> FnGen<'a> {
                 return out;
             }
             if let Ok(Bind::Slot(v)) = self.lookup(&b.name) {
-                let Some(ty) = v.ty.as_deref() else { return out };
-                if v.k == Kind::Agg && self.is_ext(ty) && self.owned_slot(&v)
+                let Some(ty) = v.ty.as_deref() else {
+                    return out;
+                };
+                if v.k == Kind::Agg
+                    && self.is_ext(ty)
+                    && self.owned_slot(&v)
                     && matches!(t_decl(self.tt, ty), Ok(TypeDecl::Struct(_)))
                 {
                     let fd = t_field_index(self.tt, ty, &fa.field, None)
@@ -7331,11 +9067,17 @@ impl<'a> FnGen<'a> {
             if let Expr::Var(b) = &*fa.base {
                 if self.moving.contains(&b.name) {
                     // move_src: an owned struct slot; the field moves out and is emptied
-                    let Bind::Slot(sl) = self.lookup(&b.name)? else { return Err(IDX_ERR.to_string()) };
+                    let Bind::Slot(sl) = self.lookup(&b.name)? else {
+                        return Err(IDX_ERR.to_string());
+                    };
                     let ty = need_ty(&sl.ty)?.to_string();
                     let tt = self.tt;
                     let i = t_field_index(tt, &ty, &fa.field, None)?;
-                    let ft = t_fields(tt, &ty, None)?.get(i).ok_or_else(|| IDX_ERR.to_string())?.ty.clone();
+                    let ft = t_fields(tt, &ty, None)?
+                        .get(i)
+                        .ok_or_else(|| IDX_ERR.to_string())?
+                        .ty
+                        .clone();
                     let gp = g9_gep(self, &lty(&ty), &sl.a, i)?;
                     let x = self.op(format!("load {}, ptr {}", ARR, gp))?;
                     self.ins(format!("store {} zeroinitializer, ptr {}", ARR, gp))?;
@@ -7380,18 +9122,32 @@ impl<'a> FnGen<'a> {
         self.bind_params()?;
         let f = self.f;
         if self.cost {
-            let args = ir_params(f, self.tt, &self.m.resize_params).iter().filter(|(_, n)| n != "%out")
-                .map(|(t, n)| format!("{} {}", t, n)).collect::<Vec<_>>().join(", ");
-            self.cost_bound = self.op(format!("call i128 @{}__pruv_cost({})", mangle(&f.name), args))?;
+            let args = ir_params(f, self.tt, &self.m.resize_params)
+                .iter()
+                .filter(|(_, n)| n != "%out")
+                .map(|(t, n)| format!("{} {}", t, n))
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.cost_bound = self.op(format!(
+                "call i128 @{}__pruv_cost({})",
+                mangle(&f.name),
+                args
+            ))?;
             self.allocas.push("%cost.spent = alloca i128".into());
             self.ins("store i128 0, ptr %cost.spent".into())?;
         }
         let falls = self.run_block(&f.body, Vec::new())?;
         if falls {
             if f.ret == "unit" {
-                if self.cost { self.cost_check(&V::unit())?; }
+                if self.cost {
+                    self.cost_check(&V::unit())?;
+                }
                 // G6 A3: owned (take) parameters; empty for every other program
-                let arrays = self.scopes.first().map(|s| s.arrays.clone()).ok_or_else(|| IDX_ERR.to_string())?;
+                let arrays = self
+                    .scopes
+                    .first()
+                    .map(|s| s.arrays.clone())
+                    .ok_or_else(|| IDX_ERR.to_string())?;
                 self.free_scope(&arrays)?;
                 self.emit_ret(&V::unit())?;
             } else {
@@ -7423,15 +9179,21 @@ impl<'a> FnGen<'a> {
         let ety: String;
         if x.ty == "array_bool" {
             val = v.a.clone(); // i1; widened to the fill byte below (no code at all when n == 0)
-            layout = "i64"; size = 1; ety = "i8".to_string();
+            layout = "i64";
+            size = 1;
+            ety = "i8".to_string();
         } else if x.ty == ARRAY_U16 {
             self.guard_buffer_elem(Some(&x.ty), &v.a)?;
             val = v.a.clone();
-            layout = "u16"; size = 2; ety = "i16".to_string();
+            layout = "u16";
+            size = 2;
+            ety = "i16".to_string();
         } else if x.ty == ARRAY_U8 {
             self.guard_buffer_elem(Some(&x.ty), &v.a)?;
             val = v.a.clone();
-            layout = "i64"; size = 1; ety = "i8".to_string();
+            layout = "i64";
+            size = 1;
+            ety = "i8".to_string();
         } else {
             layout = self.m.storage.layout_of(x);
             rng = self.m.storage.range_of(x);
@@ -7441,7 +9203,10 @@ impl<'a> FnGen<'a> {
         }
         let sl = self.new_slot(&x.name, &x.ty)?;
         let buf = format!("{}.stk", &sl.a[..sl.a.len() - 2]);
-        self.allocas.push(format!("{} = alloca [{} x {}], align {}", buf, n, ety, size));
+        self.allocas.push(format!(
+            "{} = alloca [{} x {}], align {}",
+            buf, n, ety, size
+        ));
         if n == 0 {
             // nothing to fill
         } else if size == 1 {
@@ -7450,12 +9215,23 @@ impl<'a> FnGen<'a> {
             } else {
                 self.op(format!("trunc i64 {} to i8", val))?
             };
-            self.ins(format!("call void @llvm.memset.p0.i64(ptr align 1 {}, i8 {}, i64 {}, i1 false)", buf, byte, n))?;
+            self.ins(format!(
+                "call void @llvm.memset.p0.i64(ptr align 1 {}, i8 {}, i64 {}, i1 false)",
+                buf, byte, n
+            ))?;
         } else if val == "0" {
-            self.ins(format!("call void @llvm.memset.p0.i64(ptr align {} {}, i8 0, i64 {}, i1 false)", size, buf, n * size))?;
+            self.ins(format!(
+                "call void @llvm.memset.p0.i64(ptr align {} {}, i8 0, i64 {}, i1 false)",
+                size,
+                buf,
+                n * size
+            ))?;
         } else {
             self.m.fill = true;
-            self.ins(format!("call void @pruv_fill_v2(ptr {}, i64 {}, i64 {}, i64 {})", buf, n, val, size))?;
+            self.ins(format!(
+                "call void @pruv_fill_v2(ptr {}, i64 {}, i64 {}, i64 {})",
+                buf, n, val, size
+            ))?;
         }
         let mut av = V::with_b(Kind::Arr, buf, n.to_string());
         av.ty = elem_ty(&x.ty);
@@ -7495,13 +9271,23 @@ impl<'a> FnGen<'a> {
                 self.br(&end)?;
                 self.place(&end);
                 let p = self.op(format!("phi ptr [ {a}, %{pa} ], [ {b}, %{pb} ]"))?;
-                let f = if fa == fb { fa } else { self.op(format!("phi i1 [ {fa}, %{pa} ], [ {fb}, %{pb} ]"))? };
+                let f = if fa == fb {
+                    fa
+                } else {
+                    self.op(format!("phi i1 [ {fa}, %{pa} ], [ {fb}, %{pb} ]"))?
+                };
                 return Ok((p, f));
             }
         }
-        let base = if let Expr::Index(i) = place { i.array.as_ref() } else { place };
+        let base = if let Expr::Index(i) = place {
+            i.array.as_ref()
+        } else {
+            place
+        };
         let (root, path) = crate::check::field_place(base);
-        let Expr::Var(root) = root else { return Err("invalid place root".into()) };
+        let Expr::Var(root) = root else {
+            return Err("invalid place root".into());
+        };
         let binding = self.lookup(&root.name)?;
         if let Expr::Index(i) = place {
             let arr = match binding {
@@ -7517,7 +9303,10 @@ impl<'a> FnGen<'a> {
                 _ => return Err(format!("llvmgen: place binding of non-slot {}", root.name)),
             };
             if buffer_layout(&arr) != "i64" {
-                return Err(format!("llvmgen: place binding into a narrowed array {}", root.name));
+                return Err(format!(
+                    "llvmgen: place binding into a narrowed array {}",
+                    root.name
+                ));
             }
             let index = self.ev(&i.index, false)?;
             return Ok((self.index_ptr(&arr, &index)?, "true".into()));
@@ -7540,7 +9329,9 @@ impl<'a> FnGen<'a> {
         match st {
             Stmt::Let(x) if fixed_key(&x.ty).is_some() && x.is_place() => {
                 // `let d = inout a` names the same `[N x E]` slot: no copy
-                let Expr::InoutArg(arg) = &x.value else { unreachable!() };
+                let Expr::InoutArg(arg) = &x.value else {
+                    unreachable!()
+                };
                 let Expr::Var(place) = &*arg.expr else {
                     // P7-1 B: `inout if c { a } else { b }` or a field path: bind the chosen storage address
                     self.begin_temps();
@@ -7548,12 +9339,19 @@ impl<'a> FnGen<'a> {
                     self.end_temps()?;
                     let sl = self.new_slot(&x.name, &x.ty)?;
                     let slot = Slot { a: ptr, ..sl };
-                    self.scopes.last_mut().ok_or_else(|| IDX_ERR.to_string())?
-                        .names.insert(x.name.clone(), Bind::Slot(slot));
+                    self.scopes
+                        .last_mut()
+                        .ok_or_else(|| IDX_ERR.to_string())?
+                        .names
+                        .insert(x.name.clone(), Bind::Slot(slot));
                     return Ok(());
                 };
                 let binding = self.lookup(&place.name)?;
-                self.scopes.last_mut().ok_or_else(|| IDX_ERR.to_string())?.names.insert(x.name.clone(), binding);
+                self.scopes
+                    .last_mut()
+                    .ok_or_else(|| IDX_ERR.to_string())?
+                    .names
+                    .insert(x.name.clone(), binding);
                 Ok(())
             }
             Stmt::Let(x) if fixed_key(&x.ty).is_some() => {
@@ -7621,8 +9419,11 @@ impl<'a> FnGen<'a> {
                 sc.names.insert(x.name.clone(), Bind::Slot(sl));
                 self.end_temps()
             }
-            Stmt::Let(x) if x.borrowed && (matches!(self.tt.decl(&x.ty), Some(TypeDecl::Struct(_)))
-                || nested_row_elem(&x.ty).is_some()) => {
+            Stmt::Let(x)
+                if x.borrowed
+                    && (matches!(self.tt.decl(&x.ty), Some(TypeDecl::Struct(_)))
+                        || nested_row_elem(&x.ty).is_some()) =>
+            {
                 // SD-LANG-16 (R-6g9-21): a `ref S` local reads the record in place: a shallow copy of the source's
                 // fields that owns nothing (never in the scope's owner list), and no last-use take may move the source.
                 // LG7-6 (R-6e-22b): a `ref Vec<T>` row local is the same: a copy of the row header, never dropped
@@ -7636,40 +9437,65 @@ impl<'a> FnGen<'a> {
                 self.end_temps()
             }
             Stmt::Let(x) if x.is_place() => {
-                let Expr::InoutArg(arg) = &x.value else { unreachable!() };
+                let Expr::InoutArg(arg) = &x.value else {
+                    unreachable!()
+                };
                 let kind = vkind(&x.ty);
                 if kind == Kind::Arr {
                     if let Expr::Var(place) = &*arg.expr {
-                        if self.f.params.iter().any(|p| p.name == place.name && p.mode_pos.is_some()) {
+                        if self
+                            .f
+                            .params
+                            .iter()
+                            .any(|p| p.name == place.name && p.mode_pos.is_some())
+                        {
                             // Reuse the data/length pair or the caller-owned resizable slot.
                             let binding = self.lookup(&place.name)?;
-                            self.scopes.last_mut().ok_or_else(|| IDX_ERR.to_string())?
-                                .names.insert(x.name.clone(), binding);
+                            self.scopes
+                                .last_mut()
+                                .ok_or_else(|| IDX_ERR.to_string())?
+                                .names
+                                .insert(x.name.clone(), binding);
                             return Ok(());
                         }
                         // P10 (G-B5-R10): a whole local array names the same data/length/cap slot (no copy)
                         if let Bind::Slot(slot) = self.lookup(&place.name)? {
                             // the alias owns nothing: no last-use move may take the slot through it (as a `ref` local)
                             self.views = true;
-                            self.scopes.last_mut().ok_or_else(|| IDX_ERR.to_string())?
-                                .names.insert(x.name.clone(), Bind::Slot(slot));
+                            self.scopes
+                                .last_mut()
+                                .ok_or_else(|| IDX_ERR.to_string())?
+                                .names
+                                .insert(x.name.clone(), Bind::Slot(slot));
                             return Ok(());
                         }
-                    } else if !self.is_ext(&x.ty) && !matches!(&*arg.expr, Expr::Index(_) | Expr::Call(_)) {
+                    } else if !self.is_ext(&x.ty)
+                        && !matches!(&*arg.expr, Expr::Index(_) | Expr::Call(_))
+                    {
                         // P10 (G-B5-R10): an array field is its `{ data, len, cap }` storage inside the record
                         self.begin_temps();
                         let ptr = self.place_ptr(&arg.expr)?;
                         let slot = self.array_slot(ptr, &x.ty)?;
                         self.end_temps()?;
-                        self.scopes.last_mut().ok_or_else(|| IDX_ERR.to_string())?
-                            .names.insert(x.name.clone(), Bind::Slot(slot));
+                        self.scopes
+                            .last_mut()
+                            .ok_or_else(|| IDX_ERR.to_string())?
+                            .names
+                            .insert(x.name.clone(), Bind::Slot(slot));
                         return Ok(());
                     }
                 }
-                if !matches!(kind, Kind::F64 | Kind::I64 | Kind::Narrow(_) | Kind::I1 | Kind::Agg) || self.is_ext(&x.ty) {
+                if !matches!(
+                    kind,
+                    Kind::F64 | Kind::I64 | Kind::Narrow(_) | Kind::I1 | Kind::Agg
+                ) || self.is_ext(&x.ty)
+                {
                     let ty = crate::gtype::GType::from_key(&x.ty);
-                    return Err(e2_diag(x.line, x.col,
-                        &format!("a place binding of type {} needs the Rust backend", ty.name)));
+                    return Err(e2_diag(
+                        x.line,
+                        x.col,
+                        &format!("a place binding of type {} needs the Rust backend", ty.name),
+                    ));
                 }
                 // GAPFIX-14c3 (GAPLLVM1-A1): a bool element of an array is a byte; its place binding reads and writes
                 // the byte (load i8 / zext store), never an i1 load of storage written as i8. GAPFIX14C3-L1: a place
@@ -7689,11 +9515,17 @@ impl<'a> FnGen<'a> {
                         }
                     }
                 }
-                self.scopes.last_mut().ok_or_else(|| IDX_ERR.to_string())?
-                    .names.insert(x.name.clone(), Bind::Slot(slot));
+                self.scopes
+                    .last_mut()
+                    .ok_or_else(|| IDX_ERR.to_string())?
+                    .names
+                    .insert(x.name.clone(), Bind::Slot(slot));
                 Ok(())
             }
-            Stmt::Let(x) if self.static_strs.contains(&x.name) && crate::codegen::static_select(&x.value) => {
+            Stmt::Let(x)
+                if self.static_strs.contains(&x.name)
+                    && crate::codegen::static_select(&x.value) =>
+            {
                 // LG7-12 (R-6g8-3): a value `if` / `match` choosing static text joins the chosen arm's read-only
                 // `{ ptr, len }`: no copy, nothing registered to free
                 self.begin_temps();
@@ -7709,18 +9541,24 @@ impl<'a> FnGen<'a> {
                 sc.names.insert(x.name.clone(), Bind::Slot(sl));
                 self.end_temps()
             }
-            Stmt::Let(x) if self.m.stack.contains(x) && !self.resize_slots.contains(&x.name) => self.stack_let(x),
-            Stmt::Let(x) if self.m.stack.base.lit(x) && !self.cost
-                || matches!(x.value, Expr::StrLit(_)) && self.static_strs.contains(&x.name)
-                || self.literal_table_lets.contains(&x.name)
-                || matches!(&x.value, Expr::Call(c) if self.funcs.get(&c.name).is_some_and(|g| crate::codegen::static_str_fn(g))) => {
+            Stmt::Let(x) if self.m.stack.contains(x) && !self.resize_slots.contains(&x.name) => {
+                self.stack_let(x)
+            }
+            Stmt::Let(x)
+                if self.m.stack.base.lit(x) && !self.cost
+                    || matches!(x.value, Expr::StrLit(_)) && self.static_strs.contains(&x.name)
+                    || self.literal_table_lets.contains(&x.name)
+                    || matches!(&x.value, Expr::Call(c) if self.funcs.get(&c.name).is_some_and(|g| crate::codegen::static_str_fn(g))) =>
+            {
                 // P3: a borrowed literal local binds the read-only global directly: no copy, never freed. R-6g9-3: so
                 // does a static text local (the checker charged it no alloc), also in a recursive or metered function.
                 // R-6g9-19 (L-1): so does the { ptr, len } view a static text fn returns (the checker only lets an
                 // immutable `let x: str` bind it, and every read of x borrows)
                 self.begin_temps();
                 let v = if self.literal_table_lets.contains(&x.name) {
-                    let Expr::Call(c) = &x.value else { return Err(IDX_ERR.into()) };
+                    let Expr::Call(c) = &x.value else {
+                        return Err(IDX_ERR.into());
+                    };
                     let f = self.funcs[&c.name];
                     let mut args = Vec::new();
                     for (param, arg) in f.params.iter().zip(&c.args) {
@@ -7729,7 +9567,9 @@ impl<'a> FnGen<'a> {
                     self.m.used_literal_tables.insert(f.name.clone());
                     let symbol = format!("@{}.literal_view", mangle(&f.name));
                     self.call_view(f, &symbol, &args.join(", "))?
-                } else { self.ev(&x.value, false)? };
+                } else {
+                    self.ev(&x.value, false)?
+                };
                 let sl = self.new_slot(&x.name, &x.ty)?;
                 self.store(&sl, &v)?;
                 let sc = self.scopes.last_mut().ok_or_else(|| IDX_ERR.to_string())?;
@@ -7740,7 +9580,9 @@ impl<'a> FnGen<'a> {
                 // P3 M5: an unboxed String local: the adapter fills an owned str array (null, 0 when empty), no box
                 self.unbox_next = false;
                 self.begin_temps();
-                let Expr::Call(c) = &x.value else { return Err(IDX_ERR.to_string()) };
+                let Expr::Call(c) = &x.value else {
+                    return Err(IDX_ERR.to_string());
+                };
                 let f = self.funcs[&c.name];
                 let mut args: Vec<(String, String)> = Vec::new();
                 for (a, p) in c.args.iter().zip(&f.params) {
@@ -7752,7 +9594,11 @@ impl<'a> FnGen<'a> {
                 self.m.g6_v2 = true;
                 args.push(("ptr".to_string(), d.clone()));
                 args.push(("ptr".to_string(), l.clone()));
-                self.g6_call(&crate::foreign_shim::unbox_adapter_sym(&f.name), "void", &args)?;
+                self.g6_call(
+                    &crate::foreign_shim::unbox_adapter_sym(&f.name),
+                    "void",
+                    &args,
+                )?;
                 let dp = self.op(format!("load ptr, ptr {}", d))?;
                 let ln = self.op(format!("load i64, ptr {}", l))?;
                 let sl = self.new_slot(&x.name, STR)?;
@@ -7769,7 +9615,8 @@ impl<'a> FnGen<'a> {
                 self.views |= crate::borrowed::key_table(x);
                 self.begin_temps();
                 self.moving = self.move_src(&x.name, &x.value);
-                self.moving.extend(self.nested_moves(&x.value, Some(&x.name), false));
+                self.moving
+                    .extend(self.nested_moves(&x.value, Some(&x.name), false));
                 self.take_let = self.take_src(&x.name, &x.value);
                 let v = self.ev(&x.value, true);
                 self.moving.clear();
@@ -7792,17 +9639,29 @@ impl<'a> FnGen<'a> {
                 self.begin_temps();
                 let binding = self.lookup(&x.name)?;
                 if matches!(&binding, Bind::Ssa(v) if v.k == Kind::Arr) {
-                    return Err(e2_diag(x.line, x.col,
-                        "replacing a fixed-length array place needs a resizable inout parameter"));
+                    return Err(e2_diag(
+                        x.line,
+                        x.col,
+                        "replacing a fixed-length array place needs a resizable inout parameter",
+                    ));
                 }
                 let sl = binding.val().clone();
-                let exact = sl.ty.as_deref() == Some("vec<bool>") && self.m.proved_growth
-                    && crate::emit_common::exact_bool_map(self.f, self.tt, |n| self.funcs.contains_key(n)).is_some();
+                let exact = sl.ty.as_deref() == Some("vec<bool>")
+                    && self.m.proved_growth
+                    && crate::emit_common::exact_bool_map(self.f, self.tt, |n| {
+                        self.funcs.contains_key(n)
+                    })
+                    .is_some();
                 let inout_push = match (&x.value, sl.ty.as_deref().and_then(native_vec_elem)) {
-                    (Expr::Call(call), Some(elem)) if call.name == "vec_push" && !self.funcs.contains_key(&call.name)
-                        && (exact || !self.owned_slot(&sl) && matches!(binding, Bind::Slot(_)))
-                        && matches!(call.args.first(), Some(Expr::Move(m)) if m.name == x.name && m.fields.is_empty()) =>
-                            Some((call, elem)),
+                    (Expr::Call(call), Some(elem))
+                        if call.name == "vec_push"
+                            && !self.funcs.contains_key(&call.name)
+                            && (exact
+                                || !self.owned_slot(&sl) && matches!(binding, Bind::Slot(_)))
+                            && matches!(call.args.first(), Some(Expr::Move(m)) if m.name == x.name && m.fields.is_empty()) =>
+                    {
+                        Some((call, elem))
+                    }
                     _ => None,
                 };
                 if let Some((call, elem)) = inout_push {
@@ -7817,15 +9676,31 @@ impl<'a> FnGen<'a> {
                     let vec = NativeVec::unpack(self, &header.a, false)?;
                     if self.m.vec_get_checked {
                         let fits = self.op(format!("icmp ult i64 {}, {}", vec.len, 1u64 << 40))?;
-                        self.guard(&fits, Fail::RequiresFreed("vec_push".into(), "len(v) < 2^40".into()), false)?;
+                        self.guard(
+                            &fits,
+                            Fail::RequiresFreed("vec_push".into(), "len(v) < 2^40".into()),
+                            false,
+                        )?;
                     }
                     self.string_charge("vec_push", &vec.len)?;
-                    let lt = if elem == "bool" { "i8".into() } else { lty(elem) };
+                    let lt = if elem == "bool" {
+                        "i8".into()
+                    } else {
+                        lty(elem)
+                    };
                     let raw = self.vec_slot_value(elem, &new)?;
                     // The existing reserve checked the allocation. Publish each length only after its store.
-                    let grown = if exact { vec } else {
-                        self.vec_grow(&vec, &sl.a, elem, &lt,
-                            Fail::Panic1("pruv_panic_arith", "allocation size overflow".into()), false)?
+                    let grown = if exact {
+                        vec
+                    } else {
+                        self.vec_grow(
+                            &vec,
+                            &sl.a,
+                            elem,
+                            &lt,
+                            Fail::Panic1("pruv_panic_arith", "allocation size overflow".into()),
+                            false,
+                        )?
                     };
                     let slot = grown.slot(self, &lt, &grown.len)?;
                     self.ins(format!("store {lt} {raw}, ptr {slot}"))?;
@@ -7872,7 +9747,10 @@ impl<'a> FnGen<'a> {
                 } else if sl.k == Kind::Coll {
                     // G6 A3: drop the old value (null when moved out) after the right side
                     self.drop_slot(&sl)?;
-                } else if sl.k == Kind::Agg && (self.is_ext_opt(&sl.ty) || sl.ty.as_deref().is_some_and(|t| self.ext_option(t))) {
+                } else if sl.k == Kind::Agg
+                    && (self.is_ext_opt(&sl.ty)
+                        || sl.ty.as_deref().is_some_and(|t| self.ext_option(t)))
+                {
                     // G9 A3; SD-LANG-17 (19.31): the old payload of an `Option<P>` local too
                     self.drop_agg_slot(need_ty(&sl.ty)?, &sl.a)?;
                 }
@@ -7883,10 +9761,16 @@ impl<'a> FnGen<'a> {
                 self.begin_temps();
                 let sl = match self.lookup(&x.name)? {
                     Bind::Slot(s) => s,
-                    Bind::Ssa(_) => return Err(format!("llvmgen: field assignment to non-local {}", x.name)),
+                    Bind::Ssa(_) => {
+                        return Err(format!("llvmgen: field assignment to non-local {}", x.name))
+                    }
                 };
                 // R-6g9-6: replacing a ref field stores its view pair without dropping the old view.
-                if x.ref_store && expr_ty(&x.value).as_deref().is_some_and(crate::borrowed::is_view_base) {
+                if x.ref_store
+                    && expr_ty(&x.value)
+                        .as_deref()
+                        .is_some_and(crate::borrowed::is_view_base)
+                {
                     let v = self.ev(&x.value, false)?;
                     let (ptr, _) = self.field_ptr_ty(&sl, &x.fields)?;
                     let value = self.pack_view(&v)?;
@@ -7923,7 +9807,12 @@ impl<'a> FnGen<'a> {
                 if matches!(self.tt.decl(&ty), Some(TypeDecl::Struct(_))) {
                     let (gp, fty) = self.field_ptr_ty(&sl, &x.fields)?;
                     let value = self.pack(&v, &fty, false)?;
-                    self.ins(format!("store {} {}, ptr {}", self::st(&fty, false), value, gp))?;
+                    self.ins(format!(
+                        "store {} {}, ptr {}",
+                        self::st(&fty, false),
+                        value,
+                        gp
+                    ))?;
                     return self.end_temps();
                 }
                 let root = self.load(&sl)?;
@@ -7941,7 +9830,11 @@ impl<'a> FnGen<'a> {
                         self.field_ptr_ty(sl, &x.fields)?
                     };
                     if let Some(elem) = native_vec_elem(&ty) {
-                        let lt = if elem == "bool" { "i8".into() } else { lty(elem) };
+                        let lt = if elem == "bool" {
+                            "i8".into()
+                        } else {
+                            lty(elem)
+                        };
                         let i = self.ev(&x.index, false)?;
                         let i = self.index_word(i)?.a;
                         let new = self.ev(&x.value, true)?;
@@ -7976,7 +9869,10 @@ impl<'a> FnGen<'a> {
                     // LG4: `p.a.b[i] = e`: address of the buffer field along the path from the root slot (a local slot or
                     // the pointer of an inout struct parameter); the data pointer and length are read from it
                     let Bind::Slot(sl) = bind else {
-                        return Err(format!("llvmgen: element store through non-local {}", x.name));
+                        return Err(format!(
+                            "llvmgen: element store through non-local {}",
+                            x.name
+                        ));
                     };
                     let (gp, fty) = self.field_ptr_ty(&sl, &x.fields)?;
                     if let Some(f) = fixed_key(&fty) {
@@ -7992,7 +9888,10 @@ impl<'a> FnGen<'a> {
                         V::agg(header, &fty)
                     } else {
                         let dp = self.op(format!("load ptr, ptr {}", gp))?;
-                        let lp = self.op(format!("getelementptr inbounds {}, ptr {}, i32 0, i32 1", ARR, gp))?;
+                        let lp = self.op(format!(
+                            "getelementptr inbounds {}, ptr {}, i32 0, i32 1",
+                            ARR, gp
+                        ))?;
                         let ln = self.op(format!("load i64, ptr {}", lp))?;
                         let mut av = V::with_b(Kind::Arr, dp, ln);
                         av.ty = elem_ty(&fty);
@@ -8031,14 +9930,22 @@ impl<'a> FnGen<'a> {
                 let c = self.ev(&x.cond, false)?;
                 self.end_temps()?;
                 if x.capacity_guard {
-                    self.guard(&c.a, Fail::Panic1("pruv_panic_arith", "push length exceeds 2^40".into()), false)?;
+                    self.guard(
+                        &c.a,
+                        Fail::Panic1("pruv_panic_arith", "push length exceeds 2^40".into()),
+                        false,
+                    )?;
                     self.run_block(&x.then, Vec::new())?;
                     return Ok(());
                 }
                 let thn = self.label("then");
                 let end = self.label("endif");
                 let has_else = !x.els.is_empty();
-                let els = if has_else { self.label("else") } else { end.clone() };
+                let els = if has_else {
+                    self.label("else")
+                } else {
+                    end.clone()
+                };
                 self.condbr(&c.a, &thn, &els)?;
                 self.place(&thn);
                 let mut reach = false;
@@ -8084,11 +9991,19 @@ impl<'a> FnGen<'a> {
                 self.end_temps()?;
                 self.condbr(&c.a, &bl, &el)?;
                 self.place(&bl);
-                if self.cost && tick { self.cost_add("1")?; }
+                if self.cost && tick {
+                    self.cost_add("1")?;
+                }
                 // P5: a `for` body whose `continue` must still run the synthesized step gets its own step block
-                let step = (x.for_head.is_some() && continues_to(&x.body, &x.label, true)).then(|| self.label("wstep"));
+                let step = (x.for_head.is_some() && continues_to(&x.body, &x.label, true))
+                    .then(|| self.label("wstep"));
                 let depth = self.scopes.len();
-                self.loops.push((x.label.clone(), step.clone().unwrap_or_else(|| cl.clone()), el.clone(), depth));
+                self.loops.push((
+                    x.label.clone(),
+                    step.clone().unwrap_or_else(|| cl.clone()),
+                    el.clone(),
+                    depth,
+                ));
                 let r = match &step {
                     None => self.run_block_in(&x.body, Vec::new(), true),
                     Some(sl) => {
@@ -8120,7 +10035,10 @@ impl<'a> FnGen<'a> {
             Stmt::Break(j) | Stmt::Continue(j) => {
                 let at = match &j.label {
                     None => self.loops.len().checked_sub(1),
-                    Some(l) => self.loops.iter().rposition(|(n, _, _, _)| n.as_deref() == Some(l.as_str())),
+                    Some(l) => self
+                        .loops
+                        .iter()
+                        .rposition(|(n, _, _, _)| n.as_deref() == Some(l.as_str())),
                 }
                 .ok_or_else(|| "loop jump without a target loop".to_string())?;
                 let (_, cont, end, depth) = self.loops[at].clone();
@@ -8129,7 +10047,11 @@ impl<'a> FnGen<'a> {
                     let arrays = self.scopes[i].arrays.clone();
                     self.free_scope(&arrays)?;
                 }
-                self.br(if matches!(st, Stmt::Break(_)) { &end } else { &cont })
+                self.br(if matches!(st, Stmt::Break(_)) {
+                    &end
+                } else {
+                    &cont
+                })
             }
             Stmt::ForMap(w) => self.native_for_map(w),
             Stmt::Return(x) => {
@@ -8139,16 +10061,24 @@ impl<'a> FnGen<'a> {
                     Some(val) => self.truncate_move(val)?,
                     None => None,
                 };
-                if let (Some(_), Some(Expr::Ctor(c))) = (crate::borrowed::record_result(self.f), x.value.as_ref()) {
+                if let (Some(_), Some(Expr::Ctor(c))) =
+                    (crate::borrowed::record_result(self.f), x.value.as_ref())
+                {
                     // Never spill a temporary. The result identifies storage in the
                     // caller's mirror, which the binding maps back to the original.
                     let ptr = match c.arg.as_deref() {
                         None => "null".to_owned(),
-                        Some(a @ Expr::Call(_)) => self.ev(a, false)?.p.ok_or("missing borrowed element address")?,
+                        Some(a @ Expr::Call(_)) => self
+                            .ev(a, false)?
+                            .p
+                            .ok_or("missing borrowed element address")?,
                         Some(a) => {
                             let (root, fields) = crate::check::field_place(a);
-                            let Expr::Var(root) = root else { return Err("missing borrowed place".into()) };
-                            let slot = V::agg(format!("%p.{}", mangle(&root.name)), need_ty(&root.ty)?);
+                            let Expr::Var(root) = root else {
+                                return Err("missing borrowed place".into());
+                            };
+                            let slot =
+                                V::agg(format!("%p.{}", mangle(&root.name)), need_ty(&root.ty)?);
                             self.field_ptr_ty(&slot, &fields)?.0
                         }
                     };
@@ -8161,7 +10091,12 @@ impl<'a> FnGen<'a> {
                     // R-6g9-1: a view result borrows its `from` sources; nothing moves out
                     v = match val {
                         // LG7-4 (R-6g9-24): a value match of views returns the chosen arm's view
-                        Expr::Call(c) if crate::ast::ValueMatch::is_view(c) && c.ty.as_deref() == Some(STR) => self.value_match(c, false, true)?,
+                        Expr::Call(c)
+                            if crate::ast::ValueMatch::is_view(c)
+                                && c.ty.as_deref() == Some(STR) =>
+                        {
+                            self.value_match(c, false, true)?
+                        }
                         _ => self.ev_text_view(val)?,
                     };
                 } else if let (Some(_), Some(val)) = (fixed_key(&self.f.ret), x.value.as_ref()) {
@@ -8194,11 +10129,21 @@ impl<'a> FnGen<'a> {
                     // match) is `return copy(x)`, which moves the payload out of the owned scrutinee (ret_movable)
                     let copied;
                     let val = match val0 {
-                        Expr::Var(var) if var.ty.as_deref() == Some(STR)
-                            && matches!(self.lookup(&var.name), Ok(Bind::Ssa(_))) => {
+                        Expr::Var(var)
+                            if var.ty.as_deref() == Some(STR)
+                                && matches!(self.lookup(&var.name), Ok(Bind::Ssa(_))) =>
+                        {
                             copied = Expr::Call(Call {
-                                line: var.line, col: var.col, name: "copy".to_string(), args: vec![val0.clone()],
-                                ty: Some(STR.to_string()), targs: None, inst: None, old: None, opaque_c: false, ens_c: false,
+                                line: var.line,
+                                col: var.col,
+                                name: "copy".to_string(),
+                                args: vec![val0.clone()],
+                                ty: Some(STR.to_string()),
+                                targs: None,
+                                inst: None,
+                                old: None,
+                                opaque_c: false,
+                                ens_c: false,
                             });
                             &copied
                         }
@@ -8223,7 +10168,9 @@ impl<'a> FnGen<'a> {
                         }
                     }
                 }
-                if self.cost { self.cost_check(&v)?; }
+                if self.cost {
+                    self.cost_check(&v)?;
+                }
                 self.end_temps()?;
                 for i in (0..self.scopes.len()).rev() {
                     let arrays = self.scopes[i].arrays.clone();
@@ -8242,25 +10189,38 @@ impl<'a> FnGen<'a> {
                 r?;
                 self.end_temps()
             }
-            Stmt::Match(x) if matches!(&x.scrutinee, Expr::Call(c) if (matches!(c.name.as_str(), "map_get_mut" | "map_take")
+            Stmt::Match(x)
+                if matches!(&x.scrutinee, Expr::Call(c) if (matches!(c.name.as_str(), "map_get_mut" | "map_take")
                 || c.name == "map_get" && native_map_call_ty(c).is_some_and(|ty| matches!(native_map_unit(ty), "record" | "stro")))
-                && !self.funcs.contains_key(&c.name) && native_map_call(c).is_some()) => {
+                && !self.funcs.contains_key(&c.name) && native_map_call(c).is_some()) =>
+            {
                 self.native_map_match(x)
             }
-            Stmt::Match(x) if matches!(&x.scrutinee, Expr::Call(c) if matches!(c.name.as_str(), "vec_at_mut" | "vec_pop_front")
-                && !self.funcs.contains_key(&c.name) && native_vec_call_elem(c).is_some()) => {
+            Stmt::Match(x)
+                if matches!(&x.scrutinee, Expr::Call(c) if matches!(c.name.as_str(), "vec_at_mut" | "vec_pop_front")
+                && !self.funcs.contains_key(&c.name) && native_vec_call_elem(c).is_some()) =>
+            {
                 self.native_vec_match(x)
             }
-            Stmt::Match(x) if expr_ty(&x.scrutinee).as_deref().is_some_and(owned_sum) => self.owned_match(x),
+            Stmt::Match(x) if expr_ty(&x.scrutinee).as_deref().is_some_and(owned_sum) => {
+                self.owned_match(x)
+            }
             // GAPFIX5B-A1 (b): any `Option<P>` over an extended P (also an enum P, e.g. the result of `v.pop()`), not
             // only a record P, holds its fresh scrutinee for the arms; end_temps before the arms freed the payload
-            Stmt::Match(x) if expr_ty(&x.scrutinee).as_deref().is_some_and(|t| self.is_ext(t) || self.ext_option(t)) => {
+            Stmt::Match(x)
+                if expr_ty(&x.scrutinee)
+                    .as_deref()
+                    .is_some_and(|t| self.is_ext(t) || self.ext_option(t)) =>
+            {
                 // G9 A3: the scrutinee is borrowed, never consumed; every temporary it created (a fresh scrutinee, a
                 // fresh base of a field path, a fresh argument) is moved into owner slots of a scope that spans all
                 // arms, so it lives until the selected arm exits (also through an early return) and is dropped once.
                 self.begin_temps();
                 let sv = self.ev(&x.scrutinee, false)?;
-                let held = self.temps.pop().ok_or_else(|| "pop from empty list".to_string())?;
+                let held = self
+                    .temps
+                    .pop()
+                    .ok_or_else(|| "pop from empty list".to_string())?;
                 self.push_scope();
                 let mut scrutinee_owner = None;
                 for tv in &held {
@@ -8268,7 +10228,11 @@ impl<'a> FnGen<'a> {
                     if tv.a == sv.a && tv.ty == sv.ty {
                         scrutinee_owner = Some(sl.clone());
                     }
-                    self.scopes.last_mut().ok_or_else(|| IDX_ERR.to_string())?.arrays.push(sl);
+                    self.scopes
+                        .last_mut()
+                        .ok_or_else(|| IDX_ERR.to_string())?
+                        .arrays
+                        .push(sl);
                 }
                 if sv.ty.as_deref().is_some_and(|ty| self.ext_option(ty)) {
                     self.gmatch(x, &sv, scrutinee_owner)?;
@@ -8341,7 +10305,10 @@ impl<'a> FnGen<'a> {
         // P3: payload binders of a match on an owned extended local that no arm names again may move out on a return
         let mut own: Option<Slot> = None;
         // G-DB16-1: a binder move also needs the owner under cost metering
-        if let (Expr::Var(scv), true) = (&st.scrutinee, !self.cost || crate::codegen::match_moves_binder_with(st, &|t| self.is_ext(t))) {
+        if let (Expr::Var(scv), true) = (
+            &st.scrutinee,
+            !self.cost || crate::codegen::match_moves_binder_with(st, &|t| self.is_ext(t)),
+        ) {
             let bd = self.lookup(&scv.name)?;
             let mut named = HashSet::new();
             for a in &st.arms {
@@ -8357,7 +10324,9 @@ impl<'a> FnGen<'a> {
         // an array binder moved by a let / assignment empties its field of the owner, so the owner must be dead too
         // LG35: an enclosing arm's binders still view the payload of a pinned owner, so its fields are never emptied
         let own_dead = match (&own, &st.scrutinee) {
-            (Some(_), Expr::Var(scv)) => !self.pinned.contains(&scv.name) && self.dead_after(&scv.name),
+            (Some(_), Expr::Var(scv)) => {
+                !self.pinned.contains(&scv.name) && self.dead_after(&scv.name)
+            }
             _ => false,
         };
         let saved_pinned = self.pinned.clone();
@@ -8371,9 +10340,18 @@ impl<'a> FnGen<'a> {
         }
         let mut cases: Vec<String> = Vec::new();
         for (a, l) in &arms {
-            cases.push(format!("i64 {}, label %{}", t_variant_index(tt, &ty, &a.ctor)?, l));
+            cases.push(format!(
+                "i64 {}, label %{}",
+                t_variant_index(tt, &ty, &a.ctor)?,
+                l
+            ));
         }
-        self.term(format!("switch i64 {}, label %{} [ {} ]", tag, dflt, cases.join(" ")))?;
+        self.term(format!(
+            "switch i64 {}, label %{} [ {} ]",
+            tag,
+            dflt,
+            cases.join(" ")
+        ))?;
         self.place(&dflt);
         self.term("unreachable".to_string())?;
         let mut reach = false;
@@ -8384,7 +10362,9 @@ impl<'a> FnGen<'a> {
             for (i, (name, fd)) in a.binders.iter().zip(fds.iter()).enumerate() {
                 if crate::check::mutable_variant_vector(st, a, &fd.ty) {
                     // Reallocation must update the header inside the active variant, not a spilled copy.
-                    let Expr::Var(root) = &st.scrutinee else { return Err(IDX_ERR.into()) };
+                    let Expr::Var(root) = &st.scrutinee else {
+                        return Err(IDX_ERR.into());
+                    };
                     let base = self.lookup(&root.name)?.val().a.clone();
                     let p = g9_field_gep(self, &ty, &base, Some(&a.ctor), i)?;
                     bind.push((name.clone(), Bind::Slot(V::agg(p, &fd.ty))));
@@ -8392,7 +10372,9 @@ impl<'a> FnGen<'a> {
                 }
                 let mut v = self.getf(sv, &ty, i, fd, Some(&a.ctor), false)?;
                 if let Some(o) = &own {
-                    if (self.is_ext(&fd.ty) || is_arr_name(&fd.ty) || is_collection(&fd.ty)) && !self.fb(&ty, Some(&a.ctor), &fd.name) {
+                    if (self.is_ext(&fd.ty) || is_arr_name(&fd.ty) || is_collection(&fd.ty))
+                        && !self.fb(&ty, Some(&a.ctor), &fd.name)
+                    {
                         v.mv = Some(Box::new((o.clone(), a.ctor.clone(), i, own_dead)));
                     }
                 }
@@ -8427,16 +10409,29 @@ impl<'a> FnGen<'a> {
             Some(r) => r,
             None => return String::new(),
         };
-        let w: u32 = match layout { "u8" | "i8" => 8, "u16" | "i16" => 16, "u32" | "i32" => 32, _ => 64 };
+        let w: u32 = match layout {
+            "u8" | "i8" => 8,
+            "u16" | "i16" => 16,
+            "u32" | "i32" => 32,
+            _ => 64,
+        };
         let unsigned = layout.starts_with('u');
-        let (min, max): (i128, i128) = if unsigned { (0, (1i128 << w) - 1) } else { (-(1i128 << (w - 1)), (1i128 << (w - 1)) - 1) };
+        let (min, max): (i128, i128) = if unsigned {
+            (0, (1i128 << w) - 1)
+        } else {
+            (-(1i128 << (w - 1)), (1i128 << (w - 1)) - 1)
+        };
         if lo < min || hi > max || lo > hi || hi - lo + 1 >= (1i128 << w) {
             return String::new();
         }
         let m = 1i128 << w;
         let red = |x: i128| -> i128 {
             let r = x.rem_euclid(m);
-            if r >= m / 2 { r - m } else { r }
+            if r >= m / 2 {
+                r - m
+            } else {
+                r
+            }
         };
         let body = format!("i{w} {}, i{w} {}", red(lo), red(hi + 1), w = w);
         let n = match self.m.range_nodes.iter().position(|s| *s == body) {
@@ -8464,7 +10459,17 @@ impl<'a> FnGen<'a> {
         let layout = buffer_layout(a);
         let md = self.range_md(layout, a.rng);
         let x = self.op(format!("load {}, ptr {}{}", ty, ptr, md))?;
-        self.op(format!("{} {} {} to {}", if layout.starts_with('i') { "sext" } else { "zext" }, ty, x, target))
+        self.op(format!(
+            "{} {} {} to {}",
+            if layout.starts_with('i') {
+                "sext"
+            } else {
+                "zext"
+            },
+            ty,
+            x,
+            target
+        ))
     }
 
     /// P7-1 B: `fixed_ptr` in contract form: a field path reads the contract value of its base
@@ -8472,15 +10477,23 @@ impl<'a> FnGen<'a> {
         match e {
             Expr::FieldAccess(_) | Expr::VariantField(_) => Ok(self.cev(e)?.a),
             // R-6t-4: the payload of an `Option<[T; N]>` is checked for Some and spilled into fresh storage
-            Expr::Call(c) if c.name == "some_val" && expr_ty(e).as_deref().and_then(fixed_key).is_some() => {
+            Expr::Call(c)
+                if c.name == "some_val" && expr_ty(e).as_deref().and_then(fixed_key).is_some() =>
+            {
                 let o = self.cev(arg(&c.args, 0)?)?;
                 if o.k != Kind::Agg {
-                    return Err("llvmgen: some_val of a fixed array needs an Option value".to_string());
+                    return Err(
+                        "llvmgen: some_val of a fixed array needs an Option value".to_string()
+                    );
                 }
                 let oty = need_ty(&o.ty)?.to_string();
                 let tc = st(&oty, true);
                 let tag = self.op(format!("extractvalue {} {}, 0", tc, o.a))?;
-                self.guard(&tag, Fail::Panic1("pruv_panic_undefined", "some_val of None".to_string()), false)?;
+                self.guard(
+                    &tag,
+                    Fail::Panic1("pruv_panic_undefined", "some_val of None".to_string()),
+                    false,
+                )?;
                 let pv = self.op(format!("extractvalue {} {}, 1", tc, o.a))?;
                 let ty = expr_ty(e).clone().unwrap_or_default();
                 let tmp = format!("%fx{}", self.nslot);
@@ -8499,8 +10512,15 @@ impl<'a> FnGen<'a> {
             Expr::Var(v) => match self.lookup(&v.name) {
                 Ok(Bind::Slot(sl)) => return Ok(sl.a),
                 // P7-1 B: a parameter read in a requires check
-                Err(_) if self.cenv.contains_key(&v.name) => return Ok(self.cenv[&v.name].a.clone()),
-                _ => return Err(format!("llvmgen: fixed array `{}` is not in a slot", v.name)),
+                Err(_) if self.cenv.contains_key(&v.name) => {
+                    return Ok(self.cenv[&v.name].a.clone())
+                }
+                _ => {
+                    return Err(format!(
+                        "llvmgen: fixed array `{}` is not in a slot",
+                        v.name
+                    ))
+                }
             },
             Expr::Call(c) if c.name == ARRAY_LIST || array_repeat_len(&c.name).is_some() => {}
             // P7-1 B: a call result already lives in fresh caller storage
@@ -8509,7 +10529,9 @@ impl<'a> FnGen<'a> {
             Expr::FieldAccess(_) => return Ok(self.ev(e, false)?.a),
             _ => return Err("llvmgen: unsupported fixed array expression".to_string()),
         }
-        let ty = expr_ty(e).clone().ok_or_else(|| "llvmgen: untyped fixed array".to_string())?;
+        let ty = expr_ty(e)
+            .clone()
+            .ok_or_else(|| "llvmgen: untyped fixed array".to_string())?;
         let tmp = format!("%fx{}", self.nslot);
         self.nslot += 1;
         self.allocas.push(format!("{} = alloca {}", tmp, lty(&ty)));
@@ -8534,10 +10556,17 @@ impl<'a> FnGen<'a> {
     /// private storage if the array itself is copied or passed to another function.
     fn fixed_str_table(&mut self, x: &Let) -> Option<String> {
         let Expr::Call(c) = &x.value else { return None };
-        if x.mutable || c.name != ARRAY_LIST || c.args.is_empty()
-            || !c.args.iter().all(|a| matches!(a, Expr::StrLit(_))) { return None; }
+        if x.mutable
+            || c.name != ARRAY_LIST
+            || c.args.is_empty()
+            || !c.args.iter().all(|a| matches!(a, Expr::StrLit(_)))
+        {
+            return None;
+        }
         let fixed = fixed_key(&x.ty)?;
-        if fixed.fixed_parts()?.0.name != "str" { return None; }
+        if fixed.fixed_parts()?.0.name != "str" {
+            return None;
+        }
         let mut uses = 0;
         let mut reads = 0;
         let local = |e: &Expr| matches!(e, Expr::Var(v) if v.name == x.name);
@@ -8545,26 +10574,35 @@ impl<'a> FnGen<'a> {
             if let crate::foreign_shim::Node::Expr(e) = n {
                 match e {
                     Expr::Index(i) if local(&i.array) => reads += 1,
-                    Expr::Call(c) if c.name == "len" && c.args.len() == 1 && local(&c.args[0]) => reads += 1,
+                    Expr::Call(c) if c.name == "len" && c.args.len() == 1 && local(&c.args[0]) => {
+                        reads += 1
+                    }
                     _ if local(e) => uses += 1,
                     _ => {}
                 }
             }
         });
-        if reads != uses { return None; }
+        if reads != uses {
+            return None;
+        }
         let mut items = Vec::new();
         for a in &c.args {
             let Expr::StrLit(l) = a else { return None };
             let p = self.str_global(&l.value);
             items.push(format!("{STR_CELL} {{ ptr {p}, i64 {} }}", l.value.len()));
         }
-        Some(self.m.const_array(format!("{} [{}]", lty(&x.ty), items.join(", "))))
+        Some(
+            self.m
+                .const_array(format!("{} [{}]", lty(&x.ty), items.join(", "))),
+        )
     }
 
     /// P7-1: write the value of fixed-array expression `e` into `dst`. Every element is computed before the first
     /// store, so `a = [a[1], a[0]]` reads the old `a`.
     fn fixed_fill(&mut self, dst: &str, e: &Expr) -> R<()> {
-        let ty = expr_ty(e).clone().ok_or_else(|| "llvmgen: untyped fixed array".to_string())?;
+        let ty = expr_ty(e)
+            .clone()
+            .ok_or_else(|| "llvmgen: untyped fixed array".to_string())?;
         let f = fixed_key(&ty).ok_or_else(|| format!("llvmgen: not a fixed array: {}", ty))?;
         let (el, n) = f.fixed_parts().unwrap();
         let (el, aty, eir) = (el.clone(), lty(&ty), fixed_elem_ir(el));
@@ -8578,7 +10616,8 @@ impl<'a> FnGen<'a> {
                 }
                 // LG-LLVM-7: a literal of 16 or more integer constants is copied from a private constant (as rustc
                 // does), so LLVM can read the constant in place instead of storing every element on each entry.
-                let int_elem = matches!(eir.as_str(), "i8" | "i16" | "i32" | "i64") && el.name != "bool";
+                let int_elem =
+                    matches!(eir.as_str(), "i8" | "i16" | "i32" | "i64") && el.name != "bool";
                 if int_elem && n >= 16 && vs.iter().all(|v| v.parse::<i128>().is_ok()) {
                     let items: Vec<String> = vs.iter().map(|v| format!("{eir} {v}")).collect();
                     let g = self.m.const_array(format!("{aty} [{}]", items.join(", ")));
@@ -8586,7 +10625,9 @@ impl<'a> FnGen<'a> {
                     return Ok(());
                 }
                 for (k, v) in vs.iter().enumerate() {
-                    let g = self.op(format!("getelementptr inbounds {aty}, ptr {dst}, i64 0, i64 {k}"))?;
+                    let g = self.op(format!(
+                        "getelementptr inbounds {aty}, ptr {dst}, i64 0, i64 {k}"
+                    ))?;
                     self.ins(format!("store {eir} {v}, ptr {g}"))?;
                 }
             }
@@ -8597,7 +10638,9 @@ impl<'a> FnGen<'a> {
                     return Ok(());
                 }
                 if eir == "i8" {
-                    self.ins(format!("call void @llvm.memset.p0.i64(ptr {dst}, i8 {v}, i64 {bytes}, i1 false)"))?;
+                    self.ins(format!(
+                        "call void @llvm.memset.p0.i64(ptr {dst}, i8 {v}, i64 {bytes}, i1 false)"
+                    ))?;
                     return Ok(());
                 }
                 // a counted fill loop (LLVM turns it into memset or vector stores)
@@ -8612,7 +10655,9 @@ impl<'a> FnGen<'a> {
                 let more = self.op(format!("icmp ult i64 {k}, {n}"))?;
                 self.condbr(&more, &body, &end)?;
                 self.place(&body);
-                let g = self.op(format!("getelementptr inbounds {aty}, ptr {dst}, i64 0, i64 {k}"))?;
+                let g = self.op(format!(
+                    "getelementptr inbounds {aty}, ptr {dst}, i64 0, i64 {k}"
+                ))?;
                 self.ins(format!("store {eir} {v}, ptr {g}"))?;
                 let k1 = self.op(format!("add nuw i64 {k}, 1"))?;
                 self.ins(format!("store i64 {k1}, ptr {j}"))?;
@@ -8649,15 +10694,23 @@ impl<'a> FnGen<'a> {
             let ok = self.op(format!("icmp ult i64 {}, {}", i, n))?;
             self.guard(&ok, Fail::Oob(i.clone(), n.to_string()), false)?;
         }
-        self.op(format!("getelementptr inbounds {}, ptr {}, i64 0, i64 {}", lty(&f.to_key()), p, i))
+        self.op(format!(
+            "getelementptr inbounds {}, ptr {}, i64 0, i64 {}",
+            lty(&f.to_key()),
+            p,
+            i
+        ))
     }
 
     /// P7-1: an index as i64 (a narrow index is extended by its signedness; a contract index is i128).
     fn fixed_index(&mut self, i: &V) -> R<String> {
         match i.k {
-            Kind::Narrow(w) if w.bits < 64 => {
-                self.op(format!("{} {} {} to i64", if w.signed { "sext" } else { "zext" }, w.llvm(), i.a))
-            }
+            Kind::Narrow(w) if w.bits < 64 => self.op(format!(
+                "{} {} {} to i64",
+                if w.signed { "sext" } else { "zext" },
+                w.llvm(),
+                i.a
+            )),
             Kind::I128 => Err("llvmgen: fixed array index in a contract".to_string()),
             _ => Ok(i.a.clone()),
         }
@@ -8697,9 +10750,10 @@ impl<'a> FnGen<'a> {
 
     fn index_word(&mut self, i: V) -> R<V> {
         match i.k {
-            Kind::Narrow(w) if w.bits < 64 => {
-                Ok(V::new(Kind::I64, self.op(format!("zext {} {} to i64", w.llvm(), i.a))?))
-            }
+            Kind::Narrow(w) if w.bits < 64 => Ok(V::new(
+                Kind::I64,
+                self.op(format!("zext {} {} to i64", w.llvm(), i.a))?,
+            )),
             _ => Ok(V::new(Kind::I64, i.a)),
         }
     }
@@ -8710,7 +10764,12 @@ impl<'a> FnGen<'a> {
             let ok = self.op(format!("icmp ult i64 {}, {}", i.a, a.b))?;
             self.guard(&ok, Fail::Oob(i.a.clone(), a.b.clone()), false)?;
         }
-        self.op(format!("getelementptr inbounds {}, ptr {}, i64 {}", elem_ir(a), a.a, i.a))
+        self.op(format!(
+            "getelementptr inbounds {}, ptr {}, i64 {}",
+            elem_ir(a),
+            a.a,
+            i.a
+        ))
     }
 
     /// P2 batch 4 (Python truncate_move): the slot of x when e is `truncate(x, m)` with x an owned local array (not a
@@ -8737,11 +10796,23 @@ impl<'a> FnGen<'a> {
     }
 
     fn word_array(&mut self, e: &Expr, contract: bool) -> R<V> {
-        if let Some(n) = expr_ty(e).as_deref().and_then(fixed_key).and_then(|f| f.fixed_parts().map(|(_, n)| n)) {
-            let p = if contract { self.cfixed_ptr(e)? } else { self.fixed_ptr(e)? };
+        if let Some(n) = expr_ty(e)
+            .as_deref()
+            .and_then(fixed_key)
+            .and_then(|f| f.fixed_parts().map(|(_, n)| n))
+        {
+            let p = if contract {
+                self.cfixed_ptr(e)?
+            } else {
+                self.fixed_ptr(e)?
+            };
             return Ok(V::with_b(Kind::Arr, p, n.to_string()));
         }
-        if contract { self.cev(e) } else { self.ev(e, false) }
+        if contract {
+            self.cev(e)
+        } else {
+            self.ev(e, false)
+        }
     }
 
     /// P2 batch 4: pointer to a[i]; --no-verify first checks 0 <= i && i + nb <= len(a) (stop as for a[i])
@@ -8753,7 +10824,10 @@ impl<'a> FnGen<'a> {
             let ok = self.op(format!("and i1 {}, {}", c1, c2))?;
             self.guard(&ok, Fail::Oob(i.a.clone(), a.b.clone()), false)?;
         }
-        self.op(format!("getelementptr inbounds i8, ptr {}, i64 {}", a.a, i.a))
+        self.op(format!(
+            "getelementptr inbounds i8, ptr {}, i64 {}",
+            a.a, i.a
+        ))
     }
 
     /// LG-LLVM-DEBT-1: `pruv_str_boundary(s, n, i) != 0` inline, as Rust's `is_char_boundary`: i == n is true, i outside
@@ -8820,7 +10894,9 @@ impl<'a> FnGen<'a> {
         self.place(&head);
         let k = self.tmp();
         let k1 = self.tmp();
-        self.ins(format!("{k} = phi i64 [ {w}, %{whead} ], [ {k1}, %{body} ]"))?;
+        self.ins(format!(
+            "{k} = phi i64 [ {w}, %{whead} ], [ {k1}, %{body} ]"
+        ))?;
         let end = self.op(format!("icmp eq i64 {k}, {len}"))?;
         self.condbr(&end, &tail, &body)?;
         self.place(&body);
@@ -8841,10 +10917,19 @@ impl<'a> FnGen<'a> {
         let by_len = self.op(format!("select i1 {lengths_equal}, i64 0, i64 {sign}"))?;
         self.br(&done)?;
         self.place(&done);
-        self.op(format!("phi i64 [ {by_word}, %{wdiff} ], [ {by_byte}, %{diff} ], [ {by_len}, %{tail} ]"))
+        self.op(format!(
+            "phi i64 [ {by_word}, %{wdiff} ], [ {by_byte}, %{diff} ], [ {by_len}, %{tail} ]"
+        ))
     }
 
-    fn text_affix(&mut self, n: &str, text: String, len: String, pat: String, plen: String) -> R<V> {
+    fn text_affix(
+        &mut self,
+        n: &str,
+        text: String,
+        len: String,
+        pat: String,
+        plen: String,
+    ) -> R<V> {
         let fits = self.op(format!("icmp ule i64 {plen}, {len}"))?;
         let empty = self.op(format!("icmp eq i64 {plen}, 0"))?;
         let nonempty = self.op(format!("icmp ne i64 {plen}, 0"))?;
@@ -8854,9 +10939,13 @@ impl<'a> FnGen<'a> {
         let done = self.label("affixdone");
         self.condbr(&compare, &bytes, &done)?;
         self.place(&bytes);
-        let data = if n == "pruv_starts_with" { text } else {
+        let data = if n == "pruv_starts_with" {
+            text
+        } else {
             let offset = self.op(format!("sub nuw i64 {len}, {plen}"))?;
-            self.op(format!("getelementptr inbounds i8, ptr {text}, i64 {offset}"))?
+            self.op(format!(
+                "getelementptr inbounds i8, ptr {text}, i64 {offset}"
+            ))?
         };
         let same = self.eqr_mem(&data, &pat, &plen, 1)?;
         self.br(&done)?;
@@ -8869,7 +10958,15 @@ impl<'a> FnGen<'a> {
     /// constant K (a string literal operand) the length test and the memcmp both use K, so LLVM sees a
     /// constant-size compare and expands it inline as rustc does for `a == "lit"`. K == 0 needs no memcmp.
     /// Same result: on the memcmp path the lengths are equal, so K and the runtime length are the same value.
-    fn text_eq(&mut self, a: &str, al: &str, b: &str, bl: &str, cmp_tag: &str, done_tag: &str) -> R<String> {
+    fn text_eq(
+        &mut self,
+        a: &str,
+        al: &str,
+        b: &str,
+        bl: &str,
+        cmp_tag: &str,
+        done_tag: &str,
+    ) -> R<String> {
         let konst = |s: &str| s.parse::<u64>().ok();
         let k = konst(bl).or_else(|| konst(al));
         let (ptr_a, ptr_b, len) = match (konst(bl), konst(al)) {
@@ -8878,8 +10975,12 @@ impl<'a> FnGen<'a> {
             _ => (a, b, al),
         };
         let equal = self.op(format!("icmp eq i64 {al}, {bl}"))?;
-        if k == Some(0) { return Ok(equal); }
-        let compare = if k.is_some() { equal.clone() } else {
+        if k == Some(0) {
+            return Ok(equal);
+        }
+        let compare = if k.is_some() {
+            equal.clone()
+        } else {
             let nonempty = self.op(format!("icmp ne i64 {al}, 0"))?;
             self.op(format!("and i1 {equal}, {nonempty}"))?
         };
@@ -8898,8 +10999,15 @@ impl<'a> FnGen<'a> {
     /// P17a: one memcmp of n * sz bytes; returns the i1 result
     fn eqr_mem(&mut self, pa: &str, pb: &str, cnt: &str, sz: usize) -> R<String> {
         self.m.memcmp = true;
-        let nb = if sz == 1 { cnt.to_string() } else { self.op(format!("mul nuw nsw i64 {}, {}", cnt, sz))? };
-        let rc = self.op(format!("call i32 @memcmp(ptr {}, ptr {}, i64 {})", pa, pb, nb))?;
+        let nb = if sz == 1 {
+            cnt.to_string()
+        } else {
+            self.op(format!("mul nuw nsw i64 {}, {}", cnt, sz))?
+        };
+        let rc = self.op(format!(
+            "call i32 @memcmp(ptr {}, ptr {}, i64 {})",
+            pa, pb, nb
+        ))?;
         self.op(format!("icmp eq i32 {}, 0", rc))
     }
 
@@ -8913,12 +11021,21 @@ impl<'a> FnGen<'a> {
         let k1 = self.tmp();
         self.br(&head)?;
         self.place(&head);
-        self.ins(format!("{} = phi i64 [ 0, %{} ], [ {}, %{} ]", k, pre, k1, body))?;
+        self.ins(format!(
+            "{} = phi i64 [ 0, %{} ], [ {}, %{} ]",
+            k, pre, k1, body
+        ))?;
         let d = self.op(format!("icmp eq i64 {}, {}", k, cnt))?;
         self.condbr(&d, &end, &body)?;
         self.place(&body);
-        let ga = self.op(format!("getelementptr inbounds {}, ptr {}, i64 {}", ty, pa, k))?;
-        let gb = self.op(format!("getelementptr inbounds {}, ptr {}, i64 {}", ty, pb, k))?;
+        let ga = self.op(format!(
+            "getelementptr inbounds {}, ptr {}, i64 {}",
+            ty, pa, k
+        ))?;
+        let gb = self.op(format!(
+            "getelementptr inbounds {}, ptr {}, i64 {}",
+            ty, pb, k
+        ))?;
         let x = self.op(format!("load {}, ptr {}", ty, ga))?;
         let y = self.op(format!("load {}, ptr {}", ty, gb))?;
         let ne = self.op(format!("icmp ne {} {}, {}", ty, x, y))?;
@@ -8930,7 +11047,11 @@ impl<'a> FnGen<'a> {
 
     fn bswap(&mut self, bits: u32, x: &str) -> R<String> {
         self.m.bswap.insert(bits);
-        self.op(format!("call i{b} @llvm.bswap.i{b}(i{b} {x})", b = bits, x = x))
+        self.op(format!(
+            "call i{b} @llvm.bswap.i{b}(i{b} {x})",
+            b = bits,
+            x = x
+        ))
     }
 
     /// pointer to byte k of the word at g
@@ -8948,7 +11069,11 @@ impl<'a> FnGen<'a> {
             let bits = (8 * nb) as u32;
             let x = self.op(format!("load i{}, ptr {}, align 1", bits, g))?;
             let x = if little { x } else { self.bswap(bits, &x)? };
-            return if native || nb == 8 { Ok(x) } else { self.op(format!("zext i{} {} to i64", bits, x)) };
+            return if native || nb == 8 {
+                Ok(x)
+            } else {
+                self.op(format!("zext i{} {} to i64", bits, x))
+            };
         }
         let mut acc: Option<String> = None;
         for k in 0..nb {
@@ -8969,12 +11094,22 @@ impl<'a> FnGen<'a> {
         let mut off: i64 = 0;
         while off < nb {
             let left = nb - off;
-            let mut p: i64 = if left >= 4 { 4 } else if left >= 2 { 2 } else { 1 };
+            let mut p: i64 = if left >= 4 {
+                4
+            } else if left >= 2 {
+                2
+            } else {
+                1
+            };
             if nb == 1 || nb == 2 || nb == 4 || nb == 8 {
                 p = nb;
             }
             let sh = 8 * if little { off } else { left - p };
-            let x = if sh == 0 { w.to_string() } else { self.op(format!("lshr i64 {}, {}", w, sh))? };
+            let x = if sh == 0 {
+                w.to_string()
+            } else {
+                self.op(format!("lshr i64 {}, {}", w, sh))?
+            };
             if p == 8 {
                 let x = if little { x } else { self.bswap(64, &x)? };
                 let ptr = self.byte_at(g, off)?;
@@ -8996,13 +11131,24 @@ impl<'a> FnGen<'a> {
     }
 
     pub fn checked(&mut self, ty: &str, name: &str, sym: &str, a: &str, b: &str) -> R<String> {
-        let r = self.op(format!("call {{ {}, i1 }} @llvm.{}.with.overflow.{}({} {}, {} {})", ty, name, ty, ty, a, ty, b))?;
+        let r = self.op(format!(
+            "call {{ {}, i1 }} @llvm.{}.with.overflow.{}({} {}, {} {})",
+            ty, name, ty, ty, a, ty, b
+        ))?;
         let v = self.op(format!("extractvalue {{ {}, i1 }} {}, 0", ty, r))?;
         let o = self.op(format!("extractvalue {{ {}, i1 }} {}, 1", ty, r))?;
         if ty != Kind::I128.name() {
-            self.guard(&o, Fail::Panic1("pruv_panic_arith", format!("overflow in {}", sym)), true)?;
+            self.guard(
+                &o,
+                Fail::Panic1("pruv_panic_arith", format!("overflow in {}", sym)),
+                true,
+            )?;
         } else {
-            self.guard(&o, Fail::Panic1("pruv_panic_undefined", format!("i128 overflow in {}", sym)), true)?;
+            self.guard(
+                &o,
+                Fail::Panic1("pruv_panic_undefined", format!("i128 overflow in {}", sym)),
+                true,
+            )?;
         }
         Ok(v)
     }
@@ -9015,7 +11161,10 @@ impl<'a> FnGen<'a> {
 
     pub fn temp_arr(&mut self, v: V, owned: bool) -> R<V> {
         if !owned {
-            self.temps.last_mut().ok_or_else(|| IDX_ERR.to_string())?.push(v.clone());
+            self.temps
+                .last_mut()
+                .ok_or_else(|| IDX_ERR.to_string())?
+                .push(v.clone());
         }
         Ok(v)
     }
@@ -9034,7 +11183,11 @@ impl<'a> FnGen<'a> {
         self.condbr(&cond.a, &then, &els)?;
         let scalar = matches!(kind, Kind::F64 | Kind::I64 | Kind::Narrow(_) | Kind::I1);
         // `vif.value` is no user name (a user array `vif` would pick its resizable slot shape)
-        let slot = if scalar { None } else { Some(self.new_slot("vif.value", &ty)?) };
+        let slot = if scalar {
+            None
+        } else {
+            Some(self.new_slot("vif.value", &ty)?)
+        };
         let mut incoming = Vec::new();
         let mut arms = Vec::new();
         for (label, arm) in [(&then, &x.args[1]), (&els, &x.args[2])] {
@@ -9052,8 +11205,13 @@ impl<'a> FnGen<'a> {
         self.place(&end);
         let mut v = match &slot {
             None => {
-                let [(a, pa), (b, pb)] = incoming.as_slice() else { unreachable!() };
-                let r = self.op(format!("phi {} [ {a}, %{pa} ], [ {b}, %{pb} ]", kind.name()))?;
+                let [(a, pa), (b, pb)] = incoming.as_slice() else {
+                    unreachable!()
+                };
+                let r = self.op(format!(
+                    "phi {} [ {a}, %{pa} ], [ {b}, %{pb} ]",
+                    kind.name()
+                ))?;
                 V::new(kind.clone(), r)
             }
             Some(sl) => self.load(sl)?,
@@ -9063,14 +11221,21 @@ impl<'a> FnGen<'a> {
                 return Err("llvmgen: value if arms with different array layouts".into());
             }
             v.layout = arms[0].layout;
-            v.rng = arms[0].rng.zip(arms[1].rng).map(|(a, b)| (a.0.min(b.0), a.1.max(b.1)));
+            v.rng = arms[0]
+                .rng
+                .zip(arms[1].rng)
+                .map(|(a, b)| (a.0.min(b.0), a.1.max(b.1)));
             if v.ty.is_none() {
                 v.ty = arms[0].ty.clone();
             }
         }
-        let drops = matches!(kind, Kind::Arr | Kind::Coll) || (kind == Kind::Agg && (self.is_ext(&ty) || self.record_option(&ty)));
+        let drops = matches!(kind, Kind::Arr | Kind::Coll)
+            || (kind == Kind::Agg && (self.is_ext(&ty) || self.record_option(&ty)));
         if drops && !owned {
-            self.temps.last_mut().ok_or_else(|| IDX_ERR.to_string())?.push(v.clone());
+            self.temps
+                .last_mut()
+                .ok_or_else(|| IDX_ERR.to_string())?
+                .push(v.clone());
         }
         Ok(v)
     }
@@ -9083,8 +11248,16 @@ impl<'a> FnGen<'a> {
             // Product inputs are copied values. Keep each one in SSA throughout the remaining columns and arms.
             let value = self.ev(&x.args[0], false)?;
             self.push_scope();
-            self.scopes.last_mut().unwrap().names.insert(name.to_owned(), Bind::Ssa(value));
-            let body = if view { self.ev_view_if(&x.args[1]) } else { self.ev(&x.args[1], owned) };
+            self.scopes
+                .last_mut()
+                .unwrap()
+                .names
+                .insert(name.to_owned(), Bind::Ssa(value));
+            let body = if view {
+                self.ev_view_if(&x.args[1])
+            } else {
+                self.ev(&x.args[1], owned)
+            };
             self.pop_scope()?;
             return body;
         }
@@ -9095,7 +11268,8 @@ impl<'a> FnGen<'a> {
         let moving = std::mem::take(&mut self.moving);
         // An arm body is lowered as its own statement, which cannot see the rest of the enclosing statement: a
         // barrier frame (like a loop body) keeps every last-use take of an outer local off inside the arms.
-        self.frames.push((HashSet::new(), HashSet::new(), true, false));
+        self.frames
+            .push((HashSet::new(), HashSet::new(), true, false));
         let r = self.stmt(&Stmt::Match(crate::ast::ValueMatch::as_match(x)));
         self.frames.pop();
         self.moving = moving;
@@ -9114,14 +11288,22 @@ impl<'a> FnGen<'a> {
                 return Err("llvmgen: value match arms with different array layouts".into());
             }
             v.layout = first.layout;
-            v.rng = arms.iter().map(|a| a.rng).reduce(|a, b| a.zip(b).map(|(a, b)| (a.0.min(b.0), a.1.max(b.1)))).flatten();
+            v.rng = arms
+                .iter()
+                .map(|a| a.rng)
+                .reduce(|a, b| a.zip(b).map(|(a, b)| (a.0.min(b.0), a.1.max(b.1))))
+                .flatten();
             if v.ty.is_none() {
                 v.ty = first.ty.clone();
             }
         }
-        let drops = matches!(kind, Kind::Arr | Kind::Coll) || (kind == Kind::Agg && (self.is_ext(&ty) || self.record_option(&ty)));
+        let drops = matches!(kind, Kind::Arr | Kind::Coll)
+            || (kind == Kind::Agg && (self.is_ext(&ty) || self.record_option(&ty)));
         if drops && !owned {
-            self.temps.last_mut().ok_or_else(|| IDX_ERR.to_string())?.push(v.clone());
+            self.temps
+                .last_mut()
+                .ok_or_else(|| IDX_ERR.to_string())?
+                .push(v.clone());
         }
         Ok(v)
     }
@@ -9131,7 +11313,9 @@ impl<'a> FnGen<'a> {
         let view = self.vmatch.last().is_some_and(|m| m.2);
         let v = match &x.args[0] {
             // LG7-4 (R-6g9-24): a nested value match of views stores its chosen arm's view as well
-            Expr::Call(c) if view && crate::ast::ValueMatch::is_view(c) => self.value_match(c, false, true)?,
+            Expr::Call(c) if view && crate::ast::ValueMatch::is_view(c) => {
+                self.value_match(c, false, true)?
+            }
             a if view => self.ev_view_if(a)?,
             a => self.ev(a, true)?,
         };
@@ -9142,7 +11326,12 @@ impl<'a> FnGen<'a> {
         Ok(V::unit())
     }
 
-    pub fn shortcircuit(&mut self, l: &str, is_or: bool, rhs: &dyn Fn(&mut FnGen<'a>) -> R<String>) -> R<String> {
+    pub fn shortcircuit(
+        &mut self,
+        l: &str,
+        is_or: bool,
+        rhs: &dyn Fn(&mut FnGen<'a>) -> R<String>,
+    ) -> R<String> {
         let lcur = self.cur.clone();
         let rl = self.label("rhs");
         let el = self.label("endsc");
@@ -9156,18 +11345,29 @@ impl<'a> FnGen<'a> {
         let rcur = self.cur.clone();
         self.br(&el)?;
         self.place(&el);
-        self.op(format!("phi i1 [ {}, %{} ], [ {}, %{} ]", if is_or { "true" } else { "false" }, lcur, r, rcur))
+        self.op(format!(
+            "phi i1 [ {}, %{} ], [ {}, %{} ]",
+            if is_or { "true" } else { "false" },
+            lcur,
+            r,
+            rcur
+        ))
     }
 
     pub fn ev(&mut self, e: &Expr, owned: bool) -> R<V> {
         match e {
-            Expr::Spent(_) => Err("cost_unavailable: Stage 5 cost verification is not implemented yet".into()),
+            Expr::Spent(_) => {
+                Err("cost_unavailable: Stage 5 cost verification is not implemented yet".into())
+            }
             // P3: a u64/usize literal above i64 max is written in its two's-complement i64 IR form
             Expr::IntLit(x) if x.ty.as_deref() == Some("f64") => {
                 let bits = x.value.parse::<f64>().map_err(|e| e.to_string())?.to_bits();
                 Ok(V::new(Kind::F64, format!("0x{bits:016X}")))
             }
-            Expr::IntLit(x) => Ok(V::new(vkind(x.ty.as_deref().unwrap_or("i64")), ir_int(&x.value))),
+            Expr::IntLit(x) => Ok(V::new(
+                vkind(x.ty.as_deref().unwrap_or("i64")),
+                ir_int(&x.value),
+            )),
             Expr::BoolLit(x) => Ok(V::new(Kind::I1, if x.value { "true" } else { "false" })),
             Expr::StrLit(x) => {
                 // G2 B2: copy the global string into a new buffer (for an empty string pruv_copy_v2 gives NULL)
@@ -9179,15 +11379,24 @@ impl<'a> FnGen<'a> {
                     rv.ty = x.ty.clone();
                     return Ok(rv);
                 }
-                let p = self.op(format!("call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 1, i64 1)", g, l))?;
+                let p = self.op(format!(
+                    "call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 1, i64 1)",
+                    g, l
+                ))?;
                 let mut rv = V::with_b(Kind::Arr, p, l);
                 rv.ty = Some(STR.to_string());
                 self.temp_arr(rv, owned)
             }
-            Expr::Var(x) if owned && self.payload_moves.contains(&(e as *const Expr)) => {
-                self.ev(&Expr::Move(Move { line: x.line, col: x.col, name: x.name.clone(),
-                    fields: Vec::new(), ty: x.ty.clone() }), true)
-            }
+            Expr::Var(x) if owned && self.payload_moves.contains(&(e as *const Expr)) => self.ev(
+                &Expr::Move(Move {
+                    line: x.line,
+                    col: x.col,
+                    name: x.name.clone(),
+                    fields: Vec::new(),
+                    ty: x.ty.clone(),
+                }),
+                true,
+            ),
             Expr::Var(x) => {
                 let bd = self.lookup(&x.name)?;
                 let mut v = match &bd {
@@ -9217,8 +11426,14 @@ impl<'a> FnGen<'a> {
                     let ty = need_ty(&v.ty)?;
                     if owned_sum(ty) {
                         let Bind::Slot(slot) = &bd else {
-                            return Err(e2_diag(x.line, x.col, &format!(
-                                "moving the borrowed {ty} {} needs the Rust backend", x.name)));
+                            return Err(e2_diag(
+                                x.line,
+                                x.col,
+                                &format!(
+                                    "moving the borrowed {ty} {} needs the Rust backend",
+                                    x.name
+                                ),
+                            ));
                         };
                         self.ins(format!("store {} zeroinitializer, ptr {}", lty(ty), slot.a))?;
                         v.p = None;
@@ -9231,13 +11446,18 @@ impl<'a> FnGen<'a> {
                 // no later statement names it (the slot becomes None, its scope drop frees nothing the new owner
                 // holds) and is cloned otherwise, as the Rust backend does; only a statement whose whole value is the
                 // name moves it (another read in the same statement, e.g. a later struct field, sees the value)
-                if owned && v.k == Kind::Agg && v.ty.as_deref().is_some_and(|t| self.ext_option(t)) {
+                if owned && v.k == Kind::Agg && v.ty.as_deref().is_some_and(|t| self.ext_option(t))
+                {
                     if let Bind::Slot(slot) = &bd {
                         if self.whole_var.as_deref() == Some(x.name.as_str())
                             && self.dead_after(&x.name)
                             && self.owned_slot(slot)
                         {
-                            self.ins(format!("store {} zeroinitializer, ptr {}", lty(need_ty(&v.ty)?), slot.a))?;
+                            self.ins(format!(
+                                "store {} zeroinitializer, ptr {}",
+                                lty(need_ty(&v.ty)?),
+                                slot.a
+                            ))?;
                             v.p = None;
                             return Ok(v);
                         }
@@ -9256,7 +11476,11 @@ impl<'a> FnGen<'a> {
                 let (gp, fty) = self.field_ptr_ty(&sl, &x.fields)?;
                 let lt = lty(&fty);
                 let old = self.op(format!("load {lt}, ptr {gp}"))?;
-                let empty = if is_collection(&fty) { "null" } else { "zeroinitializer" };
+                let empty = if is_collection(&fty) {
+                    "null"
+                } else {
+                    "zeroinitializer"
+                };
                 self.ins(format!("store {lt} {empty}, ptr {gp}"))?;
                 self.unpack(&old, &fty, false)
             }
@@ -9265,12 +11489,23 @@ impl<'a> FnGen<'a> {
                 let bound = self.lookup(&x.name)?;
                 if let Bind::Ssa(v) = &bound {
                     if let Some(mv) = &v.mv {
-                        if v.ty.as_deref().is_some_and(|t| native_vec_elem(t).is_some() || is_collection(t)) {
-                            let g = g9_field_gep(self, need_ty(&mv.0.ty)?, &mv.0.a, Some(&mv.1), mv.2)?;
+                        if v.ty
+                            .as_deref()
+                            .is_some_and(|t| native_vec_elem(t).is_some() || is_collection(t))
+                        {
+                            let g =
+                                g9_field_gep(self, need_ty(&mv.0.ty)?, &mv.0.a, Some(&mv.1), mv.2)?;
                             let ty = need_ty(&v.ty)?;
-                            let empty = if is_collection(ty) { "null" } else { "zeroinitializer" };
+                            let empty = if is_collection(ty) {
+                                "null"
+                            } else {
+                                "zeroinitializer"
+                            };
                             self.ins(format!("store {} {empty}, ptr {g}", lty(ty)))?;
-                            return Ok(V { p: None, ..v.clone() });
+                            return Ok(V {
+                                p: None,
+                                ..v.clone()
+                            });
                         }
                     }
                     if v.k == Kind::Arr {
@@ -9290,26 +11525,41 @@ impl<'a> FnGen<'a> {
                             // nothing twice; the moved value is not backed by the emptied field
                             let (sl, vn, k, _dead) = (**mv).clone();
                             let g = g9_field_gep(self, need_ty(&sl.ty)?, &sl.a, Some(&vn), k)?;
-                            self.ins(format!("store {} zeroinitializer, ptr {}", lty(need_ty(&v.ty)?), g))?;
-                            return Ok(V { p: None, ..v.clone() });
+                            self.ins(format!(
+                                "store {} zeroinitializer, ptr {}",
+                                lty(need_ty(&v.ty)?),
+                                g
+                            ))?;
+                            return Ok(V {
+                                p: None,
+                                ..v.clone()
+                            });
                         }
                         if !self.is_ext_opt(&v.ty) {
                             // L-gaps 16 review: a struct binder with no owned part is a plain value; the move is a
                             // copy of the SSA payload (check.rs refuses a whole move of a boxed payload)
-                            return Ok(V { p: None, ..v.clone() });
+                            return Ok(V {
+                                p: None,
+                                ..v.clone()
+                            });
                         }
                     }
                 }
                 let sl = bound.val().clone();
                 let mut v = self.load(&sl)?;
-                if x.ty.as_deref().is_some_and(|t| is_array_name(t) || t == "str") {
+                if x.ty
+                    .as_deref()
+                    .is_some_and(|t| is_array_name(t) || t == "str")
+                {
                     self.empty_array_slot(&sl)?;
                 } else if sl.k == Kind::Agg {
                     // LG9 (G-LG8-5): an extended record owns every buffer field; the whole slot becomes zero (its drop
                     // then frees nothing) and the moved value is no longer backed by the emptied slot
                     let lt = lty(need_ty(&sl.ty)?);
                     // SD-LANG-17 (19.31): an `Option<P>` local is an owner too (zero: None, its drop frees nothing)
-                    if self.is_ext_opt(&sl.ty) || sl.ty.as_deref().is_some_and(|t| self.ext_option(t)) {
+                    if self.is_ext_opt(&sl.ty)
+                        || sl.ty.as_deref().is_some_and(|t| self.ext_option(t))
+                    {
                         self.ins(format!("store {} zeroinitializer, ptr {}", lt, sl.a))?;
                     }
                     v.p = None;
@@ -9322,7 +11572,9 @@ impl<'a> FnGen<'a> {
             Expr::InoutArg(_) => Err("G5 inout argument reached the LLVM generator".to_string()),
             Expr::Unary(x) => {
                 let v = self.ev(&x.operand, false)?;
-                if v.k == Kind::F64 { return Ok(V::new(Kind::F64, self.op(format!("fneg double {}", v.a))?)); }
+                if v.k == Kind::F64 {
+                    return Ok(V::new(Kind::F64, self.op(format!("fneg double {}", v.a))?));
+                }
                 if x.op == "!" {
                     let r = self.op(format!("xor i1 {}, true", v.a))?;
                     return Ok(V::new(Kind::I1, r));
@@ -9388,19 +11640,42 @@ impl<'a> FnGen<'a> {
                 }
                 if x.ty.as_deref().map_or(false, is_gopt) {
                     let v = self.mk_gctor(x, false)?;
-                    return if owns_positive(need_ty(&x.ty)?) || self.record_option(need_ty(&x.ty)?) { self.fresh(v, owned) } else { Ok(v) };
+                    return if owns_positive(need_ty(&x.ty)?) || self.record_option(need_ty(&x.ty)?)
+                    {
+                        self.fresh(v, owned)
+                    } else {
+                        Ok(v)
+                    };
                 }
                 if x.name == "None" {
                     return Ok(V::with_b(Kind::Opt, "false", "0"));
                 }
-                let a = x.arg.as_ref().ok_or_else(|| "llvmgen: constructor without argument".to_string())?;
+                let a = x
+                    .arg
+                    .as_ref()
+                    .ok_or_else(|| "llvmgen: constructor without argument".to_string())?;
                 let v = self.ev(a, false)?;
-                Ok(V::with_b(Kind::Opt, if x.name == "Some" || x.name == "Ok" { "true" } else { "false" }, v.a))
+                Ok(V::with_b(
+                    Kind::Opt,
+                    if x.name == "Some" || x.name == "Ok" {
+                        "true"
+                    } else {
+                        "false"
+                    },
+                    v.a,
+                ))
             }
             Expr::Call(x) if crate::ast::ValueIf::matches(x) => self.value_if(x, owned),
-            Expr::Call(x) if crate::ast::ValueMatch::matches(x) => self.value_match(x, owned, false),
+            Expr::Call(x) if crate::ast::ValueMatch::matches(x) => {
+                self.value_match(x, owned, false)
+            }
             Expr::Call(x) if crate::ast::ValueMatch::is_yield(x) => self.arm_value(x),
-            Expr::Call(x) => self.ev_call(x, owned, self.m.storage.layout_of(e), self.m.storage.range_of(e)),
+            Expr::Call(x) => self.ev_call(
+                x,
+                owned,
+                self.m.storage.layout_of(e),
+                self.m.storage.range_of(e),
+            ),
             Expr::StructLit(x) => {
                 if self.is_ext(&x.name) {
                     // G9 A3: constructor fields are owning positions; the result is fresh
@@ -9418,15 +11693,24 @@ impl<'a> FnGen<'a> {
             }
             Expr::FieldAccess(x) => {
                 if let Expr::Call(c) = x.base.as_ref() {
-                    if c.name == "vec_get" && !self.funcs.contains_key(&c.name)
-                        && x.ty.as_ref().is_some_and(|t| self.tt.byte_enums.contains(t)) {
-                        if let Some(elem) = native_vec_call_elem(c).filter(|t| host_record_any(self.tt, t).is_some()) {
+                    if c.name == "vec_get"
+                        && !self.funcs.contains_key(&c.name)
+                        && x.ty
+                            .as_ref()
+                            .is_some_and(|t| self.tt.byte_enums.contains(t))
+                    {
+                        if let Some(elem) = native_vec_call_elem(c)
+                            .filter(|t| host_record_any(self.tt, t).is_some())
+                        {
                             let i = t_field_index(self.tt, elem, &x.field, None)?;
                             return self.native_vec_call(c, elem, false, Some(i));
                         }
                     }
                 }
-                if x.ty.as_deref().is_some_and(|t| t == "bool" || crate::intwidth::of(t).is_some()) {
+                if x.ty
+                    .as_deref()
+                    .is_some_and(|t| t == "bool" || crate::intwidth::of(t).is_some())
+                {
                     let mut path = vec![x.field.clone()];
                     let mut base = x.base.as_ref();
                     while let Expr::FieldAccess(field) = base {
@@ -9436,7 +11720,10 @@ impl<'a> FnGen<'a> {
                     if let Expr::Var(var) = base {
                         if let Ok(Bind::Slot(sl)) = self.lookup(&var.name) {
                             if !self.is_ext_opt(&sl.ty)
-                                && matches!(sl.ty.as_deref().and_then(|ty| self.tt.decl(ty)), Some(TypeDecl::Struct(_)))
+                                && matches!(
+                                    sl.ty.as_deref().and_then(|ty| self.tt.decl(ty)),
+                                    Some(TypeDecl::Struct(_))
+                                )
                             {
                                 path.reverse();
                                 let (gp, fty) = self.field_ptr_ty(&sl, &path)?;
@@ -9456,19 +11743,27 @@ impl<'a> FnGen<'a> {
                 let fds = t_fields(tt, &ty, None)?;
                 let fd = fds.get(i).ok_or_else(|| IDX_ERR.to_string())?;
                 let v = self.getf(&b, &ty, i, fd, None, false)?;
-                if owned && v.k == Kind::Agg && (self.is_ext(&fd.ty) || self.record_option(&fd.ty)) {
+                if owned && v.k == Kind::Agg && (self.is_ext(&fd.ty) || self.record_option(&fd.ty))
+                {
                     // G9 A3: a field path in an owning position clones
                     return self.clone_val(&v);
                 }
                 Ok(v)
             }
-            other => Err(format!("llvmgen: contract-only expression in code: {:?}", other)),
+            other => Err(format!(
+                "llvmgen: contract-only expression in code: {:?}",
+                other
+            )),
         }
     }
 
     fn guard_shift_count(&mut self, count: &str) -> R<()> {
         let ok = self.op(format!("icmp ult i64 {}, 64", count))?;
-        self.guard(&ok, Fail::Panic1("pruv_panic_arith", "shift count outside 0..64".to_string()), false)
+        self.guard(
+            &ok,
+            Fail::Panic1("pruv_panic_arith", "shift count outside 0..64".to_string()),
+            false,
+        )
     }
 
     pub fn ev_binary(&mut self, e: &Binary) -> R<V> {
@@ -9486,14 +11781,26 @@ impl<'a> FnGen<'a> {
         }
         let l = self.ev(&e.left, false)?;
         let r = self.ev(&e.right, false)?;
-        if l.k == Kind::F64 { return self.float_binary(op, &l.a, &r.a); }
-        if let (Some(ins), Some(w)) = (bit_operator_llvm(op), e.ty.as_deref().and_then(crate::intwidth::native_bit_width)) {
+        if l.k == Kind::F64 {
+            return self.float_binary(op, &l.a, &r.a);
+        }
+        if let (Some(ins), Some(w)) = (
+            bit_operator_llvm(op),
+            e.ty.as_deref().and_then(crate::intwidth::native_bit_width),
+        ) {
             let mut b = r.a;
             if matches!(op, "<<" | ">>") {
                 let count = r.k.int_width().ok_or("missing integer shift count")?;
                 if !self.verified {
                     let valid = self.op(format!("icmp ult {} {}, {}", count.llvm(), b, w.bits))?;
-                    self.guard(&valid, Fail::Panic1("pruv_panic_arith", format!("shift count outside 0..{}", w.bits)), false)?;
+                    self.guard(
+                        &valid,
+                        Fail::Panic1(
+                            "pruv_panic_arith",
+                            format!("shift count outside 0..{}", w.bits),
+                        ),
+                        false,
+                    )?;
                 }
                 if count.bits != w.bits {
                     let cast = if count.bits > w.bits { "trunc" } else { "zext" };
@@ -9501,7 +11808,10 @@ impl<'a> FnGen<'a> {
                 }
             }
             let ins = if op == ">>" && !w.signed { "lshr" } else { ins };
-            return Ok(V::new(l.k, self.op(format!("{ins} {} {}, {}", w.llvm(), l.a, b))?));
+            return Ok(V::new(
+                l.k,
+                self.op(format!("{ins} {} {}, {}", w.llvm(), l.a, b))?,
+            ));
         }
         let mut r = r;
         if matches!(op, "<<" | ">>") && r.k.int_width().is_some_and(|w| w.bits < 64) {
@@ -9519,7 +11829,11 @@ impl<'a> FnGen<'a> {
             if !self.verified && op == "<<" {
                 let back = self.op(format!("lshr i64 {}, {}", v, r.a))?;
                 let lost = self.op(format!("icmp ne i64 {}, {}", back, l.a))?;
-                self.guard(&lost, Fail::Panic1("pruv_panic_arith", "overflow in <<".to_string()), true)?;
+                self.guard(
+                    &lost,
+                    Fail::Panic1("pruv_panic_arith", "overflow in <<".to_string()),
+                    true,
+                )?;
             }
             return Ok(V::new(l.k, v));
         }
@@ -9531,7 +11845,11 @@ impl<'a> FnGen<'a> {
             if !self.verified && op == "<<" {
                 let back = self.op(format!("ashr i64 {}, {}", v, r.a))?;
                 let overflow = self.op(format!("icmp ne i64 {}, {}", back, l.a))?;
-                self.guard(&overflow, Fail::Panic1("pruv_panic_arith", "overflow in <<".to_string()), true)?;
+                self.guard(
+                    &overflow,
+                    Fail::Panic1("pruv_panic_arith", "overflow in <<".to_string()),
+                    true,
+                )?;
             }
             return Ok(V::new(Kind::I64, v));
         }
@@ -9575,7 +11893,17 @@ impl<'a> FnGen<'a> {
                     false,
                 )?;
             }
-            let v = self.op(format!("{} {ty} {}, {}", match (op, width.signed) { ("/", true) => "sdiv", ("/", false) => "udiv", (_, true) => "srem", _ => "urem" }, l.a, r.a))?;
+            let v = self.op(format!(
+                "{} {ty} {}, {}",
+                match (op, width.signed) {
+                    ("/", true) => "sdiv",
+                    ("/", false) => "udiv",
+                    (_, true) => "srem",
+                    _ => "urem",
+                },
+                l.a,
+                r.a
+            ))?;
             return Ok(V::new(l.k, v));
         }
         if (op == "==" || op == "!=") && l.k == Kind::Opt {
@@ -9610,19 +11938,53 @@ impl<'a> FnGen<'a> {
 
     fn float_binary(&mut self, op: &str, left: &str, right: &str) -> R<V> {
         let instruction = match op {
-            "+" => "fadd", "-" => "fsub", "*" => "fmul", "/" => "fdiv",
-            "<" => "fcmp olt", "<=" => "fcmp ole", ">" => "fcmp ogt", ">=" => "fcmp oge",
-            "==" => "fcmp oeq", "!=" => "fcmp une",
+            "+" => "fadd",
+            "-" => "fsub",
+            "*" => "fmul",
+            "/" => "fdiv",
+            "<" => "fcmp olt",
+            "<=" => "fcmp ole",
+            ">" => "fcmp ogt",
+            ">=" => "fcmp oge",
+            "==" => "fcmp oeq",
+            "!=" => "fcmp une",
             _ => return Err(format!("unexpected f64 operator {op}")),
         };
-        let kind = if instruction.starts_with("fcmp") { Kind::I1 } else { Kind::F64 };
-        Ok(V::new(kind, self.op(format!("{instruction} double {left}, {right}"))?))
+        let kind = if instruction.starts_with("fcmp") {
+            Kind::I1
+        } else {
+            Kind::F64
+        };
+        Ok(V::new(
+            kind,
+            self.op(format!("{instruction} double {left}, {right}"))?,
+        ))
     }
 
     fn float_call(&mut self, call: &Call, contract: bool) -> R<Option<V>> {
         let name = call.name.as_str();
-        if !matches!(name, "f64" | "f64_from_bits" | "f64_to_bits" | "f64_sat" | "f64_abs" | "f64_fract"
-            | "f64_is_nan" | "f64_is_infinite" | "f64_is_finite" | "f64_min" | "f64_max" | "f64_clamp" | "f64_floor" | "f64_ceil" | "f64_round" | "pruv_round_away" | "f64_pow" | "f64_ln" | "f64_sqrt") {
+        if !matches!(
+            name,
+            "f64"
+                | "f64_from_bits"
+                | "f64_to_bits"
+                | "f64_sat"
+                | "f64_abs"
+                | "f64_fract"
+                | "f64_is_nan"
+                | "f64_is_infinite"
+                | "f64_is_finite"
+                | "f64_min"
+                | "f64_max"
+                | "f64_clamp"
+                | "f64_floor"
+                | "f64_ceil"
+                | "f64_round"
+                | "pruv_round_away"
+                | "f64_pow"
+                | "f64_ln"
+                | "f64_sqrt"
+        ) {
             return Ok(None);
         }
         // JS round and llvm.round differ on negative half ties. A strictly positive
@@ -9631,54 +11993,101 @@ impl<'a> FnGen<'a> {
         let bounded_round = matches!((name, call.args.as_slice()),
             ("f64_max", [Expr::Call(r), Expr::IntLit(k)] | [Expr::IntLit(k), Expr::Call(r)])
                 if r.name == "f64_round" && k.value.parse::<f64>().is_ok_and(|v| v > 0.0));
-        let args = call.args.iter().map(|e| {
-            if let (true, Expr::Call(r)) = (bounded_round, e) {
-                let v = if contract { self.cev(&r.args[0]) } else { self.ev(&r.args[0], false) }?;
-                self.m.round_used = true;
-                return Ok(V::new(Kind::F64, self.op(format!("call double @llvm.round.f64(double {})", v.a))?));
-            }
-            if contract { self.cev(e) } else { self.ev(e, false) }
-        }).collect::<R<Vec<_>>>()?;
-        self.m.float_intrinsics |= matches!(name, "f64_abs" | "f64_fract" | "f64_is_finite" | "f64_is_infinite");
+        let args = call
+            .args
+            .iter()
+            .map(|e| {
+                if let (true, Expr::Call(r)) = (bounded_round, e) {
+                    let v = if contract {
+                        self.cev(&r.args[0])
+                    } else {
+                        self.ev(&r.args[0], false)
+                    }?;
+                    self.m.round_used = true;
+                    return Ok(V::new(
+                        Kind::F64,
+                        self.op(format!("call double @llvm.round.f64(double {})", v.a))?,
+                    ));
+                }
+                if contract {
+                    self.cev(e)
+                } else {
+                    self.ev(e, false)
+                }
+            })
+            .collect::<R<Vec<_>>>()?;
+        self.m.float_intrinsics |= matches!(
+            name,
+            "f64_abs" | "f64_fract" | "f64_is_finite" | "f64_is_infinite"
+        );
         let x = &args[0].a;
         let mut kind = Kind::F64;
         let ir = match name {
             "f64" => {
                 // Contract expressions carry mathematical integers, including out-of-domain intermediates.
                 if contract {
-                    let w = expr_ty(&call.args[0]).as_deref().and_then(crate::intwidth::of).unwrap_or(&crate::intwidth::I64);
+                    let w = expr_ty(&call.args[0])
+                        .as_deref()
+                        .and_then(crate::intwidth::of)
+                        .unwrap_or(&crate::intwidth::I64);
                     let lo = self.op(format!("icmp sge i128 {x}, {}", w.min))?;
                     let hi = self.op(format!("icmp sle i128 {x}, {}", w.max))?;
                     let ok = self.op(format!("and i1 {lo}, {hi}"))?;
-                    self.guard(&ok, Fail::Panic1("pruv_panic_undefined", "f64 cast operand outside its integer range".into()), false)?;
+                    self.guard(
+                        &ok,
+                        Fail::Panic1(
+                            "pruv_panic_undefined",
+                            "f64 cast operand outside its integer range".into(),
+                        ),
+                        false,
+                    )?;
                 }
                 let unsigned = !contract && args[0].k.int_width().is_some_and(|w| !w.signed);
                 let op = if unsigned { "uitofp" } else { "sitofp" };
                 format!("{op} {} {x} to double", args[0].k.name())
             }
             "f64_from_bits" => {
-                let bits = if contract { self.op(format!("trunc i128 {x} to i64"))? } else { x.clone() };
+                let bits = if contract {
+                    self.op(format!("trunc i128 {x} to i64"))?
+                } else {
+                    x.clone()
+                };
                 format!("bitcast i64 {bits} to double")
             }
             "f64_sat" => {
-                let w = call.ty.as_deref().and_then(crate::intwidth::of).ok_or("missing f64_sat result type")?;
-                let (op, ext) = if w.signed { ("fptosi", "sext") } else { ("fptoui", "zext") };
+                let w = call
+                    .ty
+                    .as_deref()
+                    .and_then(crate::intwidth::of)
+                    .ok_or("missing f64_sat result type")?;
+                let (op, ext) = if w.signed {
+                    ("fptosi", "sext")
+                } else {
+                    ("fptoui", "zext")
+                };
                 let ty = w.llvm();
                 self.m.sat_casts.insert((op, ty));
                 let v = self.op(format!("call {ty} @llvm.{op}.sat.{ty}.f64(double {x})"))?;
-                if !contract { return Ok(Some(V::new(vkind(w.name), v))); }
+                if !contract {
+                    return Ok(Some(V::new(vkind(w.name), v)));
+                }
                 kind = Kind::I128;
                 format!("{ext} {ty} {v} to i128")
             }
             "f64_to_bits" => {
                 let bits = self.op(format!("bitcast double {x} to i64"))?;
-                if !contract { return Ok(Some(V::new(vkind("u64"), bits))); }
+                if !contract {
+                    return Ok(Some(V::new(vkind("u64"), bits)));
+                }
                 kind = Kind::I128;
                 format!("zext i64 {bits} to i128")
             }
             "f64_pow" => {
                 self.m.pow_used = true;
-                format!("call double @llvm.pow.f64(double {x}, double {})", args[1].a)
+                format!(
+                    "call double @llvm.pow.f64(double {x}, double {})",
+                    args[1].a
+                )
             }
             "f64_ln" => {
                 self.m.log_used = true;
@@ -9717,25 +12126,40 @@ impl<'a> FnGen<'a> {
                 let whole = self.op(format!("call double @llvm.trunc.f64(double {x})"))?;
                 format!("fsub double {x}, {whole}")
             }
-            "f64_is_nan" => { kind = Kind::I1; format!("fcmp uno double {x}, {x}") }
+            "f64_is_nan" => {
+                kind = Kind::I1;
+                format!("fcmp uno double {x}, {x}")
+            }
             "f64_is_finite" | "f64_is_infinite" => {
                 kind = Kind::I1;
                 let abs = self.op(format!("call double @llvm.fabs.f64(double {x})"))?;
-                let cmp = if name == "f64_is_finite" { "one" } else { "oeq" };
+                let cmp = if name == "f64_is_finite" {
+                    "one"
+                } else {
+                    "oeq"
+                };
                 format!("fcmp {cmp} double {abs}, 0x7FF0000000000000")
             }
             "f64_min" | "f64_max" => {
                 let y = &args[1].a;
                 // IEEE 754-2019 minimumNumber ignores even a signaling NaN opposite a number.
                 self.m.float_minmax = true;
-                let op = if name == "f64_min" { "minimumnum" } else { "maximumnum" };
+                let op = if name == "f64_min" {
+                    "minimumnum"
+                } else {
+                    "maximumnum"
+                };
                 format!("call double @llvm.{op}.f64(double {x}, double {y})")
             }
             "f64_clamp" => {
                 let (lo, hi) = (&args[1].a, &args[2].a);
                 if !self.verified || contract {
                     let ok = self.op(format!("fcmp ole double {lo}, {hi}"))?;
-                    self.guard(&ok, Fail::Panic1("pruv_panic_arith", "f64_clamp bounds".into()), false)?;
+                    self.guard(
+                        &ok,
+                        Fail::Panic1("pruv_panic_arith", "f64_clamp bounds".into()),
+                        false,
+                    )?;
                 }
                 let below = self.op(format!("fcmp olt double {x}, {lo}"))?;
                 let t = self.op(format!("select i1 {below}, double {lo}, double {x}"))?;
@@ -9753,22 +12177,41 @@ impl<'a> FnGen<'a> {
                 let a = self.ev(&ix.array, false)?;
                 let i = self.ev(&ix.index, false)?;
                 let ptr = self.index_ptr(&a, &i)?;
-                return Ok(V::new(vkind(target.name), self.op(format!("load {}, ptr {ptr}", target.llvm()))?));
+                return Ok(V::new(
+                    vkind(target.name),
+                    self.op(format!("load {}, ptr {ptr}", target.llvm()))?,
+                ));
             }
         }
         let value = self.ev(input, false)?;
         if value.k == Kind::F64 {
             let x = &value.a;
             if !self.verified {
-                let lo = self.op(format!("fcmp oge double {x}, 0x{:016X}", (target.min as f64).to_bits()))?;
-                let hi = self.op(format!("fcmp olt double {x}, 0x{:016X}", ((target.max + 1) as f64).to_bits()))?;
+                let lo = self.op(format!(
+                    "fcmp oge double {x}, 0x{:016X}",
+                    (target.min as f64).to_bits()
+                ))?;
+                let hi = self.op(format!(
+                    "fcmp olt double {x}, 0x{:016X}",
+                    ((target.max + 1) as f64).to_bits()
+                ))?;
                 let ok = self.op(format!("and i1 {lo}, {hi}"))?;
-                self.guard(&ok, Fail::Panic1("pruv_panic_arith", "cast out of range".into()), false)?;
+                self.guard(
+                    &ok,
+                    Fail::Panic1("pruv_panic_arith", "cast out of range".into()),
+                    false,
+                )?;
             }
             let op = if target.signed { "fptosi" } else { "fptoui" };
-            return Ok(V::new(vkind(target.name), self.op(format!("{op} double {x} to {}", target.llvm()))?));
+            return Ok(V::new(
+                vkind(target.name),
+                self.op(format!("{op} double {x} to {}", target.llvm()))?,
+            ));
         }
-        let source = value.k.int_width().ok_or_else(|| "llvmgen: cast requires a scalar integer".to_string())?;
+        let source = value
+            .k
+            .int_width()
+            .ok_or_else(|| "llvmgen: cast requires a scalar integer".to_string())?;
         if source == target {
             return Ok(value);
         }
@@ -9781,7 +12224,11 @@ impl<'a> FnGen<'a> {
             let mut ok: Option<String> = None;
             if source.max > target.max {
                 let cmp = if source.signed { "sle" } else { "ule" };
-                ok = Some(self.op(format!("icmp {cmp} {from} {}, {}", value.a, lit(target.max)))?);
+                ok = Some(self.op(format!(
+                    "icmp {cmp} {from} {}, {}",
+                    value.a,
+                    lit(target.max)
+                ))?);
             }
             if source.min < target.min {
                 // target.min is 0 or negative; a signed source compares signed
@@ -9793,7 +12240,11 @@ impl<'a> FnGen<'a> {
             }
             if target.is_char() && source.max >= crate::intwidth::SURROGATE_LO {
                 // P7 (R-6t-4): the surrogate range 0xD800..=0xDFFF is not a char
-                let off = self.op(format!("sub {from} {}, {}", value.a, crate::intwidth::SURROGATE_LO))?;
+                let off = self.op(format!(
+                    "sub {from} {}, {}",
+                    value.a,
+                    crate::intwidth::SURROGATE_LO
+                ))?;
                 let gap = crate::intwidth::SURROGATE_HI - crate::intwidth::SURROGATE_LO;
                 let out = self.op(format!("icmp ugt {from} {off}, {gap}"))?;
                 ok = Some(match ok {
@@ -9802,7 +12253,11 @@ impl<'a> FnGen<'a> {
                 });
             }
             if let Some(ok) = ok {
-                self.guard(&ok, Fail::Panic1("pruv_panic_arith", "cast out of range".to_string()), false)?;
+                self.guard(
+                    &ok,
+                    Fail::Panic1("pruv_panic_arith", "cast out of range".to_string()),
+                    false,
+                )?;
             }
         }
         if source.bits == target.bits {
@@ -9810,7 +12265,11 @@ impl<'a> FnGen<'a> {
             return Ok(V::new(vkind(target.name), value.a));
         }
         let op = if source.bits < target.bits {
-            if source.signed { "sext" } else { "zext" }
+            if source.signed {
+                "sext"
+            } else {
+                "zext"
+            }
         } else {
             "trunc"
         };
@@ -9818,7 +12277,13 @@ impl<'a> FnGen<'a> {
         Ok(V::new(vkind(target.name), result))
     }
 
-    pub fn ev_call(&mut self, e: &Call, owned: bool, layout: &'static str, rng: Option<(i128, i128)>) -> R<V> {
+    pub fn ev_call(
+        &mut self,
+        e: &Call,
+        owned: bool,
+        layout: &'static str,
+        rng: Option<(i128, i128)>,
+    ) -> R<V> {
         let outer = std::mem::take(&mut self.byte_bool_out);
         let result = self.ev_call_inner(e, owned, layout, rng);
         // GAPFIX14C3-L1: copy-out of a byte-backed bool place lent to an inout bool parameter (the callee writes i1)
@@ -9836,13 +12301,21 @@ impl<'a> FnGen<'a> {
         Ok(result)
     }
 
-    fn ev_call_inner(&mut self, e: &Call, owned: bool, layout: &'static str, rng: Option<(i128, i128)>) -> R<V> {
+    fn ev_call_inner(
+        &mut self,
+        e: &Call,
+        owned: bool,
+        layout: &'static str,
+        rng: Option<(i128, i128)>,
+    ) -> R<V> {
         let n = e.name.as_str();
         let a = &e.args;
         if matches!(n, "pruv_iter_position" | "pruv_iter_all" | "pruv_iter_any") {
             return self.iter_predicate(e);
         }
-        if let Some(v) = self.float_call(e, false)? { return Ok(v); }
+        if let Some(v) = self.float_call(e, false)? {
+            return Ok(v);
+        }
         if let Some(target) = crate::intwidth::of(n) {
             return self.ev_cast(arg(a, 0)?, target);
         }
@@ -9865,19 +12338,32 @@ impl<'a> FnGen<'a> {
             let sym = format!("{}{n}", self.m.sym_pre);
             if method == "lower_at" {
                 let i = self.ev(&a[1], false)?.a;
-                return Ok(V::new(vkind("char"), self.op(format!("call i32 @{sym}(i32 {c}, i64 {i})"))?));
+                return Ok(V::new(
+                    vkind("char"),
+                    self.op(format!("call i32 @{sym}(i32 {c}, i64 {i})"))?,
+                ));
             }
             let value = self.op(format!("call i32 @{sym}(i32 {c})"))?;
             if method == "lower_count" {
-                return Ok(V::new(Kind::I64, self.op(format!("zext i32 {value} to i64"))?));
+                return Ok(V::new(
+                    Kind::I64,
+                    self.op(format!("zext i32 {value} to i64"))?,
+                ));
             }
-            return Ok(V::new(Kind::I1, self.op(format!("icmp ne i32 {value}, 0"))?));
+            return Ok(V::new(
+                Kind::I1,
+                self.op(format!("icmp ne i32 {value}, 0"))?,
+            ));
         }
         if matches!(n, "pruv_int_min" | "pruv_int_max") {
             let lhs = self.ev(&a[0], false)?;
             let rhs = self.ev(&a[1], false)?;
             let ty = lhs.k.name();
-            let cmp = if lhs.k.int_width().is_some_and(|w| !w.signed) { "ult" } else { "slt" };
+            let cmp = if lhs.k.int_width().is_some_and(|w| !w.signed) {
+                "ult"
+            } else {
+                "slt"
+            };
             let cmp = match (n, cmp) {
                 ("pruv_int_max", "ult") => "ugt",
                 ("pruv_int_max", _) => "sgt",
@@ -9893,7 +12379,11 @@ impl<'a> FnGen<'a> {
             let ty = lhs.k.name();
             if !self.verified {
                 let zero = self.op(format!("icmp eq {ty} {}, 0", rhs.a))?;
-                self.guard(&zero, Fail::Panic1("pruv_panic_arith", "division outside domain".into()), true)?;
+                self.guard(
+                    &zero,
+                    Fail::Panic1("pruv_panic_arith", "division outside domain".into()),
+                    true,
+                )?;
             }
             let q = self.op(format!("udiv {ty} {}, {}", lhs.a, rhs.a))?;
             let r = self.op(format!("urem {ty} {}, {}", lhs.a, rhs.a))?;
@@ -9904,7 +12394,9 @@ impl<'a> FnGen<'a> {
         }
         if matches!(n, "pruv_slice_sum" | "pruv_slice_count") {
             let arr = self.ev(&a[0], false)?;
-            if n == "pruv_slice_count" { return Ok(V::new(vkind("usize"), arr.b)); }
+            if n == "pruv_slice_count" {
+                return Ok(V::new(vkind("usize"), arr.b));
+            }
             let entry = self.cur.clone();
             let check = self.label("sumcheck");
             let body = self.label("sumitem");
@@ -9920,14 +12412,26 @@ impl<'a> FnGen<'a> {
             self.condbr(&more, &body, &done)?;
             self.place(&body);
             let lt = elem_ir(&arr);
-            let pointer = self.op(format!("getelementptr inbounds {lt}, ptr {}, i64 {i}", arr.a))?;
+            let pointer = self.op(format!(
+                "getelementptr inbounds {lt}, ptr {}, i64 {i}",
+                arr.a
+            ))?;
             let raw = self.op(format!("load {lt}, ptr {pointer}"))?;
-            let item = if lt == "i64" { raw } else {
-                let ext = if buffer_layout(&arr).starts_with('i') { "sext" } else { "zext" };
+            let item = if lt == "i64" {
+                raw
+            } else {
+                let ext = if buffer_layout(&arr).starts_with('i') {
+                    "sext"
+                } else {
+                    "zext"
+                };
                 self.op(format!("{ext} {lt} {raw} to i64"))?
             };
-            let value = if self.verified { self.op(format!("add nsw i64 {acc}, {item}"))? }
-                else { self.checked("i64", "sadd", "+", &acc, &item)? };
+            let value = if self.verified {
+                self.op(format!("add nsw i64 {acc}, {item}"))?
+            } else {
+                self.checked("i64", "sadd", "+", &acc, &item)?
+            };
             self.br(&advance)?;
             self.place(&advance);
             self.ins(format!("{total} = add i64 {value}, 0"))?;
@@ -9957,25 +12461,43 @@ impl<'a> FnGen<'a> {
                 self.encode_char(&wide, &pat)?;
                 let width = self.utf8_char(&pat, true)?.a;
                 let op = n.trim_start_matches("pruv_");
-                self.op(format!("call i64 @pruv_text_{op}(ptr {data}, i64 {len}, ptr {pat}, i64 {width})"))?
+                self.op(format!(
+                    "call i64 @pruv_text_{op}(ptr {data}, i64 {len}, ptr {pat}, i64 {width})"
+                ))?
             };
-            if n == "pruv_matches_count" { return Ok(V::new(Kind::Narrow(&crate::intwidth::USIZE), result)); }
+            if n == "pruv_matches_count" {
+                return Ok(V::new(Kind::Narrow(&crate::intwidth::USIZE), result));
+            }
             let ty = need_ty(&e.ty)?;
             let tag = self.op(format!("icmp sge i64 {result}, 0"))?;
             let tagged = self.insert_sum_tag(ty, false, "zeroinitializer", &tag)?;
-            let value = self.put(&tagged, ty, 1, &V::new(vkind("usize"), result), "usize", false)?;
+            let value = self.put(
+                &tagged,
+                ty,
+                1,
+                &V::new(vkind("usize"), result),
+                "usize",
+                false,
+            )?;
             return Ok(V::agg(value, ty));
         }
-        if matches!(n, "pruv_lines_count" | "pruv_utf16_count" | "pruv_chars_count") {
+        if matches!(
+            n,
+            "pruv_lines_count" | "pruv_utf16_count" | "pruv_chars_count"
+        ) {
             let v = self.ev(&a[0], false)?;
             let (data, len) = self.string_bytes(v)?;
             let count = self.op(format!("call i64 @{n}(ptr {data}, i64 {len})"))?;
-            if e.ty.as_deref() == Some("i64") { return Ok(V::new(Kind::I64, count)); }
+            if e.ty.as_deref() == Some("i64") {
+                return Ok(V::new(Kind::I64, count));
+            }
             return Ok(V::new(Kind::Narrow(&crate::intwidth::USIZE), count));
         }
         if n.starts_with("pruv_split_") && n.ends_with("_lines") {
             let cursor = self.ev(&a[1], false)?.a;
-            if n == "pruv_split_lo_lines" { return Ok(V::new(Kind::I64, cursor)); }
+            if n == "pruv_split_lo_lines" {
+                return Ok(V::new(Kind::I64, cursor));
+            }
             let v = self.ev(&a[0], false)?;
             let (data, len) = self.string_bytes(v)?;
             let op = if n == "pruv_split_hi_lines" {
@@ -9992,37 +12514,55 @@ impl<'a> FnGen<'a> {
             let cursor = self.ev(&a[1], false)?.a;
             let next = n.starts_with("pruv_split_next");
             let pats = &a[2..a.len() - usize::from(next)];
-            let fixed_len = pats.first().and_then(|p| expr_ty(p).as_deref()).and_then(fixed_key)
+            let fixed_len = pats
+                .first()
+                .and_then(|p| expr_ty(p).as_deref())
+                .and_then(fixed_key)
                 .and_then(|t| t.fixed_parts().map(|(_, n)| n));
-            let set = fixed_len.is_some() || n.ends_with("_set") || pats.first().is_some_and(|p| expr_ty(p).as_deref() == Some("char"));
+            let set = fixed_len.is_some()
+                || n.ends_with("_set")
+                || pats
+                    .first()
+                    .is_some_and(|p| expr_ty(p).as_deref() == Some("char"));
             let (ptr, plen) = if n.ends_with("_byte") {
                 // Reuse the delimiter slot initialized before the loop.
                 let ptr = if n.starts_with("pruv_split_hi") {
                     self.place_ptr(&pats[0])?
-                } else { "null".into() };
+                } else {
+                    "null".into()
+                };
                 (ptr, "1".into())
             } else if !set {
                 let pat = self.ev(&pats[0], false)?;
                 self.string_bytes(pat)?
             } else if let Some(len) = fixed_len {
-                let ptr = if n.starts_with("pruv_split_hi") { self.fixed_ptr(&pats[0])? } else { "null".into() };
+                let ptr = if n.starts_with("pruv_split_hi") {
+                    self.fixed_ptr(&pats[0])?
+                } else {
+                    "null".into()
+                };
                 (ptr, len.to_string())
             } else if n.starts_with("pruv_split_hi") && !pats.is_empty() {
                 let slot = self.tmp();
-                self.allocas.push(format!("{slot} = alloca [{} x i32]", pats.len()));
+                self.allocas
+                    .push(format!("{slot} = alloca [{} x i32]", pats.len()));
                 for (j, pat) in pats.iter().enumerate() {
                     let elem = self.ev(pat, false)?.a;
                     let cell = self.op(format!("getelementptr i32, ptr {slot}, i64 {j}"))?;
                     self.ins(format!("store i32 {elem}, ptr {cell}"))?;
                 }
                 (slot, pats.len().to_string())
-            } else { ("null".into(), pats.len().to_string()) };
+            } else {
+                ("null".into(), pats.len().to_string())
+            };
             let value = if next {
                 let hi = self.ev(a.last().unwrap(), false)?.a;
                 self.op(format!("call i64 @pruv_split_next(ptr {data}, i64 {bytes}, i64 {cursor}, i64 {hi}, i64 {plen}, i1 {set})"))?
             } else if n.starts_with("pruv_split_hi") {
                 self.op(format!("call i64 @pruv_split_hi(ptr {data}, i64 {bytes}, i64 {cursor}, ptr {ptr}, i64 {plen}, i1 {set})"))?
-            } else if set || n.ends_with("_byte") { cursor } else {
+            } else if set || n.ends_with("_byte") {
+                cursor
+            } else {
                 let empty = self.op(format!("icmp eq i64 {plen}, 0"))?;
                 let past = self.op(format!("icmp ne i64 {cursor}, 0"))?;
                 let adjust = self.op(format!("and i1 {empty}, {past}"))?;
@@ -10058,7 +12598,10 @@ impl<'a> FnGen<'a> {
                 self.br(&read)?;
             }
             self.place(&read);
-            let ptr = self.op(format!("getelementptr inbounds i8, ptr {data}, i64 {}", index.a))?;
+            let ptr = self.op(format!(
+                "getelementptr inbounds i8, ptr {data}, i64 {}",
+                index.a
+            ))?;
             let ch = self.utf8_char(&ptr, false)?;
             let ch = self.op(format!("zext i32 {} to i64", ch.a))?;
             let supp = self.op(format!("icmp uge i64 {ch}, 65536"))?;
@@ -10077,7 +12620,10 @@ impl<'a> FnGen<'a> {
             self.place(&done);
             let v = self.op(format!("phi i64 {}", arms.join(", ")))?;
             if pending.is_some() {
-                return Ok(V::new(vkind("u16"), self.op(format!("trunc i64 {v} to {}", vkind("u16").name()))?));
+                return Ok(V::new(
+                    vkind("u16"),
+                    self.op(format!("trunc i64 {v} to {}", vkind("u16").name()))?,
+                ));
             }
             return Ok(V::new(Kind::I64, v));
         }
@@ -10085,7 +12631,10 @@ impl<'a> FnGen<'a> {
             let text = self.ev(arg(a, 0)?, false)?;
             let (data, _) = self.string_bytes(text)?;
             let index = self.ev(arg(a, 1)?, false)?;
-            let ptr = self.op(format!("getelementptr inbounds i8, ptr {data}, i64 {}", index.a))?;
+            let ptr = self.op(format!(
+                "getelementptr inbounds i8, ptr {data}, i64 {}",
+                index.a
+            ))?;
             return self.utf8_char(&ptr, n == "pruv_str_char_width");
         }
         if n == "len" {
@@ -10099,7 +12648,10 @@ impl<'a> FnGen<'a> {
             }
             let x = self.ev(arg(a, 0)?, false)?;
             if x.ty.as_deref() == Some("boxed_str") {
-                return Ok(V::new(kind, self.op(format!("extractvalue {VIEW} {}, 1", x.a))?));
+                return Ok(V::new(
+                    kind,
+                    self.op(format!("extractvalue {VIEW} {}, 1", x.a))?,
+                ));
             }
             if x.ty.as_deref().and_then(native_vec_elem).is_some() {
                 let header = native_vec_header(x.ty.as_deref().is_some_and(native_deque));
@@ -10137,7 +12689,10 @@ impl<'a> FnGen<'a> {
                             self.ins(format!("store i64 0, ptr {}", need_c(&sl.c)?))?;
                             return self.temp_arr(v, owned);
                         }
-                        let p = self.op(format!("call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 1, i64 1)", v.a, v.b))?;
+                        let p = self.op(format!(
+                            "call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 1, i64 1)",
+                            v.a, v.b
+                        ))?;
                         let mut rv = V::with_b(Kind::Arr, p, v.b.clone());
                         rv.ty = Some(STR.to_string());
                         return self.temp_arr(rv, owned);
@@ -10151,11 +12706,19 @@ impl<'a> FnGen<'a> {
             let (data, len) = self.string_bytes(text)?;
             let out = self.new_out("f64");
             self.ins(format!("store double 0.0, ptr {out}"))?;
-            let tag = self.op(format!("call i1 @pruv_f64_parse(ptr {data}, i64 {len}, ptr {out})"))?;
+            let tag = self.op(format!(
+                "call i1 @pruv_f64_parse(ptr {data}, i64 {len}, ptr {out})"
+            ))?;
             let value = self.op(format!("load double, ptr {out}"))?;
             let ty = need_ty(&e.ty)?;
-            let tagged = self.op(format!("insertvalue {} zeroinitializer, i1 {tag}, 0", lty(ty)))?;
-            let some = self.op(format!("insertvalue {} {tagged}, double {value}, 1", lty(ty)))?;
+            let tagged = self.op(format!(
+                "insertvalue {} zeroinitializer, i1 {tag}, 0",
+                lty(ty)
+            ))?;
+            let some = self.op(format!(
+                "insertvalue {} {tagged}, double {value}, 1",
+                lty(ty)
+            ))?;
             return Ok(V::agg(some, ty));
         }
         if n == "str_parse_i64" && !self.funcs.contains_key(n) {
@@ -10163,22 +12726,37 @@ impl<'a> FnGen<'a> {
             let x = self.ev(arg(&e.args, 0)?, false)?;
             let (data, len) = self.string_bytes(x)?;
             self.m.parse_i64 = true;
-            let r = self.op(format!("call {{ i1, i64 }} @pruv_parse_i64(ptr {data}, i64 {len})"))?;
+            let r = self.op(format!(
+                "call {{ i1, i64 }} @pruv_parse_i64(ptr {data}, i64 {len})"
+            ))?;
             let t = self.op(format!("extractvalue {{ i1, i64 }} {r}, 0"))?;
             let v = self.op(format!("extractvalue {{ i1, i64 }} {r}, 1"))?;
             return Ok(V::with_b(Kind::Opt, t, v));
         }
-        if (n.starts_with("string_") || matches!(n, "str_into_string" | "boxed_str_into_string" | "str_cmp")) && crate::foreign::is_catalog(n) && !self.funcs.contains_key(n) {
+        if (n.starts_with("string_")
+            || matches!(n, "str_into_string" | "boxed_str_into_string" | "str_cmp"))
+            && crate::foreign::is_catalog(n)
+            && !self.funcs.contains_key(n)
+        {
             return self.native_string(e, owned);
         }
-        if crate::foreign::is_catalog(n) && !crate::foreign::is_catalog_contract_only(n) && !self.funcs.contains_key(n) {
+        if crate::foreign::is_catalog(n)
+            && !crate::foreign::is_catalog_contract_only(n)
+            && !self.funcs.contains_key(n)
+        {
             // G6 A3: reserved names
             return self.catalog_call(e, owned);
         }
-        if matches!(n, "vec_pop" | "vec_join" | "pruv_vec_join") && !self.funcs.contains_key(n) && native_vec_call_elem(e).is_some() {
+        if matches!(n, "vec_pop" | "vec_join" | "pruv_vec_join")
+            && !self.funcs.contains_key(n)
+            && native_vec_call_elem(e).is_some()
+        {
             return self.catalog_call(e, owned); // L3-VP / LG6-VJ: pop or join a view list
         }
-        if matches!(n, "swap" | "replace") && !self.funcs.contains_key(n) && matches!(a.first(), Some(Expr::InoutArg(_))) {
+        if matches!(n, "swap" | "replace")
+            && !self.funcs.contains_key(n)
+            && matches!(a.first(), Some(Expr::InoutArg(_)))
+        {
             return self.mem_call(e, owned); // R-6g9-12: std::mem::swap / std::mem::replace
         }
         if n == "alloc" {
@@ -10187,7 +12765,14 @@ impl<'a> FnGen<'a> {
             let u8a = is_u8_ty(&e.ty);
             if !self.verified {
                 let ok = self.op(format!("icmp ult i64 {}, 1099511627777", cnt.a))?;
-                self.guard(&ok, Fail::Panic1("pruv_panic_arith", "alloc length outside 0..2^40".to_string()), false)?;
+                self.guard(
+                    &ok,
+                    Fail::Panic1(
+                        "pruv_panic_arith",
+                        "alloc length outside 0..2^40".to_string(),
+                    ),
+                    false,
+                )?;
                 self.guard_buffer_elem(e.ty.as_deref(), &v.a)?;
             }
             if e.ty.as_deref() == Some(ARRAY_F64) {
@@ -10214,20 +12799,36 @@ impl<'a> FnGen<'a> {
                     // P3: tail_fill
                     let kv = self.ev(k, false)?;
                     self.m.tail_u8 = true;
-                    let p = self.op(format!("call ptr @pruv_alloc_tail_u8(i64 {}, i64 {})", cnt.a, kv.a))?;
+                    let p = self.op(format!(
+                        "call ptr @pruv_alloc_tail_u8(i64 {}, i64 {})",
+                        cnt.a, kv.a
+                    ))?;
                     let mut rv = V::with_b(Kind::Arr, p, cnt.a.clone());
                     rv.ty = Some(ARRAY_U8.to_string());
                     return self.temp_arr(rv, owned);
                 }
-                let p = self.op(format!("call ptr @pruv_alloc_u8(i64 {}, i64 {})", cnt.a, v.a))?;
+                let p = self.op(format!(
+                    "call ptr @pruv_alloc_u8(i64 {}, i64 {})",
+                    cnt.a, v.a
+                ))?;
                 let mut rv = V::with_b(Kind::Arr, p, cnt.a.clone());
                 rv.ty = Some(ARRAY_U8.to_string());
                 return self.temp_arr(rv, owned);
             }
-            let layout = if e.ty.as_deref() == Some(ARRAY_U16) { "u16" } else { layout };
+            let layout = if e.ty.as_deref() == Some(ARRAY_U16) {
+                "u16"
+            } else {
+                layout
+            };
             if layout != "i64" {
                 self.m.alloc_narrow = true;
-                let p = self.op(format!("call ptr @pruv_alloc_narrow(i64 {}, i64 {}, i64 {}, i64 {})", cnt.a, v.a, elem_size(layout), alignment(layout)))?;
+                let p = self.op(format!(
+                    "call ptr @pruv_alloc_narrow(i64 {}, i64 {}, i64 {}, i64 {})",
+                    cnt.a,
+                    v.a,
+                    elem_size(layout),
+                    alignment(layout)
+                ))?;
                 let mut rv = V::with_b(Kind::Arr, p, cnt.a.clone());
                 rv.ty = e.ty.as_deref().and_then(elem_ty);
                 rv.layout = layout;
@@ -10238,7 +12839,10 @@ impl<'a> FnGen<'a> {
                 // P3: tail_fill
                 let kv = self.ev(k, false)?;
                 self.m.tail_i64 = true;
-                let p = self.op(format!("call ptr @pruv_alloc_tail(i64 {}, i64 {})", cnt.a, kv.a))?;
+                let p = self.op(format!(
+                    "call ptr @pruv_alloc_tail(i64 {}, i64 {})",
+                    cnt.a, kv.a
+                ))?;
                 let mut rv = V::with_b(Kind::Arr, p, cnt.a.clone());
                 rv.rng = rng;
                 return self.temp_arr(rv, owned);
@@ -10255,21 +12859,31 @@ impl<'a> FnGen<'a> {
                 {
                     // a fixed array is plain storage: no last-use move applies, the copy reads the slot
                     let src_e = arg(a, 0)?;
-                    let (el, n_len) = f.fixed_parts().map(|(e, n)| (e.clone(), n)).ok_or_else(|| "llvmgen: copy of a fixed array".to_string())?;
+                    let (el, n_len) = f
+                        .fixed_parts()
+                        .map(|(e, n)| (e.clone(), n))
+                        .ok_or_else(|| "llvmgen: copy of a fixed array".to_string())?;
                     let (ty, layout) = match el.name.as_str() {
                         "u8" => (Some(ARRAY_U8.to_string()), "i64"),
                         "bool" => (Some(ARRAY_BOOL.to_string()), "i64"),
                         "u16" => (Some(ARRAY_U16.to_string()), "u16"),
                         "f64" => (Some(ARRAY_F64.into()), "i64"),
                         "i64" if el.args.is_empty() => (None, "i64"),
-                        _ => return Err(format!("llvmgen: copy of a fixed array of {} needs the Rust backend", el.name)),
+                        _ => {
+                            return Err(format!(
+                                "llvmgen: copy of a fixed array of {} needs the Rust backend",
+                                el.name
+                            ))
+                        }
                     };
                     let size = fixed_elem_bytes(&el);
                     let sp = self.fixed_ptr(src_e)?;
                     let p = if size == 8 {
                         self.op(format!("call ptr @pruv_copy(ptr {sp}, i64 {n_len})"))?
                     } else {
-                        self.op(format!("call ptr @pruv_copy_v2(ptr {sp}, i64 {n_len}, i64 {size}, i64 {size})"))?
+                        self.op(format!(
+                            "call ptr @pruv_copy_v2(ptr {sp}, i64 {n_len}, i64 {size}, i64 {size})"
+                        ))?
                     };
                     let mut rv = V::with_b(Kind::Arr, p, n_len.to_string());
                     rv.ty = ty;
@@ -10283,7 +12897,10 @@ impl<'a> FnGen<'a> {
             let src = self.ev(arg(a, 0)?, false)?;
             let size = buffer_size(&src);
             if size != 8 {
-                let p = self.op(format!("call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 {size}, i64 {size})", src.a, src.b))?;
+                let p = self.op(format!(
+                    "call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 {size}, i64 {size})",
+                    src.a, src.b
+                ))?;
                 let mut rv = V::with_b(Kind::Arr, p, src.b.clone());
                 rv.ty = src.ty.clone();
                 rv.layout = src.layout;
@@ -10334,7 +12951,10 @@ impl<'a> FnGen<'a> {
                     let nc = self.op(format!("select i1 {}, i64 {}, i64 {}", cut, m.a, cap))?;
                     self.m.shrink = true;
                     let sz = buffer_size(&src);
-                    let p = self.op(format!("call ptr @pruv_shrink_v2(ptr {}, i64 {}, i64 {}, i64 {}, i64 {})", src.a, cap, nc, sz, sz))?;
+                    let p = self.op(format!(
+                        "call ptr @pruv_shrink_v2(ptr {}, i64 {}, i64 {}, i64 {}, i64 {})",
+                        src.a, cap, nc, sz, sz
+                    ))?;
                     self.update_array_handoff(&src, &p, &nc)?;
                     let mut rv = V::with_b(Kind::Arr, p, m.a.clone());
                     rv.ty = src.ty.clone();
@@ -10346,7 +12966,10 @@ impl<'a> FnGen<'a> {
             }
             let size = buffer_size(&src);
             if size != 8 {
-                let p = self.op(format!("call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 {size}, i64 {size})", src.a, m.a))?;
+                let p = self.op(format!(
+                    "call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 {size}, i64 {size})",
+                    src.a, m.a
+                ))?;
                 let mut rv = V::with_b(Kind::Arr, p, m.a.clone());
                 rv.ty = src.ty.clone();
                 rv.layout = src.layout;
@@ -10383,14 +13006,20 @@ impl<'a> FnGen<'a> {
             if src.ty.as_deref() == Some(ARRAY_BOOL) {
                 let z = self.op(format!("zext i1 {} to i64", v.a))?;
                 self.m.resize_u8 = true;
-                let p = self.op(format!("call ptr @pruv_resize_u8(ptr {}, i64 {}, i64 {}, i64 {})", src.a, src.b, cnt.a, z))?;
+                let p = self.op(format!(
+                    "call ptr @pruv_resize_u8(ptr {}, i64 {}, i64 {}, i64 {})",
+                    src.a, src.b, cnt.a, z
+                ))?;
                 let mut rv = V::with_b(Kind::Arr, p, cnt.a.clone());
                 rv.ty = Some(ARRAY_BOOL.to_string());
                 return self.temp_arr(rv, owned);
             }
             if u8a {
                 self.m.resize_u8 = true;
-                let p = self.op(format!("call ptr @pruv_resize_u8(ptr {}, i64 {}, i64 {}, i64 {})", src.a, src.b, cnt.a, v.a))?;
+                let p = self.op(format!(
+                    "call ptr @pruv_resize_u8(ptr {}, i64 {}, i64 {}, i64 {})",
+                    src.a, src.b, cnt.a, v.a
+                ))?;
                 let mut rv = V::with_b(Kind::Arr, p, cnt.a.clone());
                 rv.ty = Some(ARRAY_U8.to_string());
                 return self.temp_arr(rv, owned);
@@ -10411,7 +13040,10 @@ impl<'a> FnGen<'a> {
             }
             self.m.resize_i64 = true;
             let fill = self.fill_word(&v)?;
-            let p = self.op(format!("call ptr @pruv_resize(ptr {}, i64 {}, i64 {}, i64 {fill})", src.a, src.b, cnt.a))?;
+            let p = self.op(format!(
+                "call ptr @pruv_resize(ptr {}, i64 {}, i64 {}, i64 {fill})",
+                src.a, src.b, cnt.a
+            ))?;
             let mut rv = V::with_b(Kind::Arr, p, cnt.a.clone());
             rv.ty = src.ty.clone();
             rv.rng = src.rng;
@@ -10468,7 +13100,10 @@ impl<'a> FnGen<'a> {
             self.place(&lloop);
             let k = self.tmp();
             let km1 = self.tmp();
-            self.ins(format!("{} = phi i64 [ {}, %{} ], [ {}, %{} ]", k, i.a, pre, km1, lstep))?;
+            self.ins(format!(
+                "{} = phi i64 [ {}, %{} ], [ {}, %{} ]",
+                k, i.a, pre, km1, lstep
+            ))?;
             let z = self.op(format!("icmp eq i64 {}, 0", k))?;
             self.condbr(&z, &ljoin, &ltest)?;
             self.place(&ltest);
@@ -10495,7 +13130,11 @@ impl<'a> FnGen<'a> {
             let ty = w.llvm();
             self.m.cttz.insert(w.bits as u32);
             let tz = self.op(format!("call {ty} @llvm.cttz.{ty}({ty} {}, i1 false)", x.a))?;
-            let v = if ty == "i64" { tz } else { self.op(format!("zext {ty} {tz} to i64"))? };
+            let v = if ty == "i64" {
+                tz
+            } else {
+                self.op(format!("zext {ty} {tz} to i64"))?
+            };
             return Ok(V::new(Kind::I64, v));
         }
         if n == "div_euclid" || n == "rem_euclid" {
@@ -10509,7 +13148,10 @@ impl<'a> FnGen<'a> {
                 let bad = self.op(format!("and i1 {}, {}", xmin, yneg1))?;
                 let fine = self.op(format!("xor i1 {}, true", bad))?;
                 let ok = self.op(format!("and i1 {}, {}", nz, fine))?;
-                let what = format!("{} outside domain: need divisor != 0 and not i64::MIN / -1", n);
+                let what = format!(
+                    "{} outside domain: need divisor != 0 and not i64::MIN / -1",
+                    n
+                );
                 self.guard(&ok, Fail::Panic1("pruv_panic_arith", what), false)?;
             }
             let q = self.op(format!("sdiv i64 {}, {}", x.a, y.a))?;
@@ -10544,21 +13186,35 @@ impl<'a> FnGen<'a> {
             return self.array_grow_stmt(e);
         }
         if n == "pruv_slice_fill" {
-            let Expr::InoutArg(dst) = &a[0] else { return Err("expected fill destination".into()); };
+            let Expr::InoutArg(dst) = &a[0] else {
+                return Err("expected fill destination".into());
+            };
             let buf = self.ev(&dst.expr, false)?;
             let value = self.ev(&a[1], false)?;
             self.guard_buffer_elem(buf.ty.as_deref(), &value.a)?;
             let size = buffer_size(&buf);
             if size == 1 {
-                let cast = if value.k == Kind::I1 { "zext i1" } else { "trunc i64" };
+                let cast = if value.k == Kind::I1 {
+                    "zext i1"
+                } else {
+                    "trunc i64"
+                };
                 let byte = self.op(format!("{cast} {} to i8", value.a))?;
-                self.ins(format!("call void @llvm.memset.p0.i64(ptr {}, i8 {byte}, i64 {}, i1 false)", buf.a, buf.b))?;
+                self.ins(format!(
+                    "call void @llvm.memset.p0.i64(ptr {}, i8 {byte}, i64 {}, i1 false)",
+                    buf.a, buf.b
+                ))?;
             } else {
                 let bits = if value.k == Kind::F64 {
                     self.op(format!("bitcast double {} to i64", value.a))?
-                } else { value.a };
+                } else {
+                    value.a
+                };
                 self.m.fill = true;
-                self.ins(format!("call void @pruv_fill_v2(ptr {}, i64 {}, i64 {bits}, i64 {size})", buf.a, buf.b))?;
+                self.ins(format!(
+                    "call void @pruv_fill_v2(ptr {}, i64 {}, i64 {bits}, i64 {size})",
+                    buf.a, buf.b
+                ))?;
             }
             return Ok(V::unit());
         }
@@ -10568,9 +13224,15 @@ impl<'a> FnGen<'a> {
                 other => other,
             };
             // SD-LANG 4 (R-6t-4a): a fixed `[T; N]` destination place copies into its own storage with the constant N
-            let fixed = expr_ty(target).as_deref().and_then(fixed_key).filter(|_| n == "copy_range").and_then(|f| {
-                f.fixed_parts().and_then(|(el, len)| crate::gtype::GType::array_of(el).map(|b| (b.to_key(), len)))
-            });
+            let fixed = expr_ty(target)
+                .as_deref()
+                .and_then(fixed_key)
+                .filter(|_| n == "copy_range")
+                .and_then(|f| {
+                    f.fixed_parts().and_then(|(el, len)| {
+                        crate::gtype::GType::array_of(el).map(|b| (b.to_key(), len))
+                    })
+                });
             let dv = if let Some((bk, len)) = fixed {
                 let p = self.inout_place_ptr(target)?;
                 let mut v = V::with_b(Kind::Arr, p, len.to_string());
@@ -10606,11 +13268,23 @@ impl<'a> FnGen<'a> {
                 }
                 (src, start, V::new(vkind("usize"), count))
             } else if within {
-                (dv.clone(), self.ev(arg(a, 2)?, false)?, self.ev(arg(a, 3)?, false)?)
+                (
+                    dv.clone(),
+                    self.ev(arg(a, 2)?, false)?,
+                    self.ev(arg(a, 3)?, false)?,
+                )
             } else if overlap {
-                (dv.clone(), self.ev(arg(a, 3)?, false)?, self.ev(arg(a, 4)?, false)?)
+                (
+                    dv.clone(),
+                    self.ev(arg(a, 3)?, false)?,
+                    self.ev(arg(a, 4)?, false)?,
+                )
             } else {
-                (self.ev(arg(a, 2)?, false)?, self.ev(arg(a, 3)?, false)?, self.ev(arg(a, 4)?, false)?)
+                (
+                    self.ev(arg(a, 2)?, false)?,
+                    self.ev(arg(a, 3)?, false)?,
+                    self.ev(arg(a, 4)?, false)?,
+                )
             };
             if dv.k != Kind::Arr || sv.k != Kind::Arr {
                 return Err(format!("{}{n}:{}:{}:operand", CPR_DIAG_TAG, e.line, e.col));
@@ -10635,14 +13309,30 @@ impl<'a> FnGen<'a> {
             let tys = elem_ir(&sv);
             if !same_range_layout(&dv, &sv) {
                 // Inferred layouts are pinned by the storage plan.
-                return Err(format!("{}{n}:{}:{}:array layout", CPR_DIAG_TAG, e.line, e.col));
+                return Err(format!(
+                    "{}{n}:{}:{}:array layout",
+                    CPR_DIAG_TAG, e.line, e.col
+                ));
             }
-            let pd = self.op(format!("getelementptr inbounds {}, ptr {}, i64 {}", tyd, dv.a, iv.a))?;
-            let ps = self.op(format!("getelementptr inbounds {}, ptr {}, i64 {}", tys, sv.a, jv.a))?;
+            let pd = self.op(format!(
+                "getelementptr inbounds {}, ptr {}, i64 {}",
+                tyd, dv.a, iv.a
+            ))?;
+            let ps = self.op(format!(
+                "getelementptr inbounds {}, ptr {}, i64 {}",
+                tys, sv.a, jv.a
+            ))?;
             let size = buffer_size(&dv);
-            let nb = if size == 1 { cnt.a.clone() } else { self.op(format!("mul nuw nsw i64 {}, {size}", cnt.a))? };
+            let nb = if size == 1 {
+                cnt.a.clone()
+            } else {
+                self.op(format!("mul nuw nsw i64 {}, {size}", cnt.a))?
+            };
             let intrinsic = if overlap { "memmove" } else { "memcpy" };
-            self.ins(format!("call void @llvm.{intrinsic}.p0.p0.i64(ptr {}, ptr {}, i64 {}, i1 false)", pd, ps, nb))?;
+            self.ins(format!(
+                "call void @llvm.{intrinsic}.p0.p0.i64(ptr {}, ptr {}, i64 {}, i1 false)",
+                pd, ps, nb
+            ))?;
             return Ok(V::unit());
         }
         if n == "find_byte" {
@@ -10652,7 +13342,10 @@ impl<'a> FnGen<'a> {
             let lo = self.ev(arg(a, 2)?, false)?;
             let hi = self.ev(arg(a, 3)?, false)?;
             if av.k != Kind::Arr || !is_bytes_ty(&av.ty) {
-                return Err("find_byte is not supported by the llvm codegen layer for this operand yet".to_string());
+                return Err(
+                    "find_byte is not supported by the llvm codegen layer for this operand yet"
+                        .to_string(),
+                );
             }
             if !self.verified {
                 let c1 = self.op(format!("icmp slt i64 {}, 0", lo.a))?;
@@ -10673,9 +13366,15 @@ impl<'a> FnGen<'a> {
             let ljoin = self.label("fb.join");
             self.condbr(&z, &ljoin, &lcall)?;
             self.place(&lcall);
-            let p = self.op(format!("getelementptr inbounds i8, ptr {}, i64 {}", av.a, lo.a))?;
+            let p = self.op(format!(
+                "getelementptr inbounds i8, ptr {}, i64 {}",
+                av.a, lo.a
+            ))?;
             let b32 = self.op(format!("trunc i64 {} to i32", bv.a))?;
-            let q = self.op(format!("call ptr @memchr(ptr {}, i32 {}, i64 {})", p, b32, n))?;
+            let q = self.op(format!(
+                "call ptr @memchr(ptr {}, i32 {}, i64 {})",
+                p, b32, n
+            ))?;
             let isnull = self.op(format!("icmp eq ptr {}, null", q))?;
             let qi = self.op(format!("ptrtoint ptr {} to i64", q))?;
             let bi = self.op(format!("ptrtoint ptr {} to i64", av.a))?;
@@ -10684,7 +13383,10 @@ impl<'a> FnGen<'a> {
             let lend = self.cur.clone();
             self.br(&ljoin)?;
             self.place(&ljoin);
-            let r = self.op(format!("phi i64 [ {}, %{} ], [ {}, %{} ]", hi.a, pre, r1, lend))?;
+            let r = self.op(format!(
+                "phi i64 [ {}, %{} ], [ {}, %{} ]",
+                hi.a, pre, r1, lend
+            ))?;
             return Ok(V::new(Kind::I64, r));
         }
         if n == "eq_range" {
@@ -10721,8 +13423,14 @@ impl<'a> FnGen<'a> {
                 // an empty range is equal; alloc(0) may give a null data pointer, and memcmp(null, null, 0) is UB
                 return Ok(V::new(Kind::I1, "true".to_string()));
             }
-            let pa = self.op(format!("getelementptr inbounds {}, ptr {}, i64 {}", tya, av.a, iv.a))?;
-            let pb = self.op(format!("getelementptr inbounds {}, ptr {}, i64 {}", tyb, bv.a, jv.a))?;
+            let pa = self.op(format!(
+                "getelementptr inbounds {}, ptr {}, i64 {}",
+                tya, av.a, iv.a
+            ))?;
+            let pb = self.op(format!(
+                "getelementptr inbounds {}, ptr {}, i64 {}",
+                tyb, bv.a, jv.a
+            ))?;
             let sz = buffer_size(&av);
             // Measured against hand Rust slice == (work/p16/perf, docs/L3_RESTRUCTURE_SPEC.md Appendix P16/P17a):
             // a literal n is a constant-size memcmp, which LLVM expands into wide loads; a dynamic n below
@@ -10746,7 +13454,10 @@ impl<'a> FnGen<'a> {
                 let lend = self.cur.clone();
                 self.br(&ljoin)?;
                 self.place(&ljoin);
-                r = self.op(format!("phi i1 [ {}, %{} ], [ {}, %{} ]", rm, lmem, rl, lend))?;
+                r = self.op(format!(
+                    "phi i1 [ {}, %{} ], [ {}, %{} ]",
+                    rm, lmem, rl, lend
+                ))?;
             }
             return Ok(V::new(Kind::I1, r));
         }
@@ -10777,7 +13488,10 @@ impl<'a> FnGen<'a> {
         if matches!(n, "utf8_valid" | "str_from_utf8_view") {
             let b = self.ev(arg(a, 0)?, false)?;
             self.m.uses_utf8_valid = true;
-            let ok = self.op(format!("call i1 @pruv_utf8_valid(ptr {}, i64 {})", b.a, b.b))?;
+            let ok = self.op(format!(
+                "call i1 @pruv_utf8_valid(ptr {}, i64 {})",
+                b.a, b.b
+            ))?;
             if n == "str_from_utf8_view" {
                 let ty = need_ty(&e.ty)?;
                 let tagged = self.insert_sum_tag(ty, false, "zeroinitializer", &ok)?;
@@ -10791,7 +13505,10 @@ impl<'a> FnGen<'a> {
             if !self.verified && e as *const Call as usize != self.utf8_ok {
                 self.m.uses_utf8_valid = true;
                 self.m.uses_utf8_panic = true;
-                let ok = self.op(format!("call i1 @pruv_utf8_valid(ptr {}, i64 {})", b.a, b.b))?;
+                let ok = self.op(format!(
+                    "call i1 @pruv_utf8_valid(ptr {}, i64 {})",
+                    b.a, b.b
+                ))?;
                 self.guard(&ok, Fail::Utf8(b.b.clone()), false)?;
             }
             // LG33 (G-DB54-2): an owned local [u8] at its last use (move_src): the str takes its block and cap
@@ -10804,7 +13521,10 @@ impl<'a> FnGen<'a> {
                     return self.temp_arr(rv, owned);
                 }
             }
-            let p = self.op(format!("call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 1, i64 1)", b.a, b.b))?;
+            let p = self.op(format!(
+                "call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 1, i64 1)",
+                b.a, b.b
+            ))?;
             let mut rv = V::with_b(Kind::Arr, p, b.b);
             rv.ty = Some(STR.to_string());
             return self.temp_arr(rv, owned);
@@ -10838,7 +13558,8 @@ impl<'a> FnGen<'a> {
                 base.b = self.op(format!("extractvalue {ARR} {}, 1", base.a))?;
             }
             let string_view = e.ty.as_deref() == Some(STR);
-            let string_source = string_view && matches!(expr_ty(source).as_deref(), Some("str" | "string"));
+            let string_source =
+                string_view && matches!(expr_ty(source).as_deref(), Some("str" | "string"));
             if !self.verified {
                 let nonneg = self.op(format!("icmp sge i64 {}, 0", lo.a))?;
                 let ordered = self.op(format!("icmp sle i64 {}, {}", lo.a, hi.a))?;
@@ -10847,7 +13568,8 @@ impl<'a> FnGen<'a> {
                 let ok = self.op(format!("and i1 {}, {}", ok, upper))?;
                 if string_source {
                     // A failing guard releases its owners before reporting the already known reason.
-                    let fail = |reason| Fail::Slice(reason, base.b.clone(), lo.a.clone(), hi.a.clone());
+                    let fail =
+                        |reason| Fail::Slice(reason, base.b.clone(), lo.a.clone(), hi.a.clone());
                     self.guard(&ok, fail("string slice out of bounds"), false)?;
                     let c1 = self.str_boundary(&base.a, &base.b, &lo.a)?;
                     let c2 = self.str_boundary(&base.a, &base.b, &hi.a)?;
@@ -10860,8 +13582,14 @@ impl<'a> FnGen<'a> {
                         self.m.uses_utf8_valid = true;
                         self.m.uses_utf8_panic = true;
                         let length = self.op(format!("sub i64 {}, {}", hi.a, lo.a))?;
-                        let g = self.op(format!("getelementptr inbounds i8, ptr {}, i64 {}", base.a, lo.a))?;
-                        let okv = self.op(format!("call i1 @pruv_utf8_valid(ptr {}, i64 {})", g, length))?;
+                        let g = self.op(format!(
+                            "getelementptr inbounds i8, ptr {}, i64 {}",
+                            base.a, lo.a
+                        ))?;
+                        let okv = self.op(format!(
+                            "call i1 @pruv_utf8_valid(ptr {}, i64 {})",
+                            g, length
+                        ))?;
                         self.guard(&okv, Fail::Utf8(length), false)?;
                     }
                 }
@@ -10872,13 +13600,22 @@ impl<'a> FnGen<'a> {
                 let data = self.op(format!("extractvalue {ARR} {}, 0", base.a))?;
                 // A String view may start one word into its host buffer. An empty tail
                 // can point beyond one-past and never dereferences that address.
-                let ptr = self.op(format!("getelementptr {}, ptr {data}, i64 {}", lty(elem), lo.a))?;
+                let ptr = self.op(format!(
+                    "getelementptr {}, ptr {data}, i64 {}",
+                    lty(elem),
+                    lo.a
+                ))?;
                 let a = self.op(format!("insertvalue {ARR} zeroinitializer, ptr {ptr}, 0"))?;
                 let b = self.op(format!("insertvalue {ARR} {a}, i64 {length}, 1"))?;
                 let view = self.op(format!("insertvalue {ARR} {b}, i64 {length}, 2"))?;
                 return Ok(V::agg(view, need_ty(&e.ty)?));
             }
-            base.a = self.op(format!("getelementptr inbounds {}, ptr {}, i64 {}", elem_ir(&base), base.a, lo.a))?;
+            base.a = self.op(format!(
+                "getelementptr inbounds {}, ptr {}, i64 {}",
+                elem_ir(&base),
+                base.a,
+                lo.a
+            ))?;
             base.b = length;
             base.p = None;
             base.c = None;
@@ -10895,8 +13632,14 @@ impl<'a> FnGen<'a> {
             let (p, d);
             if self.verified {
                 d = self.op(format!("sub i64 {}, {}", hi.a, lo.a))?;
-                let g = self.op(format!("getelementptr inbounds i8, ptr {}, i64 {}", s.a, lo.a))?;
-                p = self.op(format!("call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 1, i64 1)", g, d))?;
+                let g = self.op(format!(
+                    "getelementptr inbounds i8, ptr {}, i64 {}",
+                    s.a, lo.a
+                ))?;
+                p = self.op(format!(
+                    "call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 1, i64 1)",
+                    g, d
+                ))?;
             } else {
                 // SD-LANG-19: the checks run here, so a failing one releases the live owners (run_fail) first
                 let nonneg = self.op(format!("icmp sge i64 {}, 0", lo.a))?;
@@ -10911,8 +13654,14 @@ impl<'a> FnGen<'a> {
                 let ok = self.op(format!("and i1 {}, {}", c1, c2))?;
                 self.guard(&ok, fail("UTF-8 boundary error"), false)?;
                 d = self.op(format!("sub i64 {}, {}", hi.a, lo.a))?;
-                let g = self.op(format!("getelementptr inbounds i8, ptr {}, i64 {}", s.a, lo.a))?;
-                p = self.op(format!("call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 1, i64 1)", g, d))?;
+                let g = self.op(format!(
+                    "getelementptr inbounds i8, ptr {}, i64 {}",
+                    s.a, lo.a
+                ))?;
+                p = self.op(format!(
+                    "call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 1, i64 1)",
+                    g, d
+                ))?;
             }
             let mut rv = V::with_b(Kind::Arr, p, d);
             rv.ty = Some(STR.to_string());
@@ -10936,7 +13685,9 @@ impl<'a> FnGen<'a> {
                 // later write through an inout argument of the same call)
                 let p = match x {
                     // P7-1 B: a field path passes the field's own storage, not a spilled copy
-                    Expr::InoutArg(ix) if matches!(&*ix.expr, Expr::FieldAccess(_)) => self.place_ptr(&ix.expr)?,
+                    Expr::InoutArg(ix) if matches!(&*ix.expr, Expr::FieldAccess(_)) => {
+                        self.place_ptr(&ix.expr)?
+                    }
                     Expr::InoutArg(ix) => self.fixed_ptr(&ix.expr)?,
                     _ => {
                         let tmp = self.new_out(&prm.ty);
@@ -10958,11 +13709,17 @@ impl<'a> FnGen<'a> {
                     self.ins(format!("store i1 {}, ptr {}", c.a, tmp))?;
                     self.byte_bool_out.push((tmp.clone(), sl));
                     args.push(format!("ptr {}", tmp));
-                } else if self.is_ext(&prm.ty) || inout_slot_param(prm, self.m.resize_params.contains(&(f.name.clone(), i))) {
+                } else if self.is_ext(&prm.ty)
+                    || inout_slot_param(prm, self.m.resize_params.contains(&(f.name.clone(), i)))
+                {
                     let p = self.inout_place_ptr(&ix.expr)?;
                     args.push(format!("ptr {}", p));
-                } else if let Some(n) = expr_ty(&ix.expr).as_deref().filter(|t| crate::gtype::key_is_fixed_borrow(t, &prm.ty))
-                    .and_then(fixed_key).and_then(|f| f.fixed_parts().map(|(_, n)| n)) {
+                } else if let Some(n) = expr_ty(&ix.expr)
+                    .as_deref()
+                    .filter(|t| crate::gtype::key_is_fixed_borrow(t, &prm.ty))
+                    .and_then(fixed_key)
+                    .and_then(|f| f.fixed_parts().map(|(_, n)| n))
+                {
                     // SD-LANG-2 R-6t-4d: a fixed [T; N] place lent inout to a non-resizing [T]: its address and N
                     let p = self.fixed_ptr(&ix.expr)?;
                     args.push(format!("ptr {}", p));
@@ -11025,7 +13782,9 @@ impl<'a> FnGen<'a> {
                 k => args.push(format!("{} {}", k.name(), v.a)),
             }
         }
-        if self.cost { self.cost_call(&f.name, &args)?; }
+        if self.cost {
+            self.cost_call(&f.name, &args)?;
+        }
         for at in pending.iter().rev() {
             // the callee owns the moved arguments from here
             if let Some(region) = self.temps.last_mut() {
@@ -11065,7 +13824,17 @@ impl<'a> FnGen<'a> {
         }
         if is_collection(&f.ret) {
             // G6 A3: fresh owned handle; a temporary unless the caller takes it
-            let rv = V { layout: "i64", rng: None, k: Kind::Coll, a: r, b: "None".to_string(), ty: Some(f.ret.clone()), p: None, mv: None, c: None };
+            let rv = V {
+                layout: "i64",
+                rng: None,
+                k: Kind::Coll,
+                a: r,
+                b: "None".to_string(),
+                ty: Some(f.ret.clone()),
+                p: None,
+                mv: None,
+                c: None,
+            };
             return self.temp_arr(rv, owned);
         }
         if self.record_option(&f.ret) {
@@ -11112,7 +13881,10 @@ impl<'a> FnGen<'a> {
             return Ok(vec![("i64".to_string(), z)]);
         }
         if v.k == Kind::Arr {
-            return Ok(vec![("ptr".to_string(), v.a.clone()), ("i64".to_string(), v.b.clone())]);
+            return Ok(vec![
+                ("ptr".to_string(), v.a.clone()),
+                ("i64".to_string(), v.b.clone()),
+            ]);
         }
         if v.k == Kind::F64 {
             // R-6z1-9: the adapter slot carries the f64 bit pattern
@@ -11155,7 +13927,11 @@ impl<'a> FnGen<'a> {
     fn string_charge(&mut self, n: &str, count: &str) -> R<()> {
         if let Some(budget) = self.m.foreign_budget {
             let ok = self.op(format!("icmp ule i64 {count}, {budget}"))?;
-            self.guard(&ok, Fail::ForeignString(format!("pruv: foreign contract undefined: {n}: budget\n")), false)?;
+            self.guard(
+                &ok,
+                Fail::ForeignString(format!("pruv: foreign contract undefined: {n}: budget\n")),
+                false,
+            )?;
         }
         Ok(())
     }
@@ -11168,8 +13944,10 @@ impl<'a> FnGen<'a> {
 
     fn string_bytes(&mut self, v: V) -> R<(String, String)> {
         if v.ty.as_deref() == Some("boxed_str") {
-            return Ok((self.op(format!("extractvalue {VIEW} {}, 0", v.a))?,
-                self.op(format!("extractvalue {VIEW} {}, 1", v.a))?));
+            return Ok((
+                self.op(format!("extractvalue {VIEW} {}, 0", v.a))?,
+                self.op(format!("extractvalue {VIEW} {}, 1", v.a))?,
+            ));
         }
         if v.k == Kind::Agg {
             let buf = NativeVec::unpack(self, &v.a, false)?;
@@ -11191,7 +13969,10 @@ impl<'a> FnGen<'a> {
             }
             self.m.shrink = true;
             let buf = NativeVec::unpack(self, &text.a, false)?;
-            let data = self.op(format!("call ptr @pruv_shrink_v2(ptr {}, i64 {}, i64 {}, i64 1, i64 1)", buf.data, buf.cap, buf.len))?;
+            let data = self.op(format!(
+                "call ptr @pruv_shrink_v2(ptr {}, i64 {}, i64 {}, i64 1, i64 1)",
+                buf.data, buf.cap, buf.len
+            ))?;
             let result = self.boxed_text(&data, &buf.len)?;
             return self.fresh(result, owned);
         }
@@ -11201,7 +13982,10 @@ impl<'a> FnGen<'a> {
             self.m.uses_repr = true;
             self.m.g6_v2 = true;
             self.m.vec_elems.insert(("u8".into(), false));
-            let header = self.op(format!("call {ARR} @pruv_utf8_lossy(ptr {}, i64 {})", bytes.a, bytes.b))?;
+            let header = self.op(format!(
+                "call {ARR} @pruv_utf8_lossy(ptr {}, i64 {})",
+                bytes.a, bytes.b
+            ))?;
             return self.fresh(V::agg(header, "string"), owned);
         }
         if matches!(n, "string_lowercase" | "string_nfc") {
@@ -11211,7 +13995,10 @@ impl<'a> FnGen<'a> {
             let text = self.ev_text_view(arg(&e.args, 0)?)?;
             self.m.unicode_ops.insert(op.into());
             let slot = self.g6_out(ARR);
-            self.ins(format!("call void @{}pruv_unicode_{op}(ptr {}, i64 {}, ptr {slot})", self.m.sym_pre, text.a, text.b))?;
+            self.ins(format!(
+                "call void @{}pruv_unicode_{op}(ptr {}, i64 {}, ptr {slot})",
+                self.m.sym_pre, text.a, text.b
+            ))?;
             let header = self.op(format!("load {ARR}, ptr {slot}"))?;
             return self.fresh(V::agg(header, "string"), owned);
         }
@@ -11219,14 +14006,20 @@ impl<'a> FnGen<'a> {
             let text = self.ev_text_view(arg(&e.args, 0)?)?;
             self.m.unicode_ops.insert("trim".into());
             let slot = self.g6_out("i64");
-            let data = self.op(format!("call ptr @{}pruv_unicode_trim(ptr {}, i64 {}, ptr {slot})", self.m.sym_pre, text.a, text.b))?;
+            let data = self.op(format!(
+                "call ptr @{}pruv_unicode_trim(ptr {}, i64 {}, ptr {slot})",
+                self.m.sym_pre, text.a, text.b
+            ))?;
             let len = self.op(format!("load i64, ptr {slot}"))?;
             let mut v = V::with_b(Kind::Arr, data, len);
             v.ty = Some(STR.into());
             v.layout = "i8";
             return Ok(v);
         }
-        if matches!(n, "string_replace" | "string_contains_text" | "string_contains_char" | "string_trim_char") {
+        if matches!(
+            n,
+            "string_replace" | "string_contains_text" | "string_contains_char" | "string_trim_char"
+        ) {
             let text = self.ev_text_view(arg(&e.args, 0)?)?;
             let (p, nbytes) = (text.a, text.b);
             let (pat, width) = if expr_ty(&e.args[1]).as_deref() == Some("char") {
@@ -11247,7 +14040,11 @@ impl<'a> FnGen<'a> {
                 let len = self.op(format!("call i64 @pruv_text_replace_len(ptr {p}, i64 {nbytes}, ptr {pat}, i64 {width}, i64 {})", to.b))?;
                 if !self.verified {
                     let ok = self.op(format!("icmp ule i64 {len}, {}", 1u64 << 40))?;
-                    self.guard(&ok, Fail::RequiresFreed(n.into(), "total length <= 2^40".into()), false)?;
+                    self.guard(
+                        &ok,
+                        Fail::RequiresFreed(n.into(), "total length <= 2^40".into()),
+                        false,
+                    )?;
                 }
                 let dst = self.op(format!("call ptr @pruv_alloc_u8(i64 {len}, i64 0)"))?;
                 self.ins(format!("call void @pruv_text_replace_write(ptr {dst}, ptr {p}, i64 {nbytes}, ptr {pat}, i64 {width}, ptr {}, i64 {})", to.a, to.b))?;
@@ -11264,16 +14061,38 @@ impl<'a> FnGen<'a> {
                 v.layout = "i8";
                 return Ok(v);
             }
-            let at = self.op(format!("call i64 @pruv_text_find(ptr {p}, i64 {nbytes}, ptr {pat}, i64 {width}, i64 0)"))?;
+            let at = self.op(format!(
+                "call i64 @pruv_text_find(ptr {p}, i64 {nbytes}, ptr {pat}, i64 {width}, i64 0)"
+            ))?;
             return Ok(V::new(Kind::I1, self.op(format!("icmp sge i64 {at}, 0"))?));
         }
-        if !matches!(n, "string_eq" | "str_cmp") { self.m.vec_elems.insert(("u8".into(), false)); }
-        if n == "string_new" { return Ok(V::agg("zeroinitializer", "string")); }
-        let update = matches!(n, "string_push_f64" | "string_push_int" | "string_push_int_pad" | "string_push_uint" | "string_push_str" | "string_push_char" | "string_prepend_char" | "string_reserve" | "string_truncate");
+        if !matches!(n, "string_eq" | "str_cmp") {
+            self.m.vec_elems.insert(("u8".into(), false));
+        }
+        if n == "string_new" {
+            return Ok(V::agg("zeroinitializer", "string"));
+        }
+        let update = matches!(
+            n,
+            "string_push_f64"
+                | "string_push_int"
+                | "string_push_int_pad"
+                | "string_push_uint"
+                | "string_push_str"
+                | "string_push_char"
+                | "string_prepend_char"
+                | "string_reserve"
+                | "string_truncate"
+        );
         let x = if n == "string_from" {
             self.ev_text_view(arg(&e.args, 0)?)? // GAPFIX-14a S1: copy a String place's bytes
         } else {
-            self.ev(arg(&e.args, 0)?, update || n == "string_into_str" || n == "str_into_string" && matches!(e.args.first(), Some(Expr::Move(_))))?
+            self.ev(
+                arg(&e.args, 0)?,
+                update
+                    || n == "string_into_str"
+                    || n == "str_into_string" && matches!(e.args.first(), Some(Expr::Move(_))),
+            )?
         };
         if n == "str_cmp" {
             let (pa, na) = self.string_bytes(x)?;
@@ -11296,46 +14115,76 @@ impl<'a> FnGen<'a> {
             self.string_guard(&bounded, n, "len(text) <= 2^40")?;
             // Keep the result registered until the guard succeeds. A borrowed call result
             // has no descriptor of its own in the temporary region.
-            let result_temp = matches!(e.args.first(), Some(Expr::Call(_))) && self.temps.last().and_then(|r| r.last())
-                .is_some_and(|t| t.k == Kind::Arr && t.ty.as_deref() == Some(STR) && t.a == x.a && t.b == x.b && t.c == x.c);
+            let result_temp = matches!(e.args.first(), Some(Expr::Call(_)))
+                && self.temps.last().and_then(|r| r.last()).is_some_and(|t| {
+                    t.k == Kind::Arr
+                        && t.ty.as_deref() == Some(STR)
+                        && t.a == x.a
+                        && t.b == x.b
+                        && t.c == x.c
+                });
             if result_temp {
                 self.temps.last_mut().unwrap().pop();
             }
             if result_temp || matches!(e.args.first(), Some(Expr::Move(_))) {
                 return self.string_value(&x.a, &x.b, &capof(&x), owned);
             }
-            let data = self.op(format!("call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 1, i64 1)", x.a, x.b))?;
+            let data = self.op(format!(
+                "call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 1, i64 1)",
+                x.a, x.b
+            ))?;
             return self.string_value(&data, &x.b, &x.b, owned);
         }
         if n == "string_from" {
             let bounded = self.op(format!("icmp ule i64 {}, 1099511627776", x.b))?;
             self.string_guard(&bounded, n, "len(text) <= 2^40")?;
             self.string_charge(n, &x.b)?;
-            let data = self.op(format!("call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 1, i64 1)", x.a, x.b))?;
+            let data = self.op(format!(
+                "call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 1, i64 1)",
+                x.a, x.b
+            ))?;
             return self.string_value(&data, &x.b, &x.b, owned);
         }
         let capacity = n == "string_with_capacity";
         let header = if capacity { "zeroinitializer" } else { &x.a };
         let buf = if x.ty.as_deref() == Some("boxed_str") {
             let (data, len) = self.string_bytes(x.clone())?;
-            NativeVec { data, cap: len.clone(), len, head: None }
-        } else { NativeVec::unpack(self, header, false)? };
+            NativeVec {
+                data,
+                cap: len.clone(),
+                len,
+                head: None,
+            }
+        } else {
+            NativeVec::unpack(self, header, false)?
+        };
         if matches!(n, "string_into_str" | "string_to_str") {
-            if n == "string_to_str" { self.string_charge(n, &buf.len)?; }
+            if n == "string_to_str" {
+                self.string_charge(n, &buf.len)?;
+            }
             let mut take = n == "string_into_str";
             if let Some(Expr::Var(var)) = e.args.first() {
-                if !self.cost && (self.ret_take.contains(&var.name) || self.take_let.contains(&var.name)) {
+                if !self.cost
+                    && (self.ret_take.contains(&var.name) || self.take_let.contains(&var.name))
+                {
                     let slot = self.lookup(&var.name)?.val().clone();
                     self.ins(format!("store {ARR} zeroinitializer, ptr {}", slot.a))?;
                     take = true;
                 }
             }
-            let data = if take { buf.data } else {
-                self.op(format!("call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 1, i64 1)", buf.data, buf.len))?
+            let data = if take {
+                buf.data
+            } else {
+                self.op(format!(
+                    "call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 1, i64 1)",
+                    buf.data, buf.len
+                ))?
             };
             let mut view = V::with_b(Kind::Arr, data, buf.len);
             view.ty = Some(STR.into());
-            if take { view.c = Some(buf.cap); }
+            if take {
+                view.c = Some(buf.cap);
+            }
             return self.temp_arr(view, owned);
         }
         if n == "string_truncate" {
@@ -11349,7 +14198,10 @@ impl<'a> FnGen<'a> {
             let done = self.label("strcutok");
             self.condbr(&inside, &chk, &done)?;
             self.place(&chk);
-            let p = self.op(format!("getelementptr inbounds i8, ptr {}, i64 {m}", buf.data))?;
+            let p = self.op(format!(
+                "getelementptr inbounds i8, ptr {}, i64 {m}",
+                buf.data
+            ))?;
             let byte = self.op(format!("load i8, ptr {p}"))?;
             let top = self.op(format!("and i8 {byte}, -64"))?;
             let lead = self.op(format!("icmp ne i8 {top}, -128"))?;
@@ -11365,14 +14217,24 @@ impl<'a> FnGen<'a> {
             return self.string_value(&buf.data, &m, &buf.cap, owned);
         }
         let pending = self.temps.last().map_or(0, |temps| temps.len());
-        if update { self.temps.last_mut().ok_or_else(|| IDX_ERR.to_string())?.push(x.clone()); }
-        let mut y = if capacity { x } else if n == "string_push_str" {
+        if update {
+            self.temps
+                .last_mut()
+                .ok_or_else(|| IDX_ERR.to_string())?
+                .push(x.clone());
+        }
+        let mut y = if capacity {
+            x
+        } else if n == "string_push_str" {
             self.ev_text_view(arg(&e.args, 1)?)? // GAPFIX-14a S1: append a String place's bytes in place
-        } else { self.ev(arg(&e.args, 1)?, false)? };
+        } else {
+            self.ev(arg(&e.args, 1)?, false)?
+        };
         // LG-LLVM-6 (per-push guards): a `char` value is a Unicode scalar by its type (a literal, a decoded char of a
         // valid str, or a checked conversion), as Rust's `push(c: char)` takes it; only an i64 code point is checked
         let typed_char = matches!(y.k, Kind::Narrow(w) if w.is_char());
-        let ascii_byte = matches!(n, "string_push_char" | "string_prepend_char") && y.k == vkind("u8");
+        let ascii_byte =
+            matches!(n, "string_push_char" | "string_prepend_char") && y.k == vkind("u8");
         if ascii_byte {
             let ok = self.op(format!("icmp ult i8 {}, 128", y.a))?;
             self.string_guard(&ok, n, "a u8 pushed as a char must be ASCII (< 128)")?;
@@ -11388,9 +14250,15 @@ impl<'a> FnGen<'a> {
             let ok = self.op(format!("icmp ult i64 {}, {len}", y.a))?;
             self.string_guard(&ok, n, "0 <= i && i < len(s)")?;
             self.string_charge(n, "1")?;
-            let ptr = self.op(format!("getelementptr inbounds i8, ptr {data}, i64 {}", y.a))?;
+            let ptr = self.op(format!(
+                "getelementptr inbounds i8, ptr {data}, i64 {}",
+                y.a
+            ))?;
             let byte = self.op(format!("load i8, ptr {ptr}"))?;
-            return Ok(V::new(Kind::I64, self.op(format!("zext i8 {byte} to i64"))?));
+            return Ok(V::new(
+                Kind::I64,
+                self.op(format!("zext i8 {byte} to i64"))?,
+            ));
         }
         let reserve = capacity || n == "string_reserve";
         // LG-LLVM-8: an ASCII push into spare room is one byte store, as Rust's `String::push` (len_utf8 == 1 and
@@ -11399,13 +14267,18 @@ impl<'a> FnGen<'a> {
         // per call below).
         let mut fast: Option<(String, String)> = None;
         let orig_cap = cap.clone();
-        let fast_join = if n == "string_push_char" && !ascii_byte && self.m.foreign_budget.is_none() {
+        let fast_join = if n == "string_push_char" && !ascii_byte && self.m.foreign_budget.is_none()
+        {
             let small = self.op(format!("icmp ult i64 {}, 128", y.a))?;
             let room = self.op(format!("icmp ult i64 {len}, {cap}"))?;
             let bound = self.op(format!("icmp ult i64 {len}, 1099511627773"))?;
             let fits = self.op(format!("and i1 {room}, {bound}"))?;
             let ok = self.op(format!("and i1 {small}, {fits}"))?;
-            let (quick, general, join) = (self.label("pushascii"), self.label("pushwide"), self.label("pushed"));
+            let (quick, general, join) = (
+                self.label("pushascii"),
+                self.label("pushwide"),
+                self.label("pushed"),
+            );
             self.condbr(&ok, &quick, &general)?;
             self.place(&quick);
             let slot = self.op(format!("getelementptr inbounds i8, ptr {data}, i64 {len}"))?;
@@ -11428,7 +14301,10 @@ impl<'a> FnGen<'a> {
             let ok = self.op(format!("icmp ule i64 {len}, 1099511627376"))?;
             self.string_guard(&ok, n, "len(s) + 400 <= 2^40")?;
             let bytes = self.g6_out("[400 x i8]");
-            let count = self.op(format!("call i64 @pruv_f64_display(double {}, ptr {bytes})", y.a))?;
+            let count = self.op(format!(
+                "call i64 @pruv_f64_display(double {}, ptr {bytes})",
+                y.a
+            ))?;
             (bytes, count)
         } else if n == "string_push_uint" {
             // GAPFIX-18 (LMAPWD-G2): a value below 2^63 is the i64 text; from 2^63 the text of x / 10 (19 digits)
@@ -11441,7 +14317,9 @@ impl<'a> FnGen<'a> {
             let r = self.op(format!("urem i64 {}, 10", y.a))?;
             let big = self.op(format!("icmp slt i64 {}, 0", y.a))?;
             let v = self.op(format!("select i1 {big}, i64 {q}, i64 {}", y.a))?;
-            let c = self.op(format!("call i64 @pruv_i64_text(i64 {v}, i64 0, ptr {bytes})"))?;
+            let c = self.op(format!(
+                "call i64 @pruv_i64_text(i64 {v}, i64 0, ptr {bytes})"
+            ))?;
             let p = self.op(format!("getelementptr inbounds i8, ptr {bytes}, i64 {c}"))?;
             let d = self.op(format!("add i64 {r}, 48"))?;
             let d8 = self.op(format!("trunc i64 {d} to i8"))?;
@@ -11463,7 +14341,10 @@ impl<'a> FnGen<'a> {
             let ok = self.op(format!("icmp ule i64 {len}, 1099511627756"))?;
             self.string_guard(&ok, n, "len(s) + 20 <= 2^40")?;
             let bytes = self.g6_out("[20 x i8]");
-            let count = self.op(format!("call i64 @pruv_i64_text(i64 {}, i64 {w}, ptr {bytes})", y.a))?;
+            let count = self.op(format!(
+                "call i64 @pruv_i64_text(i64 {}, i64 {w}, ptr {bytes})",
+                y.a
+            ))?;
             (bytes, count)
         } else if n == "string_push_str" {
             (y.a.clone(), y.b.clone())
@@ -11491,12 +14372,22 @@ impl<'a> FnGen<'a> {
             let w1 = self.op(format!("icmp ult i64 {}, 2048", y.a))?;
             let w1 = self.op(format!("select i1 {w1}, i64 2, i64 {w2}"))?;
             let w0 = self.op(format!("icmp ult i64 {}, 128", y.a))?;
-            (String::new(), self.op(format!("select i1 {w0}, i64 1, i64 {w1}"))?)
+            (
+                String::new(),
+                self.op(format!("select i1 {w0}, i64 1, i64 {w1}"))?,
+            )
         };
         let required = self.op(format!("add i64 {len}, {add}"))?;
         // push_char / prepend_char / push_int / push_f64 checked `len(s) + width bound <= 2^40` above (add <= that
         // bound), which implies this one; the others (push_str, reserve, with_capacity) check it here
-        if !matches!(n, "string_push_char" | "string_prepend_char" | "string_push_int" | "string_push_uint" | "string_push_f64") {
+        if !matches!(
+            n,
+            "string_push_char"
+                | "string_prepend_char"
+                | "string_push_int"
+                | "string_push_uint"
+                | "string_push_f64"
+        ) {
             let ok = self.op(format!("icmp ule i64 {required}, 1099511627776"))?;
             self.string_guard(&ok, n, "len(s) + len(text) <= 2^40")?;
         }
@@ -11519,7 +14410,9 @@ impl<'a> FnGen<'a> {
         self.place(&grow);
         let double = self.op(format!("mul i64 {cap}, 2"))?;
         let bounded = self.op(format!("icmp ule i64 {double}, 1099511627776"))?;
-        let double = self.op(format!("select i1 {bounded}, i64 {double}, i64 1099511627776"))?;
+        let double = self.op(format!(
+            "select i1 {bounded}, i64 {double}, i64 1099511627776"
+        ))?;
         let enough = self.op(format!("icmp uge i64 {double}, {required}"))?;
         let mut newcap = self.op(format!("select i1 {enough}, i64 {double}, i64 {required}"))?;
         if !capacity {
@@ -11529,18 +14422,26 @@ impl<'a> FnGen<'a> {
             let small = self.op(format!("icmp ult i64 {newcap}, 8"))?;
             newcap = self.op(format!("select i1 {small}, i64 8, i64 {newcap}"))?;
         }
-        let fresh = self.op(format!("call ptr @pruv_node_realloc_v1(ptr {data}, i64 {cap}, i64 {newcap}, i64 1)"))?;
+        let fresh = self.op(format!(
+            "call ptr @pruv_node_realloc_v1(ptr {data}, i64 {cap}, i64 {newcap}, i64 1)"
+        ))?;
         if self.m.track_handoffs {
-            self.ins(format!("call void @pruv_handoff_update(ptr {data}, ptr {fresh}, i64 {newcap})"))?;
+            self.ins(format!(
+                "call void @pruv_handoff_update(ptr {data}, ptr {fresh}, i64 {newcap})"
+            ))?;
         }
         self.br(&ready)?;
         self.place(&ready);
         let dst = self.op(format!("phi ptr [{data}, %{old}], [{fresh}, %{grow}]"))?;
         let cap = self.op(format!("phi i64 [{cap}, %{old}], [{newcap}, %{grow}]"))?;
-        if reserve { return self.string_value(&dst, &len, &cap, owned); }
+        if reserve {
+            return self.string_value(&dst, &len, &cap, owned);
+        }
         let slot = if n == "string_prepend_char" {
             let tail = self.op(format!("getelementptr inbounds i8, ptr {dst}, i64 {add}"))?;
-            self.ins(format!("call void @llvm.memmove.p0.p0.i64(ptr {tail}, ptr {dst}, i64 {len}, i1 false)"))?;
+            self.ins(format!(
+                "call void @llvm.memmove.p0.p0.i64(ptr {tail}, ptr {dst}, i64 {len}, i1 false)"
+            ))?;
             dst.clone()
         } else {
             self.op(format!("getelementptr inbounds i8, ptr {dst}, i64 {len}"))?
@@ -11550,15 +14451,22 @@ impl<'a> FnGen<'a> {
         } else if matches!(n, "string_push_char" | "string_prepend_char") {
             self.encode_char(&y.a, &slot)?;
         } else {
-            self.ins(format!("call void @llvm.memcpy.p0.p0.i64(ptr {slot}, ptr {src}, i64 {add}, i1 false)"))?;
+            self.ins(format!(
+                "call void @llvm.memcpy.p0.p0.i64(ptr {slot}, ptr {src}, i64 {add}, i1 false)"
+            ))?;
         }
         if let (Some(join), Some((quick, next))) = (fast_join, fast) {
             let general = self.cur.clone();
             self.br(&join)?;
             self.place(&join);
             let dst = self.op(format!("phi ptr [{data}, %{quick}], [{dst}, %{general}]"))?;
-            let required = self.op(format!("phi i64 [{next}, %{quick}], [{required}, %{general}]"))?;
-            let cap = self.op(format!("phi i64 [{}, %{quick}], [{cap}, %{general}]", orig_cap))?;
+            let required = self.op(format!(
+                "phi i64 [{next}, %{quick}], [{required}, %{general}]"
+            ))?;
+            let cap = self.op(format!(
+                "phi i64 [{}, %{quick}], [{cap}, %{general}]",
+                orig_cap
+            ))?;
             return self.string_value(&dst, &required, &cap, owned);
         }
         self.string_value(&dst, &required, &cap, owned)
@@ -11584,7 +14492,9 @@ impl<'a> FnGen<'a> {
                 let bits = self.op(format!("and i8 {lead}, {mask}"))?;
                 let mut code = self.op(format!("zext i8 {bits} to i32"))?;
                 for offset in 1..width {
-                    let p = self.op(format!("getelementptr inbounds i8, ptr {ptr}, i64 {offset}"))?;
+                    let p = self.op(format!(
+                        "getelementptr inbounds i8, ptr {ptr}, i64 {offset}"
+                    ))?;
                     let byte = self.op(format!("load i8, ptr {p}"))?;
                     let low = self.op(format!("and i8 {byte}, 63"))?;
                     let low = self.op(format!("zext i8 {low} to i32"))?;
@@ -11595,16 +14505,26 @@ impl<'a> FnGen<'a> {
             };
             arms.push(format!("[{value}, %{}]", self.cur));
             self.br(&done)?;
-            if width < 4 { self.place(&next); }
+            if width < 4 {
+                self.place(&next);
+            }
         }
         self.place(&done);
-        Ok(V::new(kind, self.op(format!("phi {} {}", kind.name(), arms.join(", ")))?))
+        Ok(V::new(
+            kind,
+            self.op(format!("phi {} {}", kind.name(), arms.join(", ")))?,
+        ))
     }
 
     /// The UTF-8 bytes of a Unicode scalar stored at `bytes` (room for its width).
     fn encode_char(&mut self, scalar: &str, bytes: &str) -> R<()> {
         let done = self.label("encoded");
-        for (width, limit, prefix) in [(1, 128, 0), (2, 2048, 192), (3, 65536, 224), (4, 1114112, 240)] {
+        for (width, limit, prefix) in [
+            (1, 128, 0),
+            (2, 2048, 192),
+            (3, 65536, 224),
+            (4, 1114112, 240),
+        ] {
             let next = self.label("wider");
             if width < 4 {
                 let fits = self.op(format!("icmp ult i64 {scalar}, {limit}"))?;
@@ -11622,11 +14542,15 @@ impl<'a> FnGen<'a> {
                     self.op(format!("or i64 {low}, 128"))?
                 };
                 let byte = self.op(format!("trunc i64 {byte} to i8"))?;
-                let p = self.op(format!("getelementptr inbounds i8, ptr {bytes}, i64 {index}"))?;
+                let p = self.op(format!(
+                    "getelementptr inbounds i8, ptr {bytes}, i64 {index}"
+                ))?;
                 self.ins(format!("store i8 {byte}, ptr {p}"))?;
             }
             self.br(&done)?;
-            if width < 4 { self.place(&next); }
+            if width < 4 {
+                self.place(&next);
+            }
         }
         self.place(&done);
         Ok(())
@@ -11635,15 +14559,25 @@ impl<'a> FnGen<'a> {
     fn load_vec_record(&mut self, elem: &str, ptr: String, field: Option<usize>) -> R<V> {
         let (ty, ptr) = if let Some(i) = field {
             let ty = t_fields(self.tt, elem, None)?[i].ty.clone();
-            let ptr = self.op(format!("getelementptr inbounds {}, ptr {ptr}, i32 0, i32 {i}", lty(elem)))?;
+            let ptr = self.op(format!(
+                "getelementptr inbounds {}, ptr {ptr}, i32 0, i32 {i}",
+                lty(elem)
+            ))?;
             (ty, ptr)
-        } else { (elem.to_string(), ptr) };
+        } else {
+            (elem.to_string(), ptr)
+        };
         let value = self.op(format!("load {}, ptr {ptr}", lty(&ty)))?;
         Ok(V::agg_p(value, &ty, ptr))
     }
 
     fn native_vec_call(&mut self, e: &Call, elem: &str, owned: bool, field: Option<usize>) -> R<V> {
-        if matches!(elem, VIEW_ELEM | RECORD_REF) || matches!(e.name.as_str(), "pruv_vec_join" | "vec_join") || e.name == "vec_reserve" || e.name == "vec_extend_from_slice" || (vec_scalar(elem) && e.name == "vec_clear") {
+        if matches!(elem, VIEW_ELEM | RECORD_REF)
+            || matches!(e.name.as_str(), "pruv_vec_join" | "vec_join")
+            || e.name == "vec_reserve"
+            || e.name == "vec_extend_from_slice"
+            || (vec_scalar(elem) && e.name == "vec_clear")
+        {
             if let Some(v) = self.view_list_call(e, elem, owned)? {
                 return Ok(v);
             }
@@ -11657,25 +14591,45 @@ impl<'a> FnGen<'a> {
                 let cap = self.ev(&e.args[0], false)?.a;
                 if !self.verified {
                     let valid = self.op(format!("icmp ule i64 {cap}, {}", 1u64 << 40))?;
-                    self.guard(&valid, Fail::RequiresFreed(e.name.clone(), "0 <= n && n <= 2^40".into()), false)?;
+                    self.guard(
+                        &valid,
+                        Fail::RequiresFreed(e.name.clone(), "0 <= n && n <= 2^40".into()),
+                        false,
+                    )?;
                 }
-                let slot = if elem == "bool" { "i8".into() } else { lty(elem) };
+                let slot = if elem == "bool" {
+                    "i8".into()
+                } else {
+                    lty(elem)
+                };
                 let (size, align) = g9_node_layout(self, &slot)?;
-                let product = self.op(format!("call {{ i64, i1 }} @llvm.umul.with.overflow.i64(i64 {cap}, i64 {size})"))?;
+                let product = self.op(format!(
+                    "call {{ i64, i1 }} @llvm.umul.with.overflow.i64(i64 {cap}, i64 {size})"
+                ))?;
                 let bytes = self.op(format!("extractvalue {{ i64, i1 }} {product}, 0"))?;
                 let overflow = self.op(format!("extractvalue {{ i64, i1 }} {product}, 1"))?;
                 let negative = self.op(format!("icmp slt i64 {bytes}, 0"))?;
                 let invalid = self.op(format!("or i1 {negative}, {overflow}"))?;
-                self.guard(&invalid, Fail::Panic1("pruv_panic_arith", "capacity overflow".into()), true)?;
+                self.guard(
+                    &invalid,
+                    Fail::Panic1("pruv_panic_arith", "capacity overflow".into()),
+                    true,
+                )?;
                 let before = self.cur.clone();
                 let alloc = self.label("vcapalloc");
                 let done = self.label("vcapdone");
                 let empty = self.op(format!("icmp eq i64 {bytes}, 0"))?;
                 self.condbr(&empty, &done, &alloc)?;
                 self.place(&alloc);
-                let data = self.op(format!("call ptr @pruv_node_realloc_v1(ptr null, i64 0, i64 {bytes}, i64 {align})"))?;
-                if self.m.track_handoffs && (vec_scalar(elem) || self.m.record_handoffs.contains(elem)) {
-                    self.ins(format!("call void @pruv_handoff_update(ptr null, ptr {data}, i64 {bytes})"))?;
+                let data = self.op(format!(
+                    "call ptr @pruv_node_realloc_v1(ptr null, i64 0, i64 {bytes}, i64 {align})"
+                ))?;
+                if self.m.track_handoffs
+                    && (vec_scalar(elem) || self.m.record_handoffs.contains(elem))
+                {
+                    self.ins(format!(
+                        "call void @pruv_handoff_update(ptr null, ptr {data}, i64 {bytes})"
+                    ))?;
                 }
                 self.br(&done)?;
                 self.place(&done);
@@ -11702,16 +14656,26 @@ impl<'a> FnGen<'a> {
                 let lt = lty(elem);
                 let (size, align) = g9_node_layout(self, &lt)?;
                 let bytes = self.op(format!("mul i64 {cap}, {size}"))?;
-                let dst = self.op(format!("call ptr @pruv_node_realloc_v1(ptr null, i64 0, i64 {bytes}, i64 {align})"))?;
+                let dst = self.op(format!(
+                    "call ptr @pruv_node_realloc_v1(ptr null, i64 0, i64 {bytes}, i64 {align})"
+                ))?;
                 ring.move_into(self, &lt, &dst)?;
-                if self.m.track_handoffs && (vec_scalar(elem) || self.m.record_handoffs.contains(elem)) {
-                    self.ins(format!("call void @pruv_handoff_update(ptr {data}, ptr {dst}, i64 {bytes})"))?;
+                if self.m.track_handoffs
+                    && (vec_scalar(elem) || self.m.record_handoffs.contains(elem))
+                {
+                    self.ins(format!(
+                        "call void @pruv_handoff_update(ptr {data}, ptr {dst}, i64 {bytes})"
+                    ))?;
                 }
-                self.ins(format!("call void @pruv_node_free_v1(ptr {data}, i64 {bytes}, i64 {align})"))?;
+                self.ins(format!(
+                    "call void @pruv_node_free_v1(ptr {data}, i64 {bytes}, i64 {align})"
+                ))?;
                 let copied = self.cur.clone();
                 self.br(&done)?;
                 self.place(&done);
-                let ptr = self.op(format!("phi ptr [ {data}, %{start} ], [ {dst}, %{copied} ]"))?;
+                let ptr = self.op(format!(
+                    "phi ptr [ {data}, %{start} ], [ {dst}, %{copied} ]"
+                ))?;
                 let a = self.op(format!("insertvalue {ARR} zeroinitializer, ptr {ptr}, 0"))?;
                 let b = self.op(format!("insertvalue {ARR} {a}, i64 {len}, 1"))?;
                 let vec = self.op(format!("insertvalue {ARR} {b}, i64 {cap}, 2"))?;
@@ -11721,27 +14685,52 @@ impl<'a> FnGen<'a> {
                 let v = self.ev(arg(&e.args, 0)?, true)?;
                 // The moved vector is owned while the element is evaluated, so a failure there drops it.
                 let pending = self.temps.last().map_or(0, |t| t.len());
-                self.temps.last_mut().ok_or_else(|| IDX_ERR.to_string())?.push(v.clone());
+                self.temps
+                    .last_mut()
+                    .ok_or_else(|| IDX_ERR.to_string())?
+                    .push(v.clone());
                 let x = self.ev(arg(&e.args, 1)?, true)?;
-                self.temps.last_mut().ok_or_else(|| IDX_ERR.to_string())?.remove(pending);
+                self.temps
+                    .last_mut()
+                    .ok_or_else(|| IDX_ERR.to_string())?
+                    .remove(pending);
                 let xp = if vec_scalar(elem) {
-                    let ty = if elem == "bool" { "i8" } else { vkind(elem).name() };
-                    let val = if elem == "bool" { self.op(format!("zext i1 {} to i8", x.a))? } else { x.a };
+                    let ty = if elem == "bool" {
+                        "i8"
+                    } else {
+                        vkind(elem).name()
+                    };
+                    let val = if elem == "bool" {
+                        self.op(format!("zext i1 {} to i8", x.a))?
+                    } else {
+                        x.a
+                    };
                     let slot = self.g6_out(ty);
                     self.ins(format!("store {ty} {val}, ptr {slot}"))?;
                     slot
-                } else { self.spill(&x)? };
+                } else {
+                    self.spill(&x)?
+                };
                 let vp = self.spill(&v)?;
                 let ty = need_ty(&e.ty)?;
                 self.m.vec_elems.insert((elem.to_string(), deque));
-                self.ins(format!("call void @pruv_{tag}push__{esym}(ptr {vp}, ptr {xp})", esym = mangle(elem)))?;
+                self.ins(format!(
+                    "call void @pruv_{tag}push__{esym}(ptr {vp}, ptr {xp})",
+                    esym = mangle(elem)
+                ))?;
                 let value = self.op(format!("load {header}, ptr {vp}"))?;
                 self.fresh(V::agg_p(value, ty, vp), owned)
             }
             "vec_remove" | "vec_insert" | "vec_pop_owned" => {
-                let Expr::InoutArg(place) = arg(&e.args, 0)? else { return Err(IDX_ERR.to_string()) };
+                let Expr::InoutArg(place) = arg(&e.args, 0)? else {
+                    return Err(IDX_ERR.to_string());
+                };
                 let ptr = self.inout_place_ptr(&place.expr)?;
-                let lt = if elem == "bool" { "i8".into() } else { lty(elem) };
+                let lt = if elem == "bool" {
+                    "i8".into()
+                } else {
+                    lty(elem)
+                };
                 if e.name == "vec_pop_owned" {
                     let header = self.op(format!("load {ARR}, ptr {ptr}"))?;
                     let vec = NativeVec::unpack(self, &header, false)?;
@@ -11761,7 +14750,10 @@ impl<'a> FnGen<'a> {
                     let present = self.cur.clone();
                     self.br(&done)?;
                     self.place(&done);
-                    let result = self.op(format!("phi {} [ zeroinitializer, %{empty} ], [ {result}, %{present} ]", lty(ty)))?;
+                    let result = self.op(format!(
+                        "phi {} [ zeroinitializer, %{empty} ], [ {result}, %{present} ]",
+                        lty(ty)
+                    ))?;
                     let result = self.unpack(&result, ty, false)?;
                     return self.vec_slot_result(result, owned);
                 }
@@ -11779,7 +14771,9 @@ impl<'a> FnGen<'a> {
                         self.temps.last_mut().unwrap().push(x.clone());
                     }
                     Some(self.vec_slot_value(elem, &x)?)
-                } else { None };
+                } else {
+                    None
+                };
                 let header = self.op(format!("load {ARR}, ptr {ptr}"))?;
                 let vec = NativeVec::unpack(self, &header, false)?;
                 if self.m.vec_get_checked {
@@ -11789,12 +14783,25 @@ impl<'a> FnGen<'a> {
                         let room = self.op(format!("icmp ult i64 {}, {}", vec.len, 1u64 << 40))?;
                         ok = self.op(format!("and i1 {ok}, {room}"))?;
                         "0 <= i && i <= len(v) && len(v) < MAX_LEN"
-                    } else { "0 <= i && i < len(v)" };
-                    self.guard(&ok, Fail::RequiresFreed(e.name.clone(), requirement.into()), false)?;
+                    } else {
+                        "0 <= i && i < len(v)"
+                    };
+                    self.guard(
+                        &ok,
+                        Fail::RequiresFreed(e.name.clone(), requirement.into()),
+                        false,
+                    )?;
                 }
                 let next = self.op(format!("add i64 {i}, 1"))?;
                 if let Some(x) = x {
-                    let grown = self.vec_grow(&vec, &ptr, elem, &lt, Fail::Panic1("pruv_panic_arith", "allocation size overflow".into()), false)?;
+                    let grown = self.vec_grow(
+                        &vec,
+                        &ptr,
+                        elem,
+                        &lt,
+                        Fail::Panic1("pruv_panic_arith", "allocation size overflow".into()),
+                        false,
+                    )?;
                     let at = grown.slot(self, &lt, &i)?;
                     let after = grown.slot(self, &lt, &next)?;
                     let tail = self.op(format!("sub i64 {}, {i}", grown.len))?;
@@ -11814,13 +14821,22 @@ impl<'a> FnGen<'a> {
                 self.vec_set_len(elem, &ptr, &vec.data, &len)?;
                 self.vec_slot_result(result, owned)
             }
-            "vec_sort_by" | "vec_sort_by_key" | "vec_sort_unstable_by" | "vec_sort_unstable_by_key" => self.vec_sort(e, elem),
+            "vec_sort_by"
+            | "vec_sort_by_key"
+            | "vec_sort_unstable_by"
+            | "vec_sort_unstable_by_key" => self.vec_sort(e, elem),
             "vec_reverse" | "vec_truncate" => {
-                let Expr::InoutArg(place) = arg(&e.args, 0)? else { return Err(IDX_ERR.to_string()) };
+                let Expr::InoutArg(place) = arg(&e.args, 0)? else {
+                    return Err(IDX_ERR.to_string());
+                };
                 let ptr = self.inout_place_ptr(&place.expr)?;
                 let value = self.op(format!("load {ARR}, ptr {ptr}"))?;
                 let vec = NativeVec::unpack(self, &value, false)?;
-                let lt = if elem == "bool" { "i8".to_string() } else { lty(elem) };
+                let lt = if elem == "bool" {
+                    "i8".to_string()
+                } else {
+                    lty(elem)
+                };
                 if e.name == "vec_reverse" {
                     let half = self.op(format!("lshr i64 {}, 1", vec.len))?;
                     let last = self.op(format!("sub i64 {}, 1", vec.len))?;
@@ -11837,7 +14853,11 @@ impl<'a> FnGen<'a> {
                     let count = self.ev(arg(&e.args, 1)?, false)?.a;
                     if self.m.vec_get_checked {
                         let ok = self.op(format!("icmp sge i64 {count}, 0"))?;
-                        self.guard(&ok, Fail::RequiresFreed("vec_truncate".into(), "n >= 0".into()), false)?;
+                        self.guard(
+                            &ok,
+                            Fail::RequiresFreed("vec_truncate".into(), "n >= 0".into()),
+                            false,
+                        )?;
                     }
                     let shrink = self.op(format!("icmp ult i64 {count}, {}", vec.len))?;
                     let trim = self.label("vtruncate");
@@ -11854,7 +14874,10 @@ impl<'a> FnGen<'a> {
                     self.ins(format!("store {ARR} {trimmed}, ptr {ptr}"))?;
                     if !deque && self.m.record_handoffs.contains(elem) {
                         // a take handoff still covers the old length; its failure drop must not see dropped slots
-                        self.ins(format!("call void @pruv_record_length(ptr {}, i64 {count})", vec.data))?;
+                        self.ins(format!(
+                            "call void @pruv_record_length(ptr {}, i64 {count})",
+                            vec.data
+                        ))?;
                     }
                     self.br(&done)?;
                     self.place(&done);
@@ -11862,10 +14885,15 @@ impl<'a> FnGen<'a> {
                 Ok(V::unit())
             }
             "vec_clear" => {
-                let Expr::InoutArg(place) = arg(&e.args, 0)? else { return Err(IDX_ERR.to_string()) };
+                let Expr::InoutArg(place) = arg(&e.args, 0)? else {
+                    return Err(IDX_ERR.to_string());
+                };
                 let ptr = self.inout_place_ptr(&place.expr)?;
                 self.m.vec_elems.insert((elem.to_string(), deque));
-                self.ins(format!("call void @pruv_{tag}clear__{esym}(ptr {ptr})", esym = mangle(elem)))?;
+                self.ins(format!(
+                    "call void @pruv_{tag}clear__{esym}(ptr {ptr})",
+                    esym = mangle(elem)
+                ))?;
                 Ok(V::unit())
             }
             "vec_drain" => {
@@ -11873,7 +14901,9 @@ impl<'a> FnGen<'a> {
                 // (owned elements), then a Vec moves its tail down with one memmove; a VecDeque moves its shorter
                 // side like Rust's `VecDeque::drain` (the front side moves up and the head advances, so the qwen
                 // prefix drain `..k` costs k drops and no moves).
-                let Expr::InoutArg(place) = arg(&e.args, 0)? else { return Err(IDX_ERR.to_string()) };
+                let Expr::InoutArg(place) = arg(&e.args, 0)? else {
+                    return Err(IDX_ERR.to_string());
+                };
                 let a = self.ev(arg(&e.args, 1)?, false)?.a;
                 let b = self.ev(arg(&e.args, 2)?, false)?.a;
                 let ptr = self.inout_place_ptr(&place.expr)?;
@@ -11886,9 +14916,20 @@ impl<'a> FnGen<'a> {
                     let hi = self.op(format!("icmp sle i64 {b}, {}", vec.len))?;
                     let ok = self.op(format!("and i1 {lo}, {mid}"))?;
                     let ok = self.op(format!("and i1 {ok}, {hi}"))?;
-                    self.guard(&ok, Fail::RequiresFreed("vec_drain".into(), "0 <= a && a <= b && b <= len(v)".into()), false)?;
+                    self.guard(
+                        &ok,
+                        Fail::RequiresFreed(
+                            "vec_drain".into(),
+                            "0 <= a && a <= b && b <= len(v)".into(),
+                        ),
+                        false,
+                    )?;
                 }
-                let lt = if elem == "bool" { "i8".to_string() } else { lty(elem) };
+                let lt = if elem == "bool" {
+                    "i8".to_string()
+                } else {
+                    lty(elem)
+                };
                 let gone = self.op(format!("sub i64 {b}, {a}"))?;
                 if self.is_ext(elem) {
                     g9_range_each(self, &a, &b, &mut |g, i| {
@@ -11899,8 +14940,14 @@ impl<'a> FnGen<'a> {
                 let tail = self.op(format!("sub i64 {}, {b}", vec.len))?;
                 if !deque {
                     let (size, _) = g9_node_layout(self, &lt)?;
-                    let dst = self.op(format!("getelementptr inbounds {lt}, ptr {}, i64 {a}", vec.data))?;
-                    let src = self.op(format!("getelementptr inbounds {lt}, ptr {}, i64 {b}", vec.data))?;
+                    let dst = self.op(format!(
+                        "getelementptr inbounds {lt}, ptr {}, i64 {a}",
+                        vec.data
+                    ))?;
+                    let src = self.op(format!(
+                        "getelementptr inbounds {lt}, ptr {}, i64 {b}",
+                        vec.data
+                    ))?;
                     let bytes = self.op(format!("mul i64 {tail}, {size}"))?;
                     self.ins(format!("call void @llvm.memmove.p0.p0.i64(ptr {dst}, ptr {src}, i64 {bytes}, i1 false)"))?;
                 } else {
@@ -11945,7 +14992,10 @@ impl<'a> FnGen<'a> {
                 let lp = g9_gep(self, header, &ptr, 1)?;
                 self.ins(format!("store i64 {left}, ptr {lp}"))?;
                 if !deque && self.m.record_handoffs.contains(elem) {
-                    self.ins(format!("call void @pruv_record_length(ptr {}, i64 {left})", vec.data))?;
+                    self.ins(format!(
+                        "call void @pruv_record_length(ptr {}, i64 {left})",
+                        vec.data
+                    ))?;
                 }
                 Ok(V::unit())
             }
@@ -11958,7 +15008,11 @@ impl<'a> FnGen<'a> {
                     let ok = self.op(format!("icmp ult i64 {}, {}", i.a, vec.len))?;
                     self.guard(&ok, Fail::VecGet, false)?;
                 }
-                let lt = if elem == "bool" { "i8".into() } else { lty(elem) };
+                let lt = if elem == "bool" {
+                    "i8".into()
+                } else {
+                    lty(elem)
+                };
                 // GAPFIX-23: a host-view parameter's data is the hand buffer (host layout): the binding's shim fills a
                 // fresh mirror view of element i (its touched parts) into this site's own storage
                 let hv = match arg(&e.args, 0)? {
@@ -11970,7 +15024,10 @@ impl<'a> FnGen<'a> {
                 let nested = match arg(&e.args, 0)? {
                     Expr::Var(x) => self.hv_nested.get(&x.name).cloned(),
                     Expr::FieldAccess(fa) => match fa.base.as_ref() {
-                        Expr::Var(x) => self.hv_nested_f.get(&(x.name.clone(), fa.field.clone())).cloned(),
+                        Expr::Var(x) => self
+                            .hv_nested_f
+                            .get(&(x.name.clone(), fa.field.clone()))
+                            .cloned(),
                         _ => None,
                     },
                     _ => None,
@@ -11983,21 +15040,30 @@ impl<'a> FnGen<'a> {
                 // bindings::shared_records uses the same repr(C) type for a plain scalar
                 // record and its mirror. The verified index can read the host slot directly.
                 // Nested buffers and records with projected fields still need the shim.
-                if let Some((rf, rp)) = hv.filter(|_| !host_record_any(self.tt, elem).is_some_and(plain_vector_element)) {
+                if let Some((rf, rp)) =
+                    hv.filter(|_| !host_record_any(self.tt, elem).is_some_and(plain_vector_element))
+                {
                     let out = self.new_out(elem);
                     // GAPFIX-24 (GAPFIX23-A): a direct call of the shim symbol (the binding's strong shim, else this
                     // module's weak forwarder through the binding's shim table `%hv.t`)
                     let shim = host_view_shim(&self.m.sym_pre, &rf, &rp);
                     // GAPFIX-26: this site's constant check mask (hv_site_masks)
-                    let mask = self.hv_mask.get(&(e as *const Call)).copied().unwrap_or(u64::MAX) as i64;
+                    let mask = self
+                        .hv_mask
+                        .get(&(e as *const Call))
+                        .copied()
+                        .unwrap_or(u64::MAX) as i64;
                     self.ins(format!("call void @{shim}(ptr {}, i64 {}, ptr {out}, ptr %hv.k, ptr %hv.t, i64 {mask})", vec.data, i.a))?;
                     return self.load_vec_record(elem, out, field);
                 }
                 let p = vec.slot(self, &lt, &i.a)?;
                 if vec_scalar(elem) {
                     let value = self.op(format!("load {lt}, ptr {p}"))?;
-                    return if elem == "bool" { Ok(V::new(Kind::I1, self.op(format!("icmp ne i8 {value}, 0"))?)) }
-                        else { Ok(V::new(vkind(elem), value)) };
+                    return if elem == "bool" {
+                        Ok(V::new(Kind::I1, self.op(format!("icmp ne i8 {value}, 0"))?))
+                    } else {
+                        Ok(V::new(vkind(elem), value))
+                    };
                 }
                 if matches!(elem, "string" | "boxed_str") {
                     let needs_check = |name: &str| {
@@ -12033,10 +15099,20 @@ impl<'a> FnGen<'a> {
     /// host buffers (host_view_nested checked every function of the root's closure).
     fn hv_nested_init(&mut self) {
         for (q, (rf, rp)) in self.hv.clone() {
-            let Some(paths) = self.m.host_nested.get(&(rf.clone(), rp.clone())) else { continue };
-            let Some((binders, fields)) = hv_nested_names(self.f, &q, paths, self.funcs) else { continue };
-            for (b, k) in binders { self.hv_nested.insert(b, host_view_nested_shim(&self.m.sym_pre, &rf, &rp, k)); }
-            for (x, k) in fields { self.hv_nested_f.insert(x, host_view_nested_shim(&self.m.sym_pre, &rf, &rp, k)); }
+            let Some(paths) = self.m.host_nested.get(&(rf.clone(), rp.clone())) else {
+                continue;
+            };
+            let Some((binders, fields)) = hv_nested_names(self.f, &q, paths, self.funcs) else {
+                continue;
+            };
+            for (b, k) in binders {
+                self.hv_nested
+                    .insert(b, host_view_nested_shim(&self.m.sym_pre, &rf, &rp, k));
+            }
+            for (x, k) in fields {
+                self.hv_nested_f
+                    .insert(x, host_view_nested_shim(&self.m.sym_pre, &rf, &rp, k));
+            }
         }
     }
 
@@ -12060,7 +15136,10 @@ impl<'a> FnGen<'a> {
                     let slot = self.new_out(RECORD_REF);
                     self.ins(format!("store ptr {addr}, ptr {slot}"))?;
                     self.m.vec_elems.insert((elem.to_string(), false));
-                    self.ins(format!("call void @pruv_vpush__{}(ptr {p}, ptr {slot})", mangle(elem)))?;
+                    self.ins(format!(
+                        "call void @pruv_vpush__{}(ptr {p}, ptr {slot})",
+                        mangle(elem)
+                    ))?;
                     return Ok(Some(V::unit()));
                 }
                 let x = self.ev_text_view(arg(&e.args, 1)?)?;
@@ -12068,22 +15147,32 @@ impl<'a> FnGen<'a> {
                 let view = self.op(format!("insertvalue {ARR} {a}, i64 {}, 1", x.b))?;
                 let xp = self.spill(&V::agg(view, VIEW_ELEM))?;
                 self.m.vec_elems.insert((VIEW_ELEM.to_string(), false));
-                self.ins(format!("call void @pruv_vpush__{VIEW_ELEM}(ptr {p}, ptr {xp})"))?;
+                self.ins(format!(
+                    "call void @pruv_vpush__{VIEW_ELEM}(ptr {p}, ptr {xp})"
+                ))?;
                 Ok(Some(V::unit()))
             }
             "vec_push" => {
                 let v = self.ev(arg(&e.args, 0)?, true)?;
                 let pending = self.temps.last().map_or(0, |t| t.len());
-                self.temps.last_mut().ok_or_else(|| IDX_ERR.to_string())?.push(v.clone());
+                self.temps
+                    .last_mut()
+                    .ok_or_else(|| IDX_ERR.to_string())?
+                    .push(v.clone());
                 let x = self.ev(arg(&e.args, 1)?, false)?;
-                self.temps.last_mut().ok_or_else(|| IDX_ERR.to_string())?.remove(pending);
+                self.temps
+                    .last_mut()
+                    .ok_or_else(|| IDX_ERR.to_string())?
+                    .remove(pending);
                 let a = self.op(format!("insertvalue {ARR} zeroinitializer, ptr {}, 0", x.a))?;
                 let view = self.op(format!("insertvalue {ARR} {a}, i64 {}, 1", x.b))?;
                 let xp = self.spill(&V::agg(view, VIEW_ELEM))?;
                 let vp = self.spill(&v)?;
                 let ty = need_ty(&e.ty)?;
                 self.m.vec_elems.insert((VIEW_ELEM.to_string(), false));
-                self.ins(format!("call void @pruv_vpush__{VIEW_ELEM}(ptr {vp}, ptr {xp})"))?;
+                self.ins(format!(
+                    "call void @pruv_vpush__{VIEW_ELEM}(ptr {vp}, ptr {xp})"
+                ))?;
                 let value = self.op(format!("load {ARR}, ptr {vp}"))?;
                 Ok(Some(self.fresh(V::agg_p(value, ty, vp), owned)?))
             }
@@ -12099,11 +15188,17 @@ impl<'a> FnGen<'a> {
                 }
                 let data = self.op(format!("extractvalue {ARR} {}, 0", v.a))?;
                 if elem == RECORD_REF {
-                    let slot = self.op(format!("getelementptr inbounds ptr, ptr {data}, i64 {}", i.a))?;
+                    let slot = self.op(format!(
+                        "getelementptr inbounds ptr, ptr {data}, i64 {}",
+                        i.a
+                    ))?;
                     let ptr = self.op(format!("load ptr, ptr {slot}"))?;
                     return self.load_vec_record(need_ty(&e.ty)?, ptr, None).map(Some);
                 }
-                let p = self.op(format!("getelementptr inbounds {ARR}, ptr {data}, i64 {}", i.a))?;
+                let p = self.op(format!(
+                    "getelementptr inbounds {ARR}, ptr {data}, i64 {}",
+                    i.a
+                ))?;
                 let value = self.op(format!("load {ARR}, ptr {p}"))?;
                 let ptr = self.op(format!("extractvalue {ARR} {value}, 0"))?;
                 let len = self.op(format!("extractvalue {ARR} {value}, 1"))?;
@@ -12121,7 +15216,11 @@ impl<'a> FnGen<'a> {
                 if !self.verified {
                     // LG7-B4: checked exactly when unverified
                     let ok = self.op(format!("icmp sgt i64 {len}, 0"))?;
-                    self.guard(&ok, Fail::RequiresFreed("vec_pop".into(), "len(v) >= 1".into()), false)?;
+                    self.guard(
+                        &ok,
+                        Fail::RequiresFreed("vec_pop".into(), "len(v) >= 1".into()),
+                        false,
+                    )?;
                 }
                 let less = self.op(format!("sub i64 {len}, 1"))?;
                 let popped = self.op(format!("insertvalue {ARR} {value}, i64 {less}, 1"))?;
@@ -12143,7 +15242,11 @@ impl<'a> FnGen<'a> {
                 // exactly when unverified, like the other LG7-B4 operations; verified code proves it
                 if !self.verified || (vec_scalar(elem) && self.m.vec_get_checked) {
                     let in_range = self.op(format!("icmp ule i64 {}, {}", n.a, 1u64 << 40))?;
-                    self.guard(&in_range, Fail::RequiresFreed("vec_reserve".into(), "0 <= n && n <= 2^40".into()), false)?;
+                    self.guard(
+                        &in_range,
+                        Fail::RequiresFreed("vec_reserve".into(), "0 <= n && n <= 2^40".into()),
+                        false,
+                    )?;
                 }
                 let value = self.op(format!("load {ARR}, ptr {p}"))?;
                 let data = self.op(format!("extractvalue {ARR} {value}, 0"))?;
@@ -12168,13 +15271,21 @@ impl<'a> FnGen<'a> {
                     // (Rust's reserve panics with "capacity overflow"); a wrapped product would under-allocate
                     let limit = self.op(format!("udiv i64 {}, {size}", i64::MAX))?;
                     let ok = self.op(format!("icmp ule i64 {want}, {limit}"))?;
-                    self.guard(&ok, Fail::Panic1("pruv_panic_arith", "vec_reserve capacity overflow".into()), false)?;
+                    self.guard(
+                        &ok,
+                        Fail::Panic1("pruv_panic_arith", "vec_reserve capacity overflow".into()),
+                        false,
+                    )?;
                 }
                 let old = self.op(format!("mul i64 {cap}, {size}"))?;
                 let bytes = self.op(format!("mul i64 {want}, {size}"))?;
                 let fresh = self.op(format!("call ptr @pruv_node_realloc_v1(ptr {data}, i64 {old}, i64 {bytes}, i64 {align})"))?;
-                if self.m.track_handoffs && (vec_scalar(elem) || self.m.record_handoffs.contains(elem)) {
-                    self.ins(format!("call void @pruv_handoff_update(ptr {data}, ptr {fresh}, i64 {bytes})"))?;
+                if self.m.track_handoffs
+                    && (vec_scalar(elem) || self.m.record_handoffs.contains(elem))
+                {
+                    self.ins(format!(
+                        "call void @pruv_handoff_update(ptr {data}, ptr {fresh}, i64 {bytes})"
+                    ))?;
                 }
                 let a = self.op(format!("insertvalue {ARR} {value}, ptr {fresh}, 0"))?;
                 let b = self.op(format!("insertvalue {ARR} {a}, i64 {want}, 2"))?;
@@ -12199,7 +15310,9 @@ impl<'a> FnGen<'a> {
                 let p = self.inout_place_ptr(&place(e)?)?;
                 let slot = if elem == "bool" { 1usize } else { 8 };
                 let src = buffer_size(&s);
-                if elem == "bool" && src != 1 { return Err("llvmgen: vec_extend_from_slice of a packed bool slice".into()); }
+                if elem == "bool" && src != 1 {
+                    return Err("llvmgen: vec_extend_from_slice of a packed bool slice".into());
+                }
                 let value = self.op(format!("load {ARR}, ptr {p}"))?;
                 let data = self.op(format!("extractvalue {ARR} {value}, 0"))?;
                 let len = self.op(format!("extractvalue {ARR} {value}, 1"))?;
@@ -12208,7 +15321,14 @@ impl<'a> FnGen<'a> {
                     // LG7-B4: checked exactly when unverified (verified code proves the bound)
                     let room = self.op(format!("sub i64 {}, {len}", 1u64 << 40))?;
                     let fits = self.op(format!("icmp ule i64 {}, {room}", s.b))?;
-                    self.guard(&fits, Fail::RequiresFreed("vec_extend_from_slice".into(), "len(o) + len(a) <= 2^40".into()), false)?;
+                    self.guard(
+                        &fits,
+                        Fail::RequiresFreed(
+                            "vec_extend_from_slice".into(),
+                            "len(o) + len(a) <= 2^40".into(),
+                        ),
+                        false,
+                    )?;
                 }
                 let need = self.op(format!("add i64 {len}, {}", s.b))?;
                 let short = self.op(format!("icmp ult i64 {cap}, {need}"))?;
@@ -12228,30 +15348,45 @@ impl<'a> FnGen<'a> {
                     (slot.to_string(), slot.to_string())
                 };
                 if record {
-                    let prod = self.op(format!("call {{ i64, i1 }} @llvm.smul.with.overflow.i64(i64 {want}, i64 {size})"))?;
+                    let prod = self.op(format!(
+                        "call {{ i64, i1 }} @llvm.smul.with.overflow.i64(i64 {want}, i64 {size})"
+                    ))?;
                     let overflow = self.op(format!("extractvalue {{ i64, i1 }} {prod}, 1"))?;
-                    self.guard(&overflow, Fail::Panic1("pruv_panic_arith", "vec_extend_from_slice capacity overflow".into()), true)?;
+                    self.guard(
+                        &overflow,
+                        Fail::Panic1(
+                            "pruv_panic_arith",
+                            "vec_extend_from_slice capacity overflow".into(),
+                        ),
+                        true,
+                    )?;
                 }
                 let old = self.op(format!("mul i64 {cap}, {size}"))?;
                 let bytes = self.op(format!("mul i64 {want}, {size}"))?;
                 let fresh = self.op(format!("call ptr @pruv_node_realloc_v1(ptr {data}, i64 {old}, i64 {bytes}, i64 {align})"))?;
                 if self.m.track_handoffs && (!record || self.m.record_handoffs.contains(elem)) {
-                    self.ins(format!("call void @pruv_handoff_update(ptr {data}, ptr {fresh}, i64 {bytes})"))?;
+                    self.ins(format!(
+                        "call void @pruv_handoff_update(ptr {data}, ptr {fresh}, i64 {bytes})"
+                    ))?;
                 }
                 let a = self.op(format!("insertvalue {ARR} {value}, ptr {fresh}, 0"))?;
                 let grown_value = self.op(format!("insertvalue {ARR} {a}, i64 {want}, 2"))?;
                 let grown = self.cur.clone();
                 self.br(&done)?;
                 self.place(&done);
-                let header = self.op(format!("phi {ARR} [ {value}, %{ready} ], [ {grown_value}, %{grown} ]"))?;
+                let header = self.op(format!(
+                    "phi {ARR} [ {value}, %{ready} ], [ {grown_value}, %{grown} ]"
+                ))?;
                 let base = self.op(format!("extractvalue {ARR} {header}, 0"))?;
                 if record {
                     let lt = lty(elem);
                     let at = self.op(format!("getelementptr {lt}, ptr {base}, i64 {len}"))?;
                     if is_ext_t(self.tt, elem) {
                         g9_vec_each(self, &s.b, &mut |g, i| {
-                            let sp = g.op(format!("getelementptr inbounds {lt}, ptr {}, i64 {i}", s.a))?;
-                            let dp = g.op(format!("getelementptr inbounds {lt}, ptr {at}, i64 {i}"))?;
+                            let sp =
+                                g.op(format!("getelementptr inbounds {lt}, ptr {}, i64 {i}", s.a))?;
+                            let dp =
+                                g.op(format!("getelementptr inbounds {lt}, ptr {at}, i64 {i}"))?;
                             g.ins(format!("call void @pruv_clone__{elem}(ptr {sp}, ptr {dp})"))
                         })?;
                     } else {
@@ -12263,15 +15398,26 @@ impl<'a> FnGen<'a> {
                     self.vec_set_len(elem, &p, &base, &need)?;
                     return Ok(Some(V::unit()));
                 }
-                let off = if slot == 1 { len.clone() } else { self.op(format!("mul i64 {len}, 8"))? };
+                let off = if slot == 1 {
+                    len.clone()
+                } else {
+                    self.op(format!("mul i64 {len}, 8"))?
+                };
                 let at = self.op(format!("getelementptr inbounds i8, ptr {base}, i64 {off}"))?;
                 if src == slot {
                     let n = self.op(format!("mul i64 {}, {slot}", s.b))?;
-                    self.ins(format!("call void @llvm.memcpy.p0.p0.i64(ptr {at}, ptr {}, i64 {n}, i1 false)", s.a))?;
+                    self.ins(format!(
+                        "call void @llvm.memcpy.p0.p0.i64(ptr {at}, ptr {}, i64 {n}, i1 false)",
+                        s.a
+                    ))?;
                 } else {
                     // a narrow-stored [i64] view: widen each element (signed layouts sext, u16 zext)
                     let w = src * 8;
-                    let ext = if s.layout.starts_with('u') { "zext" } else { "sext" };
+                    let ext = if s.layout.starts_with('u') {
+                        "zext"
+                    } else {
+                        "sext"
+                    };
                     let head = self.cur.clone();
                     let body = self.label("xwide");
                     let end = self.label("xwide_end");
@@ -12282,7 +15428,8 @@ impl<'a> FnGen<'a> {
                     let k1 = self.tmp();
                     self.ins(format!("{k} = phi i64 [ 0, %{head} ], [ {k1}, %{body} ]"))?;
                     self.ins(format!("{k1} = add nuw nsw i64 {k}, 1"))?;
-                    let sp = self.op(format!("getelementptr inbounds i{w}, ptr {}, i64 {k}", s.a))?;
+                    let sp =
+                        self.op(format!("getelementptr inbounds i{w}, ptr {}, i64 {k}", s.a))?;
                     let x = self.op(format!("load i{w}, ptr {sp}"))?;
                     let x = self.op(format!("{ext} i{w} {x} to i64"))?;
                     let dp = self.op(format!("getelementptr inbounds i64, ptr {at}, i64 {k}"))?;
@@ -12308,7 +15455,11 @@ impl<'a> FnGen<'a> {
                 let ts = self.g6_out("i64");
                 self.ins(format!("store i64 0, ptr {ks}"))?;
                 self.ins(format!("store i64 0, ptr {ts}"))?;
-                let (head, body, done) = (self.label("vjsum"), self.label("vjsumb"), self.label("vjsumd"));
+                let (head, body, done) = (
+                    self.label("vjsum"),
+                    self.label("vjsumb"),
+                    self.label("vjsumd"),
+                );
                 self.br(&head)?;
                 self.place(&head);
                 let k = self.op(format!("load i64, ptr {ks}"))?;
@@ -12326,7 +15477,10 @@ impl<'a> FnGen<'a> {
                     t2
                 } else {
                     let big = self.op(format!("icmp ugt i64 {t2}, {}", (1u64 << 40) + 1))?;
-                    self.op(format!("select i1 {big}, i64 {}, i64 {t2}", (1u64 << 40) + 1))?
+                    self.op(format!(
+                        "select i1 {big}, i64 {}, i64 {t2}",
+                        (1u64 << 40) + 1
+                    ))?
                 };
                 self.ins(format!("store i64 {t2}, ptr {ts}"))?;
                 let k1 = self.op(format!("add i64 {k}, 1"))?;
@@ -12345,12 +15499,17 @@ impl<'a> FnGen<'a> {
                 } else {
                     // LG7-B1: `(n - 1) * len(sep)` and the total use overflow intrinsics, so a wrapped
                     // total cannot pass the 2^40 bound check
-                    let mo = self.op(format!("call {{ i64, i1 }} @llvm.smul.with.overflow.i64(i64 {gaps}, i64 {})", sep.b))?;
+                    let mo = self.op(format!(
+                        "call {{ i64, i1 }} @llvm.smul.with.overflow.i64(i64 {gaps}, i64 {})",
+                        sep.b
+                    ))?;
                     let m = self.op(format!("extractvalue {{ i64, i1 }} {mo}, 0"))?;
                     let mov = self.op(format!("extractvalue {{ i64, i1 }} {mo}, 1"))?;
                     let mov = self.op(format!("and i1 {some}, {mov}"))?;
                     seps = self.op(format!("select i1 {some}, i64 {m}, i64 0"))?;
-                    let ao = self.op(format!("call {{ i64, i1 }} @llvm.sadd.with.overflow.i64(i64 {sum}, i64 {seps})"))?;
+                    let ao = self.op(format!(
+                        "call {{ i64, i1 }} @llvm.sadd.with.overflow.i64(i64 {sum}, i64 {seps})"
+                    ))?;
                     total = self.op(format!("extractvalue {{ i64, i1 }} {ao}, 0"))?;
                     let aov = self.op(format!("extractvalue {{ i64, i1 }} {ao}, 1"))?;
                     wrapped = Some(self.op(format!("or i1 {mov}, {aov}"))?);
@@ -12364,7 +15523,11 @@ impl<'a> FnGen<'a> {
                         }
                         None => ok,
                     };
-                    self.guard(&ok, Fail::RequiresFreed("vec_join".into(), "total length <= 2^40".into()), false)?;
+                    self.guard(
+                        &ok,
+                        Fail::RequiresFreed("vec_join".into(), "total length <= 2^40".into()),
+                        false,
+                    )?;
                 }
                 let out = self.g6_out("i64");
                 self.ins(format!("store i64 0, ptr {out}"))?;
@@ -12377,13 +15540,20 @@ impl<'a> FnGen<'a> {
                         this.string_charge("string_push_str", &charge)?;
                     }
                     let q = this.op(format!("getelementptr inbounds i8, ptr {dst}, i64 {o}"))?;
-                    this.ins(format!("call void @llvm.memcpy.p0.p0.i64(ptr {q}, ptr {src}, i64 {len}, i1 false)"))?;
+                    this.ins(format!(
+                        "call void @llvm.memcpy.p0.p0.i64(ptr {q}, ptr {src}, i64 {len}, i1 false)"
+                    ))?;
                     let o2 = this.op(format!("add i64 {o}, {len}"))?;
                     this.ins(format!("store i64 {o2}, ptr {out}"))
                 };
                 self.ins(format!("store i64 0, ptr {ks}"))?;
-                let (head, body, gap, piece, done) =
-                    (self.label("vjcat"), self.label("vjcatb"), self.label("vjsep"), self.label("vjpiece"), self.label("vjcatd"));
+                let (head, body, gap, piece, done) = (
+                    self.label("vjcat"),
+                    self.label("vjcatb"),
+                    self.label("vjsep"),
+                    self.label("vjpiece"),
+                    self.label("vjcatd"),
+                );
                 self.br(&head)?;
                 self.place(&head);
                 let k = self.op(format!("load i64, ptr {ks}"))?;
@@ -12418,14 +15588,22 @@ impl<'a> FnGen<'a> {
     }
 
     fn native_vec_match(&mut self, m: &Match) -> R<()> {
-        let Expr::Call(call) = &m.scrutinee else { return Err(IDX_ERR.to_string()) };
+        let Expr::Call(call) = &m.scrutinee else {
+            return Err(IDX_ERR.to_string());
+        };
         let elem = native_vec_call_elem(call).ok_or_else(|| IDX_ERR.to_string())?;
-        let Expr::InoutArg(place) = arg(&call.args, 0)? else { return Err(IDX_ERR.to_string()) };
+        let Expr::InoutArg(place) = arg(&call.args, 0)? else {
+            return Err(IDX_ERR.to_string());
+        };
         self.begin_temps();
         let value = self.ev(&place.expr, false)?;
         let pop = call.name == "vec_pop_front";
         let deque = value.ty.as_deref().is_some_and(native_deque);
-        let index = if pop { "0".to_string() } else { self.ev(arg(&call.args, 1)?, false)?.a };
+        let index = if pop {
+            "0".to_string()
+        } else {
+            self.ev(arg(&call.args, 1)?, false)?.a
+        };
         self.end_temps()?;
         let vec = NativeVec::unpack(self, &value.a, deque)?;
         let ok = self.op(format!("icmp ult i64 {index}, {}", vec.len))?;
@@ -12456,7 +15634,9 @@ impl<'a> FnGen<'a> {
                     let dst = self.new_out(elem);
                     self.ins(format!("store {lt} {moved}, ptr {dst}"))?;
                     let slot = V::agg(dst, elem);
-                    if self.is_ext(elem) { owner = Some(slot.clone()); }
+                    if self.is_ext(elem) {
+                        owner = Some(slot.clone());
+                    }
                     slot
                 } else if crate::intwidth::is_wide_arg(elem) {
                     V::new(vkind(elem), p)
@@ -12483,19 +15663,33 @@ impl<'a> FnGen<'a> {
     // Evaluate the map and borrowed key once, in source order.
     fn native_map_lookup(&mut self, call: &Call, unit: &str) -> R<(String, String)> {
         let map = arg(&call.args, 0)?;
-        let map = if let Expr::InoutArg(a) = map { &a.expr } else { map };
+        let map = if let Expr::InoutArg(a) = map {
+            &a.expr
+        } else {
+            map
+        };
         let map = self.ev(map, false)?.a;
         let key = self.ev(arg(&call.args, 1)?, false)?;
         let key = self.map_key_parts(key)?;
-        let hash = self.op(format!("call i64 @pruv_{unit}_key_hash(ptr {}, i64 {})", key.a, key.b))?;
-        let node = self.op(format!("call ptr @pruv_{unit}_map_find(ptr {map}, ptr {}, i64 {}, i64 {hash})", key.a, key.b))?;
+        let hash = self.op(format!(
+            "call i64 @pruv_{unit}_key_hash(ptr {}, i64 {})",
+            key.a, key.b
+        ))?;
+        let node = self.op(format!(
+            "call ptr @pruv_{unit}_map_find(ptr {map}, ptr {}, i64 {}, i64 {hash})",
+            key.a, key.b
+        ))?;
         Ok((map, node))
     }
 
     fn native_for_map(&mut self, w: &crate::ast::ForMap) -> R<()> {
         let ty = need_ty(expr_ty(&w.place))?;
         let elem = native_map_value(ty).ok_or_else(|| IDX_ERR.to_string())?;
-        let key_ty = if ty.starts_with("hashmap<boxed_str,") { "boxed_str" } else { "string" };
+        let key_ty = if ty.starts_with("hashmap<boxed_str,") {
+            "boxed_str"
+        } else {
+            "string"
+        };
         let unit = self.use_map(ty);
         let consuming = matches!(w.place, Expr::Move(_));
         let map = self.ev(&w.place, consuming)?;
@@ -12528,7 +15722,10 @@ impl<'a> FnGen<'a> {
             let mut bindings = Vec::new();
             for (index, name, t) in [(1, &w.key, key_ty), (2, &w.val, elem)] {
                 let addr = g9_gep(g, &entry, &node, index)?;
-                let mut slot = V { k: vkind(t), ..V::agg(addr, t) };
+                let mut slot = V {
+                    k: vkind(t),
+                    ..V::agg(addr, t)
+                };
                 if consuming && g.is_ext(t) {
                     let local = g.new_slot(name, t)?;
                     let value = g.load(&slot)?;
@@ -12540,7 +15737,9 @@ impl<'a> FnGen<'a> {
             }
             let reach = g.run_block_in(&w.body, bindings, true)?;
             g.pop_scope()?;
-            if reach { g.br(&done)?; }
+            if reach {
+                g.br(&done)?;
+            }
             g.place(&done);
             Ok(())
         })?;
@@ -12552,7 +15751,9 @@ impl<'a> FnGen<'a> {
     }
 
     fn native_map_match(&mut self, m: &Match) -> R<()> {
-        let Expr::Call(call) = &m.scrutinee else { return Err(IDX_ERR.to_string()) };
+        let Expr::Call(call) = &m.scrutinee else {
+            return Err(IDX_ERR.to_string());
+        };
         let elem = native_map_call(call).ok_or_else(|| IDX_ERR.to_string())?;
         let unit = self.use_map(native_map_call_ty(call).unwrap());
         if call.name == "map_get" && !call.args.first().is_some_and(crate::check::string_place) {
@@ -12573,8 +15774,13 @@ impl<'a> FnGen<'a> {
             let mut bindings = Vec::new();
             let mut owner = None;
             if is_some {
-                let slot = self.op(format!("getelementptr %pruv_{unit}_entry, ptr {node}, i32 0, i32 2"))?;
-                let source = V { k: vkind(elem), ..V::agg(slot, elem) };
+                let slot = self.op(format!(
+                    "getelementptr %pruv_{unit}_entry, ptr {node}, i32 0, i32 2"
+                ))?;
+                let source = V {
+                    k: vkind(elem),
+                    ..V::agg(slot, elem)
+                };
                 if call.name == "map_take" {
                     // Removal shifts the probe run. Move the payload first and leave an empty
                     // value for the entry destructor. The arm owns its independent mutable slot.
@@ -12583,12 +15789,18 @@ impl<'a> FnGen<'a> {
                         let value = self.load(&source)?;
                         self.store(&local, &value)?;
                         if self.is_ext(elem) {
-                            self.ins(format!("store {} zeroinitializer, ptr {}", lty(elem), source.a))?;
+                            self.ins(format!(
+                                "store {} zeroinitializer, ptr {}",
+                                lty(elem),
+                                source.a
+                            ))?;
                             owner = Some(local.clone());
                         }
                         bindings.push((name.clone(), Bind::Slot(local)));
                     }
-                    self.op(format!("call i1 @pruv_{unit}_map_remove(ptr {map}, ptr {node})"))?;
+                    self.op(format!(
+                        "call i1 @pruv_{unit}_map_remove(ptr {map}, ptr {node})"
+                    ))?;
                 } else if let Some(name) = arm.binders.first() {
                     // A plain record lookup copies the value. A later table mutation in this
                     // arm must not change the snapshot or leave it pointing into a moved entry.
@@ -12606,7 +15818,11 @@ impl<'a> FnGen<'a> {
                 reach = true;
             }
         }
-        if reach { self.place(&end); } else { self.dead = true; }
+        if reach {
+            self.place(&end);
+        } else {
+            self.dead = true;
+        }
         Ok(())
     }
 
@@ -12619,8 +15835,11 @@ impl<'a> FnGen<'a> {
         if key.b != "None" || key.ty.as_deref() != Some("string") {
             return Ok(key);
         }
-        let mut parts = V::with_b(Kind::Arr, self.op(format!("extractvalue {ARR} {}, 0", key.a))?,
-            self.op(format!("extractvalue {ARR} {}, 1", key.a))?);
+        let mut parts = V::with_b(
+            Kind::Arr,
+            self.op(format!("extractvalue {ARR} {}, 0", key.a))?,
+            self.op(format!("extractvalue {ARR} {}, 1", key.a))?,
+        );
         parts.c = Some(self.op(format!("extractvalue {ARR} {}, 2", key.a))?);
         Ok(parts)
     }
@@ -12629,7 +15848,10 @@ impl<'a> FnGen<'a> {
     /// copied or freed); any other value is returned as it is.
     fn ev_text_view(&mut self, e: &Expr) -> R<V> {
         let v = self.ev(e, false)?;
-        if v.k != Kind::Agg || !matches!(expr_ty(e).as_deref(), Some("string" | "boxed_str")) || !crate::check::string_place(e) {
+        if v.k != Kind::Agg
+            || !matches!(expr_ty(e).as_deref(), Some("string" | "boxed_str"))
+            || !crate::check::string_place(e)
+        {
             return Ok(v);
         }
         let (data, len) = self.string_bytes(v)?;
@@ -12645,7 +15867,9 @@ impl<'a> FnGen<'a> {
         let x = match e {
             Expr::Call(x) if crate::ast::ValueIf::matches(x) => x,
             // LG7-12: a static text local's value match stores the chosen arm's view (no copy, no drop)
-            Expr::Call(x) if self.static_sel && crate::ast::ValueMatch::matches(x) => return self.value_match(x, false, true),
+            Expr::Call(x) if self.static_sel && crate::ast::ValueMatch::matches(x) => {
+                return self.value_match(x, false, true)
+            }
             _ => return self.ev_text_view(e),
         };
         let ty = need_ty(&x.ty)?;
@@ -12675,8 +15899,15 @@ impl<'a> FnGen<'a> {
         if !declared && arms[0].layout != arms[1].layout {
             return Err("llvmgen: view if arms with different array layouts".into());
         }
-        v.layout = if declared && ty != ARRAY_U16 { "i8" } else { arms[0].layout };
-        v.rng = arms[0].rng.zip(arms[1].rng).map(|(a, b)| (a.0.min(b.0), a.1.max(b.1)));
+        v.layout = if declared && ty != ARRAY_U16 {
+            "i8"
+        } else {
+            arms[0].layout
+        };
+        v.rng = arms[0]
+            .rng
+            .zip(arms[1].rng)
+            .map(|(a, b)| (a.0.min(b.0), a.1.max(b.1)));
         if v.ty.is_none() {
             v.ty = arms[0].ty.clone();
         }
@@ -12687,10 +15918,15 @@ impl<'a> FnGen<'a> {
         let (unit, elem) = native_map(ty).expect("native map type");
         match unit {
             "str" => self.m.str_map = true,
-            "strs" | "stro" => { self.m.text_maps.insert(unit); }
+            "strs" | "stro" => {
+                self.m.text_maps.insert(unit);
+            }
             "record" => {
                 let name = format!("strr_{}", mangle(elem));
-                self.m.record_maps.entry(name.clone()).or_insert_with(|| elem.to_owned());
+                self.m
+                    .record_maps
+                    .entry(name.clone())
+                    .or_insert_with(|| elem.to_owned());
                 return name;
             }
             _ => self.m.u16_map = true,
@@ -12707,10 +15943,16 @@ impl<'a> FnGen<'a> {
                 let cap = self.ev(arg(&e.args, 0)?, false)?.a;
                 if !self.verified {
                     let valid = self.op(format!("icmp ule i64 {cap}, {}", 1u64 << 40))?;
-                    self.guard(&valid, Fail::RequiresFreed(e.name.clone(), "0 <= n && n <= 2^40".into()), false)?;
+                    self.guard(
+                        &valid,
+                        Fail::RequiresFreed(e.name.clone(), "0 <= n && n <= 2^40".into()),
+                        false,
+                    )?;
                 }
                 self.m.capacity_maps.insert(unit.clone());
-                self.op(format!("call ptr @pruv_{unit}_map_with_capacity(i64 {cap})"))?
+                self.op(format!(
+                    "call ptr @pruv_{unit}_map_with_capacity(i64 {cap})"
+                ))?
             }
             // LG-MAP-L (LG16-L1): `m.contains_key(k)` is the same find as `s.contains(k)`
             "set_contains" | "map_contains" => {
@@ -12722,7 +15964,11 @@ impl<'a> FnGen<'a> {
                 // LG-SET-1: `s.insert(k)` on the shared String table; the key moves in (a duplicate frees it) and
                 // the result is whether len(s) grew. The value slot of a set entry is never read.
                 let place = arg(&e.args, 0)?;
-                let place = if let Expr::InoutArg(a) = place { &a.expr } else { place };
+                let place = if let Expr::InoutArg(a) = place {
+                    &a.expr
+                } else {
+                    place
+                };
                 let set = self.ev(place, false)?.a;
                 // A moved String or a call result moves in; any other key (a `str`, a String place) is borrowed
                 // and its bytes are copied after the check, as Rust `s.insert(k.to_string())`.
@@ -12748,26 +15994,46 @@ impl<'a> FnGen<'a> {
                     let pass = self.label("setok");
                     self.condbr(&small, &pass, &guard)?;
                     self.place(&guard);
-                    let hash = self.op(format!("call i64 @pruv_{unit}_key_hash(ptr {}, i64 {})", key.a, key.b))?;
-                    let node = self.op(format!("call ptr @pruv_{unit}_map_find(ptr {set}, ptr {}, i64 {}, i64 {hash})", key.a, key.b))?;
+                    let hash = self.op(format!(
+                        "call i64 @pruv_{unit}_key_hash(ptr {}, i64 {})",
+                        key.a, key.b
+                    ))?;
+                    let node = self.op(format!(
+                        "call ptr @pruv_{unit}_map_find(ptr {set}, ptr {}, i64 {}, i64 {hash})",
+                        key.a, key.b
+                    ))?;
                     let present = self.op(format!("icmp ne ptr {node}, null"))?;
                     self.string_guard(&present, "set_insert", "k in s || len(s) < 2^40")?;
                     self.br(&pass)?;
                     self.place(&pass);
                 }
-                let (data, cap) = if borrowed { (key.a.clone(), "0".into()) } else if moved {
+                let (data, cap) = if borrowed {
+                    (key.a.clone(), "0".into())
+                } else if moved {
                     if let (Some(region), Some(index)) = (self.temps.last_mut(), pending) {
                         region.remove(index);
                     }
                     // The table owns the key from here (it frees a duplicate at once): drop a host handoff record.
                     if self.m.track_handoffs {
-                        self.ins(format!("call void @pruv_handoff_update(ptr {}, ptr null, i64 0)", key.a))?;
+                        self.ins(format!(
+                            "call void @pruv_handoff_update(ptr {}, ptr null, i64 0)",
+                            key.a
+                        ))?;
                     }
                     (key.a.clone(), capof(&key))
                 } else {
-                    (self.op(format!("call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 1, i64 1)", key.a, key.b))?, key.b.clone())
+                    (
+                        self.op(format!(
+                            "call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 1, i64 1)",
+                            key.a, key.b
+                        ))?,
+                        key.b.clone(),
+                    )
                 };
-                self.op(format!("call ptr @pruv_{unit}_map_insert(ptr {set}, ptr {data}, i64 {}, i64 {cap})", key.b))?;
+                self.op(format!(
+                    "call ptr @pruv_{unit}_map_insert(ptr {set}, ptr {data}, i64 {}, i64 {cap})",
+                    key.b
+                ))?;
                 let new = self.op(format!("load i64, ptr {set}"))?;
                 let fresh = self.op(format!("icmp ne i64 {new}, {old}"))?;
                 return Ok(V::new(Kind::I1, fresh));
@@ -12804,17 +16070,31 @@ impl<'a> FnGen<'a> {
                 // The table owns the moved key and text value from here: drop their host handoff records so a later
                 // failure exit does not free them a second time.
                 if self.m.track_handoffs && !borrowed {
-                    self.ins(format!("call void @pruv_handoff_update(ptr {}, ptr null, i64 0)", key.a))?;
+                    self.ins(format!(
+                        "call void @pruv_handoff_update(ptr {}, ptr null, i64 0)",
+                        key.a
+                    ))?;
                     if text {
                         let path = if unit == "strs" { "0" } else { "1, 0" };
                         let data = self.op(format!("extractvalue {lt} {}, {path}", value.a))?;
-                        self.ins(format!("call void @pruv_handoff_update(ptr {data}, ptr null, i64 0)"))?;
+                        self.ins(format!(
+                            "call void @pruv_handoff_update(ptr {data}, ptr null, i64 0)"
+                        ))?;
                     }
                 }
                 let checks = self.m.foreign_requires || self.m.foreign_budget.is_some();
-                let old = if checks { Some(self.op(format!("load i64, ptr {}", map.a))?) } else { None };
-                let slot = self.op(format!("call ptr @pruv_{unit}_map_insert(ptr {}, ptr {}, i64 {}, i64 {})",
-                    map.a, key.a, key.b, if borrowed { "0".into() } else { capof(&key) }))?;
+                let old = if checks {
+                    Some(self.op(format!("load i64, ptr {}", map.a))?)
+                } else {
+                    None
+                };
+                let slot = self.op(format!(
+                    "call ptr @pruv_{unit}_map_insert(ptr {}, ptr {}, i64 {}, i64 {})",
+                    map.a,
+                    key.a,
+                    key.b,
+                    if borrowed { "0".into() } else { capof(&key) }
+                ))?;
                 self.ins(format!("store {lt} {}, ptr {slot}", value.a))?;
                 if let Some(old) = old {
                     // SD-LANG-40L audit: the checks of the Rust map_insert shim. The new length tells whether k was
@@ -12840,17 +16120,25 @@ impl<'a> FnGen<'a> {
             }
             "map_remove" | "set_remove" => {
                 let (map, node) = self.native_map_lookup(e, &unit)?;
-                let removed = self.op(format!("call i1 @pruv_{unit}_map_remove(ptr {map}, ptr {node})"))?;
+                let removed = self.op(format!(
+                    "call i1 @pruv_{unit}_map_remove(ptr {map}, ptr {node})"
+                ))?;
                 return Ok(V::new(Kind::I1, removed));
             }
             "map_get" => {
-                if (matches!(unit.as_str(), "strs" | "stro") || self.is_ext(elem)) && !self.map_views.contains(&(e as *const Call)) {
+                if (matches!(unit.as_str(), "strs" | "stro") || self.is_ext(elem))
+                    && !self.map_views.contains(&(e as *const Call))
+                {
                     return Err(g6_diag_err(e.line, e.col));
                 }
                 let (_, node) = self.native_map_lookup(e, &unit)?;
                 let present = self.op(format!("icmp ne ptr {node}, null"))?;
-                let slot = self.op(format!("getelementptr %pruv_{unit}_entry, ptr {node}, i32 0, i32 2"))?;
-                let safe = self.op(format!("select i1 {present}, ptr {slot}, ptr @pruv_{unit}_map_zero"))?;
+                let slot = self.op(format!(
+                    "getelementptr %pruv_{unit}_entry, ptr {node}, i32 0, i32 2"
+                ))?;
+                let safe = self.op(format!(
+                    "select i1 {present}, ptr {slot}, ptr @pruv_{unit}_map_zero"
+                ))?;
                 let value = self.op(format!("load {lt}, ptr {safe}"))?;
                 if elem == "i64" {
                     return Ok(V::with_b(Kind::Opt, present, value));
@@ -12863,7 +16151,13 @@ impl<'a> FnGen<'a> {
             }
             _ => return Err(g6_diag_err(e.line, e.col)),
         };
-        self.temp_arr(V { ty: e.ty.clone(), ..V::new(Kind::Coll, map) }, owned)
+        self.temp_arr(
+            V {
+                ty: e.ty.clone(),
+                ..V::new(Kind::Coll, map)
+            },
+            owned,
+        )
     }
 
     fn catalog_call(&mut self, e: &Call, owned: bool) -> R<V> {
@@ -12891,12 +16185,20 @@ impl<'a> FnGen<'a> {
                 _ => x,
             };
             let mut v = self.ev(x, p.take)?;
-            if n == "vec_get" && p.ty == crate::gtype::GType::i64() || matches!(n, "map_with_capacity" | "set_with_capacity") {
+            if n == "vec_get" && p.ty == crate::gtype::GType::i64()
+                || matches!(n, "map_with_capacity" | "set_with_capacity")
+            {
                 v = self.index_word(v)?;
             }
             if n == "proc_run" && p.name == "args" {
-                args.push(("ptr".into(), self.op(format!("extractvalue {ARR} {}, 0", v.a))?));
-                args.push(("i64".into(), self.op(format!("extractvalue {ARR} {}, 1", v.a))?));
+                args.push((
+                    "ptr".into(),
+                    self.op(format!("extractvalue {ARR} {}, 0", v.a))?,
+                ));
+                args.push((
+                    "i64".into(),
+                    self.op(format!("extractvalue {ARR} {}, 1", v.a))?,
+                ));
             } else if n == "map_insert" && v.k == Kind::Agg {
                 args.push(("ptr".into(), self.spill(&v)?));
             } else {
@@ -12906,7 +16208,11 @@ impl<'a> FnGen<'a> {
         if matches!(n, "map_with_capacity" | "set_with_capacity") && !self.verified {
             let cap = &args[0].1;
             let valid = self.op(format!("icmp ule i64 {cap}, {}", 1u64 << 40))?;
-            self.guard(&valid, Fail::RequiresFreed(n.into(), "0 <= n && n <= 2^40".into()), false)?;
+            self.guard(
+                &valid,
+                Fail::RequiresFreed(n.into(), "0 <= n && n <= 2^40".into()),
+                false,
+            )?;
         }
         if matches!(n, "vec_reserve" | "vec_clear" | "proc_pause") {
             self.g6_call(&sym, "void", &args)?;
@@ -12914,16 +16220,78 @@ impl<'a> FnGen<'a> {
         }
         if matches!(
             n,
-            "vec_new" | "map_new" | "set_new" | "map_with_capacity" | "set_with_capacity" | "vec_push" | "map_insert"
-                | "file_open_read" | "file_create" | "file_read_all" | "file_write_str" | "file_write_bytes"
-                | "proc_args_new" | "proc_args_push" | "proc_spawn" | "proc_spawn_detached" | "proc_spawn_direct" | "proc_spawn_direct_env" | "proc_spawn_stream" | "proc_spawn_pty" | "proc_spawn_env" | "proc_spawn_quiet" | "proc_spawn_env_quiet" | "proc_write_str" | "proc_write_bytes"
-                | "proc_close_stdin" | "proc_read" | "proc_read_all"
-                | "net_connect" | "net_listen" | "net_accept" | "net_write_str" | "net_write_bytes"
-                | "net_shutdown_write" | "net_set_timeout" | "net_read" | "net_read_all" | "ev_new" | "ev_add_socket" | "ev_add_listener" | "ev_add_process" | "ev_add_timer" | "ev_wait" | "ev_wait_until" | "ev_refresh" | "ev_read" | "ev_read_into" | "ev_proc_read_into" | "ev_write" | "ev_shutdown_write" | "ev_accept" | "ev_proc_read" | "ev_proc_write" | "ev_proc_close_stdin" | "ev_proc_wait" | "ev_proc_wait_for" | "ev_proc_write_for" | "ev_remove"
+            "vec_new"
+                | "map_new"
+                | "set_new"
+                | "map_with_capacity"
+                | "set_with_capacity"
+                | "vec_push"
+                | "map_insert"
+                | "file_open_read"
+                | "file_create"
+                | "file_read_all"
+                | "file_write_str"
+                | "file_write_bytes"
+                | "proc_args_new"
+                | "proc_args_push"
+                | "proc_spawn"
+                | "proc_spawn_detached"
+                | "proc_spawn_direct"
+                | "proc_spawn_direct_env"
+                | "proc_spawn_stream"
+                | "proc_spawn_pty"
+                | "proc_spawn_env"
+                | "proc_spawn_quiet"
+                | "proc_spawn_env_quiet"
+                | "proc_write_str"
+                | "proc_write_bytes"
+                | "proc_close_stdin"
+                | "proc_read"
+                | "proc_read_all"
+                | "net_connect"
+                | "net_listen"
+                | "net_accept"
+                | "net_write_str"
+                | "net_write_bytes"
+                | "net_shutdown_write"
+                | "net_set_timeout"
+                | "net_read"
+                | "net_read_all"
+                | "ev_new"
+                | "ev_add_socket"
+                | "ev_add_listener"
+                | "ev_add_process"
+                | "ev_add_timer"
+                | "ev_wait"
+                | "ev_wait_until"
+                | "ev_refresh"
+                | "ev_read"
+                | "ev_read_into"
+                | "ev_proc_read_into"
+                | "ev_write"
+                | "ev_shutdown_write"
+                | "ev_accept"
+                | "ev_proc_read"
+                | "ev_proc_write"
+                | "ev_proc_close_stdin"
+                | "ev_proc_wait"
+                | "ev_proc_wait_for"
+                | "ev_proc_write_for"
+                | "ev_remove"
         ) {
             // a fresh box, or the very same box pointer of a consuming update
             let r = self.g6_call(&sym, "ptr", &args)?;
-            let rv = V { layout: "i64", rng: None, k: Kind::Coll, a: r, b: "None".to_string(), ty: e.ty.clone(), p: None, mv: None, c: None };
+            let rv = V {
+                layout: "i64",
+                rng: None,
+                k: Kind::Coll,
+                a: r,
+                b: "None".to_string(),
+                ty: e.ty.clone(),
+                p: None,
+                mv: None,
+                c: None,
+            };
             return self.temp_arr(rv, owned);
         }
         if n == "set_insert" && self.m.foreign_requires {
@@ -12937,11 +16305,53 @@ impl<'a> FnGen<'a> {
         }
         if matches!(
             n,
-            "vec_get" | "set_insert" | "set_contains" | "set_remove" | "map_contains" | "file_close" | "file_ok" | "file_readable" | "file_writable" | "file_size" | "file_byte"
-                | "proc_resize" | "proc_launch_unattached" | "proc_pid" | "proc_alive" | "proc_group_gone" | "proc_signal_raw"
-                | "proc_args_len" | "proc_ok" | "proc_error" | "proc_stdin_open" | "proc_eof" | "proc_size" | "proc_byte"
-                | "net_ok" | "net_error" | "net_write_open" | "net_eof" | "net_size" | "net_byte"
-                | "net_listener_ok" | "net_listener_error" | "net_listener_port" | "ev_ok" | "ev_error" | "ev_cap" | "ev_count" | "ev_last" | "ev_kind" | "ev_eof" | "ev_write_open" | "ev_event_slot" | "ev_event_kind" | "ev_size" | "ev_byte" | "ev_exit" | "ev_now_ms"
+            "vec_get"
+                | "set_insert"
+                | "set_contains"
+                | "set_remove"
+                | "map_contains"
+                | "file_close"
+                | "file_ok"
+                | "file_readable"
+                | "file_writable"
+                | "file_size"
+                | "file_byte"
+                | "proc_resize"
+                | "proc_launch_unattached"
+                | "proc_pid"
+                | "proc_alive"
+                | "proc_group_gone"
+                | "proc_signal_raw"
+                | "proc_args_len"
+                | "proc_ok"
+                | "proc_error"
+                | "proc_stdin_open"
+                | "proc_eof"
+                | "proc_size"
+                | "proc_byte"
+                | "net_ok"
+                | "net_error"
+                | "net_write_open"
+                | "net_eof"
+                | "net_size"
+                | "net_byte"
+                | "net_listener_ok"
+                | "net_listener_error"
+                | "net_listener_port"
+                | "ev_ok"
+                | "ev_error"
+                | "ev_cap"
+                | "ev_count"
+                | "ev_last"
+                | "ev_kind"
+                | "ev_eof"
+                | "ev_write_open"
+                | "ev_event_slot"
+                | "ev_event_kind"
+                | "ev_size"
+                | "ev_byte"
+                | "ev_exit"
+                | "ev_now_ms"
         ) {
             let r = self.g6_call(&sym, "i64", &args)?;
             if e.ty.as_deref() == Some("bool") {
@@ -12952,8 +16362,13 @@ impl<'a> FnGen<'a> {
         }
         if matches!(n, "map_get" | "proc_signal") {
             let tag = self.g6_out("i64");
-            let elem = if n == "proc_signal" { "bool".to_string() }
-                else { low.get(1).ok_or_else(|| g6_diag_err(e.line, e.col))?.to_key() };
+            let elem = if n == "proc_signal" {
+                "bool".to_string()
+            } else {
+                low.get(1)
+                    .ok_or_else(|| g6_diag_err(e.line, e.col))?
+                    .to_key()
+            };
             let scalar = g6_scalar(&elem);
             let storage = if scalar { "i64".into() } else { lty(&elem) };
             let val = self.g6_out(&storage);
@@ -12984,7 +16399,10 @@ impl<'a> FnGen<'a> {
             let a1 = self.put(&a0, &ety, 1, &x1, payload, false)?;
             return Ok(V::agg(a1, &ety));
         }
-        if matches!(n, "proc_wait" | "proc_kill" | "net_close" | "net_listener_close" | "ev_close") {
+        if matches!(
+            n,
+            "proc_wait" | "proc_kill" | "net_close" | "net_listener_close" | "ev_close"
+        ) {
             // G10 proc / net A3: consume the box; (tag 1 = Ok, value) -> Result<i64>
             let tag = self.g6_out("i64");
             let val = self.g6_out("i64");
@@ -13025,7 +16443,10 @@ impl<'a> FnGen<'a> {
             self.g6_call(&sym, "void", &a2)?;
             let dp = self.op(format!("load ptr, ptr {}", d))?;
             let ln = self.op(format!("load i64, ptr {}", l))?;
-            let p = self.op(format!("call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 1, i64 1)", dp, ln))?;
+            let p = self.op(format!(
+                "call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 1, i64 1)",
+                dp, ln
+            ))?;
             let mut rv = V::with_b(Kind::Arr, p, ln);
             rv.ty = Some(ARRAY_U8.to_string());
             return self.temp_arr(rv, owned);
@@ -13039,7 +16460,10 @@ impl<'a> FnGen<'a> {
         }
         if crate::intwidth::is_narrow(ty) {
             let attr = crate::abi::integer_extension(self.m.target, ty);
-            return Ok(vec![(format!("{} {attr}", lty(ty)).trim_end().to_string(), v.a.clone())]);
+            return Ok(vec![(
+                format!("{} {attr}", lty(ty)).trim_end().to_string(),
+                v.a.clone(),
+            )]);
         }
         if crate::gtype::is_tuple_name(ty) {
             let slot = self.g6_out(&format!("[{} x i64]", words(self.tt, ty)?));
@@ -13047,7 +16471,9 @@ impl<'a> FnGen<'a> {
             w.n = self.nt;
             w.ser(ty, &v.a, &slot, 0, None)?;
             self.nt = w.n;
-            for line in w.lines { self.ins(line)?; }
+            for line in w.lines {
+                self.ins(line)?;
+            }
             return Ok(vec![("ptr".into(), slot)]);
         }
         self.g6_arg(v)
@@ -13062,7 +16488,10 @@ impl<'a> FnGen<'a> {
         if ty == STR && matches!(expr_ty(x).as_deref(), Some("string" | "boxed_str")) {
             // LG1 G2 (R-6d-3): a String place lent to a `str` parameter passes its { data, len }, no copy
             if v.k != Kind::Agg {
-                return Err("llvmgen: internal error: a boxed String argument of a str parameter".to_string());
+                return Err(
+                    "llvmgen: internal error: a boxed String argument of a str parameter"
+                        .to_string(),
+                );
             }
             let (data, len) = self.string_bytes(v)?;
             return Ok(vec![("ptr".into(), data), ("i64".into(), len)]);
@@ -13095,7 +16524,11 @@ impl<'a> FnGen<'a> {
             return Ok(V::new(Kind::F64, r));
         }
         if crate::intwidth::is_narrow(&f.ret) {
-            let ret = format!("{} {}", crate::abi::integer_extension(self.m.target, &f.ret), lty(&f.ret));
+            let ret = format!(
+                "{} {}",
+                crate::abi::integer_extension(self.m.target, &f.ret),
+                lty(&f.ret)
+            );
             let r = self.g6_call(&sym, ret.trim_start(), &args)?;
             return Ok(V::new(vkind(&f.ret), r));
         }
@@ -13113,7 +16546,9 @@ impl<'a> FnGen<'a> {
             return Ok(V::with_b(Kind::Opt, tag, w1));
         }
         // a typed scalar Option / Result is a G3 aggregate here: decoded from the words like a tuple
-        if crate::gtype::is_tuple_name(&f.ret) || crate::foreign::scalar_opt_result(&crate::gtype::GType::from_key(&f.ret)) {
+        if crate::gtype::is_tuple_name(&f.ret)
+            || crate::foreign::scalar_opt_result(&crate::gtype::GType::from_key(&f.ret))
+        {
             let slot = self.g6_out(&format!("[{} x i64]", words(self.tt, &f.ret)?));
             args.push(("ptr".into(), slot.clone()));
             self.g6_call(&sym, "void", &args)?;
@@ -13121,7 +16556,9 @@ impl<'a> FnGen<'a> {
             w.n = self.nt;
             let r = w.de(&f.ret, &slot, 0, None, false)?;
             self.nt = w.n;
-            for line in w.lines { self.ins(line)?; }
+            for line in w.lines {
+                self.ins(line)?;
+            }
             return Ok(V::agg(r, &f.ret));
         }
         if crate::gtype::key_is_owned_descriptor(&f.ret) {
@@ -13134,7 +16571,17 @@ impl<'a> FnGen<'a> {
         if is_collection(&f.ret) {
             // G6b: a fresh boxed result; a temporary unless the caller takes it
             let r = self.g6_call(&sym, "ptr", &args)?;
-            let rv = V { layout: "i64", rng: None, k: Kind::Coll, a: r, b: "None".to_string(), ty: Some(f.ret.clone()), p: None, mv: None, c: None };
+            let rv = V {
+                layout: "i64",
+                rng: None,
+                k: Kind::Coll,
+                a: r,
+                b: "None".to_string(),
+                ty: Some(f.ret.clone()),
+                p: None,
+                mv: None,
+                c: None,
+            };
             return self.temp_arr(rv, owned);
         }
         if f.ret == "unit" {
@@ -13157,12 +16604,18 @@ impl<'a> FnGen<'a> {
         for (i, p) in f.params.iter().enumerate() {
             let n = mangle(&p.name);
             if fixed_key(&p.ty).is_some() {
-                self.cenv.insert(p.name.clone(), V::agg(format!("%p.{n}"), &p.ty)); // P7-1: the array's address
-            } else if p.mode_pos.is_some() && is_array_name(&p.ty) && self.m.resize_params.contains(&(f.name.clone(), i)) {
+                self.cenv
+                    .insert(p.name.clone(), V::agg(format!("%p.{n}"), &p.ty)); // P7-1: the array's address
+            } else if p.mode_pos.is_some()
+                && is_array_name(&p.ty)
+                && self.m.resize_params.contains(&(f.name.clone(), i))
+            {
                 let slot = self.array_slot(format!("%p.{n}"), &p.ty)?;
                 let v = self.load(&slot)?;
                 self.cenv.insert(p.name.clone(), v);
-            } else if p.mode_pos.is_some() && (matches!(p.ty.as_str(), "bool" | "f64") || crate::intwidth::of(&p.ty).is_some()) {
+            } else if p.mode_pos.is_some()
+                && (matches!(p.ty.as_str(), "bool" | "f64") || crate::intwidth::of(&p.ty).is_some())
+            {
                 let v = self.load(&V::new(vkind(&p.ty), format!("%p.{n}")))?;
                 self.cenv.insert(p.name.clone(), v);
             } else if is_arr_name(&p.ty) {
@@ -13174,31 +16627,56 @@ impl<'a> FnGen<'a> {
                 }
                 self.cenv.insert(p.name.clone(), av);
             } else if p.ty == "bool" {
-                self.cenv.insert(p.name.clone(), V::new(Kind::I1, format!("%p.{}", n)));
+                self.cenv
+                    .insert(p.name.clone(), V::new(Kind::I1, format!("%p.{}", n)));
             } else if p.ty == "f64" || crate::intwidth::of(&p.ty).is_some() {
                 let param = V::new(vkind(&p.ty), format!("%p.{n}"));
                 self.cenv.insert(p.name.clone(), param);
             } else if p.mode_pos.is_some() && p.ty.starts_with("hashmap<") {
-                let sl = V { ty: Some(p.ty.clone()), ..V::new(Kind::Coll, format!("%p.{n}")) };
+                let sl = V {
+                    ty: Some(p.ty.clone()),
+                    ..V::new(Kind::Coll, format!("%p.{n}"))
+                };
                 let value = self.load(&sl)?;
                 self.cenv.insert(p.name.clone(), value);
             } else if is_collection(&p.ty) {
                 // G6 A3: only len(c) is evaluable in a requires on LLVM
                 self.cenv.insert(
                     p.name.clone(),
-                    V { layout: "i64", rng: None, k: Kind::Coll, a: format!("%p.{}.h", n), b: "None".to_string(), ty: Some(p.ty.clone()), p: None, mv: None, c: None },
+                    V {
+                        layout: "i64",
+                        rng: None,
+                        k: Kind::Coll,
+                        a: format!("%p.{}.h", n),
+                        b: "None".to_string(),
+                        ty: Some(p.ty.clone()),
+                        p: None,
+                        mv: None,
+                        c: None,
+                    },
                 );
             } else if !p.take && self.record_option(&p.ty) {
                 // Tag and payload selectors use cx directly. Keep refusing
                 // plain operands without a contract mirror.
             } else if p.take && self.record_option(&p.ty) {
                 // Contract selectors read the native Option layout through cx.
-                self.cenv.insert(p.name.clone(), V::agg(format!("%p.{n}"), &p.ty));
+                self.cenv
+                    .insert(p.name.clone(), V::agg(format!("%p.{n}"), &p.ty));
             } else if self.is_ext(&p.ty) {
                 // G9 A3: no i128 mirror; contracts read the REAL storage lazily (see cx)
                 self.cenv.insert(
                     p.name.clone(),
-                    V { layout: "i64", rng: None, k: Kind::Ref, a: format!("%p.{}", n), b: "None".to_string(), ty: Some(p.ty.clone()), p: None, mv: None, c: None },
+                    V {
+                        layout: "i64",
+                        rng: None,
+                        k: Kind::Ref,
+                        a: format!("%p.{}", n),
+                        b: "None".to_string(),
+                        ty: Some(p.ty.clone()),
+                        p: None,
+                        mv: None,
+                        c: None,
+                    },
                 );
             } else if is_agg(&p.ty) {
                 let param = format!("%p.{}", n);
@@ -13223,11 +16701,19 @@ impl<'a> FnGen<'a> {
     fn read_enum_tag(&mut self, ty: &str, ptr: &str) -> R<String> {
         let width = enum_tag_type(self.tt, ty, false);
         let tag = self.op(format!("load {width}, ptr {ptr}"))?;
-        if width == "i8" { self.op(format!("zext i8 {tag} to i64")) } else { Ok(tag) }
+        if width == "i8" {
+            self.op(format!("zext i8 {tag} to i64"))
+        } else {
+            Ok(tag)
+        }
     }
 
     fn tag_ptr(&mut self, ty: &str, p: &str) -> R<String> {
-        self.op(format!("getelementptr inbounds {}, ptr {}, i32 0, i32 0", lty(ty), p))
+        self.op(format!(
+            "getelementptr inbounds {}, ptr {}, i32 0, i32 0",
+            lty(ty),
+            p
+        ))
     }
 
     /// Pointer to the REAL (code form) storage of a contract operand of nominal or buffer type. Nothing is converted
@@ -13239,10 +16725,21 @@ impl<'a> FnGen<'a> {
         match e {
             Expr::Var(x) => {
                 if !self.cparams.contains(&x.name) {
-                    return Err(g9_diag_err(x.line, x.col, &format!("the variable {} as an aggregate operand", x.name)));
+                    return Err(g9_diag_err(
+                        x.line,
+                        x.col,
+                        &format!("the variable {} as an aggregate operand", x.name),
+                    ));
                 }
                 let n = mangle(&x.name);
-                if x.ty.as_deref().is_some_and(native_deque) || self.is_ext_opt(&x.ty) || self.f.params.iter().any(|p| p.name == x.name && p.mode_pos.is_some() && is_agg(&p.ty)) {
+                if x.ty.as_deref().is_some_and(native_deque)
+                    || self.is_ext_opt(&x.ty)
+                    || self
+                        .f
+                        .params
+                        .iter()
+                        .any(|p| p.name == x.name && p.mode_pos.is_some() && is_agg(&p.ty))
+                {
                     return Ok(format!("%p.{}", n));
                 }
                 // a non-extended parameter is an SSA value
@@ -13255,20 +16752,33 @@ impl<'a> FnGen<'a> {
                 let mut raw = "zeroinitializer".to_string();
                 if let Some(arg) = c.arg.as_deref() {
                     let pos = c.name != "Err";
-                    let (idx, payload) = if pos { (1, g_arg(ty)) } else { (2, g_error(ty)) };
+                    let (idx, payload) = if pos {
+                        (1, g_arg(ty))
+                    } else {
+                        (2, g_error(ty))
+                    };
                     let v = if self.is_ext(payload) {
                         let p = self.cx(arg)?;
                         self.load(&V::agg(p, payload))?
                     } else {
                         // a value error (i64, bool, value enum / struct) is stored in its native (code form) layout
-                        if payload == "i64" || !pos { self.g9_real(arg, Some(payload))? } else { self.cev(arg)? }
+                        if payload == "i64" || !pos {
+                            self.g9_real(arg, Some(payload))?
+                        } else {
+                            self.cev(arg)?
+                        }
                     };
-                    if pos { raw = self.insert_sum_tag(ty, false, &raw, "true")?; }
+                    if pos {
+                        raw = self.insert_sum_tag(ty, false, &raw, "true")?;
+                    }
                     raw = self.put(&raw, ty, idx, &v, payload, false)?;
                 }
                 self.spill(&V::agg(raw, ty))
             }
-            Expr::Call(c) if matches!(c.name.as_str(), "some_val" | "ok_val" | "err_val") && self.is_ext_opt(expr_ty(e)) => {
+            Expr::Call(c)
+                if matches!(c.name.as_str(), "some_val" | "ok_val" | "err_val")
+                    && self.is_ext_opt(expr_ty(e)) =>
+            {
                 let value = self.cev(e)?;
                 self.spill(&value)
             }
@@ -13277,13 +16787,27 @@ impl<'a> FnGen<'a> {
                 let index = self.cev(&x.index)?;
                 let n = self.op(format!("zext i64 {len} to i128"))?;
                 let ok = self.op(format!("icmp ult i128 {}, {n}", index.a))?;
-                self.guard(&ok, Fail::Panic1("pruv_panic_undefined", "array index out of range".into()), false)?;
+                self.guard(
+                    &ok,
+                    Fail::Panic1("pruv_panic_undefined", "array index out of range".into()),
+                    false,
+                )?;
                 let i = self.op(format!("trunc i128 {} to i64", index.a))?;
                 self.op(format!("getelementptr inbounds i8, ptr {data}, i64 {i}"))
             }
             // LMAPM-G1: a Vec<record> element is addressed in place too (`v[i].x` in a runtime requires)
-            Expr::Index(x) if expr_ty(&x.array).as_deref().is_some_and(|ty| native_deque(ty) || ty == "vec<f64>" || crate::gtype::key_is_owned_descriptor(ty)
-                || native_vec_elem(ty).is_some_and(|e| crate::emit_common::is_user_key(e) || scalar_option_elem(e) || nested_row_elem(e).is_some())) => {
+            Expr::Index(x)
+                if expr_ty(&x.array).as_deref().is_some_and(|ty| {
+                    native_deque(ty)
+                        || ty == "vec<f64>"
+                        || crate::gtype::key_is_owned_descriptor(ty)
+                        || native_vec_elem(ty).is_some_and(|e| {
+                            crate::emit_common::is_user_key(e)
+                                || scalar_option_elem(e)
+                                || nested_row_elem(e).is_some()
+                        })
+                }) =>
+            {
                 let ty = need_ty(expr_ty(&x.array))?;
                 let elem = native_vec_elem(ty).ok_or_else(|| IDX_ERR.to_string())?;
                 let ptr = self.cx(&x.array)?;
@@ -13295,16 +16819,33 @@ impl<'a> FnGen<'a> {
                 let len = self.op(format!("zext i64 {} to i128", vec.len))?;
                 let ok = self.op(format!("icmp ult i128 {}, {len}", index.a))?;
                 // GAPFIX14B-C1: a String byte read says "array" as rs/rust's pruv_cidx_str does
-                let what = if ty == "string" { "array index out of range" } else { "vector index out of range" };
-                self.guard(&ok, Fail::Panic1("pruv_panic_undefined", what.into()), false)?;
+                let what = if ty == "string" {
+                    "array index out of range"
+                } else {
+                    "vector index out of range"
+                };
+                self.guard(
+                    &ok,
+                    Fail::Panic1("pruv_panic_undefined", what.into()),
+                    false,
+                )?;
                 let i = self.op(format!("trunc i128 {} to i64", index.a))?;
-                vec.slot(self, &if elem == "u8" { "i8".into() } else { lty(elem) }, &i)
+                vec.slot(
+                    self,
+                    &if elem == "u8" { "i8".into() } else { lty(elem) },
+                    &i,
+                )
             }
             Expr::FieldAccess(x) => {
                 let bty = need_ty(expr_ty(&x.base))?.to_string();
                 let bp = self.cx(&x.base)?;
                 let i = t_field_index(tt, &bty, &x.field, None)?;
-                let g = self.op(format!("getelementptr inbounds {}, ptr {}, i32 0, i32 {}", lty(&bty), bp, i))?;
+                let g = self.op(format!(
+                    "getelementptr inbounds {}, ptr {}, i32 0, i32 {}",
+                    lty(&bty),
+                    bp,
+                    i
+                ))?;
                 if self.fb(&bty, None, &x.field) {
                     return self.op(format!("load ptr, ptr {}", g));
                 }
@@ -13340,10 +16881,17 @@ impl<'a> FnGen<'a> {
             Expr::EnumCtor(x) if x.args.is_empty() => {
                 let ety = x.enum_name.clone();
                 let k = t_variant_index(tt, &ety, &x.variant)?;
-                let v = self.op(format!("insertvalue {} zeroinitializer, {} {}, 0", st(&ety, false), enum_tag_type(tt, &ety, false), k))?;
+                let v = self.op(format!(
+                    "insertvalue {} zeroinitializer, {} {}, 0",
+                    st(&ety, false),
+                    enum_tag_type(tt, &ety, false),
+                    k
+                ))?;
                 self.spill(&V::agg(v, &ety))
             }
-            Expr::StructLit(x) if x.fields.is_empty() => self.spill(&V::agg("zeroinitializer", &x.name)),
+            Expr::StructLit(x) if x.fields.is_empty() => {
+                self.spill(&V::agg("zeroinitializer", &x.name))
+            }
             Expr::EnumCtor(_) | Expr::StructLit(_) => {
                 // A constructor with payload is a REAL temporary of the type (code form) in entry-block storage. An
                 // extended one owns heap parts: it is dropped when the enclosing evaluation region ends (cregion).
@@ -13354,11 +16902,18 @@ impl<'a> FnGen<'a> {
                 self.allocas.push(format!("{} = alloca {}", base, lty(&ty)));
                 self.ins(format!("store {} {}, ptr {}", lty(&ty), v.a, base))?;
                 if self.is_ext(&ty) {
-                    self.cregions.last_mut().ok_or_else(|| IDX_ERR.to_string())?.push((ty, base.clone()));
+                    self.cregions
+                        .last_mut()
+                        .ok_or_else(|| IDX_ERR.to_string())?
+                        .push((ty, base.clone()));
                 }
                 Ok(base)
             }
-            _ => Err(g9_diag_err(e.line(), e.col(), "this expression as an aggregate operand")),
+            _ => Err(g9_diag_err(
+                e.line(),
+                e.col(),
+                "this expression as an aggregate operand",
+            )),
         }
     }
 
@@ -13368,7 +16923,10 @@ impl<'a> FnGen<'a> {
     fn cregion(&mut self, f: &dyn Fn(&mut FnGen<'a>) -> R<V>) -> R<V> {
         self.cregions.push(Vec::new());
         let r = f(self)?;
-        let ts = self.cregions.pop().ok_or_else(|| "pop from empty list".to_string())?;
+        let ts = self
+            .cregions
+            .pop()
+            .ok_or_else(|| "pop from empty list".to_string())?;
         for (ty, p) in ts.iter().rev() {
             self.ins(format!("call void @pruv_drop__{}(ptr {})", ty, p))?;
         }
@@ -13390,9 +16948,16 @@ impl<'a> FnGen<'a> {
                 }
                 let mut acc = "zeroinitializer".to_string();
                 for (i, fd) in t_fields(tt, sty, None)?.iter().enumerate() {
-                    let init = inits.get(fd.name.as_str()).copied().ok_or_else(|| format!("'{}'", fd.name))?;
+                    let init = inits
+                        .get(fd.name.as_str())
+                        .copied()
+                        .ok_or_else(|| format!("'{}'", fd.name))?;
                     // R-6g9-2: a `ref` field borrows the contract buffer (Rust `&x`): no charge, no copy, nothing to free
-                    let v = if fd.borrowed { self.cev(init)? } else { self.g9_real(init, Some(&fd.ty))? };
+                    let v = if fd.borrowed {
+                        self.cev(init)?
+                    } else {
+                        self.g9_real(init, Some(&fd.ty))?
+                    };
                     acc = self.putf(&acc, sty, i, &v, fd, None, false)?;
                 }
                 return Ok(V::agg(acc, sty));
@@ -13402,8 +16967,18 @@ impl<'a> FnGen<'a> {
                 let tag = t_variant_index(tt, ety, &x.variant)?;
                 let variant = (!x.args.is_empty()).then_some(x.variant.as_str());
                 let t = variant_type(tt, ety, variant, false);
-                let mut acc = self.op(format!("insertvalue {} zeroinitializer, {} {}, 0", t, enum_tag_type(tt, ety, false), tag))?;
-                for (i, (a, fd)) in x.args.iter().zip(t_fields(tt, ety, Some(&x.variant))?.iter()).enumerate() {
+                let mut acc = self.op(format!(
+                    "insertvalue {} zeroinitializer, {} {}, 0",
+                    t,
+                    enum_tag_type(tt, ety, false),
+                    tag
+                ))?;
+                for (i, (a, fd)) in x
+                    .args
+                    .iter()
+                    .zip(t_fields(tt, ety, Some(&x.variant))?.iter())
+                    .enumerate()
+                {
                     let v = self.g9_real(a, Some(&fd.ty))?;
                     acc = self.putf(&acc, ety, i, &v, fd, Some(&x.variant), false)?;
                 }
@@ -13429,7 +17004,10 @@ impl<'a> FnGen<'a> {
                     let r = self.insert_sum_tag(gt, false, "zeroinitializer", "true")?;
                     return Ok(V::agg(r, gt));
                 }
-                let a = x.arg.as_ref().ok_or_else(|| "llvmgen: constructor without argument".to_string())?;
+                let a = x
+                    .arg
+                    .as_ref()
+                    .ok_or_else(|| "llvmgen: constructor without argument".to_string())?;
                 if x.name == "Some" || x.name == "Ok" {
                     let xv = self.g9_real(a, Some(&px))?;
                     let acc = self.insert_sum_tag(gt, false, "zeroinitializer", "true")?;
@@ -13444,9 +17022,20 @@ impl<'a> FnGen<'a> {
             if x.name == "None" {
                 return Ok(V::with_b(Kind::Opt, "false", "0"));
             }
-            let a = x.arg.as_ref().ok_or_else(|| "llvmgen: constructor without argument".to_string())?;
+            let a = x
+                .arg
+                .as_ref()
+                .ok_or_else(|| "llvmgen: constructor without argument".to_string())?;
             let xv = self.g9_real(a, Some(if x.name == "Err" { "i64" } else { px.as_str() }))?;
-            return Ok(V::with_b(Kind::Opt, if x.name == "Some" || x.name == "Ok" { "true" } else { "false" }, xv.a));
+            return Ok(V::with_b(
+                Kind::Opt,
+                if x.name == "Some" || x.name == "Ok" {
+                    "true"
+                } else {
+                    "false"
+                },
+                xv.a,
+            ));
         }
         if let Some(width) = crate::intwidth::of(t.as_deref().unwrap_or("i64")) {
             let x = self.cev(e)?;
@@ -13455,20 +17044,38 @@ impl<'a> FnGen<'a> {
             let op = if width.signed { "sext" } else { "zext" };
             let back = self.op(format!("{op} {ty} {tr} to i128"))?;
             let ok = self.op(format!("icmp eq i128 {}, {}", back, x.a))?;
-            self.guard(&ok, Fail::Panic1("pruv_panic_undefined", format!("constructor field out of {} range", width.name)), false)?;
+            self.guard(
+                &ok,
+                Fail::Panic1(
+                    "pruv_panic_undefined",
+                    format!("constructor field out of {} range", width.name),
+                ),
+                false,
+            )?;
             return Ok(V::new(vkind(width.name), tr));
         }
         let t = need_ty(&t)?.to_string();
-        if t == "f64" { return self.cev(e); }
+        if t == "f64" {
+            return self.cev(e);
+        }
         if t == "bool" {
             let x = self.cev(e)?;
             return Ok(V::new(Kind::I1, x.a));
         }
-        if matches!(e, Expr::Var(_) | Expr::FieldAccess(_) | Expr::VariantField(_))
-            && (crate::emit_common::is_user_key(&t) || t == "option" || t == "result" || is_gopt(&t))
+        if matches!(
+            e,
+            Expr::Var(_) | Expr::FieldAccess(_) | Expr::VariantField(_)
+        ) && (crate::emit_common::is_user_key(&t)
+            || t == "option"
+            || t == "result"
+            || is_gopt(&t))
         {
             if crate::emit_common::is_user_key(&t) && self.tt.holds_buffer(&t) {
-                return Err(g9_diag_err(e.line(), e.col(), "a copy of a value holding an array or str"));
+                return Err(g9_diag_err(
+                    e.line(),
+                    e.col(),
+                    "a copy of a value holding an array or str",
+                ));
             }
             let p = self.cx(e)?;
             self.g9_charge_weight(&t, &p)?;
@@ -13483,7 +17090,13 @@ impl<'a> FnGen<'a> {
             let p = match e {
                 Expr::Var(_) => self.fixed_ptr(e)?,
                 Expr::FieldAccess(_) | Expr::VariantField(_) => self.cx(e)?,
-                _ => return Err(g9_diag_err(e.line(), e.col(), "this expression as a constructor field of an aggregate operand")),
+                _ => {
+                    return Err(g9_diag_err(
+                        e.line(),
+                        e.col(),
+                        "this expression as a constructor field of an aggregate operand",
+                    ))
+                }
             };
             return Ok(V::agg(p, &t));
         }
@@ -13491,7 +17104,10 @@ impl<'a> FnGen<'a> {
             let a = self.cev(e)?;
             self.spend_n(&a.b)?;
             let np = if let Some(size) = declared_buffer_size(&elem_ty(&t)) {
-                self.op(format!("call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 {size}, i64 {size})", a.a, a.b))?
+                self.op(format!(
+                    "call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 {size}, i64 {size})",
+                    a.a, a.b
+                ))?
             } else {
                 self.op(format!("call ptr @pruv_copy(ptr {}, i64 {})", a.a, a.b))?
             };
@@ -13499,14 +17115,20 @@ impl<'a> FnGen<'a> {
             r.ty = elem_ty(&t);
             return Ok(r);
         }
-        Err(g9_diag_err(e.line(), e.col(), "this expression as a constructor field of an aggregate operand"))
+        Err(g9_diag_err(
+            e.line(),
+            e.col(),
+            "this expression as a constructor field of an aggregate operand",
+        ))
     }
 
     /// e reads a part of a REAL (extended) value through its storage (cx): a variant_field of an extended value, or a
     /// field path below one.
     fn g9_real_path(&self, e: &Expr) -> bool {
         match e {
-            Expr::VariantField(x) => self.is_ext_opt(expr_ty(&x.value)) || self.g9_real_path(&x.value),
+            Expr::VariantField(x) => {
+                self.is_ext_opt(expr_ty(&x.value)) || self.g9_real_path(&x.value)
+            }
             Expr::FieldAccess(x) => self.is_ext_opt(expr_ty(&x.base)) || self.g9_real_path(&x.base),
             Expr::Index(x) => expr_ty(&x.array).as_deref().is_some_and(native_deque),
             _ => false,
@@ -13519,7 +17141,10 @@ impl<'a> FnGen<'a> {
         for n in g9_nominals_in(t) {
             self.m.need_size.insert(n);
         }
-        let bud = self.budget.clone().ok_or_else(|| "'FnGen' object has no attribute 'budget'".to_string())?;
+        let bud = self
+            .budget
+            .clone()
+            .ok_or_else(|| "'FnGen' object has no attribute 'budget'".to_string())?;
         g9_weight(self, t, p, &bud)?;
         Ok(())
     }
@@ -13537,12 +17162,20 @@ impl<'a> FnGen<'a> {
                 let ordered = self.op(format!("icmp ule i128 {}, {}", lo.a, hi.a))?;
                 let bounded = self.op(format!("icmp ule i128 {}, {n}", hi.a))?;
                 let ok = self.op(format!("and i1 {ordered}, {bounded}"))?;
-                self.guard(&ok, Fail::Panic1("pruv_panic_undefined", "invalid subview range".into()), false)?;
+                self.guard(
+                    &ok,
+                    Fail::Panic1("pruv_panic_undefined", "invalid subview range".into()),
+                    false,
+                )?;
                 let l = self.op(format!("trunc i128 {} to i64", lo.a))?;
                 let h = self.op(format!("trunc i128 {} to i64", hi.a))?;
                 for i in [&l, &h] {
                     let cut = self.str_boundary(&data, &len, i)?;
-                    self.guard(&cut, Fail::Panic1("pruv_panic_undefined", "invalid subview boundary".into()), false)?;
+                    self.guard(
+                        &cut,
+                        Fail::Panic1("pruv_panic_undefined", "invalid subview boundary".into()),
+                        false,
+                    )?;
                 }
                 let ptr = self.op(format!("getelementptr i8, ptr {data}, i64 {l}"))?;
                 let size = self.op(format!("sub i64 {h}, {l}"))?;
@@ -13550,18 +17183,34 @@ impl<'a> FnGen<'a> {
             }
         }
         if let Expr::Index(x) = e {
-            if matches!(expr_ty(&x.array).as_deref(), Some("vec<string>" | "vec<boxed_str>")) {
+            if matches!(
+                expr_ty(&x.array).as_deref(),
+                Some("vec<string>" | "vec<boxed_str>")
+            ) {
                 let ptr = self.cx(&x.array)?;
                 let h = self.op(format!("load {ARR}, ptr {ptr}"))?;
                 let vec = NativeVec::unpack(self, &h, false)?;
                 let i = self.cev(&x.index)?;
                 let ln = self.op(format!("zext i64 {} to i128", vec.len))?;
                 let ok = self.op(format!("icmp ult i128 {}, {ln}", i.a))?;
-                self.guard(&ok, Fail::Panic1("pruv_panic_undefined", "vector index out of range".to_string()), false)?;
+                self.guard(
+                    &ok,
+                    Fail::Panic1(
+                        "pruv_panic_undefined",
+                        "vector index out of range".to_string(),
+                    ),
+                    false,
+                )?;
                 let ii = self.op(format!("trunc i128 {} to i64", i.a))?;
-                let p = vec.slot(self, &lty(native_vec_elem(need_ty(expr_ty(&x.array))?).unwrap()), &ii)?;
+                let p = vec.slot(
+                    self,
+                    &lty(native_vec_elem(need_ty(expr_ty(&x.array))?).unwrap()),
+                    &ii,
+                )?;
                 let data = self.op(format!("load ptr, ptr {p}"))?;
-                let lp = self.op(format!("getelementptr inbounds {VIEW}, ptr {p}, i32 0, i32 1"))?;
+                let lp = self.op(format!(
+                    "getelementptr inbounds {VIEW}, ptr {p}, i32 0, i32 1"
+                ))?;
                 let len = self.op(format!("load i64, ptr {lp}"))?;
                 return Ok((data, len));
             }
@@ -13578,7 +17227,10 @@ impl<'a> FnGen<'a> {
         }
         let v = self.cev(e)?;
         if v.k != Kind::Arr {
-            return Err(format!("llvmgen: unsupported expression in requires: {:?}", e));
+            return Err(format!(
+                "llvmgen: unsupported expression in requires: {:?}",
+                e
+            ));
         }
         Ok((v.a, v.b))
     }
@@ -13599,7 +17251,17 @@ impl<'a> FnGen<'a> {
             return self.unpack(&handle, &t, false);
         }
         if self.is_ext(&t) {
-            return Ok(V { layout: "i64", rng: None, k: Kind::Ref, a: p, b: "None".to_string(), ty: Some(t), p: None, mv: None, c: None });
+            return Ok(V {
+                layout: "i64",
+                rng: None,
+                k: Kind::Ref,
+                a: p,
+                b: "None".to_string(),
+                ty: Some(t),
+                p: None,
+                mv: None,
+                c: None,
+            });
         }
         // a whole nominal value is converted whole: charge its weight to the budget first
         self.g9_charge_weight(&t, &p)?;
@@ -13611,17 +17273,30 @@ impl<'a> FnGen<'a> {
     fn entry_cmp(&mut self, x: &Binary) -> R<Option<String>> {
         use crate::codegen::{entry_cmp, EntryLeaf, EntryOperand};
         if let Some((base, _, w, n, reverse)) = crate::codegen::entry_field_cmp(x) {
-            if self.cparams.contains(base) && self.cenv.get(base).is_some_and(|v| matches!(v.k, Kind::Agg | Kind::Ref)) {
+            if self.cparams.contains(base)
+                && self
+                    .cenv
+                    .get(base)
+                    .is_some_and(|v| matches!(v.k, Kind::Agg | Kind::Ref))
+            {
                 let ptr = self.cx(if reverse { &x.right } else { &x.left })?;
                 let ty = w.llvm();
                 let field = self.op(format!("load {ty}, ptr {ptr}"))?;
                 let pred = cmp_name(&x.op, true)?;
-                let args = if reverse { format!("{n}, {field}") } else { format!("{field}, {n}") };
+                let args = if reverse {
+                    format!("{n}, {field}")
+                } else {
+                    format!("{field}, {n}")
+                };
                 return self.op(format!("icmp {pred} {ty} {args}")).map(Some);
             }
         }
         // Quantifiers replace the binding with an i128 even if a parameter has the same name.
-        let Some(plan) = entry_cmp(x, |n| self.cenv.get(n).is_some_and(|v| matches!(v.k, Kind::I64 | Kind::Narrow(_) | Kind::Arr))) else {
+        let Some(plan) = entry_cmp(x, |n| {
+            self.cenv
+                .get(n)
+                .is_some_and(|v| matches!(v.k, Kind::I64 | Kind::Narrow(_) | Kind::Arr))
+        }) else {
             return Ok(None);
         };
         fn leaf(g: &mut FnGen, v: EntryLeaf) -> R<String> {
@@ -13630,7 +17305,9 @@ impl<'a> FnGen<'a> {
                 EntryLeaf::Len(n) => Ok(g.cenv[n].b.clone()),
                 EntryLeaf::Param(n, w) => {
                     let value = g.cenv[n].a.clone();
-                    if w.bits == 64 { return Ok(value); }
+                    if w.bits == 64 {
+                        return Ok(value);
+                    }
                     let ext = if w.signed { "sext" } else { "zext" };
                     g.op(format!("{ext} {} {value} to i64", w.llvm()))
                 }
@@ -13644,8 +17321,11 @@ impl<'a> FnGen<'a> {
                 let op = if add { "add" } else { "sub" };
                 let next = self.op(format!("{op} i64 {value}, {rhs}"))?;
                 if check {
-                    let flag = if add { self.op(format!("icmp ult i64 {next}, {value}"))? }
-                               else { self.op(format!("icmp ult i64 {value}, {rhs}"))? };
+                    let flag = if add {
+                        self.op(format!("icmp ult i64 {next}, {value}"))?
+                    } else {
+                        self.op(format!("icmp ult i64 {value}, {rhs}"))?
+                    };
                     overflow = Some(match overflow.take() {
                         None => flag,
                         Some(prev) => self.op(format!("or i1 {prev}, {flag}"))?,
@@ -13660,7 +17340,9 @@ impl<'a> FnGen<'a> {
         let pred = cmp_name(&x.op, plan.signed)?;
         let cmp = self.op(format!("icmp {pred} i64 {l}, {r}"))?;
         Ok(Some(match (overflow, plan.on_overflow) {
-            (Some(flag), Some(result)) => self.op(format!("select i1 {flag}, i1 {result}, i1 {cmp}"))?,
+            (Some(flag), Some(result)) => {
+                self.op(format!("select i1 {flag}, i1 {result}, i1 {cmp}"))?
+            }
             _ => cmp,
         }))
     }
@@ -13669,7 +17351,9 @@ impl<'a> FnGen<'a> {
         let und = |msg: String| Fail::Panic1("pruv_panic_undefined", msg);
         let tt = self.tt;
         match e {
-            Expr::Spent(_) => Err("cost_unavailable: Stage 5 cost verification is not implemented yet".into()),
+            Expr::Spent(_) => {
+                Err("cost_unavailable: Stage 5 cost verification is not implemented yet".into())
+            }
             Expr::IntLit(x) if x.ty.as_deref() == Some("f64") => {
                 let bits = x.value.parse::<f64>().map_err(|e| e.to_string())?.to_bits();
                 Ok(V::new(Kind::F64, format!("0x{bits:016X}")))
@@ -13679,21 +17363,47 @@ impl<'a> FnGen<'a> {
             Expr::StrLit(x) => {
                 // G2 B2: point at the global string directly, without copying
                 let g = self.str_global(&x.value);
-                Ok(V { layout: "i64", rng: None, k: Kind::Arr, a: g, b: x.value.len().to_string(), ty: x.ty.clone(), p: None, mv: None, c: None })
+                Ok(V {
+                    layout: "i64",
+                    rng: None,
+                    k: Kind::Arr,
+                    a: g,
+                    b: x.value.len().to_string(),
+                    ty: x.ty.clone(),
+                    p: None,
+                    mv: None,
+                    c: None,
+                })
             }
             Expr::Var(x) => match self.cenv.get(&x.name) {
                 // Preserve the native SSA parameter until a wide expression actually reads it.
-                Some(v) if matches!(v.k, Kind::I64 | Kind::Narrow(_)) => self.to_c(&v.clone(), need_ty(&x.ty)?),
+                Some(v) if matches!(v.k, Kind::I64 | Kind::Narrow(_)) => {
+                    self.to_c(&v.clone(), need_ty(&x.ty)?)
+                }
                 Some(v) => Ok(v.clone()),
                 None if x.ty.as_deref().is_some_and(|t| self.record_option(t)) => {
-                    let what = if x.ty.as_deref().and_then(host_option_payload).is_some_and(|e| host_enum(tt, e).is_some()) { "E" } else { "R" };
+                    let what = if x
+                        .ty
+                        .as_deref()
+                        .and_then(host_option_payload)
+                        .is_some_and(|e| host_enum(tt, e).is_some())
+                    {
+                        "E"
+                    } else {
+                        "R"
+                    };
                     Err(e2_diag(x.line, x.col, &format!("a contract that reads the Option<{what}> parameter {} has no LLVM lowering", x.name)))
                 }
-                None => Err(format!("llvmgen: unsupported variable in requires: {}", x.name)),
+                None => Err(format!(
+                    "llvmgen: unsupported variable in requires: {}",
+                    x.name
+                )),
             },
             Expr::Unary(x) => {
                 let v = self.cev(&x.operand)?;
-                if v.k == Kind::F64 { return Ok(V::new(Kind::F64, self.op(format!("fneg double {}", v.a))?)); }
+                if v.k == Kind::F64 {
+                    return Ok(V::new(Kind::F64, self.op(format!("fneg double {}", v.a))?));
+                }
                 if x.op == "!" {
                     let r = self.op(format!("xor i1 {}, true", v.a))?;
                     return Ok(V::new(Kind::I1, r));
@@ -13714,11 +17424,15 @@ impl<'a> FnGen<'a> {
                         l = V::new(Kind::I1, r);
                     }
                     let right = &x.right;
-                    let r = self.shortcircuit(&l.a, op != "&&", &|g| Ok(g.cregion(&|g2| g2.cev(right))?.a))?;
+                    let r = self.shortcircuit(&l.a, op != "&&", &|g| {
+                        Ok(g.cregion(&|g2| g2.cev(right))?.a)
+                    })?;
                     return Ok(V::new(Kind::I1, r));
                 }
                 if matches!(op, "<" | "<=" | ">" | ">=" | "==" | "!=") {
-                    if let Some(cmp) = self.entry_cmp(x)? { return Ok(V::new(Kind::I1, cmp)); }
+                    if let Some(cmp) = self.entry_cmp(x)? {
+                        return Ok(V::new(Kind::I1, cmp));
+                    }
                 }
                 if (op == "==" || op == "!=") && self.is_ext_opt(expr_ty(&x.left)) {
                     // G9 A3: structural equality of buffer-free extended aggregates, visited lazily on the real values:
@@ -13731,7 +17445,10 @@ impl<'a> FnGen<'a> {
                         .budget
                         .clone()
                         .ok_or_else(|| "'FnGen' object has no attribute 'budget'".to_string())?;
-                    let mut eq = self.op(format!("call i1 @pruv_ceq__{}(ptr {}, ptr {}, ptr {})", lt, pl, pr, bud))?;
+                    let mut eq = self.op(format!(
+                        "call i1 @pruv_ceq__{}(ptr {}, ptr {}, ptr {})",
+                        lt, pl, pr, bud
+                    ))?;
                     if op == "!=" {
                         eq = self.op(format!("xor i1 {}, true", eq))?;
                     }
@@ -13739,18 +17456,37 @@ impl<'a> FnGen<'a> {
                 }
                 let l = self.cev(&x.left)?;
                 let r = self.cev(&x.right)?;
-                if l.k == Kind::F64 { return self.float_binary(op, &l.a, &r.a); }
-                if let (Some(ins), Some(w)) = (bit_operator_llvm(op), x.ty.as_deref().and_then(crate::intwidth::native_bit_width)) {
+                if l.k == Kind::F64 {
+                    return self.float_binary(op, &l.a, &r.a);
+                }
+                if let (Some(ins), Some(w)) = (
+                    bit_operator_llvm(op),
+                    x.ty.as_deref().and_then(crate::intwidth::native_bit_width),
+                ) {
                     let shift = matches!(op, "<<" | ">>");
                     let args = [&l, &r];
                     for v in &args[..if shift { 1 } else { 2 }] {
                         let off = self.op(format!("sub i128 {}, {}", v.a, w.min))?;
                         let ok = self.op(format!("icmp ule i128 {}, {}", off, w.max - w.min))?;
-                        self.guard(&ok, Fail::Panic1("pruv_panic_undefined", format!("argument outside {} in {op}", w.name)), false)?;
+                        self.guard(
+                            &ok,
+                            Fail::Panic1(
+                                "pruv_panic_undefined",
+                                format!("argument outside {} in {op}", w.name),
+                            ),
+                            false,
+                        )?;
                     }
                     if shift {
                         let ok = self.op(format!("icmp ult i128 {}, {}", r.a, w.bits))?;
-                        self.guard(&ok, Fail::Panic1("pruv_panic_undefined", format!("shift count outside 0..{} in {op}", w.bits)), false)?;
+                        self.guard(
+                            &ok,
+                            Fail::Panic1(
+                                "pruv_panic_undefined",
+                                format!("shift count outside 0..{} in {op}", w.bits),
+                            ),
+                            false,
+                        )?;
                     }
                     let ty = w.llvm();
                     let a = self.op(format!("trunc i128 {} to {ty}", l.a))?;
@@ -13758,7 +17494,10 @@ impl<'a> FnGen<'a> {
                     let ins = if op == ">>" && !w.signed { "lshr" } else { ins };
                     let v = self.op(format!("{ins} {ty} {a}, {b}"))?;
                     let ext = if w.signed { "sext" } else { "zext" };
-                    return Ok(V::new(Kind::I128, self.op(format!("{ext} {ty} {v} to i128"))?));
+                    return Ok(V::new(
+                        Kind::I128,
+                        self.op(format!("{ext} {ty} {v} to i128"))?,
+                    ));
                 }
                 if let (Some(ins), Some("u64")) = (bit_operator_llvm(op), x.ty.as_deref()) {
                     // SD-LANG-4 (R-6p-20): a u64 bit operation on the low 64 bits (the proof's int2bv(64)); `<<` drops
@@ -13766,7 +17505,14 @@ impl<'a> FnGen<'a> {
                     let shift = matches!(op, "<<" | ">>");
                     if shift {
                         let ok = self.op(format!("icmp ult i128 {}, 64", r.a))?;
-                        self.guard(&ok, Fail::Panic1("pruv_panic_undefined", format!("shift count outside 0..64 in {}", op)), false)?;
+                        self.guard(
+                            &ok,
+                            Fail::Panic1(
+                                "pruv_panic_undefined",
+                                format!("shift count outside 0..64 in {}", op),
+                            ),
+                            false,
+                        )?;
                     }
                     let a = self.op(format!("trunc i128 {} to i64", l.a))?;
                     let b = self.op(format!("trunc i128 {} to i64", r.a))?;
@@ -13780,18 +17526,38 @@ impl<'a> FnGen<'a> {
                     let args = [&l, &r];
                     for arg in &args[..if shift { 1 } else { 2 }] {
                         let biased = self.op(format!("add i128 {}, 9223372036854775808", arg.a))?;
-                        let ok = self.op(format!("icmp ult i128 {}, 18446744073709551616", biased))?;
-                        self.guard(&ok, Fail::Panic1("pruv_panic_undefined", format!("argument outside i64 in {}", op)), false)?;
+                        let ok =
+                            self.op(format!("icmp ult i128 {}, 18446744073709551616", biased))?;
+                        self.guard(
+                            &ok,
+                            Fail::Panic1(
+                                "pruv_panic_undefined",
+                                format!("argument outside i64 in {}", op),
+                            ),
+                            false,
+                        )?;
                     }
                     if shift {
                         let ok = self.op(format!("icmp ult i128 {}, 64", r.a))?;
-                        self.guard(&ok, Fail::Panic1("pruv_panic_undefined", format!("shift count outside 0..64 in {}", op)), false)?;
+                        self.guard(
+                            &ok,
+                            Fail::Panic1(
+                                "pruv_panic_undefined",
+                                format!("shift count outside 0..64 in {}", op),
+                            ),
+                            false,
+                        )?;
                     }
                     let v = self.op(format!("{} i128 {}, {}", ins, l.a, r.a))?;
                     if op == "<<" {
                         let biased = self.op(format!("add i128 {}, 9223372036854775808", v))?;
-                        let ok = self.op(format!("icmp ult i128 {}, 18446744073709551616", biased))?;
-                        self.guard(&ok, Fail::Panic1("pruv_panic_undefined", "overflow in <<".to_string()), false)?;
+                        let ok =
+                            self.op(format!("icmp ult i128 {}, 18446744073709551616", biased))?;
+                        self.guard(
+                            &ok,
+                            Fail::Panic1("pruv_panic_undefined", "overflow in <<".to_string()),
+                            false,
+                        )?;
                     }
                     return Ok(V::new(Kind::I128, v));
                 }
@@ -13805,20 +17571,42 @@ impl<'a> FnGen<'a> {
                     return Ok(V::new(Kind::I128, v));
                 }
                 if matches!(op, "@div" | "@rem") {
-                    let width = x.ty.as_deref().and_then(crate::intwidth::of).ok_or("missing signed division width")?;
+                    let width =
+                        x.ty.as_deref()
+                            .and_then(crate::intwidth::of)
+                            .ok_or("missing signed division width")?;
                     for operand in [&l, &r] {
                         let offset = self.op(format!("sub i128 {}, {}", operand.a, width.min))?;
-                        let fits = self.op(format!("icmp ule i128 {offset}, {}", width.max - width.min))?;
-                        self.guard(&fits, Fail::Panic1("pruv_panic_undefined", "division operand outside domain".into()), false)?;
+                        let fits =
+                            self.op(format!("icmp ule i128 {offset}, {}", width.max - width.min))?;
+                        self.guard(
+                            &fits,
+                            Fail::Panic1(
+                                "pruv_panic_undefined",
+                                "division operand outside domain".into(),
+                            ),
+                            false,
+                        )?;
                     }
                     let zero = self.op(format!("icmp eq i128 {}, 0", r.a))?;
-                    self.guard(&zero, Fail::Panic1("pruv_panic_undefined", "division by zero".into()), true)?;
+                    self.guard(
+                        &zero,
+                        Fail::Panic1("pruv_panic_undefined", "division by zero".into()),
+                        true,
+                    )?;
                     let min = self.op(format!("icmp eq i128 {}, {}", l.a, width.min))?;
                     let neg_one = self.op(format!("icmp eq i128 {}, -1", r.a))?;
                     let overflow = self.op(format!("and i1 {min}, {neg_one}"))?;
-                    self.guard(&overflow, Fail::Panic1("pruv_panic_undefined", "signed division overflow".into()), true)?;
+                    self.guard(
+                        &overflow,
+                        Fail::Panic1("pruv_panic_undefined", "signed division overflow".into()),
+                        true,
+                    )?;
                     let inst = if op == "@div" { "sdiv" } else { "srem" };
-                    return Ok(V::new(Kind::I128, self.op(format!("{inst} i128 {}, {}", l.a, r.a))?));
+                    return Ok(V::new(
+                        Kind::I128,
+                        self.op(format!("{inst} i128 {}, {}", l.a, r.a))?,
+                    ));
                 }
                 if op == "/" || op == "%" {
                     let func = if op == "/" { "pruv_cdiv" } else { "pruv_crem" };
@@ -13861,7 +17649,10 @@ impl<'a> FnGen<'a> {
                 let ii = self.op(format!("trunc i128 {} to i64", i.a))?;
                 let g = self.op(format!("getelementptr inbounds i8, ptr {data}, i64 {ii}"))?;
                 let byte = self.op(format!("load i8, ptr {g}"))?;
-                Ok(V::new(Kind::I128, self.op(format!("zext i8 {byte} to i128"))?))
+                Ok(V::new(
+                    Kind::I128,
+                    self.op(format!("zext i8 {byte} to i128"))?,
+                ))
             }
             Expr::Index(x) if expr_ty(&x.array).as_deref() == Some("vec<string>") => {
                 let (data, len) = self.ctext(e)?;
@@ -13870,19 +17661,33 @@ impl<'a> FnGen<'a> {
                 view.ty = Some(STR.into());
                 Ok(view)
             }
-            Expr::Index(x) if matches!(expr_ty(&x.array).as_deref(), Some("string" | "boxed_str")) => {
+            Expr::Index(x)
+                if matches!(expr_ty(&x.array).as_deref(), Some("string" | "boxed_str")) =>
+            {
                 let ptr = self.cx(e)?;
                 let byte = self.op(format!("load i8, ptr {ptr}"))?;
-                Ok(V::new(Kind::I128, self.op(format!("zext i8 {byte} to i128"))?))
+                Ok(V::new(
+                    Kind::I128,
+                    self.op(format!("zext i8 {byte} to i128"))?,
+                ))
             }
-            Expr::Index(x) if expr_ty(&x.array).as_deref().and_then(native_vec_elem).is_some() => self.cload(e),
+            Expr::Index(x)
+                if expr_ty(&x.array)
+                    .as_deref()
+                    .and_then(native_vec_elem)
+                    .is_some() =>
+            {
+                self.cload(e)
+            }
             Expr::Index(x) if expr_ty(&x.array).as_deref().and_then(fixed_key).is_some() => {
                 // P7-1: a contract read of a fixed array element, widened to the contract's i128
                 let f = expr_ty(&x.array).as_deref().and_then(fixed_key).unwrap();
                 let (el, n) = f.fixed_parts().unwrap();
                 let el = el.clone();
                 if let Expr::Call(c) = &*x.array {
-                    if el.name != "str" && (c.name == ARRAY_LIST || array_repeat_len(&c.name).is_some()) {
+                    if el.name != "str"
+                        && (c.name == ARRAY_LIST || array_repeat_len(&c.name).is_some())
+                    {
                         // P7-1 B: a literal indexed in a contract: every element in contract form, then a select chain
                         let vs = self.fixed_lit_cev(c)?;
                         let i = self.cev(&x.index)?;
@@ -13890,19 +17695,37 @@ impl<'a> FnGen<'a> {
                         self.guard(&ok, und("array index out of range".to_string()), false)?;
                         if vs.is_empty() {
                             // `[x; 0][i]`: the guard above always fails
-                            if el.is_scalar_tuple() || fieldless_enum(self.tt, &el.name) { return Ok(V::agg("zeroinitializer", &el.name)); }
-                            let kind = match el.name.as_str() { "bool" => Kind::I1, "f64" => Kind::F64, _ => Kind::I128 };
-                            let zero = match kind { Kind::I1 => "false", Kind::F64 => "0.0", _ => "0" };
+                            if el.is_scalar_tuple() || fieldless_enum(self.tt, &el.name) {
+                                return Ok(V::agg("zeroinitializer", &el.name));
+                            }
+                            let kind = match el.name.as_str() {
+                                "bool" => Kind::I1,
+                                "f64" => Kind::F64,
+                                _ => Kind::I128,
+                            };
+                            let zero = match kind {
+                                Kind::I1 => "false",
+                                Kind::F64 => "0.0",
+                                _ => "0",
+                            };
                             return Ok(V::new(kind, zero));
                         }
                         let k0 = vs[0].k.clone();
-                        let ty = if k0 == Kind::Agg { st(&el.name, true) } else { k0.name().into() };
+                        let ty = if k0 == Kind::Agg {
+                            st(&el.name, true)
+                        } else {
+                            k0.name().into()
+                        };
                         let mut r = vs[0].a.clone();
                         for (k, v) in vs.iter().enumerate().skip(1) {
                             let hit = self.op(format!("icmp eq i128 {}, {}", i.a, k))?;
                             r = self.op(format!("select i1 {hit}, {ty} {}, {ty} {r}", v.a))?;
                         }
-                        return Ok(if k0 == Kind::Agg { V::agg(r, &el.name) } else { V::new(k0, r) });
+                        return Ok(if k0 == Kind::Agg {
+                            V::agg(r, &el.name)
+                        } else {
+                            V::new(k0, r)
+                        });
                     }
                 }
                 let p = self.cfixed_ptr(&x.array)?;
@@ -13910,13 +17733,25 @@ impl<'a> FnGen<'a> {
                 let ok = self.op(format!("icmp ult i128 {}, {}", i.a, n))?;
                 self.guard(&ok, und("array index out of range".to_string()), false)?;
                 let ii = self.op(format!("trunc i128 {} to i64", i.a))?;
-                let g = self.op(format!("getelementptr inbounds {}, ptr {}, i64 0, i64 {}", lty(&f.to_key()), p, ii))?;
+                let g = self.op(format!(
+                    "getelementptr inbounds {}, ptr {}, i64 0, i64 {}",
+                    lty(&f.to_key()),
+                    p,
+                    ii
+                ))?;
                 let v = self.fixed_load(&el, &g)?;
-                if v.k == Kind::Agg { return self.to_c(&v, &el.name); }
+                if v.k == Kind::Agg {
+                    return self.to_c(&v, &el.name);
+                }
                 match v.k {
                     Kind::F64 | Kind::I1 | Kind::Arr => Ok(v),
                     Kind::Narrow(w) => {
-                        let r = self.op(format!("{} {} {} to i128", if w.signed { "sext" } else { "zext" }, w.llvm(), v.a))?;
+                        let r = self.op(format!(
+                            "{} {} {} to i128",
+                            if w.signed { "sext" } else { "zext" },
+                            w.llvm(),
+                            v.a
+                        ))?;
                         Ok(V::new(Kind::I128, r))
                     }
                     _ => {
@@ -13937,25 +17772,42 @@ impl<'a> FnGen<'a> {
                 self.guard(&ok, und("array index out of range".to_string()), false)?;
                 let ii = self.op(format!("trunc i128 {} to i64", i.a))?;
                 if a.ty.as_deref() == Some(ARRAY_F64) {
-                    let p = self.op(format!("getelementptr inbounds double, ptr {}, i64 {ii}", a.a))?;
+                    let p = self.op(format!(
+                        "getelementptr inbounds double, ptr {}, i64 {ii}",
+                        a.a
+                    ))?;
                     return Ok(V::new(Kind::F64, self.op(format!("load double, ptr {p}"))?));
                 }
                 if a.ty.as_deref() == Some(ARRAY_BOOL) {
                     // G2 A5
-                    let g = self.op(format!("getelementptr inbounds i8, ptr {}, i64 {}", a.a, ii))?;
+                    let g = self.op(format!(
+                        "getelementptr inbounds i8, ptr {}, i64 {}",
+                        a.a, ii
+                    ))?;
                     return Ok(V::new(Kind::I1, self.bool_byte_load(&g)?));
                 }
                 if is_u8_ty(&a.ty) || is_strv(&a.ty) {
-                    let g = self.op(format!("getelementptr inbounds i8, ptr {}, i64 {}", a.a, ii))?;
+                    let g = self.op(format!(
+                        "getelementptr inbounds i8, ptr {}, i64 {}",
+                        a.a, ii
+                    ))?;
                     let x8 = self.op(format!("load i8, ptr {}", g))?;
                     let r = self.op(format!("zext i8 {} to i128", x8))?;
                     return Ok(V::new(Kind::I128, r));
                 }
                 if buffer_layout(&a) != "i64" {
-                    let g = self.op(format!("getelementptr inbounds {}, ptr {}, i64 {}", elem_ir(&a), a.a, ii))?;
+                    let g = self.op(format!(
+                        "getelementptr inbounds {}, ptr {}, i64 {}",
+                        elem_ir(&a),
+                        a.a,
+                        ii
+                    ))?;
                     return Ok(V::new(Kind::I128, self.narrow_load(&a, &g, "i128")?));
                 }
-                let g = self.op(format!("getelementptr inbounds i64, ptr {}, i64 {}", a.a, ii))?;
+                let g = self.op(format!(
+                    "getelementptr inbounds i64, ptr {}, i64 {}",
+                    a.a, ii
+                ))?;
                 let v = self.op(format!("load i64, ptr {}", g))?;
                 let r = self.op(format!("sext i64 {} to i128", v))?;
                 Ok(V::new(Kind::I128, r))
@@ -13967,9 +17819,20 @@ impl<'a> FnGen<'a> {
                 if x.name == "None" {
                     return Ok(V::with_b(Kind::Opt, "false", "0"));
                 }
-                let a = x.arg.as_ref().ok_or_else(|| "llvmgen: constructor without argument".to_string())?;
+                let a = x
+                    .arg
+                    .as_ref()
+                    .ok_or_else(|| "llvmgen: constructor without argument".to_string())?;
                 let v = self.cev(a)?;
-                Ok(V::with_b(Kind::Opt, if x.name == "Some" || x.name == "Ok" { "true" } else { "false" }, v.a))
+                Ok(V::with_b(
+                    Kind::Opt,
+                    if x.name == "Some" || x.name == "Ok" {
+                        "true"
+                    } else {
+                        "false"
+                    },
+                    v.a,
+                ))
             }
             Expr::Quant(_) => self.cquant(e),
             Expr::StructLit(x) => self.mk_struct(x, true, false),
@@ -14019,7 +17882,10 @@ impl<'a> FnGen<'a> {
                 let ok = self.op(format!("icmp eq i64 {}, {}", tag, k))?;
                 self.guard(
                     &ok,
-                    und(format!("variant_field expected {}::{}.{}", x.enum_name, x.variant, x.field)),
+                    und(format!(
+                        "variant_field expected {}::{}.{}",
+                        x.enum_name, x.variant, x.field
+                    )),
                     false,
                 )?;
                 let i = t_field_index(tt, &bty, &x.field, Some(&x.variant))?;
@@ -14043,24 +17909,48 @@ impl<'a> FnGen<'a> {
                         vals.push(l);
                     } else if let Some(width) = crate::intwidth::of(&p.ty) {
                         let c = self.cev(v)?;
-                        vals.push(if width.bits == 128 { c.a } else { self.op(format!("trunc i128 {} to {}", c.a, width.llvm()))? });
+                        vals.push(if width.bits == 128 {
+                            c.a
+                        } else {
+                            self.op(format!("trunc i128 {} to {}", c.a, width.llvm()))?
+                        });
                     } else if fieldless_enum(tt, &p.ty) {
                         // Contract tags are i64, even for a byte-sized native enum.
                         let value = self.cev(v)?;
                         let tag = self.tag_of(&value, true)?;
                         let width = enum_tag_type(tt, &p.ty, false);
-                        let tag = if width == "i8" { self.op(format!("trunc i64 {tag} to i8"))? } else { tag };
-                        vals.push(self.op(format!("insertvalue {} zeroinitializer, {width} {tag}, 0", lty(&p.ty)))?);
+                        let tag = if width == "i8" {
+                            self.op(format!("trunc i64 {tag} to i8"))?
+                        } else {
+                            tag
+                        };
+                        vals.push(self.op(format!(
+                            "insertvalue {} zeroinitializer, {width} {tag}, 0",
+                            lty(&p.ty)
+                        ))?);
                     } else {
                         vals.push(self.cev(v)?.a);
                     }
                 }
                 if vals.len() != params.len() {
-                    return Err(format!("llvmgen: unsupported expression in requires: {:?}", e));
+                    return Err(format!(
+                        "llvmgen: unsupported expression in requires: {:?}",
+                        e
+                    ));
                 }
-                let args = params.iter().zip(&vals).map(|((t, _), v)| format!("{} {}", t, v)).collect::<Vec<_>>().join(", ");
+                let args = params
+                    .iter()
+                    .zip(&vals)
+                    .map(|((t, _), v)| format!("{} {}", t, v))
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 let rt = ir_ret(self.tt, f);
-                let r = self.op(format!("call {} @{}__pruv_body({})", rt, mangle(&f.name), args))?;
+                let r = self.op(format!(
+                    "call {} @{}__pruv_body({})",
+                    rt,
+                    mangle(&f.name),
+                    args
+                ))?;
                 self.to_c(&V::new(Kind::I1, r), &f.ret)
             }
             Expr::Call(x) => {
@@ -14082,18 +17972,31 @@ impl<'a> FnGen<'a> {
                         self.br(&end)?;
                     }
                     self.place(&end);
-                    let [(t, tb), (f, fb)] = arms.as_slice() else { unreachable!() };
+                    let [(t, tb), (f, fb)] = arms.as_slice() else {
+                        unreachable!()
+                    };
                     if t.k != f.k || !matches!(t.k, Kind::I128 | Kind::I1 | Kind::F64) {
-                        return Err(format!("llvmgen: unsupported expression in requires: {:?}", e));
+                        return Err(format!(
+                            "llvmgen: unsupported expression in requires: {:?}",
+                            e
+                        ));
                     }
-                    let r = self.op(format!("phi {} [ {}, %{tb} ], [ {}, %{fb} ]", t.k.name(), t.a, f.a))?;
+                    let r = self.op(format!(
+                        "phi {} [ {}, %{tb} ], [ {}, %{fb} ]",
+                        t.k.name(),
+                        t.a,
+                        f.a
+                    ))?;
                     return Ok(V::new(t.k.clone(), r));
                 }
                 if n == "str_cmp" {
                     let (pa, na) = self.ctext(arg(a, 0)?)?;
                     let (pb, nb) = self.ctext(arg(a, 1)?)?;
                     let cmp = self.str_cmp(&pa, &na, &pb, &nb)?;
-                    return Ok(V::new(Kind::I128, self.op(format!("sext i64 {cmp} to i128"))?));
+                    return Ok(V::new(
+                        Kind::I128,
+                        self.op(format!("sext i64 {cmp} to i128"))?,
+                    ));
                 }
                 if n == "eq_range" {
                     // R-6-2f (GAPFIX-14b S3): a[i..i+n] == b[j..j+n] in a run-time requires; outside the operands it is
@@ -14105,8 +18008,9 @@ impl<'a> FnGen<'a> {
                         _ => None,
                     };
                     let sb = size(arg(a, 2)?);
-                    let sz = size(arg(a, 0)?).filter(|z| Some(*z) == sb)
-                        .ok_or_else(|| format!("llvmgen: unsupported expression in requires: {:?}", e))?;
+                    let sz = size(arg(a, 0)?).filter(|z| Some(*z) == sb).ok_or_else(|| {
+                        format!("llvmgen: unsupported expression in requires: {:?}", e)
+                    })?;
                     let (pa, la) = self.ctext(arg(a, 0)?)?;
                     let iv = self.cev(arg(a, 1)?)?;
                     let (pb, lb) = self.ctext(arg(a, 2)?)?;
@@ -14119,8 +18023,12 @@ impl<'a> FnGen<'a> {
                     let ia = self.op(format!("sub i128 {la}, {}", nv.a))?;
                     let jb = self.op(format!("sub i128 {lb}, {}", nv.a))?;
                     let mut ok = self.op(format!("icmp sge i128 {}, 0", iv.a))?;
-                    for c in [format!("icmp sge i128 {}, 0", jv.a), format!("icmp sge i128 {}, 0", nv.a),
-                              format!("icmp sle i128 {}, {ia}", iv.a), format!("icmp sle i128 {}, {jb}", jv.a)] {
+                    for c in [
+                        format!("icmp sge i128 {}, 0", jv.a),
+                        format!("icmp sge i128 {}, 0", nv.a),
+                        format!("icmp sle i128 {}, {ia}", iv.a),
+                        format!("icmp sle i128 {}, {jb}", jv.a),
+                    ] {
                         let t = self.op(c)?;
                         ok = self.op(format!("and i1 {ok}, {t}"))?;
                     }
@@ -14128,9 +18036,15 @@ impl<'a> FnGen<'a> {
                     let i64v = self.op(format!("trunc i128 {} to i64", iv.a))?;
                     let j64v = self.op(format!("trunc i128 {} to i64", jv.a))?;
                     let n64v = self.op(format!("trunc i128 {} to i64", nv.a))?;
-                    let ty = match sz { 1 => "i8", 2 => "i16", _ => "i64" };
-                    let qa = self.op(format!("getelementptr inbounds {ty}, ptr {pa}, i64 {i64v}"))?;
-                    let qb = self.op(format!("getelementptr inbounds {ty}, ptr {pb}, i64 {j64v}"))?;
+                    let ty = match sz {
+                        1 => "i8",
+                        2 => "i16",
+                        _ => "i64",
+                    };
+                    let qa =
+                        self.op(format!("getelementptr inbounds {ty}, ptr {pa}, i64 {i64v}"))?;
+                    let qb =
+                        self.op(format!("getelementptr inbounds {ty}, ptr {pb}, i64 {j64v}"))?;
                     // an empty range is equal; an empty buffer may have a null data pointer (memcmp(null, null, 0) is UB)
                     let pre = self.cur.clone();
                     let lmem = self.label("ceqr.mem");
@@ -14157,18 +18071,30 @@ impl<'a> FnGen<'a> {
                     let r = self.text_eq(&pa, &la, &pb, &lb, "cstrcmp", "cstrdone")?;
                     return Ok(V::new(Kind::I1, r));
                 }
-                if let Some(v) = self.float_call(x, true)? { return Ok(v); }
+                if let Some(v) = self.float_call(x, true)? {
+                    return Ok(v);
+                }
                 if let Some(target) = crate::intwidth::of(n) {
                     // Widening casts preserve the mathematical integer used in contracts.
                     let a0 = arg(a, 0)?;
                     let v = self.cev(a0)?;
-                    let source = expr_ty(a0).as_deref().and_then(crate::intwidth::of).unwrap_or(&crate::intwidth::I64);
-                    if v.k == Kind::I128 && !source.fits_in(target) && !(source.bits == 64 && target.bits == 64) {
+                    let source = expr_ty(a0)
+                        .as_deref()
+                        .and_then(crate::intwidth::of)
+                        .unwrap_or(&crate::intwidth::I64);
+                    if v.k == Kind::I128
+                        && !source.fits_in(target)
+                        && !(source.bits == 64 && target.bits == 64)
+                    {
                         // R-6p-5f (GAPFIX-14b S1f): a narrowing cast keeps the value and is undefined outside the target
                         let lo = self.op(format!("icmp sge i128 {}, {}", v.a, target.min))?;
                         let hi = self.op(format!("icmp sle i128 {}, {}", v.a, target.max))?;
                         let ok = self.op(format!("and i1 {}, {}", lo, hi))?;
-                        self.guard(&ok, und(format!("{} cast outside its range", target.name)), false)?;
+                        self.guard(
+                            &ok,
+                            und(format!("{} cast outside its range", target.name)),
+                            false,
+                        )?;
                     }
                     return Ok(v);
                 }
@@ -14176,7 +18102,11 @@ impl<'a> FnGen<'a> {
                     // R-6-2e (GAPFIX-14b S1c): contract `/` and `%` are already the Euclidean operations
                     let l = self.cev(arg(a, 0)?)?;
                     let r = self.cev(arg(a, 1)?)?;
-                    let func = if n == "div_euclid" { "pruv_cdiv" } else { "pruv_crem" };
+                    let func = if n == "div_euclid" {
+                        "pruv_cdiv"
+                    } else {
+                        "pruv_crem"
+                    };
                     let v = self.op(format!("call i128 @{}(i128 {}, i128 {})", func, l.a, r.a))?;
                     return Ok(V::new(Kind::I128, v));
                 }
@@ -14185,17 +18115,31 @@ impl<'a> FnGen<'a> {
                     let mut args = vec![("ptr".to_string(), v.a)];
                     if n == "file_byte" {
                         let i = self.cev(arg(a, 1)?)?;
-                        let size = self.g6_call(&crate::foreign_shim::adapter_sym("pruv_g6_file_size"), "i64", &args)?;
+                        let size = self.g6_call(
+                            &crate::foreign_shim::adapter_sym("pruv_g6_file_size"),
+                            "i64",
+                            &args,
+                        )?;
                         let size = self.op(format!("zext i64 {} to i128", size))?;
                         let ok = self.op(format!("icmp ult i128 {}, {}", i.a, size))?;
                         self.guard(&ok, und("array index out of range".to_string()), false)?;
-                        args.push(("i64".to_string(), self.op(format!("trunc i128 {} to i64", i.a))?));
+                        args.push((
+                            "i64".to_string(),
+                            self.op(format!("trunc i128 {} to i64", i.a))?,
+                        ));
                     }
-                    let r = self.g6_call(&crate::foreign_shim::adapter_sym(&format!("pruv_g6_{}", n)), "i64", &args)?;
+                    let r = self.g6_call(
+                        &crate::foreign_shim::adapter_sym(&format!("pruv_g6_{}", n)),
+                        "i64",
+                        &args,
+                    )?;
                     if x.ty.as_deref() == Some("bool") {
                         return Ok(V::new(Kind::I1, self.op(format!("icmp ne i64 {}, 0", r))?));
                     }
-                    return Ok(V::new(Kind::I128, self.op(format!("zext i64 {} to i128", r))?));
+                    return Ok(V::new(
+                        Kind::I128,
+                        self.op(format!("zext i64 {} to i128", r))?,
+                    ));
                 }
                 if crate::foreign::PROC_OBSERVERS.contains(&n) {
                     // G10 proc A3: observers over the public state of the handle; the stream and index guards carry
@@ -14208,25 +18152,49 @@ impl<'a> FnGen<'a> {
                         let o2 = self.op(format!("icmp eq i128 {}, 2", st_.a))?;
                         let ok = self.op(format!("or i1 {}, {}", o1, o2))?;
                         self.guard(&ok, und("process stream outside 1..2".to_string()), false)?;
-                        args.push(("i64".to_string(), self.op(format!("trunc i128 {} to i64", st_.a))?));
+                        args.push((
+                            "i64".to_string(),
+                            self.op(format!("trunc i128 {} to i64", st_.a))?,
+                        ));
                     }
                     if n == "proc_byte" {
                         let i = self.cev(arg(a, 2)?)?;
-                        let size = self.g6_call(&crate::foreign_shim::adapter_sym("pruv_g6_proc_size"), "i64", &args)?;
+                        let size = self.g6_call(
+                            &crate::foreign_shim::adapter_sym("pruv_g6_proc_size"),
+                            "i64",
+                            &args,
+                        )?;
                         let size = self.op(format!("zext i64 {} to i128", size))?;
                         let ok = self.op(format!("icmp ult i128 {}, {}", i.a, size))?;
-                        self.guard(&ok, und("process byte index out of range".to_string()), false)?;
-                        args.push(("i64".to_string(), self.op(format!("trunc i128 {} to i64", i.a))?));
+                        self.guard(
+                            &ok,
+                            und("process byte index out of range".to_string()),
+                            false,
+                        )?;
+                        args.push((
+                            "i64".to_string(),
+                            self.op(format!("trunc i128 {} to i64", i.a))?,
+                        ));
                     }
-                    let r = self.g6_call(&crate::foreign_shim::adapter_sym(&format!("pruv_g6_{}", n)), "i64", &args)?;
+                    let r = self.g6_call(
+                        &crate::foreign_shim::adapter_sym(&format!("pruv_g6_{}", n)),
+                        "i64",
+                        &args,
+                    )?;
                     if x.ty.as_deref() == Some("bool") {
                         return Ok(V::new(Kind::I1, self.op(format!("icmp ne i64 {}, 0", r))?));
                     }
                     if n == "proc_error" {
                         // the error code is 0..6, never negative
-                        return Ok(V::new(Kind::I128, self.op(format!("sext i64 {} to i128", r))?));
+                        return Ok(V::new(
+                            Kind::I128,
+                            self.op(format!("sext i64 {} to i128", r))?,
+                        ));
                     }
-                    return Ok(V::new(Kind::I128, self.op(format!("zext i64 {} to i128", r))?));
+                    return Ok(V::new(
+                        Kind::I128,
+                        self.op(format!("zext i64 {} to i128", r))?,
+                    ));
                 }
                 if crate::foreign::ASYNC_OBSERVERS.contains(&n) {
                     let v = self.cev(arg(a, 0)?)?;
@@ -14234,18 +18202,36 @@ impl<'a> FnGen<'a> {
                     if matches!(n, "ev_kind" | "ev_eof" | "ev_write_open" | "ev_byte") {
                         let i = self.cev(arg(a, 1)?)?;
                         let bound = if n == "ev_byte" { "ev_size" } else { "ev_cap" };
-                        let size = self.g6_call(&crate::foreign_shim::adapter_sym(&format!("pruv_g6_{}", bound)), "i64", &args)?;
+                        let size = self.g6_call(
+                            &crate::foreign_shim::adapter_sym(&format!("pruv_g6_{}", bound)),
+                            "i64",
+                            &args,
+                        )?;
                         let size = self.op(format!("zext i64 {} to i128", size))?;
-                        let msg = if n == "ev_byte" { "array index out of range" } else { "loop slot out of range" };
+                        let msg = if n == "ev_byte" {
+                            "array index out of range"
+                        } else {
+                            "loop slot out of range"
+                        };
                         let ok = self.op(format!("icmp ult i128 {}, {}", i.a, size))?;
                         self.guard(&ok, und(msg.to_string()), false)?;
-                        args.push(("i64".to_string(), self.op(format!("trunc i128 {} to i64", i.a))?));
+                        args.push((
+                            "i64".to_string(),
+                            self.op(format!("trunc i128 {} to i64", i.a))?,
+                        ));
                     }
-                    let r = self.g6_call(&crate::foreign_shim::adapter_sym(&format!("pruv_g6_{}", n)), "i64", &args)?;
+                    let r = self.g6_call(
+                        &crate::foreign_shim::adapter_sym(&format!("pruv_g6_{}", n)),
+                        "i64",
+                        &args,
+                    )?;
                     if x.ty.as_deref() == Some("bool") {
                         return Ok(V::new(Kind::I1, self.op(format!("icmp ne i64 {}, 0", r))?));
                     }
-                    return Ok(V::new(Kind::I128, self.op(format!("sext i64 {} to i128", r))?));
+                    return Ok(V::new(
+                        Kind::I128,
+                        self.op(format!("sext i64 {} to i128", r))?,
+                    ));
                 }
                 if crate::foreign::NET_OBSERVERS.contains(&n) {
                     // G10 net A3: observers over the public state of the handle; the index guard carries the
@@ -14254,21 +18240,42 @@ impl<'a> FnGen<'a> {
                     let mut args = vec![("ptr".to_string(), v.a)];
                     if n == "net_byte" {
                         let i = self.cev(arg(a, 1)?)?;
-                        let size = self.g6_call(&crate::foreign_shim::adapter_sym("pruv_g6_net_size"), "i64", &args)?;
+                        let size = self.g6_call(
+                            &crate::foreign_shim::adapter_sym("pruv_g6_net_size"),
+                            "i64",
+                            &args,
+                        )?;
                         let size = self.op(format!("zext i64 {} to i128", size))?;
                         let ok = self.op(format!("icmp ult i128 {}, {}", i.a, size))?;
-                        self.guard(&ok, und("socket byte index out of range".to_string()), false)?;
-                        args.push(("i64".to_string(), self.op(format!("trunc i128 {} to i64", i.a))?));
+                        self.guard(
+                            &ok,
+                            und("socket byte index out of range".to_string()),
+                            false,
+                        )?;
+                        args.push((
+                            "i64".to_string(),
+                            self.op(format!("trunc i128 {} to i64", i.a))?,
+                        ));
                     }
-                    let r = self.g6_call(&crate::foreign_shim::adapter_sym(&format!("pruv_g6_{}", n)), "i64", &args)?;
+                    let r = self.g6_call(
+                        &crate::foreign_shim::adapter_sym(&format!("pruv_g6_{}", n)),
+                        "i64",
+                        &args,
+                    )?;
                     if x.ty.as_deref() == Some("bool") {
                         return Ok(V::new(Kind::I1, self.op(format!("icmp ne i64 {}, 0", r))?));
                     }
                     if n == "net_error" || n == "net_listener_error" {
                         // the error code is 0..6, never negative
-                        return Ok(V::new(Kind::I128, self.op(format!("sext i64 {} to i128", r))?));
+                        return Ok(V::new(
+                            Kind::I128,
+                            self.op(format!("sext i64 {} to i128", r))?,
+                        ));
                     }
-                    return Ok(V::new(Kind::I128, self.op(format!("zext i64 {} to i128", r))?));
+                    return Ok(V::new(
+                        Kind::I128,
+                        self.op(format!("zext i64 {} to i128", r))?,
+                    ));
                 }
                 if n == "size" {
                     // G9 A3: structural size of the real value, checked i128 additions, one unit per node
@@ -14279,7 +18286,10 @@ impl<'a> FnGen<'a> {
                         .budget
                         .clone()
                         .ok_or_else(|| "'FnGen' object has no attribute 'budget'".to_string())?;
-                    let r = self.op(format!("call i128 @pruv_csize__{}(ptr {}, ptr {})", aty, p, bud))?;
+                    let r = self.op(format!(
+                        "call i128 @pruv_csize__{}(ptr {}, ptr {})",
+                        aty, p, bud
+                    ))?;
                     return Ok(V::new(Kind::I128, r));
                 }
                 if n == "str_bytes" {
@@ -14295,7 +18305,9 @@ impl<'a> FnGen<'a> {
                         // a variable or field path has no effect to evaluate, and its length is the constant N
                         x if crate::check::place_root(x).is_some() => {}
                         // P7-1 B: a literal's elements are still evaluated in contract form
-                        Expr::Call(c) if c.name == ARRAY_LIST || array_repeat_len(&c.name).is_some() => {
+                        Expr::Call(c)
+                            if c.name == ARRAY_LIST || array_repeat_len(&c.name).is_some() =>
+                        {
                             self.fixed_lit_cev(c)?;
                         }
                         other => {
@@ -14306,17 +18318,31 @@ impl<'a> FnGen<'a> {
                 }
                 if n == "len" {
                     let operand = arg(a, 0)?;
-                    if is_vec_text_index(operand) || expr_ty(operand).as_deref() == Some("boxed_str") {
+                    if is_vec_text_index(operand)
+                        || expr_ty(operand).as_deref() == Some("boxed_str")
+                    {
                         // LGCF-L1 (R-6-2d): len(v[i]) of a Vec<String> element, read in place
                         let (_, len) = self.ctext(operand)?;
-                        return Ok(V::new(Kind::I128, self.op(format!("zext i64 {len} to i128"))?));
+                        return Ok(V::new(
+                            Kind::I128,
+                            self.op(format!("zext i64 {len} to i128"))?,
+                        ));
                     }
-                    if expr_ty(operand).as_deref().and_then(native_vec_elem).is_some() {
+                    if expr_ty(operand)
+                        .as_deref()
+                        .and_then(native_vec_elem)
+                        .is_some()
+                    {
                         let ptr = self.cx(operand)?;
-                        let header = native_vec_header(expr_ty(operand).as_deref().is_some_and(native_deque));
+                        let header = native_vec_header(
+                            expr_ty(operand).as_deref().is_some_and(native_deque),
+                        );
                         let lp = g9_gep(self, header, &ptr, 1)?;
                         let len = self.op(format!("load i64, ptr {lp}"))?;
-                        return Ok(V::new(Kind::I128, self.op(format!("zext i64 {len} to i128"))?));
+                        return Ok(V::new(
+                            Kind::I128,
+                            self.op(format!("zext i64 {len} to i128"))?,
+                        ));
                     }
                     let v = self.cev(operand)?;
                     if v.k == Kind::Coll {
@@ -14360,29 +18386,50 @@ impl<'a> FnGen<'a> {
                     let m = self.cev(arg(a, 0)?)?;
                     let k = self.cev(arg(a, 1)?)?;
                     // SD-LANG-16: a String place read in a contract is the address of its header
-                    let k = if matches!(expr_ty(arg(a, 1)?).as_deref(), Some("string" | "boxed_str")) && k.k != Kind::Agg {
-                        let t = need_ty(expr_ty(arg(a, 1)?))?;
-                        V::agg(self.op(format!("load {}, ptr {}", lty(t), k.a))?, t)
-                    } else {
-                        k
-                    };
+                    let k =
+                        if matches!(expr_ty(arg(a, 1)?).as_deref(), Some("string" | "boxed_str"))
+                            && k.k != Kind::Agg
+                        {
+                            let t = need_ty(expr_ty(arg(a, 1)?))?;
+                            V::agg(self.op(format!("load {}, ptr {}", lty(t), k.a))?, t)
+                        } else {
+                            k
+                        };
                     if native_map_call(x).is_some() {
                         let unit = self.use_map(native_map_call_ty(x).unwrap_or(""));
                         let key = self.map_key_parts(k)?;
-                        let hash = self.op(format!("call i64 @pruv_{unit}_key_hash(ptr {}, i64 {})", key.a, key.b))?;
-                        let node = self.op(format!("call ptr @pruv_{unit}_map_find(ptr {}, ptr {}, i64 {}, i64 {hash})", m.a, key.a, key.b))?;
-                        return Ok(V::new(Kind::I1, self.op(format!("icmp ne ptr {node}, null"))?));
+                        let hash = self.op(format!(
+                            "call i64 @pruv_{unit}_key_hash(ptr {}, i64 {})",
+                            key.a, key.b
+                        ))?;
+                        let node = self.op(format!(
+                            "call ptr @pruv_{unit}_map_find(ptr {}, ptr {}, i64 {}, i64 {hash})",
+                            m.a, key.a, key.b
+                        ))?;
+                        return Ok(V::new(
+                            Kind::I1,
+                            self.op(format!("icmp ne ptr {node}, null"))?,
+                        ));
                     }
                     let (_, src) = crate::foreign_shim::inst_types(x);
-                    let sym = crate::foreign_shim::adapter_sym(&crate::foreign_shim::helper_name(n, &src)?);
+                    let sym = crate::foreign_shim::adapter_sym(&crate::foreign_shim::helper_name(
+                        n, &src,
+                    )?);
                     // a key outside i64 is in no map (the Rust backend's `i64::try_from` is false)
                     let lo = self.op(format!("icmp sge i128 {}, {}", k.a, i64::MIN))?;
                     let hi = self.op(format!("icmp sle i128 {}, {}", k.a, i64::MAX))?;
                     let fits = self.op(format!("and i1 {lo}, {hi}"))?;
                     let k = self.op(format!("trunc i128 {} to i64", k.a))?;
-                    let r = self.g6_call(&sym, "i64", &[("ptr".to_string(), m.a), ("i64".to_string(), k)])?;
+                    let r = self.g6_call(
+                        &sym,
+                        "i64",
+                        &[("ptr".to_string(), m.a), ("i64".to_string(), k)],
+                    )?;
                     let found = self.op(format!("icmp eq i64 {r}, 1"))?;
-                    return Ok(V::new(Kind::I1, self.op(format!("and i1 {fits}, {found}"))?));
+                    return Ok(V::new(
+                        Kind::I1,
+                        self.op(format!("and i1 {fits}, {found}"))?,
+                    ));
                 }
                 if crate::foreign::is_catalog_contract_only(n) {
                     // Other map_lookup forms and map_updated require the Rust backend.
@@ -14391,7 +18438,10 @@ impl<'a> FnGen<'a> {
                 if n == "utf8_valid" {
                     let b = self.cev(arg(a, 0)?)?;
                     self.m.uses_utf8_valid = true;
-                    let ok = self.op(format!("call i1 @pruv_utf8_valid(ptr {}, i64 {})", b.a, b.b))?;
+                    let ok = self.op(format!(
+                        "call i1 @pruv_utf8_valid(ptr {}, i64 {})",
+                        b.a, b.b
+                    ))?;
                     return Ok(V::new(Kind::I1, ok));
                 }
                 if n == "utf8_valid_span" {
@@ -14420,19 +18470,25 @@ impl<'a> FnGen<'a> {
                     // G2 B2
                     let s = self.cev(arg(a, 0)?)?;
                     // SD-LANG-16 (R-6g8-2d): a String place read in a contract is the address of its header
-                    let s = if matches!(expr_ty(arg(a, 0)?).as_deref(), Some("string" | "boxed_str")) && s.k != Kind::Agg {
-                        let t = need_ty(expr_ty(arg(a, 0)?))?;
-                        V::agg(self.op(format!("load {}, ptr {}", lty(t), s.a))?, t)
-                    } else {
-                        s
-                    };
+                    let s =
+                        if matches!(expr_ty(arg(a, 0)?).as_deref(), Some("string" | "boxed_str"))
+                            && s.k != Kind::Agg
+                        {
+                            let t = need_ty(expr_ty(arg(a, 0)?))?;
+                            V::agg(self.op(format!("load {}, ptr {}", lty(t), s.a))?, t)
+                        } else {
+                            s
+                        };
                     let (sa, sb) = self.string_bytes(s)?;
                     let i = self.cev(arg(a, 1)?)?;
                     let ln = self.op(format!("zext i64 {} to i128", sb))?;
                     let ok = self.op(format!("icmp ule i128 {}, {}", i.a, ln))?;
                     let t = self.op(format!("trunc i128 {} to i64", i.a))?;
                     let u = self.op(format!("select i1 {}, i64 {}, i64 -1", ok, t))?;
-                    let r = self.op(format!("call i32 @pruv_str_boundary(ptr {}, i64 {}, i64 {})", sa, sb, u))?;
+                    let r = self.op(format!(
+                        "call i32 @pruv_str_boundary(ptr {}, i64 {}, i64 {})",
+                        sa, sb, u
+                    ))?;
                     let c = self.op(format!("icmp ne i32 {}, 0", r))?;
                     return Ok(V::new(Kind::I1, c));
                 }
@@ -14448,9 +18504,16 @@ impl<'a> FnGen<'a> {
                     let ok = self.op(format!("and i1 {}, {}", c1, c2))?;
                     self.guard(&ok, und("array index out of range".to_string()), false)?;
                     let ii = self.op(format!("trunc i128 {} to i64", i.a))?;
-                    let g = self.op(format!("getelementptr inbounds i8, ptr {}, i64 {}", arr.a, ii))?;
+                    let g = self.op(format!(
+                        "getelementptr inbounds i8, ptr {}, i64 {}",
+                        arr.a, ii
+                    ))?;
                     let w = self.load_word(&g, nb, n == "load_le", false)?;
-                    let ext = if x.ty.as_deref() == Some("u64") { "zext" } else { "sext" };
+                    let ext = if x.ty.as_deref() == Some("u64") {
+                        "zext"
+                    } else {
+                        "sext"
+                    };
                     let r = self.op(format!("{ext} i64 {w} to i128"))?;
                     return Ok(V::new(Kind::I128, r));
                 }
@@ -14463,12 +18526,20 @@ impl<'a> FnGen<'a> {
                         let ok = self.op(format!("icmp ult i128 {}, 18446744073709551616", t))?;
                         self.guard(&ok, und(format!("argument outside i64 in {}", n)), false)?;
                     }
-                    if n == "wrapping_shl" || n == "ushr" || n == "wrapping_add" || n == "wrapping_mul" {
+                    if n == "wrapping_shl"
+                        || n == "ushr"
+                        || n == "wrapping_add"
+                        || n == "wrapping_mul"
+                    {
                         // P2 batch 2/3: shifts and wrapping add/mul are not exact on i128, so truncate to i64, op, widen
                         if n == "wrapping_shl" || n == "ushr" {
                             // count in 0..64 (unsigned compare covers negatives)
                             let ok = self.op(format!("icmp ult i128 {}, 64", y.a))?;
-                            self.guard(&ok, und(format!("shift count outside 0..64 in {}", n)), false)?;
+                            self.guard(
+                                &ok,
+                                und(format!("shift count outside 0..64 in {}", n)),
+                                false,
+                            )?;
                         }
                         let tx = self.op(format!("trunc i128 {} to i64", x.a))?;
                         let ty = self.op(format!("trunc i128 {} to i64", y.a))?;
@@ -14490,16 +18561,32 @@ impl<'a> FnGen<'a> {
                     let ty = need_ty(expr_ty(operand))?;
                     let ptr = self.cx(operand)?;
                     let tag = self.load_sum_tag(ty, &ptr)?;
-                    if matches!(n, "is_some" | "is_ok") { return Ok(V::new(Kind::I1, tag)); }
+                    if matches!(n, "is_some" | "is_ok") {
+                        return Ok(V::new(Kind::I1, tag));
+                    }
                     let err = n == "err_val";
-                    let msg = match n { "some_val" => "some_val of None", "ok_val" => "ok_val of Err", _ => "err_val of Ok" };
+                    let msg = match n {
+                        "some_val" => "some_val of None",
+                        "ok_val" => "ok_val of Err",
+                        _ => "err_val of Ok",
+                    };
                     self.guard(&tag, und(msg.into()), err)?;
-                    let (idx, payload) = if err { (2, g_error(ty)) } else { (1, g_arg(ty)) };
+                    let (idx, payload) = if err {
+                        (2, g_error(ty))
+                    } else {
+                        (1, g_arg(ty))
+                    };
                     let p = g9_gep(self, &lty(ty), &ptr, idx)?;
                     let raw = self.op(format!("load {}, ptr {p}", lty(payload)))?;
-                    if self.is_ext(payload) { return Ok(V::agg_p(raw, payload, p)); }
+                    if self.is_ext(payload) {
+                        return Ok(V::agg_p(raw, payload, p));
+                    }
                     let v = self.unpack(&raw, payload, false)?;
-                    return if is_arr_name(payload) { Ok(v) } else { self.to_c(&v, payload) };
+                    return if is_arr_name(payload) {
+                        Ok(v)
+                    } else {
+                        self.to_c(&v, payload)
+                    };
                 }
                 if matches!(n, "is_some" | "is_ok" | "some_val" | "ok_val" | "err_val")
                     && expr_ty(arg(a, 0)?).as_deref().is_some_and(is_owned_result)
@@ -14511,7 +18598,8 @@ impl<'a> FnGen<'a> {
                     let xt = g_arg(&oty).to_string();
                     // LG18 (G-LG15-2): ok_val also of a user struct / enum or a new Option / Result T that is not
                     // extended (its contract mirror comes from to_c); an extended T cannot be a Result payload (type_argument)
-                    let okt = matches!(xt.as_str(), "f64" | "i64" | "bool" | "option" | "result") || is_agg(&xt) && !self.is_ext(&xt);
+                    let okt = matches!(xt.as_str(), "f64" | "i64" | "bool" | "option" | "result")
+                        || is_agg(&xt) && !self.is_ext(&xt);
                     if !matches!(n, "is_ok" | "ok_val" | "err_val") || (n == "ok_val" && !okt) {
                         return Err(g9_diag_err(x.line, x.col, "a Result<_, String> operand"));
                     }
@@ -14560,19 +18648,30 @@ impl<'a> FnGen<'a> {
                             self.guard(&tag, und("err_val of Ok".to_string()), true)?;
                             return self.get(&o, &oty, 2, g_error(&oty), true);
                         }
-                        let msg = if n == "some_val" { "some_val of None" } else { "ok_val of Err" };
+                        let msg = if n == "some_val" {
+                            "some_val of None"
+                        } else {
+                            "ok_val of Err"
+                        };
                         self.guard(&tag, und(msg.to_string()), false)?;
                         return self.get(&o, &oty, 1, g_arg(&oty), true);
                     }
                     if n == "err_val" {
                         self.guard(&o.a, und("err_val of Ok".to_string()), true)?;
                     } else {
-                        let msg = if n == "some_val" { "some_val of None" } else { "ok_val of Err" };
+                        let msg = if n == "some_val" {
+                            "some_val of None"
+                        } else {
+                            "ok_val of Err"
+                        };
                         self.guard(&o.a, und(msg.to_string()), false)?;
                     }
                     return Ok(V::new(Kind::I128, o.b));
                 }
-                Err(format!("llvmgen: unsupported expression in requires: {:?}", e))
+                Err(format!(
+                    "llvmgen: unsupported expression in requires: {:?}",
+                    e
+                ))
             }
         }
     }
@@ -14593,15 +18692,33 @@ impl<'a> FnGen<'a> {
         let nv = self.op(format!("sub i64 {}, {}", old, n))?;
         self.ins(format!("store i64 {}, ptr {}", nv, budget))?;
         let ok = self.op(format!("icmp sge i64 {}, 0", nv))?;
-        self.guard(&ok, Fail::Panic1("pruv_panic_undefined", "contract iteration budget exceeded".to_string()), false)
+        self.guard(
+            &ok,
+            Fail::Panic1(
+                "pruv_panic_undefined",
+                "contract iteration budget exceeded".to_string(),
+            ),
+            false,
+        )
     }
 
     /// The O(n) form of the sorted precondition forall: forall k in 1..len(a): a[k-1] <= a[k]
     pub fn csorted(&mut self, name: &str, q: usize) -> R<V> {
-        let arr = self.cenv.get(name).cloned().ok_or_else(|| format!("'{}'", name))?;
+        let arr = self
+            .cenv
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("'{}'", name))?;
         // P7-1: a fixed array is its address; its length is the constant N and it has no length field
-        let fixed = arr.ty.as_deref().and_then(fixed_key).and_then(|f| f.fixed_parts().map(|(el, n)| (el.clone(), n)));
-        let bound = match &fixed { Some((_, n)) => n.to_string(), None => arr.b.clone() };
+        let fixed = arr
+            .ty
+            .as_deref()
+            .and_then(fixed_key)
+            .and_then(|f| f.fixed_parts().map(|(el, n)| (el.clone(), n)));
+        let bound = match &fixed {
+            Some((_, n)) => n.to_string(),
+            None => arr.b.clone(),
+        };
         let k = format!("%q{}.k", q);
         let r = format!("%q{}.r", q);
         self.allocas.push(format!("{} = alloca i64", k));
@@ -14622,33 +18739,63 @@ impl<'a> FnGen<'a> {
         let pk = self.op(format!("sub i64 {}, 1", kv))?;
         let le;
         if let Some((fe, _)) = &fixed {
-            let w = crate::intwidth::of(&fe.name).ok_or_else(|| format!("llvmgen: sorted requires over a fixed array of {}", fe.name))?;
+            let w = crate::intwidth::of(&fe.name).ok_or_else(|| {
+                format!("llvmgen: sorted requires over a fixed array of {}", fe.name)
+            })?;
             let ir = fixed_elem_ir(fe);
             let ext = if w.signed { "sext" } else { "zext" };
-            let g0 = self.op(format!("getelementptr inbounds {}, ptr {}, i64 {}", ir, arr.a, pk))?;
-            let g1 = self.op(format!("getelementptr inbounds {}, ptr {}, i64 {}", ir, arr.a, kv))?;
+            let g0 = self.op(format!(
+                "getelementptr inbounds {}, ptr {}, i64 {}",
+                ir, arr.a, pk
+            ))?;
+            let g1 = self.op(format!(
+                "getelementptr inbounds {}, ptr {}, i64 {}",
+                ir, arr.a, kv
+            ))?;
             let x0 = self.op(format!("load {}, ptr {}", ir, g0))?;
             let x1 = self.op(format!("load {}, ptr {}", ir, g1))?;
             let z0 = self.op(format!("{} {} {} to i128", ext, ir, x0))?;
             let z1 = self.op(format!("{} {} {} to i128", ext, ir, x1))?;
             le = self.op(format!("icmp sle i128 {}, {}", z0, z1))?;
         } else if buffer_layout(&arr) != "i64" {
-            let g0 = self.op(format!("getelementptr inbounds {}, ptr {}, i64 {}", elem_ir(&arr), arr.a, pk))?;
+            let g0 = self.op(format!(
+                "getelementptr inbounds {}, ptr {}, i64 {}",
+                elem_ir(&arr),
+                arr.a,
+                pk
+            ))?;
             let z0 = self.narrow_load(&arr, &g0, "i64")?;
-            let g1 = self.op(format!("getelementptr inbounds {}, ptr {}, i64 {}", elem_ir(&arr), arr.a, kv))?;
+            let g1 = self.op(format!(
+                "getelementptr inbounds {}, ptr {}, i64 {}",
+                elem_ir(&arr),
+                arr.a,
+                kv
+            ))?;
             let z1 = self.narrow_load(&arr, &g1, "i64")?;
             le = self.op(format!("icmp sle i64 {}, {}", z0, z1))?;
         } else if is_u8_ty(&arr.ty) {
-            let g0 = self.op(format!("getelementptr inbounds i8, ptr {}, i64 {}", arr.a, pk))?;
-            let g1 = self.op(format!("getelementptr inbounds i8, ptr {}, i64 {}", arr.a, kv))?;
+            let g0 = self.op(format!(
+                "getelementptr inbounds i8, ptr {}, i64 {}",
+                arr.a, pk
+            ))?;
+            let g1 = self.op(format!(
+                "getelementptr inbounds i8, ptr {}, i64 {}",
+                arr.a, kv
+            ))?;
             let x0 = self.op(format!("load i8, ptr {}", g0))?;
             let x1 = self.op(format!("load i8, ptr {}", g1))?;
             let z0 = self.op(format!("zext i8 {} to i64", x0))?;
             let z1 = self.op(format!("zext i8 {} to i64", x1))?;
             le = self.op(format!("icmp sle i64 {}, {}", z0, z1))?;
         } else {
-            let g0 = self.op(format!("getelementptr inbounds i64, ptr {}, i64 {}", arr.a, pk))?;
-            let g1 = self.op(format!("getelementptr inbounds i64, ptr {}, i64 {}", arr.a, kv))?;
+            let g0 = self.op(format!(
+                "getelementptr inbounds i64, ptr {}, i64 {}",
+                arr.a, pk
+            ))?;
+            let g1 = self.op(format!(
+                "getelementptr inbounds i64, ptr {}, i64 {}",
+                arr.a, kv
+            ))?;
             let x0 = self.op(format!("load i64, ptr {}", g0))?;
             let x1 = self.op(format!("load i64, ptr {}", g1))?;
             le = self.op(format!("icmp sle i64 {}, {}", x0, x1))?;
@@ -14670,7 +18817,15 @@ impl<'a> FnGen<'a> {
     /// P3: branch-free prefilter of a fast_forall quantifier (emit_common::fast_forall). An empty range and a range
     /// whose every read is in bounds, that fits the remaining budget and whose body holds everywhere go to el with the
     /// result true (already stored) and the range length spent; everything else falls through to the scalar loop.
-    pub fn cfastpre(&mut self, e: &Quant, reads: &[(String, i128)], lo: &str, hi: &str, q: usize, el: &str) -> R<()> {
+    pub fn cfastpre(
+        &mut self,
+        e: &Quant,
+        reads: &[(String, i128)],
+        lo: &str,
+        hi: &str,
+        q: usize,
+        el: &str,
+    ) -> R<()> {
         let g = self.label("qfg");
         let empty = self.op(format!("icmp sge i128 {}, {}", lo, hi))?;
         self.condbr(&empty, el, &g)?;
@@ -14688,10 +18843,22 @@ impl<'a> FnGen<'a> {
             self.op(format!("icmp sle i128 {}, {}", n, bw))?,
         ];
         for (a, c) in reads {
-            let len = self.cenv.get(a).map(|v| v.b.clone()).ok_or_else(|| format!("'{}'", a))?;
+            let len = self
+                .cenv
+                .get(a)
+                .map(|v| v.b.clone())
+                .ok_or_else(|| format!("'{}'", a))?;
             let ln = self.op(format!("zext i64 {} to i128", len))?;
-            let lc = if *c == 0 { lo.to_string() } else { self.op(format!("add i128 {}, {}", lo, c))? };
-            let hc = if *c == 0 { hi.to_string() } else { self.op(format!("add i128 {}, {}", hi, c))? };
+            let lc = if *c == 0 {
+                lo.to_string()
+            } else {
+                self.op(format!("add i128 {}, {}", lo, c))?
+            };
+            let hc = if *c == 0 {
+                hi.to_string()
+            } else {
+                self.op(format!("add i128 {}, {}", hi, c))?
+            };
             conds.push(self.op(format!("icmp sge i128 {}, 0", lc))?);
             conds.push(self.op(format!("icmp sle i128 {}, {}", hc, ln))?);
         }
@@ -14742,10 +18909,21 @@ impl<'a> FnGen<'a> {
 
     /// P3: a fast_forall body as straight-line IR (i1 and/or instead of short circuits, unchecked reads).
     /// P3-F1: xs (array name -> already loaded i64 SSA value) makes x[t] reuse that value instead of loading
-    fn cfast(&mut self, e: &Expr, var: &str, kv: &str, jv: &str, xs: Option<&HashMap<String, String>>) -> R<String> {
+    fn cfast(
+        &mut self,
+        e: &Expr,
+        var: &str,
+        kv: &str,
+        jv: &str,
+        xs: Option<&HashMap<String, String>>,
+    ) -> R<String> {
         match e {
             Expr::BoolLit(b) => Ok(if b.value { "true" } else { "false" }.to_string()),
-            Expr::IntLit(l) => Ok(l.value.parse::<i128>().map_err(|x| x.to_string())?.to_string()),
+            Expr::IntLit(l) => Ok(l
+                .value
+                .parse::<i128>()
+                .map_err(|x| x.to_string())?
+                .to_string()),
             Expr::Var(v) if v.name == var => Ok(kv.to_string()),
             Expr::Unary(u) => {
                 let x = self.cfast(&u.operand, var, kv, jv, xs)?;
@@ -14757,7 +18935,12 @@ impl<'a> FnGen<'a> {
                     l = self.op(format!("xor i1 {}, true", l))?;
                 }
                 let r = self.cfast(&b.right, var, kv, jv, xs)?;
-                self.op(format!("{} i1 {}, {}", if b.op == "&&" { "and" } else { "or" }, l, r))
+                self.op(format!(
+                    "{} i1 {}, {}",
+                    if b.op == "&&" { "and" } else { "or" },
+                    l,
+                    r
+                ))
             }
             Expr::Binary(b) => {
                 let cmp = match b.op.as_str() {
@@ -14777,7 +18960,10 @@ impl<'a> FnGen<'a> {
                     Expr::Var(v) => v.name.clone(),
                     _ => return Err("llvmgen: internal error: fast_forall array".to_string()),
                 };
-                let x = xs.and_then(|m| m.get(&name)).cloned().ok_or_else(|| format!("'{}'", name))?;
+                let x = xs
+                    .and_then(|m| m.get(&name))
+                    .cloned()
+                    .ok_or_else(|| format!("'{}'", name))?;
                 self.op(format!("sext i64 {} to i128", x))
             }
             Expr::Index(ix) => {
@@ -14785,12 +18971,21 @@ impl<'a> FnGen<'a> {
                     Expr::Var(v) => (v.name.clone(), v.ty.as_deref()),
                     _ => return Err("llvmgen: internal error: fast_forall array".to_string()),
                 };
-                let base = self.cenv.get(&name).map(|v| v.a.clone()).ok_or_else(|| format!("'{}'", name))?;
+                let base = self
+                    .cenv
+                    .get(&name)
+                    .map(|v| v.a.clone())
+                    .ok_or_else(|| format!("'{}'", name))?;
                 let i = match &*ix.index {
                     Expr::Binary(b) => match &*b.right {
                         Expr::IntLit(l) => {
                             let c = l.value.parse::<i128>().map_err(|x| x.to_string())?;
-                            self.op(format!("{} i64 {}, {}", if b.op == "+" { "add" } else { "sub" }, jv, c))?
+                            self.op(format!(
+                                "{} i64 {}, {}",
+                                if b.op == "+" { "add" } else { "sub" },
+                                jv,
+                                c
+                            ))?
                         }
                         _ => return Err("llvmgen: internal error: fast_forall index".to_string()),
                     },
@@ -14798,11 +18993,16 @@ impl<'a> FnGen<'a> {
                 };
                 if matches!(ty, Some(ARRAY_U8 | ARRAY_U16)) {
                     let elem = if ty == Some(ARRAY_U16) { "i16" } else { "i8" };
-                    let g = self.op(format!("getelementptr inbounds {elem}, ptr {base}, i64 {i}"))?;
+                    let g = self.op(format!(
+                        "getelementptr inbounds {elem}, ptr {base}, i64 {i}"
+                    ))?;
                     let x = self.op(format!("load {elem}, ptr {g}"))?;
                     return self.op(format!("zext {elem} {x} to i128"));
                 }
-                let g = self.op(format!("getelementptr inbounds i64, ptr {}, i64 {}", base, i))?;
+                let g = self.op(format!(
+                    "getelementptr inbounds i64, ptr {}, i64 {}",
+                    base, i
+                ))?;
                 let x = self.op(format!("load i64, ptr {}", g))?;
                 self.op(format!("sext i64 {} to i128", x))
             }
@@ -14819,9 +19019,19 @@ impl<'a> FnGen<'a> {
             if let Some(sorted_arr) = crate::emit_common::match_sorted_requires(e) {
                 // G2 B2: if the matched array is a str, skip the fast path and take the general path
                 let is_str = self.cenv.get(&sorted_arr).map_or(false, |v| is_strv(&v.ty));
-                let float_elements = self.cenv.get(&sorted_arr).and_then(|v| v.ty.as_deref())
+                let float_elements = self
+                    .cenv
+                    .get(&sorted_arr)
+                    .and_then(|v| v.ty.as_deref())
                     .is_some_and(|k| crate::gtype::GType::from_key(k).mentions_f64());
-                if !is_str && !float_elements && !self.cenv.get(&sorted_arr).and_then(|v| v.ty.as_deref()).is_some_and(crate::gtype::key_is_scalar_vec) {
+                if !is_str
+                    && !float_elements
+                    && !self
+                        .cenv
+                        .get(&sorted_arr)
+                        .and_then(|v| v.ty.as_deref())
+                        .is_some_and(crate::gtype::key_is_scalar_vec)
+                {
                     let q = self.nq;
                     self.nq += 1;
                     return self.csorted(&sorted_arr, q);
@@ -14838,7 +19048,11 @@ impl<'a> FnGen<'a> {
         let kind = x.kind.as_str();
         let is_mm = kind == "max" || kind == "min";
         self.allocas.push(format!("{} = alloca i128", k));
-        let rty = if kind == "forall" || kind == "exists" { "i1" } else { "i128" };
+        let rty = if kind == "forall" || kind == "exists" {
+            "i1"
+        } else {
+            "i128"
+        };
         self.allocas.push(format!("{} = alloca {}", r, rty));
         if is_mm {
             self.allocas.push(format!("{} = alloca i1", h));
@@ -14862,7 +19076,10 @@ impl<'a> FnGen<'a> {
             let me = &*self;
             let ok = |x: &Expr| match x {
                 Expr::Var(v) => me.cenv.get(&v.name).map_or(false, |c| {
-                    c.k == Kind::Arr && c.ty.as_deref() != Some(ARRAY_F64) && (matches!(v.ty.as_deref(), Some(ARRAY_U8 | ARRAY_U16)) || c.layout == "i64")
+                    c.k == Kind::Arr
+                        && c.ty.as_deref() != Some(ARRAY_F64)
+                        && (matches!(v.ty.as_deref(), Some(ARRAY_U8 | ARRAY_U16))
+                            || c.layout == "i64")
                 }),
                 _ => false,
             };
@@ -14879,7 +19096,8 @@ impl<'a> FnGen<'a> {
         self.place(&bl);
         self.spend()?;
         let saved = self.cenv.get(&x.var).cloned();
-        self.cenv.insert(x.var.clone(), V::new(Kind::I128, kv.clone()));
+        self.cenv
+            .insert(x.var.clone(), V::new(Kind::I128, kv.clone()));
         let body = &x.body;
         let b = self.cregion(&|g| g.cev(body))?;
         match saved {
@@ -14898,7 +19116,11 @@ impl<'a> FnGen<'a> {
                 self.condbr(&b.a, &stop, &nl)?;
             }
             self.place(&stop);
-            self.ins(format!("store i1 {}, ptr {}", if kind == "forall" { "false" } else { "true" }, r))?;
+            self.ins(format!(
+                "store i1 {}, ptr {}",
+                if kind == "forall" { "false" } else { "true" },
+                r
+            ))?;
             self.br(&el)?;
         } else {
             let old = self.op(format!("load i128, ptr {}", r))?;
@@ -14910,7 +19132,12 @@ impl<'a> FnGen<'a> {
                 nv = self.op(format!("add i128 {}, {}", old, z))?;
             } else {
                 let hv = self.op(format!("load i1, ptr {}", h))?;
-                let cmp = self.op(format!("icmp {} i128 {}, {}", if kind == "max" { "sgt" } else { "slt" }, b.a, old))?;
+                let cmp = self.op(format!(
+                    "icmp {} i128 {}, {}",
+                    if kind == "max" { "sgt" } else { "slt" },
+                    b.a,
+                    old
+                ))?;
                 let nh = self.op(format!("xor i1 {}, true", hv))?;
                 let better = self.op(format!("or i1 {}, {}", nh, cmp))?;
                 nv = self.op(format!("select i1 {}, i128 {}, i128 {}", better, b.a, old))?;
@@ -14926,7 +19153,14 @@ impl<'a> FnGen<'a> {
         self.place(&el);
         if is_mm {
             let hv = self.op(format!("load i1, ptr {}", h))?;
-            self.guard(&hv, Fail::Panic1("pruv_panic_undefined", format!("{} over an empty range", kind)), false)?;
+            self.guard(
+                &hv,
+                Fail::Panic1(
+                    "pruv_panic_undefined",
+                    format!("{} over an empty range", kind),
+                ),
+                false,
+            )?;
         }
         let res = self.op(format!("load {}, ptr {}", rty, r))?;
         Ok(V::new(if rty == "i1" { Kind::I1 } else { Kind::I128 }, res))
@@ -14958,7 +19192,10 @@ fn fuse_plan_ll(m: &Mod, f: &Function) -> Option<crate::emit_common::FusePlan> {
     if m.storage.layout_of(f) != "i64" || m.storage.layout_of(&l.value) != "i64" {
         return None;
     }
-    if f.params.iter().any(|p| plan.arrs.contains(&p.name) && m.storage.layout_of(p) != "i64") {
+    if f.params
+        .iter()
+        .any(|p| plan.arrs.contains(&p.name) && m.storage.layout_of(p) != "i64")
+    {
         return None;
     }
     Some(plan)
@@ -14993,7 +19230,8 @@ fn fuse_elem_ll(g: &mut FnGen, e: &Expr, xs: &HashMap<String, String>) -> R<Stri
 /// P3-F1 (pruv-internal/notes/docs/P3_FUSE_DESIGN.md decision 5): the fused requires path of an element-wise map, emitted after the prefix
 /// requires. A failed guard or a set flag continues at the slow path (the trailing requires) in block fzs.
 fn fuse_ll(g: &mut FnGen, f: &Function, plan: &crate::emit_common::FusePlan) -> R<()> {
-    let arr = |g: &FnGen, x: &str| -> R<V> { g.cenv.get(x).cloned().ok_or_else(|| format!("'{}'", x)) };
+    let arr =
+        |g: &FnGen, x: &str| -> R<V> { g.cenv.get(x).cloned().ok_or_else(|| format!("'{}'", x)) };
     let n = arr(g, &plan.n_arr)?.b;
     let mut conds: Vec<String> = Vec::new();
     for x in plan.arrs.iter().filter(|x| **x != plan.n_arr) {
@@ -15040,7 +19278,10 @@ fn fuse_ll(g: &mut FnGen, f: &Function, plan: &crate::emit_common::FusePlan) -> 
     let mut xs: HashMap<String, String> = HashMap::new();
     for x in &plan.arrs {
         let xa = arr(g, x)?.a;
-        let gp = g.op(format!("getelementptr inbounds i64, ptr {}, i64 {}", xa, jv))?;
+        let gp = g.op(format!(
+            "getelementptr inbounds i64, ptr {}, i64 {}",
+            xa, jv
+        ))?;
         let v = g.op(format!("load i64, ptr {}", gp))?;
         xs.insert(x.clone(), v);
     }
@@ -15101,7 +19342,11 @@ pub fn entry_of(
         g.allocas.push(format!("{} = alloca i64", bname));
         g.ins(format!("store i64 {}, ptr {}", budget, bname))?;
         // P3-F1: verified checked entries
-        let plan = if verified && !trust && !cost { fuse_plan_ll(&*g.m, f) } else { None };
+        let plan = if verified && !trust && !cost {
+            fuse_plan_ll(&*g.m, f)
+        } else {
+            None
+        };
         let mut checked_until = 0;
         for (k, r) in f.requires.iter().enumerate().filter(|_| !trust) {
             if let Some(p) = &plan {
@@ -15109,16 +19354,24 @@ pub fn entry_of(
                     fuse_ll(&mut g, f, p)?;
                 }
             }
-            if k < checked_until { continue; }
+            if k < checked_until {
+                continue;
+            }
             // G4: the source-qualified identity, not the stem
             let guard = |g: &mut FnGen, pred: &str, clause: &Expr| {
-                let disp = g.m.fn_disp.get(&f.name).cloned().unwrap_or_else(|| f.name.clone());
+                let disp =
+                    g.m.fn_disp
+                        .get(&f.name)
+                        .cloned()
+                        .unwrap_or_else(|| f.name.clone());
                 let msg_fn = g.m.string(&disp);
                 let msg_ex = g.m.string(&crate::emit_common::show(clause));
                 g.guard(pred, Fail::Requires(msg_fn, msg_ex), false)
             };
             let range = crate::codegen::float_entry_range(r, &f.requires[k + 1..]);
-            let (pred, n) = range.as_ref().map_or((Some(r), 0), |(p, n)| (p.as_ref(), *n));
+            let (pred, n) = range
+                .as_ref()
+                .map_or((Some(r), 0), |(p, n)| (p.as_ref(), *n));
             if let Some(pred) = pred {
                 let c = g.cregion(&|g2| g2.cev(pred))?;
                 guard(&mut g, &c.a, r)?;
@@ -15130,31 +19383,48 @@ pub fn entry_of(
                     flags.push((g.cregion(&|g2| g2.cev(bound))?.a, bound));
                 }
                 let mut all = flags[0].0.clone();
-                for (flag, _) in &flags[1..] { all = g.op(format!("and i1 {all}, {flag}"))?; }
+                for (flag, _) in &flags[1..] {
+                    all = g.op(format!("and i1 {all}, {flag}"))?;
+                }
                 let ok = g.label("ranges_ok");
                 let bad = g.label("ranges_failed");
                 g.condbr(&all, &ok, &bad)?;
                 g.place(&bad);
                 let c = g.cregion(&|g2| g2.cev(r))?;
                 guard(&mut g, &c.a, r)?;
-                for (flag, bound) in flags { guard(&mut g, &flag, bound)?; }
+                for (flag, bound) in flags {
+                    guard(&mut g, &flag, bound)?;
+                }
                 g.br(&ok)?;
                 g.place(&ok);
             }
         }
     }
     if cost {
-        let expr = f.cost.as_ref().ok_or_else(|| "missing cost bound".to_string())?;
+        let expr = f
+            .cost
+            .as_ref()
+            .ok_or_else(|| "missing cost bound".to_string())?;
         // LG15 (G-LG12-5): a G9 diagnostic raised here names the cost clause
-        let value = g.cregion(&|g2| g2.cev(expr)).map_err(|e| match e.strip_prefix(G9_DIAG_TAG) {
-            Some(rest) => format!("{}{}", G9_COST_DIAG_TAG, rest),
-            None => e,
-        })?;
+        let value =
+            g.cregion(&|g2| g2.cev(expr))
+                .map_err(|e| match e.strip_prefix(G9_DIAG_TAG) {
+                    Some(rest) => format!("{}{}", G9_COST_DIAG_TAG, rest),
+                    None => e,
+                })?;
         g.term(format!("ret i128 {}", value.a))?;
         params.retain(|(_, n)| n != "%out");
-        return Ok(g.render(&format!("define internal i128 @{}__pruv_cost({})", mangle(&f.name), sig_text(&params, Some(f)))));
+        return Ok(g.render(&format!(
+            "define internal i128 @{}__pruv_cost({})",
+            mangle(&f.name),
+            sig_text(&params, Some(f))
+        )));
     }
-    let args = params.iter().map(|(t, n)| format!("{} {}", t, n)).collect::<Vec<_>>().join(", ");
+    let args = params
+        .iter()
+        .map(|(t, n)| format!("{} {}", t, n))
+        .collect::<Vec<_>>()
+        .join(", ");
     let callee = format!("@{}__pruv_body", mangle(&f.name));
     if f.ret == "unit" || rt == "void" {
         g.ins(format!("call void {}({})", callee, args))?;
@@ -15163,7 +19433,12 @@ pub fn entry_of(
         let r = g.op(format!("call {} {}({})", rt, callee, args))?;
         g.term(format!("ret {} {}", rt, r))?;
     }
-    Ok(g.render(&format!("define internal {} @{}__pruv_entry({})", rt, mangle(&f.name), sig_text(&params, Some(f)))))
+    Ok(g.render(&format!(
+        "define internal {} @{}__pruv_entry({})",
+        rt,
+        mangle(&f.name),
+        sig_text(&params, Some(f))
+    )))
 }
 
 // ======================================================================================================================
@@ -15176,7 +19451,10 @@ type Var9<'t> = (Option<&'t str>, Option<usize>, &'t [FieldDecl]);
 
 /// A function that stands in for `None` (the helper generators have no function): never read by the helper code.
 fn dummy_fn() -> Function {
-    Function { products: Vec::new(), borrow_from: None, borrowed_result: false,
+    Function {
+        products: Vec::new(),
+        borrow_from: None,
+        borrowed_result: false,
         line: 0,
         col: 0,
         name: String::new(),
@@ -15189,7 +19467,15 @@ fn dummy_fn() -> Function {
         ret_refine: None,
         tparams: vec![],
         foreign: None,
-        cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, ens_sym: false, attribute: None,
+        cost: None,
+        decreases: None,
+        small_bound: None,
+        x_auto: None,
+        opaque: false,
+        pred: false,
+        lemma: false,
+        ens_sym: false,
+        attribute: None,
     }
 }
 
@@ -15202,13 +19488,18 @@ fn writes_root(body: &[Stmt], root: &str) -> bool {
         Stmt::If(i) => writes_root(&i.then, root) || writes_root(&i.els, root),
         Stmt::While(w) => writes_root(&w.body, root),
         Stmt::ForMap(m) => writes_root(&m.body, root),
-        Stmt::Match(m) => m.arms.iter().any(|a| writes_root(&a.body, root)) || writes_root(&m.els, root),
+        Stmt::Match(m) => {
+            m.arms.iter().any(|a| writes_root(&a.body, root)) || writes_root(&m.els, root)
+        }
         _ => false,
     })
 }
 
 fn g9_gep(g: &mut FnGen, t: &str, p: &str, idx: usize) -> R<String> {
-    g.op(format!("getelementptr inbounds {}, ptr {}, i32 0, i32 {}", t, p, idx))
+    g.op(format!(
+        "getelementptr inbounds {}, ptr {}, i32 0, i32 {}",
+        t, p, idx
+    ))
 }
 
 fn g9_variants(d: &TypeDecl) -> Vec<Var9<'_>> {
@@ -15259,7 +19550,12 @@ fn g9_each_variant<'a>(
     for ((_vn, t, _fs), l) in vs.iter().zip(&lbls) {
         cases.push(format!("i64 {}, label %{}", t.unwrap_or(0), l));
     }
-    g.term(format!("switch i64 {}, label %{} [ {} ]", tag, done, cases.join(" ")))?;
+    g.term(format!(
+        "switch i64 {}, label %{} [ {} ]",
+        tag,
+        done,
+        cases.join(" ")
+    ))?;
     for ((vn, _t, fs), l) in vs.iter().zip(&lbls) {
         g.place(l);
         emit(g, *vn, fs)?;
@@ -15273,7 +19569,10 @@ fn g9_each_variant<'a>(
 fn g9_node_layout(g: &mut FnGen, t: &str) -> R<(String, String)> {
     let z = g.op(format!("getelementptr {}, ptr null, i32 1", t))?;
     let size = g.op(format!("ptrtoint ptr {} to i64", z))?;
-    let a = g.op(format!("getelementptr {{ i8, {} }}, ptr null, i32 0, i32 1", t))?;
+    let a = g.op(format!(
+        "getelementptr {{ i8, {} }}, ptr null, i32 0, i32 1",
+        t
+    ))?;
     let align = g.op(format!("ptrtoint ptr {} to i64", a))?;
     Ok((size, align))
 }
@@ -15304,7 +19603,10 @@ fn g9_drop_text(m: &mut Mod, tt: &TypeTable, d: &TypeDecl) -> R<String> {
                 let av = g.unpack(&x, ft, false)?; // P3: freed with its cap
                 g.free_val(&av)?;
             } else if is_collection(ft) {
-                g.drop_slot(&V { ty: Some(ft.to_string()), ..V::new(Kind::Coll, gp) })?;
+                g.drop_slot(&V {
+                    ty: Some(ft.to_string()),
+                    ..V::new(Kind::Coll, gp)
+                })?;
             } else {
                 g.drop_agg_slot(ft, &gp)?;
             }
@@ -15312,7 +19614,10 @@ fn g9_drop_text(m: &mut Mod, tt: &TypeTable, d: &TypeDecl) -> R<String> {
         Ok(())
     })?;
     g.term("ret void".to_string())?;
-    Ok(g.render(&format!("define internal void @pruv_drop__{}(ptr %v)", d.name())))
+    Ok(g.render(&format!(
+        "define internal void @pruv_drop__{}(ptr %v)",
+        d.name()
+    )))
 }
 
 // A record copy must own its own table and buffers. Reinsert each live entry using
@@ -15322,7 +19627,9 @@ fn clone_string_map(g: &mut FnGen, ty: &str, handle: &str) -> R<String> {
     let elem = native_map_value(ty).unwrap();
     g.m.capacity_maps.insert(unit.clone());
     let len = g.op(format!("load i64, ptr {handle}"))?;
-    let dest = g.op(format!("call ptr @pruv_{unit}_map_with_capacity(i64 {len})"))?;
+    let dest = g.op(format!(
+        "call ptr @pruv_{unit}_map_with_capacity(i64 {len})"
+    ))?;
     let header = format!("%pruv_{unit}_map");
     let countp = g9_gep(g, &header, handle, 1)?;
     let count = g.op(format!("load i64, ptr {countp}"))?;
@@ -15341,13 +19648,24 @@ fn clone_string_map(g: &mut FnGen, ty: &str, handle: &str) -> R<String> {
         let data = g.op(format!("load ptr, ptr {key}"))?;
         let lenp = g9_gep(g, ARR, &key, 1)?;
         let n = g.op(format!("load i64, ptr {lenp}"))?;
-        let bytes = g.op(format!("call ptr @pruv_copy_v2(ptr {data}, i64 {n}, i64 1, i64 1)"))?;
-        let slot = g.op(format!("call ptr @pruv_{unit}_map_insert(ptr {dest}, ptr {bytes}, i64 {n}, i64 {n})"))?;
+        let bytes = g.op(format!(
+            "call ptr @pruv_copy_v2(ptr {data}, i64 {n}, i64 1, i64 1)"
+        ))?;
+        let slot = g.op(format!(
+            "call ptr @pruv_{unit}_map_insert(ptr {dest}, ptr {bytes}, i64 {n}, i64 {n})"
+        ))?;
         // A String set initializes only the key, never the value slot.
         if ty != "hashset<string>" {
             let src = g9_gep(g, &entry, &node, 2)?;
-            let value = g.load(&V { k: vkind(elem), ..V::agg(src, elem) })?;
-            let value = if g.is_ext(elem) { g.clone_val(&value)? } else { value };
+            let value = g.load(&V {
+                k: vkind(elem),
+                ..V::agg(src, elem)
+            })?;
+            let value = if g.is_ext(elem) {
+                g.clone_val(&value)?
+            } else {
+                value
+            };
             g.ins(format!("store {} {}, ptr {slot}", lty(elem), value.a))?;
         }
         g.br(&done)?;
@@ -15388,7 +19706,10 @@ fn g9_clone_text(m: &mut Mod, tt: &TypeTable, d: &TypeDecl) -> R<String> {
                 let p = g.op(format!("extractvalue {} {}, 0", ARR, x))?;
                 let n = g.op(format!("extractvalue {} {}, 1", ARR, x))?;
                 let np = if let Some(size) = declared_buffer_size(&elem_ty(ft)) {
-                    g.op(format!("call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 {size}, i64 {size})", p, n))?
+                    g.op(format!(
+                        "call ptr @pruv_copy_v2(ptr {}, i64 {}, i64 {size}, i64 {size})",
+                        p, n
+                    ))?
                 } else {
                     g.op(format!("call ptr @pruv_copy(ptr {}, i64 {})", p, n))?
                 };
@@ -15402,7 +19723,11 @@ fn g9_clone_text(m: &mut Mod, tt: &TypeTable, d: &TypeDecl) -> R<String> {
             } else if let Some(elem) = native_vec_elem(ft) {
                 let deque = native_deque(ft);
                 g.m.vec_elems.insert((elem.to_string(), deque));
-                g.ins(format!("call void @pruv_{}clone__{esym}(ptr {gs}, ptr {gd})", native_vec_tag(deque), esym = mangle(elem)))?;
+                g.ins(format!(
+                    "call void @pruv_{}clone__{esym}(ptr {gs}, ptr {gd})",
+                    native_vec_tag(deque),
+                    esym = mangle(elem)
+                ))?;
             } else if is_collection(ft) {
                 let handle = g.op(format!("load ptr, ptr {gs}"))?;
                 let nn = g.op(format!("icmp ne ptr {handle}, null"))?;
@@ -15420,13 +19745,19 @@ fn g9_clone_text(m: &mut Mod, tt: &TypeTable, d: &TypeDecl) -> R<String> {
                 g.br(&done)?;
                 g.place(&done);
             } else {
-                g.ins(format!("call void @pruv_clone__{}(ptr {}, ptr {})", ft, gs, gd))?;
+                g.ins(format!(
+                    "call void @pruv_clone__{}(ptr {}, ptr {})",
+                    ft, gs, gd
+                ))?;
             }
         }
         Ok(())
     })?;
     g.term("ret void".to_string())?;
-    Ok(g.render(&format!("define internal void @pruv_clone__{}(ptr %src, ptr %dst)", d.name())))
+    Ok(g.render(&format!(
+        "define internal void @pruv_clone__{}(ptr %src, ptr %dst)",
+        d.name()
+    )))
 }
 
 /// box / dropnode / clonenode of a type that is the target of a boxed edge
@@ -15440,7 +19771,10 @@ fn g9_node_texts(m: &mut Mod, tt: &TypeTable, d: &TypeDecl) -> R<Vec<String>> {
         let mut g = FnGen::new(&mut *m, tt, &funcs, &df, true);
         g.place("start");
         let (size, align) = g9_node_layout(&mut g, &tl)?;
-        let p = g.op(format!("call ptr @pruv_node_alloc_v1(i64 {}, i64 {})", size, align))?;
+        let p = g.op(format!(
+            "call ptr @pruv_node_alloc_v1(i64 {}, i64 {})",
+            size, align
+        ))?;
         g.ins(format!("store {} %v, ptr {}", tl, p))?;
         g.term(format!("ret ptr {}", p))?;
         out.push(g.render(&format!("define internal ptr @pruv_box__{}({} %v)", n, tl)));
@@ -15460,22 +19794,34 @@ fn g9_node_texts(m: &mut Mod, tt: &TypeTable, d: &TypeDecl) -> R<Vec<String>> {
         };
         g.ins(format!("call void @pruv_drop__{}(ptr %n)", n))?;
         let (size, align) = g9_node_layout(&mut g, &tl)?;
-        g.ins(format!("call void @pruv_node_free_v1(ptr %n, i64 {}, i64 {})", size, align))?;
+        g.ins(format!(
+            "call void @pruv_node_free_v1(ptr %n, i64 {}, i64 {})",
+            size, align
+        ))?;
         if let Some(end) = end {
             g.br(&end)?;
             g.place(&end);
         }
         g.term("ret void".to_string())?;
-        out.push(g.render(&format!("define internal void @pruv_dropnode__{}(ptr %n)", n)));
+        out.push(g.render(&format!(
+            "define internal void @pruv_dropnode__{}(ptr %n)",
+            n
+        )));
     }
     {
         let mut g = FnGen::new(&mut *m, tt, &funcs, &df, true);
         g.place("start");
         let (size, align) = g9_node_layout(&mut g, &tl)?;
-        let p = g.op(format!("call ptr @pruv_node_alloc_v1(i64 {}, i64 {})", size, align))?;
+        let p = g.op(format!(
+            "call ptr @pruv_node_alloc_v1(i64 {}, i64 {})",
+            size, align
+        ))?;
         g.ins(format!("call void @pruv_clone__{}(ptr %src, ptr {})", n, p))?;
         g.term(format!("ret ptr {}", p))?;
-        out.push(g.render(&format!("define internal ptr @pruv_clonenode__{}(ptr %src)", n)));
+        out.push(g.render(&format!(
+            "define internal ptr @pruv_clonenode__{}(ptr %src)",
+            n
+        )));
     }
     Ok(out)
 }
@@ -15505,7 +19851,9 @@ fn g9_range_each(
     g.br(&head)?;
     g.place(&head);
     let next = g.tmp();
-    let i = g.op(format!("phi i64 [ {from}, %{start} ], [ {next}, %{latch} ]"))?;
+    let i = g.op(format!(
+        "phi i64 [ {from}, %{start} ], [ {next}, %{latch} ]"
+    ))?;
     let more = g.op(format!("icmp ult i64 {i}, {len}"))?;
     g.condbr(&more, &body, &done)?;
     g.place(&body);
@@ -15545,12 +19893,23 @@ impl NativeVec {
         let data = g.op(format!("extractvalue {header} {v}, 0"))?;
         let len = g.op(format!("extractvalue {header} {v}, 1"))?;
         let cap = g.op(format!("extractvalue {header} {v}, 2"))?;
-        let head = if deque { Some(g.op(format!("extractvalue {header} {v}, 3"))?) } else { None };
-        Ok(Self { data, len, cap, head })
+        let head = if deque {
+            Some(g.op(format!("extractvalue {header} {v}, 3"))?)
+        } else {
+            None
+        };
+        Ok(Self {
+            data,
+            len,
+            cap,
+            head,
+        })
     }
 
     fn offset(&self, g: &mut FnGen, index: &str) -> R<String> {
-        let Some(head) = &self.head else { return Ok(index.to_string()) };
+        let Some(head) = &self.head else {
+            return Ok(index.to_string());
+        };
         // The ring is accessed only at valid indexes and nonzero capacity.
         let sum = g.op(format!("add i64 {head}, {index}"))?;
         g.op(format!("urem i64 {sum}, {}", self.cap))
@@ -15558,7 +19917,10 @@ impl NativeVec {
 
     fn slot(&self, g: &mut FnGen, lt: &str, index: &str) -> R<String> {
         let offset = self.offset(g, index)?;
-        g.op(format!("getelementptr inbounds {lt}, ptr {}, i64 {offset}", self.data))
+        g.op(format!(
+            "getelementptr inbounds {lt}, ptr {}, i64 {offset}",
+            self.data
+        ))
     }
 
     // SD-LANG-17 (R-6e-32b, gap 57): move the initialized elements in logical order during growth or conversion.
@@ -15572,8 +19934,18 @@ impl NativeVec {
     }
 }
 
-fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Option<u64>) -> R<Vec<String>> {
-    let tl = if matches!(elem, "bool" | "u8") { "i8".into() } else { lty(elem) };
+fn g9_vec_texts(
+    m: &mut Mod,
+    tt: &TypeTable,
+    elem: &str,
+    deque: bool,
+    budget: Option<u64>,
+) -> R<Vec<String>> {
+    let tl = if matches!(elem, "bool" | "u8") {
+        "i8".into()
+    } else {
+        lty(elem)
+    };
     let header = native_vec_header(deque);
     let tag = native_vec_tag(deque);
     let extended = is_ext_t(tt, elem);
@@ -15589,7 +19961,10 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         let vec = NativeVec::unpack(&mut g, &value, deque)?;
         let (data, cap) = (&vec.data, &vec.cap);
         if deque || owned_slot {
-            g.ins(format!("call void @pruv_{tag}clear__{esym}(ptr %v)", esym = mangle(elem)))?;
+            g.ins(format!(
+                "call void @pruv_{tag}clear__{esym}(ptr %v)",
+                esym = mangle(elem)
+            ))?;
         } else if extended {
             g9_vec_each(&mut g, &vec.len, &mut |g, i| {
                 let p = vec.slot(g, &tl, i)?;
@@ -15603,10 +19978,16 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         g.place(&free);
         let (size, align) = g9_node_layout(&mut g, &tl)?;
         let bytes = g.op(format!("mul i64 {cap}, {size}"))?;
-        if g.m.track_handoffs && (vec_scalar(elem) || elem == "u8" || g.m.record_handoffs.contains(elem)) {
-            g.ins(format!("call void @pruv_handoff_update(ptr {data}, ptr null, i64 0)"))?;
+        if g.m.track_handoffs
+            && (vec_scalar(elem) || elem == "u8" || g.m.record_handoffs.contains(elem))
+        {
+            g.ins(format!(
+                "call void @pruv_handoff_update(ptr {data}, ptr null, i64 0)"
+            ))?;
         }
-        g.ins(format!("call void @pruv_node_free_v1(ptr {data}, i64 {bytes}, i64 {align})"))?;
+        g.ins(format!(
+            "call void @pruv_node_free_v1(ptr {data}, i64 {bytes}, i64 {align})"
+        ))?;
         g.br(&done)?;
         g.place(&done);
         g.term("ret void".to_string())?;
@@ -15614,8 +19995,15 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         // `drop_in_place::<Vec<T>>`. Left out of line, the failure pads of a loop's guards keep calling it with the
         // local's slot address, so the String / Vec local stays in memory (a store of ptr/len/cap and a zero fill per
         // `move` on every push) instead of in registers (xfernames cut_title).
-        let attr = if deque || owned_slot || extended { "" } else { " alwaysinline" };
-        out.push(g.render(&format!("define internal void @pruv_{tag}drop__{esym}(ptr %v){attr}", esym = mangle(elem))));
+        let attr = if deque || owned_slot || extended {
+            ""
+        } else {
+            " alwaysinline"
+        };
+        out.push(g.render(&format!(
+            "define internal void @pruv_{tag}drop__{esym}(ptr %v){attr}",
+            esym = mangle(elem)
+        )));
     }
     if deque || owned_slot {
         let mut g = FnGen::new(m, tt, &funcs, &df, true);
@@ -15634,10 +20022,16 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
             g.ins(format!("store i64 0, ptr {p}"))?;
         }
         if !deque && g.m.record_handoffs.contains(elem) {
-            g.ins(format!("call void @pruv_record_length(ptr {}, i64 0)", vec.data))?;
+            g.ins(format!(
+                "call void @pruv_record_length(ptr {}, i64 0)",
+                vec.data
+            ))?;
         }
         g.term("ret void".to_string())?;
-        out.push(g.render(&format!("define internal void @pruv_{tag}clear__{esym}(ptr %v)", esym = mangle(elem))));
+        out.push(g.render(&format!(
+            "define internal void @pruv_{tag}clear__{esym}(ptr %v)",
+            esym = mangle(elem)
+        )));
     }
     {
         let mut g = FnGen::new(m, tt, &funcs, &df, true);
@@ -15665,13 +20059,18 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         g.place(&copy);
         let (size, align) = g9_node_layout(&mut g, &tl)?;
         let bytes = g.op(format!("mul i64 {len}, {size}"))?;
-        let dst = g.op(format!("call ptr @pruv_node_realloc_v1(ptr null, i64 0, i64 {bytes}, i64 {align})"))?;
+        let dst = g.op(format!(
+            "call ptr @pruv_node_realloc_v1(ptr null, i64 0, i64 {bytes}, i64 {align})"
+        ))?;
         if extended || deque {
             g9_vec_each(&mut g, len, &mut |g, i| {
                 let sp = vec.slot(g, &tl, i)?;
                 let dp = g.op(format!("getelementptr inbounds {tl}, ptr {dst}, i64 {i}"))?;
                 if let Some(inner) = native_vec_elem(elem).filter(|_| owned_slot) {
-                    g.ins(format!("call void @pruv_vclone__{}(ptr {sp}, ptr {dp})", mangle(inner)))
+                    g.ins(format!(
+                        "call void @pruv_vclone__{}(ptr {sp}, ptr {dp})",
+                        mangle(inner)
+                    ))
                 } else if text_slot(elem) {
                     let value = g.load(&V::agg(sp, elem))?;
                     let copy = g.clone_val(&value)?;
@@ -15684,28 +20083,48 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
                 }
             })?;
         } else {
-            g.ins(format!("call void @llvm.memcpy.p0.p0.i64(ptr {dst}, ptr {src}, i64 {bytes}, i1 false)"))?;
+            g.ins(format!(
+                "call void @llvm.memcpy.p0.p0.i64(ptr {dst}, ptr {src}, i64 {bytes}, i1 false)"
+            ))?;
         }
-        let a = g.op(format!("insertvalue {header} zeroinitializer, ptr {dst}, 0"))?;
+        let a = g.op(format!(
+            "insertvalue {header} zeroinitializer, ptr {dst}, 0"
+        ))?;
         let b = g.op(format!("insertvalue {header} {a}, i64 {len}, 1"))?;
         let c = g.op(format!("insertvalue {header} {b}, i64 {len}, 2"))?;
         g.ins(format!("store {header} {c}, ptr %dst"))?;
         g.term("ret void".to_string())?;
-        out.push(g.render(&format!("define internal void @pruv_{tag}clone__{esym}(ptr %src, ptr %dst)", esym = mangle(elem))));
+        out.push(g.render(&format!(
+            "define internal void @pruv_{tag}clone__{esym}(ptr %src, ptr %dst)",
+            esym = mangle(elem)
+        )));
     }
-    if elem == "u8" { return Ok(out); }
+    if elem == "u8" {
+        return Ok(out);
+    }
     {
         let mut g = FnGen::new(m, tt, &funcs, &df, true);
         g.place("start");
         let value = g.op(format!("load {header}, ptr %v"))?;
         let vec = NativeVec::unpack(&mut g, &value, deque)?;
         let len = &vec.len;
-        let fail = |panic, drop_element| Fail::VecPush { elem: elem.to_string(), deque, drop_element, panic };
+        let fail = |panic, drop_element| Fail::VecPush {
+            elem: elem.to_string(),
+            deque,
+            drop_element,
+            panic,
+        };
         const BUDGET_PANIC: &str = "call void @pruv_panic_vec_push_v1(i64 1)";
         // 4.4o-VP / LG7-B4: a view list's push guard is emitted only when unverified (the verifier proves it)
-        if vec_scalar(elem) || (g.m.foreign_requires && (!matches!(elem, VIEW_ELEM | RECORD_REF) || !g.m.verified)) {
+        if vec_scalar(elem)
+            || (g.m.foreign_requires && (!matches!(elem, VIEW_ELEM | RECORD_REF) || !g.m.verified))
+        {
             let bounded = g.op(format!("icmp ult i64 {len}, {}", 1u64 << 40))?;
-            g.guard(&bounded, fail("call void @pruv_panic_vec_push_v1(i64 0)", extended), false)?;
+            g.guard(
+                &bounded,
+                fail("call void @pruv_panic_vec_push_v1(i64 0)", extended),
+                false,
+            )?;
         }
         let remaining = if let Some(budget) = budget {
             // Charge the snapshot before push, like the G6 shim.
@@ -15715,8 +20134,17 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         } else {
             None
         };
-        let grown = g.vec_grow(&vec, "%v", elem, &tl,
-            fail("call void @pruv_panic_arith(ptr @pruv_alloc_failed_msg)", extended), deque)?;
+        let grown = g.vec_grow(
+            &vec,
+            "%v",
+            elem,
+            &tl,
+            fail(
+                "call void @pruv_panic_arith(ptr @pruv_alloc_failed_msg)",
+                extended,
+            ),
+            deque,
+        )?;
         let dp = &grown.data;
         let slot = grown.slot(&mut g, &tl, len)?;
         let value = g.op(format!("load {tl}, ptr %x"))?;
@@ -15725,7 +20153,9 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         let lp = g9_gep(&mut g, header, "%v", 1)?;
         g.ins(format!("store i64 {next}, ptr {lp}"))?;
         if g.m.record_handoffs.contains(elem) {
-            g.ins(format!("call void @pruv_record_length(ptr {dp}, i64 {next})"))?;
+            g.ins(format!(
+                "call void @pruv_record_length(ptr {dp}, i64 {next})"
+            ))?;
         }
         if let Some(remaining) = remaining {
             // The shim charges the prefix even for extended elements, then charges the new element.
@@ -15737,7 +20167,10 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
             g.guard(&enough, fail(BUDGET_PANIC, false), false)?;
         }
         g.term("ret void".to_string())?;
-        out.push(g.render(&format!("define internal void @pruv_{tag}push__{esym}(ptr %v, ptr %x)", esym = mangle(elem))));
+        out.push(g.render(&format!(
+            "define internal void @pruv_{tag}push__{esym}(ptr %v, ptr %x)",
+            esym = mangle(elem)
+        )));
     }
     Ok(out)
 }
@@ -15757,7 +20190,13 @@ fn g9_walks(t: &str) -> bool {
 /// budget pointer the size helper charges.
 fn g9_weight(g: &mut FnGen, t: &str, p: &str, bud: &str) -> R<Option<String>> {
     if let Some(elem) = native_vec_elem(t) {
-        if vec_scalar(elem) || text_slot(elem) || matches!(elem, "u8" | "string") || nested_row_elem(elem).is_some() { return Ok(None); }
+        if vec_scalar(elem)
+            || text_slot(elem)
+            || matches!(elem, "u8" | "string")
+            || nested_row_elem(elem).is_some()
+        {
+            return Ok(None);
+        }
         g.m.need_size.insert(elem.to_string());
         let deque = native_deque(t);
         let header = native_vec_header(deque);
@@ -15794,7 +20233,12 @@ fn g9_weight(g: &mut FnGen, t: &str, p: &str, bud: &str) -> R<Option<String>> {
         let ecur = g.cur.clone();
         g.br(&end)?;
         g.place(&end);
-        return g.op(format!("phi i128 [ {}, %{} ], [ {}, %{} ]", w, wcur, we, ecur)).map(Some);
+        return g
+            .op(format!(
+                "phi i128 [ {}, %{} ], [ {}, %{} ]",
+                w, wcur, we, ecur
+            ))
+            .map(Some);
     }
     if is_gopt(t) {
         let x = g_arg(t);
@@ -15818,7 +20262,10 @@ fn g9_weight(g: &mut FnGen, t: &str, p: &str, bud: &str) -> R<Option<String>> {
         return Ok(Some(r));
     }
     if crate::emit_common::is_user_key(t) {
-        let r = g.op(format!("call i128 @pruv_csize__{}(ptr {}, ptr {})", t, p, bud))?;
+        let r = g.op(format!(
+            "call i128 @pruv_csize__{}(ptr {}, ptr {})",
+            t, p, bud
+        ))?;
         return Ok(Some(r));
     }
     Ok(None)
@@ -15872,7 +20319,10 @@ fn g9_size_text(m: &mut Mod, tt: &TypeTable, d: &TypeDecl) -> R<String> {
             g.term(format!("ret i128 {}", r))?;
         }
     }
-    Ok(g.render(&format!("define internal i128 @pruv_csize__{}(ptr %v, ptr %bud)", d.name())))
+    Ok(g.render(&format!(
+        "define internal i128 @pruv_csize__{}(ptr %v, ptr %bud)",
+        d.name()
+    )))
 }
 
 /// i1 SSA value: structural equality of the values stored at pa and pb (type t)
@@ -15901,7 +20351,10 @@ fn g9_eq_val(g: &mut FnGen, t: &str, pa: &str, pb: &str) -> R<String> {
             let l2cur = g.cur.clone();
             g.br(&lend)?;
             g.place(&lend);
-            return g.op(format!("phi i1 [ false, %{} ], [ true, %{} ], [ {}, %{} ]", lcur, l1, e, l2cur));
+            return g.op(format!(
+                "phi i1 [ false, %{} ], [ true, %{} ], [ {}, %{} ]",
+                lcur, l1, e, l2cur
+            ));
         }
         let l3 = g.label("gqc");
         g.condbr(&ta, &l2, &l3)?;
@@ -15926,7 +20379,10 @@ fn g9_eq_val(g: &mut FnGen, t: &str, pa: &str, pb: &str) -> R<String> {
         let l3cur = g.cur.clone();
         g.br(&lend)?;
         g.place(&lend);
-        return g.op(format!("phi i1 [ false, %{} ], [ {}, %{} ], [ {}, %{} ]", lcur, e, l2cur, e3, l3cur));
+        return g.op(format!(
+            "phi i1 [ false, %{} ], [ {}, %{} ], [ {}, %{} ]",
+            lcur, e, l2cur, e3, l3cur
+        ));
     }
     if t == "option" || t == "result" {
         // legacy Option<i64> / Result<i64>: { i1, i64 }
@@ -15951,9 +20407,15 @@ fn g9_eq_val(g: &mut FnGen, t: &str, pa: &str, pb: &str) -> R<String> {
         return g.op(format!("icmp eq {} {}, {}", ty, la, lb));
     }
     if crate::emit_common::is_user_key(t) {
-        return g.op(format!("call i1 @pruv_ceq__{}(ptr {}, ptr {}, ptr %bud)", t, pa, pb));
+        return g.op(format!(
+            "call i1 @pruv_ceq__{}(ptr {}, ptr {}, ptr %bud)",
+            t, pa, pb
+        ));
     }
-    Err(format!("llvmgen: internal error: no structural equality for type {}", t))
+    Err(format!(
+        "llvmgen: internal error: no structural equality for type {}",
+        t
+    ))
 }
 
 /// the equal-fields chain of one variant: every field of fs must be equal, else jump to `fail`; ends with `ret i1 true`
@@ -15995,7 +20457,10 @@ fn g9_eq_text(m: &mut Mod, tt: &TypeTable, d: &TypeDecl) -> R<String> {
             let teq = g.op(format!("icmp eq i64 {}, {}", tl_, tr))?;
             g.condbr(&teq, &same, &fail)?;
             g.place(&same);
-            let vs: Vec<Var9<'_>> = g9_variants(d).into_iter().filter(|(_, _, fs)| !fs.is_empty()).collect();
+            let vs: Vec<Var9<'_>> = g9_variants(d)
+                .into_iter()
+                .filter(|(_, _, fs)| !fs.is_empty())
+                .collect();
             let mut lbls: Vec<String> = Vec::new();
             for _ in &vs {
                 lbls.push(g.label("ceqv"));
@@ -16004,7 +20469,12 @@ fn g9_eq_text(m: &mut Mod, tt: &TypeTable, d: &TypeDecl) -> R<String> {
             for ((_vn, t, _fs), l) in vs.iter().zip(&lbls) {
                 cases.push(format!("i64 {}, label %{}", t.unwrap_or(0), l));
             }
-            g.term(format!("switch i64 {}, label %{} [ {} ]", tl_, dflt, cases.join(" ")))?;
+            g.term(format!(
+                "switch i64 {}, label %{} [ {} ]",
+                tl_,
+                dflt,
+                cases.join(" ")
+            ))?;
             g.place(&dflt);
             g.term("ret i1 true".to_string())?;
             for ((vn, _t, fs), l) in vs.iter().zip(&lbls) {
@@ -16015,7 +20485,10 @@ fn g9_eq_text(m: &mut Mod, tt: &TypeTable, d: &TypeDecl) -> R<String> {
     }
     g.place(&fail);
     g.term("ret i1 false".to_string())?;
-    Ok(g.render(&format!("define internal i1 @pruv_ceq__{}(ptr %a, ptr %b, ptr %bud)", d.name())))
+    Ok(g.render(&format!(
+        "define internal i1 @pruv_ceq__{}(ptr %a, ptr %b, ptr %bud)",
+        d.name()
+    )))
 }
 
 /// names of the user types a field of type t can contribute to `size` / structural equality: the type itself, or the
@@ -16023,7 +20496,15 @@ fn g9_eq_text(m: &mut Mod, tt: &TypeTable, d: &TypeDecl) -> R<String> {
 fn g9_nominals_in(t: &str) -> Vec<String> {
     if let Some(elem) = native_vec_elem(t) {
         // LG7-6: a row of a native scalar or String has no nominal node
-        return if vec_scalar(elem) || text_slot(elem) || matches!(elem, "u8" | "string") || nested_row_elem(elem).is_some() { Vec::new() } else { vec![elem.to_string()] };
+        return if vec_scalar(elem)
+            || text_slot(elem)
+            || matches!(elem, "u8" | "string")
+            || nested_row_elem(elem).is_some()
+        {
+            Vec::new()
+        } else {
+            vec![elem.to_string()]
+        };
     }
     if is_gopt(t) {
         let mut names = g9_nominals_in(g_arg(t));
@@ -16067,14 +20548,22 @@ fn g9_helper_chunks(m: &mut Mod, tt: &TypeTable, vec_budget: Option<u64>) -> R<V
         }
     }
     for (elem, _) in m.vec_elems.clone() {
-        if let Some(inner) = nested_row_elem(&elem) { m.vec_elems.insert((inner.to_string(), false)); }
+        if let Some(inner) = nested_row_elem(&elem) {
+            m.vec_elems.insert((inner.to_string(), false));
+        }
     }
-    if m.vec_elems.contains(&("string".into(), false)) || m.vec_elems.contains(&("option<string>".into(), false)) {
+    if m.vec_elems.contains(&("string".into(), false))
+        || m.vec_elems.contains(&("option<string>".into(), false))
+    {
         m.vec_elems.insert(("u8".into(), false));
     }
     for (elem, deque) in m.vec_elems.clone() {
         // Local view pushes do not snapshot a foreign vector or run a foreign postcondition.
-        let budget = if matches!(elem.as_str(), VIEW_ELEM | RECORD_REF) { None } else { vec_budget };
+        let budget = if matches!(elem.as_str(), VIEW_ELEM | RECORD_REF) {
+            None
+        } else {
+            vec_budget
+        };
         chunks.extend(g9_vec_texts(m, tt, &elem, deque, budget)?);
     }
     let close = |seed: &BTreeSet<String>| -> BTreeSet<String> {
@@ -16112,7 +20601,11 @@ fn g9_helper_chunks(m: &mut Mod, tt: &TypeTable, vec_budget: Option<u64>) -> R<V
 
 // ---------- requires helper functions ----------
 pub fn cdivrem(m: &mut Mod, is_div: bool) -> String {
-    let (nm, sym) = if is_div { ("pruv_cdiv", "/") } else { ("pruv_crem", "%") };
+    let (nm, sym) = if is_div {
+        ("pruv_cdiv", "/")
+    } else {
+        ("pruv_crem", "%")
+    };
     let z = m.string(&format!("division by zero in {}", sym));
     let o = m.string(&format!("i128 overflow in {}", sym));
     let res = if is_div { "%qq" } else { "%rr" };
@@ -16147,7 +20640,11 @@ c2:\n\
 }}\n",
         nm = nm,
         // GAPFIX-14b audit A-03: i128::MIN rem -1 is 0 (only the quotient leaves i128)
-        ofb = if is_div { format!("  call void @pruv_panic_undefined(ptr {o})\n  unreachable\n") } else { "  ret i128 0\n".to_string() },
+        ofb = if is_div {
+            format!("  call void @pruv_panic_undefined(ptr {o})\n  unreachable\n")
+        } else {
+            "  ret i128 0\n".to_string()
+        },
         z = z,
         min = SIGNED_MIN128,
         res = res
@@ -16155,7 +20652,12 @@ c2:\n\
 }
 
 /// Program -> (IR text, Rust bindings text). Err is the message at the place where Python raises an exception.
-pub fn gen_llvm(prog: &Program, verified: bool, trust_callers: bool, budget: u64) -> R<(String, String)> {
+pub fn gen_llvm(
+    prog: &Program,
+    verified: bool,
+    trust_callers: bool,
+    budget: u64,
+) -> R<(String, String)> {
     gen_llvm_for(prog, verified, trust_callers, budget, AbiTarget::SysV)
 }
 
@@ -16166,7 +20668,11 @@ fn native_vec_call_ty(c: &Call) -> Option<&str> {
         return c.ty.as_deref();
     }
     let first = c.args.first()?;
-    let place = if let Expr::InoutArg(arg) = first { &arg.expr } else { first };
+    let place = if let Expr::InoutArg(arg) = first {
+        &arg.expr
+    } else {
+        first
+    };
     expr_ty(place).as_deref()
 }
 
@@ -16178,13 +20684,34 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
         "vec_at_mut" if elem != VIEW_ELEM && !g6_scalar(elem) => Some(elem),
         // SD-LANG-32: an owned String vector reserves like a view list (24-byte slots); LG-29: a record or enum
         // vector grows the same way with its node layout
-        "vec_reserve" if vec_scalar(elem) || elem == "string" || !native_deque(ty) && elem != VIEW_ELEM => Some(elem),
+        "vec_reserve"
+            if vec_scalar(elem) || elem == "string" || !native_deque(ty) && elem != VIEW_ELEM =>
+        {
+            Some(elem)
+        }
         // SD-LANG-37 (R-6e-10b): any owned element (scalar, String, record, nested owned value); a view list stays
         // rejected by the checker
-        "vec_truncate" | "vec_reverse" | "vec_remove" | "vec_insert" | "vec_pop_owned" if !native_deque(ty) && elem != VIEW_ELEM => Some(elem),
+        "vec_truncate" | "vec_reverse" | "vec_remove" | "vec_insert" | "vec_pop_owned"
+            if !native_deque(ty) && elem != VIEW_ELEM =>
+        {
+            Some(elem)
+        }
         // GAPFIX-5L (R-6z2-5): a comparator / keyed stable sort of an owned-element Vec
-        "vec_sort_by" | "vec_sort_by_key" | "vec_sort_unstable_by" | "vec_sort_unstable_by_key" if !native_deque(ty) => Some(elem),
-        "vec_clear" if text_slot(elem) || native_deque(ty) || elem == "string" || elem == VIEW_ELEM || vec_scalar(elem) || nested_row_elem(elem).is_some() => Some(elem),
+        "vec_sort_by" | "vec_sort_by_key" | "vec_sort_unstable_by" | "vec_sort_unstable_by_key"
+            if !native_deque(ty) =>
+        {
+            Some(elem)
+        }
+        "vec_clear"
+            if text_slot(elem)
+                || native_deque(ty)
+                || elem == "string"
+                || elem == VIEW_ELEM
+                || vec_scalar(elem)
+                || nested_row_elem(elem).is_some() =>
+        {
+            Some(elem)
+        }
         "vec_pop_front" | "vec_from_deque" if native_deque(ty) => Some(elem),
         // SD-LANG-17 (R-6e-32, gap 32b): a native Vec / VecDeque drain (a view list is rejected by the checker)
         "vec_drain" if elem != VIEW_ELEM && ty != "string" => Some(elem),
@@ -16198,7 +20725,10 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
 
 /// Native table family and value type. Record tables specialize the entry layout per declaration.
 fn native_map(ty: &str) -> Option<(&'static str, &str)> {
-    if let Some(value) = ty.strip_prefix("hashmap<array_u16,").and_then(|t| t.strip_suffix('>')) {
+    if let Some(value) = ty
+        .strip_prefix("hashmap<array_u16,")
+        .and_then(|t| t.strip_suffix('>'))
+    {
         return g6_scalar(value).then_some(("u16", value));
     }
     // LG-SET-1: a String set is the same table; its value slot is unused
@@ -16206,8 +20736,11 @@ fn native_map(ty: &str) -> Option<(&'static str, &str)> {
         return Some(("str", "i64"));
     }
     // Fx changes the Rust hasher only. Both forms share the native string table.
-    let value = ty.strip_prefix("hashmap<string,").or_else(|| ty.strip_prefix("hashmap<array_u8,"))
-        .or_else(|| ty.strip_prefix("hashmap<boxed_str,"))?.strip_suffix('>')?;
+    let value = ty
+        .strip_prefix("hashmap<string,")
+        .or_else(|| ty.strip_prefix("hashmap<array_u8,"))
+        .or_else(|| ty.strip_prefix("hashmap<boxed_str,"))?
+        .strip_suffix('>')?;
     let value = value.strip_suffix(",Fx").unwrap_or(value);
     match value {
         "bool" | "f64" => Some(("str", value)),
@@ -16215,13 +20748,17 @@ fn native_map(ty: &str) -> Option<(&'static str, &str)> {
         // LG-MAP-L3 (LG16-L1): owned text values live in the entry; the table frees them with the key
         "string" => Some(("strs", value)),
         "option<string>" => Some(("stro", value)),
-        _ if !value.contains(['<', ',']) && crate::emit_common::is_user_key(value) => Some(("record", value)),
+        _ if !value.contains(['<', ',']) && crate::emit_common::is_user_key(value) => {
+            Some(("record", value))
+        }
         _ => None,
     }
 }
 
 pub(crate) fn native_string_map(ty: &str) -> bool {
-    ty == "hashset<string>" || (ty.starts_with("hashmap<string,") || ty.starts_with("hashmap<boxed_str,")) && native_map(ty).is_some()
+    ty == "hashset<string>"
+        || (ty.starts_with("hashmap<string,") || ty.starts_with("hashmap<boxed_str,"))
+            && native_map(ty).is_some()
 }
 
 fn native_map_value(ty: &str) -> Option<&str> {
@@ -16235,7 +20772,10 @@ fn native_map_unit(ty: &str) -> &'static str {
 fn native_map_call_ty(call: &Call) -> Option<&str> {
     let ty = match call.name.as_str() {
         "map_new" | "set_new" | "map_with_capacity" | "set_with_capacity" => call.ty.as_deref()?,
-        "map_insert" | "map_get" | "map_lookup" | "map_get_mut" | "map_remove" | "map_take" | "map_contains" | "set_insert" | "set_contains" | "set_remove" => native_vec_call_ty(call)?,
+        "map_insert" | "map_get" | "map_lookup" | "map_get_mut" | "map_remove" | "map_take"
+        | "map_contains" | "set_insert" | "set_contains" | "set_remove" => {
+            native_vec_call_ty(call)?
+        }
         _ => return None,
     };
     native_map(ty).is_some().then_some(ty)
@@ -16279,7 +20819,9 @@ fn native_map_ir(unit: &str, src: &str, record: Option<(&str, bool)>) -> String 
     if unit == "u16" {
         return src.to_string();
     }
-    let ir = src.replace("pruv_u16_", "pruv_str_").replace("i16", "i8")
+    let ir = src
+        .replace("pruv_u16_", "pruv_str_")
+        .replace("i16", "i8")
         .replace("%bytes = mul i64 %len, 2", "%bytes = mul i64 %len, 1")
         .replace("i64 %cap, i64 2, i64 2", "i64 %cap, i64 1, i64 1");
     if unit == "str" {
@@ -16292,21 +20834,34 @@ fn native_map_ir(unit: &str, src: &str, record: Option<(&str, bool)>) -> String 
     // before the caller stores the new one, and removal and drop free it with the key, once.
     // Record and enum values use their full native layout, including target padding.
     let (value, free) = if let Some((elem, extended)) = record {
-        let drop = if extended { format!("  call void @pruv_drop__{elem}(ptr %value)\n") } else { String::new() };
+        let drop = if extended {
+            format!("  call void @pruv_drop__{elem}(ptr %value)\n")
+        } else {
+            String::new()
+        };
         (lty(elem), format!("\ndefine internal void @pruv_{unit}_value_free(ptr %value) {{\n{drop}  ret void\n}}\n"))
     } else if unit == "strs" {
         (ARR.to_owned(), TEXT_VALUE_FREE.replace("UNIT", unit))
     } else {
-        ("{ i1, { ptr, i64, i64 } }".to_owned(), OPT_TEXT_VALUE_FREE.replace("UNIT", unit))
+        (
+            "{ i1, { ptr, i64, i64 } }".to_owned(),
+            OPT_TEXT_VALUE_FREE.replace("UNIT", unit),
+        )
     };
     let ir = ir.replace("pruv_str_", &format!("pruv_{unit}_"));
     if !src.contains("define") {
-        return ir.replace(&format!("%pruv_{unit}_entry = type {{ i64, {{ ptr, i64, i64 }}, i64 }}"),
-                &format!("%pruv_{unit}_entry = type {{ i64, {{ ptr, i64, i64 }}, {value} }}"))
-            .replace(&format!("@pruv_{unit}_map_zero = private constant i64 0"),
-                &format!("@pruv_{unit}_map_zero = private constant {value} zeroinitializer"));
+        return ir
+            .replace(
+                &format!("%pruv_{unit}_entry = type {{ i64, {{ ptr, i64, i64 }}, i64 }}"),
+                &format!("%pruv_{unit}_entry = type {{ i64, {{ ptr, i64, i64 }}, {value} }}"),
+            )
+            .replace(
+                &format!("@pruv_{unit}_map_zero = private constant i64 0"),
+                &format!("@pruv_{unit}_map_zero = private constant {value} zeroinitializer"),
+            );
     }
-    let bytes = format!("ptrtoint (ptr getelementptr (%pruv_{unit}_entry, ptr null, i64 1) to i64)");
+    let bytes =
+        format!("ptrtoint (ptr getelementptr (%pruv_{unit}_entry, ptr null, i64 1) to i64)");
     let freed = "  call void @pruv_free_v2_nn(ptr %key, i64 %cap, i64 1, i64 1)\n";
     ir.replace(&format!("{freed}  br label %exit"),
             &format!("{freed}  %old_value = getelementptr %pruv_{unit}_entry, ptr %existing, i32 0, i32 2\n  call void @pruv_{unit}_value_free(ptr %old_value)\n  br label %exit"))
@@ -16748,11 +21303,20 @@ fn g6_coll_ok(t: &str, records: &HashSet<&str>) -> bool {
     match GType::try_from_key(t) {
         Ok(g) => match g.name.as_str() {
             "vec" => g.args.first().map_or(false, |a| vec_scalar(&a.to_key())),
-            "hashset" => native_map_value(t).is_some() || g.args.first().is_some_and(|k| k.to_key() == "i64"),
-            "hashmap" => native_map_value(t).is_some()
-                || compound_f64_map(&g.args, records)
-                || g.args.len() >= 2 && g6_scalar(&g.args[0].to_key()) && g6_scalar(&g.args[1].to_key()),
-            _ => matches!(g.name.as_str(), "string" | "file" | "process" | "process_args" | "socket" | "listener" | "loop"),
+            "hashset" => {
+                native_map_value(t).is_some() || g.args.first().is_some_and(|k| k.to_key() == "i64")
+            }
+            "hashmap" => {
+                native_map_value(t).is_some()
+                    || compound_f64_map(&g.args, records)
+                    || g.args.len() >= 2
+                        && g6_scalar(&g.args[0].to_key())
+                        && g6_scalar(&g.args[1].to_key())
+            }
+            _ => matches!(
+                g.name.as_str(),
+                "string" | "file" | "process" | "process_args" | "socket" | "listener" | "loop"
+            ),
         },
         Err(_) => false,
     }
@@ -16766,7 +21330,9 @@ fn g6_type_ok(t: &str, vec_elems: &BTreeSet<String>, records: &HashSet<&str>) ->
     if is_collection(t) {
         return g6_coll_ok(t, records);
     }
-    if t == "boxed_str" || owns_positive(t) { return true; }
+    if t == "boxed_str" || owns_positive(t) {
+        return true;
+    }
     if is_owned_result(t) {
         // The typed Result check already requires a value Ok payload.
         return !contains_collection(g_arg(t));
@@ -16777,24 +21343,48 @@ fn g6_type_ok(t: &str, vec_elems: &BTreeSet<String>, records: &HashSet<&str>) ->
 /// Reject f64 positions without a native representation or a supported host adapter.
 fn f64_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
     use crate::foreign_shim::{walk_stmts, Node};
-    let diag = |line, col| Some(crate::diagnostic::PruvError::new("codegen", line, col, "unsupported_type",
-        "f64 (P18a) needs the Rust backend", "use the Rust backend"));
+    let diag = |line, col| {
+        Some(crate::diagnostic::PruvError::new(
+            "codegen",
+            line,
+            col,
+            "unsupported_type",
+            "f64 (P18a) needs the Rust backend",
+            "use the Rust backend",
+        ))
+    };
     let records = crate::emit_common::f64_types(&prog.types);
     fn holds(t: &crate::gtype::GType, records: &HashSet<&str>) -> bool {
-        t.name == "f64" || records.contains(t.name.as_str()) || t.args.iter().any(|a| holds(a, records))
+        t.name == "f64"
+            || records.contains(t.name.as_str())
+            || t.args.iter().any(|a| holds(a, records))
     }
     let map_records = crate::emit_common::f64_map_records(prog);
-    fn unsupported(t: &crate::gtype::GType, records: &HashSet<&str>, map_records: &HashSet<&str>) -> bool {
+    fn unsupported(
+        t: &crate::gtype::GType,
+        records: &HashSet<&str>,
+        map_records: &HashSet<&str>,
+    ) -> bool {
         // Scalar slots and the R-6z1-13b compound adapters both preserve the IEEE representation.
-        let f64_value_map = t.name == "hashmap" && (t.args.len() == 2 || t.is_fx_map()) && !holds(&t.args[0], records)
-            && (t.args[1].name == "f64" || native_string_map(&t.to_key()) || compound_f64_map(&t.args, map_records));
-        (holds(t, records) && matches!(t.name.as_str(), "vecdeque" | "hashmap" | "hashset") && !f64_value_map)
+        let f64_value_map = t.name == "hashmap"
+            && (t.args.len() == 2 || t.is_fx_map())
+            && !holds(&t.args[0], records)
+            && (t.args[1].name == "f64"
+                || native_string_map(&t.to_key())
+                || compound_f64_map(&t.args, map_records));
+        (holds(t, records)
+            && matches!(t.name.as_str(), "vecdeque" | "hashmap" | "hashset")
+            && !f64_value_map)
             || t.args.iter().any(|a| unsupported(a, records, map_records))
     }
     let key_f64 = |k: &str| unsupported(&crate::gtype::GType::from_key(k), &records, &map_records);
     let mut table = None;
     let mut first: Option<(i64, i64)> = None;
-    let mut note = |line: i64, col: i64| if first.map_or(true, |p| (line, col) < p) { first = Some((line, col)) };
+    let mut note = |line: i64, col: i64| {
+        if first.map_or(true, |p| (line, col) < p) {
+            first = Some((line, col))
+        }
+    };
     for d in &prog.types {
         for fd in d.all_fields() {
             if key_f64(&fd.ty) {
@@ -16807,48 +21397,94 @@ fn f64_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
         // R-6f-20: a sealed host entry takes the general adapter, which has no f64 slice or vector form
         if types.clone().any(|k| matches!(k, ARRAY_F64 | "vec<f64>")) && sealed_signature(f, table.get_or_insert_with(|| new_tt(prog)))
             // legacy: the same test bindings.rs uses to export a pruv_abi_* wrapper
-            && prog.explicit.as_ref().map_or_else(|| is_host_abi_fn(f, table.get_or_insert_with(|| new_tt(prog)), false, false), |m| m.fns[i].host_entry) {
+            && prog.explicit.as_ref().map_or_else(|| is_host_abi_fn(f, table.get_or_insert_with(|| new_tt(prog)), false, false), |m| m.fns[i].host_entry)
+        {
             note(f.line, f.col);
         }
-        if types.clone().any(|k| holds(&crate::gtype::GType::from_key(k), &records)) {
-            let host = prog.explicit.as_ref().map_or_else(|| {
-                !is_internal_fn(f, table.get_or_insert_with(|| new_tt(prog))) && !is_coll_fn(f)
-            }, |m| m.fns[i].host_entry);
-            let scalar = |k: &str| matches!(k, "bool" | "f64") || crate::intwidth::of(k).is_some_and(|w| !w.is_char());
-            let flat = |ty: &str| prog.types.iter().any(|d| d.name() == ty && crate::emit_common::flat_abi_record(d, &prog.types));
+        if types
+            .clone()
+            .any(|k| holds(&crate::gtype::GType::from_key(k), &records))
+        {
+            let host = prog.explicit.as_ref().map_or_else(
+                || !is_internal_fn(f, table.get_or_insert_with(|| new_tt(prog))) && !is_coll_fn(f),
+                |m| m.fns[i].host_entry,
+            );
+            let scalar = |k: &str| {
+                matches!(k, "bool" | "f64") || crate::intwidth::of(k).is_some_and(|w| !w.is_char())
+            };
+            let flat = |ty: &str| {
+                prog.types
+                    .iter()
+                    .any(|d| d.name() == ty && crate::emit_common::flat_abi_record(d, &prog.types))
+            };
             // GAPFIX-16 (LMAPPLAN103-G1): records, enums and Vec element records on the native layout carry f64 fields
             // as `double` slots (hand Rust `#[repr(C)]`, alignment 8)
             let tt = table.get_or_insert_with(|| new_tt(prog));
             // the typed entry (float_signature off) takes every f64-holding type on the native layout and plain f64
             // values; any other f64 form (slices, vectors, flat word records) keeps the float adapter's rules below
-            let typed = native_layout_type(tt, None, &f.ret) || f.params.iter().any(|p| native_layout_type(tt, Some(p), &p.ty))
-                || host && prog.raw_entries.as_deref() != Some("c") && (typed_f64_scalars(f, tt) || mixed_record_options(f, tt));
-            let native = |p: Option<&Param>, ty: &str| !holds(&crate::gtype::GType::from_key(ty), &records)
-                || native_layout_type(tt, p, ty)
-                || p.is_none_or(|p| !p.take && p.mode_pos.is_none()) && flat(ty)
-                || ty == "f64" && p.map_or(true, |p| p.mode_pos.is_none() && !p.take);
+            let typed = native_layout_type(tt, None, &f.ret)
+                || f.params
+                    .iter()
+                    .any(|p| native_layout_type(tt, Some(p), &p.ty))
+                || host
+                    && prog.raw_entries.as_deref() != Some("c")
+                    && (typed_f64_scalars(f, tt) || mixed_record_options(f, tt));
+            let native = |p: Option<&Param>, ty: &str| {
+                !holds(&crate::gtype::GType::from_key(ty), &records)
+                    || native_layout_type(tt, p, ty)
+                    || p.is_none_or(|p| !p.take && p.mode_pos.is_none()) && flat(ty)
+                    || ty == "f64" && p.map_or(true, |p| p.mode_pos.is_none() && !p.take)
+            };
             let supported = if f.foreign.is_some() {
                 // SD-LANG-37 R-6z1-7e: an Option / Result of scalars may be the result next to f64 arguments
-                (f.ret == "unit" || crate::foreign::trusted_value(&f.ret)
+                (f.ret == "unit"
+                    || crate::foreign::trusted_value(&f.ret)
                     || crate::foreign::scalar_opt_result(&crate::gtype::GType::from_key(&f.ret)))
-                    && f.params.iter().all(|p| !p.take && (p.mode_pos.is_none() || crate::intwidth::of(&p.ty).is_some()) && (crate::foreign::trusted_value(&p.ty)
-                        || matches!(p.ty.as_str(), "str" | "array" | "array_u8" | "array_u16" | "array_bool")))
+                    && f.params.iter().all(|p| {
+                        !p.take
+                            && (p.mode_pos.is_none() || crate::intwidth::of(&p.ty).is_some())
+                            && (crate::foreign::trusted_value(&p.ty)
+                                || matches!(
+                                    p.ty.as_str(),
+                                    "str" | "array" | "array_u8" | "array_u16" | "array_bool"
+                                ))
+                    })
             } else if host && prog.raw_entries.as_deref() == Some("c") {
-                (scalar(&f.ret) || f.ret == "unit") && f.params.iter().all(|p| !p.take && (
-                    p.mode_pos.is_none() && scalar(&p.ty) || matches!(p.ty.as_str(), "array" | "array_u8" | "array_bool" | "str")
-                ))
+                (scalar(&f.ret) || f.ret == "unit")
+                    && f.params.iter().all(|p| {
+                        !p.take
+                            && (p.mode_pos.is_none() && scalar(&p.ty)
+                                || matches!(
+                                    p.ty.as_str(),
+                                    "array" | "array_u8" | "array_bool" | "str"
+                                ))
+                    })
             } else if host && typed && !sealed_signature(f, tt) {
                 // A shared f64 slice uses the normal pointer/length path. Restrict
                 // the mixed entry to read parameters so no new overlap form arises.
                 let read = f.params.iter().all(|p| !p.take && p.mode_pos.is_none());
-                native(None, &f.ret) && f.params.iter().all(|p| native(Some(p), &p.ty) || read && p.ty == ARRAY_F64)
+                native(None, &f.ret)
+                    && f.params
+                        .iter()
+                        .all(|p| native(Some(p), &p.ty) || read && p.ty == ARRAY_F64)
             } else {
-                !host || sealed_signature(f, tt) || (matches!(f.ret.as_str(), "unit" | "vec<f64>") || scalar(&f.ret) || flat(&f.ret))
-                    && f.params.iter().all(|p| {
-                        if p.take { return p.ty == "vec<f64>" && p.mode_pos.is_none(); }
-                        flat(&p.ty) || p.mode_pos.is_none() && (scalar(&p.ty)
-                            || matches!(p.ty.as_str(), ARRAY_F64 | "str" | "array_u8" | "vec<f64>"))
-                    })
+                !host
+                    || sealed_signature(f, tt)
+                    || (matches!(f.ret.as_str(), "unit" | "vec<f64>")
+                        || scalar(&f.ret)
+                        || flat(&f.ret))
+                        && f.params.iter().all(|p| {
+                            if p.take {
+                                return p.ty == "vec<f64>" && p.mode_pos.is_none();
+                            }
+                            flat(&p.ty)
+                                || p.mode_pos.is_none()
+                                    && (scalar(&p.ty)
+                                        || matches!(
+                                            p.ty.as_str(),
+                                            ARRAY_F64 | "str" | "array_u8" | "vec<f64>"
+                                        ))
+                        })
             };
             if !supported {
                 note(f.line, f.col);
@@ -16869,11 +21505,17 @@ fn f64_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
             }
             match n {
                 Node::Let(l) if key_f64(&l.ty) => at = Some((l.line, l.col)),
-                Node::Expr(Expr::Call(c)) if
-                    (c.name.starts_with("vec_") && native_vec_call_ty(c) == Some("vec<f64>")
-                        && native_vec_call_elem(c).is_none() && !prog.functions.iter().any(|f| f.name == c.name))
-                    => at = Some((c.line, c.col)),
-                Node::Expr(e) if expr_ty(e).as_deref().is_some_and(key_f64) => at = Some((e.line(), e.col())),
+                Node::Expr(Expr::Call(c))
+                    if (c.name.starts_with("vec_")
+                        && native_vec_call_ty(c) == Some("vec<f64>")
+                        && native_vec_call_elem(c).is_none()
+                        && !prog.functions.iter().any(|f| f.name == c.name)) =>
+                {
+                    at = Some((c.line, c.col))
+                }
+                Node::Expr(e) if expr_ty(e).as_deref().is_some_and(key_f64) => {
+                    at = Some((e.line(), e.col()))
+                }
                 _ => {}
             }
         };
@@ -16893,8 +21535,16 @@ fn f64_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
 /// contracts and body) is codegen/unsupported_type: the search and sort forms are lowered by the Rust backend only.
 fn p19_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
     use crate::foreign_shim::{walk_stmts, Node};
-    let err = |line: i64, col: i64| crate::diagnostic::PruvError::new("codegen", line, col, "unsupported_type",
-        "search and sort (P19) needs the Rust backend", "use the Rust backend");
+    let err = |line: i64, col: i64| {
+        crate::diagnostic::PruvError::new(
+            "codegen",
+            line,
+            col,
+            "unsupported_type",
+            "search and sort (P19) needs the Rust backend",
+            "use the Rust backend",
+        )
+    };
     for t in &prog.types {
         let TypeDecl::Struct(s) = t else { continue };
         let mut at: Option<(i64, i64)> = None;
@@ -16920,9 +21570,16 @@ fn p19_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
             if at.is_none() {
                 if let Node::Expr(Expr::Call(c)) = n {
                     if c.name == "sha256" {
-                        at = Some(crate::diagnostic::PruvError::new("codegen", c.line, c.col, "unsupported_type",
-                            "sha256 needs the Rust backend", "use the Rust backend with sha2 0.10"));
-                    } else if matches!(c.name.as_str(), "sorted" | "arr_binary_search" | "arr_sort") {
+                        at = Some(crate::diagnostic::PruvError::new(
+                            "codegen",
+                            c.line,
+                            c.col,
+                            "unsupported_type",
+                            "sha256 needs the Rust backend",
+                            "use the Rust backend with sha2 0.10",
+                        ));
+                    } else if matches!(c.name.as_str(), "sorted" | "arr_binary_search" | "arr_sort")
+                    {
                         at = Some(err(c.line, c.col));
                     }
                 }
@@ -16932,7 +21589,9 @@ fn p19_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
             crate::foreign_shim::walk_expr(c, &mut visit);
         }
         walk_stmts(&f.body, &mut visit);
-        if at.is_some() { return at; }
+        if at.is_some() {
+            return at;
+        }
     }
     None
 }
@@ -16941,10 +21600,20 @@ fn p19_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
 /// functions in order, the signature before the body, inside a body the earliest position.
 pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
     use crate::foreign_shim::{walk_stmts, Node};
-    let backend = |line, col, what: &str| Some(crate::diagnostic::PruvError::new("codegen", line, col, "unsupported_type",
-        format!("{what} needs the Rust backend"), "use the Rust backend"));
+    let backend = |line, col, what: &str| {
+        Some(crate::diagnostic::PruvError::new(
+            "codegen",
+            line,
+            col,
+            "unsupported_type",
+            format!("{what} needs the Rust backend"),
+            "use the Rust backend",
+        ))
+    };
 
-    if !prog.closures.parameters.is_empty() { return backend(1,1,"a closure (P13)"); }
+    if !prog.closures.parameters.is_empty() {
+        return backend(1, 1, "a closure (P13)");
+    }
     // R-6d-4: the layout of a host Rust struct is owned by rustc
     for d in &prog.types {
         if let crate::ast::TypeDecl::Struct(s) = d {
@@ -16957,11 +21626,24 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
     let map_records = crate::emit_common::f64_map_records(prog);
     let vec_elems = recursive_vec_elements(prog);
     let err = |line: i64, col: i64| {
-        crate::diagnostic::PruvError::new("codegen", line, col, "unsupported_type", G6_UNSUPPORTED_MSG, G6_UNSUPPORTED_FIX)
+        crate::diagnostic::PruvError::new(
+            "codegen",
+            line,
+            col,
+            "unsupported_type",
+            G6_UNSUPPORTED_MSG,
+            G6_UNSUPPORTED_FIX,
+        )
     };
     let rust_error = |line, col, what| {
-        crate::diagnostic::PruvError::new("codegen", line, col, "unsupported_type",
-            format!("{what} needs the Rust backend"), "use the Rust backend")
+        crate::diagnostic::PruvError::new(
+            "codegen",
+            line,
+            col,
+            "unsupported_type",
+            format!("{what} needs the Rust backend"),
+            "use the Rust backend",
+        )
     };
     fn needs_rust(ty: &crate::gtype::GType) -> bool {
         ty.name == "hashmap"
@@ -16970,27 +21652,54 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
     }
     let set_type = |key: &str| crate::gtype::GType::from_key(key).name == "hashset";
     for d in &prog.types {
-        if let Some(field) = d.all_fields().into_iter().find(|f| set_type(&f.ty) && f.ty != "hashset<string>") {
+        if let Some(field) = d
+            .all_fields()
+            .into_iter()
+            .find(|f| set_type(&f.ty) && f.ty != "hashset<string>")
+        {
             return Some(rust_error(field.line, field.col, "HashSet"));
         }
     }
     // Only native tables can use String keys or an explicit hasher here.
-    let rust_type = |key: &str| needs_rust(&crate::gtype::GType::from_key(key)) && native_map(key).is_none();
-    let funcs: HashMap<_, _> = prog.functions.iter().map(|f| (f.name.as_str(), f)).collect();
+    let rust_type =
+        |key: &str| needs_rust(&crate::gtype::GType::from_key(key)) && native_map(key).is_none();
+    let funcs: HashMap<_, _> = prog
+        .functions
+        .iter()
+        .map(|f| (f.name.as_str(), f))
+        .collect();
     for f in &prog.functions {
-        if f.trusted() && f.params.iter().any(|p| p.take || p.mode_pos.is_some() && crate::intwidth::of(&p.ty).is_none()) {
-            return Some(rust_error(f.line, f.col, "this mutable or consuming trusted Rust argument"));
+        if f.trusted()
+            && f.params
+                .iter()
+                .any(|p| p.take || p.mode_pos.is_some() && crate::intwidth::of(&p.ty).is_none())
+        {
+            return Some(rust_error(
+                f.line,
+                f.col,
+                "this mutable or consuming trusted Rust argument",
+            ));
         }
         if f.foreign.is_some() {
             if f.ret == "vec<string>" || rust_type(&f.ret) {
                 return Some(rust_error(f.line, f.col, "a trusted Vec<String> result"));
             }
             // G6b: catalog String and Vec<i64> results are boxed handles
-            let owned = crate::gtype::GType::try_from_key(&f.ret).map(|t| crate::foreign::owned_result(&t)).unwrap_or(false);
-            let ok = (crate::foreign::trusted_value(&f.ret) || f.ret == "unit" || owned || crate::foreign::host_view(f)
+            let owned = crate::gtype::GType::try_from_key(&f.ret)
+                .map(|t| crate::foreign::owned_result(&t))
+                .unwrap_or(false);
+            let ok = (crate::foreign::trusted_value(&f.ret)
+                || f.ret == "unit"
+                || owned
+                || crate::foreign::host_view(f)
                 || crate::foreign::scalar_opt_result(&crate::gtype::GType::from_key(&f.ret)))
                 && f.params.iter().all(|p| {
-                    (crate::foreign::trusted_value(&p.ty) || matches!(p.ty.as_str(), "array" | "array_u8" | "array_u16" | "array_bool" | "str")) && !p.take
+                    (crate::foreign::trusted_value(&p.ty)
+                        || matches!(
+                            p.ty.as_str(),
+                            "array" | "array_u8" | "array_u16" | "array_bool" | "str"
+                        ))
+                        && !p.take
                 });
             if !ok {
                 return Some(err(f.line, f.col));
@@ -16998,17 +21707,30 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
             continue;
         }
         // Only extended record payloads have an owner slot for take Option<P>.
-        if f.params.iter().any(|p| p.take && p.ty.starts_with("option<")
-            && crate::gtype::GType::try_from_key(&p.ty).is_ok_and(|t| t.name == "option" && t.args.first().is_some_and(|a| a.is_user_type()))
-            && !prog.g9.as_ref().is_some_and(|m| m.extended.iter().any(|t| t == g_arg(&p.ty))
-                && prog.types.iter().any(|d| matches!(d, TypeDecl::Struct(s) if s.name == g_arg(&p.ty)))))
-        {
+        if f.params.iter().any(|p| {
+            p.take
+                && p.ty.starts_with("option<")
+                && crate::gtype::GType::try_from_key(&p.ty).is_ok_and(|t| {
+                    t.name == "option" && t.args.first().is_some_and(|a| a.is_user_type())
+                })
+                && !prog.g9.as_ref().is_some_and(|m| {
+                    m.extended.iter().any(|t| t == g_arg(&p.ty))
+                        && prog
+                            .types
+                            .iter()
+                            .any(|d| matches!(d, TypeDecl::Struct(s) if s.name == g_arg(&p.ty)))
+                })
+        }) {
             return Some(rust_error(f.line, f.col, "a take Option<P> parameter"));
         }
         if f.params.iter().any(|p| rust_type(&p.ty)) || rust_type(&f.ret) {
             return Some(rust_error(f.line, f.col, "this collection type"));
         }
-        if f.params.iter().any(|p| !g6_type_ok(&p.ty, &vec_elems, &map_records)) || !g6_type_ok(&f.ret, &vec_elems, &map_records) {
+        if f.params
+            .iter()
+            .any(|p| !g6_type_ok(&p.ty, &vec_elems, &map_records))
+            || !g6_type_ok(&f.ret, &vec_elems, &map_records)
+        {
             return Some(err(f.line, f.col));
         }
         let mut bad: Vec<(i64, i64)> = Vec::new();
@@ -17026,14 +21748,18 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
             }
             Node::Expr(e) => {
                 if matches!(e, Expr::Call(c) if native_vec_call_elem(c).is_some_and(|elem| matches!(elem, VIEW_ELEM | RECORD_REF) || vec_elems.contains(elem))
-                    && !funcs.contains_key(c.name.as_str())) {
+                    && !funcs.contains_key(c.name.as_str()))
+                {
                     return;
                 }
                 if let Some(t) = expr_ty(e) {
-                    if rust_type(t) { rust_only.push((e.line(), e.col(), "this collection type")); }
+                    if rust_type(t) {
+                        rust_only.push((e.line(), e.col(), "this collection type"));
+                    }
                     // A direct map match tests the entry pointer and borrows its Option<String>
                     // payload. It never materializes an owned Option<Option<String>>.
-                    let text_view = t == "option<option<string>>" && matches!(e, Expr::Call(c)
+                    let text_view = t == "option<option<string>>"
+                        && matches!(e, Expr::Call(c)
                         if matches!(c.name.as_str(), "map_get" | "map_take") && !funcs.contains_key(c.name.as_str())
                         && native_map_call(c) == Some("option<string>"));
                     if !text_view && !g6_type_ok(t, &vec_elems, &map_records) {
@@ -17045,26 +21771,64 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                     // conversion here: both lower to the same `{ data, len, cap }` header with the same element layout
                     match c.name.as_str() {
                         // LG-SET-1: String sets use the native table (no remove yet); i64 sets use the host HashSet
-                        "set_remove" if !funcs.contains_key(c.name.as_str()) && !crate::borrowed::key_call(c) && native_map_call(c).is_some() => rust_only.push((c.line, c.col, "set_remove")),
-                        "map_remove" if native_map_call_ty(c).is_none() => rust_only.push((c.line, c.col, "map_remove")),
-                        "map_take" if !native_map_call_ty(c).is_some_and(native_string_map) => rust_only.push((c.line, c.col, "map_take")),
-                        "str_char_span" | "str_rfind_byte" if !funcs.contains_key(c.name.as_str()) =>
-                            bad.push((c.line, c.col)),
-                        "vec_at_mut" => rust_only.push((c.line, c.col, "vec_at_mut")),
-                        "vec_truncate" | "vec_reverse" if !funcs.contains_key(c.name.as_str()) && native_vec_call_elem(c).is_none() => {
-                            rust_only.push((c.line, c.col, if c.name == "vec_reverse" { "vec_reverse" } else { "vec_truncate" }));
+                        "set_remove"
+                            if !funcs.contains_key(c.name.as_str())
+                                && !crate::borrowed::key_call(c)
+                                && native_map_call(c).is_some() =>
+                        {
+                            rust_only.push((c.line, c.col, "set_remove"))
                         }
-                        "vec_clear" if !c.inst.as_ref().and_then(|i| i.args.first()).is_some_and(|t| g6_scalar(&t.to_key())) => {
+                        "map_remove" if native_map_call_ty(c).is_none() => {
+                            rust_only.push((c.line, c.col, "map_remove"))
+                        }
+                        "map_take" if !native_map_call_ty(c).is_some_and(native_string_map) => {
+                            rust_only.push((c.line, c.col, "map_take"))
+                        }
+                        "str_char_span" | "str_rfind_byte"
+                            if !funcs.contains_key(c.name.as_str()) =>
+                        {
+                            bad.push((c.line, c.col))
+                        }
+                        "vec_at_mut" => rust_only.push((c.line, c.col, "vec_at_mut")),
+                        "vec_truncate" | "vec_reverse"
+                            if !funcs.contains_key(c.name.as_str())
+                                && native_vec_call_elem(c).is_none() =>
+                        {
+                            rust_only.push((
+                                c.line,
+                                c.col,
+                                if c.name == "vec_reverse" {
+                                    "vec_reverse"
+                                } else {
+                                    "vec_truncate"
+                                },
+                            ));
+                        }
+                        "vec_clear"
+                            if !c
+                                .inst
+                                .as_ref()
+                                .and_then(|i| i.args.first())
+                                .is_some_and(|t| g6_scalar(&t.to_key())) =>
+                        {
                             rust_only.push((c.line, c.col, "vec_clear"));
                         }
-                        "vec_extend_from_slice" if native_vec_call_elem(c).is_none() => rust_only.push((c.line, c.col, "vec_extend_from_slice")),
+                        "vec_extend_from_slice" if native_vec_call_elem(c).is_none() => {
+                            rust_only.push((c.line, c.col, "vec_extend_from_slice"))
+                        }
                         // SD-LANG-17 (R-6e-32b, gap 57): only the native deque layout can transfer its elements.
-                        "vec_from_deque" if !funcs.contains_key(c.name.as_str()) => rust_only.push((c.line, c.col, "vec_from_deque")),
+                        "vec_from_deque" if !funcs.contains_key(c.name.as_str()) => {
+                            rust_only.push((c.line, c.col, "vec_from_deque"))
+                        }
                         // SD-LANG-17 (gap 32b): native vectors and deques drain on LLVM; other element kinds stay
                         // rust_only
-                        "vec_drain" if native_vec_call_elem(c).is_none() => rust_only.push((c.line, c.col, "vec_drain")),
+                        "vec_drain" if native_vec_call_elem(c).is_none() => {
+                            rust_only.push((c.line, c.col, "vec_drain"))
+                        }
                         "vec_remove" | "vec_insert" | "vec_pop_owned"
-                            if !funcs.contains_key(c.name.as_str()) && native_vec_call_elem(c).is_none() => {
+                            if !funcs.contains_key(c.name.as_str())
+                                && native_vec_call_elem(c).is_none() =>
+                        {
                             let name = match c.name.as_str() {
                                 "vec_remove" => "vec_remove",
                                 "vec_insert" => "vec_insert",
@@ -17074,20 +21838,36 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                         }
                         "map_get_mut" if native_map_call(c).is_none() => bad.push((c.line, c.col)),
                         "vec_reserve"
-                            if !c.inst.as_ref().and_then(|i| i.args.first()).is_some_and(|a| {
-                                let k = a.to_key();
-                                k == "i64" || k == "bool" || k == "string"
-                            }) =>
+                            if !c
+                                .inst
+                                .as_ref()
+                                .and_then(|i| i.args.first())
+                                .is_some_and(|a| {
+                                    let k = a.to_key();
+                                    k == "i64" || k == "bool" || k == "string"
+                                }) =>
                         {
                             rust_only.push((c.line, c.col, "vec_reserve"))
                         }
                         _ => {}
                     }
-                    if !funcs.contains_key(c.name.as_str()) && crate::foreign::is_catalog(&c.name) && !crate::foreign::is_catalog_contract_only(&c.name) {
+                    if !funcs.contains_key(c.name.as_str())
+                        && crate::foreign::is_catalog(&c.name)
+                        && !crate::foreign::is_catalog_contract_only(&c.name)
+                    {
                         if let Some(inst) = &c.inst {
-                            let compound_map = matches!(c.name.as_str(), "map_new" | "map_with_capacity" | "map_get" | "map_insert" | "map_contains")
-                                && compound_f64_map(&inst.args, &map_records);
-                            if !compound_map && native_map_call(c).is_none() && !inst.args.iter().all(|a| g6_scalar(&a.to_key())) {
+                            let compound_map = matches!(
+                                c.name.as_str(),
+                                "map_new"
+                                    | "map_with_capacity"
+                                    | "map_get"
+                                    | "map_insert"
+                                    | "map_contains"
+                            ) && compound_f64_map(&inst.args, &map_records);
+                            if !compound_map
+                                && native_map_call(c).is_none()
+                                && !inst.args.iter().all(|a| g6_scalar(&a.to_key()))
+                            {
                                 bad.push((c.line, c.col));
                             }
                         }
@@ -17112,8 +21892,14 @@ fn is_coll_fn(f: &Function) -> bool {
 // The float adapter has no Option<R> argument. The ordinary typed
 // boundary preserves every f64 word of a read-only flat record.
 fn mixed_record_options(f: &Function, tt: &TypeTable) -> bool {
-    !tt.raw_c && f.params.iter().any(|p| !p.take && p.mode_pos.is_none()
-        && host_option_payload(&p.ty).and_then(|t| tt.decl(t)).is_some_and(|d| crate::emit_common::flat_abi_record(d, &tt.decls)))
+    !tt.raw_c
+        && f.params.iter().any(|p| {
+            !p.take
+                && p.mode_pos.is_none()
+                && host_option_payload(&p.ty)
+                    .and_then(|t| tt.decl(t))
+                    .is_some_and(|d| crate::emit_common::flat_abi_record(d, &tt.decls))
+        })
 }
 
 pub(crate) fn float_signature(f: &Function, tt: &TypeTable) -> bool {
@@ -17129,17 +21915,35 @@ pub(crate) fn float_signature(f: &Function, tt: &TypeTable) -> bool {
 /// carries a plain f64 as a `double` (GAPFIX-16). Signatures the adapter takes keep its ABI.
 pub(crate) fn typed_f64_scalars(f: &Function, tt: &TypeTable) -> bool {
     fn any_f64(tt: &TypeTable, g: &crate::gtype::GType) -> bool {
-        g.name == "f64" || g.name == ARRAY_F64 || holds_f64(tt, &g.name, &mut HashSet::new()) || g.args.iter().any(|a| any_f64(tt, a))
+        g.name == "f64"
+            || g.name == ARRAY_F64
+            || holds_f64(tt, &g.name, &mut HashSet::new())
+            || g.args.iter().any(|a| any_f64(tt, a))
     }
     let has = |ty: &str| any_f64(tt, &crate::gtype::GType::from_key(ty));
-    let scalar = |k: &str| matches!(k, "bool" | "f64") || crate::intwidth::of(k).is_some_and(|w| !w.is_char());
-    let flat = |ty: &str| tt.decl(ty).is_some_and(|d| crate::emit_common::flat_abi_record(d, &tt.decls));
-    let plain = (f.ret == "f64" || !has(&f.ret)) && f.params.iter().all(|p| !has(&p.ty) || p.ty == "f64" && !p.take && p.mode_pos.is_none());
+    let scalar = |k: &str| {
+        matches!(k, "bool" | "f64") || crate::intwidth::of(k).is_some_and(|w| !w.is_char())
+    };
+    let flat = |ty: &str| {
+        tt.decl(ty)
+            .is_some_and(|d| crate::emit_common::flat_abi_record(d, &tt.decls))
+    };
+    let plain = (f.ret == "f64" || !has(&f.ret))
+        && f.params
+            .iter()
+            .all(|p| !has(&p.ty) || p.ty == "f64" && !p.take && p.mode_pos.is_none());
     let any = f.ret == "f64" || f.params.iter().any(|p| p.ty == "f64");
     // the float adapter's own forms (f64_llvm_error's adapter branch)
     let adapter = (matches!(f.ret.as_str(), "unit" | "vec<f64>") || scalar(&f.ret) || flat(&f.ret))
-        && f.params.iter().all(|p| if p.take { p.ty == "vec<f64>" && p.mode_pos.is_none() } else {
-            flat(&p.ty) || p.mode_pos.is_none() && (scalar(&p.ty) || matches!(p.ty.as_str(), ARRAY_F64 | "str" | "array_u8" | "vec<f64>"))
+        && f.params.iter().all(|p| {
+            if p.take {
+                p.ty == "vec<f64>" && p.mode_pos.is_none()
+            } else {
+                flat(&p.ty)
+                    || p.mode_pos.is_none()
+                        && (scalar(&p.ty)
+                            || matches!(p.ty.as_str(), ARRAY_F64 | "str" | "array_u8" | "vec<f64>"))
+            }
         });
     // raw C entries keep the float adapter (its raw C forms, `[i64]` / `[bool]` slices included)
     plain && any && !adapter && !tt.raw_c && !sealed_signature(f, tt)
@@ -17171,14 +21975,21 @@ pub(crate) fn float_return_type(f: &Function) -> &str {
 
 pub(crate) fn float_param_type(p: &Param) -> String {
     let elem = match p.ty.as_str() {
-        "array" => Some("i64"), "array_u8" => Some("u8"), "array_bool" => Some("bool"), _ => None,
+        "array" => Some("i64"),
+        "array_u8" => Some("u8"),
+        "array_bool" => Some("bool"),
+        _ => None,
     };
     if let Some(elem) = elem {
         let mode = if p.mode_pos.is_some() { "mut " } else { "" };
         return format!("&{mode}[{elem}]");
     }
-    if p.mode_pos.is_some() { return format!("&mut {}", p.ty); }
-    if p.by_ref { return format!("&{}", p.ty); } // GAPFIX-14a S4a: a read `ref S` record parameter
+    if p.mode_pos.is_some() {
+        return format!("&mut {}", p.ty);
+    }
+    if p.by_ref {
+        return format!("&{}", p.ty);
+    } // GAPFIX-14a S4a: a read `ref S` record parameter
     match p.ty.as_str() {
         ARRAY_F64 => "&[f64]".into(),
         "str" => "&str".into(),
@@ -17204,20 +22015,37 @@ fn flat_bool_fields(tt: &TypeTable, ty: &str, path: &mut Vec<usize>, out: &mut V
     }
 }
 
-fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, entry: Option<&mut String>, target: AbiTarget, raw: bool) -> (String, String) {
+fn float_entry(
+    f: &Function,
+    tt: &TypeTable,
+    m: &mut Mod,
+    entry: Option<&mut String>,
+    target: AbiTarget,
+    raw: bool,
+) -> (String, String) {
     let callee = if entry.is_some() { "entry" } else { "body" };
     let (ir, binding, checks) = float_adapter(f, tt, m, callee, target, raw, false);
     // Leave the public C ABI intact. Only read-only Rust calls can use this second
     // signature. Raw manifest modes, inout and owned buffers retain all their checks.
     // Identical twins would force a shared out-of-line body in object builds.
-    if raw || f.ret == "vec<f64>" || f.params.iter().any(|p| p.take || p.mode_pos.is_some() || p.ty == "vec<f64>")
-        || !(checks || float_registers(tt, &f.ret, target).is_some()
-            || f.params.iter().any(|p| !p.by_ref && float_fields(tt, &p.ty).is_some())) {
+    if raw
+        || f.ret == "vec<f64>"
+        || f.params
+            .iter()
+            .any(|p| p.take || p.mode_pos.is_some() || p.ty == "vec<f64>")
+        || !(checks
+            || float_registers(tt, &f.ret, target).is_some()
+            || f.params
+                .iter()
+                .any(|p| !p.by_ref && float_fields(tt, &p.ty).is_some()))
+    {
         return (ir, binding);
     }
     // As for the word ABI, inline through the checked wrapper to avoid spilling the
     // aggregate again. The object emitter can still share large bodies between twins.
-    if let Some(check) = entry { typed_entry_inline(check); }
+    if let Some(check) = entry {
+        typed_entry_inline(check);
+    }
     let (typed, binding, _) = float_adapter(f, tt, m, callee, target, raw, true);
     (format!("{ir}\n\n{typed}"), binding)
 }
@@ -17227,8 +22055,10 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, entry: Option<&mut Str
 fn float_fields<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
     let d = tt.decl(ty)?;
     let TypeDecl::Struct(s) = d else { return None };
-    ((2..=4).contains(&s.fields.len()) && s.fields.iter().all(|f| f.ty == "f64")
-        && crate::emit_common::flat_abi_record(d, &tt.decls)).then_some(s)
+    ((2..=4).contains(&s.fields.len())
+        && s.fields.iter().all(|f| f.ty == "f64")
+        && crate::emit_common::flat_abi_record(d, &tt.decls))
+    .then_some(s)
 }
 
 // Match rustc's extern C return coercion. Other aggregates keep the explicit output pointer.
@@ -17241,7 +22071,15 @@ fn float_registers(tt: &TypeTable, ty: &str, target: AbiTarget) -> Option<(Strin
     }
 }
 
-fn float_adapter(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: AbiTarget, raw: bool, typed: bool) -> (String, String, bool) {
+fn float_adapter(
+    f: &Function,
+    tt: &TypeTable,
+    m: &mut Mod,
+    callee: &str,
+    target: AbiTarget,
+    raw: bool,
+    typed: bool,
+) -> (String, String, bool) {
     let suffix = if typed { "__typed" } else { "" };
     let symbol = format!("{}pruv_abi_{}{suffix}", m.sym_pre, mangle(&f.name));
     let mut external = Vec::new();
@@ -17270,7 +22108,10 @@ fn float_adapter(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target
     }
     for (i, p) in f.params.iter().enumerate() {
         params.push(format!("a{i}: {}", float_param_type(p)));
-        if tt.decl(&p.ty).is_some_and(|d| crate::emit_common::flat_abi_record(d, &tt.decls)) {
+        if tt
+            .decl(&p.ty)
+            .is_some_and(|d| crate::emit_common::flat_abi_record(d, &tt.decls))
+        {
             let ty = &p.ty;
             let lt = lty(ty);
             if let Some(s) = float_fields(tt, ty).filter(|_| typed && !p.by_ref) {
@@ -17279,7 +22120,9 @@ fn float_adapter(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target
                     external.push(format!("double %a{i}.{j}"));
                     rust_params.push(format!("a{i}_{j}: f64"));
                     args.push(format!("a{i}.{}", field.name));
-                    record_loads.push_str(&format!("  %record{i}.{j} = insertvalue {lt} {value}, double %a{i}.{j}, {j}\n"));
+                    record_loads.push_str(&format!(
+                        "  %record{i}.{j} = insertvalue {lt} {value}, double %a{i}.{j}, {j}\n"
+                    ));
                     value = format!("%record{i}.{j}");
                 }
                 internal.push(format!("{lt} {value}"));
@@ -17295,7 +22138,12 @@ fn float_adapter(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target
                     bool_checks.push_str(&format!("  %bf{i}.{k} = getelementptr {lt}, ptr %a{i}, i32 0{idx}\n  call void @pruv_check_bool_field(ptr %bf{i}.{k})\n"));
                     m.bool_checks = true;
                 }
-                regions.push((format!("%a{i}"), "1".into(), format!("ptrtoint (ptr getelementptr ({lt}, ptr null, i32 1) to i64)"), p.mode_pos.is_some()));
+                regions.push((
+                    format!("%a{i}"),
+                    "1".into(),
+                    format!("ptrtoint (ptr getelementptr ({lt}, ptr null, i32 1) to i64)"),
+                    p.mode_pos.is_some(),
+                ));
             }
             if p.mode_pos.is_some() {
                 rust_params.push(format!("a{i}: *mut {ty}"));
@@ -17303,7 +22151,11 @@ fn float_adapter(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target
                 internal.push(format!("ptr %a{i}"));
             } else {
                 rust_params.push(format!("a{i}: *const {ty}"));
-                args.push(if p.by_ref { format!("a{i}") } else { format!("&a{i}") });
+                args.push(if p.by_ref {
+                    format!("a{i}")
+                } else {
+                    format!("&a{i}")
+                });
                 record_loads.push_str(&format!("  %record{i} = load {lt}, ptr %a{i}\n"));
                 internal.push(format!("{lt} %record{i}"));
             }
@@ -17311,7 +22163,9 @@ fn float_adapter(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target
         }
         if p.ty == "vec<f64>" {
             if p.take {
-                prelude.push_str(&format!("let mut a{i} = ::std::mem::ManuallyDrop::new(a{i}); "));
+                prelude.push_str(&format!(
+                    "let mut a{i} = ::std::mem::ManuallyDrop::new(a{i}); "
+                ));
             }
             let data = if p.take { "as_mut_ptr" } else { "as_ptr" };
             if p.take {
@@ -17329,7 +22183,9 @@ fn float_adapter(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target
             } else {
                 internal.push(format!("ptr %v{i}"));
             }
-            desc_checks.push_str(&format!("  call void @pruv_owned_check_v1(ptr %v{i}, i64 8, i64 8)\n"));
+            desc_checks.push_str(&format!(
+                "  call void @pruv_owned_check_v1(ptr %v{i}, i64 8, i64 8)\n"
+            ));
             vec_loads.push_str(&format!("  %vd{i} = load ptr, ptr %v{i}\n  %vlp{i} = getelementptr inbounds i8, ptr %v{i}, i64 8\n  %vn{i} = load i64, ptr %vlp{i}\n"));
             regions.push((format!("%vd{i}"), format!("%vn{i}"), "8".into(), false));
             // GAPFIX-14c4 (audit): the 24-byte descriptor itself is storage an inout argument must not overlap
@@ -17340,7 +22196,10 @@ fn float_adapter(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target
             }
             continue;
         }
-        if matches!(p.ty.as_str(), ARRAY_F64 | "str" | "array_u8" | "array" | "array_bool") {
+        if matches!(
+            p.ty.as_str(),
+            ARRAY_F64 | "str" | "array_u8" | "array" | "array_bool"
+        ) {
             // R-6z1-7b (SD-LANG-34): a str next to f64 is the typed &str pair; the typed binding hands valid UTF-8
             let (elem, what) = match p.ty.as_str() {
                 "str" => ("u8", "str length"),
@@ -17352,7 +22211,11 @@ fn float_adapter(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target
 
             external.extend([format!("ptr %a{i}"), format!("i64 %n{i}")]);
             internal.extend([format!("ptr %a{i}"), format!("i64 %n{i}")]);
-            let (ptr, accessor) = if p.mode_pos.is_some() { ("mut", "as_mut_ptr") } else { ("const", "as_ptr") };
+            let (ptr, accessor) = if p.mode_pos.is_some() {
+                ("mut", "as_mut_ptr")
+            } else {
+                ("const", "as_ptr")
+            };
             rust_params.extend([format!("a{i}: *{ptr} {elem}"), format!("n{i}: i64")]);
             args.extend([format!("a{i}.{accessor}()"), format!("a{i}.len() as i64")]);
             // SPEC section 7: a raw array length outside 0..=2^40 stops the program before the body (exit 101).
@@ -17364,15 +22227,28 @@ fn float_adapter(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target
             // (after every length check, so the first bad length is reported first, as in the other raw entries).
             // The f64 entry symbol is C-linkable in every manifest mode, and its body reads the bytes with `!range`.
             if !typed && p.ty == "array_bool" {
-                bool_checks.push_str(&format!("  call void @pruv_check_bool(ptr %a{i}, i64 %n{i})\n"));
+                bool_checks.push_str(&format!(
+                    "  call void @pruv_check_bool(ptr %a{i}, i64 %n{i})\n"
+                ));
             }
             // GAPFIX14C3-B3: a C caller's `str` bytes are UTF-8 before the body reads them as text (exit 101 otherwise)
             if !typed && p.ty == "str" {
-                utf8_checks.push_str(&format!("  call void @pruv_check_utf8(ptr %a{i}, i64 %n{i})\n"));
+                utf8_checks.push_str(&format!(
+                    "  call void @pruv_check_utf8(ptr %a{i}, i64 %n{i})\n"
+                ));
             }
             {
-                let size = if matches!(p.ty.as_str(), ARRAY_F64 | "array") { "8" } else { "1" };
-                regions.push((format!("%a{i}"), format!("%n{i}"), size.into(), p.mode_pos.is_some()));
+                let size = if matches!(p.ty.as_str(), ARRAY_F64 | "array") {
+                    "8"
+                } else {
+                    "1"
+                };
+                regions.push((
+                    format!("%a{i}"),
+                    format!("%n{i}"),
+                    size.into(),
+                    p.mode_pos.is_some(),
+                ));
             }
             continue;
         }
@@ -17402,7 +22278,11 @@ fn float_adapter(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target
         m.overlap = true;
         m.uses_repr = true;
         // GAPFIX14C3-B3: the function identity the other raw entries print (`crate::f`)
-        let disp = m.fn_disp.get(&f.name).cloned().unwrap_or_else(|| f.name.clone());
+        let disp = m
+            .fn_disp
+            .get(&f.name)
+            .cloned()
+            .unwrap_or_else(|| f.name.clone());
         let name = m.string(&disp);
         let msg = m.string("inout argument overlaps another argument");
         let mut k = 0;
@@ -17419,9 +22299,15 @@ fn float_adapter(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target
     body.push_str(&handoffs);
     body.push_str(&record_loads);
     let result_vec = f.ret == "vec<f64>";
-    let result_record = tt.decl(&f.ret).is_some_and(|d| crate::emit_common::flat_abi_record(d, &tt.decls));
+    let result_record = tt
+        .decl(&f.ret)
+        .is_some_and(|d| crate::emit_common::flat_abi_record(d, &tt.decls));
     let public_ret = float_return_type(f);
-    let direct = if typed { float_registers(tt, &f.ret, target) } else { None };
+    let direct = if typed {
+        float_registers(tt, &f.ret, target)
+    } else {
+        None
+    };
     let (t, rt, rust_rt) = match f.ret.as_str() {
         _ if result_vec => ("void".into(), "void".into(), "()"),
         _ if result_record => match &direct {
@@ -17430,21 +22316,40 @@ fn float_adapter(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target
         },
         "unit" => ("void".into(), "void".into(), "()"),
         "bool" => ("i1".into(), "i64".into(), "i64"),
-        t => (lty(t), format!("{} {}", crate::abi::integer_extension(target, t), lty(t)), t),
+        t => (
+            lty(t),
+            format!("{} {}", crate::abi::integer_extension(target, t), lty(t)),
+            t,
+        ),
     };
     if (result_record && direct.is_none()) || result_vec {
         external.push("ptr %out".into());
-        let out_ty = if result_vec { "pruv_owned::PruvOwnedRaw" } else { public_ret };
+        let out_ty = if result_vec {
+            "pruv_owned::PruvOwnedRaw"
+        } else {
+            public_ret
+        };
         rust_params.push(format!("out: *mut {out_ty}"));
         prelude.push_str("let mut out = ::std::mem::MaybeUninit::uninit(); ");
         args.push("out.as_mut_ptr()".into());
-        if result_vec { internal.insert(0, "ptr %out".into()); }
+        if result_vec {
+            internal.insert(0, "ptr %out".into());
+        }
     }
     body.push_str(&take_copies);
-    let call = format!("call {t} @{}__pruv_{callee}({})", mangle(&f.name), internal.join(", "));
-    if t == "void" { body.push_str(&format!("  {call}\n")); }
-    else { body.push_str(&format!("  %r = {call}\n")); }
-    if takes_vec { body.push_str("  store ptr %handoff.prev, ptr @pruv_handoffs\n"); }
+    let call = format!(
+        "call {t} @{}__pruv_{callee}({})",
+        mangle(&f.name),
+        internal.join(", ")
+    );
+    if t == "void" {
+        body.push_str(&format!("  {call}\n"));
+    } else {
+        body.push_str(&format!("  %r = {call}\n"));
+    }
+    if takes_vec {
+        body.push_str("  store ptr %handoff.prev, ptr @pruv_handoffs\n");
+    }
     let conversion = if let Some((_, n)) = direct {
         let mut value = "poison".to_string();
         for j in 0..n {
@@ -17460,7 +22365,9 @@ fn float_adapter(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target
         body.push_str("  ret void");
         if result_vec {
             "; let raw = out.assume_init(); if raw.cap == 0 { ::std::vec::Vec::new() } else { ::std::vec::Vec::from_raw_parts(raw.data.cast(), raw.len as usize, raw.cap as usize) }"
-        } else { "" }
+        } else {
+            ""
+        }
     } else if t == "i1" {
         body.push_str("  %z = zext i1 %r to i64\n  ret i64 %z");
         " != 0"
@@ -17469,11 +22376,18 @@ fn float_adapter(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target
         ""
     };
     let attr = if typed { " alwaysinline" } else { "" };
-    let ir = format!("define {rt} @{symbol}({}){attr} {{\n{body}\n}}", external.join(", "));
+    let ir = format!(
+        "define {rt} @{symbol}({}){attr} {{\n{body}\n}}",
+        external.join(", ")
+    );
     let visibility = if raw { "pub(crate)" } else { "pub" };
     // Let Rust inline the text-to-scalar binding before ThinLTO imports the
     // checked kernel. Otherwise the caller can still pay for a binding call.
-    let inline = if typed && !result_record && f.params.iter().any(|p| p.ty == "str") { "#[inline]\n" } else { "" };
+    let inline = if typed && !result_record && f.params.iter().any(|p| p.ty == "str") {
+        "#[inline]\n"
+    } else {
+        ""
+    };
     let rust = format!("\n{inline}{visibility} fn {}({}) -> {public_ret} {{\n    unsafe extern \"C\" {{ #[link_name = \"{symbol}\"] fn entry({}) -> {rust_rt}; }}\n    unsafe {{ {prelude}entry({}){conversion} }}\n}}\n",
         f.name, params.join(", "), rust_params.join(", "), args.join(", "));
     (ir, rust, !bool_checks.is_empty() || !utf8_checks.is_empty())
@@ -17550,7 +22464,13 @@ bad:
 ";
 
 /// Generation with a chosen target ABI. SysV is byte-identical to gen_llvm.
-pub fn gen_llvm_for(prog: &Program, verified: bool, trust_callers: bool, budget: u64, target: AbiTarget) -> R<(String, String)> {
+pub fn gen_llvm_for(
+    prog: &Program,
+    verified: bool,
+    trust_callers: bool,
+    budget: u64,
+    target: AbiTarget,
+) -> R<(String, String)> {
     gen_llvm_any(prog, verified, trust_callers, budget, target).map_err(|e| match e {
         crate::codegen::GenError::Msg(m) => m,
         crate::codegen::GenError::Diag(p) => format!("{}: {}", p.code, p.message),
@@ -17579,7 +22499,15 @@ pub fn gen_llvm_any_ex(
     target: AbiTarget,
     foreign_checks: &str,
 ) -> Result<(String, String), crate::codegen::GenError> {
-    gen_llvm_any_ex_g4(prog, None, verified, trust_callers, budget, target, foreign_checks)
+    gen_llvm_any_ex_g4(
+        prog,
+        None,
+        verified,
+        trust_callers,
+        budget,
+        target,
+        foreign_checks,
+    )
 }
 
 /// `gen_llvm_any` for a checked program of explicit visibility mode (G4 A3; `g4` = None is `gen_llvm_any`).
@@ -17591,7 +22519,15 @@ pub fn gen_llvm_any_g4(
     budget: u64,
     target: AbiTarget,
 ) -> Result<(String, String), crate::codegen::GenError> {
-    gen_llvm_any_ex_g4(prog, g4, verified, trust_callers, budget, target, "requires")
+    gen_llvm_any_ex_g4(
+        prog,
+        g4,
+        verified,
+        trust_callers,
+        budget,
+        target,
+        "requires",
+    )
 }
 
 /// `gen_llvm_any_ex` with the explicit-mode data (G4 A3): explicit mode always goes through the specialization plan, which
@@ -17607,16 +22543,35 @@ pub fn gen_llvm_any_ex_g4(
 ) -> Result<(String, String), crate::codegen::GenError> {
     use crate::codegen::GenError;
     if !matches!(foreign_checks, "requires" | "all" | "off") {
-        return Err(GenError::Msg("foreign_checks must be requires, all or off".to_string()));
+        return Err(GenError::Msg(
+            "foreign_checks must be requires, all or off".to_string(),
+        ));
     }
     if crate::typeinfo::first_g3_use(prog).is_some() || g4.is_some() {
         let plan = crate::mono::specialize_g4(prog, g4).map_err(|e| match e {
             crate::mono::MonoError::Limit(p) => GenError::Diag(p),
             crate::mono::MonoError::Internal(m) => GenError::Msg(m),
         })?;
-        return gen_llvm_with_plan(prog, g4, &plan, verified, trust_callers, budget, target, foreign_checks, false);
+        return gen_llvm_with_plan(
+            prog,
+            g4,
+            &plan,
+            verified,
+            trust_callers,
+            budget,
+            target,
+            foreign_checks,
+            false,
+        );
     }
-    gen_llvm_concrete_ex(prog, verified, trust_callers, budget, target, foreign_checks)
+    gen_llvm_concrete_ex(
+        prog,
+        verified,
+        trust_callers,
+        budget,
+        target,
+        foreign_checks,
+    )
 }
 
 /// Generate from a specialization plan, preserving ABI checks that need source types.
@@ -17632,38 +22587,73 @@ pub fn gen_llvm_with_plan(
     napi_tables: bool,
 ) -> Result<(String, String), crate::codegen::GenError> {
     if let Some(e) = crate::bindings::llvm_param_abi_error(source, g4)
-        .or_else(|| crate::bindings::enum_specialization_error(source, &plan.program, g4)) {
+        .or_else(|| crate::bindings::enum_specialization_error(source, &plan.program, g4))
+    {
         return Err(crate::codegen::GenError::Diag(e));
     }
-    gen_llvm_with_specializations(&plan.program, verified, trust_callers, budget, target, foreign_checks, &plan.args, napi_tables)
+    gen_llvm_with_specializations(
+        &plan.program,
+        verified,
+        trust_callers,
+        budget,
+        target,
+        foreign_checks,
+        &plan.args,
+        napi_tables,
+    )
 }
 
 /// The generator proper, for a CONCRETE program (a plan.program of mono.rs, or a program without G3): no type parameter
 /// reaches it.
-pub fn gen_llvm_concrete(prog: &Program, verified: bool, trust_callers: bool, budget: u64, target: AbiTarget) -> R<(String, String)> {
-    gen_llvm_concrete_ex(prog, verified, trust_callers, budget, target, "requires").map_err(|e| match e {
-        crate::codegen::GenError::Msg(m) => m,
-        crate::codegen::GenError::Diag(p) => format!("{}: {}", p.code, p.message),
+pub fn gen_llvm_concrete(
+    prog: &Program,
+    verified: bool,
+    trust_callers: bool,
+    budget: u64,
+    target: AbiTarget,
+) -> R<(String, String)> {
+    gen_llvm_concrete_ex(prog, verified, trust_callers, budget, target, "requires").map_err(|e| {
+        match e {
+            crate::codegen::GenError::Msg(m) => m,
+            crate::codegen::GenError::Diag(p) => format!("{}: {}", p.code, p.message),
+        }
     })
 }
 
-fn typed_result_llvm_error(prog: &Program, specialized: &HashMap<String, Vec<crate::gtype::GType>>) -> Option<crate::diagnostic::PruvError> {
+fn typed_result_llvm_error(
+    prog: &Program,
+    specialized: &HashMap<String, Vec<crate::gtype::GType>>,
+) -> Option<crate::diagnostic::PruvError> {
     use crate::foreign_shim::{walk_stmts, Node};
     use crate::gtype::{format_type, is_g3_key, is_value, Decls, GType};
 
     let decls = |name: &str| {
-        prog.types.iter().find(|d| d.name() == name).map(|d| (
-            d.tparams().len(),
-            d.all_fields().iter().map(|f| GType::from_key(&f.ty)).collect(),
-        ))
+        prog.types.iter().find(|d| d.name() == name).map(|d| {
+            (
+                d.tparams().len(),
+                d.all_fields()
+                    .iter()
+                    .map(|f| GType::from_key(&f.ty))
+                    .collect(),
+            )
+        })
     };
     let in_type = |ty: &GType, in_decl| {
-        fn reject<'a>(ty: &'a GType, in_decl: bool, specialized: &'a HashMap<String, Vec<GType>>, decls: Decls) -> Option<&'a GType> {
+        fn reject<'a>(
+            ty: &'a GType,
+            in_decl: bool,
+            specialized: &'a HashMap<String, Vec<GType>>,
+            decls: Decls,
+        ) -> Option<&'a GType> {
             if ty.has_owned_value() && !owns_positive(&ty.to_key()) {
                 return Some(ty);
             }
             // textout G3: a user error type next to an owned Ok payload must be a value (no buffer to drop)
-            if ty.name == "result" && ty.args.len() == 2 && ty.has_owned_value() && !is_value(&ty.args[1], decls) {
+            if ty.name == "result"
+                && ty.args.len() == 2
+                && ty.has_owned_value()
+                && !is_value(&ty.args[1], decls)
+            {
                 return Some(ty);
             }
             if ty.has_string_error() {
@@ -17679,9 +22669,15 @@ fn typed_result_llvm_error(prog: &Program, specialized: &HashMap<String, Vec<cra
             } else {
                 &ty.args
             };
-            args.iter().find_map(|arg| reject(arg, in_decl, specialized, decls))
+            args.iter()
+                .find_map(|arg| reject(arg, in_decl, specialized, decls))
         }
-        reject(ty, in_decl, specialized, &decls).map(|hit| (format_type(hit), u8::from(hit.has_string_error()) + 2 * u8::from(hit.has_owned_value())))
+        reject(ty, in_decl, specialized, &decls).map(|hit| {
+            (
+                format_type(hit),
+                u8::from(hit.has_string_error()) + 2 * u8::from(hit.has_owned_value()),
+            )
+        })
     };
     let in_key = |key: &str, in_decl| {
         if is_g3_key(key) || specialized.contains_key(key) {
@@ -17698,26 +22694,52 @@ fn typed_result_llvm_error(prog: &Program, specialized: &HashMap<String, Vec<cra
             Expr::EnumCtor(x) => x.targs.as_ref(),
             _ => None,
         };
-        expr_ty(e).as_deref().and_then(|key| in_key(key, false))
+        expr_ty(e)
+            .as_deref()
+            .and_then(|key| in_key(key, false))
             .or_else(|| targs?.iter().find_map(|ty| in_type(ty, false)))
             .or_else(|| match e {
-                Expr::Call(x) => specialized.get(&x.name)?.iter().find_map(|ty| in_type(ty, false)),
+                Expr::Call(x) => specialized
+                    .get(&x.name)?
+                    .iter()
+                    .find_map(|ty| in_type(ty, false)),
                 _ => None,
             })
     };
     fn in_clause(e: &Expr, check: &impl Fn(&Expr) -> Option<(String, u8)>) -> Option<(String, u8)> {
-        check(e).or_else(|| crate::refine::kids(e).into_iter().find_map(|child| in_clause(child, check)))
+        check(e).or_else(|| {
+            crate::refine::kids(e)
+                .into_iter()
+                .find_map(|child| in_clause(child, check))
+        })
     }
 
     let decls = prog.types.iter().filter_map(|d| {
-        let ty = d.all_fields().into_iter().find_map(|f| in_key(&f.ty, true))?;
-        let name = prog.explicit.as_ref().and_then(|meta| meta.tdisp.get(d.name())).map_or(d.name(), String::as_str);
+        let ty = d
+            .all_fields()
+            .into_iter()
+            .find_map(|f| in_key(&f.ty, true))?;
+        let name = prog
+            .explicit
+            .as_ref()
+            .and_then(|meta| meta.tdisp.get(d.name()))
+            .map_or(d.name(), String::as_str);
         Some((d.line(), d.col(), name, ty))
     });
     let functions = prog.functions.iter().enumerate().filter_map(|(i, f)| {
-        let ty = f.params.iter().find_map(|p| in_key(&p.ty, false))
+        let ty = f
+            .params
+            .iter()
+            .find_map(|p| in_key(&p.ty, false))
             .or_else(|| in_key(&f.ret, false))
-            .or_else(|| f.requires.iter().chain(&f.ensures).chain(&f.decreases).chain(&f.cost).find_map(|e| in_clause(e, &in_expr)))
+            .or_else(|| {
+                f.requires
+                    .iter()
+                    .chain(&f.ensures)
+                    .chain(&f.decreases)
+                    .chain(&f.cost)
+                    .find_map(|e| in_clause(e, &in_expr))
+            })
             .or_else(|| {
                 let mut found = None;
                 walk_stmts(&f.body, &mut |node| {
@@ -17731,10 +22753,15 @@ fn typed_result_llvm_error(prog: &Program, specialized: &HashMap<String, Vec<cra
                 });
                 found
             })?;
-        let name = prog.explicit.as_ref().map_or(f.name.as_str(), |meta| meta.fns[i].disp.as_str());
+        let name = prog
+            .explicit
+            .as_ref()
+            .map_or(f.name.as_str(), |meta| meta.fns[i].disp.as_str());
         Some((f.line, f.col, name, ty))
     });
-    let (line, col, name, (ty, owned)) = decls.chain(functions).min_by_key(|(line, col, _, _)| (*line, *col))?;
+    let (line, col, name, (ty, owned)) = decls
+        .chain(functions)
+        .min_by_key(|(line, col, _, _)| (*line, *col))?;
     let detail = if owned >= 2 {
         "an owned payload combination that the llvm codegen layer does not support (Option of [f64] or Vec<f64>, or an owned Ok payload with an error that is not an integer, bool or value enum / struct)"
     } else if owned == 1 {
@@ -17743,7 +22770,10 @@ fn typed_result_llvm_error(prog: &Program, specialized: &HashMap<String, Vec<cra
         "a Result with a non-i64 error type, which the llvm codegen layer does not support yet"
     };
     Some(crate::diagnostic::PruvError::new(
-        "codegen", line, col, "unsupported_type",
+        "codegen",
+        line,
+        col,
+        "unsupported_type",
         format!("{name} uses {ty}, {detail}"),
         "use the Rust backend",
     ))
@@ -17758,7 +22788,16 @@ pub fn gen_llvm_concrete_ex(
     target: AbiTarget,
     foreign_checks: &str,
 ) -> Result<(String, String), crate::codegen::GenError> {
-    gen_llvm_with_specializations(prog, verified, trust_callers, budget, target, foreign_checks, &HashMap::new(), false)
+    gen_llvm_with_specializations(
+        prog,
+        verified,
+        trust_callers,
+        budget,
+        target,
+        foreign_checks,
+        &HashMap::new(),
+        false,
+    )
 }
 
 pub fn gen_llvm_with_specializations(
@@ -17773,50 +22812,94 @@ pub fn gen_llvm_with_specializations(
 ) -> Result<(String, String), crate::codegen::GenError> {
     use crate::codegen::GenError;
     if !matches!(foreign_checks, "requires" | "all" | "off") {
-        return Err(GenError::Msg("foreign_checks must be requires, all or off".to_string()));
+        return Err(GenError::Msg(
+            "foreign_checks must be requires, all or off".to_string(),
+        ));
     }
     if let Some(e) = crate::bindings::llvm_param_abi_error(prog, None) {
         return Err(GenError::Diag(e));
     }
     let native_views = llvm_program_copy(prog, false);
     let prog = native_views.as_ref().unwrap_or(prog);
-    if let Some(e) = crate::bindings::tuple_host_error(prog, None) { return Err(GenError::Diag(e)); }
+    if let Some(e) = crate::bindings::tuple_host_error(prog, None) {
+        return Err(GenError::Diag(e));
+    }
     // Built only when a host-facing function exists (the generator builds its own table later).
     let mut tt0 = None;
     // P9b-2: a method is never a host entry (R-6x-5), so its signature is not a host boundary
-    let methods: std::collections::HashSet<&str> = prog.methods.iter().map(|m| m.func.as_str()).collect();
+    let methods: std::collections::HashSet<&str> =
+        prog.methods.iter().map(|m| m.func.as_str()).collect();
     for (i, f) in prog.functions.iter().enumerate() {
         let mark = prog.explicit.as_ref().and_then(|meta| meta.fns.get(i));
-        let public = mark.is_some_and(|mark| mark.is_pub || mark.host_entry) && !methods.contains(f.name.as_str());
+        let public = mark.is_some_and(|mark| mark.is_pub || mark.host_entry)
+            && !methods.contains(f.name.as_str());
         // L-gaps 20: a module `pub` function (not a host entry) may pass `[T; N]` by value
-        let host = f.foreign.is_some() || mark.is_some_and(|mark| mark.host_entry) || prog.explicit.is_none();
+        let host = f.foreign.is_some()
+            || mark.is_some_and(|mark| mark.host_entry)
+            || prog.explicit.is_none();
         // P12a: only a host entry or a foreign fn is a host boundary; a module `pub` function is internal
         // An owned Rust entry has no C layout even when a record also contains narrow fields.
         let owned_host = mark.is_some_and(|m| m.host_entry)
-            && (crate::borrowed::record_result(f).is_some() || std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| { let tt = tt0.get_or_insert_with(|| crate::emit_common::make_type_table(prog)); sealed_record(tt, if t.starts_with("option<") { g_arg(t) } else { t }).is_some() || host_enum(tt,t).is_some() || host_tuple(tt,t).is_some() || enum_error_record(tt,t).is_some() || host_record_result(tt,t).is_some() })
-                || entry_record_result(tt0.get_or_insert_with(|| crate::emit_common::make_type_table(prog)), f).is_some()
-                || tt0.as_ref().is_some_and(|tt| !tt.raw_c &&
-                    host_record_any(tt, host_option_payload(&f.ret).unwrap_or(&f.ret)).is_some_and(flat_owned_param_record))
-                || crate::gtype::key_is_collection(&f.ret) || f.params.iter().any(|p|
-                crate::gtype::key_is_collection(&p.ty)
-                    || p.mode_pos.is_some() && !crate::gtype::GType::from_key(&p.ty).is_array()));
+            && (crate::borrowed::record_result(f).is_some()
+                || std::iter::once(&f.ret)
+                    .chain(f.params.iter().map(|p| &p.ty))
+                    .any(|t| {
+                        let tt =
+                            tt0.get_or_insert_with(|| crate::emit_common::make_type_table(prog));
+                        sealed_record(
+                            tt,
+                            if t.starts_with("option<") {
+                                g_arg(t)
+                            } else {
+                                t
+                            },
+                        )
+                        .is_some()
+                            || host_enum(tt, t).is_some()
+                            || host_tuple(tt, t).is_some()
+                            || enum_error_record(tt, t).is_some()
+                            || host_record_result(tt, t).is_some()
+                    })
+                || entry_record_result(
+                    tt0.get_or_insert_with(|| crate::emit_common::make_type_table(prog)),
+                    f,
+                )
+                .is_some()
+                || tt0.as_ref().is_some_and(|tt| {
+                    !tt.raw_c
+                        && host_record_any(tt, host_option_payload(&f.ret).unwrap_or(&f.ret))
+                            .is_some_and(flat_owned_param_record)
+                })
+                || crate::gtype::key_is_collection(&f.ret)
+                || f.params.iter().any(|p| {
+                    crate::gtype::key_is_collection(&p.ty)
+                        || p.mode_pos.is_some() && !crate::gtype::GType::from_key(&p.ty).is_array()
+                }));
         // GAPFIX-18: an owned host entry with an unsupported narrow position (e.g. `-> Option<E>` with an Option<u32>
         // payload) gets the same structured refusal instead of the bindings' internal error
         if public && f.foreign.is_none() && host && {
             let table = tt0.get_or_insert_with(|| crate::emit_common::make_type_table(prog));
-            let extended = prog.g9.as_ref().is_some_and(|meta|
-                std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|ty| meta.extended.contains(ty)));
+            let extended = prog.g9.as_ref().is_some_and(|meta| {
+                std::iter::once(&f.ret)
+                    .chain(f.params.iter().map(|p| &p.ty))
+                    .any(|ty| meta.extended.contains(ty))
+            });
             crate::emit_common::has_llvm_unsupported_int_sig(f, table)
                 || !owned_host && (extended || prog.raw_entries.as_deref() == Some("c")) && {
                     // GAPFIX-7b audit: a native record param's own narrow fields have a C layout; other params still count
                     let mut rest = f.clone();
-                    rest.params.retain(|p| host_record_param(table, p).is_none());
+                    rest.params
+                        .retain(|p| host_record_param(table, p).is_none());
                     crate::emit_common::has_int_sig(&rest, table, true)
                 }
         } {
             return Err(GenError::Diag(crate::diagnostic::PruvError::new(
-                "codegen", f.line, f.col, "small_int_unsupported",
-                crate::emit_common::SMALL_INT_HOST_MESSAGE, "use the Rust backend",
+                "codegen",
+                f.line,
+                f.col,
+                "small_int_unsupported",
+                crate::emit_common::SMALL_INT_HOST_MESSAGE,
+                "use the Rust backend",
             )));
         }
     }
@@ -17825,8 +22908,12 @@ pub fn gen_llvm_with_specializations(
     }
     if let Some((line, col)) = prog.contract_vec_slice {
         return Err(GenError::Diag(crate::diagnostic::PruvError::new(
-            "codegen", line, col, "unsupported_type",
-            "a borrowed vector slice argument needs the Rust backend", "use the Rust backend",
+            "codegen",
+            line,
+            col,
+            "unsupported_type",
+            "a borrowed vector slice argument needs the Rust backend",
+            "use the Rust backend",
         )));
     }
     if let Some(e) = typed_result_llvm_error(prog, specialized) {
@@ -17841,7 +22928,16 @@ pub fn gen_llvm_with_specializations(
     if let Some(e) = g6_llvm_error(prog) {
         return Err(GenError::Diag(e));
     }
-    gen_llvm_body(prog, verified, trust_callers, budget, target, foreign_checks, napi_tables).map_err(decode_llvm_error)
+    gen_llvm_body(
+        prog,
+        verified,
+        trust_callers,
+        budget,
+        target,
+        foreign_checks,
+        napi_tables,
+    )
+    .map_err(decode_llvm_error)
 }
 
 fn decode_llvm_error(s: String) -> crate::codegen::GenError {
@@ -17851,7 +22947,12 @@ fn decode_llvm_error(s: String) -> crate::codegen::GenError {
         let line = parts.next().and_then(|x| x.parse().ok()).unwrap_or(0);
         let col = parts.next().and_then(|x| x.parse().ok()).unwrap_or(0);
         return GenError::Diag(crate::diagnostic::PruvError::new(
-            "codegen", line, col, "unsupported_type", parts.next().unwrap_or(""), "use the Rust backend",
+            "codegen",
+            line,
+            col,
+            "unsupported_type",
+            parts.next().unwrap_or(""),
+            "use the Rust backend",
         ));
     }
     match s.strip_prefix(G6_DIAG_TAG) {
@@ -17868,19 +22969,22 @@ fn decode_llvm_error(s: String) -> crate::codegen::GenError {
                 G6_UNSUPPORTED_FIX,
             ))
         }
-        None => match s
-            .strip_prefix(G9_DIAG_TAG)
-            .map(|r| (r, "runtime requires"))
-            .or_else(|| s.strip_prefix(G9_COST_DIAG_TAG).map(|r| (r, "kept cost clause")))
-        {
-            // G9 A3: FnGen.g9_unsupported (a contract operand the LLVM backend cannot evaluate); LG15 (G-LG12-5):
-            // the message names the clause being evaluated
-            Some((rest, clause)) => {
-                let mut it = rest.splitn(3, ':');
-                let line: i64 = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
-                let col: i64 = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
-                let what = it.next().unwrap_or("");
-                GenError::Diag(crate::diagnostic::PruvError::new(
+        None => {
+            match s
+                .strip_prefix(G9_DIAG_TAG)
+                .map(|r| (r, "runtime requires"))
+                .or_else(|| {
+                    s.strip_prefix(G9_COST_DIAG_TAG)
+                        .map(|r| (r, "kept cost clause"))
+                }) {
+                // G9 A3: FnGen.g9_unsupported (a contract operand the LLVM backend cannot evaluate); LG15 (G-LG12-5):
+                // the message names the clause being evaluated
+                Some((rest, clause)) => {
+                    let mut it = rest.splitn(3, ':');
+                    let line: i64 = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+                    let col: i64 = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+                    let what = it.next().unwrap_or("");
+                    GenError::Diag(crate::diagnostic::PruvError::new(
                     "codegen",
                     line,
                     col,
@@ -17888,14 +22992,14 @@ fn decode_llvm_error(s: String) -> crate::codegen::GenError {
                     &format!("{} is not supported in a {} by the llvm codegen layer yet", what, clause),
                     "compare tags with is_variant and fields with variant_field, or move the check into the body",
                 ))
-            }
-            None => match s.strip_prefix(EQR_DIAG_TAG) {
-                Some(rest) => {
-                    let mut it = rest.splitn(3, ':');
-                    let line: i64 = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
-                    let col: i64 = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
-                    let what = it.next().unwrap_or("");
-                    GenError::Diag(crate::diagnostic::PruvError::new(
+                }
+                None => match s.strip_prefix(EQR_DIAG_TAG) {
+                    Some(rest) => {
+                        let mut it = rest.splitn(3, ':');
+                        let line: i64 = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+                        let col: i64 = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+                        let what = it.next().unwrap_or("");
+                        GenError::Diag(crate::diagnostic::PruvError::new(
                         "codegen",
                         line,
                         col,
@@ -17903,15 +23007,15 @@ fn decode_llvm_error(s: String) -> crate::codegen::GenError {
                         &format!("eq_range is not supported by the llvm codegen layer for this {} yet", what),
                         "compare the elements in a loop, or use the Rust backend",
                     ))
-                }
-                None => match s.strip_prefix(CPR_DIAG_TAG) {
-                    Some(rest) => {
-                        let mut it = rest.splitn(4, ':');
-                        let builtin = it.next().unwrap_or("");
-                        let line: i64 = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
-                        let col: i64 = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
-                        let what = it.next().unwrap_or("");
-                        GenError::Diag(crate::diagnostic::PruvError::new(
+                    }
+                    None => match s.strip_prefix(CPR_DIAG_TAG) {
+                        Some(rest) => {
+                            let mut it = rest.splitn(4, ':');
+                            let builtin = it.next().unwrap_or("");
+                            let line: i64 = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+                            let col: i64 = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+                            let what = it.next().unwrap_or("");
+                            GenError::Diag(crate::diagnostic::PruvError::new(
                             "codegen",
                             line,
                             col,
@@ -17919,11 +23023,12 @@ fn decode_llvm_error(s: String) -> crate::codegen::GenError {
                             &format!("{builtin} is not supported by the llvm codegen layer for this {} yet", what),
                             "copy the elements in a loop, or use the Rust backend",
                         ))
-                    }
-                    None => GenError::Msg(s),
+                        }
+                        None => GenError::Msg(s),
+                    },
                 },
-            },
-        },
+            }
+        }
     }
 }
 
@@ -17937,21 +23042,32 @@ fn decode_llvm_error(s: String) -> crate::codegen::GenError {
 fn requires_bound_elems(f: &Function, q: &str) -> bool {
     fn conj<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
         match e {
-            Expr::Binary(b) if b.op == "&&" => { conj(&b.left, out); conj(&b.right, out); }
+            Expr::Binary(b) if b.op == "&&" => {
+                conj(&b.left, out);
+                conj(&b.right, out);
+            }
             _ => out.push(e),
         }
     }
-    let lit = |e: &Expr| match e { Expr::IntLit(l) => l.value.parse::<i128>().ok(), _ => None };
+    let lit = |e: &Expr| match e {
+        Expr::IntLit(l) => l.value.parse::<i128>().ok(),
+        _ => None,
+    };
     let is_q = |e: &Expr| matches!(e, Expr::Var(v) if v.name == q);
-    let len_of = |e: &Expr, k: &str| matches!(e, Expr::Call(c) if c.name == "len" && c.args.len() == 1
-        && matches!(&c.args[0], Expr::Index(x) if is_q(&x.array) && matches!(&*x.index, Expr::Var(v) if v.name == k)));
+    let len_of = |e: &Expr, k: &str| {
+        matches!(e, Expr::Call(c) if c.name == "len" && c.args.len() == 1
+        && matches!(&c.args[0], Expr::Index(x) if is_q(&x.array) && matches!(&*x.index, Expr::Var(v) if v.name == k)))
+    };
     let mut top = Vec::new();
     for r in &f.requires {
         conj(r, &mut top);
     }
     // the range may be `len(r)` of any `r` a top-level `len(a) == len(b)` chain ties to `q`
     let len_var = |e: &Expr| match e {
-        Expr::Call(c) if c.name == "len" && c.args.len() == 1 => match &c.args[0] { Expr::Var(v) => Some(v.name.clone()), _ => None },
+        Expr::Call(c) if c.name == "len" && c.args.len() == 1 => match &c.args[0] {
+            Expr::Var(v) => Some(v.name.clone()),
+            _ => None,
+        },
         _ => None,
     };
     let mut same: Vec<String> = vec![q.to_string()];
@@ -17959,12 +23075,20 @@ fn requires_bound_elems(f: &Function, q: &str) -> bool {
         let before = same.len();
         for e in &top {
             if let Expr::Binary(b) = e {
-                if let (true, Some(l), Some(r)) = (b.op == "==", len_var(&b.left), len_var(&b.right)) {
-                    if same.contains(&l) && !same.contains(&r) { same.push(r); } else if same.contains(&r) && !same.contains(&l) { same.push(l); }
+                if let (true, Some(l), Some(r)) =
+                    (b.op == "==", len_var(&b.left), len_var(&b.right))
+                {
+                    if same.contains(&l) && !same.contains(&r) {
+                        same.push(r);
+                    } else if same.contains(&r) && !same.contains(&l) {
+                        same.push(l);
+                    }
                 }
             }
         }
-        if same.len() == before { break; }
+        if same.len() == before {
+            break;
+        }
     }
     top.iter().any(|e| match e {
         Expr::Quant(x) if x.kind == "forall" && lit(&x.lo) == Some(0) && len_var(&x.hi).is_some_and(|r| same.contains(&r)) => {
@@ -17980,7 +23104,8 @@ fn requires_bound_elems(f: &Function, q: &str) -> bool {
 // A host view projects each element into a reusable scratch slot. A list
 // retaining the projection needs stable slots for both parameters and Some binders.
 fn retains_host_element(c: &Call, source: &str) -> bool {
-    c.name == "vec_push" && matches!(c.args.first(), Some(Expr::InoutArg(_)))
+    c.name == "vec_push"
+        && matches!(c.args.first(), Some(Expr::InoutArg(_)))
         && matches!(c.args.get(1), Some(Expr::Call(get)) if get.name == "vec_get"
             && matches!(get.args.first(), Some(Expr::Var(v)) if v.name == source)
             && get.ty.as_deref().is_some_and(crate::typeinfo::is_user_type))
@@ -17992,20 +23117,36 @@ fn retains_host_element(c: &Call, source: &str) -> bool {
 /// only as `len(p)` or `vec_get(p, i)`: the length is the host length (proofs and bound checks read the same value) and
 /// each `vec_get` fills a mirror element view through the binding's `pruv_hl_<f>_<p>` shim (its touched parts only;
 /// LTO inlines it). Any other mention keeps the mirror array path. The raw C entry keeps the mirror ABI.
-pub(crate) fn host_view_params(prog: &Program, tt: &TypeTable, verified: bool) -> HashSet<(String, String)> {
+pub(crate) fn host_view_params(
+    prog: &Program,
+    tt: &TypeTable,
+    verified: bool,
+) -> HashSet<(String, String)> {
     use crate::foreign_shim::{walk_expr, Node};
     let mut out = HashSet::new();
     let Some(x) = &prog.explicit else { return out };
-    if !verified { return out; }
-    let fns: HashMap<&str, &Function> = prog.functions.iter().map(|f| (f.name.as_str(), f)).collect();
+    if !verified {
+        return out;
+    }
+    let fns: HashMap<&str, &Function> = prog
+        .functions
+        .iter()
+        .map(|f| (f.name.as_str(), f))
+        .collect();
     let plain = |f: &Function, q: &str, ty: &str| -> bool {
-        f.foreign.is_none() && !f.trusted() && !crate::emit_common::is_spec_fn(&f.name)
-            && f.params.iter().any(|p| p.name == q && p.ty == ty && !p.take && p.mode_pos.is_none() && !p.by_ref)
+        f.foreign.is_none()
+            && !f.trusted()
+            && !crate::emit_common::is_spec_fn(&f.name)
+            && f.params
+                .iter()
+                .any(|p| p.name == q && p.ty == ty && !p.take && p.mode_pos.is_none() && !p.by_ref)
     };
     // the callee parameters `q` is passed to whole, or None when some mention does not qualify
     let local = |f: &Function, q: &str, ty: &str| -> Option<Vec<(String, String)>> {
         // A returned list resolves even an empty result against stable mirror slots.
-        if crate::borrowed::record_list_result(f).is_some() && f.borrow_from.iter().flatten().any(|name| name == q) {
+        if crate::borrowed::record_list_result(f).is_some()
+            && f.borrow_from.iter().flatten().any(|name| name == q)
+        {
             return None;
         }
         let whole = |a: &Expr| matches!(a, Expr::Var(v) if v.name == q);
@@ -18019,18 +23160,30 @@ pub(crate) fn host_view_params(prog: &Program, tt: &TypeTable, verified: bool) -
             Node::Expr(Expr::Move(v)) if v.name == q => bad = true,
             Node::Expr(Expr::Call(c)) if c.args.iter().any(whole) => {
                 if !fns.contains_key(c.name.as_str()) {
-                    if c.args.first().is_some_and(whole) && (c.name == "len" && c.args.len() == 1
-                        || !contract.get() && c.name == "vec_get" && c.args.len() == 2 && !whole(&c.args[1])) {
+                    if c.args.first().is_some_and(whole)
+                        && (c.name == "len" && c.args.len() == 1
+                            || !contract.get()
+                                && c.name == "vec_get"
+                                && c.args.len() == 2
+                                && !whole(&c.args[1]))
+                    {
                         ok += 1;
                     }
                     return;
                 }
-                if contract.get() { return; }
+                if contract.get() {
+                    return;
+                }
                 let h = fns[c.name.as_str()];
                 for (k, a) in c.args.iter().enumerate() {
-                    if !whole(a) { continue; }
+                    if !whole(a) {
+                        continue;
+                    }
                     match h.params.get(k) {
-                        Some(hp) if plain(h, &hp.name, ty) => { ok += 1; edges.push((h.name.clone(), hp.name.clone())); }
+                        Some(hp) if plain(h, &hp.name, ty) => {
+                            ok += 1;
+                            edges.push((h.name.clone(), hp.name.clone()));
+                        }
                         _ => bad = true,
                     }
                 }
@@ -18049,18 +23202,29 @@ pub(crate) fn host_view_params(prog: &Program, tt: &TypeTable, verified: bool) -
     };
     for (f, mk) in prog.functions.iter().zip(&x.fns) {
         // LG7-9 (R-6g-14a): an inout buffer entry keeps its `__typed` symbol (no host-view twin)
-        if !mk.host_entry || f.params.iter().any(|p| mixed_vec_string(tt, f, p) || host_inout_buffer(p)) { continue; }
+        if !mk.host_entry
+            || f.params
+                .iter()
+                .any(|p| mixed_vec_string(tt, f, p) || host_inout_buffer(p))
+        {
+            continue;
+        }
         for p in &f.params {
             // GAPFIX-34 (LMAPGF31-G1): a read `Option<Vec<R>>` the body only matches on, its `Some` binder used only as
             // `len(v)` / `vec_get(v, i)`: the binding passes `Some` of the hand buffer and the binder reads elements
             // through the same shim as a `Vec<R>` host view
-            if plain(f, &p.name, &p.ty) && hv_option_root(tt, &p.ty).is_some() && hv_option_binder(f, &p.name).is_some() {
+            if plain(f, &p.name, &p.ty)
+                && hv_option_root(tt, &p.ty).is_some()
+                && hv_option_binder(f, &p.name).is_some()
+            {
                 out.insert((f.name.clone(), p.name.clone()));
                 continue;
             }
             // GAPFIX-34 (LMAPGF31-G2): a read `Vec<E>` of value enums too (each `vec_get` views element i with `view_<E>`)
-            if !plain(f, &p.name, &p.ty) || host_vec_struct_any(tt, &p.ty).is_none() && host_vec_enum(tt, &p.ty).is_none()
-                || !host_descriptor(tt, &p.ty) {
+            if !plain(f, &p.name, &p.ty)
+                || host_vec_struct_any(tt, &p.ty).is_none() && host_vec_enum(tt, &p.ty).is_none()
+                || !host_descriptor(tt, &p.ty)
+            {
                 continue;
             }
             let mut closure: Vec<(String, String)> = vec![(f.name.clone(), p.name.clone())];
@@ -18070,11 +23234,22 @@ pub(crate) fn host_view_params(prog: &Program, tt: &TypeTable, verified: bool) -
                 let (g, q) = closure[i].clone();
                 i += 1;
                 match local(fns[g.as_str()], &q, &p.ty) {
-                    Some(edges) => for e in edges { if !closure.contains(&e) { closure.push(e); } },
-                    None => { fine = false; break; }
+                    Some(edges) => {
+                        for e in edges {
+                            if !closure.contains(&e) {
+                                closure.push(e);
+                            }
+                        }
+                    }
+                    None => {
+                        fine = false;
+                        break;
+                    }
                 }
             }
-            if fine { out.insert((f.name.clone(), p.name.clone())); }
+            if fine {
+                out.insert((f.name.clone(), p.name.clone()));
+            }
         }
     }
     out
@@ -18082,7 +23257,8 @@ pub(crate) fn host_view_params(prog: &Program, tt: &TypeTable, verified: bool) -
 
 /// GAPFIX-34 (LMAPGF31-G1): the element record of a read `Option<Vec<R>>` entry param that may cross as a host view
 pub(crate) fn hv_option_root<'a>(tt: &TypeTable, ty: &'a str) -> Option<&'a str> {
-    opt_vec_elem_option(tt, ty).filter(|_| host_option_payload(ty).is_some_and(|t| host_vec_struct_any(tt, t).is_some()))
+    opt_vec_elem_option(tt, ty)
+        .filter(|_| host_option_payload(ty).is_some_and(|t| host_vec_struct_any(tt, t).is_some()))
 }
 
 /// GAPFIX-34: for an `Option<Vec<R>>` host-view root `q` of `f`, the name of its `Some` binder (empty when no arm binds
@@ -18091,27 +23267,49 @@ pub(crate) fn hv_option_root<'a>(tt: &TypeTable, ty: &'a str) -> Option<&'a str>
 pub(crate) fn hv_option_binder(f: &Function, q: &str) -> Option<String> {
     use crate::foreign_shim::{walk_expr, Node};
     let mut in_contract = 0usize;
-    for e in &f.requires { walk_expr(e, &mut |n| match n {
-        Node::Expr(Expr::Var(v)) if v.name == q => in_contract += 1,
-        Node::Expr(Expr::Move(v)) if v.name == q => in_contract += 1,
-        _ => {}
-    }); }
+    for e in &f.requires {
+        walk_expr(e, &mut |n| match n {
+            Node::Expr(Expr::Var(v)) if v.name == q => in_contract += 1,
+            Node::Expr(Expr::Move(v)) if v.name == q => in_contract += 1,
+            _ => {}
+        });
+    }
     let mut matches = Vec::new();
     exec_matches(&f.body, &mut matches);
-    let on_q: Vec<_> = matches.iter().filter(|m| matches!(&m.scrutinee, Expr::Var(v) if v.name == q)).collect();
+    let on_q: Vec<_> = matches
+        .iter()
+        .filter(|m| matches!(&m.scrutinee, Expr::Var(v) if v.name == q))
+        .collect();
     // (a read param's match is a borrow match, R-6e-31h: the binder views the payload and nothing moves)
-    if in_contract != 0 || on_q.len() != 1 { return None; }
+    if in_contract != 0 || on_q.len() != 1 {
+        return None;
+    }
     let mut binder = String::new();
     for arm in &on_q[0].arms {
-        if arm.pats.iter().any(|p| p.is_some()) { return None; }
-        if arm.ctor == "Some" { if let Some(b) = arm.binders.first().filter(|b| b.as_str() != "_") { binder = b.clone(); } }
+        if arm.pats.iter().any(|p| p.is_some()) {
+            return None;
+        }
+        if arm.ctor == "Some" {
+            if let Some(b) = arm.binders.first().filter(|b| b.as_str() != "_") {
+                binder = b.clone();
+            }
+        }
     }
     let mut decls = f.params.iter().filter(|p| p.name == binder).count();
-    for m in &matches { for arm in &m.arms { decls += arm.binders.iter().filter(|b| **b == binder).count(); } }
+    for m in &matches {
+        for arm in &m.arms {
+            decls += arm.binders.iter().filter(|b| **b == binder).count();
+        }
+    }
     let (mut q_uses, mut b_uses, mut b_ok, mut bad) = (0usize, 0usize, 0usize, false);
     let is_b = |e: &Expr| matches!(e, Expr::Var(v) if v.name == binder);
     walk_exec_stmts(&f.body, &mut |n| match n {
-        Node::Let(l) => if l.name == binder || l.name == q { decls += 1; bad |= l.name == q; },
+        Node::Let(l) => {
+            if l.name == binder || l.name == q {
+                decls += 1;
+                bad |= l.name == q;
+            }
+        }
         Node::Expr(Expr::Call(c)) if crate::ast::ValueMatch::matches(c) => {
             for arm in crate::ast::ValueMatch::arms(c) {
                 decls += arm.binders.iter().filter(|b| **b == binder).count();
@@ -18121,9 +23319,17 @@ pub(crate) fn hv_option_binder(f: &Function, q: &str) -> Option<String> {
         Node::Expr(Expr::Var(v)) if v.name == q => q_uses += 1,
         Node::Expr(Expr::Move(v)) if v.name == q || v.name == binder => bad = true,
         Node::Expr(Expr::Var(v)) if !binder.is_empty() && v.name == binder => b_uses += 1,
-        Node::Expr(Expr::Call(c)) if !binder.is_empty() && retains_host_element(c, &binder) => bad = true,
-        Node::Expr(Expr::Call(c)) if !binder.is_empty() && c.args.first().is_some_and(is_b)
-            && (c.name == "len" && c.args.len() == 1 || c.name == "vec_get" && c.args.len() == 2 && !is_b(&c.args[1])) => b_ok += 1,
+        Node::Expr(Expr::Call(c)) if !binder.is_empty() && retains_host_element(c, &binder) => {
+            bad = true
+        }
+        Node::Expr(Expr::Call(c))
+            if !binder.is_empty()
+                && c.args.first().is_some_and(is_b)
+                && (c.name == "len" && c.args.len() == 1
+                    || c.name == "vec_get" && c.args.len() == 2 && !is_b(&c.args[1])) =>
+        {
+            b_ok += 1
+        }
         _ => {}
     });
     (!bad && q_uses == 1 && b_uses == b_ok && (binder.is_empty() || decls == 1)).then_some(binder)
@@ -18135,18 +23341,48 @@ fn walk_exec_stmts(stmts: &[Stmt], f: &mut dyn FnMut(crate::foreign_shim::Node<'
     use crate::foreign_shim::{walk_expr, Node};
     for s in stmts {
         match s {
-            Stmt::Let(l) => { f(Node::Let(l)); walk_expr(&l.value, f); }
+            Stmt::Let(l) => {
+                f(Node::Let(l));
+                walk_expr(&l.value, f);
+            }
             Stmt::Assign(a) => walk_expr(&a.value, f),
-            Stmt::IndexAssign(a) => { walk_expr(&a.index, f); walk_expr(&a.value, f); }
-            Stmt::If(i) => { walk_expr(&i.cond, f); walk_exec_stmts(&i.then, f); walk_exec_stmts(&i.els, f); }
-            Stmt::While(w) => { walk_expr(&w.cond, f); walk_exec_stmts(&w.body, f); }
-            Stmt::ForMap(w) => { f(Node::ForMap(w)); walk_expr(&w.place, f); walk_exec_stmts(&w.body, f); }
+            Stmt::IndexAssign(a) => {
+                walk_expr(&a.index, f);
+                walk_expr(&a.value, f);
+            }
+            Stmt::If(i) => {
+                walk_expr(&i.cond, f);
+                walk_exec_stmts(&i.then, f);
+                walk_exec_stmts(&i.els, f);
+            }
+            Stmt::While(w) => {
+                walk_expr(&w.cond, f);
+                walk_exec_stmts(&w.body, f);
+            }
+            Stmt::ForMap(w) => {
+                f(Node::ForMap(w));
+                walk_expr(&w.place, f);
+                walk_exec_stmts(&w.body, f);
+            }
             Stmt::Break(_) | Stmt::Continue(_) | Stmt::Assert(_) => {}
-            Stmt::Return(r) => if let Some(v) = &r.value { walk_expr(v, f); },
-            Stmt::Par(x) => for c in &x.calls { walk_expr(c, f); },
+            Stmt::Return(r) => {
+                if let Some(v) = &r.value {
+                    walk_expr(v, f);
+                }
+            }
+            Stmt::Par(x) => {
+                for c in &x.calls {
+                    walk_expr(c, f);
+                }
+            }
             Stmt::ExprStmt(x) => walk_expr(&x.expr, f),
             Stmt::FieldAssign(x) => walk_expr(&x.value, f),
-            Stmt::Match(m) => { walk_expr(&m.scrutinee, f); for arm in &m.arms { walk_exec_stmts(&arm.body, f); } }
+            Stmt::Match(m) => {
+                walk_expr(&m.scrutinee, f);
+                for arm in &m.arms {
+                    walk_exec_stmts(&arm.body, f);
+                }
+            }
         }
     }
 }
@@ -18156,68 +23392,128 @@ fn walk_exec_stmts(stmts: &[Stmt], f: &mut dyn FnMut(crate::foreign_shim::Node<'
 /// `variant` is None, else payload `at` of variant `variant` of the enum in that field. The body reads it only through
 /// `len` and `vec_get`, each `vec_get` filling a mirror view of one element through the nested shim (host_view_nested_shim).
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct HvNested { pub field: String, pub variant: Option<String>, pub at: usize, pub elem: String }
+pub(crate) struct HvNested {
+    pub field: String,
+    pub variant: Option<String>,
+    pub at: usize,
+    pub elem: String,
+}
 
 /// GAPFIX-31: the nested vectors of each host-view root (host_view_params) that cross as host buffers. A candidate (see
 /// HvNested) qualifies when, in every function the root reaches whole (the host_view_params closure), each `vec_get` of
 /// the root is the value of a `let` whose name is used only through field reads, the candidate field only as a `match`
 /// scrutinee (or `is_variant` operand) whose arm binder for the payload is used only as `len(t)` / `vec_get(t, i)`
 /// (form with a variant), or only as `len(x.f)` / `vec_get(x.f, i)` (plain field). Names must be declared once.
-pub(crate) fn host_view_nested(prog: &Program, tt: &TypeTable, roots: &HashSet<(String, String)>) -> HashMap<(String, String), Vec<HvNested>> {
-    let fns: HashMap<String, &Function> = prog.functions.iter().map(|f| (f.name.clone(), f)).collect();
+pub(crate) fn host_view_nested(
+    prog: &Program,
+    tt: &TypeTable,
+    roots: &HashSet<(String, String)>,
+) -> HashMap<(String, String), Vec<HvNested>> {
+    let fns: HashMap<String, &Function> =
+        prog.functions.iter().map(|f| (f.name.clone(), f)).collect();
     let mut out = HashMap::new();
     for (rf, rp) in roots {
-        let Some(f) = fns.get(rf.as_str()) else { continue };
-        let Some(p) = f.params.iter().find(|p| &p.name == rp) else { continue };
+        let Some(f) = fns.get(rf.as_str()) else {
+            continue;
+        };
+        let Some(p) = f.params.iter().find(|p| &p.name == rp) else {
+            continue;
+        };
         // GAPFIX-34 audit #3: an `Option<Vec<R>>` root is read through its `Some` binder (hv_option_binder), which is
         // the name the body's element reads use; it is never passed on, so its closure is the function alone
-        let (elem, q0) = if let Some(e) = native_vec_elem(&p.ty) { (e, rp.clone()) } else if let Some(e) = hv_option_root(tt, &p.ty) {
-            let Some(b) = hv_option_binder(f, rp).filter(|b| !b.is_empty()) else { continue };
+        let (elem, q0) = if let Some(e) = native_vec_elem(&p.ty) {
+            (e, rp.clone())
+        } else if let Some(e) = hv_option_root(tt, &p.ty) {
+            let Some(b) = hv_option_binder(f, rp).filter(|b| !b.is_empty()) else {
+                continue;
+            };
             (e, b)
-        } else { continue };
-        let Some(TypeDecl::Struct(s)) = tt.decl(elem) else { continue };
+        } else {
+            continue;
+        };
+        let Some(TypeDecl::Struct(s)) = tt.decl(elem) else {
+            continue;
+        };
         let mut cands = Vec::new();
         // GAPFIX-34 (LMAPGF31-G2): a vector of value enums too (`Option<Vec<State>>`); its nested shim views element i
         // with `view_<E>` as a record element's does field by field
-        let nested_vec = |t: &str| host_vec_struct_any(tt, t).is_some() || host_vec_enum(tt, t).is_some();
+        let nested_vec =
+            |t: &str| host_vec_struct_any(tt, t).is_some() || host_vec_enum(tt, t).is_some();
         for fd in &s.fields {
             if nested_vec(&fd.ty) {
-                cands.push(HvNested { field: fd.name.clone(), variant: None, at: 0, elem: native_vec_elem(&fd.ty).unwrap_or_default().to_string() });
+                cands.push(HvNested {
+                    field: fd.name.clone(),
+                    variant: None,
+                    at: 0,
+                    elem: native_vec_elem(&fd.ty).unwrap_or_default().to_string(),
+                });
             } else if let Some(pl) = host_option_payload(&fd.ty).filter(|pl| nested_vec(pl)) {
-                cands.push(HvNested { field: fd.name.clone(), variant: Some("Some".into()), at: 0, elem: native_vec_elem(pl).unwrap_or_default().to_string() });
+                cands.push(HvNested {
+                    field: fd.name.clone(),
+                    variant: Some("Some".into()),
+                    at: 0,
+                    elem: native_vec_elem(pl).unwrap_or_default().to_string(),
+                });
             } else if let Some(e) = host_field_enum(tt, &fd.ty) {
                 for v in &e.variants {
                     for (at, vf) in v.fields.iter().enumerate() {
                         if nested_vec(&vf.ty) {
-                            cands.push(HvNested { field: fd.name.clone(), variant: Some(v.name.clone()), at, elem: native_vec_elem(&vf.ty).unwrap_or_default().to_string() });
+                            cands.push(HvNested {
+                                field: fd.name.clone(),
+                                variant: Some(v.name.clone()),
+                                at,
+                                elem: native_vec_elem(&vf.ty).unwrap_or_default().to_string(),
+                            });
                         }
                     }
                 }
             }
         }
-        if cands.is_empty() { continue; }
+        if cands.is_empty() {
+            continue;
+        }
         // the closure of (function, parameter) pairs the root reaches whole (host_view_params checked each edge)
         let mut closure: Vec<(String, String)> = vec![(rf.clone(), q0)];
         let mut i = 0;
         while i < closure.len() {
             let (g, q) = closure[i].clone();
             i += 1;
-            let Some(gf) = fns.get(g.as_str()) else { continue };
+            let Some(gf) = fns.get(g.as_str()) else {
+                continue;
+            };
             let mut edges = Vec::new();
-            walk_exec_stmts(&gf.body, &mut |n| if let crate::foreign_shim::Node::Expr(Expr::Call(c)) = n {
-                if let Some(h) = fns.get(c.name.as_str()) {
-                    for (k, a) in c.args.iter().enumerate() {
-                        if matches!(a, Expr::Var(v) if v.name == q) {
-                            if let Some(hp) = h.params.get(k) { edges.push((h.name.clone(), hp.name.clone())); }
+            walk_exec_stmts(&gf.body, &mut |n| {
+                if let crate::foreign_shim::Node::Expr(Expr::Call(c)) = n {
+                    if let Some(h) = fns.get(c.name.as_str()) {
+                        for (k, a) in c.args.iter().enumerate() {
+                            if matches!(a, Expr::Var(v) if v.name == q) {
+                                if let Some(hp) = h.params.get(k) {
+                                    edges.push((h.name.clone(), hp.name.clone()));
+                                }
+                            }
                         }
                     }
                 }
             });
-            for e in edges { if !closure.contains(&e) { closure.push(e); } }
+            for e in edges {
+                if !closure.contains(&e) {
+                    closure.push(e);
+                }
+            }
         }
-        let keep: Vec<HvNested> = cands.into_iter().filter(|c| closure.iter().all(|(g, q)| fns.get(g.as_str())
-            .is_some_and(|gf| hv_nested_names(gf, q, std::slice::from_ref(c), &fns).is_some()))).collect();
-        if !keep.is_empty() { out.insert((rf.clone(), rp.clone()), keep); }
+        let keep: Vec<HvNested> = cands
+            .into_iter()
+            .filter(|c| {
+                closure.iter().all(|(g, q)| {
+                    fns.get(g.as_str()).is_some_and(|gf| {
+                        hv_nested_names(gf, q, std::slice::from_ref(c), &fns).is_some()
+                    })
+                })
+            })
+            .collect();
+        if !keep.is_empty() {
+            out.insert((rf.clone(), rp.clone()), keep);
+        }
     }
     out
 }
@@ -18226,10 +23522,18 @@ pub(crate) fn host_view_nested(prog: &Program, tt: &TypeTable, roots: &HashSet<(
 fn exec_matches<'a>(stmts: &'a [Stmt], out: &mut Vec<&'a crate::ast::Match>) {
     for s in stmts {
         match s {
-            Stmt::If(i) => { exec_matches(&i.then, out); exec_matches(&i.els, out); }
+            Stmt::If(i) => {
+                exec_matches(&i.then, out);
+                exec_matches(&i.els, out);
+            }
             Stmt::While(w) => exec_matches(&w.body, out),
             Stmt::ForMap(w) => exec_matches(&w.body, out),
-            Stmt::Match(m) => { out.push(m); for arm in &m.arms { exec_matches(&arm.body, out); } }
+            Stmt::Match(m) => {
+                out.push(m);
+                for arm in &m.arms {
+                    exec_matches(&arm.body, out);
+                }
+            }
             _ => {}
         }
     }
@@ -18239,48 +23543,89 @@ fn exec_matches<'a>(stmts: &'a [Stmt], out: &mut Vec<&'a crate::ast::Match>) {
 /// (name -> path index) and element field reads ((element name, field) -> path index) the body reads through the nested
 /// shims, or None when some use does not qualify (see host_view_nested).
 #[allow(clippy::type_complexity)]
-fn hv_nested_names(f: &Function, q: &str, paths: &[HvNested], funcs: &HashMap<String, &Function>) -> Option<(HashMap<String, usize>, HashMap<(String, String), usize>)> {
+fn hv_nested_names(
+    f: &Function,
+    q: &str,
+    paths: &[HvNested],
+    funcs: &HashMap<String, &Function>,
+) -> Option<(HashMap<String, usize>, HashMap<(String, String), usize>)> {
     use crate::foreign_shim::Node;
     let is_q = |e: &Expr| matches!(e, Expr::Var(v) if v.name == q);
     // element names: every `vec_get(q, i)` is a `let` value
     let (mut gets, mut elems) = (0usize, Vec::<String>::new());
     let mut decls: HashMap<String, usize> = HashMap::new();
-    for p in &f.params { *decls.entry(p.name.clone()).or_default() += 1; }
+    for p in &f.params {
+        *decls.entry(p.name.clone()).or_default() += 1;
+    }
     let mut matches = Vec::new();
     exec_matches(&f.body, &mut matches);
     for m in &matches {
         for arm in &m.arms {
-            for b in &arm.binders { *decls.entry(b.clone()).or_default() += 1; }
+            for b in &arm.binders {
+                *decls.entry(b.clone()).or_default() += 1;
+            }
         }
     }
     walk_exec_stmts(&f.body, &mut |n| match n {
         Node::Let(l) => {
             *decls.entry(l.name.clone()).or_default() += 1;
             // a `ref` binding only: a copied element would clone the mirror (and its host-layout nested buffer)
-            if (l.borrowed || l.ty.starts_with("@ref<")) && !l.mutable && matches!(&l.value, Expr::Call(c) if c.name == "vec_get" && c.args.len() == 2 && is_q(&c.args[0])) { elems.push(l.name.clone()); }
+            if (l.borrowed || l.ty.starts_with("@ref<"))
+                && !l.mutable
+                && matches!(&l.value, Expr::Call(c) if c.name == "vec_get" && c.args.len() == 2 && is_q(&c.args[0]))
+            {
+                elems.push(l.name.clone());
+            }
         }
-        Node::Expr(Expr::Call(c)) if c.name == "vec_get" && c.args.first().is_some_and(is_q) => gets += 1,
+        Node::Expr(Expr::Call(c)) if c.name == "vec_get" && c.args.first().is_some_and(is_q) => {
+            gets += 1
+        }
         _ => {}
     });
-    if gets != elems.len() || elems.iter().any(|x| decls.get(x) != Some(&1)) { return None; }
-    if elems.is_empty() { return Some(Default::default()); }
-    let field_of = |e: &Expr| -> Option<(String, String)> { match e {
-        Expr::FieldAccess(fa) => match fa.base.as_ref() { Expr::Var(v) if elems.contains(&v.name) => Some((v.name.clone(), fa.field.clone())), _ => None },
-        _ => None,
-    } };
+    if gets != elems.len() || elems.iter().any(|x| decls.get(x) != Some(&1)) {
+        return None;
+    }
+    if elems.is_empty() {
+        return Some(Default::default());
+    }
+    let field_of = |e: &Expr| -> Option<(String, String)> {
+        match e {
+            Expr::FieldAccess(fa) => match fa.base.as_ref() {
+                Expr::Var(v) if elems.contains(&v.name) => Some((v.name.clone(), fa.field.clone())),
+                _ => None,
+            },
+            _ => None,
+        }
+    };
     let path_of = |field: &str| paths.iter().position(|p| p.field == field);
     // arm binders of the variant paths, and the allowed sites (by address) of a path field
     let mut binders: HashMap<String, usize> = HashMap::new();
     let mut ok_sites: HashSet<*const Expr> = HashSet::new();
     for m in &matches {
-        let Some((_, field)) = field_of(&m.scrutinee) else { continue };
-        for (k, path) in paths.iter().enumerate().filter(|(_, path)| path.field == field) {
-            let Some(variant) = &path.variant else { continue };
+        let Some((_, field)) = field_of(&m.scrutinee) else {
+            continue;
+        };
+        for (k, path) in paths
+            .iter()
+            .enumerate()
+            .filter(|(_, path)| path.field == field)
+        {
+            let Some(variant) = &path.variant else {
+                continue;
+            };
             ok_sites.insert(&m.scrutinee as *const Expr);
             for arm in &m.arms {
-                if &arm.ctor != variant { continue; }
-                if arm.pats.iter().any(|p| p.is_some()) { return None; }
-                if let Some(b) = arm.binders.get(path.at).filter(|b| !b.is_empty() && b.as_str() != "_") {
+                if &arm.ctor != variant {
+                    continue;
+                }
+                if arm.pats.iter().any(|p| p.is_some()) {
+                    return None;
+                }
+                if let Some(b) = arm
+                    .binders
+                    .get(path.at)
+                    .filter(|b| !b.is_empty() && b.as_str() != "_")
+                {
                     binders.insert(b.clone(), k);
                 }
             }
@@ -18291,47 +23636,84 @@ fn hv_nested_names(f: &Function, q: &str, paths: &[HvNested], funcs: &HashMap<St
     let mut invalid = false;
     walk_exec_stmts(&f.body, &mut |n| {
         let Node::Expr(Expr::Call(c)) = n else { return };
-        if !crate::ast::ValueMatch::matches(c) { return; }
-        let path = c.args.first().and_then(field_of).and_then(|(_, field)| path_of(&field));
+        if !crate::ast::ValueMatch::matches(c) {
+            return;
+        }
+        let path = c
+            .args
+            .first()
+            .and_then(field_of)
+            .and_then(|(_, field)| path_of(&field));
         for arm in crate::ast::ValueMatch::arms(c) {
-            for name in &arm.binders { *decls.entry(name.clone()).or_default() += 1; }
+            for name in &arm.binders {
+                *decls.entry(name.clone()).or_default() += 1;
+            }
             let Some(k) = path else { continue };
-            if !crate::ast::ValueMatch::is_view(c) || paths[k].variant.as_deref() != Some("Some") { continue; }
-            if arm.pats.iter().any(Option::is_some) { invalid = true; }
+            if !crate::ast::ValueMatch::is_view(c) || paths[k].variant.as_deref() != Some("Some") {
+                continue;
+            }
+            if arm.pats.iter().any(Option::is_some) {
+                invalid = true;
+            }
             ok_sites.insert(&c.args[0] as *const Expr);
             if arm.ctor == "Some" {
-                if let Some(b) = arm.binders.first().filter(|b| !b.is_empty() && b.as_str() != "_") {
+                if let Some(b) = arm
+                    .binders
+                    .first()
+                    .filter(|b| !b.is_empty() && b.as_str() != "_")
+                {
                     binders.insert(b.clone(), k);
                 }
             }
         }
     });
-    if invalid || binders.keys().chain(elems.iter()).any(|b| decls.get(b) != Some(&1)) { return None; }
+    if invalid
+        || binders
+            .keys()
+            .chain(elems.iter())
+            .any(|b| decls.get(b) != Some(&1))
+    {
+        return None;
+    }
     let mut fields: HashMap<(String, String), usize> = HashMap::new();
-    let (mut bad, mut elem_vars, mut elem_fields, mut binder_vars, mut binder_ok) = (false, 0usize, 0usize, 0usize, 0usize);
+    let (mut bad, mut elem_vars, mut elem_fields, mut binder_vars, mut binder_ok) =
+        (false, 0usize, 0usize, 0usize, 0usize);
     walk_exec_stmts(&f.body, &mut |n| {
         let Node::Expr(e) = n else { return };
         match e {
             Expr::Var(v) if elems.contains(&v.name) => elem_vars += 1,
             Expr::Var(v) if binders.contains_key(&v.name) => binder_vars += 1,
             Expr::Move(v) if elems.contains(&v.name) || binders.contains_key(&v.name) => bad = true,
-            Expr::IsVariant(iv) => if field_of(&iv.value).is_some() { ok_sites.insert(iv.value.as_ref() as *const Expr); },
-            Expr::Call(c) if matches!(c.name.as_str(), "len" | "vec_get") && c.args.len() == if c.name == "len" { 1 } else { 2 } => {
+            Expr::IsVariant(iv) => {
+                if field_of(&iv.value).is_some() {
+                    ok_sites.insert(iv.value.as_ref() as *const Expr);
+                }
+            }
+            Expr::Call(c)
+                if matches!(c.name.as_str(), "len" | "vec_get")
+                    && c.args.len() == if c.name == "len" { 1 } else { 2 } =>
+            {
                 match &c.args[0] {
                     Expr::Var(v) if binders.contains_key(&v.name) => binder_ok += 1,
-                    a => if let Some((x, field)) = field_of(a) {
-                        if let Some(k) = path_of(&field).filter(|k| paths[*k].variant.is_none()) {
-                            ok_sites.insert(a as *const Expr);
-                            fields.insert((x, field), k);
+                    a => {
+                        if let Some((x, field)) = field_of(a) {
+                            if let Some(k) = path_of(&field).filter(|k| paths[*k].variant.is_none())
+                            {
+                                ok_sites.insert(a as *const Expr);
+                                fields.insert((x, field), k);
+                            }
                         }
-                    },
+                    }
                 }
             }
             Expr::Call(c) => {
                 for (pos, a) in c.args.iter().enumerate() {
                     let Expr::Var(v) = a else { continue };
                     if let Some(path) = binders.get(&v.name) {
-                        if funcs.get(&c.name).is_some_and(|h| nested_reader(h, pos, &paths[*path].elem, funcs)) {
+                        if funcs
+                            .get(&c.name)
+                            .is_some_and(|h| nested_reader(h, pos, &paths[*path].elem, funcs))
+                        {
                             binder_ok += 1;
                         }
                     }
@@ -18341,7 +23723,9 @@ fn hv_nested_names(f: &Function, q: &str, paths: &[HvNested], funcs: &HashMap<St
         }
         if let Some((_, field)) = field_of(e) {
             elem_fields += 1;
-            if path_of(&field).is_some() && !ok_sites.contains(&(e as *const Expr)) { bad = true; }
+            if path_of(&field).is_some() && !ok_sites.contains(&(e as *const Expr)) {
+                bad = true;
+            }
         }
     });
     // every element mention is a field read, every binder mention a `len` / `vec_get` operand
@@ -18351,10 +23735,21 @@ fn hv_nested_names(f: &Function, q: &str, paths: &[HvNested], funcs: &HashMap<St
 /// Only specialize leaf readers. The ordinary callee ABI still takes a borrowed descriptor;
 /// the specialized body uses the caller's nested shim at each element read.
 fn nested_reader(f: &Function, pos: usize, elem: &str, funcs: &HashMap<String, &Function>) -> bool {
-    let Some(p) = f.params.get(pos) else { return false };
-    if f.foreign.is_some() || p.take || p.by_ref || p.mode_pos.is_some() || p.refine.is_some()
-        || native_vec_elem(&p.ty) != Some(elem) || !matches!(f.ret.as_str(), "i64" | "usize" | "bool")
-        || f.cost.is_some() || f.has_places() { return false; }
+    let Some(p) = f.params.get(pos) else {
+        return false;
+    };
+    if f.foreign.is_some()
+        || p.take
+        || p.by_ref
+        || p.mode_pos.is_some()
+        || p.refine.is_some()
+        || native_vec_elem(&p.ty) != Some(elem)
+        || !matches!(f.ret.as_str(), "i64" | "usize" | "bool")
+        || f.cost.is_some()
+        || f.has_places()
+    {
+        return false;
+    }
     fn plain(stmts: &[Stmt], q: &str) -> bool {
         stmts.iter().all(|s| match s {
             Stmt::Let(l) => l.name != q,
@@ -18365,15 +23760,22 @@ fn nested_reader(f: &Function, pos: usize, elem: &str, funcs: &HashMap<String, &
             _ => false,
         })
     }
-    if !plain(&f.body, &p.name) { return false; }
+    if !plain(&f.body, &p.name) {
+        return false;
+    }
     use crate::foreign_shim::Node;
     let (mut uses, mut reads, mut bad) = (0, 0, false);
     walk_exec_stmts(&f.body, &mut |n| match n {
         Node::Expr(Expr::Var(v)) if v.name == p.name => uses += 1,
         Node::Expr(Expr::Move(v)) if v.name == p.name => bad = true,
         Node::Expr(Expr::Call(c)) if crate::ast::ValueMatch::matches(c) => bad = true,
-        Node::Expr(Expr::Call(c)) if !funcs.contains_key(&c.name) && matches!(c.name.as_str(), "len" | "vec_get")
-            && matches!(c.args.first(), Some(Expr::Var(v)) if v.name == p.name) => reads += 1,
+        Node::Expr(Expr::Call(c))
+            if !funcs.contains_key(&c.name)
+                && matches!(c.name.as_str(), "len" | "vec_get")
+                && matches!(c.args.first(), Some(Expr::Var(v)) if v.name == p.name) =>
+        {
+            reads += 1
+        }
         _ => {}
     });
     !bad && uses == reads
@@ -18386,17 +23788,32 @@ pub(crate) fn host_view_nested_shim(sym_pre: &str, f: &str, p: &str, k: usize) -
 
 /// GAPFIX-23: the `define` block of `def` (`@name(`) in `text`, as (start, end) byte offsets.
 fn def_span(text: &str, def: &str) -> R<(usize, usize)> {
-    let at = text.match_indices(def).map(|(i, _)| i).find(|&i| text[..i].rsplit('\n').next().is_some_and(|l| l.starts_with("define ")))
+    let at = text
+        .match_indices(def)
+        .map(|(i, _)| i)
+        .find(|&i| {
+            text[..i]
+                .rsplit('\n')
+                .next()
+                .is_some_and(|l| l.starts_with("define "))
+        })
         .ok_or_else(|| format!("internal: no definition of {def}"))?;
     let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
-    let end = text[at..].find("\n}").map(|i| at + i + 2).ok_or_else(|| format!("internal: unterminated {def}"))?;
+    let end = text[at..]
+        .find("\n}")
+        .map(|i| at + i + 2)
+        .ok_or_else(|| format!("internal: unterminated {def}"))?;
     Ok((start, end))
 }
 
 /// GAPFIX-23: `text` without the definition of `def`.
 fn drop_def(text: &str, def: &str) -> R<String> {
     let (start, end) = def_span(text, def)?;
-    Ok(format!("{}{}", &text[..start], text[end..].strip_prefix('\n').unwrap_or(&text[end..])))
+    Ok(format!(
+        "{}{}",
+        &text[..start],
+        text[end..].strip_prefix('\n').unwrap_or(&text[end..])
+    ))
 }
 
 /// GAPFIX-26 (GAPFIX24-P1): the check mask of each host-view `vec_get` site of `f` (`hv`: its host-view parameters).
@@ -18404,15 +23821,31 @@ fn drop_def(text: &str, def: &str) -> R<String> {
 /// from 63 on and nested buffers are always checked). A site `vec_get(q, i).g` reads only field g: its mask is bit g, or 0
 /// when g has a bit and that projection is a direct operand of the builtin `string_eq` (R-6f-9a: equality does not depend on the bound;
 /// LLVM compares the lengths, then memcmp, with no arithmetic on them). Any other site is not listed (all ones).
-fn hv_site_masks(f: &Function, hv: &HashMap<String, (String, String)>, tt: &TypeTable, funcs: &HashMap<String, &Function>) -> HashMap<*const Call, u64> {
+fn hv_site_masks(
+    f: &Function,
+    hv: &HashMap<String, (String, String)>,
+    tt: &TypeTable,
+    funcs: &HashMap<String, &Function>,
+) -> HashMap<*const Call, u64> {
     use crate::foreign_shim::{walk_stmts, Node};
     let site = |e: &Expr| -> Option<(*const Call, u64)> {
-        let Expr::FieldAccess(fa) = e else { return None };
-        let Expr::Call(c) = &*fa.base else { return None };
-        if c.name != "vec_get" || funcs.contains_key("vec_get") || !matches!(c.args.first(), Some(Expr::Var(v)) if hv.contains_key(&v.name)) {
+        let Expr::FieldAccess(fa) = e else {
+            return None;
+        };
+        let Expr::Call(c) = &*fa.base else {
+            return None;
+        };
+        if c.name != "vec_get"
+            || funcs.contains_key("vec_get")
+            || !matches!(c.args.first(), Some(Expr::Var(v)) if hv.contains_key(&v.name))
+        {
             return None;
         }
-        let bit = c.ty.as_deref().and_then(|t| tt.field_index(t, &fa.field, None)).filter(|j| *j < 63).map_or(u64::MAX, |j| 1u64 << j);
+        let bit =
+            c.ty.as_deref()
+                .and_then(|t| tt.field_index(t, &fa.field, None))
+                .filter(|j| *j < 63)
+                .map_or(u64::MAX, |j| 1u64 << j);
         Some((c as *const Call, bit))
     };
     let (mut masks, mut eq) = (HashMap::new(), HashSet::new());
@@ -18424,7 +23857,13 @@ fn hv_site_masks(f: &Function, hv: &HashMap<String, (String, String)>, tt: &Type
         if let Expr::Call(c) = e {
             if c.name == "string_eq" && !funcs.contains_key("string_eq") {
                 // only a field with its own bit: a site that checks all (field 63 on, unknown) keeps all ones
-                eq.extend(c.args.iter().filter_map(|a| site(a)).filter(|(_, b)| *b != u64::MAX).map(|(c, _)| c));
+                eq.extend(
+                    c.args
+                        .iter()
+                        .filter_map(|a| site(a))
+                        .filter(|(_, b)| *b != u64::MAX)
+                        .map(|(c, _)| c),
+                );
             }
         }
     });
@@ -18437,7 +23876,10 @@ fn hv_site_masks(f: &Function, hv: &HashMap<String, (String, String)>, tt: &Type
     walk_stmts(&f.body, &mut |n: Node<'_>| {
         let Node::Let(l) = n else { return };
         if let Expr::Call(c) = &l.value {
-            if c.name == "vec_get" && !funcs.contains_key("vec_get") && matches!(c.args.first(), Some(Expr::Var(v)) if hv.contains_key(&v.name)) {
+            if c.name == "vec_get"
+                && !funcs.contains_key("vec_get")
+                && matches!(c.args.first(), Some(Expr::Var(v)) if hv.contains_key(&v.name))
+            {
                 if let Some(ty) = c.ty.as_deref() {
                     bound.push((c as *const Call, l.name.clone(), ty.to_string()));
                 }
@@ -18456,13 +23898,21 @@ fn hv_site_masks(f: &Function, hv: &HashMap<String, (String, String)>, tt: &Type
 /// of the builtin `string_eq` (R-6f-9a: equality does not depend on the 2^40 bound).
 fn hv_eq_only(f: &Function, y: &str, funcs: &HashMap<String, &Function>) -> bool {
     use crate::foreign_shim::Node;
-    if funcs.contains_key("string_eq") { return false; }
+    if funcs.contains_key("string_eq") {
+        return false;
+    }
     let (mut lets, mut total, mut ok, mut bad) = (0usize, 0usize, 0usize, false);
     walk_exec_stmts(&f.body, &mut |n: Node<'_>| match n {
         Node::Let(l) if l.name == y => lets += 1,
         Node::Expr(Expr::Var(v)) if v.name == y => total += 1,
         Node::Expr(Expr::Move(v)) if v.name == y => bad = true,
-        Node::Expr(Expr::Call(c)) if c.name == "string_eq" => ok += c.args.iter().filter(|a| matches!(a, Expr::Var(v) if v.name == y)).count(),
+        Node::Expr(Expr::Call(c)) if c.name == "string_eq" => {
+            ok += c
+                .args
+                .iter()
+                .filter(|a| matches!(a, Expr::Var(v) if v.name == y))
+                .count()
+        }
         _ => {}
     });
     fn assigns(stmts: &[Stmt], y: &str) -> bool {
@@ -18483,7 +23933,15 @@ fn hv_eq_only(f: &Function, y: &str, funcs: &HashMap<String, &Function>) -> bool
 /// direct `string_eq` operand (R-6f-9a), the bits a plain read parameter of a Pruv function needs when `x` is passed
 /// to it whole. None (check all) when some executed mention is anything else, `x` is assigned or bound twice, a field
 /// has no bit, or the call chain is deeper than 8.
-fn hv_bound_fields(f: &Function, x: &str, ty: &str, local: bool, tt: &TypeTable, funcs: &HashMap<String, &Function>, depth: usize) -> Option<u64> {
+fn hv_bound_fields(
+    f: &Function,
+    x: &str,
+    ty: &str,
+    local: bool,
+    tt: &TypeTable,
+    funcs: &HashMap<String, &Function>,
+    depth: usize,
+) -> Option<u64> {
     use crate::foreign_shim::{walk_expr, Node};
     fn assigns(stmts: &[Stmt], x: &str) -> bool {
         stmts.iter().any(|s| match s {
@@ -18497,7 +23955,9 @@ fn hv_bound_fields(f: &Function, x: &str, ty: &str, local: bool, tt: &TypeTable,
             _ => false,
         })
     }
-    if depth > 8 || assigns(&f.body, x) { return None; }
+    if depth > 8 || assigns(&f.body, x) {
+        return None;
+    }
     let is_x = |e: &Expr| matches!(e, Expr::Var(v) if v.name == x);
     let proj = |e: &Expr| matches!(e, Expr::FieldAccess(fa) if is_x(&fa.base));
     let (mut total, mut ok, mut lets, mut bad, mut mask) = (0usize, 0usize, 0usize, false, 0u64);
@@ -18506,7 +23966,9 @@ fn hv_bound_fields(f: &Function, x: &str, ty: &str, local: bool, tt: &TypeTable,
     let mut eq_lets = HashSet::new();
     walk_exec_stmts(&f.body, &mut |n: Node<'_>| {
         if let Node::Let(l) = n {
-            if proj(&l.value) && hv_eq_only(f, &l.name, funcs) { eq_lets.insert(&l.value as *const Expr); }
+            if proj(&l.value) && hv_eq_only(f, &l.name, funcs) {
+                eq_lets.insert(&l.value as *const Expr);
+            }
         }
     });
     let mut visit = |n: Node<'_>| match n {
@@ -18517,7 +23979,12 @@ fn hv_bound_fields(f: &Function, x: &str, ty: &str, local: bool, tt: &TypeTable,
             Expr::FieldAccess(fa) if is_x(&fa.base) => {
                 ok += 1;
                 match tt.field_index(ty, &fa.field, None).filter(|j| *j < 63) {
-                    Some(j) if !eq.contains(&(e as *const Expr)) && !eq_lets.contains(&(e as *const Expr)) => mask |= 1u64 << j,
+                    Some(j)
+                        if !eq.contains(&(e as *const Expr))
+                            && !eq_lets.contains(&(e as *const Expr)) =>
+                    {
+                        mask |= 1u64 << j
+                    }
                     Some(_) => {}
                     None => bad = true,
                 }
@@ -18528,8 +23995,17 @@ fn hv_bound_fields(f: &Function, x: &str, ty: &str, local: bool, tt: &TypeTable,
                     eq.extend(c.args.iter().filter(|a| proj(a)).map(|a| a as *const Expr));
                 }
                 for (k, a) in c.args.iter().enumerate().filter(|(_, a)| is_x(a)) {
-                    match funcs.get(&c.name).and_then(|h| h.params.get(k).map(|hp| (*h, hp))) {
-                        Some((h, hp)) if h.foreign.is_none() && !h.trusted() && !hp.take && hp.mode_pos.is_none() && hp.ty == ty => {
+                    match funcs
+                        .get(&c.name)
+                        .and_then(|h| h.params.get(k).map(|hp| (*h, hp)))
+                    {
+                        Some((h, hp))
+                            if h.foreign.is_none()
+                                && !h.trusted()
+                                && !hp.take
+                                && hp.mode_pos.is_none()
+                                && hp.ty == ty =>
+                        {
                             ok += 1;
                             calls.push((h, hp.name.clone()));
                         }
@@ -18546,7 +24022,9 @@ fn hv_bound_fields(f: &Function, x: &str, ty: &str, local: bool, tt: &TypeTable,
         walk_expr(e, &mut visit);
     }
     walk_exec_stmts(&f.body, &mut visit);
-    if bad || ok != total || lets != usize::from(local) { return None; }
+    if bad || ok != total || lets != usize::from(local) {
+        return None;
+    }
     for (h, q) in calls {
         mask |= hv_bound_fields(h, &q, ty, false, tt, funcs, depth + 1)?;
     }
@@ -18558,23 +24036,38 @@ fn hv_bound_fields(f: &Function, x: &str, ty: &str, local: bool, tt: &TypeTable,
 fn hv_clone(text: &str, def: &str, to_def: &str, callee: &str, to: &str) -> R<String> {
     let (start, end) = def_span(text, def)?;
     let block = &text[start..end];
-    let (head, rest) = block.split_once('\n').ok_or_else(|| "internal: empty definition".to_string())?;
-    let close = head.rfind(')').ok_or_else(|| "internal: definition without parameters".to_string())?;
-    let head = format!("{}, ptr %hv.t, ptr %hv.k{}", &head[..close], &head[close..]).replacen(def, to_def, 1);
+    let (head, rest) = block
+        .split_once('\n')
+        .ok_or_else(|| "internal: empty definition".to_string())?;
+    let close = head
+        .rfind(')')
+        .ok_or_else(|| "internal: definition without parameters".to_string())?;
+    let head = format!("{}, ptr %hv.t, ptr %hv.k{}", &head[..close], &head[close..])
+        .replacen(def, to_def, 1);
     let mut out = format!("{head}\n");
     let mut n = 0;
     for line in rest.split_inclusive('\n') {
         match line.find(callee) {
             Some(i) => {
                 let args_at = i + callee.len();
-                let close = line[args_at..].find(')').map(|j| args_at + j).ok_or_else(|| "internal: unterminated call".to_string())?;
-                out.push_str(&format!("{}{to}{}, ptr %hv.t, ptr %hv.k{}", &line[..i], &line[args_at..close], &line[close..]));
+                let close = line[args_at..]
+                    .find(')')
+                    .map(|j| args_at + j)
+                    .ok_or_else(|| "internal: unterminated call".to_string())?;
+                out.push_str(&format!(
+                    "{}{to}{}, ptr %hv.t, ptr %hv.k{}",
+                    &line[..i],
+                    &line[args_at..close],
+                    &line[close..]
+                ));
                 n += 1;
             }
             None => out.push_str(line),
         }
     }
-    if n == 0 { return Err(format!("internal: {def} does not call {callee}")); }
+    if n == 0 {
+        return Err(format!("internal: {def} does not call {callee}"));
+    }
     Ok(out + "\n")
 }
 
@@ -18587,12 +24080,27 @@ pub(crate) fn host_view_shim(sym_pre: &str, f: &str, p: &str) -> String {
     format!("{sym_pre}pruv_hl_{}{f}_{}{p}", f.len(), p.len())
 }
 
-fn lazy_elem_params(prog: &Program, entries: &HashSet<String>, trust_callers: bool) -> (HashSet<(String, String)>, HashSet<(String, String)>, HashSet<(String, String)>) {
+fn lazy_elem_params(
+    prog: &Program,
+    entries: &HashSet<String>,
+    trust_callers: bool,
+) -> (
+    HashSet<(String, String)>,
+    HashSet<(String, String)>,
+    HashSet<(String, String)>,
+) {
     use crate::foreign_shim::{walk_expr, walk_stmts, Node};
-    let fns: HashMap<&str, &Function> = prog.functions.iter().map(|f| (f.name.as_str(), f)).collect();
+    let fns: HashMap<&str, &Function> = prog
+        .functions
+        .iter()
+        .map(|f| (f.name.as_str(), f))
+        .collect();
     let plain = |f: &Function, q: &str| -> bool {
-        f.foreign.is_none() && !f.trusted()
-            && f.params.iter().any(|p| p.name == q && p.ty == "vec<string>" && !p.take && p.mode_pos.is_none() && !p.by_ref)
+        f.foreign.is_none()
+            && !f.trusted()
+            && f.params.iter().any(|p| {
+                p.name == q && p.ty == "vec<string>" && !p.take && p.mode_pos.is_none() && !p.by_ref
+            })
     };
     // the callee parameters `q` is passed to whole, or None when some mention does not qualify
     // `bounded`: the root entry's checked requires bounds every element (requires_bound_elems), so contracts may read
@@ -18609,11 +24117,22 @@ fn lazy_elem_params(prog: &Program, entries: &HashSet<String>, trust_callers: bo
                 Expr::Var(v) if v.name == q => total += 1,
                 Expr::Move(v) if v.name == q => total += 1,
                 Expr::Index(_) if eq_indices.contains(&(e as *const Expr)) => ok += 1,
-                Expr::Index(x) if bounded && in_contract.get() && matches!(&*x.array, Expr::Var(v) if v.name == q) => ok += 1,
+                Expr::Index(x)
+                    if bounded
+                        && in_contract.get()
+                        && matches!(&*x.array, Expr::Var(v) if v.name == q) =>
+                {
+                    ok += 1
+                }
                 Expr::Call(c) => {
-                    let whole = |a: &Expr| matches!(a, Expr::Var(v) if v.name == q) || matches!(a, Expr::Move(v) if v.name == q);
-                    if (c.name == "len" && c.args.len() == 1 || c.name == "vec_get" && c.ty.as_deref() == Some("str"))
-                        && c.args.first().is_some_and(whole) && !fns.contains_key(c.name.as_str())
+                    let whole = |a: &Expr| {
+                        matches!(a, Expr::Var(v) if v.name == q)
+                            || matches!(a, Expr::Move(v) if v.name == q)
+                    };
+                    if (c.name == "len" && c.args.len() == 1
+                        || c.name == "vec_get" && c.ty.as_deref() == Some("str"))
+                        && c.args.first().is_some_and(whole)
+                        && !fns.contains_key(c.name.as_str())
                     {
                         ok += 1;
                         return;
@@ -18657,7 +24176,11 @@ fn lazy_elem_params(prog: &Program, entries: &HashSet<String>, trust_callers: bo
             while i < closure.len() {
                 let (fname, q) = closure[i].clone();
                 i += 1;
-                match fns.get(fname.as_str()).filter(|g| plain(g, &q)).and_then(|g| local(g, &q, bounded)) {
+                match fns
+                    .get(fname.as_str())
+                    .filter(|g| plain(g, &q))
+                    .and_then(|g| local(g, &q, bounded))
+                {
                     Some((edges, eq_only)) => {
                         if eq_only {
                             eq.push((fname, q));
@@ -18689,9 +24212,12 @@ fn lazy_elem_params(prog: &Program, entries: &HashSet<String>, trust_callers: bo
 // A private borrowing twin only replaces the literal return's allocation. Restrict
 // its body to a scalar decision tree so the removed allocation is its sole effect.
 fn literal_table(f: &Function) -> bool {
-    fn operand(e: &Expr) -> bool { matches!(e, Expr::Var(_) | Expr::BoolLit(_) | Expr::IntLit(_)) }
+    fn operand(e: &Expr) -> bool {
+        matches!(e, Expr::Var(_) | Expr::BoolLit(_) | Expr::IntLit(_))
+    }
     fn condition(e: &Expr) -> bool {
-        operand(e) || matches!(e, Expr::Binary(b) if matches!(b.op.as_str(), "==" | "!=" | "<" | "<=" | ">" | ">=")
+        operand(e)
+            || matches!(e, Expr::Binary(b) if matches!(b.op.as_str(), "==" | "!=" | "<" | "<=" | ">" | ">=")
             && operand(&b.left) && operand(&b.right))
     }
     fn branches(body: &[Stmt]) -> bool {
@@ -18716,21 +24242,40 @@ fn gen_llvm_body(
     fn collect_par(stmts: &[Stmt], names: &mut BTreeSet<String>) {
         for stmt in stmts {
             match stmt {
-                Stmt::Par(p) => for call in &p.calls {
-                    if let Expr::Call(c) = call { names.insert(c.name.clone()); }
-                },
-                Stmt::If(x) => { collect_par(&x.then, names); collect_par(&x.els, names); }
+                Stmt::Par(p) => {
+                    for call in &p.calls {
+                        if let Expr::Call(c) = call {
+                            names.insert(c.name.clone());
+                        }
+                    }
+                }
+                Stmt::If(x) => {
+                    collect_par(&x.then, names);
+                    collect_par(&x.els, names);
+                }
                 Stmt::While(x) => collect_par(&x.body, names),
                 Stmt::ForMap(x) => collect_par(&x.body, names),
-                Stmt::Match(x) => for arm in &x.arms { collect_par(&arm.body, names); },
+                Stmt::Match(x) => {
+                    for arm in &x.arms {
+                        collect_par(&arm.body, names);
+                    }
+                }
                 _ => {}
             }
         }
     }
     let mut par_targets = BTreeSet::new();
-    for f in &prog.functions { collect_par(&f.body, &mut par_targets); }
+    for f in &prog.functions {
+        collect_par(&f.body, &mut par_targets);
+    }
     let is_g6 = crate::foreign::first_g6_use(prog).is_some();
-    if let Some(e) = crate::typeinfo::g2_unimplemented_error(prog, "codegen", None, &["array_u8", "array_u16", "array_bool", "str"], None) {
+    if let Some(e) = crate::typeinfo::g2_unimplemented_error(
+        prog,
+        "codegen",
+        None,
+        &["array_u8", "array_u16", "array_bool", "str"],
+        None,
+    ) {
         // G2 B2: str also opens the generation layer
         return Err(format!("unsupported_type: {}", e.message));
     }
@@ -18742,22 +24287,35 @@ fn gen_llvm_body(
         }
     }
     let _disp_guard = DispGuard;
-    crate::emit_common::set_type_disp(prog.explicit.as_ref().map(|x| x.tdisp.clone()).unwrap_or_default());
+    crate::emit_common::set_type_disp(
+        prog.explicit
+            .as_ref()
+            .map(|x| x.tdisp.clone())
+            .unwrap_or_default(),
+    );
     // G9: SCC-condensed order and the extended / boxed metadata (identical to TypeTable::new otherwise)
     let tt = new_tt(prog);
     let mut m = Mod::new();
     m.target = target;
     let vec_elems = recursive_vec_elements(prog);
     m.owned_collection_fields = prog.types.iter().any(|d| {
-        d.all_fields().iter().any(|field| crate::gtype::key_is_collection(&field.ty))
+        d.all_fields()
+            .iter()
+            .any(|field| crate::gtype::key_is_collection(&field.ty))
     });
     m.foreign_requires = foreign_checks != "off";
     m.foreign_budget = (foreign_checks == "all").then_some(budget);
-    m.vec_get_checked = !verified || foreign_checks == "all" || prog.functions.iter().any(|f| f.trusted());
+    m.vec_get_checked =
+        !verified || foreign_checks == "all" || prog.functions.iter().any(|f| f.trusted());
     m.proved_growth = !m.vec_get_checked && !trust_callers && prog.raw_entries.is_none();
     m.verified = verified;
     if verified && !trust_callers && foreign_checks == "requires" {
-        m.literal_tables = prog.functions.iter().filter(|f| literal_table(f)).map(|f| f.name.clone()).collect();
+        m.literal_tables = prog
+            .functions
+            .iter()
+            .filter(|f| literal_table(f))
+            .map(|f| f.name.clone())
+            .collect();
     }
     m.sym_pre = sym_prefix(prog.pkg_name.as_deref());
     m.resize_params = crate::check::resize_params(prog);
@@ -18773,12 +24331,22 @@ fn gen_llvm_body(
         None => Vec::new(),
     };
     if verified {
-        let entries: HashSet<String> = prog.functions.iter().zip(&hosts).filter(|(_, h)| **h).map(|(f, _)| f.name.clone()).collect();
+        let entries: HashSet<String> = prog
+            .functions
+            .iter()
+            .zip(&hosts)
+            .filter(|(_, h)| **h)
+            .map(|(f, _)| f.name.clone())
+            .collect();
         (m.lazy_elems, m.lazy_roots, m.eq_elems) = lazy_elem_params(prog, &entries, trust_callers);
         // LG7-8 (R-6f-12b): the row locals of a read `Vec<Vec<String>>` entry parameter check each cell they read
         // (the binding then checks only the outer and row lengths, bindings::nested_param)
         for f in prog.functions.iter().filter(|f| entries.contains(&f.name)) {
-            for p in f.params.iter().filter(|p| host_nested_param(f, p) && host_nested_vec_param(p) == Some("string")) {
+            for p in f
+                .params
+                .iter()
+                .filter(|p| host_nested_param(f, p) && host_nested_vec_param(p) == Some("string"))
+            {
                 for r in nested_cell_reads(f, &p.name).unwrap_or_default() {
                     m.lazy_elems.insert((f.name.clone(), r));
                 }
@@ -18787,37 +24355,87 @@ fn gen_llvm_body(
     }
     m.host_views = host_view_params(prog, &tt, verified);
     m.host_nested = host_view_nested(prog, &tt, &m.host_views);
-    m.record_handoffs = prog.functions.iter().zip(&hosts).filter(|(_, h)| **h).flat_map(|(f, _)| &f.params).filter(|p| p.take).filter_map(|p| host_vec_struct(&tt, &p.ty).map(|s| s.name.clone())).collect();
+    m.record_handoffs = prog
+        .functions
+        .iter()
+        .zip(&hosts)
+        .filter(|(_, h)| **h)
+        .flat_map(|(f, _)| &f.params)
+        .filter(|p| p.take)
+        .filter_map(|p| host_vec_struct(&tt, &p.ty).map(|s| s.name.clone()))
+        .collect();
     // L-LG13: a taken Vec<String> is restored to the host on a failing check like a record vector
-    if prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.take && (host_vec_string(f, p) || mixed_vec_string(&tt, f, p)))) {
+    if prog.functions.iter().zip(&hosts).any(|(f, h)| {
+        *h && f
+            .params
+            .iter()
+            .any(|p| p.take && (host_vec_string(f, p) || mixed_vec_string(&tt, f, p)))
+    }) {
         m.record_handoffs.insert("string".to_string());
     }
-    for p in prog.functions.iter().zip(&hosts).filter(|(_,h)| **h).flat_map(|(f,_)| &f.params).filter(|p| p.take) {
+    for p in prog
+        .functions
+        .iter()
+        .zip(&hosts)
+        .filter(|(_, h)| **h)
+        .flat_map(|(f, _)| &f.params)
+        .filter(|p| p.take)
+    {
         // LMAPAL-G3: a taken [u8] block is tracked through the body's frees and regrowths as an enum's [u8] field is
-        if p.ty == "array_u8" { m.enum_handoffs = true; }
-        if let Some(e) = host_vec_enum(&tt, &p.ty) { m.record_handoffs.insert(e.name.clone()); }
+        if p.ty == "array_u8" {
+            m.enum_handoffs = true;
+        }
+        if let Some(e) = host_vec_enum(&tt, &p.ty) {
+            m.record_handoffs.insert(e.name.clone());
+        }
         if let Some(s) = host_tuple(&tt, &p.ty) {
             m.tuple_handoffs = true;
             m.enum_handoffs = true;
-            m.record_handoffs.extend(s.fields.iter().filter_map(|f| host_vec_struct(&tt, &f.ty)).map(|s| s.name.clone()));
+            m.record_handoffs.extend(
+                s.fields
+                    .iter()
+                    .filter_map(|f| host_vec_struct(&tt, &f.ty))
+                    .map(|s| s.name.clone()),
+            );
         }
-        if let Some(e) = host_enum(&tt,&p.ty) {
+        if let Some(e) = host_enum(&tt, &p.ty) {
             m.enum_handoffs = true;
-            m.record_handoffs.extend(e.variants.iter().flat_map(|v| &v.fields)
-                .filter_map(|f| host_vec_struct(&tt,&f.ty)).map(|s| s.name.clone()));
+            m.record_handoffs.extend(
+                e.variants
+                    .iter()
+                    .flat_map(|v| &v.fields)
+                    .filter_map(|f| host_vec_struct(&tt, &f.ty))
+                    .map(|s| s.name.clone()),
+            );
         }
     }
-    m.track_handoffs = prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.take && p.ty == "vec<f64>")) || !m.record_handoffs.is_empty() || prog.functions.iter().enumerate().any(|(i, f)|
-        f.params.iter().any(|p| p.take && (crate::gtype::key_is_owned_descriptor(&p.ty) || p.ty == "array_u8" || host_enum(&tt,&p.ty).is_some() || host_tuple(&tt,&p.ty).is_some()))
-            && is_host_abi_fn(f, &tt, explicit, hosts.get(i).copied().unwrap_or(false)));
+    m.track_handoffs = prog
+        .functions
+        .iter()
+        .zip(&hosts)
+        .any(|(f, h)| *h && f.params.iter().any(|p| p.take && p.ty == "vec<f64>"))
+        || !m.record_handoffs.is_empty()
+        || prog.functions.iter().enumerate().any(|(i, f)| {
+            f.params.iter().any(|p| {
+                p.take
+                    && (crate::gtype::key_is_owned_descriptor(&p.ty)
+                        || p.ty == "array_u8"
+                        || host_enum(&tt, &p.ty).is_some()
+                        || host_tuple(&tt, &p.ty).is_some())
+            }) && is_host_abi_fn(f, &tt, explicit, hosts.get(i).copied().unwrap_or(false))
+        });
     if let Some(x) = &prog.explicit {
         for (f, mk) in prog.functions.iter().zip(x.fns.iter()) {
-            m.fn_disp.entry(f.name.clone()).or_insert_with(|| mk.disp.clone());
+            m.fn_disp
+                .entry(f.name.clone())
+                .or_insert_with(|| mk.disp.clone());
         }
     }
     // P9b-2: a method of a single-file program shows as `T::f`, not as its lowered name `T__f`
     for mi in &prog.methods {
-        m.fn_disp.entry(mi.func.clone()).or_insert_with(|| format!("{}::{}", mi.shown, mi.name));
+        m.fn_disp
+            .entry(mi.func.clone())
+            .or_insert_with(|| format!("{}::{}", mi.shown, mi.name));
     }
     let mut funcs: HashMap<String, &Function> = HashMap::new();
     for f in &prog.functions {
@@ -18831,14 +24449,24 @@ fn gen_llvm_body(
         !f.requires.is_empty() && f.foreign.is_none() && (!verified || (host && !trust_callers))
     };
     let need_cdiv = if explicit {
-        prog.functions.iter().enumerate().any(|(i, f)| checked_entry(f, hosts.get(i).copied().unwrap_or(false)))
+        prog.functions
+            .iter()
+            .enumerate()
+            .any(|(i, f)| checked_entry(f, hosts.get(i).copied().unwrap_or(false)))
     } else {
         // G5 A3: an inout entry checks also under trust_callers
         prog.functions.iter().any(|f| {
-            !f.requires.is_empty() && f.foreign.is_none() && (!trust_callers || (!verified && has_inout(f)))
+            !f.requires.is_empty()
+                && f.foreign.is_none()
+                && (!trust_callers || (!verified && has_inout(f)))
         })
     };
-    let need_cdiv = need_cdiv || (!verified && prog.functions.iter().any(|f| !f.requires.is_empty() && par_targets.contains(&f.name)));
+    let need_cdiv = need_cdiv
+        || (!verified
+            && prog
+                .functions
+                .iter()
+                .any(|f| !f.requires.is_empty() && par_targets.contains(&f.name)));
     let cost_used = !verified && prog.functions.iter().any(|f| f.cost.is_some());
     if need_cdiv || cost_used {
         chunks.push(cdivrem(&mut m, true));
@@ -18852,7 +24480,8 @@ fn gen_llvm_body(
         }
         // G6 A3: collection-bearing functions are internal (no ABI wrapper, no binding); G9 A3: so are functions with
         // an extended type in their signature
-        let coll = (is_coll_fn(f) || is_internal_fn(f, &tt)) && !is_host_abi_fn(f, &tt, false, false);
+        let coll =
+            (is_coll_fn(f) || is_internal_fn(f, &tt)) && !is_host_abi_fn(f, &tt, false, false);
         let mut g = FnGen::new(&mut m, &tt, &funcs, f, verified);
         g.body()?;
         let params = ir_params(f, &tt, &g.m.resize_params);
@@ -18861,14 +24490,33 @@ fn gen_llvm_body(
             "define internal {} @{}__pruv_body({})",
             ir_ret(&tt, f),
             mangle(&f.name),
-            sig_text_deref(&params, Some(f), &body_deref(f, &tt, &params, &def_map), verified)
+            sig_text_deref(
+                &params,
+                Some(f),
+                &body_deref(f, &tt, &params, &def_map),
+                verified
+            )
         ));
-        if cost { chunks.push(entry_of(&mut m, &tt, &funcs, f, trust_callers, budget, true, false)?); }
+        if cost {
+            chunks.push(entry_of(
+                &mut m,
+                &tt,
+                &funcs,
+                f,
+                trust_callers,
+                budget,
+                true,
+                false,
+            )?);
+        }
         chunks.push(body);
         if !verified && !f.requires.is_empty() && par_targets.contains(&f.name) {
-            chunks.push(entry_of(&mut m, &tt, &funcs, f, false, budget, false, false)?.replace(
-                &format!("@{}__pruv_entry(", mangle(&f.name)),
-                &format!("@{}__pruv_par_chk(", mangle(&f.name))));
+            chunks.push(
+                entry_of(&mut m, &tt, &funcs, f, false, budget, false, false)?.replace(
+                    &format!("@{}__pruv_entry(", mangle(&f.name)),
+                    &format!("@{}__pruv_par_chk(", mangle(&f.name)),
+                ),
+            );
         }
         if explicit {
             // G4 A3: bodies and checked wrappers are internal; only a host entry gets pruv_abi_* (and its typed variant).
@@ -18877,11 +24525,14 @@ fn gen_llvm_body(
             let checked = checked_entry(f, host);
             let entry_at = chunks.len();
             if checked {
-                chunks.push(entry_of(&mut m, &tt, &funcs, f, false, budget, false, verified)?);
+                chunks.push(entry_of(
+                    &mut m, &tt, &funcs, f, false, budget, false, verified,
+                )?);
             }
             if host && float_signature(f, &tt) && f.foreign.is_none() {
                 let entry = (checked && !trust_callers).then(|| &mut chunks[entry_at]);
-                let (ir, binding) = float_entry(f, &tt, &mut m, entry, target, prog.raw_entries.is_some());
+                let (ir, binding) =
+                    float_entry(f, &tt, &mut m, entry, target, prog.raw_entries.is_some());
                 chunks.push(ir);
                 float_bindings.push_str(&binding);
             }
@@ -18891,39 +24542,73 @@ fn gen_llvm_body(
                     &tt,
                     target,
                     &mut m,
-                    if checked && !trust_callers { "entry" } else { "body" },
+                    if checked && !trust_callers {
+                        "entry"
+                    } else {
+                        "body"
+                    },
                 )?;
                 if checked && !trust_callers {
                     typed_entry_inline(&mut chunks[entry_at]);
                 }
                 let mut abi = prefix_abi_defs(&abi, &m.sym_pre);
-                let views: Vec<&str> = f.params.iter().filter(|p| m.host_views.contains(&(f.name.clone(), p.name.clone())))
-                    .map(|p| p.name.as_str()).collect();
+                let views: Vec<&str> = f
+                    .params
+                    .iter()
+                    .filter(|p| m.host_views.contains(&(f.name.clone(), p.name.clone())))
+                    .map(|p| p.name.as_str())
+                    .collect();
                 if !views.is_empty() {
                     // GAPFIX-23: the `__pruv_hv_body` clone reads the host views through the binding's shims; the Rust
                     // binding's `__typed` entry becomes `__hostview` (one more `ptr` argument: the call's view keep) and
                     // calls that clone (through an `__pruv_hv_entry` clone of the checked entry when there is one)
                     let mut g = FnGen::new(&mut m, &tt, &funcs, f, verified);
                     // GAPFIX-34: an `Option<Vec<R>>` root reads through its `Some` binder
-                    g.hv = views.iter().filter_map(|q| {
-                        let key = match f.params.iter().find(|p| p.name == *q).filter(|p| hv_option_root(&tt, &p.ty).is_some()) {
-                            Some(_) => hv_option_binder(f, q).filter(|b| !b.is_empty())?,
-                            None => q.to_string(),
-                        };
-                        Some((key, (f.name.clone(), q.to_string())))
-                    }).collect();
+                    g.hv = views
+                        .iter()
+                        .filter_map(|q| {
+                            let key = match f
+                                .params
+                                .iter()
+                                .find(|p| p.name == *q)
+                                .filter(|p| hv_option_root(&tt, &p.ty).is_some())
+                            {
+                                Some(_) => hv_option_binder(f, q).filter(|b| !b.is_empty())?,
+                                None => q.to_string(),
+                            };
+                            Some((key, (f.name.clone(), q.to_string())))
+                        })
+                        .collect();
                     g.hv_mask = hv_site_masks(f, &g.hv, &tt, &funcs);
                     g.hv_nested_init();
                     g.body()?;
                     let params = ir_params(f, &tt, &g.m.resize_params);
-                    let sig = sig_text_deref(&params, Some(f), &body_deref(f, &tt, &params, &def_map), verified);
-                    chunks.push(g.render(&format!("define internal {} @{}__hv__pruv_body({}, ptr %hv.t, ptr %hv.k)", ir_ret(&tt, f), mangle(&f.name), sig)));
+                    let sig = sig_text_deref(
+                        &params,
+                        Some(f),
+                        &body_deref(f, &tt, &params, &def_map),
+                        verified,
+                    );
+                    chunks.push(g.render(&format!(
+                        "define internal {} @{}__hv__pruv_body({}, ptr %hv.t, ptr %hv.k)",
+                        ir_ret(&tt, f),
+                        mangle(&f.name),
+                        sig
+                    )));
                     // GAPFIX-31: the nested shims (host_view_nested) take the slots after the parameters' own, per
                     // parameter in order (bindings builds the table the same way)
-                    let mut slots: Vec<String> = views.iter().map(|q| host_view_shim(&m.sym_pre, &f.name, q)).collect();
+                    let mut slots: Vec<String> = views
+                        .iter()
+                        .map(|q| host_view_shim(&m.sym_pre, &f.name, q))
+                        .collect();
                     for q in &views {
-                        let n = m.host_nested.get(&(f.name.clone(), q.to_string())).map_or(0, |v| v.len());
-                        slots.extend((0..n).map(|k| host_view_nested_shim(&m.sym_pre, &f.name, q, k)));
+                        let n = m
+                            .host_nested
+                            .get(&(f.name.clone(), q.to_string()))
+                            .map_or(0, |v| v.len());
+                        slots.extend(
+                            (0..n).map(|k| host_view_nested_shim(&m.sym_pre, &f.name, q, k)),
+                        );
                     }
                     for (j, sym) in slots.iter().enumerate() {
                         // GAPFIX-24 (GAPFIX23-A): weak forwarder through slot `j` of the binding's shim table: a C-only
@@ -18932,18 +24617,32 @@ fn gen_llvm_body(
                         // and, being a direct call, inlines under (Thin)LTO.
                         chunks.push(format!("define weak void @{sym}(ptr %b, i64 %i, ptr %o, ptr %k, ptr %t, i64 %m) {{\n  %p = getelementptr inbounds ptr, ptr %t, i64 {j}\n  %f = load ptr, ptr %p, align 8, !invariant.load !{{}}\n  call void %f(ptr %b, i64 %i, ptr %o, ptr %k, i64 %m)\n  ret void\n}}"));
                     }
-                    let (body, hv_body) = (format!("@{}__pruv_body(", mangle(&f.name)), format!("@{}__hv__pruv_body(", mangle(&f.name)));
+                    let (body, hv_body) = (
+                        format!("@{}__pruv_body(", mangle(&f.name)),
+                        format!("@{}__hv__pruv_body(", mangle(&f.name)),
+                    );
                     let mut callee = body.clone();
                     if checked && !trust_callers {
                         let entry = format!("@{}__pruv_entry(", mangle(&f.name));
-                        let clone = hv_clone(&chunks[entry_at], &entry, &format!("@{}__hv__pruv_entry(", mangle(&f.name)), &body, &hv_body)?;
+                        let clone = hv_clone(
+                            &chunks[entry_at],
+                            &entry,
+                            &format!("@{}__hv__pruv_entry(", mangle(&f.name)),
+                            &body,
+                            &hv_body,
+                        )?;
                         chunks.push(clone);
                         callee = entry;
                     }
                     let typed = format!("@{}pruv_abi_{}__typed(", m.sym_pre, mangle(&f.name));
                     let hostview = format!("@{}pruv_abi_{}__hostview(", m.sym_pre, mangle(&f.name));
-                    let to = if callee == body { hv_body } else { format!("@{}__hv__pruv_entry(", mangle(&f.name)) };
-                    abi = drop_def(&abi, &typed)? + &hv_clone(&abi, &typed, &hostview, &callee, &to)?;
+                    let to = if callee == body {
+                        hv_body
+                    } else {
+                        format!("@{}__hv__pruv_entry(", mangle(&f.name))
+                    };
+                    abi =
+                        drop_def(&abi, &typed)? + &hv_clone(&abi, &typed, &hostview, &callee, &to)?;
                 }
                 chunks.push(abi);
             }
@@ -18967,7 +24666,14 @@ fn gen_llvm_body(
         if !crate::emit_common::is_spec_fn(&f.name) && !coll {
             // G3: a generic specialization has no ABI symbol
             if float_signature(f, &tt) {
-                let (ir, binding) = float_entry(f, &tt, &mut m, entry_at.map(|i| &mut chunks[i]), target, false);
+                let (ir, binding) = float_entry(
+                    f,
+                    &tt,
+                    &mut m,
+                    entry_at.map(|i| &mut chunks[i]),
+                    target,
+                    false,
+                );
                 chunks.push(ir);
                 float_bindings.push_str(&binding);
                 continue;
@@ -18981,7 +24687,12 @@ fn gen_llvm_body(
     }
     // GAPFIX-23: the host-view clones of callees (each may call further clones)
     let mut hv_done: HashSet<String> = HashSet::new();
-    while let Some((name, (fname, map, nested))) = m.hv_clones.iter().find(|(n, _)| !hv_done.contains(*n)).map(|(n, v)| (n.clone(), v.clone())) {
+    while let Some((name, (fname, map, nested))) = m
+        .hv_clones
+        .iter()
+        .find(|(n, _)| !hv_done.contains(*n))
+        .map(|(n, v)| (n.clone(), v.clone()))
+    {
         hv_done.insert(name.clone());
         let f = funcs[fname.as_str()];
         let mut g = FnGen::new(&mut m, &tt, &funcs, f, verified);
@@ -18991,8 +24702,16 @@ fn gen_llvm_body(
         g.hv_nested_init();
         g.body()?;
         let params = ir_params(f, &tt, &g.m.resize_params);
-        let sig = sig_text_deref(&params, Some(f), &body_deref(f, &tt, &params, &def_map), verified);
-        chunks.push(g.render(&format!("define internal {} @{name}({sig}, ptr %hv.t, ptr %hv.k)", ir_ret(&tt, f))));
+        let sig = sig_text_deref(
+            &params,
+            Some(f),
+            &body_deref(f, &tt, &params, &def_map),
+            verified,
+        );
+        chunks.push(g.render(&format!(
+            "define internal {} @{name}({sig}, ptr %hv.t, ptr %hv.k)",
+            ir_ret(&tt, f)
+        )));
     }
     for name in std::mem::take(&mut m.used_literal_tables) {
         // Only this internal body uses the existing static-result convention. The
@@ -19002,16 +24721,55 @@ fn gen_llvm_body(
         let params = ir_params(&twin, &tt, &m.resize_params);
         let mut g = FnGen::new(&mut m, &tt, &funcs, &twin, verified);
         g.body()?;
-        chunks.push(g.render(&format!("define internal {VIEW} @{}.literal_view({})", mangle(&name), sig_text(&params, Some(&twin)))));
+        chunks.push(g.render(&format!(
+            "define internal {VIEW} @{}.literal_view({})",
+            mangle(&name),
+            sig_text(&params, Some(&twin))
+        )));
     }
-    if !tt.g9_ext.is_empty() || !m.vec_elems.is_empty() || !m.need_size.is_empty() || !m.need_eq.is_empty() {
+    if !tt.g9_ext.is_empty()
+        || !m.vec_elems.is_empty()
+        || !m.need_size.is_empty()
+        || !m.need_eq.is_empty()
+    {
         // G9 A3: clone / drop / node helpers, then the contract helpers above
-        chunks.extend(g9_helper_chunks(&mut m, &tt, (foreign_checks == "all").then_some(budget))?);
+        chunks.extend(g9_helper_chunks(
+            &mut m,
+            &tt,
+            (foreign_checks == "all").then_some(budget),
+        )?);
     }
     // G9 A3: buffer fields count as uses of the buffer runtime declarations
-    let host_fields = |ty: &str| prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| host_vec_struct(&tt, &p.ty).or_else(|| host_state(&tt, p)).is_some_and(|s| s.fields.iter().any(|field| field.ty == ty))));
-    let enum_inputs = prog.functions.iter().zip(&hosts).any(|(f,h)| *h && f.params.iter().any(|p| host_enum(&tt,&p.ty).is_some() || host_tuple(&tt,&p.ty).is_some()));
-    let has_str = m.record_checks || enum_inputs || host_fields("string") || prog.functions.iter().any(|f| f.params.iter().any(|p| lg13_param(f, p) || host_opt_string(f, p)) || has_host_map_param(f)) || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "string")) || crate::typeinfo::uses_str(prog, !verified) || type_has_field(prog, "str"); // G2 B2
+    let host_fields = |ty: &str| {
+        prog.functions.iter().zip(&hosts).any(|(f, h)| {
+            *h && f.params.iter().any(|p| {
+                host_vec_struct(&tt, &p.ty)
+                    .or_else(|| host_state(&tt, p))
+                    .is_some_and(|s| s.fields.iter().any(|field| field.ty == ty))
+            })
+        })
+    };
+    let enum_inputs = prog.functions.iter().zip(&hosts).any(|(f, h)| {
+        *h && f
+            .params
+            .iter()
+            .any(|p| host_enum(&tt, &p.ty).is_some() || host_tuple(&tt, &p.ty).is_some())
+    });
+    let has_str = m.record_checks
+        || enum_inputs
+        || host_fields("string")
+        || prog.functions.iter().any(|f| {
+            f.params
+                .iter()
+                .any(|p| lg13_param(f, p) || host_opt_string(f, p))
+                || has_host_map_param(f)
+        })
+        || prog
+            .functions
+            .iter()
+            .any(|f| f.params.iter().any(|p| p.ty == "string"))
+        || crate::typeinfo::uses_str(prog, !verified)
+        || type_has_field(prog, "str"); // G2 B2
     let g9_u8 = type_has_field(prog, "array_u8") || type_has_field(prog, "array_bool");
     // G6 A3: bridge marker and the shim symbols used, sorted by symbol
     let mut g6decls = String::new();
@@ -19037,7 +24795,9 @@ fn gen_llvm_body(
     if m.ceil_used {
         chunks.push("declare double @llvm.ceil.f64(double)".into());
     }
-    if m.round_used { chunks.push("declare double @llvm.round.f64(double)".into()); }
+    if m.round_used {
+        chunks.push("declare double @llvm.round.f64(double)".into());
+    }
     if m.floor_used {
         chunks.push("declare double @llvm.floor.f64(double)".into());
     }
@@ -19048,7 +24808,9 @@ fn gen_llvm_body(
         chunks.push("declare double @llvm.minimumnum.f64(double, double)\ndeclare double @llvm.maximumnum.f64(double, double)".into());
     }
     if m.float_intrinsics {
-        chunks.push("declare double @llvm.fabs.f64(double)\ndeclare double @llvm.trunc.f64(double)".into());
+        chunks.push(
+            "declare double @llvm.fabs.f64(double)\ndeclare double @llvm.trunc.f64(double)".into(),
+        );
     }
     if m.f64_text {
         chunks.push(include_str!("f64_text.ll").to_string());
@@ -19056,8 +24818,10 @@ fn gen_llvm_body(
     if m.track_handoffs {
         let mut handoff = include_str!("owned_handoff.ll").to_string();
         if !m.record_handoffs.is_empty() {
-            handoff = handoff.replace("  call void @pruv_node_free_v1(ptr %data, i64 %bytes, i64 %align)",
-                "  call void @pruv_record_free(ptr %p, ptr %data, i64 %bytes, i64 %align)");
+            handoff = handoff.replace(
+                "  call void @pruv_node_free_v1(ptr %data, i64 %bytes, i64 %align)",
+                "  call void @pruv_record_free(ptr %p, ptr %data, i64 %bytes, i64 %align)",
+            );
             handoff.push_str(include_str!("owned_record.ll"));
         }
         chunks.insert(0, handoff);
@@ -19065,24 +24829,42 @@ fn gen_llvm_body(
     if m.string_failure {
         // Both supported C runtimes expose file descriptor 2. Windows uses the CRT _write signature.
         let (write_decl, write_call) = if target == AbiTarget::WinX64 {
-            ("declare i32 @_write(i32, ptr, i32)", "call i32 @_write(i32 2, ptr %msg, i32 %len)")
+            (
+                "declare i32 @_write(i32, ptr, i32)",
+                "call i32 @_write(i32 2, ptr %msg, i32 %len)",
+            )
         } else {
-            ("declare i64 @write(i32, ptr, i64)", "%n = zext i32 %len to i64\n  call i64 @write(i32 2, ptr %msg, i64 %n)")
+            (
+                "declare i64 @write(i32, ptr, i64)",
+                "%n = zext i32 %len to i64\n  call i64 @write(i32 2, ptr %msg, i64 %n)",
+            )
         };
         // R-6e-10d: the runtime flushes the Rust host's stdout (PRUV_RUST_ALLOCATOR) and every C stream first.
         chunks.push(format!("{write_decl}\ndeclare void @pruv_stop_flush_v1()\ndeclare void @exit(i32) noreturn\n\
             define internal void @pruv_string_stop(ptr %msg, i32 %len) cold noreturn {{\n  call void @pruv_stop_flush_v1()\n  {write_call}\n  call void @exit(i32 101)\n  unreachable\n}}"));
     }
-    if chunks.iter().any(|chunk| chunk.contains("call i64 @pruv_chars_count")) {
+    if chunks
+        .iter()
+        .any(|chunk| chunk.contains("call i64 @pruv_chars_count"))
+    {
         chunks.push(include_str!("chars_count.ll").to_string());
     }
-    if chunks.iter().any(|chunk| chunk.contains("call i64 @pruv_utf16_count")) {
+    if chunks
+        .iter()
+        .any(|chunk| chunk.contains("call i64 @pruv_utf16_count"))
+    {
         chunks.push(include_str!("utf16_count.ll").to_string());
     }
-    if chunks.iter().any(|chunk| chunk.contains("call i64 @pruv_lines_")) {
+    if chunks
+        .iter()
+        .any(|chunk| chunk.contains("call i64 @pruv_lines_"))
+    {
         chunks.push(include_str!("lines.ll").to_string());
     }
-    if chunks.iter().any(|chunk| chunk.contains("call i64 @pruv_split_")) {
+    if chunks
+        .iter()
+        .any(|chunk| chunk.contains("call i64 @pruv_split_"))
+    {
         chunks.push(include_str!("split.ll").to_string());
     }
     if m.bool_checks {
@@ -19090,7 +24872,8 @@ fn gen_llvm_body(
         // LTO. Check the full byte before the record load can truncate it to i1.
         m.uses_repr = true;
         let what = m.string("bool 0..=1");
-        chunks.push(format!("define internal void @pruv_check_bool_field(ptr %data) alwaysinline nounwind {{
+        chunks.push(format!(
+            "define internal void @pruv_check_bool_field(ptr %data) alwaysinline nounwind {{
   %null = icmp eq ptr %data, null
   br i1 %null, label %done, label %read
 read:
@@ -19103,79 +24886,238 @@ bad:
   unreachable
 done:
   ret void
-}}"));
+}}"
+        ));
     }
     let alloc_narrow = narrowed || m.alloc_narrow;
-    if chunks.iter().any(|chunk| chunk.contains("call ") && chunk.contains("@pruv_text_")) {
+    if chunks
+        .iter()
+        .any(|chunk| chunk.contains("call ") && chunk.contains("@pruv_text_"))
+    {
         chunks.push(include_str!("string_patterns.ll").to_string());
         m.memchr = true;
         m.memcmp = true;
     }
-    let memmove = chunks.iter().any(|chunk| chunk.contains("call void @llvm.memmove.p0.p0.i64("));
+    let memmove = chunks
+        .iter()
+        .any(|chunk| chunk.contains("call void @llvm.memmove.p0.p0.i64("));
     let mut ir = format!(
         "{}{}\n{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}\n{}",
-        if target == AbiTarget::WinX64 { WIN_X64_HEADER } else { "" },
+        if target == AbiTarget::WinX64 {
+            WIN_X64_HEADER
+        } else {
+            ""
+        },
         m.render_strings(),
-        type_defs(&tt) + &if m.u16_map { U16_MAP_TYPES.to_string() } else { String::new() }
-            + &if m.str_map { native_map_ir("str", U16_MAP_TYPES, None) } else { String::new() }
-            + &m.text_maps.iter().map(|unit| native_map_ir(unit, U16_MAP_TYPES, None)).collect::<String>()
-            + &m.record_maps.iter().map(|(unit, elem)| native_map_ir(unit, U16_MAP_TYPES, Some((elem, tt.g9_ext.contains(elem))))).collect::<String>(),
+        type_defs(&tt)
+            + &if m.u16_map {
+                U16_MAP_TYPES.to_string()
+            } else {
+                String::new()
+            }
+            + &if m.str_map {
+                native_map_ir("str", U16_MAP_TYPES, None)
+            } else {
+                String::new()
+            }
+            + &m.text_maps
+                .iter()
+                .map(|unit| native_map_ir(unit, U16_MAP_TYPES, None))
+                .collect::<String>()
+            + &m.record_maps
+                .iter()
+                .map(|(unit, elem)| native_map_ir(
+                    unit,
+                    U16_MAP_TYPES,
+                    Some((elem, tt.g9_ext.contains(elem)))
+                ))
+                .collect::<String>(),
         if prog.types.is_empty() { "" } else { "\n" },
         // u64/usize share the unsigned i64 intrinsics that Vec growth and DECLS_OVERLAP declare below
-        format!("{}{}", DECLS, m.narrow_overflow_decls.iter().filter(|(ty, prefix, name)| !(*ty == "i64" && *prefix == "u"
-            && ((*name == "mul" && (!m.vec_elems.is_empty() || m.overlap)) || (*name == "add" && m.overlap))))
-            .map(|(ty, prefix, name)| format!(
-            "declare {{ {ty}, i1 }} @llvm.{prefix}{name}.with.overflow.{ty}({ty}, {ty})\n"
-        )).collect::<String>() + if m.print_u64 { "declare void @pruv_print_u64(i64) nounwind\n" } else { "" }
-            + if m.parse_i64 { DECLS_PARSE_I64 } else { "" }
-            + if m.int_text { DECLS_INT_TEXT } else { "" }),
+        format!(
+            "{}{}",
+            DECLS,
+            m.narrow_overflow_decls
+                .iter()
+                .filter(|(ty, prefix, name)| !(*ty == "i64"
+                    && *prefix == "u"
+                    && ((*name == "mul" && (!m.vec_elems.is_empty() || m.overlap))
+                        || (*name == "add" && m.overlap))))
+                .map(|(ty, prefix, name)| format!(
+                    "declare {{ {ty}, i1 }} @llvm.{prefix}{name}.with.overflow.{ty}({ty}, {ty})\n"
+                ))
+                .collect::<String>()
+                + if m.print_u64 {
+                    "declare void @pruv_print_u64(i64) nounwind\n"
+                } else {
+                    ""
+                }
+                + if m.parse_i64 { DECLS_PARSE_I64 } else { "" }
+                + if m.int_text { DECLS_INT_TEXT } else { "" }
+        ),
         // G2 A5: DECLS_U8 if u8 or bool is used, and DECLS_BOOL after it if bool is used
         // G2 B2: DECLS_U8 if u8, bool or str is used, and DECLS_STR at the very end if str is used
         // G6 A3: DECLS_U8 also when string_to_str copies through pruv_copy_v2
         // G9 A3: DECLS_U8 also for a [u8] / [bool] buffer field
         if uses_array_type(prog, "array_u8") || uses_array_type(prog, "array_bool") || has_str || m.g6_v2 || g9_u8 || alloc_narrow || m.u16_map || m.str_map || !m.text_maps.is_empty() || !m.record_maps.is_empty()
             // P2-7: the [u16] scan runs last, only when nothing cheaper already needs DECLS_U8
-            || uses_array_type(prog, ARRAY_U16) || type_has_field(prog, ARRAY_U16) {
+            || uses_array_type(prog, ARRAY_U16) || type_has_field(prog, ARRAY_U16)
+        {
             DECLS_U8
         } else {
             ""
         },
-        if alloc_narrow { "declare noalias ptr @pruv_alloc_narrow(i64, i64, i64, i64) nounwind\n" } else { "" },
-        if m.record_checks || m.bool_checks || enum_inputs || host_fields("bool") || uses_array_type(prog, "array_bool") || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "vec<bool>")) { DECLS_BOOL } else { "" },
+        if alloc_narrow {
+            "declare noalias ptr @pruv_alloc_narrow(i64, i64, i64, i64) nounwind\n"
+        } else {
+            ""
+        },
+        if m.record_checks
+            || m.bool_checks
+            || enum_inputs
+            || host_fields("bool")
+            || uses_array_type(prog, "array_bool")
+            || prog
+                .functions
+                .iter()
+                .any(|f| f.params.iter().any(|p| p.ty == "vec<bool>"))
+        {
+            DECLS_BOOL
+        } else {
+            ""
+        },
         if has_str { DECLS_STR } else { "" },
-        format!("{}{}", if m.uses_repr { DECLS_REPR } else { "" }, if prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.ty == "vec<f64>")) || m.record_checks || enum_inputs || prog.functions.iter().enumerate().any(|(i, f)| f.params.iter().any(|p| crate::gtype::key_is_owned_descriptor(&p.ty) || hosts.get(i) == Some(&true) && (host_vec_struct(&tt, &p.ty).is_some() || host_state(&tt, p).is_some() || host_vec_string(f, p) || p.take && p.ty == "array_u8")) || hosts.get(i) == Some(&true) && has_host_map_param(f)) { "declare void @pruv_owned_check_v1(ptr, i64, i64)\n" } else { "" }), // G3
-        format!("{}{}",
-            if m.track_handoffs || !tt.g9_boxed.is_empty() || !m.vec_elems.is_empty() { DECLS_NODE } else { "" },
-            if !m.vec_elems.is_empty() && !m.overlap { "declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)\n" } else { "" }),
+        format!(
+            "{}{}",
+            if m.uses_repr { DECLS_REPR } else { "" },
+            if prog
+                .functions
+                .iter()
+                .zip(&hosts)
+                .any(|(f, h)| *h && f.params.iter().any(|p| p.ty == "vec<f64>"))
+                || m.record_checks
+                || enum_inputs
+                || prog
+                    .functions
+                    .iter()
+                    .enumerate()
+                    .any(|(i, f)| f
+                        .params
+                        .iter()
+                        .any(|p| crate::gtype::key_is_owned_descriptor(&p.ty)
+                            || hosts.get(i) == Some(&true)
+                                && (host_vec_struct(&tt, &p.ty).is_some()
+                                    || host_state(&tt, p).is_some()
+                                    || host_vec_string(f, p)
+                                    || p.take && p.ty == "array_u8"))
+                        || hosts.get(i) == Some(&true) && has_host_map_param(f))
+            {
+                "declare void @pruv_owned_check_v1(ptr, i64, i64)\n"
+            } else {
+                ""
+            }
+        ), // G3
+        format!(
+            "{}{}",
+            if m.track_handoffs || !tt.g9_boxed.is_empty() || !m.vec_elems.is_empty() {
+                DECLS_NODE
+            } else {
+                ""
+            },
+            if !m.vec_elems.is_empty() && !m.overlap {
+                "declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)\n"
+            } else {
+                ""
+            }
+        ),
         // P2 batch 4: llvm.bswap declarations of the widths used, ascending
-        m.bswap.iter().map(|w| format!("declare i{w} @llvm.bswap.i{w}(i{w})\n", w = w)).collect::<String>(),
-        if m.shrink { "declare ptr @pruv_shrink_v2(ptr, i64, i64, i64, i64) nounwind\n" } else { "" },
+        m.bswap
+            .iter()
+            .map(|w| format!("declare i{w} @llvm.bswap.i{w}(i{w})\n", w = w))
+            .collect::<String>(),
+        if m.shrink {
+            "declare ptr @pruv_shrink_v2(ptr, i64, i64, i64, i64) nounwind\n"
+        } else {
+            ""
+        },
         if m.overlap { DECLS_OVERLAP } else { "" },
-        if m.nested_overlap { "declare i32 @pruv_nested_overlap_v1(ptr, i64)\n" } else { "" },
-        if m.region_check { "declare void @pruv_region_push_v1(ptr, ptr, i64, i64, i64)\ndeclare i32 @pruv_region_check_v1(ptr)\n" } else { "" },
-        if m.fill { "declare void @pruv_fill_v2(ptr nocapture, i64, i64, i64) nounwind\n" } else { "" },
+        if m.nested_overlap {
+            "declare i32 @pruv_nested_overlap_v1(ptr, i64)\n"
+        } else {
+            ""
+        },
+        if m.region_check {
+            "declare void @pruv_region_push_v1(ptr, ptr, i64, i64, i64)\ndeclare i32 @pruv_region_check_v1(ptr)\n"
+        } else {
+            ""
+        },
+        if m.fill {
+            "declare void @pruv_fill_v2(ptr nocapture, i64, i64, i64) nounwind\n"
+        } else {
+            ""
+        },
         if m.tail_i64 { DECLS_TAIL } else { "" },
         if m.tail_u8 { DECLS_TAIL_U8 } else { "" },
-        if m.tail_i64 || m.tail_u8 { DECLS_MINMAX } else { "" },
+        if m.tail_i64 || m.tail_u8 {
+            DECLS_MINMAX
+        } else {
+            ""
+        },
         if m.resize_i64 { DECLS_RESIZE } else { "" },
         if m.resize_u8 { DECLS_RESIZE_U8 } else { "" },
-        if m.resize_narrow { DECLS_RESIZE_NARROW } else { "" },
-        if m.raw_regrow || m.regrow_i64 || m.regrow_u8 || m.regrow_narrow { DECL_REGROW_V2 } else { "" },
+        if m.resize_narrow {
+            DECLS_RESIZE_NARROW
+        } else {
+            ""
+        },
+        if m.raw_regrow || m.regrow_i64 || m.regrow_u8 || m.regrow_narrow {
+            DECL_REGROW_V2
+        } else {
+            ""
+        },
         if m.regrow_i64 { DECLS_REGROW } else { "" },
         if m.regrow_u8 { DECLS_REGROW_U8 } else { "" },
-        if m.regrow_narrow { DECLS_REGROW_NARROW } else { "" },
-        format!("{}{}{}{}",
-            if memmove { "declare void @llvm.memmove.p0.p0.i64(ptr nocapture writeonly, ptr nocapture readonly, i64, i1 immarg)\n" } else { "" },
-            if m.memcmp || m.u16_map || m.str_map || !m.text_maps.is_empty() || !m.record_maps.is_empty() { "declare i32 @memcmp(ptr nocapture, ptr nocapture, i64) nounwind readonly\n" } else { "" }, // P17a
-            if m.memchr { "declare ptr @memchr(ptr, i32, i64) nounwind readonly\n" } else { "" }, // LB6 MC
-            m.cttz.iter().map(|w| format!("declare i{w} @llvm.cttz.i{w}(i{w}, i1 immarg)\n")).collect::<String>()), // R-6p-20b
+        if m.regrow_narrow {
+            DECLS_REGROW_NARROW
+        } else {
+            ""
+        },
+        format!(
+            "{}{}{}{}",
+            if memmove {
+                "declare void @llvm.memmove.p0.p0.i64(ptr nocapture writeonly, ptr nocapture readonly, i64, i1 immarg)\n"
+            } else {
+                ""
+            },
+            if m.memcmp
+                || m.u16_map
+                || m.str_map
+                || !m.text_maps.is_empty()
+                || !m.record_maps.is_empty()
+            {
+                "declare i32 @memcmp(ptr nocapture, ptr nocapture, i64) nounwind readonly\n"
+            } else {
+                ""
+            }, // P17a
+            if m.memchr {
+                "declare ptr @memchr(ptr, i32, i64) nounwind readonly\n"
+            } else {
+                ""
+            }, // LB6 MC
+            m.cttz
+                .iter()
+                .map(|w| format!("declare i{w} @llvm.cttz.i{w}(i{w}, i1 immarg)\n"))
+                .collect::<String>()
+        ), // R-6p-20b
         g6decls,
         chunks.join("\n")
     );
     if m.vec_get_used {
         ir.push_str("declare void @pruv_panic_vec_get_v1(i64) noreturn cold nounwind\n");
     }
-    if !m.vec_elems.is_empty() && (m.foreign_requires || m.vec_elems.iter().any(|(elem, _)| vec_scalar(elem))) {
+    if !m.vec_elems.is_empty()
+        && (m.foreign_requires || m.vec_elems.iter().any(|(elem, _)| vec_scalar(elem)))
+    {
         ir.push_str("declare void @pruv_panic_vec_push_v1(i64) noreturn cold nounwind\n");
     }
     if m.uses_utf8_lossy {
@@ -19188,7 +25130,11 @@ done:
         ir.push_str("declare void @pruv_panic_utf8(i64) noreturn cold nounwind\n");
     }
     if !m.par_trampolines.is_empty() {
-        ir = format!("%pruv_g7_job = type {{ ptr, ptr }}\n{}\n{}", m.par_types.join("\n"), ir);
+        ir = format!(
+            "%pruv_g7_job = type {{ ptr, ptr }}\n{}\n{}",
+            m.par_types.join("\n"),
+            ir
+        );
         ir.push_str("declare void @pruv_g7_v1_run(ptr, i64) nounwind\n");
         ir.push_str(&m.par_trampolines.join("\n"));
     }
@@ -19202,31 +25148,62 @@ done:
         ir.push_str(&native_map_ir(unit, U16_MAP_IR, None));
     }
     for (unit, elem) in &m.record_maps {
-        ir.push_str(&native_map_ir(unit, U16_MAP_IR, Some((elem, tt.g9_ext.contains(elem)))));
+        ir.push_str(&native_map_ir(
+            unit,
+            U16_MAP_IR,
+            Some((elem, tt.g9_ext.contains(elem))),
+        ));
     }
     for unit in &m.capacity_maps {
         ir.push_str(&MAP_CAPACITY_IR.replace("UNIT", unit));
     }
-    let native_maps = m.u16_map || m.str_map || !m.text_maps.is_empty() || !m.record_maps.is_empty() || is_g6 && uses_native_map(prog);
-    let mut shim = if is_g6 && (!m.g6_decls.is_empty() || m.g6_bridge || vec_elems.is_empty() && !native_maps && !m.f64_text) {
-        let shim_prog = if native_maps || m.f64_text { llvm_program_copy(prog, true) } else { None };
-        Some(crate::foreign_shim::build_shim(shim_prog.as_ref().unwrap_or(prog), verified, trust_callers, budget, foreign_checks, &m.g6_unbox.iter().cloned().collect::<Vec<String>>(), &m.sym_pre)?)
+    let native_maps = m.u16_map
+        || m.str_map
+        || !m.text_maps.is_empty()
+        || !m.record_maps.is_empty()
+        || is_g6 && uses_native_map(prog);
+    let mut shim = if is_g6
+        && (!m.g6_decls.is_empty()
+            || m.g6_bridge
+            || vec_elems.is_empty() && !native_maps && !m.f64_text)
+    {
+        let shim_prog = if native_maps || m.f64_text {
+            llvm_program_copy(prog, true)
+        } else {
+            None
+        };
+        Some(crate::foreign_shim::build_shim(
+            shim_prog.as_ref().unwrap_or(prog),
+            verified,
+            trust_callers,
+            budget,
+            foreign_checks,
+            &m.g6_unbox.iter().cloned().collect::<Vec<String>>(),
+            &m.sym_pre,
+        )?)
     } else {
         None
     };
-    if prog.functions.iter().any(|f| crate::foreign::first_par(&f.body).is_some()) {
-        shim.get_or_insert_with(String::new).push_str(&crate::parallel_shim::build_shim());
+    if prog
+        .functions
+        .iter()
+        .any(|f| crate::foreign::first_par(&f.body).is_some())
+    {
+        shim.get_or_insert_with(String::new)
+            .push_str(&crate::parallel_shim::build_shim());
     }
     if cost_used {
         ir.push_str("declare void @pruv_panic_cost() noreturn cold nounwind\n");
         ir.push_str("declare { i128, i1 } @llvm.uadd.with.overflow.i128(i128, i128)\n");
-        shim.get_or_insert_with(String::new).push_str(r#"
+        shim.get_or_insert_with(String::new).push_str(
+            r#"
 #[unsafe(no_mangle)]
 pub extern "C" fn pruv_panic_cost() -> ! {
     eprintln!("pruv: cost exceeded");
     ::std::process::exit(101);
 }
-"#);
+"#,
+        );
     }
     // P3 batch 2: !range metadata nodes, last in the module
     if !m.range_nodes.is_empty() {
@@ -19235,9 +25212,13 @@ pub extern "C" fn pruv_panic_cost() -> ! {
             ir.push_str(&format!("!{} = !{{{}}}\n", i, body));
         }
     }
-    let mut bindings = crate::bindings::gen_host_bindings(prog, shim.as_deref(), verified, napi_tables)?;
+    let mut bindings =
+        crate::bindings::gen_host_bindings(prog, shim.as_deref(), verified, napi_tables)?;
     bindings.push_str(&float_bindings);
-    if m.unicode_ops.iter().any(|op| op == "nfc" || crate::unicode::ranges(op).is_some()) {
+    if m.unicode_ops
+        .iter()
+        .any(|op| op == "nfc" || crate::unicode::ranges(op).is_some())
+    {
         bindings.push_str(&format!("\n{}\n", crate::unicode::NOTICE));
     }
     for method in &m.unicode_ops {
@@ -19277,7 +25258,11 @@ mod tests {
             crate::check::check(&mut prog).unwrap();
             let ir = gen_llvm(&prog, true, false, 1000).unwrap().0;
             assert_eq!(ir.contains("call double @llvm.round.f64"), native, "{expr}");
-            assert_eq!(ir.contains("call double @llvm.copysign.f64"), !native, "{expr}");
+            assert_eq!(
+                ir.contains("call double @llvm.copysign.f64"),
+                !native,
+                "{expr}"
+            );
         }
     }
 
@@ -19294,13 +25279,23 @@ mod tests {
         }"#;
         let table = "private unnamed_addr constant [2 x { ptr, i64 }]";
         assert!(ir(code, true, false).contains(table));
-        let mut invalid = crate::parser::parse_source(&code.replace("let table", "let mut table")).unwrap();
-        assert_eq!(crate::check::check(&mut invalid).unwrap_err().code, "fixed_array_position");
-        let alias = code.replace("return string_eq", "let copy: [str; 2] = table; return string_eq");
+        let mut invalid =
+            crate::parser::parse_source(&code.replace("let table", "let mut table")).unwrap();
+        assert_eq!(
+            crate::check::check(&mut invalid).unwrap_err().code,
+            "fixed_array_position"
+        );
+        let alias = code.replace(
+            "return string_eq",
+            "let copy: [str; 2] = table; return string_eq",
+        );
         assert!(!ir(&alias, true, false).contains(table));
         let push = "pub fn grow() -> i64 ! alloc { let s: String = string_push_char(string_new(), 'é'); return len(s); }";
         for (verified, trust) in [(false, false), (true, false), (true, true)] {
-            assert_eq!(ir(push, verified, trust).contains("1099511627772"), !verified || trust);
+            assert_eq!(
+                ir(push, verified, trust).contains("1099511627772"),
+                !verified || trust
+            );
         }
     }
 
@@ -19320,7 +25315,10 @@ mod tests {
     fn fn_gen_labels_and_guard() {
         let tt = TypeTable::new(&[]);
         let funcs: HashMap<String, &Function> = HashMap::new();
-        let f = Function { products: Vec::new(), borrow_from: None, borrowed_result: false,
+        let f = Function {
+            products: Vec::new(),
+            borrow_from: None,
+            borrowed_result: false,
             line: 1,
             col: 1,
             name: "f".into(),
@@ -19333,21 +25331,36 @@ mod tests {
             ret_refine: None,
             tparams: vec![],
             foreign: None,
-            cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, ens_sym: false, attribute: None,
+            cost: None,
+            decreases: None,
+            small_bound: None,
+            x_auto: None,
+            opaque: false,
+            pred: false,
+            lemma: false,
+            ens_sym: false,
+            attribute: None,
         };
         let mut m = Mod::new();
         let mut g = FnGen::new(&mut m, &tt, &funcs, &f, false);
         g.place("start");
         let c = g.op("icmp eq i64 1, 1".to_string()).unwrap();
-        g.guard(&c, Fail::Panic1("pruv_panic_arith", "x".to_string()), false).unwrap();
+        g.guard(&c, Fail::Panic1("pruv_panic_arith", "x".to_string()), false)
+            .unwrap();
         let text = g.render("define internal void @f__pruv_body()");
-        assert!(text.contains("  %t1 = icmp eq i64 1, 1\n  br i1 %t1, label %ok.1, label %fail.2\nfail.2:\n"));
+        assert!(text.contains(
+            "  %t1 = icmp eq i64 1, 1\n  br i1 %t1, label %ok.1, label %fail.2\nfail.2:\n"
+        ));
     }
 
     fn opt_prog() -> Program {
-        Program { traits: Default::default(),
+        Program {
+            traits: Default::default(),
             types: vec![],
-            functions: vec![Function { products: Vec::new(), borrow_from: None, borrowed_result: false,
+            functions: vec![Function {
+                products: Vec::new(),
+                borrow_from: None,
+                borrowed_result: false,
                 line: 1,
                 col: 1,
                 name: "f".into(),
@@ -19360,21 +25373,35 @@ mod tests {
                 ret_refine: None,
                 tparams: vec![],
                 foreign: None,
-                cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, ens_sym: false, attribute: None,
+                cost: None,
+                decreases: None,
+                small_bound: None,
+                x_auto: None,
+                opaque: false,
+                pred: false,
+                lemma: false,
+                ens_sym: false,
+                attribute: None,
             }],
             refined: false,
             g9: None,
             explicit: None,
-            uses_inout: None, contract_vec_slice: None,
+            uses_inout: None,
+            contract_vec_slice: None,
             raw_entries: None,
             pkg_name: None,
-            consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(), closures: Default::default(),
+            consts: Vec::new(),
+            aliases: Vec::new(),
+            methods: Vec::new(),
+            impls: Vec::new(),
+            closures: Default::default(),
         }
     }
 
     #[test]
     fn typed_float_records_and_text_preserve_raw_checks() {
-        let mut prog = crate::parser::parse_source("
+        let mut prog = crate::parser::parse_source(
+            "
             pub struct Pair { x: f64, y: f64 }
             pub struct Flag { on: bool, n: i64 }
             pub struct Mixed { value: f64, code: i64 }
@@ -19383,14 +25410,29 @@ mod tests {
             { return a; }
             pub fn mixed(a: f64) -> Mixed { return Mixed { value: a, code: 0 }; }
             pub fn score(s: str, x: f64) -> f64 requires len(s) == 7 { return x; }
-        ").unwrap();
+        ",
+        )
+        .unwrap();
         crate::check::check(&mut prog).unwrap();
         let tt = new_tt(&prog);
         let f = &prog.functions[0];
         for target in [AbiTarget::SysV, AbiTarget::AppleArm64, AbiTarget::WinX64] {
-            let (ir, binding) = float_entry(f, &tt, &mut Mod::new(), Some(&mut String::new()), target, false);
+            let (ir, binding) = float_entry(
+                f,
+                &tt,
+                &mut Mod::new(),
+                Some(&mut String::new()),
+                target,
+                false,
+            );
             let (raw, typed) = ir.split_once("\n\ndefine ").unwrap();
-            let checks = ["icmp ugt i64 %n2", "@pruv_check_bool_field", "@pruv_check_utf8", "load %pruv_t_Flag", "@pick__pruv_entry"];
+            let checks = [
+                "icmp ugt i64 %n2",
+                "@pruv_check_bool_field",
+                "@pruv_check_utf8",
+                "load %pruv_t_Flag",
+                "@pick__pruv_entry",
+            ];
             for pair in checks.windows(2) {
                 assert!(raw.find(pair[0]).unwrap() < raw.find(pair[1]).unwrap());
             }
@@ -19401,17 +25443,47 @@ mod tests {
             match target {
                 AbiTarget::AppleArm64 => assert!(typed.starts_with("[2 x double] ")),
                 AbiTarget::SysV => assert!(typed.starts_with("{ double, double } ")),
-                AbiTarget::WinX64 => assert!(typed.starts_with("void ") && typed.contains("ptr %out")),
+                AbiTarget::WinX64 => {
+                    assert!(typed.starts_with("void ") && typed.contains("ptr %out"))
+                }
             }
-            let (only, raw_binding) = float_entry(f, &tt, &mut Mod::new(), Some(&mut String::new()), target, true);
+            let (only, raw_binding) = float_entry(
+                f,
+                &tt,
+                &mut Mod::new(),
+                Some(&mut String::new()),
+                target,
+                true,
+            );
             assert_eq!(only, raw);
             assert!(!raw_binding.contains("__typed"));
-            let (mixed, _) = float_entry(&prog.functions[1], &tt, &mut Mod::new(), None, target, false);
+            let (mixed, _) = float_entry(
+                &prog.functions[1],
+                &tt,
+                &mut Mod::new(),
+                None,
+                target,
+                false,
+            );
             assert!(!mixed.contains("__typed"));
             let score = &prog.functions[2];
-            let (_, text) = float_entry(score, &tt, &mut Mod::new(), Some(&mut String::new()), target, false);
+            let (_, text) = float_entry(
+                score,
+                &tt,
+                &mut Mod::new(),
+                Some(&mut String::new()),
+                target,
+                false,
+            );
             assert!(text.contains("#[inline]\npub fn score(") && text.contains("score__typed"));
-            let (_, c) = float_entry(score, &tt, &mut Mod::new(), Some(&mut String::new()), target, true);
+            let (_, c) = float_entry(
+                score,
+                &tt,
+                &mut Mod::new(),
+                Some(&mut String::new()),
+                target,
+                true,
+            );
             assert!(!c.contains("#[inline]") && !c.contains("__typed"));
         }
     }
@@ -19438,7 +25510,10 @@ mod tests {
                 assert!(raw.contains("ptr %out") && !typed.contains("%out"), "{ir}");
                 if f.name == "choose" {
                     assert!(raw.contains("@pruv_panic_repr") && raw.contains("load i8"));
-                    assert!(typed.contains("i64 %a.x.tag, i64 %a.x.value") && !typed.contains(" = load "));
+                    assert!(
+                        typed.contains("i64 %a.x.tag, i64 %a.x.value")
+                            && !typed.contains(" = load ")
+                    );
                 }
                 if f.name == "widen" {
                     assert!(typed.contains("load %pruv_t_Narrow") && !typed.contains("trunc i64"));
@@ -19447,7 +25522,11 @@ mod tests {
                 if target == AbiTarget::WinX64 || matches!(f.name.as_str(), "span" | "widen") {
                     assert!(typed.starts_with("void ") && typed.contains("__typed(ptr sret("));
                 } else {
-                    let pair = if target == AbiTarget::AppleArm64 { "[2 x i64] " } else { "{ i64, i64 } " };
+                    let pair = if target == AbiTarget::AppleArm64 {
+                        "[2 x i64] "
+                    } else {
+                        "{ i64, i64 } "
+                    };
                     assert!(typed.starts_with(pair) && !typed.contains("store "));
                 }
             }
@@ -19456,17 +25535,23 @@ mod tests {
 
     #[test]
     fn optional_view_and_float_entries() {
-        let mut prog = crate::parser::parse_source("
+        let mut prog = crate::parser::parse_source(
+            "
             pub fn text(b: [u8]) -> Option<ref str> from(b) { return str_from_utf8_view(b); }
             pub fn get(b: [f64], at: Option<usize>, x: Option<f64>) -> bool { return len(b) != 0; }
-        ").unwrap();
+        ",
+        )
+        .unwrap();
         crate::check::check(&mut prog).unwrap();
         let tt = new_tt(&prog);
         for target in [AbiTarget::SysV, AbiTarget::AppleArm64, AbiTarget::WinX64] {
-            let text = crate::abi::abi_of(&prog.functions[0], &tt, target, &mut Mod::new()).unwrap();
+            let text =
+                crate::abi::abi_of(&prog.functions[0], &tt, target, &mut Mod::new()).unwrap();
             for entry in text.split("\n\ndefine ") {
                 assert!(entry.contains("store i64 %tag64, ptr %out"));
-                assert!(entry.contains("select i1 %present, { ptr, i64 } %payload, { ptr, i64 } zeroinitializer"));
+                assert!(entry.contains(
+                    "select i1 %present, { ptr, i64 } %payload, { ptr, i64 } zeroinitializer"
+                ));
                 assert!(entry.contains("getelementptr inbounds i64, ptr %out, i64 1"));
             }
             let get = crate::abi::abi_of(&prog.functions[1], &tt, target, &mut Mod::new()).unwrap();
@@ -19488,8 +25573,14 @@ mod tests {
         assert!(!sys.contains("target triple"));
         let (win, b2) = gen_llvm_for(&p, false, false, 1000, AbiTarget::WinX64).unwrap();
         let mut lines = win.lines();
-        assert!(lines.next().unwrap().starts_with("target datalayout = \"e-m:w-p270:32:32"));
-        assert_eq!(lines.next().unwrap(), "target triple = \"x86_64-pc-windows-msvc\"");
+        assert!(lines
+            .next()
+            .unwrap()
+            .starts_with("target datalayout = \"e-m:w-p270:32:32"));
+        assert_eq!(
+            lines.next().unwrap(),
+            "target triple = \"x86_64-pc-windows-msvc\""
+        );
         assert_eq!(lines.next().unwrap(), "");
         assert!(win.contains("define void @pruv_abi_f(ptr sret({ i64, i64 }) align 8 %sret) {"));
         assert_eq!(b1, b2);

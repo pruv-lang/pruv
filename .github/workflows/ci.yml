@@ -192,7 +192,8 @@ jobs:
       - name: Compiler quality regression guards
         if: runner.os == 'Linux'
         run: |
-          (cd pruvc-rs && rustup component add clippy)
+          (cd pruvc-rs && rustup component add clippy rustfmt)
+          (cd pruvc-rs && cargo fmt --all --check)
           python3 tools/quality/check.py
 
       # ---------- Tests: macOS and Linux (everything) ----------

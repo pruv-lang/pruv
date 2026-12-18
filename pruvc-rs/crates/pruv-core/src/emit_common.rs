@@ -31,7 +31,9 @@ pub fn set_type_disp(m: std::collections::HashMap<String, String>) {
 /// G4 A3 (Python `getattr(d, "disp", name)`): the registered source-qualified identity of a nominal type, or the name itself
 /// outside explicit visibility mode (unlike `src_name`, a G3 stem is NOT unwrapped here).
 pub fn type_disp(name: &str) -> String {
-    TYPE_DISP.with(|t| t.borrow().get(name).cloned()).unwrap_or_else(|| name.to_string())
+    TYPE_DISP
+        .with(|t| t.borrow().get(name).cloned())
+        .unwrap_or_else(|| name.to_string())
 }
 
 /// G3: the declaration name a generated type stem (`pruv_g3_t_<len>_<name>_...`) was made from; any other name as is.
@@ -74,8 +76,26 @@ pub(crate) fn has_narrow_scalar_sig(f: &Function, tt: &TypeTable) -> bool {
 
 /// Scalar widths, struct integer fields and read/result u16 buffers have an LLVM host layout.
 pub(crate) fn has_llvm_unsupported_int_sig(f: &Function, tt: &TypeTable) -> bool {
-    fn unsupported(ty: &str, tt: &TypeTable, seen: &mut std::collections::HashSet<String>, ret: bool) -> bool {
-        if crate::llvmgen::sealed_record(tt, ty.strip_prefix("option<").and_then(|s| s.strip_suffix('>')).unwrap_or(ty)).is_some() || crate::llvmgen::host_tuple(tt, ty).is_some() || crate::llvmgen::host_vec_struct(tt, ty).is_some() || crate::llvmgen::host_enum(tt, ty).is_some() || crate::llvmgen::host_record_result(tt, ty).is_some() { return false; }
+    fn unsupported(
+        ty: &str,
+        tt: &TypeTable,
+        seen: &mut std::collections::HashSet<String>,
+        ret: bool,
+    ) -> bool {
+        if crate::llvmgen::sealed_record(
+            tt,
+            ty.strip_prefix("option<")
+                .and_then(|s| s.strip_suffix('>'))
+                .unwrap_or(ty),
+        )
+        .is_some()
+            || crate::llvmgen::host_tuple(tt, ty).is_some()
+            || crate::llvmgen::host_vec_struct(tt, ty).is_some()
+            || crate::llvmgen::host_enum(tt, ty).is_some()
+            || crate::llvmgen::host_record_result(tt, ty).is_some()
+        {
+            return false;
+        }
         // R-6f-23 (GAPFIX-11): so is an `Option<Vec<w>>` result (tagged descriptor of the scalar Vec)
         if crate::llvmgen::host_vec_enum(tt, ty).is_some() || crate::llvmgen::wide_option(ty) || crate::gtype::key_is_scalar_vec(ty) || crate::llvmgen::host_opt_vec_ret(ty) || ret && crate::llvmgen::option_record_vec_element(ty).is_some()
             // GAPFIX-30: a `Result<Vec<R|E>, F>` result (tagged descriptor and error word)
@@ -83,30 +103,42 @@ pub(crate) fn has_llvm_unsupported_int_sig(f: &Function, tt: &TypeTable) -> bool
             // GAPFIX-33 audit: a native `PruvOption<R>` record result carries narrow fields in their own slots (an
             // `Option<E>` enum payload keeps the scan: GAPFIX-18's u32 refusal)
             || ret && crate::llvmgen::native_option_result(tt, ty)
-                && ty.strip_prefix("option<").and_then(|r| r.strip_suffix('>')).is_some_and(|p| matches!(tt.decl(p), Some(TypeDecl::Struct(_)))) { return false; }
+                && ty.strip_prefix("option<").and_then(|r| r.strip_suffix('>')).is_some_and(|p| matches!(tt.decl(p), Some(TypeDecl::Struct(_))))
+        {
+            return false;
+        }
         if let Some(width) = crate::intwidth::of(ty) {
             return width.is_char();
         }
         if let Some(TypeDecl::Struct(s)) = tt.decl(ty) {
-            return seen.insert(ty.into()) && s.fields.iter().any(|field| unsupported(&field.ty, tt, seen, false));
+            return seen.insert(ty.into())
+                && s.fields
+                    .iter()
+                    .any(|field| unsupported(&field.ty, tt, seen, false));
         }
         // R-6e-33a: direct u32 uses the low 32 bits of a word. u64 and usize use all 64 bits.
         // (any other payload keeps the old whole-type narrow scan: a `u8` inside a tuple payload stays out)
         if let Some(TypeDecl::Enum(e)) = tt.decl(ty) {
-            return e.variants.iter().flat_map(|v| &v.fields)
-                .any(|field| !matches!(field.ty.as_str(), "u32" | "u64" | "usize") && has_narrow(tt, &field.ty, &mut Default::default(), true));
+            return e.variants.iter().flat_map(|v| &v.fields).any(|field| {
+                !matches!(field.ty.as_str(), "u32" | "u64" | "usize")
+                    && has_narrow(tt, &field.ty, &mut Default::default(), true)
+            });
         }
         // R-6p-9: the word codec sign/zero extends integer fields on output and
         // truncates on input. Only plain value records have this new sum form.
-        if (ty.starts_with("option<") || ret && ty.starts_with("result<") && crate::llvmgen::g_error(ty) == "i64")
+        if (ty.starts_with("option<")
+            || ret && ty.starts_with("result<") && crate::llvmgen::g_error(ty) == "i64")
             && matches!(tt.decl(crate::llvmgen::g_arg(ty)), Some(TypeDecl::Struct(s))
                 if !s.sealed && s.host.is_none() && !crate::gtype::is_tuple_name(&s.name)
                     && s.fields.iter().all(|f| !f.borrowed && (f.ty == "bool"
-                        || crate::intwidth::of(&f.ty).is_some_and(|w| !w.is_char())))) {
+                        || crate::intwidth::of(&f.ty).is_some_and(|w| !w.is_char()))))
+        {
             return false;
         }
         // The word codec preserves all 64 success bits and the enum tag.
-        if ty.starts_with("result<u64,") && crate::llvmgen::fieldless_enum(tt, crate::llvmgen::g_error(ty)) {
+        if ty.starts_with("result<u64,")
+            && crate::llvmgen::fieldless_enum(tt, crate::llvmgen::g_error(ty))
+        {
             return false;
         }
         // Preserve the earlier full-word exceptions for enums and mixed records.
@@ -117,40 +149,75 @@ pub(crate) fn has_llvm_unsupported_int_sig(f: &Function, tt: &TypeTable) -> bool
         if let Some(TypeDecl::Struct(s)) = payload.and_then(|p| tt.decl(p)) {
             // The word serializer handles a full-width optional integer
             // and zero-extends unsigned scalar fields of flat text records.
-            if ret && !tt.raw_c && !s.sealed && s.host.is_none() && !crate::gtype::is_tuple_name(&s.name)
-                && !s.fields.iter().any(|f| f.borrowed) {
-                if s.fields.iter().all(|f| matches!(f.ty.as_str(),
-                    "i64" | "bool" | "u64" | "usize" | "option<u64>" | "option<usize>")) { return false; }
-                if s.fields.iter().any(|f| f.ty == "string") &&
-                    s.fields.iter().all(|f| matches!(f.ty.as_str(), "string" | "bool" | "i64" | "usize" | "u64" | "u16")) { return false; }
+            if ret
+                && !tt.raw_c
+                && !s.sealed
+                && s.host.is_none()
+                && !crate::gtype::is_tuple_name(&s.name)
+                && !s.fields.iter().any(|f| f.borrowed)
+            {
+                if s.fields.iter().all(|f| {
+                    matches!(
+                        f.ty.as_str(),
+                        "i64" | "bool" | "u64" | "usize" | "option<u64>" | "option<usize>"
+                    )
+                }) {
+                    return false;
+                }
+                if s.fields.iter().any(|f| f.ty == "string")
+                    && s.fields.iter().all(|f| {
+                        matches!(
+                            f.ty.as_str(),
+                            "string" | "bool" | "i64" | "usize" | "u64" | "u16"
+                        )
+                    })
+                {
+                    return false;
+                }
             }
-            return s.fields.iter().any(|field| !matches!(field.ty.as_str(), "u64" | "usize") && has_narrow(tt, &field.ty, &mut Default::default(), true));
+            return s.fields.iter().any(|field| {
+                !matches!(field.ty.as_str(), "u64" | "usize")
+                    && has_narrow(tt, &field.ty, &mut Default::default(), true)
+            });
         }
         has_narrow(tt, ty, &mut Default::default(), true)
     }
     let mut seen = Default::default();
     // The borrowed entry returns a slot pointer. Still check every argument.
-    (crate::borrowed::record_result(f).is_none() && f.ret != "array_u16"
-        && crate::llvmgen::enum_error_record(tt, &f.ret).is_none() && unsupported(&f.ret, tt, &mut seen, true))
-        || f.params.iter().any(|p| if p.ty == "array_u16" {
-            p.take || p.mode_pos.is_some()
-        } else if crate::llvmgen::host_opt_u16(f, p) || crate::llvmgen::owning_record_option(tt, &p.ty) || crate::llvmgen::host_record_param(tt, p).is_some() {
-            false // L-LG10: a read Option<[u16]> param has a (flag, ptr, len) host layout
-        } else if crate::llvmgen::host_state(tt, p).is_some_and(crate::llvmgen::nested_state) {
-            // The native state mirror uses the actual field width, including inside Option<Record>.
-            false
-        } else {
-            unsupported(&p.ty, tt, &mut seen, false)
+    (crate::borrowed::record_result(f).is_none()
+        && f.ret != "array_u16"
+        && crate::llvmgen::enum_error_record(tt, &f.ret).is_none()
+        && unsupported(&f.ret, tt, &mut seen, true))
+        || f.params.iter().any(|p| {
+            if p.ty == "array_u16" {
+                p.take || p.mode_pos.is_some()
+            } else if crate::llvmgen::host_opt_u16(f, p)
+                || crate::llvmgen::owning_record_option(tt, &p.ty)
+                || crate::llvmgen::host_record_param(tt, p).is_some()
+            {
+                false // L-LG10: a read Option<[u16]> param has a (flag, ptr, len) host layout
+            } else if crate::llvmgen::host_state(tt, p).is_some_and(crate::llvmgen::nested_state) {
+                // The native state mirror uses the actual field width, including inside Option<Record>.
+                false
+            } else {
+                unsupported(&p.ty, tt, &mut seen, false)
+            }
         })
 }
 
 pub(crate) fn has_int_sig(f: &Function, tt: &TypeTable, include_u16_buffers: bool) -> bool {
     let mut seen = std::collections::HashSet::new();
-    std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty))
+    std::iter::once(&f.ret)
+        .chain(f.params.iter().map(|p| &p.ty))
         .any(|ty| has_narrow(tt, ty, &mut seen, include_u16_buffers))
 }
 
-fn has_narrow(tt: &TypeTable, ty: &str, seen: &mut std::collections::HashSet<String>, include_u16_buffers: bool) -> bool {
+fn has_narrow(
+    tt: &TypeTable,
+    ty: &str,
+    seen: &mut std::collections::HashSet<String>,
+    include_u16_buffers: bool,
+) -> bool {
     ty.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.' || c == ':'))
         .filter(|n| !n.is_empty())
         .any(|n| {
@@ -187,22 +254,38 @@ pub fn rty_g(g: &GType, param: bool) -> String {
     }
     if let Some((elem, n)) = g.fixed_parts() {
         // P7-1: a fixed-length array is a Rust array by value
-        let elem = if *elem == GType::str() { "&'static str".into() } else { rty_g(elem, false) };
+        let elem = if *elem == GType::str() {
+            "&'static str".into()
+        } else {
+            rty_g(elem, false)
+        };
         return format!("[{}; {}]", elem, n);
     }
     if g.name == "array" && g.args.len() == 1 {
         let elem = rty_g(&g.args[0], false);
-        return if param { format!("&[{elem}]") } else { format!("::std::vec::Vec<{elem}>") };
+        return if param {
+            format!("&[{elem}]")
+        } else {
+            format!("::std::vec::Vec<{elem}>")
+        };
     }
     if structured_builtin(g) {
         let x = rty_g(&g.args[0], false);
         if g.name == "option" {
             let option = format!("::std::option::Option<{}>", x);
-            return if param && g.owns_string() { format!("&{}", option) } else { option };
+            return if param && g.owns_string() {
+                format!("&{}", option)
+            } else {
+                option
+            };
         }
         let e = result_error_rty(g);
         let result = format!("::std::result::Result<{}, {}>", x, e);
-        return if param && g.owns_string() { format!("&{}", result) } else { result };
+        return if param && g.owns_string() {
+            format!("&{}", result)
+        } else {
+            result
+        };
     }
     // G6: owned collections; a borrowed parameter is a reference
     if g.owner.is_none() {
@@ -232,7 +315,8 @@ pub(crate) fn result_error_rty(g: &GType) -> String {
     if g.has_string_error() {
         "::std::string::String".to_string()
     } else {
-        g.result_error().map_or_else(|| "i64".to_string(), |e| rty_g(e, false))
+        g.result_error()
+            .map_or_else(|| "i64".to_string(), |e| rty_g(e, false))
     }
 }
 
@@ -259,43 +343,95 @@ fn rty_name(t: &str, param: bool) -> String {
         "option" => "::std::option::Option<i64>".to_string(),
         "result" => "::std::result::Result<i64, i64>".to_string(),
         "array" => {
-            if param { "&[i64]".to_string() } else { "::std::vec::Vec<i64>".to_string() }
+            if param {
+                "&[i64]".to_string()
+            } else {
+                "::std::vec::Vec<i64>".to_string()
+            }
         }
         "array_u8" | "array_u16" => {
             let elem = crate::typeinfo::array_elem_name(t).unwrap();
-            if param { format!("&[{elem}]") } else { format!("::std::vec::Vec<{elem}>") }
+            if param {
+                format!("&[{elem}]")
+            } else {
+                format!("::std::vec::Vec<{elem}>")
+            }
         }
         // G2 A5: stated explicitly instead of relying on the fallback
         "array_bool" => {
-            if param { "&[bool]".to_string() } else { "::std::vec::Vec<bool>".to_string() }
+            if param {
+                "&[bool]".to_string()
+            } else {
+                "::std::vec::Vec<bool>".to_string()
+            }
         }
         // G2 B2: str is &str as a parameter, String as a local or return value
         "str" => {
-            if param { "&str".to_string() } else { "::std::string::String".to_string() }
+            if param {
+                "&str".to_string()
+            } else {
+                "::std::string::String".to_string()
+            }
         }
         // G10: File is owned; a borrowed parameter is a reference
         "file" => {
-            if param { "&pruv_File".to_string() } else { "pruv_File".to_string() }
+            if param {
+                "&pruv_File".to_string()
+            } else {
+                "pruv_File".to_string()
+            }
         }
         // G10 proc A2: Process and ProcessArgs are owned; a borrowed parameter is a reference
         "process" => {
-            if param { "&pruv_Process".to_string() } else { "pruv_Process".to_string() }
+            if param {
+                "&pruv_Process".to_string()
+            } else {
+                "pruv_Process".to_string()
+            }
         }
         "process_args" => {
-            if param { "&pruv_ProcessArgs".to_string() } else { "pruv_ProcessArgs".to_string() }
+            if param {
+                "&pruv_ProcessArgs".to_string()
+            } else {
+                "pruv_ProcessArgs".to_string()
+            }
         }
         // G10 net A2: Socket and Listener are owned; a borrowed parameter is a reference
         "socket" => {
-            if param { "&pruv_Socket".to_string() } else { "pruv_Socket".to_string() }
+            if param {
+                "&pruv_Socket".to_string()
+            } else {
+                "pruv_Socket".to_string()
+            }
         }
-        "loop" => { if param { "&pruv_Loop".to_string() } else { "pruv_Loop".to_string() } }
+        "loop" => {
+            if param {
+                "&pruv_Loop".to_string()
+            } else {
+                "pruv_Loop".to_string()
+            }
+        }
         "listener" => {
-            if param { "&pruv_Listener".to_string() } else { "pruv_Listener".to_string() }
+            if param {
+                "&pruv_Listener".to_string()
+            } else {
+                "pruv_Listener".to_string()
+            }
         }
         // G6: String is owned; a borrowed parameter is a reference
-        "boxed_str" => if param { "&::std::boxed::Box<str>".into() } else { "::std::boxed::Box<str>".into() },
+        "boxed_str" => {
+            if param {
+                "&::std::boxed::Box<str>".into()
+            } else {
+                "::std::boxed::Box<str>".into()
+            }
+        }
         "string" => {
-            if param { "&::std::string::String".to_string() } else { "::std::string::String".to_string() }
+            if param {
+                "&::std::string::String".to_string()
+            } else {
+                "::std::string::String".to_string()
+            }
         }
         other => other.to_string(),
     }
@@ -321,7 +457,10 @@ pub fn try_cty_g(g: &GType) -> Result<String, String> {
     if g.has_buffer_value() {
         // R-6e-31 (SD-LANG-7): an owned array / Vec payload is read in a contract through a shared borrow
         // (`as_deref()` / `as_ref()` of the runtime `Option<Vec<T>>`), never copied
-        return Ok(format!("::std::option::Option<{}>", rty_g(&g.args[0], true)));
+        return Ok(format!(
+            "::std::option::Option<{}>",
+            rty_g(&g.args[0], true)
+        ));
     }
     if structured_builtin(g) {
         // LB8: the Ok payload of Result<(), E> mirrors to ()
@@ -333,7 +472,11 @@ pub fn try_cty_g(g: &GType) -> Result<String, String> {
         if g.name == "option" {
             return Ok(format!("::std::option::Option<{}>", x));
         }
-        let e = g.result_error().map(try_cty_g).transpose()?.unwrap_or_else(|| "i128".to_string());
+        let e = g
+            .result_error()
+            .map(try_cty_g)
+            .transpose()?
+            .unwrap_or_else(|| "i128".to_string());
         return Ok(format!("::std::result::Result<{}, {}>", x, e));
     }
     try_cty_name(&g.name)
@@ -364,7 +507,10 @@ fn try_cty_name(t: &str) -> Result<String, String> {
         "boxed_str" => Ok("::std::boxed::Box<str>".into()),
         "string" => Ok("::std::string::String".to_string()),
         _ if is_user_type(t) => Ok(format!("pruv_contract__{}", t)),
-        _ => Err(format!("codegen: type {} has no contract representation", type_repr(t))),
+        _ => Err(format!(
+            "codegen: type {} has no contract representation",
+            type_repr(t)
+        )),
     }
 }
 
@@ -377,13 +523,21 @@ pub fn cty(t: &str) -> String {
 pub fn try_conv_g(g: &GType, x: &str) -> Result<String, String> {
     if let Some((e, _)) = g.fixed_parts() {
         let inner = try_conv_g(e, "pruv_e")?;
-        return Ok(if inner == "pruv_e" { x.to_string() } else { format!("{}.map(|pruv_e| {})", x, inner) });
+        return Ok(if inner == "pruv_e" {
+            x.to_string()
+        } else {
+            format!("{}.map(|pruv_e| {})", x, inner)
+        });
     }
     if g.view_base().is_some() {
         return Ok(x.to_string());
     }
     if g.has_buffer_value() {
-        let borrow = if g.args[0].is_array() { "as_deref" } else { "as_ref" };
+        let borrow = if g.args[0].is_array() {
+            "as_deref"
+        } else {
+            "as_ref"
+        };
         return Ok(format!("{}.{}()", x, borrow));
     }
     if structured_builtin(g) {
@@ -392,8 +546,16 @@ pub fn try_conv_g(g: &GType, x: &str) -> Result<String, String> {
         } else {
             try_conv_g(&g.args[0], "v")?
         };
-        let value = if g.owns_string() { format!("{}.clone()", x) } else { x.to_string() };
-        let mapped = if inner == "v" { value } else { format!("{}.map(|v| {})", value, inner) };
+        let value = if g.owns_string() {
+            format!("{}.clone()", x)
+        } else {
+            x.to_string()
+        };
+        let mapped = if inner == "v" {
+            value
+        } else {
+            format!("{}.map(|v| {})", value, inner)
+        };
         if g.name == "option" {
             return Ok(mapped);
         }
@@ -427,7 +589,10 @@ fn try_conv_name(t: &str, x: &str) -> Result<String, String> {
         "result" => Ok(format!("{}.map(|v| v as i128).map_err(|v| v as i128)", x)),
         "string" | "boxed_str" => Ok(x.to_string()),
         _ if is_user_type(t) => Ok(format!("pruv_to_c__{}({})", t, x)),
-        _ => Err(format!("codegen: type {} has no contract representation", type_repr(t))),
+        _ => Err(format!(
+            "codegen: type {} has no contract representation",
+            type_repr(t)
+        )),
     }
 }
 
@@ -528,7 +693,9 @@ pub fn make_type_table(prog: &Program) -> TypeTable {
 
 /// P18a-2 (RUST_PARITY §16.3): names of the declarations that hold an `f64` in a field or payload, directly or through
 /// another declaration (a generic parameter is not counted: its derive bound drops `Eq` for an f64 argument).
-pub fn f64_types<'a>(types: impl IntoIterator<Item = &'a TypeDecl>) -> std::collections::HashSet<&'a str> {
+pub fn f64_types<'a>(
+    types: impl IntoIterator<Item = &'a TypeDecl>,
+) -> std::collections::HashSet<&'a str> {
     let types: Vec<&TypeDecl> = types.into_iter().collect();
     let mut set: std::collections::HashSet<&str> = std::collections::HashSet::new();
     loop {
@@ -537,7 +704,10 @@ pub fn f64_types<'a>(types: impl IntoIterator<Item = &'a TypeDecl>) -> std::coll
             if !set.contains(d.name())
                 && d.all_fields().iter().any(|f| {
                     let g = GType::from_key(&f.ty);
-                    g.mentions_f64() || crate::gtype::dependencies(&g).iter().any(|n| set.contains(n.as_str()))
+                    g.mentions_f64()
+                        || crate::gtype::dependencies(&g)
+                            .iter()
+                            .any(|n| set.contains(n.as_str()))
                 })
             {
                 set.insert(d.name());
@@ -553,8 +723,14 @@ pub fn f64_types<'a>(types: impl IntoIterator<Item = &'a TypeDecl>) -> std::coll
 /// nested flat record field).
 pub(crate) fn f64_map_record(d: &TypeDecl, types: &[TypeDecl]) -> bool {
     fn has_f64(d: &TypeDecl, types: &[TypeDecl], depth: usize) -> bool {
-        depth < 16 && d.all_fields().iter().any(|f| f.ty == "f64"
-            || types.iter().find(|t| t.name() == f.ty).is_some_and(|t| has_f64(t, types, depth + 1)))
+        depth < 16
+            && d.all_fields().iter().any(|f| {
+                f.ty == "f64"
+                    || types
+                        .iter()
+                        .find(|t| t.name() == f.ty)
+                        .is_some_and(|t| has_f64(t, types, depth + 1))
+            })
     }
     flat_abi_record(d, types) && has_f64(d, types, 0)
 }
@@ -566,23 +742,36 @@ pub(crate) fn flat_abi_record(d: &TypeDecl, types: &[TypeDecl]) -> bool {
 }
 
 pub(crate) fn flat_record_within(d: &TypeDecl, types: &[TypeDecl], remaining: usize) -> bool {
-    remaining > 0 && matches!(d, TypeDecl::Struct(s) if s.host.is_none() && !s.fields.is_empty()
+    remaining > 0
+        && matches!(d, TypeDecl::Struct(s) if s.host.is_none() && !s.fields.is_empty()
         && !crate::gtype::is_tuple_name(&s.name)
         && s.fields.iter().all(|f| !f.borrowed && (matches!(f.ty.as_str(), "f64" | "i64" | "bool")
             || types.iter().find(|t| t.name() == f.ty).is_some_and(|t| flat_record_within(t, types, remaining - 1)))))
 }
 
 /// the nested flat records a flat record holds (transitively, dependencies first), the record itself last
-pub(crate) fn flat_record_closure<'a>(d: &'a TypeDecl, types: &'a [TypeDecl], out: &mut Vec<&'a str>) {
-    if out.contains(&d.name()) { return; }
+pub(crate) fn flat_record_closure<'a>(
+    d: &'a TypeDecl,
+    types: &'a [TypeDecl],
+    out: &mut Vec<&'a str>,
+) {
+    if out.contains(&d.name()) {
+        return;
+    }
     for f in d.all_fields() {
-        if let Some(t) = types.iter().find(|t| t.name() == f.ty) { flat_record_closure(t, types, out); }
+        if let Some(t) = types.iter().find(|t| t.name() == f.ty) {
+            flat_record_closure(t, types, out);
+        }
     }
     out.push(d.name());
 }
 
 pub(crate) fn f64_map_records(prog: &Program) -> std::collections::HashSet<&str> {
-    prog.types.iter().filter(|d| f64_map_record(d, &prog.types)).map(TypeDecl::name).collect()
+    prog.types
+        .iter()
+        .filter(|d| f64_map_record(d, &prog.types))
+        .map(TypeDecl::name)
+        .collect()
 }
 
 /// A `pub struct`/`pub enum` per user type, dependencies first (TypeTable.order).
@@ -602,18 +791,33 @@ pub(crate) fn emit_record_types(
     float_records: &std::collections::HashSet<&str>,
     llvm_bindings: bool,
 ) -> String {
-    let (ext, boxed): (std::collections::HashSet<&str>, std::collections::HashSet<&str>) = match &prog.g9 {
-        Some(m) => (m.extended.iter().map(|s| s.as_str()).collect(), m.boxed.iter().map(|s| s.as_str()).collect()),
+    let (ext, boxed): (
+        std::collections::HashSet<&str>,
+        std::collections::HashSet<&str>,
+    ) = match &prog.g9 {
+        Some(m) => (
+            m.extended.iter().map(|s| s.as_str()).collect(),
+            m.boxed.iter().map(|s| s.as_str()).collect(),
+        ),
         None => (Default::default(), Default::default()),
     };
     let fty = |ty: &str, label: &str| -> String {
         let r = rty(ty, false);
-        if boxed.contains(label) { format!("::std::boxed::Box<{}>", r) } else { r }
+        if boxed.contains(label) {
+            format!("::std::boxed::Box<{}>", r)
+        } else {
+            r
+        }
     };
     // G4 A2: in explicit mode only a source-`pub` type is a `pub` Rust item
     let explicit = prog.explicit.as_ref();
     let pubs: std::collections::HashMap<&str, bool> = match explicit {
-        Some(x) => prog.types.iter().zip(x.type_pub.iter()).map(|(d, p)| (d.name(), *p)).collect(),
+        Some(x) => prog
+            .types
+            .iter()
+            .zip(x.type_pub.iter())
+            .map(|(d, p)| (d.name(), *p))
+            .collect(),
         None => Default::default(),
     };
     let fp = f64_types(&prog.types);
@@ -622,8 +826,15 @@ pub(crate) fn emit_record_types(
         if crate::gtype::is_tuple_name(d.name()) {
             continue; // P6: a tuple is a native Rust tuple, no declaration
         }
-        let pv = if explicit.is_none() || pubs.get(d.name()).copied().unwrap_or(true) { "pub " } else { "" };
-        if let TypeDecl::Struct(StructDecl { host: Some(path), .. }) = d {
+        let pv = if explicit.is_none() || pubs.get(d.name()).copied().unwrap_or(true) {
+            "pub "
+        } else {
+            ""
+        };
+        if let TypeDecl::Struct(StructDecl {
+            host: Some(path), ..
+        }) = d
+        {
             // R-6d-4: the host crate owns the record type (fields, Clone, PartialEq, Debug)
             out.push("#[allow(unused_imports)]".to_string());
             out.push(format!("{}use {} as {};", pv, path, d.name()));
@@ -632,12 +843,19 @@ pub(crate) fn emit_record_types(
         }
         out.push(format!(
             "#[allow(dead_code, non_camel_case_types, non_snake_case{})]",
-            if explicit.is_some() { ", private_interfaces" } else { "" }
+            if explicit.is_some() {
+                ", private_interfaces"
+            } else {
+                ""
+            }
         ));
         let sealed = matches!(d, TypeDecl::Struct(s) if s.sealed);
         if llvm_bindings && tt.byte_enums.contains(d.name()) {
             out.push("#[repr(u8)]".into());
-        } else if llvm_bindings && matches!(d, TypeDecl::Enum(_)) && float_records.contains(d.name()) {
+        } else if llvm_bindings
+            && matches!(d, TypeDecl::Enum(_))
+            && float_records.contains(d.name())
+        {
             out.push("#[repr(C, u8)]".into());
         } else if !sealed && float_records.contains(d.name()) {
             out.push("#[repr(C)]".into());
@@ -661,7 +879,10 @@ pub(crate) fn emit_record_types(
                                 format!("&'a {}", &rty(&f.ty, true)[1..])
                             } else if llvm_bindings && sealed && f.ty == "vec<string>" {
                                 "pruv_strings::PruvStrings".into()
-                            } else if tt.decl(&f.ty).is_some_and(crate::borrowed::borrowing_struct) {
+                            } else if tt
+                                .decl(&f.ty)
+                                .is_some_and(crate::borrowed::borrowing_struct)
+                            {
                                 format!("{}<'a>", f.ty)
                             } else {
                                 fty(&f.ty, &format!("{}.{}", s.name, f.name))
@@ -669,8 +890,18 @@ pub(crate) fn emit_record_types(
                             format!("{}{}: {}", if sealed { "" } else { pv }, f.name, ty)
                         })
                         .collect();
-                    let lifetime = if crate::borrowed::borrowing_struct(d) { "<'a>" } else { "" };
-                    out.push(format!("{}struct {}{} {{ {} }}", pv, s.name, lifetime, body.join(", ")));
+                    let lifetime = if crate::borrowed::borrowing_struct(d) {
+                        "<'a>"
+                    } else {
+                        ""
+                    };
+                    out.push(format!(
+                        "{}struct {}{} {{ {} }}",
+                        pv,
+                        s.name,
+                        lifetime,
+                        body.join(", ")
+                    ));
                 } else {
                     if sealed {
                         out.push(format!("{}struct {} {{ pruv_seal: () }}", pv, s.name));
@@ -686,16 +917,29 @@ pub(crate) fn emit_record_types(
                         let fs: Vec<String> = v
                             .fields
                             .iter()
-                            .map(|f| if tt.decl(&f.ty).is_some_and(crate::borrowed::borrowing_struct) {
-                                format!("{}<'a>", f.ty)
-                            } else { fty(&f.ty, &format!("{}::{}.{}", e.name, v.name, f.name)) })
+                            .map(|f| {
+                                if tt
+                                    .decl(&f.ty)
+                                    .is_some_and(crate::borrowed::borrowing_struct)
+                                {
+                                    format!("{}<'a>", f.ty)
+                                } else {
+                                    fty(&f.ty, &format!("{}::{}.{}", e.name, v.name, f.name))
+                                }
+                            })
                             .collect();
                         vs.push(format!("{}({})", v.name, fs.join(", ")));
                     } else {
                         vs.push(v.name.clone());
                     }
                 }
-                out.push(format!("{}enum {}{} {{ {} }}", pv, e.name, if e.borrowing { "<'a>" } else { "" }, vs.join(", ")));
+                out.push(format!(
+                    "{}enum {}{} {{ {} }}",
+                    pv,
+                    e.name,
+                    if e.borrowing { "<'a>" } else { "" },
+                    vs.join(", ")
+                ));
             }
         }
         out.push(String::new());
@@ -723,7 +967,11 @@ pub fn module_type_paths(prog: &Program, externs: &[String]) -> String {
         children: BTreeMap<String, Node>,
     }
     fn rust_name(c: &str) -> String {
-        if c == crate::lexer::REF_IDENT { "r#ref".to_string() } else { c.to_string() }
+        if c == crate::lexer::REF_IDENT {
+            "r#ref".to_string()
+        } else {
+            c.to_string()
+        }
     }
     fn write(node: &Node, depth: usize, out: &mut String) {
         let pad = "    ".repeat(depth);
@@ -737,7 +985,9 @@ pub fn module_type_paths(prog: &Program, externs: &[String]) -> String {
             out.push_str(&format!("{pad}}}\n"));
         }
     }
-    let Some(x) = prog.explicit.as_ref() else { return String::new() };
+    let Some(x) = prog.explicit.as_ref() else {
+        return String::new();
+    };
     let mut root = Node::default();
     for (d, public) in prog.types.iter().zip(x.type_pub.iter()) {
         let stem = d.name();
@@ -745,7 +995,9 @@ pub fn module_type_paths(prog: &Program, externs: &[String]) -> String {
         if !*public || !stem.starts_with("pruv_m_t_") {
             continue;
         }
-        let Some(ident) = x.tdisp.get(stem).and_then(|i| i.strip_prefix("crate::")) else { continue };
+        let Some(ident) = x.tdisp.get(stem).and_then(|i| i.strip_prefix("crate::")) else {
+            continue;
+        };
         let comps: Vec<&str> = ident.split("::").collect();
         if comps.len() < 2 {
             continue;
@@ -754,7 +1006,8 @@ pub fn module_type_paths(prog: &Program, externs: &[String]) -> String {
         for c in &comps[..comps.len() - 1] {
             node = node.children.entry(c.to_string()).or_default();
         }
-        node.items.insert(comps[comps.len() - 1].to_string(), stem.to_string());
+        node.items
+            .insert(comps[comps.len() - 1].to_string(), stem.to_string());
     }
     if root.children.is_empty() {
         return String::new();
@@ -767,7 +1020,10 @@ pub fn module_type_paths(prog: &Program, externs: &[String]) -> String {
         .children
         .keys()
         // The Rust spelling is compared: the module `ref` is `r#ref` and meets no crate, not even one named pruv_ident_ref.
-        .filter(|m| { let r = rust_name(m); !matches!(r.as_str(), "core" | "std") && !externs.iter().any(|e| *e == r) })
+        .filter(|m| {
+            let r = rust_name(m);
+            !matches!(r.as_str(), "core" | "std") && !externs.iter().any(|e| *e == r)
+        })
         .collect();
     for m in root.children.keys().filter(|m| !kept.contains(m)) {
         let m = rust_name(m);
@@ -776,7 +1032,10 @@ pub fn module_type_paths(prog: &Program, externs: &[String]) -> String {
     if !kept.is_empty() {
         let names: Vec<String> = kept.iter().map(|m| rust_name(m)).collect();
         out.push_str("#[allow(unused_imports)]\nmod pruv_paths_root {\n");
-        out.push_str(&format!("    pub use super::pruv_paths::{{{}}};\n", names.join(", ")));
+        out.push_str(&format!(
+            "    pub use super::pruv_paths::{{{}}};\n",
+            names.join(", ")
+        ));
         out.push_str("}\n#[allow(unused_imports)]\npub use self::pruv_paths_root::*;\n");
     }
     out
@@ -795,7 +1054,9 @@ pub fn show(e: &Expr) -> String {
         Expr::StrLit(_) => "<str>".to_string(),
         Expr::Var(x) => x.name.clone(),
         Expr::Move(x) => {
-            let place = std::iter::once(x.name.as_str()).chain(x.fields.iter().map(String::as_str)).collect::<Vec<_>>();
+            let place = std::iter::once(x.name.as_str())
+                .chain(x.fields.iter().map(String::as_str))
+                .collect::<Vec<_>>();
             format!("move {}", place.join("."))
         }
         Expr::InoutArg(x) => format!("inout {}", show(&x.expr)), // G5 A0: never reaches a generator (guarded in the driver)
@@ -807,13 +1068,24 @@ pub fn show(e: &Expr) -> String {
             None => x.name.clone(),
             Some(a) => format!("{}({})", x.name, show(a)),
         },
-        Expr::Quant(x) => format!("{} {} in {}..{}: {}", x.kind, x.var, show(&x.lo), show(&x.hi), show(&x.body)),
+        Expr::Quant(x) => format!(
+            "{} {} in {}..{}: {}",
+            x.kind,
+            x.var,
+            show(&x.lo),
+            show(&x.hi),
+            show(&x.body)
+        ),
         // G3: a specialized node is named by its stem; the message shows the declaration name as written
         Expr::StructLit(x) => {
             if x.fields.is_empty() {
                 format!("{} {{}}", src_name(&x.name))
             } else {
-                let fs: Vec<String> = x.fields.iter().map(|f| format!("{}: {}", f.name, show(&f.value))).collect();
+                let fs: Vec<String> = x
+                    .fields
+                    .iter()
+                    .map(|f| format!("{}: {}", f.name, show(&f.value)))
+                    .collect();
                 format!("{} {{ {} }}", src_name(&x.name), fs.join(", "))
             }
         }
@@ -821,13 +1093,29 @@ pub fn show(e: &Expr) -> String {
             if x.args.is_empty() {
                 format!("{}::{}", src_name(&x.enum_name), x.variant)
             } else {
-                format!("{}::{}({})", src_name(&x.enum_name), x.variant, show_list(&x.args))
+                format!(
+                    "{}::{}({})",
+                    src_name(&x.enum_name),
+                    x.variant,
+                    show_list(&x.args)
+                )
             }
         }
         Expr::FieldAccess(x) => format!("{}.{}", show(&x.base), x.field),
-        Expr::IsVariant(x) => format!("is_variant({}, {}::{})", show(&x.value), src_name(&x.enum_name), x.variant),
+        Expr::IsVariant(x) => format!(
+            "is_variant({}, {}::{})",
+            show(&x.value),
+            src_name(&x.enum_name),
+            x.variant
+        ),
         Expr::VariantField(x) => {
-            format!("variant_field({}, {}::{}, {})", show(&x.value), src_name(&x.enum_name), x.variant, x.field)
+            format!(
+                "variant_field({}, {}::{}, {})",
+                show(&x.value),
+                src_name(&x.enum_name),
+                x.variant,
+                x.field
+            )
         }
     }
 }
@@ -944,49 +1232,138 @@ mod tests {
             exact_bool_map(&prog.functions[0], &table, |_| false).is_some()
         };
         assert!(selected(src));
-        assert!(!selected(&src.replace("inout out, len(items)", "inout out, 0")));
-        assert!(!selected(&src.replace("out = vec_push", "if row.a { return move out; } out = vec_push")));
+        assert!(!selected(
+            &src.replace("inout out, len(items)", "inout out, 0")
+        ));
+        assert!(!selected(&src.replace(
+            "out = vec_push",
+            "if row.a { return move out; } out = vec_push"
+        )));
     }
 
     fn var(n: &str) -> Expr {
-        Expr::Var(Var { line: 1, col: 1, name: n.into(), ty: None })
+        Expr::Var(Var {
+            line: 1,
+            col: 1,
+            name: n.into(),
+            ty: None,
+        })
     }
     fn int(v: &str) -> Expr {
-        Expr::IntLit(IntLit { line: 1, col: 1, value: v.into(), ty: None, kind: Default::default() })
+        Expr::IntLit(IntLit {
+            line: 1,
+            col: 1,
+            value: v.into(),
+            ty: None,
+            kind: Default::default(),
+        })
     }
     fn bin(op: &str, l: Expr, r: Expr) -> Expr {
-        Expr::Binary(Binary { line: 1, col: 1, op: op.into(), left: Box::new(l), right: Box::new(r), ty: None })
+        Expr::Binary(Binary {
+            line: 1,
+            col: 1,
+            op: op.into(),
+            left: Box::new(l),
+            right: Box::new(r),
+            ty: None,
+        })
     }
     fn len(n: &str) -> Expr {
-        Expr::Call(Call { line: 1, col: 1, name: "len".into(), args: vec![var(n)], ty: None, targs: None, inst: None, old: None, opaque_c: false, ens_c: false })
+        Expr::Call(Call {
+            line: 1,
+            col: 1,
+            name: "len".into(),
+            args: vec![var(n)],
+            ty: None,
+            targs: None,
+            inst: None,
+            old: None,
+            opaque_c: false,
+            ens_c: false,
+        })
     }
     fn idx(a: &str, i: &str) -> Expr {
-        Expr::Index(Index { line: 1, col: 1, array: Box::new(var(a)), index: Box::new(var(i)), ty: None })
+        Expr::Index(Index {
+            line: 1,
+            col: 1,
+            array: Box::new(var(a)),
+            index: Box::new(var(i)),
+            ty: None,
+        })
     }
     fn forall(v: &str, lo: Expr, hi: Expr, body: Expr) -> Expr {
         Expr::Quant(Quant {
-            line: 1, col: 1, kind: "forall".into(), var: v.into(),
-            lo: Box::new(lo), hi: Box::new(hi), body: Box::new(body), ty: None, triggers: Vec::new(),
+            line: 1,
+            col: 1,
+            kind: "forall".into(),
+            var: v.into(),
+            lo: Box::new(lo),
+            hi: Box::new(hi),
+            body: Box::new(body),
+            ty: None,
+            triggers: Vec::new(),
         })
     }
     fn sorted(inner_lo: Expr) -> Expr {
-        forall("i", int("0"), len("a"), forall("j", inner_lo, len("a"), bin("<=", idx("a", "i"), idx("a", "j"))))
+        forall(
+            "i",
+            int("0"),
+            len("a"),
+            forall(
+                "j",
+                inner_lo,
+                len("a"),
+                bin("<=", idx("a", "i"), idx("a", "j")),
+            ),
+        )
     }
 
     #[test]
     fn show_basic() {
-        let e = bin("+", var("x"), Expr::BoolLit(BoolLit { line: 1, col: 1, value: true, ty: None }));
+        let e = bin(
+            "+",
+            var("x"),
+            Expr::BoolLit(BoolLit {
+                line: 1,
+                col: 1,
+                value: true,
+                ty: None,
+            }),
+        );
         assert_eq!(show(&e), "(x + true)");
-        assert_eq!(show(&sorted(var("i"))), "forall i in 0..len(a): forall j in i..len(a): (a[i] <= a[j])");
-        let c = Expr::Call(Call { line: 1, col: 1, name: "f".into(), args: vec![int("-3"), var("y")], ty: None, targs: None, inst: None, old: None, opaque_c: false, ens_c: false });
+        assert_eq!(
+            show(&sorted(var("i"))),
+            "forall i in 0..len(a): forall j in i..len(a): (a[i] <= a[j])"
+        );
+        let c = Expr::Call(Call {
+            line: 1,
+            col: 1,
+            name: "f".into(),
+            args: vec![int("-3"), var("y")],
+            ty: None,
+            targs: None,
+            inst: None,
+            old: None,
+            opaque_c: false,
+            ens_c: false,
+        });
         assert_eq!(show(&c), "f(-3, y)");
     }
 
     #[test]
     fn sorted_match() {
-        assert_eq!(match_sorted_requires(&sorted(var("i"))), Some("a".to_string()));
-        assert_eq!(match_sorted_requires(&sorted(bin("+", var("i"), int("1")))), Some("a".to_string()));
-        assert_eq!(match_sorted_requires(&sorted(bin("+", var("i"), int("2")))), None);
+        assert_eq!(
+            match_sorted_requires(&sorted(var("i"))),
+            Some("a".to_string())
+        );
+        assert_eq!(
+            match_sorted_requires(&sorted(bin("+", var("i"), int("1")))),
+            Some("a".to_string())
+        );
+        assert_eq!(
+            match_sorted_requires(&sorted(bin("+", var("i"), int("2")))),
+            None
+        );
         assert_eq!(match_sorted_requires(&var("a")), None);
     }
 
@@ -1033,8 +1410,15 @@ impl BufferStackPlan {
                             lets.push(number);
                             if l.ty == "array_u16" && !l.borrowed {
                                 if let Expr::Call(c) = &mut l.value {
-                                    if let Some(Expr::IntLit(n)) = c.args.first_mut().filter(|_| c.name == "alloc") {
-                                        if let Some(bytes) = n.value.parse::<usize>().ok().and_then(|n| n.checked_mul(2)) {
+                                    if let Some(Expr::IntLit(n)) =
+                                        c.args.first_mut().filter(|_| c.name == "alloc")
+                                    {
+                                        if let Some(bytes) = n
+                                            .value
+                                            .parse::<usize>()
+                                            .ok()
+                                            .and_then(|n| n.checked_mul(2))
+                                        {
                                             n.value = bytes.to_string();
                                             l.ty = "array_u8".into();
                                             continue;
@@ -1051,7 +1435,9 @@ impl BufferStackPlan {
                         Stmt::While(s) => project(&mut s.body, lets, ordinal),
                         Stmt::ForMap(s) => project(&mut s.body, lets, ordinal),
                         Stmt::Match(s) => {
-                            for arm in &mut s.arms { project(&mut arm.body, lets, ordinal); }
+                            for arm in &mut s.arms {
+                                project(&mut arm.body, lets, ordinal);
+                            }
                         }
                         _ => {}
                     }
@@ -1061,9 +1447,13 @@ impl BufferStackPlan {
             let mut projected = prog.clone();
             let mut original = std::collections::HashMap::new();
             for (source, proxy) in prog.functions.iter().zip(&mut projected.functions) {
-                if source.foreign.is_some() { continue; }
+                if source.foreign.is_some() {
+                    continue;
+                }
                 for p in &mut proxy.params {
-                    if p.ty == "array_u16" { p.ty = "array_u8".into(); }
+                    if p.ty == "array_u16" {
+                        p.ty = "array_u8".into();
+                    }
                 }
                 let mut lets = Vec::new();
                 let mut ordinal = 0;
@@ -1071,7 +1461,10 @@ impl BufferStackPlan {
                 let mut ordinals = lets.into_iter();
                 crate::foreign_shim::walk_stmts(&source.body, &mut |node| {
                     if let crate::foreign_shim::Node::Let(l) = node {
-                        original.insert((source.name.as_str(), ordinals.next().unwrap()), l as *const Let as usize);
+                        original.insert(
+                            (source.name.as_str(), ordinals.next().unwrap()),
+                            l as *const Let as usize,
+                        );
                     }
                 });
             }
@@ -1092,11 +1485,17 @@ impl BufferStackPlan {
     }
 
     pub fn contains(&self, node: &Let) -> bool {
-        self.base.contains(node) || self.u16_lengths.contains_key(&(node as *const Let as usize))
+        self.base.contains(node)
+            || self
+                .u16_lengths
+                .contains_key(&(node as *const Let as usize))
     }
 
     pub fn length(&self, node: &Let) -> usize {
-        self.u16_lengths.get(&(node as *const Let as usize)).copied().unwrap_or_else(|| self.base.length(node))
+        self.u16_lengths
+            .get(&(node as *const Let as usize))
+            .copied()
+            .unwrap_or_else(|| self.base.length(node))
     }
 }
 
@@ -1112,12 +1511,21 @@ pub fn fast_forall(e: &Quant, arr_ok: &dyn Fn(&Expr) -> bool) -> Option<Vec<(Str
     fn arr(x: &Expr, q: &Quant, arr_ok: &dyn Fn(&Expr) -> bool) -> bool {
         match x {
             Expr::Var(v) => {
-                matches!(v.ty.as_deref(), Some("array") | Some("array_u8") | Some("array_u16")) && v.name != q.var && arr_ok(x)
+                matches!(
+                    v.ty.as_deref(),
+                    Some("array") | Some("array_u8") | Some("array_u16")
+                ) && v.name != q.var
+                    && arr_ok(x)
             }
             _ => false,
         }
     }
-    fn atom(x: &Expr, q: &Quant, arr_ok: &dyn Fn(&Expr) -> bool, reads: &mut Vec<(String, i128)>) -> bool {
+    fn atom(
+        x: &Expr,
+        q: &Quant,
+        arr_ok: &dyn Fn(&Expr) -> bool,
+        reads: &mut Vec<(String, i128)>,
+    ) -> bool {
         match x {
             Expr::IntLit(_) => true,
             Expr::Var(v) => v.name == q.var || v.ty.as_deref() == Some("i64"),
@@ -1131,17 +1539,30 @@ pub fn fast_forall(e: &Quant, arr_ok: &dyn Fn(&Expr) -> bool) -> Option<Vec<(Str
                     Expr::Binary(b) if b.op == "+" || b.op == "-" => {
                         let lv = matches!(&*b.left, Expr::Var(v) if v.name == q.var);
                         let rv = match &*b.right {
-                            Expr::IntLit(l) => l.value.parse::<i128>().ok().filter(|n| *n >= 0 && *n <= 1i128 << 31),
+                            Expr::IntLit(l) => l
+                                .value
+                                .parse::<i128>()
+                                .ok()
+                                .filter(|n| *n >= 0 && *n <= 1i128 << 31),
                             _ => None,
                         };
                         match (lv, rv) {
-                            (true, Some(n)) => if b.op == "+" { n } else { -n },
+                            (true, Some(n)) => {
+                                if b.op == "+" {
+                                    n
+                                } else {
+                                    -n
+                                }
+                            }
                             _ => return false,
                         }
                     }
                     _ => return false,
                 };
-                let name = match &*ix.array { Expr::Var(v) => v.name.clone(), _ => unreachable!() };
+                let name = match &*ix.array {
+                    Expr::Var(v) => v.name.clone(),
+                    _ => unreachable!(),
+                };
                 if !reads.iter().any(|(a, o)| *a == name && *o == c) {
                     reads.push((name, c));
                 }
@@ -1150,7 +1571,12 @@ pub fn fast_forall(e: &Quant, arr_ok: &dyn Fn(&Expr) -> bool) -> Option<Vec<(Str
             _ => false,
         }
     }
-    fn pred(x: &Expr, q: &Quant, arr_ok: &dyn Fn(&Expr) -> bool, reads: &mut Vec<(String, i128)>) -> bool {
+    fn pred(
+        x: &Expr,
+        q: &Quant,
+        arr_ok: &dyn Fn(&Expr) -> bool,
+        reads: &mut Vec<(String, i128)>,
+    ) -> bool {
         match x {
             Expr::BoolLit(_) => true,
             Expr::Unary(u) => u.op == "!" && pred(&u.operand, q, arr_ok, reads),
@@ -1167,7 +1593,11 @@ pub fn fast_forall(e: &Quant, arr_ok: &dyn Fn(&Expr) -> bool) -> Option<Vec<(Str
         }
     }
     let mut reads = Vec::new();
-    if pred(&e.body, e, arr_ok, &mut reads) { Some(reads) } else { None }
+    if pred(&e.body, e, arr_ok, &mut reads) {
+        Some(reads)
+    } else {
+        None
+    }
 }
 
 /// P3-F1 (codegen.py FusePlan): `start` = index of the first requires of the trailing run, `arrs` = the arrays of that run
@@ -1184,21 +1614,49 @@ pub struct FusePlan {
 
 /// A checked reserve of exactly the input length followed by one total boolean
 /// projection per element. No other writes, calls, early exits or owned elements.
-pub(crate) fn exact_bool_map<'a>(f: &'a Function, tt: &TypeTable, user: impl Fn(&str) -> bool)
-    -> Option<(&'a Let, &'a Expr)> {
-    if f.ret != "vec<bool>" || f.cost.is_some() || f.ret_refine.is_some() { return None; }
-    let [p] = f.params.as_slice() else { return None };
-    let [Stmt::Let(n), Stmt::Let(out), Stmt::ExprStmt(rs), Stmt::Let(i), Stmt::While(w), Stmt::Return(ret)]
-        = f.body.as_slice() else { return None };
-    let [Stmt::Let(row), Stmt::Assign(push), Stmt::Assign(step)] = w.body.as_slice() else { return None };
-    let TypeDecl::Struct(sd) = tt.decl(&row.ty)? else { return None };
-    if p.take || p.mode_pos.is_some() || p.ty != format!("vec<{}>", row.ty) || row.borrowed
-        || !sd.fields.iter().all(|fd| fd.ty == "bool") || [n, out, i, row].iter().any(|l| l.ghost || l.refine.is_some())
-        || ["vec_new", "vec_reserve", "vec_get", "vec_push", "len"].into_iter().any(user) { return None; }
+pub(crate) fn exact_bool_map<'a>(
+    f: &'a Function,
+    tt: &TypeTable,
+    user: impl Fn(&str) -> bool,
+) -> Option<(&'a Let, &'a Expr)> {
+    if f.ret != "vec<bool>" || f.cost.is_some() || f.ret_refine.is_some() {
+        return None;
+    }
+    let [p] = f.params.as_slice() else {
+        return None;
+    };
+    let [Stmt::Let(n), Stmt::Let(out), Stmt::ExprStmt(rs), Stmt::Let(i), Stmt::While(w), Stmt::Return(ret)] =
+        f.body.as_slice()
+    else {
+        return None;
+    };
+    let [Stmt::Let(row), Stmt::Assign(push), Stmt::Assign(step)] = w.body.as_slice() else {
+        return None;
+    };
+    let TypeDecl::Struct(sd) = tt.decl(&row.ty)? else {
+        return None;
+    };
+    if p.take
+        || p.mode_pos.is_some()
+        || p.ty != format!("vec<{}>", row.ty)
+        || row.borrowed
+        || !sd.fields.iter().all(|fd| fd.ty == "bool")
+        || [n, out, i, row]
+            .iter()
+            .any(|l| l.ghost || l.refine.is_some())
+        || ["vec_new", "vec_reserve", "vec_get", "vec_push", "len"]
+            .into_iter()
+            .any(user)
+    {
+        return None;
+    }
     let var = |e: &Expr, name: &str| matches!(e, Expr::Var(v) if v.name == name);
     let length = |e: &Expr| matches!(e, Expr::Call(c) if c.name == "len" && matches!(&c.args[..], [a] if var(a, &p.name)));
     let moved = |e: &Expr| matches!(e, Expr::Move(m) if m.name == out.name && m.fields.is_empty());
-    if !length(&n.value) || n.ty != "usize" || out.ty != f.ret || i.ty != "usize"
+    if !length(&n.value)
+        || n.ty != "usize"
+        || out.ty != f.ret
+        || i.ty != "usize"
         || !matches!(&out.value, Expr::Call(c) if c.name == "vec_new" && c.args.is_empty())
         || !matches!(&rs.expr, Expr::Call(c) if c.name == "vec_reserve"
             && matches!(&c.args[..], [Expr::InoutArg(a), b] if var(&a.expr, &out.name) && length(b)))
@@ -1206,15 +1664,24 @@ pub(crate) fn exact_bool_map<'a>(f: &'a Function, tt: &TypeTable, user: impl Fn(
         || !matches!(&w.cond, Expr::Binary(b) if b.op == "<" && var(&b.left, &i.name) && var(&b.right, &n.name))
         || !matches!(&row.value, Expr::Call(c) if c.name == "vec_get"
             && matches!(&c.args[..], [a, b] if var(a, &p.name) && var(b, &i.name)))
-        || step.name != i.name || push.name != out.name || !ret.value.as_ref().is_some_and(moved)
+        || step.name != i.name
+        || push.name != out.name
+        || !ret.value.as_ref().is_some_and(moved)
         || !matches!(&step.value, Expr::Binary(b) if b.op == "+" && var(&b.left, &i.name)
-            && matches!(&*b.right, Expr::IntLit(one) if one.value == "1")) { return None; }
-    let Expr::Call(c) = &push.value else { return None };
+            && matches!(&*b.right, Expr::IntLit(one) if one.value == "1"))
+    {
+        return None;
+    }
+    let Expr::Call(c) = &push.value else {
+        return None;
+    };
     let [a, value] = &c.args[..] else { return None };
     fn projection(e: &Expr, row: &str) -> bool {
         match e {
             Expr::FieldAccess(f) => matches!(&*f.base, Expr::Var(v) if v.name == row),
-            Expr::Binary(b) if matches!(b.op.as_str(), "||" | "&&") => projection(&b.left, row) && projection(&b.right, row),
+            Expr::Binary(b) if matches!(b.op.as_str(), "||" | "&&") => {
+                projection(&b.left, row) && projection(&b.right, row)
+            }
             _ => false,
         }
     }
@@ -1232,10 +1699,18 @@ pub fn fuse_map(f: &Function) -> Option<FusePlan> {
     if f.requires.is_empty() || f.cost.is_some() || f.ret != "array" || f.ret_refine.is_some() {
         return None;
     }
-    if f.params.iter().any(|p| p.mode_pos.is_some() || p.refine.is_some()) {
+    if f.params
+        .iter()
+        .any(|p| p.mode_pos.is_some() || p.refine.is_some())
+    {
         return None;
     }
-    let arrp: Vec<&str> = f.params.iter().filter(|p| p.ty == "array").map(|p| p.name.as_str()).collect();
+    let arrp: Vec<&str> = f
+        .params
+        .iter()
+        .filter(|p| p.ty == "array")
+        .map(|p| p.name.as_str())
+        .collect();
     let mut start = f.requires.len();
     let mut arrs: Vec<String> = Vec::new();
     for r in f.requires.iter().rev() {
@@ -1284,7 +1759,11 @@ pub fn fuse_map(f: &Function) -> Option<FusePlan> {
         return None;
     }
     let n = match &s1.value {
-        Expr::Call(c) if c.name == "alloc" && c.args.len() == 2 && matches!(c.args[1], Expr::IntLit(_)) => &c.args[0],
+        Expr::Call(c)
+            if c.name == "alloc" && c.args.len() == 2 && matches!(c.args[1], Expr::IntLit(_)) =>
+        {
+            &c.args[0]
+        }
         _ => return None,
     };
     let c = s1.name.as_str();
@@ -1296,7 +1775,13 @@ pub fn fuse_map(f: &Function) -> Option<FusePlan> {
         _ => return None,
     };
     let s2 = match s2 {
-        Stmt::Let(l) if l.ty == "i64" && l.refine.is_none() && matches!(&l.value, Expr::IntLit(v) if v.value == "0") => l,
+        Stmt::Let(l)
+            if l.ty == "i64"
+                && l.refine.is_none()
+                && matches!(&l.value, Expr::IntLit(v) if v.value == "0") =>
+        {
+            l
+        }
         _ => return None,
     };
     let i = s2.name.as_str();
@@ -1330,7 +1815,9 @@ pub fn fuse_map(f: &Function) -> Option<FusePlan> {
     }
     let st = match &w.body[0] {
         Stmt::IndexAssign(st)
-            if st.name == c && matches!(&st.index, Expr::Var(v) if v.name == i) && st.elem_refine.is_none() =>
+            if st.name == c
+                && matches!(&st.index, Expr::Var(v) if v.name == i)
+                && st.elem_refine.is_none() =>
         {
             st
         }
@@ -1339,7 +1826,8 @@ pub fn fuse_map(f: &Function) -> Option<FusePlan> {
     let inc_ok = match &w.body[1] {
         Stmt::Assign(a) if a.name == i => match &a.value {
             Expr::Binary(b) if b.op == "+" => {
-                matches!(&*b.left, Expr::Var(v) if v.name == i) && matches!(&*b.right, Expr::IntLit(l) if l.value == "1")
+                matches!(&*b.left, Expr::Var(v) if v.name == i)
+                    && matches!(&*b.right, Expr::IntLit(l) if l.value == "1")
             }
             _ => false,
         },
@@ -1356,7 +1844,9 @@ pub fn fuse_map(f: &Function) -> Option<FusePlan> {
         match e {
             Expr::IntLit(_) => true,
             Expr::Binary(b) => {
-                (b.op == "+" || b.op == "-" || b.op == "*") && elem_ok(&b.left, arrs, i) && elem_ok(&b.right, arrs, i)
+                (b.op == "+" || b.op == "-" || b.op == "*")
+                    && elem_ok(&b.left, arrs, i)
+                    && elem_ok(&b.right, arrs, i)
             }
             Expr::Index(ix) => {
                 matches!(&*ix.array, Expr::Var(v) if arrs.contains(&v.name))
@@ -1368,5 +1858,11 @@ pub fn fuse_map(f: &Function) -> Option<FusePlan> {
     if !elem_ok(&st.value, &arrs, i) {
         return None;
     }
-    Some(FusePlan { start, arrs, n_arr: xn, elem: st.value.clone(), idx: i.to_string() })
+    Some(FusePlan {
+        start,
+        arrs,
+        n_arr: xn,
+        elem: st.value.clone(),
+        idx: i.to_string(),
+    })
 }

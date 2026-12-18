@@ -119,7 +119,14 @@ pub fn build(
             .trusted
             .iter()
             .filter(|t| t.pkg == p.key)
-            .map(|t| (t.file.clone().unwrap_or_else(|| basename.clone()), t.line, t.item.clone(), t.reachable))
+            .map(|t| {
+                (
+                    t.file.clone().unwrap_or_else(|| basename.clone()),
+                    t.line,
+                    t.item.clone(),
+                    t.reachable,
+                )
+            })
             .collect();
         tr.sort_by(|x, y| (&x.0, x.1, &x.2).cmp(&(&y.0, y.1, &y.2)));
         let trusted: Vec<J> = tr
@@ -138,7 +145,12 @@ pub fn build(
         let catalog: Vec<J> = match data.catalog.get(&key) {
             Some(set) => set
                 .iter()
-                .map(|(op, targs)| J::O(vec![("op".to_string(), J::s(op)), ("type_args".to_string(), strs(targs))]))
+                .map(|(op, targs)| {
+                    J::O(vec![
+                        ("op".to_string(), J::s(op)),
+                        ("type_args".to_string(), strs(targs)),
+                    ])
+                })
                 .collect(),
             None => Vec::new(),
         };
@@ -152,7 +164,11 @@ pub fn build(
         ]));
     }
 
-    let raw_extern: Vec<String> = a.rust_extern_specs.iter().map(|(n, p)| format!("{}={}", n, p)).collect();
+    let raw_extern: Vec<String> = a
+        .rust_extern_specs
+        .iter()
+        .map(|(n, p)| format!("{}={}", n, p))
+        .collect();
     let doc = J::O(vec![
         ("format".to_string(), J::I(1)),
         (
@@ -180,8 +196,14 @@ pub fn build(
             "proof_cache".to_string(),
             J::O(vec![
                 ("hits".to_string(), J::I(cache.map_or(0, |c| c.hits()) as _)),
-                ("misses".to_string(), J::I(cache.map_or(0, |c| c.misses()) as _)),
-                ("stores".to_string(), J::I(cache.map_or(0, |c| c.stores()) as _)),
+                (
+                    "misses".to_string(),
+                    J::I(cache.map_or(0, |c| c.misses()) as _),
+                ),
+                (
+                    "stores".to_string(),
+                    J::I(cache.map_or(0, |c| c.stores()) as _),
+                ),
             ]),
         ),
     ]);
@@ -199,9 +221,18 @@ pub fn build(
             top.push((
                 "module_cache".to_string(),
                 J::O(vec![
-                    ("hits".to_string(), J::I(mcache.map_or(0, |c| c.hits()) as _)),
-                    ("misses".to_string(), J::I(mcache.map_or(0, |c| c.misses()) as _)),
-                    ("stores".to_string(), J::I(mcache.map_or(0, |c| c.stores()) as _)),
+                    (
+                        "hits".to_string(),
+                        J::I(mcache.map_or(0, |c| c.hits()) as _),
+                    ),
+                    (
+                        "misses".to_string(),
+                        J::I(mcache.map_or(0, |c| c.misses()) as _),
+                    ),
+                    (
+                        "stores".to_string(),
+                        J::I(mcache.map_or(0, |c| c.stores()) as _),
+                    ),
                 ]),
             ));
         }

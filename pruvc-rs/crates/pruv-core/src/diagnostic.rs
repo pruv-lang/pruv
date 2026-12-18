@@ -102,7 +102,14 @@ pub struct PruvError {
 }
 
 impl PruvError {
-    pub fn new(stage: &str, line: i64, col: i64, code: &str, message: impl Into<String>, fix: impl Into<String>) -> PruvError {
+    pub fn new(
+        stage: &str,
+        line: i64,
+        col: i64,
+        code: &str,
+        message: impl Into<String>,
+        fix: impl Into<String>,
+    ) -> PruvError {
         PruvError {
             stage: stage.to_string(),
             line,

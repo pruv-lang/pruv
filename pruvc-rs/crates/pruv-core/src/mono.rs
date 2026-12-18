@@ -27,15 +27,17 @@ use crate::ast::*;
 use crate::diagnostic::{plain_line, PruvError};
 use crate::foreign::is_catalog;
 use crate::gtype::{
-    bind_args, decl_owner, encode, fn_owner, format_type, is_g3_key, mk_array, mk_option, mk_result_with_error, spec_fn_stem,
-    spec_type_stem, substitute, GType, Mapping, ParamId,
+    bind_args, decl_owner, encode, fn_owner, format_type, is_g3_key, mk_array, mk_option,
+    mk_result_with_error, spec_fn_stem, spec_type_stem, substitute, GType, Mapping, ParamId,
 };
 use crate::modules::{encode_name, encode_stem, ident_key, safe_type, G4};
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 
 // Shared with pruvc (pruvc/data/mono_limits.json, tools/gen_shared.py).
-pub use crate::shared_tables::mono_limits::{MAX_DEPTH, MAX_FN_SPECS, MAX_TYPE_APPS, MAX_TYPE_NODES};
+pub use crate::shared_tables::mono_limits::{
+    MAX_DEPTH, MAX_FN_SPECS, MAX_TYPE_APPS, MAX_TYPE_NODES,
+};
 
 /// Failure of `specialize`: a limit diagnostic (exit 1) or an internal defect (exit 3).
 #[derive(Debug, Clone)]
@@ -91,7 +93,12 @@ struct Meas {
     args: bool,
 }
 
-const LEAF: Meas = Meas { depth: 1, nodes: 1, kind: 0, args: false };
+const LEAF: Meas = Meas {
+    depth: 1,
+    nodes: 1,
+    kind: 0,
+    args: false,
+};
 
 fn meas_with(t: &GType, pm: &HashMap<ParamId, Meas>) -> Meas {
     if let Some(o) = &t.owner {
@@ -107,9 +114,19 @@ fn meas_with(t: &GType, pm: &HashMap<ParamId, Meas>) -> Meas {
         };
         // the legacy Option<i64> / Result<i64> constants stand for a one-argument application (depth 2)
         if t.name == "option" || t.name == "result" {
-            return Meas { depth: 2, nodes: 2, kind: 0, args: false };
+            return Meas {
+                depth: 2,
+                nodes: 2,
+                kind: 0,
+                args: false,
+            };
         }
-        return Meas { depth: 1, nodes: 1, kind, args: false };
+        return Meas {
+            depth: 1,
+            nodes: 1,
+            kind,
+            args: false,
+        };
     }
     let mut ms: Vec<Meas> = t.args.iter().map(|a| meas_with(a, pm)).collect();
     if t.name == "result" && ms.len() == 2 && ms[1].kind == 1 {
@@ -123,10 +140,20 @@ fn meas_with(t: &GType, pm: &HashMap<ParamId, Meas>) -> Meas {
             return LEAF; // mk_array normalizes to the legacy array
         }
         if (t.name == "option" || t.name == "result") && k == 1 {
-            return Meas { depth: 2, nodes: 2, kind: 0, args: false }; // legacy Option<i64> / Result<i64>
+            return Meas {
+                depth: 2,
+                nodes: 2,
+                kind: 0,
+                args: false,
+            }; // legacy Option<i64> / Result<i64>
         }
     }
-    Meas { depth, nodes, kind: 0, args: true }
+    Meas {
+        depth,
+        nodes,
+        kind: 0,
+        args: true,
+    }
 }
 
 fn put(parts: &mut String, size: &mut usize, limit: usize, s: &str) -> Result<(), ()> {
@@ -204,7 +231,9 @@ impl<'a> Mono<'a> {
                         comps.extend(path.iter().cloned());
                         comps.push(m.src_name.clone());
                         format!("pruv_p_t_{}", encode_name(&comps))
-                    } else if path.is_empty() && (m.is_pub || standalone && crate::borrowed::borrowing_decl(d)) {
+                    } else if path.is_empty()
+                        && (m.is_pub || standalone && crate::borrowed::borrowing_decl(d))
+                    {
                         m.src_name.clone()
                     } else {
                         let mut comps = path.clone();
@@ -308,7 +337,11 @@ impl<'a> Mono<'a> {
             }
         }
         G9Meta {
-            type_sccs: m.type_sccs.iter().map(|g| g.iter().map(|n| ren(n.as_str())).collect()).collect(),
+            type_sccs: m
+                .type_sccs
+                .iter()
+                .map(|g| g.iter().map(|n| ren(n.as_str())).collect())
+                .collect(),
             boxed,
             extended: m.extended.iter().map(|n| ren(n.as_str())).collect(),
             fn_sccs: m.fn_sccs.clone(),
@@ -338,7 +371,13 @@ impl<'a> Mono<'a> {
         parts
     }
 
-    fn short_go(&self, x: &GType, limit: usize, parts: &mut String, size: &mut usize) -> Result<(), ()> {
+    fn short_go(
+        &self,
+        x: &GType,
+        limit: usize,
+        parts: &mut String,
+        size: &mut usize,
+    ) -> Result<(), ()> {
         if let Some(o) = &x.owner {
             return match self.map.get(&(o.clone(), x.index)) {
                 Some(r) => self.short_go(r, limit, parts, size),
@@ -437,7 +476,10 @@ impl<'a> Mono<'a> {
         }
         if let Some(o) = &t.owner {
             if !self.map.contains_key(&(o.clone(), t.index)) {
-                return Err(MonoError::Internal(format!("specialization: unbound type parameter {}", t.name)));
+                return Err(MonoError::Internal(format!(
+                    "specialization: unbound type parameter {}",
+                    t.name
+                )));
             }
         }
         let m = self.meas(t);
@@ -451,7 +493,10 @@ impl<'a> Mono<'a> {
 
     fn lower(&mut self, c: &GType) -> MR<GType> {
         if c.owner.is_some() {
-            return Err(MonoError::Internal(format!("specialization: unbound type parameter {}", c.name)));
+            return Err(MonoError::Internal(format!(
+                "specialization: unbound type parameter {}",
+                c.name
+            )));
         }
         if c.args.is_empty() {
             return Ok(self.nom(c));
@@ -486,7 +531,8 @@ impl<'a> Mono<'a> {
 
     /// register the application name<args> (concrete args, already within the limits); returns its stem
     fn request_type(&mut self, name: &str, args: &[GType]) -> MR<String> {
-        let stem = spec_type_stem(&self.gname(name), &self.safe_args(args)).map_err(MonoError::Internal)?;
+        let stem = spec_type_stem(&self.gname(name), &self.safe_args(args))
+            .map_err(MonoError::Internal)?;
         if self.ty_idx.contains_key(&stem) {
             return Ok(stem);
         }
@@ -504,7 +550,13 @@ impl<'a> Mono<'a> {
             encs.push(self.enc(a).map_err(MonoError::Internal)?);
         }
         let i = self.types.len();
-        self.types.push(TySpec { name: name.to_string(), args: args.to_vec(), stem: stem.clone(), encs, decl: None });
+        self.types.push(TySpec {
+            name: name.to_string(),
+            args: args.to_vec(),
+            stem: stem.clone(),
+            encs,
+            decl: None,
+        });
         self.ty_idx.insert(stem.clone(), i);
         self.queue.push_back(Item::Ty(i));
         Ok(stem)
@@ -514,7 +566,11 @@ impl<'a> Mono<'a> {
     fn request_type_inst(&mut self, name: &str, targs: &[GType]) -> MR<String> {
         let whole = GType::new(name, targs.to_vec());
         // an application is never normalized away (a nominal name): depth/size of Type(name, args)
-        let m = if targs.is_empty() { LEAF } else { self.app_meas(targs) };
+        let m = if targs.is_empty() {
+            LEAF
+        } else {
+            self.app_meas(targs)
+        };
         self.check_shape(m, &format!("application of {}", name), &whole)?;
         let args: Vec<GType> = targs.iter().map(|a| substitute(a, &self.map)).collect();
         self.request_type(name, &args)
@@ -524,7 +580,12 @@ impl<'a> Mono<'a> {
         let ms: Vec<Meas> = targs.iter().map(|a| self.meas(a)).collect();
         let depth = 1 + ms.iter().map(|m| m.depth).max().unwrap_or(0);
         let nodes = ms.iter().fold(1u64, |s, m| s.saturating_add(m.nodes));
-        Meas { depth, nodes, kind: 0, args: true }
+        Meas {
+            depth,
+            nodes,
+            kind: 0,
+            args: true,
+        }
     }
 
     fn request_fn_inst(&mut self, name: &str, targs: &[GType]) -> MR<String> {
@@ -533,7 +594,8 @@ impl<'a> Mono<'a> {
             self.check_shape(m, &format!("type argument of function {}", name), a)?;
         }
         let args: Vec<GType> = targs.iter().map(|a| substitute(a, &self.map)).collect();
-        let stem = spec_fn_stem(&self.gname(name), &self.safe_args(&args)).map_err(MonoError::Internal)?;
+        let stem =
+            spec_fn_stem(&self.gname(name), &self.safe_args(&args)).map_err(MonoError::Internal)?;
         if self.fn_idx.contains_key(&stem) {
             return Ok(stem);
         }
@@ -551,7 +613,13 @@ impl<'a> Mono<'a> {
             encs.push(self.enc(a).map_err(MonoError::Internal)?);
         }
         let i = self.fns.len();
-        self.fns.push(FnSpec { name: name.to_string(), args, stem: stem.clone(), encs, func: None });
+        self.fns.push(FnSpec {
+            name: name.to_string(),
+            args,
+            stem: stem.clone(),
+            encs,
+            func: None,
+        });
         self.fn_idx.insert(stem.clone(), i);
         self.queue.push_back(Item::Fn(i));
         Ok(stem)
@@ -572,33 +640,90 @@ impl<'a> Mono<'a> {
 
     fn cp_e(&mut self, e: &Expr) -> MR<Expr> {
         Ok(match e {
-            Expr::Spent(x) => Expr::Spent(Spent { line: x.line, col: x.col, ty: self.ty_opt(&x.ty)? }),
-            Expr::IntLit(x) => {
-                Expr::IntLit(IntLit { line: x.line, col: x.col, value: x.value.clone(), ty: self.ty_opt(&x.ty)?, kind: x.kind.clone() })
-            }
-            Expr::BoolLit(x) => Expr::BoolLit(BoolLit { line: x.line, col: x.col, value: x.value, ty: self.ty_opt(&x.ty)? }),
-            Expr::StrLit(x) => {
-                Expr::StrLit(StrLit { line: x.line, col: x.col, value: x.value.clone(), ty: self.ty_opt(&x.ty)?, empty: x.empty })
-            }
-            Expr::Var(x) => Expr::Var(Var { line: x.line, col: x.col, name: x.name.clone(), ty: self.ty_opt(&x.ty)? }),
-            Expr::Move(x) => Expr::Move(Move { line: x.line, col: x.col, name: x.name.clone(), fields: x.fields.clone(), ty: self.ty_opt(&x.ty)? }),
+            Expr::Spent(x) => Expr::Spent(Spent {
+                line: x.line,
+                col: x.col,
+                ty: self.ty_opt(&x.ty)?,
+            }),
+            Expr::IntLit(x) => Expr::IntLit(IntLit {
+                line: x.line,
+                col: x.col,
+                value: x.value.clone(),
+                ty: self.ty_opt(&x.ty)?,
+                kind: x.kind.clone(),
+            }),
+            Expr::BoolLit(x) => Expr::BoolLit(BoolLit {
+                line: x.line,
+                col: x.col,
+                value: x.value,
+                ty: self.ty_opt(&x.ty)?,
+            }),
+            Expr::StrLit(x) => Expr::StrLit(StrLit {
+                line: x.line,
+                col: x.col,
+                value: x.value.clone(),
+                ty: self.ty_opt(&x.ty)?,
+                empty: x.empty,
+            }),
+            Expr::Var(x) => Expr::Var(Var {
+                line: x.line,
+                col: x.col,
+                name: x.name.clone(),
+                ty: self.ty_opt(&x.ty)?,
+            }),
+            Expr::Move(x) => Expr::Move(Move {
+                line: x.line,
+                col: x.col,
+                name: x.name.clone(),
+                fields: x.fields.clone(),
+                ty: self.ty_opt(&x.ty)?,
+            }),
             Expr::InoutArg(x) => {
                 let expr = self.bx(&x.expr)?;
-                Expr::InoutArg(InoutArg { line: x.line, col: x.col, expr, ty: self.ty_opt(&x.ty)?, fill_range: None, post_refine: Vec::new() })
+                Expr::InoutArg(InoutArg {
+                    line: x.line,
+                    col: x.col,
+                    expr,
+                    ty: self.ty_opt(&x.ty)?,
+                    fill_range: None,
+                    post_refine: Vec::new(),
+                })
             }
             Expr::Unary(x) => {
                 let operand = self.bx(&x.operand)?;
-                Expr::Unary(Unary { line: x.line, col: x.col, op: x.op.clone(), operand, ty: self.ty_opt(&x.ty)? })
+                Expr::Unary(Unary {
+                    line: x.line,
+                    col: x.col,
+                    op: x.op.clone(),
+                    operand,
+                    ty: self.ty_opt(&x.ty)?,
+                })
             }
             Expr::Binary(x) => {
                 let left = self.bx(&x.left)?;
                 let right = self.bx(&x.right)?;
-                Expr::Binary(Binary { line: x.line, col: x.col, op: x.op.clone(), left, right, ty: self.ty_opt(&x.ty)? })
+                Expr::Binary(Binary {
+                    line: x.line,
+                    col: x.col,
+                    op: x.op.clone(),
+                    left,
+                    right,
+                    ty: self.ty_opt(&x.ty)?,
+                })
             }
             Expr::Call(x) if x.name == CONST_VALUE => {
-                let len = substitute(&x.targs.as_ref().unwrap()[0], &self.map).const_value()
-                    .ok_or_else(|| MonoError::Internal("specialization: unresolved const value".into()))?;
-                Expr::IntLit(IntLit { line: x.line, col: x.col, value: len.to_string(), ty: Some("i64".into()), kind: LitKind::Int })
+                let len = substitute(&x.targs.as_ref().unwrap()[0], &self.map)
+                    .const_value()
+                    .ok_or_else(|| {
+                        MonoError::Internal("specialization: unresolved const value".into())
+                    })?;
+                Expr::IntLit(IntLit {
+                    line: x.line,
+                    col: x.col,
+                    value: len.to_string(),
+                    ty: Some("i64".into()),
+                    kind: LitKind::Int,
+                })
             }
             Expr::Call(x) => {
                 let mut args = self.cp_es(&x.args)?;
@@ -619,20 +744,36 @@ impl<'a> Mono<'a> {
                 // Casts keep their spelling and their checked operand and result types.
                 if crate::intwidth::of(&x.name).is_some() {
                     return Ok(Expr::Call(Call {
-                        line: x.line, col: x.col, name: x.name.clone(), args, ty, targs: x.targs.clone(),
-                        inst: x.inst.clone(), old: x.old.clone(), opaque_c: x.opaque_c, ens_c: x.ens_c,
+                        line: x.line,
+                        col: x.col,
+                        name: x.name.clone(),
+                        args,
+                        ty,
+                        targs: x.targs.clone(),
+                        inst: x.inst.clone(),
+                        old: x.old.clone(),
+                        opaque_c: x.opaque_c,
+                        ens_c: x.ens_c,
                     }));
                 }
                 let mut name = x.name.clone();
                 let mut new_inst: Option<Inst> = None;
                 if x.name == SYMBOLIC_REPEAT {
-                    let n = ty.as_deref().map(GType::from_key).and_then(|ty| ty.fixed_parts().map(|(_, n)| n))
-                        .ok_or_else(|| MonoError::Internal("specialization: unresolved repeat length".into()))?;
+                    let n = ty
+                        .as_deref()
+                        .map(GType::from_key)
+                        .and_then(|ty| ty.fixed_parts().map(|(_, n)| n))
+                        .ok_or_else(|| {
+                            MonoError::Internal("specialization: unresolved repeat length".into())
+                        })?;
                     name = format!("{}{}", ARRAY_REPEAT, n);
                 } else if crate::ast::ValueMatch::matches(x) {
                     // P9a-5: the arms name the scrutinee's (lowered) enum, as in Stmt::Match
                     let mut arms = crate::ast::ValueMatch::arms(x);
-                    let low = args.first().and_then(|s| expr_ty_of(s).clone()).map(|t| t.split('<').next().unwrap_or("").to_string());
+                    let low = args
+                        .first()
+                        .and_then(|s| expr_ty_of(s).clone())
+                        .map(|t| t.split('<').next().unwrap_or("").to_string());
                     for a in arms.iter_mut() {
                         let Some(en) = &a.enum_name else { continue };
                         let r = match &low {
@@ -652,19 +793,36 @@ impl<'a> Mono<'a> {
                         self.pos = (x.line, x.col);
                         for a in &inst.args {
                             let m = self.meas(a);
-                            self.check_shape(m, &format!("type argument of function {}", x.name), a)?;
+                            self.check_shape(
+                                m,
+                                &format!("type argument of function {}", x.name),
+                                a,
+                            )?;
                         }
-                        let src: Vec<GType> = inst.args.iter().map(|a| substitute(a, &self.map)).collect();
+                        let src: Vec<GType> =
+                            inst.args.iter().map(|a| substitute(a, &self.map)).collect();
                         let mut low: Vec<GType> = Vec::with_capacity(inst.args.len());
                         for a in &inst.args {
                             low.push(self.ty_g(a)?);
                         }
-                        new_inst = Some(Inst { decl: inst.decl.clone(), args: low, subst: Vec::new(), src_args: Some(src) });
+                        new_inst = Some(Inst {
+                            decl: inst.decl.clone(),
+                            args: low,
+                            subst: Vec::new(),
+                            src_args: Some(src),
+                        });
                     }
-                } else if let (Some((_, m)), Some(inst)) = (crate::traits::stub_parts(&x.name), &x.inst) {
+                } else if let (Some((_, m)), Some(inst)) =
+                    (crate::traits::stub_parts(&x.name), &x.inst)
+                {
                     // P14 (SPEC 6z): static dispatch: the stub's Self is concrete here, so the call goes to its impl
-                    let ty = inst.args.first().map(|a| substitute(a, &self.map))
-                        .ok_or_else(|| MonoError::Internal("specialization: trait call without Self".into()))?;
+                    let ty = inst
+                        .args
+                        .first()
+                        .map(|a| substitute(a, &self.map))
+                        .ok_or_else(|| {
+                            MonoError::Internal("specialization: trait call without Self".into())
+                        })?;
                     let target = format!("{}__{}", ty.name, m);
                     name = self.rfns.get(&target).cloned().unwrap_or(target);
                 } else if let Some(inst) = &x.inst {
@@ -674,13 +832,36 @@ impl<'a> Mono<'a> {
                     name = r.clone(); // G4 A2: a nongeneric user function -> its Rust stem
                 }
                 // L3-VB: a `[u8]` view list's `vec_new::<ref [u8]>()` keeps its element type argument for the code generators
-                let targs = if crate::borrowed::key_call(x) || crate::borrowed::view_list_targ(&x.targs).is_some() { x.targs.clone() } else { None };
-                Expr::Call(Call { line: x.line, col: x.col, name, args, ty, targs, inst: new_inst, old: x.old.clone(), opaque_c: x.opaque_c, ens_c: x.ens_c })
+                let targs = if crate::borrowed::key_call(x)
+                    || crate::borrowed::view_list_targ(&x.targs).is_some()
+                {
+                    x.targs.clone()
+                } else {
+                    None
+                };
+                Expr::Call(Call {
+                    line: x.line,
+                    col: x.col,
+                    name,
+                    args,
+                    ty,
+                    targs,
+                    inst: new_inst,
+                    old: x.old.clone(),
+                    opaque_c: x.opaque_c,
+                    ens_c: x.ens_c,
+                })
             }
             Expr::Index(x) => {
                 let array = self.bx(&x.array)?;
                 let index = self.bx(&x.index)?;
-                Expr::Index(Index { line: x.line, col: x.col, array, index, ty: self.ty_opt(&x.ty)? })
+                Expr::Index(Index {
+                    line: x.line,
+                    col: x.col,
+                    array,
+                    index,
+                    ty: self.ty_opt(&x.ty)?,
+                })
             }
             Expr::Ctor(x) => {
                 let arg = match &x.arg {
@@ -720,7 +901,12 @@ impl<'a> Mono<'a> {
             Expr::StructLit(x) => {
                 let mut fields = Vec::with_capacity(x.fields.len());
                 for f in &x.fields {
-                    fields.push(FieldInit { line: f.line, col: f.col, name: f.name.clone(), value: self.cp_e(&f.value)? });
+                    fields.push(FieldInit {
+                        line: f.line,
+                        col: f.col,
+                        name: f.name.clone(),
+                        value: self.cp_e(&f.value)?,
+                    });
                 }
                 let ty = self.ty_opt(&x.ty)?;
                 let mut name = x.name.clone();
@@ -730,7 +916,15 @@ impl<'a> Mono<'a> {
                 } else if let Some(r) = self.rtypes.get(&x.name) {
                     name = r.clone(); // G4 A2
                 }
-                Expr::StructLit(StructLit { line: x.line, col: x.col, name, fields, ty, targs: None, inst: None })
+                Expr::StructLit(StructLit {
+                    line: x.line,
+                    col: x.col,
+                    name,
+                    fields,
+                    ty,
+                    targs: None,
+                    inst: None,
+                })
             }
             Expr::EnumCtor(x) => {
                 let args = self.cp_es(&x.args)?;
@@ -818,7 +1012,9 @@ impl<'a> Mono<'a> {
             Stmt::Let(x) => {
                 let ty = self.ty_key(&x.ty)?;
                 let value = self.cp_e(&x.value)?;
-                Stmt::Let(Let { ghost: x.ghost, borrowed: x.borrowed,
+                Stmt::Let(Let {
+                    ghost: x.ghost,
+                    borrowed: x.borrowed,
                     line: x.line,
                     col: x.col,
                     name: x.name.clone(),
@@ -828,9 +1024,13 @@ impl<'a> Mono<'a> {
                     refine: x.refine.clone(),
                 })
             }
-            Stmt::Assign(x) => {
-                Stmt::Assign(Assign { line: x.line, col: x.col, name: x.name.clone(), value: self.cp_e(&x.value)?, deref: x.deref })
-            }
+            Stmt::Assign(x) => Stmt::Assign(Assign {
+                line: x.line,
+                col: x.col,
+                name: x.name.clone(),
+                value: self.cp_e(&x.value)?,
+                deref: x.deref,
+            }),
             Stmt::IndexAssign(x) => {
                 let index = self.cp_e(&x.index)?;
                 let value = self.cp_e(&x.value)?;
@@ -848,14 +1048,31 @@ impl<'a> Mono<'a> {
                 let cond = self.cp_e(&x.cond)?;
                 let then = self.cp_stmts(&x.then)?;
                 let els = self.cp_stmts(&x.els)?;
-                Stmt::If(If { capacity_guard: x.capacity_guard, line: x.line, col: x.col, cond, then, els })
+                Stmt::If(If {
+                    capacity_guard: x.capacity_guard,
+                    line: x.line,
+                    col: x.col,
+                    cond,
+                    then,
+                    els,
+                })
             }
             Stmt::While(x) => {
                 let cond = self.cp_e(&x.cond)?;
                 let invariants = self.cp_es(&x.invariants)?;
                 let decreases = self.cp_e(&x.decreases)?;
                 let body = self.cp_stmts(&x.body)?;
-                Stmt::While(While { line: x.line, col: x.col, cond, invariants, decreases, body, for_head: x.for_head.clone(), label: x.label.clone(), bare: x.bare })
+                Stmt::While(While {
+                    line: x.line,
+                    col: x.col,
+                    cond,
+                    invariants,
+                    decreases,
+                    body,
+                    for_head: x.for_head.clone(),
+                    label: x.label.clone(),
+                    bare: x.bare,
+                })
             }
             Stmt::ForMap(x) => Stmt::ForMap(ForMap {
                 line: x.line,
@@ -872,7 +1089,11 @@ impl<'a> Mono<'a> {
                     Some(v) => Some(self.cp_e(v)?),
                     None => None,
                 };
-                Stmt::Return(Return { line: x.line, col: x.col, value })
+                Stmt::Return(Return {
+                    line: x.line,
+                    col: x.col,
+                    value,
+                })
             }
             Stmt::Assert(x) => Stmt::Assert(Assert {
                 line: x.line,
@@ -883,8 +1104,20 @@ impl<'a> Mono<'a> {
                 reveal: x.reveal.clone(),
                 reveal_scope: x.reveal_scope,
             }),
-            Stmt::Par(x) => Stmt::Par(Par { line: x.line, col: x.col, calls: x.calls.iter().map(|c| self.cp_e(c)).collect::<Result<_, _>>()? }),
-            Stmt::ExprStmt(x) => Stmt::ExprStmt(ExprStmt { line: x.line, col: x.col, expr: self.cp_e(&x.expr)? }),
+            Stmt::Par(x) => Stmt::Par(Par {
+                line: x.line,
+                col: x.col,
+                calls: x
+                    .calls
+                    .iter()
+                    .map(|c| self.cp_e(c))
+                    .collect::<Result<_, _>>()?,
+            }),
+            Stmt::ExprStmt(x) => Stmt::ExprStmt(ExprStmt {
+                line: x.line,
+                col: x.col,
+                expr: self.cp_e(&x.expr)?,
+            }),
             Stmt::FieldAssign(x) => Stmt::FieldAssign(FieldAssign {
                 line: x.line,
                 col: x.col,
@@ -919,13 +1152,26 @@ impl<'a> Mono<'a> {
                 } else if self.g4.is_some() {
                     // G4 A2: no recorded scrutinee type: the arms name the Rust stem of a nongeneric enum
                     for a in arms.iter_mut() {
-                        let r = a.enum_name.as_ref().and_then(|en| self.rtypes.get(en)).cloned();
+                        let r = a
+                            .enum_name
+                            .as_ref()
+                            .and_then(|en| self.rtypes.get(en))
+                            .cloned();
                         if let Some(r) = r {
                             a.enum_name = Some(r);
                         }
                     }
                 }
-                Stmt::Match(Match { line: x.line, col: x.col, scrutinee, arms, form: x.form, els: self.cp_stmts(&x.els)?, borrow: x.borrow, mutable_option: x.mutable_option })
+                Stmt::Match(Match {
+                    line: x.line,
+                    col: x.col,
+                    scrutinee,
+                    arms,
+                    form: x.form,
+                    els: self.cp_stmts(&x.els)?,
+                    borrow: x.borrow,
+                    mutable_option: x.mutable_option,
+                })
             }
         })
     }
@@ -936,15 +1182,33 @@ impl<'a> Mono<'a> {
         let mut params = Vec::with_capacity(f.params.len());
         for p in &f.params {
             // G5 A0: the mode survives specialization
-            params.push(Param { nominal_slice: p.nominal_slice, proof_read: p.proof_read, borrowed_keys: p.borrowed_keys, view_source: p.view_source, by_ref: p.by_ref, name: p.name.clone(), ty: self.ty_key(&p.ty)?, refine: p.refine.clone(), take: p.take, mode_pos: p.mode_pos });
+            params.push(Param {
+                nominal_slice: p.nominal_slice,
+                proof_read: p.proof_read,
+                borrowed_keys: p.borrowed_keys,
+                view_source: p.view_source,
+                by_ref: p.by_ref,
+                name: p.name.clone(),
+                ty: self.ty_key(&p.ty)?,
+                refine: p.refine.clone(),
+                take: p.take,
+                mode_pos: p.mode_pos,
+            });
         }
         let ret = self.ty_key(&f.ret)?;
         let requires = self.cp_es(&f.requires)?;
         // G6: the ensures of a trusted rust fn are kept (checked by `--foreign-checks all`)
-        let ensures = if f.foreign.is_some() { self.cp_es(&f.ensures)? } else { Vec::new() };
+        let ensures = if f.foreign.is_some() {
+            self.cp_es(&f.ensures)?
+        } else {
+            Vec::new()
+        };
         let body = self.cp_stmts(&f.body)?;
         let small_bound = crate::small::declared_bound(f);
-        Ok(Function { products: f.products.clone(), borrow_from: f.borrow_from.clone(), borrowed_result: f.borrowed_result,
+        Ok(Function {
+            products: f.products.clone(),
+            borrow_from: f.borrow_from.clone(),
+            borrowed_result: f.borrowed_result,
             line: f.line,
             col: f.col,
             name: name.to_string(),
@@ -957,16 +1221,28 @@ impl<'a> Mono<'a> {
             ret_refine: f.ret_refine.clone(),
             tparams: Vec::new(),
             foreign: f.foreign.clone(),
-            cost: f.cost.as_ref().map(|e| self.cp_e(e)).transpose()?, decreases: None, // G9 A0: G9 programs are rejected before specialization
+            cost: f.cost.as_ref().map(|e| self.cp_e(e)).transpose()?,
+            decreases: None, // G9 A0: G9 programs are rejected before specialization
             small_bound,
-            x_auto: None, opaque: false, pred: false, lemma: f.lemma, ens_sym: f.ens_sym, attribute: f.attribute,
+            x_auto: None,
+            opaque: false,
+            pred: false,
+            lemma: f.lemma,
+            ens_sym: f.ens_sym,
+            attribute: f.attribute,
         })
     }
 
     fn fields(&mut self, fs: &[FieldDecl]) -> MR<Vec<FieldDecl>> {
         let mut out = Vec::with_capacity(fs.len());
         for fd in fs {
-            out.push(FieldDecl { borrowed: fd.borrowed, line: fd.line, col: fd.col, name: fd.name.clone(), ty: self.ty_key(&fd.ty)? });
+            out.push(FieldDecl {
+                borrowed: fd.borrowed,
+                line: fd.line,
+                col: fd.col,
+                name: fd.name.clone(),
+                ty: self.ty_key(&fd.ty)?,
+            });
         }
         Ok(out)
     }
@@ -975,7 +1251,8 @@ impl<'a> Mono<'a> {
         self.set_map(mapping);
         self.pos = (d.line(), d.col());
         Ok(match d {
-            TypeDecl::Struct(s) => TypeDecl::Struct(StructDecl { sealed: s.sealed,
+            TypeDecl::Struct(s) => TypeDecl::Struct(StructDecl {
+                sealed: s.sealed,
                 line: s.line,
                 col: s.col,
                 name: stem.to_string(),
@@ -995,7 +1272,14 @@ impl<'a> Mono<'a> {
                         fields: self.fields(&v.fields)?,
                     });
                 }
-                TypeDecl::Enum(EnumDecl { borrowing: e.borrowing, line: e.line, col: e.col, name: stem.to_string(), variants, tparams: Vec::new() })
+                TypeDecl::Enum(EnumDecl {
+                    borrowing: e.borrowing,
+                    line: e.line,
+                    col: e.col,
+                    name: stem.to_string(),
+                    variants,
+                    tparams: Vec::new(),
+                })
             }
         })
     }
@@ -1005,13 +1289,20 @@ impl<'a> Mono<'a> {
         let prog = self.prog;
         // A tuple's Rust spelling embeds the lowered component types, including generic specializations.
         if self.g4.is_some() {
-            let mut tuples: Vec<_> = prog.types.iter().filter_map(|d|
-                crate::gtype::tuple_components(d.name()).map(|cs| (d.name(), cs))).collect();
+            let mut tuples: Vec<_> = prog
+                .types
+                .iter()
+                .filter_map(|d| crate::gtype::tuple_components(d.name()).map(|cs| (d.name(), cs)))
+                .collect();
             // Each nested tuple key is shorter than its enclosing tuple key.
             tuples.sort_by_key(|(name, _)| name.len());
             for (name, keys) in tuples {
-                let components = keys.iter().map(|k| self.ty_g(&GType::from_key(k))).collect::<MR<Vec<_>>>()?;
-                self.rtypes.insert(name.to_string(), crate::gtype::tuple_name(&components));
+                let components = keys
+                    .iter()
+                    .map(|k| self.ty_g(&GType::from_key(k)))
+                    .collect::<MR<Vec<_>>>()?;
+                self.rtypes
+                    .insert(name.to_string(), crate::gtype::tuple_name(&components));
             }
         }
         let mut plain_types: Vec<(usize, TypeDecl)> = Vec::new();
@@ -1019,14 +1310,22 @@ impl<'a> Mono<'a> {
             if !d.tparams().is_empty() || self.tindex.get(d.name()) != Some(&i) {
                 continue;
             }
-            let stem = self.rtypes.get(d.name()).cloned().unwrap_or_else(|| d.name().to_string());
+            let stem = self
+                .rtypes
+                .get(d.name())
+                .cloned()
+                .unwrap_or_else(|| d.name().to_string());
             let nd = self.type_decl(d, &stem, Mapping::new())?;
             plain_types.push((i, nd));
         }
         let mut roots: HashMap<String, Function> = HashMap::new();
         for (i, f) in prog.functions.iter().enumerate() {
             if f.tparams.is_empty() && self.findex.get(&f.name) == Some(&i) {
-                let stem = self.rfns.get(&f.name).cloned().unwrap_or_else(|| f.name.clone());
+                let stem = self
+                    .rfns
+                    .get(&f.name)
+                    .cloned()
+                    .unwrap_or_else(|| f.name.clone());
                 let nf = self.function(f, &stem, Mapping::new())?;
                 roots.insert(f.name.clone(), nf);
             }
@@ -1078,7 +1377,10 @@ impl<'a> Mono<'a> {
                 .methods
                 .iter()
                 .find(|m| m.func == prog.functions[i].name)
-                .map_or_else(|| prog.functions[i].name.clone(), |m| format!("{}::{}", m.owner, m.name)),
+                .map_or_else(
+                    || prog.functions[i].name.clone(),
+                    |m| format!("{}::{}", m.owner, m.name),
+                ),
         };
         for (i, f) in prog.functions.iter().enumerate() {
             if self.findex.get(&f.name) != Some(&i) {
@@ -1108,7 +1410,13 @@ impl<'a> Mono<'a> {
         }
         let mut keyed: Vec<((usize, Vec<String>), TypeDecl, bool)> = plain_types
             .into_iter()
-            .map(|(i, d)| ((i, Vec::new()), d, self.g4.map_or(false, |g| g.ty_meta[i].is_pub)))
+            .map(|(i, d)| {
+                (
+                    (i, Vec::new()),
+                    d,
+                    self.g4.map_or(false, |g| g.ty_meta[i].is_pub),
+                )
+            })
             .collect();
         let mut order: Vec<usize> = (0..self.types.len()).collect();
         order.sort_by(|a, b| {
@@ -1134,7 +1442,11 @@ impl<'a> Mono<'a> {
             for s in &self.types {
                 tdisp.insert(s.stem.clone(), s.name.clone());
             }
-            Explicit { fns: fmarks, type_pub: keyed.iter().map(|k| k.2).collect(), tdisp }
+            Explicit {
+                fns: fmarks,
+                type_pub: keyed.iter().map(|k| k.2).collect(),
+                tdisp,
+            }
         });
         // P9b-2: impl functions and owners by their Rust stems (identities in explicit mode); P9b-3: a method of a
         // generic impl gives one entry per specialization, owned by the application of its owner at the impl's type
@@ -1142,7 +1454,10 @@ impl<'a> Mono<'a> {
         // (owner "")
         let mut methods = Vec::new();
         for m in &prog.methods {
-            let generic = self.findex.get(&m.func).map_or(false, |i| !prog.functions[*i].tparams.is_empty());
+            let generic = self
+                .findex
+                .get(&m.func)
+                .map_or(false, |i| !prog.functions[*i].tparams.is_empty());
             if !generic {
                 let mut m = m.clone();
                 if let Some(s) = self.rfns.get(&m.func) {
@@ -1159,7 +1474,10 @@ impl<'a> Mono<'a> {
                     continue;
                 }
                 let tstem = if m.impl_params == 0 {
-                    self.rtypes.get(&m.owner).cloned().unwrap_or_else(|| m.owner.clone())
+                    self.rtypes
+                        .get(&m.owner)
+                        .cloned()
+                        .unwrap_or_else(|| m.owner.clone())
                 } else {
                     let targs = &spec.args[..m.impl_params];
                     // P9b-3 audit: without that application the entry keeps an empty owner, so messages still name
@@ -1194,13 +1512,33 @@ impl<'a> Mono<'a> {
             consts: prog.consts.clone(),
             aliases: prog.aliases.clone(),
             methods,
-            impls: prog.impls.iter().map(|(o, l, c, n)| (self.rtypes.get(o).cloned().unwrap_or_else(|| o.clone()), *l, *c, *n)).collect(),
+            impls: prog
+                .impls
+                .iter()
+                .map(|(o, l, c, n)| {
+                    (
+                        self.rtypes.get(o).cloned().unwrap_or_else(|| o.clone()),
+                        *l,
+                        *c,
+                        *n,
+                    )
+                })
+                .collect(),
             traits: Default::default(),
         };
-        let args = self.types.into_iter().map(|spec| (spec.stem, spec.args))
+        let args = self
+            .types
+            .into_iter()
+            .map(|spec| (spec.stem, spec.args))
             .chain(self.fns.into_iter().map(|spec| (spec.stem, spec.args)))
             .collect();
-        Ok(SpecPlan { program, fn_stems, type_stems, roots: root_names, args })
+        Ok(SpecPlan {
+            program,
+            fn_stems,
+            type_stems,
+            roots: root_names,
+            args,
+        })
     }
 }
 

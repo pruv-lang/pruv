@@ -17,37 +17,36 @@
 /// Schema identifier of the AST dump (JSON).
 pub const SCHEMA_AST: &str = "pruv-ast-v1";
 
-mod unicode;
 pub mod abi;
 pub mod abi_manifest;
 pub mod ast;
-pub mod closures;
-mod borrowed;
 pub mod bindings;
+mod borrowed;
 pub mod check;
+pub mod closures;
 pub mod codegen;
 pub mod diagnostic;
 pub mod dump;
-pub mod emit_common;
 mod elem_touch;
+pub mod emit_common;
 pub mod fixed_prefix;
 pub mod foreign;
 pub mod foreign_codegen;
 pub mod foreign_shim;
 pub mod gtype;
+pub mod impl_shape;
 pub mod inline_policy;
 pub mod intwidth;
-pub mod llvm_inline;
 pub mod lexer;
+pub mod llvm_inline;
 pub mod llvmgen;
 pub mod manifest;
-pub mod modules;
-pub mod impl_shape;
 pub mod methods;
+pub mod modules;
 pub mod mono;
 pub mod napi;
-pub mod parser;
 pub mod parallel_shim;
+pub mod parser;
 pub mod pyio;
 pub mod pyjson;
 pub mod pyrepr;
@@ -59,6 +58,7 @@ pub mod stack;
 pub mod storage;
 pub mod traits;
 pub mod typeinfo;
+mod unicode;
 pub mod wasm;
 
 /// Public entry: parses a source string (including newline normalization).

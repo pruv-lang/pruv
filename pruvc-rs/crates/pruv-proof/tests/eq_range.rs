@@ -28,25 +28,40 @@ fn assert_single_failure(requires: &str, what: &str) {
 
 #[test]
 fn eq_range_i_negative_fails() {
-    assert_single_failure("j >= 0 && n >= 0 && i + n <= len(a) && j + n <= len(b)", "0 <= i");
+    assert_single_failure(
+        "j >= 0 && n >= 0 && i + n <= len(a) && j + n <= len(b)",
+        "0 <= i",
+    );
 }
 
 #[test]
 fn eq_range_j_negative_fails() {
-    assert_single_failure("i >= 0 && n >= 0 && i + n <= len(a) && j + n <= len(b)", "0 <= j");
+    assert_single_failure(
+        "i >= 0 && n >= 0 && i + n <= len(a) && j + n <= len(b)",
+        "0 <= j",
+    );
 }
 
 #[test]
 fn eq_range_n_negative_fails() {
-    assert_single_failure("i >= 0 && j >= 0 && i + n <= len(a) && j + n <= len(b)", "0 <= n");
+    assert_single_failure(
+        "i >= 0 && j >= 0 && i + n <= len(a) && j + n <= len(b)",
+        "0 <= n",
+    );
 }
 
 #[test]
 fn eq_range_a_overrun_fails() {
-    assert_single_failure("i >= 0 && j >= 0 && n >= 0 && j + n <= len(b)", "i + n <= len(a)");
+    assert_single_failure(
+        "i >= 0 && j >= 0 && n >= 0 && j + n <= len(b)",
+        "i + n <= len(a)",
+    );
 }
 
 #[test]
 fn eq_range_b_overrun_fails() {
-    assert_single_failure("i >= 0 && j >= 0 && n >= 0 && i + n <= len(a)", "j + n <= len(b)");
+    assert_single_failure(
+        "i >= 0 && j >= 0 && n >= 0 && i + n <= len(a)",
+        "j + n <= len(b)",
+    );
 }

@@ -11,16 +11,29 @@ pub(crate) fn llvm_inline(text: String) -> String {
     let lines: Vec<&str> = text.split('\n').collect();
     let mut fns = Vec::new();
     for (i, line) in lines.iter().enumerate() {
-        if !line.starts_with("define internal ") || !line.ends_with(" {") || line.contains("alwaysinline") {
+        if !line.starts_with("define internal ")
+            || !line.ends_with(" {")
+            || line.contains("alwaysinline")
+        {
             continue;
         }
-        let Some((_, symbol)) = line.split_once('@') else { continue };
-        let Some((name, _)) = symbol.split_once('(') else { continue };
+        let Some((_, symbol)) = line.split_once('@') else {
+            continue;
+        };
+        let Some((name, _)) = symbol.split_once('(') else {
+            continue;
+        };
         if !name.ends_with("__pruv_body") {
             continue;
         }
-        let Some(size) = lines[i + 1..].iter().position(|line| *line == "}") else { continue };
-        fns.push(Candidate { header: i, token: format!("@{name}("), size: size.max(1) as u64 });
+        let Some(size) = lines[i + 1..].iter().position(|line| *line == "}") else {
+            continue;
+        };
+        fns.push(Candidate {
+            header: i,
+            token: format!("@{name}("),
+            size: size.max(1) as u64,
+        });
     }
     if fns.is_empty() {
         return text;
@@ -43,7 +56,9 @@ pub(crate) fn llvm_inline(text: String) -> String {
         // Only definitions whose body contains this line contribute outgoing edges.
         for part in line.split_inclusive('(') {
             for (start, _) in part.match_indices('@') {
-                let Some(targets) = index.get(&part[start..]) else { continue };
+                let Some(targets) = index.get(&part[start..]) else {
+                    continue;
+                };
                 for &w in targets {
                     if i != fns[w].header {
                         sites[w] += 1;
@@ -58,8 +73,10 @@ pub(crate) fn llvm_inline(text: String) -> String {
             next += 1;
         }
     }
-    let mut edges: Vec<Vec<(usize, u64)>> = counts.into_iter()
-        .map(|row| row.into_iter().collect()).collect();
+    let mut edges: Vec<Vec<(usize, u64)>> = counts
+        .into_iter()
+        .map(|row| row.into_iter().collect())
+        .collect();
     let mut rec = vec![false; nf];
     for v in 0..nf {
         let mut seen = vec![false; nf];
@@ -129,8 +146,12 @@ pub(crate) fn llvm_inline(text: String) -> String {
 /// comments or strings alike), so a callee with any use beyond the define and the two entry calls is counted above 3.
 fn mentions(text: &str, name: &str) -> usize {
     let token = format!("@{name}");
-    let bare = text.match_indices(&token)
-        .filter(|(i, _)| !text[i + token.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || "_.$-".contains(c)))
+    let bare = text
+        .match_indices(&token)
+        .filter(|(i, _)| {
+            !text[i + token.len()..]
+                .starts_with(|c: char| c.is_ascii_alphanumeric() || "_.$-".contains(c))
+        })
         .count();
     bare + text.matches(&format!("@\"{name}\"")).count()
 }
@@ -165,22 +186,37 @@ pub fn one_entry_body(text: String) -> String {
         return text;
     }
     // name -> (header line index, body line count)
-    let mut defs: std::collections::HashMap<&str, (usize, usize)> = std::collections::HashMap::new();
+    let mut defs: std::collections::HashMap<&str, (usize, usize)> =
+        std::collections::HashMap::new();
     for (i, line) in lines.iter().enumerate() {
         if !line.starts_with("define ") || !line.ends_with(" {") {
             continue;
         }
-        let Some((_, symbol)) = line.split_once('@') else { continue };
-        let Some((name, _)) = symbol.split_once('(') else { continue };
-        let Some(size) = lines[i + 1..].iter().position(|line| *line == "}") else { continue };
+        let Some((_, symbol)) = line.split_once('@') else {
+            continue;
+        };
+        let Some((name, _)) = symbol.split_once('(') else {
+            continue;
+        };
+        let Some(size) = lines[i + 1..].iter().position(|line| *line == "}") else {
+            continue;
+        };
         defs.insert(name, (i, size));
     }
     let calls = |name: &str| -> Vec<&str> {
-        let Some(&(h, n)) = defs.get(name) else { return Vec::new() };
-        lines[h + 1..h + 1 + n].iter().filter_map(|l| call_target(l)).collect()
+        let Some(&(h, n)) = defs.get(name) else {
+            return Vec::new();
+        };
+        lines[h + 1..h + 1 + n]
+            .iter()
+            .filter_map(|l| call_target(l))
+            .collect()
     };
     let entry_callees = |name: &str| -> Vec<&str> {
-        calls(name).into_iter().filter(|c| c.ends_with("__pruv_entry") || c.ends_with("__pruv_body")).collect()
+        calls(name)
+            .into_iter()
+            .filter(|c| c.ends_with("__pruv_entry") || c.ends_with("__pruv_body"))
+            .collect()
     };
     let inline_header = |h: usize| {
         let line = lines[h];
@@ -188,9 +224,16 @@ pub fn one_entry_body(text: String) -> String {
         line.ends_with(" alwaysinline {") && !tail.contains('#')
     };
     // inclusive size: own lines plus, per call site, the inclusive size of each alwaysinline callee
-    fn incl<'a>(name: &'a str, defs: &std::collections::HashMap<&'a str, (usize, usize)>, calls: &dyn Fn(&'a str) -> Vec<&'a str>,
-                inline: &dyn Fn(usize) -> bool, path: &mut Vec<&'a str>) -> u64 {
-        let Some(&(_, n)) = defs.get(name) else { return 0 };
+    fn incl<'a>(
+        name: &'a str,
+        defs: &std::collections::HashMap<&'a str, (usize, usize)>,
+        calls: &dyn Fn(&'a str) -> Vec<&'a str>,
+        inline: &dyn Fn(usize) -> bool,
+        path: &mut Vec<&'a str>,
+    ) -> u64 {
+        let Some(&(_, n)) = defs.get(name) else {
+            return 0;
+        };
         if path.contains(&name) {
             return u64::MAX; // a cycle: treat as large
         }
@@ -216,8 +259,11 @@ pub fn one_entry_body(text: String) -> String {
             continue;
         }
         // a callee that is only declared here (or whose header this scan did not parse) is left as it is
-        let Some(&(h, _)) = defs.get(shared) else { continue };
-        let local = lines[h].starts_with("define internal ") || lines[h].starts_with("define private ");
+        let Some(&(h, _)) = defs.get(shared) else {
+            continue;
+        };
+        let local =
+            lines[h].starts_with("define internal ") || lines[h].starts_with("define private ");
         if !local || mentions(&text, shared) != 3 || !inline_header(h) {
             continue; // the define plus the two entry calls only (any other use, address or text keeps it inline)
         }
@@ -246,7 +292,14 @@ mod tests {
              define i64 @pruv_abi_g__typed(i64 %a) alwaysinline {{\nentry:\n  %r = call i64 @g__pruv_body(i64 %a)\n  ret i64 %r\n}}\n"
         );
         let out = one_entry_body(ir.clone());
-        assert_eq!(out, ir.replacen("@f__pruv_body(i64 %a) alwaysinline {", "@f__pruv_body(i64 %a) noinline {", 1));
+        assert_eq!(
+            out,
+            ir.replacen(
+                "@f__pruv_body(i64 %a) alwaysinline {",
+                "@f__pruv_body(i64 %a) noinline {",
+                1
+            )
+        );
     }
 
     fn pair(callee_def: &str, extra: &str) -> String {
@@ -278,8 +331,14 @@ mod tests {
     #[test]
     fn one_entry_body_other_uses_keep_inline() {
         let big = "  %x = add i64 0, 0\n".repeat(INLINE_SMALL as usize + 1);
-        let def = format!("define internal i64 @f__pruv_body(i64 %a) alwaysinline {{\n{big}  ret i64 %a\n}}\n");
-        for extra in ["@p = global ptr @f__pruv_body\n", "; @f__pruv_body(\n", "!0 = !{!\"@f__pruv_body(\"}\n"] {
+        let def = format!(
+            "define internal i64 @f__pruv_body(i64 %a) alwaysinline {{\n{big}  ret i64 %a\n}}\n"
+        );
+        for extra in [
+            "@p = global ptr @f__pruv_body\n",
+            "; @f__pruv_body(\n",
+            "!0 = !{!\"@f__pruv_body(\"}\n",
+        ] {
             let ir = pair(&def, extra);
             assert_eq!(one_entry_body(ir.clone()), ir, "{extra}");
         }
@@ -294,14 +353,25 @@ mod tests {
     #[test]
     fn one_entry_body_leaves_foreign_text() {
         let big = "  %x = add i64 0, 0\n".repeat(INLINE_SMALL as usize + 1);
-        let def = format!("define internal i64 @f__pruv_body(i64 %a) alwaysinline {{\n{big}  ret i64 %a\n}}\n");
+        let def = format!(
+            "define internal i64 @f__pruv_body(i64 %a) alwaysinline {{\n{big}  ret i64 %a\n}}\n"
+        );
         let ir = pair(&def, "@p = global ptr @\"f__pruv_body\"\n");
         assert_eq!(one_entry_body(ir.clone()), ir);
-        let ir = pair(&def, "").replace("  %r = call i64 @f__pruv_body(i64 %a)\n  ret i64 %r", "  ret i64 %a ; call i64 @f__pruv_body(i64 %a)");
+        let ir = pair(&def, "").replace(
+            "  %r = call i64 @f__pruv_body(i64 %a)\n  ret i64 %r",
+            "  ret i64 %a ; call i64 @f__pruv_body(i64 %a)",
+        );
         assert_eq!(one_entry_body(ir.clone()), ir);
-        let ir = pair(&def.replace("define internal", "define available_externally"), "");
+        let ir = pair(
+            &def.replace("define internal", "define available_externally"),
+            "",
+        );
         assert_eq!(one_entry_body(ir.clone()), ir);
-        let ir = pair(&def.replace("(i64 %a) alwaysinline {", "(i64 %a) #0 alwaysinline {"), "attributes #0 = { alwaysinline }\n");
+        let ir = pair(
+            &def.replace("(i64 %a) alwaysinline {", "(i64 %a) #0 alwaysinline {"),
+            "attributes #0 = { alwaysinline }\n",
+        );
         assert_eq!(one_entry_body(ir.clone()), ir);
         let ir = format!("@msg = constant [3 x i8] c\"a\n{}\"\n", pair(&def, ""));
         assert_eq!(one_entry_body(ir.clone()), ir);
@@ -313,7 +383,14 @@ mod tests {
         let def = "define internal i64 @f__pruv_body(i64 %a) alwaysinline {\n  %b = call i64 @helper(i64 %a)\n  %c = call i64 @helper(i64 %b)\n  ret i64 %c\n}\n\
                    define internal i64 @helper(i64 %a) alwaysinline {\n  %x = add i64 %a, 1\n  %y = add i64 %x, 1\n  %z = add i64 %y, 1\n  ret i64 %z\n}\n";
         let ir = pair(def, "");
-        assert_eq!(one_entry_body(ir.clone()), ir.replacen("@f__pruv_body(i64 %a) alwaysinline {", "@f__pruv_body(i64 %a) noinline {", 1));
+        assert_eq!(
+            one_entry_body(ir.clone()),
+            ir.replacen(
+                "@f__pruv_body(i64 %a) alwaysinline {",
+                "@f__pruv_body(i64 %a) noinline {",
+                1
+            )
+        );
     }
 
     // GAPFIX-14c2 audit: the size counts alwaysinline bodies at every depth
@@ -326,7 +403,14 @@ mod tests {
              define internal i64 @l__pruv_body(i64 %a) alwaysinline {{\n{big}  ret i64 %a\n}}\n"
         );
         let ir = pair(&def, "");
-        assert_eq!(one_entry_body(ir.clone()), ir.replacen("@f__pruv_body(i64 %a) alwaysinline {", "@f__pruv_body(i64 %a) noinline {", 1));
+        assert_eq!(
+            one_entry_body(ir.clone()),
+            ir.replacen(
+                "@f__pruv_body(i64 %a) alwaysinline {",
+                "@f__pruv_body(i64 %a) noinline {",
+                1
+            )
+        );
     }
 
     #[test]
@@ -334,7 +418,13 @@ mod tests {
         let ir = "define internal void @small__pruv_body() {\n  ret void\n}\n\
                   define internal void @recursive__pruv_body() {\n  call void @recursive__pruv_body()\n  ret void\n}\n";
         let actual = llvm_inline(ir.into());
-        assert_eq!(actual, ir.replace("@small__pruv_body() {", "@small__pruv_body() alwaysinline {"));
+        assert_eq!(
+            actual,
+            ir.replace(
+                "@small__pruv_body() {",
+                "@small__pruv_body() alwaysinline {"
+            )
+        );
     }
 
     #[test]
@@ -345,7 +435,13 @@ mod tests {
              define internal void @caller__pruv_body() {{\n  call void @callee__pruv_body()\n}}\n\
              define void @entry() {{\n  call void @caller__pruv_body()\n  call void @caller__pruv_body()\n}}\n"
         );
-        assert_eq!(llvm_inline(ir.clone()), ir.replace("@callee__pruv_body() {", "@callee__pruv_body() alwaysinline {"));
+        assert_eq!(
+            llvm_inline(ir.clone()),
+            ir.replace(
+                "@callee__pruv_body() {",
+                "@callee__pruv_body() alwaysinline {"
+            )
+        );
     }
 }
 
@@ -353,7 +449,11 @@ mod tests {
 /// (LF, or a lone CR / CRLF inside a quoted constant of an LF file) is returned unchanged
 pub fn lf_text(text: String) -> String {
     let crlf = text.matches("\r\n").count();
-    if crlf > 0 && crlf == text.matches('\n').count() { text.replace("\r\n", "\n") } else { text }
+    if crlf > 0 && crlf == text.matches('\n').count() {
+        text.replace("\r\n", "\n")
+    } else {
+        text
+    }
 }
 
 #[cfg(test)]
@@ -362,7 +462,8 @@ mod lf_text_tests {
     fn lf_text_only_rewrites_all_crlf_text() {
         assert_eq!(super::lf_text("a\r\nb\r\n".into()), "a\nb\n");
         // an LF file whose quoted constant holds a CR LF pair keeps it (the constant's byte count is in its type)
-        let ir = "@s = constant [4 x i8] c\"A\r\nB\"\ndefine void @f() {\n  ret void\n}\n".to_string();
+        let ir =
+            "@s = constant [4 x i8] c\"A\r\nB\"\ndefine void @f() {\n  ret void\n}\n".to_string();
         assert_eq!(super::lf_text(ir.clone()), ir);
     }
 }

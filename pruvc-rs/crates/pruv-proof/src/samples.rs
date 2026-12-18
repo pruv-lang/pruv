@@ -316,7 +316,11 @@ fn s4_struct_enum(z: &Z3, pre: &Prelude, trace: &mut Trace) {
         TypeDecl::new_struct("Point", &[("x", Ty::I64), ("y", Ty::I64)]),
         TypeDecl::new_enum(
             "Shape",
-            &[("Empty", no_fields), ("Circle", circle_fields), ("Rect", rect_fields)],
+            &[
+                ("Empty", no_fields),
+                ("Circle", circle_fields),
+                ("Rect", rect_fields),
+            ],
         ),
     ];
     let model = Model::new(z, pre, &decls);
@@ -369,7 +373,8 @@ fn s4_struct_enum(z: &Z3, pre: &Prelude, trace: &mut Trace) {
         {
             let rect = model.variant("Shape", "Rect");
             let mut b = st.fork(Some(rect.rec.apply1(&s)));
-            b.env.set("p", Val::Dt(rect.accs[0].apply1(&s), point.clone()));
+            b.env
+                .set("p", Val::Dt(rect.accs[0].apply1(&s), point.clone()));
             let pv = b.env.get("p").ast().clone();
             if let Some(w) = v.wf(&point, &pv) {
                 b.pc.push(w);
@@ -402,8 +407,15 @@ fn s4_struct_enum(z: &Z3, pre: &Prelude, trace: &mut Trace) {
 
         // ---- while (29,3) ----
         // Entry
-let i0 = int_of(&st, "i");
-        v.prove(&st, &[], &inv_range(z, &i0, &n), (30, 22), "invariant_entry", None);
+        let i0 = int_of(&st, "i");
+        v.prove(
+            &st,
+            &[],
+            &inv_range(z, &i0, &n),
+            (30, 22),
+            "invariant_entry",
+            None,
+        );
         let q0 = int_of(&st, "q");
         let ob = acc_y.apply1(&q0).eq(&acc_y.apply1(&p)); // q.y == p.y
         v.prove(&st, &[], &ob, (31, 19), "invariant_entry", None);
@@ -431,10 +443,24 @@ let i0 = int_of(&st, "i");
 
         // Preserved
         let (ei, eq) = (int_of(&e, "i"), int_of(&e, "q"));
-        v.prove(&e, &[], &inv_range(z, &ei, &n), (30, 22), "invariant_preserved", None);
+        v.prove(
+            &e,
+            &[],
+            &inv_range(z, &ei, &n),
+            (30, 22),
+            "invariant_preserved",
+            None,
+        );
         let ob = acc_y.apply1(&eq).eq(&acc_y.apply1(&p));
         v.prove(&e, &[], &ob, (31, 19), "invariant_preserved", None);
-        v.prove(&e, &[], &n.sub(&ei).lt(&d0), (32, 17), "decreases_decrease", None);
+        v.prove(
+            &e,
+            &[],
+            &n.sub(&ei).lt(&d0),
+            (32, 17),
+            "decreases_decrease",
+            None,
+        );
 
         // After the loop
         let mut a = v.havoc(&st, &["i", "q"]);
@@ -598,7 +624,10 @@ fn build_fill(
 
     // let mut out: [i64] = alloc(n, 0);  → obligation alloc_negative, then `s.k += 1`
     let arr = v.ev_alloc(&st, &[], &n, &z.int(0), pos.alloc);
-    st.env.set("out", Val::Arr(Arr::new(arr.a, arr.n, "out".to_string(), arr.elem)));
+    st.env.set(
+        "out",
+        Val::Arr(Arr::new(arr.a, arr.n, "out".to_string(), arr.elem)),
+    );
     st.env.set("i", Val::Int(z.int(0)));
 
     let len_eq_n = |st: &State| -> Ast {
@@ -608,7 +637,14 @@ fn build_fill(
 
     // Entry
     let i0 = int_of(&st, "i");
-    v.prove(&st, &[], &inv_range(z, &i0, &n), pos.inv1, "invariant_entry", None);
+    v.prove(
+        &st,
+        &[],
+        &inv_range(z, &i0, &n),
+        pos.inv1,
+        "invariant_entry",
+        None,
+    );
     v.prove(&st, &[], &len_eq_n(&st), pos.inv2, "invariant_entry", None);
 
     // havoc: sorted names [i, out] → i!3, out!4(+ out!4.len)
@@ -636,9 +672,30 @@ fn build_fill(
 
     // Preserved
     let ei = int_of(&e, "i");
-    v.prove(&e, &[], &inv_range(z, &ei, &n), pos.inv1, "invariant_preserved", None);
-    v.prove(&e, &[], &len_eq_n(&e), pos.inv2, "invariant_preserved", None);
-    v.prove(&e, &[], &n.sub(&ei).lt(&d0), pos.dec, "decreases_decrease", None);
+    v.prove(
+        &e,
+        &[],
+        &inv_range(z, &ei, &n),
+        pos.inv1,
+        "invariant_preserved",
+        None,
+    );
+    v.prove(
+        &e,
+        &[],
+        &len_eq_n(&e),
+        pos.inv2,
+        "invariant_preserved",
+        None,
+    );
+    v.prove(
+        &e,
+        &[],
+        &n.sub(&ei).lt(&d0),
+        pos.dec,
+        "decreases_decrease",
+        None,
+    );
 
     // After the loop (i!5, out!6)
     let mut a = v.havoc(&st, &["i", "out"]);

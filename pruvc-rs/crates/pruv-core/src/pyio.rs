@@ -14,13 +14,28 @@ pub fn utf8_error_message(bytes: &[u8], e: &std::str::Utf8Error) -> String {
             let b = bytes[start];
             // A value that cannot be a start byte (a continuation byte, C0/C1, F5 or above) gives invalid start byte
             let bad_start = (0x80..=0xC1).contains(&b) || b >= 0xF5;
-            (start + n, if n == 1 && bad_start { "invalid start byte" } else { "invalid continuation byte" })
+            (
+                start + n,
+                if n == 1 && bad_start {
+                    "invalid start byte"
+                } else {
+                    "invalid continuation byte"
+                },
+            )
         }
     };
     if end - start == 1 {
-        format!("'utf-8' codec can't decode byte 0x{:02x} in position {}: {}", bytes[start], start, reason)
+        format!(
+            "'utf-8' codec can't decode byte 0x{:02x} in position {}: {}",
+            bytes[start], start, reason
+        )
     } else {
-        format!("'utf-8' codec can't decode bytes in position {}-{}: {}", start, end - 1, reason)
+        format!(
+            "'utf-8' codec can't decode bytes in position {}-{}: {}",
+            start,
+            end - 1,
+            reason
+        )
     }
 }
 
@@ -59,12 +74,33 @@ mod tests {
 
     #[test]
     fn decode_messages() {
-        assert_eq!(msg(b"ab\xff"), "'utf-8' codec can't decode byte 0xff in position 2: invalid start byte");
-        assert_eq!(msg(b"\xe2\x28"), "'utf-8' codec can't decode byte 0xe2 in position 0: invalid continuation byte");
-        assert_eq!(msg(b"\xe2\x82\x28"), "'utf-8' codec can't decode bytes in position 0-1: invalid continuation byte");
-        assert_eq!(msg(b"x\xe2\x82"), "'utf-8' codec can't decode bytes in position 1-2: unexpected end of data");
-        assert_eq!(msg(b"\xc0\x80"), "'utf-8' codec can't decode byte 0xc0 in position 0: invalid start byte");
-        assert_eq!(msg(b"\xed\xa0\x80"), "'utf-8' codec can't decode byte 0xed in position 0: invalid continuation byte");
-        assert_eq!(msg(b"\xf4\x90\x80\x80"), "'utf-8' codec can't decode byte 0xf4 in position 0: invalid continuation byte");
+        assert_eq!(
+            msg(b"ab\xff"),
+            "'utf-8' codec can't decode byte 0xff in position 2: invalid start byte"
+        );
+        assert_eq!(
+            msg(b"\xe2\x28"),
+            "'utf-8' codec can't decode byte 0xe2 in position 0: invalid continuation byte"
+        );
+        assert_eq!(
+            msg(b"\xe2\x82\x28"),
+            "'utf-8' codec can't decode bytes in position 0-1: invalid continuation byte"
+        );
+        assert_eq!(
+            msg(b"x\xe2\x82"),
+            "'utf-8' codec can't decode bytes in position 1-2: unexpected end of data"
+        );
+        assert_eq!(
+            msg(b"\xc0\x80"),
+            "'utf-8' codec can't decode byte 0xc0 in position 0: invalid start byte"
+        );
+        assert_eq!(
+            msg(b"\xed\xa0\x80"),
+            "'utf-8' codec can't decode byte 0xed in position 0: invalid continuation byte"
+        );
+        assert_eq!(
+            msg(b"\xf4\x90\x80\x80"),
+            "'utf-8' codec can't decode byte 0xf4 in position 0: invalid continuation byte"
+        );
     }
 }

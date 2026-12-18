@@ -7,8 +7,13 @@
 use pruv_proof::sys::{Ast, Sat, Solver, Z3};
 
 fn pigeonhole(z: &Z3, holes: usize) -> Vec<Ast> {
-    let p: Vec<Vec<Ast>> =
-        (0..=holes).map(|i| (0..holes).map(|j| z.bool_const(&format!("p{i}_{j}"))).collect()).collect();
+    let p: Vec<Vec<Ast>> = (0..=holes)
+        .map(|i| {
+            (0..holes)
+                .map(|j| z.bool_const(&format!("p{i}_{j}")))
+                .collect()
+        })
+        .collect();
     let mut v: Vec<Ast> = p.iter().map(|row| z.or(row)).collect();
     for j in 0..holes {
         for a in 0..=holes {
@@ -38,7 +43,10 @@ fn full_rlimit_exhausted_is_unknown() {
     // 1M is below the query's need and below the default cap, so one check runs and stops on the rlimit.
     let (r, why) = check(1_000_000, None);
     assert_eq!(r, Sat::Unknown);
-    assert!(!why.contains("timeout"), "stopped by the wall clock, not the rlimit: {why}");
+    assert!(
+        !why.contains("timeout"),
+        "stopped by the wall clock, not the rlimit: {why}"
+    );
 }
 
 #[test]
@@ -52,7 +60,10 @@ fn capped_retry_that_exhausts_full_rlimit_is_unknown() {
     // Both checks stop on the rlimit: the shared one at 500k, the isolated one at the full 1M.
     let (r, why) = check(1_000_000, Some(500_000));
     assert_eq!(r, Sat::Unknown);
-    assert!(!why.contains("timeout"), "stopped by the wall clock, not the rlimit: {why}");
+    assert!(
+        !why.contains("timeout"),
+        "stopped by the wall clock, not the rlimit: {why}"
+    );
 }
 
 #[test]

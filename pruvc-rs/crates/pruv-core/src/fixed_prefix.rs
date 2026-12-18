@@ -84,7 +84,11 @@ pub fn may_unwind(prog: &Program, fmap: &Fmap) -> HashSet<String> {
         }
         calls.push((f.name.clone(), acc));
     }
-    bad.extend(fmap.iter().filter(|(_, g)| g.foreign.is_some()).map(|(n, _)| n.clone()));
+    bad.extend(
+        fmap.iter()
+            .filter(|(_, g)| g.foreign.is_some())
+            .map(|(n, _)| n.clone()),
+    );
     let mut changed = true;
     while changed {
         changed = false;
@@ -114,7 +118,11 @@ fn flip(op: &str) -> Option<&'static str> {
 
 fn is_len(e: &Expr, o: &str) -> bool {
     match e {
-        Expr::Call(c) => c.name == "len" && c.args.len() == 1 && matches!(&c.args[0], Expr::Var(v) if v.name == o),
+        Expr::Call(c) => {
+            c.name == "len"
+                && c.args.len() == 1
+                && matches!(&c.args[0], Expr::Var(v) if v.name == o)
+        }
         _ => false,
     }
 }
@@ -129,7 +137,11 @@ fn lit(e: &Expr) -> Option<i64> {
 
 /// K needed so that `len(o) OP c` has the same truth value for every length >= K
 fn len_need(op: &str, c: i64) -> i64 {
-    if op == "<" || op == ">=" { c } else { c.saturating_add(1) }
+    if op == "<" || op == ">=" {
+        c
+    } else {
+        c.saturating_add(1)
+    }
 }
 
 struct Acc {
@@ -144,7 +156,10 @@ fn expr_ok(e: &Expr, o: &str, fmap: &Fmap, acc: &mut Acc) -> bool {
         Expr::Move(m) => return m.name != o,
         Expr::Binary(b) => {
             if let Some(fl) = flip(&b.op) {
-                let sides: [(&Expr, &Expr, &str); 2] = [(&*b.left, &*b.right, b.op.as_str()), (&*b.right, &*b.left, fl)];
+                let sides: [(&Expr, &Expr, &str); 2] = [
+                    (&*b.left, &*b.right, b.op.as_str()),
+                    (&*b.right, &*b.left, fl),
+                ];
                 for (a, c, op) in sides {
                     if is_len(a, o) {
                         if let Some(v) = lit(c) {
@@ -229,7 +244,9 @@ fn stmts_ok(stmts: &[Stmt], o: &str, fmap: &Fmap, acc: &mut Acc) -> bool {
                 idx && expr_ok(&x.value, o, fmap, acc)
             }
             Stmt::If(x) => {
-                expr_ok(&x.cond, o, fmap, acc) && stmts_ok(&x.then, o, fmap, acc) && stmts_ok(&x.els, o, fmap, acc)
+                expr_ok(&x.cond, o, fmap, acc)
+                    && stmts_ok(&x.then, o, fmap, acc)
+                    && stmts_ok(&x.els, o, fmap, acc)
             }
             Stmt::While(x) => expr_ok(&x.cond, o, fmap, acc) && stmts_ok(&x.body, o, fmap, acc),
             Stmt::ForMap(x) => expr_ok(&x.place, o, fmap, acc) && stmts_ok(&x.body, o, fmap, acc),
@@ -258,19 +275,29 @@ fn stmts_ok(stmts: &[Stmt], o: &str, fmap: &Fmap, acc: &mut Acc) -> bool {
 
 /// {function name: (K, o)} of the functions that get the by-value twin
 /// `unwind`: may_unwind's names, which get no twin.
-pub fn plan_fp(cands: &[&Function], fmap: &Fmap, unwind: &HashSet<String>) -> HashMap<String, (i64, String)> {
+pub fn plan_fp(
+    cands: &[&Function],
+    fmap: &Fmap,
+    unwind: &HashSet<String>,
+) -> HashMap<String, (i64, String)> {
     // name -> (need, callee names) of every candidate that passed the shape rules; `order` keeps declaration order
     let mut own: HashMap<String, (i64, Vec<String>)> = HashMap::new();
     let mut order: Vec<String> = Vec::new();
     for f in cands {
-        if own.contains_key(&f.name) || unwind.contains(&f.name) || !fmap.get(&f.name).map_or(false, |g| std::ptr::eq(*g, *f)) {
+        if own.contains_key(&f.name)
+            || unwind.contains(&f.name)
+            || !fmap.get(&f.name).map_or(false, |g| std::ptr::eq(*g, *f))
+        {
             continue;
         }
         let o = match f.params.last() {
             Some(p) => p.name.as_str(),
             None => continue,
         };
-        let mut acc = Acc { need: 1, callees: Vec::new() };
+        let mut acc = Acc {
+            need: 1,
+            callees: Vec::new(),
+        };
         if stmts_ok(&f.body, o, fmap, &mut acc) {
             own.insert(f.name.clone(), (acc.need, acc.callees));
             order.push(f.name.clone());
@@ -278,7 +305,13 @@ pub fn plan_fp(cands: &[&Function], fmap: &Fmap, unwind: &HashSet<String>) -> Ha
     }
     let mut calls: HashMap<String, HashSet<String>> = HashMap::new();
     for (n, (_, cs)) in &own {
-        calls.insert(n.clone(), cs.iter().filter(|c| own.contains_key(*c)).cloned().collect());
+        calls.insert(
+            n.clone(),
+            cs.iter()
+                .filter(|c| own.contains_key(*c))
+                .cloned()
+                .collect(),
+        );
     }
     let mut rej: HashSet<String> = crate::small::cyclic(&calls);
     let mut ks: HashMap<String, i64> = HashMap::new();
@@ -307,7 +340,11 @@ pub fn plan_fp(cands: &[&Function], fmap: &Fmap, unwind: &HashSet<String>) -> Ha
     }
     ks.into_iter()
         .map(|(n, k)| {
-            let o = fmap[&n].params.last().map(|p| p.name.clone()).unwrap_or_default();
+            let o = fmap[&n]
+                .params
+                .last()
+                .map(|p| p.name.clone())
+                .unwrap_or_default();
             (n, (k, o))
         })
         .collect()
@@ -327,9 +364,16 @@ mod tests {
         let cands: Vec<&Function> = prog
             .functions
             .iter()
-            .filter(|f| f.params.last().map_or(false, |p| p.mode_pos.is_some() && p.ty == "array"))
+            .filter(|f| {
+                f.params
+                    .last()
+                    .map_or(false, |p| p.mode_pos.is_some() && p.ty == "array")
+            })
             .collect();
-        plan_fp(&cands, &fmap, &HashSet::new()).into_iter().map(|(n, (k, _))| (n, k)).collect()
+        plan_fp(&cands, &fmap, &HashSet::new())
+            .into_iter()
+            .map(|(n, (k, _))| (n, k))
+            .collect()
     }
 
     #[test]
@@ -344,16 +388,20 @@ mod tests {
 
     #[test]
     fn len_comparison_needs() {
-        let got = plan("fn a(inout o: [i64]) -> i64 {\n  if len(o) <= 3 { return 1; }\n  return 0;\n}\n");
+        let got =
+            plan("fn a(inout o: [i64]) -> i64 {\n  if len(o) <= 3 { return 1; }\n  return 0;\n}\n");
         assert_eq!(got.get("a"), Some(&4));
-        let got = plan("fn a(inout o: [i64]) -> i64 {\n  if len(o) >= 3 { return 1; }\n  return 0;\n}\n");
+        let got =
+            plan("fn a(inout o: [i64]) -> i64 {\n  if len(o) >= 3 { return 1; }\n  return 0;\n}\n");
         assert_eq!(got.get("a"), Some(&3));
     }
 
     #[test]
     fn rejects() {
         // variable index
-        assert!(plan("fn a(i: i64, inout o: [i64]) -> i64 {\n  o[i] = 1;\n  return 0;\n}\n").is_empty());
+        assert!(
+            plan("fn a(i: i64, inout o: [i64]) -> i64 {\n  o[i] = 1;\n  return 0;\n}\n").is_empty()
+        );
         // callee with a variable index (not planned), so the caller is rejected too
         let got = plan(
             "fn wr(inout a: [i64], i: i64, v: i64) -> i64 {\n  a[i] = v;\n  return 0;\n}\n\
@@ -366,6 +414,9 @@ mod tests {
         assert!(plan("fn a(n: i64, inout o: [i64]) -> i64 {\n  o[0] = n;\n  let r: i64 = a(n, inout o);\n  return r;\n}\n").is_empty());
         // K = 17
         assert!(plan("fn a(inout o: [i64]) -> i64 {\n  o[16] = 1;\n  return 0;\n}\n").is_empty());
-        assert_eq!(plan("fn a(inout o: [i64]) -> i64 {\n  o[15] = 1;\n  return 0;\n}\n").get("a"), Some(&16));
+        assert_eq!(
+            plan("fn a(inout o: [i64]) -> i64 {\n  o[15] = 1;\n  return 0;\n}\n").get("a"),
+            Some(&16)
+        );
     }
 }

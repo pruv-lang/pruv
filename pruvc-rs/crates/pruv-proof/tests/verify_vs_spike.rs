@@ -37,7 +37,11 @@ fn full_port_matches_spike_on_samples() {
             for (x, y) in attempts.iter().zip(b.attempts.iter()) {
                 assert_eq!(x["lemmas"].as_bool(), Some(y.lemmas), "{at}: lemmas flag");
                 assert_eq!(x["smt2"].as_str(), Some(y.smt2.as_str()), "{at}: smt2");
-                assert_eq!(x["result"].as_str(), Some(y.result.as_str()), "{at}: result");
+                assert_eq!(
+                    x["result"].as_str(),
+                    Some(y.result.as_str()),
+                    "{at}: result"
+                );
             }
         }
     }

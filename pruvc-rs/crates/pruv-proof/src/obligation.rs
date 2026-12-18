@@ -92,18 +92,33 @@ pub struct Trace {
 impl Default for Trace {
     /// Prototype format (from 1, skipped is not recorded).
     fn default() -> Self {
-        Trace { obligations: Vec::new(), adapter: false, record: true, cache: None }
+        Trace {
+            obligations: Vec::new(),
+            adapter: false,
+            record: true,
+            cache: None,
+        }
     }
 }
 
 impl Trace {
     /// The same recording as `diff_py_adapter.trace_result`.
     pub fn adapter() -> Trace {
-        Trace { obligations: Vec::new(), adapter: true, record: true, cache: None }
+        Trace {
+            obligations: Vec::new(),
+            adapter: true,
+            record: true,
+            cache: None,
+        }
     }
     /// No recording (when no trace is given to verify_program).
     pub fn off() -> Trace {
-        Trace { obligations: Vec::new(), adapter: true, record: false, cache: None }
+        Trace {
+            obligations: Vec::new(),
+            adapter: true,
+            record: false,
+            cache: None,
+        }
     }
 
     /// `prove` entry: creates the entry and returns its position (None if not recording).
@@ -199,7 +214,11 @@ fn py_str(v: &Ast) -> String {
             if kids.is_empty() {
                 name
             } else {
-                format!("{}({})", name, kids.iter().map(py_str).collect::<Vec<_>>().join(", "))
+                format!(
+                    "{}({})",
+                    name,
+                    kids.iter().map(py_str).collect::<Vec<_>>().join(", ")
+                )
             }
         }
         None => v.sexpr(),
@@ -256,34 +275,53 @@ impl<'a> FnVerifier<'a> {
     // Universals about ordering and membership can share arrays but need
     // very different instantiations. Only UNSAT from a weaker query transfers.
     fn prove_mixed(&mut self, pc: &[Ast], g: &[Ast], ob: &Ast, idx: Option<usize>) -> bool {
-        let Some(latest) = pc.iter().rev().find(|p| self.witnessed.contains(&p.id())) else { return false };
-        if !pc.iter().any(|p| p.is_quantifier() && !self.witnessed.contains(&p.id())) {
+        let Some(latest) = pc.iter().rev().find(|p| self.witnessed.contains(&p.id())) else {
+            return false;
+        };
+        if !pc
+            .iter()
+            .any(|p| p.is_quantifier() && !self.witnessed.contains(&p.id()))
+        {
             return false;
         }
         // A repeated assertion can have a fresh binder name. Ask the
         // solver about the complete formulas, never just their bodies.
         if ob.is_quantifier() {
             if let Some(p) = pc.iter().rev().find(|p| p.same_quantifier_body(ob)) {
-                if self.run_attempt(std::slice::from_ref(p), &[], ob, WITHOUT_COPIES, idx).1 == Sat::Unsat {
+                if self
+                    .run_attempt(std::slice::from_ref(p), &[], ob, WITHOUT_COPIES, idx)
+                    .1
+                    == Sat::Unsat
+                {
                     return true;
                 }
             }
         }
         let witness = self.witnessed.contains(&ob.id());
-        let instances = if !witness && ob.is_quantifier() && ob.applies_any(&HashSet::from(["store"]), 3) {
-            ob.range_instances(pc.iter().rev(), true)
-        } else { None };
+        let instances =
+            if !witness && ob.is_quantifier() && ob.applies_any(&HashSet::from(["store"]), 3) {
+                ob.range_instances(pc.iter().rev(), true)
+            } else {
+                None
+            };
         if witness || instances.is_some() {
             // Keep scalar bounds and the innermost membership invariant.
             // For an array update, use a same-range premise at the fresh
             // arbitrary index of the universal goal instead.
             let ops = HashSet::from(["select", "mod", "div"]);
-            let mut local: Vec<_> = pc.iter().filter(|p| (witness && p.same(latest))
-                || (!p.is_quantifier() && !p.applies_any(&ops, 2))).cloned().collect();
+            let mut local: Vec<_> = pc
+                .iter()
+                .filter(|p| {
+                    (witness && p.same(latest)) || (!p.is_quantifier() && !p.applies_any(&ops, 2))
+                })
+                .cloned()
+                .collect();
             let goal = if let Some((premises, goal)) = instances {
                 local.extend(premises);
                 goal
-            } else { ob.clone() };
+            } else {
+                ob.clone()
+            };
             if self.run_attempt(&local, g, &goal, WITHOUT_COPIES, idx).1 == Sat::Unsat {
                 return true;
             }
@@ -296,16 +334,30 @@ impl<'a> FnVerifier<'a> {
             // facts (including modular equalities) and let Z3 check coverage.
             if let Some((mut local, goal)) = ob.range_instances(reduced.iter(), false) {
                 local.extend(reduced.iter().filter(|p| !p.is_quantifier()).cloned());
-                if self.run_attempt(&local, &guards, &goal, WITHOUT_COPIES, idx).1 == Sat::Unsat {
+                if self
+                    .run_attempt(&local, &guards, &goal, WITHOUT_COPIES, idx)
+                    .1
+                    == Sat::Unsat
+                {
                     return true;
                 }
             }
         }
-        self.run_attempt(&reduced, &guards, ob, WITHOUT_COPIES, idx).1 == Sat::Unsat
+        self.run_attempt(&reduced, &guards, ob, WITHOUT_COPIES, idx)
+            .1
+            == Sat::Unsat
     }
 
     /// Prototype path: the error wording (`what`) is left empty.
-    pub fn prove(&mut self, st: &State, g: &[Ast], ob: &Ast, node: Pos, code: &str, key_extra: Option<&str>) {
+    pub fn prove(
+        &mut self,
+        st: &State,
+        g: &[Ast],
+        ob: &Ast,
+        node: Pos,
+        code: &str,
+        key_extra: Option<&str>,
+    ) {
         self.prove_core(st, g, ob, node, code, "", key_extra);
     }
 
@@ -340,7 +392,10 @@ impl<'a> FnVerifier<'a> {
         // STAGE1 B2: during search, only obligations of candidates that have not yet failed are examined (once the abort flag is set, nothing is examined).
         let probing = self.probe.is_some();
         if let Some(p) = &self.probe {
-            if p.abort.is_some() || cand.is_none() || cand.map_or(false, |c| p.failed.contains_key(c)) {
+            if p.abort.is_some()
+                || cand.is_none()
+                || cand.map_or(false, |c| p.failed.contains_key(c))
+            {
                 return;
             }
             // LG31: a loop frame clause is never searched (no trace entry, no query); it is only assumed
@@ -349,8 +404,17 @@ impl<'a> FnVerifier<'a> {
             }
         }
         // The key uses the plain per-file line (Python's key has no file).
-        let key = (crate::symbolic::pos_line(node), node.1, code.to_string(), key_extra.map(|s| s.to_string()));
-        let skipped = if probing { false } else { self.seen.contains(&key) };
+        let key = (
+            crate::symbolic::pos_line(node),
+            node.1,
+            code.to_string(),
+            key_extra.map(|s| s.to_string()),
+        );
+        let skipped = if probing {
+            false
+        } else {
+            self.seen.contains(&key)
+        };
         let idx = self.trace.begin(
             &self.fname,
             node,
@@ -370,7 +434,9 @@ impl<'a> FnVerifier<'a> {
         }
         // P18b (RUST_PARITY 18.1): the abstract attempt over the registered FP terms; only its unsat counts, anything
         // else runs the exact stages unchanged
-        if !self.fp_terms.is_empty() && self.run_attempt(&st.pc, g, ob, FP_ABSTRACT, idx).1 == Sat::Unsat {
+        if !self.fp_terms.is_empty()
+            && self.run_attempt(&st.pc, g, ob, FP_ABSTRACT, idx).1 == Sat::Unsat
+        {
             return;
         }
         if !self.witnessed.is_empty() && self.prove_mixed(&st.pc, g, ob, idx) {
@@ -381,7 +447,12 @@ impl<'a> FnVerifier<'a> {
         // UNSAT transfers to the full query; keep the normal stages for models,
         // content proofs and resource exhaustion.
         if self.copy_facts.len() >= 8 && matches!(code, "call_requires" | "ensures") {
-            let reduced: Vec<_> = st.pc.iter().filter(|p| !self.copy_facts.contains(&p.id())).cloned().collect();
+            let reduced: Vec<_> = st
+                .pc
+                .iter()
+                .filter(|p| !self.copy_facts.contains(&p.id()))
+                .cloned()
+                .collect();
             if st.pc.len() - reduced.len() >= 8
                 && self.run_attempt(&reduced, g, ob, WITHOUT_COPIES, idx).1 == Sat::Unsat
             {
@@ -392,8 +463,15 @@ impl<'a> FnVerifier<'a> {
         // unrelated index proof. Only UNSAT transfers to the full query.
         let aggregate = self.agg_goal(ob, code, st);
         if !aggregate && !self.utf8_reads.is_empty() {
-            let reduced: Vec<_> = st.pc.iter().filter(|p| !self.utf8_reads.contains(&p.id())).cloned().collect();
-            if reduced.len() < st.pc.len() && self.run_attempt(&reduced, g, ob, WITHOUT_COPIES, idx).1 == Sat::Unsat {
+            let reduced: Vec<_> = st
+                .pc
+                .iter()
+                .filter(|p| !self.utf8_reads.contains(&p.id()))
+                .cloned()
+                .collect();
+            if reduced.len() < st.pc.len()
+                && self.run_attempt(&reduced, g, ob, WITHOUT_COPIES, idx).1 == Sat::Unsat
+            {
                 return;
             }
         }
@@ -456,7 +534,10 @@ impl<'a> FnVerifier<'a> {
         // let that reaches the goal only through a path fact (a loop havoc's invariant, a call summary, a branch) stays
         // expanded. Naming is an equivalence either way, so this only narrows which retries change the query.
         let named: Vec<&(Ast, Ast)> = if r == Sat::Unknown && relaxed.is_none() {
-            st.lets.iter().filter(|(t, _)| ob.has_subterm(t) || g.iter().any(|e| e.has_subterm(t))).collect()
+            st.lets
+                .iter()
+                .filter(|(t, _)| ob.has_subterm(t) || g.iter().any(|e| e.has_subterm(t)))
+                .collect()
         } else {
             Vec::new()
         };
@@ -481,9 +562,14 @@ impl<'a> FnVerifier<'a> {
         // the last lemma stage, while the trace may end with the stage-0 attempt), and leave `seen` untouched.
         if let Some(c) = cand.filter(|c| c.starts_with('F')) {
             if !self.frame_failed.iter().any(|(id, _)| id == c) {
-                let reason = if r == Sat::Unknown { Some(sol.reason_unknown()) } else { None };
+                let reason = if r == Sat::Unknown {
+                    Some(sol.reason_unknown())
+                } else {
+                    None
+                };
                 let status = query_status(r, reason.as_deref()).to_string();
-                self.frame_failed.push((c.to_string(), (code.to_string(), status)));
+                self.frame_failed
+                    .push((c.to_string(), (code.to_string(), status)));
             }
             return;
         }
@@ -516,11 +602,20 @@ impl<'a> FnVerifier<'a> {
                         " (opaque {h} is not revealed here; add reveal {h}; before this point if the proof needs its body)"
                     ));
                 }
-                set_key(&mut cex, "_opaque", Json::Arr(hid.into_iter().map(Json::Str).collect()));
+                set_key(
+                    &mut cex,
+                    "_opaque",
+                    Json::Arr(hid.into_iter().map(Json::Str).collect()),
+                );
             }
             (code.to_string(), msg, Some(Json::Obj(cex)))
         } else {
-            let mut msg = format!("solver gave up proving {} in {} ({})", what, self.fname, sol.reason_unknown());
+            let mut msg = format!(
+                "solver gave up proving {} in {} ({})",
+                what,
+                self.fname,
+                sol.reason_unknown()
+            );
             if self.fp_var_arith {
                 // P18a (RUST_PARITY §15.5) / P18b (18.7): never a reals model or a silent NaN exclusion
                 msg.push_str("; a contract over f64 arithmetic of two variables was not proved by the P18b facts or the exact query (RUST_PARITY 18): require f64_is_finite and ranges of the operands, clamp the result or branch on f64_is_finite");
@@ -541,12 +636,24 @@ impl<'a> FnVerifier<'a> {
             (code2, msg, cex)
         };
         // P14 (SPEC R-6z-3): a failure in a conformance function is the impl's, named by its trait method or law
-        let p14 = ["pruv_tc_", "pruv_tl_"].iter().find_map(|k| self.fname.find(k).map(|i| (k, i)));
+        let p14 = ["pruv_tc_", "pruv_tl_"]
+            .iter()
+            .find_map(|k| self.fname.find(k).map(|i| (k, i)));
         let (code2, msg) = match p14 {
             Some((k, i)) if code2 != "verify_unknown" => {
                 let ty = self.fname[..i].trim_end_matches(':').trim_end_matches('_');
-                let (c, kind) = if *k == "pruv_tc_" { ("trait_contract", "method") } else { ("trait_law", "law") };
-                (c.to_string(), format!("{msg} (impl for {ty} does not meet the trait's {kind} {})", self.fname[i + 8..].replace("__", "::")))
+                let (c, kind) = if *k == "pruv_tc_" {
+                    ("trait_contract", "method")
+                } else {
+                    ("trait_law", "law")
+                };
+                (
+                    c.to_string(),
+                    format!(
+                        "{msg} (impl for {ty} does not meet the trait's {kind} {})",
+                        self.fname[i + 8..].replace("__", "::")
+                    ),
+                )
             }
             _ => (code2, msg),
         };
@@ -567,7 +674,15 @@ impl<'a> FnVerifier<'a> {
     /// Otherwise, if the last attempt is not proved (including other unknown wordings such as rlimit-exhausted canceled), only that candidate is left failed for this round (status as in query_status).
     /// The wall clock (`Probe::tick`) also stops the whole function.
     /// Python's z3.Z3Exception → status "error" branch is not ported: Rust's `Solver::check` does not throw exceptions.
-    fn probe_attempts(&mut self, pc: &[Ast], g: &[Ast], ob: &Ast, code: &str, cand: &str, idx: Option<usize>) {
+    fn probe_attempts(
+        &mut self,
+        pc: &[Ast],
+        g: &[Ast],
+        ob: &Ast,
+        code: &str,
+        cand: &str,
+        idx: Option<usize>,
+    ) {
         let mut status = String::new();
         // P18b: the abstract attempt first (its unsat is a proof), as in `prove_core_cand`
         if !self.fp_terms.is_empty() {
@@ -586,7 +701,9 @@ impl<'a> FnVerifier<'a> {
         // neutral: a stage that hits the per-query timeout aborts the whole function, and each attempt spends the
         // shared budget (`Probe::tick`), so a lemma stage first could end a search the old order finishes.
         for stage in [0u8, 1, 2] {
-            if (stage >= 1 && self.lemmas.is_empty()) || (stage == 2 && self.split_lemmas.is_empty()) {
+            if (stage >= 1 && self.lemmas.is_empty())
+                || (stage == 2 && self.split_lemmas.is_empty())
+            {
                 break;
             }
             let ok = match self.probe.as_mut() {
@@ -597,7 +714,11 @@ impl<'a> FnVerifier<'a> {
                 return;
             }
             let (sol, r) = self.run_attempt(pc, g, ob, stage, idx);
-            let reason = if r == Sat::Unknown { Some(sol.reason_unknown()) } else { None };
+            let reason = if r == Sat::Unknown {
+                Some(sol.reason_unknown())
+            } else {
+                None
+            };
             status = query_status(r, reason.as_deref()).to_string();
             if reason.as_deref() == Some("timeout") {
                 if let Some(p) = self.probe.as_mut() {
@@ -610,7 +731,8 @@ impl<'a> FnVerifier<'a> {
             }
         }
         if let Some(p) = self.probe.as_mut() {
-            p.failed.insert(cand.to_string(), (code.to_string(), status));
+            p.failed
+                .insert(cand.to_string(), (code.to_string(), status));
         }
     }
 
@@ -620,7 +742,11 @@ impl<'a> FnVerifier<'a> {
     /// even when one reads an aggregate (a divisor that is a `sum`).
     /// L-gaps 24: so does a goal applying a revealed opaque function whose body reads one (`opq_agg`).
     fn agg_goal(&self, ob: &Ast, code: &str, st: &State) -> bool {
-        if self.lemmas.is_empty() || self.aggs.is_empty() || code == "contract_domain" || code == "variant_domain" {
+        if self.lemmas.is_empty()
+            || self.aggs.is_empty()
+            || code == "contract_domain"
+            || code == "variant_domain"
+        {
             return false;
         }
         let names: HashSet<&str> = self.aggs.iter().map(|(_, f)| f.name()).collect();
@@ -628,7 +754,12 @@ impl<'a> FnVerifier<'a> {
             return true;
         }
         // an opaque symbol may take no argument (a constant `opq!F`)
-        let opq: Vec<String> = self.opq_agg.iter().filter(|n| st.rev.contains(*n)).map(|n| format!("opq!{}", n)).collect();
+        let opq: Vec<String> = self
+            .opq_agg
+            .iter()
+            .filter(|n| st.rev.contains(*n))
+            .map(|n| format!("opq!{}", n))
+            .collect();
         !opq.is_empty() && ob.applies_any(&opq.iter().map(|s| s.as_str()).collect(), 0)
     }
 
@@ -637,11 +768,17 @@ impl<'a> FnVerifier<'a> {
     /// canonical text, then for each of its fresh names in local order a space and that name's number in the query
     /// (first appearance over the whole query). Each distinct assertion (by AST id; the context is non-rc, so ids are
     /// never reused) is rendered once per function verifier.
-    fn key_text(kmemo: &mut std::collections::HashMap<u32, (String, Vec<String>)>, head: &str, sol: &Solver) -> String {
+    fn key_text(
+        kmemo: &mut std::collections::HashMap<u32, (String, Vec<String>)>,
+        head: &str,
+        sol: &Solver,
+    ) -> String {
         let mut out = head.to_string();
         let mut num: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
         for e in sol.assertions() {
-            let (digest, names) = kmemo.entry(e.id()).or_insert_with(|| crate::proof_cache::piece(&e.benchmark()));
+            let (digest, names) = kmemo
+                .entry(e.id())
+                .or_insert_with(|| crate::proof_cache::piece(&e.benchmark()));
             out.push_str(digest);
             for n in names.iter() {
                 let next = num.len() + 1;
@@ -658,7 +795,14 @@ impl<'a> FnVerifier<'a> {
     /// `run(2)`). The two abstract stages use no lemmas and have their own resource caps.
     /// `FP_ABSTRACT` (P18b, RUST_PARITY 18.1): no lemmas, the FP facts added, every registered FP term replaced by its
     /// fresh constant, rlimit at most `FP_ABSTRACT_RLIMIT`.
-    fn run_attempt(&mut self, pc: &[Ast], g: &[Ast], ob: &Ast, stage: u8, idx: Option<usize>) -> (Solver, Sat) {
+    fn run_attempt(
+        &mut self,
+        pc: &[Ast],
+        g: &[Ast],
+        ob: &Ast,
+        stage: u8,
+        idx: Option<usize>,
+    ) -> (Solver, Sat) {
         let abs = stage == FP_ABSTRACT;
         let with_lemmas = matches!(stage, 1 | 2);
         let capped = |cap| Some(self.qcfg.rlimit.map_or(cap, |r| r.min(cap)));
@@ -669,8 +813,18 @@ impl<'a> FnVerifier<'a> {
         };
         let q = &self.qcfg;
         let mut sol = Solver::with_options(&self.z, q.timeout_ms, rlimit, q.seed);
-        let (from, to): (Vec<Ast>, Vec<Ast>) = if abs { self.fp_terms.iter().rev().cloned().unzip() } else { (Vec::new(), Vec::new()) };
-        let tr = |a: &Ast| if abs { a.substitute(&from, &to) } else { a.clone() };
+        let (from, to): (Vec<Ast>, Vec<Ast>) = if abs {
+            self.fp_terms.iter().rev().cloned().unzip()
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let tr = |a: &Ast| {
+            if abs {
+                a.substitute(&from, &to)
+            } else {
+                a.clone()
+            }
+        };
         for p in pc {
             sol.add(&tr(p));
         }
@@ -708,8 +862,16 @@ impl<'a> FnVerifier<'a> {
         };
         // the trace text (sexpr) and the cache key text (per-assertion benchmark pieces, docs/G4B_SPEC.md 7 rule 9) are rendered
         // only when needed
-        let smt2 = if self.trace.record { format!("{}{}", head, sol.to_smt2()) } else { String::new() };
-        let key_text = if cache.is_some() { Self::key_text(&mut self.kmemo, &head, &sol) } else { String::new() };
+        let smt2 = if self.trace.record {
+            format!("{}{}", head, sol.to_smt2())
+        } else {
+            String::new()
+        };
+        let key_text = if cache.is_some() {
+            Self::key_text(&mut self.kmemo, &head, &sol)
+        } else {
+            String::new()
+        };
         if let Some(c) = &cache {
             if c.lookup(&key_text) {
                 let attempt = Attempt {
@@ -729,7 +891,11 @@ impl<'a> FnVerifier<'a> {
             c.count_miss();
         }
         let result = sol.check();
-        let reason = if result == Sat::Unknown { Some(sol.reason_unknown()) } else { None };
+        let reason = if result == Sat::Unknown {
+            Some(sol.reason_unknown())
+        } else {
+            None
+        };
         let status = query_status(result, reason.as_deref()).to_string();
         if result == Sat::Unsat {
             if let Some(c) = &cache {
@@ -774,9 +940,18 @@ impl<'a> FnVerifier<'a> {
         match v {
             Val::File(f) => Some(Json::Obj(vec![
                 ("ok".into(), Json::Bool(m.eval(&f.ok)?.is_true())),
-                ("readable".into(), Json::Bool(m.eval(&f.readable)?.is_true())),
-                ("writable".into(), Json::Bool(m.eval(&f.writable)?.is_true())),
-                ("size".into(), Json::Num(m.eval(&f.buf.n)?.numeral_string()?)),
+                (
+                    "readable".into(),
+                    Json::Bool(m.eval(&f.readable)?.is_true()),
+                ),
+                (
+                    "writable".into(),
+                    Json::Bool(m.eval(&f.writable)?.is_true()),
+                ),
+                (
+                    "size".into(),
+                    Json::Num(m.eval(&f.buf.n)?.numeral_string()?),
+                ),
             ])),
             // G10 proc A1 (verify.py cex): the public state; ok is error == 0
             Val::Proc(p) => {
@@ -784,11 +959,26 @@ impl<'a> FnVerifier<'a> {
                 Some(Json::Obj(vec![
                     ("ok".into(), Json::Bool(err == "0")),
                     ("error".into(), Json::Num(err)),
-                    ("stdin_open".into(), Json::Bool(m.eval(&p.stdin_open)?.is_true())),
-                    ("stdout_eof".into(), Json::Bool(m.eval(&p.stdout_eof)?.is_true())),
-                    ("stderr_eof".into(), Json::Bool(m.eval(&p.stderr_eof)?.is_true())),
-                    ("stdout_size".into(), Json::Num(m.eval(&p.out.n)?.numeral_string()?)),
-                    ("stderr_size".into(), Json::Num(m.eval(&p.err.n)?.numeral_string()?)),
+                    (
+                        "stdin_open".into(),
+                        Json::Bool(m.eval(&p.stdin_open)?.is_true()),
+                    ),
+                    (
+                        "stdout_eof".into(),
+                        Json::Bool(m.eval(&p.stdout_eof)?.is_true()),
+                    ),
+                    (
+                        "stderr_eof".into(),
+                        Json::Bool(m.eval(&p.stderr_eof)?.is_true()),
+                    ),
+                    (
+                        "stdout_size".into(),
+                        Json::Num(m.eval(&p.out.n)?.numeral_string()?),
+                    ),
+                    (
+                        "stderr_size".into(),
+                        Json::Num(m.eval(&p.err.n)?.numeral_string()?),
+                    ),
                 ]))
             }
             // G10 net A1 (verify.py cex): the public state; ok is error == 0
@@ -797,17 +987,35 @@ impl<'a> FnVerifier<'a> {
                 Some(Json::Obj(vec![
                     ("ok".into(), Json::Bool(err == "0")),
                     ("error".into(), Json::Num(err)),
-                    ("write_open".into(), Json::Bool(m.eval(&s.write_open)?.is_true())),
+                    (
+                        "write_open".into(),
+                        Json::Bool(m.eval(&s.write_open)?.is_true()),
+                    ),
                     ("eof".into(), Json::Bool(m.eval(&s.eof)?.is_true())),
-                    ("size".into(), Json::Num(m.eval(&s.buf.n)?.numeral_string()?)),
+                    (
+                        "size".into(),
+                        Json::Num(m.eval(&s.buf.n)?.numeral_string()?),
+                    ),
                 ]))
             }
             Val::Loop(p) => {
                 let mut fields = Vec::new();
-                for (k, a) in [("error", &p.error), ("cap", &p.cap), ("count", &p.count), ("last", &p.last), ("ev_slot", &p.ev_slot), ("ev_kind_", &p.ev_kind_), ("exit", &p.exit), ("size", &p.buf.n)] {
+                for (k, a) in [
+                    ("error", &p.error),
+                    ("cap", &p.cap),
+                    ("count", &p.count),
+                    ("last", &p.last),
+                    ("ev_slot", &p.ev_slot),
+                    ("ev_kind_", &p.ev_kind_),
+                    ("exit", &p.exit),
+                    ("size", &p.buf.n),
+                ] {
                     fields.push((k.into(), Json::Num(m.eval(a)?.numeral_string()?)));
                 }
-                fields.push(("ok".into(), Json::Bool(m.eval(&p.error)?.numeral_string()? == "0")));
+                fields.push((
+                    "ok".into(),
+                    Json::Bool(m.eval(&p.error)?.numeral_string()? == "0"),
+                ));
                 Some(Json::Obj(fields))
             }
             Val::Lis(l) => {
@@ -818,7 +1026,10 @@ impl<'a> FnVerifier<'a> {
                     ("port".into(), Json::Num(m.eval(&l.port)?.numeral_string()?)),
                 ]))
             }
-            Val::PArgs(a) => Some(Json::Obj(vec![("argc".into(), Json::Num(m.eval(a)?.numeral_string()?))])),
+            Val::PArgs(a) => Some(Json::Obj(vec![(
+                "argc".into(),
+                Json::Num(m.eval(a)?.numeral_string()?),
+            )])),
             Val::Arr(a) => {
                 let n = m.eval(&a.n)?.numeral_string()?;
                 let cnt = clamp8(&n);
@@ -839,7 +1050,10 @@ impl<'a> FnVerifier<'a> {
                         els.push(Json::Num(m.eval(&sel)?.numeral_string()?));
                     }
                 }
-                Some(Json::Obj(vec![("len".to_string(), Json::Num(n)), ("first".to_string(), Json::Arr(els))]))
+                Some(Json::Obj(vec![
+                    ("len".to_string(), Json::Num(n)),
+                    ("first".to_string(), Json::Arr(els)),
+                ]))
             }
             Val::Int(a) => Some(Json::Num(m.eval(a)?.numeral_string()?)),
             Val::Bool(a) => Some(Json::Bool(m.eval(a)?.is_true())),
@@ -876,12 +1090,18 @@ impl<'a> FnVerifier<'a> {
                 list.len() - 1
             }
         };
-        (self.model.abs_name_of(&sname).unwrap_or_default(), format!("opaque#{}", idx))
+        (
+            self.model.abs_name_of(&sname).unwrap_or_default(),
+            format!("opaque#{}", idx),
+        )
     }
 
     fn opaque_json(&self, v: &Ast) -> Json {
         let (tp, val) = self.opaque(v);
-        Json::Obj(vec![("type_parameter".to_string(), Json::Str(tp)), ("value".to_string(), Json::Str(val))])
+        Json::Obj(vec![
+            ("type_parameter".to_string(), Json::Str(tp)),
+            ("value".to_string(), Json::Str(val)),
+        ])
     }
 
     /// verify.py `fmt_val` (line 310): z3 model value → one-line Pruv syntax (user struct/enum); unknown shapes use z3py's `str()`.
@@ -918,7 +1138,11 @@ impl<'a> FnVerifier<'a> {
                 let dn = v.decl_name().unwrap_or_default();
                 let nm = model.short_of(&dn).map(|s| s.to_string()).unwrap_or(dn);
                 let ks: Vec<String> = v.children().iter().map(|c| kid_str(c)).collect();
-                return Json::Str(if ks.is_empty() { nm } else { format!("{}({})", nm, ks.join(", ")) });
+                return Json::Str(if ks.is_empty() {
+                    nm
+                } else {
+                    format!("{}({})", nm, ks.join(", "))
+                });
             }
         }
         if !model.is_user(&ty) || !v.is_app() {
@@ -935,8 +1159,11 @@ impl<'a> FnVerifier<'a> {
                             if kids.is_empty() {
                                 return Json::Str(tyname);
                             }
-                            let parts: Vec<String> =
-                                fields.iter().zip(kids.iter()).map(|(fd, k)| format!("{}: {}", fd.name, k)).collect();
+                            let parts: Vec<String> = fields
+                                .iter()
+                                .zip(kids.iter())
+                                .map(|(fd, k)| format!("{}: {}", fd.name, k))
+                                .collect();
                             return Json::Str(format!("{} {{ {} }}", tyname, parts.join(", ")));
                         }
                     }
@@ -965,8 +1192,12 @@ impl<'a> FnVerifier<'a> {
         use crate::model::Ty;
         let fallback = || Json::Str(py_str(v));
         let kids = v.children();
-        let (Some(n_ast), Some(arr)) = (kids.first(), kids.get(1)) else { return fallback() };
-        let Some(n) = n_ast.numeral_string() else { return fallback() };
+        let (Some(n_ast), Some(arr)) = (kids.first(), kids.get(1)) else {
+            return fallback();
+        };
+        let Some(n) = n_ast.numeral_string() else {
+            return fallback();
+        };
         let Some(fty) = fty else { return fallback() };
         let is_bool = matches!(fty, Ty::Array(crate::model::Elem::Bool));
         let is_str = matches!(fty, Ty::Str);
@@ -974,11 +1205,15 @@ impl<'a> FnVerifier<'a> {
         let mut els: Vec<(bool, String)> = Vec::new();
         for i in 0..clamp8(&n) {
             let sel = arr.select(&self.z.int(i as i64));
-            let Some(x) = m.eval(&sel) else { return fallback() };
+            let Some(x) = m.eval(&sel) else {
+                return fallback();
+            };
             if is_bool {
                 els.push((x.is_true(), String::new()));
             } else {
-                let Some(t) = x.numeral_string() else { return fallback() };
+                let Some(t) = x.numeral_string() else {
+                    return fallback();
+                };
                 els.push((false, t));
             }
         }
@@ -989,11 +1224,21 @@ impl<'a> FnVerifier<'a> {
         }
         let txt = els
             .iter()
-            .map(|(b, t)| if is_bool { (if *b { "true" } else { "false" }).to_string() } else { t.clone() })
+            .map(|(b, t)| {
+                if is_bool {
+                    (if *b { "true" } else { "false" }).to_string()
+                } else {
+                    t.clone()
+                }
+            })
             .collect::<Vec<_>>()
             .join(", ");
         let tail = if more {
-            if txt.is_empty() { "..." } else { ", ..." }
+            if txt.is_empty() {
+                "..."
+            } else {
+                ", ..."
+            }
         } else {
             ""
         };
@@ -1001,7 +1246,14 @@ impl<'a> FnVerifier<'a> {
     }
 
     /// `fmt_g9` of a nested value (always a string).
-    fn fmt_g9_s(&self, m: &ZModel, v: &Ast, lim: &mut usize, depth: usize, fty: Option<&crate::model::Ty>) -> String {
+    fn fmt_g9_s(
+        &self,
+        m: &ZModel,
+        v: &Ast,
+        lim: &mut usize,
+        depth: usize,
+        fty: Option<&crate::model::Ty>,
+    ) -> String {
         match self.fmt_g9(m, v, true, lim, depth, fty) {
             Json::Str(s) => s,
             _ => py_str(v),
@@ -1053,8 +1305,16 @@ impl<'a> FnVerifier<'a> {
             if (g.name == "option" || g.name == "result") && v.is_app() {
                 let dn = v.decl_name().unwrap_or_default();
                 let nm = model.short_of(&dn).map(|s| s.to_string()).unwrap_or(dn);
-                let ks: Vec<String> = v.children().iter().map(|c| self.fmt_g9_s(m, c, lim, depth, None)).collect();
-                return Json::Str(if ks.is_empty() { nm } else { format!("{}({})", nm, ks.join(", ")) });
+                let ks: Vec<String> = v
+                    .children()
+                    .iter()
+                    .map(|c| self.fmt_g9_s(m, c, lim, depth, None))
+                    .collect();
+                return Json::Str(if ks.is_empty() {
+                    nm
+                } else {
+                    format!("{}({})", nm, ks.join(", "))
+                });
             }
         }
         if !model.is_user(&ty) || !v.is_app() {
@@ -1066,11 +1326,15 @@ impl<'a> FnVerifier<'a> {
         *lim += 1;
         let dn = v.decl_name().unwrap_or_default();
         let tyname = ty.name().to_string();
-        let Some(decl) = model.decl_opt(&tyname) else { return Json::Str(py_str(v)) };
+        let Some(decl) = model.decl_opt(&tyname) else {
+            return Json::Str(py_str(v));
+        };
         let kids = v.children();
         match &decl.kind {
             TypeKind::Struct(fields) => {
-                let Ok(sf) = model.struct_info(&ty) else { return Json::Str(py_str(v)) };
+                let Ok(sf) = model.struct_info(&ty) else {
+                    return Json::Str(py_str(v));
+                };
                 if sf.ctor.name() == dn && fields.len() == kids.len() {
                     if fields.is_empty() {
                         return Json::Str(tyname);
@@ -1084,9 +1348,13 @@ impl<'a> FnVerifier<'a> {
                 }
             }
             TypeKind::Enum(variants) => {
-                let Ok(infos) = model.enum_info(&ty) else { return Json::Str(py_str(v)) };
+                let Ok(infos) = model.enum_info(&ty) else {
+                    return Json::Str(py_str(v));
+                };
                 for vd in variants {
-                    let Some((_, vf)) = infos.iter().find(|(n, _)| *n == vd.name) else { return Json::Str(py_str(v)) };
+                    let Some((_, vf)) = infos.iter().find(|(n, _)| *n == vd.name) else {
+                        return Json::Str(py_str(v));
+                    };
                     if vf.ctor.name() == dn {
                         if vd.fields.is_empty() {
                             return Json::Str(format!("{}::{}", tyname, vd.name));

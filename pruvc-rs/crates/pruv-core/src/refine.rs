@@ -50,7 +50,10 @@ fn terr(r: &Refinement, code: &str, msg: String, fix: &str) -> PruvError {
 
 fn validate(r: &Refinement, user: &HashSet<String>) -> Res<()> {
     // G6: a refinement on a collection type (the catalog spelling, unless the program declares a type of that name)
-    if r.shape == "scalar" && matches!(r.base.as_str(), "Vec" | "HashMap" | "String") && !user.contains(&r.base) {
+    if r.shape == "scalar"
+        && matches!(r.base.as_str(), "Vec" | "HashMap" | "String")
+        && !user.contains(&r.base)
+    {
         return Err(terr(
             r,
             "foreign_owned_type",
@@ -62,7 +65,10 @@ fn validate(r: &Refinement, user: &HashSet<String>) -> Res<()> {
         return Err(terr(
             r,
             "refinement_base",
-            format!("a refinement `| L..=U` applies only to i64 or [i64], not to {}", r.base),
+            format!(
+                "a refinement `| L..=U` applies only to i64 or [i64], not to {}",
+                r.base
+            ),
             "remove the annotation and state the condition with requires/ensures/assert",
         ));
     }
@@ -71,16 +77,24 @@ fn validate(r: &Refinement, user: &HashSet<String>) -> Res<()> {
         return Err(terr(
             r,
             "refinement_base",
-            "a refinement `| L..=U` does not apply to [bool]; only its length can be bounded".to_string(),
+            "a refinement `| L..=U` does not apply to [bool]; only its length can be bounded"
+                .to_string(),
             "remove `| L..=U`; keep `; <=N` if a length bound is needed",
         ));
     }
     // G3: an element range applies to concrete integer elements only, never to a type parameter or other element
-    if r.shape == "array" && crate::intwidth::of(&r.base).is_none() && r.base != "bool" && r.lo.is_some() {
+    if r.shape == "array"
+        && crate::intwidth::of(&r.base).is_none()
+        && r.base != "bool"
+        && r.lo.is_some()
+    {
         return Err(terr(
             r,
             "refinement_base",
-            format!("a refinement `| L..=U` does not apply to [{}]; only its length can be bounded", r.base),
+            format!(
+                "a refinement `| L..=U` does not apply to [{}]; only its length can be bounded",
+                r.base
+            ),
             "remove `| L..=U`; keep `; <=N` if a length bound is needed",
         ));
     }
@@ -101,7 +115,10 @@ fn validate(r: &Refinement, user: &HashSet<String>) -> Res<()> {
             return Err(terr(
                 r,
                 "refinement_bounds",
-                format!("empty refinement range {}..={}: the lower bound exceeds the upper bound", lo, hi),
+                format!(
+                    "empty refinement range {}..={}: the lower bound exceeds the upper bound",
+                    lo, hi
+                ),
                 "write the smaller bound first; both ends are included",
             ));
         }
@@ -124,7 +141,10 @@ fn validate(r: &Refinement, user: &HashSet<String>) -> Res<()> {
                 return Err(terr(
                     r,
                     "refinement_bounds",
-                    format!("element range {}..={} is outside the {} range {}..={}", lo, hi, width.name, width.min, width.max),
+                    format!(
+                        "element range {}..={} is outside the {} range {}..={}",
+                        lo, hi, width.name, width.min, width.max
+                    ),
                     &format!("use bounds within {}..={}", width.min, width.max),
                 ));
             }
@@ -160,7 +180,7 @@ pub(crate) fn kids(e: &Expr) -> Vec<&Expr> {
 
 pub(crate) fn expr_names(e: &Expr, out: &mut HashSet<String>) {
     match e {
-        Expr::Spent(_) => {},
+        Expr::Spent(_) => {}
         Expr::Var(x) => {
             out.insert(x.name.clone());
         }
@@ -250,7 +270,12 @@ pub(crate) fn stmt_names(stmts: &[Stmt], out: &mut HashSet<String>) {
 
 fn fn_names(f: &Function) -> HashSet<String> {
     let mut out: HashSet<String> = f.params.iter().map(|p| p.name.clone()).collect();
-    for e in f.requires.iter().chain(f.ensures.iter()).chain(f.cost.iter()) {
+    for e in f
+        .requires
+        .iter()
+        .chain(f.ensures.iter())
+        .chain(f.cost.iter())
+    {
         expr_names(e, &mut out);
     }
     stmt_names(&f.body, &mut out);
@@ -275,7 +300,9 @@ fn inout_operands(e: &Expr, out: &mut HashSet<String>) {
         for a in &c.args {
             if let Expr::InoutArg(ia) = a {
                 let mut place = ia.expr.as_ref();
-                while let Expr::FieldAccess(f) = place { place = &f.base; }
+                while let Expr::FieldAccess(f) = place {
+                    place = &f.base;
+                }
                 if let Expr::Var(v) = place {
                     out.insert(v.name.clone());
                 }
@@ -332,12 +359,19 @@ fn assigned<'a>(stmts: &'a [Stmt], out: &mut HashSet<String>, aliases: &[(&'a st
         let mut writes = HashSet::new();
         stmt_inout(st, &mut writes);
         match st {
-            Stmt::Assign(x) => { writes.insert(x.name.clone()); }
-            Stmt::IndexAssign(x) => { writes.insert(x.name.clone()); }
+            Stmt::Assign(x) => {
+                writes.insert(x.name.clone());
+            }
+            Stmt::IndexAssign(x) => {
+                writes.insert(x.name.clone());
+            }
             _ => {}
         }
         out.extend(writes.into_iter().map(|name| {
-            aliases.iter().rev().find(|(alias, _)| *alias == name)
+            aliases
+                .iter()
+                .rev()
+                .find(|(alias, _)| *alias == name)
                 .map_or(name, |(_, root)| root.to_string())
         }));
         match st {
@@ -372,19 +406,51 @@ struct At {
 
 impl At {
     fn new(r: &Refinement) -> At {
-        At { line: r.line, col: r.col }
+        At {
+            line: r.line,
+            col: r.col,
+        }
     }
     fn lit(&self, v: &str) -> Expr {
-        Expr::IntLit(IntLit { line: self.line, col: self.col, value: v.to_string(), ty: None, kind: Default::default() })
+        Expr::IntLit(IntLit {
+            line: self.line,
+            col: self.col,
+            value: v.to_string(),
+            ty: None,
+            kind: Default::default(),
+        })
     }
     fn var(&self, n: &str) -> Expr {
-        Expr::Var(Var { line: self.line, col: self.col, name: n.to_string(), ty: None })
+        Expr::Var(Var {
+            line: self.line,
+            col: self.col,
+            name: n.to_string(),
+            ty: None,
+        })
     }
     fn bin(&self, op: &str, l: Expr, r: Expr) -> Expr {
-        Expr::Binary(Binary { line: self.line, col: self.col, op: op.to_string(), left: Box::new(l), right: Box::new(r), ty: None })
+        Expr::Binary(Binary {
+            line: self.line,
+            col: self.col,
+            op: op.to_string(),
+            left: Box::new(l),
+            right: Box::new(r),
+            ty: None,
+        })
     }
     fn length(&self, n: &str) -> Expr {
-        Expr::Call(Call { line: self.line, col: self.col, name: "len".to_string(), args: vec![self.var(n)], ty: None, targs: None, inst: None, old: None, opaque_c: false, ens_c: false })
+        Expr::Call(Call {
+            line: self.line,
+            col: self.col,
+            name: "len".to_string(),
+            args: vec![self.var(n)],
+            ty: None,
+            targs: None,
+            inst: None,
+            old: None,
+            opaque_c: false,
+            ens_c: false,
+        })
     }
     /// L <= v && v <= U (v is a function that builds a fresh i64 expression each time)
     fn within(&self, v: &dyn Fn() -> Expr, r: &Refinement) -> Expr {
@@ -408,7 +474,15 @@ fn parts(r: &Refinement, name: &str, kname: &str) -> Vec<(&'static str, Expr)> {
     }
     if r.lo.is_some() {
         let body = at.within(
-            &|| Expr::Index(Index { line: at.line, col: at.col, array: Box::new(at.var(name)), index: Box::new(at.var(kname)), ty: None }),
+            &|| {
+                Expr::Index(Index {
+                    line: at.line,
+                    col: at.col,
+                    array: Box::new(at.var(name)),
+                    index: Box::new(at.var(kname)),
+                    ty: None,
+                })
+            },
             r,
         );
         out.push((
@@ -430,7 +504,15 @@ fn parts(r: &Refinement, name: &str, kname: &str) -> Vec<(&'static str, Expr)> {
 }
 
 fn synth_assert(r: &Refinement, expr: Expr, code: &str, what: String) -> Stmt {
-    Stmt::Assert(Assert { line: r.line, col: r.col, cond: expr, origin_code: Some(code.to_string()), origin_what: Some(what), reveal: None, reveal_scope: None })
+    Stmt::Assert(Assert {
+        line: r.line,
+        col: r.col,
+        cond: expr,
+        origin_code: Some(code.to_string()),
+        origin_what: Some(what),
+        reveal: None,
+        reveal_scope: None,
+    })
 }
 
 /// A scope that preserves declaration order (Python dict). Re-inserting the same name keeps its position and only replaces the value.
@@ -466,15 +548,14 @@ fn place_refinement(place: &Expr, scope: &Scope) -> Option<Refinement> {
 }
 
 fn intersect_refinements(r: &Refinement, inherited: Option<&Refinement>) -> Refinement {
-    let Some(inherited) = inherited.filter(|other| other.shape == r.shape && other.base == r.base) else {
+    let Some(inherited) = inherited.filter(|other| other.shape == r.shape && other.base == r.base)
+    else {
         return r.clone();
     };
-    let bound = |own: &Option<String>, root: &Option<String>, prefer: Ordering| {
-        match (own, root) {
-            (Some(a), Some(b)) if cmp_dec(a, b) == prefer => Some(a.clone()),
-            (_, Some(b)) => Some(b.clone()),
-            _ => own.clone(),
-        }
+    let bound = |own: &Option<String>, root: &Option<String>, prefer: Ordering| match (own, root) {
+        (Some(a), Some(b)) if cmp_dec(a, b) == prefer => Some(a.clone()),
+        (_, Some(b)) => Some(b.clone()),
+        _ => own.clone(),
     };
     Refinement {
         lo: bound(&r.lo, &inherited.lo, Ordering::Greater),
@@ -533,7 +614,15 @@ impl Expander {
                                 if r.shape == "array" && r.lo.is_some() {
                                     let at = At::new(r);
                                     let cond = at.within(
-                                        &|| Expr::Index(Index { line: at.line, col: at.col, array: Box::new(at.var(&root.name)), index: ix.index.clone(), ty: None }),
+                                        &|| {
+                                            Expr::Index(Index {
+                                                line: at.line,
+                                                col: at.col,
+                                                array: Box::new(at.var(&root.name)),
+                                                index: ix.index.clone(),
+                                                ty: None,
+                                            })
+                                        },
                                         r,
                                     );
                                     let what = format!(
@@ -548,7 +637,7 @@ impl Expander {
                                         origin_code: Some("refinement_assign".to_string()),
                                         origin_what: Some(what),
                                         reveal: None,
-                                    reveal_scope: None,
+                                        reveal_scope: None,
                                     }];
                                 }
                             }
@@ -563,7 +652,10 @@ impl Expander {
                         if let Some(r) = scope_get(scope, &name) {
                             if c.name == "pruv_slice_fill" {
                                 if let (Some(lo), Some(hi)) = (&r.lo, &r.hi) {
-                                    ia.fill_range = Some((lo.parse().expect("validated lower bound"), hi.parse().expect("validated upper bound")));
+                                    ia.fill_range = Some((
+                                        lo.parse().expect("validated lower bound"),
+                                        hi.parse().expect("validated upper bound"),
+                                    ));
                                 }
                             }
                             let mut posts: Vec<Assert> = Vec::new();
@@ -631,7 +723,12 @@ impl Expander {
                         let both = intersect_refinements(r, scope_get(scope, &l.name));
                         scope_set(scope, &l.name, both);
                         for (label, e) in parts(r, &l.name, &self.k) {
-                            let what = format!("the {} of local {} at its declaration (line {})", label, l.name, crate::diagnostic::plain_line(l.line));
+                            let what = format!(
+                                "the {} of local {} at its declaration (line {})",
+                                label,
+                                l.name,
+                                crate::diagnostic::plain_line(l.line)
+                            );
                             after.push(synth_assert(r, e, "refinement_init", what));
                         }
                     }
@@ -639,7 +736,12 @@ impl Expander {
                 Stmt::Assign(a) => {
                     if let Some(r) = scope_get(scope, &a.name) {
                         for (label, e) in parts(r, &a.name, &self.k) {
-                            let what = format!("the {} of local {} after the assignment on line {}", label, a.name, crate::diagnostic::plain_line(a.line));
+                            let what = format!(
+                                "the {} of local {} after the assignment on line {}",
+                                label,
+                                a.name,
+                                crate::diagnostic::plain_line(a.line)
+                            );
                             after.push(synth_assert(r, e, "refinement_assign", what));
                         }
                     }
@@ -648,7 +750,11 @@ impl Expander {
                     if let Some(r) = scope_get(scope, &a.name) {
                         if r.shape == "array" && r.lo.is_some() {
                             // No synthesized assert: the verifier proves the range of the stored value (code refinement_assign)
-                            let what = format!("the element range of local {} after the store on line {}", a.name, crate::diagnostic::plain_line(a.line));
+                            let what = format!(
+                                "the element range of local {} after the store on line {}",
+                                a.name,
+                                crate::diagnostic::plain_line(a.line)
+                            );
                             a.elem_refine = Some((
                                 r.lo.clone().unwrap_or_default(),
                                 r.hi.clone().unwrap_or_default(),
@@ -709,7 +815,10 @@ impl Expander {
             f.requires = pre;
         }
         if let Some(r) = &f.ret_refine {
-            let mut ens: Vec<Expr> = parts(r, "result", &self.k).into_iter().map(|(_, e)| e).collect();
+            let mut ens: Vec<Expr> = parts(r, "result", &self.k)
+                .into_iter()
+                .map(|(_, e)| e)
+                .collect();
             let old = std::mem::take(&mut f.ensures);
             ens.extend(old);
             f.ensures = ens;
@@ -756,9 +865,11 @@ fn any_let_refine(stmts: &[Stmt]) -> bool {
 }
 
 pub fn has_refinements(prog: &Program) -> bool {
-    prog.functions
-        .iter()
-        .any(|f| f.ret_refine.is_some() || f.params.iter().any(|p| p.refine.is_some()) || any_let_refine(&f.body))
+    prog.functions.iter().any(|f| {
+        f.ret_refine.is_some()
+            || f.params.iter().any(|p| p.refine.is_some())
+            || any_let_refine(&f.body)
+    })
 }
 
 /// Validates all annotations, then expands them. If there are no annotations, does nothing.
@@ -784,7 +895,9 @@ pub fn expand(prog: &mut Program) -> Res<()> {
         validate_block(&f.body, &user)?;
     }
     for f in prog.functions.iter_mut() {
-        let ex = Expander { k: pick_bound_name(&fn_names(f)) };
+        let ex = Expander {
+            k: pick_bound_name(&fn_names(f)),
+        };
         ex.run(f);
     }
     Ok(())

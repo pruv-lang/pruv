@@ -37,12 +37,19 @@ impl Variant {
 
 /// Targets whose runtime is embedded (public names).
 pub fn available_targets() -> Vec<&'static str> {
-    crate::target::host_public().into_iter().filter(|t| *t == EMBEDDED_TARGET).collect()
+    crate::target::host_public()
+        .into_iter()
+        .filter(|t| *t == EMBEDDED_TARGET)
+        .collect()
 }
 
 /// Embedded object bytes for (target, variant, count-allocs).
 pub fn object(target: &Target, variant: Variant, count: bool) -> Result<&'static [u8]> {
-    let have = if target.public == EMBEDDED_TARGET { Some(()) } else { None };
+    let have = if target.public == EMBEDDED_TARGET {
+        Some(())
+    } else {
+        None
+    };
     let bytes: &'static [u8] = match (variant, count) {
         (Variant::Malloc, false) => RT_MALLOC,
         (Variant::Malloc, true) => RT_MALLOC_COUNT,

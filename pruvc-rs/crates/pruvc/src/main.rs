@@ -42,11 +42,17 @@ fn main() {
         }
     }
     // PR1: hash the running binary right at start, before it could be replaced on disk
-    if argv.iter().any(|a| a == "--module-cache" || a.starts_with("--module-cache=")) {
+    if argv
+        .iter()
+        .any(|a| a == "--module-cache" || a.starts_with("--module-cache="))
+    {
         let _ = pruv_proof::proof_cache::code_identity();
     }
     // Run on a large-stack thread for deeply nested input.
-    let code = match std::thread::Builder::new().stack_size(1 << 30).spawn(move || run(argv)) {
+    let code = match std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(move || run(argv))
+    {
         Ok(h) => match h.join() {
             Ok(c) => c,
             Err(p) => internal(&panic_message(p.as_ref())),

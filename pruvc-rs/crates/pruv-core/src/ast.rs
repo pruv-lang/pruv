@@ -59,9 +59,20 @@ pub struct Inst {
 
 // ---------- expressions ----------
 #[derive(Debug, Clone, PartialEq)]
-pub struct Spent { pub line: i64, pub col: i64, pub ty: Ty }
+pub struct Spent {
+    pub line: i64,
+    pub col: i64,
+    pub ty: Ty,
+}
 #[derive(Debug, Clone, PartialEq)]
-pub struct IntLit { pub line: i64, pub col: i64, pub value: String, pub ty: Ty, /** P7: how the literal was written */ pub kind: LitKind }
+pub struct IntLit {
+    pub line: i64,
+    pub col: i64,
+    pub value: String,
+    pub ty: Ty,
+    /** P7: how the literal was written */
+    pub kind: LitKind,
+}
 /// P7: the source spelling of an integer-valued literal. The value is always the decimal `value`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum LitKind {
@@ -77,19 +88,54 @@ pub enum LitKind {
     Float,
 }
 #[derive(Debug, Clone, PartialEq)]
-pub struct BoolLit { pub line: i64, pub col: i64, pub value: bool, pub ty: Ty }
+pub struct BoolLit {
+    pub line: i64,
+    pub col: i64,
+    pub value: bool,
+    pub ty: Ty,
+}
 #[derive(Debug, Clone, PartialEq)]
-pub struct StrLit { pub line: i64, pub col: i64, pub value: Vec<u8>, pub ty: Ty, /** R-6g9-3: `[]`, the static empty view */ pub empty: bool }
+pub struct StrLit {
+    pub line: i64,
+    pub col: i64,
+    pub value: Vec<u8>,
+    pub ty: Ty,
+    /** R-6g9-3: `[]`, the static empty view */
+    pub empty: bool,
+}
 #[derive(Debug, Clone, PartialEq)]
-pub struct Var { pub line: i64, pub col: i64, pub name: String, pub ty: Ty }
+pub struct Var {
+    pub line: i64,
+    pub col: i64,
+    pub name: String,
+    pub ty: Ty,
+}
 #[derive(Debug, Clone, PartialEq)]
-pub struct Unary { pub line: i64, pub col: i64, pub op: String, pub operand: Box<Expr>, pub ty: Ty }
+pub struct Unary {
+    pub line: i64,
+    pub col: i64,
+    pub op: String,
+    pub operand: Box<Expr>,
+    pub ty: Ty,
+}
 #[derive(Debug, Clone, PartialEq)]
-pub struct Binary { pub line: i64, pub col: i64, pub op: String, pub left: Box<Expr>, pub right: Box<Expr>, pub ty: Ty }
+pub struct Binary {
+    pub line: i64,
+    pub col: i64,
+    pub op: String,
+    pub left: Box<Expr>,
+    pub right: Box<Expr>,
+    pub ty: Ty,
+}
 #[derive(Debug, Clone, PartialEq)]
 pub struct Call {
-    pub line: i64, pub col: i64, pub name: String, pub args: Vec<Expr>, pub ty: Ty,
-    pub targs: Option<Vec<GType>>, pub inst: Option<Inst>,
+    pub line: i64,
+    pub col: i64,
+    pub name: String,
+    pub args: Vec<Expr>,
+    pub ty: Ty,
+    pub targs: Option<Vec<GType>>,
+    pub inst: Option<Inst>,
     /// G5 A0: set by the checker on a resolved builtin `old(a)`: (parameter name, parameter position).
     pub old: Option<(String, usize)>,
     /// P13o: set by the checker on a contract application of an opaque function (Python `Call.opaque_c`); the code
@@ -100,52 +146,110 @@ pub struct Call {
     pub ens_c: bool,
 }
 #[derive(Debug, Clone, PartialEq)]
-pub struct Index { pub line: i64, pub col: i64, pub array: Box<Expr>, pub index: Box<Expr>, pub ty: Ty }
+pub struct Index {
+    pub line: i64,
+    pub col: i64,
+    pub array: Box<Expr>,
+    pub index: Box<Expr>,
+    pub ty: Ty,
+}
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ctor {
-    pub line: i64, pub col: i64, pub name: String, pub arg: Option<Box<Expr>>, pub ty: Ty,
-    pub targs: Option<Vec<GType>>, pub inst: Option<Inst>,
+    pub line: i64,
+    pub col: i64,
+    pub name: String,
+    pub arg: Option<Box<Expr>>,
+    pub ty: Ty,
+    pub targs: Option<Vec<GType>>,
+    pub inst: Option<Inst>,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct Quant {
-    pub line: i64, pub col: i64, pub kind: String, pub var: String,
-    pub lo: Box<Expr>, pub hi: Box<Expr>, pub body: Box<Expr>, pub ty: Ty,
+    pub line: i64,
+    pub col: i64,
+    pub kind: String,
+    pub var: String,
+    pub lo: Box<Expr>,
+    pub hi: Box<Expr>,
+    pub body: Box<Expr>,
+    pub ty: Ty,
     /// R-6-3: user-named trigger terms (one multi-pattern); empty when absent.
     pub triggers: Vec<Expr>,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct StructLit {
-    pub line: i64, pub col: i64, pub name: String, pub fields: Vec<FieldInit>, pub ty: Ty,
-    pub targs: Option<Vec<GType>>, pub inst: Option<Inst>,
+    pub line: i64,
+    pub col: i64,
+    pub name: String,
+    pub fields: Vec<FieldInit>,
+    pub ty: Ty,
+    pub targs: Option<Vec<GType>>,
+    pub inst: Option<Inst>,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnumCtor {
-    pub line: i64, pub col: i64, pub enum_name: String, pub variant: String, pub args: Vec<Expr>, pub ty: Ty,
-    pub targs: Option<Vec<GType>>, pub inst: Option<Inst>,
+    pub line: i64,
+    pub col: i64,
+    pub enum_name: String,
+    pub variant: String,
+    pub args: Vec<Expr>,
+    pub ty: Ty,
+    pub targs: Option<Vec<GType>>,
+    pub inst: Option<Inst>,
 }
 #[derive(Debug, Clone, PartialEq)]
-pub struct FieldAccess { pub line: i64, pub col: i64, pub base: Box<Expr>, pub field: String, pub ty: Ty }
+pub struct FieldAccess {
+    pub line: i64,
+    pub col: i64,
+    pub base: Box<Expr>,
+    pub field: String,
+    pub ty: Ty,
+}
 #[derive(Debug, Clone, PartialEq)]
 pub struct IsVariant {
-    pub line: i64, pub col: i64, pub value: Box<Expr>, pub enum_name: String, pub variant: String, pub ty: Ty,
+    pub line: i64,
+    pub col: i64,
+    pub value: Box<Expr>,
+    pub enum_name: String,
+    pub variant: String,
+    pub ty: Ty,
     pub enum_ty: Option<GType>,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct VariantField {
-    pub line: i64, pub col: i64, pub value: Box<Expr>, pub enum_name: String,
-    pub variant: String, pub field: String, pub ty: Ty, pub enum_ty: Option<GType>,
+    pub line: i64,
+    pub col: i64,
+    pub value: Box<Expr>,
+    pub enum_name: String,
+    pub variant: String,
+    pub field: String,
+    pub ty: Ty,
+    pub enum_ty: Option<GType>,
 }
 
 /// G6 A0: `move name` (consumes an owned collection binding). Counterpart of vast.Move.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Move { pub line: i64, pub col: i64, pub name: String, pub fields: Vec<String>, pub ty: Ty }
+pub struct Move {
+    pub line: i64,
+    pub col: i64,
+    pub name: String,
+    pub fields: Vec<String>,
+    pub ty: Ty,
+}
 
 /// G5 A0: the call-argument marker `inout <operand>`; line/col = the `inout` token. The operand is kept as written (the
 /// checker requires a plain Var naming a mutable local array or an inout parameter of the caller). Counterpart of vast.InoutArg.
 #[derive(Debug, Clone, PartialEq)]
 /// `post_refine`: G5 A1, set by refine.rs (Python `a.post_refine`): the synthesized assertions of the refined local this
 /// argument names, proved right after the call transition. Not emitted in the dump; empty everywhere else (also in mono copies).
-pub struct InoutArg { pub line: i64, pub col: i64, pub expr: Box<Expr>, pub ty: Ty, pub post_refine: Vec<Assert>, pub fill_range: Option<(i64, i64)> }
+pub struct InoutArg {
+    pub line: i64,
+    pub col: i64,
+    pub expr: Box<Expr>,
+    pub ty: Ty,
+    pub post_refine: Vec<Assert>,
+    pub fill_range: Option<(i64, i64)>,
+}
 
 /// Conditional place syntax, encoded in the expression enum's call payload.
 /// The reserved name cannot be written in source, and the front end handles this
@@ -164,9 +268,16 @@ impl PlaceIf {
 
     pub fn into_expr(self) -> Expr {
         Expr::Call(Call {
-            line: self.line, col: self.col, name: Self::NAME.into(),
-            args: vec![self.cond, self.then, self.els], ty: self.ty,
-            targs: None, inst: None, old: None, opaque_c: false, ens_c: false,
+            line: self.line,
+            col: self.col,
+            name: Self::NAME.into(),
+            args: vec![self.cond, self.then, self.els],
+            ty: self.ty,
+            targs: None,
+            inst: None,
+            old: None,
+            opaque_c: false,
+            ens_c: false,
         })
     }
 
@@ -185,8 +296,16 @@ impl ValueIf {
 
     pub fn expr(line: i64, col: i64, cond: Expr, then: Expr, els: Expr) -> Expr {
         Expr::Call(Call {
-            line, col, name: Self::NAME.into(), args: vec![cond, then, els], ty: None,
-            targs: None, inst: None, old: None, opaque_c: false, ens_c: false,
+            line,
+            col,
+            name: Self::NAME.into(),
+            args: vec![cond, then, els],
+            ty: None,
+            targs: None,
+            inst: None,
+            old: None,
+            opaque_c: false,
+            ens_c: false,
         })
     }
 
@@ -239,8 +358,14 @@ impl SubPat {
                 "true" => SubPat::Bool(true),
                 "false" => SubPat::Bool(false),
                 // Hex keeps arbitrary UTF-8 and punctuation out of ValueMatch's delimiters.
-                _ if l.starts_with('s') => SubPat::Str(l.as_bytes()[1..].chunks_exact(2)
-                    .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap()).collect()),
+                _ if l.starts_with('s') => SubPat::Str(
+                    l.as_bytes()[1..]
+                        .chunks_exact(2)
+                        .map(|pair| {
+                            u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap()
+                        })
+                        .collect(),
+                ),
                 _ => match l.split_once("..=") {
                     Some((lo, hi)) => SubPat::Range(lo.into(), hi.into()),
                     None => SubPat::Int(l.to_string()),
@@ -255,7 +380,10 @@ impl SubPat {
             let mut it = inner.splitn(3, ';');
             let en = it.next().unwrap_or("");
             let ctor = it.next().unwrap_or("").to_string();
-            let subs = Self::split(it.next().unwrap_or("")).iter().map(|s| Self::decode(s)).collect();
+            let subs = Self::split(it.next().unwrap_or(""))
+                .iter()
+                .map(|s| Self::decode(s))
+                .collect();
             return SubPat::Variant((!en.is_empty()).then(|| en.to_string()), ctor, subs);
         }
         SubPat::Bind(slot.to_string())
@@ -270,12 +398,21 @@ impl SubPat {
             SubPat::Str(bytes) => {
                 use std::fmt::Write;
                 let mut out = String::from("#s");
-                for b in bytes { write!(out, "{b:02x}").unwrap(); }
+                for b in bytes {
+                    write!(out, "{b:02x}").unwrap();
+                }
                 out
             }
             SubPat::Bool(b) => format!("#{b}"),
-            SubPat::Variant(en, ctor, subs) => format!("{{{};{};{}}}", en.as_deref().unwrap_or(""), ctor,
-                subs.iter().map(SubPat::encode).collect::<Vec<_>>().join(",")),
+            SubPat::Variant(en, ctor, subs) => format!(
+                "{{{};{};{}}}",
+                en.as_deref().unwrap_or(""),
+                ctor,
+                subs.iter()
+                    .map(SubPat::encode)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
             SubPat::At(n, p) => format!("{{@{};{}}}", n, p.encode()),
         }
     }
@@ -319,7 +456,10 @@ impl SubPat {
     }
 
     /// `map_enums` over the encoded binder slots of one arm.
-    pub fn map_slots<E>(slots: &mut [String], f: &mut dyn FnMut(&str) -> Result<String, E>) -> Result<(), E> {
+    pub fn map_slots<E>(
+        slots: &mut [String],
+        f: &mut dyn FnMut(&str) -> Result<String, E>,
+    ) -> Result<(), E> {
         for s in slots.iter_mut().filter(|s| s.starts_with('{')) {
             let mut p = Self::decode(s);
             p.map_enums(f)?;
@@ -332,7 +472,9 @@ impl SubPat {
 /// P9a-5: an arm pattern of a value `match` (see `ValueMatch`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ValueArm {
-    pub enum_name: Option<String>, pub ctor: String, pub binders: Vec<String>,
+    pub enum_name: Option<String>,
+    pub ctor: String,
+    pub binders: Vec<String>,
     /// P9a-6c: per binder, the tuple pattern it was written as (as `MatchArm::pats`; empty = none). A top-level
     /// tuple arm `(a, b) =>` has ctor `()` and one binder; a slice arm has the slice shape as ctor (`[]`, `[..]`,
     /// `[..rest]`) and the prefix binders.
@@ -356,15 +498,37 @@ impl ValueMatch {
             name.push_str(&Self::encode(&a));
             args.push(e);
         }
-        Expr::Call(Call { line, col, name, args, ty: None, targs: None, inst: None, old: None, opaque_c: false, ens_c: false })
+        Expr::Call(Call {
+            line,
+            col,
+            name,
+            args,
+            ty: None,
+            targs: None,
+            inst: None,
+            old: None,
+            opaque_c: false,
+            ens_c: false,
+        })
     }
 
     pub fn encode(a: &ValueArm) -> String {
-        let mut s = format!("{};{};{}", a.enum_name.as_deref().unwrap_or(""), a.ctor, a.binders.join(","));
+        let mut s = format!(
+            "{};{};{}",
+            a.enum_name.as_deref().unwrap_or(""),
+            a.ctor,
+            a.binders.join(",")
+        );
         if a.pats.iter().any(Option::is_some) {
             // after `~` (no binder or variant slot holds one): one tuple pattern or nothing per binder, `&`-separated
             s.push('~');
-            s.push_str(&a.pats.iter().map(|p| p.as_ref().map(TuplePat::encode).unwrap_or_default()).collect::<Vec<_>>().join("&"));
+            s.push_str(
+                &a.pats
+                    .iter()
+                    .map(|p| p.as_ref().map(TuplePat::encode).unwrap_or_default())
+                    .collect::<Vec<_>>()
+                    .join("&"),
+            );
         }
         s
     }
@@ -391,7 +555,12 @@ impl ValueMatch {
 
     /// The call name for these arms (after the arm enum names were resolved); `old` keeps its view marker.
     pub fn rename(old: &Call, arms: &[ValueArm]) -> String {
-        let mut name = if Self::is_view(old) { Self::VIEW } else { Self::NAME }.to_string();
+        let mut name = if Self::is_view(old) {
+            Self::VIEW
+        } else {
+            Self::NAME
+        }
+        .to_string();
         for a in arms {
             name.push('|');
             name.push_str(&Self::encode(a));
@@ -400,34 +569,77 @@ impl ValueMatch {
     }
 
     pub fn arms(call: &Call) -> Vec<ValueArm> {
-        call.name.split('|').skip(1).map(|seg| {
-            let (seg, tups) = seg.split_once('~').map_or((seg, None), |(a, b)| (a, Some(b)));
-            let pats = tups.map(|t| t.split('&').map(|p| (!p.is_empty()).then(|| TuplePat::decode(p, call.line, call.col)))
-                .collect()).unwrap_or_default();
-            let mut it = seg.splitn(3, ';');
-            let en = it.next().unwrap_or("");
-            let ctor = it.next().unwrap_or("").to_string();
-            let bs = it.next().unwrap_or("");
-            ValueArm {
-                enum_name: (!en.is_empty()).then(|| en.to_string()),
-                ctor,
-                binders: SubPat::split(bs),
-                pats,
-            }
-        }).collect()
+        call.name
+            .split('|')
+            .skip(1)
+            .map(|seg| {
+                let (seg, tups) = seg
+                    .split_once('~')
+                    .map_or((seg, None), |(a, b)| (a, Some(b)));
+                let pats = tups
+                    .map(|t| {
+                        t.split('&')
+                            .map(|p| {
+                                (!p.is_empty()).then(|| TuplePat::decode(p, call.line, call.col))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let mut it = seg.splitn(3, ';');
+                let en = it.next().unwrap_or("");
+                let ctor = it.next().unwrap_or("").to_string();
+                let bs = it.next().unwrap_or("");
+                ValueArm {
+                    enum_name: (!en.is_empty()).then(|| en.to_string()),
+                    ctor,
+                    binders: SubPat::split(bs),
+                    pats,
+                }
+            })
+            .collect()
     }
 
     /// The statement `match` with the same scrutinee and patterns whose arm `k` body is `@arm_value(ek)`.
     pub fn as_match(call: &Call) -> Match {
-        let arms = Self::arms(call).into_iter().zip(call.args[1..].iter()).map(|(a, e)| MatchArm {
-            line: e.line(), col: e.col(), enum_name: a.enum_name, ctor: a.ctor, binders: a.binders,
-            body: vec![Stmt::ExprStmt(ExprStmt { line: e.line(), col: e.col(), expr: Expr::Call(Call {
-                line: e.line(), col: e.col(), name: Self::YIELD.into(), args: vec![e.clone()], ty: None, targs: None,
-                inst: None, old: None, opaque_c: false, ens_c: false,
-            }) })],
-            pats: Vec::new(), pat_lets: 0,
-        }).collect();
-        Match { line: call.line, col: call.col, scrutinee: call.args[0].clone(), arms, form: MatchForm::Match, els: Vec::new(), borrow: Self::is_view(call), mutable_option: false }
+        let arms = Self::arms(call)
+            .into_iter()
+            .zip(call.args[1..].iter())
+            .map(|(a, e)| MatchArm {
+                line: e.line(),
+                col: e.col(),
+                enum_name: a.enum_name,
+                ctor: a.ctor,
+                binders: a.binders,
+                body: vec![Stmt::ExprStmt(ExprStmt {
+                    line: e.line(),
+                    col: e.col(),
+                    expr: Expr::Call(Call {
+                        line: e.line(),
+                        col: e.col(),
+                        name: Self::YIELD.into(),
+                        args: vec![e.clone()],
+                        ty: None,
+                        targs: None,
+                        inst: None,
+                        old: None,
+                        opaque_c: false,
+                        ens_c: false,
+                    }),
+                })],
+                pats: Vec::new(),
+                pat_lets: 0,
+            })
+            .collect();
+        Match {
+            line: call.line,
+            col: call.col,
+            scrutinee: call.args[0].clone(),
+            arms,
+            form: MatchForm::Match,
+            els: Vec::new(),
+            borrow: Self::is_view(call),
+            mutable_option: false,
+        }
     }
 
     pub fn is_yield(call: &Call) -> bool {
@@ -506,29 +718,65 @@ impl Expr {
 
 // ---------- declarations/helpers ----------
 #[derive(Debug, Clone, PartialEq)]
-pub struct FieldDecl { pub borrowed: bool, pub line: i64, pub col: i64, pub name: String, pub ty: Type }
+pub struct FieldDecl {
+    pub borrowed: bool,
+    pub line: i64,
+    pub col: i64,
+    pub name: String,
+    pub ty: Type,
+}
 #[derive(Debug, Clone, PartialEq)]
-pub struct VariantDecl { pub line: i64, pub col: i64, pub name: String, pub fields: Vec<FieldDecl> }
+pub struct VariantDecl {
+    pub line: i64,
+    pub col: i64,
+    pub name: String,
+    pub fields: Vec<FieldDecl>,
+}
 #[derive(Debug, Clone, PartialEq)]
-pub struct StructDecl { pub sealed: bool, pub line: i64, pub col: i64, pub name: String, pub fields: Vec<FieldDecl>, pub tparams: Vec<TParam>,
+pub struct StructDecl {
+    pub sealed: bool,
+    pub line: i64,
+    pub col: i64,
+    pub name: String,
+    pub fields: Vec<FieldDecl>,
+    pub tparams: Vec<TParam>,
     /// LG16: `invariant <expr>` clauses (field names bare). Not emitted in the dump.
     pub invariants: Vec<Expr>,
     pub invariant_lines: Vec<i64>,
     /// R-6d-4 (LG1-2 G3): `trusted rust struct Name { .. } = "::path";` names the host Rust type; the Rust backend
     /// emits `pub use <path> as Name;` instead of a struct item. None for every ordinary struct. Not emitted in the dump.
-    pub host: Option<String> }
+    pub host: Option<String>,
+}
 impl StructDecl {
     /// Only a trusted Rust type is both opaque to Pruv and defined by another crate.
-    pub fn is_handle(&self) -> bool { self.sealed && self.host.is_some() }
+    pub fn is_handle(&self) -> bool {
+        self.sealed && self.host.is_some()
+    }
 }
 #[derive(Debug, Clone, PartialEq)]
-pub struct EnumDecl { pub borrowing: bool, pub line: i64, pub col: i64, pub name: String, pub variants: Vec<VariantDecl>, pub tparams: Vec<TParam> }
+pub struct EnumDecl {
+    pub borrowing: bool,
+    pub line: i64,
+    pub col: i64,
+    pub name: String,
+    pub variants: Vec<VariantDecl>,
+    pub tparams: Vec<TParam>,
+}
 #[derive(Debug, Clone, PartialEq)]
-pub struct FieldInit { pub line: i64, pub col: i64, pub name: String, pub value: Expr }
+pub struct FieldInit {
+    pub line: i64,
+    pub col: i64,
+    pub name: String,
+    pub value: Expr,
+}
 #[derive(Debug, Clone, PartialEq)]
 pub struct MatchArm {
-    pub line: i64, pub col: i64, pub enum_name: Option<String>, pub ctor: String,
-    pub binders: Vec<String>, pub body: Vec<Stmt>,
+    pub line: i64,
+    pub col: i64,
+    pub enum_name: Option<String>,
+    pub ctor: String,
+    pub binders: Vec<String>,
+    pub body: Vec<Stmt>,
     /// P8: per binder, the tuple pattern it was written as (`Some((a, b))`); the binder is then the temporary
     /// `pruv_tup_d<N>` the checker destructures into the first `pat_lets` statements of `body`. Empty = no tuple.
     pub pats: Vec<Option<TuplePat>>,
@@ -551,7 +799,13 @@ impl TuplePat {
         match self {
             TuplePat::Wild => "_".into(),
             TuplePat::Bind(_, _, n, m) => format!("{}{}", if *m { "!" } else { "" }, n),
-            TuplePat::Tuple(_, _, ps) => format!("({})", ps.iter().map(TuplePat::encode).collect::<Vec<_>>().join(",")),
+            TuplePat::Tuple(_, _, ps) => format!(
+                "({})",
+                ps.iter()
+                    .map(TuplePat::encode)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
         }
     }
 
@@ -603,14 +857,22 @@ pub enum MatchForm {
 /// shape "scalar" | "array". lo/hi/maxlen are a sign plus a normalized decimal string (arbitrary length; range checks are in refine.rs).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Refinement {
-    pub line: i64, pub col: i64, pub shape: String, pub base: String,
-    pub lo: Option<String>, pub hi: Option<String>, pub maxlen: Option<String>,
+    pub line: i64,
+    pub col: i64,
+    pub shape: String,
+    pub base: String,
+    pub lo: Option<String>,
+    pub hi: Option<String>,
+    pub maxlen: Option<String>,
 }
 /// No line/col. `take`: G6 A0 `take name: Type` (consuming collection parameter).
 /// `mode_pos`: G5 A0 `inout name: [..]` -> Some((line, col)) of the `inout` token (Python `Param.mode == "inout"` + `mode_pos`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Param {
-    pub name: String, pub ty: Type, pub refine: Option<Refinement>, pub take: bool,
+    pub name: String,
+    pub ty: Type,
+    pub refine: Option<Refinement>,
+    pub take: bool,
     pub mode_pos: Option<(i64, i64)>,
     /// SD-LANG-16 (R-6g9-21): a read `ref S` parameter of a user struct (Rust `&S`; the checker sees `S`)
     pub by_ref: bool,
@@ -654,7 +916,10 @@ pub enum TypeDecl {
 pub struct Let {
     pub ghost: bool,
     pub borrowed: bool,
-    pub line: i64, pub col: i64, pub name: String, pub mutable: bool,
+    pub line: i64,
+    pub col: i64,
+    pub name: String,
+    pub mutable: bool,
     /// Empty only for an unannotated place binding before type resolution.
     pub ty: Type,
     pub value: Expr,
@@ -667,11 +932,21 @@ impl Let {
     }
 }
 #[derive(Debug, Clone, PartialEq)]
-pub struct Assign { pub line: i64, pub col: i64, pub name: String, pub value: Expr, pub deref: bool }
+pub struct Assign {
+    pub line: i64,
+    pub col: i64,
+    pub name: String,
+    pub value: Expr,
+    pub deref: bool,
+}
 #[derive(Debug, Clone, PartialEq)]
 /// elem_refine: (lo, hi, origin_what) — set by refine.rs only when storing into a refined array that has an element range.
 pub struct IndexAssign {
-    pub line: i64, pub col: i64, pub name: String, pub index: Expr, pub value: Expr,
+    pub line: i64,
+    pub col: i64,
+    pub name: String,
+    pub index: Expr,
+    pub value: Expr,
     pub elem_refine: Option<(String, String, String)>,
     /// LG4: `s.a.b[i] = v` -> name = "s", fields = ["a", "b"]; empty for the plain `x[i] = v`.
     pub fields: Vec<String>,
@@ -680,10 +955,20 @@ pub struct IndexAssign {
 pub struct If {
     /// A checked push stops instead of taking the empty else branch on overflow.
     pub capacity_guard: bool,
-    pub line: i64, pub col: i64, pub cond: Expr, pub then: Vec<Stmt>, pub els: Vec<Stmt> }
+    pub line: i64,
+    pub col: i64,
+    pub cond: Expr,
+    pub then: Vec<Stmt>,
+    pub els: Vec<Stmt>,
+}
 #[derive(Debug, Clone, PartialEq)]
 pub struct While {
-    pub line: i64, pub col: i64, pub cond: Expr, pub invariants: Vec<Expr>, pub decreases: Expr, pub body: Vec<Stmt>,
+    pub line: i64,
+    pub col: i64,
+    pub cond: Expr,
+    pub invariants: Vec<Expr>,
+    pub decreases: Expr,
+    pub body: Vec<Stmt>,
     /// P4: set when the parser lowered a `for` loop into this `while` (see parser `for_loop`).
     pub for_head: Option<ForHead>,
     /// P5: the Rust-style loop label `'name` (without the quote), on `'name: while` or `'name: for`.
@@ -696,7 +981,11 @@ impl While {
     /// P8b: the head match of a `while let` loop (see `MatchForm::WhileLet`).
     pub fn let_head(&self) -> Option<&Match> {
         match (&self.cond, self.body.first()) {
-            (Expr::BoolLit(b), Some(Stmt::Match(m))) if b.value && m.form == MatchForm::WhileLet => Some(m),
+            (Expr::BoolLit(b), Some(Stmt::Match(m)))
+                if b.value && m.form == MatchForm::WhileLet =>
+            {
+                Some(m)
+            }
             _ => None,
         }
     }
@@ -707,14 +996,32 @@ impl While {
     pub fn cost_let_loop(&self) -> Option<While> {
         self.let_head()?;
         let mut w = self.clone();
-        let Some(Stmt::Match(m)) = w.body.first_mut() else { return None };
+        let Some(Stmt::Match(m)) = w.body.first_mut() else {
+            return None;
+        };
         let (line, col) = (m.arms[0].line, m.arms[0].col);
         let tick = Stmt::While(While {
-            line, col,
-            cond: Expr::BoolLit(BoolLit { line, col, value: true, ty: Some("bool".into()) }),
+            line,
+            col,
+            cond: Expr::BoolLit(BoolLit {
+                line,
+                col,
+                value: true,
+                ty: Some("bool".into()),
+            }),
             invariants: Vec::new(),
-            decreases: Expr::IntLit(IntLit { line, col, value: "1".into(), ty: Some("i64".into()), kind: LitKind::default() }),
-            body: vec![Stmt::Break(Jump { line, col, label: None })],
+            decreases: Expr::IntLit(IntLit {
+                line,
+                col,
+                value: "1".into(),
+                ty: Some("i64".into()),
+                kind: LitKind::default(),
+            }),
+            body: vec![Stmt::Break(Jump {
+                line,
+                col,
+                label: None,
+            })],
             for_head: None,
             label: None,
             bare: false,
@@ -727,7 +1034,11 @@ impl While {
 }
 /// P5: `break ['label];` or `continue ['label];`. `label` is the name without the quote.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Jump { pub line: i64, pub col: i64, pub label: Option<String> }
+pub struct Jump {
+    pub line: i64,
+    pub col: i64,
+    pub label: Option<String>,
+}
 /// P4: a `for` loop lowered by the parser to `if true { let ...; while ... }`. The wrapper `If` holds the hidden
 /// bound lets; the last body statement is the synthesized step `idx = idx + 1` at the `for` position.
 #[derive(Debug, Clone, PartialEq)]
@@ -774,25 +1085,49 @@ pub enum ForKind {
 impl ForKind {
     /// the number of leading body lets the header binds (element reads and the enumerate index)
     pub fn binder_lets(self) -> usize {
-        match self { ForKind::Plain | ForKind::Shared | ForKind::Rev | ForKind::Chars | ForKind::Lowercase | ForKind::Utf16 => 1, ForKind::CharIndices | ForKind::Enumerate | ForKind::Zip | ForKind::Split => 2 }
+        match self {
+            ForKind::Plain
+            | ForKind::Shared
+            | ForKind::Rev
+            | ForKind::Chars
+            | ForKind::Lowercase
+            | ForKind::Utf16 => 1,
+            ForKind::CharIndices | ForKind::Enumerate | ForKind::Zip | ForKind::Split => 2,
+        }
     }
     /// the number of leading body lets that read an element (typed by the checker)
     pub fn element_lets(self) -> usize {
-        match self { ForKind::Zip => 2, ForKind::Lowercase => 0, _ => 1 }
+        match self {
+            ForKind::Zip => 2,
+            ForKind::Lowercase => 0,
+            _ => 1,
+        }
     }
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct ForMap {
-    pub line: i64, pub col: i64, pub key: String, pub val: String, pub place: Expr,
-    pub invariants: Vec<Expr>, pub body: Vec<Stmt>,
+    pub line: i64,
+    pub col: i64,
+    pub key: String,
+    pub val: String,
+    pub place: Expr,
+    pub invariants: Vec<Expr>,
+    pub body: Vec<Stmt>,
 }
 #[derive(Debug, Clone, PartialEq)]
-pub struct Return { pub line: i64, pub col: i64, pub value: Option<Expr> }
+pub struct Return {
+    pub line: i64,
+    pub col: i64,
+    pub value: Option<Expr>,
+}
 #[derive(Debug, Clone, PartialEq)]
 /// origin_code/origin_what: present only on asserts synthesized by refine.rs (verification error code and a description of the origin).
 pub struct Assert {
-    pub line: i64, pub col: i64, pub cond: Expr,
-    pub origin_code: Option<String>, pub origin_what: Option<String>,
+    pub line: i64,
+    pub col: i64,
+    pub cond: Expr,
+    pub origin_code: Option<String>,
+    pub origin_what: Option<String>,
     /// P13o: `reveal F;` (Python `Assert.reveal`): the opaque function name, with its position; cond is `true`.
     pub reveal: Option<(String, i64, i64)>,
     /// R-6o-8: a block-scoped `reveal F, G in { .. }` (position of its `reveal` keyword). On a reveal (`reveal` is
@@ -801,7 +1136,11 @@ pub struct Assert {
     pub reveal_scope: Option<(i64, i64)>,
 }
 #[derive(Debug, Clone, PartialEq)]
-pub struct ExprStmt { pub line: i64, pub col: i64, pub expr: Expr }
+pub struct ExprStmt {
+    pub line: i64,
+    pub col: i64,
+    pub expr: Expr,
+}
 #[derive(Debug, Clone, PartialEq)]
 pub struct FieldAssign {
     pub line: i64,
@@ -813,18 +1152,28 @@ pub struct FieldAssign {
     pub ref_store: bool,
 }
 #[derive(Debug, Clone, PartialEq)]
-pub struct Match { pub line: i64, pub col: i64, pub scrutinee: Expr, pub arms: Vec<MatchArm>,
+pub struct Match {
+    pub line: i64,
+    pub col: i64,
+    pub scrutinee: Expr,
+    pub arms: Vec<MatchArm>,
     /// P8: source form; for `IfLet`/`LetElse` before checking, `arms` holds only the written pattern and `els` the
     /// else block, which the checker copies into the complement arms (then `els` is emptied).
-    pub form: MatchForm, pub els: Vec<Stmt>,
+    pub form: MatchForm,
+    pub els: Vec<Stmt>,
     /// R-6e-31h (SD-LANG-12): set by the checker when the scrutinee is a borrowed `Option<String>` / `Option<[T]>`
     /// place; the Some binder is a read view of the payload and nothing moves (Rust `x.as_deref()`).
     pub borrow: bool,
     /// The Some binder exclusively borrows an inout option's record payload.
-    pub mutable_option: bool }
+    pub mutable_option: bool,
+}
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Par { pub line: i64, pub col: i64, pub calls: Vec<Expr> }
+pub struct Par {
+    pub line: i64,
+    pub col: i64,
+    pub calls: Vec<Expr>,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stmt {
@@ -898,9 +1247,17 @@ pub struct Function {
     /// Parameter names and dotted paths to owned buffer fields.
     pub borrow_from: Option<Vec<String>>,
     pub borrowed_result: bool,
-    pub line: i64, pub col: i64, pub name: String, pub params: Vec<Param>, pub ret: Type,
-    pub effects: Vec<String>, pub requires: Vec<Expr>, pub ensures: Vec<Expr>, pub body: Vec<Stmt>,
-    pub ret_refine: Option<Refinement>, pub tparams: Vec<TParam>,
+    pub line: i64,
+    pub col: i64,
+    pub name: String,
+    pub params: Vec<Param>,
+    pub ret: Type,
+    pub effects: Vec<String>,
+    pub requires: Vec<Expr>,
+    pub ensures: Vec<Expr>,
+    pub body: Vec<Stmt>,
+    pub ret_refine: Option<Refinement>,
+    pub tparams: Vec<TParam>,
     /// G6 A0: Some for a `trusted rust fn`.
     pub foreign: Option<ForeignInfo>,
     /// G9 A0: the `decreases Expr` clause of the function header (None = absent).
@@ -929,11 +1286,17 @@ pub struct Function {
 impl Function {
     /// A trusted optional owner is unpacked at the call, before it can escape its loan.
     pub(crate) fn scoped_option(&self) -> Option<&str> {
-        if !self.trusted() || self.borrow_from.is_none() || self.borrowed_result { return None; }
+        if !self.trusted() || self.borrow_from.is_none() || self.borrowed_result {
+            return None;
+        }
         self.ret.strip_prefix("option<")?.strip_suffix('>')
     }
 
-    pub fn trusted(&self) -> bool { self.foreign.as_ref().is_some_and(|f| f.kind != ForeignKind::Internal) }
+    pub fn trusted(&self) -> bool {
+        self.foreign
+            .as_ref()
+            .is_some_and(|f| f.kind != ForeignKind::Internal)
+    }
     pub(crate) fn has_places(&self) -> bool {
         fn block(body: &[Stmt]) -> bool {
             body.iter().any(|st| match st {
@@ -963,9 +1326,12 @@ impl Function {
             Expr::Move(m) if m.fields.is_empty() => &m.name,
             _ => return false,
         };
-        self.borrow_from.as_ref().is_some_and(|from| from.contains(name))
-            && self.params.iter().any(|p| p.name == *name && p.mode_pos.is_some()
-                && crate::typeinfo::is_array_name(&p.ty))
+        self.borrow_from
+            .as_ref()
+            .is_some_and(|from| from.contains(name))
+            && self.params.iter().any(|p| {
+                p.name == *name && p.mode_pos.is_some() && crate::typeinfo::is_array_name(&p.ty)
+            })
     }
 
     /// Only `buf = resize(buf, ..)` on such a buffer may shrink it in place (Python `Call.resize_scratch`).
@@ -995,11 +1361,18 @@ pub struct G9Meta {
 
 /// `mod name;` (vast.ModDecl). line/col = the `mod` token.
 #[derive(Debug, Clone, PartialEq)]
-pub struct ModDecl { pub line: i64, pub col: i64, pub name: String }
+pub struct ModDecl {
+    pub line: i64,
+    pub col: i64,
+    pub name: String,
+}
 
 /// A top-level item of one file, in source order: an index into `Program.functions` / `Program.types` (Python `Program.items`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Item { Fn(usize), Ty(usize) }
+pub enum Item {
+    Fn(usize),
+    Ty(usize),
+}
 
 /// G4 A2: the explicit-mode attributes of one concrete function (Python `pub` / `host_entry` / `disp` set by mono).
 #[derive(Debug, Clone, PartialEq)]
@@ -1057,7 +1430,12 @@ pub struct Program {
 
 /// P9b: how a method takes its receiver (`self`, `inout self`, `take self`), or none (an associated function).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Receiver { None, Read, Inout, Take }
+pub enum Receiver {
+    None,
+    Read,
+    Inout,
+    Take,
+}
 
 /// P9b: one function of an `impl Owner { .. }` block; `func` is its lowered name `Owner__name`. In explicit mode
 /// the loader replaces `owner` and `func` by their identities (`crate::m::Owner`, `crate::m::Owner__name`), and the

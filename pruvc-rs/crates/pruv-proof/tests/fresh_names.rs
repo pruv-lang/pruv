@@ -14,8 +14,16 @@ fn fresh_and_declared_constants_print_apart() {
     s.add(&fresh.eq(&declared).not());
     let text = s.to_smt2();
     assert!(text.contains("(declare-fun x!0 () Int)"), "{}", text);
-    assert!(text.contains("(declare-fun |~x!") || text.contains("(declare-fun ~x!"), "{}", text);
-    assert!(!text.contains("(= x!0 x!0)"), "the text merged a fresh constant and a declared one:\n{}", text);
+    assert!(
+        text.contains("(declare-fun |~x!") || text.contains("(declare-fun ~x!"),
+        "{}",
+        text
+    );
+    assert!(
+        !text.contains("(= x!0 x!0)"),
+        "the text merged a fresh constant and a declared one:\n{}",
+        text
+    );
     assert_eq!(text.matches("(declare-fun ").count(), 2, "{}", text);
     assert!(smt2_reads_back(&text), "{}", text);
 }

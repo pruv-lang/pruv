@@ -55,6 +55,10 @@ fn main() {
         fs::write(out.join("rt_rust_count.o"), b"").unwrap();
     } else {
         build_variant(&out, "malloc_count", &["PRUV_COUNT_ALLOCS"]);
-        build_variant(&out, "rust_count", &["PRUV_RUST_ALLOCATOR", "PRUV_COUNT_ALLOCS"]);
+        build_variant(
+            &out,
+            "rust_count",
+            &["PRUV_RUST_ALLOCATOR", "PRUV_COUNT_ALLOCS"],
+        );
     }
 }

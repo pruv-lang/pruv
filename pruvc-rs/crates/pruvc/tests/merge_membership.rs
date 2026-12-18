@@ -10,11 +10,23 @@ fn check(src: &str, error: Option<&str>) {
             .arg(&input)
             .args(["--backend", backend, "--emit", ext, "-o"])
             .arg(dir.path().join(format!("test.{ext}")))
-            .output().unwrap();
-        let diag = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-        assert_eq!(output.status.success(), error.is_none(), "{backend}: {diag}");
+            .output()
+            .unwrap();
+        let diag = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            output.status.success(),
+            error.is_none(),
+            "{backend}: {diag}"
+        );
         if let Some(code) = error {
-            assert!(diag.contains(&format!("\"code\": \"{code}\"")), "{backend}: {diag}");
+            assert!(
+                diag.contains(&format!("\"code\": \"{code}\"")),
+                "{backend}: {diag}"
+            );
         }
     }
 }
@@ -74,7 +86,13 @@ pub fn pieces(text: str) -> Vec<String> ! alloc
 "#;
     check(src, None);
     check(&src.replace("split('\\n')", "lines()"), Some("ensures"));
-    check(&src.replace("out = vec_push", "if len(piece) == 0 { continue; } out = vec_push"), Some("ensures"));
+    check(
+        &src.replace(
+            "out = vec_push",
+            "if len(piece) == 0 { continue; } out = vec_push",
+        ),
+        Some("ensures"),
+    );
 }
 
 #[test]
@@ -86,7 +104,10 @@ pub fn test(x: i64) -> i64 ensures result == wrap(x) { return x; }
 "#;
     check(src, None);
     check(&src.replace("ensures result == x {", "{"), Some("ensures"));
-    check(&src.replace("== wrap(x)", "== helper(x)"), Some("call_in_contract"));
+    check(
+        &src.replace("== wrap(x)", "== helper(x)"),
+        Some("call_in_contract"),
+    );
 }
 
 #[test]
@@ -112,7 +133,10 @@ fn insert(take initial: HashSet<i64>, key: i64) -> bool ! alloc
 "#;
     check(src, None);
     check(&src.replace("len(m) == 0", "len(m) == 1"), Some("ensures"));
-    check(&src.replace("len(initial) == 0", "len(initial) == 1"), Some("ensures"));
+    check(
+        &src.replace("len(initial) == 0", "len(initial) == 1"),
+        Some("ensures"),
+    );
 }
 
 #[test]
@@ -125,8 +149,14 @@ fn low_bit(a: [i64]) -> bool
     check(src, None);
     check(&src.replace("a[i]", "a[i + 1]"), Some("contract_domain"));
     check(&src.replace("a[i]", "(a[i] + 1)"), Some("contract_domain"));
-    check(&src.replace("a[i] & 1", "1 & (a[i] + 1)"), Some("contract_domain"));
-    check(&src.replace("a[i] & 1", "1 >> a[i]"), Some("contract_domain"));
+    check(
+        &src.replace("a[i] & 1", "1 & (a[i] + 1)"),
+        Some("contract_domain"),
+    );
+    check(
+        &src.replace("a[i] & 1", "1 >> a[i]"),
+        Some("contract_domain"),
+    );
 }
 
 #[test]
@@ -148,7 +178,10 @@ pub fn first(text: str) -> u32
 }
 "#;
     check(src, None);
-    check(&src.replace("text[2] == 128", "text[2] == 129"), Some("ensures"));
+    check(
+        &src.replace("text[2] == 128", "text[2] == 129"),
+        Some("ensures"),
+    );
     check(&src.replace("128512", "128513"), Some("ensures"));
 }
 
@@ -179,7 +212,10 @@ pub fn shell_quote(s: str) -> String ! alloc
 }
 "#;
     check(src, None);
-    check(&src.replace("s[k] == 39", "s[k] == 169"), Some("invariant_preserved"));
+    check(
+        &src.replace("s[k] == 39", "s[k] == 169"),
+        Some("invariant_preserved"),
+    );
 }
 
 #[test]
@@ -192,7 +228,10 @@ pub fn prefix(text: str, end: i64) -> bool
 { return true; }
 "#;
     check(src, None);
-    check(&src.replace("text[end] == 44", "text[end] == 45"), Some("ensures"));
+    check(
+        &src.replace("text[end] == 44", "text[end] == 45"),
+        Some("ensures"),
+    );
 }
 
 #[test]
@@ -205,7 +244,10 @@ pub fn same(a: [i64], b: [i64]) -> bool
 "#;
     check(src, None);
     check(&src.replace("exists y", "forall y"), Some("ensures"));
-    check(&src.replace("a[x] == b[y]", "a[x] != b[y]"), Some("ensures"));
+    check(
+        &src.replace("a[x] == b[y]", "a[x] != b[y]"),
+        Some("ensures"),
+    );
 }
 
 #[test]
@@ -230,7 +272,10 @@ pub fn transform(path: str) -> String ! alloc
 }
 "#;
     check(src, None);
-    check(&src.replace(" + pending_low(unit)", ""), Some("invariant_preserved"));
+    check(
+        &src.replace(" + pending_low(unit)", ""),
+        Some("invariant_preserved"),
+    );
 }
 
 #[test]
@@ -296,7 +341,10 @@ pub fn kept_groups(sizes: [i64]) -> Vec<i64> ! alloc
 }
 "#;
     check(src, None);
-    check(&src.replace("sizes[i] > 0", "sizes[i] > 1"), Some("invariant_preserved"));
+    check(
+        &src.replace("sizes[i] > 0", "sizes[i] > 1"),
+        Some("invariant_preserved"),
+    );
 }
 
 #[test]
@@ -332,7 +380,10 @@ pub fn ascii_lower(text: str) -> String ! alloc
 }
 "#;
     check(src, None);
-    check(&src.replace("byte + 32", "byte + 31"), Some("invariant_preserved"));
+    check(
+        &src.replace("byte + 32", "byte + 31"),
+        Some("invariant_preserved"),
+    );
 }
 
 #[test]
@@ -410,7 +461,10 @@ pub fn cut_offset(text: str) -> usize
 }
 "#;
     check(src, None);
-    check(&src.replace("result >= 39999", "result >= 40000"), Some("ensures"));
+    check(
+        &src.replace("result >= 39999", "result >= 40000"),
+        Some("ensures"),
+    );
 }
 
 #[test]
@@ -538,7 +592,10 @@ pub fn last(text: str) -> u16
 "#;
     check(src, None);
     check(&src.replace("56832", "56833"), Some("ensures"));
-    check(&src.replace("text[3] == 128", "text[3] == 129"), Some("ensures"));
+    check(
+        &src.replace("text[3] == 128", "text[3] == 129"),
+        Some("ensures"),
+    );
 }
 
 #[test]
@@ -615,7 +672,10 @@ fn lookup(a: str, b: str) -> bool ! alloc
 }
 "#;
     check(src, None);
-    check(&src.replace("requires string_eq(a, b)", "requires len(a) == len(b)"), Some("ensures"));
+    check(
+        &src.replace("requires string_eq(a, b)", "requires len(a) == len(b)"),
+        Some("ensures"),
+    );
 }
 
 #[test]
@@ -648,7 +708,13 @@ pub fn want_children(children: [i64], overlay_free: [bool], top: i64) -> Vec<i64
 }
 "#;
     check(src, None);
-    check(&src.replace("if id != top && !overlay_free[i]", "if i > 0 && id != top && !overlay_free[i]"), Some("invariant_preserved"));
+    check(
+        &src.replace(
+            "if id != top && !overlay_free[i]",
+            "if i > 0 && id != top && !overlay_free[i]",
+        ),
+        Some("invariant_preserved"),
+    );
 }
 
 #[test]
@@ -724,7 +790,10 @@ pub fn engine_mask(engines: [i64]) -> i64
 }
 "#;
     check(src, None);
-    check(&src.replace("mask = mask + bit", "mask = mask + 0"), Some("invariant_preserved"));
+    check(
+        &src.replace("mask = mask + bit", "mask = mask + 0"),
+        Some("invariant_preserved"),
+    );
 }
 
 #[test]
@@ -815,7 +884,10 @@ pub fn build_table(flags: [i64], offs: [i64], keys: Vec<String>, web: bool, mac:
 }
 "#;
     check(src, None);
-    check(&src.replace("if flag & 1 == 0", "if c > 0 && flag & 1 == 0"), Some("invariant_preserved"));
+    check(
+        &src.replace("if flag & 1 == 0", "if c > 0 && flag & 1 == 0"),
+        Some("invariant_preserved"),
+    );
 }
 
 #[test]
@@ -894,7 +966,13 @@ pub fn default_model_swap(model: str, old_engine: i64) -> bool
 }
 "#;
     check(src, None);
-    check(&src.replace("return claude_default(trimmed);", "if len(model) == 0 { return true; } return claude_default(trimmed);"), Some("ensures"));
+    check(
+        &src.replace(
+            "return claude_default(trimmed);",
+            "if len(model) == 0 { return true; } return claude_default(trimmed);",
+        ),
+        Some("ensures"),
+    );
 }
 
 #[test]
@@ -1112,7 +1190,10 @@ pub fn append(take acc: String, s: str, a: i64, b: i64, limit: i64) -> String ! 
 }
 "#;
     check(src, None);
-    check(&src.replace("ensures (count", "ensures 1 + (count"), Some("ensures"));
+    check(
+        &src.replace("ensures (count", "ensures 1 + (count"),
+        Some("ensures"),
+    );
 }
 
 #[test]
@@ -1136,7 +1217,8 @@ pub fn tally(s: str, i: i64, w: i64) -> i64
 
 #[test]
 fn absolute_index_predicate_does_not_restart_at_append() {
-    check(r#"
+    check(
+        r#"
 fn shifted(take a: String) -> String ! alloc
   requires len(a) == 1
   requires count(k in 0..len(a): a[k] == 65 && k == 0) == 1
@@ -1144,7 +1226,9 @@ fn shifted(take a: String) -> String ! alloc
 {
   return string_push_str(move a, "A");
 }
-"#, Some("ensures"));
+"#,
+        Some("ensures"),
+    );
 }
 
 #[test]
@@ -1162,9 +1246,18 @@ pub fn full(s: str) -> bool
 { return len(s) == 0; }
 "#;
     check(src, None);
-    check(&src.replace("return len(s) == 0", "return true"), Some("ensures"));
-    check(&src.replace("is_char_boundary(s, j) ==> ", ""), Some("contract_domain"));
-    check(&src.replace("0, len(s)", "0, len(s) + 1"), Some("contract_domain"));
+    check(
+        &src.replace("return len(s) == 0", "return true"),
+        Some("ensures"),
+    );
+    check(
+        &src.replace("is_char_boundary(s, j) ==> ", ""),
+        Some("contract_domain"),
+    );
+    check(
+        &src.replace("0, len(s)", "0, len(s) + 1"),
+        Some("contract_domain"),
+    );
     let cuts = r#"
 pub fn cuts(s: str) -> bool
   requires string_eq(s, "é")
@@ -1175,7 +1268,10 @@ pub fn cuts(s: str) -> bool
     check(cuts, None);
     check(&cuts.replace("s, 0, 2", "s, 1, 2"), Some("contract_domain"));
     check(&cuts.replace("s, 0, 2", "s, 0, 1"), Some("contract_domain"));
-    check("fn bad(a: [u8]) -> bool ensures string_eq(subview(a, 0, 0), \"\") { return true; }", Some("type_mismatch"));
+    check(
+        "fn bad(a: [u8]) -> bool ensures string_eq(subview(a, 0, 0), \"\") { return true; }",
+        Some("type_mismatch"),
+    );
 }
 
 #[test]
@@ -1201,17 +1297,21 @@ pub fn join(items: Vec<String>) -> String ! alloc
 "#;
     check(src, None);
     // A negative suffix can cancel an earlier item.
-    check(r#"
+    check(
+        r#"
 fn signed(items: Vec<String>) -> bool
   requires len(items) == 2 && len(items[0]) == 2 && len(items[1]) == 0
   ensures sum(k in 0..1: len(items[k]) + (-1)) <= sum(k in 0..len(items): len(items[k]) + (-1))
 { return true; }
-"#, Some("ensures"));
+"#,
+        Some("ensures"),
+    );
 }
 
 #[test]
 fn group_lengths_bound_distinct_insertions() {
-    check(r#"
+    check(
+        r#"
 pub struct Group { urls: Vec<String> }
 pub fn unique(groups: Vec<Group>) -> i64 ! alloc
   requires sum(k in 0..len(groups): len(groups[k].urls)) <= 1099511627776
@@ -1240,21 +1340,28 @@ pub fn unique(groups: Vec<Group>) -> i64 ! alloc
     }
     return len(seen);
 }
-"#, None);
+"#,
+        None,
+    );
 }
 
 #[test]
 fn nested_group_indices_reuse_each_index_guard() {
     let index = (0..20).fold("k".to_owned(), |i, _| format!("len(groups[{i}].urls)"));
-    let src = format!(r#"
+    let src = format!(
+        r#"
 pub struct Group {{ urls: Vec<String> }}
 pub fn nested(groups: Vec<Group>) -> bool
   requires len(groups) == 1 && len(groups[0].urls) == 0
   ensures forall k in 0..1: {index} >= 0
 {{ return true; }}
-"#);
+"#
+    );
     check(&src, None);
-    check(&src.replace(&index, "len(groups[k + 1].urls)"), Some("contract_domain"));
+    check(
+        &src.replace(&index, "len(groups[k + 1].urls)"),
+        Some("contract_domain"),
+    );
 }
 
 #[test]
@@ -1271,7 +1378,10 @@ pub fn confidence_round(confidence: f64) -> usize
     check(src, None);
     let tie = src.replace("confidence <= 100.0", "confidence == 0.5");
     check(&tie.replace("whole >= 0.5", "whole > 0.5"), Some("ensures"));
-    check(&tie.replace("confidence <= 0.5", "confidence < 0.5"), Some("ensures"));
+    check(
+        &tie.replace("confidence <= 0.5", "confidence < 0.5"),
+        Some("ensures"),
+    );
 }
 
 #[test]
@@ -1294,7 +1404,10 @@ pub fn append(take initial: String, n: usize) -> String ! alloc
 }
 "#;
     check(src, None);
-    check(&src.replace("return move out", "return move initial"), Some("foreign_move"));
+    check(
+        &src.replace("return move out", "return move initial"),
+        Some("foreign_move"),
+    );
 }
 
 #[test]
@@ -1318,7 +1431,8 @@ pub fn scroll(top: f64, height: f64, client: f64) -> Verdict
 
 #[test]
 fn midpoint_has_a_finite_integer_conversion() {
-    check(r#"
+    check(
+        r#"
 pub fn time(from: f64, to: f64, frames: i64, index: i64) -> i64
   requires 0.0 <= from && from < to && to <= 9007199254740991.0
   requires 1 <= frames && frames <= 8 && 0 <= index && index < frames
@@ -1337,12 +1451,15 @@ pub fn time(from: f64, to: f64, frames: i64, index: i64) -> i64
     assert 0.0 <= rounded && rounded <= 288230376151711744.0;
     return i64(rounded);
 }
-"#, None);
+"#,
+        None,
+    );
 }
 
 #[test]
 fn saved_pin_position_is_the_filtered_prefix_length() {
-    check(r#"
+    check(
+        r#"
 pub fn save_pins(agent: [bool], web: [bool], pinned: [bool]) -> Vec<i64> ! alloc
     requires len(agent) == len(web) && len(agent) == len(pinned)
     ensures forall k in 0..len(agent): !agent[k] && web[k] && pinned[k] ==> count(j in 0..k: !agent[j] && web[j] && pinned[j]) < len(result) && result[count(j in 0..k: !agent[j] && web[j] && pinned[j])] == count(j in 0..k: !agent[j] && web[j])
@@ -1372,7 +1489,9 @@ pub fn save_pins(agent: [bool], web: [bool], pinned: [bool]) -> Vec<i64> ! alloc
     return move out;
 }
 
-"#, None);
+"#,
+        None,
+    );
 }
 
 #[test]
@@ -1393,8 +1512,14 @@ fn used(s: str) -> i64
     let lines = src.replace("split('\\0')", "lines()");
     check(&lines, None);
     // A final line need not have a terminator.
-    check(&lines.replace("+ len(piece)", "+ len(piece) + 1"), Some("invariant_preserved"));
-    check(&src.replace("+ len(piece)", "+ 2 * len(piece)"), Some("invariant_preserved"));
+    check(
+        &lines.replace("+ len(piece)", "+ len(piece) + 1"),
+        Some("invariant_preserved"),
+    );
+    check(
+        &src.replace("+ len(piece)", "+ 2 * len(piece)"),
+        Some("invariant_preserved"),
+    );
 }
 
 #[test]
@@ -1408,12 +1533,15 @@ fn budget(xs: Vec<Vec<String>>, ys: Vec<Vec<String>>, start: i64) -> bool
 { return true; }
 "#;
     check(src, None);
-    check(r#"
+    check(
+        r#"
 fn signed(xs: Vec<String>) -> bool
   requires len(xs) == 1 && len(xs[0]) == 0
   ensures sum(k in 0..len(xs): len(xs[k]) + (-1)) >= 0
 { return true; }
-"#, Some("ensures"));
+"#,
+        Some("ensures"),
+    );
 }
 
 #[test]
@@ -1442,7 +1570,8 @@ fn shift(inout slots: Vec<usize>, inout counts: Vec<usize>, pos: usize, to: usiz
 #[test]
 fn shifted_count_changes_when_the_last_slot_is_written() {
     // The write at 2 affects k = 1 even though 2 is outside 0..2.
-    check(r#"
+    check(
+        r#"
 fn update(inout a: Vec<usize>) -> ()
   requires len(a) == 3 && a[0] == 0 && a[1] == 0 && a[2] == 0
   requires forall c in 0..2: count(k in 0..2: a[k + 1] == c) == (if c == 0 { 2 } else { 0 })
@@ -1450,12 +1579,15 @@ fn update(inout a: Vec<usize>) -> ()
 {
   a[2] = 1;
 }
-"#, Some("ensures"));
+"#,
+        Some("ensures"),
+    );
 }
 
 #[test]
 fn trimmed_ranges_cover_every_nonblank_unit_in_order() {
-    check(r#"
+    check(
+        r#"
 pub fn is_ws(c: i64) -> bool
   ensures result == ((9 <= c && c <= 13) || c == 32 || c == 160 || c == 5760 || (8192 <= c && c <= 8202) || c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288 || c == 65279)
 {
@@ -1548,12 +1680,15 @@ pub fn split_bounds(s: [u16], max: i64) -> [i64] ! alloc
   if a < b { arr_push(inout out, a, b); }
   return out;
 }
-"#, None);
+"#,
+        None,
+    );
 }
 
 #[test]
 fn last_valid_windows_have_consecutive_suffix_ranks() {
-    check(r#"
+    check(
+        r#"
 pub fn max_windows() -> usize ensures result == 12 { return 12; }
 pub struct Rect { x: i64, y: i64, width: i64, height: i64 }
 pub struct RawWindow { target_ok: bool, numbers_ok: bool, bounds: Rect, maximized: bool, slot: Option<i64> }
@@ -1615,12 +1750,15 @@ pub fn window_plan(ws: Vec<RawWindow>) -> Vec<usize> ! alloc
     }
     return move output;
 }
-"#, None);
+"#,
+        None,
+    );
 }
 
 #[test]
 fn focus_prefers_the_first_match_then_searches_backwards() {
-    check(r#"
+    check(
+        r#"
 pub fn none_code() -> i64 ensures result == 0 { return 0; }
 pub fn host_code() -> i64 ensures result == 1 { return 1; }
 pub fn act_code() -> i64 ensures result == 2 { return 2; }
@@ -1717,12 +1855,15 @@ pub fn restore_target(focus_key: i64, still_focused: bool, focus_index: i64, wan
     }
     return Target { code: host_code(), row: -1 };
 }
-"#, None);
+"#,
+        None,
+    );
 }
 
 #[test]
 fn utf16_limits_count_four_byte_leads_twice() {
-    check(r#"
+    check(
+        r#"
 fn width(c: u8) -> usize
     ensures result <= 2
     ensures (result == 0) == (128 <= c && c < 192)
@@ -1754,12 +1895,15 @@ pub fn utf16_fits(s: str, max: usize) -> bool
     }
     return true;
 }
-"#, None);
+"#,
+        None,
+    );
 }
 
 #[test]
 fn every_import_key_respects_the_utf16_cap() {
-    check(r#"
+    check(
+        r#"
 fn width(c: i64) -> i64
     ensures 0 <= result && result <= 2
     ensures (result == 0) == (128 <= c && c < 192)
@@ -1822,5 +1966,7 @@ pub fn import_keys_ok(keys: Vec<String>, original_len: usize) -> bool
     }
     return true;
 }
-"#, None);
+"#,
+        None,
+    );
 }

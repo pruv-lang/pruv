@@ -36,7 +36,10 @@ impl Touch {
         match (self, other) {
             (Touch::Part(mut a), Touch::Part(b)) => {
                 for (k, v) in b {
-                    let t = match a.remove(&k) { Some(x) => x.merge(v), None => v };
+                    let t = match a.remove(&k) {
+                        Some(x) => x.merge(v),
+                        None => v,
+                    };
                     a.insert(k, t);
                 }
                 Touch::Part(a)
@@ -90,32 +93,72 @@ struct Ctx<'a> {
 }
 
 /// The touch of every read user-record / enum / Vec-of-those parameter of the host entries that is not `All`.
-pub(crate) fn entry_touch(prog: &Program, entries: &HashSet<String>, table: &TypeTable, recursive: &dyn Fn(&str) -> bool, ext: bool) -> HashMap<(String, String), Touch> {
+pub(crate) fn entry_touch(
+    prog: &Program,
+    entries: &HashSet<String>,
+    table: &TypeTable,
+    recursive: &dyn Fn(&str) -> bool,
+    ext: bool,
+) -> HashMap<(String, String), Touch> {
     entry_touch_impl(prog, entries, table, recursive, ext, false)
 }
 
 /// Direct record views still validate every length, including those used only in
 /// erased proof code. Compute what must be materialized separately from that walk.
-pub(crate) fn binding_touch(prog: &Program, entries: &HashSet<String>, table: &TypeTable, recursive: &dyn Fn(&str) -> bool) -> HashMap<(String, String), Touch> {
+pub(crate) fn binding_touch(
+    prog: &Program,
+    entries: &HashSet<String>,
+    table: &TypeTable,
+    recursive: &dyn Fn(&str) -> bool,
+) -> HashMap<(String, String), Touch> {
     entry_touch_impl(prog, entries, table, recursive, false, true)
 }
 
-fn entry_touch_impl(prog: &Program, entries: &HashSet<String>, table: &TypeTable, recursive: &dyn Fn(&str) -> bool, ext: bool, bindings: bool) -> HashMap<(String, String), Touch> {
-    let mut cx = Ctx { fns: prog.functions.iter().map(|f| (f.name.as_str(), f)).collect(), table, recursive, memo: HashMap::new(), busy: HashSet::new(), proof: proof_read_set(prog), ext, direct: false };
+fn entry_touch_impl(
+    prog: &Program,
+    entries: &HashSet<String>,
+    table: &TypeTable,
+    recursive: &dyn Fn(&str) -> bool,
+    ext: bool,
+    bindings: bool,
+) -> HashMap<(String, String), Touch> {
+    let mut cx = Ctx {
+        fns: prog
+            .functions
+            .iter()
+            .map(|f| (f.name.as_str(), f))
+            .collect(),
+        table,
+        recursive,
+        memo: HashMap::new(),
+        busy: HashSet::new(),
+        proof: proof_read_set(prog),
+        ext,
+        direct: false,
+    };
     let mut direct = Vec::new();
     let mut out = HashMap::new();
     for f in prog.functions.iter().filter(|f| entries.contains(&f.name)) {
         for p in &f.params {
-            if user_root(&cx, &p.ty).is_none() || !reaches_buffer(table, &p.ty, &mut HashSet::new()) {
+            if user_root(&cx, &p.ty).is_none() || !reaches_buffer(table, &p.ty, &mut HashSet::new())
+            {
                 continue;
             }
-            if bindings && !p.take && p.mode_pos.is_none()
+            if bindings
+                && !p.take
+                && p.mode_pos.is_none()
                 && (matches!(table.decl(&p.ty), Some(TypeDecl::Struct(_)))
-                    || crate::llvmgen::host_option_payload(&p.ty).is_some_and(|t| matches!(table.decl(t), Some(TypeDecl::Struct(_))))) {
+                    || crate::llvmgen::host_option_payload(&p.ty)
+                        .is_some_and(|t| matches!(table.decl(t), Some(TypeDecl::Struct(_)))))
+            {
                 direct.push((f, p));
                 continue;
             }
-            let t = if p.take { take_touch(&mut cx, f, p) } else { param_touch(&mut cx, &f.name, &p.name) };
+            let t = if p.take {
+                take_touch(&mut cx, f, p)
+            } else {
+                param_touch(&mut cx, &f.name, &p.name)
+            };
             if !t.is_all() {
                 out.insert((f.name.clone(), p.name.clone()), t);
             }
@@ -127,7 +170,9 @@ fn entry_touch_impl(prog: &Program, entries: &HashSet<String>, table: &TypeTable
     cx.direct = true;
     for (f, p) in direct {
         let t = param_touch(&mut cx, &f.name, &p.name);
-        if !t.is_all() { out.insert((f.name.clone(), p.name.clone()), t); }
+        if !t.is_all() {
+            out.insert((f.name.clone(), p.name.clone()), t);
+        }
     }
     out
 }
@@ -136,13 +181,23 @@ fn entry_touch_impl(prog: &Program, entries: &HashSet<String>, table: &TypeTable
 /// over String): (is a vector, element type key).
 fn user_root(cx: &Ctx<'_>, ty: &str) -> Option<(bool, String)> {
     let g = GType::from_key(ty);
-    let (vec, elem) = if g.name == "vec" && g.args.len() == 1 { (true, g.args[0].clone()) } else { (false, g) };
+    let (vec, elem) = if g.name == "vec" && g.args.len() == 1 {
+        (true, g.args[0].clone())
+    } else {
+        (false, g)
+    };
     let ok = |e: &GType| match cx.table.decl(&e.name) {
-        Some(TypeDecl::Struct(s)) => !s.sealed && s.host.is_none() && s.tparams.is_empty() && !(cx.recursive)(&e.name),
+        Some(TypeDecl::Struct(s)) => {
+            !s.sealed && s.host.is_none() && s.tparams.is_empty() && !(cx.recursive)(&e.name)
+        }
         Some(TypeDecl::Enum(en)) => en.tparams.is_empty() && !(cx.recursive)(&e.name),
         _ => false,
     };
-    let fine = ok(&elem) || !vec && elem.name == "option" && elem.args.len() == 1 && (elem.args[0].name == "string" || ok(&elem.args[0]));
+    let fine = ok(&elem)
+        || !vec
+            && elem.name == "option"
+            && elem.args.len() == 1
+            && (elem.args[0].name == "string" || ok(&elem.args[0]));
     fine.then(|| (vec, elem.to_key()))
 }
 
@@ -155,9 +210,15 @@ pub(crate) fn reaches_buffer(table: &TypeTable, ty: &str, seen: &mut HashSet<Str
 fn reaches_g(table: &TypeTable, g: &GType, seen: &mut HashSet<String>) -> bool {
     if matches!(g.name.as_str(), "option" | "result") || crate::gtype::is_tuple_name(&g.name) {
         return g.args.iter().any(|a| reaches_g(table, a, seen))
-            || table.decl(&g.name).is_some_and(|_| reaches_decl(table, &g.name, seen));
+            || table
+                .decl(&g.name)
+                .is_some_and(|_| reaches_decl(table, &g.name, seen));
     }
-    if g.name == "bool" || g.name == "f64" || g.name == "unit" || crate::intwidth::of(&g.name).is_some() {
+    if g.name == "bool"
+        || g.name == "f64"
+        || g.name == "unit"
+        || crate::intwidth::of(&g.name).is_some()
+    {
         return false;
     }
     match table.decl(&g.name) {
@@ -172,7 +233,11 @@ fn reaches_decl(table: &TypeTable, name: &str, seen: &mut HashSet<String>) -> bo
     }
     match table.decl(name) {
         Some(TypeDecl::Struct(s)) => s.fields.iter().any(|f| reaches_buffer(table, &f.ty, seen)),
-        Some(TypeDecl::Enum(e)) => e.variants.iter().flat_map(|v| &v.fields).any(|f| reaches_buffer(table, &f.ty, seen)),
+        Some(TypeDecl::Enum(e)) => e
+            .variants
+            .iter()
+            .flat_map(|v| &v.fields)
+            .any(|f| reaches_buffer(table, &f.ty, seen)),
         _ => true,
     }
 }
@@ -180,8 +245,13 @@ fn reaches_decl(table: &TypeTable, name: &str, seen: &mut HashSet<String>) -> bo
 fn plain_param<'a>(cx: &Ctx<'a>, fname: &str, pname: &str) -> Option<(&'a Function, &'a Param)> {
     let f = *cx.fns.get(fname)?;
     let p = f.params.iter().find(|p| p.name == pname)?;
-    (f.foreign.is_none() && !f.trusted() && !p.take && p.mode_pos.is_none()
-        && (cx.direct || !p.proof_read && !cx.proof.contains(&(fname.to_string(), pname.to_string())))).then_some((f, p))
+    (f.foreign.is_none()
+        && !f.trusted()
+        && !p.take
+        && p.mode_pos.is_none()
+        && (cx.direct
+            || !p.proof_read && !cx.proof.contains(&(fname.to_string(), pname.to_string()))))
+    .then_some((f, p))
 }
 
 fn param_touch(cx: &mut Ctx<'_>, fname: &str, pname: &str) -> Touch {
@@ -201,7 +271,11 @@ fn param_touch(cx: &mut Ctx<'_>, fname: &str, pname: &str) -> Touch {
         },
         None => Touch::All,
     };
-    let t = if t.size(TOUCH_CAP) > TOUCH_CAP { Touch::All } else { t };
+    let t = if t.size(TOUCH_CAP) > TOUCH_CAP {
+        Touch::All
+    } else {
+        t
+    };
     cx.busy.remove(&key);
     cx.memo.insert(key, t.clone());
     t
@@ -210,23 +284,35 @@ fn param_touch(cx: &mut Ctx<'_>, fname: &str, pname: &str) -> Touch {
 /// PERF-14 S2: a `take` parameter of a host entry (never of an internal callee: an internal call's result is not
 /// handed to the host, review B2). Same exclusions as `plain_param` but `take`; a contract on `result` keeps the walk.
 fn take_touch(cx: &mut Ctx<'_>, f: &Function, p: &Param) -> Touch {
-    if !cx.ext || f.foreign.is_some() || f.trusted() || p.mode_pos.is_some() || p.proof_read
-        || cx.proof.contains(&(f.name.clone(), p.name.clone())) || !f.ensures.is_empty() {
+    if !cx.ext
+        || f.foreign.is_some()
+        || f.trusted()
+        || p.mode_pos.is_some()
+        || p.proof_read
+        || cx.proof.contains(&(f.name.clone(), p.name.clone()))
+        || !f.ensures.is_empty()
+    {
         return Touch::All;
     }
     let t = match user_root(cx, &p.ty) {
         Some((vec, elem)) => scan(cx, f, &p.name, vec, &elem, true),
         None => Touch::All,
     };
-    if t.size(TOUCH_CAP) > TOUCH_CAP { Touch::All } else { t }
+    if t.size(TOUCH_CAP) > TOUCH_CAP {
+        Touch::All
+    } else {
+        t
+    }
 }
 
 /// PERF-14 S2: the one alias `A` of `let [mut] A = move q;` (bound once, q not mentioned elsewhere is checked by scan).
 fn take_alias(stmts: &[Stmt], q: &str) -> Option<String> {
     let mut found: Vec<String> = Vec::new();
-    walk_stmts(stmts, &mut |n| if let Node::Let(l) = n {
-        if !l.ghost && matches!(&l.value, Expr::Move(v) if v.name == q && v.fields.is_empty()) {
-            found.push(l.name.clone());
+    walk_stmts(stmts, &mut |n| {
+        if let Node::Let(l) = n {
+            if !l.ghost && matches!(&l.value, Expr::Move(v) if v.name == q && v.fields.is_empty()) {
+                found.push(l.name.clone());
+            }
         }
     });
     (found.len() == 1).then(|| found.remove(0))
@@ -234,24 +320,43 @@ fn take_alias(stmts: &[Stmt], q: &str) -> Option<String> {
 
 fn push_of<'a>(e: &'a Expr, a: &str, user: &dyn Fn(&str) -> bool) -> Option<&'a Expr> {
     match e {
-        Expr::Call(c) if c.name == "vec_push" && !user(&c.name) && c.args.len() == 2
-            && matches!(&c.args[0], Expr::Move(v) if v.name == a && v.fields.is_empty()) => Some(&c.args[0]),
+        Expr::Call(c)
+            if c.name == "vec_push"
+                && !user(&c.name)
+                && c.args.len() == 2
+                && matches!(&c.args[0], Expr::Move(v) if v.name == a && v.fields.is_empty()) =>
+        {
+            Some(&c.args[0])
+        }
         _ => None,
     }
 }
 
 /// PERF-14 S2: the mentions of alias `a` that hand the vector back to the host whole: `return A`, `return move A`,
 /// `return vec_push(move A, x)` and `A = vec_push(move A, x)` (the assignment keeps it the same alias).
-fn host_moves(stmts: &[Stmt], a: &str, user: &dyn Fn(&str) -> bool, out: &mut HashSet<*const Expr>) {
+fn host_moves(
+    stmts: &[Stmt],
+    a: &str,
+    user: &dyn Fn(&str) -> bool,
+    out: &mut HashSet<*const Expr>,
+) {
     for s in stmts {
         match s {
             Stmt::Return(r) => match &r.value {
-                Some(e) if is_name(e, a) => { out.insert(e as *const Expr); }
-                Some(e) => if let Some(m) = push_of(e, a, user) { out.insert(m as *const Expr); },
+                Some(e) if is_name(e, a) => {
+                    out.insert(e as *const Expr);
+                }
+                Some(e) => {
+                    if let Some(m) = push_of(e, a, user) {
+                        out.insert(m as *const Expr);
+                    }
+                }
                 None => {}
             },
             Stmt::Assign(x) if x.name == a && !x.deref => {
-                if let Some(m) = push_of(&x.value, a, user) { out.insert(m as *const Expr); }
+                if let Some(m) = push_of(&x.value, a, user) {
+                    out.insert(m as *const Expr);
+                }
             }
             Stmt::If(i) => {
                 host_moves(&i.then, a, user, out);
@@ -271,11 +376,17 @@ fn host_moves(stmts: &[Stmt], a: &str, user: &dyn Fn(&str) -> bool, out: &mut Ha
 }
 
 fn is_name(e: &Expr, q: &str) -> bool {
-    matches!(e, Expr::Var(v) if v.name == q) || matches!(e, Expr::Move(v) if v.name == q && v.fields.is_empty())
+    matches!(e, Expr::Var(v) if v.name == q)
+        || matches!(e, Expr::Move(v) if v.name == q && v.fields.is_empty())
 }
 
 /// Contract expressions inside a body (loop invariants, decreases, asserts) and the match statements.
-fn collect<'a>(stmts: &'a [Stmt], contracts: &mut Vec<&'a Expr>, matches: &mut Vec<&'a Match>, rebound: &mut Vec<&'a str>) {
+fn collect<'a>(
+    stmts: &'a [Stmt],
+    contracts: &mut Vec<&'a Expr>,
+    matches: &mut Vec<&'a Match>,
+    rebound: &mut Vec<&'a str>,
+) {
     for s in stmts {
         match s {
             Stmt::Let(l) => rebound.push(&l.name),
@@ -330,14 +441,21 @@ fn assigns(stmts: &[Stmt], name: &str) -> bool {
 /// projection `b.g` (reads `g` whole) or an argument of a plain read parameter of type `S` of a Pruv function (reads
 /// what that parameter reads). Any other mention, a mention in a contract, a second binding of the name or an
 /// assignment gives `None`, and the caller keeps the whole field.
-fn binder_touch(cx: &mut Ctx<'_>, m: &Match, ty: &str, contracts: &[&Expr], rebound: &[&str]) -> Option<Touch> {
+fn binder_touch(
+    cx: &mut Ctx<'_>,
+    m: &Match,
+    ty: &str,
+    contracts: &[&Expr],
+    rebound: &[&str],
+) -> Option<Touch> {
     let g = GType::from_key(ty);
     if g.name != "option" || g.args.len() != 1 {
         return None;
     }
     let s = g.args[0].to_key();
     match cx.table.decl(&g.args[0].name) {
-        Some(TypeDecl::Struct(d)) if !d.sealed && d.host.is_none() && d.tparams.is_empty() && !(cx.recursive)(&s) => {}
+        Some(TypeDecl::Struct(d))
+            if !d.sealed && d.host.is_none() && d.tparams.is_empty() && !(cx.recursive)(&s) => {}
         _ => return None,
     }
     let mut payload = Touch::none();
@@ -373,7 +491,9 @@ fn binder_touch(cx: &mut Ctx<'_>, m: &Match, ty: &str, contracts: &[&Expr], rebo
                     payload = payload.merge(Touch::Part(mp));
                 }
                 Expr::Call(c) => {
-                    let Some(h) = cx.fns.get(c.name.as_str()).copied() else { continue };
+                    let Some(h) = cx.fns.get(c.name.as_str()).copied() else {
+                        continue;
+                    };
                     for (k, a) in c.args.iter().enumerate() {
                         if matches!(a, Expr::Var(v) if v.name == b) {
                             let t = match h.params.get(k) {
@@ -388,7 +508,10 @@ fn binder_touch(cx: &mut Ctx<'_>, m: &Match, ty: &str, contracts: &[&Expr], rebo
                 _ => {}
             }
         }
-        if nodes.iter().any(|&e| named(e) && !ok.contains(&(e as *const Expr))) {
+        if nodes
+            .iter()
+            .any(|&e| named(e) && !ok.contains(&(e as *const Expr)))
+        {
             return None;
         }
     }
@@ -421,16 +544,23 @@ fn scan(cx: &mut Ctx<'_>, f: &Function, q0: &str, vec: bool, elem: &str, take: b
     let mut handed: HashSet<*const Expr> = HashSet::new();
     let alias = if take { take_alias(&f.body, q0) } else { None };
     if take {
-        let Some(a) = alias.as_deref() else { return Touch::All };
+        let Some(a) = alias.as_deref() else {
+            return Touch::All;
+        };
         if rebound.iter().filter(|n| **n == a).count() != 1 {
             return Touch::All;
         }
         let fns = &cx.fns;
         host_moves(&f.body, a, &|n| fns.contains_key(n), &mut handed);
         // audit B1: only the alias initialiser `let A = move q;` itself (a partial `move q.f` stays a read)
-        walk_stmts(&f.body, &mut |n| if let Node::Let(l) = n {
-            if l.name == a && !l.ghost && matches!(&l.value, Expr::Move(v) if v.name == q0 && v.fields.is_empty()) {
-                handed.insert(&l.value as *const Expr);
+        walk_stmts(&f.body, &mut |n| {
+            if let Node::Let(l) = n {
+                if l.name == a
+                    && !l.ghost
+                    && matches!(&l.value, Expr::Move(v) if v.name == q0 && v.fields.is_empty())
+                {
+                    handed.insert(&l.value as *const Expr);
+                }
             }
         });
     }
@@ -439,9 +569,11 @@ fn scan(cx: &mut Ctx<'_>, f: &Function, q0: &str, vec: bool, elem: &str, take: b
     // every mention of `q` inside a contract
     let mut in_contract: HashSet<*const Expr> = HashSet::new();
     for c in &contracts {
-        walk_expr(c, &mut |n| if let Node::Expr(e) = n {
-            if is_name(e, q) || matches!(e, Expr::Move(v) if v.name == q || v.name == q0) {
-                in_contract.insert(e as *const Expr);
+        walk_expr(c, &mut |n| {
+            if let Node::Expr(e) = n {
+                if is_name(e, q) || matches!(e, Expr::Move(v) if v.name == q || v.name == q0) {
+                    in_contract.insert(e as *const Expr);
+                }
             }
         });
     }
@@ -449,7 +581,14 @@ fn scan(cx: &mut Ctx<'_>, f: &Function, q0: &str, vec: bool, elem: &str, take: b
     let elem_root = |cx: &Ctx<'_>, e: &Expr| -> Option<*const Expr> {
         if vec {
             match e {
-                Expr::Call(c) if c.name == "vec_get" && !user(cx, &c.name) && c.args.len() == 2 && is_name(&c.args[0], q) => Some(&c.args[0] as *const Expr),
+                Expr::Call(c)
+                    if c.name == "vec_get"
+                        && !user(cx, &c.name)
+                        && c.args.len() == 2
+                        && is_name(&c.args[0], q) =>
+                {
+                    Some(&c.args[0] as *const Expr)
+                }
                 _ => None,
             }
         } else {
@@ -458,7 +597,9 @@ fn scan(cx: &mut Ctx<'_>, f: &Function, q0: &str, vec: bool, elem: &str, take: b
     };
     let field_ty = |cx: &Ctx<'_>, g: &str| -> Option<String> {
         match cx.table.decl(&GType::from_key(elem).name) {
-            Some(TypeDecl::Struct(s)) => s.fields.iter().find(|x| x.name == g).map(|x| x.ty.clone()),
+            Some(TypeDecl::Struct(s)) => {
+                s.fields.iter().find(|x| x.name == g).map(|x| x.ty.clone())
+            }
             _ => None,
         }
     };
@@ -468,7 +609,9 @@ fn scan(cx: &mut Ctx<'_>, f: &Function, q0: &str, vec: bool, elem: &str, take: b
     let mut field_set: HashMap<*const Expr, Touch> = HashMap::new();
     // matches whose binders are all unused read only the tag of their scrutinee
     for m in &matches {
-        let unused = m.arms.iter().all(|a| a.pats.iter().all(|p| p.is_none()) && a.binders.iter().all(|b| !mentions(&a.body, b)));
+        let unused = m.arms.iter().all(|a| {
+            a.pats.iter().all(|p| p.is_none()) && a.binders.iter().all(|b| !mentions(&a.body, b))
+        });
         // A direct Option<S> match is a read of the tag and of the union of the
         // binder uses. The arm walk includes loop bounds, assertions and invariants.
         if cx.direct && !unused && is_name(&m.scrutinee, q) {
@@ -483,7 +626,9 @@ fn scan(cx: &mut Ctx<'_>, f: &Function, q0: &str, vec: bool, elem: &str, take: b
             // through the binder's projections (and read passes), so the payload touch is what the binder reads
             if let Expr::FieldAccess(fa) = &m.scrutinee {
                 if elem_root(cx, &fa.base).is_some() {
-                    if let Some(t) = field_ty(cx, &fa.field).and_then(|ty| binder_touch(cx, m, &ty, &contracts, &rebound)) {
+                    if let Some(t) = field_ty(cx, &fa.field)
+                        .and_then(|ty| binder_touch(cx, m, &ty, &contracts, &rebound))
+                    {
                         field_set.insert(&m.scrutinee as *const Expr, t);
                     }
                 }
@@ -491,7 +636,10 @@ fn scan(cx: &mut Ctx<'_>, f: &Function, q0: &str, vec: bool, elem: &str, take: b
             continue;
         }
         if let Some(r) = elem_root(cx, &m.scrutinee) {
-            if !matches!(cx.table.decl(&GType::from_key(elem).name), Some(TypeDecl::Struct(_))) {
+            if !matches!(
+                cx.table.decl(&GType::from_key(elem).name),
+                Some(TypeDecl::Struct(_))
+            ) {
                 handled.insert(r);
             }
         } else if let Expr::FieldAccess(fa) = &m.scrutinee {
@@ -510,7 +658,9 @@ fn scan(cx: &mut Ctx<'_>, f: &Function, q0: &str, vec: bool, elem: &str, take: b
     if cx.ext {
         for &e in &nodes {
             match e {
-                Expr::Call(c) if c.name == "string_eq" && !user(cx, &c.name) && c.args.len() == 2 => {
+                Expr::Call(c)
+                    if c.name == "string_eq" && !user(cx, &c.name) && c.args.len() == 2 =>
+                {
                     eq_ops.extend(c.args.iter().map(|a| a as *const Expr));
                 }
                 Expr::Binary(b) if matches!(b.op.as_str(), "==" | "!=") => {
@@ -525,12 +675,20 @@ fn scan(cx: &mut Ctx<'_>, f: &Function, q0: &str, vec: bool, elem: &str, take: b
     for &e in &nodes {
         let ptr = e as *const Expr;
         match e {
-            Expr::Call(c) if c.name == "len" && !user(cx, &c.name) && c.args.len() == 1 && vec && is_name(&c.args[0], q) => {
+            Expr::Call(c)
+                if c.name == "len"
+                    && !user(cx, &c.name)
+                    && c.args.len() == 1
+                    && vec
+                    && is_name(&c.args[0], q) =>
+            {
                 handled.insert(&c.args[0] as *const Expr);
                 len_ok.insert(&c.args[0] as *const Expr);
             }
             Expr::Call(c) if user(cx, &c.name) => {
-                let Some(h) = cx.fns.get(c.name.as_str()).copied() else { continue };
+                let Some(h) = cx.fns.get(c.name.as_str()).copied() else {
+                    continue;
+                };
                 for (k, a) in c.args.iter().enumerate() {
                     let hp = h.params.get(k);
                     let follow = |cx: &mut Ctx<'_>, want: &str| match hp {
@@ -542,23 +700,40 @@ fn scan(cx: &mut Ctx<'_>, f: &Function, q0: &str, vec: bool, elem: &str, take: b
                         handled.insert(r);
                         touch = std::mem::replace(&mut touch, Touch::All).merge(t);
                     } else if vec && is_name(a, q) {
-                        let ty = f.params.iter().find(|p| p.name == q0).map(|p| p.ty.clone()).unwrap_or_default();
+                        let ty = f
+                            .params
+                            .iter()
+                            .find(|p| p.name == q0)
+                            .map(|p| p.ty.clone())
+                            .unwrap_or_default();
                         let t = follow(cx, &ty);
                         handled.insert(a as *const Expr);
                         touch = std::mem::replace(&mut touch, Touch::All).merge(t);
                     } else if let Expr::FieldAccess(fa) = a {
                         // The pre-order walk propagates the callee summary up a chain of fields.
                         let mut base = &*fa.base;
-                        while let Expr::FieldAccess(parent) = base { base = &parent.base; }
-                        if elem_root(cx, base).is_none() { continue; }
-                        let ty = fa.ty.clone().or_else(|| elem_root(cx, &fa.base).and_then(|_| field_ty(cx, &fa.field)));
-                        let t = match ty { Some(ty) => follow(cx, &ty), None => Touch::All };
+                        while let Expr::FieldAccess(parent) = base {
+                            base = &parent.base;
+                        }
+                        if elem_root(cx, base).is_none() {
+                            continue;
+                        }
+                        let ty = fa.ty.clone().or_else(|| {
+                            elem_root(cx, &fa.base).and_then(|_| field_ty(cx, &fa.field))
+                        });
+                        let t = match ty {
+                            Some(ty) => follow(cx, &ty),
+                            None => Touch::All,
+                        };
                         field_set.insert(a as *const Expr, t);
                     }
                 }
             }
-            Expr::FieldAccess(fa) if eq_ops.contains(&ptr)
-                && matches!(field_ty(cx, &fa.field).as_deref(), Some("string" | "str")) && elem_root(cx, &fa.base).is_some() => {
+            Expr::FieldAccess(fa)
+                if eq_ops.contains(&ptr)
+                    && matches!(field_ty(cx, &fa.field).as_deref(), Some("string" | "str"))
+                    && elem_root(cx, &fa.base).is_some() =>
+            {
                 // EqOnly: no bound on this field is used, so it is not walked (no entry in the map)
                 if let Some(r) = elem_root(cx, &fa.base) {
                     handled.insert(r);
@@ -573,7 +748,9 @@ fn scan(cx: &mut Ctx<'_>, f: &Function, q0: &str, vec: bool, elem: &str, take: b
                     let t = if cx.direct && in_contract.contains(&r) {
                         len_ok.insert(r);
                         Touch::All
-                    } else { field_set.get(&ptr).cloned().unwrap_or(Touch::All) };
+                    } else {
+                        field_set.get(&ptr).cloned().unwrap_or(Touch::All)
+                    };
                     let mut m = BTreeMap::new();
                     m.insert(fa.field.clone(), t);
                     touch = std::mem::replace(&mut touch, Touch::All).merge(Touch::Part(m));
@@ -581,10 +758,15 @@ fn scan(cx: &mut Ctx<'_>, f: &Function, q0: &str, vec: bool, elem: &str, take: b
                     // `root.inner.used` needs the inner record but not its unused siblings.
                     // Stop at opaque or recursive layouts. Any separate whole-record
                     // use merges All into the same path, including across branches.
-                    if parent.ty.as_deref().is_some_and(|ty| matches!(user_root(cx, ty), Some((false, _)))
-                        && matches!(cx.table.decl(ty), Some(TypeDecl::Struct(_)))) {
+                    if parent.ty.as_deref().is_some_and(|ty| {
+                        matches!(user_root(cx, ty), Some((false, _)))
+                            && matches!(cx.table.decl(ty), Some(TypeDecl::Struct(_)))
+                    }) {
                         let child = field_set.remove(&ptr).unwrap_or(Touch::All);
-                        field_set.insert(&*fa.base as *const Expr, Touch::Part(BTreeMap::from([(fa.field.clone(), child)])));
+                        field_set.insert(
+                            &*fa.base as *const Expr,
+                            Touch::Part(BTreeMap::from([(fa.field.clone(), child)])),
+                        );
                     }
                 }
             }
@@ -596,7 +778,9 @@ fn scan(cx: &mut Ctx<'_>, f: &Function, q0: &str, vec: bool, elem: &str, take: b
         if !(is_name(e, q) || matches!(e, Expr::Move(v) if v.name == q || v.name == q0)) {
             continue;
         }
-        if !handled.contains(&ptr) && !handed.contains(&ptr) || in_contract.contains(&ptr) && !len_ok.contains(&ptr) {
+        if !handled.contains(&ptr) && !handed.contains(&ptr)
+            || in_contract.contains(&ptr) && !len_ok.contains(&ptr)
+        {
             return Touch::All;
         }
     }
@@ -617,7 +801,9 @@ pub fn mark_proof_reads(prog: &mut Program) {
     // calls included) may read other than through checked row-local reads keeps its entry walk after erasure
     for f in &prog.functions {
         for p in &f.params {
-            if crate::llvmgen::host_nested_vec_param(p) == Some("string") && crate::llvmgen::nested_cell_reads(f, &p.name).is_none() {
+            if crate::llvmgen::host_nested_vec_param(p) == Some("string")
+                && crate::llvmgen::nested_cell_reads(f, &p.name).is_none()
+            {
                 set.insert((f.name.clone(), p.name.clone()));
             }
         }
@@ -632,15 +818,29 @@ pub fn mark_proof_reads(prog: &mut Program) {
 /// The (function, parameter) pairs `mark_proof_reads` marks, without changing the program (codegen also applies it,
 /// so a caller that skipped `check::opaque_inline` keeps every walk a proof in the code it still holds needs).
 pub(crate) fn proof_read_set(prog: &Program) -> HashSet<(String, String)> {
-    let lemmas: HashSet<String> = prog.functions.iter().filter(|f| f.lemma).map(|f| f.name.clone()).collect();
+    let lemmas: HashSet<String> = prog
+        .functions
+        .iter()
+        .filter(|f| f.lemma)
+        .map(|f| f.name.clone())
+        .collect();
     let mut out = HashSet::new();
     for f in &prog.functions {
-        let mut vec_params: HashSet<String> = f.params.iter().filter(|p| p.ty.starts_with("vec<")).map(|p| p.name.clone()).collect();
+        let mut vec_params: HashSet<String> = f
+            .params
+            .iter()
+            .filter(|p| p.ty.starts_with("vec<"))
+            .map(|p| p.name.clone())
+            .collect();
         // PERF-14 S2: `len(A)` of an alias `let A = move q;` of a vector parameter is exempt like `len(q)`
         let mut aliases = Vec::new();
-        walk_stmts(&f.body, &mut |n| if let Node::Let(l) = n {
-            if let Expr::Move(v) = &l.value {
-                if v.fields.is_empty() && vec_params.contains(&v.name) { aliases.push(l.name.clone()); }
+        walk_stmts(&f.body, &mut |n| {
+            if let Node::Let(l) = n {
+                if let Expr::Move(v) = &l.value {
+                    if v.fields.is_empty() && vec_params.contains(&v.name) {
+                        aliases.push(l.name.clone());
+                    }
+                }
             }
         });
         // audit B2: only an alias name bound once in the function (a same-named let / binder elsewhere is another value)
@@ -655,11 +855,21 @@ pub(crate) fn proof_read_set(prog: &Program) -> HashSet<(String, String)> {
             ex(e, &mut all);
         }
         for e in &all {
-            if let Expr::Quant(x) = e { quant.push(x.var.clone()); }
+            if let Expr::Quant(x) = e {
+                quant.push(x.var.clone());
+            }
         }
-        aliases.retain(|a| bound.iter().filter(|n| **n == a.as_str()).count() == 1 && !quant.contains(a));
+        aliases.retain(|a| {
+            bound.iter().filter(|n| **n == a.as_str()).count() == 1 && !quant.contains(a)
+        });
         vec_params.extend(aliases);
-        let mut proof: Vec<&Expr> = f.requires.iter().chain(&f.ensures).chain(f.decreases.iter()).chain(f.cost.iter()).collect();
+        let mut proof: Vec<&Expr> = f
+            .requires
+            .iter()
+            .chain(&f.ensures)
+            .chain(f.decreases.iter())
+            .chain(f.cost.iter())
+            .collect();
         let mut binds: Vec<(Vec<String>, &Expr)> = Vec::new();
         proof_parts(&f.body, &lemmas, &mut proof, &mut binds);
         let mut named: HashSet<String> = HashSet::new();
@@ -689,7 +899,12 @@ pub(crate) fn proof_read_set(prog: &Program) -> HashSet<(String, String)> {
     out
 }
 
-fn proof_parts<'a>(stmts: &'a [Stmt], lemmas: &HashSet<String>, proof: &mut Vec<&'a Expr>, binds: &mut Vec<(Vec<String>, &'a Expr)>) {
+fn proof_parts<'a>(
+    stmts: &'a [Stmt],
+    lemmas: &HashSet<String>,
+    proof: &mut Vec<&'a Expr>,
+    binds: &mut Vec<(Vec<String>, &'a Expr)>,
+) {
     for s in stmts {
         match s {
             Stmt::Let(l) => {
@@ -740,8 +955,12 @@ fn proof_names(e: &Expr, exempt: &HashSet<String>, out: &mut HashSet<String>) {
         if let Expr::Call(c) = n {
             // `len(v)` of a vector parameter (its O(1) check always stays) and `is_some(x)` / `is_none(x)` (the tag
             // only, no buffer length) need no walk
-            if c.args.len() == 1 && (c.name == "len" && matches!(&c.args[0], Expr::Var(v) if exempt.contains(&v.name))
-                || matches!(c.name.as_str(), "is_some" | "is_none") && matches!(&c.args[0], Expr::Var(_))) {
+            if c.args.len() == 1
+                && (c.name == "len"
+                    && matches!(&c.args[0], Expr::Var(v) if exempt.contains(&v.name))
+                    || matches!(c.name.as_str(), "is_some" | "is_none")
+                        && matches!(&c.args[0], Expr::Var(_)))
+            {
                 skip.insert(&c.args[0] as *const Expr);
             }
         }
@@ -763,7 +982,12 @@ fn proof_names(e: &Expr, exempt: &HashSet<String>, out: &mut HashSet<String>) {
 fn ex<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
     out.push(e);
     match e {
-        Expr::Move(_) | Expr::Spent(_) | Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StrLit(_) | Expr::Var(_) => {}
+        Expr::Move(_)
+        | Expr::Spent(_)
+        | Expr::IntLit(_)
+        | Expr::BoolLit(_)
+        | Expr::StrLit(_)
+        | Expr::Var(_) => {}
         Expr::InoutArg(x) => ex(&x.expr, out),
         Expr::Unary(x) => ex(&x.operand, out),
         Expr::Binary(x) => {
@@ -851,7 +1075,9 @@ mod tests {
     #[test]
     fn doubling_records_hit_the_cap() {
         let n = 30;
-        let mut src = String::from("pub struct R0 { s: String, k: bool }\nfn g0(x: R0) -> bool { return x.k; }\n");
+        let mut src = String::from(
+            "pub struct R0 { s: String, k: bool }\nfn g0(x: R0) -> bool { return x.k; }\n",
+        );
         for i in 1..=n {
             src += &format!("pub struct R{i} {{ left: R{p}, right: R{p} }}\n", p = i - 1);
             src += &format!("fn g{i}(x: R{i}) -> bool {{ if g{p}(x.left) {{ return true; }} return g{p}(x.right); }}\n", p = i - 1);
@@ -862,14 +1088,37 @@ mod tests {
         let entries: HashSet<String> = HashSet::from(["top".to_string()]);
         let start = std::time::Instant::now();
         let touch = entry_touch(&prog, &entries, &table, &|_| false, false);
-        assert!(start.elapsed() < std::time::Duration::from_secs(5), "took {:?}", start.elapsed());
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "took {:?}",
+            start.elapsed()
+        );
         // the doubled halves are over the cap, so each is read whole (full walk); never an exponential summary
-        let t = touch.get(&("top".to_string(), "x".to_string())).cloned().unwrap_or(Touch::All);
-        assert!(t.is_all() || t.field("left").is_some_and(Touch::is_all) && t.field("right").is_some_and(Touch::is_all), "{t:?}");
+        let t = touch
+            .get(&("top".to_string(), "x".to_string()))
+            .cloned()
+            .unwrap_or(Touch::All);
+        assert!(
+            t.is_all()
+                || t.field("left").is_some_and(Touch::is_all)
+                    && t.field("right").is_some_and(Touch::is_all),
+            "{t:?}"
+        );
         // a small shape below the cap still gets a summary
-        let small = crate::parser::parse_source("pub struct R0 { s: String, k: bool }\npub fn top(x: R0) -> bool { return x.k; }\n").unwrap();
-        let t2 = entry_touch(&small, &entries, &crate::emit_common::make_type_table(&small), &|_| false, false);
-        assert!(t2.get(&("top".to_string(), "x".to_string())).is_some_and(|t| t.field("s").is_none()));
+        let small = crate::parser::parse_source(
+            "pub struct R0 { s: String, k: bool }\npub fn top(x: R0) -> bool { return x.k; }\n",
+        )
+        .unwrap();
+        let t2 = entry_touch(
+            &small,
+            &entries,
+            &crate::emit_common::make_type_table(&small),
+            &|_| false,
+            false,
+        );
+        assert!(t2
+            .get(&("top".to_string(), "x".to_string()))
+            .is_some_and(|t| t.field("s").is_none()));
     }
 }
 
@@ -889,7 +1138,13 @@ mod gapfix21_tests {
         let mut prog = crate::parser::parse_source(src).unwrap();
         crate::check::check(&mut prog).unwrap();
         let table = crate::emit_common::make_type_table(&prog);
-        let touch = entry_touch(&prog, &HashSet::from(["top".into()]), &table, &|_| false, false);
+        let touch = entry_touch(
+            &prog,
+            &HashSet::from(["top".into()]),
+            &table,
+            &|_| false,
+            false,
+        );
         let item = touch[&("top".into(), "x".into())].field("item").unwrap();
         assert!(item.field("a").is_some() && item.field("b").is_some());
         assert!(item.field("unused").is_none());
@@ -904,12 +1159,24 @@ mod gapfix21_tests {
         let mut prog = crate::parser::parse_source(src).expect("parses");
         crate::check::check(&mut prog).unwrap_or_else(|e| panic!("checks {e:?}"));
         let table = crate::emit_common::make_type_table(&prog);
-        let touch = entry_touch(&prog, &HashSet::from(["top".to_string()]), &table, &|_| false, false);
-        let t = touch.get(&("top".to_string(), "xs".to_string())).cloned().unwrap_or(Touch::All);
+        let touch = entry_touch(
+            &prog,
+            &HashSet::from(["top".to_string()]),
+            &table,
+            &|_| false,
+            false,
+        );
+        let t = touch
+            .get(&("top".to_string(), "xs".to_string()))
+            .cloned()
+            .unwrap_or(Touch::All);
         let ap = t.field("ap").cloned().unwrap_or(Touch::All);
         assert!(t.field("key").is_none(), "{t:?}");
         let p = ap.field(SOME).cloned().unwrap_or(Touch::All);
-        assert!(!p.is_all() && p.field("id").is_none() && p.field("kind").is_some(), "{t:?}");
+        assert!(
+            !p.is_all() && p.field("id").is_none() && p.field("kind").is_some(),
+            "{t:?}"
+        );
     }
 }
 
@@ -921,7 +1188,8 @@ mod confirm_tests {
     #[test]
     fn bufferless_doubling_records_are_skipped() {
         let n = 30;
-        let mut src = String::from("pub struct R0 { k: bool }\nfn g0(x: R0) -> bool { return x.k; }\n");
+        let mut src =
+            String::from("pub struct R0 { k: bool }\nfn g0(x: R0) -> bool { return x.k; }\n");
         for i in 1..=n {
             src += &format!("pub struct R{i} {{ left: R{p}, right: R{p} }}\n", p = i - 1);
             src += &format!("fn g{i}(x: R{i}) -> bool {{ if g{p}(x.left) {{ return true; }} return g{p}(x.right); }}\n", p = i - 1);
@@ -929,10 +1197,24 @@ mod confirm_tests {
         src += &format!("pub fn top(x: R{n}) -> bool {{ return g{n}(x); }}\n");
         let prog = crate::parser::parse_source(&src).expect("parses");
         let table = crate::emit_common::make_type_table(&prog);
-        assert!(!reaches_buffer(&table, &format!("R{n}"), &mut HashSet::new()));
+        assert!(!reaches_buffer(
+            &table,
+            &format!("R{n}"),
+            &mut HashSet::new()
+        ));
         let start = std::time::Instant::now();
-        let touch = entry_touch(&prog, &HashSet::from(["top".to_string()]), &table, &|_| false, false);
-        assert!(start.elapsed() < std::time::Duration::from_secs(1), "took {:?}", start.elapsed());
+        let touch = entry_touch(
+            &prog,
+            &HashSet::from(["top".to_string()]),
+            &table,
+            &|_| false,
+            false,
+        );
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(1),
+            "took {:?}",
+            start.elapsed()
+        );
         assert!(touch.is_empty());
     }
 
@@ -943,9 +1225,16 @@ mod confirm_tests {
     fn codegen_api_marks_proof_reads() {
         let body = "pub struct R { b: String, k: bool }\n\
             pub fn f(r: R, pad: Vec<i64>) -> i64 decreases 1099511627776 - len(r.b) { return 0; }\n";
-        for extra in ["", "fn id<T>(x: T) -> T { return x; }\npub fn g(x: i64) -> i64 { return id::<i64>(x); }\n"] {
+        for extra in [
+            "",
+            "fn id<T>(x: T) -> T { return x; }\npub fn g(x: i64) -> i64 { return id::<i64>(x); }\n",
+        ] {
             // the pruv-rust-dump pipeline (module loader + checker) minus `check::opaque_inline`
-            let dir = std::env::temp_dir().join(format!("pruv_elem_touch_{}_{}", std::process::id(), extra.len()));
+            let dir = std::env::temp_dir().join(format!(
+                "pruv_elem_touch_{}_{}",
+                std::process::id(),
+                extra.len()
+            ));
             std::fs::create_dir_all(&dir).unwrap();
             let path = dir.join("root.pruv");
             std::fs::write(&path, format!("{body}{extra}")).unwrap();
@@ -954,13 +1243,40 @@ mod confirm_tests {
             let mut prog = loaded.prog;
             let mut g4 = loaded.g4;
             match g4.as_mut() {
-                Some(g) => { crate::check::check_explicit(&mut prog, g, &[]).unwrap_or_else(|_| panic!("checks")); }
-                None => { crate::check::check(&mut prog).unwrap_or_else(|_| panic!("checks")); }
+                Some(g) => {
+                    crate::check::check_explicit(&mut prog, g, &[])
+                        .unwrap_or_else(|_| panic!("checks"));
+                }
+                None => {
+                    crate::check::check(&mut prog).unwrap_or_else(|_| panic!("checks"));
+                }
             }
-            assert!(prog.functions.iter().all(|f| f.params.iter().all(|p| !p.proof_read)), "not marked by the caller");
-            let (rs, _) = crate::codegen::gen_rust_ex_g4_with_entries(&prog, g4.as_ref(), true, false, 0, "requires", &[], false)
-                .unwrap_or_else(|_| panic!("generates"));
-            assert!(rs.contains("if (r.b.len() as u64) > (1u64 << 40)"), "walk kept ({})", if extra.is_empty() { "no generic fn" } else { "generic fn" });
+            assert!(
+                prog.functions
+                    .iter()
+                    .all(|f| f.params.iter().all(|p| !p.proof_read)),
+                "not marked by the caller"
+            );
+            let (rs, _) = crate::codegen::gen_rust_ex_g4_with_entries(
+                &prog,
+                g4.as_ref(),
+                true,
+                false,
+                0,
+                "requires",
+                &[],
+                false,
+            )
+            .unwrap_or_else(|_| panic!("generates"));
+            assert!(
+                rs.contains("if (r.b.len() as u64) > (1u64 << 40)"),
+                "walk kept ({})",
+                if extra.is_empty() {
+                    "no generic fn"
+                } else {
+                    "generic fn"
+                }
+            );
         }
     }
 }

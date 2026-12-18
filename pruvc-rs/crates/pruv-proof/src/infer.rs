@@ -22,15 +22,18 @@ use pruv_core::refine::pick_bound_name;
 
 use crate::model::{Model, Prelude, TypeDecl};
 use crate::obligation::Trace;
-use crate::symbolic::{norm_int, walk_loops, Extra, ExtraInv, FnInput, FnVerifier, ProgramInput, Probe, ProbeAbort, QueryConfig, R};
+use crate::symbolic::{
+    norm_int, walk_loops, Extra, ExtraInv, FnInput, FnVerifier, Probe, ProbeAbort, ProgramInput,
+    QueryConfig, R,
+};
 use crate::sys::Z3;
 
 /// INFER_CONFIG
 pub const MAX_CANDIDATES: usize = 64; // per loop, after sorting and dedup (the truncated count is `capped`)
 pub const MAX_QUERIES: usize = 512; // per function, all solver attempts (a lemma retry counts as 1)
-// CI-1: the z3 resource limit decides each query and MAX_QUERIES decides each function, so the inference result does
-// not depend on machine load. The two wall-clock limits are safety nets only, set far above what any test needs
-// (an rlimit-bounded query takes well under 1 s; tests/inference/inf_budget.pruv, the 1024-query case, under 3 s).
+                                    // CI-1: the z3 resource limit decides each query and MAX_QUERIES decides each function, so the inference result does
+                                    // not depend on machine load. The two wall-clock limits are safety nets only, set far above what any test needs
+                                    // (an rlimit-bounded query takes well under 1 s; tests/inference/inf_budget.pruv, the 1024-query case, under 3 s).
 pub const RLIMIT: u32 = 100000;
 pub const TIMEOUT_MS: u32 = 10000; // per-query wall clock (safety net)
 pub const SEED: u32 = 0;
@@ -120,7 +123,14 @@ pub fn show(e: &Expr) -> Option<String> {
                 }
                 trig = format!(" trigger {}", parts.join(", "));
             }
-            let rng = format!("{} in {}..{}{}: {}", x.var, show(&x.lo)?, show(&x.hi)?, trig, show(&x.body)?);
+            let rng = format!(
+                "{} in {}..{}{}: {}",
+                x.var,
+                show(&x.lo)?,
+                show(&x.hi)?,
+                trig,
+                show(&x.body)?
+            );
             if is_quantifier(e) {
                 Some(format!("{} {}", x.kind, rng))
             } else {
@@ -153,14 +163,19 @@ fn kids(e: &Expr) -> Vec<&Expr> {
         Expr::IsVariant(x) => vec![&*x.value],
         Expr::VariantField(x) => vec![&*x.value],
         Expr::InoutArg(x) => vec![&*x.expr], // G5 A0
-        Expr::Spent(_) | Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StrLit(_) | Expr::Var(_) | Expr::Move(_) => Vec::new(),
+        Expr::Spent(_)
+        | Expr::IntLit(_)
+        | Expr::BoolLit(_)
+        | Expr::StrLit(_)
+        | Expr::Var(_)
+        | Expr::Move(_) => Vec::new(),
     }
 }
 
 // refine.py `_expr_names` / `_stmt_names` / `_fn_names` (private in pruv_core::refine, so ported as is)
 fn expr_names(e: &Expr, out: &mut HashSet<String>) {
     match e {
-        Expr::Spent(_) => {},
+        Expr::Spent(_) => {}
         Expr::Var(x) => {
             out.insert(x.name.clone());
         }
@@ -246,7 +261,12 @@ fn stmt_names(stmts: &[Stmt], out: &mut HashSet<String>) {
 
 fn fn_names(f: &ast::Function) -> HashSet<String> {
     let mut out: HashSet<String> = f.params.iter().map(|p| p.name.clone()).collect();
-    for e in f.requires.iter().chain(f.ensures.iter()).chain(f.cost.iter()) {
+    for e in f
+        .requires
+        .iter()
+        .chain(f.ensures.iter())
+        .chain(f.cost.iter())
+    {
         expr_names(e, &mut out);
     }
     stmt_names(&f.body, &mut out);
@@ -266,9 +286,13 @@ fn shape_eq(a: &Expr, b: &Expr) -> bool {
             x.op == y.op && shape_eq(&x.left, &y.left) && shape_eq(&x.right, &y.right)
         }
         (Expr::Call(x), Expr::Call(y)) => {
-            x.name == y.name && x.args.len() == y.args.len() && x.args.iter().zip(&y.args).all(|(p, q)| shape_eq(p, q))
+            x.name == y.name
+                && x.args.len() == y.args.len()
+                && x.args.iter().zip(&y.args).all(|(p, q)| shape_eq(p, q))
         }
-        (Expr::Index(x), Expr::Index(y)) => shape_eq(&x.array, &y.array) && shape_eq(&x.index, &y.index),
+        (Expr::Index(x), Expr::Index(y)) => {
+            shape_eq(&x.array, &y.array) && shape_eq(&x.index, &y.index)
+        }
         (Expr::Ctor(x), Expr::Ctor(y)) => {
             x.name == y.name
                 && match (&x.arg, &y.arg) {
@@ -284,12 +308,18 @@ fn shape_eq(a: &Expr, b: &Expr) -> bool {
                 && shape_eq(&x.hi, &y.hi)
                 && shape_eq(&x.body, &y.body)
                 && x.triggers.len() == y.triggers.len()
-                && x.triggers.iter().zip(&y.triggers).all(|(p, q)| shape_eq(p, q))
+                && x.triggers
+                    .iter()
+                    .zip(&y.triggers)
+                    .all(|(p, q)| shape_eq(p, q))
         }
         (Expr::StructLit(x), Expr::StructLit(y)) => {
             x.name == y.name
                 && x.fields.len() == y.fields.len()
-                && x.fields.iter().zip(&y.fields).all(|(p, q)| p.name == q.name && shape_eq(&p.value, &q.value))
+                && x.fields
+                    .iter()
+                    .zip(&y.fields)
+                    .all(|(p, q)| p.name == q.name && shape_eq(&p.value, &q.value))
         }
         (Expr::EnumCtor(x), Expr::EnumCtor(y)) => {
             x.enum_name == y.enum_name
@@ -297,7 +327,9 @@ fn shape_eq(a: &Expr, b: &Expr) -> bool {
                 && x.args.len() == y.args.len()
                 && x.args.iter().zip(&y.args).all(|(p, q)| shape_eq(p, q))
         }
-        (Expr::FieldAccess(x), Expr::FieldAccess(y)) => x.field == y.field && shape_eq(&x.base, &y.base),
+        (Expr::FieldAccess(x), Expr::FieldAccess(y)) => {
+            x.field == y.field && shape_eq(&x.base, &y.base)
+        }
         (Expr::IsVariant(x), Expr::IsVariant(y)) => {
             x.enum_name == y.enum_name && x.variant == y.variant && shape_eq(&x.value, &y.value)
         }
@@ -553,7 +585,9 @@ fn invariant_expr(e: &Expr, m: &BTreeSet<String>) -> bool {
     match e {
         Expr::Unary(x) => x.op == "-" && invariant_expr(&x.operand, m),
         Expr::Binary(x) => {
-            matches!(x.op.as_str(), "+" | "-" | "*") && invariant_expr(&x.left, m) && invariant_expr(&x.right, m)
+            matches!(x.op.as_str(), "+" | "-" | "*")
+                && invariant_expr(&x.left, m)
+                && invariant_expr(&x.right, m)
         }
         _ => false,
     }
@@ -613,7 +647,11 @@ fn tyenv_get<'t>(env: &'t [(String, String)], name: &str) -> Option<&'t str> {
 /// Visit loop heads in walk_loops order. Pass the current scope directly so
 /// sibling loops never retain each other's local type tables.
 fn loop_envs(f: &ast::Function, mut visit: impl FnMut(&ast::While, &[Stmt], usize, &TyEnv)) {
-    fn walk(stmts: &[Stmt], env: &mut TyEnv, visit: &mut impl FnMut(&ast::While, &[Stmt], usize, &TyEnv)) {
+    fn walk(
+        stmts: &[Stmt],
+        env: &mut TyEnv,
+        visit: &mut impl FnMut(&ast::While, &[Stmt], usize, &TyEnv),
+    ) {
         for (idx, st) in stmts.iter().enumerate() {
             match st {
                 Stmt::Let(x) => tyenv_set(env, &x.name, Some(&x.ty)),
@@ -654,7 +692,12 @@ fn loop_envs(f: &ast::Function, mut visit: impl FnMut(&ast::While, &[Stmt], usiz
 /// Every direct sub-expression of `e` (unlike `kids`: also an inout operand, a quantifier's triggers, a constructor argument).
 fn lg31_kids(e: &Expr) -> Vec<&Expr> {
     match e {
-        Expr::Spent(_) | Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StrLit(_) | Expr::Var(_) | Expr::Move(_) => Vec::new(),
+        Expr::Spent(_)
+        | Expr::IntLit(_)
+        | Expr::BoolLit(_)
+        | Expr::StrLit(_)
+        | Expr::Var(_)
+        | Expr::Move(_) => Vec::new(),
         Expr::InoutArg(x) => vec![&*x.expr],
         Expr::Unary(x) => vec![&*x.operand],
         Expr::Binary(x) => vec![&*x.left, &*x.right],
@@ -716,11 +759,14 @@ fn lg31_is_push(a: &ast::Assign, w: &str) -> bool {
     if a.name != w || a.deref {
         return false;
     }
-    let Expr::Call(c) = &a.value else { return false };
+    let Expr::Call(c) = &a.value else {
+        return false;
+    };
     if c.name != "vec_push" || c.args.len() != 2 {
         return false;
     }
-    matches!(&c.args[0], Expr::Move(m) if m.name == w && m.fields.is_empty()) && !lg31_mentions(&c.args[1], w)
+    matches!(&c.args[0], Expr::Move(m) if m.name == w && m.fields.is_empty())
+        && !lg31_mentions(&c.args[1], w)
 }
 
 fn lg31_stmts_ok(stmts: &[Stmt], w: &str, pushes: &mut usize) -> bool {
@@ -738,10 +784,14 @@ fn lg31_stmts_ok(stmts: &[Stmt], w: &str, pushes: &mut usize) -> bool {
                 lg31_expr_ok(&a.value, w)
             }
         }
-        Stmt::IndexAssign(a) => a.name != w && lg31_expr_ok(&a.index, w) && lg31_expr_ok(&a.value, w),
+        Stmt::IndexAssign(a) => {
+            a.name != w && lg31_expr_ok(&a.index, w) && lg31_expr_ok(&a.value, w)
+        }
         Stmt::FieldAssign(a) => a.name != w && lg31_expr_ok(&a.value, w),
         Stmt::If(x) => {
-            lg31_expr_ok(&x.cond, w) && lg31_stmts_ok(&x.then, w, pushes) && lg31_stmts_ok(&x.els, w, pushes)
+            lg31_expr_ok(&x.cond, w)
+                && lg31_stmts_ok(&x.then, w, pushes)
+                && lg31_stmts_ok(&x.els, w, pushes)
         }
         Stmt::While(x) => {
             lg31_expr_ok(&x.cond, w)
@@ -761,7 +811,9 @@ fn lg31_stmts_ok(stmts: &[Stmt], w: &str, pushes: &mut usize) -> bool {
         Stmt::ExprStmt(x) => lg31_expr_ok(&x.expr, w),
         Stmt::Match(m) => {
             lg31_expr_ok(&m.scrutinee, w)
-                && m.arms.iter().all(|a| a.binders.iter().all(|b| b != w) && lg31_stmts_ok(&a.body, w, pushes))
+                && m.arms
+                    .iter()
+                    .all(|a| a.binders.iter().all(|b| b != w) && lg31_stmts_ok(&a.body, w, pushes))
         }
         Stmt::Par(p) => p.calls.iter().all(|c| lg31_expr_ok(c, w)),
         Stmt::Break(_) | Stmt::Continue(_) => true,
@@ -773,7 +825,9 @@ fn lg31_pushed(stmts: &[Stmt], out: &mut Vec<String>) {
     for st in stmts {
         match st {
             Stmt::Assign(a) => {
-                if matches!(&a.value, Expr::Call(c) if c.name == "vec_push") && !out.contains(&a.name) {
+                if matches!(&a.value, Expr::Call(c) if c.name == "vec_push")
+                    && !out.contains(&a.name)
+                {
                     out.push(a.name.clone());
                 }
             }
@@ -806,9 +860,7 @@ pub fn frame_candidates(prog: &ast::Program, f: &ast::Function) -> Extra {
     frame_candidates_with(&ProgramInput::new(prog), f)
 }
 
-pub(crate) fn frame_candidates_with(
-    program: &ProgramInput<'_>, f: &ast::Function,
-) -> Extra {
+pub(crate) fn frame_candidates_with(program: &ProgramInput<'_>, f: &ast::Function) -> Extra {
     let mut out: Extra = HashMap::new();
     if f.foreign.is_some() {
         return out;
@@ -828,12 +880,16 @@ pub(crate) fn frame_candidates_with(
     }
     let decls = program.inv_decls();
     loop_envs(f, |w, _, _, env| {
-        let Some((n, pushed)) = pushing.remove(&(w as *const ast::While)) else { return };
+        let Some((n, pushed)) = pushing.remove(&(w as *const ast::While)) else {
+            return;
+        };
         let mut names: Vec<_> = env.iter().filter(|(nm, _)| pushed.contains(nm)).collect();
         names.sort_by(|a, b| a.0.cmp(&b.0));
         let mut cands: Vec<ExtraInv> = Vec::new();
         for (name, ty) in names {
-            let Ok(g) = GType::try_from_key(ty) else { continue };
+            let Ok(g) = GType::try_from_key(ty) else {
+                continue;
+            };
             if !(g.owner.is_none() && g.name == "vec" && g.args.len() == 1) {
                 continue;
             }
@@ -844,11 +900,23 @@ pub(crate) fn frame_candidates_with(
             // exactly one. Check each candidate at entry and on every
             // back edge, just like a frame clause. Conditional pushes or
             // a nonempty initial vector may invalidate either candidate.
-            if let Some(h) = w.for_head.as_ref().filter(|h| h.kind == ast::ForKind::Split) {
-                let b = Bld { line: w.line, col: w.col, k: String::new() };
+            if let Some(h) = w
+                .for_head
+                .as_ref()
+                .filter(|h| h.kind == ast::ForKind::Split)
+            {
+                let b = Bld {
+                    line: w.line,
+                    col: w.col,
+                    k: String::new(),
+                };
                 for e in [
                     b.bin("<=", b.length(name), b.var(&h.counter)),
-                    b.bin("==>", b.bin(">", b.var(&h.counter), b.int(0)), b.bin(">", b.length(name), b.int(0))),
+                    b.bin(
+                        "==>",
+                        b.bin(">", b.var(&h.counter), b.int(0)),
+                        b.bin(">", b.length(name), b.int(0)),
+                    ),
                 ] {
                     let text = show(&e).unwrap();
                     cands.push((format!("F{}#{}", n, cands.len()), e, text));
@@ -875,7 +943,9 @@ pub(crate) fn frame_candidates_with(
 
 /// Table of array name → element kind visible at the head of loop `w` (starting from the parameters).
 fn elem_types(tenv: &TyEnv) -> Vec<(String, &'static str)> {
-    tenv.iter().filter_map(|(n, t)| arr_elem_of(t).map(|k| (n.clone(), k))).collect()
+    tenv.iter()
+        .filter_map(|(n, t)| arr_elem_of(t).map(|k| (n.clone(), k)))
+        .collect()
 }
 
 fn elem_type_of<'t>(tab: &'t [(String, &'static str)], name: &str) -> Option<&'t str> {
@@ -928,7 +998,9 @@ fn abstract_or_narrow_expr(e: &Expr, tenv: &[(String, String)]) -> bool {
         }
     }
     if let Expr::Var(v) = e {
-        if tyenv_get(tenv, &v.name).is_some_and(|t| key_has_param(t) || pruv_core::intwidth::is_narrow(t)) {
+        if tyenv_get(tenv, &v.name)
+            .is_some_and(|t| key_has_param(t) || pruv_core::intwidth::is_narrow(t))
+        {
             return true;
         }
     }
@@ -942,7 +1014,9 @@ fn abstract_or_narrow_expr(e: &Expr, tenv: &[(String, String)]) -> bool {
             }
         }
     }
-    kids(e).into_iter().any(|c| abstract_or_narrow_expr(c, tenv))
+    kids(e)
+        .into_iter()
+        .any(|c| abstract_or_narrow_expr(c, tenv))
 }
 
 /// G6 A1 (G6_SPEC 11.4; infer.py `_mentions_collection`): does the candidate mention a variable of collection type
@@ -952,8 +1026,9 @@ fn mentions_collection(e: &Expr, tenv: &[(String, String)]) -> bool {
         return true;
     }
     if let Expr::Var(v) = e {
-        return tyenv_get(tenv, &v.name)
-            .map_or(false, |t| GType::try_from_key(t).map_or(false, |g| g.contains_collection()));
+        return tyenv_get(tenv, &v.name).map_or(false, |t| {
+            GType::try_from_key(t).map_or(false, |g| g.contains_collection())
+        });
     }
     kids(e).into_iter().any(|c| mentions_collection(c, tenv))
 }
@@ -1031,7 +1106,9 @@ fn rng(e: &Expr, ranges: &[(String, Rng)], m: &BTreeSet<String>) -> Option<Rng> 
             Some((r.1.saturating_neg(), r.0.saturating_neg()))
         }
         Expr::Index(x) => match &*x.array {
-            Expr::Var(a) if !m.contains(&a.name) => ranges.iter().find(|(n, _)| *n == a.name).map(|(_, r)| *r),
+            Expr::Var(a) if !m.contains(&a.name) => {
+                ranges.iter().find(|(n, _)| *n == a.name).map(|(_, r)| *r)
+            }
             _ => None,
         },
         Expr::Binary(x) if matches!(x.op.as_str(), "+" | "-" | "*") => {
@@ -1047,7 +1124,10 @@ fn rng(e: &Expr, ranges: &[(String, Rng)], m: &BTreeSet<String>) -> Option<Rng> 
                         a.1.saturating_mul(b.0),
                         a.1.saturating_mul(b.1),
                     ];
-                    Some((*ps.iter().min().unwrap_or(&0), *ps.iter().max().unwrap_or(&0)))
+                    Some((
+                        *ps.iter().min().unwrap_or(&0),
+                        *ps.iter().max().unwrap_or(&0),
+                    ))
                 }
             }
         }
@@ -1066,7 +1146,13 @@ struct Bld {
 
 impl Bld {
     fn int(&self, n: i128) -> Expr {
-        Expr::IntLit(ast::IntLit { line: self.line, col: self.col, value: n.to_string(), ty: None, kind: Default::default() })
+        Expr::IntLit(ast::IntLit {
+            line: self.line,
+            col: self.col,
+            value: n.to_string(),
+            ty: None,
+            kind: Default::default(),
+        })
     }
     /// Literal. None if |n| > i64 max (Python `_Skip`). Negatives are unary minus.
     fn lit(&self, n: i128) -> Option<Expr> {
@@ -1086,7 +1172,12 @@ impl Bld {
         }
     }
     fn var(&self, n: &str) -> Expr {
-        Expr::Var(ast::Var { line: self.line, col: self.col, name: n.to_string(), ty: None })
+        Expr::Var(ast::Var {
+            line: self.line,
+            col: self.col,
+            name: n.to_string(),
+            ty: None,
+        })
     }
     fn bin(&self, op: &str, l: Expr, r: Expr) -> Expr {
         Expr::Binary(ast::Binary {
@@ -1117,7 +1208,8 @@ impl Bld {
             targs: None,
             inst: None,
             old: None,
-            opaque_c: false, ens_c: false,
+            opaque_c: false,
+            ens_c: false,
         })
     }
     fn index(&self, a: &str, i: Expr) -> Expr {
@@ -1150,10 +1242,21 @@ impl Bld {
         match e {
             Expr::Var(x) => match sub {
                 Some((n, f)) if x.name == n => f(),
-                _ => Expr::Var(ast::Var { line, col, name: x.name.clone(), ty: None }),
+                _ => Expr::Var(ast::Var {
+                    line,
+                    col,
+                    name: x.name.clone(),
+                    ty: None,
+                }),
             },
             // G6 A0: never reaches the proof layer (the driver's A0 guard stops the program earlier)
-            Expr::Move(x) => Expr::Move(ast::Move { line, col, name: x.name.clone(), fields: x.fields.clone(), ty: None }),
+            Expr::Move(x) => Expr::Move(ast::Move {
+                line,
+                col,
+                name: x.name.clone(),
+                fields: x.fields.clone(),
+                ty: None,
+            }),
             Expr::Quant(x) => {
                 let inner = match sub {
                     Some((n, _)) if x.var == n => None,
@@ -1171,10 +1274,31 @@ impl Bld {
                     triggers: x.triggers.iter().map(|t| self.clone_e(t, inner)).collect(),
                 })
             }
-            Expr::Spent(x) => Expr::Spent(ast::Spent { line, col, ty: x.ty.clone() }),
-            Expr::IntLit(x) => Expr::IntLit(ast::IntLit { line, col, value: x.value.clone(), ty: x.ty.clone(), kind: x.kind.clone() }),
-            Expr::BoolLit(x) => Expr::BoolLit(ast::BoolLit { line, col, value: x.value, ty: x.ty.clone() }),
-            Expr::StrLit(x) => Expr::StrLit(ast::StrLit { line, col, value: x.value.clone(), ty: x.ty.clone(), empty: x.empty }),
+            Expr::Spent(x) => Expr::Spent(ast::Spent {
+                line,
+                col,
+                ty: x.ty.clone(),
+            }),
+            Expr::IntLit(x) => Expr::IntLit(ast::IntLit {
+                line,
+                col,
+                value: x.value.clone(),
+                ty: x.ty.clone(),
+                kind: x.kind.clone(),
+            }),
+            Expr::BoolLit(x) => Expr::BoolLit(ast::BoolLit {
+                line,
+                col,
+                value: x.value,
+                ty: x.ty.clone(),
+            }),
+            Expr::StrLit(x) => Expr::StrLit(ast::StrLit {
+                line,
+                col,
+                value: x.value.clone(),
+                ty: x.ty.clone(),
+                empty: x.empty,
+            }),
             Expr::Unary(x) => Expr::Unary(ast::Unary {
                 line,
                 col,
@@ -1199,7 +1323,8 @@ impl Bld {
                 targs: x.targs.clone(),
                 inst: x.inst.clone(),
                 old: None,
-                opaque_c: false, ens_c: false,
+                opaque_c: false,
+                ens_c: false,
             }),
             // G5 A0: never reaches the proof layer (the driver's A0 guard stops the program earlier)
             Expr::InoutArg(x) => Expr::InoutArg(ast::InoutArg {
@@ -1207,7 +1332,8 @@ impl Bld {
                 col,
                 expr: Box::new(self.clone_e(&x.expr, sub)),
                 ty: x.ty.clone(),
-                fill_range: x.fill_range, post_refine: x.post_refine.clone(),
+                fill_range: x.fill_range,
+                post_refine: x.post_refine.clone(),
             }),
             Expr::Index(x) => Expr::Index(ast::Index {
                 line,
@@ -1232,7 +1358,12 @@ impl Bld {
                 fields: x
                     .fields
                     .iter()
-                    .map(|f| ast::FieldInit { line, col, name: f.name.clone(), value: self.clone_e(&f.value, sub) })
+                    .map(|f| ast::FieldInit {
+                        line,
+                        col,
+                        name: f.name.clone(),
+                        value: self.clone_e(&f.value, sub),
+                    })
                     .collect(),
                 ty: x.ty.clone(),
                 targs: x.targs.clone(),
@@ -1314,7 +1445,11 @@ fn push(out: &mut Vec<Cand>, kind: u32, e: Option<Expr>) {
             return;
         }
         if let Some(text) = show(&e) {
-            out.push(Cand { kind, text, expr: e });
+            out.push(Cand {
+                kind,
+                text,
+                expr: e,
+            });
         }
     }
 }
@@ -1399,7 +1534,9 @@ fn counter_info<'a>(
     v: &str,
 ) -> Option<(usize, i128, &'a Expr)> {
     let mut mine = asg.iter().copied().filter(|s| s.name() == v);
-    let Asg::A(st) = mine.next()? else { return None };
+    let Asg::A(st) = mine.next()? else {
+        return None;
+    };
     if mine.next().is_some() {
         return None;
     }
@@ -1487,7 +1624,8 @@ fn irng(
     match e {
         Expr::Var(p) if !m.contains(&p.name) => srng(&p.name, f),
         Expr::Index(x) => match &*x.array {
-            Expr::Var(a) if !m.contains(&a.name) => match ranges.iter().find(|(n, _)| *n == a.name) {
+            Expr::Var(a) if !m.contains(&a.name) => match ranges.iter().find(|(n, _)| *n == a.name)
+            {
                 Some((_, (l, u))) => (Some(*l), Some(*u)),
                 None => (None, None),
             },
@@ -1506,7 +1644,11 @@ fn gen(
     f: &ast::Function,
     tenv: &TyEnv,
 ) -> Vec<Cand> {
-    let b = Bld { line: w.line, col: w.col, k: kname.to_string() };
+    let b = Bld {
+        line: w.line,
+        col: w.col,
+        k: kname.to_string(),
+    };
     let etab = elem_types(tenv); // G2 A5: per-loop-position table
     let m = assigned(&w.body);
     let mut cw: BTreeSet<String> = BTreeSet::new(); // G5 A1: names written by inout calls (never counter/store/prefix templates)
@@ -1569,7 +1711,11 @@ fn gen(
                 push(
                     &mut out,
                     3,
-                    Some(b.bin("||", b.bin("<=", b.var(v), up()), b.bin("==", b.var(v), b.cl(lo)))),
+                    Some(b.bin(
+                        "||",
+                        b.bin("<=", b.var(v), up()),
+                        b.bin("==", b.var(v), b.cl(lo)),
+                    )),
                 );
             }
         }
@@ -1610,7 +1756,11 @@ fn gen(
                     }
                 }
                 // Conditional accumulation / max / min:if X { ... }
-                Stmt::If(i2) if i2.els.is_empty() && i2.then.len() == 1 && matches!(i2.then[0], Stmt::Assign(_)) => {
+                Stmt::If(i2)
+                    if i2.els.is_empty()
+                        && i2.then.len() == 1
+                        && matches!(i2.then[0], Stmt::Assign(_)) =>
+                {
                     let inner = match &i2.then[0] {
                         Stmt::Assign(x) => x,
                         _ => continue,
@@ -1625,17 +1775,29 @@ fn gen(
                                 && (is_count || stable(t, v))
                             {
                                 if is_count {
-                                    let cnt = b.quant("count", kname, b.cl(lo), b.var(v), b.at_k(&i2.cond, v));
+                                    let cnt = b.quant(
+                                        "count",
+                                        kname,
+                                        b.cl(lo),
+                                        b.var(v),
+                                        b.at_k(&i2.cond, v),
+                                    );
                                     push(
                                         &mut out,
                                         7,
-                                        with_c0(&b, c0, cnt).map(|rhs| b.bin("==", b.var(s_name), rhs)),
+                                        with_c0(&b, c0, cnt)
+                                            .map(|rhs| b.bin("==", b.var(s_name), rhs)),
                                     );
-                                    push(&mut out, 11, b.lit(c0).map(|l| b.bin(">=", b.var(s_name), l)));
                                     push(
                                         &mut out,
                                         11,
-                                        with_c0(&b, c0, n_of(&b, v, lo)).map(|rhs| b.bin("<=", b.var(s_name), rhs)),
+                                        b.lit(c0).map(|l| b.bin(">=", b.var(s_name), l)),
+                                    );
+                                    push(
+                                        &mut out,
+                                        11,
+                                        with_c0(&b, c0, n_of(&b, v, lo))
+                                            .map(|rhs| b.bin("<=", b.var(s_name), rhs)),
                                     );
                                 } else if let Some(r) = rng(t, ranges, &m) {
                                     let r = (r.0.min(0), r.1.max(0));
@@ -1694,7 +1856,13 @@ fn gen(
                                         b.bin(
                                             "==",
                                             b.var(mname),
-                                            b.quant(kind, kname, bound(bo)?, b.var(v), b.at_k(tt, v)),
+                                            b.quant(
+                                                kind,
+                                                kname,
+                                                bound(bo)?,
+                                                b.var(v),
+                                                b.at_k(tt, v),
+                                            ),
                                         ),
                                     ))
                                 })();
@@ -1738,7 +1906,11 @@ fn gen(
         if ctr.iter().any(|(n, _, _, _)| *n == v) || cw.contains(v) {
             continue;
         }
-        if !asg.iter().filter(|s| s.name() == v.as_str()).all(|s| matches!(s, Asg::A(_))) {
+        if !asg
+            .iter()
+            .filter(|s| s.name() == v.as_str())
+            .all(|s| matches!(s, Asg::A(_)))
+        {
             continue;
         }
         let iv = match init(block, idx, v, false) {
@@ -1768,12 +1940,18 @@ fn gen(
                     if cw.contains(bn) || count_of(bn) != 1 {
                         continue;
                     }
-                    if !asg.iter().filter(|s| s.name() == bn).all(|s| matches!(s, Asg::I(_))) {
+                    if !asg
+                        .iter()
+                        .filter(|s| s.name() == bn)
+                        .all(|s| matches!(s, Asg::I(_)))
+                    {
                         continue;
                     }
                     let init_ok = match init(block, idx, bn, true) {
                         Some(Expr::Call(cl)) => {
-                            (cl.name == "alloc" && cl.args.len() == 2 && invariant_expr(&cl.args[0], &m))
+                            (cl.name == "alloc"
+                                && cl.args.len() == 2
+                                && invariant_expr(&cl.args[0], &m))
                                 || (cl.name == "copy"
                                     && cl.args.len() == 1
                                     && matches!(&cl.args[0], Expr::Var(x) if !m.contains(&x.name)))
@@ -1801,13 +1979,21 @@ fn gen(
                 }
                 // 14: early-return prefix`if C { return R; }`
                 Stmt::If(i2)
-                    if i2.els.is_empty() && i2.then.len() == 1 && matches!(i2.then[0], Stmt::Return(_)) =>
+                    if i2.els.is_empty()
+                        && i2.then.len() == 1
+                        && matches!(i2.then[0], Stmt::Return(_)) =>
                 {
                     if stable(&i2.cond, v) {
                         push(
                             &mut out,
                             14,
-                            Some(b.quant("forall", kname, b.cl(lo), b.var(v), b.not(b.at_k(&i2.cond, v)))),
+                            Some(b.quant(
+                                "forall",
+                                kname,
+                                b.cl(lo),
+                                b.var(v),
+                                b.not(b.at_k(&i2.cond, v)),
+                            )),
                         );
                     }
                 }
@@ -1818,7 +2004,10 @@ fn gen(
 
     // ---- arrays used only for element storage (kinds 4, 5) ----
     for bn in &m {
-        let all_index = asg.iter().filter(|s| s.name() == bn.as_str()).all(|s| matches!(s, Asg::I(_)));
+        let all_index = asg
+            .iter()
+            .filter(|s| s.name() == bn.as_str())
+            .all(|s| matches!(s, Asg::I(_)));
         if cw.contains(bn) || !all_index {
             continue;
         }
@@ -1995,8 +2184,11 @@ impl InferResult {
             } else {
                 "selected"
             };
-            let invariants: Vec<Json> =
-                l.alive.iter().map(|(_, _, text)| Json::Str(format!("invariant {}", text))).collect();
+            let invariants: Vec<Json> = l
+                .alive
+                .iter()
+                .map(|(_, _, text)| Json::Str(format!("invariant {}", text)))
+                .collect();
             let dropped: Vec<Json> = l
                 .dropped
                 .iter()
@@ -2013,7 +2205,10 @@ impl InferResult {
             let mut rec = vec![
                 ("fn".to_string(), Json::Str(self.fname.clone())),
                 ("loop".to_string(), Json::int(l.n as i64)),
-                ("line".to_string(), Json::int(pruv_core::diagnostic::plain_line(l.line))),
+                (
+                    "line".to_string(),
+                    Json::int(pruv_core::diagnostic::plain_line(l.line)),
+                ),
                 ("col".to_string(), Json::int(l.col)),
                 ("status".to_string(), Json::str(status)),
                 ("invariants".to_string(), Json::Arr(invariants)),
@@ -2128,7 +2323,12 @@ pub fn infer_function(
 }
 
 pub(crate) fn infer_with(
-    prog: &ast::Program, input: &FnInput<'_, '_>, decls: &[TypeDecl], seq: u32, rec: &mut Trace, frame: &Extra,
+    prog: &ast::Program,
+    input: &FnInput<'_, '_>,
+    decls: &[TypeDecl],
+    seq: u32,
+    rec: &mut Trace,
+    frame: &Extra,
 ) -> R<InferResult> {
     let f = input.f;
     let kname = pick_bound_name(&fn_names(f));
@@ -2136,14 +2336,24 @@ pub(crate) fn infer_with(
     let mut loops: Vec<LoopInfo> = Vec::new();
     loop_envs(f, |w, block, idx, tenv| {
         let n = loops.len();
-        let (cands, generated, capped) = candidates_for_loop(w, block, idx, &kname, &ranges, f, tenv);
+        let (cands, generated, capped) =
+            candidates_for_loop(w, block, idx, &kname, &ranges, f, tenv);
         let initial: Vec<(u32, ExtraInv)> = cands
             .into_iter()
             .enumerate()
             .map(|(i, c)| (c.kind, (format!("L{}#{}", n, i), c.expr, c.text)))
             .collect();
         let alive: Vec<ExtraInv> = initial.iter().map(|(_, e)| e.clone()).collect();
-        loops.push(LoopInfo { n, line: w.line, col: w.col, generated, capped, alive, dropped: Vec::new(), initial });
+        loops.push(LoopInfo {
+            n,
+            line: w.line,
+            col: w.col,
+            generated,
+            capped,
+            alive,
+            dropped: Vec::new(),
+            initial,
+        });
     });
     let mut res = InferResult {
         fname: f.name.clone(),
@@ -2157,20 +2367,40 @@ pub(crate) fn infer_with(
     let deadline = Instant::now() + Duration::from_secs(MAX_SECONDS);
     let mut probe = Probe::new(MAX_QUERIES, deadline);
     let mut r: u32 = 0;
-    houdini_rounds(prog, input, decls, seq, rec, &mut res, &mut probe, &mut r, frame)?;
+    houdini_rounds(
+        prog, input, decls, seq, rec, &mut res, &mut probe, &mut r, frame,
+    )?;
     let mut queries = probe.queries;
 
     // 4.1 version 1 fallback: if the budget was exhausted and the initial candidates included kind 12 or above, retry with kinds 1-11 only.
-    let had_new_kind = res.loops.iter().any(|l| l.initial.iter().any(|(k, _)| *k >= 12));
+    let had_new_kind = res
+        .loops
+        .iter()
+        .any(|l| l.initial.iter().any(|(k, _)| *k >= 12));
     if res.status == InferStatus::BudgetExhausted && had_new_kind {
         res.fallback = true;
         res.status = InferStatus::Ok;
         for l in res.loops.iter_mut() {
-            l.alive = l.initial.iter().filter(|(k, _)| *k <= 11).map(|(_, e)| e.clone()).collect();
+            l.alive = l
+                .initial
+                .iter()
+                .filter(|(k, _)| *k <= 11)
+                .map(|(_, e)| e.clone())
+                .collect();
             l.dropped.clear();
         }
         let mut probe2 = Probe::new(MAX_QUERIES, deadline);
-        houdini_rounds(prog, input, decls, seq, rec, &mut res, &mut probe2, &mut r, frame)?;
+        houdini_rounds(
+            prog,
+            input,
+            decls,
+            seq,
+            rec,
+            &mut res,
+            &mut probe2,
+            &mut r,
+            frame,
+        )?;
         queries += probe2.queries;
     }
     res.rounds = r;

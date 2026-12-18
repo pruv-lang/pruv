@@ -7,21 +7,51 @@ use crate::pyrepr::repr_str;
 pub(crate) const REF_IDENT: &str = "pruv_ident_ref";
 
 pub(crate) fn source_ident(name: &str) -> &str {
-    if name == REF_IDENT { "ref" } else { name }
+    if name == REF_IDENT {
+        "ref"
+    } else {
+        name
+    }
 }
 
 pub const KEYWORDS: &[&str] = &[
-    "fn", "let", "mut", "if", "else", "while", "return", "match", "true", "false", "invariant",
-    "cost", "spent", "decreases", "requires", "ensures", "assert", "forall", "exists", "in", "Some", "None", "Ok",
-    "Err", "struct", "enum", "is_variant", "variant_field", "async",
+    "fn",
+    "let",
+    "mut",
+    "if",
+    "else",
+    "while",
+    "return",
+    "match",
+    "true",
+    "false",
+    "invariant",
+    "cost",
+    "spent",
+    "decreases",
+    "requires",
+    "ensures",
+    "assert",
+    "forall",
+    "exists",
+    "in",
+    "Some",
+    "None",
+    "Ok",
+    "Err",
+    "struct",
+    "enum",
+    "is_variant",
+    "variant_field",
+    "async",
 ];
 
 /// Rust keywords that are not Pruv keywords: user names go into the generated Rust as they are.
 pub const RUST_KEYWORDS: &[&str] = &[
     "as", "async", "await", "break", "const", "continue", "crate", "dyn", "enum", "extern", "for",
-    "impl", "loop", "mod", "move", "pub", "self", "Self", "static", "struct", "super",
-    "trait", "type", "unsafe", "use", "where", "abstract", "become", "box", "do", "final", "gen",
-    "macro", "override", "priv", "try", "typeof", "unsized", "virtual", "yield", "union", "_",
+    "impl", "loop", "mod", "move", "pub", "self", "Self", "static", "struct", "super", "trait",
+    "type", "unsafe", "use", "where", "abstract", "become", "box", "do", "final", "gen", "macro",
+    "override", "priv", "try", "typeof", "unsized", "virtual", "yield", "union", "_",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,8 +94,13 @@ impl Tok {
     }
 }
 
-const OPS2: &[&str] = &["==", "!=", "<=", ">=", "&&", "||", "<<", "->", "=>", "::", "..", "#["];
-const OPS1_LIST: &[&str] = &[".", "|", "&", "^", "~", "-", "+", "*", "/", "%", "<", ">", "=", "!", "(", ")", "{", "}", "[", "]", ",", ":", ";", "?", "@"];
+const OPS2: &[&str] = &[
+    "==", "!=", "<=", ">=", "&&", "||", "<<", "->", "=>", "::", "..", "#[",
+];
+const OPS1_LIST: &[&str] = &[
+    ".", "|", "&", "^", "~", "-", "+", "*", "/", "%", "<", ">", "=", "!", "(", ")", "{", "}", "[",
+    "]", ",", ":", ";", "?", "@",
+];
 
 fn move_ahead_class(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | '"' | '(' | '[')
@@ -128,16 +163,28 @@ fn g4_skip(src: &[char], mut p: usize) -> usize {
 fn attribute_close(toks: &[Tok]) -> bool {
     match toks {
         [.., open, name, close]
-            if open.kind == Kind::Op && open.val == "#["
-                && name.kind == Kind::Id && matches!(name.val.as_str(), "cold" | "inline")
-                && close.kind == Kind::Op && close.val == "]" => true,
+            if open.kind == Kind::Op
+                && open.val == "#["
+                && name.kind == Kind::Id
+                && matches!(name.val.as_str(), "cold" | "inline")
+                && close.kind == Kind::Op
+                && close.val == "]" =>
+        {
+            true
+        }
         [.., open, name, arg_open, arg, arg_close, close] => {
-            open.kind == Kind::Op && open.val == "#["
-                && name.kind == Kind::Id && name.val == "inline"
-                && arg_open.kind == Kind::Op && arg_open.val == "("
-                && arg.kind == Kind::Id && arg.val == "always"
-                && arg_close.kind == Kind::Op && arg_close.val == ")"
-                && close.kind == Kind::Op && close.val == "]"
+            open.kind == Kind::Op
+                && open.val == "#["
+                && name.kind == Kind::Id
+                && name.val == "inline"
+                && arg_open.kind == Kind::Op
+                && arg_open.val == "("
+                && arg.kind == Kind::Id
+                && arg.val == "always"
+                && arg_close.kind == Kind::Op
+                && arg_close.val == ")"
+                && close.kind == Kind::Op
+                && close.val == "]"
         }
         _ => false,
     }
@@ -155,7 +202,8 @@ fn g4_token(word: &str, src: &[char], end: usize, toks: &[Tok], depth: usize) ->
     let n = src.len();
     if word == "crate" {
         if let Some(p) = prev {
-            if (p.kind == Kind::Kw && matches!(p.val.as_str(), "fn" | "let" | "mut" | "struct" | "enum"))
+            if (p.kind == Kind::Kw
+                && matches!(p.val.as_str(), "fn" | "let" | "mut" | "struct" | "enum"))
                 || (p.kind == Kind::Op && matches!(p.val.as_str(), "." | "::"))
             {
                 return false;
@@ -175,7 +223,8 @@ fn g4_token(word: &str, src: &[char], end: usize, toks: &[Tok], depth: usize) ->
                 || attribute_close(toks)
         }
     };
-    let trusted_type = word == "type" && matches!(toks, [.., a, b] if a.val == "trusted" && b.val == "rust");
+    let trusted_type =
+        word == "type" && matches!(toks, [.., a, b] if a.val == "trusted" && b.val == "rust");
     if !start && !trusted_type {
         return false;
     }
@@ -195,7 +244,24 @@ fn g4_token(word: &str, src: &[char], end: usize, toks: &[Tok], depth: usize) ->
     if word == "extern" {
         return w == "fn";
     }
-    matches!(w.as_str(), "fn" | "sealed" | "struct" | "enum" | "mod" | "pub" | "const" | "trusted" | "rust" | "opaque" | "pred" | "lemma" | "extern" | "type" | "impl" | "trait")
+    matches!(
+        w.as_str(),
+        "fn" | "sealed"
+            | "struct"
+            | "enum"
+            | "mod"
+            | "pub"
+            | "const"
+            | "trusted"
+            | "rust"
+            | "opaque"
+            | "pred"
+            | "lemma"
+            | "extern"
+            | "type"
+            | "impl"
+            | "trait"
+    )
 }
 
 /// The operator token starting at pos (regex order: 3 characters, 2 characters, 1 character).
@@ -206,7 +272,10 @@ fn match_op(src: &[char], pos: usize) -> Option<&'static str> {
     }
     if pos + 1 < n {
         let (a, b) = (src[pos], src[pos + 1]);
-        if let Some(op) = OPS2.iter().find(|o| { let mut c = o.chars(); c.next() == Some(a) && c.next() == Some(b) }) {
+        if let Some(op) = OPS2.iter().find(|o| {
+            let mut c = o.chars();
+            c.next() == Some(a) && c.next() == Some(b)
+        }) {
             return Some(op);
         }
     }
@@ -219,12 +288,27 @@ pub fn lex(src: &[char]) -> Result<Vec<Tok>, PruvError> {
 
 /// P7: lex one char literal body starting after the opening quote at `start` (`'a'`, `'\n'`, `'\u{1F600}'`).
 /// Returns the code point and the position after the closing quote. `byte`: a `b'..'` literal (ASCII or `\xHH`, no `\u`).
-fn lex_char_lit(src: &[char], start: usize, byte: bool, line: i64, col: i64) -> Result<(u32, usize), PruvError> {
+fn lex_char_lit(
+    src: &[char],
+    start: usize,
+    byte: bool,
+    line: i64,
+    col: i64,
+) -> Result<(u32, usize), PruvError> {
     let what = if byte { "byte literal" } else { "char literal" };
     let bad = |msg: String| {
-        PruvError::new("parse", line, col, "char_literal", msg,
-            if byte { "write one ASCII character or an escape \\n \\r \\t \\0 \\\\ \\' \\\" \\xHH, e.g. b'a'" }
-            else { "write one character or an escape \\n \\r \\t \\0 \\\\ \\' \\\" \\x00..\\x7F \\u{..}, e.g. 'a'" })
+        PruvError::new(
+            "parse",
+            line,
+            col,
+            "char_literal",
+            msg,
+            if byte {
+                "write one ASCII character or an escape \\n \\r \\t \\0 \\\\ \\' \\\" \\xHH, e.g. b'a'"
+            } else {
+                "write one character or an escape \\n \\r \\t \\0 \\\\ \\' \\\" \\x00..\\x7F \\u{..}, e.g. 'a'"
+            },
+        )
     };
     let n = src.len();
     let mut p = start;
@@ -254,7 +338,9 @@ fn lex_char_lit(src: &[char], start: usize, byte: bool, line: i64, col: i64) -> 
                 p += 2;
                 let x = u32::from_str_radix(&hex, 16).unwrap();
                 if !byte && x > 0x7F {
-                    return Err(bad("\\x in a char literal is at most \\x7F; use \\u{..}".to_string()));
+                    return Err(bad(
+                        "\\x in a char literal is at most \\x7F; use \\u{..}".to_string()
+                    ));
                 }
                 x
             }
@@ -283,10 +369,15 @@ fn lex_char_lit(src: &[char], start: usize, byte: bool, line: i64, col: i64) -> 
     } else {
         let c = src[p];
         if (c as u32) < 0x20 || c as u32 == 0x7F || c == '\t' {
-            return Err(bad(format!("a {} cannot hold a control character; write an escape", what)));
+            return Err(bad(format!(
+                "a {} cannot hold a control character; write an escape",
+                what
+            )));
         }
         if byte && !c.is_ascii() {
-            return Err(bad("a byte literal holds one ASCII character; write \\xHH for other bytes".to_string()));
+            return Err(bad(
+                "a byte literal holds one ASCII character; write \\xHH for other bytes".to_string(),
+            ));
         }
         v = c as u32;
         p += 1;
@@ -309,7 +400,7 @@ pub fn lex_into(src: &[char], tag: usize, toks: &mut Vec<Tok>) -> Result<(), Pru
     let n = src.len();
     let (mut pos, mut line, mut lstart) = (0usize, 1i64 + ((tag as i64) << 32), 0usize);
     let mut brace_depth: usize = 0; // G4: brace depth
-    // P9b: `impl` seen at the top level (its `{` opens an impl block) / inside an impl block
+                                    // P9b: `impl` seen at the top level (its `{` opens an impl block) / inside an impl block
     let (mut impl_kw, mut in_impl) = (false, false);
     while pos < n {
         let c = src[pos];
@@ -328,7 +419,14 @@ pub fn lex_into(src: &[char], tag: usize, toks: &mut Vec<Tok>) -> Result<(), Pru
             pos += 1;
             loop {
                 if pos >= n {
-                    return Err(PruvError::new("parse", line, col, "string_unterminated", "unterminated string literal", "close it with \""));
+                    return Err(PruvError::new(
+                        "parse",
+                        line,
+                        col,
+                        "string_unterminated",
+                        "unterminated string literal",
+                        "close it with \"",
+                    ));
                 }
                 let ch = src[pos];
                 let ccol = (pos - lstart + 1) as i64;
@@ -338,7 +436,14 @@ pub fn lex_into(src: &[char], tag: usize, toks: &mut Vec<Tok>) -> Result<(), Pru
                 }
                 if ch == '\\' {
                     if pos + 1 >= n {
-                        return Err(PruvError::new("parse", line, col, "string_unterminated", "unterminated string literal", "close it with \""));
+                        return Err(PruvError::new(
+                            "parse",
+                            line,
+                            col,
+                            "string_unterminated",
+                            "unterminated string literal",
+                            "close it with \"",
+                        ));
                     }
                     let nx = src[pos + 1];
                     if matches!(nx, '"' | '\\' | 'n' | 'r' | 't' | '0') {
@@ -369,7 +474,10 @@ pub fn lex_into(src: &[char], tag: usize, toks: &mut Vec<Tok>) -> Result<(), Pru
                         line,
                         ccol,
                         "string_character",
-                        format!("a string literal cannot contain the control character {}", repr_str(&ch.to_string())),
+                        format!(
+                            "a string literal cannot contain the control character {}",
+                            repr_str(&ch.to_string())
+                        ),
                         "write it as an escape (\\n, \\r, \\t, \\0) or remove it",
                     ));
                 } else {
@@ -377,7 +485,13 @@ pub fn lex_into(src: &[char], tag: usize, toks: &mut Vec<Tok>) -> Result<(), Pru
                 }
             }
             let val: String = src[start..pos].iter().collect();
-            toks.push(Tok { kind: Kind::Str, val, line, col, end: col + (pos - start) as i64 });
+            toks.push(Tok {
+                kind: Kind::Str,
+                val,
+                line,
+                col,
+                end: col + (pos - start) as i64,
+            });
         } else if c == '/' && pos + 1 < n && src[pos + 1] == '/' {
             while pos < n && src[pos] != '\n' {
                 pos += 1;
@@ -388,7 +502,14 @@ pub fn lex_into(src: &[char], tag: usize, toks: &mut Vec<Tok>) -> Result<(), Pru
                 pos += 1;
             }
             if src[pos - 1] == '_' {
-                return Err(PruvError::new("parse", line, col, "bad_int", "integer literal ends with _", ""));
+                return Err(PruvError::new(
+                    "parse",
+                    line,
+                    col,
+                    "bad_int",
+                    "integer literal ends with _",
+                    "",
+                ));
             }
             // P18a: `1.5`, `2.5e-3`, `1e3` are f64 literals; `t.0.1` (a tuple projection) and `0..n` stay integers
             let after_dot = matches!(toks.last(), Some(t) if t.kind == Kind::Op && t.val == ".");
@@ -400,7 +521,14 @@ pub fn lex_into(src: &[char], tag: usize, toks: &mut Vec<Tok>) -> Result<(), Pru
                     pos += 1;
                 }
                 if src[pos - 1] == '_' {
-                    return Err(PruvError::new("parse", line, col, "float_literal", "f64 literal ends with _", ""));
+                    return Err(PruvError::new(
+                        "parse",
+                        line,
+                        col,
+                        "float_literal",
+                        "f64 literal ends with _",
+                        "",
+                    ));
                 }
             }
             if !after_dot && pos < n && (src[pos] == 'e' || src[pos] == 'E') {
@@ -418,34 +546,84 @@ pub fn lex_into(src: &[char], tag: usize, toks: &mut Vec<Tok>) -> Result<(), Pru
             }
             if is_float {
                 let text: String = src[start..pos].iter().filter(|&&d| d != '_').collect();
-                let v: f64 = text.parse().map_err(|_| PruvError::new("parse", line, col, "float_literal", format!("bad f64 literal {}", text), ""))?;
+                let v: f64 = text.parse().map_err(|_| {
+                    PruvError::new(
+                        "parse",
+                        line,
+                        col,
+                        "float_literal",
+                        format!("bad f64 literal {}", text),
+                        "",
+                    )
+                })?;
                 if !v.is_finite() {
-                    return Err(PruvError::new("parse", line, col, "float_literal", format!("f64 literal {} rounds to infinity", text),
-                        "write a value below 1.7976931348623157e308; 1.0 / 0.0 gives infinity"));
+                    return Err(PruvError::new(
+                        "parse",
+                        line,
+                        col,
+                        "float_literal",
+                        format!("f64 literal {} rounds to infinity", text),
+                        "write a value below 1.7976931348623157e308; 1.0 / 0.0 gives infinity",
+                    ));
                 }
                 let _ = v;
-                toks.push(Tok { kind: Kind::Float, val: text, line, col, end: col + (pos - start) as i64 });
+                toks.push(Tok {
+                    kind: Kind::Float,
+                    val: text,
+                    line,
+                    col,
+                    end: col + (pos - start) as i64,
+                });
                 continue;
             }
             let digits: String = src[start..pos].iter().filter(|&&d| d != '_').collect();
             let trimmed = digits.trim_start_matches('0');
-            let val = if trimmed.is_empty() { "0".to_string() } else { trimmed.to_string() };
-            toks.push(Tok { kind: Kind::Int, val, line, col, end: col + (pos - start) as i64 });
+            let val = if trimmed.is_empty() {
+                "0".to_string()
+            } else {
+                trimmed.to_string()
+            };
+            toks.push(Tok {
+                kind: Kind::Int,
+                val,
+                line,
+                col,
+                end: col + (pos - start) as i64,
+            });
         } else if c == 'b' && pos + 1 < n && src[pos + 1] == '\'' {
             // P7: byte literal `b'a'` (u8)
             let (v, end) = lex_char_lit(src, pos + 2, true, line, col)?;
-            toks.push(Tok { kind: Kind::Byte, val: v.to_string(), line, col, end: col + (end - pos) as i64 });
+            toks.push(Tok {
+                kind: Kind::Byte,
+                val: v.to_string(),
+                line,
+                col,
+                end: col + (end - pos) as i64,
+            });
             pos = end;
-        } else if c == '\'' && pos + 1 < n && (src[pos + 1] == '\\' || src[pos + 1] == '\''
-            || !(src[pos + 1].is_ascii_alphabetic() || src[pos + 1] == '_') || {
-                // a label `'name` is never followed by a quote; `'a'` and `'if'` are char literals (the second is rejected)
-                let k = src[pos + 1..].iter().position(|d| !(d.is_ascii_alphanumeric() || *d == '_')).map_or(n, |k| pos + 1 + k);
-                k < n && src[k] == '\''
-            })
+        } else if c == '\''
+            && pos + 1 < n
+            && (src[pos + 1] == '\\'
+                || src[pos + 1] == '\''
+                || !(src[pos + 1].is_ascii_alphabetic() || src[pos + 1] == '_')
+                || {
+                    // a label `'name` is never followed by a quote; `'a'` and `'if'` are char literals (the second is rejected)
+                    let k = src[pos + 1..]
+                        .iter()
+                        .position(|d| !(d.is_ascii_alphanumeric() || *d == '_'))
+                        .map_or(n, |k| pos + 1 + k);
+                    k < n && src[k] == '\''
+                })
         {
             // P7: char literal
             let (v, end) = lex_char_lit(src, pos + 1, false, line, col)?;
-            toks.push(Tok { kind: Kind::Char, val: v.to_string(), line, col, end: col + (end - pos) as i64 });
+            toks.push(Tok {
+                kind: Kind::Char,
+                val: v.to_string(),
+                line,
+                col,
+                end: col + (end - pos) as i64,
+            });
             pos = end;
         } else if c.is_ascii_alphabetic() || c == '_' {
             let start = pos;
@@ -454,9 +632,18 @@ pub fn lex_into(src: &[char], tag: usize, toks: &mut Vec<Tok>) -> Result<(), Pru
             }
             let v: String = src[start..pos].iter().collect();
             // `move move`: the second one is a Move token too, so the parser reports foreign_syntax
-            if v == "move" && (toks.last().map_or(false, |t| t.kind == Kind::Move) || move_token(src, pos, &toks)) {
+            if v == "move"
+                && (toks.last().map_or(false, |t| t.kind == Kind::Move)
+                    || move_token(src, pos, &toks))
+            {
                 let end = col + (pos - start) as i64;
-                toks.push(Tok { kind: Kind::Move, val: v, line, col, end });
+                toks.push(Tok {
+                    kind: Kind::Move,
+                    val: v,
+                    line,
+                    col,
+                    end,
+                });
                 continue;
             }
             // P9b: `impl` at the top level starts an impl block; inside one `self` is an identifier token (the method
@@ -477,37 +664,76 @@ pub fn lex_into(src: &[char], tag: usize, toks: &mut Vec<Tok>) -> Result<(), Pru
                     "take a type parameter `T: Trait` and call the function with an explicit type argument"));
             }
             // P14: `trait` at the top level starts a trait block (lexed like an impl block: `self`/`Self` inside)
-            if (matches!(v.as_str(), "impl" | "trait") && brace_depth == 0) || (matches!(v.as_str(), "self" | "Self") && in_impl) || (v == "for" && impl_kw)
+            if (matches!(v.as_str(), "impl" | "trait") && brace_depth == 0)
+                || (matches!(v.as_str(), "self" | "Self") && in_impl)
+                || (v == "for" && impl_kw)
                 || (matches!(v.as_str(), "const" | "type" | "pub") && in_impl && brace_depth == 1)
             {
                 impl_kw |= v == "impl" || v == "trait";
                 let end = col + (pos - start) as i64;
-                let kind = if v == "self" || v == "Self" { Kind::Id } else { Kind::Kw };
-                toks.push(Tok { kind, val: v, line, col, end });
+                let kind = if v == "self" || v == "Self" {
+                    Kind::Id
+                } else {
+                    Kind::Kw
+                };
+                toks.push(Tok {
+                    kind,
+                    val: v,
+                    line,
+                    col,
+                    end,
+                });
                 continue;
             }
-            if v == "const" && (brace_depth == 0 || in_impl && brace_depth == 1)
-                && toks.last().is_some_and(|t| t.kind == Kind::Op && matches!(t.val.as_str(), "<" | ","))
+            if v == "const"
+                && (brace_depth == 0 || in_impl && brace_depth == 1)
+                && toks
+                    .last()
+                    .is_some_and(|t| t.kind == Kind::Op && matches!(t.val.as_str(), "<" | ","))
             {
                 let end = col + (pos - start) as i64;
-                toks.push(Tok { kind: Kind::Kw, val: v, line, col, end });
+                toks.push(Tok {
+                    kind: Kind::Kw,
+                    val: v,
+                    line,
+                    col,
+                    end,
+                });
                 continue;
             }
             // P7: `const` at item start (top level, after `}`, `;` or `pub`) is a keyword
-            if v == "const" && brace_depth == 0
-                && toks.last().map_or(true, |t| (t.kind == Kind::Op && matches!(t.val.as_str(), "}" | ";"))
-                    || (t.kind == Kind::Kw && t.val == "pub"))
+            if v == "const"
+                && brace_depth == 0
+                && toks.last().map_or(true, |t| {
+                    (t.kind == Kind::Op && matches!(t.val.as_str(), "}" | ";"))
+                        || (t.kind == Kind::Kw && t.val == "pub")
+                })
             {
                 let end = col + (pos - start) as i64;
-                toks.push(Tok { kind: Kind::Kw, val: v, line, col, end });
+                toks.push(Tok {
+                    kind: Kind::Kw,
+                    val: v,
+                    line,
+                    col,
+                    end,
+                });
                 continue;
             }
-            if matches!(v.as_str(), "mod" | "pub" | "crate" | "extern" | "type") && g4_token(&v, src, pos, &toks, brace_depth) {
+            if matches!(v.as_str(), "mod" | "pub" | "crate" | "extern" | "type")
+                && g4_token(&v, src, pos, &toks, brace_depth)
+            {
                 let end = col + (pos - start) as i64;
-                toks.push(Tok { kind: Kind::Kw, val: v, line, col, end });
+                toks.push(Tok {
+                    kind: Kind::Kw,
+                    val: v,
+                    line,
+                    col,
+                    end,
+                });
                 continue;
             }
-            let stmt_for = v == "for" && brace_depth > 0
+            let stmt_for = v == "for"
+                && brace_depth > 0
                 && (toks.last().is_some_and(|t| t.kind == Kind::Op && matches!(t.val.as_str(), "{" | "}" | ";"))
                     // P5: `'l: for`
                     || (toks.last().is_some_and(|t| t.kind == Kind::Op && t.val == ":")
@@ -533,17 +759,39 @@ pub fn lex_into(src: &[char], tag: usize, toks: &mut Vec<Tok>) -> Result<(), Pru
                     q += 1;
                 }
                 (q < n && src[q] == '|' && src.get(q + 1) != Some(&'|'))
-                    || (q + 2 < n && src[q] == 'i' && src[q + 1] == 'f' && !(src[q + 2].is_alphanumeric() || src[q + 2] == '_'))
+                    || (q + 2 < n
+                        && src[q] == 'i'
+                        && src[q + 1] == 'f'
+                        && !(src[q + 2].is_alphanumeric() || src[q + 2] == '_'))
             };
-            let prev_pat = toks.last().is_some_and(|t| t.kind == Kind::Op && matches!(t.val.as_str(), "|" | "@"))
-                || (toks.len() >= 2 && toks[toks.len() - 1].val == "let"
+            let prev_pat = toks
+                .last()
+                .is_some_and(|t| t.kind == Kind::Op && matches!(t.val.as_str(), "|" | "@"))
+                || (toks.len() >= 2
+                    && toks[toks.len() - 1].val == "let"
                     && matches!(toks[toks.len() - 2].val.as_str(), "if" | "while"));
-            if v == "_" && (arrow || next_pat || prev_pat
-                || toks.last().is_some_and(|t| t.kind == Kind::Op && matches!(t.val.as_str(), "(" | "[" | ","))) {
-                toks.push(Tok { kind: Kind::Op, val: v, line, col, end: col + 1 });
+            if v == "_"
+                && (arrow
+                    || next_pat
+                    || prev_pat
+                    || toks.last().is_some_and(|t| {
+                        t.kind == Kind::Op && matches!(t.val.as_str(), "(" | "[" | ",")
+                    }))
+            {
+                toks.push(Tok {
+                    kind: Kind::Op,
+                    val: v,
+                    line,
+                    col,
+                    end: col + 1,
+                });
                 continue;
             }
-            if !is_kw && (v.starts_with("pruv_") || v.contains("__") || RUST_KEYWORDS.contains(&v.as_str())) {
+            if !is_kw
+                && (v.starts_with("pruv_")
+                    || v.contains("__")
+                    || RUST_KEYWORDS.contains(&v.as_str()))
+            {
                 return Err(PruvError::new(
                     "parse",
                     line,
@@ -555,8 +803,17 @@ pub fn lex_into(src: &[char], tag: usize, toks: &mut Vec<Tok>) -> Result<(), Pru
             }
             let end = col + (pos - start) as i64;
             let val = if v == "ref" { REF_IDENT.to_string() } else { v };
-            toks.push(Tok { kind: if is_kw { Kind::Kw } else { Kind::Id }, val, line, col, end });
-        } else if c == '\'' && pos + 1 < n && (src[pos + 1].is_ascii_alphabetic() || src[pos + 1] == '_') {
+            toks.push(Tok {
+                kind: if is_kw { Kind::Kw } else { Kind::Id },
+                val,
+                line,
+                col,
+                end,
+            });
+        } else if c == '\''
+            && pos + 1 < n
+            && (src[pos + 1].is_ascii_alphabetic() || src[pos + 1] == '_')
+        {
             // P5: a loop label `'name`, kept as one Op token whose val includes the quote.
             let start = pos;
             pos += 1;
@@ -566,22 +823,38 @@ pub fn lex_into(src: &[char], tag: usize, toks: &mut Vec<Tok>) -> Result<(), Pru
             let v: String = src[start..pos].iter().collect();
             // Rust rejects keyword labels (`'fn`, `'loop`, `'self`), so Pruv and Rust keywords are reserved too.
             let name = &v[1..];
-            if v.contains("__") || name.starts_with("pruv_") || name == "static" || name == "_"
-                || KEYWORDS.contains(&name) || RUST_KEYWORDS.contains(&name)
-                || matches!(name, "for" | "break" | "continue" | "loop" | "while" | "if" | "else" | "ref")
+            if v.contains("__")
+                || name.starts_with("pruv_")
+                || name == "static"
+                || name == "_"
+                || KEYWORDS.contains(&name)
+                || RUST_KEYWORDS.contains(&name)
+                || matches!(
+                    name,
+                    "for" | "break" | "continue" | "loop" | "while" | "if" | "else" | "ref"
+                )
             {
                 return Err(PruvError::new("parse", line, col, "loop_label_name",
                     format!("loop label {} is reserved", repr_str(&v)),
                     "pick another label name; `'static`, `'_`, keywords, names with __ and pruv_ names are reserved"));
             }
-            toks.push(Tok { kind: Kind::Op, val: v, line, col, end: col + (pos - start) as i64 });
+            toks.push(Tok {
+                kind: Kind::Op,
+                val: v,
+                line,
+                col,
+                end: col + (pos - start) as i64,
+            });
         } else if let Some(op) = match_op(src, pos) {
             if op == "#[" {
                 // An attribute must start a top-level item. Let the parser reject stacked attributes.
                 let ok = brace_depth == 0
                     && match toks.last() {
                         None => true,
-                        Some(p) => (p.kind == Kind::Op && matches!(p.val.as_str(), "}" | ";")) || attribute_close(&toks),
+                        Some(p) => {
+                            (p.kind == Kind::Op && matches!(p.val.as_str(), "}" | ";"))
+                                || attribute_close(&toks)
+                        }
                     };
                 if !ok {
                     return Err(PruvError::new(
@@ -607,7 +880,13 @@ pub fn lex_into(src: &[char], tag: usize, toks: &mut Vec<Tok>) -> Result<(), Pru
                     in_impl = false;
                 }
             }
-            toks.push(Tok { kind: Kind::Op, val: op.to_string(), line, col, end: col + op.len() as i64 });
+            toks.push(Tok {
+                kind: Kind::Op,
+                val: op.to_string(),
+                line,
+                col,
+                end: col + op.len() as i64,
+            });
         } else {
             return Err(PruvError::new(
                 "parse",
@@ -620,7 +899,13 @@ pub fn lex_into(src: &[char], tag: usize, toks: &mut Vec<Tok>) -> Result<(), Pru
         }
     }
     let eof_col = (pos - lstart + 1) as i64;
-    toks.push(Tok { kind: Kind::Eof, val: String::new(), line, col: eof_col, end: eof_col });
+    toks.push(Tok {
+        kind: Kind::Eof,
+        val: String::new(),
+        line,
+        col: eof_col,
+        end: eof_col,
+    });
     Ok(())
 }
 

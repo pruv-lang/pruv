@@ -33,9 +33,35 @@ struct Shape {
 /// or a reference to it. A dot call `p.eq(o)` would let Rust's method probe pick the trait method (on `&mut C` or
 /// `&C`) before the inherent one, so a method with one of these names keeps the path form `C::eq(p, o)`.
 const PRELUDE_TRAIT_METHODS: &[&str] = &[
-    "eq", "ne", "lt", "le", "gt", "ge", "cmp", "partial_cmp", "max", "min", "clamp", "clone", "clone_from",
-    "to_owned", "clone_into", "to_string", "into", "try_into", "from", "try_from", "borrow", "borrow_mut", "as_ref",
-    "as_mut", "fmt", "hash", "type_id", "into_iter", "assert_receiver_is_total_eq",
+    "eq",
+    "ne",
+    "lt",
+    "le",
+    "gt",
+    "ge",
+    "cmp",
+    "partial_cmp",
+    "max",
+    "min",
+    "clamp",
+    "clone",
+    "clone_from",
+    "to_owned",
+    "clone_into",
+    "to_string",
+    "into",
+    "try_into",
+    "from",
+    "try_from",
+    "borrow",
+    "borrow_mut",
+    "as_ref",
+    "as_mut",
+    "fmt",
+    "hash",
+    "type_id",
+    "into_iter",
+    "assert_receiver_is_total_eq",
 ];
 
 /// One generated item name `base[__suffix]` of the impl function `base`.
@@ -59,12 +85,20 @@ pub(crate) fn impl_shape(text: String, prog: &Program) -> String {
         *seen.entry((m.owner.as_str(), m.name.as_str())).or_insert(0) += 1;
     }
     let shown = |m: &crate::ast::MethodItem| {
-        if seen[&(m.owner.as_str(), m.name.as_str())] > 1 { m.func.clone() } else { m.name.clone() }
+        if seen[&(m.owner.as_str(), m.name.as_str())] > 1 {
+            m.func.clone()
+        } else {
+            m.name.clone()
+        }
     };
     let mut sh = Shape {
         // an empty owner (a generic impl function whose owner application no function builds, mono.rs) stays free
-        funcs: prog.methods.iter().filter(|m| !m.owner.is_empty())
-            .map(|m| (m.func.clone(), (m.owner.clone(), shown(m), m.recv))).collect(),
+        funcs: prog
+            .methods
+            .iter()
+            .filter(|m| !m.owner.is_empty())
+            .map(|m| (m.func.clone(), (m.owner.clone(), shown(m), m.recv)))
+            .collect(),
         free: HashSet::new(),
     };
     for l in text.split('\n') {
@@ -101,7 +135,9 @@ fn literal_end(b: &[u8], i: usize) -> Option<usize> {
             let hashes = j - i - 1;
             let mut k = j + 1;
             while k < n {
-                if b[k] == b'"' && k + hashes < n + 1 && b[k + 1..(k + 1 + hashes).min(n)].iter().all(|&c| c == b'#')
+                if b[k] == b'"'
+                    && k + hashes < n + 1
+                    && b[k + 1..(k + 1 + hashes).min(n)].iter().all(|&c| c == b'#')
                     && k + 1 + hashes <= n
                 {
                     return Some(k + 1 + hashes);
@@ -208,18 +244,27 @@ impl Shape {
     /// `__` followed by another character than `_` (`A__get___pruv_body` is `A__get_` + `__pruv_body`).
     fn split<'a>(&'a self, id: &'a str) -> Option<Hit<'a>> {
         let b = id.as_bytes();
-        let cuts = std::iter::once(id.len())
-            .chain((1..id.len().saturating_sub(2)).filter(|&k| b[k] == b'_' && b[k + 1] == b'_' && b[k + 2] != b'_'));
+        let cuts = std::iter::once(id.len()).chain(
+            (1..id.len().saturating_sub(2))
+                .filter(|&k| b[k] == b'_' && b[k + 1] == b'_' && b[k + 2] != b'_'),
+        );
         for k in cuts {
             if let Some((owner, name, recv)) = self.funcs.get(&id[..k]) {
-                return Some(Hit { owner, name, suffix: &id[k..], recv: *recv });
+                return Some(Hit {
+                    owner,
+                    name,
+                    suffix: &id[k..],
+                    recv: *recv,
+                });
             }
         }
         None
     }
 
     fn dot_call(h: &Hit) -> bool {
-        h.recv != Receiver::None && DOT_SUFFIXES.contains(&h.suffix) && !PRELUDE_TRAIT_METHODS.contains(&h.name)
+        h.recv != Receiver::None
+            && DOT_SUFFIXES.contains(&h.suffix)
+            && !PRELUDE_TRAIT_METHODS.contains(&h.name)
     }
 
     fn calls(&self, text: &str) -> String {
@@ -264,7 +309,8 @@ impl Shape {
                         }
                         let mut r = self.calls(r);
                         // `(*p).m()` is `p.m()` in hand Rust: the dot call dereferences the place itself
-                        if let Some(inner) = r.strip_prefix("(*").and_then(|x| x.strip_suffix(')')) {
+                        if let Some(inner) = r.strip_prefix("(*").and_then(|x| x.strip_suffix(')'))
+                        {
                             if !inner.is_empty() && inner.bytes().all(ident_byte) {
                                 r = inner.to_string();
                             }
@@ -280,7 +326,10 @@ impl Shape {
                         out.push_str(hit.name);
                         out.push_str(hit.suffix);
                         out.push('(');
-                        let others: Vec<String> = pieces[1..].iter().map(|&(s, t)| self.calls(text[s..t].trim())).collect();
+                        let others: Vec<String> = pieces[1..]
+                            .iter()
+                            .map(|&(s, t)| self.calls(text[s..t].trim()))
+                            .collect();
                         out.push_str(&others.join(", "));
                         out.push(')');
                         i = close + 1;
@@ -353,19 +402,29 @@ impl Shape {
         while k < items.len() {
             let owner = items[k].2.clone();
             let mut last = k;
-            while last + 1 < items.len() && items[last + 1].2 == owner
-                && lines[items[last].1 + 1..items[last + 1].0].iter().all(|l| l.is_empty())
+            while last + 1 < items.len()
+                && items[last + 1].2 == owner
+                && lines[items[last].1 + 1..items[last + 1].0]
+                    .iter()
+                    .all(|l| l.is_empty())
             {
                 last += 1;
             }
             out.extend(lines[next..items[k].0].iter().map(|l| l.to_string()));
             out.push(format!("impl {} {{", owner));
-            for (li, l) in lines.iter().enumerate().take(items[last].1 + 1).skip(items[k].0) {
+            for (li, l) in lines
+                .iter()
+                .enumerate()
+                .take(items[last].1 + 1)
+                .skip(items[k].0)
+            {
                 if l.is_empty() {
                     out.push(String::new());
                     continue;
                 }
-                let hit = self.item_header(l).filter(|_| items[k..=last].iter().any(|it| it.0 <= li && li <= it.1));
+                let hit = self
+                    .item_header(l)
+                    .filter(|_| items[k..=last].iter().any(|it| it.0 <= li && li <= it.1));
                 let l = if let Some(hit) = hit {
                     let printed = self.item_name(l).unwrap_or_default();
                     let own = format!("fn {}{}", hit.name, hit.suffix);
@@ -416,7 +475,9 @@ fn rename_free_receivers(text: &str) -> String {
     let mut i = 0;
     while i < lines.len() {
         let h = lines[i];
-        let free = !h.starts_with(' ') && h.contains("fn ") && (h.contains(", self: ") || h.contains(", mut self: "));
+        let free = !h.starts_with(' ')
+            && h.contains("fn ")
+            && (h.contains(", self: ") || h.contains(", mut self: "));
         if !free {
             out.push(h.to_string());
             i += 1;
@@ -446,7 +507,12 @@ fn rename_self(l: &str) -> String {
             i = e;
             continue;
         }
-        if l[i..].starts_with("self") && (i == 0 || !ident_byte(b[i - 1])) && !b.get(i + 4).is_some_and(|&c| ident_byte(c) || c == b':' && b.get(i + 5) == Some(&b':')) {
+        if l[i..].starts_with("self")
+            && (i == 0 || !ident_byte(b[i - 1]))
+            && !b
+                .get(i + 4)
+                .is_some_and(|&c| ident_byte(c) || c == b':' && b.get(i + 5) == Some(&b':'))
+        {
             out.push_str(&l[copied..i]);
             out.push_str("pruv_self");
             i += 4;
@@ -469,7 +535,15 @@ mod tests {
         p.methods = methods
             .iter()
             .map(|&(owner, name, func, recv)| MethodItem {
-                line: 1, col: 1, owner: owner.into(), name: name.into(), func: func.into(), recv, is_pub: false, impl_params: 0, shown: owner.into(),
+                line: 1,
+                col: 1,
+                owner: owner.into(),
+                name: name.into(),
+                func: func.into(),
+                recv,
+                is_pub: false,
+                impl_params: 0,
+                shown: owner.into(),
             })
             .collect();
         p
@@ -477,8 +551,11 @@ mod tests {
 
     #[test]
     fn items_and_calls() {
-        let p = prog(&[("C", "new", "C__new", Receiver::None), ("C", "get", "C__get", Receiver::Read),
-            ("C", "bump", "C__bump", Receiver::Inout)]);
+        let p = prog(&[
+            ("C", "new", "C__new", Receiver::None),
+            ("C", "get", "C__get", Receiver::Read),
+            ("C", "bump", "C__bump", Receiver::Inout),
+        ]);
         let text = "fn C__new(k: i64) -> C {\n    C { n: k }\n}\nfn C__get(self: C) -> i64 {\n    self.n\n}\n\
 fn C__bump(self: &mut C) {\n    (*self).n += 1;\n    C__get((*self));\n}\nfn f(k: i64) -> i64 {\n    let mut c: C = C__new(k);\n\
     C__bump(&mut c);\n    C__get(C__new(k)) + C__get(c)\n}";
@@ -496,7 +573,10 @@ fn C__bump(self: &mut C) {\n    (*self).n += 1;\n    C__get((*self));\n}\nfn f(k
     #[test]
     fn prelude_trait_names_keep_the_path_form() {
         // `self.eq(o)` on `self: &mut C` would pick `<&mut C as PartialEq>::eq` before the inherent `C::eq`
-        let p = prog(&[("C", "eq", "C__eq", Receiver::Read), ("C", "same", "C__same", Receiver::Inout)]);
+        let p = prog(&[
+            ("C", "eq", "C__eq", Receiver::Read),
+            ("C", "same", "C__same", Receiver::Inout),
+        ]);
         let text = "fn C__eq(self: C, o: C) -> bool {\n    self.n == o.n\n}\n\
 fn C__same(self: &mut C, o: C) -> bool {\n    C__eq((*self), o)\n}\nfn f(mut c: C) -> bool {\n    C__same(&mut c, c)\n}";
         let out = impl_shape(text.to_string(), &p);
@@ -515,7 +595,11 @@ fn g(t: pruv_m_t_1_T) -> i64 {\n    pruv_m_f_1_area__pruv_body(t) + 0\n}\nfn h()
         assert!(out.contains("impl pruv_m_t_1_T {"), "{}", out);
         assert!(out.contains("fn area__pruv_body(self) -> i64 {"), "{}", out);
         assert!(out.contains("t.area__pruv_body() + 0"), "{}", out);
-        assert!(out.contains("\"pruv_m_f_1_area(\""), "literals are kept: {}", out);
+        assert!(
+            out.contains("\"pruv_m_f_1_area(\""),
+            "literals are kept: {}",
+            out
+        );
     }
 
     #[test]

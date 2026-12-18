@@ -2,16 +2,40 @@
 pub fn build_shim() -> String {
     let hook = std::env::var("PRUV_G7_TEST_HOOK").unwrap_or_default();
     let instrument = matches!(hook.as_str(), "spawn" | "panic" | "overlap");
-    let gate = if instrument { r#"let gate = &(::std::sync::Mutex::new((false, 0usize, 0usize)), ::std::sync::Condvar::new());"# } else { "" };
-    let wait = if instrument { r#"let mut g = gate.0.lock().unwrap();
+    let gate = if instrument {
+        r#"let gate = &(::std::sync::Mutex::new((false, 0usize, 0usize)), ::std::sync::Condvar::new());"#
+    } else {
+        ""
+    };
+    let wait = if instrument {
+        r#"let mut g = gate.0.lock().unwrap();
                     g.1 += 1; gate.1.notify_all();
                     while !g.0 || g.1 < g.2 { g = gate.1.wait(g).unwrap(); }
-                    ::std::mem::drop(g);"# } else { "" };
-    let release = if instrument { r#"{ let mut g = gate.0.lock().unwrap();
-                g.0 = true; g.2 = handles.len(); gate.1.notify_all(); }"# } else { "" };
-    let spawn = if hook == "spawn" { r#"if i == 1 { spawn_failed = true; break; }"# } else { "" };
-    let panic = if hook == "panic" { r#"if i == 0 { ::std::panic!("pruv test worker panic"); }"# } else { "" };
-    let joined = if instrument { r#"::std::eprintln!("pruv test joined");"# } else { "" };
+                    ::std::mem::drop(g);"#
+    } else {
+        ""
+    };
+    let release = if instrument {
+        r#"{ let mut g = gate.0.lock().unwrap();
+                g.0 = true; g.2 = handles.len(); gate.1.notify_all(); }"#
+    } else {
+        ""
+    };
+    let spawn = if hook == "spawn" {
+        r#"if i == 1 { spawn_failed = true; break; }"#
+    } else {
+        ""
+    };
+    let panic = if hook == "panic" {
+        r#"if i == 0 { ::std::panic!("pruv test worker panic"); }"#
+    } else {
+        ""
+    };
+    let joined = if instrument {
+        r#"::std::eprintln!("pruv test joined");"#
+    } else {
+        ""
+    };
     r#"
 mod pruv_g7_shim {
     #[repr(C)]
@@ -63,10 +87,10 @@ mod pruv_g7_shim {
     }
 }
 "#
-        .replace("GATE", gate)
-        .replace("WAIT", wait)
-        .replace("RELEASE", release)
-        .replace("SPAWN", spawn)
-        .replace("PANIC", panic)
-        .replace("JOINED", joined)
+    .replace("GATE", gate)
+    .replace("WAIT", wait)
+    .replace("RELEASE", release)
+    .replace("SPAWN", spawn)
+    .replace("PANIC", panic)
+    .replace("JOINED", joined)
 }
