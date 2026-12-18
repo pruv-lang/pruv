@@ -638,6 +638,7 @@ impl<'a> Mono<'a> {
         Ok(Box::new(self.cp_e(e)?))
     }
 
+    // Specialization rebuilds typed nodes in discovery order and resets inout refinement metadata.
     fn cp_e(&mut self, e: &Expr) -> MR<Expr> {
         Ok(match e {
             Expr::Spent(x) => Expr::Spent(Spent {
@@ -1007,6 +1008,7 @@ impl<'a> Mono<'a> {
         Ok(out)
     }
 
+    // Rebuild statements with substituted types and new specialization identities.
     fn cp_s(&mut self, s: &Stmt) -> MR<Stmt> {
         Ok(match s {
             Stmt::Let(x) => {

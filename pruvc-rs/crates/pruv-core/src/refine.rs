@@ -570,33 +570,20 @@ impl Expander {
     /// refine.py `_Expander.annotate` (G5 A1): an inout argument naming a refined local carries the synthesized assertions of
     /// that local's refinement (`post_refine`); verify proves them right after the call transition.
     fn annotate(&self, e: &mut Expr, scope: &Scope) {
-        match e {
-            Expr::Unary(x) => self.annotate(&mut x.operand, scope),
-            Expr::Binary(x) => {
-                self.annotate(&mut x.left, scope);
-                self.annotate(&mut x.right, scope);
+        // Calls handle their inout arguments below. Quantifiers and variant tests are opaque here.
+        if matches!(
+            e,
+            Expr::Unary(_)
+                | Expr::Binary(_)
+                | Expr::Index(_)
+                | Expr::Ctor(_)
+                | Expr::StructLit(_)
+                | Expr::EnumCtor(_)
+                | Expr::FieldAccess(_)
+        ) {
+            for child in e.children_mut(ChildMode::All) {
+                self.annotate(child, scope);
             }
-            Expr::Index(x) => {
-                self.annotate(&mut x.array, scope);
-                self.annotate(&mut x.index, scope);
-            }
-            Expr::Ctor(x) => {
-                if let Some(arg) = &mut x.arg {
-                    self.annotate(arg, scope);
-                }
-            }
-            Expr::StructLit(x) => {
-                for field in &mut x.fields {
-                    self.annotate(&mut field.value, scope);
-                }
-            }
-            Expr::EnumCtor(x) => {
-                for arg in &mut x.args {
-                    self.annotate(arg, scope);
-                }
-            }
-            Expr::FieldAccess(x) => self.annotate(&mut x.base, scope),
-            _ => {}
         }
         if let Expr::Call(c) = e {
             let call_line = c.line;
@@ -683,6 +670,7 @@ impl Expander {
         }
     }
 
+    // Insert assertions and loop facts in the scope active at each statement.
     fn block(&self, stmts: Vec<Stmt>, scope: &mut Scope) -> Vec<Stmt> {
         let mut out: Vec<Stmt> = Vec::with_capacity(stmts.len());
         for mut st in stmts {
@@ -953,6 +941,40 @@ mod tests {
         );
         names.insert("k".into());
         assert_eq!(fn_names(f, MoveNames::Include), names);
+    }
+
+    #[test]
+    fn collectors_distinguish_calls_binders_and_moves() {
+        let prog = crate::parse(
+            "fn f(p: i64) -> i64 {
+                match src {
+                    Some(b) => { return g(h(x), move z, inout a); }
+                    None => { return y; }
+                }
+            }",
+        )
+        .unwrap();
+        let f = &prog.functions[0];
+        let Stmt::Match(m) = &f.body[0] else { panic!() };
+        let Stmt::Return(r) = &m.arms[0].body[0] else {
+            panic!()
+        };
+        let e = r.value.as_ref().unwrap();
+        let set = |xs: &[&str]| -> HashSet<String> { xs.iter().map(|s| (*s).to_owned()).collect() };
+        let mut names = HashSet::new();
+        call_names(e, &mut names);
+        assert_eq!(names, set(&["g", "h"]));
+        names.clear();
+        expr_names(e, &mut names);
+        assert_eq!(names, set(&["g", "h", "x", "z", "a"]));
+        names.clear();
+        stmt_names(&f.body, &mut names);
+        assert_eq!(names, set(&["src", "b", "g", "h", "x", "z", "a", "y"]));
+        assert_eq!(assigned_names(&f.body), set(&["a"]));
+        names.insert("p".into());
+        assert_eq!(fn_names(f, MoveNames::Include), names);
+        names.remove("z");
+        assert_eq!(fn_names(f, MoveNames::Exclude), names);
     }
 
     #[test]

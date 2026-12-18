@@ -176,28 +176,7 @@ pub fn iter_consumer(name: &str) -> bool {
 pub(crate) fn closure_ty(s: &str) -> bool {
     ["Fn(", "FnMut(", "FnOnce("].iter().any(|k| s.contains(k))
 }
-// Closure lowering rewrites children through mutable references.
-fn children(e: &mut Expr) -> Vec<&mut Expr> {
-    match e {
-        Expr::Call(c) => c.args.iter_mut().collect(),
-        Expr::Binary(b) => vec![&mut b.left, &mut b.right],
-        Expr::InoutArg(a) => vec![&mut a.expr],
-        Expr::Unary(u) => vec![&mut u.operand],
-        Expr::Index(i) => vec![&mut i.array, &mut i.index],
-        Expr::FieldAccess(f) => vec![&mut f.base],
-        Expr::Ctor(c) => c.arg.iter_mut().map(Box::as_mut).collect(),
-        Expr::Quant(q) => {
-            let mut v = vec![q.lo.as_mut(), q.hi.as_mut(), q.body.as_mut()];
-            v.extend(&mut q.triggers);
-            v
-        }
-        Expr::StructLit(s) => s.fields.iter_mut().map(|f| &mut f.value).collect(),
-        Expr::EnumCtor(e) => e.args.iter_mut().collect(),
-        Expr::VariantField(f) => vec![&mut f.value],
-        Expr::IsVariant(f) => vec![&mut f.value],
-        _ => vec![],
-    }
-}
+// Closure capture order puts decreases before invariants, then enters blocks with their binders.
 fn roots(s: &mut Stmt) -> Vec<&mut Expr> {
     match s {
         Stmt::Let(x) => vec![&mut x.value],
@@ -286,7 +265,7 @@ fn references(e: &mut Expr, visit: &mut impl FnMut(&str, u8)) -> R<()> {
         Expr::Call(c) if c.name == "@closure" => return Err(position(c.line, c.col)),
         _ => {}
     }
-    for child in children(e) {
+    for child in e.children_mut(ChildMode::All) {
         references(child, visit)?
     }
     Ok(())
@@ -455,7 +434,7 @@ impl Lower<'_> {
                 return Ok(());
             }
         }
-        for x in children(e) {
+        for x in e.children_mut(ChildMode::All) {
             self.rewrite(x, f, counts, contract)?
         }
         Ok(())
@@ -476,7 +455,7 @@ impl Lower<'_> {
                 }
             }
         }
-        for x in children(e) {
+        for x in e.children_mut(ChildMode::All) {
             self.guard_calls(x, f, carry)
         }
     }
@@ -782,7 +761,7 @@ impl Lower<'_> {
                 self.read_literal(call, f, scope)?;
             }
         }
-        for child in children(e) {
+        for child in e.children_mut(ChildMode::All) {
             self.lift_iter_predicates(child, f, scope)?;
         }
         Ok(())

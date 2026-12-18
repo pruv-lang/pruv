@@ -1097,126 +1097,114 @@ fn expand_forms_block(
     n: &mut usize,
 ) -> Result<(), PruvError> {
     for st in stmts.iter_mut() {
-        match st {
-            Stmt::If(s) => {
-                expand_forms_block(&mut s.then, variants, n)?;
-                expand_forms_block(&mut s.els, variants, n)?;
+        for block in st.blocks_mut(MatchElse::Include) {
+            expand_forms_block(block, variants, n)?;
+        }
+        let Stmt::Match(m) = st else { continue };
+        if m.form == MatchForm::Match || m.arms.last().is_some_and(|a| is_else_arm(m, a)) {
+            continue;
+        }
+        if m.form == MatchForm::LetElse && !diverges(&m.els) {
+            let (l, c) = m.els.last().map(Stmt::position).unwrap_or((m.line, m.col));
+            return Err(terr(
+                l,
+                c,
+                "let_else_fallthrough",
+                "the else block of `let ... else` must not reach its end",
+                "end the else block with return, break or continue",
+            ));
+        }
+        let ext = m.arms.len() != 1
+            || Checker::has_ext_pattern(
+                m.arms
+                    .iter()
+                    .map(|a| (a.ctor.as_str(), a.binders.as_slice())),
+            )
+            || m.arms.iter().any(|a| {
+                slice_arm_shape(&a.ctor).is_some() || matches!(a.ctor.as_str(), "()" | "@product")
+            });
+        if m.arms.len() == 1
+            && m.arms[0].ctor == "()"
+            && m.arms[0]
+                .binders
+                .iter()
+                .all(|b| crate::ast::SubPat::is_plain(b))
+        {
+            // a tuple of names matches every value: the else block never runs (as for a one-variant enum)
+            if !m.els.is_empty() {
+                let (l, c) = m.els[0].position();
+                return Err(terr(
+                    l,
+                    c,
+                    "irrefutable_pattern",
+                    "the pattern matches every value, so the else block never runs",
+                    "bind the tuple with `let` or drop the else block",
+                ));
             }
-            Stmt::While(s) => expand_forms_block(&mut s.body, variants, n)?,
-            Stmt::ForMap(s) => expand_forms_block(&mut s.body, variants, n)?,
-            Stmt::Match(m) => {
-                for a in m.arms.iter_mut() {
-                    expand_forms_block(&mut a.body, variants, n)?;
+            continue;
+        }
+        if ext {
+            // P9a-7 (R-6u-9): an or-pattern, a `_`/literal/nested pattern or a slice pattern takes the else block
+            // as one last `_` arm (`[..]` for slice patterns) at the statement's own position (`is_else_arm`);
+            // the checker lowers the match like any `match` of such patterns
+            let slice = m.arms.iter().any(|a| slice_arm_shape(&a.ctor).is_some());
+            let els = std::mem::take(&mut m.els);
+            m.arms.push(MatchArm {
+                line: m.line,
+                col: m.col,
+                enum_name: None,
+                ctor: if slice { "[..]".into() } else { "_".into() },
+                binders: Vec::new(),
+                body: els,
+                pats: Vec::new(),
+                pat_lets: 0,
+            });
+            continue;
+        }
+        let a0 = &m.arms[0];
+        let others: Vec<(String, usize)> = match (&a0.enum_name, a0.ctor.as_str()) {
+            (None, "Some") => vec![("None".into(), 0)],
+            (None, "None") => vec![("Some".into(), 1)],
+            (None, "Ok") => vec![("Err".into(), 1)],
+            (None, "Err") => vec![("Ok".into(), 1)],
+            (Some(en), ctor) => match variants.get(en) {
+                Some(vs) if vs.iter().any(|(v, _)| v == ctor) => {
+                    vs.iter().filter(|(v, _)| v != ctor).cloned().collect()
                 }
-                expand_forms_block(&mut m.els, variants, n)?;
-                if m.form == MatchForm::Match || m.arms.last().is_some_and(|a| is_else_arm(m, a)) {
-                    continue;
-                }
-                if m.form == MatchForm::LetElse && !diverges(&m.els) {
-                    let (l, c) = m.els.last().map(Stmt::position).unwrap_or((m.line, m.col));
-                    return Err(terr(
-                        l,
-                        c,
-                        "let_else_fallthrough",
-                        "the else block of `let ... else` must not reach its end",
-                        "end the else block with return, break or continue",
-                    ));
-                }
-                let ext = m.arms.len() != 1
-                    || Checker::has_ext_pattern(
-                        m.arms
-                            .iter()
-                            .map(|a| (a.ctor.as_str(), a.binders.as_slice())),
-                    )
-                    || m.arms.iter().any(|a| {
-                        slice_arm_shape(&a.ctor).is_some()
-                            || matches!(a.ctor.as_str(), "()" | "@product")
-                    });
-                if m.arms.len() == 1
-                    && m.arms[0].ctor == "()"
-                    && m.arms[0]
-                        .binders
-                        .iter()
-                        .all(|b| crate::ast::SubPat::is_plain(b))
-                {
-                    // a tuple of names matches every value: the else block never runs (as for a one-variant enum)
-                    if !m.els.is_empty() {
-                        let (l, c) = m.els[0].position();
-                        return Err(terr(
-                            l,
-                            c,
-                            "irrefutable_pattern",
-                            "the pattern matches every value, so the else block never runs",
-                            "bind the tuple with `let` or drop the else block",
-                        ));
-                    }
-                    continue;
-                }
-                if ext {
-                    // P9a-7 (R-6u-9): an or-pattern, a `_`/literal/nested pattern or a slice pattern takes the else block
-                    // as one last `_` arm (`[..]` for slice patterns) at the statement's own position (`is_else_arm`);
-                    // the checker lowers the match like any `match` of such patterns
-                    let slice = m.arms.iter().any(|a| slice_arm_shape(&a.ctor).is_some());
-                    let els = std::mem::take(&mut m.els);
-                    m.arms.push(MatchArm {
-                        line: m.line,
-                        col: m.col,
-                        enum_name: None,
-                        ctor: if slice { "[..]".into() } else { "_".into() },
-                        binders: Vec::new(),
-                        body: els,
-                        pats: Vec::new(),
-                        pat_lets: 0,
-                    });
-                    continue;
-                }
-                let a0 = &m.arms[0];
-                let others: Vec<(String, usize)> = match (&a0.enum_name, a0.ctor.as_str()) {
-                    (None, "Some") => vec![("None".into(), 0)],
-                    (None, "None") => vec![("Some".into(), 1)],
-                    (None, "Ok") => vec![("Err".into(), 1)],
-                    (None, "Err") => vec![("Ok".into(), 1)],
-                    (Some(en), ctor) => match variants.get(en) {
-                        Some(vs) if vs.iter().any(|(v, _)| v == ctor) => {
-                            vs.iter().filter(|(v, _)| v != ctor).cloned().collect()
-                        }
-                        _ => continue, // match_arms reports the unknown enum or variant
-                    },
-                    _ => continue,
-                };
-                if others.is_empty() && !m.els.is_empty() {
-                    let (l, c) = m.els[0].position();
-                    if m.form == MatchForm::WhileLet {
-                        return Err(terr(l, c, "irrefutable_pattern",
+                _ => continue, // match_arms reports the unknown enum or variant
+            },
+            _ => continue,
+        };
+        if others.is_empty() && !m.els.is_empty() {
+            let (l, c) = m.els[0].position();
+            if m.form == MatchForm::WhileLet {
+                return Err(terr(l, c, "irrefutable_pattern",
                             "the `while let` pattern matches every value, so the loop never ends by a failed match",
                             "use a `while` loop and bind the payload with `match` or a `let`"));
-                    }
-                    return Err(terr(
-                        l,
-                        c,
-                        "irrefutable_pattern",
-                        "the pattern matches every value, so the else block never runs",
-                        "bind the payload with `match` or drop the else block",
-                    ));
-                }
-                let els = std::mem::take(&mut m.els);
-                let (line, col, enum_name) = (a0.line, a0.col, a0.enum_name.clone());
-                for (ctor, k) in others {
-                    *n += 1;
-                    let binders = (0..k).map(|i| format!("pruv_else_{}_{}", n, i)).collect();
-                    m.arms.push(MatchArm {
-                        line,
-                        col,
-                        enum_name: enum_name.clone(),
-                        ctor,
-                        binders,
-                        body: els.clone(),
-                        pats: Vec::new(),
-                        pat_lets: 0,
-                    });
-                }
             }
-            _ => {}
+            return Err(terr(
+                l,
+                c,
+                "irrefutable_pattern",
+                "the pattern matches every value, so the else block never runs",
+                "bind the payload with `match` or drop the else block",
+            ));
+        }
+        let els = std::mem::take(&mut m.els);
+        let (line, col, enum_name) = (a0.line, a0.col, a0.enum_name.clone());
+        for (ctor, k) in others {
+            *n += 1;
+            let binders = (0..k).map(|i| format!("pruv_else_{}_{}", n, i)).collect();
+            m.arms.push(MatchArm {
+                line,
+                col,
+                enum_name: enum_name.clone(),
+                ctor,
+                binders,
+                body: els.clone(),
+                pats: Vec::new(),
+                pat_lets: 0,
+            });
         }
     }
     Ok(())
@@ -1547,32 +1535,9 @@ fn has_try(e: &Expr) -> bool {
 
 /// LG13: kid i of e, in crate::refine::kids order (no quantifier: find_try never enters one).
 fn kid_mut(e: &mut Expr, i: usize) -> &mut Expr {
-    match e {
-        Expr::InoutArg(x) => &mut x.expr,
-        Expr::Unary(x) => &mut x.operand,
-        Expr::Binary(x) => {
-            if i == 0 {
-                &mut x.left
-            } else {
-                &mut x.right
-            }
-        }
-        Expr::Index(x) => {
-            if i == 0 {
-                &mut x.array
-            } else {
-                &mut x.index
-            }
-        }
-        Expr::Ctor(x) => x.arg.as_mut().unwrap(),
-        Expr::Call(x) => &mut x.args[i],
-        Expr::StructLit(x) => &mut x.fields[i].value,
-        Expr::EnumCtor(x) => &mut x.args[i],
-        Expr::FieldAccess(x) => &mut x.base,
-        Expr::IsVariant(x) => &mut x.value,
-        Expr::VariantField(x) => &mut x.value,
-        _ => unreachable!(),
-    }
+    e.children_mut(ChildMode::All)
+        .nth(i)
+        .expect("valid try path")
 }
 
 fn set_ty(e: &mut Expr, t: &GType) {
@@ -3735,18 +3700,10 @@ impl Checker {
                 Stmt::Let(s) if s.mutable => {
                     roots.insert(s.name.clone(), s.ty.clone());
                 }
-                Stmt::If(s) => {
-                    self.resolve_place_block(&mut s.then, roots, bindings)?;
-                    self.resolve_place_block(&mut s.els, roots, bindings)?;
-                }
-                Stmt::While(s) => self.resolve_place_block(&mut s.body, roots, bindings)?,
-                Stmt::ForMap(s) => self.resolve_place_block(&mut s.body, roots, bindings)?,
-                Stmt::Match(s) => {
-                    for arm in &mut s.arms {
-                        self.resolve_place_block(&mut arm.body, roots, bindings)?;
-                    }
-                }
                 _ => {}
+            }
+            for block in st.blocks_mut(MatchElse::Skip) {
+                self.resolve_place_block(block, roots, bindings)?;
             }
         }
         Ok(())
@@ -3757,6 +3714,7 @@ impl Checker {
             "bind `x`, `x.f`, `x[i]` or `if c { x.a } else { x.b }` of a `let mut` local or an inout parameter")
     }
 
+    // Follow only place paths and the two result arms, never conditions or index operands.
     fn resolve_place(
         &self,
         e: &mut Expr,
@@ -3896,58 +3854,16 @@ impl Checker {
 
     fn norm_stmts(&self, stmts: &mut [Stmt]) {
         for st in stmts.iter_mut() {
-            match st {
-                Stmt::Let(s) => {
-                    if !s.ty.is_empty() {
-                        s.ty = self.norm_key(&s.ty);
-                    }
-                    self.norm_expr(&mut s.value);
+            if let Stmt::Let(s) = st {
+                if !s.ty.is_empty() {
+                    s.ty = self.norm_key(&s.ty);
                 }
-                Stmt::Assign(s) => self.norm_expr(&mut s.value),
-                Stmt::FieldAssign(s) => self.norm_expr(&mut s.value),
-                Stmt::Break(_) | Stmt::Continue(_) => {}
-                Stmt::Return(s) => {
-                    if let Some(v) = s.value.as_mut() {
-                        self.norm_expr(v);
-                    }
-                }
-                Stmt::IndexAssign(s) => {
-                    self.norm_expr(&mut s.index);
-                    self.norm_expr(&mut s.value);
-                }
-                Stmt::If(s) => {
-                    self.norm_expr(&mut s.cond);
-                    self.norm_stmts(&mut s.then);
-                    self.norm_stmts(&mut s.els);
-                }
-                Stmt::While(s) => {
-                    self.norm_expr(&mut s.cond);
-                    for i in s.invariants.iter_mut() {
-                        self.norm_expr(i);
-                    }
-                    self.norm_expr(&mut s.decreases);
-                    self.norm_stmts(&mut s.body);
-                }
-                Stmt::ForMap(s) => {
-                    self.norm_expr(&mut s.place);
-                    for inv in &mut s.invariants {
-                        self.norm_expr(inv);
-                    }
-                    self.norm_stmts(&mut s.body);
-                }
-                Stmt::Assert(s) => self.norm_expr(&mut s.cond),
-                Stmt::Par(s) => {
-                    for c in &mut s.calls {
-                        self.norm_expr(c);
-                    }
-                }
-                Stmt::ExprStmt(s) => self.norm_expr(&mut s.expr),
-                Stmt::Match(s) => {
-                    self.norm_expr(&mut s.scrutinee);
-                    for a in s.arms.iter_mut() {
-                        self.norm_stmts(&mut a.body);
-                    }
-                }
+            }
+            for e in st.exprs_mut() {
+                self.norm_expr(e);
+            }
+            for block in st.blocks_mut(MatchElse::Skip) {
+                self.norm_stmts(block);
             }
         }
     }
@@ -3972,55 +3888,14 @@ impl Checker {
                             .insert(payload.name.clone());
                     }
                 }
-                for a in x.args.iter_mut() {
-                    self.norm_expr(a);
-                }
             }
-            Expr::Ctor(x) => {
-                self.norm_targs(&mut x.targs);
-                if let Some(a) = x.arg.as_mut() {
-                    self.norm_expr(a);
-                }
-            }
-            Expr::StructLit(x) => {
-                self.norm_targs(&mut x.targs);
-                for f in x.fields.iter_mut() {
-                    self.norm_expr(&mut f.value);
-                }
-            }
-            Expr::EnumCtor(x) => {
-                self.norm_targs(&mut x.targs);
-                for a in x.args.iter_mut() {
-                    self.norm_expr(a);
-                }
-            }
-            Expr::Unary(x) => self.norm_expr(&mut x.operand),
-            Expr::Binary(x) => {
-                self.norm_expr(&mut x.left);
-                self.norm_expr(&mut x.right);
-            }
-            Expr::Index(x) => {
-                self.norm_expr(&mut x.array);
-                self.norm_expr(&mut x.index);
-            }
-            Expr::Quant(x) => {
-                self.norm_expr(&mut x.lo);
-                self.norm_expr(&mut x.hi);
-                self.norm_expr(&mut x.body);
-                for t in x.triggers.iter_mut() {
-                    self.norm_expr(t);
-                }
-            }
-            Expr::FieldAccess(x) => self.norm_expr(&mut x.base),
-            Expr::IsVariant(x) => self.norm_expr(&mut x.value),
-            Expr::VariantField(x) => self.norm_expr(&mut x.value),
-            Expr::InoutArg(x) => self.norm_expr(&mut x.expr),
-            Expr::Spent(_)
-            | Expr::IntLit(_)
-            | Expr::BoolLit(_)
-            | Expr::StrLit(_)
-            | Expr::Var(_)
-            | Expr::Move(_) => {}
+            Expr::Ctor(x) => self.norm_targs(&mut x.targs),
+            Expr::StructLit(x) => self.norm_targs(&mut x.targs),
+            Expr::EnumCtor(x) => self.norm_targs(&mut x.targs),
+            _ => {}
+        }
+        for child in e.children_mut(ChildMode::All) {
+            self.norm_expr(child);
         }
     }
 
@@ -7099,7 +6974,7 @@ impl Checker {
         }
     }
 
-    // ---- statements ----
+    // Statements can splice replacements and update the scope before the next sibling.
     fn block(&mut self, stmts: &mut Vec<Stmt>, scope: &mut Scope) -> Res<()> {
         let mut i = 0;
         while i < stmts.len() {
@@ -13572,6 +13447,7 @@ impl Checker {
         Ok(t)
     }
 
+    // Type-directed operand order and scoped quantifier triggers differ from checker path order.
     fn expr_inner(&mut self, e: &mut Expr, scope: &Scope, c: bool, path: &[String]) -> Res<GType> {
         if self.ckind == "cost"
             && (matches!(e, Expr::Spent(_))
@@ -20907,6 +20783,7 @@ fn x_guarded(f: &Function) -> Vec<Stmt> {
     // Code-body divisions keep truncating semantics when embedded in a contract.
     // Written requires, predicates and the synthetic undefined branch use contract arithmetic.
     fn mark(e: &mut Expr) {
+        // Only runtime arithmetic and indexing in the expandable body subset get markers.
         match e {
             Expr::Binary(b) => {
                 if b.op == "/" {
@@ -20929,6 +20806,7 @@ fn x_guarded(f: &Function) -> Vec<Stmt> {
             _ => {}
         }
     }
+    // Only executable lets, returns and branches contribute to the expanded runtime expression.
     fn mark_body(stmts: &mut [Stmt]) {
         for stmt in stmts {
             match stmt {
@@ -21215,6 +21093,7 @@ fn x_sized(line: i64, col: i64, n: &str, e: &Expr) -> Res<()> {
 
 /// e with every let name replaced by its folded value
 fn x_subst(e: &Expr, env: &HashMap<String, Expr>) -> Expr {
+    // Rebuild in one pass: quantifier scopes change the environment and inout operands stay opaque.
     match e {
         Expr::Var(v) if env.contains_key(&v.name) => env[&v.name].clone(),
         Expr::Unary(u) => Expr::Unary(Unary {
@@ -21523,18 +21402,8 @@ fn strip_lemmas(prog: &mut Program, g4: Option<&mut crate::modules::G4>) {
     fn block(b: &mut Vec<Stmt>, names: &HashSet<String>) {
         b.retain(|st| !matches!(st, Stmt::ExprStmt(x) if matches!(&x.expr, Expr::Call(c) if names.contains(&c.name))));
         for st in b.iter_mut() {
-            match st {
-                Stmt::If(s) => {
-                    block(&mut s.then, names);
-                    block(&mut s.els, names);
-                }
-                Stmt::While(s) => block(&mut s.body, names),
-                Stmt::ForMap(s) => block(&mut s.body, names),
-                Stmt::Match(s) => s
-                    .arms
-                    .iter_mut()
-                    .for_each(|arm| block(&mut arm.body, names)),
-                _ => {}
+            for nested in st.blocks_mut(MatchElse::Skip) {
+                block(nested, names);
             }
         }
     }
@@ -21563,19 +21432,10 @@ fn strip_ghosts(prog: &mut Program) {
                         }
                     }
                 }
-                Stmt::If(s) => {
-                    block(&mut s.then, ghosts, lemmas);
-                    block(&mut s.els, ghosts, lemmas);
-                }
-                Stmt::While(s) => block(&mut s.body, ghosts, lemmas),
-                Stmt::ForMap(s) => block(&mut s.body, ghosts, lemmas),
-                Stmt::Match(s) => {
-                    for arm in &mut s.arms {
-                        block(&mut arm.body, ghosts, lemmas);
-                    }
-                    block(&mut s.els, ghosts, lemmas);
-                }
                 _ => {}
+            }
+            for nested in st.blocks_mut(MatchElse::Include) {
+                block(nested, ghosts, lemmas);
             }
             true
         });
@@ -21680,46 +21540,12 @@ type InlineDefs = HashMap<String, (Vec<String>, Option<Expr>, Option<Function>)>
 
 /// GAPFIX-14b3 audit: an opaque call left in a run-time guard (an opaque pred has no template) calls the function
 fn x_plain_calls(e: &mut Expr) {
-    match e {
-        Expr::Call(x) => {
-            x.opaque_c = false;
-            x.args.iter_mut().for_each(x_plain_calls);
-        }
-        Expr::InoutArg(x) => x_plain_calls(&mut x.expr),
-        Expr::Unary(x) => x_plain_calls(&mut x.operand),
-        Expr::Binary(x) => {
-            x_plain_calls(&mut x.left);
-            x_plain_calls(&mut x.right);
-        }
-        Expr::Index(x) => {
-            x_plain_calls(&mut x.array);
-            x_plain_calls(&mut x.index);
-        }
-        Expr::Ctor(x) => {
-            if let Some(a) = x.arg.as_mut() {
-                x_plain_calls(a);
-            }
-        }
-        Expr::Quant(x) => {
-            x_plain_calls(&mut x.lo);
-            x_plain_calls(&mut x.hi);
-            x_plain_calls(&mut x.body);
-        }
-        Expr::StructLit(x) => x
-            .fields
-            .iter_mut()
-            .for_each(|f| x_plain_calls(&mut f.value)),
-        Expr::EnumCtor(x) => x.args.iter_mut().for_each(x_plain_calls),
-        Expr::FieldAccess(x) => x_plain_calls(&mut x.base),
-        Expr::IsVariant(x) => x_plain_calls(&mut x.value),
-        Expr::VariantField(x) => x_plain_calls(&mut x.value),
-        Expr::Spent(_)
-        | Expr::Move(_)
-        | Expr::IntLit(_)
-        | Expr::BoolLit(_)
-        | Expr::StrLit(_)
-        | Expr::Var(_) => {}
+    if let Expr::Call(x) = e {
+        x.opaque_c = false;
     }
+    // Only executable calls become plain calls, not trigger annotations.
+    e.children_mut(ChildMode::SkipTriggers)
+        .for_each(x_plain_calls);
 }
 
 fn opaque_inline_bodies(prog: &mut Program) {
@@ -21774,88 +21600,23 @@ fn opaque_inline_bodies(prog: &mut Program) {
                 }
             }
         }
-        match e {
-            Expr::InoutArg(x) => {
-                ex(&mut x.expr, d);
-                for a in x.post_refine.iter_mut() {
-                    ex(&mut a.cond, d);
-                }
+        for child in e.children_mut(ChildMode::All) {
+            ex(child, d);
+        }
+        // Postconditions are stored outside the expression children and follow the place.
+        if let Expr::InoutArg(x) = e {
+            for a in &mut x.post_refine {
+                ex(&mut a.cond, d);
             }
-            Expr::Unary(x) => ex(&mut x.operand, d),
-            Expr::Binary(x) => {
-                ex(&mut x.left, d);
-                ex(&mut x.right, d);
-            }
-            Expr::Call(x) => x.args.iter_mut().for_each(|a| ex(a, d)),
-            Expr::Index(x) => {
-                ex(&mut x.array, d);
-                ex(&mut x.index, d);
-            }
-            Expr::Ctor(x) => {
-                if let Some(a) = x.arg.as_mut() {
-                    ex(a, d);
-                }
-            }
-            Expr::Quant(x) => {
-                ex(&mut x.lo, d);
-                ex(&mut x.hi, d);
-                ex(&mut x.body, d);
-                x.triggers.iter_mut().for_each(|t| ex(t, d));
-            }
-            Expr::StructLit(x) => x.fields.iter_mut().for_each(|f| ex(&mut f.value, d)),
-            Expr::EnumCtor(x) => x.args.iter_mut().for_each(|a| ex(a, d)),
-            Expr::FieldAccess(x) => ex(&mut x.base, d),
-            Expr::IsVariant(x) => ex(&mut x.value, d),
-            Expr::VariantField(x) => ex(&mut x.value, d),
-            Expr::Spent(_)
-            | Expr::Move(_)
-            | Expr::IntLit(_)
-            | Expr::BoolLit(_)
-            | Expr::StrLit(_)
-            | Expr::Var(_) => {}
         }
     }
     fn st(ss: &mut [Stmt], d: &InlineDefs) {
-        for s in ss.iter_mut() {
-            match s {
-                Stmt::Par(x) => x.calls.iter_mut().for_each(|a| ex(a, d)),
-                Stmt::Let(x) => ex(&mut x.value, d),
-                Stmt::Assign(x) => ex(&mut x.value, d),
-                Stmt::IndexAssign(x) => {
-                    ex(&mut x.index, d);
-                    ex(&mut x.value, d);
-                }
-                Stmt::If(x) => {
-                    ex(&mut x.cond, d);
-                    st(&mut x.then, d);
-                    st(&mut x.els, d);
-                }
-                Stmt::While(x) => {
-                    ex(&mut x.cond, d);
-                    x.invariants.iter_mut().for_each(|a| ex(a, d));
-                    ex(&mut x.decreases, d);
-                    st(&mut x.body, d);
-                }
-                Stmt::ForMap(x) => {
-                    ex(&mut x.place, d);
-                    x.invariants.iter_mut().for_each(|a| ex(a, d));
-                    st(&mut x.body, d);
-                }
-                Stmt::Break(_) | Stmt::Continue(_) => {}
-                Stmt::Return(x) => {
-                    if let Some(v) = x.value.as_mut() {
-                        ex(v, d);
-                    }
-                }
-                Stmt::Assert(x) => ex(&mut x.cond, d),
-                Stmt::ExprStmt(x) => ex(&mut x.expr, d),
-                Stmt::FieldAssign(x) => ex(&mut x.value, d),
-                Stmt::Match(x) => {
-                    ex(&mut x.scrutinee, d);
-                    for a in x.arms.iter_mut() {
-                        st(&mut a.body, d);
-                    }
-                }
+        for s in ss {
+            for e in s.exprs_mut() {
+                ex(e, d);
+            }
+            for block in s.blocks_mut(MatchElse::Skip) {
+                st(block, d);
             }
         }
     }
@@ -22709,36 +22470,8 @@ fn subst_rest(e: &mut Expr, rest: &str, s: &Expr, k: usize) {
         }
         _ => {}
     }
-    match e {
-        Expr::InoutArg(x) => subst_rest(&mut x.expr, rest, s, k),
-        Expr::Unary(x) => subst_rest(&mut x.operand, rest, s, k),
-        Expr::Binary(x) => {
-            subst_rest(&mut x.left, rest, s, k);
-            subst_rest(&mut x.right, rest, s, k);
-        }
-        Expr::Index(x) => {
-            subst_rest(&mut x.array, rest, s, k);
-            subst_rest(&mut x.index, rest, s, k);
-        }
-        Expr::Ctor(x) => x.arg.iter_mut().for_each(|a| subst_rest(a, rest, s, k)),
-        Expr::Quant(x) => {
-            for q in [&mut x.lo, &mut x.hi, &mut x.body] {
-                subst_rest(q, rest, s, k);
-            }
-            x.triggers
-                .iter_mut()
-                .for_each(|a| subst_rest(a, rest, s, k));
-        }
-        Expr::Call(x) => x.args.iter_mut().for_each(|a| subst_rest(a, rest, s, k)),
-        Expr::StructLit(x) => x
-            .fields
-            .iter_mut()
-            .for_each(|f| subst_rest(&mut f.value, rest, s, k)),
-        Expr::EnumCtor(x) => x.args.iter_mut().for_each(|a| subst_rest(a, rest, s, k)),
-        Expr::FieldAccess(x) => subst_rest(&mut x.base, rest, s, k),
-        Expr::IsVariant(x) => subst_rest(&mut x.value, rest, s, k),
-        Expr::VariantField(x) => subst_rest(&mut x.value, rest, s, k),
-        _ => {}
+    for child in e.children_mut(ChildMode::All) {
+        subst_rest(child, rest, s, k);
     }
 }
 
@@ -22756,34 +22489,8 @@ fn subst_var(e: &mut Expr, from: &str, to: &Expr) {
         }
         _ => {}
     }
-    match e {
-        Expr::InoutArg(x) => subst_var(&mut x.expr, from, to),
-        Expr::Unary(x) => subst_var(&mut x.operand, from, to),
-        Expr::Binary(x) => {
-            subst_var(&mut x.left, from, to);
-            subst_var(&mut x.right, from, to);
-        }
-        Expr::Index(x) => {
-            subst_var(&mut x.array, from, to);
-            subst_var(&mut x.index, from, to);
-        }
-        Expr::Ctor(x) => x.arg.iter_mut().for_each(|a| subst_var(a, from, to)),
-        Expr::Quant(x) => {
-            for k in [&mut x.lo, &mut x.hi, &mut x.body] {
-                subst_var(k, from, to);
-            }
-            x.triggers.iter_mut().for_each(|a| subst_var(a, from, to));
-        }
-        Expr::Call(x) => x.args.iter_mut().for_each(|a| subst_var(a, from, to)),
-        Expr::StructLit(x) => x
-            .fields
-            .iter_mut()
-            .for_each(|f| subst_var(&mut f.value, from, to)),
-        Expr::EnumCtor(x) => x.args.iter_mut().for_each(|a| subst_var(a, from, to)),
-        Expr::FieldAccess(x) => subst_var(&mut x.base, from, to),
-        Expr::IsVariant(x) => subst_var(&mut x.value, from, to),
-        Expr::VariantField(x) => subst_var(&mut x.value, from, to),
-        _ => {}
+    for child in e.children_mut(ChildMode::All) {
+        subst_var(child, from, to);
     }
 }
 
@@ -22794,34 +22501,8 @@ fn rename_var(e: &mut Expr, from: &str, to: &str) {
         Expr::Move(x) if x.name == from => x.name = to.to_string(),
         _ => {}
     }
-    match e {
-        Expr::InoutArg(x) => rename_var(&mut x.expr, from, to),
-        Expr::Unary(x) => rename_var(&mut x.operand, from, to),
-        Expr::Binary(x) => {
-            rename_var(&mut x.left, from, to);
-            rename_var(&mut x.right, from, to);
-        }
-        Expr::Index(x) => {
-            rename_var(&mut x.array, from, to);
-            rename_var(&mut x.index, from, to);
-        }
-        Expr::Ctor(x) => x.arg.iter_mut().for_each(|a| rename_var(a, from, to)),
-        Expr::Quant(x) => {
-            for k in [&mut x.lo, &mut x.hi, &mut x.body] {
-                rename_var(k, from, to);
-            }
-            x.triggers.iter_mut().for_each(|a| rename_var(a, from, to));
-        }
-        Expr::Call(x) => x.args.iter_mut().for_each(|a| rename_var(a, from, to)),
-        Expr::StructLit(x) => x
-            .fields
-            .iter_mut()
-            .for_each(|f| rename_var(&mut f.value, from, to)),
-        Expr::EnumCtor(x) => x.args.iter_mut().for_each(|a| rename_var(a, from, to)),
-        Expr::FieldAccess(x) => rename_var(&mut x.base, from, to),
-        Expr::IsVariant(x) => rename_var(&mut x.value, from, to),
-        Expr::VariantField(x) => rename_var(&mut x.value, from, to),
-        _ => {}
+    for child in e.children_mut(ChildMode::All) {
+        rename_var(child, from, to);
     }
 }
 
@@ -22969,52 +22650,16 @@ fn rename_stmts(stmts: &mut [Stmt], from: &str, to: &str) {
     };
     for s in stmts {
         match s {
-            Stmt::Let(l) => rename_var(&mut l.value, from, to),
-            Stmt::Assign(a) => {
-                name(&mut a.name);
-                rename_var(&mut a.value, from, to);
-            }
-            Stmt::IndexAssign(a) => {
-                name(&mut a.name);
-                rename_var(&mut a.index, from, to);
-                rename_var(&mut a.value, from, to);
-            }
-            Stmt::FieldAssign(a) => {
-                name(&mut a.name);
-                rename_var(&mut a.value, from, to);
-            }
-            Stmt::If(x) => {
-                rename_var(&mut x.cond, from, to);
-                rename_stmts(&mut x.then, from, to);
-                rename_stmts(&mut x.els, from, to);
-            }
-            Stmt::While(w) => {
-                rename_var(&mut w.cond, from, to);
-                w.invariants
-                    .iter_mut()
-                    .for_each(|e| rename_var(e, from, to));
-                rename_var(&mut w.decreases, from, to);
-                rename_stmts(&mut w.body, from, to);
-            }
-            Stmt::ForMap(w) => {
-                rename_var(&mut w.place, from, to);
-                w.invariants
-                    .iter_mut()
-                    .for_each(|e| rename_var(e, from, to));
-                rename_stmts(&mut w.body, from, to);
-            }
-            Stmt::Return(r) => r.value.iter_mut().for_each(|e| rename_var(e, from, to)),
-            Stmt::Assert(a) => rename_var(&mut a.cond, from, to),
-            Stmt::Par(x) => x.calls.iter_mut().for_each(|e| rename_var(e, from, to)),
-            Stmt::ExprStmt(x) => rename_var(&mut x.expr, from, to),
-            Stmt::Match(m) => {
-                rename_var(&mut m.scrutinee, from, to);
-                m.arms
-                    .iter_mut()
-                    .for_each(|a| rename_stmts(&mut a.body, from, to));
-                rename_stmts(&mut m.els, from, to);
-            }
-            Stmt::Break(_) | Stmt::Continue(_) => {}
+            Stmt::Assign(a) => name(&mut a.name),
+            Stmt::IndexAssign(a) => name(&mut a.name),
+            Stmt::FieldAssign(a) => name(&mut a.name),
+            _ => {}
+        }
+        for e in s.exprs_mut() {
+            rename_var(e, from, to);
+        }
+        for block in s.blocks_mut(MatchElse::Include) {
+            rename_stmts(block, from, to);
         }
     }
 }

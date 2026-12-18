@@ -366,41 +366,15 @@ fn rewrite_loop_counter(e: &mut Expr, binder: &str, counter: &str, pending: Opti
         }
     }
     let go = |x: &mut Expr| rewrite_loop_counter(x, binder, counter, pending);
-    match e {
-        Expr::Unary(u) => go(&mut u.operand),
-        Expr::Binary(b) => {
-            go(&mut b.left);
-            go(&mut b.right);
-        }
-        Expr::Call(c) => c.args.iter_mut().for_each(go),
-        Expr::Index(i) => {
-            go(&mut i.array);
-            go(&mut i.index);
-        }
-        Expr::Ctor(c) => {
-            if let Some(a) = c.arg.as_mut() {
-                go(a)
-            }
-        }
-        // L-gaps 15 (LG14-ST): triggers are renamed like the body, so a fact proven through the slice-for
-        // rewrite triggers as in the indexed loop. A quantifier that binds the loop's own name shadows it, so its
-        // body and triggers keep their `index(x)`.
-        Expr::Quant(q) => {
+    // The loop binder remains visible in the bounds but not in a shadowing body or its triggers.
+    if let Expr::Quant(q) = e {
+        if q.var == binder {
             go(&mut q.lo);
             go(&mut q.hi);
-            if q.var != binder {
-                go(&mut q.body);
-                q.triggers.iter_mut().for_each(go);
-            }
+            return;
         }
-        Expr::StructLit(l) => l.fields.iter_mut().for_each(|f| go(&mut f.value)),
-        Expr::EnumCtor(c) => c.args.iter_mut().for_each(go),
-        Expr::FieldAccess(f) => go(&mut f.base),
-        Expr::IsVariant(v) => go(&mut v.value),
-        Expr::VariantField(v) => go(&mut v.value),
-        Expr::InoutArg(a) => go(&mut a.expr),
-        _ => {}
     }
+    e.children_mut(ChildMode::All).for_each(go);
 }
 
 /// L-gaps 14 (4.4t-RV): in a `(a..b).rev()` invariant the binder names the hidden counter (the low end of the
@@ -412,41 +386,11 @@ fn for_var_rewrite(e: &mut Expr, binder: &str, counter: &str) {
         }
         return;
     }
-    if let Expr::Quant(q) = e {
-        if q.var == binder {
-            return;
+    // Reverse ranges historically skip the entire shadowing quantifier, including its bounds.
+    if !matches!(e, Expr::Quant(q) if q.var == binder) {
+        for child in e.children_mut(ChildMode::All) {
+            for_var_rewrite(child, binder, counter);
         }
-    }
-    let mut go = |x: &mut Expr| for_var_rewrite(x, binder, counter);
-    match e {
-        Expr::Unary(u) => go(&mut u.operand),
-        Expr::Binary(b) => {
-            go(&mut b.left);
-            go(&mut b.right);
-        }
-        Expr::Call(c) => c.args.iter_mut().for_each(go),
-        Expr::Index(i) => {
-            go(&mut i.array);
-            go(&mut i.index);
-        }
-        Expr::Ctor(c) => {
-            if let Some(a) = c.arg.as_mut() {
-                go(a)
-            }
-        }
-        Expr::Quant(q) => {
-            go(&mut q.lo);
-            go(&mut q.hi);
-            go(&mut q.body);
-            q.triggers.iter_mut().for_each(go);
-        }
-        Expr::StructLit(l) => l.fields.iter_mut().for_each(|f| go(&mut f.value)),
-        Expr::EnumCtor(c) => c.args.iter_mut().for_each(go),
-        Expr::FieldAccess(f) => go(&mut f.base),
-        Expr::IsVariant(v) => go(&mut v.value),
-        Expr::VariantField(v) => go(&mut v.value),
-        Expr::InoutArg(a) => go(&mut a.expr),
-        _ => {}
     }
 }
 
@@ -495,7 +439,6 @@ impl IterMut<'_> {
 
     fn stmt(&self, s: &mut Stmt) -> R<()> {
         match s {
-            Stmt::Let(l) => self.expr(&mut l.value),
             Stmt::Assign(a) if a.name == self.binder => {
                 if !a.deref {
                     return Err(self.binder_use(a.line, a.col));
@@ -540,34 +483,11 @@ impl IterMut<'_> {
                 }
                 self.expr(&mut a.value)
             }
-            Stmt::If(x) => {
-                self.expr(&mut x.cond)?;
-                self.stmts(&mut x.then)?;
-                self.stmts(&mut x.els)
+            _ => {
+                s.exprs_mut().try_for_each(|e| self.expr(e))?;
+                s.blocks_mut(MatchElse::Include)
+                    .try_for_each(|body| self.stmts(body))
             }
-            Stmt::While(w) => {
-                self.expr(&mut w.cond)?;
-                w.invariants.iter_mut().try_for_each(|e| self.expr(e))?;
-                self.expr(&mut w.decreases)?;
-                self.stmts(&mut w.body)
-            }
-            Stmt::ForMap(w) => {
-                self.expr(&mut w.place)?;
-                w.invariants.iter_mut().try_for_each(|e| self.expr(e))?;
-                self.stmts(&mut w.body)
-            }
-            Stmt::Return(r) => r.value.as_mut().map_or(Ok(()), |v| self.expr(v)),
-            Stmt::Assert(a) => self.expr(&mut a.cond),
-            Stmt::Par(x) => x.calls.iter_mut().try_for_each(|e| self.expr(e)),
-            Stmt::ExprStmt(x) => self.expr(&mut x.expr),
-            Stmt::Match(m) => {
-                self.expr(&mut m.scrutinee)?;
-                m.arms
-                    .iter_mut()
-                    .try_for_each(|a| self.stmts(&mut a.body))?;
-                self.stmts(&mut m.els)
-            }
-            Stmt::Break(_) | Stmt::Continue(_) => Ok(()),
         }
     }
 
@@ -602,37 +522,9 @@ impl IterMut<'_> {
                 }
                 self.expr(&mut f.base)
             }
-            Expr::Unary(u) => self.expr(&mut u.operand),
-            Expr::Binary(b) => {
-                self.expr(&mut b.left)?;
-                self.expr(&mut b.right)
-            }
-            Expr::Call(c) => c.args.iter_mut().try_for_each(|a| self.expr(a)),
-            Expr::Index(i) => {
-                self.expr(&mut i.array)?;
-                self.expr(&mut i.index)
-            }
-            Expr::Ctor(c) => c.arg.as_mut().map_or(Ok(()), |a| self.expr(a)),
-            Expr::Quant(q) => {
-                self.expr(&mut q.lo)?;
-                self.expr(&mut q.hi)?;
-                self.expr(&mut q.body)?;
-                q.triggers.iter_mut().try_for_each(|t| self.expr(t))
-            }
-            Expr::StructLit(l) => l
-                .fields
-                .iter_mut()
-                .try_for_each(|f| self.expr(&mut f.value)),
-            Expr::EnumCtor(c) => c.args.iter_mut().try_for_each(|a| self.expr(a)),
-            Expr::IsVariant(v) => self.expr(&mut v.value),
-            Expr::VariantField(v) => self.expr(&mut v.value),
-            Expr::InoutArg(a) => self.expr(&mut a.expr),
-            Expr::Move(_)
-            | Expr::Spent(_)
-            | Expr::IntLit(_)
-            | Expr::BoolLit(_)
-            | Expr::StrLit(_)
-            | Expr::Var(_) => Ok(()),
+            _ => e
+                .children_mut(ChildMode::All)
+                .try_for_each(|child| self.expr(child)),
         }
     }
 }

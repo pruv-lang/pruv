@@ -1024,6 +1024,7 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
             shim_map_ty(ty);
         }
     }
+    // Calls and inout arguments test the original view before descending and retype on return.
     fn expr(e: &mut Expr, names: &BTreeSet<String>, shim: bool) {
         match e {
             Expr::Var(v) => {
@@ -1043,11 +1044,6 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
                 if view {
                     retype(&mut a.ty);
                 }
-            }
-            Expr::Unary(x) => expr(&mut x.operand, names, shim),
-            Expr::Binary(x) => {
-                expr(&mut x.left, names, shim);
-                expr(&mut x.right, names, shim);
             }
             Expr::Call(c) => {
                 if shim {
@@ -1069,28 +1065,6 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
                     retype(&mut c.ty);
                 }
             }
-            Expr::Index(x) => {
-                expr(&mut x.array, names, shim);
-                expr(&mut x.index, names, shim);
-            }
-            Expr::Ctor(x) => {
-                if let Some(a) = x.arg.as_mut() {
-                    expr(a, names, shim);
-                }
-            }
-            Expr::Quant(q) => {
-                expr(&mut q.lo, names, shim);
-                expr(&mut q.hi, names, shim);
-                expr(&mut q.body, names, shim);
-                if shim {
-                    q.triggers.iter_mut().for_each(|t| expr(t, names, shim));
-                }
-            }
-            Expr::StructLit(x) => x
-                .fields
-                .iter_mut()
-                .for_each(|f| expr(&mut f.value, names, shim)),
-            Expr::EnumCtor(x) => x.args.iter_mut().for_each(|a| expr(a, names, shim)),
             Expr::FieldAccess(x) => {
                 // The adapter scan visits the projection itself, even under an inout argument.
                 if shim {
@@ -1098,20 +1072,26 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
                 }
                 expr(&mut x.base, names, shim);
             }
-            Expr::IsVariant(x) => expr(&mut x.value, names, shim),
-            Expr::VariantField(x) => expr(&mut x.value, names, shim),
             Expr::Move(m) => {
                 if shim {
                     shim_expr_ty(&mut m.ty);
                 }
             }
-            Expr::Spent(_) | Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StrLit(_) => {}
+            _ => {
+                let mode = if shim {
+                    ChildMode::All
+                } else {
+                    ChildMode::SkipTriggers
+                };
+                for child in e.children_mut(mode) {
+                    expr(child, names, shim);
+                }
+            }
         }
     }
     fn block(stmts: &mut [Stmt], names: &mut BTreeSet<String>, shim: bool) {
         for s in stmts {
             match s {
-                Stmt::Par(p) => p.calls.iter_mut().for_each(|c| expr(c, names, shim)),
                 Stmt::Let(l) => {
                     if shim {
                         shim_map_ty(&mut l.ty);
@@ -1143,42 +1123,14 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
                         }
                     }
                 }
-                Stmt::IndexAssign(a) => {
-                    expr(&mut a.index, names, shim);
-                    expr(&mut a.value, names, shim);
-                }
-                Stmt::If(x) => {
-                    expr(&mut x.cond, names, shim);
-                    block(&mut x.then, names, shim);
-                    block(&mut x.els, names, shim);
-                }
-                Stmt::While(w) => {
-                    expr(&mut w.cond, names, shim);
-                    w.invariants.iter_mut().for_each(|i| expr(i, names, shim));
-                    expr(&mut w.decreases, names, shim);
-                    block(&mut w.body, names, shim);
-                }
-                Stmt::ForMap(w) => {
-                    expr(&mut w.place, names, shim);
-                    w.invariants.iter_mut().for_each(|i| expr(i, names, shim));
-                    block(&mut w.body, names, shim);
-                }
-                Stmt::Return(r) => {
-                    if let Some(v) = r.value.as_mut() {
-                        expr(v, names, shim);
+                _ => {
+                    for e in s.exprs_mut() {
+                        expr(e, names, shim);
+                    }
+                    for body in s.blocks_mut(MatchElse::Include) {
+                        block(body, names, shim);
                     }
                 }
-                Stmt::Assert(a) => expr(&mut a.cond, names, shim),
-                Stmt::ExprStmt(x) => expr(&mut x.expr, names, shim),
-                Stmt::FieldAssign(a) => expr(&mut a.value, names, shim),
-                Stmt::Match(m) => {
-                    expr(&mut m.scrutinee, names, shim);
-                    m.arms
-                        .iter_mut()
-                        .for_each(|arm| block(&mut arm.body, names, shim));
-                    block(&mut m.els, names, shim);
-                }
-                Stmt::Break(_) | Stmt::Continue(_) => {}
             }
         }
     }
@@ -1210,35 +1162,7 @@ fn llvm_program_copy(prog: &Program, shim: bool) -> Option<Program> {
                 return;
             }
         }
-        match e {
-            Expr::Unary(x) => mask_membership(&mut x.operand),
-            Expr::Binary(x) => {
-                mask_membership(&mut x.left);
-                mask_membership(&mut x.right);
-            }
-            Expr::Call(c) => c.args.iter_mut().for_each(mask_membership),
-            Expr::Quant(q) => {
-                mask_membership(&mut q.lo);
-                mask_membership(&mut q.hi);
-                mask_membership(&mut q.body);
-                q.triggers.iter_mut().for_each(mask_membership);
-            }
-            Expr::InoutArg(x) => mask_membership(&mut x.expr),
-            Expr::Index(x) => {
-                mask_membership(&mut x.array);
-                mask_membership(&mut x.index);
-            }
-            Expr::Ctor(x) => x.arg.iter_mut().for_each(|a| mask_membership(a)),
-            Expr::StructLit(x) => x
-                .fields
-                .iter_mut()
-                .for_each(|f| mask_membership(&mut f.value)),
-            Expr::EnumCtor(x) => x.args.iter_mut().for_each(mask_membership),
-            Expr::FieldAccess(x) => mask_membership(&mut x.base),
-            Expr::IsVariant(x) => mask_membership(&mut x.value),
-            Expr::VariantField(x) => mask_membership(&mut x.value),
-            _ => {}
-        }
+        e.children_mut(ChildMode::All).for_each(mask_membership);
     }
     let mut out = prog.clone();
     for f in &mut out.functions {
@@ -4200,7 +4124,7 @@ pub struct FnGen<'a> {
     /// R-6g8-3 (LG7-12): the view `if` being lowered is a static text local's value, so a value `match` arm (as
     /// well as a literal or static text call) is a view of read-only globals too
     static_sel: bool,
-    /// P3 M3: String locals whose string_to_str in the return result position takes the buffer (ret_takable)
+    /// P3 M3: String locals whose string_to_str in the return result position takes the buffer (ret_movable)
     ret_take: HashSet<String>,
     /// P3 M3: the String local the let / assignment being lowered takes (take_src)
     take_let: HashSet<String>,
@@ -5063,58 +4987,6 @@ impl<'a> FnGen<'a> {
             .is_some_and(|sc| sc.arrays.iter().any(|y| y.a == x.a))
     }
 
-    /// P3 M3: the String locals whose `string_to_str(x)` is in a result position of the returned expression (the
-    /// expression itself, or a field of a constructor / struct literal / enum constructor in it, the same place walk
-    /// as ret_movable) and that the expression names exactly once; the return is their last use, so the call takes the
-    /// buffer and the return's cleanup skips the slot
-    fn ret_takable(&self, e: &Expr) -> HashSet<String> {
-        let mut out = HashSet::new();
-        if !self.may_take() {
-            return out;
-        }
-        fn walk(x: &Expr, counts: &mut Vec<(String, usize)>) {
-            let n = match x {
-                Expr::Var(v) => Some(&v.name),
-                Expr::Move(v) => Some(&v.name),
-                _ => None,
-            };
-            if let Some(n) = n {
-                match counts.iter_mut().find(|(m, _)| m == n) {
-                    Some(c) => c.1 += 1,
-                    None => counts.push((n.clone(), 1)),
-                }
-            }
-            for k in crate::refine::kids(x) {
-                walk(k, counts);
-            }
-        }
-        let mut counts = Vec::new();
-        walk(e, &mut counts);
-        fn place(x: &Expr, res: &mut Vec<String>) {
-            match x {
-                Expr::Ctor(_) | Expr::StructLit(_) | Expr::EnumCtor(_) => {
-                    for k in crate::refine::kids(x) {
-                        place(k, res);
-                    }
-                }
-                Expr::Call(c) if c.name == "string_to_str" && c.args.len() == 1 => {
-                    if let Expr::Var(v) = &c.args[0] {
-                        res.push(v.name.clone());
-                    }
-                }
-                _ => {}
-            }
-        }
-        let mut res = Vec::new();
-        place(e, &mut res);
-        for n in res {
-            if counts.iter().any(|(m, k)| *m == n && *k == 1) && self.takeable(&n) {
-                out.insert(n);
-            }
-        }
-        out
-    }
-
     /// P3 M3: a let / assignment `y = string_to_str(x)` whose whole right side is that call, at the last use of the
     /// owned local String x (dead_after), takes x's buffer; returns {x}, else an empty set
     fn take_src(&self, name: &str, e: &Expr) -> HashSet<String> {
@@ -5312,62 +5184,14 @@ impl<'a> FnGen<'a> {
     /// local, so an owned extended local, or an unboxed extended payload binder of a match on one, that the returned
     /// expression names exactly once (counting every name rooted at the same owner) moves out in an owning position
     /// instead of being cloned; the cleanup of that return then releases only what was not moved (drop_rest).
-    fn ret_movable(&self, e: &Expr) -> HashSet<String> {
+    fn ret_movable(&self, e: &Expr) -> (HashSet<String>, HashSet<String>) {
+        use crate::emit_common::ReturnUse;
         let mut out = HashSet::new();
+        let mut take = HashSet::new();
         if self.cost {
-            return out;
+            return (out, take);
         }
-        fn walk(x: &Expr, counts: &mut Vec<(String, usize)>) {
-            let n = match x {
-                Expr::Var(v) => Some(&v.name),
-                Expr::Move(v) => Some(&v.name),
-                _ => None,
-            };
-            if let Some(n) = n {
-                match counts.iter_mut().find(|(m, _)| m == n) {
-                    Some(c) => c.1 += 1,
-                    None => counts.push((n.clone(), 1)),
-                }
-            }
-            for k in crate::refine::kids(x) {
-                walk(k, counts);
-            }
-        }
-        let mut counts = Vec::new();
-        walk(e, &mut counts);
-        // only a name in a result position (the returned expression itself, or a constructor / struct literal field
-        // of one) moves: its value then lands in the returned value on every path, never in a temporary that a
-        // nested short-circuit or call releases before the return ends
-        fn place(x: &Expr, res: &mut HashSet<String>) {
-            match x {
-                Expr::Var(v) => {
-                    res.insert(v.name.clone());
-                }
-                Expr::Move(v) => {
-                    res.insert(v.name.clone());
-                }
-                Expr::Ctor(_) | Expr::StructLit(_) | Expr::EnumCtor(_) => {
-                    for k in crate::refine::kids(x) {
-                        place(k, res);
-                    }
-                }
-                Expr::Call(c) if c.name == "copy" && c.args.len() == 1 => {
-                    // copy(x) of an owned local array / array binder moves x instead
-                    if let Expr::Var(v) = &c.args[0] {
-                        res.insert(v.name.clone());
-                    }
-                }
-                Expr::Call(c) if c.name == "truncate" && c.args.len() == 2 => {
-                    // truncate(x, m) of an owned local array shrinks x in place instead
-                    if let Expr::Var(v) = &c.args[0] {
-                        res.insert(v.name.clone());
-                    }
-                }
-                _ => {}
-            }
-        }
-        let mut res = HashSet::new();
-        place(e, &mut res);
+        let uses = crate::emit_common::return_uses(e);
         // root owner address -> [(name, candidate, the owner itself)]
         let mut roots: Vec<(String, Vec<(String, bool, bool)>)> = Vec::new();
         let mut add =
@@ -5375,7 +5199,11 @@ impl<'a> FnGen<'a> {
                 Some(r) => r.1.push((n.to_string(), c, whole)),
                 None => roots.push((a.to_string(), vec![(n.to_string(), c, whole)])),
             };
-        for (n, _) in &counts {
+        for (&n, &site) in &uses {
+            // String views take their buffer independently of the direct-move owner groups.
+            if site == ReturnUse::StringView && self.may_take() && self.takeable(n) {
+                take.insert(n.to_owned());
+            }
             match self.lookup(n) {
                 Ok(Bind::Slot(x)) => {
                     if (x.k == Kind::Agg && self.is_ext_opt(&x.ty) || x.k == Kind::Arr)
@@ -5400,12 +5228,12 @@ impl<'a> FnGen<'a> {
                 continue;
             }
             for (n, c, _) in ns {
-                if *c && res.contains(n) && counts.iter().any(|(m, k)| m == n && *k == 1) {
+                if *c && uses.get(n.as_str()) == Some(&ReturnUse::Direct) {
                     out.insert(n.clone());
                 }
             }
         }
-        out
+        (out, take)
     }
 
     // ---------- G9 A3: extended values (ownership helpers) ----------
@@ -8916,7 +8744,7 @@ impl<'a> FnGen<'a> {
         out
     }
 
-    /// Every last-use take (move_src, take_src, nested_moves, ret_takable) is on: not a cost build, and R-6g9-1 no
+    /// Every last-use take (move_src, take_src, nested_moves, return string views) is on: not a cost build, and R-6g9-1 no
     /// `ref` local (nor R-6g9-2 borrowing struct local) in the function, since a live view may read the array (local or field) a take would move, shrink,
     /// regrow or free
     fn may_take(&self) -> bool {
@@ -10121,8 +9949,7 @@ impl<'a> FnGen<'a> {
                         }
                         _ => val0,
                     };
-                    self.ret_cand = self.ret_movable(val);
-                    self.ret_take = self.ret_takable(val);
+                    (self.ret_cand, self.ret_take) = self.ret_movable(val);
                     let nm = self.nested_moves(val, None, true);
                     self.moving = nm.difference(&self.ret_cand).cloned().collect();
                     let r = self.ev(val, true);

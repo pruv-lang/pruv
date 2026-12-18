@@ -383,6 +383,7 @@ pub fn resolve(prog: &mut Program) -> Result<(), PruvError> {
 }
 
 impl Resolver<'_> {
+    // Receiver scopes and inserted snapshots change as each statement is lowered.
     fn block(&self, stmts: &mut Vec<Stmt>, scopes: &mut Scopes) -> Result<(), PruvError> {
         scopes.push(HashMap::new());
         let mut snapshots = Vec::new();
@@ -1448,40 +1449,11 @@ impl Resolver<'_> {
                 }
                 scopes.pop();
             }
-            Expr::InoutArg(x) => self.expr(&mut x.expr, scopes)?,
-            Expr::Unary(x) => self.expr(&mut x.operand, scopes)?,
-            Expr::Binary(x) => {
-                self.expr(&mut x.left, scopes)?;
-                self.expr(&mut x.right, scopes)?;
-            }
-            Expr::Index(x) => {
-                self.expr(&mut x.array, scopes)?;
-                self.expr(&mut x.index, scopes)?;
-            }
-            Expr::Ctor(x) => {
-                if let Some(a) = x.arg.as_mut() {
-                    self.expr(a, scopes)?;
+            _ => {
+                for child in e.children_mut(ChildMode::All) {
+                    self.expr(child, scopes)?;
                 }
             }
-            Expr::StructLit(x) => {
-                for f in x.fields.iter_mut() {
-                    self.expr(&mut f.value, scopes)?;
-                }
-            }
-            Expr::EnumCtor(x) => {
-                for a in x.args.iter_mut() {
-                    self.expr(a, scopes)?;
-                }
-            }
-            Expr::FieldAccess(x) => self.expr(&mut x.base, scopes)?,
-            Expr::IsVariant(x) => self.expr(&mut x.value, scopes)?,
-            Expr::VariantField(x) => self.expr(&mut x.value, scopes)?,
-            Expr::Spent(_)
-            | Expr::IntLit(_)
-            | Expr::BoolLit(_)
-            | Expr::StrLit(_)
-            | Expr::Var(_)
-            | Expr::Move(_) => {}
         }
         Ok(())
     }

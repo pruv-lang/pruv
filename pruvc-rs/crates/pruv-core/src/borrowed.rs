@@ -498,46 +498,10 @@ fn prepare_block(
                     s.borrowed = annotation(&mut s.ty, s.line, s.col, allow, true, structs)?;
                 }
             }
-            Stmt::If(s) => {
-                prepare_block(
-                    &mut s.then,
-                    permitted,
-                    structs,
-                    enums,
-                    records,
-                    entry_params,
-                )?;
-                prepare_block(&mut s.els, permitted, structs, enums, records, entry_params)?;
-            }
-            Stmt::While(s) => prepare_block(
-                &mut s.body,
-                permitted,
-                structs,
-                enums,
-                records,
-                entry_params,
-            )?,
-            Stmt::ForMap(s) => prepare_block(
-                &mut s.body,
-                permitted,
-                structs,
-                enums,
-                records,
-                entry_params,
-            )?,
-            Stmt::Match(s) => {
-                for a in &mut s.arms {
-                    prepare_block(
-                        &mut a.body,
-                        permitted,
-                        structs,
-                        enums,
-                        records,
-                        entry_params,
-                    )?;
-                }
-            }
             _ => {}
+        }
+        for block in st.blocks_mut(MatchElse::Skip) {
+            prepare_block(block, permitted, structs, enums, records, entry_params)?;
         }
     }
     Ok(())

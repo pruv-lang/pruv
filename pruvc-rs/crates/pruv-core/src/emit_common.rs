@@ -67,6 +67,49 @@ impl UseFrame {
     }
 }
 
+/// Rust may move any single use. LLVM additionally distinguishes the result position
+/// and a String buffer taken by string_to_str. Repeated names still alias other owners.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReturnUse {
+    Direct,
+    StringView,
+    Other,
+    Repeated,
+}
+
+pub(crate) fn return_uses(e: &Expr) -> HashMap<&str, ReturnUse> {
+    use ReturnUse::*;
+    fn visit<'a>(e: &'a Expr, site: ReturnUse, uses: &mut HashMap<&'a str, ReturnUse>) {
+        let name = match e {
+            Expr::Var(v) => Some(v.name.as_str()),
+            Expr::Move(m) => Some(m.name.as_str()),
+            _ => None,
+        };
+        if let Some(n) = name {
+            uses.entry(n).and_modify(|v| *v = Repeated).or_insert(site);
+            return;
+        }
+        for (i, child) in e.children(ChildMode::All).enumerate() {
+            let next = match e {
+                _ if site != Direct => Other,
+                Expr::Ctor(_) | Expr::StructLit(_) | Expr::EnumCtor(_) => Direct,
+                Expr::Call(c) if i == 0 && matches!(child, Expr::Var(_)) => {
+                    match (c.name.as_str(), c.args.len()) {
+                        ("copy", 1) | ("truncate", 2) => Direct,
+                        ("string_to_str", 1) => StringView,
+                        _ => Other,
+                    }
+                }
+                _ => Other,
+            };
+            visit(child, next, uses);
+        }
+    }
+    let mut uses = HashMap::new();
+    visit(e, Direct, &mut uses);
+    uses
+}
+
 /// A directly declared u16 buffer in an internal function's signature.
 pub(crate) fn has_u16_buffer_sig(f: &Function) -> bool {
     f.ret == "array_u16" || f.params.iter().any(|p| p.ty == "array_u16")
@@ -1355,6 +1398,52 @@ mod tests {
     }
 
     #[test]
+    fn return_next_requires_an_immediate_unused_inner_return() {
+        let prog = crate::parse("fn f(x: i64) -> i64 { let a: i64 = x; return a; }").unwrap();
+        let body = &prog.functions[0].body;
+        assert!(!UseFrame::return_next(&[], "x"));
+        let mut frames = [
+            UseFrame::new(body, HashSet::new(), false),
+            UseFrame::new(body, HashSet::new(), true),
+        ];
+        frames[0].advance(body, 1);
+        frames[1].advance(body, 0);
+        assert!(!UseFrame::return_next(&frames, "absent"));
+        frames[1].advance(body, 1);
+        assert!(!UseFrame::return_next(&frames, "a"));
+        assert!(UseFrame::return_next(&frames, "x"));
+        frames[1].advance(body, body.len());
+        assert!(!UseFrame::return_next(&frames, "x"));
+    }
+
+    #[test]
+    fn return_positions_count_even_non_result_uses() {
+        use ReturnUse::*;
+        let prog = crate::parse(
+            "fn f() -> i64 {
+            return Row { a: copy(x), b: truncate(y, n), c: string_to_str(z),
+                         d: g(copy(t), move x), e: move u, f: copy(w) };
+        }",
+        )
+        .unwrap();
+        let Stmt::Return(r) = &prog.functions[0].body[0] else {
+            panic!()
+        };
+        assert_eq!(
+            return_uses(r.value.as_ref().unwrap()),
+            HashMap::from([
+                ("x", Repeated),
+                ("y", Direct),
+                ("n", Other),
+                ("z", StringView),
+                ("t", Other),
+                ("u", Direct),
+                ("w", Direct)
+            ])
+        );
+    }
+
+    #[test]
     fn exact_bool_map_needs_a_full_reserve_and_one_append() {
         let src = "pub struct Flags { a: bool, b: bool }
             pub fn project(items: Vec<Flags>) -> Vec<bool> ! alloc {
@@ -1548,41 +1637,27 @@ impl BufferStackPlan {
                 for stmt in stmts {
                     let number = *ordinal;
                     *ordinal += 1;
-                    match stmt {
-                        Stmt::Let(l) => {
-                            lets.push(number);
-                            if l.ty == "array_u16" && !l.borrowed {
-                                if let Expr::Call(c) = &mut l.value {
-                                    if let Some(Expr::IntLit(n)) =
-                                        c.args.first_mut().filter(|_| c.name == "alloc")
+                    if let Stmt::Let(l) = stmt {
+                        lets.push(number);
+                        if l.ty == "array_u16" && !l.borrowed {
+                            if let Expr::Call(c) = &mut l.value {
+                                if let Some(Expr::IntLit(n)) =
+                                    c.args.first_mut().filter(|_| c.name == "alloc")
+                                {
+                                    if let Some(bytes) =
+                                        n.value.parse::<usize>().ok().and_then(|n| n.checked_mul(2))
                                     {
-                                        if let Some(bytes) = n
-                                            .value
-                                            .parse::<usize>()
-                                            .ok()
-                                            .and_then(|n| n.checked_mul(2))
-                                        {
-                                            n.value = bytes.to_string();
-                                            l.ty = "array_u8".into();
-                                            continue;
-                                        }
+                                        n.value = bytes.to_string();
+                                        l.ty = "array_u8".into();
+                                        continue;
                                     }
                                 }
                             }
-                            l.ty.clear();
                         }
-                        Stmt::If(s) => {
-                            project(&mut s.then, lets, ordinal);
-                            project(&mut s.els, lets, ordinal);
-                        }
-                        Stmt::While(s) => project(&mut s.body, lets, ordinal),
-                        Stmt::ForMap(s) => project(&mut s.body, lets, ordinal),
-                        Stmt::Match(s) => {
-                            for arm in &mut s.arms {
-                                project(&mut arm.body, lets, ordinal);
-                            }
-                        }
-                        _ => {}
+                        l.ty.clear();
+                    }
+                    for block in stmt.blocks_mut(MatchElse::Skip) {
+                        project(block, lets, ordinal);
                     }
                 }
             }

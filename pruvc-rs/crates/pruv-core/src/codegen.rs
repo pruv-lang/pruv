@@ -1655,6 +1655,7 @@ fn direct_store_elem(t: &str) -> Option<GType> {
 /// cfast take entry clauses like `forall q in 0..len(v): -LIMIT <= v[q] && v[q] <= LIMIT`. Only the prefilter sees
 /// the view; the scalar loop and the failure message still use the original quantifier.
 fn fast_view(q: &Quant) -> Quant {
+    // The prefilter only descends into its supported operators, indexes and len.
     fn walk(e: &Expr) -> Expr {
         match e {
             Expr::Unary(u) if u.op == "-" => match &*u.operand {
@@ -2305,6 +2306,7 @@ pub(crate) fn float_entry_range(e: &Expr, next: &[Expr]) -> Option<(Option<Expr>
             _ => None,
         }
     }
+    // Only conjunctions split here, and a removed test can collapse its parent.
     fn prune(e: &Expr, bounds: &HashMap<&str, u8>) -> Option<Expr> {
         match e {
             Expr::Binary(b) if b.op == "&&" => {
@@ -7329,26 +7331,14 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
             return out;
         }
-        fn walk(x: &Expr, counts: &mut HashMap<String, usize>) {
-            match x {
-                Expr::Var(v) => *counts.entry(v.name.clone()).or_insert(0) += 1,
-                Expr::Move(v) => *counts.entry(v.name.clone()).or_insert(0) += 1,
-                _ => {}
-            }
-            for k in crate::refine::kids(x) {
-                walk(k, counts);
-            }
-        }
-        let mut counts = HashMap::new();
-        walk(e, &mut counts);
-        for (n, c) in counts {
-            if c == 1
-                && !self.inouts.contains(&n)
-                && !self.refs.contains(&n)
-                && !self.params.contains(&n)
-                && !self.pinned.contains(&n)
+        for (n, site) in crate::emit_common::return_uses(e) {
+            if site != crate::emit_common::ReturnUse::Repeated
+                && !self.inouts.contains(n)
+                && !self.refs.contains(n)
+                && !self.params.contains(n)
+                && !self.pinned.contains(n)
             {
-                out.insert(n);
+                out.insert(n.to_owned());
             }
         }
         out
@@ -16060,6 +16050,7 @@ mod tests {
             }
         }
 
+        // This fixture retypes only its known shapes post-order and skips annotations.
         fn expr(e: &mut Expr) {
             let t = match e {
                 Expr::IntLit(l) => {

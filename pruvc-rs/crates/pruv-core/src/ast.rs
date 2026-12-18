@@ -678,47 +678,51 @@ pub enum ChildMode {
     SkipInoutAndTriggers,
 }
 
-impl Expr {
-    /// Direct children in checker path order, without allocating a child list.
-    pub fn children(&self, mode: ChildMode) -> impl Iterator<Item = &Expr> {
-        let mut fixed: [Option<&Expr>; 3] = [None; 3];
-        let mut args: &[Expr] = &[];
-        let mut fields: &[FieldInit] = &[];
-        match self {
-            Expr::Move(_)
-            | Expr::Spent(_)
-            | Expr::IntLit(_)
-            | Expr::BoolLit(_)
-            | Expr::StrLit(_)
-            | Expr::Var(_) => {}
-            Expr::InoutArg(x) => {
-                if matches!(mode, ChildMode::All | ChildMode::SkipTriggers) {
-                    fixed[0] = Some(&x.expr);
+// Generate both borrows from one exhaustive list so a rewrite cannot drift from checker path order.
+macro_rules! expr_children {
+    ($name:ident, $deref:ident, $($borrow:tt)+) => {
+        /// Direct children in checker path order, without allocating a child list.
+        pub fn $name($($borrow)+ self, mode: ChildMode) -> impl Iterator<Item = $($borrow)+ Expr> {
+            let mut fixed: [Option<$($borrow)+ Expr>; 3] = [None, None, None];
+            let mut args: $($borrow)+ [Expr] = $($borrow)+ [];
+            let mut fields: $($borrow)+ [FieldInit] = $($borrow)+ [];
+            match self {
+                Expr::Move(_)
+                | Expr::Spent(_)
+                | Expr::IntLit(_)
+                | Expr::BoolLit(_)
+                | Expr::StrLit(_)
+                | Expr::Var(_) => {}
+                Expr::InoutArg(x) => {
+                    if matches!(mode, ChildMode::All | ChildMode::SkipTriggers) {
+                        fixed[0] = Some($($borrow)+ x.expr);
+                    }
                 }
-            }
-            Expr::Unary(x) => fixed[0] = Some(&x.operand),
-            Expr::Binary(x) => fixed = [Some(&x.left), Some(&x.right), None],
-            Expr::Index(x) => fixed = [Some(&x.array), Some(&x.index), None],
-            Expr::Ctor(x) => fixed[0] = x.arg.as_deref(),
-            Expr::Quant(x) => {
-                fixed = [Some(&x.lo), Some(&x.hi), Some(&x.body)];
-                if matches!(mode, ChildMode::All | ChildMode::SkipInout) {
-                    args = &x.triggers;
+                Expr::Unary(x) => fixed[0] = Some($($borrow)+ x.operand),
+                Expr::Binary(x) => fixed = [Some($($borrow)+ x.left), Some($($borrow)+ x.right), None],
+                Expr::Index(x) => fixed = [Some($($borrow)+ x.array), Some($($borrow)+ x.index), None],
+                Expr::Ctor(x) => fixed[0] = x.arg.$deref(),
+                Expr::Quant(x) => {
+                    fixed = [Some($($borrow)+ x.lo), Some($($borrow)+ x.hi), Some($($borrow)+ x.body)];
+                    if matches!(mode, ChildMode::All | ChildMode::SkipInout) {
+                        args = $($borrow)+ x.triggers;
+                    }
                 }
+                Expr::Call(x) => args = $($borrow)+ x.args,
+                Expr::StructLit(x) => fields = $($borrow)+ x.fields,
+                Expr::EnumCtor(x) => args = $($borrow)+ x.args,
+                Expr::FieldAccess(x) => fixed[0] = Some($($borrow)+ x.base),
+                Expr::IsVariant(x) => fixed[0] = Some($($borrow)+ x.value),
+                Expr::VariantField(x) => fixed[0] = Some($($borrow)+ x.value),
             }
-            Expr::Call(x) => args = &x.args,
-            Expr::StructLit(x) => fields = &x.fields,
-            Expr::EnumCtor(x) => args = &x.args,
-            Expr::FieldAccess(x) => fixed[0] = Some(&x.base),
-            Expr::IsVariant(x) => fixed[0] = Some(&x.value),
-            Expr::VariantField(x) => fixed[0] = Some(&x.value),
+            fixed.into_iter().flatten().chain(args).chain(fields.into_iter().map(|f| $($borrow)+ f.value))
         }
-        fixed
-            .into_iter()
-            .flatten()
-            .chain(args)
-            .chain(fields.iter().map(|f| &f.value))
-    }
+    };
+}
+
+impl Expr {
+    expr_children!(children, as_deref, &);
+    expr_children!(children_mut, as_deref_mut, &mut);
 
     /// Visit this expression and its descendants in pre-order, retaining the AST borrow.
     pub(crate) fn walk<'a>(&'a self, visit: &mut (impl FnMut(&'a Expr) + ?Sized)) {
@@ -1253,7 +1257,75 @@ pub enum Stmt {
     Continue(Jump),
 }
 
+/// After match expansion the complement arms already contain the surface else block.
+#[derive(Clone, Copy)]
+pub(crate) enum MatchElse {
+    Include,
+    Skip,
+}
+
 impl Stmt {
+    /// Direct expression roots in evaluation/contract order, before entering any nested block.
+    pub(crate) fn exprs_mut(&mut self) -> impl Iterator<Item = &mut Expr> {
+        let mut middle: &mut [Expr] = &mut [];
+        let mut last = None;
+        let first = match self {
+            Self::Par(p) => {
+                middle = &mut p.calls;
+                None
+            }
+            Self::Let(s) => Some(&mut s.value),
+            Self::Assign(s) => Some(&mut s.value),
+            Self::FieldAssign(s) => Some(&mut s.value),
+            Self::IndexAssign(s) => {
+                last = Some(&mut s.value);
+                Some(&mut s.index)
+            }
+            Self::If(s) => Some(&mut s.cond),
+            Self::While(s) => {
+                middle = &mut s.invariants;
+                last = Some(&mut s.decreases);
+                Some(&mut s.cond)
+            }
+            Self::ForMap(s) => {
+                middle = &mut s.invariants;
+                Some(&mut s.place)
+            }
+            Self::Return(s) => s.value.as_mut(),
+            Self::Assert(s) => Some(&mut s.cond),
+            Self::ExprStmt(s) => Some(&mut s.expr),
+            Self::Match(s) => Some(&mut s.scrutinee),
+            Self::Break(_) | Self::Continue(_) => None,
+        };
+        first.into_iter().chain(middle).chain(last)
+    }
+
+    /// Blocks in source order. Passes with arm-specific scopes handle the arms themselves.
+    pub(crate) fn blocks_mut(&mut self, mode: MatchElse) -> impl Iterator<Item = &mut Vec<Stmt>> {
+        let mut arms: &mut [MatchArm] = &mut [];
+        let mut last = None;
+        let first = match self {
+            Self::If(s) => {
+                last = Some(&mut s.els);
+                Some(&mut s.then)
+            }
+            Self::While(s) => Some(&mut s.body),
+            Self::ForMap(s) => Some(&mut s.body),
+            Self::Match(s) => {
+                arms = &mut s.arms;
+                if matches!(mode, MatchElse::Include) {
+                    last = Some(&mut s.els);
+                }
+                None
+            }
+            _ => None,
+        };
+        first
+            .into_iter()
+            .chain(arms.iter_mut().map(|a| &mut a.body))
+            .chain(last)
+    }
+
     pub(crate) fn position(&self) -> (i64, i64) {
         match self {
             Self::Par(s) => (s.line, s.col),
@@ -1538,4 +1610,111 @@ pub struct ConstItem {
     pub value: String,
     /// Evaluated integer spellings or decoded static UTF-8 cells for fixed tables.
     pub cells: Option<Vec<String>>,
+}
+
+#[cfg(test)]
+mod walk_tests {
+    use super::*;
+
+    #[test]
+    fn preorder_borrows_the_original_nodes() {
+        let p = crate::parse(
+            "fn f() -> i64 requires forall i in lo..hi trigger t(i): p(i, i) { return 0; }",
+        )
+        .unwrap();
+        let root = &p.functions[0].requires[0];
+        let Expr::Quant(q) = root else { panic!() };
+        let Expr::Call(body) = &*q.body else { panic!() };
+        let Expr::Call(trigger) = &q.triggers[0] else {
+            panic!()
+        };
+        let expected = [
+            root,
+            &*q.lo,
+            &*q.hi,
+            &*q.body,
+            &body.args[0],
+            &body.args[1],
+            &q.triggers[0],
+            &trigger.args[0],
+        ];
+        let mut seen = Vec::new();
+        root.walk(&mut |node| seen.push(node));
+        assert_eq!(seen.len(), expected.len());
+        for (actual, original) in seen.into_iter().zip(expected) {
+            assert!(std::ptr::eq(actual, original));
+        }
+    }
+
+    #[test]
+    fn mutable_children_follow_paths_in_place() {
+        let mut p = crate::parse("fn f() -> i64 { return g(a[b] + c, inout d); }").unwrap();
+        let Stmt::Return(ret) = &mut p.functions[0].body[0] else {
+            panic!()
+        };
+        let root = ret.value.as_mut().unwrap();
+        fn rename(e: &mut Expr, index: &mut usize) {
+            if let Expr::Var(v) = e {
+                v.name = index.to_string();
+                *index += 1;
+            }
+            for child in e.children_mut(ChildMode::All) {
+                rename(child, index);
+            }
+        }
+        rename(root, &mut 0);
+        let Expr::Call(call) = root else { panic!() };
+        let Expr::Binary(b) = &call.args[0] else {
+            panic!()
+        };
+        let Expr::Index(i) = &*b.left else { panic!() };
+        let Expr::InoutArg(a) = &call.args[1] else {
+            panic!()
+        };
+        assert_eq!(
+            [&*i.array, &*i.index, &*b.right, &*a.expr].map(|e| {
+                let Expr::Var(v) = e else { panic!() };
+                v.name.as_str()
+            }),
+            ["0", "1", "2", "3"]
+        );
+    }
+
+    #[test]
+    fn statement_children_keep_contract_and_surface_block_order() {
+        let mut p = crate::parse(
+            "fn f() -> i64 {
+                while cond invariant first invariant second decreases measure { break; }
+                if let Some(v) = x { return v; } else { return 0; }
+            }",
+        )
+        .unwrap();
+        let body = &mut p.functions[0].body;
+        let names: Vec<_> = body[0]
+            .exprs_mut()
+            .map(|e| {
+                let Expr::Var(v) = e else { panic!() };
+                v.name.as_str()
+            })
+            .collect();
+        assert_eq!(names, ["cond", "first", "second", "measure"]);
+        let m = &mut body[1];
+        assert_eq!(m.blocks_mut(MatchElse::Skip).count(), 1);
+        let mut blocks = m.blocks_mut(MatchElse::Include);
+        assert!(matches!(
+            blocks.next().unwrap()[0],
+            Stmt::Return(Return {
+                value: Some(Expr::Var(_)),
+                ..
+            })
+        ));
+        assert!(matches!(
+            blocks.next().unwrap()[0],
+            Stmt::Return(Return {
+                value: Some(Expr::IntLit(_)),
+                ..
+            })
+        ));
+        assert!(blocks.next().is_none());
+    }
 }

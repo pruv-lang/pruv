@@ -1977,6 +1977,7 @@ impl<'a> Rs<'a> {
     }
 
     // ---- statements ----
+    // Resolve types before initializers, reveals after conditions and patterns before arm bodies.
     fn rstmts(&self, stmts: &mut [Stmt]) -> Res<()> {
         for st in stmts.iter_mut() {
             match st {
@@ -1986,38 +1987,6 @@ impl<'a> Rs<'a> {
                     }
                     self.rrefine(&mut l.refine)?;
                     self.rexpr(&mut l.value)?;
-                }
-                Stmt::Assign(a) => self.rexpr(&mut a.value)?,
-                Stmt::FieldAssign(a) => self.rexpr(&mut a.value)?,
-                Stmt::IndexAssign(a) => {
-                    self.rexpr(&mut a.index)?;
-                    self.rexpr(&mut a.value)?;
-                }
-                Stmt::If(i) => {
-                    self.rexpr(&mut i.cond)?;
-                    self.rstmts(&mut i.then)?;
-                    self.rstmts(&mut i.els)?;
-                }
-                Stmt::While(w) => {
-                    self.rexpr(&mut w.cond)?;
-                    for e in w.invariants.iter_mut() {
-                        self.rexpr(e)?;
-                    }
-                    self.rexpr(&mut w.decreases)?;
-                    self.rstmts(&mut w.body)?;
-                }
-                Stmt::ForMap(w) => {
-                    self.rexpr(&mut w.place)?;
-                    for inv in &mut w.invariants {
-                        self.rexpr(inv)?;
-                    }
-                    self.rstmts(&mut w.body)?;
-                }
-                Stmt::Break(_) | Stmt::Continue(_) => {}
-                Stmt::Return(r) => {
-                    if let Some(v) = r.value.as_mut() {
-                        self.rexpr(v)?;
-                    }
                 }
                 Stmt::Assert(a) => {
                     self.rexpr(&mut a.cond)?;
@@ -2044,12 +2013,6 @@ impl<'a> Rs<'a> {
                         a.reveal = Some((n2, l, c));
                     }
                 }
-                Stmt::Par(x) => {
-                    for c in &mut x.calls {
-                        self.rexpr(c)?;
-                    }
-                }
-                Stmt::ExprStmt(x) => self.rexpr(&mut x.expr)?,
                 Stmt::Match(m) => {
                     self.rexpr(&mut m.scrutinee)?;
                     for a in m.arms.iter_mut() {
@@ -2064,6 +2027,14 @@ impl<'a> Rs<'a> {
                         self.rstmts(&mut a.body)?;
                     }
                     self.rstmts(&mut m.els)?; // P8: the else block of `if let` / `let ... else`
+                }
+                _ => {
+                    for e in st.exprs_mut() {
+                        self.rexpr(e)?;
+                    }
+                    for body in st.blocks_mut(MatchElse::Include) {
+                        self.rstmts(body)?;
+                    }
                 }
             }
         }
@@ -2265,63 +2236,28 @@ impl<'a> Rs<'a> {
                         ts[2] = GType::from_key("Fx");
                     }
                 }
-                for a in c.args.iter_mut() {
-                    self.rexpr(a)?;
-                }
             }
             Expr::EnumCtor(x) => {
                 x.enum_name = self.local_or_path_type(&x.enum_name, x.line, x.col)?;
                 self.targs(&mut x.targs, x.line, x.col)?;
-                for a in x.args.iter_mut() {
-                    self.rexpr(a)?;
-                }
             }
             Expr::StructLit(x) => {
                 x.name = self.local_or_path_type(&x.name, x.line, x.col)?;
                 self.targs(&mut x.targs, x.line, x.col)?;
-                for fi in x.fields.iter_mut() {
-                    self.rexpr(&mut fi.value)?;
-                }
             }
             Expr::IsVariant(x) => {
                 x.enum_name = self.local_or_path_type(&x.enum_name, x.line, x.col)?;
-                self.rexpr(&mut x.value)?;
             }
             Expr::VariantField(x) => {
                 x.enum_name = self.local_or_path_type(&x.enum_name, x.line, x.col)?;
-                self.rexpr(&mut x.value)?;
             }
             Expr::Ctor(x) => {
                 self.targs(&mut x.targs, x.line, x.col)?;
-                if let Some(a) = x.arg.as_mut() {
-                    self.rexpr(a)?;
-                }
             }
-            Expr::Unary(x) => self.rexpr(&mut x.operand)?,
-            Expr::Binary(x) => {
-                self.rexpr(&mut x.left)?;
-                self.rexpr(&mut x.right)?;
-            }
-            Expr::Index(x) => {
-                self.rexpr(&mut x.array)?;
-                self.rexpr(&mut x.index)?;
-            }
-            Expr::Quant(x) => {
-                self.rexpr(&mut x.lo)?;
-                self.rexpr(&mut x.hi)?;
-                self.rexpr(&mut x.body)?;
-                for t in x.triggers.iter_mut() {
-                    self.rexpr(t)?;
-                }
-            }
-            Expr::FieldAccess(x) => self.rexpr(&mut x.base)?,
-            Expr::InoutArg(x) => self.rexpr(&mut x.expr)?, // G5 A0
-            Expr::Spent(_)
-            | Expr::IntLit(_)
-            | Expr::BoolLit(_)
-            | Expr::StrLit(_)
-            | Expr::Var(_)
-            | Expr::Move(_) => {}
+            _ => {}
+        }
+        for child in e.children_mut(ChildMode::All) {
+            self.rexpr(child)?;
         }
         Ok(())
     }

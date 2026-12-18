@@ -1791,63 +1791,28 @@ fn inv_rewrite(
         }
         return;
     }
-    match e {
-        Expr::InoutArg(x) => inv_rewrite(&mut x.expr, fields, base, base_ty, elem_ty, path, bound),
-        Expr::Unary(x) => inv_rewrite(&mut x.operand, fields, base, base_ty, elem_ty, path, bound),
-        Expr::Binary(x) => {
-            inv_rewrite(&mut x.left, fields, base, base_ty, elem_ty, path, bound);
-            inv_rewrite(&mut x.right, fields, base, base_ty, elem_ty, path, bound);
-        }
-        Expr::Call(x) => x
-            .args
-            .iter_mut()
-            .for_each(|a| inv_rewrite(a, fields, base, base_ty, elem_ty, path, bound)),
-        Expr::Index(x) => {
-            inv_rewrite(&mut x.array, fields, base, base_ty, elem_ty, path, bound);
-            inv_rewrite(&mut x.index, fields, base, base_ty, elem_ty, path, bound);
-        }
-        Expr::Ctor(x) => {
-            if let Some(a) = x.arg.as_mut() {
-                inv_rewrite(a, fields, base, base_ty, elem_ty, path, bound);
+    if let Expr::Quant(x) = e {
+        inv_rewrite(&mut x.lo, fields, base, base_ty, elem_ty, path, bound);
+        inv_rewrite(&mut x.hi, fields, base, base_ty, elem_ty, path, bound);
+        // a quantifier variable named like the parameter would capture `base.f`: rename it (check.py invariant_clause)
+        let orig = x.var.clone();
+        if x.var == base {
+            x.var = format!("$inv_{}", x.var);
+            // LG27: Keep the renamed binder distinct from the element index.
+            if elem_ty.is_some() && x.var == INV_ELEM {
+                x.var.push_str("_bound");
             }
         }
-        Expr::Quant(x) => {
-            inv_rewrite(&mut x.lo, fields, base, base_ty, elem_ty, path, bound);
-            inv_rewrite(&mut x.hi, fields, base, base_ty, elem_ty, path, bound);
-            // a quantifier variable named like the parameter would capture `base.f`: rename it (check.py invariant_clause)
-            let orig = x.var.clone();
-            if x.var == base {
-                x.var = format!("$inv_{}", x.var);
-                // LG27: Keep the renamed binder distinct from the element index.
-                if elem_ty.is_some() && x.var == INV_ELEM {
-                    x.var.push_str("_bound");
-                }
-            }
-            bound.push((orig, x.var.clone()));
-            inv_rewrite(&mut x.body, fields, base, base_ty, elem_ty, path, bound);
-            x.triggers
-                .iter_mut()
-                .for_each(|t| inv_rewrite(t, fields, base, base_ty, elem_ty, path, bound));
-            bound.pop();
-        }
-        Expr::StructLit(x) => x
-            .fields
+        bound.push((orig, x.var.clone()));
+        inv_rewrite(&mut x.body, fields, base, base_ty, elem_ty, path, bound);
+        x.triggers
             .iter_mut()
-            .for_each(|fi| inv_rewrite(&mut fi.value, fields, base, base_ty, elem_ty, path, bound)),
-        Expr::EnumCtor(x) => x
-            .args
-            .iter_mut()
-            .for_each(|a| inv_rewrite(a, fields, base, base_ty, elem_ty, path, bound)),
-        Expr::FieldAccess(x) => {
-            inv_rewrite(&mut x.base, fields, base, base_ty, elem_ty, path, bound)
-        }
-        Expr::IsVariant(x) => {
-            inv_rewrite(&mut x.value, fields, base, base_ty, elem_ty, path, bound)
-        }
-        Expr::VariantField(x) => {
-            inv_rewrite(&mut x.value, fields, base, base_ty, elem_ty, path, bound)
-        }
-        _ => {}
+            .for_each(|t| inv_rewrite(t, fields, base, base_ty, elem_ty, path, bound));
+        bound.pop();
+        return;
+    }
+    for child in e.children_mut(ast::ChildMode::All) {
+        inv_rewrite(child, fields, base, base_ty, elem_ty, path, bound);
     }
 }
 
