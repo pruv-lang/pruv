@@ -2426,29 +2426,6 @@ fn iface_type(
     Ok(())
 }
 
-/// the expression children in the order of refine.py `_kids`
-fn kids(e: &Expr) -> Vec<&Expr> {
-    match e {
-        Expr::Spent(_) => Vec::new(),
-        Expr::Unary(x) => vec![&*x.operand],
-        Expr::Binary(x) => vec![&*x.left, &*x.right],
-        Expr::Index(x) => vec![&*x.array, &*x.index],
-        Expr::Ctor(x) => x.arg.iter().map(|a| &**a).collect(),
-        Expr::Quant(x) => {
-            let mut v = vec![&*x.lo, &*x.hi, &*x.body];
-            v.extend(x.triggers.iter());
-            v
-        }
-        Expr::Call(x) => x.args.iter().collect(),
-        Expr::StructLit(x) => x.fields.iter().map(|f| &f.value).collect(),
-        Expr::EnumCtor(x) => x.args.iter().collect(),
-        Expr::FieldAccess(x) => vec![&*x.base],
-        Expr::IsVariant(x) => vec![&*x.value],
-        Expr::VariantField(x) => vec![&*x.value],
-        _ => Vec::new(),
-    }
-}
-
 /// full syntax of a contract expression, unreachable short-circuit operands included
 fn iface_expr(
     types: &HashMap<String, TyIface>,
@@ -2497,7 +2474,8 @@ fn iface_expr(
             iface_type(types, t, line, col, true, item_name, "contract", seen)?;
         }
     }
-    for k in kids(e) {
+    // The public-interface check historically treats inout arguments as leaves.
+    for k in e.children(ChildMode::SkipInout) {
         iface_expr(types, fns, k, item_name, seen)?;
     }
     Ok(())

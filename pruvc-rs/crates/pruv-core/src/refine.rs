@@ -154,121 +154,118 @@ fn validate(r: &Refinement, user: &HashSet<String>) -> Res<()> {
 }
 
 // ---------- general AST helpers ----------
+/// Materialize the direct children for callers that index or iterate over them.
 pub(crate) fn kids(e: &Expr) -> Vec<&Expr> {
-    match e {
-        Expr::Move(_) => Vec::new(),
-        Expr::InoutArg(x) => vec![x.expr.as_ref()], // G5 A0
-        Expr::Unary(x) => vec![x.operand.as_ref()],
-        Expr::Binary(x) => vec![x.left.as_ref(), x.right.as_ref()],
-        Expr::Index(x) => vec![x.array.as_ref(), x.index.as_ref()],
-        Expr::Ctor(x) => x.arg.iter().map(|a| &**a).collect(),
-        Expr::Quant(x) => {
-            let mut v = vec![x.lo.as_ref(), x.hi.as_ref(), x.body.as_ref()];
-            v.extend(x.triggers.iter());
-            v
+    e.children(ChildMode::All).collect()
+}
+
+/// Callees only, for analyses that build a call graph.
+pub(crate) fn call_names(e: &Expr, out: &mut HashSet<String>) {
+    e.walk(&mut |node| {
+        if let Expr::Call(c) = node {
+            out.insert(c.name.clone());
         }
-        Expr::Call(x) => x.args.iter().collect(),
-        Expr::StructLit(x) => x.fields.iter().map(|f| &f.value).collect(),
-        Expr::EnumCtor(x) => x.args.iter().collect(),
-        Expr::FieldAccess(x) => vec![x.base.as_ref()],
-        Expr::IsVariant(x) => vec![x.value.as_ref()],
-        Expr::VariantField(x) => vec![x.value.as_ref()],
-        Expr::Spent(_) | Expr::IntLit(_) | Expr::BoolLit(_) | Expr::Var(_) => Vec::new(),
-        Expr::StrLit(_) => Vec::new(),
-    }
+    });
+}
+
+/// Refinement reserves moved names. Inference historically skips them.
+#[derive(Clone, Copy)]
+pub enum MoveNames {
+    Include,
+    Exclude,
 }
 
 pub(crate) fn expr_names(e: &Expr, out: &mut HashSet<String>) {
-    match e {
-        Expr::Spent(_) => {}
-        Expr::Var(x) => {
-            out.insert(x.name.clone());
-        }
-        Expr::Call(x) => {
-            out.insert(x.name.to_string());
-        }
-        Expr::Quant(x) => {
-            out.insert(x.var.clone());
-        }
-        Expr::Move(x) => {
-            out.insert(x.name.clone());
-        }
-        _ => {}
-    }
-    for c in kids(e) {
-        expr_names(c, out);
-    }
+    collect_expr_names(e, out, MoveNames::Include);
+}
+
+fn collect_expr_names(e: &Expr, out: &mut HashSet<String>, moves: MoveNames) {
+    e.walk(&mut |node| {
+        let name = match node {
+            Expr::Var(x) => &x.name,
+            Expr::Call(x) => &x.name,
+            Expr::Quant(x) => &x.var,
+            Expr::Move(x) if matches!(moves, MoveNames::Include) => &x.name,
+            _ => return,
+        };
+        out.insert(name.clone());
+    });
 }
 
 pub(crate) fn stmt_names(stmts: &[Stmt], out: &mut HashSet<String>) {
+    collect_stmt_names(stmts, out, MoveNames::Include);
+}
+
+fn collect_stmt_names(stmts: &[Stmt], out: &mut HashSet<String>, moves: MoveNames) {
     for st in stmts {
         match st {
             Stmt::Let(x) => {
                 out.insert(x.name.clone());
-                expr_names(&x.value, out);
+                collect_expr_names(&x.value, out, moves);
             }
             Stmt::Assign(x) => {
                 out.insert(x.name.clone());
-                expr_names(&x.value, out);
+                collect_expr_names(&x.value, out, moves);
             }
             Stmt::FieldAssign(x) => {
                 out.insert(x.name.clone());
-                expr_names(&x.value, out);
+                collect_expr_names(&x.value, out, moves);
             }
             Stmt::IndexAssign(x) => {
                 out.insert(x.name.clone());
-                expr_names(&x.index, out);
-                expr_names(&x.value, out);
+                collect_expr_names(&x.index, out, moves);
+                collect_expr_names(&x.value, out, moves);
             }
             Stmt::If(x) => {
-                expr_names(&x.cond, out);
-                stmt_names(&x.then, out);
-                stmt_names(&x.els, out);
+                collect_expr_names(&x.cond, out, moves);
+                collect_stmt_names(&x.then, out, moves);
+                collect_stmt_names(&x.els, out, moves);
             }
             Stmt::While(x) => {
-                expr_names(&x.cond, out);
+                collect_expr_names(&x.cond, out, moves);
                 for i in &x.invariants {
-                    expr_names(i, out);
+                    collect_expr_names(i, out, moves);
                 }
-                expr_names(&x.decreases, out);
-                stmt_names(&x.body, out);
+                collect_expr_names(&x.decreases, out, moves);
+                collect_stmt_names(&x.body, out, moves);
             }
             Stmt::ForMap(x) => {
                 out.insert(x.key.clone());
                 out.insert(x.val.clone());
-                expr_names(&x.place, out);
+                collect_expr_names(&x.place, out, moves);
                 for i in &x.invariants {
-                    expr_names(i, out);
+                    collect_expr_names(i, out, moves);
                 }
-                stmt_names(&x.body, out);
+                collect_stmt_names(&x.body, out, moves);
             }
             Stmt::Break(_) | Stmt::Continue(_) => {}
             Stmt::Return(x) => {
                 if let Some(v) = &x.value {
-                    expr_names(v, out);
+                    collect_expr_names(v, out, moves);
                 }
             }
-            Stmt::Assert(x) => expr_names(&x.cond, out),
+            Stmt::Assert(x) => collect_expr_names(&x.cond, out, moves),
             Stmt::Par(x) => {
                 for c in &x.calls {
-                    expr_names(c, out);
+                    collect_expr_names(c, out, moves);
                 }
             }
-            Stmt::ExprStmt(x) => expr_names(&x.expr, out),
+            Stmt::ExprStmt(x) => collect_expr_names(&x.expr, out, moves),
             Stmt::Match(x) => {
-                expr_names(&x.scrutinee, out);
+                collect_expr_names(&x.scrutinee, out, moves);
                 for a in &x.arms {
                     for b in &a.binders {
                         out.insert(b.clone());
                     }
-                    stmt_names(&a.body, out);
+                    collect_stmt_names(&a.body, out, moves);
                 }
             }
         }
     }
 }
 
-fn fn_names(f: &Function) -> HashSet<String> {
+/// Names reserved when choosing a fresh quantifier binder.
+pub fn fn_names(f: &Function, moves: MoveNames) -> HashSet<String> {
     let mut out: HashSet<String> = f.params.iter().map(|p| p.name.clone()).collect();
     for e in f
         .requires
@@ -276,9 +273,9 @@ fn fn_names(f: &Function) -> HashSet<String> {
         .chain(f.ensures.iter())
         .chain(f.cost.iter())
     {
-        expr_names(e, &mut out);
+        collect_expr_names(e, &mut out, moves);
     }
-    stmt_names(&f.body, &mut out);
+    collect_stmt_names(&f.body, &mut out, moves);
     out
 }
 
@@ -896,7 +893,7 @@ pub fn expand(prog: &mut Program) -> Res<()> {
     }
     for f in prog.functions.iter_mut() {
         let ex = Expander {
-            k: pick_bound_name(&fn_names(f)),
+            k: pick_bound_name(&fn_names(f, MoveNames::Include)),
         };
         ex.run(f);
     }
@@ -918,6 +915,44 @@ mod tests {
         assert!(in_i64("-9223372036854775808"));
         assert!(!in_i64("-9223372036854775809"));
         assert!(!in_i64("123456789012345678901234567890"));
+    }
+
+    #[test]
+    fn reserved_names() {
+        // Parse without checking so that a move is the only mention of k.
+        let prog = crate::parse(
+            "fn f() -> i64 requires forall i in lo..hi trigger t(i): p(i) { return g(move k, inout a); }",
+        ).unwrap();
+        let f = &prog.functions[0];
+        let Expr::Quant(q) = &f.requires[0] else {
+            panic!()
+        };
+        assert_eq!(
+            kids(&f.requires[0]),
+            [&*q.lo, &*q.hi, &*q.body, &q.triggers[0]]
+        );
+        let Stmt::Return(ret) = &f.body[0] else {
+            panic!()
+        };
+        let Expr::Call(call) = ret.value.as_ref().unwrap() else {
+            panic!()
+        };
+        for (mode, quant, inout) in [
+            (ChildMode::All, 4, 1),
+            (ChildMode::SkipInout, 4, 0),
+            (ChildMode::SkipTriggers, 3, 1),
+            (ChildMode::SkipInoutAndTriggers, 3, 0),
+        ] {
+            assert_eq!(f.requires[0].children(mode).count(), quant);
+            assert_eq!(call.args[1].children(mode).count(), inout);
+        }
+        let mut names = fn_names(f, MoveNames::Exclude);
+        assert_eq!(
+            names,
+            HashSet::from(["i", "lo", "hi", "t", "p", "g", "a"].map(String::from))
+        );
+        names.insert("k".into());
+        assert_eq!(fn_names(f, MoveNames::Include), names);
     }
 
     #[test]

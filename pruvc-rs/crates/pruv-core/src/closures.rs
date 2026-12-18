@@ -176,6 +176,7 @@ pub fn iter_consumer(name: &str) -> bool {
 pub(crate) fn closure_ty(s: &str) -> bool {
     ["Fn(", "FnMut(", "FnOnce("].iter().any(|k| s.contains(k))
 }
+// Closure lowering rewrites children through mutable references.
 fn children(e: &mut Expr) -> Vec<&mut Expr> {
     match e {
         Expr::Call(c) => c.args.iter_mut().collect(),
@@ -272,6 +273,7 @@ fn nested(s: &mut Stmt) -> Vec<(Vec<String>, &mut Vec<Stmt>)> {
         _ => vec![],
     }
 }
+// Capture analysis distinguishes reads, inout roots and moves, and rejects nested closures.
 fn references(e: &mut Expr, visit: &mut impl FnMut(&str, u8)) -> R<()> {
     match e {
         Expr::Var(v) => visit(&v.name, 0),

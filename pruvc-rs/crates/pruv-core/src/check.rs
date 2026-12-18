@@ -1403,14 +1403,11 @@ fn find_try(e: &Expr) -> Option<(Vec<usize>, Vec<Vec<usize>>)> {
         note(e, seen);
         Ok(false)
     }
+    fn walk<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
+        e.walk(&mut |node| out.push(node));
+    }
     // The operands evaluated before the `?` at path that are not wholly pure, in evaluation order.
     fn temps(root: &Expr, path: &[usize]) -> Result<Vec<Vec<usize>>, ()> {
-        fn walk<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
-            out.push(e);
-            for k in crate::refine::kids(e) {
-                walk(k, out);
-            }
-        }
         // LG18: some call of root holds both nodes a and b (by identity): their arguments share one borrow track
         fn shared_call(root: &Expr, a: &Expr, b: &Expr) -> bool {
             let mut all = Vec::new();
@@ -1467,18 +1464,13 @@ fn find_try(e: &Expr) -> Option<(Vec<usize>, Vec<Vec<usize>>)> {
                 {
                     return Err(());
                 }
-                fn names<'a>(e: &'a Expr, out: &mut Vec<(&'a str, bool)>) {
-                    match e {
-                        Expr::Move(m) => out.push((&m.name, true)),
-                        Expr::Var(v) => out.push((&v.name, false)),
-                        _ => {}
-                    }
-                    for k in crate::refine::kids(e) {
-                        names(k, out);
-                    }
-                }
+                // Keep each occurrence and its move flag for evaluation-order checks.
                 let mut named = Vec::new();
-                names(k, &mut named);
+                k.walk(&mut |node| match node {
+                    Expr::Move(m) => named.push((m.name.as_str(), true)),
+                    Expr::Var(v) => named.push((v.name.as_str(), false)),
+                    _ => {}
+                });
                 for &(m, moved) in &named {
                     if moved
                         && (mentions(root, m) > mentions(k, m)
@@ -1516,12 +1508,6 @@ fn find_try(e: &Expr) -> Option<(Vec<usize>, Vec<Vec<usize>>)> {
             // LG21 (G-LG18-1): with nothing evaluated before the `?` nothing is bound, but a `?` operand still may not
             // mention the root of an inout argument outside it (inout_context unlowered); an inout argument inside the
             // operand itself (`set(inout x)?`) stays as before. Python `find_try`.
-            fn walk<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
-                out.push(e);
-                for k in crate::refine::kids(e) {
-                    walk(k, out);
-                }
-            }
             let mut all = Vec::new();
             walk(e, &mut all);
             for t in &all {
@@ -1962,15 +1948,14 @@ pub(crate) fn resize_slot_names_mem(
     resize_slots
 }
 
-pub(crate) fn mentions(e: &Expr, name: &str) -> bool {
+/// Whether any variable or move refers to this root name.
+pub fn mentions(e: &Expr, name: &str) -> bool {
     match e {
         Expr::Var(x) if x.name == name => return true,
         Expr::Move(x) if x.name == name => return true,
         _ => {}
     }
-    crate::refine::kids(e)
-        .into_iter()
-        .any(|k| mentions(k, name))
+    e.children(ChildMode::All).any(|k| mentions(k, name))
 }
 
 pub(crate) fn paths_overlap(a: &[String], b: &[String]) -> bool {
@@ -7593,15 +7578,13 @@ impl Checker {
         for &k in path {
             node = kid_mut(node, k);
         }
+        // This check counts variable and move occurrences, including duplicates.
         fn names(e: &Expr, out: &mut Vec<String>) {
-            match e {
+            e.walk(&mut |node| match node {
                 Expr::Var(x) => out.push(x.name.clone()),
                 Expr::Move(x) => out.push(x.name.clone()),
                 _ => {}
-            }
-            for k in crate::refine::kids(e) {
-                names(k, out);
-            }
+            });
         }
         let mut used = Vec::new();
         names(node, &mut used);
@@ -20460,13 +20443,13 @@ fn x_has_quant(e: &Expr) -> bool {
     matches!(e, Expr::Quant(_)) || crate::refine::kids(e).into_iter().any(x_has_quant)
 }
 
+// Contract expansion needs variable references only, without call or binder names.
 fn x_names(e: &Expr, names: &mut HashSet<String>) {
-    if let Expr::Var(v) = e {
-        names.insert(v.name.clone());
-    }
-    for child in crate::refine::kids(e) {
-        x_names(child, names);
-    }
+    e.walk(&mut |node| {
+        if let Expr::Var(v) = node {
+            names.insert(v.name.clone());
+        }
+    });
 }
 
 fn x_tag_guards(cond: &Expr, truth: bool, out: &mut Vec<Expr>) {
@@ -21210,26 +21193,8 @@ fn x_scan_expr(e: &Expr, checker: &Checker) -> Option<String> {
 }
 
 fn x_size(e: &Expr) -> usize {
-    match e {
-        Expr::Unary(u) => 1 + x_size(&u.operand),
-        Expr::Binary(b) => 1 + x_size(&b.left) + x_size(&b.right),
-        Expr::Index(x) => 1 + x_size(&x.array) + x_size(&x.index),
-        Expr::Call(c) => 1 + c.args.iter().map(x_size).sum::<usize>(),
-        Expr::FieldAccess(x) => 1 + x_size(&x.base),
-        Expr::IsVariant(x) => 1 + x_size(&x.value),
-        Expr::VariantField(x) => 1 + x_size(&x.value),
-        // GAPFIX-14b2 audit A1: a constructor argument is copied into every arm's tag test and field read
-        Expr::Ctor(x) => 1 + x.arg.as_deref().map_or(0, x_size),
-        Expr::EnumCtor(x) => 1 + x.args.iter().map(x_size).sum::<usize>(),
-        Expr::StructLit(x) => 1 + x.fields.iter().map(|f| x_size(&f.value)).sum::<usize>(),
-        Expr::Quant(x) => {
-            1 + x_size(&x.lo)
-                + x_size(&x.hi)
-                + x_size(&x.body)
-                + x.triggers.iter().map(x_size).sum::<usize>()
-        }
-        _ => 1,
-    }
+    // Count constructor payloads and triggers, but treat inout as a leaf.
+    1 + e.children(ChildMode::SkipInout).map(x_size).sum::<usize>()
 }
 
 fn x_sized(line: i64, col: i64, n: &str, e: &Expr) -> Res<()> {
@@ -23365,12 +23330,12 @@ mod tests {
 }
 
 fn expr_calls<'a>(e: &'a Expr, out: &mut Vec<&'a Call>) {
-    if let Expr::Call(c) = e {
-        out.push(c);
-    }
-    for k in crate::refine::kids(e) {
-        expr_calls(k, out);
-    }
+    // Retain call identity and occurrence order.
+    e.walk(&mut |node| {
+        if let Expr::Call(c) = node {
+            out.push(c);
+        }
+    });
 }
 
 /// Executable calls only: contracts do not contribute to branch eligibility.

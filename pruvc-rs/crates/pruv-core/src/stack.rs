@@ -3,6 +3,7 @@
 //! Keyed by node address of the analysed AST (like storage.rs): the plan only answers for the unmoved `Let` nodes of the
 //! program it was built from.
 use crate::ast::*;
+use crate::refine::call_names as calls_expr;
 use crate::storage::{elem_size, StoragePlan};
 use std::collections::{HashMap, HashSet};
 
@@ -30,15 +31,6 @@ impl StackPlan {
 }
 
 // ---------- recursion ----------
-fn calls_expr(e: &Expr, out: &mut HashSet<String>) {
-    if let Expr::Call(c) = e {
-        out.insert(c.name.clone());
-    }
-    for k in crate::refine::kids(e) {
-        calls_expr(k, out);
-    }
-}
-
 fn calls_stmts(stmts: &[Stmt], out: &mut HashSet<String>) {
     for st in stmts {
         match st {
