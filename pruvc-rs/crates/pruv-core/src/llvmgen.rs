@@ -5,6 +5,7 @@
 
 use crate::abi::{abi_of, AbiTarget};
 use crate::ast::*;
+use crate::emit_common::UseFrame;
 use crate::storage::{alignment, elem_size, plan_storage, StoragePlan};
 use crate::typeinfo::{is_array_name, is_user_type, uses_array_type, TypeTable};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -4190,8 +4191,7 @@ pub struct FnGen<'a> {
     ret_cand: HashSet<String>,
     /// P3: owner slot address -> None (whole value moved) or (variant, {indices of moved fields})
     ret_moved: HashMap<String, Option<(String, HashSet<usize>)>>,
-    /// P3: enclosing blocks being lowered: (names declared so far, names named later, loop body)
-    frames: Vec<(HashSet<String>, HashSet<String>, bool, bool)>,
+    frames: Vec<UseFrame>,
     /// P3: names the copy of the let / assignment being lowered moves (move_src)
     moving: HashSet<String>,
     /// P9a-5: the result slots of the value `match`es being lowered, with the values their arms stored
@@ -8235,19 +8235,10 @@ impl<'a> FnGen<'a> {
             }
             sc.arrays.extend(own);
         }
-        // later[i]: names any statement from i on names
-        let mut later: Vec<HashSet<String>> = vec![HashSet::new(); stmts.len() + 1];
-        for i in (0..stmts.len()).rev() {
-            let mut n = later[i + 1].clone();
-            crate::refine::stmt_names(std::slice::from_ref(&stmts[i]), &mut n);
-            later[i] = n;
-        }
-        self.frames.push((decls, HashSet::new(), lp, false));
+        self.frames.push(UseFrame::new(stmts, decls, lp));
         for (i, s) in stmts.iter().enumerate() {
             if let Some(fr) = self.frames.last_mut() {
-                fr.1 = std::mem::take(&mut later[i + 1]);
-                // LG34: the next statement is a return
-                fr.3 = i + 1 < stmts.len() && matches!(stmts[i + 1], Stmt::Return(_));
+                fr.advance(stmts, i + 1);
             }
             self.unbox_next = matches!(s, Stmt::Let(l) if self.unbox_let(l, &stmts[i + 1..]));
             self.tail = match s {
@@ -8274,7 +8265,7 @@ impl<'a> FnGen<'a> {
             self.whole_var = None;
             if let Stmt::Let(l) = s {
                 if let Some(fr) = self.frames.last_mut() {
-                    fr.0.insert(l.name.clone());
+                    fr.declared.insert(l.name.clone());
                 }
             }
             if self.dead {
@@ -8338,6 +8329,7 @@ impl<'a> FnGen<'a> {
         Ok(())
     }
 
+    // This needs the actual final statement on each path and checks shadowing before it.
     fn mark_payload_moves(&mut self, body: &[Stmt], q: &str) {
         let mut names = HashSet::new();
         for (i, s) in body.iter().enumerate().rev() {
@@ -8372,28 +8364,14 @@ impl<'a> FnGen<'a> {
     /// statement of any enclosing block up to the one declaring it (or binding it, for a match arm) names it, and no
     /// loop body lies between; a parameter is never dead here
     pub fn dead_after(&self, name: &str) -> bool {
-        for (decls, later, lp, _) in self.frames.iter().rev() {
-            if later.contains(name) {
-                return false;
-            }
-            if decls.contains(name) {
-                return true;
-            }
-            if *lp {
-                return false;
-            }
-        }
-        false
+        UseFrame::dead_after(&self.frames, name)
     }
 
     /// LG34 (G-LG33-2, the Rust backend's return_next): the statement after the one being lowered is a return of the
     /// same block that does not name local `name`, so `name` is dead even inside a loop body (control leaves the
     /// function before any later iteration); an owned (take) parameter in scope 0 is never dead here
     pub fn return_next(&self, name: &str) -> bool {
-        let Some(fr) = self.frames.last() else {
-            return false;
-        };
-        if !fr.3 || fr.1.contains(name) {
+        if !UseFrame::return_next(&self.frames, name) {
             return false;
         }
         let Ok(Bind::Slot(v)) = self.lookup(name) else {
@@ -8918,10 +8896,7 @@ impl<'a> FnGen<'a> {
                         && v.k == Kind::Arr
                         && v.mv.as_ref().is_some_and(|m| m.3)
                     {
-                        let nxt = self
-                            .frames
-                            .last()
-                            .is_some_and(|fr| fr.3 && !fr.1.contains(n));
+                        let nxt = UseFrame::return_next(&self.frames, n);
                         if ret || nxt || self.dead_after(n) {
                             out.insert(n.clone());
                         }
@@ -8976,10 +8951,7 @@ impl<'a> FnGen<'a> {
                 // dead after the match (own_dead: the Rust backend then matches by value, `match p`), and the binder
                 // dead after the statement or the next statement a return that does not name it (its last_copy)
                 if v.k == Kind::Arr && v.mv.as_ref().is_some_and(|m| m.3) {
-                    let nxt = self
-                        .frames
-                        .last()
-                        .is_some_and(|fr| fr.3 && !fr.1.contains(&x.name));
+                    let nxt = UseFrame::return_next(&self.frames, &x.name);
                     if nxt || self.dead_after(&x.name) {
                         out.insert(x.name.clone());
                     }
@@ -11268,8 +11240,7 @@ impl<'a> FnGen<'a> {
         let moving = std::mem::take(&mut self.moving);
         // An arm body is lowered as its own statement, which cannot see the rest of the enclosing statement: a
         // barrier frame (like a loop body) keeps every last-use take of an outer local off inside the arms.
-        self.frames
-            .push((HashSet::new(), HashSet::new(), true, false));
+        self.frames.push(UseFrame::new(&[], HashSet::new(), true));
         let r = self.stmt(&Stmt::Match(crate::ast::ValueMatch::as_match(x)));
         self.frames.pop();
         self.moving = moving;

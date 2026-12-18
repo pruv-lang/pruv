@@ -5,6 +5,68 @@ use crate::ast::*;
 use crate::gtype::{is_g3_key, GType};
 use crate::typeinfo::{is_user_type, TypeTable};
 
+use std::collections::{HashMap, HashSet};
+
+/// Last syntactic mention in this block, including declarations and nested bodies.
+/// At a statement boundary, a name occurs in the suffix iff its last index is >= next.
+pub(crate) struct UseFrame {
+    pub(crate) declared: HashSet<String>,
+    last: HashMap<String, usize>,
+    next: usize,
+    returns: bool,
+    loop_body: bool,
+}
+
+impl UseFrame {
+    pub(crate) fn new(stmts: &[Stmt], declared: HashSet<String>, loop_body: bool) -> Self {
+        let mut last = HashMap::new();
+        for (i, stmt) in stmts.iter().enumerate() {
+            let mut names = HashSet::new();
+            crate::refine::stmt_names(std::slice::from_ref(stmt), &mut names);
+            last.extend(names.into_iter().map(|name| (name, i)));
+        }
+        Self {
+            declared,
+            last,
+            next: 0,
+            returns: false,
+            loop_body,
+        }
+    }
+
+    pub(crate) fn advance(&mut self, stmts: &[Stmt], next: usize) {
+        self.next = next;
+        self.returns = matches!(stmts.get(next), Some(Stmt::Return(_)));
+    }
+
+    fn used_later(&self, name: &str) -> bool {
+        self.last.get(name).is_some_and(|&i| i >= self.next)
+    }
+
+    /// Stop at the nearest declaration. A loop may re-enter and use an outer name again.
+    pub(crate) fn dead_after(frames: &[Self], name: &str) -> bool {
+        for frame in frames.iter().rev() {
+            if frame.used_later(name) {
+                return false;
+            }
+            if frame.declared.contains(name) {
+                return true;
+            }
+            if frame.loop_body {
+                return false;
+            }
+        }
+        false
+    }
+
+    /// A following return exits before any loop back edge.
+    pub(crate) fn return_next(frames: &[Self], name: &str) -> bool {
+        frames
+            .last()
+            .is_some_and(|f| f.returns && !f.used_later(name))
+    }
+}
+
 /// A directly declared u16 buffer in an internal function's signature.
 pub(crate) fn has_u16_buffer_sig(f: &Function) -> bool {
     f.ret == "array_u16" || f.params.iter().any(|p| p.ty == "array_u16")
@@ -1210,6 +1272,42 @@ pub fn rstr(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn last_mentions_match_statement_suffixes() {
+        let prog = crate::parser::parse_source(
+            "fn f(x: i64) -> i64 {
+                let a: i64 = x;
+                let b: i64 = a;
+                if b == 0 { return x; } else { let x: i64 = a; }
+                return b;
+            }",
+        )
+        .unwrap();
+        let body = &prog.functions[0].body;
+        let mut frame = UseFrame::new(body, HashSet::new(), false);
+        for next in 1..=body.len() {
+            frame.advance(body, next);
+            let mut names = HashSet::new();
+            crate::refine::stmt_names(&body[next..], &mut names);
+            for name in ["x", "a", "b", "absent"] {
+                assert_eq!(frame.used_later(name), names.contains(name));
+            }
+        }
+        frame.declared.insert("a".into());
+        let mut frames = [frame, UseFrame::new(body, HashSet::new(), false)];
+        frames[1].advance(body, body.len() - 1);
+        assert!(UseFrame::dead_after(&frames, "a"));
+        frames[0].advance(body, 1);
+        assert!(!UseFrame::dead_after(&frames, "a"));
+        frames[0].advance(body, body.len());
+        frames[1].loop_body = true;
+        assert!(!UseFrame::dead_after(&frames, "a"));
+        assert!(UseFrame::return_next(&frames, "a"));
+        assert!(!UseFrame::return_next(&frames, "b"));
+        frames[1].declared.insert("a".into());
+        assert!(UseFrame::dead_after(&frames, "a"));
+    }
 
     #[test]
     fn exact_bool_map_needs_a_full_reserve_and_one_append() {

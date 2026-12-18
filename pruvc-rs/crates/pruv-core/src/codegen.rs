@@ -10,7 +10,7 @@ use crate::diagnostic::PruvError;
 use crate::emit_common::{
     emit_public_types_with, fast_forall, fuse_map, is_spec_fn, is_user_key, key_name,
     make_type_table, match_sorted_requires, rstr, rty, rty_g, show, src_name, try_conv, try_conv_g,
-    try_cty, try_cty_g,
+    try_cty, try_cty_g, UseFrame,
 };
 use crate::foreign::{catalog_fn, is_catalog};
 use crate::foreign_codegen::ForeignGen;
@@ -2688,8 +2688,7 @@ struct Gen<'a> {
     moving: HashSet<String>,
     /// names borrowed as the scrutinee of an enclosing match_ext arm
     pinned: HashSet<String>,
-    /// enclosing blocks being emitted: (names declared so far, names named later, loop body)
-    frames: Vec<(HashSet<String>, HashSet<String>, bool, bool)>,
+    frames: Vec<UseFrame>,
     take_arrays: HashSet<String>,
     take_ext: HashSet<String>,
     /// P10 (G-B2-L1): take parameters of the function being generated (owned roots a field moves out of)
@@ -7916,14 +7915,8 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         let saved_struct_refs = self.struct_refs.clone();
         // SD-LANG-17 (A10): a reserve inside this block does not reach a resize after it
         let saved_reserved = self.reserved.clone();
-        let mut later: Vec<HashSet<String>> = vec![HashSet::new(); stmts.len() + 1];
-        for i in (0..stmts.len()).rev() {
-            let mut n = later[i + 1].clone();
-            crate::refine::stmt_names(std::slice::from_ref(&stmts[i]), &mut n);
-            later[i] = n;
-        }
         self.frames
-            .push((decls.iter().cloned().collect(), HashSet::new(), lp, false));
+            .push(UseFrame::new(stmts, decls.iter().cloned().collect(), lp));
         // P6: a destructuring group (the temp let and its field lets), folded into one `let (a, b) = e;`
         let mut group: Option<(usize, usize, usize)> = None; // (first and last statement index, first output line)
         let mut prev_start: Option<usize> = None; // first output line of the previous statement
@@ -7936,15 +7929,13 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             if let Stmt::Let(l) = st {
                 if let Some(shape) = self.product_shape(&l.name) {
                     next = i + shape.columns + usize::from(shape.whole) + 1;
-                    self.frames[top].1 = std::mem::take(&mut later[next]);
-                    self.frames[top].3 = matches!(stmts.get(next), Some(Stmt::Return(_)));
+                    self.frames[top].advance(stmts, next);
                     self.product_stmt(shape, &stmts[i..next], ind)?;
                     prev_start = None;
                     continue;
                 }
             }
-            self.frames[top].1 = std::mem::take(&mut later[i + 1]);
-            self.frames[top].3 = matches!(stmts.get(i + 1), Some(Stmt::Return(_)));
+            self.frames[top].advance(stmts, i + 1);
             if group.is_none() {
                 if let Some(n) = destructure_group(&stmts[i..]) {
                     group = Some((i, i + n - 1, self.out.len()));
@@ -7982,7 +7973,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
             if let Stmt::Let(x) = st {
                 let top = self.frames.len() - 1;
-                self.frames[top].0.insert(x.name.clone());
+                self.frames[top].declared.insert(x.name.clone());
             }
         }
         self.frames.pop();
@@ -8004,18 +7995,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         {
             return false;
         }
-        for (decls, later, lp, _) in self.frames.iter().rev() {
-            if later.contains(name) {
-                return false;
-            }
-            if decls.contains(name) {
-                return true;
-            }
-            if *lp {
-                return false;
-            }
-        }
-        false
+        UseFrame::dead_after(&self.frames, name)
     }
 
     // A following return can end the lifetime even inside a loop body.
@@ -8024,10 +8004,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             && !self.inouts.contains(name)
             && !self.params.contains(name)
             && !self.pinned.contains(name)
-            && self
-                .frames
-                .last()
-                .is_some_and(|(_, later, _, returns)| *returns && !later.contains(name))
+            && UseFrame::return_next(&self.frames, name)
     }
 
     /// a let / assignment whose value is copy(v) of an owned local v at its last use moves v (see dead_after)
