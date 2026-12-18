@@ -2543,8 +2543,9 @@ impl Checker {
                 }
             }
         }
-        if let Some((_, e)) = self.s5_errors.iter().min_by_key(|(name, e)| (
-            prog.functions.iter().position(|f| &f.name == name).unwrap(), e.line, e.col)) {
+        if !self.s5_errors.is_empty() {
+            let order: HashMap<_, _> = prog.functions.iter().enumerate().map(|(i, f)| (&f.name, i)).collect();
+            let (_, e) = self.s5_errors.iter().min_by_key(|(name, e)| (order[name], e.line, e.col)).unwrap();
             return Err(e.clone());
         }
         for f in &prog.functions {
@@ -2553,12 +2554,12 @@ impl Checker {
             cost_calls(&f.body, &mut calls);
             calls.sort_by_key(|c| (c.line, c.col));
             for c in calls {
-                let callee = prog.functions.iter().find(|f| f.name == c.name);
-                if callee.is_none() && is_catalog(&c.name) || callee.map_or(false, |f| f.foreign.is_some()) {
+                let callee = self.funcs.get(&c.name);
+                if callee.map_or_else(|| is_catalog(&c.name), |f| f.foreign) {
                     return Err(PruvError::new("effect", c.line, c.col, "cost_unsupported", "cost functions cannot call foreign, catalog or file operations", ""));
                 }
-                if callee.map_or(false, |f| f.cost.is_none()) {
-                    let name = self.funcs.get(&c.name).map(|f| f.src_name.as_str()).filter(|n| !n.is_empty()).unwrap_or(&c.name);
+                if let Some(f) = callee.filter(|f| !f.has_cost) {
+                    let name = if f.src_name.is_empty() { &c.name } else { &f.src_name };
                     return Err(PruvError::new("effect", c.line, c.col, "cost_callee", format!("`{}` has no cost clause, so its work is unbounded here", name), ""));
                 }
             }
@@ -5409,19 +5410,11 @@ impl Checker {
         fn has_inout(e: &Expr) -> bool {
             matches!(e, Expr::InoutArg(_)) || crate::refine::kids(e).into_iter().any(has_inout)
         }
-        fn calls<'a>(e: &'a Expr, out: &mut Vec<&'a Call>) {
-            if let Expr::Call(c) = e {
-                out.push(c);
-            }
-            for k in crate::refine::kids(e) {
-                calls(k, out);
-            }
-        }
         let inout = has_inout(Self::try_site_mut(stmt).2);
         let (line0, col0, _) = Self::try_site_mut(stmt);
         let effect = |me: &Self, e: &Expr| -> bool {
             let mut cs = Vec::new();
-            calls(e, &mut cs);
+            expr_calls(e, &mut cs);
             cs.into_iter().any(|c| {
                 c.name == "print"
                     || match me.funcs.get(&c.name) {
@@ -15367,6 +15360,15 @@ mod tests {
     }
 }
 
+fn expr_calls<'a>(e: &'a Expr, out: &mut Vec<&'a Call>) {
+    if let Expr::Call(c) = e {
+        out.push(c);
+    }
+    for k in crate::refine::kids(e) {
+        expr_calls(k, out);
+    }
+}
+
 /// Executable calls only: contracts do not contribute to branch eligibility.
 struct ParInfo {
     effects: Vec<String>,
@@ -15461,27 +15463,23 @@ fn par_witness(start: &str, kind: usize, infos: &HashMap<String, ParInfo>) -> Op
 
 
 // Executable calls only, like Python par_items: assertions and loop contracts do not spend work.
-fn cost_calls(stmts: &[Stmt], out: &mut Vec<Call>) {
-    fn ex(e: &Expr, out: &mut Vec<Call>) {
-        if let Expr::Call(c) = e { out.push(c.clone()); }
-        for k in crate::refine::kids(e) { ex(k, out); }
-    }
+fn cost_calls<'a>(stmts: &'a [Stmt], out: &mut Vec<&'a Call>) {
     for st in stmts {
         match st {
             Stmt::Let(x) if x.ghost => {} // R-6-5: erased, never runs
-            Stmt::Let(x) => ex(&x.value, out),
-            Stmt::Assign(x) => ex(&x.value, out),
-            Stmt::FieldAssign(x) => ex(&x.value, out),
-            Stmt::IndexAssign(x) => { ex(&x.index, out); ex(&x.value, out); }
-            Stmt::If(x) => { ex(&x.cond, out); cost_calls(&x.then, out); cost_calls(&x.els, out); }
-            Stmt::While(x) => { ex(&x.cond, out); cost_calls(&x.body, out); }
+            Stmt::Let(x) => expr_calls(&x.value, out),
+            Stmt::Assign(x) => expr_calls(&x.value, out),
+            Stmt::FieldAssign(x) => expr_calls(&x.value, out),
+            Stmt::IndexAssign(x) => { expr_calls(&x.index, out); expr_calls(&x.value, out); }
+            Stmt::If(x) => { expr_calls(&x.cond, out); cost_calls(&x.then, out); cost_calls(&x.els, out); }
+            Stmt::While(x) => { expr_calls(&x.cond, out); cost_calls(&x.body, out); }
             Stmt::ForMap(x) => cost_calls(&x.body, out),
             Stmt::Break(_) | Stmt::Continue(_) => {}
-            Stmt::Return(x) => if let Some(v) = &x.value { ex(v, out); },
-            Stmt::ExprStmt(x) => ex(&x.expr, out),
-            Stmt::Par(x) => for c in &x.calls { ex(c, out); },
+            Stmt::Return(x) => if let Some(v) = &x.value { expr_calls(v, out); },
+            Stmt::ExprStmt(x) => expr_calls(&x.expr, out),
+            Stmt::Par(x) => for c in &x.calls { expr_calls(c, out); },
             Stmt::Match(x) => {
-                ex(&x.scrutinee, out);
+                expr_calls(&x.scrutinee, out);
                 for a in &x.arms { cost_calls(&a.body, out); }
             }
             Stmt::Assert(_) => {},
