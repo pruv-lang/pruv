@@ -189,6 +189,12 @@ jobs:
         working-directory: pruvc-rs
         run: cargo test --release --locked --workspace
 
+      - name: Compiler quality regression guards
+        if: runner.os == 'Linux'
+        run: |
+          (cd pruvc-rs && rustup component add clippy)
+          python3 tools/quality/check.py
+
       # ---------- Tests: macOS and Linux (everything) ----------
       # codegen_boundaries builds tests/runtime/wasm32_rt_sizes.pruv for wasm32 and runs it in Node.
       - name: wasm32 target for the codegen_boundaries wasm32 run
