@@ -1,4 +1,4 @@
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))]
 
 use std::fs;
 use std::process::Command;
@@ -13,6 +13,7 @@ fn success(cmd: &mut Command) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn relink_same_object() {
     let tmp = tempfile::tempdir().unwrap();
@@ -68,4 +69,83 @@ fn relink_same_object() {
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("_missing"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn elf_direct_calls_and_relink() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    // Local, independently movable functions with fixed call sites. The
+    // undefined import and the object in .text are not ordered functions.
+    fs::write(
+        dir.join("calls.s"),
+        r#"
+        .section .text.leaf,"ax",@progbits
+        .type grow_one,@function
+        grow_one: ret
+        .section .text.mid,"ax",@progbits
+        .type ps_rows,@function
+        ps_rows: call grow_one
+                 ret
+        .section .text.root,"ax",@progbits
+        .type _ZN3app4root17h1234567890abcdefE,@function
+        _ZN3app4root17h1234567890abcdefE:
+            call ps_rows
+            call grow_one
+            call external@PLT
+            ret
+        .section .text.data,"ax",@progbits
+        .type value,@object
+        value: .long 42
+    "#,
+    )
+    .unwrap();
+    success(
+        Command::new("cc")
+            .current_dir(dir)
+            .args(["-c", "calls.s", "-o", "calls.o"]),
+    );
+    let lib = success(Command::new("rustc").args(["--print", "target-libdir"]));
+    let lld = std::path::Path::new(lib.trim())
+        .parent()
+        .unwrap()
+        .join("bin/rust-lld");
+    let link = || {
+        let mut cmd = Command::new(&lld);
+        cmd.current_dir(dir)
+            .args(["-flavor", "gnu", "-shared", "calls.o"]);
+        cmd
+    };
+    let tool = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_pruv-order"));
+        cmd.current_dir(dir);
+        cmd
+    };
+    success(link().args(["-o", "base.so"]));
+    fs::write(dir.join("entries"), "_ZN3app4root17hfedcba9876543210E\n").unwrap();
+    let root = "_ZN3app4root17h1234567890abcdefE\n";
+    assert_eq!(
+        success(tool().args(["--no-callees", "base.so", "entries"])),
+        root
+    );
+    success(tool().args(["--strict", "base.so", "entries", "-o", "order"]));
+    assert_eq!(
+        fs::read_to_string(dir.join("order")).unwrap(),
+        format!("{root}ps_rows\ngrow_one\n")
+    );
+    success(link().args(["--symbol-ordering-file=order", "-o", "sorted.so"]));
+    let report = success(tool().args(["--verify", "sorted.so", "order"]));
+    assert!(report.contains("placed=3 missing=0"), "{report}");
+    assert!(
+        report.contains("callees=2 callees_placed=2 callees_unordered=0"),
+        "{report}"
+    );
+    fs::write(dir.join("entries"), "value\nexternal\n").unwrap();
+    let output = tool()
+        .args(["--strict", "base.so", "entries"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("2 unmatched"));
 }

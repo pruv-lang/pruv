@@ -58,20 +58,36 @@ The test tools (`tests/run_all.py` etc.) use this binary by default (`--compiler
 and a checked `#[napi]` export for Node and Electron. Compile it as a module in
 a napi-rs v3 cdylib. See the [type mapping, restrictions and Windows build](bridge/node/README.md#generated-node-api-entries).
 
-### Ordering a macOS cdylib with `pruv-order`
+### Ordering a macOS or Linux cdylib with `pruv-order`
 
 The first link reveals the surviving functions and their build-specific Rust
-names after optimization. `pruv-order` reads a thin, unstripped arm64 or x86_64
-Mach-O image and writes those names with their Mach-O underscores. It never
+names after optimization. `pruv-order` reads unstripped thin Mach-O or
+little-endian ELF64 (arm64 or x86-64) and writes raw linker names, including
+the platform's original underscores. ELF needs `.symtab` with defined
+`STT_FUNC` entries in `.text`. Strip only after verification. The tool never
 links. In the cdylib crate, with the tool on PATH, run the final link again
 with the same inputs and only the order file added. Cargo may rebuild the
 final crate. Keep the toolchain, features, profile and dependencies unchanged.
 
 ```sh
 cargo build --release --locked
+# macOS (Apple ld)
 lib=target/release/libprocesses_pruv.dylib
 pruv-order --strict "$lib" entries.txt -o hot.order
 cargo rustc --release --locked --lib -- -C "link-arg=-Wl,-order_file,$PWD/hot.order"
+pruv-order --verify "$lib" hot.order
+```
+
+On Linux, use ELF lld with function sections for both links. For example,
+set `RUSTFLAGS="-C link-arg=-fuse-ld=lld"` before the first Cargo build.
+Use the following commands after that build. GNU ld.bfd does not generally
+accept lld's `--symbol-ordering-file`. Check the linker in use and select
+lld if the flag is unavailable.
+
+```sh
+lib=target/release/libprocesses_pruv.so
+pruv-order --strict "$lib" entries.txt -o hot.order
+cargo rustc --release --locked --lib -- -C "link-arg=-Wl,--symbol-ordering-file=$PWD/hot.order"
 pruv-order --verify "$lib" hot.order
 ```
 
@@ -80,14 +96,25 @@ of a line or after whitespace. Paths such as `QUEUE::{K#0}::{closure#0}` keep
 their ordinals. Examples include
 `@export runCommand` (or `@export export_run_command`), `std::process::Child::kill`
 and legacy or v0 Rust symbols from a previous link. An export selects the
-callback and surviving Job/OutputJob compute and resolve methods. Matches
-follow line order, then address order within each line. The first occurrence
-wins. Unmatched entries go to stderr and `--strict` exits 2 before writing.
-Omit `-o` for stdout. Verification requires the exact ordered symbols to form
-a contiguous prefix of `__text`, allowing zero padding before the first
-symbol. It reports placed and missing counts and the
-page span up to the next distinct symbol or section end, including padding
-(16 KiB on arm64, 4 KiB on x86_64). A mismatch exits nonzero.
+callback and surviving Job/OutputJob compute and resolve methods. Unmatched
+entries go to stderr and `--strict` exits 2 before writing. Omit `-o` for stdout.
+
+By default, visit roots in profile order (matches in address order) and
+recursively include direct callees at first encounter, depth first in call-site
+order. This static approximation includes untaken branches and skips indirect
+calls and external targets. It may move a later root earlier. AArch64 uses
+B/BL instructions. x86-64 uses `llvm-objdump` or `objdump` on PATH to decode
+direct calls and tail jumps. Use `--no-callees` for just the listed entries,
+or with `--verify` to skip disassembly and callee reporting.
+
+Verification checks the exact file against the contiguous symbol prefix of
+`__text` or `.text`, allowing leading zero fill and inter-function padding.
+It counts placed and missing names and reports the span through the next
+distinct start or section end (16 KiB pages on macOS arm64, 4 KiB otherwise).
+A placement mismatch exits nonzero. Callee counts describe distinct reachable
+function addresses, including roots called by other functions. `callees_placed`
+counts correctly placed targets and `callees_unordered` counts targets absent
+from the file. These diagnostics also work on explicitly limited profiles.
 
 For a `build.rs` integration, have the outer build save the first dylib to a
 separate path. Set `PRUV_FIRST_LINK` to that absolute path only for the second

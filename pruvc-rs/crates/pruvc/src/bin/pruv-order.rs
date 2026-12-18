@@ -1,4 +1,4 @@
-//! Resolve a profile against a thin Mach-O image, or check the exact names after relinking.
+//! Resolve a profile against a Mach-O or ELF image, or check the exact names after relinking.
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
@@ -6,13 +6,14 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: pruv-order [--strict] DYLIB ENTRIES [-o ORDER]
-       pruv-order --verify RELINKED_DYLIB ORDER";
+const USAGE: &str = "usage: pruv-order [--strict] [--no-callees] DYLIB ENTRIES [-o ORDER]
+       pruv-order [--no-callees] --verify RELINKED_DYLIB ORDER";
 
 type Result<T> = std::result::Result<T, String>;
 
 struct Image<'a> {
     leading: &'a [u8],
+    arm_code: Option<&'a [u8]>,
     end: u64,
     page: u64,
     symbols: Vec<(u64, &'a str)>,
@@ -21,7 +22,7 @@ struct Image<'a> {
 fn bytes(data: &[u8], offset: usize, len: usize) -> Result<&[u8]> {
     data.get(offset..)
         .and_then(|s| s.get(..len))
-        .ok_or_else(|| "truncated Mach-O table".into())
+        .ok_or_else(|| "truncated binary table".into())
 }
 
 fn word(data: &[u8], offset: usize) -> Result<usize> {
@@ -34,9 +35,110 @@ fn address(data: &[u8], offset: usize) -> Result<u64> {
     ))
 }
 
+fn half(data: &[u8], offset: usize) -> Result<usize> {
+    Ok(u16::from_le_bytes(bytes(data, offset, 2)?.try_into().unwrap()) as usize)
+}
+
+fn string(strings: &[u8], offset: usize) -> Result<&str> {
+    let tail = strings.get(offset..).ok_or("invalid string index")?;
+    let len = tail
+        .iter()
+        .position(|&b| b == 0)
+        .ok_or("unterminated string")?;
+    std::str::from_utf8(&tail[..len]).map_err(|_| "invalid symbol or section name".into())
+}
+
+fn elf_section<'a>(data: &'a [u8], header: &[u8]) -> Result<&'a [u8]> {
+    let offset = usize::try_from(address(header, 24)?).map_err(|_| "invalid ELF offset")?;
+    let size = usize::try_from(address(header, 32)?).map_err(|_| "invalid ELF size")?;
+    bytes(data, offset, size)
+}
+
+fn elf(data: &[u8]) -> Result<Image<'_>> {
+    if !data.starts_with(b"\x7fELF\x02\x01") || !matches!(half(data, 16)?, 2 | 3) {
+        return Err("expected a linked little-endian ELF64 image".into());
+    }
+    let arm = match half(data, 18)? {
+        62 => false, // EM_X86_64
+        183 => true, // EM_AARCH64
+        _ => return Err("unsupported ELF architecture (expected x86-64 or AArch64)".into()),
+    };
+    if half(data, 58)? != 64 {
+        return Err("invalid ELF section header size".into());
+    }
+    let offset = usize::try_from(address(data, 40)?).map_err(|_| "invalid section offset")?;
+    let headers = bytes(data, offset, half(data, 60)? * 64)?;
+    let header = |index: usize| {
+        bytes(
+            headers,
+            index.checked_mul(64).ok_or("bad section index")?,
+            64,
+        )
+    };
+    let names = elf_section(data, header(half(data, 62)?)?)?;
+    let mut text = None;
+    let mut table = None;
+    for (index, h) in headers.chunks_exact(64).enumerate() {
+        match (word(h, 4)?, string(names, word(h, 0)?)?) {
+            (1, ".text") if address(h, 8)? & 4 != 0 => text = Some((index, h)),
+            (2, ".symtab") => table = Some(h),
+            _ => {}
+        }
+    }
+    let (index, section) = text.ok_or("missing executable ELF .text")?;
+    let table = table.ok_or("missing .symtab (use the unstripped first link before strip)")?;
+    let strings = elf_section(data, header(word(table, 40)?)?)?;
+    let entries = elf_section(data, table)?;
+    if address(table, 56)? != 24 || entries.len() % 24 != 0 {
+        return Err("invalid ELF64 symbol table".into());
+    }
+    let start = address(section, 16)?;
+    let code = elf_section(data, section)?;
+    let end = start
+        .checked_add(code.len() as u64)
+        .ok_or("bad .text size")?;
+    let mut symbols = Vec::new();
+    for entry in entries.chunks_exact(24) {
+        // STT_FUNC in .text only, excluding undefined imports, .init, .fini and PLT.
+        if entry[4] & 15 != 2 || half(entry, 6)? != index {
+            continue;
+        }
+        let addr = address(entry, 8)?;
+        let name = string(strings, word(entry, 0)?)?;
+        if (start..end).contains(&addr) && !name.is_empty() {
+            symbols.push((addr, name));
+        }
+    }
+    image(symbols, start, code, 4096, arm)
+}
+
+fn image<'a>(
+    mut symbols: Vec<(u64, &'a str)>,
+    start: u64,
+    code: &'a [u8],
+    page: u64,
+    arm: bool,
+) -> Result<Image<'a>> {
+    if symbols.is_empty() {
+        return Err("no defined text symbols (use an unstripped image)".into());
+    }
+    symbols.sort_unstable();
+    let gap = (symbols[0].0 - start) as usize;
+    Ok(Image {
+        leading: &code[..gap],
+        arm_code: arm.then_some(&code[gap..]),
+        end: start + code.len() as u64,
+        page,
+        symbols,
+    })
+}
+
 fn parse(data: &[u8]) -> Result<Image<'_>> {
+    if data.starts_with(b"\x7fELF") {
+        return elf(data);
+    }
     if !data.starts_with(&0xfeedfacfu32.to_le_bytes()) {
-        return Err("expected thin 64-bit little-endian Mach-O (ELF, PE and universal binaries are unsupported)".into());
+        return Err("expected thin 64-bit little-endian Mach-O or ELF64 (PE and universal binaries are unsupported)".into());
     }
     let page = match word(data, 4)? {
         0x0100000c => 16384, // CPU_TYPE_ARM64
@@ -97,29 +199,19 @@ fn parse(data: &[u8]) -> Result<Image<'_>> {
         if !(start..end).contains(&addr) {
             continue;
         }
-        let string = strings
-            .get(word(entry, 0)?..)
-            .ok_or("invalid string index")?;
-        let len = string
-            .iter()
-            .position(|&b| b == 0)
-            .ok_or("unterminated symbol")?;
-        let name = std::str::from_utf8(&string[..len]).map_err(|_| "invalid symbol name")?;
+        let name = string(strings, word(entry, 0)?)?;
         if !name.is_empty() {
             symbols.push((addr, name));
         }
     }
-    if symbols.is_empty() {
-        return Err("no defined __text symbols (use an unstripped dylib)".into());
-    }
-    symbols.sort_unstable_by_key(|s| s.0);
-    let gap = usize::try_from(symbols[0].0 - start).map_err(|_| "invalid __text prefix")?;
-    Ok(Image {
-        leading: bytes(data, offset, gap)?,
-        end,
-        page,
+    let len = usize::try_from(end - start).map_err(|_| "invalid __text length")?;
+    image(
         symbols,
-    })
+        start,
+        bytes(data, offset, len)?,
+        page,
+        page == 16384,
+    )
 }
 
 fn normalize(name: &str) -> String {
@@ -287,14 +379,133 @@ fn resolve<'a>(image: &Image<'a>, lines: &str, strict: bool) -> Result<Vec<&'a s
     Ok(order)
 }
 
+// Record edges in instruction order. Only exact, local function starts are
+// targets. Ignore intra-function branches, imports, PLT stubs and indirect calls.
+type Calls = HashMap<u64, Vec<u64>>;
+
+fn calls(image: &Image<'_>, binary: &Path) -> Result<Calls> {
+    let mut graph = Calls::new();
+    let mut i = 0;
+    let mut edge = |pc, target| {
+        while image.symbols.get(i + 1).is_some_and(|s| s.0 <= pc) {
+            i += 1;
+        }
+        let from = image.symbols[i].0;
+        if from <= pc
+            && pc < image.end
+            && from != target
+            && image.symbols.binary_search_by_key(&target, |s| s.0).is_ok()
+        {
+            graph.entry(from).or_default().push(target);
+        }
+    };
+    if let Some(code) = image.arm_code {
+        // AArch64 BL and unconditional B (tail call) use a signed imm26 scaled by 4.
+        for (j, insn) in code.chunks_exact(4).enumerate() {
+            let op = u32::from_le_bytes(insn.try_into().unwrap());
+            if op & 0x7c00_0000 == 0x1400_0000 {
+                let pc = image.symbols[0].0 + j as u64 * 4;
+                let offset = ((op << 6) as i32 >> 4) as i64;
+                edge(pc, pc.wrapping_add_signed(offset));
+            }
+        }
+    } else {
+        // x86 instructions have variable length. Use a disassembler rather
+        // than scanning for opcode bytes inside operands.
+        let path = binary.canonicalize().map_err(|e| e.to_string())?;
+        let mut failure = String::new();
+        for tool in ["llvm-objdump", "objdump"] {
+            let output = std::process::Command::new(tool)
+                .args(["-d", "--no-show-raw-insn"])
+                .arg(&path)
+                .env("LC_ALL", "C")
+                .output();
+            match output {
+                Ok(out) if out.status.success() => {
+                    let mut decoded = false;
+                    for line in String::from_utf8_lossy(&out.stdout).lines() {
+                        let Some((addr, instruction)) = line.trim().split_once(':') else {
+                            continue;
+                        };
+                        let Ok(pc) = u64::from_str_radix(addr, 16) else {
+                            continue;
+                        };
+                        if !(image.symbols[0].0..image.end).contains(&pc) {
+                            continue;
+                        }
+                        decoded = true;
+                        if let Some(target) = direct_target(instruction) {
+                            edge(pc, target);
+                        }
+                    }
+                    if decoded {
+                        return Ok(graph);
+                    }
+                    failure = format!("{tool} did not decode text");
+                }
+                Ok(out) => failure = String::from_utf8_lossy(&out.stderr).into_owned(),
+                Err(e) => failure = e.to_string(),
+            }
+        }
+        return Err(format!("x86-64 requires llvm-objdump or objdump on PATH ({failure}). Use --no-callees to skip disassembly"));
+    }
+    Ok(graph)
+}
+
+fn direct_target(instruction: &str) -> Option<u64> {
+    let mut words = instruction.split_whitespace();
+    let mut op = words.next()?;
+    if op == "addr32" {
+        op = words.next()?;
+    }
+    if !matches!(op, "call" | "callq" | "jmp" | "jmpq") {
+        return None;
+    }
+    u64::from_str_radix(words.next()?.trim_start_matches("0x"), 16).ok()
+}
+
+// Depth-first pre-order approximates a first invocation, not a runtime trace.
+// Keep requested aliases together and visit all definitions of a local name.
+fn expand<'a>(image: &Image<'a>, roots: &[&'a str], graph: &Calls) -> Vec<&'a str> {
+    let mut addresses = HashMap::<_, Vec<u64>>::new();
+    let mut names = HashMap::<_, Vec<&str>>::new();
+    for &(addr, name) in &image.symbols {
+        addresses.entry(name).or_default().push(addr);
+    }
+    for &name in roots {
+        for &addr in &addresses[name] {
+            names.entry(addr).or_default().push(name);
+        }
+    }
+    for &(addr, name) in &image.symbols {
+        names.entry(addr).or_insert_with(|| vec![name]);
+    }
+    let mut stack: Vec<_> = roots.iter().rev().map(|name| addresses[name][0]).collect();
+    let mut seen = HashSet::new();
+    let mut result = Vec::new();
+    while let Some(addr) = stack.pop() {
+        for &name in &names[&addr] {
+            if seen.insert(name) {
+                result.push(name);
+                for a in addresses[name].iter().rev() {
+                    if let Some(edges) = graph.get(a) {
+                        stack.extend(edges.iter().rev().copied());
+                    }
+                }
+            }
+        }
+    }
+    result
+}
+
 // nlist_64 has no sizes. Treat aliases as one position and bound each function
 // (including alignment padding) by the next distinct start or the section end.
-fn verify(image: &Image<'_>, order: &str) -> Result<()> {
+fn verify(image: &Image<'_>, order: &str, graph: Option<&Calls>) -> Result<()> {
     // ld can leave zero fill between the section boundary and the first
     // function. Still reject leading code omitted from the symbol table.
     let prefix_ok = image.leading.iter().all(|&byte| byte == 0);
     if !prefix_ok {
-        eprintln!("nonzero bytes before the first __text symbol");
+        eprintln!("nonzero bytes before the first text symbol");
     }
     let mut starts = Vec::new();
     // One order-file name can move several local definitions, e.g.
@@ -308,6 +519,8 @@ fn verify(image: &Image<'_>, order: &str) -> Result<()> {
     }
     let mut missing = 0;
     let mut placed = 0;
+    let mut ordered = HashSet::new();
+    let mut placed_addrs = HashSet::new();
     let mut expected = 0;
     let mut total = 0;
     let mut first = usize::MAX;
@@ -325,7 +538,12 @@ fn verify(image: &Image<'_>, order: &str) -> Result<()> {
             if last != Some(pos) {
                 expected += 1;
             }
-            contiguous &= pos + 1 == expected;
+            ordered.insert(starts[pos]);
+            if prefix_ok && pos + 1 == expected {
+                placed_addrs.insert(starts[pos]);
+            } else {
+                contiguous = false;
+            }
             max = max.max(pos);
             first = first.min(pos);
             last = Some(pos);
@@ -333,7 +551,7 @@ fn verify(image: &Image<'_>, order: &str) -> Result<()> {
         if contiguous {
             placed += 1;
         } else {
-            eprintln!("out of place: {name} at __text indices {indices:?}");
+            eprintln!("out of place: {name} at text indices {indices:?}");
         }
     }
     let pages = if last.is_some() {
@@ -346,8 +564,23 @@ fn verify(image: &Image<'_>, order: &str) -> Result<()> {
         "placed={placed} missing={missing} pages={pages} page_size={}",
         image.page
     );
+    if let Some(graph) = graph {
+        let mut targets = HashSet::new();
+        let mut stack: Vec<_> = ordered.iter().copied().collect();
+        while let Some(addr) = stack.pop() {
+            if let Some(edges) = graph.get(&addr) {
+                stack.extend(edges.iter().copied().filter(|a| targets.insert(*a)));
+            }
+        }
+        println!(
+            "callees={} callees_placed={} callees_unordered={}",
+            targets.len(),
+            targets.intersection(&placed_addrs).count(),
+            targets.difference(&ordered).count()
+        );
+    }
     if missing != 0 || placed == 0 || placed != total {
-        return Err("expected a nonempty contiguous prefix of __text in order".into());
+        return Err("expected a nonempty contiguous prefix of the text section in order".into());
     }
     Ok(())
 }
@@ -357,6 +590,7 @@ fn run() -> Result<()> {
     let mut files = Vec::new();
     let mut check = false;
     let mut strict = false;
+    let mut include_callees = true;
     let mut output = None;
     while let Some(arg) = args.next() {
         match arg.to_str() {
@@ -365,6 +599,7 @@ fn run() -> Result<()> {
                 return Ok(());
             }
             Some("--strict") => strict = true,
+            Some("--no-callees") => include_callees = false,
             Some("--verify") => check = true,
             Some("-o") => output = Some(args.next().ok_or(USAGE)?),
             Some(flag) if flag.starts_with('-') => return Err(USAGE.into()),
@@ -383,9 +618,13 @@ fn run() -> Result<()> {
     let image = parse(&data).map_err(|e| format!("{}: {e}", binary.display()))?;
     let lines = fs::read_to_string(list).map_err(|e| format!("{}: {e}", list.display()))?;
     if check {
-        return verify(&image, &lines);
+        let graph = include_callees.then(|| calls(&image, binary)).transpose()?;
+        return verify(&image, &lines, graph.as_ref());
     }
-    let order = resolve(&image, &lines, strict)?;
+    let mut order = resolve(&image, &lines, strict)?;
+    if include_callees && !order.is_empty() {
+        order = expand(&image, &order, &calls(&image, binary)?);
+    }
     let mut out: Box<dyn Write> = match output {
         Some(file) => Box::new(fs::File::create(&file).map_err(|e| format!("{file:?}: {e}"))?),
         None => Box::new(io::stdout().lock()),
@@ -472,15 +711,16 @@ mod tests {
     #[test]
     fn zero_filled_prefix_before_first_function() {
         let mut image = Image {
+            arm_code: None,
             leading: &[0; 0x38],
             end: 0x1400,
             page: 16384,
             symbols: vec![(0x978, "_login"), (0x128c, "_next")],
         };
-        assert!(verify(&image, "_login\n_next").is_ok());
-        assert!(verify(&image, "_next").is_err());
+        assert!(verify(&image, "_login\n_next", None).is_ok());
+        assert!(verify(&image, "_next", None).is_err());
         image.leading = &[1, 0, 0, 0];
-        assert!(verify(&image, "_login\n_next").is_err());
+        assert!(verify(&image, "_login\n_next", None).is_err());
     }
 
     #[test]
@@ -490,6 +730,7 @@ mod tests {
         let a = "__RINvC3foo3barhE";
         let b = "__RINvC3foo3barjE";
         let image = Image {
+            arm_code: None,
             leading: &[],
             end: 20,
             page: 16,
@@ -508,6 +749,7 @@ mod tests {
             .replace("3Job", "9OutputJob")
             .replace("7compute", "7resolve");
         let image = Image {
+            arm_code: None,
             leading: &[],
             end: 20,
             page: 16384,
@@ -522,12 +764,13 @@ mod tests {
             );
         }
         assert!(resolve(&image, "@export run", true).is_err());
-        assert!(verify(&image, &format!("{cb}\n{compute}")).is_err());
+        assert!(verify(&image, &format!("{cb}\n{compute}"), None).is_err());
     }
 
     #[test]
     fn local_definitions_move_as_a_group() {
         let mut image = Image {
+            arm_code: None,
             leading: &[],
             end: 20,
             page: 16,
@@ -540,9 +783,41 @@ mod tests {
             ],
         };
         let order = "_a\n_local\n_b\n_alias";
-        assert!(verify(&image, order).is_ok());
+        assert!(verify(&image, order, None).is_ok());
         image.symbols.insert(2, (6, "_gap"));
-        assert!(verify(&image, order).is_err());
+        assert!(verify(&image, order, None).is_err());
+    }
+
+    #[test]
+    fn direct_calls_follow_instruction_order_once() {
+        // root -> middle -> leaf -> root (cycle), then root -> other.
+        let code: Vec<_> = [
+            0x94000003u32,
+            0x94000001,
+            0xd65f03c0,
+            0x14000001,
+            0x97fffffc,
+        ]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+        let image = image(
+            vec![(0, "root"), (8, "other"), (12, "middle"), (16, "leaf")],
+            0,
+            &code,
+            16384,
+            true,
+        )
+        .unwrap();
+        let graph = calls(&image, Path::new("unused")).unwrap();
+        assert_eq!(
+            expand(&image, &["root", "leaf"], &graph),
+            ["root", "middle", "leaf", "other"]
+        );
+        assert_eq!(direct_target("callq 0x99960 <ps_rows>"), Some(0x99960));
+        assert_eq!(direct_target("jmp 7e3b0 <grow_one>"), Some(0x7e3b0));
+        assert_eq!(direct_target("callq *0x123(%rip)"), None);
+        assert_eq!(direct_target("jne 0x99960"), None);
     }
 
     #[test]
