@@ -3162,9 +3162,7 @@ pub fn sig_text_deref(params: &[(String, String)], f: Option<&Function>, deref: 
                     t.as_str()
                 };
             let mut out = attrs.to_string();
-            if scalar(t) {
-                out.insert_str(t.len(), " noundef");
-            } else if bool_defined && t == "i1" {
+            if scalar(t) || (bool_defined && t == "i1") {
                 out.insert_str(t.len(), " noundef");
             }
             if let Some(size) = deref.get(n) {

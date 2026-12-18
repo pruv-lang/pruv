@@ -2294,6 +2294,7 @@ struct Gen<'a> {
     value_sole: bool,
     budget: u64,
     verified: bool,
+    has_trusted: bool,
     /// LG35: the str_from_utf8 call whose bytes the enclosing `if` checked (utf8_checked)
     utf8_ok: usize,
     /// loop exits: tail assignments `i = X` of a `while i < X ...` body, followed by `break;` (loop_exits)
@@ -2550,9 +2551,11 @@ impl<'a> Gen<'a> {
         let mut par_callees = HashSet::new();
         for f in &prog.functions { collect_par(&f.body, &mut par_callees); }
         let g6 = crate::foreign::first_g6_use(prog).is_some();
+        let mut has_trusted = false;
         let mut fmap: HashMap<String, &'a Function> = HashMap::new();
         for f in &prog.functions {
             fmap.entry(f.name.clone()).or_insert(f);
+            has_trusted = has_trusted || f.trusted();
         }
         let explicit = prog.explicit.is_some();
         let mut fmarks: HashMap<String, &'a FnMark> = HashMap::new();
@@ -2609,6 +2612,7 @@ impl<'a> Gen<'a> {
             fmarks,
             budget,
             verified,
+            has_trusted,
             utf8_ok: 0,
             exits: HashSet::new(),
             trust: trust_callers,
@@ -3185,16 +3189,10 @@ impl<'a> Gen<'a> {
         self.view_wrappers = crate::borrowed::uses_view_wrappers(f);
         // G4b-2: the package of the function being emitted (identity `@NAME::...` = package NAME, else the program package)
         if let Some(fg) = self.fg.as_mut() {
-            fg.cur_pkg = match &self.prog.explicit {
-                Some(x) => self
-                    .prog
-                    .functions
-                    .iter()
-                    .position(|g| g.name == f.name)
-                    .and_then(|i| x.fns.get(i))
-                    .and_then(|m| m.disp.strip_prefix('@').and_then(|r| r.split_once("::")).map(|(n, _)| n.to_string())),
-                None => None,
-            };
+            fg.cur_pkg = self.fmarks.get(&f.name)
+                .and_then(|m| m.disp.strip_prefix('@'))
+                .and_then(|r| r.split_once("::"))
+                .map(|(n, _)| n.to_string());
         }
         if f.foreign.is_some() {
             return Ok(()); // G6: a trusted rust fn has no body; its boundary helper is emitted on first use
@@ -3302,7 +3300,9 @@ impl<'a> Gen<'a> {
         self.field_moved = moved.clone();
         let ps = f.params.iter().zip(&param_types)
             .map(|(p, ty)| {
-                let m = if ty.starts_with("impl FnMut(") { "mut " } else if p.take && crate::typeinfo::is_user_type(&p.ty) && moved.contains(&p.name) { "mut " } else { "" };
+                let m = if ty.starts_with("impl FnMut(")
+                    || (p.take && crate::typeinfo::is_user_type(&p.ty) && moved.contains(&p.name))
+                { "mut " } else { "" };
                 format!("{m}{}: {ty}", p.name)
             })
             .collect::<Vec<_>>().join(", ");
@@ -3816,7 +3816,7 @@ impl<'a> Gen<'a> {
         // The closure captures the exact arguments whose representation and
         // preconditions were checked. No replaceable slice or mutable alias escapes.
         if self.proven_entries && host_entry && is_pub && self.verified && !self.trust && self.raw.is_none()
-            && f.borrow_from.is_none() && !self.prog.functions.iter().any(|h| h.trusted())
+            && f.borrow_from.is_none() && !self.has_trusted
             && param_types.iter().any(|t| t.starts_with('&'))
             && (!f.requires.is_empty() || f.params.iter().any(|p| p.ty.starts_with("vec<")))
             && f.params.iter().zip(param_types).all(|(p, t)| !p.take && p.mode_pos.is_none() && !p.by_ref
@@ -6490,13 +6490,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 } else if self.is_ext(Some(ft)) {
                     self.emit(ind + 2, &format!("let {}: &{} = {};", b, rty(ft, false), b));
                     self.refs.insert(b.clone());
-                } else if (is_array_name(ft) || ft == "str") && consume {
-                    self.emit(ind + 2, &format!("let {}: {} = {};", b, rty(ft, false), b));
-                    self.refs.remove(b);
-                } else if is_array_name(ft) || ft == "str" {
-                    self.emit(ind + 2, &format!("let {}: {} = {};", b, rty(ft, true), b));
-                    self.refs.insert(b.clone());
-                } else if !consume && key_is_collection_owner(ft) {
+                } else if !consume && (is_array_name(ft) || ft == "str" || key_is_collection_owner(ft)) {
                     self.emit(ind + 2, &format!("let {}: {} = {};", b, rty(ft, true), b));
                     self.refs.insert(b.clone());
                 } else if consume {
@@ -7622,7 +7616,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
 
     fn unchecked_collections(&self) -> bool {
         self.verified && self.fg.as_ref().is_some_and(|fg| fg.mode != "all")
-            && !self.prog.functions.iter().any(|f| f.trusted())
+            && !self.has_trusted
     }
 
     fn key_table_rty(ty: &str, borrow: &str) -> String {
