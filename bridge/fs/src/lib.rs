@@ -124,6 +124,12 @@ mod win {
         id: u32,
     }
 
+    #[derive(Default)]
+    pub(super) struct Helper {
+        scopes: usize,
+        running: Option<(std::sync::mpsc::SyncSender<()>, std::thread::JoinHandle<()>)>,
+    }
+
     impl StopState {
         fn workers(&self) -> std::sync::MutexGuard<'_, std::collections::HashSet<u32>> {
             self.active.lock().unwrap_or_else(|e| e.into_inner())
@@ -140,24 +146,60 @@ mod win {
             Some(Active { state: self, id })
         }
 
-        pub(super) fn request_wake(self: &Arc<Self>) {
-            // OpenThread and CancelSynchronousIo can stall the signalling
-            // thread. Publish one helper while registrations are stable.
-            let workers = self.workers();
-            if workers.is_empty() {
+        fn helper(&self) -> std::sync::MutexGuard<'_, Helper> {
+            self.helper.lock().unwrap_or_else(|e| e.into_inner())
+        }
+
+        pub(super) fn enter(self: &Arc<Self>) {
+            let mut helper = self.helper();
+            helper.scopes += 1;
+            if helper.scopes != 1 || self.set.load(Ordering::Relaxed) {
                 return;
             }
+            // Reserve the first scope, but never hold either lock across
+            // spawn. Other scopes can already register during startup.
+            drop(helper);
+            let (signal, wait) = std::sync::mpsc::sync_channel(1);
             let state = Arc::clone(self);
-            match std::thread::Builder::new().spawn(move || state.wake(true)) {
-                Ok(helper) => {
-                    *self.helper.lock().unwrap_or_else(|e| e.into_inner()) = Some(helper);
+            if let Ok(thread) = std::thread::Builder::new().spawn(move || {
+                if wait.recv().is_ok() {
+                    state.wake(true);
                 }
-                Err(_) => {
-                    // Keep the wake guarantee even under resource pressure.
-                    drop(workers);
-                    self.wake(false);
+            }) {
+                self.helper().running = Some((signal, thread));
+            }
+        }
+
+        pub(super) fn leave(&self) {
+            let mut helper = self.helper();
+            helper.scopes -= 1;
+            if helper.scopes == 0 {
+                let running = helper.running.take();
+                drop(helper);
+                if let Some((signal, thread)) = running {
+                    // Disconnect an idle receiver or end a retry backoff.
+                    drop(signal);
+                    thread.thread().unpark();
+                    let _ = thread.join();
                 }
             }
+        }
+
+        pub(super) fn request_wake(&self) {
+            // Between calls the flag alone suffices. A later registration
+            // takes this same lock and observes the stop before starting I/O.
+            if self.workers().is_empty() {
+                return;
+            }
+            // The first cancel owns the single buffered notification, even
+            // if the receiver has not started. Never nest the two locks.
+            if let Some((signal, _)) = &self.helper().running {
+                if signal.try_send(()).is_ok() {
+                    return;
+                }
+            }
+            // Startup in progress or failed.
+            self.wake(false);
         }
 
         fn wake(&self, helper: bool) {
@@ -212,24 +254,35 @@ mod win {
 
     impl Drop for Active<'_> {
         fn drop(&mut self) {
-            let mut workers = self.state.workers();
-            workers.remove(&self.id);
-            if workers.is_empty() && self.state.set.load(Ordering::Relaxed) {
-                // The last worker owns teardown. Release the registry first:
-                // a delayed helper may still need to observe the empty set.
-                let helper = self
-                    .state
-                    .helper
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .take();
-                drop(workers);
-                if let Some(helper) = helper {
-                    helper.thread().unpark();
-                    let _ = helper.join();
-                }
-            }
+            self.state.workers().remove(&self.id);
         }
+    }
+
+    #[test]
+    fn cancel_reuses_scope_helper() {
+        let flag = new_cancel(-1);
+        let state = &flag.state;
+        let helper_id = || {
+            state
+                .helper()
+                .running
+                .as_ref()
+                .map(|(_, thread)| thread.thread().id())
+        };
+        let scope = enter_cancel(&flag);
+        let id = helper_id().unwrap();
+        for _ in 0..8 {
+            let _nested = enter_cancel(&flag);
+            assert_eq!(attempt(Some(state), helper_id), Some(Some(id)));
+        }
+        let active = state.register().unwrap();
+        for _ in 0..64 {
+            flag.cancel();
+            assert_eq!(helper_id(), Some(id));
+        }
+        drop(active);
+        leave_cancel(scope);
+        assert!(helper_id().is_none());
     }
 
     #[cfg(test)]
@@ -708,7 +761,7 @@ struct StopState {
     #[cfg(windows)]
     active: std::sync::Mutex<std::collections::HashSet<u32>>,
     #[cfg(windows)]
-    helper: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
+    helper: std::sync::Mutex<win::Helper>,
 }
 
 impl Cancel {
@@ -771,16 +824,23 @@ pub struct CancelScope {
 
 impl Drop for CancelScope {
     fn drop(&mut self) {
-        POLL.replace(self.previous.take());
+        let _current = POLL.replace(self.previous.take());
+        #[cfg(windows)]
+        if let Some(state) = _current {
+            state.leave();
+        }
     }
 }
 
 /// Enter and leave scopes in stack order on the calling thread.
 pub fn enter_cancel(flag: &Cancel) -> CancelScope {
-    CancelScope {
+    let scope = CancelScope {
         previous: POLL.replace(Some(flag.state.clone())),
         thread_bound: std::marker::PhantomData,
-    }
+    };
+    #[cfg(windows)]
+    flag.state.enter();
+    scope
 }
 
 pub fn leave_cancel(scope: CancelScope) {
