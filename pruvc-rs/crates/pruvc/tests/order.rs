@@ -22,8 +22,8 @@ fn relink_same_object() {
         dir.join("lib.rs"),
         r#"
         #[no_mangle] pub extern "C" fn alpha() -> u32 { 1 }
-        #[no_mangle] pub extern "C" fn beta() -> u32 { 2 }
-        #[no_mangle] pub extern "C" fn gamma() -> u32 { 3 }
+        #[inline(never)] #[no_mangle] pub extern "C" fn beta() -> u32 { 2 }
+        #[no_mangle] pub extern "C" fn gamma() -> u32 { beta() }
     "#,
     )
     .unwrap();
@@ -45,6 +45,26 @@ fn relink_same_object() {
         cmd
     };
     success(link().args(["-o", "base.dylib"]));
+    // Mach-O keeps just the root unless expansion is requested.
+    fs::write(dir.join("profile"), "_gamma\n").unwrap();
+    assert_eq!(success(order().args(["base.dylib", "profile"])), "_gamma\n");
+    assert_eq!(
+        success(order().args(["--no-callees", "base.dylib", "profile"])),
+        "_gamma\n"
+    );
+    assert_eq!(
+        success(order().args(["--callees", "base.dylib", "profile"])),
+        "_gamma\n_beta\n"
+    );
+    assert_eq!(
+        order()
+            .args(["--callees", "--no-callees", "base.dylib", "profile"])
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(2)
+    );
     fs::write(dir.join("profile"), "_gamma\n_alpha\n_beta\n").unwrap();
     let object = order().args(["lib.o", "profile"]).output().unwrap();
     assert_eq!(object.status.code(), Some(2));
@@ -57,6 +77,12 @@ fn relink_same_object() {
     success(link().args(["-Wl,-order_file,order", "-o", "sorted.dylib"]));
     let report = success(order().args(["--verify", "sorted.dylib", "order"]));
     assert!(report.contains("placed=3 missing=0 pages=1"), "{report}");
+    assert!(!report.contains("callees="), "{report}");
+    let expanded = success(order().args(["--verify", "--callees", "sorted.dylib", "order"]));
+    assert!(
+        expanded.contains("callees=1 callees_placed=1"),
+        "{expanded}"
+    );
 
     for empty in ["", "  # comment only", "_missing"] {
         fs::write(dir.join("profile"), empty).unwrap();
@@ -153,7 +179,12 @@ fn elf_direct_calls_and_relink() {
         success(tool().args(["--no-callees", "base.so", "entries"])),
         root
     );
+    // ELF expands the root by default, just as with explicit --callees.
     success(tool().args(["--strict", "base.so", "entries", "-o", "order"]));
+    assert_eq!(
+        success(tool().args(["--callees", "base.so", "entries"])),
+        fs::read_to_string(dir.join("order")).unwrap()
+    );
     assert_eq!(
         fs::read_to_string(dir.join("order")).unwrap(),
         format!("{root}ps_rows\ngrow_one\n")
@@ -161,6 +192,8 @@ fn elf_direct_calls_and_relink() {
     success(link().args(["--symbol-ordering-file=order", "-o", "sorted.so"]));
     let report = success(tool().args(["--verify", "sorted.so", "order"]));
     assert!(report.contains("placed=3 missing=0"), "{report}");
+    let limited = success(tool().args(["--no-callees", "--verify", "sorted.so", "order"]));
+    assert!(!limited.contains("callees="), "{limited}");
     assert!(
         report.contains("callees=2 callees_placed=2 callees_unordered=0"),
         "{report}"

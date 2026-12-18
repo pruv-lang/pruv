@@ -6,8 +6,12 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: pruv-order [--strict] [--no-callees] DYLIB ENTRIES [-o ORDER]
-       pruv-order [--no-callees] --verify RELINKED_DYLIB ORDER";
+const USAGE: &str =
+    "usage: pruv-order [--strict] [--callees | --no-callees] DYLIB ENTRIES [-o ORDER]
+       pruv-order [--callees | --no-callees] --verify RELINKED_DYLIB ORDER
+       Direct callees default to off for Mach-O and on for ELF.";
+
+const ELF_MAGIC: &[u8] = b"\x7fELF";
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -202,7 +206,7 @@ fn mach_starts(
 }
 
 fn parse(data: &[u8]) -> Result<Image<'_>> {
-    if data.starts_with(b"\x7fELF") {
+    if data.starts_with(ELF_MAGIC) {
         return elf(data);
     }
     if !data.starts_with(&0xfeedfacfu32.to_le_bytes()) {
@@ -771,7 +775,7 @@ fn run() -> Result<()> {
     let mut files = Vec::new();
     let mut check = false;
     let mut strict = false;
-    let mut include_callees = true;
+    let mut include_callees = None;
     let mut output = None;
     while let Some(arg) = args.next() {
         match arg.to_str() {
@@ -780,7 +784,8 @@ fn run() -> Result<()> {
                 return Ok(());
             }
             Some("--strict") => strict = true,
-            Some("--no-callees") => include_callees = false,
+            Some("--callees") if include_callees != Some(false) => include_callees = Some(true),
+            Some("--no-callees") if include_callees != Some(true) => include_callees = Some(false),
             Some("--verify") => check = true,
             Some("-o") => output = Some(args.next().ok_or(USAGE)?),
             Some(flag) if flag.starts_with('-') => return Err(USAGE.into()),
@@ -797,6 +802,7 @@ fn run() -> Result<()> {
     let list = Path::new(list);
     let data = fs::read(binary).map_err(|e| format!("{}: {e}", binary.display()))?;
     let image = parse(&data).map_err(|e| format!("{}: {e}", binary.display()))?;
+    let include_callees = include_callees.unwrap_or_else(|| data.starts_with(ELF_MAGIC));
     let lines = fs::read_to_string(list).map_err(|e| format!("{}: {e}", list.display()))?;
     if check {
         let graph = include_callees.then(|| calls(&image, binary)).transpose()?;

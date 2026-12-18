@@ -101,13 +101,24 @@ compute and resolve methods. Unmatched entries go to stderr and `--strict`
 exits 2 before writing. If no entry matches, the tool always exits 2 and
 leaves the output untouched. Omit `-o` for stdout.
 
-By default, visit roots in profile order (matches in address order) and
-recursively include direct callees at first encounter, depth first in call-site
-order. This static approximation includes untaken branches and skips indirect
-calls and external targets. It may move a later root earlier. AArch64 uses
-B/BL instructions. x86-64 uses `llvm-objdump` or `objdump` on PATH to decode
-direct calls and tail jumps. Use `--no-callees` for just the listed entries,
-or with `--verify` to skip disassembly and callee reporting.
+The input format sets the default for direct callees:
+
+- **Mach-O** keeps only the requested roots. On macOS, expanding the list
+  increased first-call resident memory and minor page faults in a measured
+  Node module without a meaningful latency improvement.
+- **ELF** includes direct callees. On Linux, grouping callees eliminated extra
+  executable pages on a terminal cancellation path in the same module.
+  Read-only data can still increase resident memory.
+
+Use `--callees` to force expansion or `--no-callees` to disable it. With
+`--verify`, the same defaults and flags control disassembly and callee
+reporting. Verification always checks the supplied order file as written.
+
+Roots follow profile order, with matches in address order. Expansion visits
+direct callees at first encounter, depth first in call-site order. It may
+move a later root earlier and include untaken branches. Indirect calls and
+external targets are skipped. AArch64 uses B/BL instructions. x86-64 uses
+`llvm-objdump` or `objdump` on PATH to decode direct calls and tail jumps.
 
 Verification checks the exact file against the contiguous function prefix of
 `__text` or `.text`. Aliases share a position. Leading zero fill is allowed.
