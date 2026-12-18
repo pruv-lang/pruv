@@ -5764,7 +5764,7 @@ mutate|tests/runtime/g10p_r21_copy_contract.pruv	6 cases: error parse/syntax 6	0
 mutate|tests/runtime/g10p_r22_env.pruv	6 cases: error parse/syntax 4, error type/unknown_fn 1, ok 1	0/check=e83dec12e092	1/check=bf3e1580d3cd	2/check=6f06b64917ec	3/check=a058f1326199	4/check=fd914019f86a	5/check=afe75d1e094e
 mutate|tests/runtime/g10p_r23_quiet.pruv	6 cases: ok 3, error parse/syntax 2, error type/unknown_name 1	0/check=913b9955b18e	1/check=fd914019f86a	2/check=913b9955b18e	3/check=055cce2b93ee	4/check=670490d87c60	5/check=1d358c1ef290
 mutate|tests/runtime/g10p_r24_env_quiet.pruv	6 cases: error parse/syntax 2, error type/unknown_name 2, error parse/reserved_n	0/check=ed2d462d430f	1/check=f8a8b1b4798b	2/check=8718c1a8c45b	3/check=3d344a339043	4/check=018adee3075f	5/check=c30f3ff60933
-mutate|tests/runtime/g10p_reuse.pruv	6 cases: error parse/syntax 3, error type/unknown_fn 2, ok 1	0/check=6477756ed8b3	1/check=b750412b6831	2/check=a9f053512c01	3/check=1887fbcab951	4/check=2ed2d1966956	5/check=fd914019f86a
+mutate|tests/runtime/g10p_reuse.pruv	6 cases: error parse/syntax 2, ok 2, error parse/generic_syntax 1, error parse/r	0/check=a0825f63594a	1/check=d915f85a4d54	2/check=85d29c2cec6a	3/check=d9bff8138953	4/check=fd5343a43019	5/check=fd914019f86a
 mutate|tests/runtime/g10p_run.pruv	6 cases: error parse/syntax 2, error parse/bad_char 1, error parse/reserved_name	0/check=19d703f6d4aa	1/check=488cc86ef6b2	2/check=cc3f45377205	3/check=075027b96da5	4/check=81eb4de35617	5/check=631a51ca837b
 mutate|tests/runtime/g10p_sdl18_orphan.pruv	6 cases: error parse/syntax 2, error parse/reserved_name 1, error type/unknown_n	0/check=b76deb3aee05	1/check=ec9df58c9558	2/check=191603284313	3/check=f328d569de58	4/check=fd914019f86a	5/check=856e08114b3d
 mutate|tests/runtime/g10p_tree.pruv	6 cases: error parse/syntax 2, error type/unknown_fn 2, error parse/string_chara	0/check=c16b03596d6b	1/check=fa2242ffd55e	2/check=afdf7e3e3ac8	3/check=ccf45d0bd4b1	4/check=03e93d3a2332	5/check=82954c828ebe
@@ -6825,7 +6825,7 @@ runtime|tests/runtime/g10p_r21_copy_contract.pruv	1 case: ok 1	check=58e5a312fb8
 runtime|tests/runtime/g10p_r22_env.pruv	1 case: ok 1	check=41f2487b8cc1
 runtime|tests/runtime/g10p_r23_quiet.pruv	1 case: ok 1	check=37758c086063
 runtime|tests/runtime/g10p_r24_env_quiet.pruv	1 case: ok 1	check=c046b2e998b2
-runtime|tests/runtime/g10p_reuse.pruv	1 case: ok 1	check=5d69770cbe41
+runtime|tests/runtime/g10p_reuse.pruv	1 case: ok 1	check=5433cd0dee9d
 runtime|tests/runtime/g10p_run.pruv	1 case: ok 1	check=39f31bdd7b7c
 runtime|tests/runtime/g10p_sdl18_orphan.pruv	1 case: ok 1	check=059a62383bfc
 runtime|tests/runtime/g10p_tree.pruv	1 case: ok 1	check=6cde52d93ad4
