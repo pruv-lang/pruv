@@ -365,8 +365,13 @@ fn rewrite_loop_counter(e: &mut Expr, binder: &str, counter: &str, pending: Opti
             return;
         }
     }
-    let go = |x: &mut Expr| rewrite_loop_counter(x, binder, counter, pending);
-    // The loop binder remains visible in the bounds but not in a shadowing body or its triggers.
+    binder_scope_children(e, binder, |x| {
+        rewrite_loop_counter(x, binder, counter, pending)
+    });
+}
+
+/// Visits the children where the loop binder is in scope: a quantifier rebinding it exposes only its bounds.
+fn binder_scope_children(e: &mut Expr, binder: &str, mut go: impl FnMut(&mut Expr)) {
     if let Expr::Quant(q) = e {
         if q.var == binder {
             go(&mut q.lo);
@@ -386,12 +391,7 @@ fn for_var_rewrite(e: &mut Expr, binder: &str, counter: &str) {
         }
         return;
     }
-    // Reverse ranges historically skip the entire shadowing quantifier, including its bounds.
-    if !matches!(e, Expr::Quant(q) if q.var == binder) {
-        for child in e.children_mut(ChildMode::All) {
-            for_var_rewrite(child, binder, counter);
-        }
-    }
+    binder_scope_children(e, binder, |x| for_var_rewrite(x, binder, counter));
 }
 
 /// P16 (RUST_PARITY_SPEC section 13): the body of `for x in P.iter_mut()` names the element slot `P[K]` only as
