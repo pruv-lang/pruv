@@ -10762,8 +10762,8 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 args.push(self.e(xa)?);
             } else if p.ty.is_collection() {
                 args.push(self.cref(xa)?);
-            } else if x.name == "proc_args_push" && p.name == "arg" && !self.cost {
-                args.push(short_process_arg(xa).map_or_else(|| self.arr_ref(xa), Ok)?);
+            } else if x.name == "proc_args_push" && p.name == "arg" {
+                args.push(short_process_arg(xa, self.cost).map_or_else(|| self.arr_ref(xa), Ok)?);
             } else if p.ty == GType::str()
                 || ((x.name == "file_write_bytes"
                     || x.name == "proc_write_bytes"

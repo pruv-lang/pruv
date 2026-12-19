@@ -67,3 +67,33 @@ pub fn late_input(file: str) -> i64 ! proc, alloc {
     Err(code) => { return code; }
   }
 }
+
+// Check both the immediate and borrowed process argument paths in a real child.
+pub fn literal_bytes(file: str) -> i64 ! proc, alloc {
+  let mut args: ProcessArgs = proc_args_push(proc_args_new(), "x");
+  args = proc_args_push(move args, "12345678");
+  args = proc_args_push(move args, "123456789");
+  args = proc_args_push(move args, "é");
+  args = proc_args_push(move args, "中");
+  args = proc_args_push(move args, "😀");
+  let mut keys: ProcessArgs = proc_args_push(proc_args_new(), "PRUV_TEST_0");
+  keys = proc_args_push(move keys, "PRUV_TEST_1");
+  keys = proc_args_push(move keys, "PRUV_TEST_2");
+  keys = proc_args_push(move keys, "PRUV_TEST_3");
+  keys = proc_args_push(move keys, "PRUV_TEST_4");
+  keys = proc_args_push(move keys, "PRUV_TEST_5");
+  keys = proc_args_push(move keys, "LC_ALL");
+  let mut values: ProcessArgs = proc_args_push(proc_args_new(), "x");
+  values = proc_args_push(move values, "12345678");
+  values = proc_args_push(move values, "123456789");
+  values = proc_args_push(move values, "é");
+  values = proc_args_push(move values, "中");
+  values = proc_args_push(move values, "😀");
+  values = proc_args_push(move values, "C");
+  let p: Process = proc_spawn_direct_env(file, args, "", keys, values);
+  let status: Result<i64> = proc_wait(move p);
+  match status {
+    Ok(code) => { return code; }
+    Err(e) => { return -e; }
+  }
+}

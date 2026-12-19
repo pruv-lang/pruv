@@ -864,6 +864,23 @@ def check(work):
     assert result.returncode == 0, result
     compact = generated.read_text(encoding="utf-8")
     assert f"{int.from_bytes(b'-e', 'little')}u64.to_le_bytes()[..2]" in compact
+    literals = launch.replace("  args = proc_args_push(move args, script);", """  args = proc_args_push(move args, "12345678");
+  args = proc_args_push(move args, "123456789");
+  args = proc_args_push(move args, "");
+  args = proc_args_push(move args, script);""")
+    probe.write_text(literals, encoding="utf-8")
+    result = compile_entry(probe, "--napi-sync", "launch", dest=generated)
+    assert result.returncode == 0, result
+    emitted = generated.read_text(encoding="utf-8")
+    assert f"{int.from_bytes(b'12345678', 'little')}u64.to_le_bytes()[..8]" in emitted
+    assert 'pruv_g6_proc_args_push(args, "123456789")' in emitted
+    assert 'pruv_g6_proc_args_push(args, "")' in emitted
+    # These inputs stop before emission. The Rust unit test covers the AST fallbacks.
+    for source, code in ((launch.replace("{", "cost 10000 {", 1), "cost_unsupported"),
+                         (literals.replace("12345678", r"\xff"), "string_escape")):
+        probe.write_text(source, encoding="utf-8")
+        rejected = compile_entry(probe, "--no-verify", dest=work / "rejected.rs")
+        assert rejected.returncode != 0 and code in rejected.stdout + rejected.stderr, rejected
     assert "struct pruv_NodeProcess(" in compact and "type Lane =" not in compact
     assert "PruvProcStream" not in compact and "pruv_proc_wf(&pruv_r)" in compact
     assert "impl napi::Task for ProcessTask {" in compact

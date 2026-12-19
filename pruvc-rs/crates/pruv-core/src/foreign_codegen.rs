@@ -7,7 +7,7 @@
 //! and are emitted once each, in first-use order, in front of the Pruv functions.
 //!
 //! The trusted-helper body needs the contract generator (`Gen::c`), so it lives in codegen.rs; this module only owns the
-//! item table, the text skeletons and the manifest.
+//! item table, text skeletons, manifest and short literal lowering for process arguments copied by proc_args_push.
 
 use crate::ast::{Expr, Program};
 use crate::codegen::{fmt_underscore, ALLOW_G6};
@@ -18,10 +18,10 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 // ProcessArgs copies the argument during this call, so its temporary need
 // not outlive the statement. Preserve the byte order on big-endian targets.
-pub(crate) fn short_process_arg(expr: &Expr) -> Option<String> {
+pub(crate) fn short_process_arg(expr: &Expr, cost: bool) -> Option<String> {
     let Expr::StrLit(lit) = expr else { return None };
     let len = lit.value.len();
-    if !(1..=8).contains(&len) || std::str::from_utf8(&lit.value).is_err() {
+    if cost || !(1..=8).contains(&len) || std::str::from_utf8(&lit.value).is_err() {
         return None;
     }
     let mut bytes = [0u8; 8];
@@ -2028,6 +2028,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn short_process_arg_fallbacks() {
+        // The frontend rejects invalid UTF-8 and metered catalog calls before emission.
+        let literal = |value: &[u8]| Expr::StrLit(crate::ast::StrLit {
+            line: 1,
+            col: 1,
+            value: value.to_vec(),
+            ty: None,
+            empty: false,
+        });
+        assert_eq!(short_process_arg(&literal(b"abc"), true), None);
+        assert_eq!(short_process_arg(&literal(&[0xff]), false), None);
+        assert!(short_process_arg(&literal(b"abc"), false).is_some());
+    }
+
+    #[test]
     fn proc_run_is_a_catalog_call() {
         let mut data = crate::codegen::TrustData::default();
         let mut fg = ForeignGen::new("requires", 0);
@@ -2701,8 +2716,8 @@ pub(crate) mod pruv_proc_output {
                     }
                     Ok(())
                 };
-                // Validate a complete read in bulk, including long ASCII runs.
-                if (data.len() >= 128 && Self::uniform(data)) || (!data.is_ascii() && Self::mixed(data)) {
+                // Leave long mixed reads to the standard validator, which skips ASCII words.
+                if (data.len() >= 128 && Self::uniform(data)) || (data.len() < 128 && !data.is_ascii() && Self::mixed(data)) {
                     //@hook bulk assert!(::std::str::from_utf8(data).is_ok());
                     //@hook bulk crate::bulk_hit(Self::width(data[0]));
                     // SAFETY: all complete lanes have 10xxxxxx continuations,

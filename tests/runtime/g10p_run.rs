@@ -61,6 +61,14 @@ fn check_stream(decode: impl Fn(&[&[u8]]) -> String) {
         let check = |reads: &[&[u8]], width: usize| check_hits(reads, width, 1);
         check(&["aé中😀".as_bytes()], 1);
         check(&["中é😀a".as_bytes()], 3);
+        check(&[b"a\x80"], 0);
+        check(&[b"a\xf0\x8f\xbf\xbf"], 0);
+        check(&[b"a\xc3"], 0);
+        // Complete the tail and immediately start another non-ASCII scalar.
+        assert_eq!(decode(&[b"a\xc3", b"\xa9\xe4\xb8\xadb"]), "aé中b");
+        for (i, hits) in BULK.iter().enumerate() {
+            assert_eq!(hits.swap(0, SeqCst), usize::from(i == 1 || i == 2));
+        }
         check(&[b"a\xed\xa0\x80"], 0);
         check(&[b"a\xf4\x90\x80\x80"], 0);
         check(&[b"a\xe0\x9f\xbf"], 0);
@@ -82,7 +90,7 @@ fn check_stream(decode: impl Fn(&[&[u8]]) -> String) {
             }
             let mut mixed = run.clone();
             mixed[at..at + width].fill(b'a');
-            check(&[&mixed], width);
+            check(&[&mixed], 0);
             // Leave an invalid byte beyond the last full lane. The suffix
             // scanner must not remove it as an incomplete character.
             let mut uneven = run.clone();
@@ -131,7 +139,17 @@ fn main() {
         std::io::stdout().write_all(&dense_utf8(case)).unwrap();
         return;
     }
+    if std::env::args_os().len() > 1 {
+        let expected = ["x", "12345678", "123456789", "é", "中", "😀"];
+        assert!(std::env::args_os().skip(1).eq(expected.map(std::ffi::OsString::from)));
+        for (i, value) in expected.iter().enumerate() {
+            assert_eq!(std::env::var_os(format!("PRUV_TEST_{i}")).unwrap(), *value);
+        }
+        assert_eq!(std::env::var_os("LC_ALL").unwrap(), "C");
+        return;
+    }
     let this = std::env::current_exe().unwrap();
+    assert_eq!(sol::literal_bytes(this.to_str().unwrap()), 0);
     for case in 0..7 {
         let args = vec!["dense-utf8".to_owned(), case.to_string()];
         let expected = String::from_utf8_lossy(&dense_utf8(case)).into_owned();
