@@ -2030,13 +2030,15 @@ mod tests {
     #[test]
     fn short_process_arg_fallbacks() {
         // The frontend rejects invalid UTF-8 and metered catalog calls before emission.
-        let literal = |value: &[u8]| Expr::StrLit(crate::ast::StrLit {
-            line: 1,
-            col: 1,
-            value: value.to_vec(),
-            ty: None,
-            empty: false,
-        });
+        let literal = |value: &[u8]| {
+            Expr::StrLit(crate::ast::StrLit {
+                line: 1,
+                col: 1,
+                value: value.to_vec(),
+                ty: None,
+                empty: false,
+            })
+        };
         assert_eq!(short_process_arg(&literal(b"abc"), true), None);
         assert_eq!(short_process_arg(&literal(&[0xff]), false), None);
         assert!(short_process_arg(&literal(b"abc"), false).is_some());
