@@ -139,6 +139,7 @@ pub(super) mod reactor {
         result: napi_deferred,
         handles: [*mut Handle; 4],
         pending: usize,
+        scope_failures: u8,
         hook: napi_async_cleanup_hook_handle,
         context: napi_async_context,
         deadline: Option<Instant>,
@@ -252,6 +253,20 @@ pub(super) mod reactor {
                     Err(e) => break Err(e),
                 }
             };
+            // Rejection and lane advancement also need a valid V8 scope.
+            // Retry only the error on a later turn, never the command or settlement.
+            let mut handles = null_mut();
+            if !teardown {
+                if let Err(error) = napi::check_status!(napi_open_handle_scope(h.env, &mut handles)) {
+                    if self.scope_failures < 2 && (h.arm)(self.handles[3].cast(), timer, 0, 0) == 0 {
+                        self.scope_failures += 1;
+                        self.op = Some(Box::pin(std::future::ready(Err(error))));
+                        return;
+                    }
+                    Env::from_raw(h.env).fatal_error("pruv", "cannot enter JS scope for rejection");
+                    return;
+                }
+            }
             self.op.take();
             for &raw in &self.handles {
                 if !raw.is_null() {
@@ -261,24 +276,17 @@ pub(super) mod reactor {
             if teardown {
                 return;
             }
-            let env = Env::from_raw(h.env);
             let result = self.result;
             let lane = self.lane;
             let context = self.context;
-            let job = OutputJob {
+            let mut job = OutputJob {
                 job: Job {
                     run: Some(|| -> napi::Result<Answer> { unreachable!() }),
                     queue: lane,
                 },
                 result,
             };
-            let mut pending_job = Some((job, outcome));
-            // Keep the lane moving even if opening the handle scope fails.
-            // Retry only scope entry, never a completed settlement.
-            let mut finish = || -> napi::Result<()> {
-                let Some((mut job, outcome)) = pending_job.take() else {
-                    return Ok(());
-                };
+            let finish = move || -> napi::Result<()> {
                 let mut scope = null_mut();
                 let mut resource = null_mut();
                 let opened = napi::check_status!(napi_create_object(h.env, &mut resource))
@@ -311,9 +319,10 @@ pub(super) mod reactor {
                 }
                 settled.and(advanced)
             };
-            if env.run_in_scope(&mut finish).is_err() {
-                let _ = env.run_in_scope(finish);
+            if let Err(error) = finish() {
+                Env::from_raw(h.env).fatal_exception(error);
             }
+            napi_close_handle_scope(h.env, handles);
             napi_async_destroy(h.env, context);
         }
     }
@@ -344,6 +353,7 @@ pub(super) mod reactor {
                 result: null_mut(),
                 handles: [null_mut(); 4],
                 pending: 0,
+                scope_failures: 0,
                 hook: null_mut(),
                 context,
                 deadline: None,

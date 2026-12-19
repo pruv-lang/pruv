@@ -23,7 +23,24 @@ async function checkBlockedDeadline() {
   assert.equal(await pending, 'ok', 'a completed child must survive a blocked event loop')
 }
 
+async function checkFlood() {
+  if (process.platform === 'win32') return
+  let ticks = 0
+  const timer = setInterval(() => { ticks++ }, 5)
+  try {
+    // Discard stderr so a fast producer cannot exhaust the test host's heap.
+    const starts = api.loopStarts()
+    assert.equal(await api.execFlood('/bin/sh', ['-c', 'exec yes >&2']), null)
+    assert.equal(api.captureError(), 7)
+    assert.equal(api.loopStarts(), starts + Number(isMainThread && starts > 0))
+    assert.ok(ticks > 0, 'continuous output must yield to JS timers')
+  } finally {
+    clearInterval(timer)
+  }
+}
+
 async function workerCommands() {
+  await checkFlood()
   await checkBlockedDeadline()
   await checkSpawnFailure()
   await checkCommandCaps()
@@ -184,12 +201,19 @@ async function checkReadiness() {
     assert.equal(api.loopStarts(), starts + 2)
     assert.equal(failed.status, 'rejected')
     assert.equal(next.value, 'next', 'settle failure must advance the command lane')
+    api.failHandles()
+    const [rejected, following] = await Promise.allSettled([
+      exec('process.stdout.write("ok")'), exec('process.stdout.write("after")'),
+    ])
+    assert.equal(rejected.status, 'rejected')
+    assert.equal(following.value, 'after')
+    await checkFlood()
     const before = api.loopStarts()
     const boundary = '"x".repeat(4095) + "😀" + "x".repeat(65532) + "😀"'
     assert.equal(await api.execForward(process.execPath, ['-e', 'process.stdout.write(' + boundary + ')']),
       'x'.repeat(4095) + '😀' + 'x'.repeat(65532) + '😀')
     assert.equal(api.loopStarts(), before + 1)
-    if (process.platform === 'linux') {
+    if (process.platform === 'linux' || process.platform === 'darwin') {
       const count = api.checkedHandles()
       const expected = 'x'.repeat(1 << 20)
       for (let i = 0; i < 4; i++) {

@@ -409,6 +409,7 @@ pub fn exec_capped_sync(file: str, args: Vec<String>, cap: i64) -> Result<String
   return exec_capped(file, args, cap);
 }
 """ + entry.replace("exec_file(", "exec_sync(")
+        + entry.replace("exec_file(", "exec_flood(").replace("10000, 2097152", "100, 1073741824")
         + entry.replace("exec_file(", "exec_short(").replace("10000, 2097152", "350, 8192")
         + entry.replace("exec_file(", "exec_serial(session: Session, ")
         + entry.replace("exec_file(", "exec_cancel(flag: Stop, "), encoding="utf-8")
@@ -483,14 +484,17 @@ pub fn exec_capped_sync(file: str, args: Vec<String>, cap: i64) -> Result<String
             """ + registered)
     text = text.replace(drive, "super::POLLED.set(true); " + drive)
     assert "pruv_ready_exec_forward(&cx," in text
-    # Instrument only the loop copy. A failed per-call poll setup must not
-    # retry a command which has already been spawned.
-    before, loop = text.split("async fn pruv_ready_pruv_proc_run", 1)
-    text = before + "async fn pruv_ready_pruv_proc_run" + loop.replace(
-        "return Err(code);", "super::pruv_node::CAPTURE_ERROR.set(code); return Err(code);", 1)
+    # Observe both paths across threads. A failed poll setup must not replay a command.
+    assert "pruv_ready_exec_flood(&cx," in text
+    for name in ("fn pruv_proc_run<", "async fn pruv_ready_pruv_proc_run<"):
+        before, body = text.split(name, 1)
+        text = before + name + body.replace(
+            "return Err(code);", "super::pruv_node::CAPTURE_ERROR.store(code, std::sync::atomic::Ordering::Relaxed); return Err(code);", 1)
     for old, new in [
         ("if (h.init)(h.event, raw.cast(), fd) != 0 {",
          "if super::FAIL_INIT.replace(false) || (h.init)(h.event, raw.cast(), fd) != 0 {"),
+        ("napi_open_handle_scope(h.env, &mut handles)",
+         "(if super::FAIL_HANDLES.get() > 0 { super::FAIL_HANDLES.set(super::FAIL_HANDLES.get()-1); napi::sys::Status::napi_generic_failure } else { napi_open_handle_scope(h.env, &mut handles) })"),
         ("napi_create_object(h.env, &mut resource)",
          "(if super::FAIL_SCOPE.replace(false) { napi::sys::Status::napi_generic_failure } else { napi_create_object(h.env, &mut resource) })"),
         ("a.drive(status < 0, false);", """
@@ -498,11 +502,11 @@ pub fn exec_capped_sync(file: str, args: Vec<String>, cap: i64) -> Result<String
                 cleanup(a.hook, (a as *mut Active).cast());
             } else { a.drive(status < 0, false); }"""),
         ("self.handles[i] = raw;", """
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os="macos", target_os="linux"))]
             super::remember(raw as usize, fd, false);
             self.handles[i] = raw;"""),
         ("(h.close)(raw.cast(), closed);", """
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os="macos", target_os="linux"))]
             if (*raw).fd >= 0 { super::remember(raw as usize, (*raw).fd, true); }
             (h.close)(raw.cast(), closed);"""),
     ]:
@@ -511,9 +515,9 @@ pub fn exec_capped_sync(file: str, args: Vec<String>, cap: i64) -> Result<String
     text = text.replace("mod pruv_node {", """mod pruv_node {
     thread_local! {
         static FAIL_INIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        static FAIL_HANDLES: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
         static FAIL_SCOPE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         static STOP_RUNNING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-        pub(super) static CAPTURE_ERROR: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
         static STALE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         static CHECKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         static STARTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
@@ -522,10 +526,13 @@ pub fn exec_capped_sync(file: str, args: Vec<String>, cap: i64) -> Result<String
         static FAIL_SUBMIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         static RELEASED_DEFERRED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     }
+    pub(super) static CAPTURE_ERROR: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
     #[napi]
-    pub fn fail_poll() { CAPTURE_ERROR.set(0); FAIL_INIT.set(true); }
+    pub fn fail_poll() { CAPTURE_ERROR.store(0, std::sync::atomic::Ordering::Relaxed); FAIL_INIT.set(true); }
     #[napi]
-    pub fn capture_error() -> i32 { CAPTURE_ERROR.get() as i32 }
+    pub fn capture_error() -> i32 { CAPTURE_ERROR.load(std::sync::atomic::Ordering::Relaxed) as i32 }
+    #[napi]
+    pub fn fail_handles() { FAIL_HANDLES.set(2); }
     #[napi]
     pub fn fail_scope() { FAIL_SCOPE.set(true); }
     #[napi]
@@ -542,6 +549,14 @@ pub fn exec_capped_sync(file: str, args: Vec<String>, cap: i64) -> Result<String
             if fd >= 0 { libc::close(fd as i32); return true; }
         }
         false
+    }
+    #[cfg(target_os="macos")]
+    fn remember(_: usize, fd: i32, closing: bool) {
+        // Check that the poll descriptor still identifies a live kqueue at close.
+        let zero = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        let ok = unsafe { libc::kevent64(fd, std::ptr::null(), 0, std::ptr::null_mut(), 0, 0, &zero) == 0 };
+        if closing { CHECKS.set(CHECKS.get() + 1); }
+        if !ok { STALE.set(STALE.get() + 1); }
     }
     #[cfg(target_os="linux")]
     fn remember(key: usize, fd: i32, closing: bool) {

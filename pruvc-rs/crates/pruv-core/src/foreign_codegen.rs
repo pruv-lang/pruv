@@ -2307,6 +2307,13 @@ pub(crate) mod pruv_proc_output {
     //@path loop     if large[i] { read_chunk::<65536>(fd, i, &mut large[i], accept) }
     //@path loop     else { read_chunk::<4096>(fd, i, &mut large[i], accept) }
     //@path loop }
+    //@path loop // A stalled JS thread can miss a completed command. Exit and EOF on
+    //@path loop // every remaining pipe form an immutable snapshot, even across yields.
+    //@path loop // An open descendant pipe preserves only a prefix whose leader exit
+    //@path loop // was already observed in time. Never promote a late exit to a prefix.
+    //@path loop fn check_wake(deadline: Instant, exited: bool, exit_ready: bool, sealed: bool) -> Result<(), i64> {
+    //@path loop     if (exited || exit_ready) && sealed { Ok(()) } else { remaining(deadline).map(|_| ()) }
+    //@path loop }
 
     #[cfg(all(unix, not(target_os = "macos")))]
     #[repr(C)]
@@ -2352,6 +2359,8 @@ pub(crate) mod pruv_proc_output {
         while fds.iter().any(|p| p.fd >= 0) {
             //@path task ready(&mut fds, deadline, 3)?;
             //@path loop ready(pruv_wait, &mut fds, deadline, 3).await?;
+            //@path loop check_wake(deadline, *exited, fds[2].revents & 1 != 0,
+            //@path loop     fds[..2].iter().all(|p| p.fd < 0 || p.revents & 0x10 != 0))?;
             if fds[2].revents != 0 {
                 if fds[2].revents & 1 == 0 { return Err(5); }
                 *exited = true;
@@ -2366,6 +2375,9 @@ pub(crate) mod pruv_proc_output {
                 //@path task if read_chunk::<16384>(p.fd, i, &mut accept)? { p.fd = -1; }
                 //@path loop if read_pipe(p.fd, i, &mut large, &mut accept)? { p.fd = -1; }
             }
+            //@path loop if fds.iter().any(|p| p.fd >= 0) {
+            //@path loop     pruv_wait.wait(fds.each_ref().map(|p| p.fd), Some(deadline)).await?;
+            //@path loop }
         }
         Ok(())
     }
@@ -2418,7 +2430,7 @@ pub(crate) mod pruv_proc_output {
                 if e.kind() == io::ErrorKind::Interrupted { continue; }
                 if count == 3 && e.raw_os_error() == Some(3) {
                     // ESRCH from registration itself. Re-arm just the pipes.
-                    //@path task remaining(deadline)?;
+                    remaining(deadline)?;
                     *exited = true;
                     drop(child.stdin.take());
                     count = 2;
@@ -2428,6 +2440,10 @@ pub(crate) mod pruv_proc_output {
             }
             count = 0;
             //@path task remaining(deadline)?;
+            //@path loop let batch = &events[..n as usize];
+            //@path loop check_wake(deadline, *exited, batch.iter().any(|e| e.filter == -5),
+            //@path loop     pipes.iter().enumerate().all(|(i, pipe)| pipe.is_none() || batch.iter().any(|e|
+            //@path loop         e.filter == -1 && e.udata == i as u64 && e.flags & 0x8000 != 0)))?;
             let mut ready = [false; 2];
             for event in &events[..n as usize] {
                 let error = event.flags & 0x4000 != 0; // EV_ERROR
@@ -2449,6 +2465,9 @@ pub(crate) mod pruv_proc_output {
                     *pipe = None;
                 }
             }
+            //@path loop if !*exited || pipes.iter().any(Option::is_some) {
+            //@path loop     pruv_wait.wait([q, -1, -1], Some(deadline)).await?;
+            //@path loop }
         }
         Ok(())
     }
