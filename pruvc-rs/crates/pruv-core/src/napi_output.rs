@@ -186,7 +186,7 @@ impl Emitter<'_> {
             let convert = m.expr.replace("output.recycler(", "cx.recycler(");
             format!(
                 r#"        {cfg}
-        if let Some(host) = reactor::host(env.raw()).filter(|_| napi::bindgen_prelude::async_task_promise_settle_mode(env.raw()) == "deferred") {{
+        if let Some(host) = reactor::host(env.raw()).filter(|_| deferred_output(env.raw())) {{
             return schedule(env, queue, move |env| reactor::start(env, host, queue, move |cx| async move {{
                 let answer = super::pruv_impl::pruv_ready_{name}(&cx, {inputs}).await{unwrap};
                 Ok({convert})
@@ -218,12 +218,13 @@ pub(super) const OUTPUT_ALARM: &str = r#"
 
         type Handle = *mut c_void;
         type Callback = unsafe extern "C" fn(Handle);
-        struct Uv {
-            init: unsafe extern "C" fn(*mut sys::uv_loop_s, Handle) -> c_int,
-            update_time: unsafe extern "C" fn(*mut sys::uv_loop_s),
-            start: unsafe extern "C" fn(Handle, Callback, u64, u64) -> c_int,
+        #[derive(Clone, Copy)]
+        pub(super) struct Uv {
+            pub(super) init: unsafe extern "C" fn(*mut sys::uv_loop_s, Handle) -> c_int,
+            pub(super) update_time: unsafe extern "C" fn(*mut sys::uv_loop_s),
+            pub(super) start: unsafe extern "C" fn(Handle, Callback, u64, u64) -> c_int,
             unref: unsafe extern "C" fn(Handle),
-            close: unsafe extern "C" fn(Handle, Callback),
+            pub(super) close: unsafe extern "C" fn(Handle, Callback),
         }
 
         // Use the host's libuv only. Missing symbols disable caching without
@@ -248,17 +249,22 @@ pub(super) const OUTPUT_ALARM: &str = r#"
             { ptr::null_mut() }
         }
 
-        fn load() -> Option<Uv> {
-            macro_rules! resolve {
-                ($name:literal) => {{
-                    let p = unsafe { symbol($name.as_ptr()) };
-                    if p.is_null() { return None; }
-                    unsafe { std::mem::transmute::<Handle, _>(p) }
-                }};
-            }
+        macro_rules! resolve {
+            ($name:literal) => {{
+                let p = unsafe { output_alarm::symbol($name.as_ptr()) };
+                if p.is_null() { return None; }
+                unsafe { std::mem::transmute::<*mut std::ffi::c_void, _>(p) }
+            }};
+        }
+        pub(super) use resolve;
+        use super::output_alarm;
+
+        pub(super) fn load(poll: bool) -> Option<Uv> {
             let size: unsafe extern "C" fn(c_int) -> usize = resolve!(c"uv_handle_size");
+            const UV_POLL: c_int = 8;
             const UV_TIMER: c_int = 13;
-            if unsafe { size(UV_TIMER) } > std::mem::size_of::<Storage>() { return None; }
+            let fits = |kind| unsafe { size(kind) <= std::mem::size_of::<Storage>() };
+            if !fits(UV_TIMER) || (poll && !fits(UV_POLL)) { return None; }
             Some(Uv { init: resolve!(c"uv_timer_init"), update_time: resolve!(c"uv_update_time"),
                 start: resolve!(c"uv_timer_start"),
                 unref: resolve!(c"uv_unref"), close: resolve!(c"uv_close") })
@@ -266,7 +272,7 @@ pub(super) const OUTPUT_ALARM: &str = r#"
 
         // Opaque aligned storage goes first so all callbacks recover the same
         // allocation without reading libuv's private layout.
-        type Storage = [MaybeUninit<u128>; 32];
+        pub(super) type Storage = [MaybeUninit<u128>; 32];
         #[repr(C)]
         struct Timer {
             handle: Storage,
@@ -319,7 +325,7 @@ pub(super) const OUTPUT_ALARM: &str = r#"
         pub(super) fn schedule(env: sys::napi_env) {
             let Some(alarm) = Alarm::claim() else { return; };
             static UV: OnceLock<Option<Uv>> = OnceLock::new();
-            let Some(uv) = UV.get_or_init(load) else { return; };
+            let Some(uv) = UV.get_or_init(|| load(false)) else { return; };
             let mut event_loop = ptr::null_mut();
             unsafe {
                 if sys::napi_get_uv_event_loop(env, &mut event_loop) != sys::Status::napi_ok || event_loop.is_null() { return; }
@@ -344,4 +350,75 @@ pub(super) const OUTPUT_ALARM: &str = r#"
             }
         }
     }
+"#;
+
+pub(super) const SUBMIT_OUTPUT: &str = r#"
+    fn deferred_output(env: napi::sys::napi_env) -> bool {
+        napi::bindgen_prelude::async_task_promise_settle_mode(env) == "deferred"
+    }
+
+    // The default task promise doubles as the async resource. Node keeps it through the await
+    // continuation, even after JS has let go of the string. Deferred mode uses it only as a
+    // completion signal. A null result keeps the task's own promise in workers and embedders.
+    struct OutputJob<F> { job: Job<F>, result: napi::sys::napi_deferred }
+    // As with the queue, compute never touches the JS-thread-only deferred.
+    unsafe impl<F: Send> Send for OutputJob<F> {}
+
+    impl<T: Send + ToNapiValue + TypeName + 'static, F: FnOnce() -> napi::Result<T> + Send + 'static> napi::Task for OutputJob<F> {
+        type Output = T;
+        type JsValue = napi::bindgen_prelude::Either<T, ()>;
+        fn compute(&mut self) -> napi::Result<T> { self.job.compute() }
+        fn resolve(&mut self, env: Env, value: T) -> napi::Result<Self::JsValue> {
+            if self.result.is_null() { return Ok(Self::JsValue::A(value)); }
+            // Close the temporary string handle before Node runs microtasks.
+            env.run_in_scope(|| {
+                let converted = unsafe { ToNapiValue::to_napi_value(env.raw(), value) };
+                // A JS exception takes precedence over the conversion status.
+                let mut pending = false;
+                napi::check_status!(unsafe { napi::sys::napi_is_exception_pending(env.raw(), &mut pending) })?;
+                if pending {
+                    let mut reason = std::ptr::null_mut();
+                    napi::check_status!(unsafe { napi::sys::napi_get_and_clear_last_exception(env.raw(), &mut reason) })?;
+                    napi::check_status!(unsafe { napi::sys::napi_reject_deferred(env.raw(), self.result, reason) })?;
+                    return Ok(Self::JsValue::B(()));
+                }
+                match converted {
+                    Ok(v) => napi::check_status!(unsafe { napi::sys::napi_resolve_deferred(env.raw(), self.result, v) }).map(Self::JsValue::B),
+                    Err(e) => self.reject(Env::from_raw(env.raw()), e),
+                }
+            })
+        }
+        fn reject(&mut self, env: Env, error: napi::Error) -> napi::Result<Self::JsValue> {
+            if self.result.is_null() { return Err(error); }
+            let reason = unsafe { ToNapiValue::to_napi_value(env.raw(), error) }?;
+            napi::check_status!(unsafe { napi::sys::napi_reject_deferred(env.raw(), self.result, reason) }).map(Self::JsValue::B)
+        }
+        fn finally(self, env: Env) -> napi::Result<()> { self.job.finally(env) }
+    }
+
+    fn submit_output<T: Send + ToNapiValue + TypeName + 'static>(env: Env, queue: Option<Lane>,
+        run: impl FnOnce() -> napi::Result<T> + Send + 'static) -> napi::Result<PromiseRaw<'static, T>> {
+        let job = Job { run: Some(run), queue };
+        schedule(env, queue, move |env| {
+            let (mut result, mut promise) = (std::ptr::null_mut(), std::ptr::null_mut());
+            if deferred_output(env.raw()) {
+                napi::check_status!(unsafe { napi::sys::napi_create_promise(env.raw(), &mut result, &mut promise) })?;
+            }
+            // Share napi-rs's execute and complete callbacks across both modes.
+            match env.spawn(OutputJob { job, result }) {
+                Ok(work) if result.is_null() => Ok(PromiseRaw::new(env.raw(), work.promise_object().raw())),
+                Ok(_) => Ok(PromiseRaw::new(env.raw(), promise)),
+                Err(error) if result.is_null() => Err(error),
+                Err(error) => {
+                    // No caller received this promise. Release its deferred.
+                    let mut nil = std::ptr::null_mut();
+                    if unsafe { napi::sys::napi_get_undefined(env.raw(), &mut nil) } == napi::sys::Status::napi_ok {
+                        unsafe { napi::sys::napi_resolve_deferred(env.raw(), result, nil) };
+                    }
+                    Err(error)
+                }
+            }
+        })
+    }
+
 "#;

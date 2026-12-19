@@ -13,7 +13,18 @@ async function checkSpawnFailure() {
   assert.equal(await exec(), 'ok', 'failed submission must release the lane')
 }
 
+async function checkBlockedDeadline() {
+  const pending = api.execShort(process.execPath, ['-e', 'process.stdout.write("ok")'])
+  await new Promise(resolve => setTimeout(() => {
+    const end = performance.now() + 600
+    while (performance.now() < end) {} // Deliberately delay the timer and poll phases.
+    resolve()
+  }, 1))
+  assert.equal(await pending, 'ok', 'a completed child must survive a blocked event loop')
+}
+
 async function workerCommands() {
+  await checkBlockedDeadline()
   await checkSpawnFailure()
   await checkCommandCaps()
   const exec = code => api.execFile(process.execPath, ['-e', code])
@@ -106,6 +117,37 @@ async function checkCommandCaps() {
   assert.equal(api.spareTakes(), before)
 }
 
+function checkRunningTeardown() {
+  // Only the grandchild owns this connection. Its first stdout byte wakes the
+  // reactor, where the fixture invokes cleanup while both processes are live.
+  const grandchild = `
+    const socket = require('node:net').connect(Number(process.argv[1]), '127.0.0.1',
+      () => process.stdout.write('ready'))
+    setTimeout(() => process.exit(2), 10000)
+  `
+  const launcher = `
+    require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}, process.argv[1]],
+      { stdio: ['ignore', 1, 2] })
+    setTimeout(() => process.exit(2), 10000)
+  `
+  const host = `
+    const api = require(process.argv[1])
+    process.exitCode = 1
+    const server = require('node:net').createServer(socket => {
+      server.close()
+      socket.on('close', () => { process.exitCode = 0 })
+      socket.resume()
+    })
+    server.listen(0, '127.0.0.1', () => {
+      api.stopRunning()
+      api.execFile(process.execPath, ['-e', ${JSON.stringify(launcher)}, String(server.address().port)])
+    })
+  `
+  const child = require('node:child_process').spawnSync(process.execPath,
+    ['-e', host, process.argv[2]], { timeout: 5000 })
+  assert.equal(child.status, 0, String(child.stderr))
+}
+
 async function checkReadiness() {
   const exec = code => api.execShort(process.execPath, ['-e', code])
   const abort = new AbortController()
@@ -125,9 +167,43 @@ async function checkReadiness() {
   }
   assert.equal(await exec('setTimeout(() => {}, 5000)'), null)
   assert.equal(await exec('process.stdout.write("ok")'), 'ok')
-  if (process.platform === 'darwin') assert.equal(api.loopStarts(), 6)
+  if (process.platform === 'darwin' || api.pidfdAvailable()) assert.equal(api.loopStarts(), 6)
+  await checkBlockedDeadline()
   if (api.loopStarts()) {
-    assert.equal(api.loopStarts(), 6)
+    assert.equal(api.loopStarts(), 7)
+    api.failPoll()
+    assert.equal(await exec('setTimeout(() => {}, 5000)'), null)
+    assert.equal(api.captureError(), 5)
+    const starts = api.loopStarts()
+    api.failScope()
+    const pending = Promise.allSettled([
+      exec('process.stdout.write("ok")'), exec('process.stdout.write("next")'),
+    ])
+    assert.equal(api.loopStarts(), starts + 1, 'the second call must still be queued')
+    const [failed, next] = await pending
+    assert.equal(api.loopStarts(), starts + 2)
+    assert.equal(failed.status, 'rejected')
+    assert.equal(next.value, 'next', 'settle failure must advance the command lane')
+    const before = api.loopStarts()
+    const boundary = '"x".repeat(4095) + "😀" + "x".repeat(65532) + "😀"'
+    assert.equal(await api.execForward(process.execPath, ['-e', 'process.stdout.write(' + boundary + ')']),
+      'x'.repeat(4095) + '😀' + 'x'.repeat(65532) + '😀')
+    assert.equal(api.loopStarts(), before + 1)
+    if (process.platform === 'linux') {
+      const count = api.checkedHandles()
+      const expected = 'x'.repeat(1 << 20)
+      for (let i = 0; i < 4; i++) {
+        const [a, b] = await Promise.all([
+          exec('process.stdout.write("x".repeat(8193)); setTimeout(() => {}, 5000)'),
+          api.execFile(process.execPath, ['-e', 'process.stdout.write("x".repeat(1 << 20))']),
+        ])
+        assert.equal(a, null)
+        assert.equal(b, expected)
+      }
+      assert.ok(api.checkedHandles() > count)
+      assert.equal(api.staleCount(), 0, 'poll handles must close before their fds')
+    }
+    checkRunningTeardown()
     const child = require('node:child_process').spawnSync(process.execPath, ['-e', `
       const api = require(process.argv[1])
       api.stopEarly()

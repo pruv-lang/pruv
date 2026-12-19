@@ -1,10 +1,3 @@
-#[cfg(any(
-    target_os = "macos",
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
-    )
-))]
 pub(super) mod reactor {
     use super::super::pruv_impl::pruv_proc_output;
     use super::*;
@@ -44,26 +37,33 @@ pub(super) mod reactor {
             HOST.set(None);
         }
     }
-    type Storage = [MaybeUninit<u128>; 32];
-    pub(super) fn open(env: napi_env) {
-        macro_rules! get {
-            ($name:literal) => {{
-                let p = output_alarm::symbol($name.as_ptr());
-                if p.is_null() {
-                    return;
-                }
-                std::mem::transmute::<H, _>(p)
-            }};
+    use output_alarm::{resolve, Storage};
+    fn load(env: napi_env) -> Option<Host> {
+        let uv = output_alarm::load(true)?;
+        let mut event = null_mut();
+        if unsafe { napi_get_uv_event_loop(env, &mut event) } != Status::napi_ok || event.is_null()
+        {
+            return None;
         }
+        Some(Host {
+            env,
+            event,
+            init: resolve!(c"uv_poll_init"),
+            start: resolve!(c"uv_poll_start"),
+            stop: resolve!(c"uv_poll_stop"),
+            timer: uv.init,
+            disarm: resolve!(c"uv_timer_stop"),
+            update: uv.update_time,
+            arm: uv.start,
+            close: uv.close,
+        })
+    }
+
+    pub(super) fn open(env: napi_env) {
+        let Some(h) = load(env) else {
+            return;
+        };
         unsafe {
-            let mut event = null_mut();
-            if napi_get_uv_event_loop(env, &mut event) != Status::napi_ok || event.is_null() {
-                return;
-            }
-            let size: unsafe extern "C" fn(i32) -> usize = get!(c"uv_handle_size");
-            if size(8).max(size(13)) > std::mem::size_of::<Storage>() {
-                return;
-            }
             #[cfg(target_os = "linux")]
             {
                 unsafe extern "C" {
@@ -76,18 +76,6 @@ pub(super) mod reactor {
                 }
                 drop(OwnedFd::from_raw_fd(fd));
             }
-            let h = Host {
-                env,
-                event,
-                init: get!(c"uv_poll_init"),
-                start: get!(c"uv_poll_start"),
-                stop: get!(c"uv_poll_stop"),
-                timer: get!(c"uv_timer_init"),
-                disarm: get!(c"uv_timer_stop"),
-                update: get!(c"uv_update_time"),
-                arm: get!(c"uv_timer_start"),
-                close: get!(c"uv_close"),
-            };
             if napi_add_env_cleanup_hook(env, Some(clear), env.cast()) == Status::napi_ok {
                 HOST.set(Some(h));
             }
@@ -98,8 +86,17 @@ pub(super) mod reactor {
     pub(crate) struct Wait {
         next: Cell<Option<([i32; 3], Option<Instant>)>>,
         failed: Cell<bool>,
+        // Active owns Wait through all uv_close callbacks, even on cancellation.
+        owned: [Cell<Option<std::os::fd::OwnedFd>>; 3],
     }
     impl Wait {
+        pub(crate) fn retain(&self, slot: usize, fd: impl Into<std::os::fd::OwnedFd>) -> i32 {
+            use std::os::fd::AsRawFd;
+            let fd = fd.into();
+            let raw = fd.as_raw_fd();
+            self.owned[slot].set(Some(fd));
+            raw
+        }
         pub(crate) async fn wait(
             &self,
             fds: [i32; 3],
@@ -268,32 +265,56 @@ pub(super) mod reactor {
             let result = self.result;
             let lane = self.lane;
             let context = self.context;
-            let settled = env.run_in_scope(|| -> napi::Result<()> {
+            let job = OutputJob {
+                job: Job {
+                    run: Some(|| -> napi::Result<Answer> { unreachable!() }),
+                    queue: lane,
+                },
+                result,
+            };
+            let mut pending_job = Some((job, outcome));
+            // Keep the lane moving even if opening the handle scope fails.
+            // Retry only scope entry, never a completed settlement.
+            let mut finish = || -> napi::Result<()> {
+                let Some((mut job, outcome)) = pending_job.take() else {
+                    return Ok(());
+                };
                 let mut scope = null_mut();
                 let mut resource = null_mut();
-                napi::check_status!(napi_create_object(h.env, &mut resource))?;
-                napi::check_status!(napi_open_callback_scope(
-                    h.env, resource, context, &mut scope
-                ))?;
-                let mut job = OutputJob {
-                    job: Job {
-                        run: Some(|| -> napi::Result<Answer> { unreachable!() }),
-                        queue: lane,
+                let opened = napi::check_status!(napi_create_object(h.env, &mut resource))
+                    .and_then(|_| {
+                        napi::check_status!(napi_open_callback_scope(
+                            h.env, resource, context, &mut scope
+                        ))
+                    });
+                let completed = match opened {
+                    Ok(()) => match outcome {
+                        Ok(v) => job.resolve(Env::from_raw(h.env), v),
+                        Err(e) => job.reject(Env::from_raw(h.env), e),
                     },
-                    result,
+                    Err(e) => Err(e),
                 };
-                let completed = match outcome {
-                    Ok(v) => job.resolve(Env::from_raw(h.env), v),
-                    Err(e) => job.reject(Env::from_raw(h.env), e),
-                };
+                let settled = completed.map(|_| ()).or_else(|e| {
+                    let mut pending = false;
+                    napi::check_status!(napi_is_exception_pending(h.env, &mut pending))?;
+                    if pending {
+                        let mut reason = null_mut();
+                        napi::check_status!(napi_get_and_clear_last_exception(h.env, &mut reason))?;
+                        napi::check_status!(napi_reject_deferred(h.env, result, reason))
+                    } else {
+                        job.reject(Env::from_raw(h.env), e).map(|_| ())
+                    }
+                });
                 let advanced = job.finally(Env::from_raw(h.env));
-                napi_close_callback_scope(h.env, scope);
-                completed.and(advanced)
-            });
-            napi_async_destroy(h.env, context);
-            if let Err(e) = settled {
-                napi::JsError::from(e).throw_into(h.env);
+                if !scope.is_null() {
+                    napi_close_callback_scope(h.env, scope);
+                }
+                settled.and(advanced)
+            };
+            if env.run_in_scope(&mut finish).is_err() {
+                let _ = env.run_in_scope(finish);
             }
+            napi_async_destroy(h.env, context);
         }
     }
 

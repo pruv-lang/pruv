@@ -2322,11 +2322,12 @@ pub(crate) mod pruv_proc_output {
         unsafe extern "C" { fn poll(fds: *mut PollFd, n: Nfds, timeout: i32) -> i32; }
         loop {
             //@path task let ms = remaining(deadline)?.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128);
-            //@path loop remaining(deadline)?; let ms = 0;
+            //@path loop let ms = 0;
             let n = unsafe { poll(fds.as_mut_ptr(), fds.len() as Nfds, ms as i32) };
             // A rounded-up millisecond can deliver an event past the deadline.
-            if n > 0 { return remaining(deadline).map(|_| ()); }
-            //@path loop if n == 0 { pruv_wait.wait([fds[0].fd, fds[1].fd, fds[2].fd], Some(deadline)).await?; }
+            //@path task if n > 0 { return remaining(deadline).map(|_| ()); }
+            //@path loop if n > 0 { return Ok(()); }
+            //@path loop if n == 0 { remaining(deadline)?; pruv_wait.wait([fds[0].fd, fds[1].fd, fds[2].fd], Some(deadline)).await?; }
             if n < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted { return Err(error); }
         }
     }
@@ -2335,13 +2336,14 @@ pub(crate) mod pruv_proc_output {
     //@path task fn drain(exit_fd: i32, child: &mut Child, deadline: Instant, exited: &mut bool, mut accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
     //@path loop async fn drain(pruv_wait: &super::pruv_node::reactor::Wait, exit_fd: i32, child: &mut Child, deadline: Instant, exited: &mut bool, mut accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
         -> Result<(), i64> {
-        use ::std::os::fd::AsRawFd;
+        //@path task use ::std::os::fd::AsRawFd;
         let out = child.stdout.take().unwrap();
         let err = child.stderr.take().unwrap();
-        let mut fds = [out.as_raw_fd(), err.as_raw_fd(), exit_fd].map(|fd| PollFd { fd, events: 1, revents: 0 });
+        //@path task let mut fds = [out.as_raw_fd(), err.as_raw_fd(), exit_fd].map(|fd| PollFd { fd, events: 1, revents: 0 });
+        //@path loop let mut fds = [pruv_wait.retain(0, out), pruv_wait.retain(1, err), exit_fd].map(|fd| PollFd { fd, events: 1, revents: 0 });
         // Observe exit without reaping. A timeout may only return a prefix
         // if we saw the exit before the deadline and a pipe is still open.
-        remaining(deadline)?;
+        //@path task remaining(deadline)?;
         *exited = exit_fd < 0;
         // Like execFile, descendants that inherited stdin see EOF once the
         // direct child is gone: drop our write end at the observed exit.
@@ -2370,7 +2372,7 @@ pub(crate) mod pruv_proc_output {
 
     #[cfg(target_os = "macos")]
     //@path task fn capture(child: &mut Child, deadline: Instant, exited: &mut bool, mut accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
-    //@path loop async fn capture(pruv_wait: &super::pruv_node::reactor::Wait, exit_watch: &mut Option<::std::os::fd::OwnedFd>, child: &mut Child, deadline: Instant, exited: &mut bool, mut accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
+    //@path loop async fn capture(pruv_wait: &super::pruv_node::reactor::Wait, exit_watch: &mut Option<i32>, child: &mut Child, deadline: Instant, exited: &mut bool, mut accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
         -> Result<(), i64> {
         use ::std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
         #[repr(C)]
@@ -2386,7 +2388,7 @@ pub(crate) mod pruv_proc_output {
         let q = unsafe { kqueue() };
         if q < 0 { return Err(5); }
         //@path task let _queue = unsafe { OwnedFd::from_raw_fd(q) };
-        //@path loop let mut queue = Some(unsafe { OwnedFd::from_raw_fd(q) });
+        //@path loop pruv_wait.retain(0, unsafe { OwnedFd::from_raw_fd(q) });
         let mut pipes = [
             Some(OwnedFd::from(child.stdout.take().unwrap())),
             Some(OwnedFd::from(child.stderr.take().unwrap())),
@@ -2402,21 +2404,21 @@ pub(crate) mod pruv_proc_output {
         //@path loop let mut large = [false; 2];
         while !*exited || pipes.iter().any(Option::is_some) {
             //@path task let left = remaining(deadline)?.min(Duration::from_millis(i32::MAX as u64));
-            //@path loop remaining(deadline)?; let left = Duration::ZERO;
+            //@path loop let left = Duration::ZERO;
             let timeout = Timespec { sec: left.as_secs() as i64, nsec: left.subsec_nanos() as i64 };
             let n = unsafe { kevent64(q, changes.as_ptr(), count, events.as_mut_ptr(), 3, 0, &timeout) };
             //@path loop if n > 0 && events[..n as usize].iter().any(|e| e.filter == -5) {
-            //@path loop     if exit_watch.is_some() { queue = exit_watch.take(); }
+            //@path loop     *exit_watch = None;
             //@path loop } else if n >= 0 && count == 3 {
-            //@path loop     *exit_watch = queue.take();
+            //@path loop     *exit_watch = Some(q);
             //@path loop }
-            //@path loop if n == 0 { count = 0; pruv_wait.wait([q, -1, -1], Some(deadline)).await?; continue; }
+            //@path loop if n == 0 { remaining(deadline)?; count = 0; pruv_wait.wait([q, -1, -1], Some(deadline)).await?; continue; }
             if n < 0 {
                 let e = io::Error::last_os_error();
                 if e.kind() == io::ErrorKind::Interrupted { continue; }
                 if count == 3 && e.raw_os_error() == Some(3) {
                     // ESRCH from registration itself. Re-arm just the pipes.
-                    remaining(deadline)?;
+                    //@path task remaining(deadline)?;
                     *exited = true;
                     drop(child.stdin.take());
                     count = 2;
@@ -2425,7 +2427,7 @@ pub(crate) mod pruv_proc_output {
                 return Err(5);
             }
             count = 0;
-            remaining(deadline)?;
+            //@path task remaining(deadline)?;
             let mut ready = [false; 2];
             for event in &events[..n as usize] {
                 let error = event.flags & 0x4000 != 0; // EV_ERROR
@@ -2453,7 +2455,7 @@ pub(crate) mod pruv_proc_output {
 
     #[cfg(all(unix, not(target_os = "macos")))]
     //@path task fn capture(child: &mut Child, deadline: Instant, exited: &mut bool, accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
-    //@path loop async fn capture(pruv_wait: &super::pruv_node::reactor::Wait, exit_watch: &mut Option<::std::os::fd::OwnedFd>, child: &mut Child, deadline: Instant, exited: &mut bool, accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
+    //@path loop async fn capture(pruv_wait: &super::pruv_node::reactor::Wait, exit_watch: &mut Option<i32>, child: &mut Child, deadline: Instant, exited: &mut bool, accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
         -> Result<(), i64> {
         #[cfg(all(target_os = "linux", any(target_arch="x86_64",target_arch="x86",target_arch="aarch64",target_arch="arm",target_arch="riscv64")))]
         {
@@ -2462,7 +2464,7 @@ pub(crate) mod pruv_proc_output {
             let fd = unsafe { syscall(434, child.id(), 0u32) } as i32; // pidfd_open
             if fd >= 0 {
                 //@path task let _pidfd = unsafe { OwnedFd::from_raw_fd(fd) };
-                //@path loop *exit_watch = Some(unsafe { OwnedFd::from_raw_fd(fd) });
+                //@path loop *exit_watch = Some(pruv_wait.retain(2, unsafe { OwnedFd::from_raw_fd(fd) }));
                 //@path task return drain(fd, child, deadline, exited, accept);
                 //@path loop return drain(pruv_wait, fd, child, deadline, exited, accept).await;
             }
@@ -2732,9 +2734,8 @@ pub(crate) mod pruv_proc_output {
         if child.kill().is_err() && !matches!(child.try_wait(), Ok(Some(_))) { return Err(6); }
         if code != 7 || !exited {
             //@path loop if let Some(watch) = exit_watch.filter(|_| !exited) {
-            //@path loop     use ::std::os::fd::AsRawFd;
             //@path loop     let mut fds = [-1; 3];
-            //@path loop     fds[if cfg!(target_os="macos") { 0 } else { 2 }] = watch.as_raw_fd();
+            //@path loop     fds[if cfg!(target_os="macos") { 0 } else { 2 }] = watch;
             //@path loop     if matches!(child.try_wait(), Ok(None)) { let _ = pruv_wait.wait(fds, None).await; }
             //@path loop }
             child.wait().map_err(|_| 5i64)?;

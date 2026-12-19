@@ -2048,13 +2048,19 @@ fn emit_glue(
     if workers != 0 {
         emitter.records.push_str(TASK);
         if emitter.emitted.contains("#reactor") {
-            emitter.records.push_str(include_str!("napi_reactor.rs"));
+            writeln!(
+                emitter.records,
+                "{}\n{}",
+                output::TARGET,
+                include_str!("napi_reactor.rs")
+            )
+            .unwrap();
         }
         if emitter.emitted.contains("#submit") {
             emitter.records.push_str(SUBMIT_JOB);
         }
         if emitter.emitted.contains("#submit_output") {
-            emitter.records.push_str(SUBMIT_OUTPUT);
+            emitter.records.push_str(output::SUBMIT_OUTPUT);
         }
         emitter.records.push_str(SCHEDULE);
         if emitter.emitted.contains("#submit") {
@@ -2591,73 +2597,6 @@ const SUBMIT_JOB: &str = r#"    fn submit_job<T: Send + ToNapiValue + TypeName +
         run: impl FnOnce() -> napi::Result<T> + Send + 'static) -> napi::Result<PromiseRaw<'static, T>> {
         let job = Job { run: Some(run), queue };
         schedule(env, queue, move |env| env.spawn(job).map(|work| work.promise_object()))
-    }
-
-"#;
-
-const SUBMIT_OUTPUT: &str = r#"
-    // The default task promise doubles as the async resource. Node keeps it through the await
-    // continuation, even after JS has let go of the string. Deferred mode uses it only as a
-    // completion signal. A null result keeps the task's own promise in workers and embedders.
-    struct OutputJob<F> { job: Job<F>, result: napi::sys::napi_deferred }
-    // As with the queue, compute never touches the JS-thread-only deferred.
-    unsafe impl<F: Send> Send for OutputJob<F> {}
-
-    impl<T: Send + ToNapiValue + TypeName + 'static, F: FnOnce() -> napi::Result<T> + Send + 'static> napi::Task for OutputJob<F> {
-        type Output = T;
-        type JsValue = napi::bindgen_prelude::Either<T, ()>;
-        fn compute(&mut self) -> napi::Result<T> { self.job.compute() }
-        fn resolve(&mut self, env: Env, value: T) -> napi::Result<Self::JsValue> {
-            if self.result.is_null() { return Ok(Self::JsValue::A(value)); }
-            // Close the temporary string handle before Node runs microtasks.
-            env.run_in_scope(|| {
-                let converted = unsafe { ToNapiValue::to_napi_value(env.raw(), value) };
-                // A JS exception takes precedence over the conversion status.
-                let mut pending = false;
-                napi::check_status!(unsafe { napi::sys::napi_is_exception_pending(env.raw(), &mut pending) })?;
-                if pending {
-                    let mut reason = std::ptr::null_mut();
-                    napi::check_status!(unsafe { napi::sys::napi_get_and_clear_last_exception(env.raw(), &mut reason) })?;
-                    napi::check_status!(unsafe { napi::sys::napi_reject_deferred(env.raw(), self.result, reason) })?;
-                    return Ok(Self::JsValue::B(()));
-                }
-                match converted {
-                    Ok(v) => napi::check_status!(unsafe { napi::sys::napi_resolve_deferred(env.raw(), self.result, v) }).map(Self::JsValue::B),
-                    Err(e) => self.reject(Env::from_raw(env.raw()), e),
-                }
-            })
-        }
-        fn reject(&mut self, env: Env, error: napi::Error) -> napi::Result<Self::JsValue> {
-            if self.result.is_null() { return Err(error); }
-            let reason = unsafe { ToNapiValue::to_napi_value(env.raw(), error) }?;
-            napi::check_status!(unsafe { napi::sys::napi_reject_deferred(env.raw(), self.result, reason) }).map(Self::JsValue::B)
-        }
-        fn finally(self, env: Env) -> napi::Result<()> { self.job.finally(env) }
-    }
-
-    fn submit_output<T: Send + ToNapiValue + TypeName + 'static>(env: Env, queue: Option<Lane>,
-        run: impl FnOnce() -> napi::Result<T> + Send + 'static) -> napi::Result<PromiseRaw<'static, T>> {
-        let job = Job { run: Some(run), queue };
-        schedule(env, queue, move |env| {
-            let (mut result, mut promise) = (std::ptr::null_mut(), std::ptr::null_mut());
-            if napi::bindgen_prelude::async_task_promise_settle_mode(env.raw()) == "deferred" {
-                napi::check_status!(unsafe { napi::sys::napi_create_promise(env.raw(), &mut result, &mut promise) })?;
-            }
-            // Share napi-rs's execute and complete callbacks across both modes.
-            match env.spawn(OutputJob { job, result }) {
-                Ok(work) if result.is_null() => Ok(PromiseRaw::new(env.raw(), work.promise_object().raw())),
-                Ok(_) => Ok(PromiseRaw::new(env.raw(), promise)),
-                Err(error) if result.is_null() => Err(error),
-                Err(error) => {
-                    // No caller received this promise. Release its deferred.
-                    let mut nil = std::ptr::null_mut();
-                    if unsafe { napi::sys::napi_get_undefined(env.raw(), &mut nil) } == napi::sys::Status::napi_ok {
-                        unsafe { napi::sys::napi_resolve_deferred(env.raw(), result, nil) };
-                    }
-                    Err(error)
-                }
-            }
-        })
     }
 
 "#;

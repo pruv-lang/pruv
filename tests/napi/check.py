@@ -393,6 +393,18 @@ pub trusted rust type Stop = "::pruv_fs::Cancel";
 pub fn exec_capped(file: str, args: Vec<String>, cap: i64) -> Result<String, i64> ! proc, alloc {
   return proc_run(file, args, "", proc_args_new(), proc_args_new(), 10000, cap, false);
 }
+fn capture_result(file: str, args: Vec<String>) -> Result<String, i64> ! proc, alloc {
+  return proc_run(file, args, "", proc_args_new(), proc_args_new(), 10000, 2097152, true);
+}
+fn forward_result(file: str, args: Vec<String>) -> Result<String, i64> ! proc, alloc {
+  return capture_result(file, args);
+}
+pub fn exec_forward(file: str, args: Vec<String>) -> Option<String> ! proc, alloc {
+  match forward_result(file, args) {
+    Ok(text) => { return Some::<String>(move text); }
+    Err(code) => { return None::<String>; }
+  }
+}
 pub fn exec_capped_sync(file: str, args: Vec<String>, cap: i64) -> Result<String, i64> ! proc, alloc {
   return exec_capped(file, args, cap);
 }
@@ -470,13 +482,85 @@ pub fn exec_capped_sync(file: str, args: Vec<String>, cap: i64) -> Result<String
             if super::STOP_EARLY.replace(false) { cleanup((*a).hook, a.cast()); }
             """ + registered)
     text = text.replace(drive, "super::POLLED.set(true); " + drive)
+    assert "pruv_ready_exec_forward(&cx," in text
+    # Instrument only the loop copy. A failed per-call poll setup must not
+    # retry a command which has already been spawned.
+    before, loop = text.split("async fn pruv_ready_pruv_proc_run", 1)
+    text = before + "async fn pruv_ready_pruv_proc_run" + loop.replace(
+        "return Err(code);", "super::pruv_node::CAPTURE_ERROR.set(code); return Err(code);", 1)
+    for old, new in [
+        ("if (h.init)(h.event, raw.cast(), fd) != 0 {",
+         "if super::FAIL_INIT.replace(false) || (h.init)(h.event, raw.cast(), fd) != 0 {"),
+        ("napi_create_object(h.env, &mut resource)",
+         "(if super::FAIL_SCOPE.replace(false) { napi::sys::Status::napi_generic_failure } else { napi_create_object(h.env, &mut resource) })"),
+        ("a.drive(status < 0, false);", """
+            if a.deadline.is_some() && super::STOP_RUNNING.replace(false) {
+                cleanup(a.hook, (a as *mut Active).cast());
+            } else { a.drive(status < 0, false); }"""),
+        ("self.handles[i] = raw;", """
+            #[cfg(target_os = "linux")]
+            super::remember(raw as usize, fd, false);
+            self.handles[i] = raw;"""),
+        ("(h.close)(raw.cast(), closed);", """
+            #[cfg(target_os = "linux")]
+            if (*raw).fd >= 0 { super::remember(raw as usize, (*raw).fd, true); }
+            (h.close)(raw.cast(), closed);"""),
+    ]:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
     text = text.replace("mod pruv_node {", """mod pruv_node {
     thread_local! {
+        static FAIL_INIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        static FAIL_SCOPE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        static STOP_RUNNING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        pub(super) static CAPTURE_ERROR: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+        static STALE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+        static CHECKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         static STARTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         static STOP_EARLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         static POLLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         static FAIL_SUBMIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         static RELEASED_DEFERRED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+    #[napi]
+    pub fn fail_poll() { CAPTURE_ERROR.set(0); FAIL_INIT.set(true); }
+    #[napi]
+    pub fn capture_error() -> i32 { CAPTURE_ERROR.get() as i32 }
+    #[napi]
+    pub fn fail_scope() { FAIL_SCOPE.set(true); }
+    #[napi]
+    pub fn stop_running() { STOP_RUNNING.set(true); }
+    #[napi]
+    pub fn stale_count() -> u32 { STALE.get() }
+    #[napi]
+    pub fn checked_handles() -> u32 { CHECKS.get() }
+    #[napi]
+    pub fn pidfd_available() -> bool {
+        #[cfg(all(target_os="linux", any(target_arch="x86_64", target_arch="aarch64")))]
+        unsafe {
+            let fd = libc::syscall(libc::SYS_pidfd_open, std::process::id(), 0u32);
+            if fd >= 0 { libc::close(fd as i32); return true; }
+        }
+        false
+    }
+    #[cfg(target_os="linux")]
+    fn remember(key: usize, fd: i32, closing: bool) {
+        thread_local! {
+            static IDS: std::cell::RefCell<std::collections::HashMap<usize, (i32, libc::dev_t, libc::ino_t)>> = Default::default();
+        }
+        let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
+        let ok = unsafe { libc::fstat(fd, st.as_mut_ptr()) == 0 };
+        IDS.with_borrow_mut(|ids| {
+            let id = ok.then(|| {
+                let st = unsafe { st.assume_init() };
+                (fd, st.st_dev, st.st_ino)
+            });
+            if closing {
+                CHECKS.set(CHECKS.get() + 1);
+                if ids.remove(&key) != id || !ok { STALE.set(STALE.get() + 1); }
+            } else if let Some(id) = id { ids.insert(key, id); }
+            else { STALE.set(STALE.get() + 1); }
+        });
     }
     #[napi]
     pub fn stop_early() { STOP_EARLY.set(true); }
@@ -655,7 +739,7 @@ pub fn {label}_values(take v: Vec<f64>) -> Vec<f64> ! alloc {{ return move v; }}
     out.write_text(text.rstrip().removesuffix("}") + probe + "}\n", encoding="utf-8")
     (work / "src/lib.rs").write_text("mod columns; mod plain; mod owned; mod external; mod commands; mod mixed;", encoding="utf-8")
     manifest = work / "Cargo.toml"
-    manifest.write_text(manifest.read_text(encoding="utf-8").replace('"napi8"', '"napi10"'), encoding="utf-8")
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace('"napi8"', '"napi10"').replace('[dependencies]', '[dependencies]\nlibc = "0.2"'), encoding="utf-8")
     target = Path(os.environ.get("CARGO_TARGET_DIR", work / "target")).resolve()
     subprocess.run(["cargo", "build", "--release", "--lib", "--target-dir", target], cwd=work, check=True)
     lib = {"win32": "pruv_async_check.dll", "darwin": "libpruv_async_check.dylib", "linux": "libpruv_async_check.so"}[sys.platform]
