@@ -770,66 +770,125 @@ fn verify(image: &Image<'_>, order: &str, graph: Option<&Calls>) -> Result<()> {
     Ok(())
 }
 
-fn launch_order<'a>(image: &Image<'a>, mut order: Vec<&'a str>, edges: &Calls) -> Vec<&'a str> {
-    // Co-locate first-call code with existing N-API export constructors.
-    // Keep requested names in order, add indirect task callbacks on ELF
-    // where the call graph cannot cross the async queue.
-    if !order.is_empty() {
-        let mut selected: HashSet<_> = order.iter().copied().collect();
-        let mut registrations = Vec::new();
-        let mut sizes = HashMap::new();
-        let mut callbacks = Vec::new();
-        let mut launch = Vec::new();
-        for &(addr, raw) in &image.symbols {
-            if let Ok(i) = image.functions.binary_search_by_key(&addr, |f| f.start) {
-                sizes.insert(raw, image.functions[i].end - addr);
-            } else {
-                continue;
-            }
-            if selected.contains(raw) {
-                continue;
-            }
-            let path = normalize(raw);
-            if path.contains("::pruv_node::_napi_rs_internal_register_export_") {
-                registrations.push(raw);
-            } else if path.starts_with("std::")
-                && (path.contains("::Command::spawn") || path.contains("::Timespec::now"))
+// The loader calls constructors and napi-rs walks registration tables via
+// function pointers. Neither edge appears in the direct-call graph. Group
+// these roots with their runtime dispatch and lazy registration storage.
+fn registration(path: &str) -> bool {
+    path == "napi_register_module_v1"
+        || path.contains("::_napi_rs_internal_register_")
+        || path.contains("::__CTOR_PRIVATE_REF::")
+        || path.contains("::__ctor_private_inner::")
+        || path.ends_with("::ARGV_INIT_ARRAY::init_wrapper")
+        || path.ends_with("::pruv_node::output_alarm::load")
+        || path.starts_with("napi::bindgen_runtime::module_register::")
+        || path.starts_with("napi::bindgen_runtime::env_registration::")
+        || path.starts_with("napi::error::probe_get_own_property_descriptor")
+        || path == "napi::error::type_without_coercion"
+        || path.ends_with("::thread_local::destructors::linux_like::register")
+        || path.ends_with("::once::futex::Once::call")
+        || path.ends_with("::RawVecInner::finish_grow")
+        || path.contains("::RawTableInner::fallible_with_capacity")
+        || ((path.contains("napi_sys::") || path.contains("napi::bindgen_runtime::"))
+            && (path.contains("::LazyLock<")
+                || path.ends_with("::default")
+                || path.contains("::reserve_rehash")
+                || path.ends_with("::grow_one")))
+}
+
+// Thin LTO leaves calls through the GOT, task vtables and JS callbacks that
+// a direct branch walk cannot see. Select runtime families by Rust path,
+// never by the exported JS name or by an address from a previous link.
+fn process_runtime(path: &str) -> bool {
+    path.starts_with("std::sys::process::")
+        || path.starts_with("std::process::Child::")
+        || path.starts_with("std::process::Command::")
+        || path.contains("::Timespec::now")
+        || path.contains("::time::Instant")
+        || path == "std::env::vars_os"
+        || path.ends_with("::pipe::unix::pipe")
+        || path.contains("::ffi::c_str::CString")
+        || (path.contains("::btree::map::") && path.contains("::os_str::OsString"))
+        || (path.contains("::RawVec<")
+            && (path.contains("::os_str::OsString")
+                || path.contains("<*const i8>")
+                || path.contains("<&str>")))
+        || path == "core::str::converts::from_utf8"
+        || path.contains("::pruv_impl::pruv_g6_proc_args_push")
+        || path.contains("::pruv_node::PruvExternalString")
+        || path.contains("napi::async_work::settle_mode::")
+        || path.starts_with("napi::async_work::promise::")
+        || path.contains("napi::bindgen_runtime::native_borrow::")
+        || path.starts_with("napi::bindgen_runtime::js_values::string::")
+        || path.ends_with("FromNapiValue>::from_napi_value")
+}
+
+fn launch_order<'a>(image: &Image<'a>, order: Vec<&'a str>, edges: &Calls) -> Vec<&'a str> {
+    if order.is_empty()
+        || !image
+            .symbols
+            .iter()
+            .any(|&(_, s)| s == "napi_register_module_v1")
+    {
+        return order;
+    }
+    let mut startup = Vec::new();
+    let mut modules = HashSet::new();
+    let mut launch = Vec::new();
+    let mut callbacks = Vec::new();
+    for &(_, raw) in &image.symbols {
+        let path = normalize(raw);
+        if registration(&path) {
+            startup.push(raw);
+        } else if let Some((module, _)) = path.split_once("::pruv_node::reactor::") {
+            if path.ends_with("::wake")
+                || path.ends_with("::timer")
+                || path.ends_with("::Active::drive")
             {
-                selected.insert(raw);
-                launch.push(raw);
-            } else if path.ends_with("::pruv_node::reactor::wake")
-                || path.ends_with("::pruv_node::reactor::timer")
-                || path.contains("::pruv_node::reactor::Active::drive")
-                || path.contains("::pruv_impl::pruv_ready_")
-            {
+                modules.insert(module.to_owned());
                 callbacks.push(raw);
             }
-        }
-        if !registrations.is_empty() && !callbacks.is_empty() {
-            // Process startup crosses indirect calls into std. Keep the launch
-            // functions together without expanding all platform error paths.
-            launch.append(&mut order);
-            order = launch;
-            for callee in expand(image, &callbacks, edges) {
-                if selected.insert(callee) {
-                    order.push(callee);
-                }
-            }
-            let mut next = registrations.into_iter();
-            let mut placed = Vec::new();
-            let mut used = image.page;
-            for name in order {
-                if used >= image.page * 3 / 4 {
-                    placed.extend(next.next());
-                    used = 0;
-                }
-                placed.push(name);
-                used += sizes.get(name).copied().unwrap_or(0);
-            }
-            order = placed;
+        } else if path.contains("::pruv_impl::pruv_ready_") {
+            callbacks.push(raw);
         }
     }
-    order
+    if !callbacks.is_empty() {
+        for &(_, raw) in &image.symbols {
+            let path = normalize(raw);
+            if process_runtime(&path)
+                || path
+                    .split_once("::pruv_node::export_")
+                    .is_some_and(|(prefix, _)| {
+                        modules.contains(prefix.rsplit(['<', ' ', ',']).next().unwrap_or(prefix))
+                    })
+            {
+                launch.push(raw);
+            }
+        }
+        startup.extend(launch);
+    }
+    startup.extend(order);
+    if !callbacks.is_empty() {
+        startup.extend(expand(image, &callbacks, edges));
+    }
+    let mut seen = HashSet::new();
+    startup.retain(|name| seen.insert(*name));
+    startup
+}
+
+fn profile_order<'a>(
+    image: &Image<'a>,
+    roots: Vec<&'a str>,
+    graph: Option<&Calls>,
+    strict: bool,
+    elf: bool,
+) -> Vec<&'a str> {
+    let Some(edges) = graph else { return roots };
+    let order = expand(image, &roots, edges);
+    if elf && !strict {
+        launch_order(image, order, edges)
+    } else {
+        order
+    }
 }
 
 fn run() -> Result<()> {
@@ -864,23 +923,16 @@ fn run() -> Result<()> {
     let list = Path::new(list);
     let data = fs::read(binary).map_err(|e| format!("{}: {e}", binary.display()))?;
     let image = parse(&data).map_err(|e| format!("{}: {e}", binary.display()))?;
-    let automatic = !strict && data.starts_with(ELF_MAGIC);
-    let include_callees = include_callees.unwrap_or_else(|| data.starts_with(ELF_MAGIC));
+    let elf = data.starts_with(ELF_MAGIC);
+    let include_callees = include_callees.unwrap_or(elf);
     let lines = fs::read_to_string(list).map_err(|e| format!("{}: {e}", list.display()))?;
     if check {
         let graph = include_callees.then(|| calls(&image, binary)).transpose()?;
         return verify(&image, &lines, graph.as_ref());
     }
-    let mut order = resolve(&image, &lines, strict)?;
+    let roots = resolve(&image, &lines, strict)?;
     let graph = include_callees.then(|| calls(&image, binary)).transpose()?;
-    if let Some(edges) = graph.as_ref() {
-        order = expand(&image, &order, edges);
-    }
-    if automatic {
-        if let Some(edges) = &graph {
-            order = launch_order(&image, order, edges);
-        }
-    }
+    let order = profile_order(&image, roots, graph.as_ref(), strict, elf);
     let mut out: Box<dyn Write> = match output {
         Some(file) => Box::new(fs::File::create(&file).map_err(|e| format!("{file:?}: {e}"))?),
         None => Box::new(io::stdout().lock()),
@@ -1210,6 +1262,69 @@ mod tests {
     }
 
     #[test]
+    fn automatic_startup_requires_elf_and_callees_and_non_strict_mode() {
+        let init = "napi_register_module_v1";
+        let image = fixture(vec![(0, "entry"), (4, init), (8, "leaf")]);
+        let calls = Calls::from([(0, vec![8])]);
+        for (strict, elf) in [(true, true), (true, false), (false, false)] {
+            assert_eq!(
+                profile_order(&image, vec!["entry"], Some(&calls), strict, elf),
+                ["entry", "leaf"]
+            );
+        }
+        assert_eq!(
+            profile_order(&image, vec!["entry"], None, false, true),
+            ["entry"]
+        );
+        assert_eq!(
+            profile_order(&image, vec!["entry"], Some(&calls), false, true),
+            [init, "entry", "leaf"]
+        );
+    }
+
+    #[test]
+    fn indirect_families_are_unique_and_exports_follow_reactor_scope() {
+        let init = "napi_register_module_v1";
+        let wake = "demo::pruv_node::reactor::wake";
+        let export = "demo::pruv_node::export_query::callback";
+        let other = "elsewhere::pruv_node::export_query::callback";
+        let promise = "napi::async_work::promise::settle";
+        let image = fixture(vec![
+            (0, other),
+            (4, wake),
+            (8, export),
+            (12, promise),
+            (16, init),
+        ]);
+        let graph = Calls::from([(4, vec![8, 12])]);
+        assert_eq!(
+            launch_order(&image, vec![promise, export, init, promise], &graph),
+            [init, export, promise, wake]
+        );
+        assert!(process_runtime("std::sys::process::unix::Command::spawn"));
+        assert!(process_runtime(
+            "napi::bindgen_runtime::js_values::string::convert"
+        ));
+        assert!(!process_runtime("demo::unrelated"));
+    }
+
+    #[test]
+    fn registration_precedes_profile_even_without_a_reactor() {
+        let ctor = "other::module::__CTOR_PRIVATE_REF::__ctor_private";
+        let init = "napi_register_module_v1";
+        let image = fixture(vec![(0, "entry"), (4, ctor), (8, init)]);
+        assert_eq!(
+            launch_order(&image, vec!["entry", init], &Calls::new()),
+            [ctor, init, "entry"]
+        );
+        let plain = fixture(vec![(0, "entry"), (4, ctor)]);
+        assert_eq!(
+            launch_order(&plain, vec!["entry"], &Calls::new()),
+            ["entry"]
+        );
+    }
+
+    #[test]
     fn launch_order_inserts_registration_and_expands_callbacks() {
         let register = "app::pruv_node::_napi_rs_internal_register_export_run";
         let spawn = "std::process::Command::spawn";
@@ -1220,11 +1335,19 @@ mod tests {
             (8, "leaf"),
             (12, spawn),
             (16, register),
+            (20, "napi_register_module_v1"),
         ]);
         let graph = Calls::from([(4, vec![8, 12, 0])]);
         assert_eq!(
             launch_order(&image, vec!["entry"], &graph),
-            [register, spawn, "entry", wake, "leaf"]
+            [
+                register,
+                "napi_register_module_v1",
+                spawn,
+                "entry",
+                wake,
+                "leaf"
+            ]
         );
         assert!(launch_order(&image, vec![], &graph).is_empty());
     }
