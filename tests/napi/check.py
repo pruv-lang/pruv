@@ -482,7 +482,15 @@ pub fn exec_capped_sync(file: str, args: Vec<String>, cap: i64) -> Result<String
             super::STARTS.set(super::STARTS.get() + 1);
             if super::STOP_EARLY.replace(false) { cleanup((*a).hook, a.cast()); }
             """ + registered)
-    text = text.replace(drive, "super::POLLED.set(true); " + drive)
+    text = text.replace(drive, "super::READ_MASK.set(0); super::POLLED.set(true); " + drive)
+    read = "if large[i] { read_chunk::<65536>"
+    assert text.count(read) == 1
+    text = text.replace(read, """
+        let mask = super::pruv_node::READ_MASK.get();
+        if mask & (1 << i) != 0 { super::pruv_node::REPEATED.set(true); }
+        super::pruv_node::READ_MASK.set(mask | (1 << i));
+        super::pruv_node::READS.set(super::pruv_node::READS.get() + 1);
+        """ + read)
     assert "pruv_ready_exec_forward(&cx," in text
     # Observe both paths across threads. A failed poll setup must not replay a command.
     assert "pruv_ready_exec_flood(&cx," in text
@@ -518,6 +526,9 @@ pub fn exec_capped_sync(file: str, args: Vec<String>, cap: i64) -> Result<String
         static FAIL_HANDLES: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
         static FAIL_SCOPE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         static STOP_RUNNING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        pub(super) static READ_MASK: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+        pub(super) static READS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+        pub(super) static REPEATED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         static STALE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         static CHECKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         static STARTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
@@ -538,6 +549,10 @@ pub fn exec_capped_sync(file: str, args: Vec<String>, cap: i64) -> Result<String
     #[napi]
     pub fn stop_running() { STOP_RUNNING.set(true); }
     #[napi]
+    pub fn loop_reads() -> u32 { READS.get() }
+    #[napi]
+    pub fn repeated_read() -> bool { REPEATED.get() }
+    #[napi]
     pub fn stale_count() -> u32 { STALE.get() }
     #[napi]
     pub fn checked_handles() -> u32 { CHECKS.get() }
@@ -551,10 +566,14 @@ pub fn exec_capped_sync(file: str, args: Vec<String>, cap: i64) -> Result<String
         false
     }
     #[cfg(target_os="macos")]
-    fn remember(_: usize, fd: i32, closing: bool) {
-        // Check that the poll descriptor still identifies a live kqueue at close.
+    fn remember(key: usize, fd: i32, closing: bool) {
+        // A disabled marker belongs to this queue even if another queue reuses its fd.
+        let mut marker: libc::kevent64_s = unsafe { std::mem::zeroed() };
+        marker.ident = key as u64;
+        marker.filter = libc::EVFILT_USER;
+        marker.flags = if closing { libc::EV_DELETE } else { libc::EV_ADD | libc::EV_DISABLE };
         let zero = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-        let ok = unsafe { libc::kevent64(fd, std::ptr::null(), 0, std::ptr::null_mut(), 0, 0, &zero) == 0 };
+        let ok = unsafe { libc::kevent64(fd, &marker, 1, std::ptr::null_mut(), 0, 0, &zero) == 0 };
         if closing { CHECKS.set(CHECKS.get() + 1); }
         if !ok { STALE.set(STALE.get() + 1); }
     }

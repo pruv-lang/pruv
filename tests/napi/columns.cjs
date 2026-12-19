@@ -14,13 +14,35 @@ async function checkSpawnFailure() {
 }
 
 async function checkBlockedDeadline() {
-  const pending = api.execShort(process.execPath, ['-e', 'process.stdout.write("ok")'])
+  // A sealed 4097-byte pipe always needs a second read after the 4 KiB frame.
+  const before = api.loopReads()
+  const pending = api.execShort(process.execPath, ['-e', 'process.stdout.write("x".repeat(4097))'])
   await new Promise(resolve => setTimeout(() => {
     const end = performance.now() + 600
     while (performance.now() < end) {} // Deliberately delay the timer and poll phases.
     resolve()
   }, 1))
-  assert.equal(await pending, 'ok', 'a completed child must survive a blocked event loop')
+  assert.equal(await pending, 'x'.repeat(4097), 'a completed child must survive a blocked event loop')
+  if (api.loopStarts()) {
+    assert.ok(api.loopReads() >= before + 2)
+    assert.equal(api.repeatedRead(), false, 'read at most once per pipe per drive')
+  }
+}
+
+async function checkInheritedPipe() {
+  if (process.platform !== 'darwin' && process.platform !== 'linux') return
+  const starts = api.loopStarts()
+  const run = delay => api.execShort('/bin/sh', ['-c', 'printf prefix; sleep 2 & ' + delay])
+  assert.equal(await run('exit 0'), 'prefix')
+  const late = run('sleep 0.45')
+  await new Promise(resolve => setTimeout(() => {
+    const end = performance.now() + 600
+    while (performance.now() < end) {}
+    resolve()
+  }, 1))
+  assert.equal(await late, null)
+  assert.equal(api.captureError(), 7)
+  assert.equal(api.loopStarts(), starts + (starts ? 2 : 0))
 }
 
 async function checkFlood() {
@@ -30,9 +52,14 @@ async function checkFlood() {
   try {
     // Discard stderr so a fast producer cannot exhaust the test host's heap.
     const starts = api.loopStarts()
+    const reads = api.loopReads()
     assert.equal(await api.execFlood('/bin/sh', ['-c', 'exec yes >&2']), null)
     assert.equal(api.captureError(), 7)
     assert.equal(api.loopStarts(), starts + Number(isMainThread && starts > 0))
+    if (starts) {
+      assert.ok(api.loopReads() > reads)
+      assert.equal(api.repeatedRead(), false, 'a busy pipe must yield between reads')
+    }
     assert.ok(ticks > 0, 'continuous output must yield to JS timers')
   } finally {
     clearInterval(timer)
@@ -41,6 +68,7 @@ async function checkFlood() {
 
 async function workerCommands() {
   await checkFlood()
+  await checkInheritedPipe()
   await checkBlockedDeadline()
   await checkSpawnFailure()
   await checkCommandCaps()
@@ -208,6 +236,7 @@ async function checkReadiness() {
     assert.equal(rejected.status, 'rejected')
     assert.equal(following.value, 'after')
     await checkFlood()
+    await checkInheritedPipe()
     const before = api.loopStarts()
     const boundary = '"x".repeat(4095) + "😀" + "x".repeat(65532) + "😀"'
     assert.equal(await api.execForward(process.execPath, ['-e', 'process.stdout.write(' + boundary + ')']),

@@ -254,7 +254,7 @@ pub(super) mod reactor {
                 }
             };
             // Rejection and lane advancement also need a valid V8 scope.
-            // Retry only the error on a later turn, never the command or settlement.
+            // Retries discard the outcome and carry only the error. A third scope failure is fatal by design.
             let mut handles = null_mut();
             if !teardown {
                 if let Err(error) = napi::check_status!(napi_open_handle_scope(h.env, &mut handles)) {
