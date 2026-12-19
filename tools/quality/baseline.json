@@ -43,7 +43,7 @@
   "crates/pruv-core/src/modules.rs::load_source_full": 303,
   "crates/pruv-core/src/modules.rs::run": 316,
   "crates/pruv-core/src/mono.rs::cp_e": 360,
-  "crates/pruv-core/src/napi.rs": 3798,
+  "crates/pruv-core/src/napi.rs": 3693,
   "crates/pruv-core/src/napi.rs::wrapper": 433,
   "crates/pruv-core/src/parser.rs": 8491,
   "crates/pruv-core/src/parser.rs::function": 383,

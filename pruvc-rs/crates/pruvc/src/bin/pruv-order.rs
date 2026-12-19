@@ -802,6 +802,7 @@ fn run() -> Result<()> {
     let list = Path::new(list);
     let data = fs::read(binary).map_err(|e| format!("{}: {e}", binary.display()))?;
     let image = parse(&data).map_err(|e| format!("{}: {e}", binary.display()))?;
+    let automatic = !strict && data.starts_with(ELF_MAGIC);
     let include_callees = include_callees.unwrap_or_else(|| data.starts_with(ELF_MAGIC));
     let lines = fs::read_to_string(list).map_err(|e| format!("{}: {e}", list.display()))?;
     if check {
@@ -809,8 +810,69 @@ fn run() -> Result<()> {
         return verify(&image, &lines, graph.as_ref());
     }
     let mut order = resolve(&image, &lines, strict)?;
-    if include_callees {
-        order = expand(&image, &order, &calls(&image, binary)?);
+    let graph = include_callees.then(|| calls(&image, binary)).transpose()?;
+    if let Some(edges) = graph.as_ref() {
+        order = expand(&image, &order, edges);
+    }
+    // Co-locate first-call code with existing N-API export constructors.
+    // Keep requested names in order, add indirect task callbacks on ELF
+    // where the call graph cannot cross the async queue.
+    if automatic && graph.is_some() && !order.is_empty() {
+        let mut selected: HashSet<_> = order.iter().copied().collect();
+        let mut registrations = Vec::new();
+        let mut sizes = HashMap::new();
+        let mut callbacks = Vec::new();
+        let mut launch = Vec::new();
+        for &(addr, raw) in &image.symbols {
+            if let Ok(i) = image.functions.binary_search_by_key(&addr, |f| f.start) {
+                sizes.insert(raw, image.functions[i].end - addr);
+            } else {
+                continue;
+            }
+            if selected.contains(raw) {
+                continue;
+            }
+            let path = normalize(raw);
+            if path.contains("::pruv_node::_napi_rs_internal_register_export_") {
+                registrations.push(raw);
+            } else if path.starts_with("std::")
+                && (path.contains("::Command::spawn") || path.contains("::Timespec::now"))
+            {
+                selected.insert(raw);
+                launch.push(raw);
+            } else if path.ends_with("::pruv_node::reactor::wake")
+                || path.ends_with("::pruv_node::reactor::timer")
+                || path.contains("::pruv_node::reactor::Active::drive")
+                || path.contains("::pruv_impl::pruv_ready_")
+            {
+                callbacks.push(raw);
+            }
+        }
+        if !registrations.is_empty() && !callbacks.is_empty() {
+            // Process startup crosses indirect calls into std. Keep the launch
+            // functions together without expanding all platform error paths.
+            launch.append(&mut order);
+            order = launch;
+            if let Some(edges) = graph.as_ref() {
+                for callee in expand(&image, &callbacks, edges) {
+                    if selected.insert(callee) {
+                        order.push(callee);
+                    }
+                }
+            }
+            let mut next = registrations.into_iter();
+            let mut placed = Vec::new();
+            let mut used = image.page;
+            for name in order {
+                if used >= image.page * 3 / 4 {
+                    placed.extend(next.next());
+                    used = 0;
+                }
+                placed.push(name);
+                used += sizes.get(name).copied().unwrap_or(0);
+            }
+            order = placed;
+        }
     }
     let mut out: Box<dyn Write> = match output {
         Some(file) => Box::new(fs::File::create(&file).map_err(|e| format!("{file:?}: {e}"))?),

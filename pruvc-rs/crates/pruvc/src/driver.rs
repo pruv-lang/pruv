@@ -634,7 +634,7 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
                 if a.verify && a.foreign_checks != "all" && a.also_llvm.is_none() {
                     pruv_core::napi::specialize_rows(&mut rs_text, gprog, &napi_async);
                 }
-                let wrappers = pruv_core::napi::glue(&rs_text, gprog, &options)
+                let wrappers = pruv_core::napi::node_glue(&mut rs_text, gprog, &options)
                     .map_err(|e| Fail::Lang(vec![e]))?;
                 if let Some((_, bindings)) = &mut llvm_texts {
                     let glue = pruv_core::napi::llvm_glue(&rs_text, gprog, &options, a.verify)

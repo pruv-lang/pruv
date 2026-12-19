@@ -1404,7 +1404,7 @@ impl ForeignGen {
                     "program: &str, args: impl ::std::iter::Iterator<Item=&'a str> + ::std::clone::Clone, cwd: &str, names: &pruv_ProcessArgs, values: &pruv_ProcessArgs, timeout_ms: i64, cap: i64, keep_stdin_open: bool",
                     Some("::std::result::Result<::std::string::String, i64>"), &with(body, "pruv_r"));
                 let hook = std::env::var("PRUV_PROC_TEST_HOOK").unwrap_or_default();
-                let runtime = crate::codegen::async_filter(PROC_RUN, &hook, "//@hook");
+                let runtime = proc_runtime(&hook, "task");
                 Ok(format!("{runtime}\n{wrapper}"))
             }
             "proc_args_new" => {
@@ -2063,6 +2063,23 @@ fn with_lifetime(text: &str, name: &str, ty: &str) -> String {
 }
 
 // Emit only for proc_run. The Rust backend and the LLVM shim share the same worker.
+fn proc_runtime(hook: &str, path: &str) -> String {
+    use crate::codegen::async_filter;
+    let src = if path == "loop" {
+        &PROC_RUN[PROC_RUN.find("//@path task fn pruv_proc_run").unwrap()..]
+    } else {
+        PROC_RUN
+    };
+    async_filter(&async_filter(src, hook, "//@hook"), path, "//@path")
+}
+
+pub(crate) fn loop_capture() -> String {
+    proc_runtime(
+        &std::env::var("PRUV_PROC_TEST_HOOK").unwrap_or_default(),
+        "loop",
+    )
+}
+
 const PROC_RUN: &str = r#"
 // External-string entries share at most one vacant allocation across workers.
 // Match the allocation and capacity of the last eligible command result.
@@ -2208,7 +2225,8 @@ pub(crate) mod pruv_proc_output {
     }
 
     impl Scope {
-        pub(crate) fn recycler(&self, text: &String) -> Option<fn(Vec<u8>)> {
+        pub(crate) fn recycler(&self, text: &String) -> Option<fn(Vec<u8>)> { Self::current(text) }
+        pub(crate) fn current(text: &String) -> Option<fn(Vec<u8>)> {
             if text.len() > REUSE_AFTER && text.capacity() <= MAX_RETAINED
                 && OUTPUT.get() == Some((text.as_ptr().addr(), text.capacity())) {
                 Some(recycle)
@@ -2254,7 +2272,8 @@ pub(crate) mod pruv_proc_output {
     }
 }
 
-fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a str> + ::std::clone::Clone, cwd: &str,
+//@path task fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a str> + ::std::clone::Clone, cwd: &str,
+//@path loop async fn pruv_ready_pruv_proc_run<'a>(pruv_wait: &super::pruv_node::reactor::Wait, program: &str, args: impl ::std::iter::Iterator<Item=&'a str> + ::std::clone::Clone, cwd: &str,
     names: &pruv_ProcessArgs, values: &pruv_ProcessArgs, timeout_ms: i64, cap: i64, keep_stdin_open: bool)
     -> ::std::result::Result<::std::string::String, i64> {
     use ::std::{result::Result::{self, Ok, Err}, option::Option::{Some, None}, string::String};
@@ -2266,9 +2285,11 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
 
     #[cfg(unix)]
     #[inline(never)]
-    fn read_pipe(fd: i32, i: usize, accept: &mut impl FnMut(usize, &[u8]) -> Result<(), i64>) -> Result<bool, i64> {
+    fn read_chunk<const N: usize>(fd: i32, i: usize,
+        //@path loop large: &mut bool,
+        accept: &mut impl FnMut(usize, &[u8]) -> Result<(), i64>) -> Result<bool, i64> {
         unsafe extern "C" { fn read(fd: i32, buf: *mut ::std::ffi::c_void, count: usize) -> isize; }
-        let mut buf = [::std::mem::MaybeUninit::<u8>::uninit(); 16384];
+        let mut buf = [::std::mem::MaybeUninit::<u8>::uninit(); N];
         // POSIX read initializes just the returned prefix.
         let ptr = buf.as_mut_ptr().cast::<u8>();
         let n = unsafe { read(fd, ptr.cast(), buf.len()) };
@@ -2277,31 +2298,42 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
             return Err(3);
         }
         accept(i, unsafe { ::std::slice::from_raw_parts(ptr, n as usize) })?;
+        //@path loop *large |= n as usize == N;
         Ok(n == 0)
     }
+
+    //@path loop #[cfg(unix)]
+    //@path loop fn read_pipe(fd: i32, i: usize, large: &mut [bool; 2], accept: &mut impl FnMut(usize, &[u8]) -> Result<(), i64>) -> Result<bool, i64> {
+    //@path loop     if large[i] { read_chunk::<65536>(fd, i, &mut large[i], accept) }
+    //@path loop     else { read_chunk::<4096>(fd, i, &mut large[i], accept) }
+    //@path loop }
 
     #[cfg(all(unix, not(target_os = "macos")))]
     #[repr(C)]
     struct PollFd { fd: i32, events: i16, revents: i16 }
 
     #[cfg(all(unix, not(target_os = "macos")))]
-    fn ready(fds: &mut [PollFd], deadline: Instant, error: i64) -> Result<(), i64> {
+    //@path task fn ready(fds: &mut [PollFd], deadline: Instant, error: i64) -> Result<(), i64> {
+    //@path loop async fn ready(pruv_wait: &super::pruv_node::reactor::Wait, fds: &mut [PollFd], deadline: Instant, error: i64) -> Result<(), i64> {
         #[cfg(any(target_os="linux",target_os="android",target_os="solaris",target_os="illumos"))]
         type Nfds = ::std::os::raw::c_ulong;
         #[cfg(not(any(target_os="linux",target_os="android",target_os="solaris",target_os="illumos")))]
         type Nfds = u32;
         unsafe extern "C" { fn poll(fds: *mut PollFd, n: Nfds, timeout: i32) -> i32; }
         loop {
-            let ms = remaining(deadline)?.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128);
+            //@path task let ms = remaining(deadline)?.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128);
+            //@path loop remaining(deadline)?; let ms = 0;
             let n = unsafe { poll(fds.as_mut_ptr(), fds.len() as Nfds, ms as i32) };
             // A rounded-up millisecond can deliver an event past the deadline.
             if n > 0 { return remaining(deadline).map(|_| ()); }
+            //@path loop if n == 0 { pruv_wait.wait([fds[0].fd, fds[1].fd, fds[2].fd], Some(deadline)).await?; }
             if n < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted { return Err(error); }
         }
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
-    fn drain(exit_fd: i32, child: &mut Child, deadline: Instant, exited: &mut bool, mut accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
+    //@path task fn drain(exit_fd: i32, child: &mut Child, deadline: Instant, exited: &mut bool, mut accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
+    //@path loop async fn drain(pruv_wait: &super::pruv_node::reactor::Wait, exit_fd: i32, child: &mut Child, deadline: Instant, exited: &mut bool, mut accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
         -> Result<(), i64> {
         use ::std::os::fd::AsRawFd;
         let out = child.stdout.take().unwrap();
@@ -2314,8 +2346,10 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
         // Like execFile, descendants that inherited stdin see EOF once the
         // direct child is gone: drop our write end at the observed exit.
         if *exited { drop(child.stdin.take()); }
+        //@path loop let mut large = [false; 2];
         while fds.iter().any(|p| p.fd >= 0) {
-            ready(&mut fds, deadline, 3)?;
+            //@path task ready(&mut fds, deadline, 3)?;
+            //@path loop ready(pruv_wait, &mut fds, deadline, 3).await?;
             if fds[2].revents != 0 {
                 if fds[2].revents & 1 == 0 { return Err(5); }
                 *exited = true;
@@ -2327,14 +2361,16 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
             for (i, p) in fds[..2].iter_mut().enumerate() {
                 if p.revents == 0 { continue; }
                 if p.revents & (1 | 0x10) == 0 { return Err(3); }
-                if read_pipe(p.fd, i, &mut accept)? { p.fd = -1; }
+                //@path task if read_chunk::<16384>(p.fd, i, &mut accept)? { p.fd = -1; }
+                //@path loop if read_pipe(p.fd, i, &mut large, &mut accept)? { p.fd = -1; }
             }
         }
         Ok(())
     }
 
     #[cfg(target_os = "macos")]
-    fn capture(child: &mut Child, deadline: Instant, exited: &mut bool, mut accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
+    //@path task fn capture(child: &mut Child, deadline: Instant, exited: &mut bool, mut accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
+    //@path loop async fn capture(pruv_wait: &super::pruv_node::reactor::Wait, exit_watch: &mut Option<::std::os::fd::OwnedFd>, child: &mut Child, deadline: Instant, exited: &mut bool, mut accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
         -> Result<(), i64> {
         use ::std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
         #[repr(C)]
@@ -2349,7 +2385,8 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
         }
         let q = unsafe { kqueue() };
         if q < 0 { return Err(5); }
-        let _queue = unsafe { OwnedFd::from_raw_fd(q) };
+        //@path task let _queue = unsafe { OwnedFd::from_raw_fd(q) };
+        //@path loop let mut queue = Some(unsafe { OwnedFd::from_raw_fd(q) });
         let mut pipes = [
             Some(OwnedFd::from(child.stdout.take().unwrap())),
             Some(OwnedFd::from(child.stderr.take().unwrap())),
@@ -2362,10 +2399,18 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
             Event { ident: child.id() as u64, filter: -5, flags: 0x11, fflags: 0x80000000, ..Default::default() }];
         let mut events = [Event::default(); 3];
         let mut count = 3;
+        //@path loop let mut large = [false; 2];
         while !*exited || pipes.iter().any(Option::is_some) {
-            let left = remaining(deadline)?.min(Duration::from_millis(i32::MAX as u64));
+            //@path task let left = remaining(deadline)?.min(Duration::from_millis(i32::MAX as u64));
+            //@path loop remaining(deadline)?; let left = Duration::ZERO;
             let timeout = Timespec { sec: left.as_secs() as i64, nsec: left.subsec_nanos() as i64 };
             let n = unsafe { kevent64(q, changes.as_ptr(), count, events.as_mut_ptr(), 3, 0, &timeout) };
+            //@path loop if n > 0 && events[..n as usize].iter().any(|e| e.filter == -5) {
+            //@path loop     if exit_watch.is_some() { queue = exit_watch.take(); }
+            //@path loop } else if n >= 0 && count == 3 {
+            //@path loop     *exit_watch = queue.take();
+            //@path loop }
+            //@path loop if n == 0 { count = 0; pruv_wait.wait([q, -1, -1], Some(deadline)).await?; continue; }
             if n < 0 {
                 let e = io::Error::last_os_error();
                 if e.kind() == io::ErrorKind::Interrupted { continue; }
@@ -2397,7 +2442,8 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
             // Observe exit before servicing either pipe. EV_EOF can accompany
             // data. Only a zero-byte read retires the filter by closing the fd.
             for (i, pipe) in pipes.iter_mut().enumerate() {
-                if ready[i] && read_pipe(pipe.as_ref().unwrap().as_raw_fd(), i, &mut accept)? {
+                //@path task if ready[i] && read_chunk::<16384>(pipe.as_ref().unwrap().as_raw_fd(), i, &mut accept)? {
+                //@path loop if ready[i] && read_pipe(pipe.as_ref().unwrap().as_raw_fd(), i, &mut large, &mut accept)? {
                     *pipe = None;
                 }
             }
@@ -2406,7 +2452,8 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
-    fn capture(child: &mut Child, deadline: Instant, exited: &mut bool, accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
+    //@path task fn capture(child: &mut Child, deadline: Instant, exited: &mut bool, accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
+    //@path loop async fn capture(pruv_wait: &super::pruv_node::reactor::Wait, exit_watch: &mut Option<::std::os::fd::OwnedFd>, child: &mut Child, deadline: Instant, exited: &mut bool, accept: impl FnMut(usize, &[u8]) -> Result<(), i64>)
         -> Result<(), i64> {
         #[cfg(all(target_os = "linux", any(target_arch="x86_64",target_arch="x86",target_arch="aarch64",target_arch="arm",target_arch="riscv64")))]
         {
@@ -2414,13 +2461,17 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
             unsafe extern "C" { fn syscall(number: c_long, ...) -> c_long; }
             let fd = unsafe { syscall(434, child.id(), 0u32) } as i32; // pidfd_open
             if fd >= 0 {
-                let _pidfd = unsafe { OwnedFd::from_raw_fd(fd) };
-                return drain(fd, child, deadline, exited, accept);
+                //@path task let _pidfd = unsafe { OwnedFd::from_raw_fd(fd) };
+                //@path loop *exit_watch = Some(unsafe { OwnedFd::from_raw_fd(fd) });
+                //@path task return drain(fd, child, deadline, exited, accept);
+                //@path loop return drain(pruv_wait, fd, child, deadline, exited, accept).await;
             }
         }
-        waitid_fallback(child, deadline, exited, accept)
+        //@path task waitid_fallback(child, deadline, exited, accept)
+        //@path loop Err(5)
     }
 
+    //@path loop /*
     // Without pidfd, notify poll through a local socket. WNOWAIT keeps
     // the process group reserved until the caller has finished cleanup.
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -2555,6 +2606,7 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
         Ok(())
     }
 
+    //@path loop */
     // Node's UTF-8 StringDecoder defers a structurally incomplete suffix,
     // even for e.g. C0 or ED A0. Flush it on EOF, never on pipe destruction.
     #[derive(Clone, Copy)]
@@ -2664,9 +2716,12 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
     let mut exited = false;
     //@hook bulk #[cfg(target_os = "macos")]
     //@hook bulk if timeout_ms == 1 << 40 { child.wait().unwrap(); }
-    let outcome = capture(&mut child, deadline, &mut exited, |i, bytes| {
+    //@path task let outcome = capture(&mut child, deadline, &mut exited, |i, bytes| {
+    //@path loop let mut exit_watch = None;
+    //@path loop let outcome = capture(pruv_wait, &mut exit_watch, &mut child, deadline, &mut exited, |i, bytes| {
         streams[i].feed(bytes, &mut stdout, i == 0)
-    });
+    //@path task });
+    //@path loop }).await;
     if let Err(code) = outcome {
         if tree.kill(&mut child).is_err() {
             if child.kill().is_ok() { let _ = child.wait(); }
@@ -2676,6 +2731,12 @@ fn pruv_proc_run<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'a st
         #[cfg(unix)]
         if child.kill().is_err() && !matches!(child.try_wait(), Ok(Some(_))) { return Err(6); }
         if code != 7 || !exited {
+            //@path loop if let Some(watch) = exit_watch.filter(|_| !exited) {
+            //@path loop     use ::std::os::fd::AsRawFd;
+            //@path loop     let mut fds = [-1; 3];
+            //@path loop     fds[if cfg!(target_os="macos") { 0 } else { 2 }] = watch.as_raw_fd();
+            //@path loop     if matches!(child.try_wait(), Ok(None)) { let _ = pruv_wait.wait(fds, None).await; }
+            //@path loop }
             child.wait().map_err(|_| 5i64)?;
             return Err(code);
         }

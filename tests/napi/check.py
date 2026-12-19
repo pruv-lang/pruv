@@ -397,6 +397,7 @@ pub fn exec_capped_sync(file: str, args: Vec<String>, cap: i64) -> Result<String
   return exec_capped(file, args, cap);
 }
 """ + entry.replace("exec_file(", "exec_sync(")
+        + entry.replace("exec_file(", "exec_short(").replace("10000, 2097152", "350, 8192")
         + entry.replace("exec_file(", "exec_serial(session: Session, ")
         + entry.replace("exec_file(", "exec_cancel(flag: Stop, "), encoding="utf-8")
     result = compile_entry(src, "--napi-external-string", "--napi-sync", "exec_sync",
@@ -456,11 +457,33 @@ pub fn exec_capped_sync(file: str, args: Vec<String>, cap: i64) -> Result<String
     text = text.replace(wide, wide + " EXPANDED.store(recycle.is_some(), std::sync::atomic::Ordering::Relaxed);")
     text = text.replace(release, release + " RELEASES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);")
     text = text.replace(start, "if super::FAIL_START.swap(false, std::sync::atomic::Ordering::Relaxed) || " + start[3:])
+    # Exercise the actual cleanup callback in a disposable host before the
+    # launch timer fires. A pending promise in that host is never observed.
+    registered = "Ok(PromiseRaw::new(e, promise))"
+    drive = "let _scope = pruv_proc_output::enter();"
+    assert text.count(registered) == text.count(drive) == 1
+    assert "pruv_wait.wait(fds, None).await" in text
+    assert "read_chunk::<4096>" in text and "read_chunk::<65536>" in text
+    assert "pruv_ready_exec_file(" in text and "pruv_ready_exec_short(" in text
+    text = text.replace(registered, """
+            super::STARTS.set(super::STARTS.get() + 1);
+            if super::STOP_EARLY.replace(false) { cleanup((*a).hook, a.cast()); }
+            """ + registered)
+    text = text.replace(drive, "super::POLLED.set(true); " + drive)
     text = text.replace("mod pruv_node {", """mod pruv_node {
     thread_local! {
+        static STARTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+        static STOP_EARLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        static POLLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         static FAIL_SUBMIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         static RELEASED_DEFERRED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     }
+    #[napi]
+    pub fn stop_early() { STOP_EARLY.set(true); }
+    #[napi]
+    pub fn loop_starts() -> u32 { STARTS.get() }
+    #[napi]
+    pub fn loop_polled() -> bool { POLLED.get() }
     #[napi]
     pub fn fail_next_submit() { FAIL_SUBMIT.set(true); }
     #[napi]
@@ -507,6 +530,14 @@ pub fn ordinary(n: i64) -> i64 ! proc { return n; }
     assert result.returncode == 0, result
     text = mixed.read_text(encoding="utf-8")
     assert "Box::new(run)" in text and "submit_output(env, queue, move" in text
+    # Both generated modules must initialize independently in one addon.
+    assert text.count(registered) == 1
+    mixed.write_text(text.replace(registered, "super::MIXED.set(true); " + registered).replace(
+        "mod pruv_node {", """mod pruv_node {
+    thread_local! { static MIXED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+    #[napi]
+    pub fn mixed_started() -> bool { MIXED.get() }
+""", 1), encoding="utf-8")
     # A proc effect alone must not install command settlement or a recycler.
     src.write_text("pub fn label(s: str) -> String ! proc, alloc { return string_from(s); }\n", encoding="utf-8")
     probe = out.with_name("no_capture.rs")

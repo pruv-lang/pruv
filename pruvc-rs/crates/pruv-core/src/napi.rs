@@ -11,6 +11,26 @@ use crate::wasm::{parse_header, split_params, Header};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
+#[path = "napi_output.rs"]
+mod output;
+
+pub fn node_glue(
+    rs: &mut String,
+    program: &Program,
+    options: &Options<'_>,
+) -> Result<String, PruvError> {
+    if options.external_string && options.uses_proc_run {
+        let mut trial = rs.clone();
+        output::specialize(&mut trial, program);
+        let wrappers = glue(&trial, program, options)?;
+        if wrappers.contains("reactor::start(") {
+            *rs = trial;
+        }
+        return Ok(wrappers);
+    }
+    glue(rs, program, options)
+}
+
 const PRELUDE: &str = r#"
 #[cfg(not(panic = "unwind"))]
 compile_error!("Pruv Node-API requires panic = 'unwind' for checked entry contracts");
@@ -40,144 +60,6 @@ mod pruv_node {
             };
             napi::Error::new(status, msg.to_owned())
         })
-    }
-"#;
-
-// One alarm per generated cache. Only its claiming environment touches
-// the libuv handle. The cleanup hook stays registered through uv_close.
-const OUTPUT_ALARM: &str = r#"
-    mod output_alarm {
-        use super::super::pruv_impl::pruv_proc_output::Alarm;
-        use napi::sys;
-        use std::{ffi::{c_void, c_char, c_int}, mem::MaybeUninit, ptr, sync::OnceLock, time::Duration};
-
-        type Handle = *mut c_void;
-        type Callback = unsafe extern "C" fn(Handle);
-        struct Uv {
-            init: unsafe extern "C" fn(*mut sys::uv_loop_s, Handle) -> c_int,
-            update_time: unsafe extern "C" fn(*mut sys::uv_loop_s),
-            start: unsafe extern "C" fn(Handle, Callback, u64, u64) -> c_int,
-            unref: unsafe extern "C" fn(Handle),
-            close: unsafe extern "C" fn(Handle, Callback),
-        }
-
-        // Use the host's libuv only. Missing symbols disable caching without
-        // making the addon depend on a separate libuv or Windows import lib.
-        unsafe fn symbol(name: *const c_char) -> Handle {
-            #[cfg(windows)]
-            unsafe {
-                #[link(name = "kernel32")]
-                unsafe extern "system" {
-                    fn GetModuleHandleW(name: *const u16) -> Handle;
-                    fn GetProcAddress(module: Handle, name: *const c_char) -> Handle;
-                }
-                GetProcAddress(GetModuleHandleW(ptr::null()), name)
-            }
-            #[cfg(unix)]
-            unsafe {
-                unsafe extern "C" { fn dlsym(lib: Handle, name: *const c_char) -> Handle; }
-                let default = if cfg!(target_vendor = "apple") { (-2isize) as Handle } else { ptr::null_mut() };
-                dlsym(default, name)
-            }
-            #[cfg(not(any(unix, windows)))]
-            { ptr::null_mut() }
-        }
-
-        fn load() -> Option<Uv> {
-            macro_rules! resolve {
-                ($name:literal) => {{
-                    let p = unsafe { symbol($name.as_ptr()) };
-                    if p.is_null() { return None; }
-                    unsafe { std::mem::transmute::<Handle, _>(p) }
-                }};
-            }
-            let size: unsafe extern "C" fn(c_int) -> usize = resolve!(c"uv_handle_size");
-            const UV_TIMER: c_int = 13;
-            if unsafe { size(UV_TIMER) } > std::mem::size_of::<Storage>() { return None; }
-            Some(Uv { init: resolve!(c"uv_timer_init"), update_time: resolve!(c"uv_update_time"),
-                start: resolve!(c"uv_timer_start"),
-                unref: resolve!(c"uv_unref"), close: resolve!(c"uv_close") })
-        }
-
-        // Opaque aligned storage goes first so all callbacks recover the same
-        // allocation without reading libuv's private layout.
-        type Storage = [MaybeUninit<u128>; 32];
-        #[repr(C)]
-        struct Timer {
-            handle: Storage,
-            uv: &'static Uv,
-            hook: sys::napi_async_cleanup_hook_handle,
-            alarm: Option<Alarm>,
-        }
-
-        unsafe extern "C" fn closed(handle: Handle) {
-            unsafe {
-                let timer = Box::from_raw(handle.cast::<Timer>());
-                let hook = timer.hook;
-                drop(timer);
-                sys::napi_remove_async_cleanup_hook(hook);
-            }
-        }
-
-        unsafe fn close(handle: Handle) {
-            unsafe {
-                let timer = handle.cast::<Timer>();
-                // Teardown can start between an empty tick and its close callback.
-                if (*timer).alarm.take().is_some() {
-                    ((*timer).uv.close)(handle, closed);
-                }
-            }
-        }
-
-        unsafe extern "C" fn cleanup(_: sys::napi_async_cleanup_hook_handle, handle: Handle) {
-            unsafe { close(handle); }
-        }
-
-        unsafe fn arm(handle: Handle, delay: Duration) {
-            let ms = delay.as_nanos().div_ceil(1_000_000).max(1) as u64;
-            unsafe {
-                if ((*handle.cast::<Timer>()).uv.start)(handle, tick, ms, 0) != 0 {
-                    close(handle);
-                }
-            }
-        }
-
-        unsafe extern "C" fn tick(handle: Handle) {
-            unsafe {
-                match (*handle.cast::<Timer>()).alarm.as_ref().and_then(Alarm::remaining) {
-                    Some(delay) => arm(handle, delay),
-                    None => close(handle),
-                }
-            }
-        }
-
-        pub(super) fn schedule(env: sys::napi_env) {
-            let Some(alarm) = Alarm::claim() else { return; };
-            static UV: OnceLock<Option<Uv>> = OnceLock::new();
-            let Some(uv) = UV.get_or_init(load) else { return; };
-            let mut event_loop = ptr::null_mut();
-            unsafe {
-                if sys::napi_get_uv_event_loop(env, &mut event_loop) != sys::Status::napi_ok || event_loop.is_null() { return; }
-                let delay = alarm.remaining().unwrap_or(Alarm::delay());
-                let timer = Box::into_raw(Box::new(Timer {
-                    handle: [MaybeUninit::uninit(); 32], uv, hook: ptr::null_mut(), alarm: Some(alarm),
-                }));
-                let handle = timer.cast();
-                if sys::napi_add_async_cleanup_hook(env, Some(cleanup), handle, &raw mut (*timer).hook) != sys::Status::napi_ok {
-                    drop(Box::from_raw(timer));
-                    return;
-                }
-                if (uv.init)(event_loop, handle) != 0 {
-                    closed(handle);
-                    return;
-                }
-                (uv.unref)(handle);
-                // A synchronous command may have blocked the loop for longer
-                // than the TTL. Start the first wait from delivery time.
-                (uv.update_time)(event_loop);
-                arm(handle, delay);
-            }
-        }
     }
 "#;
 
@@ -683,6 +565,7 @@ struct Emitter<'a> {
     owned_output: bool,
     external_string: bool,
     proc_output: bool,
+    loop_output: bool,
 }
 
 // How an entry receives a native state: take, a shared borrow or inout.
@@ -1461,23 +1344,23 @@ impl Emitter<'_> {
             let queue = if let Some(lane) = lane {
                 format!("        let queue = Some(&{lane});")
             } else if serial {
-                format!("        thread_local! {{ static QUEUE: Queue = Default::default(); }}\n        let queue = Some(&QUEUE);")
+                "        thread_local! { static QUEUE: Queue = Default::default(); }\n        let queue = Some(&QUEUE);".to_owned()
             } else {
                 "        let queue = None;".into()
             };
-            // Keep the command closure in the libuv job even in multi-export addons.
-            let submit = if proc_output {
-                self.emitted.insert("#submit_output".into());
-                "submit_output"
-            } else {
-                self.emitted.insert("#submit".into());
-                "submit"
-            };
+            let (ready, submit, attribute) = self.output_submission(
+                serial && acquire.is_empty(),
+                proc_output,
+                &m,
+                (name, js, &ts),
+                &args,
+                unwrap,
+            );
             return Ok(format!(
-                r#"    #[napi(js_name = {js:?}{ts})]
+                r#"    {attribute}
     pub fn export_{name}({}) -> napi::Result<PromiseRaw<'static, {}>> {{
 {bindings}{queue}
-        {submit}(env, queue, move || {{
+{ready}        {submit}(env, queue, move || {{
 {acquire}            {scope}let answer = checked(|| {call})?{unwrap};
             Ok({})
         }})
@@ -1971,6 +1854,7 @@ fn emit_glue(
         owned_output: options.owned_output,
         external_string: options.external_string,
         proc_output: false,
+        loop_output: false,
     };
     if emitter.owned_output {
         emitter
@@ -2023,6 +1907,9 @@ fn emit_glue(
         }
         let proc = f.effects.iter().any(|e| e == "proc");
         emitter.proc_output = options.external_string && options.uses_proc_run && proc;
+        emitter.loop_output = emitter.proc_output
+            && !llvm
+            && rs.contains(&format!("pub(super) async fn pruv_ready_{name}("));
         let inline = immediate.remove(public_name.as_ref());
         let sync_fs = inline && f.effects.iter().any(|e| e == "fs");
         if inline
@@ -2140,7 +2027,7 @@ fn emit_glue(
     if emitter.emitted.contains("#external_string") {
         let alarm = emitter.emitted.contains("#output_alarm");
         if alarm {
-            emitter.records.push_str(OUTPUT_ALARM);
+            emitter.records.push_str(output::OUTPUT_ALARM);
         }
         emitter.records.push_str(EXTERNAL_STRING);
         if alarm {
@@ -2160,6 +2047,9 @@ fn emit_glue(
     }
     if workers != 0 {
         emitter.records.push_str(TASK);
+        if emitter.emitted.contains("#reactor") {
+            emitter.records.push_str(include_str!("napi_reactor.rs"));
+        }
         if emitter.emitted.contains("#submit") {
             emitter.records.push_str(SUBMIT_JOB);
         }
@@ -2263,6 +2153,23 @@ fn record_input<'a>(
 const ROWS: &str = "&super::pruv_node::Rows_";
 
 // Specialize only the concrete Rust ABI produced by the checked backend.
+fn function_offsets(rs: &str) -> HashMap<&str, usize> {
+    let mut functions = HashMap::new();
+    let mut offset = 0;
+    for line in rs.split_inclusive('\n') {
+        if let Some(head) = line
+            .strip_prefix("fn ")
+            .or_else(|| line.strip_prefix("pub fn "))
+        {
+            if let Some((name, _)) = head.split_once('(') {
+                functions.insert(name, offset);
+            }
+        }
+        offset += line.len();
+    }
+    functions
+}
+
 // Match complete declarations and the exact per-field representation guard.
 // The outer length guard stays in the checked entry. Each string now checks
 // the same bound on first use. Unknown layouts keep the eager ABI intact.
@@ -2300,19 +2207,7 @@ pub fn specialize_rows(rs: &mut String, program: &Program, asynchronous: &HashSe
         }
     }
     let mut edits = Vec::new();
-    let mut functions = HashMap::new();
-    let mut offset = 0;
-    for line in rs.split_inclusive('\n') {
-        if let Some(head) = line
-            .strip_prefix("fn ")
-            .or_else(|| line.strip_prefix("pub fn "))
-        {
-            if let Some((name, _)) = head.split_once('(') {
-                functions.insert(name, offset);
-            }
-        }
-        offset += line.len();
-    }
+    let functions = function_offsets(rs);
     for (name, (p, r)) in candidates {
         let ty = &r.name;
         let param = format!("{p}: &::std::vec::Vec<{ty}>");

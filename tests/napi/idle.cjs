@@ -42,17 +42,20 @@ async function withOwner(keepAlive, check) {
   }
 }
 
-async function cancelWide() {
+async function cancelWide(duringRead) {
   // Before the first claim the shared slot would accept an early return.
-  // Cancel only delivery after the child has written the entire result.
+  // Hold the writer open until cancellation, optionally with half still to send.
   const server = require('node:net').createServer()
   try {
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
     const delivery = new AbortController()
     const pending = api.execCancel(new AbortController().signal, process.execPath, ['-e', `
-      process.stdout.write("a😀".repeat(419430) + "aa", () => {
-        require('node:net').connect(${server.address().port}, '127.0.0.1')
+      const half = "a😀".repeat(209715) + "a"
+      process.stdout.write(${duringRead ? 'half' : 'half + half'}, () => {
+        require('node:net').connect(${server.address().port}, '127.0.0.1').on('end', () => {
+          if (${duringRead}) process.stdout.write(half)
+        })
       })
     `], delivery.signal)
     const [socket] = await Promise.race([once(server, 'connection'),
@@ -69,7 +72,9 @@ async function cancelWide() {
 
 async function main() {
   state(false, false)
-  await cancelWide()
+  await cancelWide(true)
+  await cancelWide(false)
+  assert.equal(api.loopStarts(), 0, 'cooperative commands retain the cancellable task')
   api.failNextTimer()
   assert.equal(api.execCappedSync(...copied), 'é'.repeat(cap / 2))
   state(false, false)

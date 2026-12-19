@@ -19,6 +19,7 @@ async function workerCommands() {
   const exec = code => api.execFile(process.execPath, ['-e', code])
   assert.equal(await exec('process.stdout.write("ok")'), 'ok')
   assert.equal(await exec('process.exit(1)'), null)
+  assert.equal(api.loopStarts(), 0)
   // Worker results settle through the task's own promise. Failed
   // conversions must not stall the commands queued behind them.
   const settled = await Promise.allSettled([
@@ -105,12 +106,47 @@ async function checkCommandCaps() {
   assert.equal(api.spareTakes(), before)
 }
 
+async function checkReadiness() {
+  const exec = code => api.execShort(process.execPath, ['-e', code])
+  const abort = new AbortController()
+  abort.abort()
+  await assert.rejects(api.execCancel(new AbortController().signal, process.execPath,
+    ['-e', 'process.exit(1)'], abort.signal), { name: 'AbortError' })
+  assert.equal(api.loopStarts(), 0)
+  const order = []
+  const values = await Promise.all([
+    exec('setTimeout(() => process.stdout.write(Buffer.from([97,0,255])), 20)').then(v => { order.push(1); return v }),
+    exec('process.stdout.write("ok")').then(v => { order.push(2); return v }),
+  ])
+  assert.deepEqual(values, ['a\0�', 'ok'])
+  assert.deepEqual(order, [1, 2])
+  for (const stream of ['stdout', 'stderr']) {
+    assert.equal(await exec('process.' + stream + '.write("x".repeat(8193))'), null)
+  }
+  assert.equal(await exec('setTimeout(() => {}, 5000)'), null)
+  assert.equal(await exec('process.stdout.write("ok")'), 'ok')
+  if (process.platform === 'darwin') assert.equal(api.loopStarts(), 6)
+  if (api.loopStarts()) {
+    assert.equal(api.loopStarts(), 6)
+    const child = require('node:child_process').spawnSync(process.execPath, ['-e', `
+      const api = require(process.argv[1])
+      api.stopEarly()
+      api.execShort(process.execPath, ['-e', 'process.exit(1)'])
+      process.on('beforeExit', () => {
+        if (api.loopStarts() !== 1 || api.loopPolled()) process.exitCode = 1
+      })
+    `, process.argv[2]], { timeout: 5000 })
+    assert.equal(child.status, 0, String(child.stderr))
+  }
+}
+
 async function checkCommandStrings() {
   const command = expr => [process.execPath, ['-e', `process.stdout.write(${expr})`]]
   const small = command('"ok"')
   assert.equal(await api.execSerial(api.newSession(), ...small), 'ok')
   assert.equal(await api.execCancel(new AbortController().signal, ...small), 'ok')
   assert.equal(await api.execMixed(...small), 'ok')
+  assert.equal(api.mixedStarted(), api.loopStarts() > 0)
   assert.equal(await api.ordinary(7), 7)
   assert.equal(await api.execFile(process.execPath, ['-e', 'process.exit(1)']), null)
 
@@ -312,6 +348,7 @@ async function check() {
   await checkWorkerCommands()
   await checkSpawnFailure()
   await checkCommandCaps()
+  await checkReadiness()
   await checkCommandStrings()
   const storage = new Float64Array([2.5])
   assert.equal(api.writeSnapshot(new Uint8Array(storage.buffer), storage), 2.5)
