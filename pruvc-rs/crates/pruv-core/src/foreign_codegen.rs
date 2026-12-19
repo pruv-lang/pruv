@@ -9,12 +9,28 @@
 //! The trusted-helper body needs the contract generator (`Gen::c`), so it lives in codegen.rs; this module only owns the
 //! item table, the text skeletons and the manifest.
 
-use crate::ast::Program;
+use crate::ast::{Expr, Program};
 use crate::codegen::{fmt_underscore, ALLOW_G6};
 use crate::emit_common::{rstr, rty_g, show, try_conv_g, try_cty_g};
 use crate::gtype::{encode, format_type, mk_option, GType};
 use crate::modules::safe_type_cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+// ProcessArgs copies the argument during this call, so its temporary need
+// not outlive the statement. Preserve the byte order on big-endian targets.
+pub(crate) fn short_process_arg(expr: &Expr) -> Option<String> {
+    let Expr::StrLit(lit) = expr else { return None };
+    let len = lit.value.len();
+    if !(1..=8).contains(&len) || std::str::from_utf8(&lit.value).is_err() {
+        return None;
+    }
+    let mut bytes = [0u8; 8];
+    bytes[..len].copy_from_slice(&lit.value);
+    let word = u64::from_le_bytes(bytes);
+    Some(format!(
+        "::std::str::from_utf8(&{word}u64.to_le_bytes()[..{len}]).unwrap()"
+    ))
+}
 
 type R<T> = Result<T, String>;
 
@@ -2658,6 +2674,17 @@ pub(crate) mod pruv_proc_output {
             }
         }
 
+        // Check each non-ASCII scalar with the same lane predicates as a run.
+        fn mixed(mut bytes: &[u8]) -> bool {
+            while let Some(&b) = bytes.first() {
+                if b < 128 { bytes = &bytes[1..]; continue; }
+                let n = Self::width(b);
+                if bytes.len() < n || !Self::uniform(&bytes[..n]) { return false; }
+                bytes = &bytes[n..];
+            }
+            true
+        }
+
         fn feed(&mut self, mut bytes: &[u8], stdout: &mut String, keep: bool) -> Result<(), i64> {
             let mut emit = |data: &[u8]| -> Result<(), i64> {
                 let mut append = |valid: &str, replace: bool| -> Result<(), i64> {
@@ -2675,7 +2702,7 @@ pub(crate) mod pruv_proc_output {
                     Ok(())
                 };
                 // Validate a complete read in bulk, including long ASCII runs.
-                if data.len() >= 128 && Self::uniform(data) {
+                if (data.len() >= 128 && Self::uniform(data)) || (!data.is_ascii() && Self::mixed(data)) {
                     //@hook bulk assert!(::std::str::from_utf8(data).is_ok());
                     //@hook bulk crate::bulk_hit(Self::width(data[0]));
                     // SAFETY: all complete lanes have 10xxxxxx continuations,

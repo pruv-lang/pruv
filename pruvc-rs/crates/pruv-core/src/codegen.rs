@@ -13,7 +13,7 @@ use crate::emit_common::{
     try_cty, try_cty_g, UseFrame,
 };
 use crate::foreign::{catalog_fn, is_catalog};
-use crate::foreign_codegen::ForeignGen;
+use crate::foreign_codegen::{short_process_arg, ForeignGen};
 use crate::gtype::{
     is_g3_key, key_is_collection, key_is_collection_owner, key_is_vec_slice_arg, mk_option, GType,
 };
@@ -10758,14 +10758,12 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 args.push(self.borrowed_map_key(xa)?);
             } else if x.name == "proc_run" && p.name == "args" {
                 args.push(format!("({}).iter().map(|s| s.as_str())", self.cref(xa)?));
+            } else if p.take && (p.ty.is_collection() || p.ty == GType::str()) {
+                args.push(self.e(xa)?);
             } else if p.ty.is_collection() {
-                if p.take {
-                    args.push(self.e(xa)?);
-                } else {
-                    args.push(self.cref(xa)?);
-                }
-            } else if p.ty == GType::str() && p.take {
-                args.push(self.e(xa)?); // R-6e-23b: an owned str moved into the call
+                args.push(self.cref(xa)?);
+            } else if x.name == "proc_args_push" && p.name == "arg" && !self.cost {
+                args.push(short_process_arg(xa).map_or_else(|| self.arr_ref(xa), Ok)?);
             } else if p.ty == GType::str()
                 || ((x.name == "file_write_bytes"
                     || x.name == "proc_write_bytes"

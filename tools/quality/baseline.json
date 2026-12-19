@@ -17,9 +17,9 @@
   "crates/pruv-core/src/check.rs::pat_compile": 327,
   "crates/pruv-core/src/check.rs::stmt": 987,
   "crates/pruv-core/src/check.rs::value_match": 364,
-  "crates/pruv-core/src/codegen.rs": 18119,
+  "crates/pruv-core/src/codegen.rs": 18117,
   "crates/pruv-core/src/codegen.rs::c": 1020,
-  "crates/pruv-core/src/codegen.rs::catalog_call_base": 709,
+  "crates/pruv-core/src/codegen.rs::catalog_call_base": 707,
   "crates/pruv-core/src/codegen.rs::e_inner": 1738,
   "crates/pruv-core/src/codegen.rs::func": 527,
   "crates/pruv-core/src/codegen.rs::gen_rust_concrete_core": 406,
@@ -43,7 +43,7 @@
   "crates/pruv-core/src/modules.rs::load_source_full": 303,
   "crates/pruv-core/src/modules.rs::run": 316,
   "crates/pruv-core/src/mono.rs::cp_e": 360,
-  "crates/pruv-core/src/napi.rs": 3693,
+  "crates/pruv-core/src/napi.rs": 3632,
   "crates/pruv-core/src/napi.rs::wrapper": 433,
   "crates/pruv-core/src/parser.rs": 8491,
   "crates/pruv-core/src/parser.rs::function": 383,
@@ -61,5 +61,5 @@
   "crates/pruv-proof/src/symbolic.rs::loop_": 305,
   "crates/pruvc/src/cli.rs::parse": 316,
   "crates/pruvc/src/driver.rs::compile": 377,
-  "duplication_percent": 1.68
+  "duplication_percent": 1.67
 }

@@ -863,6 +863,7 @@ def check(work):
     result = compile_entry(probe, "--napi-sync", "launch", "--foreign-checks", "all", dest=generated)
     assert result.returncode == 0, result
     compact = generated.read_text(encoding="utf-8")
+    assert f"{int.from_bytes(b'-e', 'little')}u64.to_le_bytes()[..2]" in compact
     assert "struct pruv_NodeProcess(" in compact and "type Lane =" not in compact
     assert "PruvProcStream" not in compact and "pruv_proc_wf(&pruv_r)" in compact
     assert "impl napi::Task for ProcessTask {" in compact

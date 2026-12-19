@@ -49,18 +49,24 @@ fn bulk_hit(width: usize) {
 // ASCII goes through str::from_utf8, widths 2..=4 through uniform.
 fn check_stream(decode: impl Fn(&[&[u8]]) -> String) {
     STREAM_CHECK.call_once(|| {
-        let check = |reads: &[&[u8]], width: usize| {
+        let check_hits = |reads: &[&[u8]], width: usize, count: usize| {
             let all = reads.concat();
             let expected = String::from_utf8_lossy(&all);
             assert_eq!(decode(reads), expected);
             for (i, hits) in BULK.iter().enumerate() {
-                assert_eq!(hits.swap(0, SeqCst), usize::from(i + 1 == width),
+                assert_eq!(hits.swap(0, SeqCst), count * usize::from(i + 1 == width),
                            "width {}, input length {}", i + 1, all.len());
             }
         };
+        let check = |reads: &[&[u8]], width: usize| check_hits(reads, width, 1);
+        check(&["aé中😀".as_bytes()], 1);
+        check(&["中é😀a".as_bytes()], 3);
+        check(&[b"a\xed\xa0\x80"], 0);
+        check(&[b"a\xf4\x90\x80\x80"], 0);
+        check(&[b"a\xe0\x9f\xbf"], 0);
         check(&[&[b'a'; 127]], 0);
         check(&[&[b'a'; 128]], 1);
-        check(&["é".repeat(63).as_bytes()], 0);
+        check(&["é".repeat(63).as_bytes()], 2);
         check(&["é".repeat(64).as_bytes()], 2);
         check(&["中".repeat(43).as_bytes()], 3);
         check(&["😀".repeat(32).as_bytes()], 4);
@@ -76,14 +82,14 @@ fn check_stream(decode: impl Fn(&[&[u8]]) -> String) {
             }
             let mut mixed = run.clone();
             mixed[at..at + width].fill(b'a');
-            check(&[&mixed], 0);
+            check(&[&mixed], width);
             // Leave an invalid byte beyond the last full lane. The suffix
             // scanner must not remove it as an incomplete character.
             let mut uneven = run.clone();
             uneven.push(0xff);
             check(&[&uneven], 0);
             for split in 1..width {
-                check(&[&run[..split], &run[split..]], width);
+                check_hits(&[&run[..split], &run[split..]], width, 2);
             }
         }
         for (ch, bad) in [("é", 0xc0), ("é", 0xc1)].into_iter()
