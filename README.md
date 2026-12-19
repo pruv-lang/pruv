@@ -114,7 +114,15 @@ Use `--callees` to force expansion or `--no-callees` to disable it. With
 `--verify`, the same defaults and flags control disassembly and callee
 reporting. Verification always checks the supplied order file as written.
 
-Roots follow profile order, with matches in address order. Expansion visits
+On ELF with callee expansion enabled, a non-strict profile for an addon
+defining `napi_register_module_v1` groups registration functions first.
+For process captures it then groups runtime helpers and exports from modules
+with reactor callbacks, followed by the expanded profile and callback paths.
+Each linker name appears once. Registration and runtime helpers added by this
+heuristic do not pull in their entire call graphs. Use `--strict` to skip
+automatic grouping while keeping normal profile expansion.
+
+Profile roots follow input order, with matches in address order. Expansion visits
 direct callees at first encounter, depth first in call-site order. It may
 move a later root earlier and include untaken branches. Indirect calls and
 external targets are skipped. AArch64 uses B/BL instructions. x86-64 uses

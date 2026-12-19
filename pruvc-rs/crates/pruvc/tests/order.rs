@@ -21,6 +21,9 @@ fn relink_same_object() {
     fs::write(
         dir.join("lib.rs"),
         r#"
+        // Suppress Darwin's leading underscore to exercise the actual ELF trigger.
+        #[export_name = "\u{1}napi_register_module_v1"]
+        pub extern "C" fn init() -> u32 { 4 }
         #[no_mangle] pub extern "C" fn alpha() -> u32 { 1 }
         #[inline(never)] #[no_mangle] pub extern "C" fn beta() -> u32 { 2 }
         #[no_mangle] pub extern "C" fn gamma() -> u32 { beta() }
@@ -212,4 +215,50 @@ fn elf_direct_calls_and_relink() {
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("2 unmatched"));
+    // Add registration and indirect roots only after testing the plain ELF path.
+    fs::write(
+        dir.join("addon.s"),
+        r#"
+        .section .text.init,"ax",@progbits
+        .type napi_register_module_v1,@function
+        napi_register_module_v1: ret
+        .size napi_register_module_v1, .-napi_register_module_v1
+        .section .text.ctor,"ax",@progbits
+        .type _ZN3app18__CTOR_PRIVATE_REF4ctor17h1234567890abcdefE,@function
+        _ZN3app18__CTOR_PRIVATE_REF4ctor17h1234567890abcdefE: ret
+        .size _ZN3app18__CTOR_PRIVATE_REF4ctor17h1234567890abcdefE, 1
+        .section .text.wake,"ax",@progbits
+        .type _ZN3app9pruv_node7reactor4wake17h1234567890abcdefE,@function
+        _ZN3app9pruv_node7reactor4wake17h1234567890abcdefE: ret
+        .size _ZN3app9pruv_node7reactor4wake17h1234567890abcdefE, 1
+    "#,
+    )
+    .unwrap();
+    success(
+        Command::new("cc")
+            .current_dir(dir)
+            .args(["-c", "addon.s", "-o", "addon.o"]),
+    );
+    success(link().args(["addon.o", "-o", "addon.so"]));
+    // grow_one has embedded data after its return and cannot precede wake.
+    fs::write(dir.join("entries"), "decoy\n").unwrap();
+    success(tool().args(["addon.so", "entries", "-o", "automatic"]));
+    let automatic = fs::read_to_string(dir.join("automatic")).unwrap();
+    assert_eq!(
+        automatic.lines().collect::<Vec<_>>(),
+        [
+            "napi_register_module_v1",
+            "_ZN3app18__CTOR_PRIVATE_REF4ctor17h1234567890abcdefE",
+            "decoy",
+            "_ZN3app9pruv_node7reactor4wake17h1234567890abcdefE"
+        ]
+    );
+    success(link().args([
+        "addon.o",
+        "--symbol-ordering-file=automatic",
+        "-o",
+        "ordered.so",
+    ]));
+    let report = success(tool().args(["--verify", "ordered.so", "automatic"]));
+    assert!(report.contains("placed=4 missing=0"), "{report}");
 }

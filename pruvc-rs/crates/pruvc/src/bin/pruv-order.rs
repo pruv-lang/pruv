@@ -413,11 +413,22 @@ fn js_name(name: &str) -> String {
         .collect()
 }
 
+// Keep the full module path inside a demangled generic, reference, array or tuple.
+fn module_key(prefix: &str) -> &str {
+    prefix
+        .rsplit(['<', ' ', ',', '&', '[', '(', ';'])
+        .next()
+        .unwrap_or(prefix)
+}
+
+fn export_parts(path: &str) -> Option<(&str, &str)> {
+    let (prefix, name) = path.split_once("::pruv_node::export_")?;
+    Some((module_key(prefix), name))
+}
+
 fn wrapper(path: &str) -> Option<&str> {
     if let Some(callback) = path.strip_suffix("_c_callback") {
-        return callback
-            .rsplit_once("::pruv_node::export_")
-            .map(|(_, name)| name);
+        return export_parts(callback).map(|(_, name)| name);
     }
     if !path.ends_with(" as napi::task::Task>::compute")
         && !path.ends_with(" as napi::task::Task>::resolve")
@@ -428,9 +439,10 @@ fn wrapper(path: &str) -> Option<&str> {
     let closure = job
         .strip_prefix("Job<")
         .or_else(|| job.strip_prefix("OutputJob<"))?;
-    let export = closure
-        .strip_prefix(module)?
-        .strip_prefix("::pruv_node::export_")?;
+    let (owner, export) = export_parts(closure)?;
+    if owner != module {
+        return None;
+    }
     export.split_once("::{closure").map(|(name, _)| name)
 }
 
@@ -844,7 +856,7 @@ fn launch_order<'a>(image: &Image<'a>, order: Vec<&'a str>, edges: &Calls) -> Ve
                 || path.ends_with("::timer")
                 || path.ends_with("::Active::drive")
             {
-                modules.insert(module.to_owned());
+                modules.insert(module_key(module).to_owned());
                 callbacks.push(raw);
             }
         } else if path.contains("::pruv_impl::pruv_ready_") {
@@ -855,17 +867,16 @@ fn launch_order<'a>(image: &Image<'a>, order: Vec<&'a str>, edges: &Calls) -> Ve
         for &(_, raw) in &image.symbols {
             let path = normalize(raw);
             if process_runtime(&path)
-                || path
-                    .split_once("::pruv_node::export_")
-                    .is_some_and(|(prefix, _)| {
-                        modules.contains(prefix.rsplit(['<', ' ', ',']).next().unwrap_or(prefix))
-                    })
+                || export_parts(&path).is_some_and(|(owner, _)| modules.contains(owner))
             {
                 launch.push(raw);
             }
         }
         startup.extend(launch);
     }
+    // Keep registration and process helpers as individual roots. Expanding
+    // their transitive callees pulls cold allocation and error paths into
+    // the hot prefix. Only profile roots and reactor callbacks need a walk.
     startup.extend(order);
     if !callbacks.is_empty() {
         startup.extend(expand(image, &callbacks, edges));
@@ -1259,6 +1270,124 @@ mod tests {
         symbols.push((6, "_gap"));
         let image = fixture(symbols);
         assert!(verify(&image, order, None).is_err());
+    }
+
+    #[test]
+    fn generated_capture_symbols_match_the_launch_profile() {
+        use pruv_core::{check, codegen, modules, mono, napi};
+        let src = r#"
+            pub fn capture(file: str, args: Vec<String>) -> Option<String> ! proc, alloc {
+                let names: ProcessArgs = proc_args_push(proc_args_new(), "LC_ALL");
+                let values: ProcessArgs = proc_args_push(proc_args_new(), "C");
+                match proc_run(file, args, "", names, values, 1000, 200000, true) {
+                    Ok(text) => { return Some::<String>(move text); }
+                    Err(code) => { return None::<String>; }
+                }
+            }
+        "#;
+        let mut unit =
+            modules::load_source(Path::new("main.pruv"), src).unwrap_or_else(|_| panic!("load"));
+        check::check_explicit(&mut unit.prog, unit.g4.as_mut().unwrap(), &[]).unwrap();
+        let program = mono::specialize_g4(&unit.prog, unit.g4.as_ref())
+            .unwrap()
+            .program;
+        let asynchronous = HashSet::new();
+        let (mut rs, _, uses_proc_run) =
+            codegen::gen_rust_napi_states(&program, true, 100, "requires", &[], &asynchronous, &[])
+                .unwrap();
+        let glue = napi::node_glue(
+            &mut rs,
+            &program,
+            &napi::Options {
+                sync: &[],
+                asynchronous: &asynchronous,
+                states: &[],
+                owned_output: false,
+                external_string: true,
+                uses_proc_run,
+                fs_reader: false,
+            },
+        )
+        .unwrap();
+        assert!(glue.contains("fn load(poll: bool)"));
+        let names = [
+            "app::pruv_node::output_alarm::load",
+            "app::pruv_node::reactor::wake",
+            "app::pruv_node::reactor::timer",
+            "app::pruv_node::reactor::Active::drive",
+            "app::pruv_impl::pruv_ready_capture",
+            "app::pruv_node::PruvExternalString",
+            "app::pruv_impl::pruv_g6_proc_args_push",
+            "app::pruv_node::export_capture",
+        ];
+        for name in names {
+            for part in name.split("::").skip(1) {
+                assert!(
+                    ["mod ", "fn ", "struct "].iter().any(|kind| {
+                        let decl = format!("{kind}{part}");
+                        [&glue, &rs].iter().any(|src| {
+                            src.match_indices(&decl)
+                                .any(|(i, _)| src[i + decl.len()..].starts_with([' ', '(', '<']))
+                        })
+                    }),
+                    "{name}: missing {part}"
+                );
+            }
+        }
+        let mut symbols = vec![(0, "napi_register_module_v1"), (4, "entry")];
+        symbols.extend(
+            names
+                .iter()
+                .enumerate()
+                .map(|(i, &name)| (8 + i as u64 * 4, name)),
+        );
+        let image = image(symbols, BTreeMap::new(), 0, &[0; 40], 16, true, 4).unwrap();
+        let order = launch_order(&image, vec!["entry"], &Calls::new());
+        for name in names {
+            assert!(order.contains(&name), "{name}");
+        }
+    }
+
+    #[test]
+    fn nested_module_keys_and_duplicate_locals() {
+        for prefix in ["", "Vec<", "&", "[", "(", ";", ",", "foo<(&"] {
+            let path = format!("{prefix}app::sub::pruv_node::export_query");
+            assert_eq!(export_parts(&path), Some(("app::sub", "query")));
+        }
+        let init = "napi_register_module_v1";
+        let wake = "&app::sub::pruv_node::reactor::wake";
+        let export = "[app::sub::pruv_node::export_query";
+        let img = fixture(vec![
+            (0, init),
+            (4, wake),
+            (8, export),
+            (12, export),
+            (16, "app::pruv_node::export_other"),
+        ]);
+        assert_eq!(
+            launch_order(&img, vec![init], &Calls::new()),
+            [init, export, wake]
+        );
+    }
+
+    #[test]
+    fn registration_boundaries() {
+        for path in [
+            "napi_register_module_v1",
+            "app::__CTOR_PRIVATE_REF::init",
+            "app::pruv_node::output_alarm::load",
+            "napi::bindgen_runtime::module_register::register",
+        ] {
+            assert!(registration(path), "{path}");
+        }
+        for path in [
+            "napi_register_module_v10",
+            "app::output_alarm::load_extra",
+            "app::register",
+            "app::pruv_node::reactor::wake",
+        ] {
+            assert!(!registration(path), "{path}");
+        }
     }
 
     #[test]
