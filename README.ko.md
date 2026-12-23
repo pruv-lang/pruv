@@ -5,9 +5,38 @@ English version: [README.md](README.md)
 AI가 코드를 쓰고, 사람은 약속(계약)만 읽고, 컴파일러가 그 코드가 약속을 지킨다고 증명하는 언어.
 증명된 안전장치(범위 검사, 오버플로 검사)는 지워서 빠르게 돌린다.
 
+AI 코딩 에이전트용 데스크톱 앱 **[Lair](https://github.com/elitekid/lair)**가 실제 제품에서 쓴다. [Lair의 Pruv 코드](https://github.com/elitekid/lair/tree/main/native)를 볼 수 있다(약 64,000줄).
+
 - 언어 명세: [SPEC.md](SPEC.md)
 - 청사진(목표·단계 계획): [BLUEPRINT.md](BLUEPRINT.md)
 - 신뢰 모델(무엇을 믿고 무엇을 보장하는지): [docs/TRUST_MODEL.md](docs/TRUST_MODEL.md)
+- 기여하는 법: [CONTRIBUTING.md](CONTRIBUTING.md)
+- 보안 문제 신고: [SECURITY.md](SECURITY.md)
+
+## 예제
+
+[examples/sum.pruv](examples/sum.pruv):
+
+```rust
+fn sum(a: [i64]) -> i64
+  requires len(a) <= 1_000_000
+  requires forall k in 0..len(a): a[k] >= -1_000_000_000 && a[k] <= 1_000_000_000
+{
+  let mut s: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(a)
+    invariant 0 <= i && i <= len(a)
+    invariant s >= -1_000_000_000 * i && s <= 1_000_000_000 * i
+    decreases len(a) - i
+  {
+    s = s + a[i];
+    i = i + 1;
+  }
+  return s;
+}
+```
+
+`requires`는 부르는 쪽이 지켜야 하는 약속이고, 공개 함수는 들어올 때 이를 확인한다. 컴파일러는 z3로 반복문의 `invariant`를 증명하고, 그것으로 `a[i]`가 범위 안이며 `s + a[i]`가 넘치지 않음을 증명해서, 반복문에서 범위 검사와 오버플로 검사를 지운다.
 
 ## 지금 상태 (시제품 v0.1)
 컴파일러 정본은 Rust 판 `pruvc`(`pruvc-rs/`)다. z3를 포함하며 Rust 소스, Node-API 래퍼가 붙은 Rust(`--emit napi`),
