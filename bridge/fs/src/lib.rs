@@ -1030,7 +1030,17 @@ pub fn create_new_mode(path: &str, mode: i64, err: &mut i64) -> Option<WriteFile
     let mut options = OpenOptions::new();
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, mode as u32);
-    output(options.write(true).create_new(true).open(path), err).map(WriteFile)
+    let result = options.write(true).create_new(true).open(path);
+    // Windows denies access, not "exists", when the name is a directory or a directory link.
+    #[cfg(windows)]
+    let result = result.map_err(|e| {
+        if e.kind() == io::ErrorKind::PermissionDenied && fs::symlink_metadata(path).is_ok() {
+            io::ErrorKind::AlreadyExists.into()
+        } else {
+            e
+        }
+    });
+    output(result, err).map(WriteFile)
 }
 
 pub fn write_all(file: &mut WriteFile, bytes: &[u8], err: &mut i64) {
@@ -1556,6 +1566,12 @@ mod tests {
         // publishing the result, regardless of filesystem or scheduler speed.
         for step in [1, 2] {
             for data in [true, false] {
+                // Where Windows can query by name, lstat is that one call and
+                // opens no handle: there is no second step and nothing to leak.
+                let by_name = !data && win::by_name(name).is_some();
+                if by_name && step == 2 {
+                    continue;
+                }
                 let flag = new_cancel(-1);
                 let _scope = enter_cancel(&flag);
                 win::STOP_ON_RETURN.set(step);
@@ -1568,6 +1584,10 @@ mod tests {
                 }
                 assert_eq!(err, CANCELLED);
                 assert!(flag.state.active.lock().unwrap().is_empty());
+                if by_name {
+                    assert!(win::LAST_OPEN.get().is_null());
+                    continue;
+                }
                 // An attributes-only handle need not prevent exclusive
                 // reopen. If the OS recycled its slot, exclude this file.
                 let raw = win::LAST_OPEN.get();
