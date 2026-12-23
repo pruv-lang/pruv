@@ -63,7 +63,7 @@ jobs:
       matrix:
         os: ${{ fromJSON((github.event_name == 'push' && github.ref == 'refs/heads/main') && '["ubuntu-24.04"]' || '["macos-latest", "ubuntu-24.04", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 240 || 120 }}
     defaults:
       run:
         shell: bash
