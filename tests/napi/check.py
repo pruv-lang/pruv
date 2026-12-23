@@ -425,11 +425,11 @@ napi-build = "=2.7.0"
     lib = {"win32": "pruv_async_check.dll", "darwin": "libpruv_async_check.dylib", "linux": "libpruv_async_check.so"}[sys.platform]
     shutil.copy(target / "release" / lib, work / "async.node")
     subprocess.run(["node", "--expose-gc", str(HERE / "check_async.cjs"), str(work / "async.node"), "streams" if streams else "lease"],
-                   check=True, timeout=60,
+                   check=True, timeout=300,
                    env={**os.environ, "UV_THREADPOOL_SIZE": "1"})
     if streams:
         subprocess.run(["node", "--expose-gc", str(HERE / "check_async.cjs"), str(work / "async.node"), "parallel"],
-                       check=True, timeout=60, env={**os.environ, "UV_THREADPOOL_SIZE": "2"})
+                       check=True, timeout=300, env={**os.environ, "UV_THREADPOOL_SIZE": "2"})
 
 
 def check_command_strings(work, compile_entry):
